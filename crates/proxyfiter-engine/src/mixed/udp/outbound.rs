@@ -7,7 +7,7 @@ use super::wire::{self, Datagram, Target};
 use super::{Session, IO_TIMEOUT};
 use crate::{mixed::Blocked, OutboundFiveTuple};
 use anyhow::{ensure, Result};
-use proxyfiter_core::{telemetry::FlowGuard, TransportProtocol};
+use proxyfiter_core::{telemetry::FlowGuard, RuleAction, TransportProtocol};
 use std::future::poll_fn;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
@@ -19,6 +19,7 @@ use tokio::time::{timeout, Instant};
 
 pub(super) struct Flow {
     pub target: Target,
+    pub action: RuleAction,
     pub expires: Instant,
     socket: UdpSocket,
     control: Option<TcpStream>,
@@ -66,6 +67,7 @@ impl Flow {
         guard.set_rtt_ms(start.elapsed().as_millis() as u32);
         Ok(Self {
             target: target.clone(),
+            action: route.outcome.action,
             expires: start + policy.idle(),
             socket,
             control,

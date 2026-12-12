@@ -52,6 +52,17 @@ impl Mixed {
         }
     }
 
+    async fn target(&self) -> UdpSocket {
+        let first = UdpSocket::bind(LOCAL).await.unwrap();
+        // Distinct protocols can be assigned the same local port. Avoid
+        // unintentionally exercising the listener-loop check in echo tests.
+        if first.local_addr().unwrap().port() == self.addr.port() {
+            UdpSocket::bind(LOCAL).await.unwrap()
+        } else {
+            first
+        }
+    }
+
     async fn request(&self, addr: SocketAddr) -> (TcpStream, [u8; 10]) {
         let mut tcp = TcpStream::connect(self.addr).await.unwrap();
         let mut request = vec![5, 1, 0];
@@ -124,7 +135,7 @@ async fn udp_direct_echo_pins_first_valid_source_and_counts_only_payloads() {
         let server = Mixed::start(30).await;
         let client = UdpSocket::bind(LOCAL).await.unwrap();
         let other = UdpSocket::bind(LOCAL).await.unwrap();
-        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
         let addr = echo.local_addr().unwrap();
         let (mut control, relay) = server.associate(None).await;
         let mut invalid = frame(addr, b"no");
@@ -170,7 +181,7 @@ async fn udp_validates_request_and_expires_idle_relays() {
         assert_eq!(&rejected[..3], &[5, 2, 0]);
         let client = UdpSocket::bind(LOCAL).await.unwrap();
         let other = UdpSocket::bind(LOCAL).await.unwrap();
-        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
         let addr = echo.local_addr().unwrap();
         let (mut control, relay) = server.associate(Some(&client)).await;
         other.send_to(&frame(addr, b"first"), relay).await.unwrap();
@@ -190,7 +201,7 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
     timeout(DEADLINE, async {
         let server = Mixed::start(30).await;
         let client = UdpSocket::bind(LOCAL).await.unwrap();
-        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
         let addr = echo.local_addr().unwrap();
         let (mut control, relay) = server.associate(Some(&client)).await;
         client.send_to(&frame(addr, b"ok"), relay).await.unwrap();
@@ -300,7 +311,7 @@ async fn udp_proxy_preserves_domain_and_revalidates_dns_each_time() {
     timeout(DEADLINE, async {
         let server = Mixed::start(30).await;
         let upstream = TcpListener::bind(LOCAL).await.unwrap();
-        let data = UdpSocket::bind(LOCAL).await.unwrap();
+        let data = server.target().await;
         let client = UdpSocket::bind(LOCAL).await.unwrap();
         route_proxy(&server, node(&upstream));
         let mut protection = server.ctx.protection.load_full().as_ref().clone();
@@ -353,7 +364,7 @@ async fn udp_unsupported_or_failed_proxy_never_sends_direct() {
     timeout(DEADLINE, async {
         let server = Mixed::start(30).await;
         let upstream = TcpListener::bind(LOCAL).await.unwrap();
-        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
         let client = UdpSocket::bind(LOCAL).await.unwrap();
         let request = frame(echo.local_addr().unwrap(), b"must not be direct");
         let (_control, relay) = server.associate(None).await;
@@ -397,8 +408,8 @@ async fn udp_rejects_control_bytes_coalesced_with_success_before_first_send() {
     timeout(DEADLINE, async {
         let server = Mixed::start(30).await;
         let upstream = TcpListener::bind(LOCAL).await.unwrap();
-        let data = UdpSocket::bind(LOCAL).await.unwrap();
-        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let data = server.target().await;
+        let echo = server.target().await;
         let client = UdpSocket::bind(LOCAL).await.unwrap();
         route_proxy(&server, node(&upstream));
         let (_control, relay) = server.associate(None).await;
@@ -428,7 +439,7 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
     timeout(DEADLINE, async {
         let server = Mixed::start(30).await;
         let client = UdpSocket::bind(LOCAL).await.unwrap();
-        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
         let port = echo.local_addr().unwrap().port();
         let (_control, relay) = server.associate(Some(&client)).await;
         let denied = RoutingRule {
@@ -469,7 +480,7 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
         client.send_to(&name, relay).await.unwrap();
         client.send_to(&mapped, relay).await.unwrap();
         // Wait for a protocol-level barrier after any asynchronous localhost lookup.
-        let marker = UdpSocket::bind(LOCAL).await.unwrap();
+        let marker = server.target().await;
         client
             .send_to(&frame(marker.local_addr().unwrap(), b"marker"), relay)
             .await

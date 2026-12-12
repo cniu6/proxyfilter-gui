@@ -1,4 +1,7 @@
 //! Select each UDP destination and node from one rules snapshot, before I/O.
+#[cfg(test)]
+mod tests;
+
 use super::wire::{Datagram, Target};
 use super::Session;
 use crate::EngineContext;
@@ -86,7 +89,14 @@ impl Policy {
         }
     }
 
-    pub fn block(&self, session: &Session, target: &Target, reason: &str, eval_ns: u64) {
+    pub fn block(
+        &self,
+        session: &Session,
+        target: &Target,
+        reason: &str,
+        eval_ns: u64,
+        action: &RuleAction,
+    ) {
         let mut record = self.record(session, target);
         record.rule_name = match reason {
             "self-listen-port-loop" => "UDP 本机端口环回",
@@ -98,12 +108,19 @@ impl Policy {
         }
         .to_owned();
         record.action_label = RuleAction::Block.summary();
-        record.state = ConnectionState::Blocked;
+        // A direct destination denied by UDP, DNS or loop policy must follow
+        // the same privacy setting as an established or failed direct flow.
         session
             .published
             .ctx
             .telemetry
-            .record_connection(record, eval_ns);
+            .begin_flow(
+                record,
+                eval_ns,
+                action,
+                self.protection.handle_direct_connections,
+            )
+            .block();
     }
 
     fn rejects(&self, port: u16, proxied: bool) -> bool {
@@ -195,7 +212,7 @@ impl Route {
             protocol: TransportProtocol::Udp,
         });
         let blocked = |reason: &str| {
-            policy.block(session, target, reason, outcome.eval_ns);
+            policy.block(session, target, reason, outcome.eval_ns, &outcome.action);
             None
         };
         if let Some(reason) = session.loop_check(&target.host, target.port) {
