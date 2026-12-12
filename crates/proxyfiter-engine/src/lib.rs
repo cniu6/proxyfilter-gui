@@ -21,8 +21,10 @@ use std::sync::Arc;
 
 pub use loop_guard::{LoopCheckDecision, LoopGuard, OutboundFiveTuple};
 pub use nic::list_system_interfaces;
-pub use platform::{PlatformCapabilities, PlatformHooks, current_platform};
-pub use process::{RunningProcessInfo, current_process_rss_kb, list_running_processes};
+pub use platform::{current_platform, PlatformCapabilities, PlatformHooks};
+pub use process::{
+    current_process_rss_kb, list_running_processes, lookup_tcp_peer, RunningProcessInfo,
+};
 pub use registry::{EngineDescriptor, EngineRegistry};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +64,11 @@ pub trait TrafficEngine: Send + Sync {
     fn stage(&self) -> ImplementationStage;
     fn capabilities(&self) -> EngineCapabilities;
     fn status(&self) -> EngineStatus;
+    /// Reserve resources without accepting traffic. `stop()` also releases a reservation.
+    /// Engines without resources to reserve can retain the default no-op.
+    fn prepare(&self, _ctx: Arc<EngineContext>) -> Result<()> {
+        Ok(())
+    }
     fn start(&self, ctx: Arc<EngineContext>) -> Result<()>;
     fn stop(&self) -> Result<()>;
     fn on_rules_reloaded(&self, _rule_version: u64) -> Result<()> {
