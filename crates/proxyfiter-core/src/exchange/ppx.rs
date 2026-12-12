@@ -82,6 +82,23 @@ fn selectors(elem: Node<'_, '_>, tag: &str) -> Result<Vec<String>> {
         .collect()
 }
 
+// PPX supports ranges like 192.0.2.1-192.0.2.15. The same text also passes
+// DNS label validation. Never interpret an unsupported address as a domain.
+fn check_domain(target: &str) -> Result<()> {
+    let numeric = target.split(['.', '-']).all(|part| {
+        part.bytes().all(|b| b.is_ascii_digit())
+            || part
+                .strip_prefix("0x")
+                .or_else(|| part.strip_prefix("0X"))
+                .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
+    });
+    ensure!(
+        !numeric,
+        "PPX 不支持地址范围、非标准数字地址或纯数字域名，请明确使用 IP 或 CIDR"
+    );
+    Ok(())
+}
+
 fn targets(rule: &mut RoutingRule, items: Vec<String>) -> Result<()> {
     let all: HashSet<_> = items.iter().map(String::as_str).collect();
     for t in &items {
@@ -96,12 +113,14 @@ fn targets(rule: &mut RoutingRule, items: Vec<String>) -> Result<()> {
                 all.contains(suffix),
                 "PPX 通配域名必须同时列出根域名，否则无法无损转换"
             );
+            check_domain(suffix)?;
             rule.domains.push(format!(".{suffix}"));
         } else {
             ensure!(
                 !t.starts_with('.') && !t.contains(['*', '?']),
                 "不支持此 PPX 域名通配方式"
             );
+            check_domain(t)?;
             if !all.contains(format!("*.{t}").as_str()) {
                 rule.domains.push(t.clone());
             }

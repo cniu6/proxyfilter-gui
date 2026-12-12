@@ -75,13 +75,12 @@ fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> 
             .or_else(|| domain.strip_prefix('.'))
         {
             // PPX wildcard alone excludes the apex, so include both alternatives.
+            super::check_domain(suffix)?;
             targets.push(suffix.to_string());
             targets.push(format!("*.{suffix}"));
         } else {
-            ensure!(
-                !domain.contains('*') && domain.parse::<std::net::IpAddr>().is_err(),
-                "PPX 无法表示域名关键字或数字地址域名"
-            );
+            super::check_domain(domain)?;
+            ensure!(!domain.contains('*'), "PPX 子集无法表示域名关键字");
             targets.push(domain.clone());
         }
     }
