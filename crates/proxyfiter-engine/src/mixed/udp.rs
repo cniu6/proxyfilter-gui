@@ -7,6 +7,7 @@ mod wire;
 use super::{socks, ClientProcess};
 use crate::EngineContext;
 use anyhow::{ensure, Result};
+use arc_swap::ArcSwap;
 use outbound::{next_reply, Flow};
 use policy::{Policy, Route};
 use std::net::{IpAddr, SocketAddr};
@@ -24,6 +25,7 @@ const BUF_SIZE: usize = 65_536;
 static ASSOCIATIONS: Semaphore = Semaphore::const_new(64);
 
 struct Session {
+    active: Arc<ArcSwap<EngineContext>>,
     ctx: Arc<EngineContext>,
     process: ClientProcess,
     listener: SocketAddr,
@@ -37,7 +39,7 @@ pub(super) async fn associate(
     mut control: TcpStream,
     source_host: String,
     source_port: u16,
-    ctx: Arc<EngineContext>,
+    active: Arc<ArcSwap<EngineContext>>,
     process: ClientProcess,
 ) -> Result<()> {
     let listener = control.local_addr()?;
@@ -57,7 +59,8 @@ pub(super) async fn associate(
     };
     let relay = socket.local_addr()?;
     let mut session = Session {
-        ctx,
+        ctx: active.load_full(),
+        active,
         process,
         listener,
         relay,
@@ -82,6 +85,10 @@ async fn reject(control: &mut TcpStream, status: u8) -> Result<()> {
 }
 
 impl Session {
+    fn current(&self, policy: &Policy) -> bool {
+        Arc::ptr_eq(&self.ctx, &self.active.load()) && policy.current(&self.ctx)
+    }
+
     async fn run(&mut self, socket: UdpSocket) -> Result<()> {
         let mut policy = Policy::load(&self.ctx);
         let mut deadline = Instant::now() + policy.idle();
@@ -102,7 +109,7 @@ impl Session {
                     // Keep a busy socket from starving later entries.
                     let flow = flows.remove(index);
                     match read {
-                        Ok(Some(size)) if policy.current(&self.ctx) => {
+                        Ok(Some(size)) if self.current(&policy) => {
                             if let Err(error) = flow.respond(&socket, self.client, &reply[..size]).await {
                                 tracing::debug!(%error, "UDP response failed");
                                 flow.fail();
@@ -123,8 +130,9 @@ impl Session {
                     let raw = &incoming[..n];
                     let Some(frame) = Datagram::parse(raw) else { continue };
                     self.client.set_port(src.port());
-                    if !policy.current(&self.ctx) {
+                    if !self.current(&policy) {
                         flows.clear();
+                        self.ctx = self.active.load_full();
                         policy = Policy::load(&self.ctx);
                     }
                     let limit = deadline.min(Instant::now() + IO_TIMEOUT);
@@ -166,7 +174,7 @@ impl Session {
             Flow::open(self, policy, target, route).await?
         };
         // Never send an older route's pending packet after a configuration swap.
-        if !policy.current(&self.ctx) {
+        if !self.current(policy) {
             return Ok(false);
         }
         if let Err(e) = flow.send(raw, frame.payload).await {
