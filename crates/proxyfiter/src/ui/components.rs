@@ -143,25 +143,39 @@ where
         .child(Switch::new(id).checked(checked).on_change(on_change))
 }
 
+// The stock success chip pairs two similar greens in dark mode. Retain the
+// theme's normal text contrast and use a light tint plus a border for state.
+fn status_tag(text: &'static str, accent: Hsla, cx: &App) -> Tag {
+    Tag::custom(
+        accent.opacity(0.14),
+        cx.theme().foreground,
+        accent.opacity(0.60),
+    )
+    .small()
+    .child(text)
+}
+
 /// Honest implementation-stage pill for engines and platform hooks.
-pub fn stage_tag(stage: ImplementationStage) -> Tag {
-    match stage {
-        ImplementationStage::Real => Tag::success().small().child(stage.label()),
-        ImplementationStage::Experimental => Tag::info().small().outline().child(stage.label()),
-        ImplementationStage::PreRegisteredStub => {
-            Tag::warning().small().outline().child(stage.label())
-        }
-    }
+pub fn stage_tag(stage: ImplementationStage, cx: &App) -> Tag {
+    let theme = cx.theme();
+    let accent = match stage {
+        ImplementationStage::Real => theme.success,
+        ImplementationStage::Experimental => theme.info,
+        ImplementationStage::PreRegisteredStub => theme.warning,
+    };
+    status_tag(stage.label(), accent, cx)
 }
 
 /// Honest runtime status pill for the active engine.
-pub fn engine_status_tag(status: EngineStatus) -> Tag {
-    match status {
-        EngineStatus::Running => Tag::success().small().child("运行中"),
-        EngineStatus::StubReady => Tag::warning().small().child("未实现"),
-        EngineStatus::Degraded => Tag::danger().small().child("异常"),
-        EngineStatus::Stopped => Tag::secondary().small().child("已停止"),
-    }
+pub fn engine_status_tag(status: EngineStatus, cx: &App) -> Tag {
+    let theme = cx.theme();
+    let (label, accent) = match status {
+        EngineStatus::Running => ("运行中", theme.success),
+        EngineStatus::StubReady => ("未实现", theme.warning),
+        EngineStatus::Degraded => ("异常", theme.danger),
+        EngineStatus::Stopped => ("已停止", theme.muted_foreground),
+    };
+    status_tag(label, accent, cx)
 }
 
 /// Monospace-style recessed preview / log container.

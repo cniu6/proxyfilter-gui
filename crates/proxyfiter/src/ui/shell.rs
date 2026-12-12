@@ -81,11 +81,14 @@ impl ProxyFiterApp {
             .border_r_1()
             .border_color(theme.sidebar_border)
             .child(
-                div()
-                    .px_2()
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .px_1()
                     .py_1()
                     .font_bold()
                     .text_color(theme.sidebar_foreground)
+                    .child(IconName::Network)
                     .child("ProxyFiter"),
             )
             .child(
@@ -169,7 +172,7 @@ impl ProxyFiterApp {
                             .gap_2()
                             .items_center()
                             .when(!self.compact, |this| this.child(hint(mode, cx)))
-                            .child(engine_status_tag(status))
+                            .child(engine_status_tag(status, cx))
                             .child(
                                 Button::new("listener-page")
                                     .small()

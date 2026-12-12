@@ -210,7 +210,7 @@ fn reserved(app: &ProxyFiterApp, login: bool, cx: &Context<ProxyFiterApp>) -> Di
         .child(section_header(
             "系统集成与预留功能",
             "此版本不写入系统启动项、系统代理或路由表。",
-            Some(stage_tag(app.core.platform.stage()).into_any_element()),
+            Some(stage_tag(app.core.platform.stage(), cx).into_any_element()),
             cx,
         ))
         .child(toggle(

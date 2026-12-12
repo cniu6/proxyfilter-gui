@@ -34,7 +34,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                             .items_center()
                             .flex_wrap()
                             .child(div().text_sm().child(desc.name))
-                            .child(stage_tag(desc.stage))
+                            .child(stage_tag(desc.stage, cx))
                             .when(active == mode, |row| row.child(hint("当前选择", cx))),
                     )
                     .child(hint(desc.capabilities.notes.clone(), cx)),

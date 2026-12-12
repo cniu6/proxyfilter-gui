@@ -21,9 +21,28 @@ pub fn format_bps(bytes_per_second: u64) -> String {
     format!("{}/s", format_bytes(bytes_per_second))
 }
 
+/// Display rule evaluation time at an appropriate SI scale. An empty sample
+/// has no duration to display and is identified by the caller.
+pub fn format_duration_ns(ns: u64) -> String {
+    match ns {
+        0..=999 => format!("{ns} ns"),
+        1_000..=999_999 => format!("{:.2} µs", ns as f64 / 1_000.),
+        _ => format!("{:.2} ms", ns as f64 / 1_000_000.),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rule_time_uses_decimal_thresholds() {
+        assert_eq!(format_duration_ns(999), "999 ns");
+        assert_eq!(format_duration_ns(1_000), "1.00 µs");
+        assert_eq!(format_duration_ns(107_200), "107.20 µs");
+        assert_eq!(format_duration_ns(1_000_000), "1.00 ms");
+        assert_eq!(format_duration_ns(1_250_000), "1.25 ms");
+    }
 
     #[test]
     fn payload_units_match_the_chart_scale() {

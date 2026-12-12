@@ -1,7 +1,7 @@
 //! Session rates and cumulative payload totals have different time ranges.
 mod usage;
 
-use crate::format::{format_bps, format_bytes};
+use crate::format::{format_bps, format_bytes, format_duration_ns};
 use crate::ui::components::{card, hint, kpi_card, section_header};
 use crate::ui::tokens::{CHART_HEIGHT, RIGHT_RANK_WIDTH};
 use crate::ui::{NavTab, ProxyFiterApp};
@@ -162,7 +162,7 @@ fn diagnostics(snap: &TelemetrySnapshot, cx: &App) -> Div {
     };
     let latency = match snap.avg_rule_eval_ns {
         0 => "暂无数据".to_owned(),
-        ns => format!("{ns} ns"),
+        ns => format_duration_ns(ns),
     };
     h_flex()
         .flex_wrap()
