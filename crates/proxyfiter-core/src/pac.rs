@@ -4,10 +4,7 @@
 use anyhow::{ensure, Context, Result};
 use std::net::SocketAddr;
 
-/// Render a static PAC pointing exclusively to the local Mixed listener.
-/// The caller verifies that Mixed is running. This pure function validates its
-/// endpoint, without opening a socket or resolving any configured hostname.
-pub fn local_pac(addr: &str) -> Result<String> {
+fn local_socket(addr: &str) -> Result<SocketAddr> {
     // Match the listener's literal localhost alias. Only format a parsed
     // SocketAddr into JavaScript so that user-supplied source cannot escape.
     let socket: SocketAddr = if let Some(port) = addr.strip_prefix("localhost:") {
@@ -20,6 +17,20 @@ pub fn local_pac(addr: &str) -> Result<String> {
         socket.ip().is_loopback() && socket.port() != 0 && !addr.contains('%'),
         "PAC 仅支持本机回环地址和非零端口"
     );
+    Ok(socket)
+}
+
+/// Format the numeric URL for a running manual PAC listener, including the
+/// port and IPv6 brackets required by its Host check. Does not enable PAC.
+pub fn local_pac_url(addr: &str) -> Result<String> {
+    Ok(format!("http://{}/proxy.pac", local_socket(addr)?))
+}
+
+/// Render a static PAC pointing exclusively to the local Mixed listener.
+/// The caller verifies that the listener is running. Does not open a socket
+/// or resolve any configured hostname.
+pub fn local_pac(addr: &str) -> Result<String> {
+    let socket = local_socket(addr)?;
     Ok(format!(
         "function FindProxyForURL(url, host) {{\n  return \"SOCKS5 {socket}\";\n}}\n"
     ))
@@ -38,6 +49,10 @@ mod tests {
             ("[::1]:7890", "[::1]:7890"),
             ("[0:0:0:0:0:0:0:1]:53", "[::1]:53"),
         ] {
+            assert_eq!(
+                local_pac_url(addr).unwrap(),
+                format!("http://{expected}/proxy.pac")
+            );
             let text = local_pac(addr).unwrap();
             assert_eq!(
                 text,
@@ -70,6 +85,7 @@ mod tests {
             "localhost.example:80",
         ] {
             assert!(local_pac(addr).is_err(), "accepted {addr}");
+            assert!(local_pac_url(addr).is_err(), "accepted {addr}");
         }
     }
 
@@ -83,6 +99,7 @@ mod tests {
             "localhost:80\0",
             "localhost:80\n",
         ] {
+            assert!(local_pac_url(addr).is_err());
             let error = local_pac(addr).unwrap_err();
             assert!(!format!("{error:#}").contains(addr));
             assert!(!format!("{error:#}").contains("secret"));
