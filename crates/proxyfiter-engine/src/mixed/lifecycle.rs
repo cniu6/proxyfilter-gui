@@ -123,9 +123,14 @@ impl TrafficEngine for MixedInboundEngine {
     }
     fn capabilities(&self) -> EngineCapabilities {
         EngineCapabilities {
-            tcp: true, udp: false, process_attribution: cfg!(windows), anti_cheat_safe: false,
-            zero_drop_on_exit: false, requires_admin: false, requires_driver: false,
-            notes: "仅限回环地址、客户端显式配置；HTTP CONNECT / SOCKS5 TCP。上游仅支持无认证 HTTP CONNECT 和 SOCKS5。Windows 按 TCP 对端尽力识别应用；不会接管系统流量。".to_string(),
+            tcp: true,
+            udp: true,
+            process_attribution: cfg!(windows),
+            anti_cheat_safe: false,
+            zero_drop_on_exit: false,
+            requires_admin: false,
+            requires_driver: false,
+            notes: "仅限回环地址、客户端显式配置；HTTP CONNECT / SOCKS5 TCP、SOCKS5 UDP ASSOCIATE。上游仅支持无认证 HTTP CONNECT（TCP）和 SOCKS5。Windows 按 TCP 对端尽力识别应用；不会接管系统流量。".to_string(),
         }
     }
     fn status(&self) -> EngineStatus {
@@ -151,19 +156,20 @@ impl TrafficEngine for MixedInboundEngine {
     fn start(&self, ctx: Arc<EngineContext>) -> Result<()> {
         let address = listen_address(&ctx.mixed_listen_addr)?;
         let mut state = self.lifecycle.lock();
-        let listener = match &*state {
-            Lifecycle::Running { .. } => bail!("Mixed engine is already running"),
+        if let Lifecycle::Reserved { requested, .. } = &*state {
+            ensure!(
+                *requested == address,
+                "Mixed reserved address differs from requested address"
+            );
+        }
+        ensure!(
+            !matches!(*state, Lifecycle::Running { .. }),
+            "Mixed engine is already running"
+        );
+        let listener = match std::mem::take(&mut *state) {
             Lifecycle::Stopped => bind(address)?,
-            Lifecycle::Reserved {
-                requested,
-                listener,
-            } => {
-                ensure!(
-                    *requested == address,
-                    "Mixed reserved address differs from requested address"
-                );
-                listener.try_clone()?
-            }
+            Lifecycle::Reserved { listener, .. } => listener,
+            Lifecycle::Running { .. } => unreachable!(),
         };
         *state = start_worker(listener, ctx)?;
         Ok(())

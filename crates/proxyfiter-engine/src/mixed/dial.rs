@@ -4,8 +4,8 @@ use super::{http, socks, Blocked, Endpoint};
 use crate::{nic::bind_tcp_interface, LoopGuard, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfiter_core::{
-    AdvancedProtectionConfig, DnsAndLeakConfig, FakeIpPool, Ipv6LeakPolicy, ProxyNode,
-    ProxyProtocol, RuleAction, TransportProtocol,
+    AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, FakeIpPool, FlowQuery,
+    Ipv6LeakPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol,
 };
 use std::net::{IpAddr, SocketAddr};
 use tokio::io::BufReader;
@@ -13,6 +13,9 @@ use tokio::net::{lookup_host, TcpSocket, TcpStream};
 
 pub(super) struct Dial<'a> {
     pub target: &'a Endpoint,
+    pub query: &'a FlowQuery<'a>,
+    pub action: &'a RuleAction,
+    pub rules: &'a CompiledRuleSnapshot,
     pub listener: SocketAddr,
     pub guard: &'a LoopGuard,
     pub protection: &'a AdvancedProtectionConfig,
@@ -20,11 +23,7 @@ pub(super) struct Dial<'a> {
 }
 
 impl Dial<'_> {
-    pub(super) async fn connect(
-        &self,
-        action: &RuleAction,
-        node: Option<&ProxyNode>,
-    ) -> Result<BufReader<TcpStream>> {
+    pub(super) async fn connect(&self, node: Option<&ProxyNode>) -> Result<BufReader<TcpStream>> {
         let target = self.target;
         Blocked::check(self.guard.check_connection_loop(
             &target.host,
@@ -38,7 +37,7 @@ impl Dial<'_> {
         {
             return Err(Blocked("not a unicast destination").into());
         }
-        match action {
+        match self.action {
             RuleAction::Block => Err(Blocked("blocked by rule").into()),
             RuleAction::Direct => self.dial(target, None, false).await,
             RuleAction::DirectNic(id) => self.dial(target, Some(id), false).await,
@@ -92,6 +91,7 @@ impl Dial<'_> {
     ) -> Result<BufReader<TcpStream>> {
         let resolved = lookup_host((hop.host.as_str(), hop.port)).await?;
         let mut last_error = None;
+        let mut policy_denied = false;
         for address in resolved.take(16) {
             let ip = address.ip().to_canonical();
             if proxy {
@@ -101,7 +101,8 @@ impl Dial<'_> {
                     && self.protection.dns_ip_leak_protection
                     && self.dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
                 {
-                    return Err(Blocked("IPv6 over IPv4 proxy is disabled").into());
+                    policy_denied = true;
+                    continue;
                 }
             } else {
                 Blocked::check(self.guard.check_listener_loop(
@@ -109,6 +110,18 @@ impl Dial<'_> {
                     address.port(),
                     self.listener,
                 ))?;
+                // A domain-only decision cannot pre-authorize every DNS answer.
+                // Keep domain and app metadata; preview never increments rule hits.
+                if self.query.dst_ip.is_none() {
+                    let candidate = FlowQuery {
+                        dst_ip: Some(ip),
+                        ..self.query.clone()
+                    };
+                    if self.rules.preview(&candidate).action != *self.action {
+                        policy_denied = true;
+                        continue;
+                    }
+                }
             }
             if ip.is_unspecified()
                 || (self.dns.bypass_lan_multicast && FakeIpPool::is_multicast_or_link_local(ip))
@@ -134,6 +147,9 @@ impl Dial<'_> {
                 }
                 Err(error) => last_error = Some(error),
             }
+        }
+        if policy_denied && last_error.is_none() {
+            return Err(Blocked("resolved addresses incompatible with selected route").into());
         }
         Err(last_error.context("no addresses for selected hop")?.into())
     }

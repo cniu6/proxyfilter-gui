@@ -3,10 +3,12 @@
 use super::dial::Dial;
 use super::protocol::Reply;
 use super::{next_connection_id, Blocked, ClientProcess, Request, Session, UPSTREAM_HANDSHAKE};
+use crate::LoopGuard;
 use anyhow::{Context, Result};
 use proxyfiter_core::telemetry::FlowGuard;
 use proxyfiter_core::{
-    ConnectionRecord, ConnectionState, EngineMode, FlowQuery, RuleAction, TransportProtocol,
+    AdvancedProtectionConfig, ConnectionRecord, ConnectionState, EngineMode, FlowQuery, RuleAction,
+    TransportProtocol,
 };
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -23,20 +25,19 @@ impl Session {
     ) -> Result<()> {
         let Request { command, target } = request;
         let dst_ip = target.host.parse::<IpAddr>().ok();
-        let outcome = self.rules.evaluate(&FlowQuery {
+        let query = FlowQuery {
             process_name: &process.name,
             process_path: &process.path,
             dst_domain: dst_ip.is_none().then_some(target.host.as_str()),
             dst_ip,
             dst_port: target.port,
             protocol: TransportProtocol::Tcp,
-        });
+        };
+        let outcome = self.rules.evaluate(&query);
         let node = match &outcome.action {
             RuleAction::Proxy(id) => self.rules.lookup_proxy(id),
             _ => None,
         };
-        // A long-lived tunnel must not keep a full retired rule table alive.
-        drop(self.rules);
         let nic = match &outcome.action {
             RuleAction::DirectNic(id) => Some(id.clone()),
             _ => node.as_ref().and_then(|n| n.bind_nic_id.clone()),
@@ -53,9 +54,9 @@ impl Session {
             process_name: if process.name.is_empty() {
                 "mixed-client".into()
             } else {
-                process.name
+                process.name.clone()
             },
-            process_path: process.path,
+            process_path: process.path.clone(),
             protocol: TransportProtocol::Tcp,
             is_ipv6: dst_ip.is_some_and(|ip| ip.is_ipv6()),
             src_addr: self.peer.to_string(),
@@ -80,18 +81,20 @@ impl Session {
         );
         let dial = Dial {
             target: &target,
+            query: &query,
+            action: &outcome.action,
+            rules: &self.rules,
             listener: self.listener,
             guard: &self.loop_guard,
             protection: &self.protection,
             dns: &self.dns,
         };
         let start = Instant::now();
-        let result = timeout(
-            UPSTREAM_HANDSHAKE,
-            dial.connect(&outcome.action, node.as_ref()),
-        )
-        .await
-        .unwrap_or_else(|err| Err(err.into()));
+        let result = timeout(UPSTREAM_HANDSHAKE, dial.connect(node.as_ref()))
+            .await
+            .unwrap_or_else(|err| Err(err.into()));
+        // Long-lived tunnels must not retain retired rule tables.
+        drop(self.rules);
         let upstream = match result {
             Ok(stream) => stream,
             Err(error) => {
@@ -126,7 +129,7 @@ impl Session {
                 upstream_out,
                 &flow,
                 true,
-                check_dns.then_some((&dial, node.is_some()))
+                check_dns.then_some((&self.loop_guard, &self.protection, node.is_some()))
             ),
             pump(upstream_in, client_out, &flow, false, None),
         );
@@ -152,11 +155,11 @@ async fn pump(
     mut output: impl AsyncWrite + Unpin,
     flow: &FlowGuard,
     upload: bool,
-    dns: Option<(&Dial<'_>, bool)>,
+    dns: Option<(&LoopGuard, &AdvancedProtectionConfig, bool)>,
 ) -> Result<()> {
     let mut buf = vec![0; 16 * 1024];
     loop {
-        let n = if let Some((policy, proxied)) = dns {
+        let n = if let Some((guard, protection, proxied)) = dns {
             if input.read(&mut buf[..1]).await? == 0 {
                 break;
             }
@@ -172,11 +175,7 @@ async fn pump(
             })
             .await
             .context("incomplete TCP DNS frame")??;
-            Blocked::check(policy.guard.check_dns_query(
-                &buf[2..frame],
-                proxied,
-                policy.protection,
-            ))?;
+            Blocked::check(guard.check_dns_query(&buf[2..frame], proxied, protection))?;
             frame
         } else {
             input.read(&mut buf).await?
