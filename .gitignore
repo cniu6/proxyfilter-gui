@@ -15,8 +15,13 @@
 # Logs & runtime local state
 *.log
 /exports/
+/ProxyFiterGUI/
 config.toml
+config.toml.*
 usage_ledger.json
+usage_ledger.json.*
+# Keep Cargo's project configuration visible to Git.
+!**/.cargo/config.toml
 
 # OS & Editor files
 .DS_Store
