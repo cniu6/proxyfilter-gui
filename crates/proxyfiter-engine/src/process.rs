@@ -24,7 +24,7 @@ const KNOWN_PROXY_CORES: &[&str] = &[
     "dnscrypt-proxy.exe",
 ];
 
-/// Read current process WorkingSet memory in KB (matches Task Manager memory column).
+/// Current Windows working set in KiB, or zero if unavailable.
 pub fn current_process_rss_kb() -> u64 {
     #[cfg(target_os = "windows")]
     {

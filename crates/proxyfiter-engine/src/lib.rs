@@ -23,7 +23,7 @@ pub use loop_guard::{LoopCheckDecision, LoopGuard, OutboundFiveTuple};
 pub use nic::{
     bind_tcp_interface, bind_udp_interface, list_system_interfaces, try_list_system_interfaces,
 };
-pub use platform::{current_platform, PlatformCapabilities, PlatformHooks};
+pub use platform::{current_platform, PlatformCapabilities, PlatformHooks, PlatformState};
 pub use process::{
     current_process_rss_kb, list_running_processes, lookup_tcp_peer, RunningProcessInfo,
 };
