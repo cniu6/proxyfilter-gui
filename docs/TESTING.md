@@ -4,16 +4,16 @@
 
 以下是复现步骤和验收条件。未执行的测试应标为未测，不能用静态审查代替实际运行。
 
-## GitHub Actions：只能手动运行
+## 手动运行 GitHub Actions
 
-[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFiterGUI → Run workflow**，选择分支和必填的 `mode`：
+[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFiterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
 
 | 模式 | 检查 | 下载内容 |
 | --- | --- | --- |
-| `test`（默认） | Ubuntu、macOS、Windows 的无窗口测试和引擎特性检查；Windows 桌面格式、Clippy、工作区测试 | 不打包，无制品 |
-| `build` | 先执行相同检查；全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfiter-windows-x64-release`，解压后只有 `proxyfiter.exe` |
+| `test`（默认） | Ubuntu、macOS、Windows 的无窗口测试和引擎特性检查。Windows 桌面格式、Clippy、工作区测试 | 不打包，无制品 |
+| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfiter-windows-x64-release`，解压后只有 `proxyfiter.exe` |
 
-仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径；静态检查不代表远程运行已成功。
+仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
 
 ## 本地命令
 
@@ -25,7 +25,7 @@ rustc -Vv
 cargo -V
 git rev-parse HEAD
 
-# 无窗口测试；Linux、macOS 也执行这一组
+# 无窗口测试。Linux、macOS 也执行这一组
 cargo test --locked --workspace --no-default-features
 cargo check --locked -p proxyfiter-engine --no-default-features
 cargo check --locked -p proxyfiter-engine --all-targets --all-features
@@ -40,9 +40,24 @@ cargo build --locked --release -p proxyfiter --bin proxyfiter
 
 局部修改可先执行 `cargo test --locked -p proxyfiter-core -p proxyfiter-engine`。`--all-features` 只做编译检查，不安装或启动驱动。`--no-default-features` 省去 GPUI 编译，不等于已验证各平台的桌面窗口。
 
+[TCP 集成测试](../crates/proxyfiter-engine/tests/mixed_tcp.rs)和 [UDP 集成测试](../crates/proxyfiter-engine/tests/udp_associate.rs)使用本地回环端点。可单独执行 `cargo test --locked -p proxyfiter-engine --test mixed_tcp --test udp_associate`，检查握手、转发、DNS、防环、规则切换、用量与释放。测试不会验证真实公网代理的兼容性。
+
+## 规则预览与 100 毫秒目标
+
+```powershell
+# 内置示例应命中 Block 并显示 hits=unchanged，不需要代理、网络或本地配置
+cargo run --locked -p proxyfiter-core --example rule_preview
+# 自定义试算需要一份本地 TOML 或 JSON 配置，最后一个参数是已知目标 IP
+cargo run --locked -p proxyfiter-core --example rule_preview -- profile.toml editor.exe files.example.org 443 tcp 192.0.2.5
+# 输出微秒。有任一组 p99 超过 100 ms 则 --check 返回失败
+cargo run --locked --release -p proxyfiter-core --example rule_bench -- --check
+```
+
+[预览](../crates/proxyfiter-core/examples/rule_preview.rs)使用传入的进程名或路径。`-` 表示未知。协议可选 `tcp`、`udp`、`quic`。预览不查询 DNS，也不证明出口可用。[基准](../crates/proxyfiter-core/examples/rule_bench.rs)对 100、1,000、10,000 条规则分别测量。每组预热后各执行 100 次单动作修改和端口修改重建，再执行 2,000 次查询（80% 命中）。记录每组 p50、p95、p99、最大值和环境。单写后单读，不计输入复制、配置解析、磁盘、UI 或网络时间。测试结果不代表端到端延迟保证。
+
 ## 隔离运行
 
-用独立目录，勿复用个人配置。以下示例让系统选一个回环端口并在写入配置前释放。若端口随后被占用，程序应报错，换新目录和端口重试；不要终止占用者。测试默认动作设为 `Block`，不需要公网连接或修改系统网络。
+用独立目录，勿复用个人配置。以下示例让系统选一个回环端口并在写入配置前释放。若端口随后被占用，程序应报错，换新目录和端口重试。不要终止占用者。测试默认动作设为 `Block`，不需要公网连接或修改系统网络。
 
 ```powershell
 $exe = (Resolve-Path .\target\release\proxyfiter.exe).Path
@@ -57,10 +72,10 @@ mixed_listen_addr = "127.0.0.1:$port"
 default_action = "Block"
 "@ | Set-Content -LiteralPath (Join-Path $dir 'config.toml') -Encoding ascii
 $run = Start-Process -FilePath $exe -ArgumentList "--headless --data-dir `"$dir`" --run-for 3" -Wait -PassThru
-if ($run.ExitCode -ne 0) { throw "启动或退出失败：$($run.ExitCode)" }
+if ($run.ExitCode -ne 0) { throw "启动或退出失败，退出码为 $($run.ExitCode)" }
 ```
 
-桌面构建用 `--headless` 跳过窗口；`--run-for` 只适用于无窗口模式，接受 1–86400 整秒。正常退出后可用同一目录做桌面验收。不要让多个实例同时写入同一目录。
+桌面构建用 `--headless` 跳过窗口。`--run-for` 只适用于无窗口模式，接受 1–86400 整秒。正常退出后可用同一目录做桌面验收。不要让多个实例同时写入同一目录。
 
 ```powershell
 $app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThru
@@ -73,11 +88,11 @@ $app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThr
 
 | 需求 | 重点及判定 |
 | --- | --- |
-| R1、R3、R4 | 使用测试创建的回环端点。检查端口冲突、重复启停、分帧与合帧、上游拒绝、自连、重复 DNS、控制连接断开。被拒绝时目标不得收到有效负载 |
+| R1、R3、R4 | 检查端口冲突、重复启停、分帧与合帧、上游拒绝、自连、重复 DNS、UDP 控制连接断开。被拒绝时目标不得收到被拦截的有效负载 |
 | R2、R9 | 核对优先级、进程路径、域名标签边界与 CIDR。用新请求确认更新，不以旧连接或纯预览代替真实命中 |
-| R5 | Windows 先验证本地 PID/路径和回环套接字；双物理网卡的出口、断网与恢复需授权的独立测试环境 |
-| R6、R7 | 核对已知字节数与重启后账本。分别用旧版本、损坏文件、未知字段和冲突端口复测；保存失败不能替换正常配置 |
-| R8 | 检查窗口、浅深色、小尺寸、表单和错误提示，确认未启多个后台服务。记录系统版本、分辨率、显示缩放、负载和测量时点；工作集不是私有内存 |
+| R5 | Windows 先验证本地 PID/路径和回环套接字。双物理网卡的出口、断网与恢复需授权的独立测试环境 |
+| R6、R7 | 核对已知字节数与重启后账本。分别用旧版本、损坏文件、未知字段和冲突端口复测。检查失败启动和空闲退出不改写用量账本或备份。PPX 和 YAML 既测等价往返，也测拒绝不支持的语义 |
+| R8 | 检查窗口、浅深色、小尺寸、表单和错误提示，确认未启多个后台服务。记录系统版本、分辨率、显示缩放、负载和测量时点。工作集不是私有内存 |
 | R10 | 区分本地静态检查与手动远程结果。仅在有授权的 `build` 运行后核对下载内容 |
 
-记录格式：`提交号 | 系统与工具链 | 命令或手工场景 | 预期 | 实际 | 失败或未测原因`。测试日志和截图需脱敏。
+每次记录提交号、系统与工具链、命令或手工场景、预期、实际结果，以及失败或未测原因。测试日志和截图需脱敏。

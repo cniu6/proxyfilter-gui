@@ -8,7 +8,7 @@
 
 ## 新建页面
 
-1. 在[视图目录](../crates/proxyfiter/src/ui/views/)按任务拆页，由[窗口入口](../crates/proxyfiter/src/ui/mod.rs)管理导航和共享状态。表单、列表、对话框可继续拆为子模块。
+1. 在[视图目录](../crates/proxyfiter/src/ui/views/)按任务拆页，由[窗口外壳](../crates/proxyfiter/src/ui/shell.rs)管理导航和紧凑布局，[窗口入口](../crates/proxyfiter/src/ui/mod.rs)维护共享状态。表单、列表、对话框可继续拆为子模块。
 2. 先找[尺寸令牌](../crates/proxyfiter/src/ui/tokens.rs)和[公共组件](../crates/proxyfiter/src/ui/components.rs)。重复的圆角、侧栏宽度、图表尺寸、间距和行数限制应集中定义。新交互优先复用已有按钮、输入框、开关和标签。
 3. 卡片用 `card` / `subcard`，分组用 `section_header`，指标用 `kpi_card`，开关用 `setting_switch_row`。`stage_tag` 表示实现阶段，`engine_status_tag` 表示当前状态。两者不能互相代替。
 4. 使用[共享格式化函数](../crates/proxyfiter/src/format.rs)统一大小与速率。明确单位、采样时段和统计范围。空数据、未知与真实零值分别呈现；不能用虚构流量填图。

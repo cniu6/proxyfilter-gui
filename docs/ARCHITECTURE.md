@@ -1,57 +1,63 @@
-# 01 · ProxyFiterGUI 架构与非破坏性扩展设计
+# 单进程架构与状态管理
 
-> 返回总索引：[docs/INDEX.md](./INDEX.md) · 工程红线：[CLAUDE.md](../CLAUDE.md)
+[文档索引](INDEX.md) · [开发规范](../CLAUDE.md) · [引擎与分流](ENGINES_AND_ROUTING.md)
 
----
+## 从入口到转发
 
-## 1. 单进程统一架构
-
-为消除守护进程与前端分离带来的安装、IPC 调试与体验割裂，ProxyFiterGUI 采用与 Proxifier 相同的 **单进程集成模式 (`proxyfiter.exe`)**：
-
-```text
-+-------------------------------------------------------------------------+
-|                        proxyfiter.exe (单进程应用)                       |
-|                                                                         |
-|  [主线程: gpui-kit 0.8.1 + gpui-fast 原生 GPU 界面]                      |
-|   ├── ui/mod.rs        (侧边栏导航、顶栏控制、视图路由)                  |
-|   ├── ui/components.rs (共享卡片/开关/徽章/KPI/日志框组件)               |
-|   └── ui/views/*.rs    (8 个独立小视图：总览/规则/防护/节点/网卡/连接/引擎/导出) |
-|                              │ 同进程 Arc / ArcSwap 零拷贝共享           |
-|  [后台工作线程: UnifiedCore + Tokio Multi-Thread Runtime]                |
-|   ├── RuleEngine               (ArcSwap<CompiledRuleSnapshot> 纳秒匹配) |
-|   ├── LoopGuard + FakeIpPool   (自监听环回 / 爆发连接 / Xray DNS 防环)   |
-|   ├── TelemetryStore           (2048 环形流表 + 60s 桶 + 30s 异步落盘)   |
-|   ├── EngineRegistry           (8 大引擎插件注册表，支持运行时热切换)     |
-|   └── PlatformHooks            (Windows / macOS / Linux 跨平台预留)      |
-+-------------------------------------------------------------------------+
+```mermaid
+flowchart TD
+    UI["GPUI 窗口或无窗口入口"] --> Core["UnifiedCore 配置与生命周期"]
+    Core --> Store["PersistenceStore 配置与用量账本"]
+    Core --> Registry["EngineRegistry 工厂"]
+    Registry --> Mixed["Mixed 回环监听"]
+    Client["显式配置代理的客户端"] --> Mixed
+    Mixed --> Policy["规则快照与 LoopGuard"]
+    Policy --> Route["直连、指定接口、上游代理或阻断"]
+    Route --> Stats["TelemetryStore"]
+    Core --> Stats
+    Stats --> UI
 ```
 
-- 可选传入 `--headless` 参数跳过 GPUI 窗口初始化，直接作为纯命令行后台运行。
+| 工作区成员 | 负责的状态 | 重要入口 |
+| --- | --- | --- |
+| `proxyfiter-core` | 数据模型、规则、配置、统计 | [规则快照](../crates/proxyfiter-core/src/rules.rs) · [校验](../crates/proxyfiter-core/src/config/validate.rs) · [统计](../crates/proxyfiter-core/src/telemetry.rs) |
+| `proxyfiter-engine` | 监听器、会话和平台调用 | [引擎接口](../crates/proxyfiter-engine/src/lib.rs) · [Mixed 生命周期](../crates/proxyfiter-engine/src/mixed/lifecycle.rs) · [TCP](../crates/proxyfiter-engine/src/mixed/tcp.rs) · [UDP](../crates/proxyfiter-engine/src/mixed/udp.rs) |
+| `proxyfiter` | 单进程入口、运行时和窗口 | [启动](../crates/proxyfiter/src/main.rs) · [控制器](../crates/proxyfiter/src/core.rs) · [桌面导航](../crates/proxyfiter/src/ui/shell.rs) |
 
----
+桌面由 GPUI 管理窗口。Tokio 后台运行采样和节点探测，Mixed 独立工作线程管理监听器及会话，使停止时能等待端口释放。`--headless` 省去窗口。`--no-default-features` 构建时不包含 GPUI。两条路径均使用 `UnifiedCore`。
 
-## 2. 0.1s 极限响应与内存分级设计
+## 变更如何生效
 
-1. **热路径无锁读（`ArcSwap`）**：
-   - `RuleEngine`、`UnifiedCore::dns_cfg` 与 `UnifiedCore::protection` 均采用 `arc_swap::ArcSwap`。
-   - 数据包/连接评估只执行原子指针读取（`.load()`），无需等待 UI 锁或配置文件写盘锁。
-   - 规则编辑后后台重建索引并原子替换指针，实测单次热重载耗时在 **亚毫秒至数毫秒级**（远低于 0.1s 目标）。
-2. **高频内存统计 + 低频原子落盘**：
-   - **L1 原子计数**：`total_up`、`total_down`、`eval_ns_sum` 均使用 `AtomicU64`（`Ordering::Relaxed`）。
-   - **L2 有界环形流表**：`TelemetryStore` 仅在内存保存最近 `2048` 条连接与 `60` 个秒级吞吐桶，内存占用有严格上界。
-   - **L3 低频原子持久化**：配置修改与每 30 秒的累计用量账本（`config.toml`、`usage_ledger.json`）均通过写 `.tmp` 后 `rename` 原子落盘。
+1. **启动时**，[命令行](../crates/proxyfiter/src/core/cli.rs)先解析参数。控制器锁定数据目录，加载配置和用量账本，恢复累计量后再尝试监听。目录冲突或不可恢复的存储错误不会创建可编辑的替代配置。端口冲突时桌面可修改设置，无窗口模式报告失败。
+2. **准备变更时**，[配置应用](../crates/proxyfiter/src/core/lifecycle.rs)校验配置、引擎和节点引用，构造包含规则、DNS 与防护策略的候选上下文。运行中更换地址先预留新端口，保存失败则释放预留资源。用户主动停止后，编辑不会自行重启监听。
+3. **配置保存成功后**，同地址替换上下文，换址则启动新监听再停止旧监听。激活失败时尝试恢复旧监听与磁盘配置，回滚不把被拒绝的候选轮换为备份。恢复失败会报告诊断。异常断电时，磁盘保存与进程内切换仍有时间差。
+4. **转发时**，TCP 在接收连接时取快照，规则判定与节点查找使用同一版本。已建立的隧道不会因同端口规则更新而自动改道。UDP 在收到后续有效报文时检查上下文和策略版本，失效后丢弃旧目标缓存并重新选择。换址和停止会终止旧监听上的会话。
+5. **退出时**，停止转发、取消探测并结算用量后保存账本，再释放数据目录锁。强制结束进程可能丢失尚未写入的最近用量。
 
----
+[节点探测](../crates/proxyfiter/src/core/probes.rs)是用户触发的 DNS 与 TCP 建连检测，使用节点配置的接口。它不进行代理协议握手、UDP 验证或测速下载。运行时观测不随配置导出，节点端点或绑定改变后需要重测。
 
-## 3. 为后期更新包预留的非破坏性扩展机制
+## 配置与备份
 
-为确保后续新增内核驱动、新系统平台或新高级选项时**不破坏已有用户配置与业务代码**，核心架构设计了三重隔离：
+[默认数据目录](../crates/proxyfiter/src/core/cli.rs)先取环境变量 `LOCALAPPDATA`，未设置时取 `HOME`，两者都未设置时取当前目录，再追加 `ProxyFiterGUI`。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
 
-1. **插件式 `EngineRegistry`**（[registry.rs](../crates/proxyfiter-engine/src/registry.rs)）：
-   - 引擎创建与元数据展示统一通过 `EngineRegistry::with_defaults()` 与 `register(mode, factory)` 完成。
-   - 后续实现 `WinDivert`、`wintun` 或 `WFP Callout` 只需替换工厂闭包并把 `stage()` 升级为 `ImplementationStage::Real`，UI 与 `UnifiedCore` 无需改动。
-2. **跨平台 `PlatformHooks`**（[platform.rs](../crates/proxyfiter-engine/src/platform.rs)）：
-   - 将开机自启动、托盘能力、系统服务与系统代理路径统一抽象在 `PlatformHooks` trait 下，通过 `current_platform()` 按编译目标自动注入。
-3. **前向兼容的配置 Schema 与迁移器**（[config.rs](../crates/proxyfiter-core/src/config.rs)）：
-   - `AppConfig` 及所有子结构均声明 `#[serde(default)]`，并携带 `schema_version`（当前 `CURRENT_SCHEMA_VERSION = 2`）。
-   - 旧版 `v1` 配置文件加载时由 `AppConfig::migrate_if_needed()` 自动补全默认值并平顺升级，不会出现字段缺失反序列化失败。
+- `config.toml`（最多 8 MiB）保存运行设置，`usage_ledger.json`（最多 32 MiB）保存累计用量。两者均可能包含敏感元数据，如进程路径、节点标识和地址。使用个人可控目录，避免公开分享。
+- [原生格式](../crates/proxyfiter-core/src/config/native.rs)当前版本为 3。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
+- [持久化](../crates/proxyfiter-core/src/config/storage.rs)通过同目录临时文件替换，正常保存前把可用原件备份为同名 `.bak`。主文件缺失或语法损坏时尝试读取有效备份并提示。只有主文件和备份均不存在时才用初始值。恢复前先保留原件，以便复核。
+
+## 配置交换
+
+[导入导出](../crates/proxyfiter-core/src/exchange.rs)限制为 8 MiB。原生 TOML / JSON 替换完整配置，不包含用量账本。PPX 和 Clash YAML 只交换节点、按顺序排列的规则与默认动作。使用当前配置作为导入基准时，保留本机监听、引擎、防护、自启动和网卡偏好。现有节点和规则会被整体替换。交换后应重新检查应用、域名和默认动作。
+
+| 路由格式 | 支持的范围 | 不可等价表示的例子 |
+| --- | --- | --- |
+| [Proxifier PPX](../crates/proxyfiter-core/src/exchange/ppx.rs) | v102 的 `ProxyList` 和 `RuleList` 子集支持 SOCKS5 或 `HTTPS`（此处指 HTTP CONNECT）。最后一条规则必须启用且无筛选条件 | 代理链、认证、UDP 节点、IP 段的连字符写法、混合域名与 IP 的同一目标列表 |
+| [Clash / Mihomo YAML](../crates/proxyfiter-core/src/exchange/clash.rs) | 本机 `rule` 模式支持无认证 `http` / `socks5` 节点。每条选一种条件，包括进程名、域名、后缀、关键词、带 `no-resolve` 的 IPv4/IPv6 CIDR、目标端口或 TCP/UDP。以 `MATCH` 结束 | 监听与 TUN 设置、策略组、未知引用、禁用规则、多个字段同时要求匹配的复合条件 |
+
+自适应分组和指定接口等无法保真的动作请使用原生格式。转换成功只说明通过本项目的解析与校验，不能替代在目标客户端的导入和路由实测。
+
+## 统计口径与资源上限
+
+- [连接计量](../crates/proxyfiter-core/src/telemetry/flow.rs)按成功写出的 TCP 隧道字节及 UDP 有效载荷记账。应用、节点、出口是同一份流量的不同维度，不能相加。计量不等于系统网卡流量。连接数、速率和图表属于本次运行。
+- [采样](../crates/proxyfiter/src/core/usage.rs)每秒一次，按实际间隔计算速率。保留最多 60 个采样点，活动明细与终态事件各限 2,048 条。活动、结束、阻止和错误分别统计。界面读取的快照最多 2,048 条，优先显示活动连接。
+- [累计量](../crates/proxyfiter-core/src/telemetry/ledger.rs)约每 30 秒及正常退出时检查，有变化才写入。启动失败或空闲时不应覆盖现有账本和备份。应用优先按完整路径归类，旧的仅文件名记录单列。应用及节点各最多 512 个统计键。总数超限或标识长度超过 768 字节时归并到“其他”。旧账本中无法区分直连与代理的历史差额计入未分类，不回放为实时速率。
+- Mixed 同时管理的客户端任务最多 256 个。UDP 关联最多 64 个，每个最多缓存 16 个目标。UDP 默认空闲时间 180 秒，仅成功发出的客户端报文刷新空闲计时。容量、超时与[循环检测窗口](ADVANCED_PROTECTION.md)分别限制资源消耗。

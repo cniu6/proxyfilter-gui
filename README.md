@@ -1,47 +1,40 @@
 # ProxyFiterGUI
 
-> 基于 **Rust + `gpui-kit 0.8.1` (`gpui-fast`)** 构建的单进程、模块化、0.1s 规则热响应应用级分流与多网卡路由软件。  
-> 在同一套 `RuleEngine` + `LoopGuard` + `TelemetryStore` 核心下，集成可插拔 **8 大分流/网卡绑定注册表**，真正接入无限连接循环检测与防泄漏策略，并提供完整的配置导出与导入中心。
+用一个 Rust 桌面程序管理本机代理、应用分流和用量。Windows 的 `proxyfiter.exe` 集成中文 GPUI 窗口与 Tokio 转发服务，也支持无窗口运行。
 
----
+**首次启动默认监听 `127.0.0.1:17890`，没有预设节点或规则，未匹配的请求直连。** 只有主动接入该端口的客户端才受规则管理。需要限制未匹配流量时，先将默认动作改为阻断。程序不会自动更改系统代理、DNS、路由或启动项。
 
-## 最终技术选型（Rust & UI 库）
+## 快速开始
 
-- **UI 框架**：**`gpui-kit = "=0.8.1"`**（启用 `gpui-fast` + `component` + `assets`，Windows 原生 Direct3D 渲染，零 WebView / JS 运行时开销）
-- **运行架构**：**单进程统一可执行文件 `proxyfiter.exe`**（主线程 GPUI 窗口 + 后台 Tokio 多线程网络运行时，支持 `--headless`）
-- **核心引擎库**：`tokio` + `arc-swap`（无锁热重载）+ `dashmap` + `smoltcp` + `windows` (Win32 API)
-
-> 选型细节、设计令牌与组件库请参阅 [docs/UI_DESIGN_SYSTEM.md](./docs/UI_DESIGN_SYSTEM.md)；工程约束与开发规范请参阅 [CLAUDE.md](./CLAUDE.md)。
-
----
-
-## 核心能力与当前实装边界（诚实标注）
-
-- ✅ **已实装可用**：
-  - 单进程融合 (`proxyfiter.exe`) + 最小模块化 UI 组件库 + 默认纯真实流量视图
-  - `ArcSwap` 无锁规则热更新（进程 O(1) 索引、优先级升降、动作切换、运行进程一键建规则）
-  - `MixedInbound` 本地 HTTP CONNECT / SOCKS5 TCP 双向转发（已接入 `LoopGuard` 自环回/爆发连接阻断、IPv6 防泄漏拦截与 Proxifier 风格日志）
-  - Win32 真实网卡枚举 (`GetAdaptersAddresses`)、运行进程扫描 (`EnumProcesses`) 与进程 WorkingSet 内存实测 (`GetProcessMemoryInfo`)
-  - TOML / JSON / Proxifier `.ppx` / Clash `.yaml` 配置导出与剪贴板导入 + `schema_version` 非破坏性自动迁移
-- ⏳ **已预留注册表与跨平台抽象（待 Phase 2–5 接入驱动/内核数据面）**：
-  - `WinDivert` (ProxyBridge 路线)、`Tun` (`wintun + smoltcp`)、`WfpCalloutRedirect` (Proxifier v4 路线)、`WfpFirewall` (原生 BFE 防火墙)、`DirectNic` (不断链物理网卡直连)、`WinsockHook` (DLL 注入)、`SystemProxyPac` (WinINET 写表)、`PlatformHooks` (开机自启动 / 托盘 / 服务)
-
-完整文档导航请进入 **[docs/INDEX.md](./docs/INDEX.md)**。
-
----
-
-## 快速构建与验证
+Windows 需要 Rust stable（MSVC 工具链）、Visual Studio C++ 构建工具和 Windows SDK。进入仓库根目录后即可构建并启动桌面应用。
 
 ```powershell
-# 1. 全 Workspace 编译检查
-cargo check --workspace
-
-# 2. 运行核心与引擎单元测试 + Mixed 真实 HTTP CONNECT 转发与 LoopGuard 环回集成测试
-cargo test -p proxyfiter-core -p proxyfiter-engine
-
-# 3. Release 编译单进程应用（opt-level="s" + ThinLTO + strip）
-cargo build --release -p proxyfiter
-
-# 4. 启动界面（HTTP/SOCKS5 本地混合代理默认监听 127.0.0.1:17890）
+cargo build --locked --release -p proxyfiter --bin proxyfiter
 .\target\release\proxyfiter.exe
 ```
+
+1. 在 **监听引擎** 确认状态和端口。监听地址只允许回环 IP 或 `localhost` 和非零端口。入站不要求口令，本机其他进程也能访问。请在可信环境使用。
+2. 在 **代理节点** 添加无认证 SOCKS5 或 HTTP CONNECT 上游。**探测** 只测试到节点的 TCP 可达性。没有上游时也可使用直连或阻断规则。
+3. 在 **分流规则** 新建条件并选动作。用 **试算匹配** 验证已保存规则。Windows 下可通过 **网卡出口** 为本程序的新出站连接指定接口。
+4. 在目标应用中手动填写实际监听地址，选择 SOCKS5 或支持 CONNECT 的 HTTP 代理。普通明文 HTTP 转发不受支持。UDP 需要客户端使用 SOCKS5 UDP ASSOCIATE，并满足[防护策略](docs/ADVANCED_PROTECTION.md)。
+5. 在 **连接记录** 核对命中与出口，在 **流量总览** 查看实时和累计用量。停止监听或退出程序会结束中继连接。
+
+在 **配置管理** 选择格式，复制配置文本后点击 **读取剪贴板并预览**，核对摘要再确认。TOML、JSON 替换完整配置，PPX、Clash YAML 只交换[可转换的路由子集](docs/ARCHITECTURE.md)。导出内容可能含节点地址和进程路径，请妥善保存。
+
+Windows 默认数据目录为 `%LOCALAPPDATA%\ProxyFiterGUI`。同一目录只允许一个活动实例。`--data-dir` 指定独立目录，`--headless` 跳过窗口，`--run-for` 让无窗口实例在指定秒数后退出。示例及端口隔离方法见[构建与验收](docs/TESTING.md)。
+
+## 测试与手动打包
+
+```powershell
+cargo test --locked --workspace --no-default-features
+cargo test --locked --workspace
+cargo run --locked -p proxyfiter-core --example rule_preview
+```
+
+[GitHub Actions](.github/workflows/ci.yml) 仅手动运行。进入 **Actions → ProxyFiterGUI → Run workflow**，选择 `test`（默认，仅检查测试）或 `build`（全部检查通过后打包）。后者可在该次运行的 **Artifacts** 下载 `proxyfiter-windows-x64-release`，其中只有 `proxyfiter.exe`。推送、PR、标签均不触发，也不自动发布。
+
+## 文档
+
+- [文档索引](docs/INDEX.md) · [需求与分工](docs/REQUIREMENTS.md) · [路线图和已知限制](docs/ROADMAP_AND_ISSUES.md)
+- [引擎与规则](docs/ENGINES_AND_ROUTING.md) · [防护与 DNS 排查](docs/ADVANCED_PROTECTION.md) · [代理工具资料与用户反馈](docs/REFERENCES.md)
+- [单进程架构](docs/ARCHITECTURE.md) · [开发规范](CLAUDE.md) · [界面复用](docs/UI_DESIGN_SYSTEM.md) · [测试与性能目标](docs/TESTING.md)
