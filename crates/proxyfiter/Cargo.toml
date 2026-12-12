@@ -3,14 +3,22 @@ name = "proxyfiter"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["desktop"]
+desktop = ["dep:gpui-kit"]
 
 [dependencies]
 anyhow.workspace = true
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, optional = true }
 parking_lot.workspace = true
 arc-swap.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 proxyfiter-core = { path = "../proxyfiter-core" }
 proxyfiter-engine = { path = "../proxyfiter-engine" }
+
+[dev-dependencies]
+tempfile = "3"

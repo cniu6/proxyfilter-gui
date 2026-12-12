@@ -1,3 +1,6 @@
+pub(crate) mod cli;
+mod exit;
+
 use arc_swap::ArcSwap;
 use proxyfiter_core::{
     AdvancedProtectionConfig, AppConfig, DnsAndLeakConfig, EngineMode, FakeIpPool,
