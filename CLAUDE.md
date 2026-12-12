@@ -1,73 +1,31 @@
-# CLAUDE.md — ProxyFiterGUI 工程规范与开发约束
+# ProxyFiterGUI 开发规范
 
-> 本文件是所有开发者与 AI 代理在本仓库协作的硬性工程规则，旨在保持模块化、风格一致、非破坏性迭代与诚实可验证的代码质量。
+人和自动化代理均遵守本规范。先读[需求与分工](docs/REQUIREMENTS.md)、[架构](docs/ARCHITECTURE.md)与[验证方法](docs/TESTING.md)。用户可见的行为、限制和错误说明使用中文。修改已有功能时先补能复现问题的测试。
 
----
+## 保持边界，优先复用
 
-## 1. 最终技术选型（已锁定）
+采用 Rust 2021 工作区。Windows 默认产物为单进程 `proxyfiter.exe`，组合 Tokio 和 `gpui-kit = 0.8.1`（`gpui-fast`、`component`、`assets`）。升级先检查[工作区清单](Cargo.toml)和锁文件，说明兼容性与回退方案。
 
-- **核心语言与运行时**：Rust (`edition = "2021"`, `tokio` 多线程异步运行时 + `arc-swap` 无锁配置热更新 + `dashmap` + `smoltcp`)
-- **最终 UI / Rust 桌面库**：**`gpui-kit = "=0.8.1"`**（启用 `default-features = false, features = ["gpui-fast", "component", "assets"]`）
-  - 底层渲染：`gpui-fast`（Windows 下基于原生 Direct3D / DXGI，macOS Metal，Linux Vulkan/wgpu）
-  - 组件体系：`gpui-component` + `gpui-kit-assets`
-  - 选型原因：纯 Rust 原生 GPU 渲染，无需 JS/TS 桥接运行时（对比 `nsh.dev`）或浏览器 WebView 进程；锁定 `=0.8.1` 以确保本机 `rustc 1.99.0` 稳定编译通过。
-- **架构形态**：**单进程统一可执行文件 `proxyfiter.exe`**（主线程 GPUI 窗口 + 后台 Tokio 引擎运行时，支持 `--headless` 无头模式）。
+| 位置 | 职责 | 禁止事项 |
+| --- | --- | --- |
+| [核心](crates/proxyfiter-core/src/lib.rs) | 模型、规则、格式交换、持久化、计量 | 引用桌面框架、驱动，或在规则匹配中联网 |
+| [引擎](crates/proxyfiter-engine/src/lib.rs) | 监听与转发、防护、平台适配 | 引用 GPUI、硬编码备用出口、把预留项标成已运行 |
+| [运行时](crates/proxyfiter/src/core.rs) | 协调配置、生命周期、采样与恢复 | 绕过校验，或把写盘失败报告为保存成功 |
+| [桌面](crates/proxyfiter/src/ui/mod.rs) | 显示快照、维护编辑草稿、提交命令 | 直接写配置、操作系统、转发数据或阻塞渲染线程等待网络 |
 
----
+- 一个模块只负责一种变化。页面按功能拆分，单文件建议不超过 250 行。先查[设计规范](docs/UI_DESIGN_SYSTEM.md)，复用尺寸、组件、格式化和表单校验。公开类型、trait 和函数写简短文档注释，解释关键边界；行内注释说明原因。
+- 新引擎实现 `TrafficEngine`，由 [EngineRegistry](crates/proxyfiter-engine/src/registry.rs) 创建。按实际通路标注 `stage()` 和 `capabilities()`，补启动失败、停止、重复绑定及回环端到端测试。枚举、依赖和编译开关均不能证明数据面可用。
+- 操作系统能力放在[平台层](crates/proxyfiter-engine/src/platform.rs)，按目标条件编译。区分未知、不可用、已禁用和已启用。写入系统设置的功能必须有明确授权、撤销路径和独立验收。
 
-## 2. Crate 分层与模块边界
+## 不破坏用户配置与流量
 
-```text
-crates/
-├── proxyfiter-core/     # 纯领域模型、ArcSwap 规则引擎、FakeIP、高级防护 Schema、配置迁移与内存统计
-│                        # 禁止：引入任何 GUI 或操作系统驱动依赖
-├── proxyfiter-engine/   # TrafficEngine 抽象、EngineRegistry、PlatformHooks、LoopGuard、Win32 采集与各数据面后端
-│                        # 禁止：引入任何 GPUI/UI 依赖
-└── proxyfiter/          # 单进程入口 (main.rs)、UnifiedCore (core.rs) 与模块化 GPUI 界面 (ui/)
-                         # 禁止：把业务逻辑、包转发或底层 Win32 调用直接写进 ui/views/
-```
+1. 配置新增可选字段要有明确的兼容默认值。改变语义时更新版本和迁移逻辑，覆盖未标版本、历史版本、未来版本、损坏文件和备份恢复。拒绝不能安全解释的输入，禁止静默重置、覆盖原件或扩大匹配范围。
+2. 解析、校验、预览、确认和生效分离。预览、剪贴板、日志、测试样本及截图不得泄露用户凭据或真实个人配置。更换监听器前验证候选资源，失败时报告保留或恢复的状态。
+3. 规则与节点从同一快照读取；明确指定代理、阻断或接口的请求不能因错误改走默认直连。转发按成功写出的有效负载记账，避免重复累计。演示数据与真实统计隔离。
+4. 设定并发、缓存、帧长度和超时上限。避免持锁跨越等待、回调或长耗时操作；释放 `DashMap` 引用后再遍历、计数或获取其他分片。取消、异常、停止也须释放套接字和活动计数。
 
----
+## 交付检查
 
-## 3. 代码复用、文件拆分与非破坏性迭代规则
-
-1. **禁止再写单体大文件**：
-   - `ui/views/*.rs` 单文件建议控制在 **250 行以内**（严禁把多个页面混写进一个文件）。
-   - 任何新页面或设置组都必须先查阅 [ui/components.rs](crates/proxyfiter/src/ui/components.rs) 与 [ui/tokens.rs](crates/proxyfiter/src/ui/tokens.rs)，优先复用 `card`、`subcard`、`section_header`、`kpi_card`、`setting_switch_row`、`stage_tag`、`engine_status_tag`、`mono_box`。
-   - **禁止**在视图里硬编码圆角、侧边栏宽度、图表高度或重复拼装开关行/卡片容器。
-2. **新增引擎必须走 `EngineRegistry`**：
-   - 在 [registry.rs](crates/proxyfiter-engine/src/registry.rs) 注册新引擎工厂，实现 `TrafficEngine` trait（含准确的 `stage()` 与 `capabilities()`）。
-   - **禁止**在 UI 或 `core.rs` 中新增散落的 `match EngineMode` 工厂分支，确保后期更新包只需注册/替换即可无痛叠加。
-3. **新增系统特性（自启动 / 托盘 / 系统代理 / 服务）必须走 `PlatformHooks`**：
-   - 在 [platform.rs](crates/proxyfiter-engine/src/platform.rs) 按 `#[cfg(target_os = "...")]` 分平台实现，禁止在业务代码中直接写死 Win32/macOS/Linux 系统调用。
-4. **配置 Schema 必须非破坏性演进**：
-   - 所有配置结构体必须标注 `#[serde(default)]`。
-   - 新增字段必须提供 `Default` 实现；若发生结构语义升级，递增 `CURRENT_SCHEMA_VERSION` 并在 `AppConfig::migrate_if_needed()` 中完成平滑迁移，确保旧版 `config.toml` 与用户导入配置永远不报错。
-5. **严禁并发锁嵌套死锁**：
-   - 使用 `DashMap` 时，**绝对禁止**在持有 `entry()` / `get_mut()` 分片锁的同时调用 `.len()`、`.retain()` 或访问同一个 `DashMap` 的其他分片（必须在局部代码块内先释放 `RefMut`）。
-
----
-
-## 4. 诚实标注与注释规范
-
-1. **诚实区分 `ImplementationStage`**：
-   - 只有具备真实数据通路并经集成测试验证的功能才可标注 `ImplementationStage::Real`。
-   - 未完成内核驱动/系统写表的功能必须标注 `ImplementationStage::PreRegisteredStub`（或 `Experimental`），并在引擎启动时返回 `EngineStatus::StubReady`。
-   - 默认启动时 `demo_traffic_enabled` 必须为 `false`，不得将模拟数据伪装成真实网卡流量。
-2. **注释规范**：
-   - 所有新增公开结构体、trait、函数均须配有简洁文档注释（说明职责与关键边界）；行内注释解释 **为什么（Why）**（如锁释放原因、协议字段含义、防环回依据），而非复述代码表面动作。
-
----
-
-## 5. 提交前强制验证清单
-
-```powershell
-# 1. 全 Workspace 编译检查（必须 0 error）
-cargo check --workspace
-
-# 2. 核心与引擎单元测试 + Mixed 真实转发集成测试（必须全部 ok）
-cargo test -p proxyfiter-core -p proxyfiter-engine
-
-# 3. Release 构建产物验证
-cargo build --release -p proxyfiter
-```
+- 只提交职责范围内的变更。并行工作先约定接口与失败语义，统一更新锁文件。测试使用独立目录、回环地址和临时端口，不更改机器路由、DNS、系统代理、启动项或驱动。
+- 提交前运行[本地检查](docs/TESTING.md)，记录提交号、系统、工具链、通过与未执行项。改动公开行为时同步更新[索引](docs/INDEX.md)和相关说明。性能数据需标明测量范围、样本和环境。
+- [GitHub Actions](.github/workflows/ci.yml) 仅允许手动 `workflow_dispatch`，必选 `mode` 为 `test`（默认）或 `build`。推送、PR 和标签不触发。仅 `build` 在全部检查通过后上传 Windows 单文件制品，不自动发布。未经明确授权不推送、不启动远程工作流。

@@ -1,50 +1,32 @@
-# 05 · 工程审计、已知问题清单与 TODO 拆分
+# 实施计划、已知限制与后续工作
 
-> 返回总索引：[docs/INDEX.md](./INDEX.md)
+[文档索引](INDEX.md) · [需求与分工](REQUIREMENTS.md) · [验证方法](TESTING.md)
 
----
+## 本期交付顺序
 
-## 1. 当前功能诚实审计表
+| 顺序 | 工作与依赖 | 主责 | 完成条件 |
+| --- | --- | --- | --- |
+| 1 | 约定规则快照、配置版本、计量字段、端点检查和平台能力 | 核心、平台 | 旧配置迁移和错误输入有测试，未知能力可区分 |
+| 2 | 并行实现 Mixed TCP、UDP、DNS 检查和 Windows 进程归属 | 引擎、平台 | 回环端到端测试同时覆盖允许、拒绝、超时和释放 |
+| 3 | 将以上模块接入启停、配置应用、用量恢复、探测和中文界面 | 运行时、桌面 | 配置失败可见，旧服务可恢复，界面可完成一次编辑与验证 |
+| 4 | 汇总代码与锁文件，复核性能目标和平台边界 | 集成、验证 | [测试清单](TESTING.md)逐项记录。工件只在手动选择 `build` 且检查通过后生成 |
 
-| 模块 / 能力 | 真实状态 | 实测 / 证据说明 |
-| :--- | :--- | :--- |
-| 单进程融合 (`proxyfiter.exe`) | ✅ **已实装** | 单可执行文件集成 GPUI + Tokio，支持 `--headless` |
-| 无锁规则引擎 (`RuleEngine`) | ✅ **已实装** | 进程名 O(1) 索引 + `ArcSwap` 热更新 + 单测通过 |
-| `MixedInbound` HTTP CONNECT / SOCKS5 TCP 转发 | ✅ **已实装** | 接入 `LoopGuard` 与 `TelemetryStore`，含真实 TCP Echo 集成测试 |
-| `LoopGuard` 无限连接循环 / 自监听端口 / 爆发检测 | ✅ **已实装** | 接入 `MixedInbound` 并有真实集成测试拦截 `127.0.0.1:<listen>` |
-| 非 A/AAAA 查询分类 (`is_allowed_dns_qtype_over_proxy`) | ✅ **逻辑已实装** | 有单元测试，待 UDP:53 DNS 劫持通道接入 |
-| 配置导入导出 & Schema v2 迁移 | ✅ **已实装** | TOML / JSON 全量往返、`.ppx` 生成与解析、Clash YAML 规则导出 |
-| Win32 真实网卡/进程/WorkingSet 内存读取 | ✅ **已实装** | `GetAdaptersAddresses` / `EnumProcesses` / `GetProcessMemoryInfo` |
-| `WinDivert` / `TUN (wintun+smoltcp)` / `WFP` / `DirectNIC` / `WinsockHook` | ⏳ **已预留接口** | 注册表工厂 + 能力矩阵 + `StubReady` 状态，待 Phase 2–3 接通数据面 |
-| SOCKS5 UDP ASSOCIATE 转发 | ⏳ **待实装** | 配置字段已就绪，TCP 已通、UDP ASSOCIATE 待补齐 |
-| 开机自启动写入系统 & 托盘最小化 | ⏳ **已预留接口** | `PlatformHooks` 跨平台抽象与 Schema 已就绪，待 Phase 5 接系统 API |
+这些是交付条件，具体功能范围分别查阅[引擎与分流](ENGINES_AND_ROUTING.md)、[防护](ADVANCED_PROTECTION.md)和[架构](ARCHITECTURE.md)。
 
----
+## 已知限制与排查顺序
 
-## 2. 当前已知问题清单
+| 现象 | 先检查 | 边界 |
+| --- | --- | --- |
+| 应用没有连接记录 | 应用是否使用本机 HTTP CONNECT 或 SOCKS5 地址，直连记录是否开启 | 未经过 Mixed 的连接不在统计范围内 |
+| 应用规则未命中 | 客户端是否另有中间进程，能否读到路径，传入的是域名还是 IP | Windows 端点查询可能因权限、短连接或进程退出失效。缺少的条件无法匹配 |
+| 节点探测成功但请求失败 | 核对协议、认证、UDP 能力、目标地址和防护记录 | 端口可连接只代表 TCP 可达 |
+| 开启指定网卡后无法连接 | 重新选择当前接口，核对地址族和系统可达性 | 旧接口索引可能失效。程序退出或停止中继会结束会话 |
+| 导入被拒绝 | 核对版本、引用、凭据和格式子集，保留原件 | 避免把复杂策略自动简化成范围更大的规则 |
+| 与其他本机代理同时使用后被阻止 | 对照实际监听、上游和解析请求方向，查看重复目标与问题计数 | 重试也可能触发阈值，不能据此断定存在递归 |
 
-1. **窗口图标与高级表单弹窗**：规则页支持增删/调优/进程一键绑定，但尚无手填域名与 CIDR 的图形化弹窗表单（当前可通过导出/剪贴板导入 TOML 精确编辑）。
-2. **Proxifier `.ppx` 兼容性**：当前 `.ppx` 解析与生成覆盖核心 `<ProxyList>` 与 `<RuleList>` 字段，尚未对照 Proxifier 官方完整 XSD 做严格边界校验；Clash YAML 目前仅支持导出（不支持直接导入完整节点）。
-3. **79 MB GUI WorkingSet**：开启原生 Direct3D 界面时工作集内存约 ~79 MB（属正常 GPU 桌面框架区间），尚未实现托盘常驻时销毁/隐藏窗口以进一步释放显存与内存。
-4. **内核驱动与反作弊限制**：`WinDivert.sys` 会触发内核反作弊告警；WFP Callout 商业分发需要 EV/WHQL 代码签名。
+## 后续里程碑
 
----
-
-## 3. 分阶段 TODO 路线图
-
-- **Phase 1（已完成 ✅）**：单进程融合、最小模块化 UI 组件库、`CLAUDE.md` 与 `/docs` 索引、配置迁移、真实 Mixed TCP 转发与 `LoopGuard` 环回集成测试。
-- **Phase 2（下一步核心）**：
-  - [ ] 补齐 `MixedInbound` 的 **SOCKS5 UDP ASSOCIATE** 与真实上游节点测速探针
-  - [ ] 实装 `WinDivertEngine`（`SOCKET/FLOW` PID 缓存 + `NETWORK` 重定向 + 自动排除 `xray.exe`/`mihomo.exe`）
-  - [ ] 实装 `TunEngine`（`wintun` + `smoltcp` + UDP NAT + DNS 53 劫持接入 `FakeIpPool` & `is_allowed_dns_qtype_over_proxy`）
-- **Phase 3（不断链与原生防火墙）**：
-  - [ ] 实装 `DirectNicEngine`（`CreateIpForwardEntry2` 路由管理 + `IP_UNICAST_IF` 不断链验证）
-  - [ ] 实装 `WfpFirewallEngine`（`FwpmEngineOpen0` / `FwpmFilterAdd0` 零驱动进程隔离）
-  - [ ] 规划独立 WDK Callout 驱动与可选 `WinsockHook` DLL
-- **Phase 4（协议扩展与生态互通）**：
-  - [ ] 完善 Proxifier `.ppx` 全字段校验 & Clash YAML 完整导入
-  - [ ] 接入 GeoIP / GeoSite (MMDB) 与 Shadowsocks / VLESS 出站适配器
-- **Phase 5（系统托盘、弹窗表单与跨平台）**：
-  - [ ] 实现 Windows 系统托盘图标与关闭窗口释放 GPU 资源
-  - [ ] 在 `PlatformHooks` 中落盘 Windows Run / macOS LaunchAgents / Linux XDG 自启动
-  - [ ] 推进 macOS (`utun`/`pf`) 与 Linux (`eBPF`/`nftables`) 实际后端
+1. **兼容与可靠性**。配置维护者扩充去敏后的第三方样本及往返测试。引擎维护者在增加认证、TLS 或其他出站协议前补齐凭据存储、错误处理和互操作测试。性能验证覆盖长时间运行、频繁重载和资源回收。
+2. **系统集成**。平台维护者分别评估托盘、登录自启和系统代理。每项先定义授权、状态核验、撤销和崩溃恢复，再在独立机器验证。只保存偏好不算系统集成完成。
+3. **网络后端**。分开评估 TUN、WinDivert、WFP 过滤和重定向、独立网卡路由。各自确认权限、签名、支持版本、IPv4/IPv6、DNS、退出行为及回退流程。未完成实机验证的后端继续保留为不可运行项。
+4. **跨平台桌面**。分别验证 macOS 与 Linux 的窗口、进程归属、接口选择、权限和分发。无窗口测试只证明对应目标下执行过的代码路径。

@@ -1,0 +1,83 @@
+# 构建、测试与验收
+
+[文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [已知限制](ROADMAP_AND_ISSUES.md)
+
+以下是复现步骤和验收条件。未执行的测试应标为未测，不能用静态审查代替实际运行。
+
+## GitHub Actions：只能手动运行
+
+[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFiterGUI → Run workflow**，选择分支和必填的 `mode`：
+
+| 模式 | 检查 | 下载内容 |
+| --- | --- | --- |
+| `test`（默认） | Ubuntu、macOS、Windows 的无窗口测试和引擎特性检查；Windows 桌面格式、Clippy、工作区测试 | 不打包，无制品 |
+| `build` | 先执行相同检查；全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfiter-windows-x64-release`，解压后只有 `proxyfiter.exe` |
+
+仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径；静态检查不代表远程运行已成功。
+
+## 本地命令
+
+在仓库根目录执行。使用当前 Rust stable 和随仓库提交的锁文件。Windows 桌面需 MSVC C++ 构建工具、Windows SDK、`rustfmt` 和 `clippy`。首次构建要下载依赖，发行构建比增量检查耗时长。
+
+```powershell
+# 记录验证环境
+rustc -Vv
+cargo -V
+git rev-parse HEAD
+
+# 无窗口测试；Linux、macOS 也执行这一组
+cargo test --locked --workspace --no-default-features
+cargo check --locked -p proxyfiter-engine --no-default-features
+cargo check --locked -p proxyfiter-engine --all-targets --all-features
+
+# Windows 默认桌面构建
+cargo fmt --all -- --check
+cargo check --locked --workspace --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --release -p proxyfiter --bin proxyfiter
+```
+
+局部修改可先执行 `cargo test --locked -p proxyfiter-core -p proxyfiter-engine`。`--all-features` 只做编译检查，不安装或启动驱动。`--no-default-features` 省去 GPUI 编译，不等于已验证各平台的桌面窗口。
+
+## 隔离运行
+
+用独立目录，勿复用个人配置。以下示例让系统选一个回环端口并在写入配置前释放。若端口随后被占用，程序应报错，换新目录和端口重试；不要终止占用者。测试默认动作设为 `Block`，不需要公网连接或修改系统网络。
+
+```powershell
+$exe = (Resolve-Path .\target\release\proxyfiter.exe).Path
+$dir = Join-Path $env:TEMP ("proxyfiter-check-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $dir | Out-Null
+$reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$reservation.Start()
+try { $port = $reservation.LocalEndpoint.Port } finally { $reservation.Stop() }
+@"
+schema_version = 3
+mixed_listen_addr = "127.0.0.1:$port"
+default_action = "Block"
+"@ | Set-Content -LiteralPath (Join-Path $dir 'config.toml') -Encoding ascii
+$run = Start-Process -FilePath $exe -ArgumentList "--headless --data-dir `"$dir`" --run-for 3" -Wait -PassThru
+if ($run.ExitCode -ne 0) { throw "启动或退出失败：$($run.ExitCode)" }
+```
+
+桌面构建用 `--headless` 跳过窗口；`--run-for` 只适用于无窗口模式，接受 1–86400 整秒。正常退出后可用同一目录做桌面验收。不要让多个实例同时写入同一目录。
+
+```powershell
+$app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThru
+# 窗口显示后，按需读取当前工作集与文件字节数
+(Get-Process -Id $app.Id).WorkingSet64
+(Get-Item -LiteralPath $exe).Length
+```
+
+## 验收记录
+
+| 需求 | 重点及判定 |
+| --- | --- |
+| R1、R3、R4 | 使用测试创建的回环端点。检查端口冲突、重复启停、分帧与合帧、上游拒绝、自连、重复 DNS、控制连接断开。被拒绝时目标不得收到有效负载 |
+| R2、R9 | 核对优先级、进程路径、域名标签边界与 CIDR。用新请求确认更新，不以旧连接或纯预览代替真实命中 |
+| R5 | Windows 先验证本地 PID/路径和回环套接字；双物理网卡的出口、断网与恢复需授权的独立测试环境 |
+| R6、R7 | 核对已知字节数与重启后账本。分别用旧版本、损坏文件、未知字段和冲突端口复测；保存失败不能替换正常配置 |
+| R8 | 检查窗口、浅深色、小尺寸、表单和错误提示，确认未启多个后台服务。记录系统版本、分辨率、显示缩放、负载和测量时点；工作集不是私有内存 |
+| R10 | 区分本地静态检查与手动远程结果。仅在有授权的 `build` 运行后核对下载内容 |
+
+记录格式：`提交号 | 系统与工具链 | 命令或手工场景 | 预期 | 实际 | 失败或未测原因`。测试日志和截图需脱敏。

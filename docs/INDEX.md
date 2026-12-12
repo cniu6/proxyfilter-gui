@@ -1,30 +1,18 @@
-# ProxyFiterGUI 文档中心索引
+# ProxyFiterGUI 文档索引
 
-欢迎查阅 ProxyFiterGUI 完整技术文档体系。所有文档均与当前代码库保持同步，明确区分**已实装可用**与**已预留待实装**能力边界。
+| 想了解什么 | 从这里开始 |
+| --- | --- |
+| 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
+| 目标用户、范围、验收与责任划分 | [产品需求](REQUIREMENTS.md) · [实施计划与待办](ROADMAP_AND_ISSUES.md) |
+| 实际支持的入口、出站和 Windows 绑定 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
+| 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
+| 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
+| 如何测试、手动打包并下载 Windows 制品 | [构建与验收](TESTING.md) |
+| 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |
 
----
+## 代码入口
 
-## 文档导航目录
-
-| 文档 | 核心内容 | 适用读者 |
-| :--- | :--- | :--- |
-| [CLAUDE.md](../CLAUDE.md) | 工程宪章、技术选型锁定、模块化与非破坏性演进硬规则、验证命令 | 所有开发者 / AI 协作 |
-| [README.md](../README.md) | 项目总览、核心特性、快速构建与真实 HTTP/SOCKS5 代理验证命令 | 初次接触 / 用户 |
-| [01 · 架构与非破坏性扩展设计](./ARCHITECTURE.md) | 3 Crate 单进程架构、`EngineRegistry`、`PlatformHooks`、0.1s `ArcSwap` 与配置迁移 | 架构师 / 核心开发 |
-| [02 · 八大引擎路线与多系统对比](./ENGINES_AND_ROUTING.md) | Proxifier WFP、Clash TUN、ProxyBridge WinDivert、DLL 注入、DirectNIC 不断链、macOS/Linux 映射与社区痛点对比 | 网络引擎开发者 |
-| [03 · 高级防护、DNS 防循环与自启动](./ADVANCED_PROTECTION.md) | 无限连接/DNS 循环检测、非 A/AAAA 阻断、UDP 四态、IPv6/QUIC 防泄漏、Xray 共存与跨平台自启动预留 | 安全与策略开发者 |
-| [04 · UI 设计系统与组件复用规范](./UI_DESIGN_SYSTEM.md) | `gpui-kit 0.8.1` 选型解析、`tokens.rs` 令牌、`components.rs` 复用原语与内存占用实测 | GUI 开发者 |
-| [05 · 工程审计、已知问题与 TODO](./ROADMAP_AND_ISSUES.md) | 诚实的能力审计表、已知局限清单、Phase 1–5 拆分路线图 | 项目管理 / 贡献者 |
-
----
-
-## 关键代码快速定位
-
-- **核心模型与高级防护 Schema**：`crates/proxyfiter-core/src/{model.rs, protection.rs, config.rs}`
-- **无锁规则与 FakeIP 引擎**：`crates/proxyfiter-core/src/{rules.rs, dns.rs}`
-- **配置导入导出（TOML / JSON / .ppx / YAML）**：`crates/proxyfiter-core/src/exchange.rs`
-- **引擎注册表与跨平台钩子**：`crates/proxyfiter-engine/src/{registry.rs, platform.rs}`
-- **环回与爆发连接检测器**：`crates/proxyfiter-engine/src/loop_guard.rs`
-- **已实装的 Mixed HTTP/SOCKS5 转发器**：`crates/proxyfiter-engine/src/mixed.rs`
-- **单进程引擎运行时**：`crates/proxyfiter/src/core.rs`
-- **可复用 UI 组件库与 8 个独立视图**：`crates/proxyfiter/src/ui/{components.rs, tokens.rs, mod.rs, views/*}`
+- [核心](../crates/proxyfiter-core/src/lib.rs) → [模型](../crates/proxyfiter-core/src/model.rs) · [规则](../crates/proxyfiter-core/src/rules.rs) · [配置](../crates/proxyfiter-core/src/config.rs) · [格式交换](../crates/proxyfiter-core/src/exchange.rs) · [统计](../crates/proxyfiter-core/src/telemetry.rs)
+- [引擎](../crates/proxyfiter-engine/src/lib.rs) → [注册表](../crates/proxyfiter-engine/src/registry.rs) · [Mixed](../crates/proxyfiter-engine/src/mixed.rs) · [防环](../crates/proxyfiter-engine/src/loop_guard.rs) · [进程](../crates/proxyfiter-engine/src/process.rs) · [网卡](../crates/proxyfiter-engine/src/nic.rs) · [平台](../crates/proxyfiter-engine/src/platform.rs)
+- [应用](../crates/proxyfiter/src/main.rs) → [运行时](../crates/proxyfiter/src/core.rs) · [桌面](../crates/proxyfiter/src/ui/mod.rs) · [页面](../crates/proxyfiter/src/ui/views/) · [共享组件](../crates/proxyfiter/src/ui/components.rs)

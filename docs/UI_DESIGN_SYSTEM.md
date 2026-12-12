@@ -1,42 +1,21 @@
-# 04 · UI 设计系统、库选型与组件复用规范
+# 桌面界面与组件复用
 
-> 返回总索引：[docs/INDEX.md](./INDEX.md)
+[文档索引](INDEX.md) · [开发规范](../CLAUDE.md) · [验证方法](TESTING.md)
 
----
+## 选型
 
-## 1. 最终选用的 UI / Rust 库说明
+[工作区](../Cargo.toml)锁定 `gpui-kit = 0.8.1`，启用 `gpui-fast`、`component` 和 `assets`。在 Rust 进程内组织窗口、控件和资源，无需单独的 Web 前端进程。桌面功能与无窗口运行共用同一套模型和运行时。升级时先在目标工具链上编译并验证输入、字体、图表和主题，不能由库支持的平台推断本应用已通过验收。
 
-| 层级 | 选用库与锁定版本 | 作用说明 |
-| :--- | :--- | :--- |
-| **桌面 UI 总成** | **`gpui-kit = "=0.8.1"`** | 由 Longbridge 维护的 GPUI 桌面应用一站式套件（整合底层框架、行为原语、样式组件与图标资源） |
-| **GPU 渲染后端** | **`gpui-fast`** (`v0.1.12` via feature) | Windows 下走原生 Direct3D / DXGI，macOS 走 Metal，Linux 走 Vulkan/wgpu；零 WebView、零 JS 引擎 |
-| **组件与资源** | **`gpui-component`** + **`gpui-kit-assets`** | 提供 `AreaChart`、`Progress`、`Switch`、`Tag`、`Button`、`ScrollableElement` 与深浅色 `Theme` |
+## 新建页面
 
-### 为什么放弃 `nsh.dev`？
-`nsh.dev` 主打 TSX/JS 运行时扩展与移动端嵌入式视图，会额外引入脚本桥接层；ProxyFiterGUI 追求纯 Rust 内存安全与极简桌面体验，因此锁定纯 Rust 的 `gpui-kit`。
+1. 在[视图目录](../crates/proxyfiter/src/ui/views/)按任务拆页，由[窗口入口](../crates/proxyfiter/src/ui/mod.rs)管理导航和共享状态。表单、列表、对话框可继续拆为子模块。
+2. 先找[尺寸令牌](../crates/proxyfiter/src/ui/tokens.rs)和[公共组件](../crates/proxyfiter/src/ui/components.rs)。重复的圆角、侧栏宽度、图表尺寸、间距和行数限制应集中定义。新交互优先复用已有按钮、输入框、开关和标签。
+3. 卡片用 `card` / `subcard`，分组用 `section_header`，指标用 `kpi_card`，开关用 `setting_switch_row`。`stage_tag` 表示实现阶段，`engine_status_tag` 表示当前状态。两者不能互相代替。
+4. 使用[共享格式化函数](../crates/proxyfiter/src/format.rs)统一大小与速率。明确单位、采样时段和统计范围。空数据、未知与真实零值分别呈现；不能用虚构流量填图。
 
-### 为什么锁定 `=0.8.1`？
-实测在本地 `rustc 1.99.0` 工具链下，`gpui-kit 0.12/0.13` 依赖的 `gpui-pre-macros 0.3.15/0.3.16` 使用了 Rust 1.100 才稳定的 `str::trim_prefix`；锁定 `=0.8.1` + `gpui-fast` 可以在当前工具链下零报错稳定编译。
+## 交互验收
 
----
-
-## 2. 内存与二进制体积真实说明
-
-- **Release 二进制体积**：在 [Cargo.toml](../Cargo.toml) 开启 `opt-level = "s"`、`lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`、`panic = "abort"` 后，`proxyfiter.exe` 体积约 **11.6 MB**。
-- **运行时物理内存 (WorkingSet64)**：GPUI + Direct3D 窗口打开时实测约为 **70~80 MB**（此前启动冒烟实测为 `79.1 MB`，与 `[Image #3]` 中 Proxifier v4 主界面 `67.6 MB` 处于同一数量级）。后续 Phase 5 实现「关闭窗口释放至托盘」后，仅留后台调度线程可将常驻内存压至极低水平。
-
----
-
-## 3. 组件复用与样式令牌 (`ui/tokens.rs` & `ui/components.rs`)
-
-为保证全界面风格高度一致并防止代码膨胀，所有视图位于 `crates/proxyfiter/src/ui/views/*.rs`，并强制复用以下原语：
-
-| 组件 / 令牌 | 定义位置 | 用途 |
-| :--- | :--- | :--- |
-| `SIDEBAR_WIDTH`, `CARD_RADIUS`, `SUBCARD_RADIUS`, `ROW_RADIUS`, `CHART_HEIGHT` | `ui/tokens.rs` | 全应用统一尺寸与圆角 |
-| `card(cx)` / `subcard(cx)` | `ui/components.rs` | 标准圆角容器与行容器 |
-| `section_header(title, subtitle, right, cx)` | `ui/components.rs` | 统一标题 + 副标题 + 右侧操作区 |
-| `kpi_card(title, value, sub, accent, cx)` | `ui/components.rs` | 总览 KPI 指标卡片 |
-| `setting_switch_row(id, title, subtitle, checked, on_change, cx)` | `ui/components.rs` | 带说明的开关配置行 |
-| `stage_tag(stage)` / `engine_status_tag(status)` | `ui/components.rs` | 诚实标注引擎/平台真实实现阶段与运行状态 |
-| `mono_box(lines, empty_hint, cx)` | `ui/components.rs` | 等宽风格配置预览与 Proxifier 日志框 |
+- 编辑保留草稿，保存前验证，失败给出可操作的中文原因。导入先给出不含凭据的摘要，确认后应用；取消不得影响运行中配置。
+- 系统能力不可用时禁用操作或说明限制。保存偏好与已写入系统分开显示。TCP 连接耗时不能标为带宽、代理握手成功或目的站可达。
+- 同时检查宽窄布局、浅深主题、缩放、长进程路径与空表。图标配文字或提示，错误不能仅靠颜色区分；滚动后仍能触达确认和取消。截图只截测试窗口并用虚构的非敏感输入。
+- 窗口模式、无窗口模式和发行文件大小各自测量。工作集受 GPU 后端、缓存、系统与负载影响，记录条件，不写固定内存承诺。
