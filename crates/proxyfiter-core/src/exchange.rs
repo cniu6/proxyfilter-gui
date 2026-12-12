@@ -1,9 +1,8 @@
-use crate::config::AppConfig;
+use crate::config::{atomic_write, decode_json, decode_toml, AppConfig, MAX_PROFILE_BYTES};
 use crate::model::{
     EngineMode, ProxyNode, ProxyProtocol, RoutingRule, RuleAction, TransportProtocol,
 };
-use anyhow::{Context, Result};
-use std::fs;
+use anyhow::{anyhow, ensure, Result};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,13 +42,21 @@ impl ExportFormat {
     }
 }
 
+/// Generate a validated profile suitable for preview, clipboard or file export.
 pub fn export_config_string(cfg: &AppConfig, format: ExportFormat) -> Result<String> {
-    match format {
-        ExportFormat::Toml => Ok(toml::to_string_pretty(cfg)?),
-        ExportFormat::Json => Ok(serde_json::to_string_pretty(cfg)?),
-        ExportFormat::ProxifierPpx => Ok(render_proxifier_ppx(cfg)),
-        ExportFormat::ClashYaml => Ok(render_clash_yaml(cfg)),
-    }
+    cfg.validate()?;
+    let text = match format {
+        ExportFormat::Toml => {
+            toml::to_string_pretty(cfg).map_err(|_| anyhow!("配置无法导出为 TOML"))?
+        }
+        ExportFormat::Json => {
+            serde_json::to_string_pretty(cfg).map_err(|_| anyhow!("配置无法导出为 JSON"))?
+        }
+        ExportFormat::ProxifierPpx => render_proxifier_ppx(cfg),
+        ExportFormat::ClashYaml => render_clash_yaml(cfg),
+    };
+    ensure!(text.len() <= MAX_PROFILE_BYTES, "配置超过 8 MiB");
+    Ok(text)
 }
 
 pub fn export_config_to_dir(
@@ -57,20 +64,18 @@ pub fn export_config_to_dir(
     export_dir: impl AsRef<Path>,
     format: ExportFormat,
 ) -> Result<PathBuf> {
-    let dir = export_dir.as_ref();
-    fs::create_dir_all(dir)?;
-    let path = dir.join(format.default_filename());
+    let path = export_dir.as_ref().join(format.default_filename());
     let content = export_config_string(cfg, format)?;
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, &path)?;
+    atomic_write(&path, content.as_bytes())?;
     Ok(path)
 }
 
+/// Parse an untrusted profile without writing a file or changing the live policy.
 pub fn import_config_from_str(raw: &str, format: ExportFormat) -> Result<AppConfig> {
+    ensure!(raw.len() <= MAX_PROFILE_BYTES, "配置超过 8 MiB");
     match format {
-        ExportFormat::Toml => toml::from_str(raw).context("解析 TOML 配置失败"),
-        ExportFormat::Json => serde_json::from_str(raw).context("解析 JSON 配置失败"),
+        ExportFormat::Toml => decode_toml(raw),
+        ExportFormat::Json => decode_json(raw),
         ExportFormat::ProxifierPpx => parse_proxifier_ppx(raw),
         ExportFormat::ClashYaml => anyhow::bail!("Clash YAML 导入请先转换为 TOML/JSON 完整配置"),
     }
@@ -178,7 +183,10 @@ fn render_proxifier_ppx(cfg: &AppConfig) -> String {
 fn render_clash_yaml(cfg: &AppConfig) -> String {
     let mut out = String::new();
     out.push_str("# Exported by ProxyFiterGUI\n");
-    out.push_str(&format!("mixed-port: {}\n", cfg.mixed_listen_addr.split(':').nth(1).unwrap_or("17890")));
+    out.push_str(&format!(
+        "mixed-port: {}\n",
+        cfg.mixed_listen_addr.split(':').nth(1).unwrap_or("17890")
+    ));
     out.push_str("mode: rule\n");
     out.push_str("tun:\n  enable: true\n  stack: system\n");
     out.push_str(&format!(
@@ -365,7 +373,10 @@ mod tests {
 
     #[test]
     fn test_export_and_import_ppx_and_toml() {
-        let cfg = AppConfig::default();
+        let cfg = decode_json(r#"{
+            "proxies":[{"id":"p","name":"A","host":"127.0.0.1","port":1080,"protocol":"Socks5","supports_udp":false}],
+            "rules":[{"id":"r","name":"Test","priority":2,"enabled":true,"processes":["editor.exe"],"domains":[],"ports":[],"cidrs":[],"protocol":"Any","action":{"Proxy":"p"}}]
+        }"#).unwrap();
         let toml_text = export_config_string(&cfg, ExportFormat::Toml).unwrap();
         let parsed = import_config_from_str(&toml_text, ExportFormat::Toml).unwrap();
         assert_eq!(parsed.rules.len(), cfg.rules.len());

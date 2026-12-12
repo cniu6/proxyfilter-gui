@@ -1,0 +1,95 @@
+use super::{AppConfig, UsageLedger, CURRENT_SCHEMA_VERSION};
+use anyhow::{anyhow, ensure, Result};
+use serde_ignored::Path;
+
+/// Only unreadable syntax qualifies for backup recovery. Unsupported schemas,
+/// selectors or options must NOT activate an older, potentially broader policy.
+#[derive(Debug, thiserror::Error)]
+#[error("{0} 文件已损坏或格式错误")]
+pub(super) struct Corrupt(pub &'static str);
+
+fn check_version(version: u64) -> Result<()> {
+    ensure!(
+        version <= u64::from(CURRENT_SCHEMA_VERSION),
+        "文件来自更新版本，无法降级或覆盖"
+    );
+    Ok(())
+}
+
+// These are the only removed v1/v2 fields. They represented session state, not policy.
+fn old_counter(path: Path<'_>) -> bool {
+    let Path::Map {
+        parent:
+            Path::Seq {
+                parent:
+                    Path::Map {
+                        parent: Path::Root,
+                        key: collection,
+                    },
+                ..
+            },
+        key,
+    } = path
+    else {
+        return false;
+    };
+    matches!(
+        (collection.as_str(), key.as_str()),
+        ("proxies", "latency_ms" | "healthy")
+            | ("rules", "hit_count")
+            | ("nic_bindings", "active_pid_count")
+    )
+}
+
+fn migrate<'de>(de: impl serde::Deserializer<'de>) -> Result<AppConfig> {
+    let mut unknown = false;
+    let mut cfg: AppConfig = serde_ignored::deserialize(de, |path| unknown |= !old_counter(path))
+        // serde errors may echo the entire line, including a password.
+        .map_err(|_| anyhow!("配置字段类型、名称或必填项有误"))?;
+    ensure!(!unknown, "配置含未支持字段，为避免丢失数据已拒绝导入或覆盖");
+    cfg.migrate_if_needed();
+    cfg.validate()?;
+    Ok(cfg)
+}
+
+pub(crate) fn decode_toml(raw: &str) -> Result<AppConfig> {
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let root: toml::Table = toml::from_str(raw).map_err(|_| Corrupt("TOML"))?;
+    if root.is_empty() {
+        return Err(Corrupt("TOML").into());
+    }
+    if let Some(version) = root.get("schema_version") {
+        let v = version
+            .as_integer()
+            .and_then(|v| u64::try_from(v).ok())
+            .ok_or_else(|| anyhow!("配置版本号无效"))?;
+        check_version(v)?;
+    }
+    drop(root);
+    migrate(toml::Deserializer::new(raw))
+}
+
+fn check_json(raw: &str) -> Result<()> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| Corrupt("JSON"))?;
+    let root = value.as_object().ok_or(Corrupt("JSON"))?;
+    if root.is_empty() {
+        return Err(Corrupt("JSON").into());
+    }
+    if let Some(version) = root.get("schema_version") {
+        check_version(version.as_u64().ok_or_else(|| anyhow!("文件版本号无效"))?)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn decode_json(raw: &str) -> Result<AppConfig> {
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    check_json(raw)?;
+    // Parse the original stream again so duplicate fields are rejected by serde.
+    migrate(&mut serde_json::Deserializer::from_str(raw))
+}
+
+pub(super) fn decode_ledger(raw: &str) -> Result<UsageLedger> {
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    check_json(raw)?;
+    serde_json::from_str(raw).map_err(|_| anyhow!("账本字段不兼容，无法读取或覆盖"))
+}

@@ -71,18 +71,36 @@ impl AppConfig {
         );
         let detection = &self.advanced_protection.loop_detection;
         ensure!(
-            detection.burst_window_secs > 0 && detection.burst_max_conns_per_target > 0,
-            "循环检测窗口和阈值必须大于零"
+            (1..=86400).contains(&detection.burst_window_secs)
+                && detection.burst_max_conns_per_target > 0,
+            "循环检测窗口需要在 1 至 86400 秒内且阈值大于零"
         );
         ensure!(
-            self.dns_and_leak.udp_session_timeout_secs > 0,
-            "UDP 会话超时必须大于零"
+            (1..=86400).contains(&self.dns_and_leak.udp_session_timeout_secs),
+            "UDP 会话超时需要在 1 至 86400 秒内"
         );
+        let encryption = &self.advanced_protection.profile_encryption;
         ensure!(
-            !self.advanced_protection.profile_encryption.enabled,
+            !encryption.enabled
+                && encryption.verifier_hash.is_none()
+                && encryption.salt_hex.is_none(),
             "当前版本不支持加密配置，已拒绝明文读写"
         );
+        for endpoint in [
+            &self.dns_and_leak.bootstrap_dns,
+            &self.dns_and_leak.remote_dns,
+        ] {
+            ensure!(
+                !endpoint.contains(['@', '?', '#']) && !endpoint.chars().any(char::is_control),
+                "DNS 地址不得含登录信息、查询参数或控制字符"
+            );
+        }
         for (i, node) in self.proxies.iter().enumerate() {
+            ensure!(
+                node.username.is_none() && node.password.is_none(),
+                "第 {} 个代理节点含认证信息，当前版本不支持安全存储或导出凭据",
+                i + 1
+            );
             ensure!(
                 valid_text(&node.name) && valid_host(&node.host) && node.port > 0,
                 "第 {} 个代理节点的名称、地址或端口无效",
