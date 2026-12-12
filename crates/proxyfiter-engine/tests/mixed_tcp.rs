@@ -15,6 +15,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
+#[path = "mixed_tcp/manual_pac.rs"]
+mod manual_pac;
 #[path = "mixed_tcp/policy.rs"]
 mod policy;
 #[path = "mixed_tcp/proxy.rs"]
@@ -195,10 +197,16 @@ fn lifecycle_reserves_loopback_and_reports_bind_failure_even_without_a_runtime()
     engine.start(Arc::clone(&ctx)).unwrap();
     drop(engine);
     drop(std::net::TcpListener::bind(addr).unwrap());
-    let stub = SystemProxyPacEngine::new();
-    assert!(stub.prepare(Arc::clone(&ctx)).is_err());
-    assert!(stub.start(ctx).is_err());
-    assert_eq!(stub.status(), EngineStatus::StubReady);
-    assert!(!stub.capabilities().tcp && !stub.capabilities().udp);
-    drop(std::net::TcpListener::bind(addr).unwrap());
+    for bad in [
+        "0.0.0.0:12345",
+        "[::]:12345",
+        "not-a-loopback-address.invalid:80",
+    ] {
+        let mut invalid = context(addr, RuleAction::Block, vec![]);
+        Arc::get_mut(&mut invalid).unwrap().mixed_listen_addr = bad.to_owned();
+        assert!(MixedInboundEngine::new()
+            .prepare(Arc::clone(&invalid))
+            .is_err());
+        assert!(SystemProxyPacEngine::new().start(invalid).is_err());
+    }
 }

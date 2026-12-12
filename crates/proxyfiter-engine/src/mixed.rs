@@ -3,6 +3,7 @@
 mod dial;
 mod http;
 mod lifecycle;
+mod pac;
 mod protocol;
 mod socks;
 mod tcp;
@@ -14,6 +15,7 @@ use crate::{EngineContext, LoopGuard};
 use anyhow::{ensure, Context, Result};
 use arc_swap::ArcSwap;
 use protocol::{Command, Endpoint, Request};
+use proxyfiter_core::EngineMode;
 use proxyfiter_core::{
     AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, TelemetryStore,
 };
@@ -74,7 +76,14 @@ async fn client_process(peer: SocketAddr, listener: SocketAddr) -> ClientProcess
     }
 }
 
+// Read together at accept, and again when validating cached UDP destinations.
+struct Published {
+    mode: EngineMode,
+    ctx: Arc<EngineContext>,
+}
+
 struct Session {
+    mode: EngineMode,
     listener: SocketAddr,
     peer: SocketAddr,
     started: Instant,
@@ -86,8 +95,10 @@ struct Session {
 }
 
 impl Session {
-    fn new(ctx: &Arc<EngineContext>, listener: SocketAddr, peer: SocketAddr) -> Self {
+    fn new(current: &Published, listener: SocketAddr, peer: SocketAddr) -> Self {
+        let ctx = &current.ctx;
         Self {
+            mode: current.mode,
             listener,
             peer,
             started: Instant::now(),
@@ -99,9 +110,20 @@ impl Session {
         }
     }
 
-    async fn serve(self, stream: TcpStream, context: Arc<ArcSwap<EngineContext>>) -> Result<()> {
+    async fn serve(self, stream: TcpStream, context: Arc<ArcSwap<Published>>) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + CLIENT_HANDSHAKE;
+        if self.mode == EngineMode::SystemProxyPac {
+            let mut first = [0];
+            if tokio::time::timeout_at(deadline, stream.peek(&mut first)).await?? == 1
+                && first[0] == b'G'
+            {
+                // A pending connection must not open a new PAC request after opt-out.
+                ensure!(context.load().mode == self.mode, "PAC 已关闭");
+                return pac::serve(stream).await;
+            }
+        }
         let mut client = BufReader::new(stream);
-        let request = timeout(CLIENT_HANDSHAKE, protocol::negotiate(&mut client))
+        let request = tokio::time::timeout_at(deadline, protocol::negotiate(&mut client))
             .await
             .context("Mixed handshake timeout")??;
         let process = client_process(self.peer, self.listener).await;
@@ -128,12 +150,16 @@ pub async fn serve_listener(
     ctx: Arc<EngineContext>,
     rx: watch::Receiver<bool>,
 ) {
-    serve(listener, Arc::new(ArcSwap::from(ctx)), rx).await;
+    let current = Published {
+        mode: EngineMode::MixedInbound,
+        ctx,
+    };
+    serve(listener, Arc::new(ArcSwap::from_pointee(current)), rx).await;
 }
 
 async fn serve(
     listener: TcpListener,
-    context: Arc<ArcSwap<EngineContext>>,
+    context: Arc<ArcSwap<Published>>,
     mut rx: watch::Receiver<bool>,
 ) {
     let Ok(local) = listener.local_addr() else {

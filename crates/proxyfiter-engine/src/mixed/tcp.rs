@@ -7,7 +7,7 @@ use crate::LoopGuard;
 use anyhow::{Context, Result};
 use proxyfiter_core::telemetry::FlowGuard;
 use proxyfiter_core::{
-    AdvancedProtectionConfig, ConnectionRecord, ConnectionState, EngineMode, FlowQuery, RuleAction,
+    AdvancedProtectionConfig, ConnectionRecord, ConnectionState, FlowQuery, RuleAction,
     TransportProtocol,
 };
 use std::net::IpAddr;
@@ -65,7 +65,7 @@ impl Session {
             dst_port: target.port,
             rule_name: outcome.rule_name,
             action_label: outcome.action.summary(),
-            engine_used: EngineMode::MixedInbound,
+            engine_used: self.mode,
             nic_name: nic.unwrap_or_else(|| "System".into()),
             up_bytes: 0,
             down_bytes: 0,
