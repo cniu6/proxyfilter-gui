@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::net::SocketAddr;
+
+#[cfg(windows)]
+mod windows_peer;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunningProcessInfo {
@@ -40,94 +43,85 @@ pub fn current_process_rss_kb() -> u64 {
     0
 }
 
-/// Enumerate active deduplicated processes on the system.
-pub fn list_running_processes() -> Vec<RunningProcessInfo> {
-    #[cfg(target_os = "windows")]
+/// Identify the client side of an accepted loopback TCP connection, if readable.
+/// This takes a synchronous kernel snapshot. Call it on a blocking worker.
+/// Unknown peers must never be treated as a trusted process.
+pub fn lookup_tcp_peer(peer: SocketAddr, listener: SocketAddr) -> Option<RunningProcessInfo> {
+    let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
+    let listener = SocketAddr::new(listener.ip().to_canonical(), listener.port());
+    if !peer.ip().is_loopback()
+        || !listener.ip().is_loopback()
+        || peer.is_ipv4() != listener.is_ipv4()
+        || peer.port() == 0
+        || listener.port() == 0
+        || peer == listener
     {
-        if let Ok(list) = list_windows_processes() {
-            if !list.is_empty() {
-                return list;
-            }
-        }
+        return None;
     }
-    vec![RunningProcessInfo {
-        pid: std::process::id(),
-        name: "proxyfiter.exe".to_string(),
-        path: String::new(),
-        is_proxy_core: false,
-    }]
+    #[cfg(windows)]
+    {
+        windows_peer::lookup(peer, listener)
+    }
+    #[cfg(not(windows))]
+    None
 }
 
-#[cfg(target_os = "windows")]
-fn list_windows_processes() -> anyhow::Result<Vec<RunningProcessInfo>> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::ProcessStatus::EnumProcesses;
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
-    };
-    use windows::core::PWSTR;
-
-    let mut pids = vec![0u32; 2048];
-    let mut bytes_returned: u32 = 0;
-    unsafe {
-        EnumProcesses(
-            pids.as_mut_ptr(),
-            (pids.len() * std::mem::size_of::<u32>()) as u32,
-            &mut bytes_returned,
-        )?;
+fn process_info(pid: u32, path: String) -> Option<RunningProcessInfo> {
+    let name = path.rsplit(['\\', '/']).next()?.to_owned();
+    if name.is_empty() || pid == 0 {
+        return None;
     }
-    let count = (bytes_returned as usize) / std::mem::size_of::<u32>();
-    pids.truncate(count);
+    let is_proxy_core = KNOWN_PROXY_CORES
+        .iter()
+        .any(|k| name.eq_ignore_ascii_case(k));
+    Some(RunningProcessInfo {
+        pid,
+        name,
+        path,
+        is_proxy_core,
+    })
+}
 
-    let mut by_name: HashMap<String, RunningProcessInfo> = HashMap::new();
-    let mut buf = [0u16; 512];
-
-    for pid in pids {
-        if pid == 0 {
-            continue;
-        }
-        let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
-        else {
-            continue;
-        };
-        let mut len = buf.len() as u32;
-        let ok = unsafe {
-            QueryFullProcessImageNameW(
-                handle,
-                PROCESS_NAME_WIN32,
-                PWSTR(buf.as_mut_ptr()),
-                &mut len,
+/// List accessible executable paths. On unsupported systems only the current
+/// executable is known. Display hints about proxy cores never authorize traffic.
+pub fn list_running_processes() -> Vec<RunningProcessInfo> {
+    #[cfg(windows)]
+    if let Some(processes) = windows_peer::list() {
+        return processes;
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            process_info(
+                std::process::id(),
+                path.into_os_string().into_string().ok()?,
             )
-        };
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
-        if ok.is_err() || len == 0 {
-            continue;
-        }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        let name = path
-            .rsplit(['\\', '/'])
-            .next()
-            .unwrap_or(&path)
-            .to_string();
-        let lower = name.to_ascii_lowercase();
-        let is_proxy_core = KNOWN_PROXY_CORES.iter().any(|k| *k == lower);
+        })
+        .into_iter()
+        .collect()
+}
 
-        by_name.entry(lower).or_insert(RunningProcessInfo {
-            pid,
-            name,
-            path,
-            is_proxy_core,
-        });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_external_or_unspecified_endpoints() {
+        let local = "127.0.0.1:3001".parse().unwrap();
+        for other in ["192.0.2.1:443", "0.0.0.0:80", "127.0.0.1:0", "[::1]:1234"] {
+            let addr = other.parse().unwrap();
+            assert!(lookup_tcp_peer(addr, local).is_none());
+            assert!(lookup_tcp_peer(local, addr).is_none());
+        }
     }
 
-    let mut list: Vec<_> = by_name.into_values().collect();
-    list.sort_by(|a, b| {
-        b.is_proxy_core
-            .cmp(&a.is_proxy_core)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
-    });
-    Ok(list)
+    #[test]
+    fn process_hint_preserves_original_path() {
+        let path = r"C:\应用\Xray.EXE";
+        let info = process_info(45, path.into()).unwrap();
+        assert_eq!(info.name, "Xray.EXE");
+        assert!(info.is_proxy_core);
+        assert_eq!(info.path, path);
+        assert!(process_info(0, path.into()).is_none());
+    }
 }
