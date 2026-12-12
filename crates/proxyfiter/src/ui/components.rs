@@ -1,6 +1,6 @@
 use crate::ui::tokens::{CARD_RADIUS, ROW_RADIUS, SUBCARD_RADIUS};
 use gpui_kit::component::{
-    Sizable, StyledExt, h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex,
+    h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, Sizable, StyledExt,
 };
 use gpui_kit::*;
 use proxyfiter_core::ImplementationStage;
@@ -10,7 +10,7 @@ use proxyfiter_engine::EngineStatus;
 pub fn card(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
-        .p_4()
+        .p_3()
         .rounded(CARD_RADIUS)
         .bg(theme.secondary)
         .border_1()
@@ -42,6 +42,8 @@ pub fn section_header(
     let theme = cx.theme();
     let mut row = h_flex().items_center().justify_between().gap_3().child(
         v_flex()
+            .flex_1()
+            .min_w_0()
             .gap_0p5()
             .child(
                 div()
@@ -74,7 +76,7 @@ pub fn kpi_card(
     let theme = cx.theme();
     v_flex()
         .flex_1()
-        .p_4()
+        .p_3()
         .rounded(CARD_RADIUS)
         .bg(theme.secondary)
         .border_1()
@@ -155,10 +157,10 @@ pub fn stage_tag(stage: ImplementationStage) -> Tag {
 /// Honest runtime status pill for the active engine.
 pub fn engine_status_tag(status: EngineStatus) -> Tag {
     match status {
-        EngineStatus::Running => Tag::success().small().child("RUNNING"),
-        EngineStatus::StubReady => Tag::warning().small().child("STUB READY"),
-        EngineStatus::Degraded => Tag::danger().small().child("DEGRADED"),
-        EngineStatus::Stopped => Tag::secondary().small().child("STOPPED"),
+        EngineStatus::Running => Tag::success().small().child("运行中"),
+        EngineStatus::StubReady => Tag::warning().small().child("未实现"),
+        EngineStatus::Degraded => Tag::danger().small().child("异常"),
+        EngineStatus::Stopped => Tag::secondary().small().child("已停止"),
     }
 }
 
@@ -180,12 +182,19 @@ pub fn mono_box(lines: Vec<String>, empty_hint: &str, cx: &App) -> Div {
                 .child(empty_hint.to_string()),
         );
     } else {
-        box_div = box_div.children(lines.into_iter().map(|line| {
-            div()
-                .text_xs()
-                .text_color(theme.foreground)
-                .child(line)
-        }));
+        box_div = box_div.children(
+            lines
+                .into_iter()
+                .map(|line| div().text_xs().text_color(theme.foreground).child(line)),
+        );
     }
     box_div
+}
+
+/// Quiet secondary text for empty states, descriptions and supporting values.
+pub fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
 }
