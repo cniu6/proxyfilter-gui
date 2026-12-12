@@ -1,10 +1,19 @@
-use crate::{EngineCapabilities, TrafficEngine, direct_nic, hook, mixed, tun, wfp, windivert_engine};
+use crate::{
+    direct_nic, hook, mixed, tun, wfp, windivert_engine, EngineCapabilities, TrafficEngine,
+};
 use proxyfiter_core::{EngineMode, ImplementationStage};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+pub(crate) mod reserved;
+
+#[cfg(test)]
+mod tests;
+
+/// A constructor must return the same engine mode as its registration key.
 pub type EngineFactory = Box<dyn Fn() -> Arc<dyn TrafficEngine> + Send + Sync>;
 
+/// Current build capabilities for a single registered routing mode.
 #[derive(Debug, Clone)]
 pub struct EngineDescriptor {
     pub mode: EngineMode,
@@ -27,6 +36,7 @@ impl Default for EngineRegistry {
 }
 
 impl EngineRegistry {
+    /// An empty registry has no implicit default engine.
     pub fn empty() -> Self {
         Self {
             order: Vec::new(),
@@ -62,6 +72,7 @@ impl EngineRegistry {
         reg
     }
 
+    /// Install or replace a factory without changing its display position.
     pub fn register<F>(&mut self, mode: EngineMode, factory: F)
     where
         F: Fn() -> Arc<dyn TrafficEngine> + Send + Sync + 'static,
@@ -72,20 +83,35 @@ impl EngineRegistry {
         self.factories.insert(mode, Box::new(factory));
     }
 
-    pub fn create(&self, mode: EngineMode) -> Arc<dyn TrafficEngine> {
-        if let Some(f) = self.factories.get(&mode) {
-            f()
-        } else {
-            Arc::new(mixed::MixedInboundEngine::new())
-        }
+    /// Construct exactly the requested mode or report a registration error.
+    /// A valid registration is not a guarantee of an implemented data plane.
+    pub fn try_create(&self, mode: EngineMode) -> anyhow::Result<Arc<dyn TrafficEngine>> {
+        let factory = self
+            .factories
+            .get(&mode)
+            .ok_or_else(|| anyhow::anyhow!("引擎未注册：{mode:?}"))?;
+        let engine = factory();
+        anyhow::ensure!(
+            engine.mode() == mode,
+            "引擎注册与工厂返回的模式不符：{mode:?}"
+        );
+        Ok(engine)
     }
 
+    /// Compatibility constructor. Missing and mismatched factories produce an
+    /// inert descriptor that refuses activation, never a different data plane.
+    pub fn create(&self, mode: EngineMode) -> Arc<dyn TrafficEngine> {
+        self.try_create(mode).unwrap_or_else(|err| {
+            Arc::new(reserved::Slot::new(mode, "引擎不可用", err.to_string()))
+        })
+    }
+
+    /// Describe registered modes in stable order, including unavailable slots.
     pub fn descriptors(&self) -> Vec<EngineDescriptor> {
         self.order
             .iter()
-            .filter_map(|m| self.factories.get(m))
-            .map(|factory| {
-                let engine = factory();
+            .map(|mode| {
+                let engine = self.create(*mode);
                 EngineDescriptor {
                     mode: engine.mode(),
                     name: engine.name(),
