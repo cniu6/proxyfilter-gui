@@ -1,7 +1,7 @@
 use crate::dns::DnsAndLeakConfig;
 use crate::model::{EngineMode, NicBindingPolicy, ProxyNode, RoutingRule, RuleAction};
 use crate::protection::{AdvancedProtectionConfig, AutostartConfig};
-use crate::rules::{default_sample_proxies, default_sample_rules};
+mod validate;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -9,11 +9,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Current configuration schema version for non-breaking forward migrations.
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Local settings and routing profile. Missing version means a legacy profile.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    #[serde(default)]
     pub schema_version: u32,
     pub active_engine: EngineMode,
     pub mixed_listen_addr: String,
@@ -43,17 +45,9 @@ impl Default for AppConfig {
             advanced_protection: AdvancedProtectionConfig::default(),
             autostart: AutostartConfig::default(),
             default_action: RuleAction::Direct,
-            proxies: default_sample_proxies(),
-            rules: default_sample_rules(),
-            nic_bindings: vec![NicBindingPolicy {
-                id: "bind-cs2".to_string(),
-                process_pattern: "cs2.exe".to_string(),
-                target_nic_id: "nic-eth0".to_string(),
-                target_nic_name: "Intel I225-V 2.5G".to_string(),
-                zero_drop_on_exit: true,
-                active_pid_count: 1,
-                enabled: true,
-            }],
+            proxies: Vec::new(),
+            rules: Vec::new(),
+            nic_bindings: Vec::new(),
         }
     }
 }
@@ -69,13 +63,26 @@ impl AppConfig {
     }
 }
 
+impl std::fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.profile_summary())
+    }
+}
+
+/// Cumulative counters. Legacy ledgers have no split by route and start those fields at zero.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct UsageLedger {
     pub schema_version: u32,
     pub per_app_up_bytes: HashMap<String, u64>,
     pub per_app_down_bytes: HashMap<String, u64>,
     pub per_proxy_bytes: HashMap<String, u64>,
+    pub direct_up_bytes: u64,
+    pub direct_down_bytes: u64,
+    pub proxy_up_bytes: u64,
+    pub proxy_down_bytes: u64,
+    pub unclassified_up_bytes: u64,
+    pub unclassified_down_bytes: u64,
 }
 
 /// Handles low-frequency atomic persistence of config and cumulative usage totals.
@@ -140,9 +147,15 @@ active_engine = "MixedInbound"
 mixed_listen_addr = "127.0.0.1:17890"
 "#;
         let mut cfg: AppConfig = toml::from_str(legacy_v1).unwrap();
-        assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(cfg.schema_version, 0);
+        assert!(cfg.migrate_if_needed());
+        cfg.validate().unwrap();
         assert!(cfg.advanced_protection.block_non_a_aaaa_dns_over_proxy);
-        assert!(cfg.advanced_protection.loop_detection.infinite_dns_loop_detection);
+        assert!(
+            cfg.advanced_protection
+                .loop_detection
+                .infinite_dns_loop_detection
+        );
         cfg.schema_version = 1;
         assert!(cfg.migrate_if_needed());
         assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);

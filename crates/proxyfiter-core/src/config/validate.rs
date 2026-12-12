@@ -1,0 +1,128 @@
+use super::{AppConfig, CURRENT_SCHEMA_VERSION};
+use crate::rules::validate_rules;
+use anyhow::{ensure, Context, Result};
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+fn valid_text(value: &str) -> bool {
+    !value.trim().is_empty() && !value.chars().any(char::is_control)
+}
+
+fn valid_host(value: &str) -> bool {
+    if let Ok(ip) = value.parse::<IpAddr>() {
+        return !ip.to_canonical().is_unspecified() && !ip.is_multicast();
+    }
+    let host = value.strip_suffix('.').unwrap_or(value);
+    host.len() <= 253
+        && !host.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && host.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        })
+}
+
+impl AppConfig {
+    /// Summarize structure without exposing endpoint details, paths, or credentials.
+    pub fn profile_summary(&self) -> String {
+        format!(
+            "配置 v{} · {} · {} 个节点 · {} 条规则（启用 {}） · {} 项网卡绑定",
+            self.schema_version,
+            self.active_engine.short_name(),
+            self.proxies.len(),
+            self.rules.len(),
+            self.rules.iter().filter(|r| r.enabled).count(),
+            self.nic_bindings.len()
+        )
+    }
+
+    pub(crate) fn listener(&self) -> Result<SocketAddr> {
+        let addr = if let Some(port) = self.mixed_listen_addr.strip_prefix("localhost:") {
+            ensure!(port.bytes().all(|b| b.is_ascii_digit()), "本地监听端口无效");
+            SocketAddr::from((
+                Ipv4Addr::LOCALHOST,
+                port.parse().context("本地监听端口无效")?,
+            ))
+        } else {
+            self.mixed_listen_addr
+                .parse()
+                .context("本地监听地址需要包含回环 IP 和端口")?
+        };
+        ensure!(
+            addr.ip().is_loopback() && addr.port() > 0,
+            "仅允许回环地址，端口范围为 1 至 65535"
+        );
+        Ok(addr)
+    }
+
+    /// Validate a migrated profile before saving, publishing or starting a listener.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.schema_version == CURRENT_SCHEMA_VERSION,
+            "配置版本不兼容，无法应用或覆盖"
+        );
+        let listener = self.listener()?;
+        ensure!(
+            valid_text(&self.tun_name) && self.tun_mtu >= 576,
+            "TUN 名称或 MTU 无效"
+        );
+        let detection = &self.advanced_protection.loop_detection;
+        ensure!(
+            detection.burst_window_secs > 0 && detection.burst_max_conns_per_target > 0,
+            "循环检测窗口和阈值必须大于零"
+        );
+        ensure!(
+            self.dns_and_leak.udp_session_timeout_secs > 0,
+            "UDP 会话超时必须大于零"
+        );
+        ensure!(
+            !self.advanced_protection.profile_encryption.enabled,
+            "当前版本不支持加密配置，已拒绝明文读写"
+        );
+        for (i, node) in self.proxies.iter().enumerate() {
+            ensure!(
+                valid_text(&node.name) && valid_host(&node.host) && node.port > 0,
+                "第 {} 个代理节点的名称、地址或端口无效",
+                i + 1
+            );
+            ensure!(
+                !node.supports_udp || node.protocol.supports_udp(),
+                "第 {} 个节点的协议不支持 UDP",
+                i + 1
+            );
+            ensure!(
+                node.bind_nic_id.as_deref().is_none_or(valid_text),
+                "第 {} 个节点的网卡 ID 无效",
+                i + 1
+            );
+            let self_host = node
+                .host
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case("localhost")
+                || node
+                    .host
+                    .parse::<IpAddr>()
+                    .is_ok_and(|ip| ip.to_canonical() == listener.ip());
+            ensure!(
+                listener.port() != node.port || !self_host,
+                "第 {} 个代理节点指向本地监听端口",
+                i + 1
+            );
+        }
+        let mut ids = HashSet::new();
+        for (i, binding) in self.nic_bindings.iter().enumerate() {
+            ensure!(
+                valid_text(&binding.id)
+                    && ids.insert(&binding.id)
+                    && valid_text(&binding.process_pattern)
+                    && valid_text(&binding.target_nic_id),
+                "第 {} 项网卡绑定无效或 ID 重复",
+                i + 1
+            );
+        }
+        validate_rules(&self.rules, &self.proxies, &self.default_action)
+    }
+}

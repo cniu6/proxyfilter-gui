@@ -3,6 +3,7 @@ name = "proxyfiter-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
@@ -15,3 +16,7 @@ parking_lot.workspace = true
 dashmap.workspace = true
 ipnet.workspace = true
 tracing.workspace = true
+tempfile = "3.27"
+roxmltree = "0.21"
+serde_ignored = "0.1"
+serde_yaml_ng = "0.10"
