@@ -1,26 +1,27 @@
 use serde::{Deserialize, Serialize};
 
-/// UDP traffic handling strategy covering all Proxifier Advanced menu modes plus native SOCKS5/SS UDP proxy.
+/// Policy for explicit SOCKS5 UDP associations. Never overrides a blocking
+/// rule or downgrades a proxy route to direct.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum UdpPolicy {
-    /// Bypass UDP traffic directly (Proxifier: 绕过 UDP 流量)
+    /// Only admit UDP when the selected route is Direct or DirectNic.
     BypassUdp,
-    /// Block UDP:443 (QUIC) when a rule matches so browsers fall back to TCP/HTTP2
+    /// Block UDP:443 on a rule match; application fallback is not guaranteed.
     #[default]
     BlockQuic443OnRuleMatch,
     /// Block all UDP ports when a rule matches
     BlockAllUdpOnRuleMatch,
-    /// Forward UDP via UDP-capable proxy (SOCKS5 UDP ASSOCIATE / Shadowsocks)
+    /// Only admit proxy routes with a UDP-capable SOCKS5 node.
     ProxyUdpViaSocks5,
 }
 
 impl UdpPolicy {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::BypassUdp => "绕过 UDP 流量 (直接放行)",
-            Self::BlockQuic443OnRuleMatch => "规则匹配时阻止 UDP:443 (QUIC 逼回 TCP)",
+            Self::BypassUdp => "仅允许规则选中的直连 UDP",
+            Self::BlockQuic443OnRuleMatch => "规则匹配时阻止 UDP:443",
             Self::BlockAllUdpOnRuleMatch => "规则匹配时阻止所有 UDP 端口流量",
-            Self::ProxyUdpViaSocks5 => "通过支持 UDP 的代理转发 (SOCKS5 / SS)",
+            Self::ProxyUdpViaSocks5 => "仅允许规则选中的 SOCKS5 UDP 代理",
         }
     }
 
@@ -75,7 +76,7 @@ impl Default for ServiceScopeConfig {
     }
 }
 
-/// HTTP proxy server compatibility tweaks (`HTTP 代理服务器(H)...`).
+/// Reserved HTTP proxy compatibility preferences (`HTTP 代理服务器(H)...`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HttpProxyCompatConfig {
@@ -98,15 +99,18 @@ impl Default for HttpProxyCompatConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoopDetectionConfig {
-    /// Detect rapid repeated connections to the same endpoint or proxy self-recursion
+    /// Detect repeated TCP destinations. Self-listener protection is independent.
     pub infinite_connection_loop_detection: bool,
-    /// Detect DNS-over-proxy infinite recursion (e.g. Xray/Mihomo/Dnscache loop)
+    /// Count repeated client DNS questions across explicit TCP/UDP port 53
+    /// requests regardless of upstream, transaction ID and name casing.
     pub infinite_dns_loop_detection: bool,
-    /// Sliding window seconds for burst loop detection
+    /// Common sliding window in seconds (minimum 1).
     pub burst_window_secs: u64,
-    /// Max repeated connections to the same `(host, port)` inside `burst_window_secs` before breaking loop
+    /// Accepted requests per destination or question before rejection. The
+    /// detectors use separate bounded windows with the same threshold.
     pub burst_max_conns_per_target: u32,
-    /// When a DNS loop is triggered by a proxy core, auto-exempt that core instead of disabling remote DNS globally
+    /// Compatibility setting for future trusted attribution. Mixed rejects a
+    /// suspected loop instead of exempting a basename or disabling DNS.
     pub auto_exempt_core_instead_of_disable: bool,
 }
 
@@ -122,17 +126,19 @@ impl Default for LoopDetectionConfig {
     }
 }
 
-/// Complete Proxifier-grade Advanced Protection settings (`配置文件 -> 高级`).
+/// Advanced preferences. Service, profile encryption and HTTP compatibility
+/// options are retained for configuration compatibility, not system operations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AdvancedProtectionConfig {
-    /// `DNS 与 IP 泄防护模式`: block fallback leaks when proxy tunnel fails or IPv6 escapes
+    /// Apply the selected IPv6 guard to proxy targets. No OS-wide DNS filter.
     pub dns_ip_leak_protection: bool,
-    /// `处理直接连接(D)`: route direct connections through accounting & policy hooks vs pure bypass
+    /// Enable per-flow details for direct routes. Disabled does not skip routing.
     pub handle_direct_connections: bool,
     /// UDP / QUIC policy (Bypass / Block QUIC 443 / Block All UDP / Proxy via SOCKS5 UDP)
     pub udp_policy: UdpPolicy,
-    /// `通过代理时阻止非 A/AAAA 查询`: block DNS Type 65 (HTTPS/SVCB), SRV, TXT over proxy to prevent DoH/ECH leaks
+    /// Allow only A/AAAA for proxied DNS on TCP or UDP port 53. This cannot
+    /// inspect encrypted DNS (DoH, DoT, DoQ) or arbitrary application traffic.
     pub block_non_a_aaaa_dns_over_proxy: bool,
     pub loop_detection: LoopDetectionConfig,
     pub profile_encryption: ProfileEncryptionConfig,

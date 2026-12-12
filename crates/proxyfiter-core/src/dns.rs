@@ -6,23 +6,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DnsResolutionMode {
-    /// Coexist cleanly with Xray / Mihomo / sing-box: auto-exclude proxy-core PIDs and pass through 198.18.0.0/15 FakeIP
+    /// Classify existing 198.18.0.0/15 addresses as upstream FakeIP. Mixed
+    /// inspects explicit DNS traffic independently of the selected mode.
     CoexistWithUpstreamCore,
-    /// Built-in 198.18.0.0/15 FakeIP pool (<0.1ms instant reply, zero DNS leak, zero DNS loop)
+    /// Reserved DNS responder using the in-memory mapping pool.
     BuiltInFakeIp,
-    /// Resolve remotely via SOCKS5/DoH while resolving proxy node hostnames via Bootstrap DNS
+    /// Reserved remote resolver and bootstrap preferences.
     SmartRemoteWithBootstrap,
-    /// Direct system DNS (no proxy DNS hijack)
+    /// System resolver preference. Does not alter OS settings.
     SystemDirect,
 }
 
 impl DnsResolutionMode {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::CoexistWithUpstreamCore => "Xray / Mihomo 共存防环模式 (推荐)",
-            Self::BuiltInFakeIp => "内置 FakeIP (198.18.0.0/15 零泄漏)",
-            Self::SmartRemoteWithBootstrap => "智能远程 DNS + Bootstrap 防死锁",
-            Self::SystemDirect => "仅系统直连解析 (不接管 DNS)",
+            Self::CoexistWithUpstreamCore => "与 Xray / Mihomo 共存（不接管系统 DNS）",
+            Self::BuiltInFakeIp => "内置 FakeIP 应答（预留）",
+            Self::SmartRemoteWithBootstrap => "远程 DNS 与引导解析（预留）",
+            Self::SystemDirect => "系统解析偏好（不修改系统设置）",
         }
     }
 }
@@ -37,9 +38,9 @@ pub enum Ipv6LeakPolicy {
 impl Ipv6LeakPolicy {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::DualStack => "双栈自动匹配",
-            Self::BlockIpv6WhenProxyIsV4 => "代理仅支持 IPv4 时阻断 IPv6 防泄漏",
-            Self::DirectIpv6 => "IPv6 走直连",
+            Self::DualStack => "IPv4 / IPv6 按规则处理",
+            Self::BlockIpv6WhenProxyIsV4 => "IPv4 代理的 IPv6 阻断策略",
+            Self::DirectIpv6 => "IPv6 直连偏好（仍受规则约束）",
         }
     }
 }
@@ -54,9 +55,9 @@ pub enum QuicFallbackPolicy {
 impl QuicFallbackPolicy {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::ProxyOverSocks5Udp => "通过 SOCKS5/SS UDP 代理 QUIC",
-            Self::DropUdp443ToForceTcp => "HTTP 节点自动丢弃 UDP:443 逼回 TCP",
-            Self::DirectUdp => "QUIC 直连",
+            Self::ProxyOverSocks5Udp => "UDP:443 仅允许 SOCKS5 UDP 代理",
+            Self::DropUdp443ToForceTcp => "阻止 UDP:443（由应用决定是否回退 TCP）",
+            Self::DirectUdp => "UDP:443 仅允许规则选中的直连",
         }
     }
 }
@@ -65,22 +66,23 @@ impl QuicFallbackPolicy {
 #[serde(default)]
 pub struct DnsAndLeakConfig {
     pub dns_mode: DnsResolutionMode,
-    /// Direct DNS used ONLY to resolve proxy server domain names & exempt bootstrap queries
+    /// Reserved bootstrap endpoint. Mixed never opens it as a DNS fallback.
     pub bootstrap_dns: String,
-    /// Remote DNS used inside proxy tunnel
+    /// Reserved resolver endpoint. Mixed forwards client-supplied questions.
     pub remote_dns: String,
-    /// Auto-exempt upstream proxy cores (xray.exe, mihomo.exe, sing-box.exe, etc.) to prevent infinite DNS/TCP loops
+    /// Legacy preferences retained for compatibility. A basename is not
+    /// sufficient evidence to grant a routing exception.
     pub auto_exempt_proxy_cores: bool,
     pub exempt_process_names: Vec<String>,
-    /// Auto-bypass Windows Dnscache (svchost.exe:53) loop when coexisting with upstream cores
+    /// Reserved for verified service attribution. No svchost.exe exemption.
     pub prevent_dnscache_loop: bool,
-    /// Auto-bypass multicast/broadcast/link-local/mDNS/SSDP noise
+    /// Classification hint for capture backends.
     pub bypass_lan_multicast: bool,
-    /// TUN strict_route: prevent Windows multi-homed adapter DHCP DNS leaks
+    /// Reserved TUN preference. Mixed does not modify system DNS or routes.
     pub strict_route_anti_dns_leak: bool,
-    /// UDP NAT session idle timeout in seconds (prevents gaming/QUIC stale slots)
+    /// Idle timeout for a SOCKS5 UDP association, in seconds.
     pub udp_session_timeout_secs: u64,
-    /// Warn or auto-fallback when DLL hook hits Chrome/Edge CIG sandbox
+    /// Reserved compatibility preference. No browser injection or automatic rerouting.
     pub cig_sandbox_auto_fallback: bool,
     pub ipv6_policy: Ipv6LeakPolicy,
     pub quic_policy: QuicFallbackPolicy,
@@ -115,9 +117,8 @@ impl Default for DnsAndLeakConfig {
     }
 }
 
-/// Lock-light FakeIP bi-directional pool in `198.18.0.0/15` (198.18.0.1 .. 198.19.255.254).
-/// Responds to DNS queries in nanoseconds without hitting upstream DNS, then restores the real
-/// domain name when the application connects to the FakeIP.
+/// In-memory, bidirectional FakeIP mapping in `198.18.0.0/15`. The pool does
+/// not run a DNS server or intercept connections.
 pub struct FakeIpPool {
     next_offset: AtomicU64,
     domain_to_ip: RwLock<HashMap<String, Ipv4Addr>>,
@@ -134,7 +135,7 @@ impl Default for FakeIpPool {
 impl FakeIpPool {
     pub fn new() -> Self {
         Self {
-            next_offset: AtomicU64::new(1),
+            next_offset: AtomicU64::new(0),
             domain_to_ip: RwLock::new(HashMap::with_capacity(1024)),
             ip_to_domain: RwLock::new(HashMap::with_capacity(1024)),
             loops_prevented: AtomicU64::new(0),
@@ -166,14 +167,14 @@ impl FakeIpPool {
     }
 
     pub fn lookup_domain(&self, ip: IpAddr) -> Option<String> {
-        match ip {
+        match ip.to_canonical() {
             IpAddr::V4(v4) => self.ip_to_domain.read().get(&v4).cloned(),
             IpAddr::V6(_) => None,
         }
     }
 
     pub fn is_fake_ip(ip: IpAddr) -> bool {
-        match ip {
+        match ip.to_canonical() {
             IpAddr::V4(v4) => {
                 let [a, b, ..] = v4.octets();
                 a == 198 && (b == 18 || b == 19)
@@ -183,17 +184,12 @@ impl FakeIpPool {
     }
 
     pub fn is_multicast_or_link_local(ip: IpAddr) -> bool {
-        match ip {
+        match ip.to_canonical() {
             IpAddr::V4(v4) => {
-                v4.is_multicast()
-                    || v4.is_broadcast()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
+                v4.is_multicast() || v4.is_broadcast() || v4.is_link_local() || v4.is_unspecified()
             }
             IpAddr::V6(v6) => {
-                v6.is_multicast()
-                    || v6.is_unspecified()
-                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+                v6.is_multicast() || v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80
             }
         }
     }
@@ -214,6 +210,22 @@ impl FakeIpPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapped_addresses_follow_ipv4_classification() {
+        let pool = FakeIpPool::new();
+        let addr = pool.allocate("proxy.test");
+        assert_eq!(addr, Ipv4Addr::new(198, 18, 0, 1));
+        let mapped = IpAddr::V6(addr.to_ipv6_mapped());
+        assert!(FakeIpPool::is_fake_ip(mapped));
+        assert_eq!(pool.lookup_domain(mapped).as_deref(), Some("proxy.test"));
+        assert!(FakeIpPool::is_multicast_or_link_local(
+            "::ffff:224.0.0.1".parse().unwrap()
+        ));
+        assert!(!FakeIpPool::is_fake_ip(
+            "::ffff:198.20.0.1".parse().unwrap()
+        ));
+    }
 
     #[test]
     fn test_fake_ip_roundtrip() {
