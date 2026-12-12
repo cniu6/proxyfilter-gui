@@ -80,7 +80,7 @@ impl FlowGuard {
         }
         for (counter, bytes) in [(&self.pending.up, up), (&self.pending.down, down)] {
             if bytes != 0 {
-                let _ = counter.fetch_update(Relaxed, Relaxed, |n| Some(n.saturating_add(bytes)));
+                let _ = counter.try_update(Relaxed, Relaxed, |n| Some(n.saturating_add(bytes)));
             }
         }
     }

@@ -8,7 +8,7 @@ pub(super) const MAX_KEYS: usize = 512;
 const OTHER: &str = "<其他>";
 const KEY_BYTES: usize = 768;
 
-fn key<T>(map: &HashMap<String, T>, name: &str) -> String {
+pub(super) fn key<T>(map: &HashMap<String, T>, name: &str) -> String {
     if name.len() > KEY_BYTES
         || name.is_empty()
         || name.contains(char::is_control)
@@ -77,8 +77,8 @@ pub(super) enum Route {
 
 #[derive(Default)]
 pub(super) struct App {
-    name: String,
-    path: String,
+    pub name: String,
+    pub path: String,
     action: String,
     active: u32,
     total: u64,

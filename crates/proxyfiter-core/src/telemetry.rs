@@ -1,5 +1,6 @@
 //! In-memory flow accounting. Only the runtime reads and writes the usage ledger.
 mod flow;
+mod ledger;
 mod log;
 mod sampling;
 #[cfg(test)]
