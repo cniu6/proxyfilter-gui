@@ -86,6 +86,17 @@ pub trait TrafficEngine: Send + Sync {
         )
         .into())
     }
+    /// Whether this engine can keep its listener when changing to `mode`.
+    /// A compatible mode still requires matching listener settings.
+    fn can_switch_in_place(&self, mode: EngineMode) -> bool {
+        self.mode() == mode
+    }
+    /// Publish the mode and policy together, or leave the current listener unchanged.
+    /// Only engines explicitly supporting multiple modes may cross this boundary.
+    fn replace_mode_context(&self, mode: EngineMode, ctx: Arc<EngineContext>) -> Result<()> {
+        anyhow::ensure!(self.mode() == mode, "当前引擎不支持在线切换到 {mode:?}");
+        self.replace_context(ctx)
+    }
     fn on_rules_reloaded(&self, _rule_version: u64) -> Result<()> {
         Ok(())
     }
