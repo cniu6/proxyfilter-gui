@@ -15,11 +15,13 @@
 # Logs & runtime local state
 *.log
 /exports/
+**/exports/**/proxyfiter-*
 /ProxyFiterGUI/
+.proxyfiter.lock
 config.toml
-config.toml.*
+config.toml.bak
 usage_ledger.json
-usage_ledger.json.*
+usage_ledger.json.bak
 # Keep Cargo's project configuration visible to Git.
 !**/.cargo/config.toml
 
