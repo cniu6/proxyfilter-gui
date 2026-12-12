@@ -1,0 +1,133 @@
+use super::{LoopGuard, OutboundFiveTuple};
+use proxyfiter_core::LoopDetectionConfig;
+use std::hash::BuildHasher;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+#[derive(Eq, PartialEq, Hash)]
+enum Host {
+    Local,
+    Ip(IpAddr),
+    Domain(String),
+}
+
+impl Host {
+    fn from_ip(ip: IpAddr) -> Self {
+        let ip = ip.to_canonical();
+        if ip.is_loopback() || ip.is_unspecified() {
+            Self::Local
+        } else {
+            Self::Ip(ip)
+        }
+    }
+
+    fn parse(host: &str) -> Self {
+        let host = host.trim().trim_end_matches('.');
+        let host = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host);
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            return Self::from_ip(ip);
+        }
+        let name = host.to_ascii_lowercase();
+        if name == "localhost" || name.ends_with(".localhost") {
+            Self::Local
+        } else {
+            Self::Domain(name)
+        }
+    }
+}
+
+impl OutboundFiveTuple {
+    fn canonical(mut self) -> Self {
+        for addr in [&mut self.local, &mut self.remote] {
+            if let IpAddr::V4(ip) = addr.ip().to_canonical() {
+                *addr = SocketAddr::new(IpAddr::V4(ip), addr.port());
+            }
+        }
+        self
+    }
+}
+
+const SOCKET_TTL: Duration = Duration::from_secs(120);
+
+impl LoopGuard {
+    /// Retain a bounded, short-lived observation of a concrete outbound tuple.
+    pub fn register_outbound_socket(&self, tuple: OutboundFiveTuple) {
+        self.outbound
+            .lock()
+            .over_limit(tuple.canonical(), Instant::now(), SOCKET_TTL, usize::MAX);
+    }
+
+    /// Check a recent outbound tuple in the original direction. Never authorizes
+    /// bypassing routing rules. The process may have closed the socket since.
+    pub fn is_outbound_socket(&self, tuple: OutboundFiveTuple) -> bool {
+        self.outbound
+            .lock()
+            .contains(tuple.canonical(), Instant::now(), SOCKET_TTL)
+    }
+
+    fn reject_endpoint(&self, reason: &'static str) -> Option<&'static str> {
+        self.self_loops.fetch_add(1, Ordering::Relaxed);
+        Some(reason)
+    }
+
+    /// Compare a candidate dial with the actual local listener. Check *each*
+    /// resolved dial address too, since domain aliases cannot be inferred here.
+    pub fn check_listener_loop(
+        &self,
+        host: &str,
+        port: u16,
+        listener: SocketAddr,
+    ) -> Option<&'static str> {
+        if port == listener.port() && Host::parse(host) == Host::from_ip(listener.ip()) {
+            return self.reject_endpoint("self-listen-port-loop");
+        }
+        None
+    }
+
+    /// Prevent asking a selected proxy to dial itself, including local aliases
+    /// and IPv4-mapped IPv6 addresses. Never resolve a proxied target locally.
+    pub fn check_upstream_loop(
+        &self,
+        host: &str,
+        port: u16,
+        upstream_host: &str,
+        upstream_port: u16,
+    ) -> Option<&'static str> {
+        if port == upstream_port && Host::parse(host) == Host::parse(upstream_host) {
+            return self.reject_endpoint("upstream-socket-loop");
+        }
+        None
+    }
+
+    /// Inspect a TCP destination once per connection. The optional burst
+    /// detector is independent of the always-on self-listener check.
+    pub fn check_connection_loop(
+        &self,
+        target_host: &str,
+        target_port: u16,
+        listen_addr: &str,
+        cfg: &LoopDetectionConfig,
+    ) -> Option<&'static str> {
+        if let Some((host, port)) = listen_addr.rsplit_once(':') {
+            if port.parse::<u16>() == Ok(target_port)
+                && Host::parse(host) == Host::parse(target_host)
+            {
+                return self.reject_endpoint("self-listen-port-loop");
+            }
+        }
+        if cfg.infinite_connection_loop_detection {
+            let key = self
+                .hashes
+                .hash_one((Host::parse(target_host), target_port));
+            if Self::repeated(&self.connections, key, cfg) {
+                self.connection_bursts.fetch_add(1, Ordering::Relaxed);
+                return Some("connection-burst-loop");
+            }
+        }
+        None
+    }
+}
