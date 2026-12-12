@@ -1,0 +1,246 @@
+use super::{FlowQuery, RoutingRule, TransportProtocol};
+use anyhow::{ensure, Context, Result};
+use ipnet::IpNet;
+use std::ops::RangeInclusive;
+
+fn port(text: &str) -> Result<u16> {
+    let text = text.trim();
+    ensure!(text.bytes().all(|b| b.is_ascii_digit()), "端口需要数字");
+    let value: u16 = text.parse().context("端口必须在 1 到 65535 之间")?;
+    ensure!(value > 0, "端口不能为 0");
+    Ok(value)
+}
+
+fn port_range(spec: &str) -> Result<RangeInclusive<u16>> {
+    if let Some((a, b)) = spec.split_once('-') {
+        let (start, end) = (port(a)?, port(b)?);
+        ensure!(start <= end, "端口范围起点大于终点");
+        Ok(start..=end)
+    } else {
+        let value = port(spec)?;
+        Ok(value..=value)
+    }
+}
+
+#[derive(Debug)]
+enum Domain {
+    Exact(String),
+    Suffix(String),
+    Keyword(String),
+}
+
+fn rootless(value: &str) -> &str {
+    value.strip_suffix('.').unwrap_or(value)
+}
+
+fn valid_domain(value: &str) -> bool {
+    value.len() <= 253
+        && value.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .chars()
+                    .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
+        })
+}
+
+impl Domain {
+    fn parse(pattern: &str) -> Result<Self> {
+        let text = rootless(pattern.trim());
+        if let Some(value) = text.strip_prefix("*.").or_else(|| text.strip_prefix('.')) {
+            ensure!(valid_domain(value), "域名后缀无效");
+            Ok(Self::Suffix(value.to_lowercase()))
+        } else if let Some(value) = text.strip_prefix('*').and_then(|s| s.strip_suffix('*')) {
+            ensure!(
+                !value.is_empty()
+                    && value
+                        .chars()
+                        .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+                    && value.chars().any(char::is_alphanumeric),
+                "域名关键字无效"
+            );
+            Ok(Self::Keyword(value.to_lowercase()))
+        } else {
+            ensure!(
+                valid_domain(text),
+                "域名无效，支持精确域名、.后缀、*.后缀或 *关键字*"
+            );
+            Ok(Self::Exact(text.to_lowercase()))
+        }
+    }
+
+    fn matches(&self, host: &str) -> bool {
+        match self {
+            Self::Exact(value) => host == value,
+            Self::Suffix(value) => host
+                .strip_suffix(value)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.')),
+            Self::Keyword(value) => host.contains(value),
+        }
+    }
+}
+
+fn normalized_path(value: &str) -> String {
+    let mut path = value.to_lowercase();
+    if path.contains('\\') {
+        path = path.replace('\\', "/");
+    }
+    path
+}
+
+/// Match an entire name or path. A star may span directories and `?` consumes one character.
+/// Only the most recent star needs a retry position, avoiding recursive glob expansion.
+fn glob(mut pattern: &str, mut value: &str) -> bool {
+    let mut retry = None;
+    while let Some(ch) = value.chars().next() {
+        match pattern.chars().next() {
+            Some('*') => {
+                pattern = &pattern[1..];
+                retry = Some((pattern, value));
+            }
+            Some(p) if p == '?' || p == ch => {
+                pattern = &pattern[p.len_utf8()..];
+                value = &value[ch.len_utf8()..];
+            }
+            _ => {
+                let Some((suffix, remainder)) = retry else {
+                    return false;
+                };
+                let Some(first) = remainder.chars().next() else {
+                    return false;
+                };
+                pattern = suffix;
+                value = &remainder[first.len_utf8()..];
+                retry = Some((pattern, value));
+            }
+        }
+    }
+    pattern.trim_start_matches('*').is_empty()
+}
+
+pub(super) struct Normalized {
+    pub name: String,
+    pub path: String,
+    domain: Option<String>,
+}
+
+impl Normalized {
+    pub fn new(query: &FlowQuery<'_>) -> Self {
+        let path = normalized_path(
+            if query.process_path.is_empty() && query.process_name.contains(['/', '\\']) {
+                query.process_name
+            } else {
+                query.process_path
+            },
+        );
+        let name = if query.process_name.is_empty() {
+            &path
+        } else {
+            query.process_name
+        };
+        let name = name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
+        let domain = query
+            .dst_domain
+            .map(rootless)
+            .filter(|d| valid_domain(d))
+            .map(str::to_lowercase);
+        Self { name, path, domain }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Filters {
+    pub processes: Vec<String>,
+    pub has_glob: bool,
+    domains: Vec<Domain>,
+    networks: Vec<IpNet>,
+    ports: Vec<RangeInclusive<u16>>,
+}
+
+impl Filters {
+    pub fn compile(rule: &RoutingRule) -> Result<Self> {
+        let mut processes = Vec::with_capacity(rule.processes.len());
+        let mut has_glob = false;
+        for spec in &rule.processes {
+            let pattern = normalized_path(spec.trim());
+            ensure!(
+                !pattern.is_empty()
+                    && !pattern.ends_with('/')
+                    && !pattern.chars().any(char::is_control),
+                "进程名或路径无效"
+            );
+            has_glob |= pattern.contains(['*', '?']);
+            processes.push(pattern);
+        }
+        let ports = rule
+            .ports
+            .iter()
+            .map(|p| port_range(p))
+            .collect::<Result<_>>()?;
+        let domains = rule
+            .domains
+            .iter()
+            .map(|d| Domain::parse(d))
+            .collect::<Result<_>>()?;
+        let networks = rule
+            .cidrs
+            .iter()
+            .map(|c| c.trim().parse::<IpNet>())
+            .collect::<Result<_, _>>()
+            .context("CIDR 无效")?;
+        Ok(Self {
+            processes,
+            has_glob,
+            domains,
+            networks,
+            ports,
+        })
+    }
+
+    pub fn matches(
+        &self,
+        proto: TransportProtocol,
+        query: &FlowQuery<'_>,
+        norm: &Normalized,
+    ) -> bool {
+        use TransportProtocol::{Any, Quic, Udp};
+        if proto != Any && proto != query.protocol && !(proto == Udp && query.protocol == Quic) {
+            return false;
+        }
+        if !self.ports.is_empty() && !self.ports.iter().any(|p| p.contains(&query.dst_port)) {
+            return false;
+        }
+        // Rules without globs have either no process filter or an exact index match.
+        if self.has_glob
+            && !self.processes.iter().any(|pattern| {
+                let value = if pattern.contains('/') {
+                    &norm.path
+                } else {
+                    &norm.name
+                };
+                !value.is_empty() && glob(pattern, value)
+            })
+        {
+            return false;
+        }
+        if !self.domains.is_empty()
+            && !norm
+                .domain
+                .as_deref()
+                .is_some_and(|host| self.domains.iter().any(|m| m.matches(host)))
+        {
+            return false;
+        }
+        self.networks.is_empty()
+            || query.dst_ip.is_some_and(|ip| {
+                self.networks
+                    .iter()
+                    .any(|net| net.contains(&ip) || net.contains(&ip.to_canonical()))
+            })
+    }
+}

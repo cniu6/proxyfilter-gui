@@ -3,7 +3,7 @@ use std::net::IpAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EngineMode {
-    /// Proxifier v4 style kernel WFP ALE_CONNECT_REDIRECT / ALE_BIND_REDIRECT driver
+    /// Reserved WFP callout engine
     WfpCalloutRedirect,
     /// Virtual TUN adapter (wintun / utun) + userspace TCP/IP stack (smoltcp)
     Tun,
@@ -11,30 +11,32 @@ pub enum EngineMode {
     WinDivert,
     /// Native Windows Filtering Platform (user-mode firewall permit/block/NIC pin)
     WfpFirewall,
-    /// Kernel-level NIC binding (IP_UNICAST_IF / OS Route / ALE_BIND_REDIRECT): survives software exit
+    /// Reserved interface-routing backend, distinct from per-socket binding
     DirectNic,
-    /// User-mode Winsock DLL injection / API hook (ForceBindIP / SocksCap64 style)
+    /// Reserved Winsock engine
     WinsockHook,
-    /// Local HTTP/HTTPS/SOCKS5 inbound proxy server
+    /// Local HTTP CONNECT and SOCKS5 inbound proxy server
     MixedInbound,
     /// Windows WinINET / Registry system proxy & PAC script
     SystemProxyPac,
 }
 
 impl EngineMode {
+    /// Localized display name for this value.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::WfpCalloutRedirect => "WFP Callout 内核重定向 (Proxifier v4 路线)",
-            Self::Tun => "TUN 虚拟网卡 + smoltcp (Clash / sing-box 路线)",
-            Self::WinDivert => "WinDivert 无注入透明拦截 (ProxyBridge 路线)",
+            Self::WfpCalloutRedirect => "WFP Callout 内核重定向",
+            Self::Tun => "TUN 虚拟网卡",
+            Self::WinDivert => "WinDivert",
             Self::WfpFirewall => "Windows WFP 原生防火墙与接口隔离",
-            Self::DirectNic => "指定物理网卡直连 (关软件不断链)",
-            Self::WinsockHook => "Win 程序注入 / Winsock Hook (SocksCap64 / ForceBindIP)",
-            Self::MixedInbound => "本地 Mixed 代理入站 (HTTP / SOCKS5 实装)",
-            Self::SystemProxyPac => "系统代理 / PAC 脚本 (WinINET 零权限)",
+            Self::DirectNic => "指定网卡直连",
+            Self::WinsockHook => "Winsock Hook",
+            Self::MixedInbound => "本地 Mixed 入站 (HTTP CONNECT / SOCKS5)",
+            Self::SystemProxyPac => "系统代理 / PAC 脚本",
         }
     }
 
+    /// Compact display name for tables.
     pub fn short_name(&self) -> &'static str {
         match self {
             Self::WfpCalloutRedirect => "WFP-Redirect",
@@ -59,6 +61,7 @@ pub enum TransportProtocol {
 }
 
 impl TransportProtocol {
+    /// Localized display name for this value.
     pub fn label(&self) -> &'static str {
         match self {
             Self::Tcp => "TCP",
@@ -80,6 +83,7 @@ pub enum ProxyProtocol {
 }
 
 impl ProxyProtocol {
+    /// Localized display name for this value.
     pub fn label(&self) -> &'static str {
         match self {
             Self::Socks5 => "SOCKS5 (TCP+UDP)",
@@ -90,6 +94,7 @@ impl ProxyProtocol {
         }
     }
 
+    /// Protocol capability. A usable route also requires node and engine support.
     pub fn supports_udp(&self) -> bool {
         matches!(self, Self::Socks5 | Self::Shadowsocks)
     }
@@ -106,9 +111,15 @@ pub struct ProxyNode {
     pub password: Option<String>,
     pub supports_udp: bool,
     pub bind_nic_id: Option<String>,
+    /// Elapsed probe time. None means the current session has no observation.
+    #[serde(skip)]
     pub latency_ms: Option<u32>,
+    /// Probe outcome for this session. Ignore stale data in saved or imported profiles.
+    #[serde(skip)]
     pub healthy: bool,
+    #[serde(default)]
     pub tx_bytes: u64,
+    #[serde(default)]
     pub rx_bytes: u64,
 }
 
@@ -136,11 +147,11 @@ pub enum RuleAction {
     Proxy(String),
     /// Direct connection via default gateway
     Direct,
-    /// Bind directly to a physical NIC (zero-drop on app close when using kernel route / IP_UNICAST_IF)
+    /// Request per-socket interface binding. Binding failure must abort the route.
     DirectNic(String),
-    /// Block / drop connection (WFP or engine drop)
+    /// Reject the flow in the engine handling it.
     Block,
-    /// Adaptive group: auto-select fastest healthy proxy or fallback direct
+    /// Choose the fastest measured healthy candidate within the limit. Unknown health cannot authorize direct fallback.
     AdaptiveGroup {
         candidates: Vec<String>,
         fallback_direct: bool,
@@ -149,12 +160,13 @@ pub enum RuleAction {
 }
 
 impl RuleAction {
+    /// Format a routing action without including any node credentials.
     pub fn summary(&self) -> String {
         match self {
             Self::Proxy(id) => format!("代理 -> {id}"),
             Self::Direct => "直连 (默认网卡)".to_string(),
             Self::DirectNic(nic) => format!("指定网卡直连 -> {nic}"),
-            Self::Block => "阻断 (DROP)".to_string(),
+            Self::Block => "阻断".to_string(),
             Self::AdaptiveGroup { candidates, .. } => {
                 format!("自适应优选 ({} 节点)", candidates.len())
             }
@@ -168,7 +180,7 @@ pub struct RoutingRule {
     pub name: String,
     pub enabled: bool,
     pub priority: i32,
-    /// Process names or wildcard globs, e.g., ["chrome.exe", "curl*"]
+    /// Case-insensitive names or full paths. `*` spans any text, `?` one character.
     pub processes: Vec<String>,
     /// Domain patterns: exact ("api.github.com"), suffix (".google.com"), keyword ("*openai*")
     pub domains: Vec<String>,
@@ -177,10 +189,14 @@ pub struct RoutingRule {
     /// Port specs: "443", "8000-9000"
     pub ports: Vec<String>,
     pub protocol: TransportProtocol,
-    /// Preferred interception engine override for this rule (e.g., force DirectNic for anti-cheat games)
+    /// Stored preference only. A match does not switch the active engine.
     pub preferred_engine: Option<EngineMode>,
     pub action: RuleAction,
+    /// Legacy annotation, not a verified compatibility guarantee.
+    #[serde(default)]
     pub anti_cheat_safe: bool,
+    /// Initial in-memory count. Profile imports must not manufacture live hits.
+    #[serde(skip)]
     pub hit_count: u64,
 }
 
@@ -203,6 +219,7 @@ pub enum ImplementationStage {
 }
 
 impl ImplementationStage {
+    /// Localized display name for this value.
     pub fn label(&self) -> &'static str {
         match self {
             Self::Real => "已实装可用",
@@ -255,8 +272,9 @@ pub struct NicBindingPolicy {
     pub process_pattern: String,
     pub target_nic_id: String,
     pub target_nic_name: String,
-    /// Persistent kernel route / WFP / IP_UNICAST_IF strategy so app exit never breaks connection
+    /// Legacy preference only. Socket lifetime depends on the selected backend.
     pub zero_drop_on_exit: bool,
+    #[serde(skip)]
     pub active_pid_count: u32,
     pub enabled: bool,
 }
