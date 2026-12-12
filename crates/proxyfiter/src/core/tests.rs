@@ -1,3 +1,4 @@
+mod pac;
 mod probes;
 mod rollback;
 

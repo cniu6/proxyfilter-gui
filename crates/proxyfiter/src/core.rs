@@ -78,7 +78,10 @@ impl UnifiedCore {
             .load_config_with_warning()
             .context("读取配置失败")?;
         cfg.validate().context("配置无效")?;
-        cfg.manual_pac_enabled &= cfg.active_engine == proxyfiter_core::EngineMode::SystemProxyPac;
+        // A backup might predate a user revoking PAC. Preserve it on disk, but
+        // require explicit confirmation before opening the URL on recovery.
+        cfg.manual_pac_enabled &= config_warning.is_none()
+            && cfg.active_engine == proxyfiter_core::EngineMode::SystemProxyPac;
         let (ledger, usage_warning) = persistence
             .load_ledger_with_warning()
             .context("读取用量账本失败")?;
