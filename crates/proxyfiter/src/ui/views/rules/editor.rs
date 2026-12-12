@@ -131,7 +131,7 @@ fn actions(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) 
     ]
     .into_iter()
     .chain(nodes)
-    .chain(app.interfaces.iter().filter(|n| n.is_up).map(|n| {
+    .chain(app.adapters().iter().filter(|n| n.is_up).map(|n| {
         (
             format!("网卡 · {}", n.friendly_name),
             RuleAction::DirectNic(n.id.clone()),
@@ -142,7 +142,7 @@ fn actions(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) 
         .child(div().text_sm().child(format!(
             "当前动作 · {}",
             match &draft.action {
-                RuleAction::DirectNic(_) if app.interfaces.is_empty() => "指定网卡直连".to_owned(),
+                RuleAction::DirectNic(id) => app.interface_label(id, "直连"),
                 other => other.summary(),
             }
         )))

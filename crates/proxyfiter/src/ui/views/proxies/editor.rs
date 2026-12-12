@@ -80,7 +80,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                 )
                 .child(interface_toggle(app, cx))
                 .children(
-                    app.interfaces
+                    app.adapters()
                         .iter()
                         .filter(|nic| nic.is_up)
                         .enumerate()
@@ -103,11 +103,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                 ),
         )
         .when_some(draft.interface.as_ref(), |page, id| {
-            let label = if app.interfaces.is_empty() {
-                "已指定网卡 · 不可用时连接失败".to_owned()
-            } else {
-                format!("绑定接口 {id} · 不可用时连接失败")
-            };
+            let label = app.interface_label(id, "系统出口");
             page.child(hint(label, cx))
         })
         .child(

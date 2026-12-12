@@ -36,7 +36,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .icon(IconName::Plus)
         .label("添加节点")
         .on_click(cx.listener(|this, _, window, cx| {
-            this.interfaces.clear();
+            this.interfaces = None;
             this.node = Some(NodeDraft::new(None, window, cx));
             this.confirm = None;
             cx.notify();
@@ -123,7 +123,7 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
                         .outline()
                         .label("编辑")
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.interfaces.clear();
+                            this.interfaces = None;
                             this.node = Some(NodeDraft::new(Some(node.clone()), window, cx));
                             this.confirm = None;
                             cx.notify();

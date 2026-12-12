@@ -110,7 +110,7 @@ pub(super) fn deletion(
 /// Reveal local adapter metadata only at the user's request. Closing a picker
 /// never clears the interface ID selected in a draft.
 pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Button {
-    let label = if app.interfaces.is_empty() {
+    let label = if app.interfaces.is_none() {
         "选择网卡"
     } else {
         "收起网卡"
@@ -120,10 +120,10 @@ pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
         .outline()
         .label(label)
         .on_click(cx.listener(|this, _, _, cx| {
-            if this.interfaces.is_empty() {
+            if this.interfaces.is_none() {
                 this.refresh_interfaces();
             } else {
-                this.interfaces.clear();
+                this.interfaces = None;
                 this.message("已收起网卡列表，保留原有选择。");
             }
             cx.notify();
@@ -133,17 +133,41 @@ pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
 impl ProxyFiterApp {
     /// Explicitly refresh the local adapter picker; never enumerate from render.
     pub(super) fn refresh_interfaces(&mut self) {
-        self.interfaces.clear();
+        self.interfaces = None;
         match proxyfiter_engine::try_list_system_interfaces() {
             Ok(list) => {
-                self.interfaces = list;
-                self.message(if self.interfaces.iter().any(|nic| nic.is_up) {
+                let found = list.iter().any(|nic| nic.is_up);
+                self.interfaces = Some(list);
+                self.message(if found {
                     "已更新本机网卡列表"
                 } else {
                     "当前未读取到可用网卡"
                 });
             }
             Err(err) => self.error(err),
+        }
+    }
+}
+
+impl ProxyFiterApp {
+    /// The last explicit enumeration, limited to the current page or draft.
+    pub(super) fn adapters(&self) -> &[proxyfiter_core::NetworkInterfaceInfo] {
+        self.interfaces.as_deref().unwrap_or_default()
+    }
+
+    /// A collapsed picker is intentionally different from a failed lookup.
+    pub(super) fn interface_label(&self, id: &str, clear_label: &str) -> String {
+        let Some(list) = &self.interfaces else {
+            return format!("已指定网卡 · 展开可检查接口，选择“{clear_label}”可清除绑定");
+        };
+        match list.iter().find(|nic| nic.id == id && nic.is_up) {
+            Some(nic) => format!(
+                "指定网卡 · {} · 选择“{clear_label}”可清除绑定",
+                nic.friendly_name
+            ),
+            None => format!(
+                "已选网卡不可用，绑定失败会拒绝连接。请重新选择，或选择“{clear_label}”清除绑定。"
+            ),
         }
     }
 }

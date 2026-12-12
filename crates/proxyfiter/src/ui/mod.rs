@@ -60,7 +60,7 @@ pub struct ProxyFiterApp {
     active_tab: NavTab,
     compact: bool,
     snapshot: TelemetrySnapshot,
-    interfaces: Vec<NetworkInterfaceInfo>,
+    interfaces: Option<Vec<NetworkInterfaceInfo>>,
     processes: Vec<RunningProcessInfo>,
     descriptors: Vec<EngineDescriptor>,
     proto_filter: ProtoFilter,
@@ -102,7 +102,7 @@ impl ProxyFiterApp {
             core,
             active_tab: NavTab::Overview,
             compact: false,
-            interfaces: Vec::new(),
+            interfaces: None,
             processes: Vec::new(),
             proto_filter: ProtoFilter::All,
             rule_filter: RuleFilter::All,
@@ -125,7 +125,7 @@ impl ProxyFiterApp {
         if self.active_tab != next {
             self.active_tab = next;
             // Never carry displayed adapter names and addresses across pages.
-            self.interfaces.clear();
+            self.interfaces = None;
             self.confirm = None;
             self.pending_import = None;
             self.status_banner = SharedString::default();

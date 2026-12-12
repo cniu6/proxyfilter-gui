@@ -39,13 +39,13 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                 cx,
             ))
         })
-        .when(app.interfaces.is_empty(), |page| {
+        .when(app.interfaces.is_none(), |page| {
             page.child(hint(
                 "点击“刷新网卡”读取本机接口名称和地址。离开本页会收起列表。",
                 cx,
             ))
         });
-    let adapters = app.interfaces.iter().enumerate().map(|(i, nic)| {
+    let adapters = app.adapters().iter().enumerate().map(|(i, nic)| {
         let id = nic.id.clone();
         let state = if nic.is_up { "在线" } else { "不可用" };
         let addresses = nic
