@@ -442,3 +442,76 @@ fn fork_isolates_candidate_rules_and_keeps_live_counters() {
     assert_eq!(original.evaluate(&query()).action, RuleAction::Block);
     assert_eq!(candidate.hit_snapshot()["active"], 1);
 }
+
+#[test]
+fn independently_published_updates_keep_concurrent_evaluations() {
+    use std::{sync::Barrier, thread};
+    let engine = RuleEngine::new(vec![rule("watch")], vec![], RuleAction::Block);
+    let start = Barrier::new(6);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                start.wait();
+                let mut last = 1;
+                for _ in 0..400 {
+                    let snapshot = engine.snapshot();
+                    assert!(snapshot.version >= last);
+                    last = snapshot.version;
+                    assert_eq!(snapshot.evaluate(&query()).rule_id, "watch");
+                    assert_eq!(snapshot.preview(&query()).rule_id, "watch");
+                }
+            });
+        }
+        for _ in 0..2 {
+            scope.spawn(|| {
+                start.wait();
+                for i in 0..60 {
+                    let mut r = rule("watch");
+                    r.priority = i % 5;
+                    engine.hot_reload(vec![r], vec![], RuleAction::Block);
+                }
+            });
+        }
+    });
+    assert_eq!(engine.version(), 121);
+    assert_eq!(engine.hit_snapshot()["watch"], 1_600);
+}
+
+#[test]
+fn reused_index_cannot_preserve_old_actions_protocols_or_invalid_filters() {
+    let mut r = rule("app");
+    r.processes = vec!["editor.exe".into()];
+    let engine = RuleEngine::new(vec![r.clone()], vec![], RuleAction::Block);
+    let old = engine.snapshot();
+    r.action = RuleAction::Direct;
+    engine.hot_reload(vec![r.clone()], vec![], RuleAction::Block);
+    assert!(Arc::ptr_eq(&old.index, &engine.snapshot().index));
+    assert_eq!(engine.evaluate(&query()).action, RuleAction::Direct);
+    assert_eq!(old.evaluate(&query()).action, RuleAction::Block);
+    r.protocol = TransportProtocol::Udp;
+    engine.hot_reload(vec![r.clone()], vec![], RuleAction::Block);
+    assert_eq!(engine.preview(&query()).action, RuleAction::Block);
+    r.protocol = TransportProtocol::Any;
+    r.processes = vec!["*.com".into()];
+    engine.hot_reload(vec![r.clone()], vec![], RuleAction::Block);
+    assert!(!Arc::ptr_eq(&old.index, &engine.snapshot().index));
+    assert_eq!(engine.evaluate(&query()).rule_id, "default");
+    r.ports.push("bad".into());
+    engine.hot_reload(vec![r], vec![], RuleAction::Direct);
+    assert_eq!(engine.evaluate(&query()).action, RuleAction::Block);
+    engine.hot_reload(vec![], vec![], RuleAction::Direct);
+    assert_eq!(engine.evaluate(&query()).action, RuleAction::Direct);
+}
+
+#[test]
+fn debug_output_omits_node_secrets() {
+    let mut upstream = node("node", None);
+    upstream.username = Some("example-user".into());
+    upstream.password = Some("example-password".into());
+    let diagnostic = format!("{upstream:?}");
+    let snap = CompiledRuleSnapshot::compile(1, vec![], vec![upstream], RuleAction::Block);
+    for text in [diagnostic, format!("{snap:#?}")] {
+        assert!(!text.contains("example-user"));
+        assert!(!text.contains("example-password"));
+    }
+}

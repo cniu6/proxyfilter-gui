@@ -1,17 +1,17 @@
 //! Pure, ordered rule evaluation. Selectors in a field are alternatives. Different
 //! fields are conjunctive, so unavailable metadata cannot satisfy a required field.
 mod filters;
+mod index;
 mod policy;
 #[cfg(test)]
 mod tests;
 
 use crate::model::{EngineMode, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use arc_swap::ArcSwap;
-use filters::{Filters, Normalized};
+use index::RuleIndex;
 use parking_lot::Mutex;
 pub use policy::validate_rules;
-use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,24 +39,13 @@ pub struct MatchOutcome {
     pub eval_ns: u64,
 }
 
-#[derive(Debug)]
-struct CompiledRule {
-    id: String,
-    name: String,
-    protocol: TransportProtocol,
-    preferred_engine: Option<EngineMode>,
-    action: RuleAction,
-    filters: Filters,
-}
-
 /// Immutable routing and proxy configuration with per-rule shared live counters.
 #[derive(Debug)]
 pub struct CompiledRuleSnapshot {
     pub version: u64,
-    rules: Vec<CompiledRule>,
-    process_index: HashMap<String, Vec<usize>>,
-    global_indices: Vec<usize>,
-    hits: HashMap<String, Arc<AtomicU64>>,
+    rules: Vec<RoutingRule>,
+    index: Arc<RuleIndex>,
+    hits: Arc<HashMap<String, Arc<AtomicU64>>>,
     proxies: HashMap<String, ProxyNode>,
     default_action: RuleAction,
     invalid: bool,
@@ -79,9 +68,8 @@ impl CompiledRuleSnapshot {
         Self {
             version,
             rules: Vec::new(),
-            process_index: HashMap::new(),
-            global_indices: Vec::new(),
-            hits: HashMap::new(),
+            index: Arc::default(),
+            hits: Arc::default(),
             proxies: HashMap::new(),
             default_action: RuleAction::Block,
             invalid: true,
@@ -90,55 +78,41 @@ impl CompiledRuleSnapshot {
 
     fn build(
         version: u64,
-        mut rules: Vec<RoutingRule>,
+        rules: Vec<RoutingRule>,
         proxies: Vec<ProxyNode>,
         default_action: RuleAction,
         previous: Option<&Self>,
     ) -> Result<Self> {
         policy::validate_actions(&rules, &proxies, &default_action)?;
-        // Stable sort keeps the editor's order on ties, including across index buckets.
-        rules.sort_by_key(|rule| Reverse(rule.priority));
-        let mut snapshot = Self {
+        let previous = previous.filter(|old| !old.invalid);
+        let index = match previous {
+            Some(old) if RuleIndex::reusable(&old.rules, &rules) => Arc::clone(&old.index),
+            _ => Arc::new(RuleIndex::compile(&rules)?),
+        };
+        let hits = if let Some(old) = previous.filter(|old| {
+            old.hits.len() == rules.len() && old.rules.iter().zip(&rules).all(|(a, b)| a.id == b.id)
+        }) {
+            Arc::clone(&old.hits)
+        } else {
+            let mut next = HashMap::with_capacity(rules.len());
+            for rule in &rules {
+                let count = previous
+                    .and_then(|snap| snap.hits.get(&rule.id))
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(AtomicU64::new(rule.hit_count)));
+                next.insert(rule.id.clone(), count);
+            }
+            Arc::new(next)
+        };
+        Ok(Self {
             version,
-            rules: Vec::with_capacity(rules.len()),
-            process_index: HashMap::new(),
-            global_indices: Vec::new(),
-            hits: HashMap::with_capacity(rules.len()),
+            rules,
+            index,
+            hits,
             proxies: proxies.into_iter().map(|p| (p.id.clone(), p)).collect(),
             default_action,
             invalid: false,
-        };
-        for raw in rules {
-            let mut filters = Filters::compile(&raw).context("规则匹配条件无效")?;
-            let hits = previous
-                .and_then(|snap| snap.hits.get(&raw.id))
-                .cloned()
-                .unwrap_or_else(|| Arc::new(AtomicU64::new(raw.hit_count)));
-            snapshot.hits.insert(raw.id.clone(), hits);
-            if !raw.enabled {
-                continue;
-            }
-            let idx = snapshot.rules.len();
-            if filters.processes.is_empty() || filters.has_glob {
-                snapshot.global_indices.push(idx);
-            } else {
-                for process in filters.processes.drain(..) {
-                    let bucket = snapshot.process_index.entry(process).or_default();
-                    if bucket.last() != Some(&idx) {
-                        bucket.push(idx);
-                    }
-                }
-            }
-            snapshot.rules.push(CompiledRule {
-                id: raw.id,
-                name: raw.name,
-                protocol: raw.protocol,
-                preferred_engine: raw.preferred_engine,
-                action: raw.action,
-                filters,
-            });
-        }
-        Ok(snapshot)
+        })
     }
 
     /// Evaluate a real flow and count one hit for the winning rule.
@@ -153,26 +127,9 @@ impl CompiledRuleSnapshot {
 
     fn decide(&self, query: &FlowQuery<'_>, count: bool) -> MatchOutcome {
         let start = Instant::now();
-        let norm = Normalized::new(query);
-        let mut best = self.rules.len();
-        let buckets = [
-            self.process_index.get(&norm.name),
-            self.process_index.get(&norm.path),
-            Some(&self.global_indices),
-        ];
-        for bucket in buckets.into_iter().flatten() {
-            for &idx in bucket {
-                if idx >= best {
-                    break;
-                }
-                let rule = &self.rules[idx];
-                if rule.filters.matches(rule.protocol, query, &norm) {
-                    best = idx;
-                    break;
-                }
-            }
-        }
-        let (id, name, action, preferred_engine) = if let Some(rule) = self.rules.get(best) {
+        let (id, name, action, preferred_engine) = if let Some(rule) =
+            self.index.winner(&self.rules, query)
+        {
             if count {
                 let _ = self.hits[&rule.id]
                     .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));

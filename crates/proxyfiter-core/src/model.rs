@@ -100,7 +100,8 @@ impl ProxyProtocol {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Configured upstream. Debug output omits addresses, labels and credentials.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ProxyNode {
     pub id: String,
     pub name: String,
@@ -121,6 +122,17 @@ pub struct ProxyNode {
     pub tx_bytes: u64,
     #[serde(default)]
     pub rx_bytes: u64,
+}
+
+impl std::fmt::Debug for ProxyNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyNode")
+            .field("protocol", &self.protocol)
+            .field("supports_udp", &self.supports_udp)
+            .field("latency_ms", &self.latency_ms)
+            .field("healthy", &self.healthy)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
