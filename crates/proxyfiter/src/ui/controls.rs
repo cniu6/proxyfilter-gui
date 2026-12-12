@@ -106,3 +106,43 @@ pub(super) fn deletion(
                 })),
         )
 }
+
+/// Reveal local adapter metadata only at the user's request. Closing a picker
+/// never clears the interface ID selected in a draft.
+pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Button {
+    let label = if app.interfaces.is_empty() {
+        "选择网卡"
+    } else {
+        "收起网卡"
+    };
+    Button::new("interface-picker")
+        .small()
+        .outline()
+        .label(label)
+        .on_click(cx.listener(|this, _, _, cx| {
+            if this.interfaces.is_empty() {
+                this.refresh_interfaces();
+            } else {
+                this.interfaces.clear();
+                this.message("已收起网卡列表，保留原有选择。");
+            }
+            cx.notify();
+        }))
+}
+
+impl ProxyFiterApp {
+    fn refresh_interfaces(&mut self) {
+        self.interfaces.clear();
+        match proxyfiter_engine::try_list_system_interfaces() {
+            Ok(list) => {
+                self.interfaces = list;
+                self.message(if self.interfaces.iter().any(|nic| nic.is_up) {
+                    "已更新本机网卡列表"
+                } else {
+                    "当前未读取到可用网卡"
+                });
+            }
+            Err(err) => self.error(err),
+        }
+    }
+}

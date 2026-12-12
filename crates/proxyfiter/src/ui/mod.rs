@@ -15,7 +15,7 @@ use node_draft::NodeDraft;
 use proxyfiter_core::{
     AppConfig, EngineMode, ExportFormat, NetworkInterfaceInfo, TelemetrySnapshot,
 };
-use proxyfiter_engine::{list_system_interfaces, EngineDescriptor, RunningProcessInfo};
+use proxyfiter_engine::{EngineDescriptor, RunningProcessInfo};
 use rule_draft::{RuleDraft, TestFlow};
 use shell::NavTab;
 use std::{sync::Arc, time::Duration};
@@ -102,7 +102,7 @@ impl ProxyFiterApp {
             core,
             active_tab: NavTab::Overview,
             compact: false,
-            interfaces: list_system_interfaces(),
+            interfaces: Vec::new(),
             processes: Vec::new(),
             proto_filter: ProtoFilter::All,
             rule_filter: RuleFilter::All,
@@ -124,6 +124,8 @@ impl ProxyFiterApp {
     fn navigate(&mut self, next: NavTab) {
         if self.active_tab != next {
             self.active_tab = next;
+            // Never carry displayed adapter names and addresses across pages.
+            self.interfaces.clear();
             self.confirm = None;
             self.pending_import = None;
             self.status_banner = SharedString::default();

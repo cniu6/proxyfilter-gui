@@ -7,7 +7,6 @@ use gpui_kit::component::{button::Button, v_flex, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::RuleAction;
-use proxyfiter_engine::nic::try_list_system_interfaces;
 
 /// List active and inactive interfaces without simulating rates, process counts or routes.
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
@@ -17,16 +16,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .icon(IconName::RefreshCw)
         .label("刷新网卡")
         .on_click(cx.listener(|this, _, _, cx| {
-            match try_list_system_interfaces() {
-                Ok(list) => {
-                    this.interfaces = list;
-                    this.message("已更新本机网卡列表");
-                }
-                Err(err) => {
-                    this.interfaces.clear();
-                    this.error(err);
-                }
-            }
+            this.refresh_interfaces();
             cx.notify();
         }));
     let retained = app.core.config.read().nic_bindings.len();
@@ -51,7 +41,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         })
         .when(app.interfaces.is_empty(), |page| {
             page.child(hint(
-                "暂未读取到网络接口。点击刷新可检查平台支持和读取状态。",
+                "点击“刷新网卡”读取本机接口名称和地址。离开本页会收起列表。",
                 cx,
             ))
         });

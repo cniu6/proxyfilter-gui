@@ -137,6 +137,7 @@ impl ProxyFiterApp {
         } else {
             self.navigate(NavTab::Rules);
             self.confirm = None;
+            self.interfaces.clear();
             self.rule = Some(RuleDraft::build(source, process, action, window, cx));
         }
         cx.notify();

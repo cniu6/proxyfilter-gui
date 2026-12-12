@@ -1,7 +1,7 @@
 //! Rule and default-action editors share the same available egress list.
 use crate::ui::{
     components::{card, hint, section_header},
-    controls::{pager, PAGE_SIZE},
+    controls::{interface_toggle, pager, PAGE_SIZE},
     fields::choice,
     rule_draft::RuleDraft,
     ProxyFiterApp,
@@ -139,15 +139,18 @@ fn actions(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) 
     }));
     v_flex()
         .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .child(format!("当前动作 · {}", draft.action.summary())),
-        )
+        .child(div().text_sm().child(format!(
+            "当前动作 · {}",
+            match &draft.action {
+                RuleAction::DirectNic(_) if app.interfaces.is_empty() => "指定网卡直连".to_owned(),
+                other => other.summary(),
+            }
+        )))
         .child(
             h_flex()
                 .gap_2()
                 .flex_wrap()
+                .child(interface_toggle(app, cx))
                 .children(targets.enumerate().map(|(i, (label, action))| {
                     choice(("rule-target", i), label, action == draft.action).on_click(cx.listener(
                         move |this, _, _, cx| {
