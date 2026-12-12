@@ -1,5 +1,6 @@
 //! Clipboard import has a review step. The reviewed object, not a second read,
 //! is passed to the runtime only after the user confirms replacement.
+mod pac;
 use crate::ui::{
     components::{card, hint, mono_box, section_header},
     fields::{choice, fresh_id, Field},
@@ -12,19 +13,25 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::{
-    export_config_string, export_config_to_dir, import_config_from_str, AppConfig, ExportFormat,
-    RuleAction,
+    exchange::import_routing_into, export_config_string, export_config_to_dir, AppConfig,
+    ExportFormat, RuleAction,
 };
 
 /// Render only sanitized metadata; do not keep serialized exports in the app state.
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
     let fmt = app.export_format;
-    let formats = [(ExportFormat::Toml, "TOML"), (ExportFormat::Json, "JSON")];
+    let formats = [
+        (ExportFormat::Toml, "TOML"),
+        (ExportFormat::Json, "JSON"),
+        (ExportFormat::ProxifierPpx, "Proxifier PPX"),
+        (ExportFormat::ClashYaml, "Clash YAML"),
+    ];
+    let external = matches!(fmt, ExportFormat::ProxifierPpx | ExportFormat::ClashYaml);
     let current = summary(&app.core.config.read());
     let settings = card(cx)
         .child(section_header(
             "当前配置",
-            "TOML 与 JSON 包含完整设置。导入前请检查默认动作和监听地址。",
+            "TOML 与 JSON 包含完整配置。PPX 和 Clash / Mihomo YAML 仅支持可等价转换的路由子集。",
             None,
             cx,
         ))
@@ -62,7 +69,11 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .when_some(app.pending_import.as_ref(), |page, candidate| {
             page.child(mono_box(summary(candidate), "", cx))
                 .child(hint(
-                    "确认后将替换当前配置。更换监听地址会中断现有连接。",
+                    if external {
+                        "只替换节点、规则与默认动作，保留本机监听和防护等设置。"
+                    } else {
+                        "确认后将替换当前配置。更换监听地址会中断现有连接。"
+                    },
                     cx,
                 ))
                 .child(
@@ -140,7 +151,12 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                         })),
                 ),
         );
-    v_flex().gap_3().child(settings).child(import).child(export)
+    v_flex()
+        .gap_3()
+        .child(settings)
+        .child(import)
+        .child(export)
+        .child(pac::render(app, cx))
 }
 
 fn summary(cfg: &AppConfig) -> Vec<String> {
@@ -177,7 +193,8 @@ impl ProxyFiterApp {
         else {
             return self.error("剪贴板中没有配置文本");
         };
-        match import_config_from_str(&raw, self.export_format) {
+        let parsed = import_routing_into(&self.core.config.read(), &raw, self.export_format);
+        match parsed {
             Ok(candidate) => {
                 self.pending_import = Some(candidate);
                 self.message("配置已解析。请核对下方摘要，确认后才会应用。");

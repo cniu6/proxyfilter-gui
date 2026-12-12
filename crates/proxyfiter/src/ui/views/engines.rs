@@ -1,6 +1,7 @@
 //! Stop and rebind require an explicit second step. Reserved engines are read-only.
 use crate::ui::{
     components::{card, hint, section_header, stage_tag, subcard},
+    fields::Field,
     Confirm, ProxyFiterApp,
 };
 use gpui_kit::component::{
@@ -56,11 +57,14 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
 fn listener(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     let state = app.core.engine_status();
     let running = state == EngineStatus::Running;
-    let address = app.core.config.read().mixed_listen_addr.clone();
+    let (address, mode) = {
+        let cfg = app.core.config.read();
+        (cfg.mixed_listen_addr.clone(), cfg.active_engine)
+    };
     let stage = app
         .descriptors
         .iter()
-        .find(|d| d.mode == app.core.config.read().active_engine)
+        .find(|d| d.mode == mode)
         .map(|d| d.stage);
     let active = stage == Some(ImplementationStage::Real);
     let status_button = Button::new("engine-control")
@@ -92,7 +96,20 @@ fn listener(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                 .gap_2()
                 .child(
                     app.listener
-                        .render("监听地址和端口，例如 127.0.0.1:17890 或 [::1]:17890", cx),
+                        .render("回环地址与端口（支持 IPv4、IPv6 或 localhost）", cx),
+                )
+                .child(
+                    Button::new("revert-listener")
+                        .small()
+                        .outline()
+                        .label("放弃编辑")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let addr = this.core.config.read().mixed_listen_addr.clone();
+                            this.listener = Field::new(addr, "回环地址:端口", window, cx);
+                            this.confirm = None;
+                            this.message("已恢复当前监听地址");
+                            cx.notify();
+                        })),
                 )
                 .child(
                     Button::new("check-listener")

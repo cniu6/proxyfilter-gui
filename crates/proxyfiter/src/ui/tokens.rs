@@ -9,5 +9,4 @@ pub const SUBCARD_RADIUS: Pixels = px(8.);
 pub const ROW_RADIUS: Pixels = px(6.);
 pub const CHART_HEIGHT: Pixels = px(184.);
 pub const RIGHT_RANK_WIDTH: Pixels = px(296.);
-pub const PROXY_CARD_WIDTH: Pixels = px(310.);
 pub const LOG_LINE_LIMIT: usize = 30;
