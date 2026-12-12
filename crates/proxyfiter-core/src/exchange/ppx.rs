@@ -42,7 +42,8 @@ fn proxies(list: Node<'_, '_>, cfg: &mut AppConfig) -> Result<HashMap<u32, Strin
             .context("PPX 节点缺少端口")?
             .parse::<u16>()
             .context("PPX 端口无效")?;
-        let label = field(p, "Label")?.unwrap_or_else(|| format!("PPX {number}"));
+        // Unlabelled PPX servers must keep the same identity after renumbering.
+        let label = field(p, "Label")?.unwrap_or_else(|| format!("PPX {host}:{port}"));
         cfg.proxies
             .push(node(id, label, host, port, protocol, false));
     }

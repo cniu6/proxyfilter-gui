@@ -1,5 +1,6 @@
 //! Full native profiles and deliberately limited, explicit routing conversions.
 mod clash;
+mod identity;
 mod ppx;
 #[cfg(test)]
 mod tests;
@@ -102,6 +103,7 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
     } else {
         clash::parse(raw, &mut result)?
     };
+    identity::reconcile(&base.proxies, &mut result)?;
     result.validate()?;
     Ok(result)
 }
