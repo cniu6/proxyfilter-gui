@@ -23,6 +23,9 @@ pub struct AppConfig {
     #[serde(default)]
     pub schema_version: u32,
     pub active_engine: EngineMode,
+    /// Explicit operator opt-in. Legacy PAC engine preferences must not open a URL.
+    #[serde(default)]
+    pub manual_pac_enabled: bool,
     pub mixed_listen_addr: String,
     pub tun_name: String,
     pub tun_mtu: u16,
@@ -42,6 +45,7 @@ impl Default for AppConfig {
             schema_version: CURRENT_SCHEMA_VERSION,
             // Honest default: MixedInbound is the verified real TCP relay today.
             active_engine: EngineMode::MixedInbound,
+            manual_pac_enabled: false,
             mixed_listen_addr: "127.0.0.1:17890".to_string(),
             tun_name: "ProxyFiter-TUN".to_string(),
             tun_mtu: 1500,
@@ -75,7 +79,7 @@ impl std::fmt::Debug for AppConfig {
 }
 
 /// Cumulative counters. Legacy ledgers have no split by route and start those fields at zero.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UsageLedger {
     pub schema_version: u32,

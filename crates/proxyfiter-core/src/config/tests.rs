@@ -215,3 +215,24 @@ fn ledger_preserves_legacy_totals_and_recovers_without_downgrading() {
     assert!(store.load_ledger().is_err());
     assert!(store.save_ledger(&ledger).is_err());
 }
+
+#[test]
+fn pac_requires_explicit_consent_and_external_routes_retain_it() {
+    for header in ["", "schema_version = 2\n", "schema_version = 3\n"] {
+        let cfg = decode_toml(&format!("{header}active_engine = 'SystemProxyPac'")).unwrap();
+        assert_eq!(cfg.active_engine, EngineMode::SystemProxyPac);
+        assert!(!cfg.manual_pac_enabled);
+        assert!(cfg.profile_summary().contains("尚未确认"));
+    }
+    let cfg =
+        decode_json(r#"{"active_engine":"SystemProxyPac","manual_pac_enabled":true}"#).unwrap();
+    assert!(cfg.profile_summary().contains("将开放本机 PAC"));
+    let raw = export_config_string(&cfg, ExportFormat::Toml).unwrap();
+    assert!(decode_toml(&raw).unwrap().manual_pac_enabled);
+    for format in [ExportFormat::ClashYaml, ExportFormat::ProxifierPpx] {
+        let routing = export_config_string(&AppConfig::default(), format).unwrap();
+        let imported = crate::exchange::import_routing_into(&cfg, &routing, format).unwrap();
+        assert_eq!(imported.active_engine, EngineMode::SystemProxyPac);
+        assert!(imported.manual_pac_enabled);
+    }
+}
