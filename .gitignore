@@ -1,0 +1,29 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Binaries & native drivers (not committed to source tree)
+*.exe
+*.dll
+*.sys
+*.so
+*.dylib
+*.app/
+*.dmg
+
+# Logs & runtime local state
+*.log
+/exports/
+config.toml
+usage_ledger.json
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

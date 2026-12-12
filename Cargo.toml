@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/proxyfiter-core",
+    "crates/proxyfiter-engine",
+    "crates/proxyfiter",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["ProxyFiterGUI Contributors"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/cniu6/proxyfitergui"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+tokio = { version = "1.43", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+arc-swap = "1.7"
+parking_lot = "0.12"
+dashmap = "6.1"
+ipnet = { version = "2.10", features = ["serde"] }
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp"] }
+gpui-kit = { version = "=0.8.1", default-features = false, features = ["gpui-fast", "component", "assets"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
