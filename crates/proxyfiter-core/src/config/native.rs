@@ -93,3 +93,32 @@ pub(super) fn decode_ledger(raw: &str) -> Result<UsageLedger> {
     check_json(raw)?;
     serde_json::from_str(raw).map_err(|_| anyhow!("账本字段不兼容，无法读取或覆盖"))
 }
+
+// HashMap's standard deserializer silently overwrites earlier JSON keys.
+// Neither summing nor picking the last copy is safe for cumulative counters.
+pub(super) fn unique_counters<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<std::collections::HashMap<String, u64>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+    use std::collections::HashMap;
+    struct Counters;
+    impl<'de> Visitor<'de> for Counters {
+        type Value = HashMap<String, u64>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("唯一 ID 到累计字节数的映射")
+        }
+        fn visit_map<A: MapAccess<'de>>(
+            self,
+            mut entries: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut result = HashMap::new();
+            while let Some((id, bytes)) = entries.next_entry()? {
+                if result.insert(id, bytes).is_some() {
+                    return Err(A::Error::custom("账本 ID 重复"));
+                }
+            }
+            Ok(result)
+        }
+    }
+    de.deserialize_map(Counters)
+}

@@ -43,7 +43,6 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
-            // Honest default: MixedInbound is the verified real TCP relay today.
             active_engine: EngineMode::MixedInbound,
             manual_pac_enabled: false,
             mixed_listen_addr: "127.0.0.1:17890".to_string(),
@@ -83,8 +82,11 @@ impl std::fmt::Debug for AppConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct UsageLedger {
     pub schema_version: u32,
+    #[serde(deserialize_with = "native::unique_counters")]
     pub per_app_up_bytes: HashMap<String, u64>,
+    #[serde(deserialize_with = "native::unique_counters")]
     pub per_app_down_bytes: HashMap<String, u64>,
+    #[serde(deserialize_with = "native::unique_counters")]
     pub per_proxy_bytes: HashMap<String, u64>,
     pub direct_up_bytes: u64,
     pub direct_down_bytes: u64,

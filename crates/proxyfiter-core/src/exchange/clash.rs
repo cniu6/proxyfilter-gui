@@ -152,8 +152,17 @@ pub(super) fn render(cfg: &AppConfig, rules: Vec<&RoutingRule>) -> Result<String
             udp: p.supports_udp,
         });
     }
+    // A short proxy ID may refer to a much larger display name. Bound the
+    // repeated target text BEFORE expanding an OR selector into many lines.
+    let mut budget = super::MAX_PROFILE_BYTES;
     for (index, r) in rules.iter().enumerate() {
-        selectors::write(&mut output.rules, r, target(&r.action, &names)?)
+        let name = target(&r.action, &names)?;
+        let count = r.processes.len() + r.domains.len() + r.cidrs.len() + r.ports.len();
+        let repeated = count.max(1).saturating_mul(name.len().saturating_add(1));
+        budget = budget
+            .checked_sub(repeated)
+            .context("Clash 规则展开超过 8 MiB")?;
+        selectors::write(&mut output.rules, r, name)
             .with_context(|| format!("第 {} 条规则无法转换到 Clash，请使用原生格式", index + 1))?;
     }
     output

@@ -236,3 +236,37 @@ fn pac_requires_explicit_consent_and_external_routes_retain_it() {
         assert!(imported.manual_pac_enabled);
     }
 }
+
+#[test]
+fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
+    let dir = tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let path = dir.path().join("config.toml");
+    let staging = dir.path().join("config.toml.tmp");
+    fs::write(&staging, "unrelated").unwrap();
+    store.save_config(&AppConfig::default()).unwrap();
+    let previous = fs::read(&path).unwrap();
+    fs::create_dir(dir.path().join("config.toml.bak")).unwrap();
+    assert!(store.save_config(&decode_toml(legacy()).unwrap()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), previous);
+    assert_eq!(fs::read_to_string(staging).unwrap(), "unrelated");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+    }
+}
+
+#[test]
+fn duplicate_ledger_ids_do_not_silently_discard_prior_bytes() {
+    let dir = tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let path = dir.path().join("usage_ledger.json");
+    for map in ["per_app_up_bytes", "per_app_down_bytes", "per_proxy_bytes"] {
+        let raw = format!(r#"{{"{map}":{{"app":80,"app":1}}}}"#);
+        fs::write(&path, &raw).unwrap();
+        assert!(store.load_ledger().is_err());
+        assert!(store.save_ledger(&UsageLedger::default()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+    }
+}

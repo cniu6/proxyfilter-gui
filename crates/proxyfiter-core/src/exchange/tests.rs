@@ -290,3 +290,12 @@ fn failed_exports_preserve_existing_file_and_do_not_leave_plaintext() {
     assert_eq!(std::fs::read(path).unwrap(), original);
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }
+
+#[test]
+fn clash_rejects_multiplicative_target_expansion_before_rendering() {
+    let mut cfg = profile();
+    cfg.proxies[1].name = "x".repeat(8192);
+    cfg.rules[1].domains = vec!["d.test".into(); 1025];
+    let error = export_config_string(&cfg, YAML).unwrap_err();
+    assert!(error.to_string().contains("展开"));
+}
