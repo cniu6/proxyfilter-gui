@@ -97,3 +97,348 @@ fn default_group_never_falls_back_on_unknown_health() {
     engine.hot_reload(vec![], vec![node("a", Some(101))], action);
     assert_eq!(engine.evaluate(&query()).action, RuleAction::Direct);
 }
+
+fn selected(rule: RoutingRule, flow: &FlowQuery<'_>) -> bool {
+    validate_rules(std::slice::from_ref(&rule), &[], &RuleAction::Direct).unwrap();
+    RuleEngine::new(vec![rule], vec![], RuleAction::Direct)
+        .preview(flow)
+        .action
+        == RuleAction::Block
+}
+
+#[test]
+fn names_globs_and_paths_match_whole_values_only() {
+    for (spec, expected) in [
+        ("EDItor.exe", true),
+        ("ed**to?.exe", true),
+        ("*d*t*.e*e", true),
+        ("editor*.exe", true),
+        ("ed*", true),
+        ("editor", false),
+        ("*itor.e??", true),
+        ("Ed*exe.bak", false),
+        ("Ed*EX", false),
+        (r"C:/Tools/Editor.exe", true),
+        (r"c:\*\ED*tor.exe", true),
+        (r"D:/Tools/Editor.exe", false),
+        (r"C:/app/*", false),
+    ] {
+        let mut r = rule("exe");
+        r.processes = vec![spec.into()];
+        assert_eq!(selected(r, &query()), expected, "{spec}");
+    }
+    let unknown = FlowQuery {
+        process_name: "",
+        process_path: "",
+        ..query()
+    };
+    let mut r = rule("any-known-process");
+    r.processes = vec!["*".into()];
+    assert!(!selected(r.clone(), &unknown));
+    r.processes = vec!["*.exe".into(), "other.exe".into()];
+    assert!(selected(
+        r.clone(),
+        &FlowQuery {
+            process_name: "",
+            ..query()
+        }
+    ));
+    r.processes = vec![r"C:\应用\工具?.exe".into()];
+    assert!(selected(
+        r,
+        &FlowQuery {
+            process_name: "C:/应用/工具甲.exe",
+            ..unknown
+        }
+    ));
+}
+
+#[test]
+fn domain_suffix_stops_at_labels_and_accepts_one_root_dot() {
+    for spec in [".example.org", "*.EXAMPLE.org."] {
+        let mut r = rule("suffix");
+        r.domains = vec![spec.into()];
+        for host in ["example.org", "example.org.", "A.B.Example.ORG."] {
+            assert!(selected(
+                r.clone(),
+                &FlowQuery {
+                    dst_domain: Some(host),
+                    ..query()
+                }
+            ));
+        }
+        for host in [
+            None,
+            Some("badexample.org"),
+            Some("example.org.bad"),
+            Some(".example.org"),
+            Some("example.org.."),
+            Some("x..example.org"),
+        ] {
+            assert!(!selected(
+                r.clone(),
+                &FlowQuery {
+                    dst_domain: host,
+                    ..query()
+                }
+            ));
+        }
+    }
+    let mut r = rule("literal");
+    r.domains = vec!["example.org".into()];
+    assert!(!selected(r.clone(), &query()));
+    r.domains.push("*REPO*".into());
+    assert!(selected(r, &query()));
+}
+
+#[test]
+fn simultaneous_filters_require_all_fields_and_inclusive_ranges() {
+    let mut r = rule("strict");
+    r.protocol = TransportProtocol::Tcp;
+    r.ports = vec!["8080".into(), "440 - 443".into()];
+    r.processes = vec!["editor.exe".into()];
+    r.domains = vec![".example.org".into()];
+    r.cidrs = vec!["192.0.2.0/24".into(), "2001:db8::/32".into()];
+    for port in [439, 440, 442, 443, 444, 8080] {
+        assert_eq!(
+            selected(
+                r.clone(),
+                &FlowQuery {
+                    dst_port: port,
+                    ..query()
+                }
+            ),
+            (440..=443).contains(&port) || port == 8080
+        );
+    }
+    for (ip, expected) in [
+        ("::ffff:192.0.2.5", true),
+        ("2001:db8::4", true),
+        ("2001:db9::1", false),
+        ("192.0.3.0", false),
+    ] {
+        let flow = FlowQuery {
+            dst_ip: Some(ip.parse().unwrap()),
+            ..query()
+        };
+        assert_eq!(selected(r.clone(), &flow), expected);
+    }
+    for flow in [
+        FlowQuery {
+            dst_ip: None,
+            ..query()
+        },
+        FlowQuery {
+            dst_domain: None,
+            ..query()
+        },
+        FlowQuery {
+            protocol: TransportProtocol::Udp,
+            ..query()
+        },
+        FlowQuery {
+            process_name: "other.exe",
+            ..query()
+        },
+    ] {
+        assert!(!selected(r.clone(), &flow));
+    }
+}
+
+#[test]
+fn higher_priority_and_stable_input_order_win_across_index_buckets() {
+    let mut exact = rule("exact");
+    exact.processes = vec!["editor.exe".into()];
+    let mut glob = rule("glob");
+    glob.processes = vec!["other.exe".into(), "edit*.exe".into()];
+    let mut path = rule("path");
+    path.processes = vec!["C:/tools/editor.exe".into()];
+    let mut disabled = rule("disabled");
+    disabled.priority = i32::MAX;
+    disabled.enabled = false;
+    let engine = RuleEngine::new(
+        vec![disabled, glob.clone(), path.clone(), exact.clone()],
+        vec![],
+        RuleAction::Direct,
+    );
+    assert_eq!(engine.evaluate(&query()).rule_id, "glob");
+    assert_eq!(engine.hit_snapshot()["disabled"], 0);
+    exact.priority = 10;
+    engine.hot_reload(
+        vec![path.clone(), glob.clone(), exact.clone()],
+        vec![],
+        RuleAction::Direct,
+    );
+    assert_eq!(engine.evaluate(&query()).rule_id, "exact");
+    path.priority = 11;
+    engine.hot_reload(vec![glob, exact, path], vec![], RuleAction::Direct);
+    assert_eq!(engine.evaluate(&query()).rule_id, "path");
+    assert!(engine.hit_snapshot().values().all(|n| *n == 1));
+}
+
+#[test]
+fn malformed_specs_and_missing_references_are_rejected_even_in_mixed_lists() {
+    for bad in [
+        "0", "-1", "65536", "1-70000", "2-1", "abc", "5-", "", "4-5-6", "+1",
+    ] {
+        let mut r = rule("bad-port");
+        r.ports = vec!["443".into(), bad.into()];
+        assert!(
+            validate_rules(&[r], &[], &RuleAction::Block).is_err(),
+            "{bad}"
+        );
+    }
+    for bad in [
+        "*",
+        "**",
+        "*.bad.*",
+        "*raw",
+        ".",
+        "foo..org",
+        "example.org..",
+        "https://example.org",
+    ] {
+        let mut r = rule("bad-domain");
+        r.domains = vec!["example.org".into(), bad.into()];
+        assert!(
+            validate_rules(&[r], &[], &RuleAction::Block).is_err(),
+            "{bad}"
+        );
+    }
+    for bad in ["192.0.2.1/33", "::/129", "not-an-ip/24", ""] {
+        let mut r = rule("bad-net");
+        r.cidrs = vec!["::/0".into(), bad.into()];
+        assert!(
+            validate_rules(&[r], &[], &RuleAction::Block).is_err(),
+            "{bad}"
+        );
+    }
+    for bad in [" ", "exe\0", "C:/tools/"] {
+        let mut r = rule("bad-spec");
+        r.processes = vec!["ok.exe".into(), bad.into()];
+        assert!(
+            validate_rules(&[r], &[], &RuleAction::Block).is_err(),
+            "{bad}"
+        );
+    }
+    let n = node("a", Some(10));
+    assert!(validate_rules(&[rule("id"), rule("id")], &[], &RuleAction::Block).is_err());
+    assert!(validate_rules(&[], &[n.clone(), n], &RuleAction::Block).is_err());
+    for action in [
+        RuleAction::Proxy("missing".into()),
+        RuleAction::DirectNic("".into()),
+        RuleAction::AdaptiveGroup {
+            candidates: vec![],
+            fallback_direct: true,
+            max_latency_ms: 100,
+        },
+        RuleAction::AdaptiveGroup {
+            candidates: vec!["missing".into()],
+            fallback_direct: true,
+            max_latency_ms: 100,
+        },
+    ] {
+        assert!(validate_rules(&[], &[], &action).is_err());
+        assert_eq!(
+            RuleEngine::new(vec![], vec![], action)
+                .evaluate(&query())
+                .action,
+            RuleAction::Block
+        );
+    }
+}
+
+#[test]
+fn adaptive_group_selects_first_fastest_capable_measured_node() {
+    let mut r = rule("group");
+    r.action = RuleAction::AdaptiveGroup {
+        candidates: vec!["a".into(), "b".into(), "c".into()],
+        fallback_direct: false,
+        max_latency_ms: 100,
+    };
+    let mut a = node("a", Some(2));
+    a.supports_udp = false;
+    let b = node("b", Some(10));
+    let c = node("c", Some(10));
+    let engine = RuleEngine::new(vec![r], vec![c, b, a], RuleAction::Direct);
+    assert_eq!(
+        engine.preview(&query()).action,
+        RuleAction::Proxy("a".into())
+    );
+    for protocol in [TransportProtocol::Udp, TransportProtocol::Quic] {
+        assert_eq!(
+            engine
+                .preview(&FlowQuery {
+                    protocol,
+                    ..query()
+                })
+                .action,
+            RuleAction::Proxy("b".into())
+        );
+    }
+    let mut quic = rule("quic");
+    quic.protocol = TransportProtocol::Quic;
+    let mut udp = rule("udp");
+    udp.protocol = TransportProtocol::Udp;
+    assert!(!selected(
+        quic,
+        &FlowQuery {
+            protocol: TransportProtocol::Udp,
+            ..query()
+        }
+    ));
+    assert!(selected(
+        udp,
+        &FlowQuery {
+            protocol: TransportProtocol::Quic,
+            ..query()
+        }
+    ));
+}
+
+#[test]
+fn direct_fallback_requires_opt_in_and_measured_failure() {
+    let group = |fallback_direct| RuleAction::AdaptiveGroup {
+        candidates: vec!["a".into(), "b".into()],
+        fallback_direct,
+        max_latency_ms: 20,
+    };
+    let mut a = node("a", Some(2));
+    a.healthy = false;
+    let b = node("b", Some(21));
+    let engine = RuleEngine::new(vec![], vec![a.clone(), b.clone()], group(false));
+    assert_eq!(engine.preview(&query()).action, RuleAction::Block);
+    engine.hot_reload(vec![], vec![a.clone(), b], group(true));
+    assert_eq!(engine.preview(&query()).action, RuleAction::Direct);
+    engine.hot_reload(vec![], vec![a, node("b", None)], group(true));
+    assert_eq!(engine.preview(&query()).action, RuleAction::Block);
+}
+
+#[test]
+fn imported_probe_status_and_hit_counts_are_not_measurements() {
+    let mut data = serde_json::to_value(node("abc", Some(5))).unwrap();
+    data["healthy"] = true.into();
+    data["latency_ms"] = 1.into();
+    let imported: ProxyNode = serde_json::from_value(data).unwrap();
+    assert!(!imported.healthy);
+    assert_eq!(imported.latency_ms, None);
+    let mut data = serde_json::to_value(rule("id")).unwrap();
+    data["hit_count"] = 900.into();
+    let imported: RoutingRule = serde_json::from_value(data).unwrap();
+    assert_eq!(imported.hit_count, 0);
+}
+
+#[test]
+fn fork_isolates_candidate_rules_and_keeps_live_counters() {
+    let mut r = rule("active");
+    let original = RuleEngine::new(vec![r.clone()], vec![], RuleAction::Block);
+    let candidate = original.fork();
+    assert!(Arc::ptr_eq(&original.snapshot(), &candidate.snapshot()));
+    r.action = RuleAction::Direct;
+    candidate.hot_reload(vec![r], vec![], RuleAction::Direct);
+    assert_eq!(original.version(), 1);
+    assert_eq!(candidate.version(), 2);
+    assert_eq!(candidate.preview(&query()).action, RuleAction::Direct);
+    assert_eq!(original.evaluate(&query()).action, RuleAction::Block);
+    assert_eq!(candidate.hit_snapshot()["active"], 1);
+}

@@ -240,6 +240,15 @@ impl RuleEngine {
         }
     }
 
+    /// Start an independent publication stream pinned to the current snapshot.
+    /// Counters are still shared for retained IDs, so use preview for tentative decisions.
+    pub fn fork(&self) -> Self {
+        Self {
+            snapshot: ArcSwap::from(self.snapshot()),
+            reload: Mutex::new(()),
+        }
+    }
+
     /// Pin this policy across selection and subsequent proxy lookup for a flow.
     pub fn snapshot(&self) -> Arc<CompiledRuleSnapshot> {
         self.snapshot.load_full()
