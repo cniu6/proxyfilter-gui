@@ -1,0 +1,185 @@
+//! Read-only breakdowns of the same cumulative usage displayed in the KPI row.
+use super::route_label;
+use crate::format::format_bytes;
+use crate::ui::components::{card, hint, section_header};
+use crate::ui::ProxyFiterApp;
+use gpui_kit::component::{
+    h_flex, progress::Progress, theme::ActiveTheme, v_flex, Sizable, StyledExt,
+};
+use gpui_kit::*;
+use proxyfiter_core::TelemetrySnapshot;
+
+const RANK_LIMIT: usize = 5;
+
+/// Show both directions and keep migrated traffic of unknown route separate.
+pub(super) fn routes(snap: &TelemetrySnapshot, cx: &App) -> Div {
+    let theme = cx.theme();
+    let mut panel = card(cx)
+        .child(section_header("累计流量", "按实际转发路径统计", None, cx))
+        .child(route(
+            "直连",
+            snap.direct_up_bytes,
+            snap.direct_down_bytes,
+            theme.chart_1,
+            cx,
+        ))
+        .child(route(
+            "代理",
+            snap.proxy_up_bytes,
+            snap.proxy_down_bytes,
+            theme.chart_2,
+            cx,
+        ));
+    let other_up = snap
+        .total_up_bytes
+        .saturating_sub(snap.direct_up_bytes)
+        .saturating_sub(snap.proxy_up_bytes);
+    let other_down = snap
+        .total_down_bytes
+        .saturating_sub(snap.direct_down_bytes)
+        .saturating_sub(snap.proxy_down_bytes);
+    if other_up > 0 || other_down > 0 {
+        panel = panel.child(route(
+            "未分类",
+            other_up,
+            other_down,
+            theme.muted_foreground,
+            cx,
+        ));
+    }
+    panel
+}
+
+fn route(label: &'static str, up: u64, down: u64, color: Hsla, cx: &App) -> Div {
+    v_flex()
+        .gap_1()
+        .py_1()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(route_label(label, color))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .child(format_bytes(up.saturating_add(down))),
+                ),
+        )
+        .child(hint(
+            format!(
+                "下行 {}   ·   上行 {}",
+                format_bytes(down),
+                format_bytes(up)
+            ),
+            cx,
+        ))
+}
+
+struct Entry {
+    label: String,
+    detail: String,
+    bytes: u64,
+}
+
+/// App usage excludes anonymous flows. Node IDs survive removal from the current profile.
+pub(super) fn rankings(app: &ProxyFiterApp, cx: &App) -> Div {
+    let snap = &app.snapshot;
+    let apps = snap
+        .app_summaries
+        .iter()
+        .filter(|item| item.up_bytes > 0 || item.down_bytes > 0)
+        .take(RANK_LIMIT)
+        .map(|item| Entry {
+            label: if item.process_name.is_empty() {
+                "未识别进程".to_owned()
+            } else {
+                item.process_name.clone()
+            },
+            detail: item.process_path.clone(),
+            bytes: item.up_bytes.saturating_add(item.down_bytes),
+        })
+        .collect();
+    let mut by_node: Vec<_> = snap
+        .per_proxy_bytes
+        .iter()
+        .filter(|(_, bytes)| **bytes > 0)
+        .collect();
+    by_node.sort_unstable_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
+    let (nodes, direct_details) = {
+        let cfg = app.core.config.read();
+        let entries = by_node
+            .into_iter()
+            .take(RANK_LIMIT)
+            .map(|(id, &bytes)| {
+                let name = cfg
+                    .proxies
+                    .iter()
+                    .find(|node| node.id == *id)
+                    .map(|node| &node.name);
+                Entry {
+                    label: name.unwrap_or(id).clone(),
+                    detail: if name.is_some() {
+                        format!("ID: {id}")
+                    } else {
+                        String::new()
+                    },
+                    bytes,
+                }
+            })
+            .collect();
+        (entries, cfg.advanced_protection.handle_direct_connections)
+    };
+    let mut app_card = ranking("应用累计", "暂无可归属到应用的流量", apps, cx);
+    if !direct_details {
+        app_card = app_card.child(hint("新直连仅计入总量，不按应用记录。", cx));
+    }
+    let node_card = ranking("节点累计", "暂无通过代理节点转发的流量", nodes, cx);
+    if app.compact {
+        v_flex().gap_3().child(app_card).child(node_card)
+    } else {
+        h_flex()
+            .gap_3()
+            .items_stretch()
+            .child(app_card.flex_1().min_w_0())
+            .child(node_card.flex_1().min_w_0())
+    }
+}
+
+fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &App) -> Div {
+    let Some(top) = entries.first().map(|item| item.bytes) else {
+        return card(cx).child(section_header(title, empty, None, cx));
+    };
+    let subtitle = format!("按上下行合计取前 {RANK_LIMIT} 项 · 条长相对首项");
+    card(cx)
+        .child(section_header(title, subtitle, None, cx))
+        .children(entries.into_iter().enumerate().map(|(i, item)| {
+            let ratio = item.bytes as f64 / top as f64;
+            let total = format_bytes(item.bytes);
+            let bar = Progress::new((title, i))
+                .small()
+                .value((ratio * 100.) as f32)
+                .accessibility_label(format!("{}，累计 {total}", item.label));
+            let mut row = v_flex().gap_1().child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .text_xs()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_medium()
+                            .child(item.label),
+                    )
+                    .child(div().flex_shrink_0().child(total)),
+            );
+            if !item.detail.is_empty() {
+                row = row.child(hint(item.detail, cx).truncate().text_ellipsis_middle());
+            }
+            row.child(bar)
+        }))
+}
