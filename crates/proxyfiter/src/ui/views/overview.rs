@@ -170,3 +170,16 @@ fn diagnostics(snap: &TelemetrySnapshot, cx: &App) -> Div {
         .child(hint(format!("进程驻留内存 {memory}"), cx))
         .child(hint(format!("平均规则匹配耗时 {latency}"), cx))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::chart_rate;
+
+    #[test]
+    fn chart_and_kpi_units_agree() {
+        assert_eq!(chart_rate(0.), "0 B/s");
+        assert_eq!(chart_rate(0.5), "512 B/s");
+        assert_eq!(chart_rate(1.5), "1.5 KiB/s");
+        assert_eq!(chart_rate(1536.), "1.5 MiB/s");
+    }
+}
