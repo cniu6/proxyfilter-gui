@@ -29,6 +29,7 @@ pub use process::{
 };
 pub use registry::{EngineDescriptor, EngineRegistry};
 
+/// Capabilities of this build; reserved engines do not advertise future features.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineCapabilities {
     pub tcp: bool,
@@ -41,6 +42,7 @@ pub struct EngineCapabilities {
     pub notes: String,
 }
 
+/// Runtime state. `StubReady` is a placeholder and never a running data plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EngineStatus {
     Stopped,
@@ -49,6 +51,7 @@ pub enum EngineStatus {
     Degraded,
 }
 
+/// Shared policy and services used by an engine instance.
 pub struct EngineContext {
     pub rules: Arc<RuleEngine>,
     pub telemetry: Arc<TelemetryStore>,
@@ -60,6 +63,7 @@ pub struct EngineContext {
     pub tun_mtu: u16,
 }
 
+/// Lifecycle contract for pluggable engines and non-routable placeholders.
 pub trait TrafficEngine: Send + Sync {
     fn mode(&self) -> EngineMode;
     fn name(&self) -> &'static str;
@@ -73,15 +77,26 @@ pub trait TrafficEngine: Send + Sync {
     }
     fn start(&self, ctx: Arc<EngineContext>) -> Result<()>;
     fn stop(&self) -> Result<()>;
+    /// Atomically publish a complete policy to new connections on the same listener.
+    /// Engines must opt in explicitly; a partial context update is not equivalent.
+    fn replace_context(&self, _ctx: Arc<EngineContext>) -> Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "当前引擎不支持在线替换运行配置",
+        )
+        .into())
+    }
     fn on_rules_reloaded(&self, _rule_version: u64) -> Result<()> {
         Ok(())
     }
 }
 
+/// Create the selected mode from the default registry without substitution.
 pub fn create_engine(mode: EngineMode) -> Arc<dyn TrafficEngine> {
     EngineRegistry::with_defaults().create(mode)
 }
 
+/// Describe all default registry entries in display order.
 pub fn all_engine_descriptors() -> Vec<EngineDescriptor> {
     EngineRegistry::with_defaults().descriptors()
 }
