@@ -1,0 +1,171 @@
+use super::*;
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpListener;
+use tokio::time::timeout;
+
+async fn pair() -> (TcpStream, BufReader<TcpStream>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sender = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (receiver, _) = listener.accept().await.unwrap();
+    (sender, BufReader::with_capacity(7, receiver))
+}
+
+const LIMIT: Duration = Duration::from_secs(3);
+
+#[tokio::test]
+async fn split_http_request_includes_bracketed_ipv6_and_preserves_binary_payload() {
+    timeout(LIMIT, async {
+        let (mut wire, mut receiver) = pair().await;
+        let send = async {
+            for part in [
+                b"CON".as_slice(),
+                b"NECT [::1]:443 HTTP/1.1\r\nHost: [::1]:443\r\n\r",
+                b"\n\x00\xff",
+            ] {
+                wire.write_all(part).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        };
+        let (_, request) = tokio::join!(send, negotiate(&mut receiver));
+        let request = request.unwrap();
+        assert_eq!(request.command, Command::HttpConnect);
+        assert_eq!(request.target.host, "::1");
+        assert_eq!(request.target.port, 443);
+        assert_eq!(receiver.read_u16().await.unwrap(), 255);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn reject_bad_connect_authority_malformed_headers_and_header_flood() {
+    timeout(LIMIT, async {
+        for target in [
+            "abc:0",
+            "a:65536",
+            "::1:53",
+            "[abc]:443",
+            "user@a:1",
+            "a:b:1",
+            "host:1/",
+            "a:2 HTTP/1.1 extra",
+        ] {
+            let (mut wire, mut receiver) = pair().await;
+            wire.write_all(format!("CONNECT {target} HTTP/1.1\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            assert!(http::request(&mut receiver).await.is_err(), "{target}");
+        }
+        for header in [
+            "bad line".to_owned(),
+            "name: bad\rvalue".to_owned(),
+            "key: ".to_string() + &"x".repeat(16 * 1024),
+        ] {
+            let (mut wire, mut receiver) = pair().await;
+            wire.write_all(format!("CONNECT a:80 HTTP/1.1\r\n{header}\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            assert!(http::request(&mut receiver).await.is_err());
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn socks_rejects_no_common_method_invalid_commands_and_bad_domains() {
+    timeout(LIMIT, async {
+        for (frame, reply) in [
+            (vec![5, 1, 2], vec![5, 255]),
+            (vec![5, 0], vec![5, 255]),
+            (vec![5, 1, 0, 5, 2, 0, 1], vec![5, 0, 5, 7]),
+            (vec![5, 1, 0, 5, 1, 7, 1], vec![5, 0, 5, 1]),
+            (vec![5, 1, 0, 5, 1, 0, 9], vec![5, 0, 5, 8]),
+            (
+                vec![5, 1, 0, 5, 1, 0, 3, 3, b'a', 13, 10, 0, 80],
+                vec![5, 0, 5, 8],
+            ),
+        ] {
+            let (mut wire, mut receiver) = pair().await;
+            wire.write_all(&frame).await.unwrap();
+            assert!(negotiate(&mut receiver).await.is_err());
+            let mut got = vec![0; reply.len()];
+            wire.read_exact(&mut got).await.unwrap();
+            assert_eq!(got, reply);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn socks_upstream_exact_frame_preserves_early_data_for_all_bound_address_types() {
+    timeout(LIMIT, async {
+        for bound in [
+            vec![1, 127, 0, 0, 1],
+            vec![3, 2, b'o', b'k'],
+            [vec![4], vec![0; 16]].concat(),
+        ] {
+            let (mut wire, receiver) = pair().await;
+            let mut receiver = receiver.into_inner();
+            let peer = async {
+                let mut greeting = [0; 3];
+                wire.read_exact(&mut greeting).await.unwrap();
+                assert_eq!(greeting, [5, 1, 0]);
+                wire.write_all(&[5, 0]).await.unwrap();
+                let mut request = [0; 22];
+                wire.read_exact(&mut request).await.unwrap();
+                assert_eq!(request[..4], [5, 1, 0, 4]);
+                assert_eq!(request[4..20], std::net::Ipv6Addr::LOCALHOST.octets());
+                assert_eq!(request[20..], [0, 80]);
+                wire.write_all(&[5, 0, 0]).await.unwrap();
+                wire.write_all(&[bound, vec![0, 1, 42]].concat())
+                    .await
+                    .unwrap();
+            };
+            let (_, result) = tokio::join!(peer, socks::upstream(&mut receiver, 1, "::1", 80));
+            assert_eq!(result.unwrap().1, 1);
+            assert_eq!(receiver.read_u8().await.unwrap(), 42);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn upstream_http_checks_status_line_and_preserves_buffered_tail() {
+    timeout(LIMIT, async {
+        let target = Endpoint::new("::1", 443).unwrap();
+        for (response, accepted) in [
+            ("HTTP/1.1 407 Failure\r\nX-N: 200\r\n\r\n", false),
+            ("HTTP/1.1 2000 Bad\r\n\r\n", false),
+            ("NOTHTTP 200 OK\r\n\r\n", false),
+            (
+                "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\n\r\n",
+                true,
+            ),
+            ("HTTP/1.0 204 No Content\r\n\r\n", true),
+        ] {
+            let (mut wire, mut stream) = pair().await;
+            let peer = async {
+                let expected = b"CONNECT [::1]:443 HTTP/1.1\r\nHost: [::1]:443\r\n\r\n";
+                let mut data = vec![0; expected.len()];
+                wire.read_exact(&mut data).await.unwrap();
+                assert_eq!(data, expected);
+                wire.write_all(format!("{response}!").as_bytes())
+                    .await
+                    .unwrap();
+            };
+            let (_, reply) = tokio::join!(peer, http::upstream(&mut stream, &target));
+            assert_eq!(reply.is_ok(), accepted);
+            if accepted {
+                assert_eq!(stream.read_u8().await.unwrap(), b'!');
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
