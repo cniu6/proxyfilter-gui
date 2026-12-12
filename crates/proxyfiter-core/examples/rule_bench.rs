@@ -163,7 +163,7 @@ fn run(size: usize) -> Result<bool> {
 fn main() -> Result<()> {
     let check = env::args().skip(1).any(|arg| arg == "--check");
     println!(
-        "{}-{} debug_assertions={} | single writer then single reader | 80% hits, 20% misses",
+        "{}-{} debug_assertions={} | 先单线程更新，再单线程查询 | 查询命中率 80% | action=仅改动作，rebuild=修改端口并重建，lookup=查询",
         env::consts::OS,
         env::consts::ARCH,
         cfg!(debug_assertions)
@@ -172,9 +172,6 @@ fn main() -> Result<()> {
     for size in [100, 1_000, 10_000] {
         met &= run(size)?;
     }
-    ensure!(
-        !check || met,
-        "p99 target exceeded for at least one workload"
-    );
+    ensure!(!check || met, "至少一组样本的 p99 超过 100 毫秒目标");
     Ok(())
 }

@@ -8,12 +8,12 @@ use proxyfiter_core::{
 };
 use std::{env, fs, net::IpAddr, path::Path};
 
-const USAGE: &str = "rule_preview [PROFILE.toml|PROFILE.json PROCESS_OR_PATH HOST PORT tcp|udp|quic [KNOWN_IP]]\nUse - for unknown process. Supplying no arguments runs an in-memory example.";
+const USAGE: &str = "rule_preview [配置.toml|配置.json 进程名或路径 目标主机 端口 tcp|udp|quic [已知目标IP]]\n进程未知时用 -。不传参数可运行内存示例。试算不联网、不解析 DNS，也不累计命中。";
 
 fn fixture() -> RuleEngine {
     let rule = RoutingRule {
         id: "preview-only".into(),
-        name: "Offline example".into(),
+        name: "离线示例".into(),
         enabled: true,
         priority: 100,
         processes: vec!["edit*.exe".into()],
@@ -33,12 +33,12 @@ fn load(path: &str) -> Result<RuleEngine> {
     let format = match Path::new(path).extension().and_then(|ext| ext.to_str()) {
         Some("toml") => ExportFormat::Toml,
         Some("json") => ExportFormat::Json,
-        _ => bail!("expected .toml or .json profile"),
+        _ => bail!("仅支持 .toml 或 .json 配置"),
     };
-    let text = fs::read_to_string(path).context("cannot read profile")?;
+    let text = fs::read_to_string(path).context("无法读取配置")?;
     // Parser diagnostics can carry source lines, including credentials.
     let cfg = import_config_from_str(&text, format)
-        .map_err(|_| anyhow::anyhow!("invalid or unsupported profile"))?;
+        .map_err(|_| anyhow::anyhow!("配置无效或含不支持的选项"))?;
     validate_rules(&cfg.rules, &cfg.proxies, &cfg.default_action)?;
     Ok(RuleEngine::new(cfg.rules, cfg.proxies, cfg.default_action))
 }
@@ -62,9 +62,13 @@ fn main() -> Result<()> {
             load(path)?,
             process.as_str(),
             host.as_str(),
-            port.parse::<u16>()?,
+            port.parse::<u16>()
+                .context("端口应为 1 到 65535 之间的整数")?,
             proto.as_str(),
-            rest.first().map(|s| s.parse::<IpAddr>()).transpose()?,
+            rest.first()
+                .map(|s| s.parse::<IpAddr>())
+                .transpose()
+                .context("已知目标 IP 格式无效")?,
         ),
         _ => bail!("{USAGE}"),
     };
@@ -78,7 +82,7 @@ fn main() -> Result<()> {
     let literal = host.parse::<IpAddr>().ok();
     ensure!(
         literal.is_none() || ip.is_none(),
-        "KNOWN_IP applies to a domain only"
+        "仅当目标主机是域名时，才需额外指定已知目标 IP"
     );
     let query = FlowQuery {
         process_name: if process == "-" { "" } else { process },
@@ -92,10 +96,10 @@ fn main() -> Result<()> {
     let result = engine.preview(&query);
     ensure!(
         before == engine.hit_snapshot(),
-        "preview changed live counts"
+        "试算意外更改了规则命中计数"
     );
     println!(
-        "offline rule={:?} action={:?} evaluation={}ns hits=unchanged",
+        "离线试算：规则={:?} 动作={:?} 耗时={}ns 命中计数未变 (hits=unchanged)",
         result.rule_id, result.action, result.eval_ns
     );
     Ok(())

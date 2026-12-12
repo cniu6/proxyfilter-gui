@@ -17,7 +17,7 @@ pub enum EngineMode {
     WinsockHook,
     /// Local HTTP CONNECT and SOCKS5 inbound proxy server
     MixedInbound,
-    /// Windows WinINET / Registry system proxy & PAC script
+    /// Manual PAC endpoint on the Mixed listener. Leaves system proxy settings untouched.
     SystemProxyPac,
 }
 
@@ -32,7 +32,7 @@ impl EngineMode {
             Self::DirectNic => "指定网卡直连",
             Self::WinsockHook => "Winsock Hook",
             Self::MixedInbound => "本地 Mixed 入站 (HTTP CONNECT / SOCKS5)",
-            Self::SystemProxyPac => "系统代理 / PAC 脚本",
+            Self::SystemProxyPac => "本机手动 PAC (不修改系统代理)",
         }
     }
 
@@ -46,7 +46,7 @@ impl EngineMode {
             Self::DirectNic => "DirectNIC",
             Self::WinsockHook => "DLL-Hook",
             Self::MixedInbound => "Mixed",
-            Self::SystemProxyPac => "SysProxy",
+            Self::SystemProxyPac => "手动 PAC",
         }
     }
 }
@@ -289,4 +289,16 @@ pub struct NicBindingPolicy {
     #[serde(skip)]
     pub active_pid_count: u32,
     pub enabled: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EngineMode;
+
+    #[test]
+    fn pac_labels_describe_manual_client_configuration() {
+        let pac = EngineMode::SystemProxyPac;
+        assert!(pac.label().contains("手动 PAC"));
+        assert_eq!(pac.short_name(), "手动 PAC");
+    }
 }
