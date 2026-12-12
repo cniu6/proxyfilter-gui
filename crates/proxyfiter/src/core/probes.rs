@@ -1,0 +1,176 @@
+//! On-demand TCP reachability only. Never send credentials, payload or proxy handshakes.
+
+use super::{lifecycle::listener, UnifiedCore};
+use anyhow::{ensure, Context, Result};
+use parking_lot::RwLock;
+use proxyfiter_core::{AppConfig, ProxyNode};
+use proxyfiter_engine::{nic::bind_tcp_interface, LoopGuard};
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::{lookup_host, TcpSocket};
+use tokio::task::AbortHandle;
+use tokio::time::timeout;
+
+const MAX_PROBES: usize = 8;
+const TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+pub(super) struct Probes(RwLock<HashMap<String, Status>>);
+
+enum Status {
+    Running(AbortHandle),
+    Finished(String),
+}
+
+impl Probes {
+    pub(super) fn restore_observations(old: &AppConfig, cfg: &mut AppConfig) -> HashSet<String> {
+        let previous: HashMap<_, _> = old.proxies.iter().map(|p| (&p.id, p)).collect();
+        let mut keep = HashSet::new();
+        for node in &mut cfg.proxies {
+            // Never accept user-provided health or a result from an earlier endpoint.
+            node.latency_ms = None;
+            node.healthy = false;
+            if let Some(prev) = previous.get(&node.id) {
+                if prev.host == node.host
+                    && prev.port == node.port
+                    && prev.protocol == node.protocol
+                    && prev.bind_nic_id == node.bind_nic_id
+                    && old.mixed_listen_addr == cfg.mixed_listen_addr
+                {
+                    node.latency_ms = prev.latency_ms;
+                    node.healthy = prev.healthy;
+                    keep.insert(node.id.clone());
+                }
+            }
+        }
+        keep
+    }
+
+    pub(super) fn retain(&self, keep: &HashSet<String>) {
+        self.0.write().retain(|id, status| {
+            let valid = keep.contains(id);
+            if !valid {
+                if let Status::Running(task) = status {
+                    task.abort();
+                }
+            }
+            valid
+        });
+    }
+
+    pub(super) fn cancel_all(&self) {
+        self.retain(&HashSet::new());
+    }
+}
+
+impl UnifiedCore {
+    /// Schedule a bounded check of a configured node, never blocking the UI on DNS or TCP.
+    pub fn probe_node(&self, id: &str) -> Result<()> {
+        let session = Arc::clone(&self.session);
+        let _gate = self.session.lock();
+        ensure!(_gate.is_some(), "应用已关闭");
+        let cfg = self.config.read();
+        let node = cfg
+            .proxies
+            .iter()
+            .find(|p| p.id == id)
+            .context("未找到代理节点")?
+            .clone();
+        let local = listener(&cfg)?;
+        let mut states = self.probes.0.write();
+        ensure!(
+            !matches!(states.get(id), Some(Status::Running(_))),
+            "节点正在检测中"
+        );
+        ensure!(
+            states
+                .values()
+                .filter(|s| matches!(s, Status::Running(_)))
+                .count()
+                < MAX_PROBES,
+            "检测任务已满，请稍后重试"
+        );
+        let pending = Arc::downgrade(&self.probes);
+        let guard = Arc::clone(&self.loop_guard);
+        let config = self.config.clone();
+        let policy = self.rule_engine.clone();
+        let task = self.runtime().spawn(async move {
+            let (healthy, elapsed, message) = measure(&node, local, &guard).await;
+            let Some(probes) = pending.upgrade() else { return };
+            let gate = session.lock();
+            if gate.is_none() { return; }
+            // A node may have been edited, removed and recreated under the same ID.
+            let mut cfg = config.0.write();
+            let mut states = probes.0.write();
+            if !matches!(states.get(&node.id), Some(Status::Running(handle)) if handle.id() == tokio::task::id()) {
+                return;
+            }
+            states.insert(node.id.clone(), Status::Finished(message));
+            drop(states);
+            if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == node.id) {
+                current.healthy = healthy;
+                current.latency_ms = elapsed;
+                policy.0.load().rules.hot_reload(cfg.rules.clone(), cfg.proxies.clone(), cfg.default_action.clone());
+            }
+        });
+        states.insert(id.to_owned(), Status::Running(task.abort_handle()));
+        Ok(())
+    }
+
+    /// A TCP connect result does not verify a proxy protocol or UDP capability.
+    pub fn probe_status(&self, id: &str) -> Option<String> {
+        Some(match self.probes.0.read().get(id)? {
+            Status::Running(_) => "TCP 检测中…".to_owned(),
+            Status::Finished(label) => label.clone(),
+        })
+    }
+}
+
+async fn measure(
+    node: &ProxyNode,
+    local: SocketAddr,
+    guard: &LoopGuard,
+) -> (bool, Option<u32>, String) {
+    let start = Instant::now();
+    let mut attempted = false;
+    let result = timeout(TIMEOUT, async {
+        let targets = lookup_host((node.host.as_str(), node.port))
+            .await
+            .map_err(|_| "解析失败")?;
+        for target in targets.take(8) {
+            if guard
+                .check_listener_loop(&target.ip().to_string(), target.port(), local)
+                .is_some()
+            {
+                return Err("已阻止自连接");
+            }
+            let socket = if target.is_ipv4() {
+                TcpSocket::new_v4()
+            } else {
+                TcpSocket::new_v6()
+            }
+            .map_err(|_| "无法创建 TCP 套接字")?;
+            if let Some(id) = &node.bind_nic_id {
+                bind_tcp_interface(&socket, target, id)
+                    .await
+                    .map_err(|_| "网卡绑定失败")?;
+            }
+            attempted = true;
+            if socket.connect(target).await.is_ok() {
+                return Ok(());
+            }
+        }
+        Err("TCP 连接失败")
+    })
+    .await;
+    let elapsed = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
+    let (ok, message) = match result {
+        Ok(Ok(())) => (true, format!("TCP 可达 · {elapsed} ms")),
+        Ok(Err(reason)) => (false, reason.to_owned()),
+        Err(_) => (false, "TCP 检测超时".to_owned()),
+    };
+    // An unavailable NIC or unresolved address cannot authorize a direct fallback.
+    (ok, attempted.then_some(elapsed), message)
+}

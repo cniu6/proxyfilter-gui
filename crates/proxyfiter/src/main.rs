@@ -1,5 +1,5 @@
 #![cfg_attr(
-    all(feature = "desktop", not(debug_assertions)),
+    all(windows, feature = "desktop", not(debug_assertions)),
     windows_subsystem = "windows"
 )]
 
@@ -13,7 +13,14 @@ use crate::core::{cli, UnifiedCore};
 use anyhow::Result;
 
 fn main() -> Result<()> {
-    let Some(options) = cli::Options::parse(std::env::args_os().skip(1))? else {
+    let args = std::env::args_os().skip(1);
+    #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
+    if std::env::args_os().any(|arg| arg == "--headless" || arg == "--help" || arg == "-h") {
+        // GUI releases normally have no console. Piped and detached invocations can
+        // legitimately lack one, so this is not a prerequisite to starting headless.
+        let _ = proxyfiter_engine::platform::attach_parent_console();
+    }
+    let Some(options) = cli::Options::parse(args)? else {
         println!("{}", cli::HELP);
         return Ok(());
     };
@@ -22,24 +29,49 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
 
-    let core = UnifiedCore::boot(options.data_dir)?;
+    let boot = UnifiedCore::boot(options.data_dir);
     if options.headless {
+        let core = boot?;
         let result = core.wait_for_exit(options.run_for);
-        core.active_engine.read().stop()?;
-        core.flush_ledger();
+        core.shutdown()?;
         return result;
     }
     #[cfg(feature = "desktop")]
-    desktop(core);
+    {
+        desktop(boot.as_ref().cloned().map_err(|error| format!("{error:#}")))?;
+        boot?.shutdown()?;
+    }
     Ok(())
 }
 
 #[cfg(feature = "desktop")]
-fn desktop(core: std::sync::Arc<UnifiedCore>) {
-    use gpui_kit::component::theme::{Theme, ThemeMode};
+fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
+    use gpui_kit::component::theme::{ActiveTheme, Theme, ThemeMode};
     use gpui_kit::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use ui::ProxyFiterApp;
 
+    // Do not create an editable default profile when storage is unavailable or invalid.
+    struct StartupError(String);
+    impl Render for StartupError {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .p_8()
+                .gap_4()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .child("无法启动 ProxyFiterGUI")
+                .child(self.0.clone())
+                .child("请检查数据目录、配置与用量账本，确认没有其他实例占用后再重试。")
+        }
+    }
+
+    let launch_error = Rc::new(RefCell::new(None));
+    let failure = Rc::clone(&launch_error);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -67,12 +99,34 @@ fn desktop(core: std::sync::Arc<UnifiedCore>) {
                 }),
                 ..Default::default()
             };
-            if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
-                window.set_window_title(title);
-                cx.new(|cx| ProxyFiterApp::new(core, cx))
-            }) {
-                tracing::error!(%error, "Unable to open ProxyFiterGUI");
+            let opened = match boot {
+                Ok(core) => {
+                    let on_quit = std::sync::Arc::clone(&core);
+                    cx.on_app_quit(move |_| {
+                        if let Err(error) = on_quit.shutdown() {
+                            tracing::error!(%error, "Shutdown failed");
+                        }
+                        std::future::ready(())
+                    })
+                    .detach();
+                    gpui_kit::open_window(options, cx, move |window, cx| {
+                        window.set_window_title(title);
+                        cx.new(|cx| ProxyFiterApp::new(core, window, cx))
+                    })
+                    .map(|_| ())
+                }
+                Err(message) => gpui_kit::open_window(options, cx, move |_, cx| {
+                    cx.new(|_| StartupError(message))
+                })
+                .map(|_| ()),
+            };
+            if let Err(error) = opened {
+                *failure.borrow_mut() = Some(error);
                 cx.quit();
             }
         });
+    if let Some(error) = launch_error.take() {
+        return Err(error);
+    }
+    Ok(())
 }
