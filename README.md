@@ -19,6 +19,10 @@ cargo build --locked --release -p proxyfiter --bin proxyfiter
 4. 在目标应用中手动填写实际监听地址，选择 SOCKS5 或支持 CONNECT 的 HTTP 代理。普通明文 HTTP 转发不受支持。UDP 需要客户端使用 SOCKS5 UDP ASSOCIATE，并满足[防护策略](docs/ADVANCED_PROTECTION.md)。
 5. 在 **连接记录** 核对命中与出口，在 **流量总览** 查看实时和累计用量。停止监听或退出程序会结束中继连接。
 
+## 使用 PAC 或交换配置
+
+若客户端支持 SOCKS5 PAC，可在 Mixed 运行时从 **配置管理** 复制静态脚本。需要本机 URL 时，进入 **监听引擎 → 启用手动 PAC → 确认执行**，在监听运行后点击 **复制 PAC 地址**，手动填入客户端。默认 Mixed 不提供该 URL。[启停步骤和旧配置说明](docs/ENGINES_AND_ROUTING.md)列出了两种接入方式的限制。
+
 在 **配置管理** 选择格式，复制配置文本后点击 **读取剪贴板并预览**，核对摘要再确认。TOML、JSON 替换完整配置，PPX、Clash YAML 只交换[可转换的路由子集](docs/ARCHITECTURE.md)。导出内容可能含节点地址和进程路径，请妥善保存。
 
 Windows 默认数据目录为 `%LOCALAPPDATA%\ProxyFiterGUI`。同一目录只允许一个活动实例。`--data-dir` 指定独立目录，`--headless` 跳过窗口，`--run-for` 让无窗口实例在指定秒数后退出。示例及端口隔离方法见[构建与验收](docs/TESTING.md)。

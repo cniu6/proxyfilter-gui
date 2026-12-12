@@ -4,12 +4,12 @@
 
 ## 八种模式的边界
 
-[注册表](../crates/proxyfiter-engine/src/registry.rs)记录可用实现及扩展位置。只有 `MixedInbound` 能启动转发。选择未实现或缺少工厂的模式会被拒绝。没有任何模式保证应用兼容性或退出后连接继续存活。
+[注册表](../crates/proxyfiter-engine/src/registry.rs)列出两种可用的本机接入模式和六个预留后端。两种模式共用一个回环监听器、同一套规则和转发逻辑。选择未实现或缺少工厂的模式会被拒绝。所有中继连接都依赖本进程存活。
 
 | 模式 | 当前能力 | 使用限制 |
 | --- | --- | --- |
 | `MixedInbound` | 仅回环地址，HTTP CONNECT、SOCKS5 CONNECT 和 UDP ASSOCIATE | 客户端须显式配置，停止服务会结束中继会话 |
-| `SystemProxyPac` | 系统代理写入预留 | 另有[静态 PAC 文本](../crates/proxyfiter-core/src/pac.rs)，必须由客户端自行采用 |
+| `SystemProxyPac` | 用户明确选择后，在同一 Mixed 端口额外提供本机 PAC URL | 供支持 SOCKS5 PAC 的本机客户端手动使用，不写系统代理 |
 | `DirectNic` | 独立引擎预留 | Windows 下 Mixed 内的同名规则动作可为本程序的出站套接字选接口 |
 | `WinDivert` | 预留 | 不装载驱动或透明改写流量 |
 | `Tun` | 预留 | 不创建虚拟网卡，不接管路由或 DNS |
@@ -22,7 +22,18 @@
 - **TCP** 客户端可用无认证 SOCKS5 CONNECT，或以 HTTP/1.0、HTTP/1.1 发送 `CONNECT host:port`。IPv6 地址带方括号。CONNECT 隧道可承载 HTTPS 访问。这里不提供普通 HTTP `GET` 转发，也不提供到代理服务器本身的 TLS 传输。
 - **UDP** 客户端先通过 SOCKS5 TCP 控制连接建立 UDP ASSOCIATE，再向响应中的本机中继端口发送封装报文。仅允许控制连接对端的地址和指定 UDP 源端口。端口为零时锁定首个合法报文的源端口。忽略分片及畸形报文。关闭控制连接、停止或空闲到期后释放资源。
 - 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 代理只接受无认证的 HTTP CONNECT 或 SOCKS5 上游。UDP 代理只接受显式启用 UDP 且无认证的 SOCKS5 上游。返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、认证要求、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。
-- **PAC** 脚本中的 `FindProxyForURL` 对所有请求返回当前 Mixed 的 `SOCKS5 回环地址:端口`，不含凭据或 `DIRECT` 备用路径。仅适用于支持相应 PAC 返回值的客户端。更换端口后重新生成。文本本身不修改系统代理，也不阻止 Mixed 规则选中直连。
+
+## 手动使用 PAC
+
+[脚本生成器](../crates/proxyfiter-core/src/pac.rs)只输出一个 `FindProxyForURL`，把客户端指向 `SOCKS5 回环地址:端口`。脚本不含凭据、路由表或 `DIRECT` 备用路径。最终仍由本地规则决定出口，可能直连。客户端必须支持 SOCKS5 PAC，改端口后需重新复制。
+
+- **复制静态脚本**时，保持默认 Mixed 运行，选择 **配置管理 → 复制本机 PAC**。可自行将文本保存为 `.pac` 文件，交给支持它的客户端。默认模式不提供 HTTP 下载地址。
+- **使用本机 URL** 时，打开 **监听引擎 → 启用手动 PAC → 确认执行**。若此前已主动停止，另点 **启动监听**。在 **监听引擎** 或 **配置管理** 点 **复制 PAC 地址**，把它填入目标应用的 PAC 地址栏。示例为 `http://127.0.0.1:17890/proxy.pac`，IPv6 格式为 `http://[::1]:17890/proxy.pac`。以实际复制的数值地址和端口为准。
+- **停止提供 URL** 时，在 **监听引擎** 中选择 Mixed 的 **使用此引擎**，清除 PAC 许可。只停止监听会暂时关闭服务，保留模式选择。软件不会修改第三方客户端中的设置，需自行移除旧 URL。
+
+[本机 PAC 服务](../crates/proxyfiter-engine/src/mixed/pac.rs)仅接受无正文的 `GET /proxy.pac HTTP/1.1`，`Host` 必须与实际数字地址和端口完全一致。该请求直接返回脚本，不进入代理转发。配置里的 `localhost` 会转为 `127.0.0.1`。请求头上限为 4 KiB，处理时限 3 秒。
+
+无窗口模式沿用同一份配置。只有 `active_engine = "SystemProxyPac"` 和 `manual_pac_enabled = true` 同时满足才会启动该模式。旧配置若选择 PAC 但缺少许可，或启动时从配置备份恢复了 PAC 模式，需要在界面重新确认或改回 Mixed。未确认时无窗口模式报错退出。请先停止程序再手动编辑配置文件。
 
 ## 路由判定
 
@@ -45,4 +56,4 @@
 
 [进程查询](../crates/proxyfiter-engine/src/process.rs)按回环 TCP 连接双方地址和端口查找客户端及可执行文件路径。UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
 
-[接口选择](../crates/proxyfiter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。非 Windows 平台不提供该绑定，实际双网卡出口须另行验收。
+[接口选择](../crates/proxyfiter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。非 Windows 平台不提供该绑定，实际双网卡出口须另行验收。

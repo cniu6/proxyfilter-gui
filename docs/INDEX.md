@@ -4,7 +4,7 @@
 | --- | --- |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
 | 目标用户、范围、验收与责任划分 | [产品需求](REQUIREMENTS.md) · [实施计划与待办](ROADMAP_AND_ISSUES.md) |
-| 实际支持的入口、出站和 Windows 绑定 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| Mixed 或手动 PAC 接入、出口和 Windows 绑定 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
@@ -14,5 +14,5 @@
 ## 代码入口
 
 - [核心](../crates/proxyfiter-core/src/lib.rs) → [模型](../crates/proxyfiter-core/src/model.rs) · [规则](../crates/proxyfiter-core/src/rules.rs) · [配置](../crates/proxyfiter-core/src/config.rs) · [格式交换](../crates/proxyfiter-core/src/exchange.rs) · [统计](../crates/proxyfiter-core/src/telemetry.rs)
-- [引擎](../crates/proxyfiter-engine/src/lib.rs) → [注册表](../crates/proxyfiter-engine/src/registry.rs) · [Mixed](../crates/proxyfiter-engine/src/mixed.rs) · [防环](../crates/proxyfiter-engine/src/loop_guard.rs) · [进程](../crates/proxyfiter-engine/src/process.rs) · [网卡](../crates/proxyfiter-engine/src/nic.rs) · [平台](../crates/proxyfiter-engine/src/platform.rs)
+- [引擎](../crates/proxyfiter-engine/src/lib.rs) → [注册表](../crates/proxyfiter-engine/src/registry.rs) · [Mixed](../crates/proxyfiter-engine/src/mixed.rs) · [本机 PAC](../crates/proxyfiter-engine/src/mixed/pac.rs) · [防环](../crates/proxyfiter-engine/src/loop_guard.rs) · [进程](../crates/proxyfiter-engine/src/process.rs) · [网卡](../crates/proxyfiter-engine/src/nic.rs) · [平台](../crates/proxyfiter-engine/src/platform.rs)
 - [应用](../crates/proxyfiter/src/main.rs) → [运行时](../crates/proxyfiter/src/core.rs) · [桌面](../crates/proxyfiter/src/ui/mod.rs) · [导航](../crates/proxyfiter/src/ui/shell.rs) · [页面](../crates/proxyfiter/src/ui/views/) · [共享组件](../crates/proxyfiter/src/ui/components.rs)

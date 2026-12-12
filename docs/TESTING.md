@@ -94,5 +94,20 @@ $app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThr
 | R6、R7 | 核对已知字节数与重启后账本。分别用旧版本、损坏文件、未知字段和冲突端口复测。检查失败启动和空闲退出不改写用量账本或备份。PPX 和 YAML 既测等价往返，也测拒绝不支持的语义 |
 | R8 | 检查窗口、浅深色、小尺寸、表单和错误提示，确认未启多个后台服务。记录系统版本、分辨率、显示缩放、负载和测量时点。工作集不是私有内存 |
 | R10 | 区分本地静态检查与手动远程结果。仅在有授权的 `build` 运行后核对下载内容 |
+| R11 | 在同一回环端口依次测试 Mixed、手动 PAC、Mixed。只有手动 PAC 返回脚本，普通代理转发在两个模式都可用。未授权旧配置和从备份恢复的 PAC 配置均须重新确认 |
+
+### 本机 PAC 检查
+
+在以上隔离窗口中，按[手动 PAC 步骤](ENGINES_AND_ROUTING.md)启用，保留示例的回环地址与端口。相关[回环测试](../crates/proxyfiter-engine/tests/mixed_tcp/manual_pac.rs)也覆盖默认模式与手动模式的区别。在同一 PowerShell 7 窗口用以下命令读取该实例的脚本，不修改系统代理。
+
+```powershell
+$pac = Invoke-WebRequest -Uri "http://127.0.0.1:$port/proxy.pac" -TimeoutSec 5 -MaximumRedirection 0
+$pac.StatusCode
+$pac.Headers['Content-Type']
+$pac.Headers['Cache-Control']
+[Text.Encoding]::UTF8.GetString($pac.RawContentStream.ToArray())
+```
+
+期望状态 `200`，类型为 `application/x-ns-proxy-autoconfig`、缓存策略为 `no-store`。脚本只返回当前本机 SOCKS5 地址，不含 `DIRECT` 或上游凭据。切回 Mixed 后重复请求应失败。测试只证明 URL 提供脚本，客户端读取、缓存与实际采用需要另外验证。
 
 每次记录提交号、系统与工具链、命令或手工场景、预期、实际结果，以及失败或未测原因。测试日志和截图需脱敏。
