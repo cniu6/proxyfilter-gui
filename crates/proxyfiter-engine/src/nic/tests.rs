@@ -1,0 +1,85 @@
+use super::*;
+
+#[tokio::test]
+async fn missing_adapter_never_returns_a_socket() {
+    let target = "127.0.0.1:9".parse().unwrap();
+    for id in ["", "nic-eth0", "if-1", "missing-adapter"] {
+        let tcp = TcpSocket::new_v4().unwrap();
+        assert!(bind_tcp_interface(&tcp, target, id).await.is_err());
+        assert!(bind_udp_interface(target, id).await.is_err());
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn unavailable_is_distinct_from_success() {
+    assert!(try_list_system_interfaces().is_err());
+    assert!(list_system_interfaces().is_empty());
+}
+
+#[cfg(windows)]
+async fn local_exchange(bind: &str) {
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
+
+    let listen = bind.parse::<SocketAddr>().unwrap();
+    let adapters = try_list_system_interfaces().unwrap();
+    let id = &adapters
+        .iter()
+        .find(|adapter| {
+            adapter.is_up
+                && adapter
+                    .ipv4
+                    .iter()
+                    .chain(&adapter.ipv6)
+                    .any(|s| s == &listen.ip().to_string())
+        })
+        .expect("Windows loopback adapter")
+        .id;
+    timeout(Duration::from_secs(5), async {
+        let listener = TcpListener::bind(listen).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let tcp = if addr.is_ipv4() {
+            TcpSocket::new_v4()
+        } else {
+            TcpSocket::new_v6()
+        }
+        .unwrap();
+        bind_tcp_interface(&tcp, addr, id).await.unwrap();
+        assert_eq!(tcp.local_addr().unwrap().ip(), listen.ip());
+        let stream = tcp.connect(addr).await.unwrap();
+        let (_server, peer) = listener.accept().await.unwrap();
+        assert_eq!(peer, stream.local_addr().unwrap());
+
+        let receiver = UdpSocket::bind(listen).await.unwrap();
+        let target = receiver.local_addr().unwrap();
+        let udp = bind_udp_interface(target, id).await.unwrap();
+        assert_eq!(udp.local_addr().unwrap().ip(), listen.ip());
+        udp.send_to(b"pin", target).await.unwrap();
+        let mut payload = [0; 3];
+        let (_, peer) = receiver.recv_from(&mut payload).await.unwrap();
+        assert_eq!(&payload, b"pin");
+        assert_eq!(udp.local_addr().unwrap(), peer);
+        // Selection must reject an incompatible source without sending a packet.
+        assert!(bind_udp_interface("192.0.2.1:9".parse().unwrap(), id)
+            .await
+            .is_err());
+    })
+    .await
+    .expect("loopback timeout");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn bind_real_tcp_and_udp_v4() {
+    local_exchange("127.0.0.1:0").await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn bind_real_tcp_and_udp_v6_when_available() {
+    if std::net::TcpListener::bind("[::1]:0").is_ok() {
+        local_exchange("[::1]:0").await;
+    }
+}
