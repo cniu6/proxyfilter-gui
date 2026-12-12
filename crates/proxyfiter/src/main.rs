@@ -104,7 +104,7 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
                     let on_quit = std::sync::Arc::clone(&core);
                     cx.on_app_quit(move |_| {
                         if let Err(error) = on_quit.shutdown() {
-                            tracing::error!(%error, "Shutdown failed");
+                            tracing::error!(%error, "关闭应用失败");
                         }
                         std::future::ready(())
                     })

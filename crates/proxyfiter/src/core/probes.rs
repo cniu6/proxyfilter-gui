@@ -68,9 +68,13 @@ impl Probes {
 impl UnifiedCore {
     /// Schedule a bounded check of a configured node, never blocking the UI on DNS or TCP.
     pub fn probe_node(&self, id: &str) -> Result<()> {
+        self.launch_probe(id).map(drop)
+    }
+
+    pub(super) fn launch_probe(&self, id: &str) -> Result<tokio::task::JoinHandle<()>> {
         let session = Arc::clone(&self.session);
-        let _gate = self.session.lock();
-        ensure!(_gate.is_some(), "应用已关闭");
+        let gate = self.session.lock();
+        ensure!(gate.as_ref().is_some_and(|s| !s.closing), "应用已关闭");
         let cfg = self.config.read();
         let node = cfg
             .proxies
@@ -98,9 +102,13 @@ impl UnifiedCore {
         let policy = self.rule_engine.clone();
         let task = self.runtime().spawn(async move {
             let (healthy, elapsed, message) = measure(&node, local, &guard).await;
-            let Some(probes) = pending.upgrade() else { return };
+            let Some(probes) = pending.upgrade() else {
+                return;
+            };
             let gate = session.lock();
-            if gate.is_none() { return; }
+            if gate.as_ref().is_none_or(|s| s.closing) {
+                return;
+            }
             // A node may have been edited, removed and recreated under the same ID.
             let mut cfg = config.0.write();
             let mut states = probes.0.write();
@@ -112,11 +120,15 @@ impl UnifiedCore {
             if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == node.id) {
                 current.healthy = healthy;
                 current.latency_ms = elapsed;
-                policy.0.load().rules.hot_reload(cfg.rules.clone(), cfg.proxies.clone(), cfg.default_action.clone());
+                let rules = cfg.rules.clone();
+                let nodes = cfg.proxies.clone();
+                let default = cfg.default_action.clone();
+                drop(cfg);
+                policy.0.load().rules.hot_reload(rules, nodes, default);
             }
         });
         states.insert(id.to_owned(), Status::Running(task.abort_handle()));
-        Ok(())
+        Ok(task)
     }
 
     /// A TCP connect result does not verify a proxy protocol or UDP capability.

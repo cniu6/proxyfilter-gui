@@ -27,6 +27,7 @@ impl UnifiedCore {
     }
 
     fn commit(&self, session: &Session, mut cfg: AppConfig) -> Result<u64> {
+        ensure!(!session.closing, CLOSED);
         cfg.validate()?;
         let old = self.config.read().clone();
         let active = Arc::clone(&self.active_engine.read());
@@ -100,7 +101,8 @@ impl UnifiedCore {
     /// Idempotently activate the selected real engine and verify its synchronous result.
     pub fn start_engine(&self) -> Result<()> {
         let mut session = self.session.lock();
-        session.as_mut().context(CLOSED)?.want_running = true;
+        let session = session.as_mut().filter(|s| !s.closing).context(CLOSED)?;
+        session.want_running = true;
         let _entered = self.runtime().enter();
         let engine = self.active_engine.read();
         let result = (|| {
@@ -125,7 +127,7 @@ impl UnifiedCore {
     /// Stop accepting and drain the listener without changing the saved selection.
     pub fn stop_engine(&self) -> Result<()> {
         let mut session = self.session.lock();
-        let session = session.as_mut().context(CLOSED)?;
+        let session = session.as_mut().filter(|s| !s.closing).context(CLOSED)?;
         let _entered = self.runtime().enter();
         stop(&**self.active_engine.read())?;
         session.want_running = false;
@@ -142,6 +144,7 @@ impl UnifiedCore {
         };
         let _entered = self.runtime().enter();
         stop(&**self.active_engine.read())?;
+        current.closing = true;
         current.want_running = false;
         self.probes.cancel_all();
         self.sampler.abort();

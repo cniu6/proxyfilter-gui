@@ -7,10 +7,10 @@ use std::time::Duration;
 
 pub(crate) const HELP: &str = "ProxyFiterGUI\n\
     proxyfiter [--data-dir DIR] [--headless [--run-for SECONDS]]\n\
-    --data-dir DIR      Use an isolated configuration and usage directory\n\
-    --headless          Run without opening a desktop window\n\
-    --run-for SECONDS   Gracefully stop headless mode after 1..86400 seconds\n\
-    -h, --help          Show this help without starting the engine";
+    --data-dir DIR      指定独立的配置与用量目录\n\
+    --headless          无窗口运行，按 Ctrl+C 停止（需要控制台）\n\
+    --run-for SECONDS   无窗口运行 1 至 86400 秒后保存用量并退出\n\
+    -h, --help          显示帮助，不启动引擎";
 
 /// Parsed options; a build without desktop support always runs headlessly.
 pub(crate) struct Options {
@@ -31,29 +31,29 @@ impl Options {
                 Some("-h" | "--help") => return Ok(None),
                 Some("--headless") => headless = true,
                 Some("--data-dir") => {
-                    ensure!(data_dir.is_none(), "--data-dir specified twice");
-                    let path = args.next().context("--data-dir requires a directory")?;
+                    ensure!(data_dir.is_none(), "不能重复指定 --data-dir");
+                    let path = args.next().context("--data-dir 后需要指定目录")?;
                     ensure!(
                         !path.is_empty() && !path.to_string_lossy().starts_with('-'),
-                        "--data-dir requires a directory"
+                        "--data-dir 后需要指定目录"
                     );
                     data_dir = Some(PathBuf::from(path));
                 }
                 Some("--run-for") => {
-                    ensure!(run_for.is_none(), "--run-for specified twice");
+                    ensure!(run_for.is_none(), "不能重复指定 --run-for");
                     let secs = args
                         .next()
                         .and_then(|n| n.to_str()?.parse::<u64>().ok())
                         .filter(|n| (1..=86_400).contains(n))
-                        .context("--run-for requires 1..86400 whole seconds")?;
+                        .context("--run-for 需要 1 至 86400 之间的整数秒数")?;
                     run_for = Some(Duration::from_secs(secs));
                 }
-                _ => bail!("Unknown option. Use --help for valid arguments."),
+                _ => bail!("未知参数，请用 --help 查看支持的选项。"),
             }
         }
         ensure!(
             headless || run_for.is_none(),
-            "--run-for requires --headless"
+            "--run-for 仅适用于 --headless 模式"
         );
         Ok(Some(Self {
             data_dir: data_dir.unwrap_or_else(default_data_dir),

@@ -2,7 +2,7 @@
 use super::UnifiedCore;
 use anyhow::{Context, Result};
 use parking_lot::{Mutex, RwLock};
-use proxyfiter_core::{PersistenceStore, TelemetryStore};
+use proxyfiter_core::{PersistenceStore, TelemetryStore, UsageLedger};
 use proxyfiter_engine::current_process_rss_kb;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,16 +16,27 @@ const FLUSH: Duration = Duration::from_secs(30);
 pub(super) struct Usage {
     persistence: Arc<PersistenceStore>,
     telemetry: Arc<TelemetryStore>,
-    closed: Mutex<bool>,
+    checkpoint: Mutex<Checkpoint>,
     error: RwLock<Option<String>>,
+}
+
+struct Checkpoint {
+    previous: UsageLedger,
+    closed: bool,
 }
 
 impl Usage {
     pub(super) fn new(persistence: Arc<PersistenceStore>, telemetry: Arc<TelemetryStore>) -> Self {
+        // Compare to the restored in-memory representation, not its older disk schema.
+        // A failed or idle session must never migrate or rotate the user's ledger.
+        let previous = telemetry.usage_ledger();
         Self {
             persistence,
             telemetry,
-            closed: Mutex::new(false),
+            checkpoint: Mutex::new(Checkpoint {
+                previous,
+                closed: false,
+            }),
             error: RwLock::new(None),
         }
     }
@@ -54,10 +65,10 @@ impl Usage {
                     let writer = Arc::clone(&usage);
                     match tokio::task::spawn_blocking(move || writer.flush(false)).await {
                         Ok(Ok(())) => (),
-                        Ok(Err(error)) => tracing::error!(%error, "Usage flush failed"),
+                        Ok(Err(error)) => tracing::error!(%error, "写入用量失败"),
                         Err(error) => {
                             *usage.error.write() = Some(format!("用量写入线程失败：{error}"));
-                            tracing::error!(%error, "Usage worker failed");
+                            tracing::error!(%error, "用量写入线程失败");
                         }
                     }
                 }
@@ -66,19 +77,27 @@ impl Usage {
     }
 
     pub(super) fn flush(&self, final_write: bool) -> Result<()> {
-        let mut closed = self.closed.lock();
-        if *closed {
+        let mut checkpoint = self.checkpoint.lock();
+        if checkpoint.closed {
             return Ok(());
         }
         // Take the snapshot *inside* this lock. A pending background save must never
         // overwrite the shutdown snapshot, even if spawn_blocking already started.
-        let result = self
-            .persistence
-            .save_ledger(&self.telemetry.usage_ledger())
-            .context("累计用量保存失败");
-        *self.error.write() = result.as_ref().err().map(|e| format!("{e:#}"));
-        *closed = final_write && result.is_ok();
-        result
+        let current = self.telemetry.usage_ledger();
+        if checkpoint.previous != current {
+            if let Err(error) = self
+                .persistence
+                .save_ledger(&current)
+                .context("累计用量保存失败")
+            {
+                *self.error.write() = Some(format!("{error:#}"));
+                return Err(error);
+            }
+            checkpoint.previous = current;
+        }
+        *self.error.write() = None;
+        checkpoint.closed = final_write;
+        Ok(())
     }
 }
 

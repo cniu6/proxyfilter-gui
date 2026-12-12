@@ -1,3 +1,6 @@
+mod probes;
+mod rollback;
+
 use super::*;
 use proxyfiter_core::{EngineMode, RuleAction};
 use std::net::{SocketAddr, TcpListener};
@@ -157,4 +160,52 @@ fn dropping_last_owner_flushes_usage_unlocks_storage_and_stops_engine() {
     let usage = PersistenceStore::new(dir.path()).load_ledger().unwrap();
     assert_eq!(usage.unclassified_up_bytes, 38);
     assert_eq!(usage.unclassified_down_bytes, 82);
+}
+
+#[test]
+fn failed_start_and_idle_shutdown_leave_legacy_ledger_and_backup_untouched() {
+    let socket = reserve();
+    let dir = profile(socket.local_addr().unwrap());
+    let path = dir.path().join("usage_ledger.json");
+    let backup = dir.path().join("usage_ledger.json.bak");
+    let primary = br#"{"per_app_up_bytes":{"first":7}}"#;
+    let earlier = br#"{"per_app_up_bytes":{"earlier":2}}"#;
+    fs::write(&path, primary).unwrap();
+    fs::write(&backup, earlier).unwrap();
+    let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
+    assert_eq!(core.engine_status(), EngineStatus::Stopped);
+    core.flush_ledger().unwrap();
+    core.shutdown().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), primary);
+    assert_eq!(fs::read(&backup).unwrap(), earlier);
+    drop(socket);
+    let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
+    assert_eq!(core.engine_status(), EngineStatus::Running);
+    assert_eq!(core.telemetry.snapshot(0).total_up_bytes, 7);
+    core.shutdown().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), primary);
+    assert_eq!(fs::read(&backup).unwrap(), earlier);
+}
+
+#[test]
+fn failed_final_write_is_visible_and_can_be_retried_exclusively() {
+    let (dir, core, addr) = fixture();
+    let ledger = dir.path().join("usage_ledger.json");
+    fs::create_dir(&ledger).unwrap();
+    core.telemetry.add_live_bytes(4, 8);
+    assert!(core.shutdown().is_err());
+    assert!(core.diagnostic().unwrap().contains("用量保存失败"));
+    assert!(core.start_engine().is_err());
+    assert!(TcpListener::bind(addr).is_ok());
+    fs::remove_dir(&ledger).unwrap();
+    assert!(UnifiedCore::boot(dir.path().to_owned()).is_err());
+    core.shutdown().unwrap();
+    assert!(core.diagnostic().is_none());
+    assert_eq!(
+        core.persistence
+            .load_ledger()
+            .unwrap()
+            .unclassified_up_bytes,
+        4
+    );
 }

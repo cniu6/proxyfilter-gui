@@ -40,6 +40,7 @@ impl ConfigView {
 struct Session {
     _lock: File,
     want_running: bool,
+    closing: bool,
 }
 
 /// Shared desktop and headless controller. Background tasks hold only the data they need,
@@ -52,7 +53,7 @@ pub struct UnifiedCore {
     pub loop_guard: Arc<LoopGuard>,
     pub fake_ip_pool: Arc<FakeIpPool>,
     pub platform: Arc<dyn PlatformHooks>,
-    pub active_engine: RwLock<Arc<dyn TrafficEngine>>,
+    active_engine: RwLock<Arc<dyn TrafficEngine>>,
     registry: EngineRegistry,
     persistence: Arc<PersistenceStore>,
     session: Arc<Mutex<Option<Session>>>,
@@ -85,10 +86,12 @@ impl UnifiedCore {
         }
         let recovery: Vec<_> = config_warning.into_iter().chain(usage_warning).collect();
         for warning in &recovery {
-            tracing::warn!(%warning, "Storage recovery");
+            tracing::warn!(%warning, "已从备份恢复");
         }
+        let engine = registry.try_create(cfg.active_engine)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .max_blocking_threads(16)
             .thread_name("proxyfiter-net")
             .enable_all()
             .build()?;
@@ -99,7 +102,6 @@ impl UnifiedCore {
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
         let usage = Arc::new(Usage::new(Arc::clone(&persistence), Arc::clone(&telemetry)));
         let sampler = usage.start(&runtime);
-        let engine = registry.try_create(cfg.active_engine)?;
         let core = Arc::new(Self {
             data_dir,
             config: ConfigView(Arc::new(RwLock::new(cfg))),
@@ -114,6 +116,7 @@ impl UnifiedCore {
             session: Arc::new(Mutex::new(Some(Session {
                 _lock: lock,
                 want_running: true,
+                closing: false,
             }))),
             recovery,
             engine_error: RwLock::new(None),
@@ -123,7 +126,7 @@ impl UnifiedCore {
             runtime: Some(runtime),
         });
         if let Err(error) = core.start_engine() {
-            tracing::warn!(%error, "Listener unavailable");
+            tracing::warn!(%error, "未能启动监听");
         }
         Ok(core)
     }
@@ -166,7 +169,7 @@ fn lock_directory(dir: &Path) -> Result<File> {
 impl Drop for UnifiedCore {
     fn drop(&mut self) {
         if let Err(error) = self.shutdown() {
-            tracing::error!(%error, "Final shutdown failed");
+            tracing::error!(%error, "关闭应用失败");
         }
         // A detached resolver may still be blocked in the OS. It owns no profile or writer.
         if let Some(runtime) = self.runtime.take() {
