@@ -72,7 +72,7 @@ async fn resolve(
 }
 
 fn check_proxy_target(session: &Session, target: &Target, upstream: SocketAddr) -> Result<()> {
-    Blocked::check(session.ctx.loop_guard.check_upstream_loop(
+    Blocked::check(session.published.ctx.loop_guard.check_upstream_loop(
         &target.host,
         target.port,
         &upstream.ip().to_string(),

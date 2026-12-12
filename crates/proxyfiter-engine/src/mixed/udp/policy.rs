@@ -4,7 +4,7 @@ use super::Session;
 use crate::EngineContext;
 use proxyfiter_core::{
     AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord, ConnectionState,
-    DnsAndLeakConfig, EngineMode, FakeIpPool, FlowQuery, Ipv6LeakPolicy, MatchOutcome, ProxyNode,
+    DnsAndLeakConfig, FakeIpPool, FlowQuery, Ipv6LeakPolicy, MatchOutcome, ProxyNode,
     ProxyProtocol, QuicFallbackPolicy, RuleAction, TransportProtocol, UdpPolicy,
 };
 use std::net::{IpAddr, Ipv4Addr};
@@ -43,7 +43,7 @@ impl Policy {
         proxied: bool,
     ) -> Option<&'static str> {
         if packet.target.port == 53 {
-            return session.ctx.loop_guard.check_dns_query(
+            return session.published.ctx.loop_guard.check_dns_query(
                 packet.payload,
                 proxied,
                 &self.protection,
@@ -76,7 +76,7 @@ impl Policy {
             dst_port: target.port,
             rule_name: String::new(),
             action_label: String::new(),
-            engine_used: EngineMode::MixedInbound,
+            engine_used: session.published.mode,
             nic_name: String::new(),
             up_bytes: 0,
             down_bytes: 0,
@@ -99,7 +99,11 @@ impl Policy {
         .to_owned();
         record.action_label = RuleAction::Block.summary();
         record.state = ConnectionState::Blocked;
-        session.ctx.telemetry.record_connection(record, eval_ns);
+        session
+            .published
+            .ctx
+            .telemetry
+            .record_connection(record, eval_ns);
     }
 
     fn rejects(&self, port: u16, proxied: bool) -> bool {
@@ -163,7 +167,12 @@ impl Session {
     pub(super) fn loop_check(&self, host: &str, port: u16) -> Option<&'static str> {
         [self.listener, self.relay, self.client]
             .into_iter()
-            .find_map(|addr| self.ctx.loop_guard.check_listener_loop(host, port, addr))
+            .find_map(|addr| {
+                self.published
+                    .ctx
+                    .loop_guard
+                    .check_listener_loop(host, port, addr)
+            })
     }
 }
 
@@ -211,7 +220,7 @@ impl Route {
                     return blocked("UDP 仅支持已启用 UDP 的无认证 SOCKS5 节点");
                 }
                 if let Some(reason) = session.loop_check(&node.host, node.port).or_else(|| {
-                    session.ctx.loop_guard.check_upstream_loop(
+                    session.published.ctx.loop_guard.check_upstream_loop(
                         &target.host,
                         target.port,
                         &node.host,

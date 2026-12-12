@@ -4,8 +4,7 @@ mod outbound;
 mod policy;
 mod wire;
 
-use super::{socks, ClientProcess};
-use crate::EngineContext;
+use super::{socks, ClientProcess, Published};
 use anyhow::{ensure, Result};
 use arc_swap::ArcSwap;
 use outbound::{next_reply, Flow};
@@ -25,8 +24,8 @@ const BUF_SIZE: usize = 65_536;
 static ASSOCIATIONS: Semaphore = Semaphore::const_new(64);
 
 struct Session {
-    active: Arc<ArcSwap<EngineContext>>,
-    ctx: Arc<EngineContext>,
+    active: Arc<ArcSwap<Published>>,
+    published: Arc<Published>,
     process: ClientProcess,
     listener: SocketAddr,
     relay: SocketAddr,
@@ -39,7 +38,7 @@ pub(super) async fn associate(
     mut control: TcpStream,
     source_host: String,
     source_port: u16,
-    active: Arc<ArcSwap<EngineContext>>,
+    active: Arc<ArcSwap<Published>>,
     process: ClientProcess,
 ) -> Result<()> {
     let listener = control.local_addr()?;
@@ -59,7 +58,7 @@ pub(super) async fn associate(
     };
     let relay = socket.local_addr()?;
     let mut session = Session {
-        ctx: active.load_full(),
+        published: active.load_full(),
         active,
         process,
         listener,
@@ -86,11 +85,11 @@ async fn reject(control: &mut TcpStream, status: u8) -> Result<()> {
 
 impl Session {
     fn current(&self, policy: &Policy) -> bool {
-        Arc::ptr_eq(&self.ctx, &self.active.load()) && policy.current(&self.ctx)
+        Arc::ptr_eq(&self.published, &self.active.load()) && policy.current(&self.published.ctx)
     }
 
     async fn run(&mut self, socket: UdpSocket) -> Result<()> {
-        let mut policy = Policy::load(&self.ctx);
+        let mut policy = Policy::load(&self.published.ctx);
         let mut deadline = Instant::now() + policy.idle();
         let mut flows = Vec::<Flow>::new();
         let mut incoming = vec![0; BUF_SIZE];
@@ -132,8 +131,8 @@ impl Session {
                     self.client.set_port(src.port());
                     if !self.current(&policy) {
                         flows.clear();
-                        self.ctx = self.active.load_full();
-                        policy = Policy::load(&self.ctx);
+                        self.published = self.active.load_full();
+                        policy = Policy::load(&self.published.ctx);
                     }
                     let limit = deadline.min(Instant::now() + IO_TIMEOUT);
                     let send = self.forward(&policy, &mut flows, frame, raw);

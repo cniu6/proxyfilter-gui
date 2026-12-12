@@ -32,7 +32,7 @@ impl Flow {
         target: &Target,
         route: Route,
     ) -> Result<Self> {
-        let guard = session.ctx.telemetry.begin_flow(
+        let guard = session.published.ctx.telemetry.begin_flow(
             route.record,
             route.outcome.eval_ns,
             &route.outcome.action,
@@ -55,6 +55,7 @@ impl Flow {
             other => other?,
         };
         session
+            .published
             .ctx
             .loop_guard
             .register_outbound_socket(OutboundFiveTuple {
