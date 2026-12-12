@@ -36,22 +36,11 @@ impl<'a> Datagram<'a> {
             }
             [3, len, data @ ..] => {
                 let name = std::str::from_utf8(data.get(..*len as usize)?).ok()?;
-                let name = name.strip_suffix('.').unwrap_or(name);
-                if name.is_empty()
-                    || name.len() > 253
-                    || name.split('.').any(|label| {
-                        label.is_empty()
-                            || label.len() > 63
-                            || label.starts_with('-')
-                            || label.ends_with('-')
-                            || !label
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    })
-                {
-                    return None;
+                let mut endpoint = super::super::Endpoint::new(name, 0).ok()?;
+                if endpoint.host.ends_with('.') {
+                    endpoint.host.pop();
                 }
-                (name.to_ascii_lowercase(), &data[*len as usize..])
+                (endpoint.host, &data[*len as usize..])
             }
             _ => return None,
         };
@@ -66,10 +55,10 @@ impl<'a> Datagram<'a> {
     }
 }
 
-/// Address form shared by the TCP ASSOCIATE reply and direct UDP responses.
-pub(super) fn header(prefix: [u8; 3], addr: SocketAddr) -> Vec<u8> {
+/// Encode the actual UDP response source, never the client's requested address.
+pub(super) fn header(addr: SocketAddr) -> Vec<u8> {
     let mut buf = Vec::with_capacity(22);
-    buf.extend_from_slice(&prefix);
+    buf.extend_from_slice(&[0; 3]);
     match addr.ip().to_canonical() {
         IpAddr::V4(ip) => {
             buf.push(1);
@@ -94,7 +83,7 @@ mod tests {
         let request = Datagram::parse(raw).unwrap();
         assert_eq!(request.target.host, "example");
         assert_eq!(request.payload, b"data");
-        let mut response = header([0; 3], "127.0.0.1:53".parse().unwrap());
+        let mut response = header("127.0.0.1:53".parse().unwrap());
         let answer = Datagram::parse(&response).unwrap();
         assert!(request.target.accepts_reply(&answer.target));
         assert!(!answer.target.accepts_reply(&request.target));
@@ -115,7 +104,7 @@ mod tests {
     fn short_frames_and_invalid_hosts_are_dropped() {
         for addr in ["127.0.0.1:11", "[::1]:11", "[::ffff:127.0.0.1]:11"] {
             let addr: SocketAddr = addr.parse().unwrap();
-            let buf = header([0; 3], addr);
+            let buf = header(addr);
             for n in 0..buf.len() {
                 assert!(Datagram::parse(&buf[..n]).is_none());
             }
