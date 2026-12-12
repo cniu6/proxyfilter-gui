@@ -131,7 +131,8 @@ pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
 }
 
 impl ProxyFiterApp {
-    fn refresh_interfaces(&mut self) {
+    /// Explicitly refresh the local adapter picker; never enumerate from render.
+    pub(super) fn refresh_interfaces(&mut self) {
         self.interfaces.clear();
         match proxyfiter_engine::try_list_system_interfaces() {
             Ok(list) => {

@@ -89,7 +89,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{available, EngineMode, EngineStatus, Output};
 
     #[test]
     fn clipboard_options_require_running_listener_and_explicit_consent() {
