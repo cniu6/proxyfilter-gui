@@ -1,0 +1,206 @@
+//! One policy decision and one accounting guard per accepted TCP tunnel.
+
+use super::dial::Dial;
+use super::protocol::Reply;
+use super::{next_connection_id, Blocked, ClientProcess, Request, Session, UPSTREAM_HANDSHAKE};
+use anyhow::{Context, Result};
+use proxyfiter_core::telemetry::FlowGuard;
+use proxyfiter_core::{
+    ConnectionRecord, ConnectionState, EngineMode, FlowQuery, RuleAction, TransportProtocol,
+};
+use std::net::IpAddr;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+
+impl Session {
+    pub(super) async fn relay(
+        self,
+        mut client: BufReader<TcpStream>,
+        process: ClientProcess,
+        request: Request,
+    ) -> Result<()> {
+        let Request { command, target } = request;
+        let dst_ip = target.host.parse::<IpAddr>().ok();
+        let outcome = self.rules.evaluate(&FlowQuery {
+            process_name: &process.name,
+            process_path: &process.path,
+            dst_domain: dst_ip.is_none().then_some(target.host.as_str()),
+            dst_ip,
+            dst_port: target.port,
+            protocol: TransportProtocol::Tcp,
+        });
+        let node = match &outcome.action {
+            RuleAction::Proxy(id) => self.rules.lookup_proxy(id),
+            _ => None,
+        };
+        // A long-lived tunnel must not keep a full retired rule table alive.
+        drop(self.rules);
+        let nic = match &outcome.action {
+            RuleAction::DirectNic(id) => Some(id.clone()),
+            _ => node.as_ref().and_then(|n| n.bind_nic_id.clone()),
+        };
+        let elapsed = self.started.elapsed().as_millis() as u64;
+        let record = ConnectionRecord {
+            id: next_connection_id(),
+            timestamp_ms: (SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64)
+                .saturating_sub(elapsed),
+            pid: process.pid,
+            process_name: if process.name.is_empty() {
+                "mixed-client".into()
+            } else {
+                process.name
+            },
+            process_path: process.path,
+            protocol: TransportProtocol::Tcp,
+            is_ipv6: dst_ip.is_some_and(|ip| ip.is_ipv6()),
+            src_addr: self.peer.to_string(),
+            dst_host: target.host.clone(),
+            dst_ip,
+            dst_port: target.port,
+            rule_name: outcome.rule_name,
+            action_label: outcome.action.summary(),
+            engine_used: EngineMode::MixedInbound,
+            nic_name: nic.unwrap_or_else(|| "System".into()),
+            up_bytes: 0,
+            down_bytes: 0,
+            rtt_ms: 0,
+            lifetime_ms: elapsed,
+            state: ConnectionState::Active,
+        };
+        let flow = self.telemetry.begin_flow(
+            record,
+            outcome.eval_ns,
+            &outcome.action,
+            self.protection.handle_direct_connections,
+        );
+        let dial = Dial {
+            target: &target,
+            listener: self.listener,
+            guard: &self.loop_guard,
+            protection: &self.protection,
+            dns: &self.dns,
+        };
+        let start = Instant::now();
+        let result = timeout(
+            UPSTREAM_HANDSHAKE,
+            dial.connect(&outcome.action, node.as_ref()),
+        )
+        .await
+        .unwrap_or_else(|err| Err(err.into()));
+        let upstream = match result {
+            Ok(stream) => stream,
+            Err(error) => {
+                let reply = if error.is::<Blocked>() {
+                    flow.block();
+                    Reply::Denied
+                } else {
+                    flow.fail();
+                    if error.is::<tokio::time::error::Elapsed>() {
+                        Reply::Timeout
+                    } else {
+                        Reply::Unavailable
+                    }
+                };
+                command.reply(client.get_mut(), reply).await?;
+                return Err(error);
+            }
+        };
+        flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
+        let bound = upstream.get_ref().local_addr()?;
+        command
+            .reply(client.get_mut(), Reply::Connected(bound))
+            .await?;
+        let check_dns = target.port == 53
+            && (self.protection.loop_detection.infinite_dns_loop_detection
+                || (node.is_some() && self.protection.block_non_a_aaaa_dns_over_proxy));
+        let (client_in, client_out) = split(client);
+        let (upstream_in, upstream_out) = split(upstream);
+        let transfer = tokio::try_join!(
+            pump(
+                client_in,
+                upstream_out,
+                &flow,
+                true,
+                check_dns.then_some((&dial, node.is_some()))
+            ),
+            pump(upstream_in, client_out, &flow, false, None),
+        );
+        match transfer {
+            Ok(_) => {
+                flow.close();
+                Ok(())
+            }
+            Err(err) => {
+                if err.is::<Blocked>() {
+                    flow.block();
+                } else {
+                    flow.fail();
+                }
+                Err(err)
+            }
+        }
+    }
+}
+
+async fn pump(
+    mut input: impl AsyncRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    flow: &FlowGuard,
+    upload: bool,
+    dns: Option<(&Dial<'_>, bool)>,
+) -> Result<()> {
+    let mut buf = vec![0; 16 * 1024];
+    loop {
+        let n = if let Some((policy, proxied)) = dns {
+            if input.read(&mut buf[..1]).await? == 0 {
+                break;
+            }
+            // Do not forward even a prefix until the entire question is validated.
+            let frame = timeout(Duration::from_secs(10), async {
+                buf[1] = input.read_u8().await?;
+                let end = 2 + u16::from_be_bytes([buf[0], buf[1]]) as usize;
+                if buf.len() < end {
+                    buf.resize(end, 0);
+                }
+                input.read_exact(&mut buf[2..end]).await?;
+                Ok::<_, std::io::Error>(end)
+            })
+            .await
+            .context("incomplete TCP DNS frame")??;
+            Blocked::check(policy.guard.check_dns_query(
+                &buf[2..frame],
+                proxied,
+                policy.protection,
+            ))?;
+            frame
+        } else {
+            input.read(&mut buf).await?
+        };
+        if n == 0 {
+            break;
+        }
+        let mut pending = &buf[..n];
+        while !pending.is_empty() {
+            let sent = output.write(pending).await?;
+            if sent == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+            }
+            // Account partial writes immediately, including early bytes preserved by each codec.
+            let count = sent as u64;
+            if upload {
+                flow.add_bytes(count, 0);
+            } else {
+                flow.add_bytes(0, count);
+            }
+            pending = &pending[sent..];
+        }
+    }
+    // Preserve TCP half-close semantics so the other direction can drain.
+    output.shutdown().await?;
+    Ok(())
+}
