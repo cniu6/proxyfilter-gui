@@ -74,10 +74,11 @@ impl UnifiedCore {
     fn boot_with(data_dir: PathBuf, registry: EngineRegistry) -> Result<Arc<Self>> {
         let lock = lock_directory(&data_dir).context("无法锁定数据目录，请检查写权限或其他实例")?;
         let persistence = Arc::new(PersistenceStore::new(&data_dir));
-        let (cfg, config_warning) = persistence
+        let (mut cfg, config_warning) = persistence
             .load_config_with_warning()
             .context("读取配置失败")?;
         cfg.validate().context("配置无效")?;
+        cfg.manual_pac_enabled &= cfg.active_engine == proxyfiter_core::EngineMode::SystemProxyPac;
         let (ledger, usage_warning) = persistence
             .load_ledger_with_warning()
             .context("读取用量账本失败")?;

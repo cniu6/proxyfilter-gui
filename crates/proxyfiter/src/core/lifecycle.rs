@@ -17,11 +17,12 @@ impl UnifiedCore {
         self.commit(session.as_ref().context(CLOSED)?, cfg)
     }
 
-    /// Use the same validation and rollback path as an imported configuration.
+    /// An explicit manual PAC selection grants consent. Leaving that mode revokes it.
     pub fn switch_engine(&self, mode: EngineMode) -> Result<()> {
         let session = self.session.lock();
         let mut cfg = self.config.read().clone();
         cfg.active_engine = mode;
+        cfg.manual_pac_enabled = mode == EngineMode::SystemProxyPac;
         self.commit(session.as_ref().context(CLOSED)?, cfg)?;
         Ok(())
     }
@@ -29,17 +30,22 @@ impl UnifiedCore {
     fn commit(&self, session: &Session, mut cfg: AppConfig) -> Result<u64> {
         ensure!(!session.closing, CLOSED);
         cfg.validate()?;
+        cfg.manual_pac_enabled &= cfg.active_engine == EngineMode::SystemProxyPac;
         let old = self.config.read().clone();
         let active = Arc::clone(&self.active_engine.read());
         let running = active.status() == EngineStatus::Running;
-        let in_place =
-            running && old.active_engine == cfg.active_engine && listener(&old)? == listener(&cfg)?;
+        // Validate the destination factory even when two modes share a socket. Only
+        // the registered implementation can opt into an in-place mode transition.
+        let target = self.registry.try_create(cfg.active_engine)?;
+        check_engine(&*target, &cfg)?;
+        let in_place = running
+            && active.can_switch_in_place(cfg.active_engine)
+            && listener(&old)? == listener(&cfg)?;
         let next = if in_place {
             Arc::clone(&active)
         } else {
-            self.registry.try_create(cfg.active_engine)?
+            target
         };
-        check_engine(&*next, cfg.active_engine)?;
         let unchanged = super::Probes::restore_observations(&old, &mut cfg);
         let candidate = self.rule_engine.candidate(&cfg);
         let _entered = self.runtime().enter();
@@ -59,7 +65,7 @@ impl UnifiedCore {
             return Err(error.context("配置保存失败，旧设置仍然生效"));
         }
         let activation = if in_place {
-            active.replace_context(Arc::clone(&candidate))
+            active.replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
         } else if reserve {
             start(&*next, Arc::clone(&candidate)).and_then(|()| {
                 if active.status() != EngineStatus::Stopped {
@@ -106,7 +112,7 @@ impl UnifiedCore {
         let _entered = self.runtime().enter();
         let engine = self.active_engine.read();
         let result = (|| {
-            check_engine(&**engine, self.config.read().active_engine)?;
+            check_engine(&**engine, &self.config.read())?;
             if engine.status() == EngineStatus::Running {
                 return Ok(());
             }
@@ -154,8 +160,14 @@ impl UnifiedCore {
     }
 }
 
-fn check_engine(engine: &dyn TrafficEngine, mode: EngineMode) -> Result<()> {
-    ensure!(engine.mode() == mode, "引擎注册信息不匹配");
+fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
+    ensure!(engine.mode() == cfg.active_engine, "引擎注册信息不匹配");
+    if cfg.active_engine == EngineMode::SystemProxyPac {
+        ensure!(cfg.manual_pac_enabled,
+            "未确认手动 PAC，不会启动。请在界面选择启用手动 PAC，或在配置中明确设置 manual_pac_enabled = true。");
+        // Use the same address validation as the PAC responder and clipboard action.
+        proxyfiter_core::pac::local_pac(&cfg.mixed_listen_addr)?;
+    }
     ensure!(
         engine.stage() == ImplementationStage::Real,
         "此引擎尚未实装，不能启用"
