@@ -181,3 +181,78 @@ async fn direct_resolution_cannot_override_cidr_policies_or_duplicate_hits() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn ipv6_loopback_direct_works_but_ipv4_proxy_guard_never_downgrades() {
+    timeout(LIMIT, async {
+        let Ok(target) = TcpListener::bind("[::1]:0").await else {
+            // CI hosts may have disabled IPv6 entirely.
+            return;
+        };
+        let authority = target.local_addr().unwrap().to_string();
+        let mixed = Mixed::new(RuleAction::Direct, vec![]).await;
+        let mut client = mixed.client().await;
+        connect(&mut client, &authority, b"v6").await;
+        let (mut server, _) = target.accept().await.unwrap();
+        expect(&mut client, OK).await;
+        expect(&mut server, b"v6").await;
+        assert!(mixed.ctx.telemetry.snapshot(1).recent_connections[0].is_ipv6);
+        mixed.stop().await;
+        let proxy = local().await;
+        let mixed = through(&proxy, ProxyProtocol::Http).await;
+        let mut client = mixed.client().await;
+        connect(&mut client, &authority, b"").await;
+        expect(&mut client, b"HTTP/1.1 403").await;
+        assert!(timeout(Duration::from_millis(100), target.accept())
+            .await
+            .is_err());
+        assert!(timeout(Duration::from_millis(100), proxy.accept())
+            .await
+            .is_err());
+        mixed.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn attributed_windows_client_can_match_a_process_block_rule() {
+    use proxyfiter_core::{RoutingRule, TransportProtocol};
+    timeout(LIMIT, async {
+        let target = local().await;
+        let mixed = Mixed::new(RuleAction::Direct, vec![]).await;
+        let executable = std::env::current_exe().unwrap();
+        let name = executable.file_name().unwrap().to_str().unwrap().to_owned();
+        let rule = RoutingRule {
+            id: "local-app".into(),
+            name: "local-app".into(),
+            enabled: true,
+            priority: 50,
+            processes: vec![name],
+            domains: vec![],
+            cidrs: vec![],
+            ports: vec![],
+            protocol: TransportProtocol::Tcp,
+            preferred_engine: None,
+            action: RuleAction::Block,
+            anti_cheat_safe: false,
+            hit_count: 0,
+        };
+        mixed
+            .ctx
+            .rules
+            .hot_reload(vec![rule], vec![], RuleAction::Direct);
+        let mut client = mixed.client().await;
+        connect(&mut client, &target.local_addr().unwrap().to_string(), b"").await;
+        expect(&mut client, b"HTTP/1.1 403").await;
+        assert_eq!(mixed.ctx.rules.hit_snapshot()["local-app"], 1);
+        assert_eq!(
+            mixed.ctx.telemetry.snapshot(1).recent_connections[0].pid,
+            std::process::id()
+        );
+        mixed.stop().await;
+    })
+    .await
+    .unwrap();
+}
