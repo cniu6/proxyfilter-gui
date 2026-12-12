@@ -168,7 +168,7 @@ impl Session {
                 return Ok(false);
             };
             if flows.len() == MAX_FLOWS {
-                policy.block(self, target, "UDP destination limit", route.outcome.eval_ns);
+                policy.block(self, target, "UDP 目标数达到上限", route.outcome.eval_ns);
                 return Ok(false);
             }
             Flow::open(self, policy, target, route).await?

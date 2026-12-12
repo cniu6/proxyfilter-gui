@@ -1,7 +1,7 @@
 //! Resolve only the immediate hop. A proxied target stays in the client's
 //! SOCKS5 datagram, including when the target is a remote DNS name.
 use super::{Policy, Session, Target};
-use crate::mixed::socks;
+use crate::mixed::{socks, Blocked, Endpoint};
 use crate::nic::{bind_tcp_interface, bind_udp_interface};
 use anyhow::{ensure, Context, Result};
 use proxyfiter_core::{ProxyNode, RuleAction};
@@ -16,16 +16,23 @@ pub(super) async fn open(
     node: Option<&ProxyNode>,
 ) -> Result<(UdpSocket, Option<TcpStream>)> {
     if let Some(node) = node {
-        let upstream = resolve(session, &node.host, node.port).await?;
-        ensure!(!policy.blocks_ipv6(target, upstream), "UDP IPv6 protection");
+        let host = node
+            .host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(&node.host);
+        let hop = Endpoint::new(host, node.port)?;
+        let upstream = resolve(session, policy, &hop.host, hop.port, |ip| {
+            !policy.blocks_ipv6(target, ip)
+        })
+        .await?;
         check_proxy_target(session, target, upstream)?;
         return via_socks(session, target, node, upstream).await;
     }
-    let direct = resolve(session, &target.host, target.port).await?;
-    ensure!(
-        policy.permits_resolved(session, target, direct.ip(), action),
-        "resolved UDP policy mismatch"
-    );
+    let direct = resolve(session, policy, &target.host, target.port, |ip| {
+        policy.permits_resolved(session, target, ip, action)
+    })
+    .await?;
     let socket = match action {
         RuleAction::DirectNic(id) => bind_udp_interface(direct, id).await?,
         RuleAction::Direct => {
@@ -42,33 +49,35 @@ pub(super) async fn open(
     Ok((socket, None))
 }
 
-async fn resolve(session: &Session, host: &str, port: u16) -> Result<SocketAddr> {
+async fn resolve(
+    session: &Session,
+    policy: &Policy,
+    host: &str,
+    port: u16,
+    permits: impl Fn(IpAddr) -> bool,
+) -> Result<SocketAddr> {
     ensure!(port != 0, "invalid UDP destination port");
-    let addr = lookup_host((host, port))
-        .await?
-        .next()
-        .context("no address for UDP hop")?;
-    let ip = addr.ip().to_canonical();
-    ensure!(
-        !ip.is_multicast() && !ip.is_unspecified() && ip != Ipv4Addr::BROADCAST,
-        "UDP hop must be unicast"
-    );
-    if let Some(reason) = session.loop_check(&ip.to_string(), port) {
-        anyhow::bail!(reason);
+    let mut rejected = None;
+    for addr in lookup_host((host, port)).await?.take(16) {
+        let ip = addr.ip().to_canonical();
+        if let Some(reason) = session.loop_check(&ip.to_string(), port) {
+            rejected = Some(Blocked(reason));
+        } else if policy.invalid_address(ip) || !permits(ip) {
+            rejected = Some(Blocked("UDP destination rejected after resolution"));
+        } else {
+            return Ok(SocketAddr::new(ip, port));
+        }
     }
-    Ok(SocketAddr::new(ip, port))
+    Err(rejected.context("no address for UDP hop")?.into())
 }
 
 fn check_proxy_target(session: &Session, target: &Target, upstream: SocketAddr) -> Result<()> {
-    if let Some(reason) = session.ctx.loop_guard.check_upstream_loop(
+    Blocked::check(session.ctx.loop_guard.check_upstream_loop(
         &target.host,
         target.port,
         &upstream.ip().to_string(),
         upstream.port(),
-    ) {
-        anyhow::bail!(reason);
-    }
-    Ok(())
+    ))
 }
 
 async fn via_socks(
@@ -110,9 +119,7 @@ async fn via_socks(
         );
         upstream.ip()
     };
-    if let Some(reason) = session.loop_check(&ip.to_string(), port) {
-        anyhow::bail!(reason);
-    }
+    Blocked::check(session.loop_check(&ip.to_string(), port))?;
     let relay = SocketAddr::new(ip, port);
     ensure!(local != relay, "SOCKS5 UDP socket loop");
     check_proxy_target(session, target, relay)?;

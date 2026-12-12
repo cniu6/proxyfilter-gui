@@ -5,9 +5,11 @@ mod connect;
 use super::policy::{Policy, Route};
 use super::wire::{self, Datagram, Target};
 use super::{Session, IO_TIMEOUT};
+use crate::{mixed::Blocked, OutboundFiveTuple};
 use anyhow::{ensure, Result};
-use proxyfiter_core::telemetry::FlowGuard;
+use proxyfiter_core::{telemetry::FlowGuard, TransportProtocol};
 use std::future::poll_fn;
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::Poll;
@@ -37,14 +39,29 @@ impl Flow {
             policy.protection.handle_direct_connections,
         );
         let start = Instant::now();
-        let (socket, control) = connect::open(
+        let result = connect::open(
             session,
             policy,
             target,
             &route.outcome.action,
             route.node.as_ref(),
         )
-        .await?;
+        .await;
+        let (socket, control) = match result {
+            Err(error) if error.is::<Blocked>() => {
+                guard.block();
+                return Err(error);
+            }
+            other => other?,
+        };
+        session
+            .ctx
+            .loop_guard
+            .register_outbound_socket(OutboundFiveTuple {
+                proto: TransportProtocol::Udp,
+                local: socket.local_addr()?,
+                remote: socket.peer_addr()?,
+            });
         guard.set_rtt_ms(start.elapsed().as_millis() as u32);
         Ok(Self {
             target: target.clone(),
@@ -61,10 +78,24 @@ impl Flow {
 
     pub async fn send(&self, raw: &[u8], payload: &[u8]) -> Result<()> {
         let bytes = if self.proxied() { raw } else { payload };
-        ensure!(
-            self.socket.send(bytes).await? == bytes.len(),
-            "partial UDP send"
-        );
+        loop {
+            self.socket.writable().await?;
+            // The client branch may have won the receive race against a
+            // simultaneous control EOF. Recheck before every write attempt,
+            // including the first send after the ASSOCIATE handshake.
+            if let Some(control) = &self.control {
+                match control.try_read(&mut [0]) {
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => (),
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => anyhow::bail!("SOCKS5 UDP control no longer valid"),
+                }
+            }
+            match self.socket.try_send(bytes) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
+                result => ensure!(result? == bytes.len(), "partial UDP send"),
+            }
+            break;
+        }
         if let Some(guard) = &self.guard {
             guard.add_bytes(payload.len() as u64, 0);
         }
@@ -133,7 +164,11 @@ pub(super) async fn next_reply(
                 let mut byte = [0];
                 let mut probe = ReadBuf::new(&mut byte);
                 if let Poll::Ready(read) = Pin::new(control).poll_read(cx, &mut probe) {
-                    return Poll::Ready((i, read.map(|_| None)));
+                    let result = match read {
+                        Ok(()) if !probe.filled().is_empty() => Err(ErrorKind::InvalidData.into()),
+                        _ => read.map(|_| None),
+                    };
+                    return Poll::Ready((i, result));
                 }
             }
             let mut reply = ReadBuf::new(buf);

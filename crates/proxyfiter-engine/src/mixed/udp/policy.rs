@@ -4,10 +4,10 @@ use super::Session;
 use crate::EngineContext;
 use proxyfiter_core::{
     AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord, ConnectionState,
-    DnsAndLeakConfig, EngineMode, FlowQuery, Ipv6LeakPolicy, MatchOutcome, ProxyNode,
+    DnsAndLeakConfig, EngineMode, FakeIpPool, FlowQuery, Ipv6LeakPolicy, MatchOutcome, ProxyNode,
     ProxyProtocol, QuicFallbackPolicy, RuleAction, TransportProtocol, UdpPolicy,
 };
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -88,7 +88,15 @@ impl Policy {
 
     pub fn block(&self, session: &Session, target: &Target, reason: &str, eval_ns: u64) {
         let mut record = self.record(session, target);
-        record.rule_name = reason.to_owned();
+        record.rule_name = match reason {
+            "self-listen-port-loop" => "UDP 本机端口环回",
+            "upstream-socket-loop" => "UDP 上游环回",
+            "dns-type-blocked" => "DNS 查询类型被阻止",
+            "invalid-dns-question" => "DNS 查询无效",
+            "dns-question-loop" => "DNS 重复查询",
+            _ => reason,
+        }
+        .to_owned();
         record.action_label = RuleAction::Block.summary();
         record.state = ConnectionState::Blocked;
         session.ctx.telemetry.record_connection(record, eval_ns);
@@ -112,11 +120,19 @@ impl Policy {
                 })
     }
 
+    pub fn invalid_address(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        ip.is_unspecified()
+            || ip.is_multicast()
+            || ip == Ipv4Addr::BROADCAST
+            || (self.dns.bypass_lan_multicast && FakeIpPool::is_multicast_or_link_local(ip))
+    }
+
     pub fn permits_resolved(
         &self,
         session: &Session,
         target: &Target,
-        ip: std::net::IpAddr,
+        ip: IpAddr,
         selected: &RuleAction,
     ) -> bool {
         // A Direct hostname can resolve into a CIDR governed by another rule.
@@ -135,11 +151,11 @@ impl Policy {
         outcome.action == *selected
     }
 
-    pub fn blocks_ipv6(&self, target: &Target, upstream: SocketAddr) -> bool {
+    pub fn blocks_ipv6(&self, target: &Target, upstream: IpAddr) -> bool {
         self.protection.dns_ip_leak_protection
             && self.dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
             && target.ip().is_some_and(|ip| ip.is_ipv6())
-            && upstream.ip().to_canonical().is_ipv4()
+            && upstream.to_canonical().is_ipv4()
     }
 }
 
@@ -176,20 +192,23 @@ impl Route {
         if let Some(reason) = session.loop_check(&target.host, target.port) {
             return blocked(reason);
         }
+        if ip.is_some_and(|ip| policy.invalid_address(ip)) {
+            return blocked("UDP 目标不符合单播地址策略");
+        }
         let node = match &outcome.action {
             RuleAction::Block => return blocked(&outcome.rule_name),
-            RuleAction::AdaptiveGroup { .. } => return blocked("unresolved UDP group"),
+            RuleAction::AdaptiveGroup { .. } => return blocked("UDP 分组未选出节点"),
             RuleAction::Direct | RuleAction::DirectNic(_) => None,
             RuleAction::Proxy(id) => {
                 let Some(node) = policy.rules.lookup_proxy(id) else {
-                    return blocked("missing UDP proxy");
+                    return blocked("UDP 代理节点不存在");
                 };
                 if node.protocol != ProxyProtocol::Socks5
                     || !node.supports_udp
                     || node.username.is_some()
                     || node.password.is_some()
                 {
-                    return blocked("UDP requires unauthenticated SOCKS5 with UDP enabled");
+                    return blocked("UDP 仅支持已启用 UDP 的无认证 SOCKS5 节点");
                 }
                 if let Some(reason) = session.loop_check(&node.host, node.port).or_else(|| {
                     session.ctx.loop_guard.check_upstream_loop(
@@ -205,7 +224,7 @@ impl Route {
             }
         };
         if policy.rejects(target.port, node.is_some()) {
-            return blocked("UDP/QUIC policy");
+            return blocked("UDP / QUIC 策略限制");
         }
         if let Some(reason) = policy.dns_check(session, packet, node.is_some()) {
             return blocked(reason);

@@ -272,7 +272,11 @@ fn route_proxy(server: &Mixed, proxy: ProxyNode) {
     server.protect(UdpPolicy::ProxyUdpViaSocks5);
 }
 
-async fn upstream_association(upstream: &TcpListener, udp: &UdpSocket) -> (TcpStream, SocketAddr) {
+async fn upstream_association(
+    upstream: &TcpListener,
+    udp: &UdpSocket,
+    extra: &[u8],
+) -> (TcpStream, SocketAddr) {
     let (mut tcp, _) = upstream.accept().await.unwrap();
     let mut hello = [0; 3];
     tcp.read_exact(&mut hello).await.unwrap();
@@ -284,8 +288,10 @@ async fn upstream_association(upstream: &TcpListener, udp: &UdpSocket) -> (TcpSt
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, u16::from_be_bytes([cmd[8], cmd[9]])));
     assert_ne!(addr.port(), 0);
     let port = udp.local_addr().unwrap().port();
-    tcp.write_all(&[5, 0, 0, 1, 0, 0, 0, 0]).await.unwrap();
-    tcp.write_all(&port.to_be_bytes()).await.unwrap();
+    let mut reply = vec![5, 0, 0, 1, 0, 0, 0, 0];
+    reply.extend_from_slice(&port.to_be_bytes());
+    reply.extend_from_slice(extra);
+    tcp.write_all(&reply).await.unwrap();
     (tcp, addr)
 }
 
@@ -307,7 +313,7 @@ async fn udp_proxy_preserves_domain_and_revalidates_dns_each_time() {
         let len = request.len();
         request.extend_from_slice(b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0\x07example\0\0\x01\0\x01");
         client.send_to(&request, relay).await.unwrap();
-        let (mut upstream_control, announced) = upstream_association(&upstream, &data).await;
+        let (mut upstream_control, announced) = upstream_association(&upstream, &data, &[]).await;
         let peer = recv(&data, &request).await;
         assert_eq!(peer, announced);
         let mut bad = request.clone();
@@ -381,6 +387,100 @@ async fn udp_unsupported_or_failed_proxy_never_sends_direct() {
         stalled.read_exact(&mut [0; 3]).await.unwrap();
         server.stop().await;
         assert_eq!(stalled.read(&mut [0]).await.unwrap(), 0);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_rejects_control_bytes_coalesced_with_success_before_first_send() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let upstream = TcpListener::bind(LOCAL).await.unwrap();
+        let data = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        route_proxy(&server, node(&upstream));
+        let (_control, relay) = server.associate(None).await;
+        let request = frame(echo.local_addr().unwrap(), b"hello");
+        client.send_to(&request, relay).await.unwrap();
+        let (mut tcp, _) = upstream_association(&upstream, &data, b"#").await;
+        assert_eq!(tcp.read(&mut [0]).await.unwrap(), 0);
+        no_datagram(&data).await;
+        let stats = server.ctx.telemetry.snapshot(2);
+        assert_eq!((stats.total_up_bytes, stats.error_connections), (0, 1));
+        // A fresh request creates a fresh control. Closing the upstream must
+        // also release cached state while the client control is still open.
+        client.send_to(&request, relay).await.unwrap();
+        let (mut tcp, announced) = upstream_association(&upstream, &data, &[]).await;
+        assert_eq!(recv(&data, &request).await, announced);
+        tcp.shutdown().await.unwrap();
+        assert_eq!(tcp.read(&mut [0]).await.unwrap(), 0);
+        assert_eq!(server.ctx.telemetry.snapshot(2).active_connections, 0);
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        let echo = UdpSocket::bind(LOCAL).await.unwrap();
+        let port = echo.local_addr().unwrap().port();
+        let (_control, relay) = server.associate(Some(&client)).await;
+        let denied = RoutingRule {
+            id: "cidr".into(),
+            name: "blocked subnet".into(),
+            enabled: true,
+            priority: 20,
+            processes: vec![],
+            domains: vec![],
+            cidrs: vec!["127.0.0.0/8".into(), "::1/128".into()],
+            ports: vec![port.to_string()],
+            protocol: TransportProtocol::Udp,
+            preferred_engine: None,
+            action: RuleAction::Block,
+            anti_cheat_safe: false,
+            hit_count: 0,
+        };
+        let by_name = RoutingRule {
+            id: "name".into(),
+            name: "named destination".into(),
+            priority: 10,
+            domains: vec!["localhost".into()],
+            cidrs: vec![],
+            action: RuleAction::Direct,
+            ..denied.clone()
+        };
+        server
+            .ctx
+            .rules
+            .hot_reload(vec![by_name, denied], vec![], RuleAction::Direct);
+        let mut name = b"\0\0\0\x03\x09localhost".to_vec();
+        name.extend_from_slice(&port.to_be_bytes());
+        name.extend_from_slice(b"by name");
+        let mut mapped = vec![0, 0, 0, 4];
+        mapped.extend_from_slice(&Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets());
+        mapped.extend_from_slice(&port.to_be_bytes());
+        mapped.extend_from_slice(b"mapped");
+        client.send_to(&name, relay).await.unwrap();
+        client.send_to(&mapped, relay).await.unwrap();
+        // Wait for a protocol-level barrier after any asynchronous localhost lookup.
+        let marker = UdpSocket::bind(LOCAL).await.unwrap();
+        client
+            .send_to(&frame(marker.local_addr().unwrap(), b"marker"), relay)
+            .await
+            .unwrap();
+        recv(&marker, b"marker").await;
+        no_datagram(&echo).await;
+        let stats = server.ctx.telemetry.snapshot(8);
+        assert_eq!((stats.blocked_connections, stats.total_up_bytes), (2, 6));
+        let hits = server.ctx.rules.hit_snapshot();
+        assert_eq!((hits["name"], hits["cidr"]), (1, 1));
+        server.stop().await;
     })
     .await
     .unwrap();
