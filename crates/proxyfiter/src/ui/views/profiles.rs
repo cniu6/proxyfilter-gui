@@ -1,130 +1,210 @@
-use crate::ui::ProxyFiterApp;
-use crate::ui::components::{card, mono_box, section_header};
+//! Clipboard import has a review step. The reviewed object, not a second read,
+//! is passed to the runtime only after the user confirms replacement.
+use crate::ui::{
+    components::{card, hint, mono_box, section_header},
+    fields::{choice, fresh_id, Field},
+    ProxyFiterApp,
+};
 use gpui_kit::component::{
-    Sizable, StyledExt,
     button::{Button, ButtonVariants},
-    h_flex,
-    tag::Tag,
-    theme::ActiveTheme,
-    v_flex,
+    h_flex, v_flex, IconName, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::{AppConfig, ExportFormat};
+use proxyfiter_core::{
+    export_config_string, export_config_to_dir, import_config_from_str, AppConfig, ExportFormat,
+    RuleAction,
+};
 
-pub fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> impl IntoElement {
-    let theme = cx.theme();
-    let preview_lines: Vec<String> = app
-        .export_preview
-        .lines()
-        .take(42)
-        .map(|s| s.to_string())
-        .collect();
-
-    let controls = card(cx)
+/// Render only sanitized metadata; do not keep serialized exports in the app state.
+pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
+    let fmt = app.export_format;
+    let formats = [(ExportFormat::Toml, "TOML"), (ExportFormat::Json, "JSON")];
+    let current = summary(&app.core.config.read());
+    let settings = card(cx)
         .child(section_header(
-            "配置文件导出与跨软件互通导入中心",
-            "支持 ProxyFiter 原生 TOML / JSON、Proxifier .ppx (实验导出/解析) 与 Clash/Mihomo YAML 规则导出",
-            None::<AnyElement>,
+            "当前配置",
+            "TOML 与 JSON 包含完整设置。导入前请检查默认动作和监听地址。",
+            None,
             cx,
         ))
-        .when_some(app.last_export_path.clone(), |this, path| {
-            this.child(
-                Tag::success()
-                    .small()
-                    .outline()
-                    .child(format!("已写入磁盘: {}", path.display())),
-            )
-        })
-        .child(h_flex().flex_wrap().gap_2().children(
-            [
-                ExportFormat::Toml,
-                ExportFormat::Json,
-                ExportFormat::ProxifierPpx,
-                ExportFormat::ClashYaml,
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(idx, fmt)| {
-                let active = app.export_format == fmt;
-                let btn = Button::new(("exp-fmt", idx))
-                    .small()
-                    .label(fmt.label())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.export_format = fmt;
-                        this.refresh_export_preview();
-                        cx.notify();
-                    }));
-                if active { btn.primary() } else { btn.outline() }
-            }),
+        .child(mono_box(current, "", cx))
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .children(formats.into_iter().enumerate().map(|(i, (f, label))| {
+                    choice(("format", i), label, fmt == f).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.export_format = f;
+                            this.pending_import = None;
+                            this.message(format!("已选择 {}", f.label()));
+                            cx.notify();
+                        },
+                    ))
+                })),
+        );
+    let preview = Button::new("import-preview")
+        .small()
+        .outline()
+        .label("读取剪贴板并预览")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.preview_import(cx);
+            cx.notify();
+        }));
+    let import = card(cx)
+        .child(section_header(
+            "导入配置",
+            "请先复制所选格式的配置文本。预览不会更改运行中的设置。",
+            Some(preview.into_any_element()),
+            cx,
+        ))
+        .when_some(app.pending_import.as_ref(), |page, candidate| {
+            page.child(mono_box(summary(candidate), "", cx))
+                .child(hint(
+                    "确认后将替换当前配置。更换监听地址会中断现有连接。",
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("confirm-import")
+                                .small()
+                                .danger()
+                                .label("确认替换配置")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_import(window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cancel-import")
+                                .small()
+                                .outline()
+                                .label("取消导入")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.pending_import = None;
+                                    this.message("已取消导入，当前配置未改变。");
+                                    cx.notify();
+                                })),
+                        ),
+                )
+        });
+    let export = card(cx)
+        .child(section_header(
+            "导出当前配置",
+            "导出包含节点地址和规则。请妥善保存，不要分享给不可信的接收方。",
+            None,
+            cx,
         ))
         .child(
             h_flex()
-                .flex_wrap()
                 .gap_2()
+                .flex_wrap()
                 .child(
-                    Button::new("btn-export-file")
+                    Button::new("save-profile")
                         .primary()
                         .small()
-                        .label(format!("导出为 {}", app.export_format.default_filename()))
+                        .icon(IconName::FolderOpen)
+                        .label(format!(
+                            "导出 {} 文件",
+                            fmt.extension().to_ascii_uppercase()
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.export_to_disk();
+                            let target =
+                                this.core.data_dir.join("exports").join(fresh_id("profile"));
+                            let result = export_config_to_dir(
+                                &this.core.config.read(),
+                                target,
+                                this.export_format,
+                            );
+                            match result {
+                                Ok(path) => this.message(format!("已导出：{}", path.display())),
+                                Err(err) => this.error(err),
+                            }
                             cx.notify();
                         })),
                 )
                 .child(
-                    Button::new("btn-copy-export")
-                        .secondary()
+                    Button::new("copy-profile")
                         .small()
-                        .label("复制当前配置到剪贴板")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                this.export_preview.clone(),
-                            ));
-                            this.status_banner = format!(
-                                "已复制 {} 配置到系统剪贴板",
-                                this.export_format.label()
-                            )
-                            .into();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("btn-import-clipboard")
                         .outline()
-                        .small()
-                        .label("从剪贴板导入 (TOML/JSON/.ppx) 并 0.1s 生效")
+                        .icon(IconName::Copy)
+                        .label("复制当前配置")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.import_from_clipboard(cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("btn-reset-default")
-                        .danger()
-                        .outline()
-                        .small()
-                        .label("恢复默认推荐配置")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            *this.core.config.write() = AppConfig::default();
-                            this.hot_reload_now("已恢复默认推荐配置并重建索引");
+                            let result =
+                                export_config_string(&this.core.config.read(), this.export_format);
+                            this.copy_text(result, "已复制当前配置", cx);
                             cx.notify();
                         })),
                 ),
         );
+    v_flex().gap_3().child(settings).child(import).child(export)
+}
 
-    let preview = card(cx)
-        .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(theme.muted_foreground)
-                .child(format!(
-                    "实时预览（{} · 前 42 行）",
-                    app.export_format.default_filename()
-                )),
-        )
-        .child(mono_box(preview_lines, "无预览内容", cx));
+fn summary(cfg: &AppConfig) -> Vec<String> {
+    let default = match &cfg.default_action {
+        RuleAction::Direct => "直连",
+        RuleAction::Block => "阻断",
+        RuleAction::Proxy(_) => "指定代理",
+        RuleAction::DirectNic(_) => "指定网卡",
+        RuleAction::AdaptiveGroup {
+            fallback_direct: true,
+            ..
+        } => "自适应代理，允许回退直连",
+        RuleAction::AdaptiveGroup { .. } => "自适应代理，不回退直连",
+    };
+    vec![
+        cfg.profile_summary(),
+        format!("监听：{} · 默认动作：{default}", cfg.mixed_listen_addr),
+    ]
+}
 
-    v_flex().gap_4().child(controls).child(preview)
+impl ProxyFiterApp {
+    fn preview_import(&mut self, cx: &mut App) {
+        self.pending_import = None;
+        if self.node.is_some()
+            || self.rule.is_some()
+            || self.listener.text(cx) != self.core.config.read().mixed_listen_addr
+        {
+            return self.error("请先保存或放弃未完成的规则、节点或监听地址编辑");
+        }
+        let Some(raw) = cx
+            .read_from_clipboard()
+            .and_then(|entry| entry.text())
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return self.error("剪贴板中没有配置文本");
+        };
+        match import_config_from_str(&raw, self.export_format) {
+            Ok(candidate) => {
+                self.pending_import = Some(candidate);
+                self.message("配置已解析。请核对下方摘要，确认后才会应用。");
+            }
+            Err(err) => self.error(err),
+        }
+    }
+
+    fn confirm_import(&mut self, window: &mut Window, cx: &mut App) {
+        let Some(candidate) = self.pending_import.clone() else {
+            return;
+        };
+        let addr = candidate.mixed_listen_addr.clone();
+        if self.apply(candidate, "已导入预览中的配置") {
+            self.listener = Field::new(addr, "回环地址:端口", window, cx);
+            self.rule_page = 0;
+            self.node_page = 0;
+        }
+    }
+
+    fn copy_text(&mut self, result: anyhow::Result<String>, success: &'static str, cx: &mut App) {
+        match result {
+            Ok(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.message(success);
+            }
+            Err(err) => self.error(err),
+        }
+    }
 }

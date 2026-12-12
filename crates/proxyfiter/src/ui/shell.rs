@@ -106,7 +106,7 @@ impl ProxyFiterApp {
                                 label.to_owned()
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.active_tab = tab;
+                                this.navigate(tab);
                                 cx.notify();
                             }));
                         if active {
@@ -151,7 +151,7 @@ impl ProxyFiterApp {
                 cfg.mixed_listen_addr.clone(),
             )
         };
-        let status = self.core.active_engine.read().status();
+        let status = self.core.engine_status();
         v_flex()
             .flex_shrink_0()
             .gap_1()
@@ -177,14 +177,26 @@ impl ProxyFiterApp {
                                     .label(addr)
                                     .accessibility_label("查看或修改本地监听地址")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_tab = NavTab::Engines;
+                                        this.navigate(NavTab::Engines);
                                         cx.notify();
                                     })),
                             ),
                     ),
             )
+            .when_some(self.core.diagnostic(), |this, warning| {
+                this.child(div().text_xs().text_color(theme.danger).child(warning))
+            })
             .when(!self.status_banner.is_empty(), |this| {
-                this.child(hint(self.status_banner.clone(), cx))
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(if self.failed {
+                            theme.danger
+                        } else {
+                            theme.foreground
+                        })
+                        .child(self.status_banner.clone()),
+                )
             })
     }
 }

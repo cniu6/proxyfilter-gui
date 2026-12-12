@@ -6,11 +6,7 @@ use crate::ui::components::{card, hint, kpi_card, section_header};
 use crate::ui::tokens::{CHART_HEIGHT, RIGHT_RANK_WIDTH};
 use crate::ui::{NavTab, ProxyFiterApp};
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    chart::AreaChart,
-    h_flex,
-    theme::ActiveTheme,
-    v_flex, Sizable, StyledExt,
+    button::Button, chart::AreaChart, h_flex, theme::ActiveTheme, v_flex, Sizable, StyledExt,
 };
 use gpui_kit::*;
 use proxyfiter_core::{TelemetrySnapshot, ThroughputPoint};
@@ -109,7 +105,7 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
                         .outline()
                         .label("查看监听设置")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.active_tab = NavTab::Engines;
+                            this.navigate(NavTab::Engines);
                             cx.notify();
                         })),
                 ),
