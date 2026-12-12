@@ -1,0 +1,134 @@
+//! SOCKS5 UDP framing. A complete frame is required before learning a source port.
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(super) struct Target {
+    pub host: String,
+    pub port: u16,
+}
+
+impl Target {
+    pub fn ip(&self) -> Option<IpAddr> {
+        self.host.parse().ok()
+    }
+
+    // One connected upstream relay per destination. A proxy may replace a
+    // domain with its resolved address; never resolve it locally to compare.
+    pub fn accepts_reply(&self, other: &Self) -> bool {
+        self.port == other.port && (self == other || (self.ip().is_none() && other.ip().is_some()))
+    }
+}
+
+pub(super) struct Datagram<'a> {
+    pub target: Target,
+    pub payload: &'a [u8],
+}
+
+impl<'a> Datagram<'a> {
+    pub fn parse(raw: &'a [u8]) -> Option<Self> {
+        // RFC 1928 §7: drop any nonzero FRAG when reassembly isn't supported.
+        let (host, tail) = match raw.strip_prefix(&[0, 0, 0])? {
+            [1, a, b, c, d, rest @ ..] => (Ipv4Addr::new(*a, *b, *c, *d).to_string(), rest),
+            [4, data @ ..] => {
+                let octets: [u8; 16] = data.get(..16)?.try_into().ok()?;
+                let ip = IpAddr::V6(Ipv6Addr::from(octets)).to_canonical();
+                (ip.to_string(), &data[16..])
+            }
+            [3, len, data @ ..] => {
+                let name = std::str::from_utf8(data.get(..*len as usize)?).ok()?;
+                let name = name.strip_suffix('.').unwrap_or(name);
+                if name.is_empty()
+                    || name.len() > 253
+                    || name.split('.').any(|label| {
+                        label.is_empty()
+                            || label.len() > 63
+                            || label.starts_with('-')
+                            || label.ends_with('-')
+                            || !label
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    })
+                {
+                    return None;
+                }
+                (name.to_ascii_lowercase(), &data[*len as usize..])
+            }
+            _ => return None,
+        };
+        let [hi, lo, payload @ ..] = tail else {
+            return None;
+        };
+        let port = u16::from_be_bytes([*hi, *lo]);
+        (port != 0).then_some(Self {
+            target: Target { host, port },
+            payload,
+        })
+    }
+}
+
+/// Address form shared by the TCP ASSOCIATE reply and direct UDP responses.
+pub(super) fn header(prefix: [u8; 3], addr: SocketAddr) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(22);
+    buf.extend_from_slice(&prefix);
+    match addr.ip().to_canonical() {
+        IpAddr::V4(ip) => {
+            buf.push(1);
+            buf.extend_from_slice(&ip.octets());
+        }
+        IpAddr::V6(ip) => {
+            buf.push(4);
+            buf.extend_from_slice(&ip.octets());
+        }
+    }
+    buf.extend_from_slice(&addr.port().to_be_bytes());
+    buf
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_udp_reply_identity_and_fragmentation() {
+        let raw = b"\0\0\0\x03\x08EXAMPLE.\x00\x35data";
+        let request = Datagram::parse(raw).unwrap();
+        assert_eq!(request.target.host, "example");
+        assert_eq!(request.payload, b"data");
+        let mut response = header([0; 3], "127.0.0.1:53".parse().unwrap());
+        let answer = Datagram::parse(&response).unwrap();
+        assert!(request.target.accepts_reply(&answer.target));
+        assert!(!answer.target.accepts_reply(&request.target));
+        response[9] = 54;
+        assert!(!request
+            .target
+            .accepts_reply(&Datagram::parse(&response).unwrap().target));
+        response[9] = 0;
+        assert!(Datagram::parse(&response).is_none());
+        for i in 0..=3 {
+            let mut bad = *raw;
+            bad[i] = 0x80;
+            assert!(Datagram::parse(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn short_frames_and_invalid_hosts_are_dropped() {
+        for addr in ["127.0.0.1:11", "[::1]:11", "[::ffff:127.0.0.1]:11"] {
+            let addr: SocketAddr = addr.parse().unwrap();
+            let buf = header([0; 3], addr);
+            for n in 0..buf.len() {
+                assert!(Datagram::parse(&buf[..n]).is_none());
+            }
+            let frame = Datagram::parse(&buf).unwrap();
+            assert_eq!(frame.target.ip(), Some(addr.ip().to_canonical()));
+            assert_eq!(frame.target.port, 11);
+            assert!(frame.payload.is_empty());
+        }
+        for name in ["", "a\0b", "a..b", "x:80", "foo/x", "-a", "a-", "a b"] {
+            let mut raw = vec![0, 0, 0, 3, name.len() as u8];
+            raw.extend_from_slice(name.as_bytes());
+            raw.extend_from_slice(&[0, 42]);
+            assert!(Datagram::parse(&raw).is_none());
+        }
+    }
+}
