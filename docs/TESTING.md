@@ -1,8 +1,19 @@
 # 构建、测试与验收
 
-[文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [已知限制](ROADMAP_AND_ISSUES.md)
+[文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
-以下是复现步骤和验收条件。未执行的测试应标为未测，不能用静态审查代替实际运行。
+## 已验基线 `8bb9fda`
+
+Windows 11 Pro 26300 x64，i5-12450H，Rust 1.99.0 MSVC。本地格式、编译、严格 Clippy、`actionlint` 及工作流触发与制品断言通过。默认工作区 140/140、无窗口 133/133、引擎全特性 65/65，测试集有重叠。另验 13 个存储与 PAC 进程场景，包括端口冲突保留原件、旧配置和备份授权。Windows Release 单文件为 15,056,896 字节。
+
+| 本机实测 | 方法和结果 |
+| --- | --- |
+| 离线规则 | 按下方基准运行一次，9 组 p99 均低于 100 ms。1 万条规则的动作更新、端口重建、查询 p99 分别为 21.37、42.88、1.80 ms。不计磁盘、界面和网络 |
+| 回环 CONNECT | 从客户端发起 TCP 到收齐 HTTP 200 响应头，串行 100 次，无预热，均成功。最近秩 p50/p95/p99/最大值为 27.88/50.78/70.29/72.64 ms。默认阻断，仅放行自建回显，重复目标阈值由默认 40 次调为 200 次/5 秒 |
+| 窗口与用量 | 96 DPI、1200×780，从创建进程到窗口响应 0.479 秒，重启 0.715 秒，各一次，未清系统缓存。另验 760×540、两种主题、规则和节点保存、端口与 PAC 切换。回显双向各 2,322,432 字节，匿名账本一致 |
+| 空闲内存 | 同一 EXE 启动约 2/4/6 秒各读一次 `WorkingSetSize`。桌面为 72.83/72.85/72.98 MiB，无窗口均为 11.54 MiB。这是进程工作集，含可共享页面，不是私有内存 |
+
+**未测** 远程 Actions、Linux/macOS 实际运行（Linux musl 仅无窗口交叉检查）、真实双网卡和第三方客户端互操作、系统剪贴板、高 DPI、多屏、连续切页及私有工作集。以上短样本不能外推到公网或长期负载。启动耗时不代表切页耗时。
 
 ## 手动运行 GitHub Actions
 
@@ -38,7 +49,7 @@ cargo test --locked --workspace
 cargo build --locked --release -p proxyfiter --bin proxyfiter
 ```
 
-局部修改可先执行 `cargo test --locked -p proxyfiter-core -p proxyfiter-engine`。`--all-features` 只做编译检查，不安装或启动驱动。`--no-default-features` 省去 GPUI 编译，不等于已验证各平台的桌面窗口。
+局部修改可先执行 `cargo test --locked -p proxyfiter-core -p proxyfiter-engine`。上面的 `cargo check` 只做编译检查。复现全特性引擎测试用 `cargo test --locked -p proxyfiter-engine --all-features`，不安装或启动驱动。`--no-default-features` 省去 GPUI 编译，不等于已验证各平台的桌面窗口。
 
 [TCP 集成测试](../crates/proxyfiter-engine/tests/mixed_tcp.rs)和 [UDP 集成测试](../crates/proxyfiter-engine/tests/udp_associate.rs)使用本地回环端点。可单独执行 `cargo test --locked -p proxyfiter-engine --test mixed_tcp --test udp_associate`，检查握手、转发、DNS、防环、规则切换、用量与释放。测试不会验证真实公网代理的兼容性。
 

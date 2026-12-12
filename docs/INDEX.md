@@ -3,12 +3,13 @@
 | 想了解什么 | 从这里开始 |
 | --- | --- |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
-| 目标用户、范围、验收与责任划分 | [产品需求](REQUIREMENTS.md) · [实施计划与待办](ROADMAP_AND_ISSUES.md) |
+| 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
+| 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
 | Mixed 或手动 PAC 接入、出口和 Windows 绑定 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
-| 如何测试、手动打包并下载 Windows 制品 | [构建与验收](TESTING.md) |
+| 已验基线、如何复测、手动打包并下载 Windows 制品 | [构建与验收](TESTING.md) |
 | 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |
 
 ## 代码入口

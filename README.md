@@ -4,6 +4,8 @@
 
 **首次启动默认监听 `127.0.0.1:17890`，没有预设节点或规则，未匹配的请求直连。** 只有主动接入该端口的客户端才受规则管理。需要限制未匹配流量时，先将默认动作改为阻断。程序不会自动更改系统代理、DNS、路由或启动项。
 
+运行前可先查看[已验基线与复现方法](docs/TESTING.md)和[未完成事项与验收计划](docs/ROADMAP_AND_ISSUES.md)，了解真实网卡、客户端兼容性及系统功能的边界。
+
 ## 快速开始
 
 Windows 需要 Rust stable（MSVC 工具链）、Visual Studio C++ 构建工具和 Windows SDK。进入仓库根目录后即可构建并启动桌面应用。
@@ -39,6 +41,6 @@ cargo run --locked -p proxyfiter-core --example rule_preview
 
 ## 文档
 
-- [文档索引](docs/INDEX.md) · [需求与分工](docs/REQUIREMENTS.md) · [路线图和已知限制](docs/ROADMAP_AND_ISSUES.md)
+- [文档索引](docs/INDEX.md) · [需求与分工](docs/REQUIREMENTS.md)
 - [引擎与规则](docs/ENGINES_AND_ROUTING.md) · [防护与 DNS 排查](docs/ADVANCED_PROTECTION.md) · [代理工具资料与用户反馈](docs/REFERENCES.md)
 - [单进程架构](docs/ARCHITECTURE.md) · [开发规范](CLAUDE.md) · [界面复用](docs/UI_DESIGN_SYSTEM.md) · [测试与性能目标](docs/TESTING.md)
