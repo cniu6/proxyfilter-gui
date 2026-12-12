@@ -1,3 +1,5 @@
+mod limits;
+
 use super::*;
 use crate::model::{EngineMode, RuleAction, TransportProtocol};
 use std::sync::Arc;
@@ -117,4 +119,115 @@ fn denial_and_cancellation_do_not_leak_active_rows_or_hidden_direct_info() {
     assert_eq!(snap.blocked_connections, 2);
     assert_eq!(snap.total_up_bytes, 12);
     assert_eq!(snap.avg_rule_eval_ns, 10);
+}
+
+#[test]
+fn legacy_totals_and_two_executables_round_trip_without_inflating_rates() {
+    let store = Arc::new(TelemetryStore::new());
+    let legacy = serde_json::from_str(
+        r#"{
+        "per_app_up_bytes":{"reader.exe":50},
+        "per_app_down_bytes":{"reader.exe":150},
+        "per_proxy_bytes":{"p1":61}
+    }"#,
+    )
+    .unwrap();
+    store.restore_ledger(&legacy);
+    store.sample("idle".into(), Duration::from_secs(1));
+    let before = store.snapshot(10);
+    assert_eq!((before.total_up_bytes, before.total_down_bytes), (50, 150));
+    assert_eq!(before.proxy_down_bytes, 0);
+    assert_eq!(before.total_connections, 0);
+    assert!(before.recent_connections.is_empty());
+    assert_eq!(before.current_up_bps, 0);
+    assert_eq!(before.app_summaries[0].down_bps, 0);
+
+    let proxy = store.begin_flow(row(), 1, &RuleAction::Proxy("p1".to_owned()), false);
+    let direct = store.begin_flow(
+        ConnectionRecord {
+            process_path: "/usr/bin/reader.exe".into(),
+            ..row()
+        },
+        1,
+        &RuleAction::Direct,
+        true,
+    );
+    let hidden = store.begin_flow(
+        ConnectionRecord {
+            process_path: "hidden.exe".into(),
+            ..row()
+        },
+        1,
+        &RuleAction::Direct,
+        false,
+    );
+    proxy.add_bytes(10, 20);
+    direct.add_bytes(100, 200);
+    hidden.add_bytes(1, 2);
+    store.restore_ledger(&legacy);
+    let live = store.usage_ledger();
+    assert_eq!(live.schema_version, crate::CURRENT_SCHEMA_VERSION);
+    assert_eq!(live.per_app_up_bytes.len(), 3);
+    assert_eq!(live.per_app_up_bytes["reader.exe"], 50);
+    assert_eq!(live.per_app_up_bytes[r"C:\tools\reader.exe"], 10);
+    assert_eq!(live.per_app_down_bytes["/usr/bin/reader.exe"], 200);
+    assert!(!live.per_app_up_bytes.contains_key("hidden.exe"));
+    assert_eq!(live.per_proxy_bytes["p1"], 91);
+    assert_eq!(
+        (live.unclassified_up_bytes, live.unclassified_down_bytes),
+        (50, 150)
+    );
+    store.sample("actual".into(), Duration::from_secs(1));
+    assert_eq!(store.snapshot(0).current_up_bps, 111);
+    direct.close();
+    proxy.close();
+    hidden.close();
+    let saved = store.usage_ledger();
+    assert_eq!(saved.per_app_up_bytes, live.per_app_up_bytes);
+    let restored = TelemetryStore::new();
+    restored
+        .restore_ledger(&serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap());
+    restored.sample("restart".into(), Duration::from_secs(1));
+    let after = restored.snapshot(10);
+    assert_eq!((after.total_up_bytes, after.total_down_bytes), (161, 372));
+    assert_eq!((after.direct_up_bytes, after.proxy_down_bytes), (101, 20));
+    assert_eq!(after.per_proxy_bytes["p1"], 91);
+    assert_eq!(after.current_down_bps, 0);
+    assert_eq!(after.total_connections, 0);
+    assert_eq!(after.app_summaries[0].process_path, "/usr/bin/reader.exe");
+    assert!(after
+        .app_summaries
+        .iter()
+        .all(|a| a.process_name == "reader.exe" && a.down_bps == 0));
+}
+
+#[test]
+fn clear_while_live_keeps_future_bytes_and_lifecycle() {
+    let store = Arc::new(TelemetryStore::new());
+    let guard = store.begin_flow(row(), 1, &RuleAction::Proxy("node".into()), true);
+    guard.add_bytes(11, 12);
+    store.sample("before".into(), Duration::from_secs(1));
+    store.clear_history();
+    let before = store.snapshot(1);
+    assert!(before.history.is_empty());
+    assert_eq!(before.recent_connections[0].up_bytes, 11);
+    guard.add_bytes(13, 14);
+    store.clear_all();
+    let clear = store.snapshot(1);
+    assert_eq!(clear.total_up_bytes, 0);
+    assert_eq!(clear.active_connections, 1);
+    assert_eq!(clear.app_summaries[0].active_conns, 1);
+    assert_eq!(clear.recent_connections[0].down_bytes, 0);
+    assert_eq!(clear.current_up_bps, 0);
+    guard.add_bytes(1, 2);
+    guard.close();
+    let after = store.snapshot(1);
+    assert_eq!(after.active_connections, 0);
+    assert_eq!(after.total_connections, 1);
+    assert_eq!(after.closed_connections, 1);
+    assert_eq!(after.recent_connections[0].down_bytes, 2);
+    assert_eq!(after.app_summaries[0].up_bytes, 1);
+    assert_eq!(after.per_proxy_bytes["node"], 3);
+    store.clear_all();
+    assert!(store.snapshot(10).app_summaries.is_empty());
 }

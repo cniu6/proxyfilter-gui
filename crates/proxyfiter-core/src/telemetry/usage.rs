@@ -12,7 +12,9 @@ pub(super) fn key<T>(map: &HashMap<String, T>, name: &str) -> String {
     if name.len() > KEY_BYTES
         || name.is_empty()
         || name.contains(char::is_control)
-        || (map.len() >= MAX_KEYS - 1 && !map.contains_key(name))
+        || (map.len() >= MAX_KEYS - 1
+            && !map.contains_key(name)
+            && (map.len() == MAX_KEYS || !map.contains_key(OTHER)))
     {
         OTHER.to_owned()
     } else {
