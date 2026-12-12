@@ -1,5 +1,6 @@
 //! Saved-policy preview, bounded rule list and explicit draft editing.
 mod editor;
+mod preview;
 mod processes;
 
 use crate::ui::{
@@ -16,7 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::{RoutingRule, RuleAction, TransportProtocol};
+use proxyfiter_core::{RoutingRule, RuleAction};
 use std::cmp::Reverse;
 
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
@@ -131,7 +132,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             let count = hits.get(&rule.id).copied().unwrap_or_default();
             row(app, i, rule, count, cx)
         }))
-        .child(preview(app, cx))
+        .child(preview::render(app, cx))
         .child(processes::render(app, cx))
 }
 
@@ -200,52 +201,4 @@ fn row(
                 )
                 .child(delete),
         )
-}
-
-fn preview(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
-    let test = &app.tester;
-    card(cx)
-        .child(section_header(
-            "规则试算",
-            "使用已保存的规则。不解析域名，不执行转发或防护检查。",
-            None,
-            cx,
-        ))
-        .child(
-            h_flex()
-                .gap_2()
-                .child(test.process.render("进程名或路径", cx))
-                .child(test.target.render("目标地址", cx))
-                .child(test.port.render("目标端口", cx)),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .children(
-                    [TransportProtocol::Tcp, TransportProtocol::Udp]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, p)| {
-                            choice(("test-proto", i), p.label(), test.protocol == p).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.tester.protocol = p;
-                                    cx.notify();
-                                }),
-                            )
-                        }),
-                )
-                .child(
-                    Button::new("test-route")
-                        .primary()
-                        .small()
-                        .label("试算匹配")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.preview_rule(cx);
-                            cx.notify();
-                        })),
-                ),
-        )
-        .when_some(test.result.clone(), |page, result| {
-            page.child(div().text_sm().child(result))
-        })
 }

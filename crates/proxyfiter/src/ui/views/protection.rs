@@ -50,7 +50,7 @@ fn diagnostics(app: &ProxyFiterApp, cx: &App) -> Div {
     card(cx)
         .child(section_header(
             "Mixed 防护 · 本次运行拦截次数",
-            "仅在 Mixed 运行时处理客户端发来的 HTTP CONNECT 和 SOCKS5 流量，不接管系统网络。",
+            "仅处理接入本机监听的 HTTP CONNECT 和 SOCKS5 流量，手动 PAC 模式也适用。",
             None,
             cx,
         ))

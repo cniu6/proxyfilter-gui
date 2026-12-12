@@ -12,7 +12,9 @@ use crate::core::UnifiedCore;
 use fields::Field;
 use gpui_kit::*;
 use node_draft::NodeDraft;
-use proxyfiter_core::{AppConfig, ExportFormat, NetworkInterfaceInfo, TelemetrySnapshot};
+use proxyfiter_core::{
+    AppConfig, EngineMode, ExportFormat, NetworkInterfaceInfo, TelemetrySnapshot,
+};
 use proxyfiter_engine::{list_system_interfaces, EngineDescriptor, RunningProcessInfo};
 use rule_draft::{RuleDraft, TestFlow};
 use shell::NavTab;
@@ -41,6 +43,15 @@ enum Confirm {
     DeleteRule(String),
     Stop,
     Rebind(String),
+    EnablePac,
+}
+
+fn mode_label(mode: EngineMode) -> &'static str {
+    if mode == EngineMode::SystemProxyPac {
+        "手动 PAC"
+    } else {
+        mode.short_name()
+    }
 }
 
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.

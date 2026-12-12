@@ -101,7 +101,7 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
                 }),
         )
         .child(hint(
-            "Mixed 不额外查询 IP；域名与网段条件同时填写时，缺少任一信息均不会命中。",
+            "初次匹配只使用客户端提供的信息。域名经代理时不会为网段规则另外查询 IP。",
             cx,
         ))
 }

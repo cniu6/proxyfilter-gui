@@ -2,7 +2,7 @@
 use crate::ui::{
     components::{card, hint, section_header, stage_tag, subcard},
     fields::Field,
-    Confirm, ProxyFiterApp,
+    mode_label, Confirm, ProxyFiterApp,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -10,12 +10,16 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::ImplementationStage;
+use proxyfiter_core::{EngineMode, ImplementationStage};
 use proxyfiter_engine::EngineStatus;
 
 /// Offer only operations supported by a registered data path.
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
-    let active = app.core.config.read().active_engine;
+    let (active, granted) = {
+        let cfg = app.core.config.read();
+        (cfg.active_engine, cfg.manual_pac_enabled)
+    };
+    let needs_consent = active == EngineMode::SystemProxyPac && !granted;
     let list = app.descriptors.iter().enumerate().map(|(i, desc)| {
         let mode = desc.mode;
         subcard(cx)
@@ -36,25 +40,40 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                     .child(hint(desc.capabilities.notes.clone(), cx)),
             )
             .when(
-                desc.stage == ImplementationStage::Real && active != mode,
+                desc.stage == ImplementationStage::Real && (active != mode || needs_consent),
                 |row| {
                     row.child(
                         Button::new(("activate", i))
                             .small()
                             .outline()
-                            .label("使用此引擎")
+                            .label(if mode == EngineMode::SystemProxyPac {
+                                "启用手动 PAC"
+                            } else {
+                                "使用此引擎"
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.report(this.core.switch_engine(mode), "引擎已切换");
+                                if mode == EngineMode::SystemProxyPac {
+                                    this.confirm = Some(Confirm::EnablePac);
+                                } else {
+                                    this.confirm = None;
+                                    this.report(this.core.switch_engine(mode), "引擎已切换");
+                                }
                                 cx.notify();
                             })),
                     )
                 },
             )
     });
-    v_flex().gap_2().child(listener(app, cx)).children(list)
+    v_flex()
+        .gap_2()
+        .child(listener(app, !needs_consent, cx))
+        .when(active == EngineMode::SystemProxyPac && granted, |page| {
+            page.child(super::pac::render(app, cx))
+        })
+        .children(list)
 }
 
-fn listener(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
+fn listener(app: &ProxyFiterApp, allowed: bool, cx: &Context<ProxyFiterApp>) -> Div {
     let state = app.core.engine_status();
     let running = state == EngineStatus::Running;
     let (address, mode) = {
@@ -66,7 +85,7 @@ fn listener(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         .iter()
         .find(|d| d.mode == mode)
         .map(|d| d.stage);
-    let active = stage == Some(ImplementationStage::Real);
+    let active = allowed && stage == Some(ImplementationStage::Real);
     let status_button = Button::new("engine-control")
         .small()
         .outline()
@@ -85,8 +104,12 @@ fn listener(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         }));
     card(cx)
         .child(section_header(
-            format!("本机 Mixed · {address}"),
-            "应用需手动接入 HTTP CONNECT 或 SOCKS5。仅接受回环地址，不修改系统代理。",
+            format!("{} · {address}", mode_label(mode)),
+            if allowed {
+                "应用需手动接入 HTTP CONNECT 或 SOCKS5。仅接受回环地址，不修改系统代理。"
+            } else {
+                "尚未确认手动 PAC，请在下方启用，或切换回 Mixed。"
+            },
             active.then(|| status_button.into_any_element()),
             cx,
         ))
@@ -137,7 +160,10 @@ fn listener(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                 ),
         )
         .when(
-            matches!(app.confirm, Some(Confirm::Rebind(_) | Confirm::Stop)),
+            matches!(
+                app.confirm,
+                Some(Confirm::Rebind(_) | Confirm::Stop | Confirm::EnablePac)
+            ),
             |page| page.child(confirm(app, cx)),
         )
 }
@@ -146,6 +172,7 @@ fn confirm(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     let request = app.confirm.clone();
     let warning = match &request {
         Some(Confirm::Rebind(next)) => format!("切换到 {next}，运行中的连接可能断开。"),
+        Some(Confirm::EnablePac) => "允许监听时在当前回环端口提供 PAC 地址？请手动配置支持 SOCKS5 PAC 的客户端，不会更改系统代理。".into(),
         _ => "停止监听将断开当前连接。".into(),
     };
     h_flex()
@@ -171,6 +198,12 @@ fn confirm(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.confirm = None;
                     match &request {
+                        Some(Confirm::EnablePac) => {
+                            this.report(
+                                this.core.switch_engine(EngineMode::SystemProxyPac),
+                                "已允许手动 PAC，监听运行时可复制地址。",
+                            );
+                        }
                         Some(Confirm::Stop) => {
                             this.report(this.core.stop_engine(), "已停止监听");
                         }

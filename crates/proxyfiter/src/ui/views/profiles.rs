@@ -1,6 +1,6 @@
 //! Clipboard import has a review step. The reviewed object, not a second read,
 //! is passed to the runtime only after the user confirms replacement.
-mod pac;
+use super::pac;
 use crate::ui::{
     components::{card, hint, mono_box, section_header},
     fields::{choice, fresh_id, Field},
@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::{
     exchange::import_routing_into, export_config_string, export_config_to_dir, AppConfig,
-    ExportFormat, RuleAction,
+    EngineMode, ExportFormat, RuleAction,
 };
 
 /// Render only sanitized metadata; do not keep serialized exports in the app state.
@@ -83,7 +83,15 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                             Button::new("confirm-import")
                                 .small()
                                 .danger()
-                                .label("确认替换配置")
+                                .label(if external {
+                                    "确认替换路由"
+                                } else if candidate.active_engine == EngineMode::SystemProxyPac
+                                    && candidate.manual_pac_enabled
+                                {
+                                    "确认导入并允许本机 PAC"
+                                } else {
+                                    "确认替换配置"
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.confirm_import(window, cx);
                                     cx.notify();
@@ -215,7 +223,12 @@ impl ProxyFiterApp {
         }
     }
 
-    fn copy_text(&mut self, result: anyhow::Result<String>, success: &'static str, cx: &mut App) {
+    pub(super) fn copy_text(
+        &mut self,
+        result: anyhow::Result<String>,
+        success: &'static str,
+        cx: &mut App,
+    ) {
         match result {
             Ok(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));

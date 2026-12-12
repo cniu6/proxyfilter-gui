@@ -147,7 +147,7 @@ impl ProxyFiterApp {
         let (mode, addr) = {
             let cfg = self.core.config.read();
             (
-                cfg.active_engine.short_name(),
+                super::mode_label(cfg.active_engine),
                 cfg.mixed_listen_addr.clone(),
             )
         };
