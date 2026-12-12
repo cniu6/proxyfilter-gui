@@ -128,6 +128,11 @@ impl<const PAC: bool> LocalEngine<PAC> {
             "新监听地址须先独立绑定"
         );
         worker.context.store(Arc::new(Published { mode, ctx }));
+        if state.mode == EngineMode::SystemProxyPac && mode != state.mode {
+            // A false update cancels any outstanding PAC exchanges, not the
+            // listener or accepted TCP tunnels. True is reserved for stop().
+            worker.shutdown.send_replace(false);
+        }
         state.mode = mode;
         Ok(())
     }

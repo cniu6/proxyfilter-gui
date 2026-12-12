@@ -106,3 +106,43 @@ async fn explicitly_created_pac_listener_handles_socks_and_denies_other_routes()
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn switching_back_to_mixed_revokes_pending_and_partial_pac_requests() {
+    timeout(LIMIT, async {
+        let addr = local().await.local_addr().unwrap();
+        let ctx = context(addr, RuleAction::Block, vec![]);
+        let engine = SystemProxyPacEngine::new();
+        engine.start(Arc::clone(&ctx)).unwrap();
+        let mut idle = TcpStream::connect(addr).await.unwrap();
+        let mut partial = TcpStream::connect(addr).await.unwrap();
+        partial
+            .write_all(b"GET /proxy.pac HTTP/1.1\r\n")
+            .await
+            .unwrap();
+        // A later successful request is a barrier for both pending accepts.
+        assert!(get(addr, addr).await.contains("FindProxyForURL"));
+        engine
+            .replace_mode_context(EngineMode::MixedInbound, Arc::clone(&ctx))
+            .unwrap();
+        for (client, head) in [
+            (&mut idle, "GET /proxy.pac HTTP/1.1\r\n"),
+            (&mut partial, ""),
+        ] {
+            let _ = client
+                .write_all(format!("{head}Host: {addr}\r\n\r\n").as_bytes())
+                .await;
+            let mut response = Vec::new();
+            let _ = client.read_to_end(&mut response).await;
+            assert!(!String::from_utf8_lossy(&response).contains("FindProxyForURL"));
+        }
+        assert!(get(addr, addr).await.starts_with("HTTP/1.1 400"));
+        engine
+            .replace_mode_context(EngineMode::SystemProxyPac, ctx)
+            .unwrap();
+        assert!(get(addr, addr).await.contains("FindProxyForURL"));
+        engine.stop().unwrap();
+    })
+    .await
+    .unwrap();
+}

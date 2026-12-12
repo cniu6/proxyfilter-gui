@@ -110,7 +110,12 @@ impl Session {
         }
     }
 
-    async fn serve(self, stream: TcpStream, context: Arc<ArcSwap<Published>>) -> Result<()> {
+    async fn serve(
+        self,
+        stream: TcpStream,
+        context: Arc<ArcSwap<Published>>,
+        mut signal: watch::Receiver<bool>,
+    ) -> Result<()> {
         let deadline = tokio::time::Instant::now() + CLIENT_HANDSHAKE;
         if self.mode == EngineMode::SystemProxyPac {
             let mut first = [0];
@@ -119,7 +124,12 @@ impl Session {
             {
                 // A pending connection must not open a new PAC request after opt-out.
                 ensure!(context.load().mode == self.mode, "PAC 已关闭");
-                return pac::serve(stream).await;
+                return tokio::select! {
+                    biased;
+                    // Cancel even a partially received GET when the user disables PAC.
+                    _ = signal.changed() => Ok(()),
+                    result = pac::serve(stream) => result,
+                };
             }
         }
         let mut client = BufReader::new(stream);
@@ -186,9 +196,10 @@ async fn serve(
                     // HTTP/SOCKS handshakes must consume bounded memory and sockets.
                     if sessions.len() >= MAX_SESSIONS || !peer.ip().is_loopback() { continue; }
                     let context = Arc::clone(&context);
+                    let signal = rx.clone();
                     let session = Session::new(&context.load(), local, peer);
                     sessions.spawn(async move {
-                        if let Err(err) = session.serve(stream, context).await {
+                        if let Err(err) = session.serve(stream, context, signal).await {
                             tracing::debug!(%err, "Mixed client closed");
                         }
                     });
