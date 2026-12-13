@@ -9,7 +9,12 @@ pub(super) struct Stamp(pub(super) u64);
 
 impl Stamp {
     pub(super) fn now() -> Self {
-        Self(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs())
+        Self(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        )
     }
 
     /// YYYYMMDD for the first retained UTC day, inclusive of today.
@@ -26,8 +31,12 @@ impl Stamp {
         let secs = self.0 % DAY;
         format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-            date / 10_000, date / 100 % 100, date % 100,
-            secs / 3600, secs / 60 % 60, secs % 60
+            date / 10_000,
+            date / 100 % 100,
+            date % 100,
+            secs / 3600,
+            secs / 60 % 60,
+            secs % 60
         )
     }
 }
@@ -36,7 +45,9 @@ fn month_length(year: u32, month: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => 29,
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => {
+            29
+        }
         2 => 28,
         _ => 0,
     }
@@ -44,7 +55,8 @@ fn month_length(year: u32, month: u32) -> u32 {
 
 pub(super) fn valid_date(date: u32) -> bool {
     let year = date / 10_000;
-    (1970..=9999).contains(&year) && (1..=month_length(year, date / 100 % 100)).contains(&(date % 100))
+    (1970..=9999).contains(&year)
+        && (1..=month_length(year, date / 100 % 100)).contains(&(date % 100))
 }
 
 // Only invoked for accepted events and maintenance, never on a render path.

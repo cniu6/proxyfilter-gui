@@ -55,7 +55,11 @@ fn valid(code: &str) -> bool {
 impl Shared {
     fn append(&self, kind: Kind, code: &str) -> io::Result<()> {
         let stamp = Stamp::now();
-        Archive::scan(&self.root, kind, stamp)?.append(stamp, self.days.load(Ordering::Relaxed), code)
+        Archive::scan(&self.root, kind, stamp)?.append(
+            stamp,
+            self.days.load(Ordering::Relaxed),
+            code,
+        )
     }
 
     fn regular_event(&self, code: &'static str) -> io::Result<()> {
@@ -108,7 +112,11 @@ impl Journal {
     /// Initialize retention in the already locked directory. A missing or unsafe
     /// journal never prevents startup; subsequent requests retry filesystem I/O.
     pub(crate) fn open(data_dir: &Path, retention_days: u16) -> Self {
-        let days = if (1..=90).contains(&retention_days) { retention_days } else { DEFAULT_DAYS };
+        let days = if (1..=90).contains(&retention_days) {
+            retention_days
+        } else {
+            DEFAULT_DAYS
+        };
         let inner = Arc::new(Shared {
             root: data_dir.join("logs"),
             days: AtomicU16::new(days),
@@ -119,11 +127,23 @@ impl Journal {
         let ready = inner.maintain(Some(days)).is_ok();
         let (send, receive) = mpsc::sync_channel(QUEUE);
         let target = Arc::clone(&inner);
-        let worker = thread::Builder::new().name("proxyfiter-journal".into())
-            .spawn(move || target.run(receive)).ok()
-            .map(|thread| Worker { send, thread, since: Instant::now(), count: 0 });
-        inner.available.store(ready && worker.is_some(), Ordering::Relaxed);
-        Self { inner, worker: Mutex::new(worker) }
+        let worker = thread::Builder::new()
+            .name("proxyfiter-journal".into())
+            .spawn(move || target.run(receive))
+            .ok()
+            .map(|thread| Worker {
+                send,
+                thread,
+                since: Instant::now(),
+                count: 0,
+            });
+        inner
+            .available
+            .store(ready && worker.is_some(), Ordering::Relaxed);
+        Self {
+            inner,
+            worker: Mutex::new(worker),
+        }
     }
 
     /// Most recent storage result; no disk access from render callbacks.
@@ -137,7 +157,9 @@ impl Journal {
         if !valid(code) || code == "PF9000" {
             return;
         }
-        let Some(mut guard) = self.worker.try_lock() else { return };
+        let Some(mut guard) = self.worker.try_lock() else {
+            return;
+        };
         let Some(worker) = guard.as_mut() else { return };
         if worker.since.elapsed() >= Duration::from_secs(1) {
             worker.since = Instant::now();
@@ -154,7 +176,10 @@ impl Journal {
         let guard = self.worker.lock();
         let worker = guard.as_ref().ok_or(ErrorKind::BrokenPipe)?;
         let (done, result) = mpsc::sync_channel(1);
-        worker.send.send(Event::Maintain(days, done)).map_err(|_| ErrorKind::BrokenPipe)?;
+        worker
+            .send
+            .send(Event::Maintain(days, done))
+            .map_err(|_| ErrorKind::BrokenPipe)?;
         result.recv().map_err(|_| ErrorKind::BrokenPipe)?
     }
 

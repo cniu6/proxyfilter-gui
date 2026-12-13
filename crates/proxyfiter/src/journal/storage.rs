@@ -9,7 +9,11 @@ use std::path::Path;
 
 const MIB: u64 = 1024 * 1024;
 const MAX_SCAN: usize = 2048;
-const BUILD: &str = if cfg!(debug_assertions) { "debug" } else { "release" };
+const BUILD: &str = if cfg!(debug_assertions) {
+    "debug"
+} else {
+    "release"
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -43,7 +47,12 @@ struct Key {
 
 impl Key {
     fn name(self, kind: Kind) -> String {
-        format!("proxyfiter-{}-{:08}-{:08}.log", kind.tag(), self.date, self.slot)
+        format!(
+            "proxyfiter-{}-{:08}-{:08}.log",
+            kind.tag(),
+            self.date,
+            self.slot
+        )
     }
 
     fn parse(name: &str, kind: Kind) -> Option<Self> {
@@ -51,7 +60,10 @@ impl Key {
         if parts.next()? != "proxyfiter" || parts.next()? != kind.tag() {
             return None;
         }
-        let key = Self { date: parts.next()?.parse().ok()?, slot: parts.next()?.parse().ok()? };
+        let key = Self {
+            date: parts.next()?.parse().ok()?,
+            slot: parts.next()?.parse().ok()?,
+        };
         (valid_date(key.date) && key.name(kind) == name).then_some(key)
     }
 
@@ -89,14 +101,21 @@ impl<'a> Archive<'a> {
     pub(super) fn scan(root: &'a Path, kind: Kind, stamp: Stamp) -> io::Result<Self> {
         ensure_dir(root)?;
         let mut files = Vec::new();
-        let mut next = Key { date: stamp.date(), slot: 0 };
+        let mut next = Key {
+            date: stamp.date(),
+            slot: 0,
+        };
         for (count, entry) in fs::read_dir(root)?.enumerate() {
             if count >= MAX_SCAN {
                 // Never delete based on a partial scan of an unexpected directory.
                 return Err(ErrorKind::InvalidData.into());
             }
             let entry = entry?;
-            let Some(key) = entry.file_name().to_str().and_then(|name| Key::parse(name, kind)) else {
+            let Some(key) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| Key::parse(name, kind))
+            else {
                 continue;
             };
             if key.date == next.date {
@@ -108,7 +127,12 @@ impl<'a> Archive<'a> {
             }
         }
         files.sort_unstable_by_key(|(key, _)| *key);
-        Ok(Self { root, kind, files, next })
+        Ok(Self {
+            root,
+            kind,
+            files,
+            next,
+        })
     }
 
     /// Delete expired or oversized owned files first, then the oldest until
@@ -130,13 +154,24 @@ impl<'a> Archive<'a> {
     }
 
     pub(super) fn append(mut self, stamp: Stamp, days: u16, code: &str) -> io::Result<()> {
-        let line = format!("{} {} {} {code}\n", stamp.utc(), env!("CARGO_PKG_VERSION"), BUILD);
+        let line = format!(
+            "{} {} {} {code}\n",
+            stamp.utc(),
+            env!("CARGO_PKG_VERSION"),
+            BUILD
+        );
         let extra = line.len() as u64;
-        let current = self.files.last().copied().filter(|(key, size)| {
-            key.date == self.next.date && *size <= MIB.saturating_sub(extra)
-        });
+        let current =
+            self.files.last().copied().filter(|(key, size)| {
+                key.date == self.next.date && *size <= MIB.saturating_sub(extra)
+            });
         let marker = self.next.marker(self.kind);
-        let reserve = extra + if current.is_none() { marker.len() as u64 } else { 0 };
+        let reserve = extra
+            + if current.is_none() {
+                marker.len() as u64
+            } else {
+                0
+            };
         self.prune(stamp.cutoff(days), reserve)?;
         let mut file = if let Some((key, size)) = current {
             let mut file = checked_file(&self.root.join(key.name(self.kind)), true, false)?;

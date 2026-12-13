@@ -3,7 +3,10 @@ use std::fs;
 use tempfile::tempdir;
 
 fn logs(dir: &Path) -> Vec<String> {
-    fs::read_dir(dir.join("logs")).unwrap().map(|f| fs::read_to_string(f.unwrap().path()).unwrap()).collect()
+    fs::read_dir(dir.join("logs"))
+        .unwrap()
+        .map(|f| fs::read_to_string(f.unwrap().path()).unwrap())
+        .collect()
 }
 
 #[test]
@@ -12,7 +15,18 @@ fn preserve_unrelated_files_and_reject_untrusted_text() {
     let journal = Journal::open(dir.path(), 0);
     assert!(journal.available());
     assert_eq!(journal.inner.days.load(Ordering::Relaxed), DEFAULT_DAYS);
-    for input in ["", "PF9000", "PF1234x", "PF123\n", "PF١٢", "PF1234\nPF5001", "secret@host", "127.0.0.1:53", "PFabcd", "pf0001"] {
+    for input in [
+        "",
+        "PF9000",
+        "PF1234x",
+        "PF123\n",
+        "PF١٢",
+        "PF1234\nPF5001",
+        "secret@host",
+        "127.0.0.1:53",
+        "PFabcd",
+        "pf0001",
+    ] {
         journal.record(input);
     }
     journal.record("PF0000");
@@ -34,7 +48,12 @@ fn preserve_unrelated_files_and_reject_untrusted_text() {
     }
     journal.set_retention(90).unwrap();
     let root = dir.path().join("logs");
-    for name in ["notes.log", "proxyfiter-panic-20000301-00000000.log", "proxyfiter-error-20260101-0.log", "proxyfiter-error-20000301-00000000.log.bak"] {
+    for name in [
+        "notes.log",
+        "proxyfiter-panic-20000301-00000000.log",
+        "proxyfiter-error-20260101-0.log",
+        "proxyfiter-error-20000301-00000000.log.bak",
+    ] {
         fs::write(root.join(name), "untouched").unwrap();
     }
     journal.inner.crash();
@@ -65,7 +84,10 @@ fn concurrent_bursts_are_limited_and_clear_orders_previous_writes() {
         }
     });
     journal.set_retention(14).unwrap();
-    let total: usize = logs(dir.path()).iter().map(|text| text.matches("PF1000").count()).sum();
+    let total: usize = logs(dir.path())
+        .iter()
+        .map(|text| text.matches("PF1000").count())
+        .sum();
     assert!((1..=PER_SECOND).contains(&total));
     journal.clear().unwrap();
     assert!(logs(dir.path()).is_empty());
@@ -125,8 +147,13 @@ fn panic_hook_is_synchronous_private_and_independent_of_the_worker() {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .current_dir(dir.path())
         .env(CHILD, "1")
-        .args(["--exact", "journal::tests::panic_hook_is_synchronous_private_and_independent_of_the_worker", "--nocapture"])
-        .output().unwrap();
+        .args([
+            "--exact",
+            "journal::tests::panic_hook_is_synchronous_private_and_independent_of_the_worker",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
     assert!(!child.status.success());
     for bytes in [child.stdout, child.stderr] {
         assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-private-test-payload"));

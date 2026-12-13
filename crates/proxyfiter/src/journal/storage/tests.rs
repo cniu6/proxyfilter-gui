@@ -26,14 +26,30 @@ fn rotates_by_utc_day_and_size_without_reusing_foreign_files() {
     let first = seed(&root, ERROR, 20000229, 0, 100);
     let foreign = root.join("proxyfiter-error-20000301-00000000.log");
     fs::write(&foreign, b"not an application journal").unwrap();
-    Archive::scan(&root, ERROR, MARCH).unwrap().append(MARCH, 14, "PF1001").unwrap();
+    Archive::scan(&root, ERROR, MARCH)
+        .unwrap()
+        .append(MARCH, 14, "PF1001")
+        .unwrap();
     assert_eq!(fs::metadata(first).unwrap().len(), 100);
     let new = root.join("proxyfiter-error-20000301-00000001.log");
-    assert!(fs::read_to_string(&new).unwrap().contains("2000-03-01T00:00:00Z"));
-    File::options().write(true).open(&new).unwrap().set_len(MIB - 2).unwrap();
-    Archive::scan(&root, ERROR, MARCH).unwrap().append(MARCH, 14, "PF1002").unwrap();
+    assert!(fs::read_to_string(&new)
+        .unwrap()
+        .contains("2000-03-01T00:00:00Z"));
+    File::options()
+        .write(true)
+        .open(&new)
+        .unwrap()
+        .set_len(MIB - 2)
+        .unwrap();
+    Archive::scan(&root, ERROR, MARCH)
+        .unwrap()
+        .append(MARCH, 14, "PF1002")
+        .unwrap();
     assert_eq!(fs::metadata(&new).unwrap().len(), MIB - 2);
-    assert_eq!(fs::read_to_string(foreign).unwrap(), "not an application journal");
+    assert_eq!(
+        fs::read_to_string(foreign).unwrap(),
+        "not an application journal"
+    );
     let next = root.join("proxyfiter-error-20000301-00000002.log");
     assert!(fs::read_to_string(next).unwrap().contains("PF1002"));
 }
@@ -46,15 +62,29 @@ fn caps_each_file_and_both_lanes_before_an_append() {
             seed(&root, kind, MARCH.date(), slot, MIB);
         }
         let large = seed(&root, kind, MARCH.date(), 10, MIB + 1);
-        Archive::scan(&root, kind, MARCH).unwrap().append(MARCH, 90, "PF1234").unwrap();
+        Archive::scan(&root, kind, MARCH)
+            .unwrap()
+            .append(MARCH, 90, "PF1234")
+            .unwrap();
         let files = Archive::scan(&root, kind, MARCH).unwrap().files;
         assert!(files.iter().all(|(_, bytes)| *bytes <= MIB));
         assert!(files.iter().map(|(_, bytes)| bytes).sum::<u64>() <= kind.budget());
         assert_eq!(files.last().unwrap().0.slot, 11);
         assert!(!large.exists());
-        assert!(!root.join(Key { date: MARCH.date(), slot: 0 }.name(kind)).exists());
+        assert!(!root
+            .join(
+                Key {
+                    date: MARCH.date(),
+                    slot: 0
+                }
+                .name(kind)
+            )
+            .exists());
     }
-    let total: u64 = fs::read_dir(root).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+    let total: u64 = fs::read_dir(root)
+        .unwrap()
+        .map(|e| e.unwrap().metadata().unwrap().len())
+        .sum();
     assert!(total <= 8 * MIB);
 }
 
