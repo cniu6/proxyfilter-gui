@@ -5151,10 +5151,12 @@ dependencies = [
  "parking_lot",
  "proxyfiter-core",
  "proxyfiter-engine",
+ "sys-locale",
  "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
