@@ -123,14 +123,19 @@ fn adapter_action_is_private_even_when_the_engine_includes_its_id() {
     assert!(!lines[0].contains("QA-NIC-ONLY"));
     assert!(lines[0].contains("指定网卡直连 [指定网卡直连 -> 策略说明]"));
     assert!(item.action_label.contains("QA-NIC-ONLY"));
-    item.action_label = RuleAction::DirectNic("x".repeat(600)).summary();
-    item.action_label.truncate(512);
-    assert_eq!(display::action(&item), "指定网卡直连");
+    for id in [String::new(), "x".repeat(600)] {
+        item.action_label = RuleAction::DirectNic(id).summary();
+        item.action_label.truncate(512);
+        assert_eq!(display::action(&item), "指定网卡直连");
+        assert!(display::logs(&[&item])[0].contains("指定网卡直连 [指定网卡直连 -> 策略说明]"));
+    }
 }
 
 #[test]
 fn non_adapter_actions_keep_the_original_summary() {
     let mut item = row(1);
+    // A proxy can also specify an outbound interface; its action is still proxy.
+    item.nic_name = "QA-NIC-ONLY".into();
     for action in [
         RuleAction::Direct,
         RuleAction::Block,
@@ -146,6 +151,8 @@ fn non_adapter_actions_keep_the_original_summary() {
         assert!(display::details(&item)
             .iter()
             .any(|(label, value)| *label == "动作" && *value == item.action_label));
-        assert!(display::logs(&[&item])[0].contains(&item.action_label));
+        let lines = display::logs(&[&item]);
+        assert!(lines[0].contains(&item.action_label));
+        assert!(!lines[0].contains("QA-NIC-ONLY"));
     }
 }
