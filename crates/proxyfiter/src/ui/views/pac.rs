@@ -1,4 +1,6 @@
 //! Manual PAC service and static script export are distinct, never system settings.
+use crate::i18n::engines as tr;
+use crate::problem::Problem;
 use crate::ui::{
     components::{card, section_header},
     Frame, ProxyFiterApp,
@@ -50,18 +52,12 @@ fn copy_button(
                 return;
             }
             if current(this) != Some(output) {
-                this.error("监听状态已变化，请先确认当前模式正在运行");
+                this.problem(&anyhow::Error::new(Problem::new(tr::pac_stale, "PF4007")));
             } else {
                 let addr = this.core.config.read().mixed_listen_addr.clone();
                 let (result, success) = match output {
-                    Output::Script => (
-                        local_pac(&addr),
-                        "已复制 PAC 脚本，请在兼容的客户端中使用。",
-                    ),
-                    Output::Url => (
-                        local_pac_url(&addr),
-                        "已复制本机 PAC 地址，未修改系统代理。",
-                    ),
+                    Output::Script => (local_pac(&addr), tr::copied_script()),
+                    Output::Url => (local_pac_url(&addr), tr::copied_url()),
                 };
                 this.copy_text(result, success, cx);
             }
@@ -76,28 +72,54 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         Some(Output::Url) => {
             let url = local_pac_url(&app.core.config.read().mixed_listen_addr);
             match url {
-                Ok(url) => (url, "请将此地址手动填入支持 SOCKS5 PAC 的本机客户端。切回 Mixed 或停止监听后，地址将不可用。",
-                    Some(copy_button(app.frame(), Output::Url, "复制 PAC 地址", cx))),
-                Err(_) => ("PAC 地址不可用".to_owned(), "请在监听引擎页检查回环地址和端口。", None),
+                Ok(url) => (
+                    url,
+                    tr::url_usage(),
+                    Some(copy_button(app.frame(), Output::Url, tr::copy_url(), cx)),
+                ),
+                Err(_) => (tr::url_unavailable().to_owned(), tr::check_address(), None),
             }
         }
         Some(Output::Script) => (
-            "本机 PAC 脚本".to_owned(),
-            "需客户端支持 SOCKS5 PAC。仅复制脚本，不提供 URL 或修改系统设置。改端口后请重新复制。",
-            Some(copy_button(app.frame(), Output::Script, "复制本机 PAC", cx)),
+            tr::script().to_owned(),
+            tr::script_usage(),
+            Some(copy_button(
+                app.frame(),
+                Output::Script,
+                tr::copy_script(),
+                cx,
+            )),
         ),
-        None => (
-            "本机 PAC".to_owned(),
-            "请先启动监听。Mixed 可复制静态脚本，手动 PAC 模式可复制本机 URL。",
-            None,
-        ),
+        None => (tr::local_pac().to_owned(), tr::pac_inactive(), None),
     };
     card(cx).child(section_header(title, detail, button, cx))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{available, EngineMode, EngineStatus, Output};
+    use super::{available, local_pac, local_pac_url, tr, EngineMode, EngineStatus, Output};
+    use crate::i18n::{with_locale, Locale};
+
+    #[test]
+    fn pac_instructions_change_language_but_the_script_and_url_do_not() {
+        let render = || {
+            let addr = "[::1]:43210";
+            (
+                tr::url_usage(),
+                tr::script_usage(),
+                local_pac(addr).unwrap(),
+                local_pac_url(addr).unwrap(),
+            )
+        };
+        let en = with_locale(Locale::En, render);
+        let zh = with_locale(Locale::Zh, render);
+        assert_ne!(en.0, zh.0);
+        assert_ne!(en.1, zh.1);
+        assert!(en.0.contains("SOCKS5 PAC") && zh.0.contains("SOCKS5 PAC"));
+        assert_eq!(en.2, zh.2);
+        assert_eq!(en.3, zh.3);
+        assert_eq!(en.3, "http://[::1]:43210/proxy.pac");
+    }
 
     #[test]
     fn clipboard_options_require_running_listener_and_explicit_consent() {

@@ -1,5 +1,7 @@
 //! Bind a confirmation to the listener state and exact edit the user reviewed.
 use crate::core::AppCommand;
+use crate::i18n::engines as tr;
+use crate::problem::Problem;
 use crate::ui::gate::{Edit, Frame};
 use anyhow::{ensure, Result};
 use proxyfiter_core::{AppConfig, EngineMode};
@@ -67,20 +69,20 @@ impl Action {
 
     pub(super) fn warning(&self) -> Option<String> {
         match self {
-            Self::Stop => Some("停止监听将断开当前连接。".into()),
-            Self::Pac => Some("允许监听时在当前回环端口提供 PAC 地址？请手动配置支持 SOCKS5 PAC 的客户端，不会更改系统代理。".into()),
-            Self::Rebind(edit) => Some(format!("切换到 {}，运行中的连接可能断开。", edit.raw.trim())),
+            Self::Stop => Some(tr::stop_warning().into()),
+            Self::Pac => Some(tr::pac_warning().into()),
+            Self::Rebind(edit) => Some(tr::rebind_warning(edit.raw.trim())),
             _ => None,
         }
     }
 
     pub(super) fn success(&self) -> &'static str {
         match self {
-            Self::Start => "已启动监听",
-            Self::Stop => "已停止监听",
-            Self::Mixed => "已切换到 Mixed",
-            Self::Pac => "已允许手动 PAC，监听运行时可复制地址。",
-            Self::Rebind(_) => "监听配置已保存",
+            Self::Start => tr::started(),
+            Self::Stop => tr::stopped(),
+            Self::Mixed => tr::switched(),
+            Self::Pac => tr::pac_granted(),
+            Self::Rebind(_) => tr::saved(),
         }
     }
 
@@ -96,7 +98,10 @@ impl Action {
             Self::Pac => AppCommand::Switch(EngineMode::SystemProxyPac),
             Self::Rebind(edit) => {
                 let (current, mut cfg) = snapshot();
-                ensure!(current == revision, "配置已变化，请重新检查地址");
+                ensure!(
+                    current == revision,
+                    Problem::new(tr::config_changed, "PF4003")
+                );
                 cfg.mixed_listen_addr = edit.raw.trim().to_owned();
                 AppCommand::Apply(Box::new(cfg))
             }
@@ -167,7 +172,9 @@ mod tests {
             Action::Pac.command(3, || panic!()).unwrap(),
             AppCommand::Switch(EngineMode::SystemProxyPac)
         ));
-        assert!(Action::Pac.success().contains("监听运行时"));
+        crate::i18n::with_locale(crate::i18n::Locale::Zh, || {
+            assert!(Action::Pac.success().contains("监听运行时"));
+        });
         let authorized = View {
             granted: true,
             ..consent

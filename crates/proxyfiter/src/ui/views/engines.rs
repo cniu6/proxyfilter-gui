@@ -1,11 +1,15 @@
 //! Stop, PAC consent and rebind require a second step. Reserved engines stay read-only.
 mod commands;
+mod descriptor;
+#[cfg(test)]
+mod localization;
 mod state;
 
 use self::{
     commands::{click, Event},
     state::{Action, View},
 };
+use crate::i18n::{common, engines as tr};
 use crate::ui::{
     components::{card, hint, section_header, stage_tag, subcard},
     mode_label, Confirm, ProxyFiterApp,
@@ -50,16 +54,16 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(div().text_sm().child(desc.name))
+                        .child(div().text_sm().child(descriptor::title(desc.mode)))
                         .child(stage_tag(desc.stage, cx))
-                        .when(selected, |row| row.child(hint("当前选择", cx))),
+                        .when(selected, |row| row.child(hint(tr::selected(), cx))),
                 )
-                .child(hint(desc.capabilities.notes.clone(), cx)),
+                .child(hint(descriptor::description(desc), cx)),
         );
         if desc.stage == ImplementationStage::Real && (!selected || view.needs_consent()) {
             let (label, action) = match desc.mode {
-                EngineMode::MixedInbound => ("使用此引擎", Action::Mixed),
-                EngineMode::SystemProxyPac => ("启用手动 PAC", Action::Pac),
+                EngineMode::MixedInbound => (tr::use_mixed(), Action::Mixed),
+                EngineMode::SystemProxyPac => (tr::enable_pac(), Action::Pac),
                 _ => return row,
             };
             row = row.child(
@@ -93,49 +97,53 @@ fn listener(app: &ProxyFiterApp, view: View, address: &str, cx: &Context<ProxyFi
             .small()
             .outline()
             .label(if action == Action::Stop {
-                "停止监听"
+                tr::stop()
             } else {
-                "启动监听"
+                tr::start()
             })
             .on_click(click(view, Event::Select(action), cx))
             .into_any_element()
     });
     let mut panel = card(cx)
         .child(section_header(
-            format!("{} · {address}", mode_label(view.mode)),
+            tr::listener(mode_label(view.mode), address),
             if view.needs_consent() {
-                "尚未确认手动 PAC，请在下方启用，或切换回 Mixed。"
+                tr::needs_consent()
             } else {
-                "应用需手动接入 HTTP CONNECT 或 SOCKS5。仅接受回环地址，不修改系统代理。"
+                tr::manual_setup()
             },
             status_button,
             cx,
         ))
         .child(
             h_flex()
-                .items_end()
+                .when(app.compact, |row| row.flex_col().items_stretch())
+                .when(!app.compact, |row| row.items_end())
                 .gap_2()
+                .child(app.listener.render(tr::endpoint(), cx))
                 .child(
-                    app.listener
-                        .render("回环地址与端口（支持 IPv4、IPv6 或 localhost）", cx),
-                )
-                .child(
-                    Button::new("revert-listener")
-                        .small()
-                        .outline()
-                        .label("放弃编辑")
-                        .on_click(click(view, Event::Revert, cx)),
-                )
-                .child(
-                    Button::new("check-listener")
-                        .small()
-                        .outline()
-                        .label("检查变更")
-                        .on_click(click(view, Event::Check, cx)),
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            Button::new("revert-listener")
+                                .small()
+                                .outline()
+                                .label(tr::discard())
+                                .on_click(click(view, Event::Revert, cx)),
+                        )
+                        .child(
+                            Button::new("check-listener")
+                                .small()
+                                .outline()
+                                .label(tr::review())
+                                .on_click(click(view, Event::Check, cx)),
+                        ),
                 ),
         )
-        .when_some(app.listener_failure.clone(), |panel, reason| {
-            panel.child(hint(reason, cx).text_color(cx.theme().danger))
+        .when_some(app.listener_failure, |panel, reason| {
+            let label = tr::previous_failure(reason.text(), reason.code());
+            panel.child(hint(label, cx).text_color(cx.theme().danger))
         });
     if let Some(Confirm::Engine(review)) = &app.confirm {
         if let Some(warning) = review.action.warning() {
@@ -155,14 +163,14 @@ fn confirm(view: View, review: &Review, warning: String, cx: &Context<ProxyFiter
             Button::new("cancel-engine")
                 .small()
                 .outline()
-                .label("取消")
+                .label(common::cancel())
                 .on_click(click(view, Event::Cancel, cx)),
         )
         .child(
             Button::new("confirm-engine")
                 .small()
                 .danger()
-                .label("确认执行")
+                .label(tr::confirm_action())
                 .on_click(click(view, Event::Confirm(review.clone()), cx)),
         )
 }

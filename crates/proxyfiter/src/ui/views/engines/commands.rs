@@ -1,5 +1,7 @@
 //! Listener events own no network resources. The runtime owns accepted work.
 use super::state::{Action, Review, View};
+use crate::i18n::{common, engines as tr};
+use crate::problem::Problem;
 use crate::ui::{fields::Field, Confirm, NavTab, ProxyFiterApp};
 use anyhow::{ensure, Context as _};
 use gpui_kit::*;
@@ -29,7 +31,7 @@ pub(super) fn click(
             if let Err(error) = run(app, view, &event, window, cx) {
                 app.gate.invalidate();
                 app.confirm = None;
-                app.error(error);
+                app.problem(&error);
             }
             cx.notify();
         });
@@ -48,37 +50,37 @@ fn run(
         app.gate.invalidate();
         if matches!(event, Event::Revert) {
             let addr = app.core.config.read().mixed_listen_addr.clone();
-            app.listener = Field::new(addr, "回环地址:端口", window, cx);
-            app.message("已恢复当前监听地址");
+            app.listener = Field::new(addr, common::listener_placeholder, window, cx);
+            app.message(tr::restored());
         } else {
-            app.message("已取消本次操作");
+            app.message(tr::cancelled());
         }
         return Ok(());
     }
     ensure!(
         app.core.engine_status() == view.status,
-        "监听状态已变化，请重新检查"
+        Problem::new(tr::status_changed, "PF4001")
     );
     let action = match event {
         Event::Check => {
             let edit = app
                 .listener
                 .checked_edit(window, cx)
-                .context("请先完成输入法编辑")?;
+                .context(Problem::new(tr::finish_input, "PF4002"))?;
             let (revision, mut candidate) = app.core.config_snapshot();
             ensure!(
                 revision == view.frame.revision,
-                "配置已变化，请重新检查地址"
+                Problem::new(tr::config_changed, "PF4003")
             );
             let next = edit.raw.trim();
             if next == candidate.mixed_listen_addr {
                 app.gate.invalidate();
-                app.message("监听地址没有变化");
+                app.message(tr::no_change());
                 return Ok(());
             }
             candidate.mixed_listen_addr = next.to_owned();
             candidate.validate()?;
-            app.message("地址格式有效，应用时将检查端口是否可用。");
+            app.message(tr::valid());
             Action::Rebind(edit)
         }
         Event::Select(action) => action.clone(),
@@ -89,7 +91,7 @@ fn run(
             ensure!(
                 matches!(prior, Some(Confirm::Engine(ref old)) if old == review)
                     && review.matches(view, edit.as_ref()),
-                "地址或监听状态已变化，请重新检查"
+                Problem::new(tr::review_expired, "PF4004")
             );
             review.action.clone()
         }
@@ -111,7 +113,7 @@ fn run(
         Action::Start | Action::Stop => {
             ensure!(
                 view.control().as_ref() == Some(&action),
-                "当前监听状态不允许此操作"
+                Problem::new(tr::invalid_action, "PF4005")
             );
             view.mode
         }
@@ -121,7 +123,7 @@ fn run(
         app.descriptors
             .iter()
             .any(|d| d.mode == mode && d.stage == ImplementationStage::Real),
-        "当前引擎不可用"
+        Problem::new(tr::unavailable, "PF4006")
     );
     submit(app, view, action, window, cx)
 }
@@ -165,13 +167,18 @@ fn submit(
                         if matches!(action, Action::Rebind(_))
                             && !action.unchanged(app.listener.checked_edit(window, cx).as_ref())
                         {
-                            app.message("已保存上次确认的地址，当前输入已变化，请重新检查。");
+                            app.message(tr::newer_draft());
                         } else {
                             app.message(action.success());
                         }
                     }
-                    Err(error) if delivery.same_visit => app.error(error),
-                    Err(error) => app.listener_failure = Some(format!("上次监听操作失败：{error}")),
+                    Err(error) if delivery.same_visit => app.problem(&error),
+                    Err(error) => {
+                        // Keep the new page's banner intact. Re-translate on return.
+                        let problem = Problem::from_error(&error);
+                        app.core.journal().record(problem.code());
+                        app.listener_failure = Some(problem);
+                    }
                     Ok(()) => {}
                 }
             }
