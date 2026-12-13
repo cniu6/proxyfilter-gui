@@ -1,14 +1,23 @@
 //! Text entry shared by the listener, rule, probe and node editors.
-use super::components::hint;
+use super::{components::hint, gate::Edit};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     v_flex, Sizable,
 };
 use gpui_kit::*;
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
+
+struct Tracker {
+    generation: Rc<Cell<u64>>,
+    _events: Subscription,
+}
 
 /// The entity lives for a whole edit, not one telemetry repaint.
-pub(super) struct Field(Entity<InputState>);
+pub(super) struct Field(Entity<InputState>, OnceCell<Tracker>);
 
 impl Field {
     pub(super) fn new(
@@ -17,11 +26,38 @@ impl Field {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        Self(cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(value)
-                .placeholder(placeholder)
-        }))
+        Self(
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(value)
+                    .placeholder(placeholder)
+            }),
+            OnceCell::new(),
+        )
+    }
+
+    /// Subscribe only when an input first participates in a reviewed command.
+    /// IME marked text may change without a Change event; compare raw data too.
+    pub(super) fn checked_edit(&self, cx: &mut App) -> Option<Edit> {
+        let tracker = self.1.get_or_init(|| {
+            let generation = Rc::new(Cell::new(0_u64));
+            let edits = Rc::clone(&generation);
+            let events = cx.subscribe(&self.0, move |_, event: &InputEvent, _| {
+                if matches!(event, InputEvent::Change) {
+                    edits.set(edits.get().wrapping_add(1));
+                }
+            });
+            Tracker {
+                generation,
+                _events: events,
+            }
+        });
+        let input = self.0.read(cx);
+        (!input.is_composing()).then(|| Edit {
+            field: self.0.entity_id().as_u64(),
+            generation: tracker.generation.get(),
+            raw: input.value().to_string(),
+        })
     }
 
     pub(super) fn text(&self, cx: &App) -> String {

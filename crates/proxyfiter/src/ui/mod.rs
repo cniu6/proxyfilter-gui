@@ -41,14 +41,12 @@ enum RuleFilter {
     Block,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Confirm {
     DeleteNode(String),
     DeleteRule(String),
     DiscardRule,
-    Stop,
-    Rebind(String),
-    EnablePac,
+    Engine(views::engines::Review),
 }
 
 fn mode_label(mode: EngineMode) -> &'static str {
@@ -78,6 +76,7 @@ pub struct ProxyFiterApp {
     node: Option<NodeDraft>,
     tester: TestFlow,
     listener: Field,
+    listener_failure: Option<String>,
     export_format: ExportFormat,
     pending_import: Option<AppConfig>,
     confirm: Option<Confirm>,
@@ -124,6 +123,7 @@ impl ProxyFiterApp {
             node: None,
             tester: TestFlow::new(window, cx),
             listener: Field::new(addr, "回环地址:端口", window, cx),
+            listener_failure: None,
             export_format: ExportFormat::Toml,
             pending_import: None,
             confirm: None,
