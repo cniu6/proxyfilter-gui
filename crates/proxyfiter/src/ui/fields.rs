@@ -1,5 +1,6 @@
 //! Text entry shared by the listener, rule, probe and node editors.
 use super::{components::hint, gate::Edit};
+use crate::{i18n::common, problem::Problem};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
@@ -17,12 +18,12 @@ struct Tracker {
 }
 
 /// The entity lives for a whole edit, not one telemetry repaint.
-pub(super) struct Field(Entity<InputState>, OnceCell<Tracker>);
+pub(super) struct Field(Entity<InputState>, OnceCell<Tracker>, fn() -> &'static str);
 
 impl Field {
     pub(super) fn new(
         value: impl Into<SharedString>,
-        placeholder: &'static str,
+        placeholder: fn() -> &'static str,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -30,10 +31,18 @@ impl Field {
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(value)
-                    .placeholder(placeholder)
+                    .placeholder(placeholder())
             }),
             OnceCell::new(),
+            placeholder,
         )
+    }
+
+    /// Repaint hints in place; the value, selection, undo stack and IME belong to the input.
+    pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
+        self.0.update(cx, |input, cx| {
+            input.set_placeholder((self.2)(), window, cx);
+        });
     }
 
     /// Subscribe only when an input first participates in a reviewed command.
@@ -94,7 +103,7 @@ pub(super) fn port(value: &str) -> anyhow::Result<u16> {
         .parse::<u16>()
         .ok()
         .filter(|p| *p > 0)
-        .ok_or_else(|| anyhow::anyhow!("端口必须是 1 至 65535 的整数"))
+        .ok_or_else(|| Problem::new(common::port_error, "PF8002").into())
 }
 
 /// Avoid reusing a deleted node ID: its traffic may still be in the ledger.
@@ -113,7 +122,8 @@ mod tests {
     #[test]
     fn reject_invalid_targets_before_submit() {
         for invalid in ["", "0", "65536", "1-2", "HTTP"] {
-            assert!(port(invalid).is_err());
+            let error = port(invalid).unwrap_err();
+            assert_eq!(super::Problem::from_error(&error).code(), "PF8002");
         }
         assert_eq!(port("65535").unwrap(), 65535);
     }

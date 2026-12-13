@@ -1,6 +1,7 @@
 //! Independent of the normal header, page scroll handle and all live core data.
 use super::NavTab;
 use crate::core::CommandState;
+use crate::i18n::shell as tr;
 use crate::ui::{
     components::{card, hint},
     tokens,
@@ -10,17 +11,17 @@ use gpui_kit::*;
 
 pub(super) fn render(tab: NavTab, state: CommandState, inset: Pixels, cx: &App) -> Div {
     let status = match state {
-        CommandState::Applying => "正在应用配置…",
-        CommandState::Switching => "正在切换监听引擎…",
-        CommandState::Starting => "正在启动监听…",
-        CommandState::Stopping => "正在停止监听…",
-        CommandState::Closing => "正在关闭应用…",
-        CommandState::Idle => "正在更新操作结果…",
+        CommandState::Applying => tr::applying(),
+        CommandState::Switching => tr::switching(),
+        CommandState::Starting => tr::starting(),
+        CommandState::Stopping => tr::stopping(),
+        CommandState::Closing => tr::closing(),
+        CommandState::Idle => tr::updating(),
     };
     let note = if state == CommandState::Closing {
-        "正在等待已受理的操作结束并保存用量。"
+        tr::close_note()
     } else {
-        "可以切换页面。操作结束后将显示最新状态，未提交的编辑仍会保留。"
+        tr::busy_note()
     };
     v_flex()
         .p(inset)

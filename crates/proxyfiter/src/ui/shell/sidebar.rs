@@ -1,24 +1,26 @@
 //! Native, keyboard-focusable navigation with a non-destructive active style.
 use super::{NavTab, ProxyFiterApp};
+use crate::i18n::shell as tr;
 use crate::ui::{components::hint, palette, tokens};
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
     scroll::ScrollableElement,
     theme::{ActiveTheme, Theme, ThemeMode},
-    v_flex, IconName, Selectable, StyledExt,
+    v_flex, IconName, Selectable, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-const GROUPS: &[(&str, &[NavTab])] = &[
-    ("监控", &[NavTab::Overview, NavTab::Connections]),
+type Group = (fn() -> &'static str, &'static [NavTab]);
+const GROUPS: &[Group] = &[
+    (tr::monitor, &[NavTab::Overview, NavTab::Connections]),
     (
-        "分流",
+        tr::routing,
         &[NavTab::Rules, NavTab::Proxies, NavTab::NicBinding],
     ),
     (
-        "系统",
+        tr::system,
         &[NavTab::Engines, NavTab::Protection, NavTab::Profiles],
     ),
 ];
@@ -35,7 +37,7 @@ impl ProxyFiterApp {
             v_flex()
                 .flex_shrink_0()
                 .gap_1()
-                .child(hint(name, cx).px_2().font_medium())
+                .child(hint(name(), cx).px_2().font_medium())
                 .children(tabs.iter().map(|&tab| self.nav_button(tab, cx)))
         });
         v_flex()
@@ -74,6 +76,7 @@ impl ProxyFiterApp {
                     .p_2()
                     .gap_3()
                     .overflow_y_scrollbar()
+                    .when(self.compact, |nav| nav.py_0().gap_2())
                     .id("navigation")
                     .children(groups),
             )
@@ -83,6 +86,8 @@ impl ProxyFiterApp {
                     .border_color(theme.sidebar_border)
                     .px_2()
                     .pt_2()
+                    .gap_1()
+                    .child(self.nav_button(NavTab::Settings, cx))
                     .child(theme_switch(theme)),
             )
     }
@@ -98,6 +103,7 @@ impl ProxyFiterApp {
             .hover(theme.sidebar_accent);
         Button::new(("nav", tab as usize))
             .w_full()
+            .when(self.compact, |button| button.small())
             .tab_stop(true)
             .map(|button| {
                 if active {
@@ -108,7 +114,7 @@ impl ProxyFiterApp {
             })
             .selected(active)
             .accessibility_label(if active {
-                format!("当前页面：{label}")
+                tr::current_page(label)
             } else {
                 label.to_owned()
             })
@@ -131,14 +137,15 @@ impl ProxyFiterApp {
 
 fn theme_switch(theme: &Theme) -> Button {
     let (icon, label, next) = if theme.is_dark() {
-        (IconName::Sun, "切换到浅色", ThemeMode::Light)
+        (IconName::Sun, tr::light(), ThemeMode::Light)
     } else {
-        (IconName::Moon, "切换到深色", ThemeMode::Dark)
+        (IconName::Moon, tr::dark(), ThemeMode::Dark)
     };
     Button::new("theme")
         .ghost()
         .w_full()
         .icon(icon)
+        .accessibility_label(label)
         .label(label)
         .on_click(move |_, window, cx| {
             Theme::change(next, Some(window), cx);
@@ -152,10 +159,11 @@ mod tests {
 
     #[test]
     fn each_page_keeps_one_unique_navigation_target() {
-        let tabs: Vec<_> = GROUPS
+        let mut tabs: Vec<_> = GROUPS
             .iter()
             .flat_map(|(_, group)| group.iter().map(|tab| *tab as usize))
             .collect();
-        assert_eq!(tabs, (0..8).collect::<Vec<_>>());
+        tabs.push(NavTab::Settings as usize);
+        assert_eq!(tabs, (0..9).collect::<Vec<_>>());
     }
 }

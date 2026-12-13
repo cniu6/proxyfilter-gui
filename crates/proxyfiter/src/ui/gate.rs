@@ -1,5 +1,6 @@
 //! Only atomic core reads are allowed before admitting a window action.
 use crate::core::{AppCommand, CommandState};
+use crate::{i18n::shell, problem::Problem};
 use anyhow::{ensure, Result};
 
 /// A button belongs to the page visit and operation that displayed it.
@@ -119,7 +120,7 @@ impl Gate {
         let result = result.and_then(|published| {
             ensure!(
                 revision == published && Some(published) == base.checked_add(u64::from(publishes)),
-                "配置已变更，请重新核对后再操作"
+                Problem::new(shell::changed, "PF8001")
             );
             Ok(())
         });

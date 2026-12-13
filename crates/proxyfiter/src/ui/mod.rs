@@ -11,6 +11,7 @@ mod tokens;
 mod views;
 
 use crate::core::{CommandState, UnifiedCore};
+use crate::{i18n::common, problem::Problem};
 use fields::Field;
 use gate::{Frame, Gate};
 use gpui_kit::*;
@@ -51,7 +52,7 @@ enum Confirm {
 
 fn mode_label(mode: EngineMode) -> &'static str {
     if mode == EngineMode::SystemProxyPac {
-        "手动 PAC"
+        common::manual_pac()
     } else {
         mode.short_name()
     }
@@ -76,12 +77,15 @@ pub struct ProxyFiterApp {
     node: Option<NodeDraft>,
     tester: TestFlow,
     listener: Field,
-    listener_failure: Option<String>,
+    listener_failure: Option<Problem>,
     export_format: ExportFormat,
     pending_import: Option<AppConfig>,
     confirm: Option<Confirm>,
     status_banner: SharedString,
     failed: bool,
+    preferences_pending: bool,
+    clear_pending: bool,
+    clear_logs_confirmed: bool,
 }
 
 impl ProxyFiterApp {
@@ -122,17 +126,23 @@ impl ProxyFiterApp {
             rule: None,
             node: None,
             tester: TestFlow::new(window, cx),
-            listener: Field::new(addr, "回环地址:端口", window, cx),
+            listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
             export_format: ExportFormat::Toml,
             pending_import: None,
             confirm: None,
             status_banner: SharedString::default(),
             failed: false,
+            preferences_pending: false,
+            clear_pending: false,
+            clear_logs_confirmed: false,
         }
     }
 
     fn busy(&self) -> Option<CommandState> {
+        if self.preferences_pending || self.clear_pending {
+            return Some(CommandState::Applying);
+        }
         self.gate.busy(self.core.command_state())
     }
 
@@ -168,9 +178,110 @@ impl ProxyFiterApp {
         self.failed = false;
     }
 
-    fn error(&mut self, error: impl std::fmt::Display) {
-        self.status_banner = format!("操作失败：{error}").into();
+    fn error(&mut self, text: impl Into<SharedString>) {
+        self.status_banner = crate::i18n::shell::operation_failed(text.into()).into();
         self.failed = true;
+    }
+
+    fn problem(&mut self, err: &anyhow::Error) {
+        let problem = Problem::from_error(err);
+        self.core.journal().record(problem.code());
+        self.error(format!("{problem} · {}", problem.code()));
+    }
+
+    fn activate_language(
+        &mut self,
+        language: proxyfiter_core::Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::i18n::activate(language);
+        if let Some(rule) = &self.rule {
+            rule.refresh_language(window, cx);
+        }
+        if let Some(node) = &self.node {
+            node.refresh_language(window, cx);
+        }
+        self.tester.refresh_language(window, cx);
+        self.listener.refresh(window, cx);
+        cx.refresh_windows();
+    }
+
+    fn clear_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clear_pending || self.busy().is_some() {
+            return;
+        }
+        self.clear_pending = true;
+        self.clear_logs_confirmed = false;
+        self.gate.invalidate();
+        let core = Arc::clone(&self.core);
+        let task = cx
+            .background_executor()
+            .spawn(async move { core.clear_logs() });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update_in(cx, |app, _window, cx| {
+                app.clear_pending = false;
+                match result {
+                    Ok(()) => {
+                        app.status_banner = SharedString::default();
+                        app.failed = false;
+                        app.message(crate::i18n::settings::cleared());
+                    }
+                    Err(err) => app.problem(&err),
+                }
+                cx.refresh_windows();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_preferences(
+        &mut self,
+        preferences: proxyfiter_core::Preferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preferences_pending || self.busy().is_some() {
+            return;
+        }
+        let previous = self.core.preferences();
+        if preferences == previous {
+            if preferences.language == proxyfiter_core::Language::System
+                && self.active_tab == NavTab::Settings
+            {
+                self.activate_language(preferences.language, window, cx);
+            }
+            return;
+        }
+        self.preferences_pending = true;
+        self.clear_logs_confirmed = false;
+        self.gate.invalidate();
+        let core = Arc::clone(&self.core);
+        let task = cx
+            .background_executor()
+            .spawn(async move { core.save_preferences(preferences) });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                app.preferences_pending = false;
+                match result {
+                    Ok(()) => {
+                        app.status_banner = SharedString::default();
+                        app.failed = false;
+                        app.activate_language(preferences.language, window, cx);
+                        app.message(crate::i18n::settings::saved());
+                    }
+                    Err(err) => app.problem(&err),
+                }
+                cx.refresh_windows();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn report(&mut self, result: anyhow::Result<()>, success: &str) -> bool {
@@ -180,7 +291,7 @@ impl ProxyFiterApp {
                 true
             }
             Err(err) => {
-                self.error(err);
+                self.problem(&err);
                 false
             }
         }

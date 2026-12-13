@@ -1,0 +1,43 @@
+//! Short navigation labels also fit the compact sidebar.
+crate::i18n::catalog! {
+    monitor = "Monitor", "监控";
+    routing = "Routing", "分流";
+    system = "System", "系统";
+    overview = "Overview", "流量总览";
+    connections = "Connections", "连接记录";
+    rules = "Rules", "分流规则";
+    proxies = "Proxies", "代理节点";
+    adapters = "Adapters", "网卡出口";
+    engines = "Listeners", "监听引擎";
+    protection = "Protection", "高级防护";
+    profiles = "Profiles", "配置管理";
+    settings = "Settings", "设置";
+    current_page(name) = "Current page: {name}", "当前页面：{name}";
+    light = "Light theme", "切换到浅色";
+    dark = "Dark theme", "切换到深色";
+    via_proxy = "Selected proxy", "指定代理";
+    adaptive_direct = "Adaptive (can fall back to direct)", "自适应代理（可回退直连）";
+    adaptive_only = "Adaptive (no direct fallback)", "自适应代理（不回退直连）";
+    scope = "Proxy clients only", "仅处理接入代理的流量";
+    fallback(action) = "No match → {action}", "未命中 → {action}";
+    listener_label(address) = "View or change local listener: {address}", "查看或修改本地监听地址：{address}";
+    listener_tip(address) = "Listener settings: {address}", "查看监听设置：{address}";
+    available = "Implemented", "已实装可用";
+    experimental = "Experimental", "实验阶段";
+    reserved = "Reserved (not implemented)", "已预留接口（待实装）";
+    running = "Running", "运行中";
+    unavailable = "Not implemented", "未实现";
+    degraded = "Degraded", "异常";
+    stopped = "Stopped", "已停止";
+    applying = "Applying configuration…", "正在应用配置…";
+    switching = "Switching listeners…", "正在切换监听引擎…";
+    starting = "Starting listener…", "正在启动监听…";
+    stopping = "Stopping listener…", "正在停止监听…";
+    closing = "Closing application…", "正在关闭应用…";
+    updating = "Updating status…", "正在更新操作结果…";
+    close_note = "Waiting for accepted changes to finish and saving usage data.", "正在等待已受理的操作结束并保存用量。";
+    busy_note = "You can switch pages. Unsaved edits will be kept until the latest status appears.", "可以切换页面。操作结束后将显示最新状态，未提交的编辑仍会保留。";
+    operation_failed(reason) = "Operation failed: {reason}", "操作失败：{reason}";
+    changed = "The configuration changed. Review it before trying again.", "配置已变更，请重新核对后再操作";
+    settings_summary = "Language, diagnostics and retention", "语言、诊断与日志保留";
+}

@@ -1,3 +1,4 @@
+use crate::i18n::shell as tr;
 use crate::ui::tokens::{
     BODY, CAPTION, CARD_RADIUS, COMPACT_METRIC_SIZE, METRIC_SIZE, ROW_RADIUS, SUBCARD_RADIUS,
 };
@@ -114,6 +115,7 @@ where
     F: Fn(&bool, &mut Window, &mut App) + 'static,
 {
     let theme = cx.theme();
+    let title: SharedString = title.into();
     h_flex()
         .items_center()
         .justify_between()
@@ -122,13 +124,14 @@ where
         .child(
             v_flex()
                 .flex_1()
+                .min_w_0()
                 .gap_0p5()
                 .child(
                     div()
                         .text_size(BODY)
                         .font_medium()
                         .text_color(theme.foreground)
-                        .child(title.into()),
+                        .child(title.clone()),
                 )
                 .child(
                     div()
@@ -137,7 +140,12 @@ where
                         .child(subtitle.into()),
                 ),
         )
-        .child(Switch::new(id).checked(checked).on_change(on_change))
+        .child(
+            Switch::new(id)
+                .accessibility_label(title)
+                .checked(checked)
+                .on_change(on_change),
+        )
 }
 
 // The stock success chip pairs two similar greens in dark mode. Retain the
@@ -155,22 +163,22 @@ fn status_tag(text: &'static str, accent: Hsla, cx: &App) -> Tag {
 /// Honest implementation-stage pill for engines and platform hooks.
 pub fn stage_tag(stage: ImplementationStage, cx: &App) -> Tag {
     let theme = cx.theme();
-    let accent = match stage {
-        ImplementationStage::Real => theme.success,
-        ImplementationStage::Experimental => theme.info,
-        ImplementationStage::PreRegisteredStub => theme.warning,
+    let (text, accent) = match stage {
+        ImplementationStage::Real => (tr::available(), theme.success),
+        ImplementationStage::Experimental => (tr::experimental(), theme.info),
+        ImplementationStage::PreRegisteredStub => (tr::reserved(), theme.warning),
     };
-    status_tag(stage.label(), accent, cx)
+    status_tag(text, accent, cx)
 }
 
 /// Honest runtime status pill for the active engine.
 pub fn engine_status_tag(status: EngineStatus, cx: &App) -> Tag {
     let theme = cx.theme();
     let (label, accent) = match status {
-        EngineStatus::Running => ("运行中", theme.success),
-        EngineStatus::StubReady => ("未实现", theme.warning),
-        EngineStatus::Degraded => ("异常", theme.danger),
-        EngineStatus::Stopped => ("已停止", theme.muted_foreground),
+        EngineStatus::Running => (tr::running(), theme.success),
+        EngineStatus::StubReady => (tr::unavailable(), theme.warning),
+        EngineStatus::Degraded => (tr::degraded(), theme.danger),
+        EngineStatus::Stopped => (tr::stopped(), theme.muted_foreground),
     };
     status_tag(label, accent, cx)
 }
