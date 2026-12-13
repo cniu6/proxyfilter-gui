@@ -1,7 +1,7 @@
 //! Draft conversion and offline preview for the rules page.
 use super::{
     fields::{fresh_id, port, Field},
-    NavTab, ProxyFiterApp, RuleFilter,
+    NavTab, ProxyFiterApp,
 };
 use anyhow::{ensure, Result};
 use gpui_kit::*;
@@ -38,6 +38,10 @@ fn entries(raw: String, old: &[String]) -> Result<Vec<String>> {
 }
 
 impl RuleDraft {
+    pub(super) fn original_id(&self) -> Option<&str> {
+        self.original.as_ref().map(|rule| rule.id.as_str())
+    }
+
     fn build(
         original: Option<RoutingRule>,
         process: String,
@@ -139,6 +143,7 @@ impl ProxyFiterApp {
             self.confirm = None;
             self.interfaces = None;
             self.rule = Some(RuleDraft::build(source, process, action, window, cx));
+            self.open_rule_editor();
         }
         cx.notify();
     }
@@ -163,9 +168,7 @@ impl ProxyFiterApp {
             }
         }
         if self.apply(cfg, "已保存分流设置，新连接将使用更新后的规则。") {
-            self.rule = None;
-            self.rule_page = 0;
-            self.rule_filter = RuleFilter::All;
+            self.close_rule_editor();
         }
     }
 }

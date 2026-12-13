@@ -42,6 +42,7 @@ enum RuleFilter {
 enum Confirm {
     DeleteNode(String),
     DeleteRule(String),
+    DiscardRule,
     Stop,
     Rebind(String),
     EnablePac,
@@ -67,6 +68,7 @@ pub struct ProxyFiterApp {
     descriptors: Vec<EngineDescriptor>,
     proto_filter: ProtoFilter,
     rule_filter: RuleFilter,
+    rule_screen: views::rules::Screen,
     rule_page: usize,
     node_page: usize,
     process_page: usize,
@@ -110,6 +112,7 @@ impl ProxyFiterApp {
             processes: Vec::new(),
             proto_filter: ProtoFilter::All,
             rule_filter: RuleFilter::All,
+            rule_screen: views::rules::Screen::default(),
             rule_page: 0,
             node_page: 0,
             process_page: 0,

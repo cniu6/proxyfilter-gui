@@ -89,8 +89,11 @@ pub(super) fn deletion(
                         _ => false,
                     };
                     if ok {
-                        this.rule_page = 0;
-                        this.node_page = 0;
+                        match &item {
+                            Confirm::DeleteNode(_) => this.node_page = 0,
+                            Confirm::DeleteRule(id) => this.rule_screen.forget(id),
+                            _ => {}
+                        }
                     }
                     cx.notify();
                 })),

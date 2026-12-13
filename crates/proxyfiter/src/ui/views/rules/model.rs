@@ -1,0 +1,152 @@
+//! Stable priority display never reorders the actual profile.
+use super::FILTERS;
+use crate::ui::{controls::PAGE_SIZE, RuleFilter};
+use proxyfiter_core::{AppConfig, RoutingRule, RuleAction};
+use std::cmp::Reverse;
+
+pub(super) struct Page {
+    pub default: RuleAction,
+    pub count: usize,
+    pub index: usize,
+    pub rules: Vec<RoutingRule>,
+}
+
+fn matches(action: &RuleAction, filter: RuleFilter) -> bool {
+    match filter {
+        RuleFilter::All => true,
+        RuleFilter::Direct => *action == RuleAction::Direct,
+        RuleFilter::Proxy => matches!(
+            action,
+            RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
+        ),
+        RuleFilter::DirectNic => matches!(action, RuleAction::DirectNic(_)),
+        RuleFilter::Block => *action == RuleAction::Block,
+    }
+}
+
+impl Page {
+    pub(super) fn new(cfg: &AppConfig, filter: RuleFilter, requested: usize) -> Self {
+        let mut visible: Vec<_> = cfg
+            .rules
+            .iter()
+            .filter(|r| matches(&r.action, filter))
+            .collect();
+        visible.sort_by_key(|r| Reverse(r.priority));
+        let count = visible.len();
+        let index = requested.min(count.saturating_sub(1) / PAGE_SIZE);
+        Self {
+            default: cfg.default_action.clone(),
+            count,
+            index,
+            rules: visible
+                .into_iter()
+                .skip(index * PAGE_SIZE)
+                .take(PAGE_SIZE)
+                .cloned()
+                .collect(),
+        }
+    }
+
+    pub(super) fn summary(&self, filter: RuleFilter) -> String {
+        let label = FILTERS
+            .iter()
+            .find(|(item, _)| *item == filter)
+            .map_or("全部", |(_, title)| *title);
+        format!(
+            "{label} · {} 条 · 第 {} / {} 页",
+            self.count,
+            self.index + 1,
+            self.count.div_ceil(PAGE_SIZE).max(1)
+        )
+    }
+}
+
+pub(super) fn action(value: &RuleAction) -> String {
+    match value {
+        RuleAction::DirectNic(_) => "指定网卡直连".into(),
+        RuleAction::AdaptiveGroup {
+            candidates,
+            fallback_direct,
+            ..
+        } => format!(
+            "自适应代理 · {} 节点 · {}",
+            candidates.len(),
+            if *fallback_direct {
+                "可回退直连"
+            } else {
+                "不回退直连"
+            }
+        ),
+        _ => value.summary(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{action, AppConfig, Page, RoutingRule, RuleAction, RuleFilter, PAGE_SIZE};
+    use proxyfiter_core::TransportProtocol;
+
+    fn rule(id: usize, priority: i32) -> RoutingRule {
+        RoutingRule {
+            id: id.to_string(),
+            name: "同名".into(),
+            enabled: true,
+            priority,
+            processes: vec![],
+            domains: vec![],
+            cidrs: vec![],
+            ports: vec!["443".into()],
+            protocol: TransportProtocol::Tcp,
+            preferred_engine: None,
+            action: RuleAction::Block,
+            anti_cheat_safe: false,
+            hit_count: 0,
+        }
+    }
+
+    #[test]
+    fn display_order_preserves_ties_ids_and_the_original_config() {
+        let cfg = AppConfig {
+            rules: vec![rule(1, i32::MIN), rule(2, 0), rule(3, 0), rule(4, i32::MAX)],
+            ..Default::default()
+        };
+        let page = Page::new(&cfg, RuleFilter::Block, 0);
+        assert_eq!(
+            page.rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["4", "2", "3", "1"]
+        );
+        assert_eq!(cfg.rules[0].id, "1");
+        assert_eq!(page.default, cfg.default_action);
+        assert!(page.summary(RuleFilter::Block).starts_with("阻断 · 4 条"));
+    }
+
+    #[test]
+    fn filtered_page_stays_valid_after_removing_the_last_row() {
+        let mut cfg = AppConfig {
+            rules: (0..=PAGE_SIZE).map(|i| rule(i, 0)).collect(),
+            ..Default::default()
+        };
+        let page = Page::new(&cfg, RuleFilter::All, 1);
+        assert_eq!((page.index, page.rules.len()), (1, 1));
+        cfg.rules.pop();
+        let page = Page::new(&cfg, RuleFilter::All, 1);
+        assert_eq!((page.index, page.rules.len()), (0, PAGE_SIZE));
+        let page = Page::new(&cfg, RuleFilter::Direct, usize::MAX);
+        assert_eq!((page.index, page.count), (0, 0));
+    }
+
+    #[test]
+    fn summaries_hide_adapter_ids_but_show_explicit_fallback() {
+        assert_eq!(
+            action(&RuleAction::DirectNic("private".into())),
+            "指定网卡直连"
+        );
+        let adaptive = |fallback_direct| RuleAction::AdaptiveGroup {
+            candidates: vec!["private".into()],
+            max_latency_ms: 100,
+            fallback_direct,
+        };
+        assert!(action(&adaptive(true)).contains("可回退直连"));
+        assert!(action(&adaptive(false)).contains("不回退直连"));
+    }
+}

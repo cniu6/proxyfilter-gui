@@ -1,57 +1,134 @@
-//! Rule and default-action editors share the same available egress list.
+//! The editor never replaces another draft. Leaving for the saved list is reversible.
+use super::{actions, model::Page};
 use crate::ui::{
-    components::{card, hint, section_header},
-    controls::{interface_toggle, pager, PAGE_SIZE},
+    components::{card, hint},
     fields::choice,
     rule_draft::RuleDraft,
-    ProxyFiterApp,
+    Confirm, ProxyFiterApp,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, Sizable,
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::{RuleAction, TransportProtocol};
+use proxyfiter_core::TransportProtocol;
 
-pub(super) fn render(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
+pub(super) fn render(
+    app: &ProxyFiterApp,
+    draft: &RuleDraft,
+    page: &Page,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
     let title = if draft.is_default {
         "默认动作"
+    } else if draft.original_id().is_some() {
+        "编辑规则"
     } else {
-        "规则编辑"
+        "新建规则"
     };
-    let subtitle = if draft.is_default {
-        "未命中其他规则时执行。"
-    } else {
-        "每栏多项用英文分号分隔；栏内满足任意一个即可，各栏须同时满足。"
-    };
-    card(cx)
-        .child(section_header(title, subtitle, None, cx))
-        .when(!draft.is_default, |page| page.child(conditions(draft, cx)))
-        .child(actions(app, draft, cx))
+    let controls = h_flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
         .child(
-            h_flex()
+            Button::new("pause-rule")
+                .small()
+                .outline()
+                .icon(IconName::ArrowLeft)
+                .label("返回列表")
+                .tooltip("收起并保留草稿")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_rule_editor(false);
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("cancel-rule")
+                .small()
+                .ghost()
+                .label("放弃编辑")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = Some(Confirm::DiscardRule);
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("save-rule")
+                .small()
+                .primary()
+                .label("保存并应用")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = None;
+                    this.save_rule(cx);
+                    cx.notify();
+                })),
+        );
+    let header = h_flex()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap_2()
+        .child(div().font_semibold().child(title))
+        .child(controls);
+    card(cx)
+        .child(header)
+        .when(app.compact, |panel| {
+            panel.child(hint(
+                format!("{} · 返回列表保留草稿", page.summary(app.rule_filter)),
+                cx,
+            ))
+        })
+        .when(app.confirm == Some(Confirm::DiscardRule), |panel| {
+            panel.child(confirm_discard(cx))
+        })
+        .when(!draft.is_default, |panel| {
+            panel.child(conditions(draft, cx))
+        })
+        .when(draft.is_default, |panel| {
+            panel.child(hint("没有规则匹配时执行此动作。仅在保存成功后生效。", cx))
+        })
+        .child(
+            v_flex()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .pt_3()
                 .gap_2()
-                .child(
-                    Button::new("save-rule")
-                        .primary()
-                        .small()
-                        .label("保存并应用")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.save_rule(cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("cancel-rule")
-                        .outline()
-                        .small()
-                        .label("放弃编辑")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.rule = None;
-                            cx.notify();
-                        })),
-                ),
+                .child(div().font_semibold().child("转发动作"))
+                .child(actions::render(app, draft, cx)),
+        )
+}
+
+fn confirm_discard(cx: &Context<ProxyFiterApp>) -> Div {
+    h_flex()
+        .gap_2()
+        .items_center()
+        .flex_wrap()
+        .child(hint("放弃后无法恢复未保存内容。", cx))
+        .child(
+            Button::new("keep-rule")
+                .small()
+                .outline()
+                .label("继续编辑")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = None;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("discard-rule")
+                .small()
+                .danger()
+                .label("确认放弃")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.confirm == Some(Confirm::DiscardRule) {
+                        this.close_rule_editor();
+                        this.message("已放弃草稿，已保存的规则不变。");
+                        cx.notify();
+                    }
+                })),
         )
 }
 
@@ -66,25 +143,31 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
         .child(
             h_flex()
                 .gap_2()
-                .child(draft.name.render("名称", cx))
-                .child(draft.priority.render("优先级", cx)),
+                .child(draft.name.render("规则名称", cx))
+                .child(draft.priority.render("优先级 · 数值越大越优先", cx)),
         )
+        .child(div().font_semibold().pt_1().child("匹配条件"))
+        .child(hint(
+            "同栏多项用英文分号分隔，满足任一项即可；不同栏需同时满足。",
+            cx,
+        ))
         .child(
             h_flex()
                 .gap_2()
-                .child(draft.processes.render("应用", cx))
+                .child(draft.processes.render("应用 · 名称或路径", cx))
                 .child(draft.domains.render("目标域名", cx)),
         )
         .child(
             h_flex()
                 .gap_2()
-                .child(draft.cidrs.render("目标网段", cx))
+                .child(draft.cidrs.render("目标网段 · CIDR", cx))
                 .child(draft.ports.render("目标端口", cx)),
         )
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
+                .flex_wrap()
                 .child(hint("协议", cx))
                 .children(protocols.into_iter().enumerate().map(|(i, p)| {
                     choice(("edit-proto", i), p.label(), draft.protocol == p).on_click(cx.listener(
@@ -101,84 +184,7 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
                 }),
         )
         .child(hint(
-            "初次匹配只使用客户端提供的信息。域名经代理时不会为网段规则另外查询 IP。",
+            "来源未识别时不能命中应用条件。域名经代理时不为网段规则另查 IP。",
             cx,
         ))
-}
-
-fn actions(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
-    let (count, nodes) = {
-        let cfg = app.core.config.read();
-        let count = cfg.proxies.len();
-        let start = draft.targets_page.min(count.saturating_sub(1) / PAGE_SIZE) * PAGE_SIZE;
-        let nodes = cfg
-            .proxies
-            .iter()
-            .skip(start)
-            .take(PAGE_SIZE)
-            .map(|node| {
-                (
-                    format!("代理 · {}", node.name),
-                    RuleAction::Proxy(node.id.clone()),
-                )
-            })
-            .collect::<Vec<_>>();
-        (count, nodes)
-    };
-    let targets = [
-        ("阻断".to_owned(), RuleAction::Block),
-        ("直连".to_owned(), RuleAction::Direct),
-    ]
-    .into_iter()
-    .chain(nodes)
-    .chain(app.adapters().iter().filter(|n| n.is_up).map(|n| {
-        (
-            format!("网卡 · {}", n.friendly_name),
-            RuleAction::DirectNic(n.id.clone()),
-        )
-    }));
-    v_flex()
-        .gap_2()
-        .child(div().text_sm().child(format!(
-            "当前动作 · {}",
-            match &draft.action {
-                RuleAction::DirectNic(id) => app.interface_label(id, "直连"),
-                other => other.summary(),
-            }
-        )))
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .child(interface_toggle(app, cx))
-                .children(targets.enumerate().map(|(i, (label, action))| {
-                    choice(("rule-target", i), label, action == draft.action).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(d) = &mut this.rule {
-                                d.action.clone_from(&action);
-                            }
-                            cx.notify();
-                        },
-                    ))
-                })),
-        )
-        .when(count == 0, |page| {
-            page.child(hint(
-                "暂无上游。可前往“代理节点”添加，返回时保留本次编辑。",
-                cx,
-            ))
-        })
-        .when(count > PAGE_SIZE, |page| {
-            page.child(pager(
-                "targets",
-                count,
-                draft.targets_page,
-                |app, index| {
-                    if let Some(d) = &mut app.rule {
-                        d.targets_page = index;
-                    }
-                },
-                cx,
-            ))
-        })
 }

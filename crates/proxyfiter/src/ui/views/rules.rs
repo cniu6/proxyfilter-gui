@@ -1,204 +1,216 @@
-//! Saved-policy preview, bounded rule list and explicit draft editing.
+//! Saved policy, local drafts and offline previews have distinct lifetimes.
+mod actions;
 mod editor;
+mod list;
+mod model;
 mod preview;
 mod processes;
 
 use crate::ui::{
-    components::{card, hint, section_header, subcard},
-    controls::{deletion, pager, PAGE_SIZE},
+    components::{card, hint, section_header},
+    controls::pager,
     fields::choice,
-    Confirm, ProxyFiterApp, RuleFilter,
+    NavTab, ProxyFiterApp, RuleFilter,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex,
-    switch::Switch,
-    v_flex, IconName, Sizable,
+    h_flex, v_flex, IconName, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::{RoutingRule, RuleAction};
-use std::cmp::Reverse;
+use proxyfiter_core::RuleAction;
+
+/// The visible surface can change without dropping any draft or field entities.
+#[derive(Default)]
+pub(in crate::ui) struct Screen {
+    expanded: Option<String>,
+    editor: Option<model::Page>,
+    alternate: ScrollHandle,
+    preview: bool,
+}
+
+impl Screen {
+    pub(in crate::ui) fn forget(&mut self, id: &str) {
+        if self.expanded.as_deref() == Some(id) {
+            self.expanded = None;
+        }
+    }
+}
+
+impl ProxyFiterApp {
+    pub(in crate::ui) fn open_rule_editor(&mut self) {
+        self.rule_screen.alternate = ScrollHandle::new();
+        self.show_rule_editor(true);
+    }
+
+    fn show_rule_editor(&mut self, edit: bool) {
+        if self.rule.is_some() && edit != self.rule_screen.editor.is_some() {
+            self.page_scrolls
+                .swap_viewport(NavTab::Rules, &mut self.rule_screen.alternate);
+            // A read-only page of up to twelve saved rules is enough while typing.
+            self.rule_screen.editor = edit.then(|| {
+                model::Page::new(&self.core.config.read(), self.rule_filter, self.rule_page)
+            });
+            self.confirm = None;
+            self.interfaces = None;
+        }
+    }
+
+    /// Only successful publication or a separately confirmed discard closes the draft.
+    pub(in crate::ui) fn close_rule_editor(&mut self) {
+        self.show_rule_editor(false);
+        self.rule = None;
+    }
+}
 
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
-    if let Some(draft) = &app.rule {
-        return editor::render(app, draft, cx);
+    if let (Some(draft), Some(page)) = (&app.rule, &app.rule_screen.editor) {
+        let form = editor::render(app, draft, page, cx);
+        return if app.compact {
+            form
+        } else {
+            h_flex()
+                .gap_3()
+                .items_start()
+                .child(list::context(app, page, cx).w(px(308.)).flex_shrink_0())
+                .child(form.min_w_0().flex_1())
+        };
     }
-    let (default, count, rules) = {
-        let cfg = app.core.config.read();
-        let mut matched = cfg
-            .rules
-            .iter()
-            .filter(|r| match app.rule_filter {
-                RuleFilter::All => true,
-                RuleFilter::Direct => r.action == RuleAction::Direct,
-                RuleFilter::Proxy => matches!(
-                    r.action,
-                    RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
-                ),
-                RuleFilter::DirectNic => matches!(r.action, RuleAction::DirectNic(_)),
-                RuleFilter::Block => r.action == RuleAction::Block,
-            })
-            .collect::<Vec<_>>();
-        matched.sort_by_key(|r| Reverse(r.priority));
-        let count = matched.len();
-        (
-            cfg.default_action.clone(),
-            count,
-            matched
-                .into_iter()
-                .skip(app.rule_page * PAGE_SIZE)
-                .take(PAGE_SIZE)
-                .cloned()
-                .collect::<Vec<_>>(),
-        )
-    };
+    let page = model::Page::new(&app.core.config.read(), app.rule_filter, app.rule_page);
     let hits = app.core.rule_engine.hit_snapshot();
-    let add = Button::new("new-rule")
+    let mut view = v_flex().gap_3().child(toolbar(app, &page, cx));
+    if app.rule_screen.preview {
+        view = view.child(preview::render(app, cx));
+    }
+    if page.rules.is_empty() {
+        view = view.child(card(cx).child(section_header(
+            "此分类暂无规则",
+            "新建分流规则，或切换到「全部」查看其他分类。",
+            None,
+            cx,
+        )));
+    } else {
+        view = view.child(list::rows(app, page.rules, hits, cx));
+    }
+    view.when(app.rule.is_none(), |view| {
+        view.child(processes::render(app, cx))
+    })
+}
+
+const FILTERS: [(RuleFilter, &str); 5] = [
+    (RuleFilter::All, "全部"),
+    (RuleFilter::Direct, "直连"),
+    (RuleFilter::Proxy, "代理"),
+    (RuleFilter::DirectNic, "网卡"),
+    (RuleFilter::Block, "阻断"),
+];
+
+fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>) -> Div {
+    let draft = app.rule.is_some();
+    let add = if draft {
+        Button::new("resume-rule")
+            .small()
+            .primary()
+            .label("继续编辑")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_rule_editor(true);
+                cx.notify();
+            }))
+    } else {
+        Button::new("new-rule")
+            .small()
+            .primary()
+            .icon(IconName::Plus)
+            .label("新建规则")
+            .on_click(cx.listener(|this, _, w, cx| {
+                this.begin_rule(None, String::new(), RuleAction::Block, w, cx)
+            }))
+    };
+    let preview = Button::new("toggle-rule-preview")
         .small()
-        .primary()
-        .icon(IconName::Plus)
-        .label("新建规则")
-        .on_click(cx.listener(|this, _, w, cx| {
-            this.begin_rule(None, String::new(), RuleAction::Block, w, cx)
+        .outline()
+        .label(if app.rule_screen.preview {
+            "收起试算"
+        } else {
+            "规则试算"
+        })
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.rule_screen.preview = !this.rule_screen.preview;
+            this.confirm = None;
+            cx.notify();
         }));
-    let filters = [
-        (RuleFilter::All, "全部"),
-        (RuleFilter::Direct, "直连"),
-        (RuleFilter::Proxy, "代理"),
-        (RuleFilter::DirectNic, "网卡"),
-        (RuleFilter::Block, "阻断"),
-    ];
-    let head = card(cx)
+    let actions = h_flex().items_center().gap_2().child(preview).child(add);
+    let filters = h_flex()
+        .items_center()
+        .gap_1()
+        .children(FILTERS.into_iter().enumerate().map(|(i, (filter, label))| {
+            choice(("filter-rule", i), label, app.rule_filter == filter).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if this.rule_filter != filter {
+                        this.rule_filter = filter;
+                        this.rule_page = 0;
+                    }
+                    this.confirm = None;
+                    cx.notify();
+                },
+            ))
+        }));
+    card(cx)
+        .gap_2()
         .child(section_header(
-            "规则列表",
-            "优先级从高到低，命中首条即停止。相同优先级按配置顺序。",
-            Some(add.into_any_element()),
+            "已保存规则",
+            if draft {
+                "草稿已保留。继续编辑后可保存或放弃。"
+            } else {
+                "按优先级从高到低匹配首条，同级按配置顺序。"
+            },
+            Some(actions.into_any_element()),
             cx,
         ))
         .child(
             h_flex()
-                .gap_2()
                 .items_center()
+                .gap_2()
                 .flex_wrap()
-                .child(hint(format!("未命中时 · {}", default.summary()), cx))
-                .child(
-                    Button::new("default-action")
-                        .small()
-                        .outline()
-                        .label("编辑默认动作")
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.begin_rule(None, String::new(), default.clone(), w, cx);
-                            if let Some(draft) = &mut this.rule {
-                                draft.is_default = true;
-                            }
-                        })),
-                ),
+                .child(hint(
+                    format!("未命中 → {}", model::action(&page.default)),
+                    cx,
+                ))
+                .when(!draft, |row| row.child(default_button(cx))),
         )
         .child(
             h_flex()
-                .gap_1()
+                .items_center()
+                .gap_2()
                 .flex_wrap()
-                .children(filters.into_iter().enumerate().map(|(i, (filter, label))| {
-                    choice(("filter-rule", i), label, app.rule_filter == filter).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.rule_filter = filter;
-                            this.rule_page = 0;
-                            this.confirm = None;
-                            cx.notify();
-                        }),
-                    )
-                })),
-        )
-        .when(count == 0, |page| {
-            page.child(hint(
-                "此分类暂无规则。可新建规则，或从下方进程列表选择应用。",
-                cx,
-            ))
-        })
-        .when(count > PAGE_SIZE, |page| {
-            page.child(pager(
-                "rules",
-                count,
-                app.rule_page,
-                |app, i| app.rule_page = i,
-                cx,
-            ))
-        });
-    v_flex()
-        .gap_2()
-        .child(head)
-        .children(rules.into_iter().enumerate().map(|(i, rule)| {
-            let count = hits.get(&rule.id).copied().unwrap_or_default();
-            row(app, i, rule, count, cx)
-        }))
-        .child(preview::render(app, cx))
-        .child(processes::render(app, cx))
-}
-
-fn row(
-    app: &ProxyFiterApp,
-    i: usize,
-    rule: RoutingRule,
-    hits: u64,
-    cx: &Context<ProxyFiterApp>,
-) -> Div {
-    let id = rule.id.clone();
-    let delete = deletion(app, Confirm::DeleteRule(id.clone()), i, cx);
-    let conditions = [&rule.processes, &rule.domains, &rule.cidrs, &rule.ports]
-        .into_iter()
-        .filter(|v| !v.is_empty())
-        .map(|v| v.join(", "))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    subcard(cx)
-        .child(
-            v_flex()
-                .gap_1()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_sm()
-                        .child(format!("P{}  {}", rule.priority, rule.name)),
-                )
-                .child(hint(format!("{}  {conditions}", rule.protocol.label()), cx))
-                .child(hint(
-                    format!("{} · 已命中 {hits} 次", rule.action.summary()),
+                .justify_between()
+                .child(filters)
+                .child(pager(
+                    "rules",
+                    page.count,
+                    page.index,
+                    |app, index| {
+                        app.rule_page = index;
+                        app.confirm = None;
+                    },
                     cx,
                 )),
         )
-        .child(
-            h_flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Switch::new(("enabled", i))
-                        .checked(rule.enabled)
-                        .on_change(cx.listener(move |this, value, _, cx| {
-                            this.change_config("已更新规则状态", |cfg| {
-                                if let Some(target) = cfg.rules.iter_mut().find(|r| r.id == id) {
-                                    target.enabled = *value;
-                                }
-                            });
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new(("edit-rule", i))
-                        .small()
-                        .outline()
-                        .label("编辑")
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.begin_rule(
-                                Some(rule.clone()),
-                                String::new(),
-                                rule.action.clone(),
-                                w,
-                                cx,
-                            )
-                        })),
-                )
-                .child(delete),
-        )
+}
+
+fn default_button(cx: &Context<ProxyFiterApp>) -> Button {
+    Button::new("default-action")
+        .small()
+        .ghost()
+        .label("编辑默认动作")
+        .on_click(cx.listener(|this, _, window, cx| {
+            if this.rule.is_some() {
+                return;
+            }
+            let action = this.core.config.read().default_action.clone();
+            this.begin_rule(None, String::new(), action, window, cx);
+            if let Some(draft) = &mut this.rule {
+                draft.is_default = true;
+            }
+        }))
 }

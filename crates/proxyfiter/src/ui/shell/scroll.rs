@@ -14,6 +14,11 @@ impl PageScrolls {
         self.0.entry(tab).or_default()
     }
 
+    /// Preserve the list position when switching to or from a temporary editor.
+    pub(in crate::ui) fn swap_viewport(&mut self, tab: NavTab, alternate: &mut ScrollHandle) {
+        std::mem::swap(self.0.entry(tab).or_default(), alternate);
+    }
+
     pub(super) fn wrap(
         &mut self,
         tab: NavTab,
@@ -45,6 +50,21 @@ impl PageScrolls {
 mod tests {
     use super::{NavTab, PageScrolls};
     use gpui_kit::{point, px};
+
+    #[test]
+    fn a_draft_and_its_saved_list_can_restore_independent_offsets() {
+        let mut pages = PageScrolls::default();
+        let mut alternate = gpui_kit::ScrollHandle::new();
+        let tab = NavTab::Rules;
+        pages.handle(tab).set_offset(point(px(0.), px(-320.)));
+        pages.swap_viewport(tab, &mut alternate);
+        assert_eq!(pages.handle(tab).offset().y, px(0.));
+        pages.handle(tab).set_offset(point(px(0.), px(-55.)));
+        pages.swap_viewport(tab, &mut alternate);
+        assert_eq!(pages.handle(tab).offset().y, px(-320.));
+        pages.swap_viewport(tab, &mut alternate);
+        assert_eq!(pages.handle(tab).offset().y, px(-55.));
+    }
 
     #[test]
     fn overview_and_listener_restore_their_own_scroll_offsets() {
