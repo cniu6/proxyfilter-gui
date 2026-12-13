@@ -43,7 +43,11 @@ flowchart TD
 
 [命令入口](../crates/proxyfiter/src/core/commands.rs)接收 `Apply`、`Switch`、`Start` 和 `Stop`。同步调用与后台调用共用一个执行名额。`try_submit` 不等待会话、配置、监听或磁盘工作。忙碌或正在关闭时拒绝新提交。受理后在 Tokio 阻塞线程执行，进入事务锁后先检查预期配置版本，过期不写盘、不启停。等待返回的任务才能得到实际结果或错误。丢弃结果不会取消已受理的操作。
 
-`command_state()` 可读取命令进度，不需要读取配置或监听锁。它不能替代实际监听状态。当前[窗口保存](../crates/proxyfiter/src/ui/mod.rs)和[引擎启停](../crates/proxyfiter/src/ui/views/engines.rs)仍使用同步入口。后台接口通过测试不代表窗口已消除阻塞。
+`command_state()` 可读取命令进度，不需要读取配置或监听锁。它不能替代实际监听状态。[监听页](../crates/proxyfiter/src/ui/views/engines/commands.rs)把启停、切换 Mixed 或手动 PAC、确认换址交给后台。检查地址时仍在前台复制和校验候选配置，不预占端口。停止、启用 PAC、换址须二次确认。换址确认绑定[输入框](../crates/proxyfiter/src/ui/fields.rs)、修改次数和含空格的原文，输入法合成期间不能沿用确认。
+
+[窗口状态](../crates/proxyfiter/src/ui/gate.rs)同时检查核心进度和本窗口尚未收到结果的请求。点击监听或[复制 PAC](../crates/proxyfiter/src/ui/views/pac.rs)前核对页面、操作代次和配置版本。后台完成不等于窗口已更新。回填核对请求号与实际版本，切页后不覆盖当前提示，关闭时不更新窗口。切换成功导致配置版本改变时，旧试算与导入预览失效。
+
+**并非所有页面都在后台保存。** 规则、节点、导入应用和防护更改仍经[同步入口](../crates/proxyfiter/src/ui/mod.rs)。拒绝忙时提交不等于已保护全部旧按钮回调。提交前读取和校验、探测入口、接口枚举、导入导出和剪贴板操作要逐项复核。
 
 **关闭等待没有固定上限。** [关闭流程](../crates/proxyfiter/src/core/lifecycle.rs)进入 `Closing` 后，先在不持有会话锁的情况下等待已受理的排队或执行中命令。命令、解析等任务共享最多 16 个阻塞线程。探测超时不一定中止原生 DNS 解析，长期占满线程池可能拖延命令和退出。不会因超时丢弃已受理事务。最后一次账本写入失败时保留目录锁和关闭状态，可再次调用 `shutdown()`。
 
