@@ -28,6 +28,8 @@ use std::sync::Arc;
 use tokio::runtime::Runtime;
 use usage::Usage;
 
+const MAX_BLOCKING_THREADS: usize = 16;
+
 /// Read-only committed profile. Submit changes through `UnifiedCore::try_submit`.
 #[derive(Clone)]
 pub struct ConfigView(Arc<RwLock<AppConfig>>);
@@ -58,6 +60,8 @@ struct Lifecycle {
     session: Arc<Mutex<Option<Session>>>,
     engine_error: RwLock<Option<String>>,
     probes: Arc<Probes>,
+    #[cfg(test)]
+    before_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 /// Shared desktop and headless controller. Read-only views refer to the same committed
@@ -108,7 +112,7 @@ impl UnifiedCore {
         let engine = registry.try_create(cfg.active_engine)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(16)
+            .max_blocking_threads(MAX_BLOCKING_THREADS)
             .thread_name("proxyfiter-net")
             .enable_all()
             .build()?;
@@ -133,6 +137,8 @@ impl UnifiedCore {
             }))),
             engine_error: RwLock::new(None),
             probes: Arc::new(Probes::default()),
+            #[cfg(test)]
+            before_save: Mutex::new(None),
         });
         let core = Arc::new(Self {
             data_dir,

@@ -113,6 +113,10 @@ impl Lifecycle {
             }
         }
         // A prepared listener owns the port, but accepts no traffic before the durable write.
+        #[cfg(test)]
+        if let Some(hook) = self.before_save.lock().as_mut() {
+            hook();
+        }
         if let Err(error) = self.persistence.save_config(&cfg) {
             let error = if reserve {
                 cleanup(&*next, error)

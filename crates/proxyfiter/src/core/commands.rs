@@ -90,8 +90,19 @@ impl Commands {
     pub(super) fn close(&self) {
         let mut active = self.active.lock();
         self.state.store(Arc::new(CommandState::Closing));
+        #[cfg(test)]
+        self.drained.notify_all();
         while *active {
             self.drained.wait(&mut active);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_state(&self, state: CommandState, timeout: std::time::Duration) {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut active = self.active.lock();
+        while **self.state.load() != state {
+            assert!(!self.drained.wait_until(&mut active, deadline).timed_out());
         }
     }
 }
@@ -120,6 +131,7 @@ impl UnifiedCore {
     /// Accept at most one operation. Use the revision captured when the draft was created.
     /// Busy and closing are immediate errors. Await for the committed profile revision
     /// or transaction error. Dropping the future leaves the accepted operation running.
+    /// Native lookups can delay the shared blocking pool, so completion has no deadline.
     pub fn try_submit(
         &self,
         command: AppCommand,
