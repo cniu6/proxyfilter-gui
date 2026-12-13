@@ -159,8 +159,8 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(input(Slot::Name, &draft.name, tr::name_placeholder))
-                .child(input(Slot::Priority, &draft.priority, tr::priority)),
+                .child(input(Slot::Name, &draft.name, tr::name_placeholder()))
+                .child(input(Slot::Priority, &draft.priority, tr::priority())), 
         )
         .child(annotate(
             div().font_semibold().pt_1().child(tr::conditions()),
@@ -173,15 +173,15 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(input(Slot::Processes, &draft.processes, tr::processes))
-                .child(input(Slot::Domains, &draft.domains, tr::domains)),
+                .child(input(Slot::Processes, &draft.processes, tr::processes()))
+                .child(input(Slot::Domains, &draft.domains, tr::domains())), 
         )
         .child(
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(input(Slot::Cidrs, &draft.cidrs, tr::cidrs))
-                .child(input(Slot::Ports, &draft.ports, tr::ports)),
+                .child(input(Slot::Cidrs, &draft.cidrs, tr::cidrs()))
+                .child(input(Slot::Ports, &draft.ports, tr::ports())), 
         )
         .child(
             h_flex()

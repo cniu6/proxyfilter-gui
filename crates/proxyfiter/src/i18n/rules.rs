@@ -27,7 +27,7 @@ crate::i18n::catalog! {
     collapse = "Collapse", "收起";
     show_conditions = "Conditions", "条件";
     edit = "Edit", "编辑";
-    enable_rule = "Enable rule {name}", "启用规则 {name}";
+    enable_rule(name) = "Enable rule {name}", "启用规则 {name}";
     updated = "Rule status updated", "已更新规则状态";
     process = "Application", "应用";
     domain = "Domain", "域名";
