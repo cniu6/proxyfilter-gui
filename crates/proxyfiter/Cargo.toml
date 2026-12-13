@@ -17,8 +17,12 @@ arc-swap.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+sys-locale = "0.3.2"
 proxyfiter-core = { path = "../proxyfiter-core" }
 proxyfiter-engine = { path = "../proxyfiter-engine" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3"
