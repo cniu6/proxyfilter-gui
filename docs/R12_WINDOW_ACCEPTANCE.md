@@ -16,7 +16,7 @@
 | 中文九页 | 总览、连接记录、分流规则、代理节点、网卡出口、监听引擎、高级防护、配置管理、设置全部打开并截图，正文中文 |
 | 英文九页 | 全部打开并截图，正文无汉字；仅语言选项本身写作“简体中文” |
 | 深浅主题 | 设置、分流规则、高级防护在浅色与深色下均可读，选中态用主色，边框与背景对比正常 |
-| 语言切换 | 设置页三分支可见可点，切换后全界面立即换语言，当前语言行同步更新 |
+| 语言切换 | 设置页三分支可见可点：点击 English 后立即变英文（顶部显示“Settings saved”，侧栏/页标题同步）、切到保护与规则页仍为英文；再点回“跟随系统”，本机系统语言为中文，全界面立即恢复中文。`preferences.toml` 同步写入对应值 |
 | 窄窗 780×579 | 九页均可读，长句自动换行，按钮不截断，列表可滚动 |
 | 错误提示 | 端口占用显示 `Operation failed: The local port is in use. … · PF8002`，旧监听与配置未变 |
 | 日志确认 | 清除按钮需二次确认，离开设置页后确认态失效，成功后显示已清除 |
@@ -40,6 +40,8 @@
 | [en-protection.png](acceptance/en-protection.png) | 英文高级防护 |
 | [zh-settings-light.png](acceptance/zh-settings-light.png) | 浅色主题下的设置页 |
 | [en-settings-narrow.png](acceptance/en-settings-narrow.png) | 窄窗英文设置页 |
+| [zh-to-en-live.png](acceptance/zh-to-en-live.png) | 运行中从中文切到 English 后的设置页 |
+| [en-protection-live.png](acceptance/en-protection-live.png) | 切换后直接进入高级防护页，仍为英文 |
 
 ## 仍未覆盖
 
