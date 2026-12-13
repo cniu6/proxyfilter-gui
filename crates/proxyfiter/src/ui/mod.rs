@@ -3,6 +3,7 @@ mod components;
 mod controls;
 mod fields;
 mod node_draft;
+mod palette;
 mod rule_draft;
 mod shell;
 mod tokens;
@@ -82,6 +83,7 @@ pub struct ProxyFiterApp {
 impl ProxyFiterApp {
     /// Build the persistent input entities on the window's foreground thread.
     pub fn new(core: Arc<UnifiedCore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        palette::apply(cx);
         let addr = core.config.read().mixed_listen_addr.clone();
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;

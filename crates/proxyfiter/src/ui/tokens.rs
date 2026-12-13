@@ -2,8 +2,14 @@
 use gpui_kit::{px, Pixels};
 
 pub const COMPACT_BELOW: Pixels = px(1000.);
-pub const SIDEBAR_WIDTH: Pixels = px(182.);
-pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(134.);
+pub const SIDEBAR_WIDTH: Pixels = px(184.);
+pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(144.);
+pub const PAGE_INSET: Pixels = px(20.);
+pub const COMPACT_INSET: Pixels = px(12.);
+pub const PAGE_TITLE: Pixels = px(18.);
+pub const BODY: Pixels = px(14.);
+pub const CAPTION: Pixels = px(12.);
+pub const NOTICE_LIMIT: Pixels = px(84.);
 pub const CARD_RADIUS: Pixels = px(10.);
 pub const SUBCARD_RADIUS: Pixels = px(8.);
 pub const ROW_RADIUS: Pixels = px(6.);

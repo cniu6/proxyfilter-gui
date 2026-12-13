@@ -1,4 +1,4 @@
-use crate::ui::tokens::{CARD_RADIUS, ROW_RADIUS, SUBCARD_RADIUS};
+use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SUBCARD_RADIUS};
 use gpui_kit::component::{
     h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, Sizable, StyledExt,
 };
@@ -10,6 +10,7 @@ use proxyfiter_engine::EngineStatus;
 pub fn card(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
+        .min_w_0()
         .p_3()
         .rounded(CARD_RADIUS)
         .bg(theme.secondary)
@@ -29,6 +30,7 @@ pub fn subcard(cx: &App) -> Div {
         .border_color(theme.border)
         .items_center()
         .justify_between()
+        .min_w_0()
         .gap_3()
 }
 
@@ -47,17 +49,12 @@ pub fn section_header(
             .gap_0p5()
             .child(
                 div()
-                    .text_sm()
-                    .font_bold()
+                    .text_size(BODY)
+                    .font_semibold()
                     .text_color(theme.foreground)
                     .child(title.into()),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(subtitle.into()),
-            ),
+            .child(hint(subtitle, cx)),
     );
     if let Some(el) = right {
         row = row.child(el);
@@ -128,8 +125,8 @@ where
                 .gap_0p5()
                 .child(
                     div()
-                        .text_xs()
-                        .font_semibold()
+                        .text_size(BODY)
+                        .font_medium()
                         .text_color(theme.foreground)
                         .child(title.into()),
                 )
@@ -208,7 +205,7 @@ pub fn mono_box(lines: Vec<String>, empty_hint: &str, cx: &App) -> Div {
 /// Quiet secondary text for empty states, descriptions and supporting values.
 pub fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .text_xs()
+        .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
