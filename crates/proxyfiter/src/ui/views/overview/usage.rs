@@ -1,7 +1,7 @@
 //! Read-only breakdowns of the same cumulative usage displayed in the KPI row.
 use super::route_label;
 use crate::format::format_bytes;
-use crate::ui::components::{card, hint, section_header};
+use crate::ui::components::{card, hint, section_header, vertical_rule};
 use crate::ui::ProxyFiterApp;
 use gpui_kit::component::{
     h_flex, progress::Progress, theme::ActiveTheme, v_flex, Sizable, StyledExt,
@@ -14,7 +14,8 @@ const RANK_LIMIT: usize = 5;
 /// Show both directions and keep migrated traffic of unknown route separate.
 pub(super) fn routes(snap: &TelemetrySnapshot, cx: &App) -> Div {
     let theme = cx.theme();
-    let mut panel = card(cx)
+    let mut panel = v_flex()
+        .gap_2()
         .child(section_header("累计流量", "按实际转发路径统计", None, cx))
         .child(route(
             "直连",
@@ -78,6 +79,15 @@ fn route(label: &'static str, up: u64, down: u64, color: Hsla, cx: &App) -> Div 
         ))
 }
 
+fn app_label<'a>(name: &'a str, path: &str) -> &'a str {
+    // The aggregate has no PID. Keep real applications with the same name and a known path.
+    if name.is_empty() || (name == "mixed-client" && path.is_empty()) {
+        "未识别进程"
+    } else {
+        name
+    }
+}
+
 struct Entry {
     label: String,
     detail: String,
@@ -93,11 +103,7 @@ pub(super) fn rankings(app: &ProxyFiterApp, cx: &App) -> Div {
         .filter(|item| item.up_bytes > 0 || item.down_bytes > 0)
         .take(RANK_LIMIT)
         .map(|item| Entry {
-            label: if item.process_name.is_empty() {
-                "未识别进程".to_owned()
-            } else {
-                item.process_name.clone()
-            },
+            label: app_label(&item.process_name, &item.process_path).to_owned(),
             detail: item.process_path.clone(),
             bytes: item.up_bytes.saturating_add(item.down_bytes),
         })
@@ -138,22 +144,33 @@ pub(super) fn rankings(app: &ProxyFiterApp, cx: &App) -> Div {
     }
     let node_card = ranking("节点累计", "暂无通过代理节点转发的流量", nodes, cx);
     if app.compact {
-        v_flex().gap_3().child(app_card).child(node_card)
+        card(cx).child(app_card).child(
+            node_card
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .pt_3(),
+        )
     } else {
-        h_flex()
-            .gap_3()
+        card(cx)
+            .flex_row()
+            .p_4()
+            .gap_4()
             .items_stretch()
             .child(app_card.flex_1().min_w_0())
+            .child(vertical_rule(cx))
             .child(node_card.flex_1().min_w_0())
     }
 }
 
 fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &App) -> Div {
     let Some(top) = entries.first().map(|item| item.bytes) else {
-        return card(cx).child(section_header(title, empty, None, cx));
+        return v_flex()
+            .gap_1()
+            .child(section_header(title, empty, None, cx));
     };
     let subtitle = format!("按上下行合计取前 {RANK_LIMIT} 项 · 条长相对首项");
-    card(cx)
+    v_flex()
+        .gap_3()
         .child(section_header(title, subtitle, None, cx))
         .children(entries.into_iter().enumerate().map(|(i, item)| {
             let ratio = item.bytes as f64 / top as f64;
@@ -182,4 +199,20 @@ fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &A
             }
             row.child(bar)
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_label;
+
+    #[test]
+    fn anonymous_mixed_traffic_does_not_invent_a_process() {
+        assert_eq!(app_label("mixed-client", ""), "未识别进程");
+        assert_eq!(app_label("", ""), "未识别进程");
+        assert_eq!(
+            app_label("mixed-client", "test/mixed-client"),
+            "mixed-client"
+        );
+        assert_eq!(app_label("browser", ""), "browser");
+    }
 }

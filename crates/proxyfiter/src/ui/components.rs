@@ -1,6 +1,8 @@
-use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SUBCARD_RADIUS};
+use crate::ui::tokens::{
+    BODY, CAPTION, CARD_RADIUS, COMPACT_METRIC_SIZE, METRIC_SIZE, ROW_RADIUS, SUBCARD_RADIUS,
+};
 use gpui_kit::component::{
-    h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, Sizable, StyledExt,
+    h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, IconName, Sizable, StyledExt,
 };
 use gpui_kit::*;
 use proxyfiter_core::ImplementationStage;
@@ -62,43 +64,41 @@ pub fn section_header(
     row
 }
 
-/// Unified KPI summary card.
+/// One equal-width metric in a shared strip. The caption names the time range.
 pub fn kpi_card(
-    title: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    sub: impl Into<SharedString>,
-    accent: Hsla,
+    title: &'static str,
+    value: String,
+    sub: String,
+    icon: IconName,
+    compact: bool,
     cx: &App,
 ) -> Div {
-    let theme = cx.theme();
+    let size = if compact {
+        COMPACT_METRIC_SIZE
+    } else {
+        METRIC_SIZE
+    };
     v_flex()
         .flex_1()
-        .p_3()
-        .rounded(CARD_RADIUS)
-        .bg(theme.secondary)
-        .border_1()
-        .border_color(theme.border)
-        .gap_1p5()
+        .min_w_0()
+        .gap_1()
         .child(
-            div()
-                .text_xs()
+            h_flex()
+                .items_center()
+                .gap_1()
+                .text_size(CAPTION)
                 .font_medium()
-                .text_color(theme.muted_foreground)
-                .child(title.into()),
+                .text_color(cx.theme().muted_foreground)
+                .child(icon)
+                .child(title),
         )
-        .child(
-            div()
-                .text_xl()
-                .font_bold()
-                .text_color(accent)
-                .child(value.into()),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(sub.into()),
-        )
+        .child(div().text_size(size).font_semibold().child(value))
+        .child(hint(sub, cx))
+}
+
+/// Separate columns inside a single panel without nesting bordered surfaces.
+pub fn vertical_rule(cx: &App) -> Div {
+    div().w(px(1.)).flex_shrink_0().bg(cx.theme().border)
 }
 
 /// Unified toggle setting row with title, explanation, and controlled `Switch`.
