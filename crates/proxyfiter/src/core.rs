@@ -1,6 +1,7 @@
 //! Single-process ownership of the listener, configuration and usage journal.
 
 pub(crate) mod cli;
+mod commands;
 mod exit;
 mod lifecycle;
 mod policy;
@@ -10,6 +11,8 @@ mod tests;
 mod usage;
 
 use anyhow::{Context, Result};
+use commands::Commands;
+pub use commands::{AppCommand, CommandState};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use policy::LiveRules;
 use probes::Probes;
@@ -25,7 +28,7 @@ use std::sync::Arc;
 use tokio::runtime::Runtime;
 use usage::Usage;
 
-/// UI reads a committed profile. All writes go through `UnifiedCore::apply_config`.
+/// Read-only committed profile. Submit changes through `UnifiedCore::try_submit`.
 #[derive(Clone)]
 pub struct ConfigView(Arc<RwLock<AppConfig>>);
 
@@ -68,6 +71,7 @@ pub struct UnifiedCore {
     pub fake_ip_pool: Arc<FakeIpPool>,
     pub platform: Arc<dyn PlatformHooks>,
     lifecycle: Arc<Lifecycle>,
+    commands: Arc<Commands>,
     recovery: Vec<String>,
     usage: Arc<Usage>,
     sampler: tokio::task::JoinHandle<()>,
@@ -139,6 +143,7 @@ impl UnifiedCore {
             fake_ip_pool: Arc::new(FakeIpPool::new()),
             platform: current_platform(),
             lifecycle,
+            commands: Arc::new(Commands::default()),
             recovery,
             usage,
             sampler,

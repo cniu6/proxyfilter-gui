@@ -1,3 +1,4 @@
+mod commands;
 mod pac;
 mod probes;
 mod rollback;
@@ -201,6 +202,10 @@ fn failed_final_write_is_visible_and_can_be_retried_exclusively() {
     core.telemetry.add_live_bytes(4, 8);
     assert!(core.shutdown().is_err());
     assert!(core.diagnostic().unwrap().contains("用量保存失败"));
+    assert_eq!(core.command_state(), CommandState::Closing);
+    assert!(core
+        .try_submit(AppCommand::Start, core.config_revision())
+        .is_err());
     assert!(core.start_engine().is_err());
     assert!(TcpListener::bind(addr).is_ok());
     fs::remove_dir(&ledger).unwrap();

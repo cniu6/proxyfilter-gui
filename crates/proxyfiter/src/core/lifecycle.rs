@@ -1,6 +1,6 @@
 //! Serialize transitions and stage complete rule, DNS and protection snapshots together.
 
-use super::{Lifecycle, Session, UnifiedCore};
+use super::{CommandState, Lifecycle, Session, UnifiedCore};
 use anyhow::{ensure, Context, Result};
 use proxyfiter_core::{AppConfig, EngineMode, ImplementationStage};
 use proxyfiter_engine::{EngineContext, EngineStatus, TrafficEngine};
@@ -14,31 +14,43 @@ impl UnifiedCore {
     /// Apply a whole profile. A deliberate stop survives edits. Failed initial binds can
     /// be repaired in the UI by applying an available port, without restarting the app.
     pub fn apply_config(&self, cfg: AppConfig) -> Result<u64> {
-        self.sync(|state, session| state.commit(session, cfg))
+        self.sync(CommandState::Applying, |state, session| {
+            state.commit(session, cfg)
+        })
     }
 
     /// An explicit manual PAC selection grants consent. Leaving that mode revokes it.
     pub fn switch_engine(&self, mode: EngineMode) -> Result<()> {
-        self.sync(|state, session| state.switch(session, mode))
+        self.sync(CommandState::Switching, |state, session| {
+            state.switch(session, mode)
+        })
     }
 
     /// Idempotently activate the selected real engine and verify its synchronous result.
     pub fn start_engine(&self) -> Result<()> {
-        self.sync(Lifecycle::start_engine)
+        self.sync(CommandState::Starting, Lifecycle::start_engine)
     }
 
     /// Stop accepting and drain the listener without changing the saved selection.
     pub fn stop_engine(&self) -> Result<()> {
-        self.sync(Lifecycle::stop_engine)
+        self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }
 
-    fn sync<T>(&self, operation: impl FnOnce(&Lifecycle, &mut Session) -> Result<T>) -> Result<T> {
+    fn sync<T>(
+        &self,
+        state: CommandState,
+        operation: impl FnOnce(&Lifecycle, &mut Session) -> Result<T>,
+    ) -> Result<T> {
+        let _permit = self.commands.begin(state)?;
         let _entered = self.runtime().enter();
         self.lifecycle.run(operation)
     }
 
-    /// Stop relays before taking final counters. Failed flushes retain directory ownership.
+    /// Drain accepted commands before stopping relays and flushing the final counters.
+    /// A failed flush keeps admission closed and retains directory ownership for a retry.
     pub fn shutdown(&self) -> Result<()> {
+        // A queued command still needs the session lock to run to completion.
+        self.commands.close();
         let state = &self.lifecycle;
         let mut session = state.session.lock();
         let Some(current) = session.as_mut() else {

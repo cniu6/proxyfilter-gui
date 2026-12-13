@@ -1,6 +1,6 @@
 //! On-demand TCP reachability only. Never send credentials, payload or proxy handshakes.
 
-use super::{lifecycle::listener, UnifiedCore};
+use super::{lifecycle::listener, CommandState, UnifiedCore};
 use anyhow::{ensure, Context, Result};
 use parking_lot::RwLock;
 use proxyfiter_core::AppConfig;
@@ -73,8 +73,16 @@ impl UnifiedCore {
 
     pub(super) fn launch_probe(&self, id: &str) -> Result<tokio::task::JoinHandle<()>> {
         let session = Arc::clone(&self.lifecycle.session);
-        let gate = self.lifecycle.session.lock();
+        let gate = self
+            .lifecycle
+            .session
+            .try_lock()
+            .context("应用忙，请稍后检测")?;
         ensure!(gate.as_ref().is_some_and(|s| !s.closing), "应用已关闭");
+        ensure!(
+            self.command_state() == CommandState::Idle,
+            "正在处理其他操作，请稍后检测"
+        );
         let cfg = self.config.read();
         let node = cfg
             .proxies

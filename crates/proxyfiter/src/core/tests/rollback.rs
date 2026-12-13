@@ -45,6 +45,18 @@ impl TrafficEngine for RejectActivation {
 
 #[test]
 fn activation_failure_restores_disk_without_poisoning_backup_or_active_snapshot() {
+    verify_rollback(|core, cfg| core.apply_config(cfg));
+}
+
+#[test]
+fn async_completion_reports_activation_failure_only_after_rollback() {
+    verify_rollback(|core, cfg| {
+        let task = core.try_submit(AppCommand::Apply(Box::new(cfg)), core.config_revision())?;
+        core.runtime().block_on(task)
+    });
+}
+
+fn verify_rollback(apply: impl Fn(&UnifiedCore, AppConfig) -> Result<u64>) {
     let primary = free_addr();
     let dir = profile(primary);
     let mut registry = EngineRegistry::empty();
@@ -63,7 +75,8 @@ fn activation_failure_restores_disk_without_poisoning_backup_or_active_snapshot(
         let mut cfg = core.config.read().clone();
         cfg.default_action = RuleAction::Direct;
         cfg.mixed_listen_addr = addr.to_string();
-        let error = core.apply_config(cfg).unwrap_err();
+        let error = apply(&core, cfg).unwrap_err();
+        assert_eq!(core.command_state(), CommandState::Idle);
         assert!(error.to_string().contains("activation failed"));
         assert_eq!(core.config.read().default_action, RuleAction::Block);
         assert_eq!(core.rule_engine.version(), version);
