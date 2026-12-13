@@ -1,14 +1,13 @@
 //! Serialize transitions and stage complete rule, DNS and protection snapshots together.
 
-use super::{CommandState, Lifecycle, Session, UnifiedCore};
+use super::{notices, CommandState, Lifecycle, Session, UnifiedCore};
+use crate::problem::Problem;
 use anyhow::{ensure, Context, Result};
 use proxyfiter_core::{AppConfig, EngineMode, ImplementationStage};
 use proxyfiter_engine::{EngineContext, EngineStatus, TrafficEngine};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-
-const CLOSED: &str = "应用已关闭";
 
 impl UnifiedCore {
     /// Apply a whole profile. A deliberate stop survives edits. Failed initial binds can
@@ -36,7 +35,7 @@ impl UnifiedCore {
         self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }
 
-    fn sync<T>(
+    pub(super) fn sync<T>(
         &self,
         state: CommandState,
         operation: impl FnOnce(&Lifecycle, &mut Session) -> Result<T>,
@@ -57,12 +56,13 @@ impl UnifiedCore {
             return Ok(());
         };
         let _entered = self.runtime().enter();
-        stop(&**state.active_engine.read())?;
+        stop(&**state.active_engine.read()).inspect_err(|error| notices::record(self.journal(), error))?;
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();
         self.sampler.abort();
         self.usage.flush(true)?;
+        self.journal().close();
         session.take();
         Ok(())
     }
@@ -74,8 +74,8 @@ impl Lifecycle {
         operation: impl FnOnce(&Self, &mut Session) -> Result<T>,
     ) -> Result<T> {
         let mut session = self.session.lock();
-        let active = session.as_mut().filter(|s| !s.closing).context(CLOSED)?;
-        operation(self, active)
+        let active = session.as_mut().filter(|s| !s.closing).context(notices::CLOSING)?;
+        operation(self, active).inspect_err(|error| notices::record(&self.journal, error))
     }
 
     pub(super) fn switch(&self, session: &Session, mode: EngineMode) -> Result<()> {
@@ -87,14 +87,14 @@ impl Lifecycle {
     }
 
     pub(super) fn commit(&self, session: &Session, mut cfg: AppConfig) -> Result<u64> {
-        cfg.validate()?;
+        cfg.validate().map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
         cfg.manual_pac_enabled &= cfg.active_engine == EngineMode::SystemProxyPac;
         let old = self.config.read().clone();
         let active = Arc::clone(&self.active_engine.read());
         let running = active.status() == EngineStatus::Running;
         // Validate the destination factory even when two modes share a socket. Only
         // the registered implementation can opt into an in-place mode transition.
-        let target = self.registry.try_create(cfg.active_engine)?;
+        let target = self.registry.try_create(cfg.active_engine).context(notices::ENGINE_UNKNOWN)?;
         check_engine(&*target, &cfg)?;
         let in_place = running
             && active.can_switch_in_place(cfg.active_engine)
@@ -109,7 +109,8 @@ impl Lifecycle {
         let reserve = !in_place && session.want_running;
         if reserve {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
-                return Err(cleanup(&*next, error).context("无法预留监听端口，已保留旧配置"));
+                let error = notices::classify(error, notices::RESERVE);
+                return Err(cleanup(&*next, error));
             }
         }
         // A prepared listener owns the port, but accepts no traffic before the durable write.
@@ -118,12 +119,8 @@ impl Lifecycle {
             hook();
         }
         if let Err(error) = self.persistence.save_config(&cfg) {
-            let error = if reserve {
-                cleanup(&*next, error)
-            } else {
-                error
-            };
-            return Err(error.context("配置保存失败，旧设置仍然生效"));
+            let error = error.context(notices::SAVE);
+            return Err(if reserve { cleanup(&*next, error) } else { error });
         }
         let activation = if in_place {
             active.replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
@@ -138,21 +135,24 @@ impl Lifecycle {
             Ok(())
         };
         if let Err(error) = activation {
+            let error = error.context(notices::ACTIVATE);
             let mut error = if reserve {
                 cleanup(&*next, error)
             } else {
                 error
             };
             if running && active.status() != EngineStatus::Running {
-                if let Err(restart) = start(&*active, self.rule_engine.0.load_full()) {
-                    error = error.context(format!("旧监听恢复失败，需重新启动：{restart:#}"));
+                if start(&*active, self.rule_engine.0.load_full()).is_err() {
+                    notices::record(&self.journal, &error);
+                    error = error.context(notices::RESTART);
                 }
             }
             // Never rotate a rejected candidate into the known-good recovery slot.
-            if let Err(rollback) = self.persistence.rollback_config(&old) {
-                error = error.context(format!("磁盘回滚失败，请检查备份：{rollback:#}"));
+            if self.persistence.rollback_config(&old).is_err() {
+                notices::record(&self.journal, &error);
+                error = error.context(notices::ROLLBACK);
             }
-            *self.engine_error.write() = Some(format!("配置激活失败：{error:#}"));
+            *self.engine_error.write() = Some(Problem::from_error(&error));
             return Err(error);
         }
         let version = candidate.rules.version();
@@ -182,10 +182,9 @@ impl Lifecycle {
             engine
                 .prepare(Arc::clone(&ctx))
                 .and_then(|()| start(&**engine, ctx))
-                .map_err(|error| cleanup(&**engine, error))
-                .context("启动监听失败")
+                .map_err(|error| cleanup(&**engine, error.context(notices::START)))
         })();
-        *self.engine_error.write() = result.as_ref().err().map(|e| format!("{e:#}"));
+        *self.engine_error.write() = result.as_ref().err().map(Problem::from_error);
         result
     }
 
@@ -198,16 +197,15 @@ impl Lifecycle {
 }
 
 fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
-    ensure!(engine.mode() == cfg.active_engine, "引擎注册信息不匹配");
+    ensure!(engine.mode() == cfg.active_engine, notices::ENGINE_UNKNOWN);
     if cfg.active_engine == EngineMode::SystemProxyPac {
-        ensure!(cfg.manual_pac_enabled,
-            "未确认手动 PAC，不会启动。请在界面选择启用手动 PAC，或在配置中明确设置 manual_pac_enabled = true。");
+        ensure!(cfg.manual_pac_enabled, notices::NO_PAC);
         // Use the same address validation as the PAC responder and clipboard action.
-        proxyfiter_core::pac::local_pac(&cfg.mixed_listen_addr)?;
+        proxyfiter_core::pac::local_pac(&cfg.mixed_listen_addr).context(notices::PAC_INVALID)?;
     }
     ensure!(
         engine.stage() == ImplementationStage::Real,
-        "此引擎尚未实装，不能启用"
+        notices::UNSUPPORTED
     );
     Ok(())
 }
@@ -216,15 +214,15 @@ fn start(engine: &dyn TrafficEngine, ctx: Arc<EngineContext>) -> Result<()> {
     engine.start(ctx)?;
     ensure!(
         engine.status() == EngineStatus::Running,
-        "引擎未进入运行状态"
+        notices::START
     );
     Ok(())
 }
 
 fn stop(engine: &dyn TrafficEngine) -> Result<()> {
     if engine.status() != EngineStatus::Stopped {
-        engine.stop()?;
-        ensure!(engine.status() == EngineStatus::Stopped, "引擎未完全停止");
+        engine.stop().context(notices::STOP)?;
+        ensure!(engine.status() == EngineStatus::Stopped, notices::STOP);
     }
     Ok(())
 }
@@ -233,13 +231,11 @@ fn cleanup(engine: &dyn TrafficEngine, error: anyhow::Error) -> anyhow::Error {
     // Even a stopped engine may own a prepared, inactive socket.
     match engine.stop() {
         Ok(()) => error,
-        Err(e) => error.context(format!("释放候选监听失败：{e:#}")),
+        Err(_) => error.context(notices::CLEANUP),
     }
 }
 
 pub(super) fn listener(cfg: &AppConfig) -> Result<SocketAddr> {
-    Ok(cfg
-        .mixed_listen_addr
-        .replacen("localhost:", "127.0.0.1:", 1)
-        .parse()?)
+    cfg.mixed_listen_addr.replacen("localhost:", "127.0.0.1:", 1)
+        .parse().context(notices::CONFIG_INVALID)
 }

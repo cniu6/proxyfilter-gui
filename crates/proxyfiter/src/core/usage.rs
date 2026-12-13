@@ -1,5 +1,6 @@
 //! One sampler, one serialized writer. Neither owns the runtime or controller.
-use super::UnifiedCore;
+use super::{notices, UnifiedCore};
+use crate::{journal::Journal, problem::Problem};
 use anyhow::{Context, Result};
 use parking_lot::{Mutex, RwLock};
 use proxyfiter_core::{PersistenceStore, TelemetryStore, UsageLedger};
@@ -17,7 +18,8 @@ pub(super) struct Usage {
     persistence: Arc<PersistenceStore>,
     telemetry: Arc<TelemetryStore>,
     checkpoint: Mutex<Checkpoint>,
-    error: RwLock<Option<String>>,
+    journal: Arc<Journal>,
+    error: RwLock<Option<Problem>>,
 }
 
 struct Checkpoint {
@@ -26,13 +28,14 @@ struct Checkpoint {
 }
 
 impl Usage {
-    pub(super) fn new(persistence: Arc<PersistenceStore>, telemetry: Arc<TelemetryStore>) -> Self {
+    pub(super) fn new(persistence: Arc<PersistenceStore>, telemetry: Arc<TelemetryStore>, journal: Arc<Journal>) -> Self {
         // Compare to the restored in-memory representation, not its older disk schema.
         // A failed or idle session must never migrate or rotate the user's ledger.
         let previous = telemetry.usage_ledger();
         Self {
             persistence,
             telemetry,
+            journal,
             checkpoint: Mutex::new(Checkpoint {
                 previous,
                 closed: false,
@@ -41,8 +44,8 @@ impl Usage {
         }
     }
 
-    pub(super) fn error(&self) -> Option<String> {
-        self.error.read().clone()
+    pub(super) fn error(&self) -> Option<Problem> {
+        *self.error.read()
     }
 
     pub(super) fn start(self: &Arc<Self>, runtime: &Runtime) -> JoinHandle<()> {
@@ -63,13 +66,10 @@ impl Usage {
                 if now.duration_since(saved) >= FLUSH {
                     saved = now;
                     let writer = Arc::clone(&usage);
-                    match tokio::task::spawn_blocking(move || writer.flush(false)).await {
-                        Ok(Ok(())) => (),
-                        Ok(Err(error)) => tracing::error!(%error, "写入用量失败"),
-                        Err(error) => {
-                            *usage.error.write() = Some(format!("用量写入线程失败：{error}"));
-                            tracing::error!(%error, "用量写入线程失败");
-                        }
+                    // flush records storage failures before releasing the checkpoint lock.
+                    if tokio::task::spawn_blocking(move || writer.flush(false)).await.is_err() {
+                        *usage.error.write() = Some(notices::LEDGER_JOB);
+                        usage.journal.record(notices::LEDGER_JOB.code());
                     }
                 }
             }
@@ -88,9 +88,10 @@ impl Usage {
             if let Err(error) = self
                 .persistence
                 .save_ledger(&current)
-                .context("累计用量保存失败")
+                .context(notices::LEDGER_WRITE)
             {
-                *self.error.write() = Some(format!("{error:#}"));
+                *self.error.write() = Some(notices::LEDGER_WRITE);
+                self.journal.record(notices::LEDGER_WRITE.code());
                 return Err(error);
             }
             checkpoint.previous = current;

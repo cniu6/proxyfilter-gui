@@ -4,17 +4,21 @@ pub(crate) mod cli;
 mod commands;
 mod exit;
 mod lifecycle;
+mod notices;
 mod policy;
+mod preferences;
 mod probes;
 #[cfg(test)]
 mod tests;
 mod usage;
 
+use crate::{journal::Journal, problem::Problem};
 use anyhow::{Context, Result};
 use commands::Commands;
 pub use commands::{AppCommand, CommandState};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use policy::LiveRules;
+use preferences::LocalSettings;
 use probes::Probes;
 use proxyfiter_core::{AppConfig, FakeIpPool, PersistenceStore, TelemetryStore};
 use proxyfiter_engine::{
@@ -58,7 +62,8 @@ struct Lifecycle {
     registry: EngineRegistry,
     persistence: Arc<PersistenceStore>,
     session: Arc<Mutex<Option<Session>>>,
-    engine_error: RwLock<Option<String>>,
+    engine_error: RwLock<Option<Problem>>,
+    journal: Arc<Journal>,
     probes: Arc<Probes>,
     #[cfg(test)]
     before_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
@@ -76,7 +81,8 @@ pub struct UnifiedCore {
     pub platform: Arc<dyn PlatformHooks>,
     lifecycle: Arc<Lifecycle>,
     commands: Arc<Commands>,
-    recovery: Vec<String>,
+    recovery: Vec<Problem>,
+    settings: LocalSettings,
     usage: Arc<Usage>,
     sampler: tokio::task::JoinHandle<()>,
     runtime: Option<Runtime>,
@@ -89,39 +95,67 @@ impl UnifiedCore {
     }
 
     fn boot_with(data_dir: PathBuf, registry: EngineRegistry) -> Result<Arc<Self>> {
-        let lock = lock_directory(&data_dir).context("无法锁定数据目录，请检查写权限或其他实例")?;
+        Self::initialize(data_dir, registry, false)
+    }
+
+    /// Only the executable installs process-wide locale, tracing and panic handling.
+    pub(crate) fn boot_process(data_dir: PathBuf) -> Result<Arc<Self>> {
+        Self::initialize(data_dir, EngineRegistry::with_defaults(), true)
+    }
+
+    fn initialize(data_dir: PathBuf, registry: EngineRegistry, process: bool) -> Result<Arc<Self>> {
+        let lock = lock_directory(&data_dir).context(notices::DATA_LOCK)?;
         let persistence = Arc::new(PersistenceStore::new(&data_dir));
+        let settings = LocalSettings::load(&persistence);
+        let prefs = settings.value();
+        let journal = Arc::new(Journal::open(&data_dir, prefs.retention_days));
+        if process {
+            crate::i18n::activate(prefs.language);
+            notices::install(&journal);
+        }
+        if let Some(warning) = settings.warning() {
+            journal.record(warning.code());
+        }
+        // Keep the directory lock until startup errors have reached the writer.
+        let load = || -> Result<_> {
         let (mut cfg, config_warning) = persistence
             .load_config_with_warning()
-            .context("读取配置失败")?;
-        cfg.validate().context("配置无效")?;
+            .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
+        cfg.validate().map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
         // A backup might predate a user revoking PAC. Preserve it on disk, but
         // require explicit confirmation before opening the URL on recovery.
         cfg.manual_pac_enabled &= config_warning.is_none()
             && cfg.active_engine == proxyfiter_core::EngineMode::SystemProxyPac;
         let (ledger, usage_warning) = persistence
             .load_ledger_with_warning()
-            .context("读取用量账本失败")?;
-        if config_warning.is_none() && !data_dir.join("config.toml").try_exists()? {
-            persistence.save_config(&cfg).context("创建默认配置失败")?;
+            .context(notices::LEDGER_READ)?;
+        if config_warning.is_none() && !data_dir.join("config.toml").try_exists().context(notices::CONFIG_READ)? {
+            persistence.save_config(&cfg).context(notices::CONFIG_CREATE)?;
         }
-        let recovery: Vec<_> = config_warning.into_iter().chain(usage_warning).collect();
+        let recovery: Vec<_> = config_warning.map(|_| notices::CONFIG_RESTORED).into_iter()
+            .chain(usage_warning.map(|_| notices::LEDGER_RESTORED)).collect();
         for warning in &recovery {
-            tracing::warn!(%warning, "已从备份恢复");
+            journal.record(warning.code());
         }
-        let engine = registry.try_create(cfg.active_engine)?;
+        let engine = registry.try_create(cfg.active_engine).context(notices::ENGINE_UNKNOWN)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .max_blocking_threads(MAX_BLOCKING_THREADS)
             .thread_name("proxyfiter-net")
             .enable_all()
-            .build()?;
+            .build().context(notices::RUNTIME_START)?;
+        Ok((cfg, ledger, recovery, engine, runtime))
+        };
+        let (cfg, ledger, recovery, engine, runtime) = load().inspect_err(|error| {
+            notices::record(&journal, error);
+            journal.close();
+        })?;
         let telemetry = Arc::new(TelemetryStore::new());
         telemetry.restore_ledger(&ledger);
         telemetry.set_process_rss_kb(current_process_rss_kb());
         let loop_guard = Arc::new(LoopGuard::new());
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
-        let usage = Arc::new(Usage::new(Arc::clone(&persistence), Arc::clone(&telemetry)));
+        let usage = Arc::new(Usage::new(Arc::clone(&persistence), Arc::clone(&telemetry), Arc::clone(&journal)));
         let sampler = usage.start(&runtime);
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
@@ -136,6 +170,7 @@ impl UnifiedCore {
                 closing: false,
             }))),
             engine_error: RwLock::new(None),
+            journal,
             probes: Arc::new(Probes::default()),
             #[cfg(test)]
             before_save: Mutex::new(None),
@@ -151,13 +186,13 @@ impl UnifiedCore {
             lifecycle,
             commands: Arc::new(Commands::default()),
             recovery,
+            settings,
             usage,
             sampler,
             runtime: Some(runtime),
         });
-        if let Err(error) = core.start_engine() {
-            tracing::warn!(%error, "未能启动监听");
-        }
+        // A recoverable bind error is retained as a localized diagnostic by start_engine.
+        let _ = core.start_engine();
         Ok(core)
     }
 
@@ -186,13 +221,6 @@ impl UnifiedCore {
         self.lifecycle.active_engine.read().status()
     }
 
-    /// Recovery notices and outstanding engine or journal errors for the desktop.
-    pub fn diagnostic(&self) -> Option<String> {
-        let mut messages = self.recovery.clone();
-        messages.extend(self.lifecycle.engine_error.read().clone());
-        messages.extend(self.usage.error());
-        (!messages.is_empty()).then(|| messages.join(" · "))
-    }
 }
 
 fn lock_directory(dir: &Path) -> Result<File> {
@@ -209,8 +237,9 @@ fn lock_directory(dir: &Path) -> Result<File> {
 
 impl Drop for UnifiedCore {
     fn drop(&mut self) {
-        if let Err(error) = self.shutdown() {
-            tracing::error!(%error, "关闭应用失败");
+        if self.shutdown().is_err() {
+            // Last-owner cleanup has no caller left to retry. Close while still locked.
+            self.journal().close();
         }
         // A detached resolver may still be blocked in the OS. It owns no profile or writer.
         if let Some(runtime) = self.runtime.take() {

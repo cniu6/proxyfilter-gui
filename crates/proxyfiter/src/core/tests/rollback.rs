@@ -77,7 +77,9 @@ fn verify_rollback(apply: impl Fn(&UnifiedCore, AppConfig) -> Result<u64>) {
         cfg.mixed_listen_addr = addr.to_string();
         let error = apply(&core, cfg).unwrap_err();
         assert_eq!(core.command_state(), CommandState::Idle);
-        assert!(error.to_string().contains("activation failed"));
+        assert_eq!(Problem::from_error(&error).code(), "PF1018");
+        assert!(error.root_cause().to_string().contains("activation failed"));
+        assert!(!core.diagnostic().unwrap().contains("activation failed"));
         assert_eq!(core.config.read().default_action, RuleAction::Block);
         assert_eq!(core.rule_engine.version(), version);
         assert_eq!(core.config_revision(), revision);

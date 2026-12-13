@@ -1,16 +1,25 @@
-//! Argument parsing happens before storage, network or desktop initialization.
+//! Only an unambiguous, explicitly named directory may influence help and error language.
 
+use crate::{i18n::cli as tr, problem::Problem};
 use anyhow::{bail, ensure, Context, Result};
+use proxyfiter_core::{Language, PersistenceStore};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub(crate) const HELP: &str = "ProxyFiterGUI\n\
-    proxyfiter [--data-dir DIR] [--headless [--run-for SECONDS]]\n\
-    --data-dir DIR      指定独立的配置与用量目录\n\
-    --headless          无窗口运行，按 Ctrl+C 停止（需要控制台）\n\
-    --run-for SECONDS   无窗口运行 1 至 86400 秒后保存用量并退出\n\
-    -h, --help          显示帮助，不启动引擎";
+const NEED_DIR: Problem = Problem::new(tr::missing_dir, "PF1102");
+
+/// Read only preferences. No default location, lock, journal or profile is opened here.
+pub(crate) fn explicit_language(args: &[OsString]) -> Option<Language> {
+    let mut flags = args.iter().enumerate().filter(|(_, flag)| *flag == "--data-dir");
+    let (index, _) = flags.next()?;
+    let path = args.get(index + 1)?;
+    if flags.next().is_some() || path.is_empty() || path.to_string_lossy().starts_with('-') {
+        return None;
+    }
+    let (prefs, _) = PersistenceStore::new(path).load_preferences_with_warning().ok()?;
+    Some(prefs.language)
+}
 
 /// Parsed options; a build without desktop support always runs headlessly.
 pub(crate) struct Options {
@@ -31,29 +40,29 @@ impl Options {
                 Some("-h" | "--help") => return Ok(None),
                 Some("--headless") => headless = true,
                 Some("--data-dir") => {
-                    ensure!(data_dir.is_none(), "不能重复指定 --data-dir");
-                    let path = args.next().context("--data-dir 后需要指定目录")?;
+                    ensure!(data_dir.is_none(), Problem::new(tr::duplicate_dir, "PF1101"));
+                    let path = args.next().context(NEED_DIR)?;
                     ensure!(
                         !path.is_empty() && !path.to_string_lossy().starts_with('-'),
-                        "--data-dir 后需要指定目录"
+                        NEED_DIR
                     );
                     data_dir = Some(PathBuf::from(path));
                 }
                 Some("--run-for") => {
-                    ensure!(run_for.is_none(), "不能重复指定 --run-for");
+                    ensure!(run_for.is_none(), Problem::new(tr::duplicate_duration, "PF1103"));
                     let secs = args
                         .next()
                         .and_then(|n| n.to_str()?.parse::<u64>().ok())
                         .filter(|n| (1..=86_400).contains(n))
-                        .context("--run-for 需要 1 至 86400 之间的整数秒数")?;
+                        .context(Problem::new(tr::invalid_duration, "PF1104"))?;
                     run_for = Some(Duration::from_secs(secs));
                 }
-                _ => bail!("未知参数，请用 --help 查看支持的选项。"),
+                _ => bail!(Problem::new(tr::unknown_option, "PF1105")),
             }
         }
         ensure!(
             headless || run_for.is_none(),
-            "--run-for 仅适用于 --headless 模式"
+            Problem::new(tr::headless_required, "PF1106")
         );
         Ok(Some(Self {
             data_dir: data_dir.unwrap_or_else(default_data_dir),
@@ -87,6 +96,33 @@ mod tests {
         assert_eq!(opts.data_dir, PathBuf::from("代理 1"));
         assert_eq!(opts.run_for, Some(Duration::from_secs(2)));
         assert!(parse(&["--help"]).unwrap().is_none());
+    }
+
+    #[test]
+    fn help_and_argument_errors_use_only_an_explicit_read_only_preference() {
+        use crate::i18n::{self, Locale};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        let mut args = vec![OsString::from("--help"), OsString::from("--data-dir"), dir.path().into()];
+        assert_eq!(explicit_language(&args), Some(Language::System));
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        std::fs::write(&path, "language = 'en'").unwrap();
+        assert_eq!(explicit_language(&args), Some(Language::En));
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+        args.push("--data-dir".into());
+        assert_eq!(explicit_language(&args), None);
+        let error = parse(&["--private-token"]).err().unwrap();
+        let issue = Problem::from_error(&error);
+        assert_eq!(issue.code(), "PF1105");
+        assert!(!issue.text().contains("private-token"));
+        i18n::with_locale(Locale::En, || {
+            assert!(issue.text().contains("Unknown option"));
+            assert!(tr::help().contains("without a window"));
+        });
+        i18n::with_locale(Locale::Zh, || {
+            assert!(issue.text().contains("未知参数"));
+            assert!(tr::help().contains("无窗口运行"));
+        });
     }
 
     #[test]

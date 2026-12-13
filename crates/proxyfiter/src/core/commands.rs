@@ -1,6 +1,6 @@
 //! Admission is independent of the session lock, disk access and listener shutdown.
 
-use super::{Lifecycle, UnifiedCore};
+use super::{notices, Lifecycle, UnifiedCore};
 use anyhow::{anyhow, ensure, Context, Result};
 use arc_swap::ArcSwap;
 use parking_lot::{Condvar, Mutex};
@@ -8,8 +8,6 @@ use proxyfiter_core::{AppConfig, EngineMode};
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-
-const BUSY: &str = "已有操作正在处理，请稍后重试";
 
 /// A whole profile or an explicit lifecycle action. PAC selection requires user consent.
 pub enum AppCommand {
@@ -45,7 +43,7 @@ impl AppCommand {
             // Check inside the same critical section as the operation, before any side effect.
             ensure!(
                 state.revision.load(Ordering::Acquire) == expected,
-                "配置已变更，请重新核对后再提交"
+                notices::STALE
             );
             match self {
                 Self::Apply(cfg) => {
@@ -79,9 +77,9 @@ impl Default for Commands {
 
 impl Commands {
     pub(super) fn begin(self: &Arc<Self>, state: CommandState) -> Result<Permit> {
-        let mut active = self.active.try_lock().context(BUSY)?;
-        ensure!(**self.state.load() != CommandState::Closing, "应用正在关闭");
-        ensure!(!*active, BUSY);
+        let mut active = self.active.try_lock().context(notices::BUSY)?;
+        ensure!(**self.state.load() != CommandState::Closing, notices::CLOSING);
+        ensure!(!*active, notices::BUSY);
         *active = true;
         self.state.store(Arc::new(state));
         Ok(Permit(Arc::clone(self)))
@@ -137,15 +135,20 @@ impl UnifiedCore {
         command: AppCommand,
         expected_config_revision: u64,
     ) -> Result<impl Future<Output = Result<u64>> + Send + 'static> {
-        let permit = self.commands.begin(command.state())?;
+        let permit = self.commands.begin(command.state()).inspect_err(|e| notices::record(self.journal(), e))?;
         let lifecycle = Arc::clone(&self.lifecycle);
+        let journal = Arc::downgrade(self.journal());
         let task = self.runtime().spawn_blocking(move || {
             let _permit = permit;
             command.execute(&lifecycle, expected_config_revision)
         });
         Ok(async move {
-            task.await
-                .map_err(|_| anyhow!("后台操作意外中止，请检查监听和配置状态"))?
+            task.await.map_err(|_| {
+                if let Some(writer) = journal.upgrade() {
+                    writer.record(notices::TASK_STOPPED.code());
+                }
+                anyhow!(notices::TASK_STOPPED)
+            })?
         })
     }
 }
