@@ -111,6 +111,7 @@ mod tests {
             let text = preview("", "::1", "443", TransportProtocol::Tcp, |_| MatchOutcome {
                 rule_id: "fixture".into(),
                 rule_name: name.into(),
+                rule_source: proxyfiter_core::RuleSource::User,
                 action: RuleAction::DirectNic(id),
                 preferred_engine: None,
                 eval_ns: 0,

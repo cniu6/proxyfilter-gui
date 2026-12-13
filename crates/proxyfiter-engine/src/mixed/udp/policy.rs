@@ -8,7 +8,7 @@ use crate::EngineContext;
 use proxyfiter_core::{
     AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord, ConnectionState,
     DnsAndLeakConfig, FakeIpPool, FlowQuery, Ipv6LeakPolicy, MatchOutcome, ProxyNode,
-    ProxyProtocol, QuicFallbackPolicy, RuleAction, TransportProtocol, UdpPolicy,
+    ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol, UdpPolicy,
 };
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -78,6 +78,7 @@ impl Policy {
             dst_ip: ip,
             dst_port: target.port,
             rule_name: String::new(),
+            rule_source: RuleSource::User,
             action_label: String::new(),
             engine_used: session.published.mode,
             nic_name: String::new(),
@@ -93,20 +94,13 @@ impl Policy {
         &self,
         session: &Session,
         target: &Target,
-        reason: &str,
+        (source, reason): (RuleSource, &str),
         eval_ns: u64,
         action: &RuleAction,
     ) {
         let mut record = self.record(session, target);
-        record.rule_name = match reason {
-            "self-listen-port-loop" => "UDP 本机端口环回",
-            "upstream-socket-loop" => "UDP 上游环回",
-            "dns-type-blocked" => "DNS 查询类型被阻止",
-            "invalid-dns-question" => "DNS 查询无效",
-            "dns-question-loop" => "DNS 重复查询",
-            _ => reason,
-        }
-        .to_owned();
+        record.rule_source = source;
+        record.rule_name = reason.to_owned();
         record.action_label = RuleAction::Block.summary();
         // A direct destination denied by UDP, DNS or loop policy must follow
         // the same privacy setting as an established or failed direct flow.
@@ -193,6 +187,18 @@ impl Session {
     }
 }
 
+// Only guard codes enter this mapping, never a user-supplied rule name.
+pub(super) fn guard_reason(code: &'static str) -> (RuleSource, &'static str) {
+    match code {
+        "self-listen-port-loop" => (RuleSource::UdpListenerLoop, "UDP 本机端口环回"),
+        "upstream-socket-loop" => (RuleSource::UdpUpstreamLoop, "UDP 上游环回"),
+        "dns-type-blocked" => (RuleSource::DnsTypeBlocked, "DNS 查询类型被阻止"),
+        "invalid-dns-question" => (RuleSource::InvalidDnsQuestion, "DNS 查询无效"),
+        "dns-question-loop" => (RuleSource::DnsQuestionLoop, "DNS 重复查询"),
+        _ => (RuleSource::UdpGuard, code),
+    }
+}
+
 pub(super) struct Route {
     pub outcome: MatchOutcome,
     pub node: Option<ProxyNode>,
@@ -211,30 +217,35 @@ impl Route {
             dst_port: target.port,
             protocol: TransportProtocol::Udp,
         });
-        let blocked = |reason: &str| {
+        let blocked = |reason: (RuleSource, &str)| {
             policy.block(session, target, reason, outcome.eval_ns, &outcome.action);
             None
         };
         if let Some(reason) = session.loop_check(&target.host, target.port) {
-            return blocked(reason);
+            return blocked(guard_reason(reason));
         }
         if ip.is_some_and(|ip| policy.invalid_address(ip)) {
-            return blocked("UDP 目标不符合单播地址策略");
+            return blocked((RuleSource::UdpNonUnicast, "UDP 目标不符合单播地址策略"));
         }
         let node = match &outcome.action {
-            RuleAction::Block => return blocked(&outcome.rule_name),
-            RuleAction::AdaptiveGroup { .. } => return blocked("UDP 分组未选出节点"),
+            RuleAction::Block => return blocked((outcome.rule_source, &outcome.rule_name)),
+            RuleAction::AdaptiveGroup { .. } => {
+                return blocked((RuleSource::UdpNoCandidate, "UDP 分组未选出节点"))
+            }
             RuleAction::Direct | RuleAction::DirectNic(_) => None,
             RuleAction::Proxy(id) => {
                 let Some(node) = policy.rules.lookup_proxy(id) else {
-                    return blocked("UDP 代理节点不存在");
+                    return blocked((RuleSource::UdpMissingProxy, "UDP 代理节点不存在"));
                 };
                 if node.protocol != ProxyProtocol::Socks5
                     || !node.supports_udp
                     || node.username.is_some()
                     || node.password.is_some()
                 {
-                    return blocked("UDP 仅支持已启用 UDP 的无认证 SOCKS5 节点");
+                    return blocked((
+                        RuleSource::UdpUnsupportedProxy,
+                        "UDP 仅支持已启用 UDP 的无认证 SOCKS5 节点",
+                    ));
                 }
                 if let Some(reason) = session.loop_check(&node.host, node.port).or_else(|| {
                     session.published.ctx.loop_guard.check_upstream_loop(
@@ -244,19 +255,20 @@ impl Route {
                         node.port,
                     )
                 }) {
-                    return blocked(reason);
+                    return blocked(guard_reason(reason));
                 }
                 Some(node)
             }
         };
         if policy.rejects(target.port, node.is_some()) {
-            return blocked("UDP / QUIC 策略限制");
+            return blocked((RuleSource::UdpPolicy, "UDP / QUIC 策略限制"));
         }
         if let Some(reason) = policy.dns_check(session, packet, node.is_some()) {
-            return blocked(reason);
+            return blocked(guard_reason(reason));
         }
         let mut record = policy.record(session, target);
         record.rule_name.clone_from(&outcome.rule_name);
+        record.rule_source = outcome.rule_source;
         record.action_label = outcome.action.summary();
         record.nic_name = match &outcome.action {
             RuleAction::DirectNic(id) => id.clone(),

@@ -158,7 +158,13 @@ impl Session {
         let mut flow = if let Some(index) = flows.iter().position(|f| f.target == *target) {
             let cached = &flows[index];
             if let Some(reason) = policy.dns_check(self, &frame, cached.proxied()) {
-                policy.block(self, target, reason, 0, &cached.action);
+                policy.block(
+                    self,
+                    target,
+                    policy::guard_reason(reason),
+                    0,
+                    &cached.action,
+                );
                 return Ok(false);
             }
             flows.swap_remove(index)
@@ -170,7 +176,7 @@ impl Session {
                 policy.block(
                     self,
                     target,
-                    "UDP 目标数达到上限",
+                    (proxyfiter_core::RuleSource::UdpLimit, "UDP 目标数达到上限"),
                     route.outcome.eval_ns,
                     &route.outcome.action,
                 );

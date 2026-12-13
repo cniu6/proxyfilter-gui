@@ -19,6 +19,7 @@ fn row() -> ConnectionRecord {
         dst_ip: None,
         dst_port: 443,
         rule_name: "test".into(),
+        rule_source: crate::RuleSource::User,
         action_label: "test".into(),
         engine_used: EngineMode::MixedInbound,
         nic_name: String::new(),
@@ -230,4 +231,18 @@ fn clear_while_live_keeps_future_bytes_and_lifecycle() {
     assert_eq!(after.per_proxy_bytes["node"], 3);
     store.clear_all();
     assert!(store.snapshot(10).app_summaries.is_empty());
+}
+
+#[test]
+fn old_rule_names_remain_literal_and_new_sources_round_trip() {
+    let mut event = row();
+    event.rule_name = "默认兜底策略".into();
+    event.rule_source = crate::RuleSource::Default;
+    let mut json = serde_json::to_value(event).unwrap();
+    let current: ConnectionRecord = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(current.rule_source, crate::RuleSource::Default);
+    json.as_object_mut().unwrap().remove("rule_source");
+    let old: ConnectionRecord = serde_json::from_value(json).unwrap();
+    assert_eq!(old.rule_source, crate::RuleSource::User);
+    assert_eq!(old.rule_name, current.rule_name);
 }

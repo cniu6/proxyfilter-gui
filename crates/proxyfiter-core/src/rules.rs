@@ -6,7 +6,7 @@ mod policy;
 #[cfg(test)]
 mod tests;
 
-use crate::model::{EngineMode, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
+use crate::model::{EngineMode, ProxyNode, RoutingRule, RuleAction, RuleSource, TransportProtocol};
 use anyhow::Result;
 use arc_swap::ArcSwap;
 use index::RuleIndex;
@@ -34,6 +34,7 @@ pub struct FlowQuery<'a> {
 pub struct MatchOutcome {
     pub rule_id: String,
     pub rule_name: String,
+    pub rule_source: RuleSource,
     pub action: RuleAction,
     pub preferred_engine: Option<EngineMode>,
     pub eval_ns: u64,
@@ -127,7 +128,7 @@ impl CompiledRuleSnapshot {
 
     fn decide(&self, query: &FlowQuery<'_>, count: bool) -> MatchOutcome {
         let start = Instant::now();
-        let (id, name, action, preferred_engine) = if let Some(rule) =
+        let (id, name, rule_source, action, preferred_engine) = if let Some(rule) =
             self.index.winner(&self.rules, query)
         {
             if count {
@@ -137,6 +138,7 @@ impl CompiledRuleSnapshot {
             (
                 rule.id.as_str(),
                 rule.name.as_str(),
+                RuleSource::User,
                 &rule.action,
                 rule.preferred_engine,
             )
@@ -144,15 +146,23 @@ impl CompiledRuleSnapshot {
             (
                 "invalid",
                 "规则配置无效，已阻断",
+                RuleSource::Invalid,
                 &self.default_action,
                 None,
             )
         } else {
-            ("default", "默认兜底策略", &self.default_action, None)
+            (
+                "default",
+                "默认兜底策略",
+                RuleSource::Default,
+                &self.default_action,
+                None,
+            )
         };
         MatchOutcome {
             rule_id: id.to_owned(),
             rule_name: name.to_owned(),
+            rule_source,
             action: policy::resolve(action, query.protocol, &self.proxies),
             preferred_engine,
             eval_ns: start.elapsed().as_nanos() as u64,

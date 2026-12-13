@@ -241,6 +241,29 @@ impl ImplementationStage {
     }
 }
 
+/// Origin of a rule label. Older records keep their literal text: a user can
+/// legitimately choose the same name or ID as a built-in routing decision.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuleSource {
+    #[default]
+    User,
+    Default,
+    Invalid,
+    UdpListenerLoop,
+    UdpUpstreamLoop,
+    DnsTypeBlocked,
+    InvalidDnsQuestion,
+    DnsQuestionLoop,
+    UdpNonUnicast,
+    UdpNoCandidate,
+    UdpMissingProxy,
+    UdpUnsupportedProxy,
+    UdpPolicy,
+    UdpLimit,
+    UdpGuard,
+}
+
+/// A bounded connection event. `rule_name` retains its original text for logs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectionRecord {
     pub id: u64,
@@ -255,6 +278,8 @@ pub struct ConnectionRecord {
     pub dst_ip: Option<IpAddr>,
     pub dst_port: u16,
     pub rule_name: String,
+    #[serde(default)]
+    pub rule_source: RuleSource,
     pub action_label: String,
     pub engine_used: EngineMode,
     pub nic_name: String,

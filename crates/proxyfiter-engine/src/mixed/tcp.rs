@@ -64,6 +64,7 @@ impl Session {
             dst_ip,
             dst_port: target.port,
             rule_name: outcome.rule_name,
+            rule_source: outcome.rule_source,
             action_label: outcome.action.summary(),
             engine_used: self.mode,
             nic_name: nic.unwrap_or_else(|| "System".into()),

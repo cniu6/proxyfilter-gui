@@ -18,6 +18,7 @@ fn row(id: u64) -> ConnectionRecord {
         dst_ip: None,
         dst_port: 443,
         rule_name: "<未知进程>".into(),
+        rule_source: proxyfiter_core::RuleSource::User,
         action_label: "阻断".into(),
         engine_used: EngineMode::MixedInbound,
         nic_name: "private/adapter".into(),
