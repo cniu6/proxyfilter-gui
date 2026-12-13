@@ -1,6 +1,7 @@
 //! A routing subset with no DNS, TUN, listener policy, remote providers or groups.
 mod selectors;
 use super::{node, rule, AppConfig, ProxyProtocol, RoutingRule, RuleAction};
+use crate::issue::{Issue, Position};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -37,14 +38,14 @@ fn check_name(name: &str, seen: &mut HashSet<String>) -> Result<()> {
             && name.trim() == name
             && !name.contains([',', '&', '*', '!'])
             && !name.chars().any(char::is_control),
-        "Clash 节点名为空或含特殊字符"
+        Issue::ClashName
     );
     ensure!(
         !matches!(
             upper.as_str(),
             "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS" | "GLOBAL" | "COMPATIBLE" | "MATCH"
         ) && seen.insert(upper),
-        "Clash 节点名重复或使用保留字"
+        Issue::ClashReserved
     );
     Ok(())
 }
@@ -54,9 +55,7 @@ fn resolve(target: &str, ids: &HashMap<String, String>) -> Result<RuleAction> {
         "DIRECT" => Ok(RuleAction::Direct),
         "REJECT" => Ok(RuleAction::Block),
         _ => Ok(RuleAction::Proxy(
-            ids.get(target)
-                .context("Clash 规则引用未知节点或策略组")?
-                .clone(),
+            ids.get(target).context(Issue::ClashReference)?.clone(),
         )),
     }
 }
@@ -64,19 +63,15 @@ fn resolve(target: &str, ids: &HashMap<String, String>) -> Result<RuleAction> {
 pub(super) fn parse(raw: &str, cfg: &mut AppConfig) -> Result<RuleAction> {
     // A routing document needs neither YAML aliases nor tags. Forbid their
     // indicators before deserialization to bound expansion of untrusted input.
-    ensure!(
-        !raw.contains(['&', '*', '!']),
-        "Clash 子集不接受 YAML 锚点、别名、标签或通配符"
-    );
-    let profile: Routing = serde_yaml_ng::from_str(raw)
-        .map_err(|_| anyhow!("Clash YAML 格式有误或含不支持的字段，仅支持无认证节点和规则列表"))?;
+    ensure!(!raw.contains(['&', '*', '!']), Issue::ClashSyntax);
+    let profile: Routing = serde_yaml_ng::from_str(raw).map_err(|_| anyhow!(Issue::ClashFormat))?;
     ensure!(
         !profile.allow_lan
             && profile
                 .mode
                 .as_deref()
                 .is_none_or(|m| m.eq_ignore_ascii_case("rule")),
-        "仅支持本机 Clash rule 模式"
+        Issue::ClashMode
     );
     let mut ids = HashMap::new();
     let mut seen = HashSet::new();
@@ -85,7 +80,7 @@ pub(super) fn parse(raw: &str, cfg: &mut AppConfig) -> Result<RuleAction> {
         let protocol = match p.protocol.as_str() {
             "http" => ProxyProtocol::Http,
             "socks5" => ProxyProtocol::Socks5,
-            _ => bail!("仅支持无认证的 Clash socks5 和 http 节点"),
+            _ => bail!(Issue::ClashProtocol),
         };
         let id = format!("clash-proxy-{}", ids.len() + 1);
         ids.insert(p.name.clone(), id.clone());
@@ -94,36 +89,29 @@ pub(super) fn parse(raw: &str, cfg: &mut AppConfig) -> Result<RuleAction> {
     }
     let mut default = None;
     for (index, text) in profile.rules.iter().enumerate() {
-        ensure!(default.is_none(), "MATCH 必须为 Clash 最后一条规则");
-        ensure!(
-            !text.chars().any(char::is_control),
-            "Clash 规则不能包含控制字符"
-        );
+        ensure!(default.is_none(), Issue::ClashOrder);
+        ensure!(!text.chars().any(char::is_control), Issue::ClashControl);
         let fields: Vec<&str> = text.splitn(5, ',').map(str::trim).collect();
         if let ["MATCH", target] = fields.as_slice() {
             default = Some(resolve(target, &ids)?);
             continue;
         }
         let [kind, value, target, options @ ..] = fields.as_slice() else {
-            bail!("第 {} 条 Clash 规则缺少条件或动作", index + 1)
+            bail!(Issue::ClashCondition.at(Position::Rule(index + 1)))
         };
         let mut r = rule("clash", index, resolve(target, &ids)?);
-        selectors::read(&mut r, kind, value, options)
-            .with_context(|| format!("第 {} 条 Clash 规则不受支持", index + 1))?;
+        selectors::read(&mut r, kind, value, options).context(Position::Rule(index + 1))?;
         cfg.rules.push(r);
     }
-    default.context("Clash 规则必须明确指定末尾 MATCH 动作")
+    default.context(Issue::ClashDefault)
 }
 
 fn target<'a>(action: &RuleAction, names: &HashMap<&str, &'a str>) -> Result<&'a str> {
     match action {
         RuleAction::Direct => Ok("DIRECT"),
         RuleAction::Block => Ok("REJECT"),
-        RuleAction::Proxy(id) => names
-            .get(id.as_str())
-            .copied()
-            .context("Clash 代理引用无效"),
-        _ => bail!("Clash 子集不支持自适应组或指定网卡"),
+        RuleAction::Proxy(id) => names.get(id.as_str()).copied().context(Issue::ClashTarget),
+        _ => bail!(Issue::ClashRoute),
     }
 }
 
@@ -142,7 +130,7 @@ pub(super) fn render(cfg: &AppConfig, rules: Vec<&RoutingRule>) -> Result<String
         let protocol = match p.protocol {
             ProxyProtocol::Socks5 => "socks5",
             ProxyProtocol::Http => "http",
-            _ => bail!("Clash 子集仅支持 SOCKS5 与 HTTP CONNECT 节点"),
+            _ => bail!(Issue::ClashExport),
         };
         output.proxies.push(Proxy {
             name: p.name.clone(),
@@ -161,12 +149,11 @@ pub(super) fn render(cfg: &AppConfig, rules: Vec<&RoutingRule>) -> Result<String
         let repeated = count.max(1).saturating_mul(name.len().saturating_add(1));
         budget = budget
             .checked_sub(repeated)
-            .context("Clash 规则展开超过 8 MiB")?;
-        selectors::write(&mut output.rules, r, name)
-            .with_context(|| format!("第 {} 条规则无法转换到 Clash，请使用原生格式", index + 1))?;
+            .context(Issue::ClashExpansion)?;
+        selectors::write(&mut output.rules, r, name).context(Position::Rule(index + 1))?;
     }
     output
         .rules
         .push(format!("MATCH,{}", target(&cfg.default_action, &names)?));
-    serde_yaml_ng::to_string(&output).map_err(|_| anyhow!("Clash YAML 生成失败"))
+    serde_yaml_ng::to_string(&output).map_err(|_| anyhow!(Issue::ClashYaml))
 }

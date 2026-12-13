@@ -1,6 +1,7 @@
 //! Manual PAC export for clients supporting the SOCKS5 PAC directive.
 //! Does not serve a PAC URL, configure the OS, or change the routing rules.
 
+use crate::issue::Issue;
 use anyhow::{ensure, Context, Result};
 use std::net::SocketAddr;
 
@@ -12,10 +13,10 @@ fn local_socket(addr: &str) -> Result<SocketAddr> {
     } else {
         addr.parse()
     }
-    .context("PAC 需要有效的本机监听地址和端口")?;
+    .context(Issue::PacAddress)?;
     ensure!(
         socket.ip().is_loopback() && socket.port() != 0 && !addr.contains('%'),
-        "PAC 仅支持本机回环地址和非零端口"
+        Issue::PacLoopback
     );
     Ok(socket)
 }

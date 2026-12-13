@@ -1,4 +1,5 @@
 use super::{AppConfig, UsageLedger, CURRENT_SCHEMA_VERSION};
+use crate::issue::Issue;
 use anyhow::{anyhow, ensure, Result};
 use serde_ignored::Path;
 
@@ -11,7 +12,7 @@ pub struct Corrupt(pub &'static str);
 fn check_version(version: u64) -> Result<()> {
     ensure!(
         version <= u64::from(CURRENT_SCHEMA_VERSION),
-        "文件来自更新版本，无法降级或覆盖"
+        Issue::FutureVersion
     );
     Ok(())
 }
@@ -45,8 +46,8 @@ fn migrate<'de>(de: impl serde::Deserializer<'de>) -> Result<AppConfig> {
     let mut unknown = false;
     let mut cfg: AppConfig = serde_ignored::deserialize(de, |path| unknown |= !old_counter(path))
         // serde errors may echo the entire line, including a password.
-        .map_err(|_| anyhow!("配置字段类型、名称或必填项有误"))?;
-    ensure!(!unknown, "配置含未支持字段，为避免丢失数据已拒绝导入或覆盖");
+        .map_err(|_| anyhow!(Issue::InvalidFields))?;
+    ensure!(!unknown, Issue::UnknownFields);
     cfg.migrate_if_needed();
     cfg.validate()?;
     Ok(cfg)
@@ -62,7 +63,7 @@ pub(crate) fn decode_toml(raw: &str) -> Result<AppConfig> {
         let v = version
             .as_integer()
             .and_then(|v| u64::try_from(v).ok())
-            .ok_or_else(|| anyhow!("配置版本号无效"))?;
+            .ok_or_else(|| anyhow!(Issue::InvalidVersion))?;
         check_version(v)?;
     }
     drop(root);
@@ -76,7 +77,11 @@ fn check_json(raw: &str) -> Result<()> {
         return Err(Corrupt("JSON").into());
     }
     if let Some(version) = root.get("schema_version") {
-        check_version(version.as_u64().ok_or_else(|| anyhow!("文件版本号无效"))?)?;
+        check_version(
+            version
+                .as_u64()
+                .ok_or_else(|| anyhow!(Issue::InvalidVersion))?,
+        )?;
     }
     Ok(())
 }
@@ -91,7 +96,7 @@ pub(crate) fn decode_json(raw: &str) -> Result<AppConfig> {
 pub(super) fn decode_ledger(raw: &str) -> Result<UsageLedger> {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     check_json(raw)?;
-    serde_json::from_str(raw).map_err(|_| anyhow!("账本字段不兼容，无法读取或覆盖"))
+    serde_json::from_str(raw).map_err(|_| anyhow!(Issue::LedgerFields))
 }
 
 // HashMap's standard deserializer silently overwrites earlier JSON keys.

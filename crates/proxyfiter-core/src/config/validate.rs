@@ -1,4 +1,5 @@
 use super::{AppConfig, CURRENT_SCHEMA_VERSION};
+use crate::issue::{Issue, Position};
 use crate::rules::validate_rules;
 use crate::EngineMode;
 use anyhow::{ensure, Context, Result};
@@ -48,19 +49,22 @@ impl AppConfig {
 
     pub(crate) fn listener(&self) -> Result<SocketAddr> {
         let addr = if let Some(port) = self.mixed_listen_addr.strip_prefix("localhost:") {
-            ensure!(port.bytes().all(|b| b.is_ascii_digit()), "本地监听端口无效");
+            ensure!(
+                port.bytes().all(|b| b.is_ascii_digit()),
+                Issue::ListenerPort
+            );
             SocketAddr::from((
                 Ipv4Addr::LOCALHOST,
-                port.parse().context("本地监听端口无效")?,
+                port.parse().context(Issue::ListenerPort)?,
             ))
         } else {
             self.mixed_listen_addr
                 .parse()
-                .context("本地监听地址需要包含回环 IP 和端口")?
+                .context(Issue::ListenerAddress)?
         };
         ensure!(
             addr.ip().is_loopback() && addr.port() > 0 && !self.mixed_listen_addr.contains('%'),
-            "仅允许回环地址，端口范围为 1 至 65535"
+            Issue::LoopbackOnly
         );
         Ok(addr)
     }
@@ -69,29 +73,29 @@ impl AppConfig {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.schema_version == CURRENT_SCHEMA_VERSION,
-            "配置版本不兼容，无法应用或覆盖"
+            Issue::IncompatibleProfile
         );
         let listener = self.listener()?;
         ensure!(
             valid_text(&self.tun_name) && self.tun_mtu >= 576,
-            "TUN 名称或 MTU 无效"
+            Issue::InvalidTun
         );
         let detection = &self.advanced_protection.loop_detection;
         ensure!(
             (1..=86400).contains(&detection.burst_window_secs)
                 && detection.burst_max_conns_per_target > 0,
-            "循环检测窗口需要在 1 至 86400 秒内且阈值大于零"
+            Issue::LoopThreshold
         );
         ensure!(
             (1..=86400).contains(&self.dns_and_leak.udp_session_timeout_secs),
-            "UDP 会话超时需要在 1 至 86400 秒内"
+            Issue::DatagramTimeout
         );
         let encryption = &self.advanced_protection.profile_encryption;
         ensure!(
             !encryption.enabled
                 && encryption.verifier_hash.is_none()
                 && encryption.salt_hex.is_none(),
-            "当前版本不支持加密配置，已拒绝明文读写"
+            Issue::EncryptedProfile
         );
         for endpoint in [
             &self.dns_and_leak.bootstrap_dns,
@@ -99,29 +103,25 @@ impl AppConfig {
         ] {
             ensure!(
                 !endpoint.contains(['@', '?', '#']) && !endpoint.chars().any(char::is_control),
-                "DNS 地址不得含登录信息、查询参数或控制字符"
+                Issue::ResolverAddress
             );
         }
         for (i, node) in self.proxies.iter().enumerate() {
             ensure!(
                 node.username.is_none() && node.password.is_none(),
-                "第 {} 个代理节点含认证信息，当前版本不支持安全存储或导出凭据",
-                i + 1
+                Issue::Credentials.at(Position::Node(i + 1))
             );
             ensure!(
                 valid_text(&node.name) && valid_host(&node.host) && node.port > 0,
-                "第 {} 个代理节点的名称、地址或端口无效",
-                i + 1
+                Issue::ProxyEndpoint.at(Position::Node(i + 1))
             );
             ensure!(
                 !node.supports_udp || node.protocol.supports_udp(),
-                "第 {} 个节点的协议不支持 UDP",
-                i + 1
+                Issue::ProxyUdp.at(Position::Node(i + 1))
             );
             ensure!(
                 node.bind_nic_id.as_deref().is_none_or(valid_text),
-                "第 {} 个节点的网卡 ID 无效",
-                i + 1
+                Issue::ProxyInterface.at(Position::Node(i + 1))
             );
             let self_host = node
                 .host
@@ -133,8 +133,7 @@ impl AppConfig {
                     .is_ok_and(|ip| ip.to_canonical() == listener.ip());
             ensure!(
                 listener.port() != node.port || !self_host,
-                "第 {} 个代理节点指向本地监听端口",
-                i + 1
+                Issue::ProxyLoop.at(Position::Node(i + 1))
             );
         }
         let mut ids = HashSet::new();
@@ -144,8 +143,7 @@ impl AppConfig {
                     && ids.insert(&binding.id)
                     && valid_text(&binding.process_pattern)
                     && valid_text(&binding.target_nic_id),
-                "第 {} 项网卡绑定无效或 ID 重复",
-                i + 1
+                Issue::Binding.at(Position::Binding(i + 1))
             );
         }
         validate_rules(&self.rules, &self.proxies, &self.default_action)

@@ -1,7 +1,7 @@
 pub mod config;
-pub mod issue;
 pub mod dns;
 pub mod exchange;
+pub mod issue;
 pub mod model;
 pub mod pac;
 pub mod protection;

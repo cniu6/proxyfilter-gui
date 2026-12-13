@@ -1,6 +1,7 @@
 //! Foreign XML numbers and YAML positions are local to one file. They must
 //! never become persistent keys for cumulative per-node usage or live probes.
 use super::{AppConfig, ProxyNode, RuleAction, MAX_PROFILE_BYTES};
+use crate::issue::Issue;
 use anyhow::{anyhow, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -16,7 +17,7 @@ fn identity(p: &ProxyNode) -> Result<String> {
         p.protocol,
         &p.bind_nic_id,
     );
-    let encoded = serde_json::to_vec(&fields).map_err(|_| anyhow!("无法识别导入节点"))?;
+    let encoded = serde_json::to_vec(&fields).map_err(|_| anyhow!(Issue::ProxyIdentity))?;
     Ok(format!("route-{:x}", Sha256::digest(encoded)))
 }
 
@@ -35,10 +36,7 @@ pub(super) fn reconcile(previous: &[ProxyNode], cfg: &mut AppConfig) -> Result<(
     let mut remap = HashMap::new();
     for p in &mut cfg.proxies {
         let fingerprint = identity(p)?;
-        ensure!(
-            seen.insert(fingerprint.clone()),
-            "导入包含同名同地址的重复节点，无法区分用量"
-        );
+        ensure!(seen.insert(fingerprint.clone()), Issue::DuplicateProxy);
         let id = if let Some(Some(existing)) = prior.get(&fingerprint) {
             existing.to_string()
         } else {
@@ -53,7 +51,7 @@ pub(super) fn reconcile(previous: &[ProxyNode], cfg: &mut AppConfig) -> Result<(
         let wire_id = std::mem::replace(&mut p.id, id);
         ensure!(
             remap.insert(wire_id, p.id.as_str()).is_none(),
-            "导入的代理编号重复"
+            Issue::DuplicateNumber
         );
     }
     // Map by wire ID exactly once so a swap cannot rewrite A -> B -> A.
@@ -62,10 +60,10 @@ pub(super) fn reconcile(previous: &[ProxyNode], cfg: &mut AppConfig) -> Result<(
         std::iter::once(&mut cfg.default_action).chain(cfg.rules.iter_mut().map(|r| &mut r.action))
     {
         if let RuleAction::Proxy(id) = action {
-            let mapped = remap.get(id).context("导入的代理引用无效")?;
+            let mapped = remap.get(id).context(Issue::ImportReference)?;
             budget = budget
                 .checked_sub(mapped.len())
-                .context("转换后的代理引用超过 8 MiB")?;
+                .context(Issue::ReferenceSize)?;
             *id = mapped.to_string();
         }
     }

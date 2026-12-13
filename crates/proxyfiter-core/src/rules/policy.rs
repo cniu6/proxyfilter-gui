@@ -1,4 +1,5 @@
 use super::{filters::Filters, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
+use crate::issue::{Issue, Position};
 use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
 
@@ -9,19 +10,19 @@ fn valid_id(id: &str) -> bool {
 fn validate_action(action: &RuleAction, nodes: &HashSet<&str>) -> Result<()> {
     match action {
         RuleAction::Direct | RuleAction::Block => {}
-        RuleAction::DirectNic(id) => ensure!(valid_id(id), "网卡 ID 无效"),
-        RuleAction::Proxy(id) => ensure!(nodes.contains(id.as_str()), "引用的代理节点不存在"),
+        RuleAction::DirectNic(id) => ensure!(valid_id(id), Issue::InterfaceId),
+        RuleAction::Proxy(id) => ensure!(nodes.contains(id.as_str()), Issue::MissingProxy),
         RuleAction::AdaptiveGroup {
             candidates,
             max_latency_ms,
             ..
         } => {
-            ensure!(!candidates.is_empty(), "自适应组缺少候选节点");
-            ensure!(*max_latency_ms > 0, "延迟上限必须大于 0");
+            ensure!(!candidates.is_empty(), Issue::NoCandidates);
+            ensure!(*max_latency_ms > 0, Issue::LatencyLimit);
             let mut seen = HashSet::new();
             for id in candidates {
-                ensure!(nodes.contains(id.as_str()), "自适应组引用的代理节点不存在");
-                ensure!(seen.insert(id), "自适应组的候选节点重复");
+                ensure!(nodes.contains(id.as_str()), Issue::MissingCandidate);
+                ensure!(seen.insert(id), Issue::DuplicateCandidate);
             }
         }
     }
@@ -37,20 +38,17 @@ pub(super) fn validate_actions(
     for (i, proxy) in proxies.iter().enumerate() {
         ensure!(
             valid_id(&proxy.id) && nodes.insert(proxy.id.as_str()),
-            "第 {} 个代理节点的 ID 无效或重复",
-            i + 1
+            Issue::ProxyId.at(Position::Node(i + 1))
         );
     }
-    validate_action(default_action, &nodes).context("默认动作无效")?;
+    validate_action(default_action, &nodes).context(Position::Default)?;
     let mut ids = HashSet::with_capacity(rules.len());
     for (i, rule) in rules.iter().enumerate() {
         ensure!(
             valid_id(&rule.id) && ids.insert(&rule.id),
-            "第 {} 条规则的 ID 无效或重复",
-            i + 1
+            Issue::RuleId.at(Position::Rule(i + 1))
         );
-        validate_action(&rule.action, &nodes)
-            .with_context(|| format!("第 {} 条规则的动作无效", i + 1))?;
+        validate_action(&rule.action, &nodes).context(Position::Rule(i + 1))?;
     }
     Ok(())
 }
@@ -64,7 +62,7 @@ pub fn validate_rules(
 ) -> Result<()> {
     validate_actions(rules, proxies, default_action)?;
     for (index, rule) in rules.iter().enumerate() {
-        Filters::compile(rule).with_context(|| format!("第 {} 条规则的匹配条件无效", index + 1))?;
+        Filters::compile(rule).context(Position::Rule(index + 1))?;
     }
     Ok(())
 }

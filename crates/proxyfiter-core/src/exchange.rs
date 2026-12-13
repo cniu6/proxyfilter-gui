@@ -6,6 +6,7 @@ mod ppx;
 mod tests;
 
 use crate::config::{atomic_write, decode_json, decode_toml, AppConfig, MAX_PROFILE_BYTES};
+use crate::issue::Issue;
 use crate::model::{ProxyNode, ProxyProtocol, RoutingRule, RuleAction, TransportProtocol};
 use anyhow::{anyhow, ensure, Result};
 use std::cmp::Reverse;
@@ -57,15 +58,15 @@ pub fn export_config_string(cfg: &AppConfig, format: ExportFormat) -> Result<Str
     cfg.validate()?;
     let text = match format {
         ExportFormat::Toml => {
-            toml::to_string_pretty(cfg).map_err(|_| anyhow!("配置无法导出为 TOML"))?
+            toml::to_string_pretty(cfg).map_err(|_| anyhow!(Issue::TomlExport))?
         }
         ExportFormat::Json => {
-            serde_json::to_string_pretty(cfg).map_err(|_| anyhow!("配置无法导出为 JSON"))?
+            serde_json::to_string_pretty(cfg).map_err(|_| anyhow!(Issue::JsonExport))?
         }
         ExportFormat::ProxifierPpx => ppx::render(cfg, ordered(cfg)?)?,
         ExportFormat::ClashYaml => clash::render(cfg, ordered(cfg)?)?,
     };
-    ensure!(text.len() <= MAX_PROFILE_BYTES, "配置超过 8 MiB");
+    ensure!(text.len() <= MAX_PROFILE_BYTES, Issue::ProfileSize);
     Ok(text)
 }
 
@@ -89,7 +90,7 @@ pub fn import_config_from_str(raw: &str, format: ExportFormat) -> Result<AppConf
 /// Native profiles replace the whole configuration. External routing subsets keep
 /// local listener, protection, engine, autostart and interface preferences intact.
 pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) -> Result<AppConfig> {
-    ensure!(raw.len() <= MAX_PROFILE_BYTES, "配置超过 8 MiB");
+    ensure!(raw.len() <= MAX_PROFILE_BYTES, Issue::ProfileSize);
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let mut result = match format {
         ExportFormat::Toml => return decode_toml(raw),
@@ -112,7 +113,7 @@ fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
     ensure!(
         !cfg.nic_bindings.iter().any(|p| p.enabled)
             && cfg.proxies.iter().all(|n| n.bind_nic_id.is_none()),
-        "外部格式无法表示指定网卡，请使用原生格式"
+        Issue::InterfaceExport
     );
     let mut rules: Vec<_> = cfg.rules.iter().collect();
     // Stable sort matches the engine, including ties. Foreign formats are first-match.

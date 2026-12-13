@@ -4,7 +4,7 @@ use proxyfiter_core::{import_config_from_str, AppConfig, ExportFormat, RuleActio
 
 #[test]
 fn unknown_causes_and_os_messages_never_reach_users() {
-    let marker = "sensitive https://user:password@private.invalid/secret";
+    let marker = "Clash PPX 仅允许回环地址 sensitive https://user:password@private.invalid/secret";
     let untrusted = anyhow::anyhow!("{marker}");
     let os_error = anyhow::Error::new(io::Error::new(io::ErrorKind::PermissionDenied, marker))
         .context(marker);

@@ -1,20 +1,21 @@
 use super::{FlowQuery, RoutingRule, TransportProtocol};
+use crate::issue::Issue;
 use anyhow::{ensure, Context, Result};
 use ipnet::IpNet;
 use std::ops::RangeInclusive;
 
 fn port(text: &str) -> Result<u16> {
     let text = text.trim();
-    ensure!(text.bytes().all(|b| b.is_ascii_digit()), "端口需要数字");
-    let value: u16 = text.parse().context("端口必须在 1 到 65535 之间")?;
-    ensure!(value > 0, "端口不能为 0");
+    ensure!(text.bytes().all(|b| b.is_ascii_digit()), Issue::PortDigits);
+    let value: u16 = text.parse().context(Issue::PortRange)?;
+    ensure!(value > 0, Issue::ZeroPort);
     Ok(value)
 }
 
 fn port_range(spec: &str) -> Result<RangeInclusive<u16>> {
     if let Some((a, b)) = spec.split_once('-') {
         let (start, end) = (port(a)?, port(b)?);
-        ensure!(start <= end, "端口范围起点大于终点");
+        ensure!(start <= end, Issue::ReversedPorts);
         Ok(start..=end)
     } else {
         let value = port(spec)?;
@@ -49,7 +50,7 @@ impl Domain {
     fn parse(pattern: &str) -> Result<Self> {
         let text = rootless(pattern.trim());
         if let Some(value) = text.strip_prefix("*.").or_else(|| text.strip_prefix('.')) {
-            ensure!(valid_domain(value), "域名后缀无效");
+            ensure!(valid_domain(value), Issue::DomainSuffix);
             Ok(Self::Suffix(value.to_lowercase()))
         } else if let Some(value) = text.strip_prefix('*').and_then(|s| s.strip_suffix('*')) {
             ensure!(
@@ -58,14 +59,11 @@ impl Domain {
                         .chars()
                         .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.'))
                     && value.chars().any(char::is_alphanumeric),
-                "域名关键字无效"
+                Issue::DomainKeyword
             );
             Ok(Self::Keyword(value.to_lowercase()))
         } else {
-            ensure!(
-                valid_domain(text),
-                "域名无效，支持精确域名、.后缀、*.后缀或 *关键字*"
-            );
+            ensure!(valid_domain(text), Issue::Domain);
             Ok(Self::Exact(text.to_lowercase()))
         }
     }
@@ -172,7 +170,7 @@ impl Filters {
                 !pattern.is_empty()
                     && !pattern.ends_with('/')
                     && !pattern.chars().any(char::is_control),
-                "进程名或路径无效"
+                Issue::ProcessPattern
             );
             has_glob |= pattern.contains(['*', '?']);
             processes.push(pattern);
@@ -192,7 +190,7 @@ impl Filters {
             .iter()
             .map(|c| c.trim().parse::<IpNet>())
             .collect::<Result<_, _>>()
-            .context("CIDR 无效")?;
+            .context(Issue::Network)?;
         Ok(Self {
             processes,
             has_glob,

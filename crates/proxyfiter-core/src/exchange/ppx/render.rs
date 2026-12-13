@@ -1,4 +1,5 @@
 use super::{AppConfig, ProxyProtocol, RoutingRule, RuleAction};
+use crate::issue::{Issue, Position};
 use crate::TransportProtocol;
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::HashMap;
@@ -19,9 +20,9 @@ fn write_action(out: &mut String, ids: &HashMap<&str, usize>, action: &RuleActio
         RuleAction::Proxy(id) => writeln!(
             out,
             "      <Action type=\"Proxy\">{}</Action>",
-            ids.get(id.as_str()).context("PPX 代理引用无效")?
+            ids.get(id.as_str()).context(Issue::PpxTarget)?
         )?,
-        _ => bail!("PPX 无法表示自适应组或指定网卡"),
+        _ => bail!(Issue::PpxRoute),
     }
     out.push_str("    </Rule>\n");
     Ok(())
@@ -33,7 +34,7 @@ fn write_selectors(out: &mut String, tag: &str, list: &[String]) -> Result<()> {
             list.iter().all(|v| !v.contains([';', ',', '!', '"'])
                 && v.trim() == v
                 && !v.chars().any(char::is_control)),
-            "PPX 条件包含分隔符、排除项、引号或多余空格"
+            Issue::PpxSeparators
         );
         writeln!(out, "      <{tag}>{}</{tag}>", escape(&list.join("; ")))?;
     }
@@ -41,13 +42,10 @@ fn write_selectors(out: &mut String, tag: &str, list: &[String]) -> Result<()> {
 }
 
 fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> Result<()> {
-    ensure!(
-        r.protocol == TransportProtocol::Any,
-        "PPX 子集无法保留传输协议限制"
-    );
+    ensure!(r.protocol == TransportProtocol::Any, Issue::PpxProtocol);
     ensure!(
         r.cidrs.is_empty() || r.domains.is_empty(),
-        "PPX 无法保留域名和 CIDR 同时满足的条件"
+        Issue::PpxCombined
     );
     ensure!(
         !r.enabled
@@ -55,11 +53,11 @@ fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> 
             || !r.domains.is_empty()
             || !r.cidrs.is_empty()
             || !r.ports.is_empty(),
-        "请使用默认动作表示 PPX 无条件规则"
+        Issue::PpxUnconditional
     );
     ensure!(
         !r.name.trim().is_empty() && !r.name.chars().any(char::is_control),
-        "PPX 规则名称无效"
+        Issue::PpxName
     );
     writeln!(
         out,
@@ -80,7 +78,7 @@ fn write_rule(out: &mut String, ids: &HashMap<&str, usize>, r: &RoutingRule) -> 
             targets.push(format!("*.{suffix}"));
         } else {
             super::check_domain(domain)?;
-            ensure!(!domain.contains('*'), "PPX 子集无法表示域名关键字");
+            ensure!(!domain.contains('*'), Issue::PpxKeyword);
             targets.push(domain.clone());
         }
     }
@@ -96,17 +94,16 @@ pub(in crate::exchange) fn render(cfg: &AppConfig, rules: Vec<&RoutingRule>) -> 
         let protocol = match p.protocol {
             ProxyProtocol::Socks5 => "SOCKS5",
             ProxyProtocol::Http => "HTTPS",
-            _ => bail!("仅支持导出 SOCKS5 与 HTTP CONNECT 节点到 PPX"),
+            _ => bail!(Issue::PpxExport),
         };
-        ensure!(!p.supports_udp, "PPX 子集不支持 UDP 节点，请使用原生格式");
+        ensure!(!p.supports_udp, Issue::PpxUdp);
         let id = i + 100;
         ids.insert(p.id.as_str(), id);
         writeln!(out,"    <Proxy id=\"{id}\" type=\"{protocol}\">\n      <Address>{}</Address>\n      <Port>{}</Port>\n      <Label>{}</Label>\n    </Proxy>",escape(&p.host),p.port,escape(&p.name))?;
     }
     out.push_str("  </ProxyList>\n  <RuleList>\n");
     for (i, r) in rules.iter().enumerate() {
-        write_rule(&mut out, &ids, r)
-            .with_context(|| format!("第 {} 条规则无法转换成 PPX", i + 1))?;
+        write_rule(&mut out, &ids, r).context(Position::Rule(i + 1))?;
     }
     out.push_str("    <Rule enabled=\"true\">\n      <Name>Default</Name>\n");
     write_action(&mut out, &ids, &cfg.default_action)?;
