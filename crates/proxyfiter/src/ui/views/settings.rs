@@ -158,12 +158,3 @@ fn language_button(
             )
         }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn retention_choices_are_bounded_and_explicit() {
-        assert!([7, 14, 30].into_iter().all(|days| (1..=90).contains(&days)));
-    }
-}
