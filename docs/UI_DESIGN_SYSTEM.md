@@ -17,11 +17,15 @@
 | 主题切换 | `Theme::change` 会恢复库默认值，随后调用 `palette::apply` 统一设置控件颜色、圆角与焦点环。不要每帧改全局主题 |
 | 对比度 | 小字对比度测试下限 4.5∶1。区分错误文字、按钮背景和选中态，主操作、危险操作分别核对常态、悬停、按下。静态颜色测试后还要检查实窗焦点、禁用态和遮挡 |
 
+[滚动容器](../crates/proxyfiter/src/ui/shell/scroll.rs)为每个导航目标保存独立的 `ScrollHandle`。首次进入从顶部开始，返回时恢复原位置。单靠内部元素 ID 无法保证 GPUI 跨页恢复。侧栏、正文与提示区分别滚动，采样刷新不能重置位置或输入草稿。
+
+[总览](../crates/proxyfiter/src/ui/views/overview.rs)在宽窗使用 24 逻辑像素指标字和 288 逻辑像素宽的右侧累计区。紧凑布局改为 20 逻辑像素指标字，累计区移到趋势图下方。实时速率、采样趋势、累计字节分别标注，样本少于两次或没有转发时显示具体原因。`<其他>` 汇总项优先识别为合并统计，不反查同名节点。
+
 ## 新建页面
 
 1. 在[视图目录](../crates/proxyfiter/src/ui/views/)按任务拆页，由[窗口外壳](../crates/proxyfiter/src/ui/shell.rs)管理导航和紧凑布局，[窗口入口](../crates/proxyfiter/src/ui/mod.rs)维护共享状态。表单、列表、对话框可继续拆为子模块。
 2. 先找[尺寸令牌](../crates/proxyfiter/src/ui/tokens.rs)和[公共组件](../crates/proxyfiter/src/ui/components.rs)。重复的圆角、侧栏宽度、图表尺寸、间距和行数限制应集中定义。新交互优先复用已有按钮、输入框、开关和标签。
-3. 卡片用 `card` / `subcard`，分组用 `section_header`，指标用 `kpi_card`，开关用 `setting_switch_row`。`stage_tag` 表示实现阶段，`engine_status_tag` 表示当前状态。两者不能互相代替。
+3. 卡片用 `card` / `subcard`，分组用 `section_header`，指标用 `kpi_card`，同组指标之间用 `vertical_rule`，开关用 `setting_switch_row`。`stage_tag` 表示实现阶段，`engine_status_tag` 表示当前状态。两者不能互相代替。
 4. 使用[共享格式化函数](../crates/proxyfiter/src/format.rs)统一大小与速率。明确单位、采样时段和统计范围。空数据、未知与真实零值分别呈现。不能用虚构流量填图。
 
 ## 交互验收
