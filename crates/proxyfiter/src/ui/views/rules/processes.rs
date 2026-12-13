@@ -81,10 +81,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     };
     let panel = panel.when(batch.omitted > 0, |panel| {
         panel.child(hint(
-            format!(
-                tr::omitted(batch.omitted, MAX_CHOICES),
-                batch.omitted
-            ),
+            format!(tr::omitted(batch.omitted, MAX_CHOICES), batch.omitted),
             cx,
         ))
     });

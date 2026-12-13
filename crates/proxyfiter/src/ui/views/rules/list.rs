@@ -49,7 +49,11 @@ pub(super) fn context(app: &ProxyFiterApp, page: &Page, cx: &App) -> Div {
                     hint(
                         format!(
                             "{} · {}",
-                            if rule.enabled { tr::enabled() } else { tr::disabled() },
+                            if rule.enabled {
+                                tr::enabled()
+                            } else {
+                                tr::disabled()
+                            },
                             action(&rule.action)
                         ),
                         cx,
@@ -100,7 +104,11 @@ pub(super) fn rows(
             let more = Button::new(format!("rule-more-{id}"))
                 .small()
                 .outline()
-                .label(if expanded { tr::collapse() } else { tr::show_conditions() })
+                .label(if expanded {
+                    tr::collapse()
+                } else {
+                    tr::show_conditions()
+                })
                 .toggled(expanded)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.rule_screen.expanded = (!expanded).then(|| id.clone());

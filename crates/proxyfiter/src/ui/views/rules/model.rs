@@ -1,6 +1,6 @@
 //! Stable priority display never reorders the actual profile.
 use super::FILTERS;
-use crate::i18n::{rules as tr, rule_editor as editor_tr};
+use crate::i18n::{rule_editor as editor_tr, rules as tr};
 use crate::ui::{controls::PAGE_SIZE, RuleFilter};
 use proxyfiter_core::{AppConfig, RoutingRule, RuleAction};
 use std::cmp::Reverse;
@@ -75,7 +75,11 @@ pub(super) fn action(value: &RuleAction) -> String {
             ..
         } => editor_tr::adaptive(
             candidates.len(),
-            if *fallback_direct { editor_tr::fallback_yes() } else { editor_tr::fallback_no() },
+            if *fallback_direct {
+                editor_tr::fallback_yes()
+            } else {
+                editor_tr::fallback_no()
+            },
         ),
         RuleAction::DirectNic(_) => editor_tr::adapter_direct().to_owned(),
         RuleAction::Direct => editor_tr::direct().to_owned(),
