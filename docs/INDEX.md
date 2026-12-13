@@ -12,6 +12,7 @@
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
 | 已验基线、如何复测、手动打包并下载 Windows 制品 | [构建与验收](TESTING.md) |
 | 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
+| 双语九页的实窗结果与本轮修掉的界面问题 | [R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md) |
 | 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |
 
 ## 代码入口

@@ -32,9 +32,9 @@ crate::i18n::catalog! {
     proxy_only = "Proxy only", "仅代理";
     disable_443 = "Block UDP:443", "阻止 UDP:443";
     block_all = "Block all UDP", "阻止全部 UDP";
-    quic = "UDP 443 policy (the port alone does not identify the protocol)", "UDP 443 策略（端口本身不识别协议）";
-    drop_443 = "Block UDP:443 (TCP fallback is app-dependent)", "阻止 UDP:443（是否回退 TCP 由应用决定）";
-    route_hint = "Only the selected rule route is limited; it never falls back to direct. Port 443 must satisfy both policies. Idle timeout is at most 24 hours.", "只限制规则选定的路线，不会改为直连。443 端口须同时满足两项策略。空闲超时最长 24 小时。";
+    quic = "UDP 443 policy", "UDP 443 策略";
+    drop_443 = "Drop UDP:443 (TCP fallback is app-dependent)", "丢弃 UDP:443（是否回退 TCP 由应用决定）";
+    route_hint = "Only the selected rule route is limited; it never falls back to direct. Port 443 must satisfy both policies; the port alone does not identify the protocol. Idle timeout is at most 24 hours.", "只限制规则选定的路线，不会改为直连。443 端口须同时满足两项策略，端口本身不识别协议。空闲超时最长 24 小时。";
     idle(secs) = "Idle timeout · {secs} s", "空闲超时 · {secs} 秒";
     sixty = "60 s", "60 秒";
     one_eighty = "180 s", "180 秒";
