@@ -24,20 +24,21 @@
 | R4 解析与防环，部分实现 | [防环](../crates/proxyfiter-engine/src/loop_guard.rs)和[用例](../crates/proxyfiter-engine/src/loop_guard/tests.rs)覆盖自连、目标频率、可见明文 TCP/UDP 53 重复问题。[UDP 策略](../crates/proxyfiter-engine/src/mixed/udp/policy.rs)叠加 443 限制 | 共享阈值可能误报或漏报。看不到 DoH、DoT 或上游内部解析。[地址池](../crates/proxyfiter-core/src/dns.rs)不提供 DNS 应答。需可控解析器和真实客户端 |
 | R5 应用与网卡，部分实现，实机验证受限 | Windows [进程查询](../crates/proxyfiter-engine/src/process/windows_peer.rs)尽力识别直接相连的进程。[接口绑定](../crates/proxyfiter-engine/src/nic/windows_nic.rs)只作用于本进程新建套接字。[用例](../crates/proxyfiter-engine/src/nic/tests.rs) | 真实源地址需双网卡对端核对。退出时中继随进程停止。绑定动作不等于独立 `DirectNic` 引擎 |
 | R6 统计，已有上限和恢复路径 | [统计](../crates/proxyfiter-core/src/telemetry.rs)、[边界测试](../crates/proxyfiter-core/src/telemetry/tests/limits.rs)、[账本](../crates/proxyfiter/src/core/usage.rs)。保留 60 个采样点，活动明细和结束事件各限 2,048 条，应用和节点各限 512 项含“其他” | 窗口每秒取 `snapshot(64)`。有变化时约每 30 秒写账本，退出再结算。关闭直连明细仍计路线总量。清历史和清累计仅有内存接口，需长跑、异常退出差额和隐私复核 |
-| R7 配置，部分实现 | [原生存储](../crates/proxyfiter-core/src/config/storage.rs)及[测试](../crates/proxyfiter-core/src/config/tests.rs)、[交换测试](../crates/proxyfiter-core/src/exchange/tests.rs)。TOML、JSON 完整替换，PPX、Clash YAML 仅路由子集 | 加密配置和凭据存储未实现。真实第三方版本与剪贴板互操作待验。先把保护、隐私和回退变化列入确认摘要 |
+| R7 配置，部分实现 | [原生存储](../crates/proxyfiter-core/src/config/storage.rs)及[测试](../crates/proxyfiter-core/src/config/tests.rs)、[交换测试](../crates/proxyfiter-core/src/exchange/tests.rs)。TOML、JSON 完整替换，PPX、Clash YAML 仅路由子集 | 加密配置和凭据存储未实现。真实第三方版本与剪贴板互操作待验。先把保护、隐私和回退变化列入确认摘要。原生导出无法保证任意自由文本已脱敏，分享前复查 DNS URL 路径、节点名称和进程路径 |
 | R8 桌面，已有八页 | [窗口状态](../crates/proxyfiter/src/ui/mod.rs)、[入口](../crates/proxyfiter/src/main.rs)和[组件](../crates/proxyfiter/src/ui/components.rs)。已有草稿、校验、确认、主题和分页 | 关最后一窗即退出。没有托盘驻留、后台重开。优先信息层级、上下文与窄窗，键盘、高 DPI、多屏待测 |
 | R9 性能，有离线证据 | [规则基准](../crates/proxyfiter-core/examples/rule_bench.rs)分测改动作、端口重建、查询。旧版另有启动、切页和回环握手记录 | 离线测量排除存储、窗口和网络。尚缺提交到实际生效耗时与长时间负载后的资源趋势 |
 | R10 构建，本机可验，远程待授权 | [工作流](../.github/workflows/ci.yml)仅手动 `test` 或 `build`。只有后者在检查通过后打包 Windows 单文件 | 需同一候选版本远程运行两种模式、下载并验收。无自动发布，当前不推送、不分派工作流 |
 | R11 PAC，手动接入已实现 | [端点](../crates/proxyfiter-engine/src/mixed/pac.rs)、[撤销测试](../crates/proxyfiter-engine/tests/mixed_tcp/manual_pac.rs)、[恢复测试](../crates/proxyfiter/src/core/tests/pac.rs)。Mixed 可复制脚本，明确授权后同端口提供 URL | 不改系统代理。客户端采用、缓存、换端口和撤销后的实际行为需逐版本验证 |
 
-### 两个需要单独复现的风险
+### 需要单独复现的风险
 
 1. **节点探测能影响真实路由。** [手动探测](../crates/proxyfiter/src/core/probes.rs)限 8 个并发，每次最多 3 秒，只量到 TCP 建连，包含解析和接口绑定。结果在进程内没有过期机制。[候选选择](../crates/proxyfiter-core/src/rules/policy.rs)按 UDP 能力位过滤 UDP/QUIC，但 TCP 不核对 Mixed 实际支持的协议。多地址时，第一次 TCP 失败，下一地址被自连或接口策略拒绝，仍可能保留“已测”标记。若已显式允许回退直连，这可能改变判定。先写[探测回归](../crates/proxyfiter/src/core/tests/probes.rs)和规则用例，分开审查本地拒绝、过期和不支持的协议，不能用 UI 标签代替修正。
 2. **保存有同步等待路径，尚无卡顿时长。** [桌面回调](../crates/proxyfiter/src/ui/mod.rs)同步进入运行时，会等会话锁、规则编译、端口准备、[备份与文件同步](../crates/proxyfiter-core/src/config/storage.rs)，必要时还要启停监听。[配置页](../crates/proxyfiter/src/ui/views/profiles.rs)导入导出与[接口读取](../crates/proxyfiter/src/ui/controls.rs)也在前台。先用受控慢写与大规则集分段计时，再分别迁移，保留同一套校验、授权和失败恢复。[进程枚举](../crates/proxyfiter/src/ui/views/rules/processes.rs)已经在后台，需要防止旧请求乱序回填或切页后覆盖新提示。
+3. **恢复的设置可能比最近一次更宽松。** [配置备份](ARCHITECTURE.md)恢复后 PAC 需重新授权，Mixed 则可能按较旧的直连默认动作和明细偏好启动。配置验证者用损坏的主件与较宽的有效备份检查启动提示、实际监听和磁盘原件，再测最后一次账本写失败后的重试。运行时维护者据此评审是否应等待确认。关闭直连明细不会清除旧账本与备份。测试时核对首次启用、关闭后新连接和重启后的旧记录。
 
 ## 二、桌面改版设计与验收
 
-保留[锁定的 GPUI 依赖](../Cargo.toml)。已有 Rust 单进程状态、输入实体、主题、分页、图表和可运行的 Windows 包。当前问题集中在布局和反馈，换框架会引入输入、打包和生命周期回归。先复用[现有组件与规范](UI_DESIGN_SYSTEM.md)。本机 `gpui-kit 0.8.1` 有 `Theme::change` 和 `Theme::update`、带 `accessibility_label` 的 `Button`、`Form` 与 `Field`、`Table` 与 `DataTable`。优先组合可聚焦按钮和页内双栏，复用 `InputState`，暂不引入会改变草稿与滚动管理的侧面板。本轮依据本地源码和旧版窗口图，网页访问受限，未进行官网样式比对。
+保留[锁定的 GPUI 依赖](../Cargo.toml)。已有 Rust 单进程状态、输入实体、主题、分页、图表和可运行的 Windows 包。当前问题集中在布局和反馈，换框架会引入输入、打包和生命周期回归。先复用[现有组件与规范](UI_DESIGN_SYSTEM.md)。本机 `gpui-kit 0.8.1` 有 `Theme::change` 和 `Theme::update`、带 `accessibility_label` 的 `Button`、`Form` 与 `Field`、`Table` 与 `DataTable`。优先组合可聚焦按钮和页内双栏，复用 `InputState`，暂不引入会改变草稿与滚动管理的侧面板。本轮依据本地源码和旧版窗口图，受限的官网页面未访问，未进行官网样式比对。
 
 **视觉目标是紧凑的桌面工作台。** 浅深主题共用灰蓝底色、分层表面与一个主强调色。页签选中、筛选和主要按钮须靠形状或文字区分，错误保留文字。尺寸、字号层级、间距和圆角集中到[尺寸与主题入口](../crates/proxyfiter/src/ui/tokens.rs)。页头持续显示监听状态、模式、地址、“仅代理接入流量”和真实未匹配动作，窄窗允许换行。按监控、分流、系统分组导航。沿用每秒一次的采样，只构建当前页与有限行，避免重复大卡片、重动画和假数据。
 
@@ -54,7 +55,7 @@
 | [网卡出口](../crates/proxyfiter/src/ui/views/nic_binding.rs) | 未加载、无接口和读取失败需要区分 | 只在用户请求时读取。说明绑定范围，失效接口提示重选。切页不保留接口名称和地址展示 |
 | [监听引擎](../crates/proxyfiter/src/ui/views/engines.rs) | 可运行模式与预留入口同权，确认离操作较远 | 分列当前监听、可用模式、预留能力。PAC 授权紧邻触发点，取消不切换，切回 Mixed 后不能复制有效 URL |
 | [高级防护](../crates/proxyfiter/src/ui/views/protection.rs) | 多组说明同等突出，容易混淆已生效与偏好 | 按生效、仅保存、预留分组。明确可见 DNS 范围和 UDP 策略取交集，不能把预留 `dns_hijack` 画成系统 DNS 已接管 |
-| [配置管理](../crates/proxyfiter/src/ui/views/profiles.rs) | 全量替换和路由导入影响不同，摘要缺少前后差异 | 格式旁标明范围，PAC 单独分区。预览显示未匹配动作、直连明细、防护和回退变化，不展示进程路径或节点地址。取消、重读失败或切页不能使用旧候选 |
+| [配置管理](../crates/proxyfiter/src/ui/views/profiles.rs) | 全量替换和路由导入影响不同，摘要缺少前后差异 | 格式旁标明范围，PAC 单独分区。预览显示未匹配动作、直连明细、防护和回退变化，不展示进程路径或节点地址。取消、切换格式、重读失败或切页不能使用旧候选 |
 
 ## 三、按依赖交付
 
@@ -65,9 +66,9 @@
 | B0 基线，小，集成与文档 | 主工作区、`docs/`、README，输入为干净基线、原包和源码审计 | 执行计划与索引提交，校验值记录 | 引用能定位，结论标注版本、未验项 | 旧包不一致则不比较，重建同版再采样 |
 | B1 公共布局，中，桌面 | `ui/` 下 `tokens`、`palette`、`components`、`shell`、`mod` 与 `views/overview`。依赖现有主题和真实状态 | 主题与导航、总览分小提交 | 编译，宽窄浅深窗口图，默认动作切换后展示一致 | 新组件不兼容就先组合已有控件，不迁库 |
 | B2 编辑与记录，大，桌面 | [视图目录](../crates/proxyfiter/src/ui/views/)、草稿与控件，依赖 B1 尺寸和反馈样式 | 规则与节点编辑、连接列表分别提交 | 输入错误、保存失败、取消、长文本、分页筛选和焦点返回可复验 | 窄屏改为单栏返回，保留草稿，不强塞双栏 |
-| B3 设置与导入，中，桌面，配置验证复核 | `ui/views/` 中网卡、引擎、防护、配置和 PAC，依赖 B1 与现有候选模型 | 设置分组与导入摘要分别提交，附纯函数样例测试 | 旧→新保护和隐私差异正确。确认只应用预览对象，失败不覆盖，无敏感摘要 | 没有隔离剪贴板就只测样例，不宣称互操作 |
+| B3 设置与导入，中，桌面，配置验证复核 | `ui/views/` 中网卡、引擎、防护、配置和 PAC，依赖 B1 与现有候选模型 | 设置分组与导入摘要分别提交，附纯函数样例测试 | 默认动作、保护、隐私、PAC 前后差异正确。确认只应用预览对象，失败不覆盖，无敏感摘要 | 没有隔离剪贴板就只测样例，不宣称互操作 |
 | 并行探测，中，运行时，规则维护者复核 | `core/probes.rs` 与测试，策略变更须先确定[规则层](../crates/proxyfiter-core/src/rules/policy.rs)维护者和回退约定 | 多地址回归与修正独立提交。协议兼容和有效期另审 | 注入候选与回环，覆盖首个连接失败后本地拒绝、仅不支持项、过期、未知、显式授权。未知或不适用不能单独成为直连依据 | 策略未审定先交复现，保留风险，界面不自行改规则 |
-| B4 后台提交，大，运行时先行，桌面接入 | [运行时](../crates/proxyfiter/src/core/)、[退出](../crates/proxyfiter/src/main.rs)、`ui/mod.rs` 及调用点。先定提交版本、错误和退出约定 | 事务接口与竞争测试先交，再交窗口接入。导入导出与网卡枚举分开迁移 | 受控慢写期间窗口能交互；重复点击、过期提交、写失败、端口冲突、退出竞争均有断言 | 未证明安全退出或回滚就保留同步接口，交计时证据 |
+| B4 后台提交，大，运行时先行，桌面接入 | [运行时](../crates/proxyfiter/src/core/)、[退出](../crates/proxyfiter/src/main.rs)、`ui/mod.rs` 及调用点。先定提交版本、错误和退出约定 | 事务接口与竞争测试先交，再交窗口接入。导入导出与网卡枚举分开迁移 | 受控慢写期间窗口能交互。重复点击、过期提交、写失败、端口冲突、退出竞争均有断言，评估关窗前保留或放弃草稿 | 未证明安全退出或回滚就保留同步接口，交计时证据 |
 | 平台审计，中，平台 | [注册表](../crates/proxyfiter-engine/src/registry.rs)、[平台状态](../crates/proxyfiter-engine/src/platform.rs)，依赖目标设备与权限清单 | 只读能力与恢复方案，文档维护者记录，不安装组件 | 逐项说明权限、失败行为、回退与独立实机用例 | 没有授权和设备就维持不可用，保留待验项 |
 | B5 综合复验，中，集成、桌面验证、配置验证、文档 | 同一候选提交和 Release，输入为各批变更与自测结果 | 集成提交、隔离截图、命令结果与文档更新 | 逐项通过下节检查。复验人独立核对默认值、失败路径和隐私 | 定位最后通过的提交，拆出失败项重新验证，未过不打包交付 |
 
