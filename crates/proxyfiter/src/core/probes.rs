@@ -3,13 +3,13 @@
 use super::{lifecycle::listener, UnifiedCore};
 use anyhow::{ensure, Context, Result};
 use parking_lot::RwLock;
-use proxyfiter_core::{AppConfig, ProxyNode};
+use proxyfiter_core::AppConfig;
 use proxyfiter_engine::{nic::bind_tcp_interface, LoopGuard};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::net::{lookup_host, TcpSocket};
+use tokio::net::{lookup_host, TcpSocket, ToSocketAddrs};
 use tokio::task::AbortHandle;
 use tokio::time::timeout;
 
@@ -101,7 +101,12 @@ impl UnifiedCore {
         let config = self.config.clone();
         let policy = self.rule_engine.clone();
         let task = self.runtime().spawn(async move {
-            let (healthy, elapsed, message) = measure(&node, local, &guard).await;
+            let (healthy, elapsed, message) = measure(
+                (node.host.as_str(), node.port),
+                node.bind_nic_id.as_deref(),
+                local,
+                &guard,
+            ).await;
             let Some(probes) = pending.upgrade() else {
                 return;
             };
@@ -140,18 +145,20 @@ impl UnifiedCore {
     }
 }
 
-async fn measure(
-    node: &ProxyNode,
+pub(super) async fn measure(
+    targets: impl ToSocketAddrs,
+    bind_nic_id: Option<&str>,
     local: SocketAddr,
     guard: &LoopGuard,
 ) -> (bool, Option<u32>, String) {
     let start = Instant::now();
     let mut attempted = false;
     let result = timeout(TIMEOUT, async {
-        let targets = lookup_host((node.host.as_str(), node.port))
-            .await
-            .map_err(|_| "解析失败")?;
+        let targets = lookup_host(targets).await.map_err(|_| "解析失败")?;
         for target in targets.take(8) {
+            // A previous refusal cannot authorize fallback if this address is
+            // denied locally or times out before reaching the connect step.
+            attempted = false;
             if guard
                 .check_listener_loop(&target.ip().to_string(), target.port(), local)
                 .is_some()
@@ -164,7 +171,7 @@ async fn measure(
                 TcpSocket::new_v6()
             }
             .map_err(|_| "无法创建 TCP 套接字")?;
-            if let Some(id) = &node.bind_nic_id {
+            if let Some(id) = bind_nic_id {
                 bind_tcp_interface(&socket, target, id)
                     .await
                     .map_err(|_| "网卡绑定失败")?;
