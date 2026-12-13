@@ -98,13 +98,20 @@ mod tests {
                 assert_eq!(action_label(&raw), "Direct via interface");
             }
             let proxy = RuleAction::Proxy("指定网卡直连 -> 示例".to_owned());
-            assert_eq!(action_label(&proxy.summary()), "Proxy → 指定网卡直连 -> 示例");
+            assert_eq!(
+                action_label(&proxy.summary()),
+                "Proxy → 指定网卡直连 -> 示例"
+            );
             let group = RuleAction::AdaptiveGroup {
                 candidates: vec!["a".to_owned(), "b".to_owned()],
-                fallback_direct: false, max_latency_ms: 30,
+                fallback_direct: false,
+                max_latency_ms: 30,
             };
             assert_eq!(action_label(&group.summary()), "Adaptive (nodes: 2)");
-            assert_eq!(action_label(&RuleAction::Direct.summary()), "Direct (default interface)");
+            assert_eq!(
+                action_label(&RuleAction::Direct.summary()),
+                "Direct (default interface)"
+            );
             assert_eq!(action_label(&RuleAction::Block.summary()), "Block");
             assert_eq!(action_label("阻断 (DROP)"), "Block");
             assert_eq!(action_label("custom"), "custom");

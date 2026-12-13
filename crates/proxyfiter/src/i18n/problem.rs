@@ -32,7 +32,7 @@ crate::i18n::catalog! {
     proxy_udp = "The selected protocol does not support UDP.", "节点协议不支持 UDP";
     proxy_interface = "The proxy's network interface ID is invalid.", "节点的网卡 ID 无效";
     proxy_loop = "The proxy points back to the local listener. Choose another endpoint.", "代理节点指向本地监听端口，请更换地址或端口";
-    binding = "Check the binding fields and make sure each ID is unique.", "网卡绑定无效或 ID 重复";
+    binding_issue = "Check the binding fields and make sure each ID is unique.", "网卡绑定无效或 ID 重复";
     interface_id = "The network interface ID is invalid.", "网卡 ID 无效";
     missing_proxy = "The referenced proxy no longer exists. Check the rules and default action.", "引用的代理节点不存在，请检查规则和默认动作";
     no_candidates = "Select at least one proxy for the adaptive group.", "自适应组缺少候选节点";

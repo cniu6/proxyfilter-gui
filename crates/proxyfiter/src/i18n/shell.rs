@@ -39,5 +39,4 @@ crate::i18n::catalog! {
     busy_note = "You can switch pages. Unsaved edits will be kept until the latest status appears.", "可以切换页面。操作结束后将显示最新状态，未提交的编辑仍会保留。";
     operation_failed(reason) = "Operation failed: {reason}", "操作失败：{reason}";
     changed = "The configuration changed. Review it before trying again.", "配置已变更，请重新核对后再操作";
-    settings_summary = "Language, diagnostics and retention", "语言、诊断与日志保留";
 }

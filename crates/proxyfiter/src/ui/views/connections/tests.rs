@@ -179,7 +179,9 @@ fn switching_locale_relabels_existing_records_but_never_user_content() {
         assert!(line.ends_with("65000 ms"));
         assert!(!line.contains("QA-NIC-ONLY"));
         assert!(!line.contains("private/"));
-        assert!(display::details(&item).iter().any(|(_, v)| v == "UDP · Manual PAC"));
+        assert!(display::details(&item)
+            .iter()
+            .any(|(_, v)| v == "UDP · Manual PAC"));
         item.rule_source = RuleSource::DnsQuestionLoop;
         assert_eq!(display::rule(&item), "Repeated DNS query");
         item.rule_source = RuleSource::Default;
@@ -201,7 +203,7 @@ fn localized_log_cleans_each_field_and_preserves_proxy_ids() {
         item.dst_host = "target\u{2029}host".into();
         item.action_label = RuleAction::Proxy("指定网卡直连 -> 自定义".to_owned()).summary();
         let line = &display::logs(&[&item])[0];
-        assert!(!line.contains(['\n','\r','\u{2028}','\u{2029}']));
+        assert!(!line.contains(['\n', '\r', '\u{2028}', '\u{2029}']));
         assert!(line.contains("Unknown process"));
         assert!(line.contains("Proxy → 指定网卡直连 -> 自定义 [my  rule name]"));
         assert!(!line.contains("private/"));

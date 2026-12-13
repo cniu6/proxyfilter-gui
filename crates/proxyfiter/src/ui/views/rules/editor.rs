@@ -77,10 +77,7 @@ pub(super) fn render(
     annotate(card(cx).child(header), draft, Slot::Save, cx)
         .when(app.compact, |panel| {
             panel.child(hint(
-                format!(
-                    "{} · 返回列表保留草稿",
-                    page.summary(app.rule_filter, draft.original_id())
-                ),
+                tr::draft_back(page.summary(app.rule_filter, draft.original_id())),
                 cx,
             ))
         })
@@ -160,7 +157,7 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
                 .gap_2()
                 .items_start()
                 .child(input(Slot::Name, &draft.name, tr::name_placeholder()))
-                .child(input(Slot::Priority, &draft.priority, tr::priority())), 
+                .child(input(Slot::Priority, &draft.priority, tr::priority())),
         )
         .child(annotate(
             div().font_semibold().pt_1().child(tr::conditions()),
@@ -174,14 +171,14 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
                 .gap_2()
                 .items_start()
                 .child(input(Slot::Processes, &draft.processes, tr::processes()))
-                .child(input(Slot::Domains, &draft.domains, tr::domains())), 
+                .child(input(Slot::Domains, &draft.domains, tr::domains())),
         )
         .child(
             h_flex()
                 .gap_2()
                 .items_start()
                 .child(input(Slot::Cidrs, &draft.cidrs, tr::cidrs()))
-                .child(input(Slot::Ports, &draft.ports, tr::ports())), 
+                .child(input(Slot::Ports, &draft.ports, tr::ports())),
         )
         .child(
             h_flex()

@@ -61,7 +61,11 @@ pub(super) fn setup(ms: u32) -> String {
 
 pub(super) fn rule(row: &ConnectionRecord) -> String {
     let name = tr::rule_name(row.rule_source, &row.rule_name);
-    if name.is_empty() { tr::not_recorded().to_owned() } else { name.to_owned() }
+    if name.is_empty() {
+        tr::not_recorded().to_owned()
+    } else {
+        name.to_owned()
+    }
 }
 
 pub(super) fn action(row: &ConnectionRecord) -> String {
@@ -88,7 +92,10 @@ pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {
         ),
         (tr::action(), action(row)),
         (tr::rule_or_policy(), rule(row)),
-        (tr::duration(), format!("{} {}", row.lifetime_ms, tr::milliseconds())),
+        (
+            tr::duration(),
+            format!("{} {}", row.lifetime_ms, tr::milliseconds()),
+        ),
         (tr::setup(), setup(row.rtt_ms)),
         (
             tr::traffic(),

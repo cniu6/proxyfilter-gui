@@ -42,8 +42,12 @@ pub(super) const LOGS_UNAVAILABLE: Problem = Problem::new(tr::logs_unavailable, 
 impl super::UnifiedCore {
     /// Render current diagnostics at read time so changing languages never leaves stale text.
     pub fn diagnostic(&self) -> Option<String> {
-        let unavailable = self.command_state() != super::CommandState::Closing && !self.journal().available();
-        let messages: Vec<_> = self.recovery.iter().copied()
+        let unavailable =
+            self.command_state() != super::CommandState::Closing && !self.journal().available();
+        let messages: Vec<_> = self
+            .recovery
+            .iter()
+            .copied()
             .chain(*self.lifecycle.engine_error.read())
             .chain(self.usage.error())
             .chain(self.settings.warning())

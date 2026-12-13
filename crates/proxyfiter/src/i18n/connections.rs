@@ -36,7 +36,7 @@ crate::i18n::catalog! {
     closed = "Closed", "已关闭";
     blocked = "Blocked", "已阻断";
     failed = "Failed", "失败";
-    milliseconds = "ms", "毫秒";
+    milliseconds = "ms", "ms";
     seconds(value) = "{value} s", "{value} 秒";
     minutes(min, sec) = "{min}m {sec}s", "{min}分{sec}秒";
     hours(hr, min) = "{hr}h {min}m", "{hr}时{min}分";

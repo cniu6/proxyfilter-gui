@@ -1,25 +1,34 @@
-use super::UnifiedCore;
-use anyhow::Result;
+use super::{notices, UnifiedCore};
+use anyhow::{anyhow, Result};
 use std::time::Duration;
 
 impl UnifiedCore {
     /// Wait on the same runtime as the sampler. Do not hold application locks while waiting.
     pub fn wait_for_exit(&self, run_for: Option<Duration>) -> Result<()> {
-        self.runtime().block_on(async {
-            let monitor = async {
-                while self.engine_status() == proxyfiter_engine::EngineStatus::Running {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+        self.runtime()
+            .block_on(async {
+                let monitor = async {
+                    while self.engine_status() == proxyfiter_engine::EngineStatus::Running {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    // The listener failure is already recorded and localized.
+                    let problem =
+                        (*self.lifecycle.engine_error.read()).unwrap_or(notices::LISTENER_STOPPED);
+                    Err::<(), anyhow::Error>(anyhow::Error::new(problem))
+                };
+                tokio::select! {
+                    result = tokio::signal::ctrl_c() => {
+                        result.map_err(|_| anyhow!(notices::SIGNAL))?;
+                    }
+                    result = terminate() => {
+                        result.map_err(|_| anyhow!(notices::SIGNAL))?;
+                    }
+                    () = deadline(run_for) => (),
+                    result = monitor => result?,
                 }
-                self.diagnostic().unwrap_or_else(|| "监听已停止".to_owned())
-            };
-            tokio::select! {
-                result = tokio::signal::ctrl_c() => result?,
-                result = terminate() => result?,
-                () = deadline(run_for) => (),
-                error = monitor => anyhow::bail!(error),
-            }
-            Ok(())
-        })
+                Ok(())
+            })
+            .inspect_err(|error| notices::record(self.journal(), error))
     }
 }
 

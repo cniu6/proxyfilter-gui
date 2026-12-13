@@ -151,10 +151,9 @@ fn conditions(rule: &RoutingRule, cx: &App) -> Div {
         .gap_1()
         .child(div().text_sm().child(rule.name.clone()))
         .child(hint(
-            format!(
-                "协议 · {}   动作 · {}",
-                rule.protocol.label(),
-                action(&rule.action)
+            tr::protocol_action(
+                crate::i18n::common::transport(rule.protocol),
+                action(&rule.action),
             ),
             cx,
         ))

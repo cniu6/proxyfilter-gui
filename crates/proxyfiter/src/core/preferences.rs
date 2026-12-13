@@ -18,7 +18,10 @@ impl LocalSettings {
             Ok((prefs, warning)) => (prefs, warning.map(|_| notices::PREFS_WARNING)),
             Err(_) => (Preferences::default(), Some(notices::PREFS_WARNING)),
         };
-        Self { value: RwLock::new(value), warning: RwLock::new(warning) }
+        Self {
+            value: RwLock::new(value),
+            warning: RwLock::new(warning),
+        }
     }
 
     pub(super) fn value(&self) -> Preferences {
@@ -39,14 +42,21 @@ impl UnifiedCore {
     /// Run on a background thread. Only the UI activates the new language after success.
     pub fn save_preferences(&self, prefs: Preferences) -> Result<()> {
         self.sync(CommandState::Applying, |state, _| {
-            state.persistence.save_preferences(&prefs).context(notices::PREFS_SAVE)?;
+            state
+                .persistence
+                .save_preferences(&prefs)
+                .context(notices::PREFS_SAVE)?;
             *self.settings.value.write() = prefs;
             // Preference persistence has committed. Cleanup errors must not revert the UI
             // or pretend the preference write failed.
-            let warning = self.journal().set_retention(prefs.retention_days).err().map(|_| {
-                self.journal().record(notices::PREFS_CLEANUP.code());
-                notices::PREFS_CLEANUP
-            });
+            let warning = self
+                .journal()
+                .set_retention(prefs.retention_days)
+                .err()
+                .map(|_| {
+                    self.journal().record(notices::PREFS_CLEANUP.code());
+                    notices::PREFS_CLEANUP
+                });
             *self.settings.warning.write() = warning;
             Ok(())
         })

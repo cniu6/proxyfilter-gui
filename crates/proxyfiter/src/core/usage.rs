@@ -28,7 +28,11 @@ struct Checkpoint {
 }
 
 impl Usage {
-    pub(super) fn new(persistence: Arc<PersistenceStore>, telemetry: Arc<TelemetryStore>, journal: Arc<Journal>) -> Self {
+    pub(super) fn new(
+        persistence: Arc<PersistenceStore>,
+        telemetry: Arc<TelemetryStore>,
+        journal: Arc<Journal>,
+    ) -> Self {
         // Compare to the restored in-memory representation, not its older disk schema.
         // A failed or idle session must never migrate or rotate the user's ledger.
         let previous = telemetry.usage_ledger();
@@ -67,7 +71,10 @@ impl Usage {
                     saved = now;
                     let writer = Arc::clone(&usage);
                     // flush records storage failures before releasing the checkpoint lock.
-                    if tokio::task::spawn_blocking(move || writer.flush(false)).await.is_err() {
+                    if tokio::task::spawn_blocking(move || writer.flush(false))
+                        .await
+                        .is_err()
+                    {
                         *usage.error.write() = Some(notices::LEDGER_JOB);
                         usage.journal.record(notices::LEDGER_JOB.code());
                     }

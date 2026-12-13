@@ -1,7 +1,13 @@
 //! Preview input describes a single destination, never a selector or a URL.
 use super::model;
+use crate::i18n::{common, connections, rule_editor as tr};
+use crate::problem::Problem;
 use crate::ui::fields::port;
-use proxyfiter_core::{FlowQuery, MatchOutcome, TransportProtocol};
+use proxyfiter_core::{FlowQuery, MatchOutcome, RuleAction, RuleSource, TransportProtocol};
+use std::fmt;
+
+const INVALID_TARGET: Problem = Problem::new(tr::invalid_target, "PF8003");
+const INVALID_PROCESS: Problem = Problem::new(tr::invalid_process, "PF8004");
 
 fn domain(target: &str) -> bool {
     let host = target.strip_suffix('.').unwrap_or(target);
@@ -16,6 +22,36 @@ fn domain(target: &str) -> bool {
         })
 }
 
+/// Structured, safe preview shown with the current language on every repaint.
+pub(in crate::ui) struct Preview {
+    protocol: TransportProtocol,
+    /// `None` represents an intentionally unknown process, not literal text.
+    process: Option<String>,
+    target: String,
+    port: u16,
+    rule_name: String,
+    rule_source: RuleSource,
+    action: RuleAction,
+}
+
+impl fmt::Display for Preview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let process = match &self.process {
+            Some(name) => name.as_str(),
+            None => tr::unknown_process(),
+        };
+        let rule = connections::rule_name(self.rule_source, &self.rule_name);
+        f.write_str(&tr::preview_line(
+            common::transport(self.protocol),
+            process,
+            &self.target,
+            self.port,
+            rule,
+            model::action(&self.action),
+        ))
+    }
+}
+
 /// Only the basename leaves this function. The full path is for matching only.
 pub(super) fn preview(
     process: &str,
@@ -23,15 +59,15 @@ pub(super) fn preview(
     number: &str,
     protocol: TransportProtocol,
     decide: impl FnOnce(&FlowQuery<'_>) -> MatchOutcome,
-) -> Result<String, String> {
+) -> Result<Preview, Problem> {
     let ip = target.parse().ok();
     if ip.is_none() && !domain(target) {
-        return Err("请输入域名或 IP，不要附带协议、端口或路径".into());
+        return Err(INVALID_TARGET);
     }
-    let port = port(number).map_err(|e| e.to_string())?;
+    let port = port(number).map_err(|error| Problem::from_error(&error))?;
     let name = process.rsplit(['/', '\\']).next().unwrap_or_default();
     if (!process.is_empty() && name.is_empty()) || process.chars().any(char::is_control) {
-        return Err("请输入进程名或完整路径，也可留空模拟未识别进程".into());
+        return Err(INVALID_PROCESS);
     }
     let decision = decide(&FlowQuery {
         process_name: name,
@@ -41,22 +77,21 @@ pub(super) fn preview(
         dst_port: port,
         protocol,
     });
-    let source = if name.is_empty() {
-        "未识别进程"
-    } else {
-        name
-    };
-    Ok(format!(
-        "上次试算 · {} / {source} / {target} / {port} → {} · {}",
-        protocol.label(),
-        decision.rule_name,
-        model::action(&decision.action)
-    ))
+    Ok(Preview {
+        protocol,
+        process: (!name.is_empty()).then(|| name.to_owned()),
+        target: target.to_owned(),
+        port,
+        rule_name: decision.rule_name,
+        rule_source: decision.rule_source,
+        action: decision.action,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::preview;
+    use crate::i18n::{with_locale, Locale};
     use proxyfiter_core::{
         MatchOutcome, ProxyNode, ProxyProtocol, RoutingRule, RuleAction, RuleEngine,
         TransportProtocol,
@@ -93,6 +128,7 @@ mod tests {
                 |q| engine.preview(q),
             )
             .unwrap()
+            .to_string()
         };
         let matched = run(r"D:\private\demo.exe");
         assert!(matched.contains("demo.exe") && matched.contains("匹配路径 · 指定网卡直连"));
@@ -100,6 +136,9 @@ mod tests {
         assert!(run("demo.exe").contains("默认兜底策略"));
         let unknown = run("");
         assert!(unknown.contains("未识别进程") && unknown.contains("默认兜底策略"));
+        let english = with_locale(Locale::En, || run(""));
+        assert!(english.contains("Unknown process") && english.contains("Default policy"));
+        assert!(!english.is_empty());
         assert_eq!(before, (engine.version(), engine.hit_snapshot()));
     }
 
@@ -116,7 +155,8 @@ mod tests {
                 preferred_engine: None,
                 eval_ns: 0,
             })
-            .unwrap();
+            .unwrap()
+            .to_string();
             assert!(text.ends_with(&format!("{name} · 指定网卡直连")));
         }
         let proxy = ProxyNode {
@@ -139,7 +179,8 @@ mod tests {
         let text = preview("", "::1", "443", TransportProtocol::Tcp, |q| {
             engine.preview(q)
         })
-        .unwrap();
+        .unwrap()
+        .to_string();
         assert!(text.ends_with(&action.summary()));
         assert!(!text.contains("private"));
     }

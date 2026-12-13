@@ -1,5 +1,6 @@
 //! Locate errors at their input without interpreting the core's error text.
-use crate::i18n::rule_editor as tr;
+//! The saved reason is structured; display resolves the current language.
+use crate::{i18n::rule_editor as tr, problem::Problem};
 use proxyfiter_core::{
     rules::validate_rules, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
 };
@@ -20,8 +21,10 @@ pub(in crate::ui) enum Slot {
 #[derive(Debug)]
 pub(in crate::ui) struct Issue {
     pub slot: Slot,
-    pub text: String,
     kind: IssueKind,
+    label: fn() -> &'static str,
+    /// A safe typed cause. It is formatted only when the draft is rendered.
+    reason: Option<Problem>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -35,7 +38,7 @@ enum IssueKind {
 }
 
 impl Slot {
-    pub(super) fn issue(self, message: impl Into<String>) -> Issue {
+    pub(super) fn issue(self, label: fn() -> &'static str) -> Issue {
         let kind = match self {
             Self::Name => IssueKind::Name,
             Self::Priority => IssueKind::Priority,
@@ -46,25 +49,32 @@ impl Slot {
         };
         Issue {
             slot: self,
-            text: message.into(),
             kind,
+            label,
+            reason: None,
         }
     }
 
-    fn policy_error(self, _error: anyhow::Error) -> Issue {
-        self.issue(tr::invalid_selector())
+    fn policy_error(self, error: anyhow::Error) -> Issue {
+        let mut issue = self.issue(tr::invalid_selector);
+        issue.reason = Some(Problem::from_error(&error));
+        issue
     }
 }
 
 impl Issue {
     pub(super) fn display(&self) -> String {
+        if let Some(reason) = self.reason {
+            // No synthetic rule index: the field already identifies the input.
+            return reason.text().to_owned();
+        }
         match self.kind {
             IssueKind::Name => tr::name_error().to_owned(),
             IssueKind::Priority => tr::priority_error().to_owned(),
             IssueKind::Conditions => tr::conditions_error().to_owned(),
             IssueKind::Selector => tr::invalid_selector().to_owned(),
             IssueKind::Action => tr::action_error().to_owned(),
-            IssueKind::Save => tr::save_failed().to_owned(),
+            IssueKind::Save => (self.label)().to_owned(),
         }
     }
 }
@@ -104,13 +114,13 @@ pub(super) struct Values {
 impl Values {
     pub(super) fn apply(self, mut rule: RoutingRule) -> Result<RoutingRule, Issue> {
         if self.name.is_empty() {
-            return Err(Slot::Name.issue("请输入规则名称"));
+            return Err(Slot::Name.issue(tr::name_error));
         }
         rule.name = self.name;
         rule.priority = self
             .priority
             .parse()
-            .map_err(|_| Slot::Priority.issue("请输入 -2147483648 至 2147483647 的整数"))?;
+            .map_err(|_| Slot::Priority.issue(tr::priority_error))?;
         let mut update =
             |slot: Slot, raw: String, field: fn(&mut RoutingRule) -> &mut Vec<String>| {
                 let old = field(&mut rule);
@@ -128,7 +138,7 @@ impl Values {
                 let mut one = blank("selector".into());
                 for term in raw.split(';').map(str::trim) {
                     if term.is_empty() {
-                        return Err(slot.issue("分号之间不能有空条件"));
+                        return Err(slot.issue(tr::empty_condition));
                     }
                     field(&mut one).push(term.to_owned());
                 }
@@ -147,7 +157,7 @@ impl Values {
             && rule.cidrs.is_empty()
             && rule.ports.is_empty()
         {
-            return Err(Slot::Conditions.issue("请至少设置一项条件。兜底行为请编辑默认动作。"));
+            return Err(Slot::Conditions.issue(tr::conditions_error));
         }
         Ok(rule)
     }
@@ -156,6 +166,7 @@ impl Values {
 #[cfg(test)]
 mod tests {
     use super::{action, blank, Slot, Values};
+    use crate::i18n::{with_locale, Locale};
     use proxyfiter_core::{EngineMode, RuleAction, TransportProtocol};
 
     fn input() -> Values {
@@ -198,7 +209,8 @@ mod tests {
             values.ports = spec.into();
             let error = values.apply(blank("new".into())).unwrap_err();
             assert_eq!(error.slot, Slot::Ports);
-            assert!(!error.text.is_empty() && !error.text.contains("第 1 条"));
+            let text = error.display();
+            assert!(!text.is_empty() && !text.contains("第 1 条"));
         }
         for (slot, raw) in [
             (Slot::Name, ""),
@@ -218,7 +230,7 @@ mod tests {
             }
             let error = values.apply(blank("new".into())).unwrap_err();
             assert_eq!(error.slot, slot);
-            assert!(!error.text.contains("private"));
+            assert!(!error.display().contains("private"));
         }
     }
 
@@ -233,7 +245,11 @@ mod tests {
         assert!(input().apply(rule).is_ok());
         let issue = action(&RuleAction::Proxy("missing".into()), &[]).unwrap_err();
         assert_eq!(issue.slot, Slot::Action);
-        assert!(issue.text.contains("节点不存在"));
+        let zh = with_locale(Locale::Zh, || issue.display());
+        let en = with_locale(Locale::En, || issue.display());
+        assert!(zh.contains("节点不存在"), "{zh}");
+        assert!(!en.contains("节点不存在") && en.is_ascii(), "{en}");
+        assert!(!zh.contains("missing"));
         assert!(action(&RuleAction::Block, &[]).is_ok());
     }
 }

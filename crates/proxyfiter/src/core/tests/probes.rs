@@ -28,7 +28,13 @@ fn probe(core: &UnifiedCore) -> String {
             .unwrap()
             .unwrap();
     });
-    core.probe_status("local").unwrap()
+    let text = core.probe_status("local").unwrap();
+    crate::i18n::with_locale(crate::i18n::Locale::En, || {
+        let english = core.probe_status("local").unwrap();
+        assert_ne!(text, english);
+        assert!(!english.contains('可'), "{english}");
+    });
+    text
 }
 
 fn query() -> FlowQuery<'static> {
@@ -74,7 +80,7 @@ async fn refused_probe(include_self: bool) -> (Option<u32>, String, RuleAction) 
     node.healthy = healthy;
     node.latency_ms = elapsed;
     let rules = proxyfiter_core::RuleEngine::new(Vec::new(), vec![node], adaptive());
-    (elapsed, message, rules.preview(&query()).action)
+    (elapsed, message.to_string(), rules.preview(&query()).action)
 }
 
 #[tokio::test]
@@ -109,6 +115,12 @@ fn on_demand_probe_updates_runtime_only_and_invalidates_changed_targets() {
     assert!(!before.proxies[0].healthy);
     let rules = core.rule_engine.version();
     assert!(probe(&core).contains("TCP 可达"));
+    crate::i18n::with_locale(crate::i18n::Locale::En, || {
+        assert!(core
+            .probe_status("local")
+            .unwrap()
+            .contains("TCP reachable"));
+    });
     let (after_probe, observed) = core.config_snapshot();
     assert_eq!(after_probe, revision);
     assert!(observed.proxies[0].healthy);

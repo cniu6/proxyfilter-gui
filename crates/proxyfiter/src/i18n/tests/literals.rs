@@ -3,7 +3,10 @@
 use super::has_han;
 use proc_macro2::{TokenStream, TokenTree};
 use std::{fs, path::Path};
-use syn::{visit::{self, Visit}, Expr, ExprLit, Lit, LitStr};
+use syn::{
+    visit::{self, Visit},
+    Expr, ExprLit, Lit, LitStr,
+};
 
 #[derive(Default)]
 struct Audit {
@@ -14,19 +17,48 @@ impl Audit {
     fn inspect(&mut self, literal: &LitStr, label: bool) {
         let text = literal.value();
         let visible = text.trim();
-        if visible.is_empty() || matches!(visible,
-            "ProxyFiterGUI" | "HTTP CONNECT" | "Clash YAML" | "Proxifier PPX" | "SOCKS5" |
-            "TCP" | "UDP" | "QUIC" | "DNS" | "PAC" | "IP" | "PID" | "HTTP" | "IPv4" | "IPv6" |
-            "JSON" | "TOML" | "CIDR" | "KiB/s" | "MiB/s" | "B/s" | "ms" | "ns"
-        ) {
+        if visible.is_empty()
+            || matches!(
+                visible,
+                "ProxyFiterGUI"
+                    | "ProxyFiter"
+                    | "HTTP CONNECT"
+                    | "Clash YAML"
+                    | "Proxifier PPX"
+                    | "SOCKS5"
+                    | "TCP"
+                    | "UDP"
+                    | "QUIC"
+                    | "DNS"
+                    | "PAC"
+                    | "IP"
+                    | "PID"
+                    | "HTTP"
+                    | "IPv4"
+                    | "IPv6"
+                    | "JSON"
+                    | "TOML"
+                    | "CIDR"
+                    | "KiB/s"
+                    | "MiB/s"
+                    | "B/s"
+                    | "ms"
+                    | "ns"
+            )
+        {
             return;
         }
         // This is a development guard, not a runtime translator. Detect Chinese
         // anywhere, bare visible English labels and prose inside format! etc.
-        let words = visible.split_ascii_whitespace().filter(|s| {
-            s.trim_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '{' | '}'))
-                .chars().all(|c| c.is_ascii_alphabetic()) && s.len() > 1
-        }).count();
+        let words = visible
+            .split_ascii_whitespace()
+            .filter(|s| {
+                s.trim_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '{' | '}'))
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic())
+                    && s.len() > 1
+            })
+            .count();
         if has_han(visible) || (label && words > 0) || words > 1 {
             self.findings.push((literal.span().start().line, text));
         }
@@ -47,7 +79,11 @@ impl Audit {
     }
 
     fn visible(&mut self, expr: &Expr) {
-        if let Expr::Lit(ExprLit { lit: Lit::Str(value), .. }) = expr {
+        if let Expr::Lit(ExprLit {
+            lit: Lit::Str(value),
+            ..
+        }) = expr
+        {
             self.inspect(value, true);
         } else {
             self.visit_expr(expr);
@@ -57,9 +93,12 @@ impl Audit {
 
 impl<'ast> Visit<'ast> for Audit {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.ident != "tests" && !item.attrs.iter().any(|attr| {
-            attr.path().is_ident("cfg") && attr.parse_args::<syn::Ident>().is_ok_and(|id| id == "test")
-        }) {
+        if item.ident != "tests"
+            && !item.attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg")
+                    && attr.parse_args::<syn::Ident>().is_ok_and(|id| id == "test")
+            })
+        {
             visit::visit_item_mod(self, item);
         }
     }
@@ -76,8 +115,18 @@ impl<'ast> Visit<'ast> for Audit {
         let method = call.method.to_string();
         if matches!(method.as_str(), "expect" | "expect_err") {
             self.visit_expr(&call.receiver);
-        } else if matches!(method.as_str(), "label" | "tooltip" | "child" | "aria_label" |
-            "accessibility_label" | "message" | "error" | "placeholder" | "set_window_title") {
+        } else if matches!(
+            method.as_str(),
+            "label"
+                | "tooltip"
+                | "child"
+                | "aria_label"
+                | "accessibility_label"
+                | "message"
+                | "error"
+                | "placeholder"
+                | "set_window_title"
+        ) {
             self.visit_expr(&call.receiver);
             for arg in &call.args {
                 self.visible(arg);
@@ -100,7 +149,9 @@ impl<'ast> Visit<'ast> for Audit {
 
 fn collect(path: &Path, failures: &mut Vec<String>) {
     if path.is_dir() {
-        if path.ends_with("tests") { return; }
+        if path.ends_with("tests") {
+            return;
+        }
         for file in fs::read_dir(path).unwrap() {
             collect(&file.unwrap().path(), failures);
         }
@@ -121,7 +172,11 @@ fn all_window_and_command_line_copy_uses_catalogs() {
     for part in ["ui", "main.rs", "core/cli.rs", "format.rs"] {
         collect(&src.join(part), &mut failures);
     }
-    assert!(failures.is_empty(), "Review hard-coded copy:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "Review hard-coded copy:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]

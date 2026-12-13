@@ -1,11 +1,14 @@
 //! Convert typed failures into safe, re-translatable notices. Never copy anyhow
 //! chains, OS descriptions, names, paths, addresses or user input into notices.
-mod validation;
 #[cfg(test)]
 mod tests;
+mod validation;
 
 use crate::i18n::problem as tr;
-use proxyfiter_core::{config::Corrupt, issue::{Issue, Position}};
+use proxyfiter_core::{
+    config::Corrupt,
+    issue::{Issue, Position},
+};
 use std::{fmt, io};
 
 /// Stored in long-lived diagnostics. The code alone is permitted in the journal.
@@ -18,7 +21,11 @@ pub(crate) struct Problem {
 
 impl Problem {
     pub(crate) const fn new(label: fn() -> &'static str, code: &'static str) -> Self {
-        Self { label, code, position: None }
+        Self {
+            label,
+            code,
+            position: None,
+        }
     }
 
     /// Preserve deliberate context, such as a failed rollback rather than the
@@ -57,7 +64,11 @@ impl Problem {
     }
 
     pub(crate) fn or(self, fallback: Self) -> Self {
-        if self.code == Self::UNKNOWN.code { fallback } else { self }
+        if self.code == Self::UNKNOWN.code {
+            fallback
+        } else {
+            self
+        }
     }
 
     pub(crate) fn code(self) -> &'static str {

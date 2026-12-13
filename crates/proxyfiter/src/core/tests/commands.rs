@@ -99,7 +99,7 @@ fn async_failures_keep_errors_old_config_and_reservations_consistent() {
     );
     for (target, reason) in [
         ("0.0.0.0:0".to_owned(), "仅允许回环地址"),
-        (busy.local_addr().unwrap().to_string(), "预留"),
+        (busy.local_addr().unwrap().to_string(), "端口已被占用"),
         (free.to_string(), "配置保存失败"),
     ] {
         cfg.mixed_listen_addr = target;

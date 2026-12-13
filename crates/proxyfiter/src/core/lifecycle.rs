@@ -56,7 +56,8 @@ impl UnifiedCore {
             return Ok(());
         };
         let _entered = self.runtime().enter();
-        stop(&**state.active_engine.read()).inspect_err(|error| notices::record(self.journal(), error))?;
+        stop(&**state.active_engine.read())
+            .inspect_err(|error| notices::record(self.journal(), error))?;
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();
@@ -74,7 +75,10 @@ impl Lifecycle {
         operation: impl FnOnce(&Self, &mut Session) -> Result<T>,
     ) -> Result<T> {
         let mut session = self.session.lock();
-        let active = session.as_mut().filter(|s| !s.closing).context(notices::CLOSING)?;
+        let active = session
+            .as_mut()
+            .filter(|s| !s.closing)
+            .context(notices::CLOSING)?;
         operation(self, active).inspect_err(|error| notices::record(&self.journal, error))
     }
 
@@ -87,14 +91,18 @@ impl Lifecycle {
     }
 
     pub(super) fn commit(&self, session: &Session, mut cfg: AppConfig) -> Result<u64> {
-        cfg.validate().map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
+        cfg.validate()
+            .map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
         cfg.manual_pac_enabled &= cfg.active_engine == EngineMode::SystemProxyPac;
         let old = self.config.read().clone();
         let active = Arc::clone(&self.active_engine.read());
         let running = active.status() == EngineStatus::Running;
         // Validate the destination factory even when two modes share a socket. Only
         // the registered implementation can opt into an in-place mode transition.
-        let target = self.registry.try_create(cfg.active_engine).context(notices::ENGINE_UNKNOWN)?;
+        let target = self
+            .registry
+            .try_create(cfg.active_engine)
+            .context(notices::ENGINE_UNKNOWN)?;
         check_engine(&*target, &cfg)?;
         let in_place = running
             && active.can_switch_in_place(cfg.active_engine)
@@ -120,7 +128,11 @@ impl Lifecycle {
         }
         if let Err(error) = self.persistence.save_config(&cfg) {
             let error = error.context(notices::SAVE);
-            return Err(if reserve { cleanup(&*next, error) } else { error });
+            return Err(if reserve {
+                cleanup(&*next, error)
+            } else {
+                error
+            });
         }
         let activation = if in_place {
             active.replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
@@ -141,11 +153,12 @@ impl Lifecycle {
             } else {
                 error
             };
-            if running && active.status() != EngineStatus::Running {
-                if start(&*active, self.rule_engine.0.load_full()).is_err() {
-                    notices::record(&self.journal, &error);
-                    error = error.context(notices::RESTART);
-                }
+            if running
+                && active.status() != EngineStatus::Running
+                && start(&*active, self.rule_engine.0.load_full()).is_err()
+            {
+                notices::record(&self.journal, &error);
+                error = error.context(notices::RESTART);
             }
             // Never rotate a rejected candidate into the known-good recovery slot.
             if self.persistence.rollback_config(&old).is_err() {
@@ -212,10 +225,7 @@ fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
 
 fn start(engine: &dyn TrafficEngine, ctx: Arc<EngineContext>) -> Result<()> {
     engine.start(ctx)?;
-    ensure!(
-        engine.status() == EngineStatus::Running,
-        notices::START
-    );
+    ensure!(engine.status() == EngineStatus::Running, notices::START);
     Ok(())
 }
 
@@ -236,6 +246,8 @@ fn cleanup(engine: &dyn TrafficEngine, error: anyhow::Error) -> anyhow::Error {
 }
 
 pub(super) fn listener(cfg: &AppConfig) -> Result<SocketAddr> {
-    cfg.mixed_listen_addr.replacen("localhost:", "127.0.0.1:", 1)
-        .parse().context(notices::CONFIG_INVALID)
+    cfg.mixed_listen_addr
+        .replacen("localhost:", "127.0.0.1:", 1)
+        .parse()
+        .context(notices::CONFIG_INVALID)
 }

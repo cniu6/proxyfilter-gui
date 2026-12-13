@@ -78,7 +78,10 @@ impl Default for Commands {
 impl Commands {
     pub(super) fn begin(self: &Arc<Self>, state: CommandState) -> Result<Permit> {
         let mut active = self.active.try_lock().context(notices::BUSY)?;
-        ensure!(**self.state.load() != CommandState::Closing, notices::CLOSING);
+        ensure!(
+            **self.state.load() != CommandState::Closing,
+            notices::CLOSING
+        );
         ensure!(!*active, notices::BUSY);
         *active = true;
         self.state.store(Arc::new(state));
@@ -135,7 +138,10 @@ impl UnifiedCore {
         command: AppCommand,
         expected_config_revision: u64,
     ) -> Result<impl Future<Output = Result<u64>> + Send + 'static> {
-        let permit = self.commands.begin(command.state()).inspect_err(|e| notices::record(self.journal(), e))?;
+        let permit = self
+            .commands
+            .begin(command.state())
+            .inspect_err(|e| notices::record(self.journal(), e))?;
         let lifecycle = Arc::clone(&self.lifecycle);
         let journal = Arc::downgrade(self.journal());
         let task = self.runtime().spawn_blocking(move || {

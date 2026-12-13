@@ -108,7 +108,9 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
     })
 }
 
-pub(super) const FILTERS: [(RuleFilter, fn() -> &'static str); 5] = [
+pub(super) type FilterLabel = fn() -> &'static str;
+
+pub(super) const FILTERS: [(RuleFilter, FilterLabel); 5] = [
     (RuleFilter::All, tr::all),
     (RuleFilter::Direct, tr::direct),
     (RuleFilter::Proxy, tr::proxy),
@@ -171,7 +173,7 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
         .child(section_header(
             tr::saved_rules(),
             if draft {
-                "草稿已保留。继续编辑后可保存或放弃。"
+                tr::draft_hint()
             } else {
                 tr::priority_hint()
             },
@@ -183,7 +185,7 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
                 .items_center()
                 .gap_2()
                 .flex_wrap()
-                .child(hint(tr::unmatched(&model::action(&page.default)), cx))
+                .child(hint(tr::unmatched(model::action(&page.default)), cx))
                 .when(!draft, |row| row.child(default_button(cx))),
         )
         .child(

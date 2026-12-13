@@ -12,6 +12,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::{Language, Preferences};
 
+/// Shortcuts offered for local diagnostic retention; the core accepts 1–90.
+const RETENTION_CHOICES: [u16; 3] = [7, 14, 30];
+
 /// Render settings without probing storage during paint; the core supplies the last I/O state.
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
     let preferences = app.core.preferences();
@@ -66,7 +69,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             h_flex()
                 .gap_2()
                 .flex_wrap()
-                .children([7_u16, 14, 30].into_iter().map(|days| {
+                .children(RETENTION_CHOICES.into_iter().map(|days| {
                     let active = preferences.retention_days == days;
                     Button::new(("retention", days as usize))
                         .small()

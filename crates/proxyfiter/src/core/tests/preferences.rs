@@ -3,7 +3,10 @@ use crate::i18n::{self, Locale};
 use proxyfiter_core::{Language, Preferences};
 
 fn changed() -> Preferences {
-    Preferences { language: Language::En, retention_days: 7 }
+    Preferences {
+        language: Language::En,
+        retention_days: 7,
+    }
 }
 
 #[test]
@@ -20,7 +23,10 @@ fn preferences_round_trip_without_mutating_routing_or_switching_the_worker_langu
     assert_eq!(core.preferences(), changed());
     assert_eq!(core.config_revision(), 1);
     assert_eq!(fs::read(&primary).unwrap(), original);
-    let invalid = Preferences { retention_days: 0, ..changed() };
+    let invalid = Preferences {
+        retention_days: 0,
+        ..changed()
+    };
     assert!(core.save_preferences(invalid).is_err());
     assert_eq!(core.preferences(), changed());
     core.clear_logs().unwrap();
@@ -64,7 +70,14 @@ fn logging_failure_does_not_undo_a_durable_preference_change() {
     assert!(!core.journal().available());
     core.save_preferences(changed()).unwrap();
     assert_eq!(core.preferences(), changed());
-    assert_eq!(core.lifecycle.persistence.load_preferences_with_warning().unwrap().0, changed());
+    assert_eq!(
+        core.lifecycle
+            .persistence
+            .load_preferences_with_warning()
+            .unwrap()
+            .0,
+        changed()
+    );
     assert!(core.diagnostic().unwrap().contains("PF2003"));
     assert!(core.clear_logs().is_err());
     assert_eq!(fs::read(path).unwrap(), b"reserved");

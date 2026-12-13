@@ -1,39 +1,53 @@
-#![recursion_limit = "256"]
 #![cfg_attr(
     all(windows, feature = "desktop", not(debug_assertions)),
     windows_subsystem = "windows"
 )]
 
 pub mod core;
+#[cfg(feature = "desktop")]
+mod format;
 mod i18n;
 mod journal;
 mod problem;
 #[cfg(feature = "desktop")]
-mod format;
-#[cfg(feature = "desktop")]
 mod ui;
 
 use crate::core::{cli, UnifiedCore};
+use crate::problem::Problem;
 use anyhow::Result;
+use std::process::ExitCode;
 
-fn main() -> Result<()> {
-    let args = std::env::args_os().skip(1);
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // The default Result termination handler would print the entire cause chain.
+            let problem = Problem::from_error(&error);
+            eprintln!("{problem} · {}", problem.code());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
-    if std::env::args_os().any(|arg| arg == "--headless" || arg == "--help" || arg == "-h") {
+    if args
+        .iter()
+        .any(|arg| arg == "--headless" || arg == "--help" || arg == "-h")
+    {
         // GUI releases normally have no console. Piped and detached invocations can
         // legitimately lack one, so this is not a prerequisite to starting headless.
         let _ = proxyfiter_engine::platform::attach_parent_console();
     }
+    // Read only an explicitly named data directory before parsing, so help and
+    // malformed arguments never open or lock the user's real profile.
+    i18n::activate(cli::explicit_language(&args).unwrap_or(proxyfiter_core::Language::System));
     let Some(options) = cli::Options::parse(args)? else {
         println!("{}", i18n::cli::help());
         return Ok(());
     };
-    tracing_subscriber::fmt()
-        .with_env_filter("info")
-        .with_writer(std::io::stderr)
-        .init();
-
-    let boot = UnifiedCore::boot(options.data_dir);
+    let boot = UnifiedCore::boot_process(options.data_dir);
     if options.headless {
         let core = boot?;
         let result = core.wait_for_exit(options.run_for);
@@ -41,9 +55,15 @@ fn main() -> Result<()> {
         return result;
     }
     #[cfg(feature = "desktop")]
-    {
-        desktop(boot.as_ref().cloned().map_err(|error| format!("{error:#}")))?;
-        boot?.shutdown()?;
+    match boot {
+        Ok(core) => {
+            desktop(Ok(std::sync::Arc::clone(&core)))?;
+            core.shutdown()?;
+        }
+        Err(error) => {
+            let problem = Problem::from_error(&error);
+            desktop(Err(format!("{problem} · {}", problem.code())))?;
+        }
     }
     Ok(())
 }
@@ -68,9 +88,9 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
                 .gap_4()
                 .bg(cx.theme().background)
                 .text_color(cx.theme().foreground)
-                .child("无法启动 ProxyFiterGUI")
+                .child(crate::i18n::cli::startup_title())
                 .child(self.0.clone())
-                .child("请检查数据目录、配置与用量账本，确认没有其他实例占用后再重试。")
+                .child(crate::i18n::cli::startup_advice())
         }
     }
 
@@ -80,6 +100,7 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            gpui_kit::component::set_locale(crate::i18n::current().tag());
             Theme::change(ThemeMode::Dark, None, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -103,13 +124,14 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
                 }),
                 ..Default::default()
             };
+            let owner = boot.as_ref().ok().cloned();
             let opened = match boot {
                 Ok(core) => {
                     let on_quit = std::sync::Arc::clone(&core);
                     cx.on_app_quit(move |_| {
-                        if let Err(error) = on_quit.shutdown() {
-                            tracing::error!(%error, "关闭应用失败");
-                        }
+                        // Shutdown records failures under the directory lock. The owner
+                        // retries after the event loop and reports a safe diagnostic.
+                        let _ = on_quit.shutdown();
                         std::future::ready(())
                     })
                     .detach();
@@ -124,8 +146,12 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
                 })
                 .map(|_| ()),
             };
-            if let Err(error) = opened {
-                *failure.borrow_mut() = Some(error);
+            if opened.is_err() {
+                let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+                if let Some(core) = owner {
+                    core.journal().record(problem.code());
+                }
+                *failure.borrow_mut() = Some(anyhow::Error::new(problem));
                 cx.quit();
             }
         });

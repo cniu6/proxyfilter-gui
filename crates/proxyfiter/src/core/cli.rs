@@ -11,13 +11,18 @@ const NEED_DIR: Problem = Problem::new(tr::missing_dir, "PF1102");
 
 /// Read only preferences. No default location, lock, journal or profile is opened here.
 pub(crate) fn explicit_language(args: &[OsString]) -> Option<Language> {
-    let mut flags = args.iter().enumerate().filter(|(_, flag)| *flag == "--data-dir");
+    let mut flags = args
+        .iter()
+        .enumerate()
+        .filter(|(_, flag)| *flag == "--data-dir");
     let (index, _) = flags.next()?;
     let path = args.get(index + 1)?;
     if flags.next().is_some() || path.is_empty() || path.to_string_lossy().starts_with('-') {
         return None;
     }
-    let (prefs, _) = PersistenceStore::new(path).load_preferences_with_warning().ok()?;
+    let (prefs, _) = PersistenceStore::new(path)
+        .load_preferences_with_warning()
+        .ok()?;
     Some(prefs.language)
 }
 
@@ -40,7 +45,10 @@ impl Options {
                 Some("-h" | "--help") => return Ok(None),
                 Some("--headless") => headless = true,
                 Some("--data-dir") => {
-                    ensure!(data_dir.is_none(), Problem::new(tr::duplicate_dir, "PF1101"));
+                    ensure!(
+                        data_dir.is_none(),
+                        Problem::new(tr::duplicate_dir, "PF1101")
+                    );
                     let path = args.next().context(NEED_DIR)?;
                     ensure!(
                         !path.is_empty() && !path.to_string_lossy().starts_with('-'),
@@ -49,7 +57,10 @@ impl Options {
                     data_dir = Some(PathBuf::from(path));
                 }
                 Some("--run-for") => {
-                    ensure!(run_for.is_none(), Problem::new(tr::duplicate_duration, "PF1103"));
+                    ensure!(
+                        run_for.is_none(),
+                        Problem::new(tr::duplicate_duration, "PF1103")
+                    );
                     let secs = args
                         .next()
                         .and_then(|n| n.to_str()?.parse::<u64>().ok())
@@ -103,7 +114,11 @@ mod tests {
         use crate::i18n::{self, Locale};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preferences.toml");
-        let mut args = vec![OsString::from("--help"), OsString::from("--data-dir"), dir.path().into()];
+        let mut args = vec![
+            OsString::from("--help"),
+            OsString::from("--data-dir"),
+            dir.path().into(),
+        ];
         assert_eq!(explicit_language(&args), Some(Language::System));
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
         std::fs::write(&path, "language = 'en'").unwrap();

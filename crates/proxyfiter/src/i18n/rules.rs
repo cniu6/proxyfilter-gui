@@ -1,6 +1,5 @@
 //! Rules list, filtering, previews and saved-policy status.
 crate::i18n::catalog! {
-    title = "Routing rules", "分流规则";
     saved_rules = "Saved rules", "已保存规则";
     no_rules_title = "No rules in this category", "此分类暂无规则";
     no_rules_hint = "Create a routing rule, or switch to All to view other categories.", "新建分流规则，或切换到“全部”查看其他分类。";
@@ -23,7 +22,6 @@ crate::i18n::catalog! {
     editor_saved = "Editing", "编辑中";
     enabled = "Enabled", "已启用";
     disabled = "Disabled", "已停用";
-    conditions = "Conditions", "条件";
     collapse = "Collapse", "收起";
     show_conditions = "Conditions", "条件";
     edit = "Edit", "编辑";
@@ -35,8 +33,6 @@ crate::i18n::catalog! {
     port = "Port", "端口";
     any = "Any", "不限";
     protocol_action(protocol, action) = "Protocol · {protocol}   Action · {action}", "协议 · {protocol}   动作 · {action}";
-    default_action = "Default action", "默认动作";
-    no_upstreams = "No upstreams yet. Add one on the Proxies page, then return to keep this draft.", "暂无上游。可前往“代理节点”添加，返回时保留本次编辑。";
     from_process = "Create a rule from a process", "从进程新建规则";
     process_hint = "Match by process name; PID is only for identification. The list is cleared when editing starts or you leave the page.", "按名称匹配已识别的进程，PID 仅供辨认。开始编辑或离页时清空列表。";
     omitted(count, max) = "Skipped {count}. Only safe process names are shown; at most {max} are kept.", "已略过 {count} 项。仅列出可安全填入的进程名，最多保留 {max} 项。";

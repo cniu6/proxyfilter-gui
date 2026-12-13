@@ -115,7 +115,7 @@ impl RuleDraft {
         validation::action(&rule.action, &cfg.proxies)?;
         if self.original.is_some() {
             let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rule.id) else {
-                return Err(Slot::Save.issue("原规则已不存在，请核对配置后再编辑"));
+                return Err(Slot::Save.issue(tr::invalid_profile));
             };
             *target = rule;
         } else {
@@ -155,7 +155,7 @@ impl ProxyFiterApp {
         if self.apply(cfg, tr::saved()) {
             self.close_rule_editor();
         } else if let Some(draft) = &mut self.rule {
-            draft.issue = Some(Slot::Save.issue(tr::save_failed()));
+            draft.issue = Some(Slot::Save.issue(tr::save_failed));
         }
     }
 }

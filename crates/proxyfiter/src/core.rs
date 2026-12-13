@@ -118,33 +118,47 @@ impl UnifiedCore {
         }
         // Keep the directory lock until startup errors have reached the writer.
         let load = || -> Result<_> {
-        let (mut cfg, config_warning) = persistence
-            .load_config_with_warning()
-            .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
-        cfg.validate().map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
-        // A backup might predate a user revoking PAC. Preserve it on disk, but
-        // require explicit confirmation before opening the URL on recovery.
-        cfg.manual_pac_enabled &= config_warning.is_none()
-            && cfg.active_engine == proxyfiter_core::EngineMode::SystemProxyPac;
-        let (ledger, usage_warning) = persistence
-            .load_ledger_with_warning()
-            .context(notices::LEDGER_READ)?;
-        if config_warning.is_none() && !data_dir.join("config.toml").try_exists().context(notices::CONFIG_READ)? {
-            persistence.save_config(&cfg).context(notices::CONFIG_CREATE)?;
-        }
-        let recovery: Vec<_> = config_warning.map(|_| notices::CONFIG_RESTORED).into_iter()
-            .chain(usage_warning.map(|_| notices::LEDGER_RESTORED)).collect();
-        for warning in &recovery {
-            journal.record(warning.code());
-        }
-        let engine = registry.try_create(cfg.active_engine).context(notices::ENGINE_UNKNOWN)?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .max_blocking_threads(MAX_BLOCKING_THREADS)
-            .thread_name("proxyfiter-net")
-            .enable_all()
-            .build().context(notices::RUNTIME_START)?;
-        Ok((cfg, ledger, recovery, engine, runtime))
+            let (mut cfg, config_warning) = persistence
+                .load_config_with_warning()
+                .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
+            cfg.validate()
+                .map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
+            // A backup might predate a user revoking PAC. Preserve it on disk, but
+            // require explicit confirmation before opening the URL on recovery.
+            cfg.manual_pac_enabled &= config_warning.is_none()
+                && cfg.active_engine == proxyfiter_core::EngineMode::SystemProxyPac;
+            let (ledger, usage_warning) = persistence
+                .load_ledger_with_warning()
+                .context(notices::LEDGER_READ)?;
+            if config_warning.is_none()
+                && !data_dir
+                    .join("config.toml")
+                    .try_exists()
+                    .context(notices::CONFIG_READ)?
+            {
+                persistence
+                    .save_config(&cfg)
+                    .context(notices::CONFIG_CREATE)?;
+            }
+            let recovery: Vec<_> = config_warning
+                .map(|_| notices::CONFIG_RESTORED)
+                .into_iter()
+                .chain(usage_warning.map(|_| notices::LEDGER_RESTORED))
+                .collect();
+            for warning in &recovery {
+                journal.record(warning.code());
+            }
+            let engine = registry
+                .try_create(cfg.active_engine)
+                .context(notices::ENGINE_UNKNOWN)?;
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .max_blocking_threads(MAX_BLOCKING_THREADS)
+                .thread_name("proxyfiter-net")
+                .enable_all()
+                .build()
+                .context(notices::RUNTIME_START)?;
+            Ok((cfg, ledger, recovery, engine, runtime))
         };
         let (cfg, ledger, recovery, engine, runtime) = load().inspect_err(|error| {
             notices::record(&journal, error);
@@ -155,7 +169,11 @@ impl UnifiedCore {
         telemetry.set_process_rss_kb(current_process_rss_kb());
         let loop_guard = Arc::new(LoopGuard::new());
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
-        let usage = Arc::new(Usage::new(Arc::clone(&persistence), Arc::clone(&telemetry), Arc::clone(&journal)));
+        let usage = Arc::new(Usage::new(
+            Arc::clone(&persistence),
+            Arc::clone(&telemetry),
+            Arc::clone(&journal),
+        ));
         let sampler = usage.start(&runtime);
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
@@ -220,7 +238,6 @@ impl UnifiedCore {
     pub fn engine_status(&self) -> EngineStatus {
         self.lifecycle.active_engine.read().status()
     }
-
 }
 
 fn lock_directory(dir: &Path) -> Result<File> {

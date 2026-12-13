@@ -1,6 +1,7 @@
 //! On-demand TCP reachability only. Never send credentials, payload or proxy handshakes.
 
-use super::{lifecycle::listener, CommandState, UnifiedCore};
+use super::{lifecycle::listener, notices, CommandState, UnifiedCore};
+use crate::{i18n::runtime as tr, problem::Problem};
 use anyhow::{ensure, Context, Result};
 use parking_lot::RwLock;
 use proxyfiter_core::AppConfig;
@@ -21,7 +22,22 @@ pub(super) struct Probes(RwLock<HashMap<String, Status>>);
 
 enum Status {
     Running(AbortHandle),
-    Finished(String),
+    Finished(Observation),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Observation {
+    Reachable(u32),
+    Failed(Problem),
+}
+
+impl std::fmt::Display for Observation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Reachable(ms) => f.write_str(&tr::reachable(ms)),
+            Self::Failed(problem) => std::fmt::Display::fmt(problem, f),
+        }
+    }
 }
 
 impl Probes {
@@ -73,28 +89,21 @@ impl UnifiedCore {
 
     pub(super) fn launch_probe(&self, id: &str) -> Result<tokio::task::JoinHandle<()>> {
         let session = Arc::clone(&self.lifecycle.session);
-        let gate = self
-            .lifecycle
-            .session
-            .try_lock()
-            .context("应用忙，请稍后检测")?;
-        ensure!(gate.as_ref().is_some_and(|s| !s.closing), "应用已关闭");
-        ensure!(
-            self.command_state() == CommandState::Idle,
-            "正在处理其他操作，请稍后检测"
-        );
+        let gate = self.lifecycle.session.try_lock().context(notices::BUSY)?;
+        ensure!(gate.as_ref().is_some_and(|s| !s.closing), notices::CLOSING);
+        ensure!(self.command_state() == CommandState::Idle, notices::BUSY);
         let cfg = self.config.read();
         let node = cfg
             .proxies
             .iter()
             .find(|p| p.id == id)
-            .context("未找到代理节点")?
+            .context(Problem::new(tr::no_node, "PF1201"))?
             .clone();
         let local = listener(&cfg)?;
         let mut states = self.lifecycle.probes.0.write();
         ensure!(
             !matches!(states.get(id), Some(Status::Running(_))),
-            "节点正在检测中"
+            Problem::new(tr::probe_busy, "PF1202")
         );
         ensure!(
             states
@@ -102,7 +111,7 @@ impl UnifiedCore {
                 .filter(|s| matches!(s, Status::Running(_)))
                 .count()
                 < MAX_PROBES,
-            "检测任务已满，请稍后重试"
+            Problem::new(tr::probe_full, "PF1203")
         );
         let pending = Arc::downgrade(&self.lifecycle.probes);
         let guard = Arc::clone(&self.loop_guard);
@@ -128,6 +137,7 @@ impl UnifiedCore {
             if !matches!(states.get(&node.id), Some(Status::Running(handle)) if handle.id() == tokio::task::id()) {
                 return;
             }
+            // A reachability failure is an expected probe result, not a journal event.
             states.insert(node.id.clone(), Status::Finished(message));
             drop(states);
             if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == node.id) {
@@ -147,8 +157,8 @@ impl UnifiedCore {
     /// A TCP connect result does not verify a proxy protocol or UDP capability.
     pub fn probe_status(&self, id: &str) -> Option<String> {
         Some(match self.lifecycle.probes.0.read().get(id)? {
-            Status::Running(_) => "TCP 检测中…".to_owned(),
-            Status::Finished(label) => label.clone(),
+            Status::Running(_) => tr::probing().to_owned(),
+            Status::Finished(label) => label.to_string(),
         })
     }
 }
@@ -158,11 +168,13 @@ pub(super) async fn measure(
     bind_nic_id: Option<&str>,
     local: SocketAddr,
     guard: &LoopGuard,
-) -> (bool, Option<u32>, String) {
+) -> (bool, Option<u32>, Observation) {
     let start = Instant::now();
     let mut attempted = false;
     let result = timeout(TIMEOUT, async {
-        let targets = lookup_host(targets).await.map_err(|_| "解析失败")?;
+        let targets = lookup_host(targets)
+            .await
+            .map_err(|_| Problem::new(tr::resolve, "PF1204"))?;
         for target in targets.take(8) {
             // A previous refusal cannot authorize fallback if this address is
             // denied locally or times out before reaching the connect step.
@@ -171,32 +183,35 @@ pub(super) async fn measure(
                 .check_listener_loop(&target.ip().to_string(), target.port(), local)
                 .is_some()
             {
-                return Err("已阻止自连接");
+                return Err(Problem::new(tr::self_loop, "PF1205"));
             }
             let socket = if target.is_ipv4() {
                 TcpSocket::new_v4()
             } else {
                 TcpSocket::new_v6()
             }
-            .map_err(|_| "无法创建 TCP 套接字")?;
+            .map_err(|_| Problem::new(tr::socket, "PF1206"))?;
             if let Some(id) = bind_nic_id {
                 bind_tcp_interface(&socket, target, id)
                     .await
-                    .map_err(|_| "网卡绑定失败")?;
+                    .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
             }
             attempted = true;
             if socket.connect(target).await.is_ok() {
                 return Ok(());
             }
         }
-        Err("TCP 连接失败")
+        Err(Problem::new(tr::refused, "PF1208"))
     })
     .await;
     let elapsed = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
     let (ok, message) = match result {
-        Ok(Ok(())) => (true, format!("TCP 可达 · {elapsed} ms")),
-        Ok(Err(reason)) => (false, reason.to_owned()),
-        Err(_) => (false, "TCP 检测超时".to_owned()),
+        Ok(Ok(())) => (true, Observation::Reachable(elapsed)),
+        Ok(Err(reason)) => (false, Observation::Failed(reason)),
+        Err(_) => (
+            false,
+            Observation::Failed(Problem::new(tr::timeout, "PF1209")),
+        ),
     };
     // An unavailable NIC or unresolved address cannot authorize a direct fallback.
     (ok, attempted.then_some(elapsed), message)

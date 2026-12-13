@@ -23,7 +23,7 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::ProxyUdp => Problem::new(tr::proxy_udp, "PF3021"),
         Issue::ProxyInterface => Problem::new(tr::proxy_interface, "PF3022"),
         Issue::ProxyLoop => Problem::new(tr::proxy_loop, "PF3023"),
-        Issue::Binding => Problem::new(tr::binding, "PF3024"),
+        Issue::Binding => Problem::new(tr::binding_issue, "PF3024"),
         Issue::InterfaceId => Problem::new(tr::interface_id, "PF3030"),
         Issue::MissingProxy => Problem::new(tr::missing_proxy, "PF3031"),
         Issue::NoCandidates => Problem::new(tr::no_candidates, "PF3032"),

@@ -1,4 +1,5 @@
 //! Controlled settings: render the saved value, edit only the selected field on a fresh profile.
+use crate::i18n::protection as tr;
 use crate::ui::{components::setting_switch_row, ProxyFiterApp};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -22,7 +23,7 @@ pub(super) fn toggle(
         detail,
         checked,
         cx.listener(move |app, next: &bool, _, cx| {
-            app.change_config("已保存高级设置", |cfg| update(cfg, *next));
+            app.change_config(tr::saved(), |cfg| update(cfg, *next));
             cx.notify();
         }),
         cx,
@@ -50,13 +51,13 @@ pub(super) fn choices<T: Copy + Eq + 'static, const N: usize>(
             button
                 .primary()
                 .icon(IconName::Check)
-                .accessibility_label(format!("{label}：{name}，已选"))
+                .accessibility_label(tr::selected(&label, name))
         } else {
             button
                 .outline()
-                .accessibility_label(format!("{label}：{name}"))
+                .accessibility_label(tr::choice(&label, name))
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.change_config("已更新 Mixed 策略", |cfg| update(cfg, value));
+                    app.change_config(tr::updated(), |cfg| update(cfg, value));
                     cx.notify();
                 }))
         });
