@@ -1,5 +1,8 @@
 //! Window chrome. Each page owns its scroll position, not the draft values.
+mod scroll;
 mod sidebar;
+
+pub(super) use scroll::PageScrolls;
 
 use super::components::{engine_status_tag, hint};
 use super::{tokens, views, ProxyFiterApp};
@@ -11,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::RuleAction;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum NavTab {
     Overview,
     Connections,
@@ -143,9 +146,9 @@ impl ProxyFiterApp {
                     // Keep unusually long failures readable without pushing the whole page out of view.
                     header.child(
                         v_flex()
-                            .id("notices")
                             .max_h(tokens::NOTICE_LIMIT)
                             .overflow_y_scrollbar()
+                            .id(("notices", self.active_tab as usize))
                             .gap_1()
                             .when_some(diagnostic, |row, message| {
                                 row.child(notice(message.into(), true, cx))
@@ -185,6 +188,7 @@ impl Render for ProxyFiterApp {
             tokens::PAGE_INSET
         };
         let body = self.active_tab.page(self, cx);
+        let page = self.page_scrolls.wrap(self.active_tab, inset, body);
         h_flex()
             .size_full()
             .text_size(tokens::BODY)
@@ -198,15 +202,7 @@ impl Render for ProxyFiterApp {
                     .h_full()
                     .overflow_hidden()
                     .child(self.header(inset, cx))
-                    .child(
-                        div()
-                            .id(("page", self.active_tab as usize))
-                            .flex_1()
-                            .min_h_0()
-                            .p(inset)
-                            .overflow_y_scrollbar()
-                            .child(body),
-                    ),
+                    .child(page),
             )
     }
 }

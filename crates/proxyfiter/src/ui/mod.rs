@@ -59,6 +59,7 @@ fn mode_label(mode: EngineMode) -> &'static str {
 pub struct ProxyFiterApp {
     core: Arc<UnifiedCore>,
     active_tab: NavTab,
+    page_scrolls: shell::PageScrolls,
     compact: bool,
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
@@ -103,6 +104,7 @@ impl ProxyFiterApp {
             descriptors: core.engine_descriptors(),
             core,
             active_tab: NavTab::Overview,
+            page_scrolls: shell::PageScrolls::default(),
             compact: false,
             interfaces: None,
             processes: Vec::new(),

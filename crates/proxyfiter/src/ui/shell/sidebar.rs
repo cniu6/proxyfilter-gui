@@ -69,12 +69,12 @@ impl ProxyFiterApp {
             )
             .child(
                 v_flex()
-                    .id("navigation")
                     .flex_1()
                     .min_h_0()
                     .p_2()
                     .gap_3()
                     .overflow_y_scrollbar()
+                    .id("navigation")
                     .children(groups),
             )
             .child(
