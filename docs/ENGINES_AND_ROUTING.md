@@ -52,7 +52,7 @@
 
 `AdaptiveGroup` 按[候选策略](../crates/proxyfiter-core/src/rules/policy.rs)选择有成功探测记录、耗时不超过阈值且耗时最低的节点。UDP 和 QUIC 要求节点与协议都声明支持 UDP，TCP 不会在这一层剔除 Mixed 尚不支持的上游协议。[手动探测](../crates/proxyfiter/src/core/probes.rs)只检查到节点的 TCP 连接，结果没有有效期，不能证明代理握手或 UDP 可用。
 
-若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。选择代理后实际握手失败仍返回失败。探测状态可能影响直连决策，相关边界与复测安排见[第二阶段执行计划](NEXT_PHASE_PLAN.md)。
+若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。同一节点解析到多个地址时，前一地址 TCP 拒绝、下一地址在连接前被本地策略拒绝，整次结果记为未知。单纯 TCP 拒绝仍计为有耗时的失败。两者对允许直连回退的区别见[回归测试](../crates/proxyfiter/src/core/tests/probes.rs)。选择代理后实际握手失败仍返回失败。
 
 ## Windows 进程与接口
 

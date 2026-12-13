@@ -28,6 +28,16 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 切页数据含采集开销，两组不相减，不代表纯渲染或物理屏幕延迟。切页后静置 2/4/6 秒，`EX2` 工作集为 68.84/68.93/68.83 MiB，私有工作集为 18.86/18.95/18.85 MiB。单机单轮，无持续流量或编辑负载。改版后需用相同条件复验，并另测保存、大规则集和持续流量。
 
+## 第二阶段分批验证
+
+以下是 Windows 本地增量记录。同一应用测试包包含多项专项用例，次数不能相加。首轮完整工作区与 Release 数据仍归 `8bb9fda`。
+
+| 主线提交 | 范围与结果 | 仍需验证 |
+| --- | --- | --- |
+| `8ab1e31` | 无窗口 `proxyfiter` 应用 18/18、严格 Clippy 通过。隔离副本另复跑[探测专项](../crates/proxyfiter/src/core/tests/probes.rs) 3/3 和应用 18/18。首地址 TCP 拒绝、次地址自连时，允许回退的单候选组现在返回未知耗时并阻断。仅 TCP 拒绝的对照组保留已测失败 | 未引入协议握手和观测有效期。此处未验真实网卡 |
+| `379d85a` | 桌面 `proxyfiter` 应用 28/28、格式与严格 Clippy 通过。含[页头动作](../crates/proxyfiter/src/ui/shell.rs)、[导航唯一性](../crates/proxyfiter/src/ui/shell/sidebar.rs)与[文字配色](../crates/proxyfiter/src/ui/palette.rs)测试 | 首次审阅发现危险按钮有独立配色，见下一行 |
+| `c8fb146` | 修正危险操作按钮。桌面 `proxyfiter` 应用 29/29、格式、严格 Clippy 和差异检查通过。主操作与危险操作均覆盖常态、悬停和按下的文字对比度 | 测试针对静态色值。实窗配色、焦点、滚动与窄屏操作需要独立复查 |
+
 ## 手动运行 GitHub Actions
 
 [工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFiterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
