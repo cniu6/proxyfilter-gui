@@ -4,6 +4,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
+use crate::i18n::{common, connections as tr, overview};
 use crate::ui::components::{card, hint, mono_box, section_header};
 use crate::ui::{ProtoFilter, ProxyFiterApp};
 use gpui_kit::component::{
@@ -88,13 +89,12 @@ impl RenderOnce for Records {
         let toolbar = card(cx)
             .gap_2()
             .child(section_header(
-                format!("本次运行 · 共 {} 条", snap.total_connections),
-                format!(
-                    "活跃 {}   ·   已关闭 {}   ·   已阻断 {}   ·   失败 {}",
+                tr::session(snap.total_connections),
+                tr::totals(
                     snap.active_connections,
                     snap.closed_connections,
                     snap.blocked_connections,
-                    snap.error_connections
+                    snap.error_connections,
                 ),
                 Some(mode_button(mode, &control).into_any_element()),
                 cx,
@@ -107,16 +107,12 @@ impl RenderOnce for Records {
                     .gap_2()
                     .child(self.filters)
                     .child(hint(
-                        format!(
-                            "当前快照 {} / {} 条 · 活跃优先",
-                            rows.len(),
-                            snap.recent_connections.len()
-                        ),
+                        tr::snapshot(rows.len(), snap.recent_connections.len()),
                         cx,
                     )),
             )
             .when(!direct_details, |panel| {
-                panel.child(hint("新直连只计入汇总，不记录连接详情和应用用量。", cx))
+                panel.child(hint(tr::private_direct(), cx))
             });
         let body = if rows.is_empty() {
             empty(snap.recent_connections.is_empty(), direct_details, cx)
@@ -124,12 +120,12 @@ impl RenderOnce for Records {
             let lines = display::logs(&rows);
             card(cx)
                 .child(section_header(
-                    "文本日志",
-                    format!("当前筛选前 {} 条 · 时间为 UTC", lines.len()),
+                    tr::logs(),
+                    tr::log_limit(lines.len()),
                     None,
                     cx,
                 ))
-                .child(mono_box(lines, "暂无日志", cx))
+                .child(mono_box(lines, tr::no_logs(), cx))
         } else {
             table::render(&rows, app.compact, mode, &control, cx)
         };
@@ -143,23 +139,20 @@ impl RenderOnce for Records {
 
 fn empty(no_records: bool, direct_details: bool, cx: &App) -> Div {
     let (title, detail) = if !no_records {
-        ("当前协议没有匹配记录", "选择「全部」查看快照中的其他连接。")
+        (tr::no_matches(), tr::change_filter())
     } else if !direct_details {
-        ("暂无可显示的明细", "新直连已隐藏，汇总仍包含这些连接。")
+        (tr::no_details(), tr::hidden())
     } else {
-        (
-            "暂无连接记录",
-            "确认监听已启动，再让客户端通过 HTTP CONNECT 或 SOCKS5 接入本机地址。",
-        )
+        (tr::empty(), overview::listener_help())
     };
     card(cx).child(section_header(title, detail, None, cx))
 }
 
 fn mode_button(mode: Mode, control: &Entity<Mode>) -> Button {
     let (title, icon, next) = if mode == Mode::Logs {
-        ("返回列表", IconName::ArrowLeft, Mode::List)
+        (tr::back(), IconName::ArrowLeft, Mode::List)
     } else {
-        ("文本日志", IconName::FileText, Mode::Logs)
+        (tr::logs(), IconName::FileText, Mode::Logs)
     };
     let control = control.clone();
     Button::new("connection-view")
@@ -179,10 +172,13 @@ fn select(control: &Entity<Mode>, mode: Mode, cx: &mut App) {
 
 fn filters(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     let options = [
-        (ProtoFilter::All, "全部"),
-        (ProtoFilter::Tcp, "TCP"),
-        (ProtoFilter::Udp, "UDP"),
-        (ProtoFilter::Quic, "QUIC"),
+        (ProtoFilter::All, common::all()),
+        (ProtoFilter::Tcp, common::transport(TransportProtocol::Tcp)),
+        (ProtoFilter::Udp, common::transport(TransportProtocol::Udp)),
+        (
+            ProtoFilter::Quic,
+            common::transport(TransportProtocol::Quic),
+        ),
     ];
     let theme = cx.theme();
     let selected = ButtonCustomVariant::new(cx)
@@ -217,9 +213,9 @@ fn filters(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                     })
                     .selected(active)
                     .accessibility_label(if active {
-                        format!("已选择 {label}")
+                        tr::selected(label)
                     } else {
-                        format!("筛选 {label}")
+                        tr::filter(label)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.proto_filter = filter;

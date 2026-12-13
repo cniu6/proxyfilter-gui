@@ -2,6 +2,7 @@
 mod usage;
 
 use crate::format::{format_bps, format_bytes, format_duration_ns};
+use crate::i18n::{common, overview as tr};
 use crate::ui::components::{card, hint, kpi_card, section_header, vertical_rule};
 use crate::ui::tokens::{CHART_HEIGHT, ROUTE_WIDTH, SUBCARD_RADIUS};
 use crate::ui::{NavTab, ProxyFiterApp};
@@ -43,7 +44,7 @@ fn metrics(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
     // The sampler's default zero is not a measured idle interval yet.
     let rate = |bps| {
         if snap.history.is_empty() {
-            "待采样".to_owned()
+            tr::sampling().to_owned()
         } else {
             format_bps(bps)
         }
@@ -57,27 +58,27 @@ fn metrics(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
         .flex_row()
         .items_stretch()
         .child(kpi_card(
-            "实时下行",
+            tr::download(),
             rate(snap.current_down_bps),
-            format!("累计下行 {}", format_bytes(snap.total_down_bytes)),
+            tr::total_down(format_bytes(snap.total_down_bytes)),
             IconName::ArrowDown,
             compact,
             cx,
         ))
         .child(vertical_rule(cx))
         .child(kpi_card(
-            "实时上行",
+            tr::upload(),
             rate(snap.current_up_bps),
-            format!("累计上行 {}", format_bytes(snap.total_up_bytes)),
+            tr::total_up(format_bytes(snap.total_up_bytes)),
             IconName::ArrowUp,
             compact,
             cx,
         ))
         .child(vertical_rule(cx))
         .child(kpi_card(
-            "活跃连接",
+            tr::active(),
             snap.active_connections.to_string(),
-            format!("本次运行共 {} 条", snap.total_connections),
+            tr::session_total(snap.total_connections),
             IconName::Network,
             compact,
             cx,
@@ -86,13 +87,13 @@ fn metrics(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
 
 fn waiting_for_data(points: &[ThroughputPoint]) -> Option<&'static str> {
     match points {
-        [] => Some("等待首次采样"),
-        [_] => Some("收到首个样本，等待下一次采样"),
+        [] => Some(tr::awaiting_data()),
+        [_] => Some(tr::one_sample()),
         _ if points
             .iter()
             .all(|p| p.direct_kbps == 0. && p.proxy_kbps == 0.) =>
         {
-            Some("采样期间没有转发流量")
+            Some(tr::idle())
         }
         _ => None,
     }
@@ -102,11 +103,11 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
     let theme = cx.theme();
     let legend = h_flex()
         .gap_3()
-        .child(route_label("直连", theme.chart_1))
-        .child(route_label("代理", theme.chart_2));
+        .child(route_label(common::direct(), theme.chart_1))
+        .child(route_label(common::proxy(), theme.chart_2));
     let panel = v_flex().gap_3().child(section_header(
-        "分流速率",
-        format!("最近 {} 次采样 · 上下行合计", points.len()),
+        tr::by_route(),
+        tr::period(points.len()),
         Some(legend.into_any_element()),
         cx,
     ));
@@ -119,15 +120,12 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
                 .gap_2()
                 .items_start()
                 .child(div().font_medium().child(message))
-                .child(hint(
-                    "确认监听已启动，再让客户端通过 HTTP CONNECT 或 SOCKS5 接入本机地址。",
-                    cx,
-                ))
+                .child(hint(tr::listener_help(), cx))
                 .child(
                     Button::new("overview-listener")
                         .small()
                         .outline()
-                        .label("查看监听设置")
+                        .label(tr::listener_settings())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.navigate(NavTab::Engines);
                             cx.notify();
@@ -146,12 +144,12 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
                 .y_axis(true)
                 .y_tick_format(chart_rate)
                 .y(|p| p.direct_kbps)
-                .name("直连")
+                .name(common::direct())
                 .stroke(theme.chart_1)
                 .fill(theme.chart_1.opacity(0.16))
                 .linear()
                 .y(|p| p.proxy_kbps)
-                .name("代理")
+                .name(common::proxy())
                 .stroke(theme.chart_2)
                 .fill(theme.chart_2.opacity(0.12))
                 .linear()
@@ -181,18 +179,18 @@ fn chart_rate(kib_per_second: f64) -> String {
 
 fn diagnostics(snap: &TelemetrySnapshot, cx: &App) -> Div {
     let memory = match snap.daemon_rss_kb {
-        0 => "不可用".to_owned(),
+        0 => tr::unavailable().to_owned(),
         kib => format_bytes(kib.saturating_mul(1024)),
     };
     let latency = match snap.avg_rule_eval_ns {
-        0 => "暂无数据".to_owned(),
+        0 => common::no_data().to_owned(),
         ns => format_duration_ns(ns),
     };
     h_flex()
         .flex_wrap()
         .gap_4()
-        .child(hint(format!("进程驻留内存 {memory}"), cx))
-        .child(hint(format!("平均规则匹配耗时 {latency}"), cx))
+        .child(hint(tr::memory(memory), cx))
+        .child(hint(tr::rule_time(latency), cx))
 }
 
 #[cfg(test)]
@@ -212,6 +210,22 @@ mod tests {
         points[1].proxy_kbps = 0.;
         points[0].direct_kbps = 1.;
         assert_eq!(waiting_for_data(&points), None);
+    }
+
+    #[test]
+    fn an_existing_history_is_translated_without_changing_samples() {
+        use crate::i18n::{with_locale, Locale};
+        let history = [ThroughputPoint::default(), ThroughputPoint::default()];
+        with_locale(Locale::En, || {
+            assert_eq!(
+                waiting_for_data(&history),
+                Some("No traffic during this period")
+            );
+            assert_eq!(chart_rate(1.5), "1.5 KiB/s");
+        });
+        with_locale(Locale::Zh, || {
+            assert_eq!(waiting_for_data(&history), Some("采样期间没有转发流量"));
+        });
     }
 
     #[test]

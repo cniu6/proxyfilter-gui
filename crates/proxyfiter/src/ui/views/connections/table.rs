@@ -1,5 +1,5 @@
 //! The heading and every row use the same column widths, including at 760 px.
-use super::{display, select, Mode};
+use super::{common, display, select, tr, Mode};
 use crate::format::format_bytes;
 use crate::ui::components::{card, hint};
 use crate::ui::tokens::{CAPTION, ROW_RADIUS};
@@ -14,10 +14,10 @@ use gpui_kit::*;
 use proxyfiter_core::{ConnectionRecord, ConnectionState};
 
 const PROTOCOL: Pixels = px(64.);
-const RESULT: Pixels = px(52.);
+const RESULT: Pixels = px(56.);
 const TRAFFIC: Pixels = px(100.);
 const DURATION: Pixels = px(76.);
-const TOGGLE: Pixels = px(46.);
+const TOGGLE: Pixels = px(64.);
 
 pub(super) fn render(
     rows: &[&ConnectionRecord],
@@ -62,14 +62,18 @@ fn heading(compact: bool, cx: &App) -> Div {
     line()
         .font_medium()
         .text_color(cx.theme().muted_foreground)
-        .child(flexible().child(if compact { "应用 / 目标" } else { "应用" }))
-        .when(!compact, |row| row.child(flexible().child("目标")))
-        .child(fixed(PROTOCOL).child(if compact { "协议 / 结果" } else { "协议" }))
-        .child(flexible().child("动作 / 规则"))
-        .when(!compact, |row| row.child(fixed(RESULT).child("结果")))
-        .child(fixed(TRAFFIC).text_right().child("下行 / 上行"))
-        .child(fixed(DURATION).text_right().child("持续时长"))
-        .child(fixed(TOGGLE).text_center().child("查看"))
+        .child(flexible().child(if compact { tr::app_target() } else { tr::app() }))
+        .when(!compact, |row| row.child(flexible().child(tr::target())))
+        .child(fixed(PROTOCOL).child(if compact {
+            tr::protocol_result()
+        } else {
+            common::protocol()
+        }))
+        .child(flexible().child(tr::action_rule()))
+        .when(!compact, |row| row.child(fixed(RESULT).child(tr::result())))
+        .child(fixed(TRAFFIC).text_right().child(tr::traffic()))
+        .child(fixed(DURATION).text_right().child(tr::duration()))
+        .child(fixed(TOGGLE).text_center().child(tr::view()))
 }
 
 fn clipped(value: impl Into<SharedString>) -> Div {
@@ -107,12 +111,12 @@ fn record(
             .child(process.child(clipped(target).text_color(muted)))
             .child(
                 fixed(PROTOCOL)
-                    .child(row.protocol.label())
+                    .child(common::transport(row.protocol))
                     .child(result(row.state, cx)),
             );
     } else {
         let pid = if row.pid == 0 {
-            "PID 未知".into()
+            tr::unknown_pid().to_owned()
         } else {
             format!("PID {}", row.pid)
         };
@@ -121,13 +125,13 @@ fn record(
             .child(
                 flexible()
                     .child(clipped(target))
-                    .child(hint(row.engine_used.short_name(), cx)),
+                    .child(hint(crate::ui::mode_label(row.engine_used), cx)),
             )
-            .child(fixed(PROTOCOL).child(row.protocol.label()));
+            .child(fixed(PROTOCOL).child(common::transport(row.protocol)));
     }
     let path = flexible()
-        .child(clipped(display::action(row).to_owned()))
-        .child(clipped(display::recorded(&row.rule_name).to_owned()).text_color(muted));
+        .child(clipped(display::action(row)))
+        .child(clipped(display::rule(row)).text_color(muted));
     let traffic = fixed(TRAFFIC)
         .text_right()
         .child(format!("↓ {}", format_bytes(row.down_bytes)))
@@ -136,7 +140,7 @@ fn record(
         .text_right()
         .child(clipped(display::elapsed(row.lifetime_ms)));
     let id = row.id;
-    let label = if open { "收起" } else { "详情" };
+    let label = if open { tr::hide() } else { tr::details() };
     let next = if open { Mode::List } else { Mode::Details(id) };
     let control = control.clone();
     let button = Button::new(("connection-detail", id))
@@ -145,7 +149,7 @@ fn record(
         .w(TOGGLE)
         .label(label)
         .toggled(open)
-        .accessibility_label(format!("{label}：连接 {id} 的已记录内容"))
+        .accessibility_label(tr::toggle(label, id))
         .on_click(move |_, _, cx| select(&control, next, cx));
     cols.child(path)
         .when(!compact, |cols| {
@@ -165,16 +169,12 @@ fn details(row: &ConnectionRecord, cx: &App) -> Div {
         .mb_2()
         .gap_1()
         .text_size(CAPTION)
-        .child(
-            div()
-                .font_semibold()
-                .child("已记录内容 · 每个文本字段最多 512 字节"),
-        )
+        .child(div().font_semibold().child(tr::fields()))
         .children(display::details(row).into_iter().map(|(label, value)| {
             h_flex()
                 .items_start()
                 .gap_3()
-                .child(hint(label, cx).w(px(96.)).flex_shrink_0())
+                .child(hint(label, cx).w(px(116.)).flex_shrink_0())
                 .child(div().min_w_0().flex_1().child(value))
         }))
 }

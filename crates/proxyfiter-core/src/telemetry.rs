@@ -8,7 +8,7 @@ mod tests;
 mod usage;
 
 pub use flow::FlowGuard;
-pub use log::format_proxifier_log_line;
+pub use log::{format_connection_log, format_proxifier_log_line, ConnectionLogLabels};
 
 use crate::model::{AppUsageSummary, ConnectionRecord, ConnectionState};
 use flow::Active;
@@ -17,6 +17,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use usage::{Bytes, Traffic, Usage};
+
+/// Stable usage-ledger overflow key, not a localized label.
+pub const MERGED_KEY: &str = "<其他>";
+/// Stable sentinel used when a record has no process name.
+pub const UNKNOWN_PROCESS: &str = "<未知进程>";
 
 const RING_CAPACITY: usize = 2048;
 const CHART_POINTS: usize = 60;

@@ -157,3 +157,53 @@ fn non_adapter_actions_keep_the_original_summary() {
         assert!(!lines[0].contains("QA-NIC-ONLY"));
     }
 }
+
+#[test]
+fn switching_locale_relabels_existing_records_but_never_user_content() {
+    use crate::i18n::{with_locale, Locale};
+    use proxyfiter_core::RuleSource;
+    let mut item = row(8);
+    item.process_name = "默认兜底策略".to_owned();
+    item.rule_name = "DNS 重复查询".to_owned();
+    item.action_label = RuleAction::DirectNic("QA-NIC-ONLY".into()).summary();
+    item.engine_used = EngineMode::SystemProxyPac;
+    let source = item.clone();
+    with_locale(Locale::En, || {
+        assert_eq!(display::elapsed(1_025), "1.02 s");
+        assert_eq!(display::elapsed(65_000), "1m 05s");
+        assert_eq!(display::elapsed(86_400_000), "1d 00h");
+        assert_eq!(display::process(&item), "默认兜底策略");
+        assert_eq!(display::rule(&item), "DNS 重复查询");
+        let line = &display::logs(&[&item])[0];
+        assert!(line.contains("Blocked · Direct via interface [DNS 重复查询]"));
+        assert!(line.ends_with("65000 ms"));
+        assert!(!line.contains("QA-NIC-ONLY"));
+        assert!(!line.contains("private/"));
+        assert!(display::details(&item).iter().any(|(_, v)| v == "UDP · Manual PAC"));
+        item.rule_source = RuleSource::DnsQuestionLoop;
+        assert_eq!(display::rule(&item), "Repeated DNS query");
+        item.rule_source = RuleSource::Default;
+        assert_eq!(display::rule(&item), "Default policy");
+    });
+    with_locale(Locale::Zh, || {
+        assert_eq!(display::rule(&item), "默认兜底策略");
+        assert_eq!(display::action(&item), "指定网卡直连");
+    });
+    assert_eq!(source.action_label, item.action_label);
+    assert_eq!(source.rule_name, item.rule_name);
+}
+
+#[test]
+fn localized_log_cleans_each_field_and_preserves_proxy_ids() {
+    crate::i18n::with_locale(crate::i18n::Locale::En, || {
+        let mut item = row(8);
+        item.rule_name = "my\r\nrule\u{2028}name".into();
+        item.dst_host = "target\u{2029}host".into();
+        item.action_label = RuleAction::Proxy("指定网卡直连 -> 自定义".to_owned()).summary();
+        let line = &display::logs(&[&item])[0];
+        assert!(!line.contains(['\n','\r','\u{2028}','\u{2029}']));
+        assert!(line.contains("Unknown process"));
+        assert!(line.contains("Proxy → 指定网卡直连 -> 自定义 [my  rule name]"));
+        assert!(!line.contains("private/"));
+    });
+}

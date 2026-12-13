@@ -1,5 +1,5 @@
 //! Read-only breakdowns of the same cumulative usage displayed in the KPI row.
-use super::route_label;
+use super::{common, route_label, tr};
 use crate::format::format_bytes;
 use crate::ui::components::{card, hint, section_header, vertical_rule};
 use crate::ui::ProxyFiterApp;
@@ -7,6 +7,7 @@ use gpui_kit::component::{
     h_flex, progress::Progress, theme::ActiveTheme, v_flex, Sizable, StyledExt,
 };
 use gpui_kit::*;
+use proxyfiter_core::telemetry::{MERGED_KEY, UNKNOWN_PROCESS};
 use proxyfiter_core::TelemetrySnapshot;
 
 const RANK_LIMIT: usize = 5;
@@ -16,16 +17,16 @@ pub(super) fn routes(snap: &TelemetrySnapshot, cx: &App) -> Div {
     let theme = cx.theme();
     let mut panel = v_flex()
         .gap_2()
-        .child(section_header("累计流量", "按实际转发路径统计", None, cx))
+        .child(section_header(tr::traffic(), tr::traffic_help(), None, cx))
         .child(route(
-            "直连",
+            common::direct(),
             snap.direct_up_bytes,
             snap.direct_down_bytes,
             theme.chart_1,
             cx,
         ))
         .child(route(
-            "代理",
+            common::proxy(),
             snap.proxy_up_bytes,
             snap.proxy_down_bytes,
             theme.chart_2,
@@ -41,7 +42,7 @@ pub(super) fn routes(snap: &TelemetrySnapshot, cx: &App) -> Div {
         .saturating_sub(snap.proxy_down_bytes);
     if other_up > 0 || other_down > 0 {
         panel = panel.child(route(
-            "未分类",
+            tr::unclassified(),
             other_up,
             other_down,
             theme.muted_foreground,
@@ -70,24 +71,19 @@ fn route(label: &'static str, up: u64, down: u64, color: Hsla, cx: &App) -> Div 
                 ),
         )
         .child(hint(
-            format!(
-                "下行 {}   ·   上行 {}",
-                format_bytes(down),
-                format_bytes(up)
-            ),
+            tr::directions(format_bytes(down), format_bytes(up)),
             cx,
         ))
 }
 
-// The ledger's overflow key is not distinguishable from a same-named historical ID.
-const MERGED_KEY: &str = "<其他>";
-
 fn app_label<'a>(name: &'a str, path: &str) -> &'a str {
     // The aggregate has no PID. Keep real applications with the same name and a known path.
     if name == MERGED_KEY && path.is_empty() {
-        "其他应用（合并统计）"
-    } else if name.is_empty() || (name == "mixed-client" && path.is_empty()) {
-        "未识别进程"
+        tr::other_apps()
+    } else if name.is_empty()
+        || (matches!(name, "mixed-client" | UNKNOWN_PROCESS) && path.is_empty())
+    {
+        common::unknown_process()
     } else {
         name
     }
@@ -102,7 +98,7 @@ struct Entry {
 fn node_entry<'a>(id: &str, bytes: u64, find_name: impl FnOnce(&str) -> Option<&'a str>) -> Entry {
     if id == MERGED_KEY {
         return Entry {
-            label: "其他节点（合并统计）".into(),
+            label: tr::other_nodes().into(),
             detail: String::new(),
             bytes,
         };
@@ -151,11 +147,11 @@ pub(super) fn rankings(app: &ProxyFiterApp, cx: &App) -> Div {
             .collect();
         (entries, cfg.advanced_protection.handle_direct_connections)
     };
-    let mut app_card = ranking("应用累计", "暂无可归属到应用的流量", apps, cx);
+    let mut app_card = ranking(tr::apps(), tr::no_app_usage(), apps, cx);
     if !direct_details {
-        app_card = app_card.child(hint("新直连仅计入总量，不按应用记录。", cx));
+        app_card = app_card.child(hint(tr::direct_privacy(), cx));
     }
-    let node_card = ranking("节点累计", "暂无通过代理节点转发的流量", nodes, cx);
+    let node_card = ranking(tr::nodes(), tr::no_node_usage(), nodes, cx);
     if app.compact {
         card(cx).child(app_card).child(
             node_card
@@ -181,7 +177,7 @@ fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &A
             .gap_1()
             .child(section_header(title, empty, None, cx));
     };
-    let subtitle = format!("按上下行合计取前 {RANK_LIMIT} 项 · 条长相对首项");
+    let subtitle = tr::ranking(RANK_LIMIT);
     v_flex()
         .gap_3()
         .child(section_header(title, subtitle, None, cx))
@@ -191,7 +187,7 @@ fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &A
             let bar = Progress::new((title, i))
                 .small()
                 .value((ratio * 100.) as f32)
-                .accessibility_label(format!("{}，累计 {total}", item.label));
+                .accessibility_label(tr::total_label(&item.label, &total));
             let mut row = v_flex().gap_1().child(
                 h_flex()
                     .gap_2()
@@ -231,7 +227,12 @@ mod tests {
         assert!(merged.detail.is_empty());
         assert_eq!(node_entry("node-1", 7, lookup).label, "普通节点");
         assert_eq!(node_entry("removed", 7, lookup).label, "removed");
-        assert_eq!(app_label("<其他>", ""), "其他应用（合并统计）");
+        assert_eq!(app_label(MERGED_KEY, ""), "其他应用（合并统计）");
+        crate::i18n::with_locale(crate::i18n::Locale::En, || {
+            assert_eq!(app_label(MERGED_KEY, ""), "Other apps (combined)");
+            assert_eq!(app_label(MERGED_KEY, "/bin/app"), MERGED_KEY);
+            assert_eq!(node_entry("node-1", 7, lookup).label, "普通节点");
+        });
     }
 
     #[test]

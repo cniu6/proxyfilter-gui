@@ -5,7 +5,7 @@ use std::time::Duration;
 
 // Reserve the last slot to retain all bytes when the identity budget is full.
 pub(super) const MAX_KEYS: usize = 512;
-const OTHER: &str = "<其他>";
+use super::MERGED_KEY as OTHER;
 const KEY_BYTES: usize = 768;
 
 pub(super) fn key<T>(map: &HashMap<String, T>, name: &str) -> String {
