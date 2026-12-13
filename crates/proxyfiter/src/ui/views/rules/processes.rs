@@ -5,7 +5,10 @@ use crate::ui::{
     controls::{pager, PAGE_SIZE},
     NavTab, ProxyFiterApp,
 };
-use gpui_kit::component::{button::Button, h_flex, Disableable, IconName, Sizable};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex, Disableable, IconName, Sizable,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::RuleAction;
