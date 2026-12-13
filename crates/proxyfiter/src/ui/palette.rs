@@ -57,7 +57,12 @@ const LIGHT: Palette = Palette {
 };
 
 const PRIMARY: u32 = 0x2563eb;
-const ON_PRIMARY: u32 = 0xffffff;
+const PRIMARY_HOVER: u32 = 0x1d54d2;
+const PRIMARY_ACTIVE: u32 = 0x1847ae;
+const DANGER: u32 = 0xb42332;
+const DANGER_HOVER: u32 = 0x92222e;
+const DANGER_ACTIVE: u32 = 0x791a25;
+const ON_SOLID: u32 = 0xffffff;
 
 fn color(value: u32) -> Hsla {
     rgb(value).into()
@@ -89,13 +94,20 @@ pub(super) fn apply(cx: &mut App) {
         c.sidebar_accent = c.secondary_active;
         c.sidebar_accent_foreground = color(p.selected_text);
         c.primary = color(PRIMARY);
-        c.primary_foreground = color(ON_PRIMARY);
-        c.primary_hover = color(0x1d54d2);
-        c.primary_active = color(0x1847ae);
+        c.primary_foreground = color(ON_SOLID);
+        c.primary_hover = color(PRIMARY_HOVER);
+        c.primary_active = color(PRIMARY_ACTIVE);
         c.button_primary = c.primary;
         c.button_primary_foreground = c.primary_foreground;
         c.button_primary_hover = c.primary_hover;
         c.button_primary_active = c.primary_active;
+        // Buttons have their own tokens; alert text is not a suitable fill.
+        c.button_danger = color(DANGER);
+        c.button_danger_foreground = color(ON_SOLID);
+        c.button_danger_hover = color(DANGER_HOVER);
+        c.button_danger_active = color(DANGER_ACTIVE);
+        c.accent = c.secondary_active;
+        c.accent_foreground = c.foreground;
         c.button = c.secondary;
         c.button_foreground = c.foreground;
         c.button_hover = c.secondary_hover;
@@ -115,7 +127,10 @@ pub(super) fn apply(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DARK, LIGHT, ON_PRIMARY, PRIMARY};
+    use super::{
+        DANGER, DANGER_ACTIVE, DANGER_HOVER, DARK, LIGHT, ON_SOLID, PRIMARY, PRIMARY_ACTIVE,
+        PRIMARY_HOVER,
+    };
 
     fn luminance(rgb: u32) -> f64 {
         let linear = |offset: u32| {
@@ -136,8 +151,21 @@ mod tests {
     }
 
     #[test]
+    fn destructive_and_primary_actions_stay_legible_when_pressed() {
+        for bg in [
+            PRIMARY,
+            PRIMARY_HOVER,
+            PRIMARY_ACTIVE,
+            DANGER,
+            DANGER_HOVER,
+            DANGER_ACTIVE,
+        ] {
+            check_text(ON_SOLID, bg);
+        }
+    }
+
+    #[test]
     fn small_text_has_contrast_on_both_desktop_palettes() {
-        check_text(ON_PRIMARY, PRIMARY);
         for p in [LIGHT, DARK] {
             check_text(p.selected_text, p.selected);
             for bg in [p.sidebar, p.canvas, p.panel, p.raised] {
