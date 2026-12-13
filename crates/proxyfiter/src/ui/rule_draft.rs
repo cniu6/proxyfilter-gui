@@ -5,6 +5,7 @@ use super::{
     fields::{fresh_id, Field},
     NavTab, ProxyFiterApp,
 };
+use crate::i18n::rule_editor as tr;
 use gpui_kit::*;
 use proxyfiter_core::{AppConfig, RoutingRule, RuleAction, TransportProtocol};
 pub(super) use validation::Slot;
@@ -30,11 +31,20 @@ impl RuleDraft {
         self.original.as_ref().map(|rule| rule.id.as_str())
     }
 
-    pub(super) fn issue_at(&self, slot: Slot) -> Option<&str> {
+    pub(super) fn issue_at(&self, slot: Slot) -> Option<String> {
         self.issue
             .as_ref()
             .filter(|issue| issue.slot == slot)
-            .map(|issue| issue.text.as_str())
+            .map(|issue| issue.display())
+    }
+
+    pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
+        self.name.refresh(window, cx);
+        self.priority.refresh(window, cx);
+        self.processes.refresh(window, cx);
+        self.domains.refresh(window, cx);
+        self.cidrs.refresh(window, cx);
+        self.ports.refresh(window, cx);
     }
 
     fn build(
@@ -45,32 +55,32 @@ impl RuleDraft {
         cx: &mut App,
     ) -> Self {
         let rule = original.as_ref();
-        let mut field = |s, hint| Field::new(s, hint, window, cx);
+        let mut field = |s, hint: fn() -> &'static str| Field::new(s, hint, window, cx);
         Self {
             name: field(
                 rule.map(|r| r.name.clone())
                     .unwrap_or_else(|| process.clone()),
-                "规则名称",
+                tr::name_placeholder,
             ),
             priority: field(
                 rule.map_or(100, |r| r.priority).to_string(),
-                "数值越大越优先",
+                tr::priority_placeholder,
             ),
             processes: field(
                 rule.map(|r| r.processes.join("; ")).unwrap_or(process),
-                "进程名或完整路径，支持 * 和 ?",
+                tr::processes_placeholder,
             ),
             domains: field(
                 rule.map(|r| r.domains.join("; ")).unwrap_or_default(),
-                "example.org 或 .example.org",
+                tr::domains_placeholder,
             ),
             cidrs: field(
                 rule.map(|r| r.cidrs.join("; ")).unwrap_or_default(),
-                "192.0.2.0/24",
+                tr::cidrs_placeholder,
             ),
             ports: field(
                 rule.map(|r| r.ports.join("; ")).unwrap_or_default(),
-                "443; 8000-9000",
+                tr::ports_placeholder,
             ),
             protocol: rule.map_or(TransportProtocol::Any, |r| r.protocol),
             original,
@@ -126,7 +136,7 @@ impl ProxyFiterApp {
     ) {
         self.navigate(NavTab::Rules);
         if self.rule.is_some() {
-            self.error("已有未完成的规则，请先保存或放弃编辑");
+            self.error(tr::draft_exists());
         } else {
             self.rule = Some(RuleDraft::build(source, process, action, window, cx));
             self.open_rule_editor();
@@ -138,14 +148,14 @@ impl ProxyFiterApp {
         let Some(draft) = &mut self.rule else { return };
         let mut cfg = self.core.config.read().clone();
         if let Err(issue) = draft.prepare(&mut cfg, cx) {
-            let message = issue.text.clone();
+            let message = issue.display();
             draft.issue = Some(issue);
             return self.error(message);
         }
-        if self.apply(cfg, "已保存分流设置，新连接将使用更新后的规则。") {
+        if self.apply(cfg, tr::saved()) {
             self.close_rule_editor();
         } else if let Some(draft) = &mut self.rule {
-            draft.issue = Some(Slot::Save.issue("保存失败，已保留草稿。请查看页面提示后重试。"));
+            draft.issue = Some(Slot::Save.issue(tr::save_failed()));
         }
     }
 }

@@ -1,4 +1,5 @@
 //! Locate errors at their input without interpreting the core's error text.
+use crate::i18n::rule_editor as tr;
 use proxyfiter_core::{
     rules::validate_rules, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
 };
@@ -20,21 +21,51 @@ pub(in crate::ui) enum Slot {
 pub(in crate::ui) struct Issue {
     pub slot: Slot,
     pub text: String,
+    kind: IssueKind,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum IssueKind {
+    Name,
+    Priority,
+    Conditions,
+    Selector,
+    Action,
+    Save,
 }
 
 impl Slot {
     pub(super) fn issue(self, message: impl Into<String>) -> Issue {
+        let kind = match self {
+            Self::Name => IssueKind::Name,
+            Self::Priority => IssueKind::Priority,
+            Self::Conditions => IssueKind::Conditions,
+            Self::Processes | Self::Domains | Self::Cidrs | Self::Ports => IssueKind::Selector,
+            Self::Action => IssueKind::Action,
+            Self::Save => IssueKind::Save,
+        };
         Issue {
             slot: self,
             text: message.into(),
+            kind,
         }
     }
 
-    fn policy_error(self, error: anyhow::Error) -> Issue {
-        // The outer context is the position in our single-field validation.
-        // Keep the localized explanation, never the input or parser internals.
-        let reason = error.chain().nth(1).unwrap_or(error.as_ref());
-        self.issue(reason.to_string())
+    fn policy_error(self, _error: anyhow::Error) -> Issue {
+        self.issue(tr::invalid_selector())
+    }
+}
+
+impl Issue {
+    pub(super) fn display(&self) -> String {
+        match self.kind {
+            IssueKind::Name => tr::name_error().to_owned(),
+            IssueKind::Priority => tr::priority_error().to_owned(),
+            IssueKind::Conditions => tr::conditions_error().to_owned(),
+            IssueKind::Selector => tr::invalid_selector().to_owned(),
+            IssueKind::Action => tr::action_error().to_owned(),
+            IssueKind::Save => tr::save_failed().to_owned(),
+        }
     }
 }
 

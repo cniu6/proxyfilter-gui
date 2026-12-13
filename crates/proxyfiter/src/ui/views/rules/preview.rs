@@ -1,4 +1,5 @@
 //! Preview a proposed connection without touching hit counters or making network calls.
+use crate::i18n::rule_editor as tr;
 use crate::ui::{
     components::{card, section_header},
     fields::{choice, Field},
@@ -33,23 +34,29 @@ impl TestFlow {
             result: None,
         }
     }
+
+    pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
+        self.process.refresh(window, cx);
+        self.target.refresh(window, cx);
+        self.port.refresh(window, cx);
+    }
 }
 
 pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     let test = &app.tester;
     card(cx)
         .child(section_header(
-            "规则试算",
-            "仅匹配已保存的规则，不计命中，不解析域名或执行转发、防护检查。",
+            tr::preview_title(),
+            tr::preview_hint(),
             None,
             cx,
         ))
         .child(
             h_flex()
                 .gap_2()
-                .child(test.process.render("进程名或路径", cx))
-                .child(test.target.render("目标地址", cx))
-                .child(test.port.render("目标端口", cx)),
+                .child(test.process.render(tr::process_path(), cx))
+                .child(test.target.render(tr::target(), cx))
+                .child(test.port.render(tr::target_port(), cx)),
         )
         .child(
             h_flex()
@@ -71,7 +78,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                     Button::new("test-route")
                         .primary()
                         .small()
-                        .label("试算匹配")
+                        .label(tr::run_preview())
                         .on_click(cx.listener(|this, _, _, cx| {
                             let form = &mut this.tester;
                             form.result = Some(super::decision::preview(

@@ -10,6 +10,7 @@ mod processes;
 
 pub(in crate::ui) use preview::TestFlow;
 
+use crate::i18n::rules as tr;
 use crate::ui::{
     components::{card, hint, section_header},
     controls::pager,
@@ -94,8 +95,8 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
     }
     if page.rules.is_empty() {
         view = view.child(card(cx).child(section_header(
-            "此分类暂无规则",
-            "新建分流规则，或切换到「全部」查看其他分类。",
+            tr::no_rules_title(),
+            tr::no_rules_hint(),
             None,
             cx,
         )));
@@ -107,12 +108,12 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
     })
 }
 
-const FILTERS: [(RuleFilter, &str); 5] = [
-    (RuleFilter::All, "全部"),
-    (RuleFilter::Direct, "直连"),
-    (RuleFilter::Proxy, "代理"),
-    (RuleFilter::DirectNic, "网卡"),
-    (RuleFilter::Block, "阻断"),
+pub(super) const FILTERS: [(RuleFilter, fn() -> &'static str); 5] = [
+    (RuleFilter::All, tr::all),
+    (RuleFilter::Direct, tr::direct),
+    (RuleFilter::Proxy, tr::proxy),
+    (RuleFilter::DirectNic, tr::direct_nic),
+    (RuleFilter::Block, tr::block),
 ];
 
 fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>) -> Div {
@@ -121,7 +122,7 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
         Button::new("resume-rule")
             .small()
             .primary()
-            .label("继续编辑")
+            .label(tr::resume())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_rule_editor(true);
                 cx.notify();
@@ -131,7 +132,7 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
             .small()
             .primary()
             .icon(IconName::Plus)
-            .label("新建规则")
+            .label(tr::new_rule())
             .on_click(cx.listener(|this, _, w, cx| {
                 this.begin_rule(None, String::new(), RuleAction::Block, w, cx)
             }))
@@ -140,9 +141,9 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
         .small()
         .outline()
         .label(if app.rule_screen.preview {
-            "收起试算"
+            tr::hide_preview()
         } else {
-            "规则试算"
+            tr::show_preview()
         })
         .on_click(cx.listener(|this, _, _, cx| {
             this.rule_screen.preview = !this.rule_screen.preview;
@@ -154,7 +155,7 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
         .items_center()
         .gap_1()
         .children(FILTERS.into_iter().enumerate().map(|(i, (filter, label))| {
-            choice(("filter-rule", i), label, app.rule_filter == filter).on_click(cx.listener(
+            choice(("filter-rule", i), label(), app.rule_filter == filter).on_click(cx.listener(
                 move |this, _, _, cx| {
                     if this.rule_filter != filter {
                         this.rule_filter = filter;
@@ -168,11 +169,11 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
     card(cx)
         .gap_2()
         .child(section_header(
-            "已保存规则",
+            tr::saved_rules(),
             if draft {
                 "草稿已保留。继续编辑后可保存或放弃。"
             } else {
-                "按优先级从高到低匹配首条，同级按配置顺序。"
+                tr::priority_hint()
             },
             Some(actions.into_any_element()),
             cx,
@@ -182,10 +183,7 @@ fn toolbar(app: &ProxyFiterApp, page: &model::Page, cx: &Context<ProxyFiterApp>)
                 .items_center()
                 .gap_2()
                 .flex_wrap()
-                .child(hint(
-                    format!("未命中 → {}", model::action(&page.default)),
-                    cx,
-                ))
+                .child(hint(tr::unmatched(&model::action(&page.default)), cx))
                 .when(!draft, |row| row.child(default_button(cx))),
         )
         .child(
@@ -212,7 +210,7 @@ fn default_button(cx: &Context<ProxyFiterApp>) -> Button {
     Button::new("default-action")
         .small()
         .ghost()
-        .label("编辑默认动作")
+        .label(tr::edit_default())
         .on_click(cx.listener(|this, _, window, cx| {
             if this.rule.is_some() {
                 return;
