@@ -38,7 +38,7 @@ impl Field {
 
     /// Subscribe only when an input first participates in a reviewed command.
     /// IME marked text may change without a Change event; compare raw data too.
-    pub(super) fn checked_edit(&self, cx: &mut App) -> Option<Edit> {
+    pub(super) fn checked_edit(&self, window: &mut Window, cx: &mut App) -> Option<Edit> {
         let tracker = self.1.get_or_init(|| {
             let generation = Rc::new(Cell::new(0_u64));
             let edits = Rc::clone(&generation);
@@ -52,11 +52,12 @@ impl Field {
                 _events: events,
             }
         });
-        let input = self.0.read(cx);
-        (!input.is_composing()).then(|| Edit {
-            field: self.0.entity_id().as_u64(),
-            generation: tracker.generation.get(),
-            raw: input.value().to_string(),
+        self.0.update(cx, |input, cx| {
+            input.marked_text_range(window, cx).is_none().then(|| Edit {
+                field: self.0.entity_id().as_u64(),
+                generation: tracker.generation.get(),
+                raw: input.value().to_string(),
+            })
         })
     }
 

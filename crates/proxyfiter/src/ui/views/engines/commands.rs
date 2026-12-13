@@ -19,18 +19,21 @@ pub(super) fn click(
     event: Event,
     cx: &Context<ProxyFiterApp>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    cx.listener(move |app, _: &ClickEvent, window, cx| {
-        if app.active_tab != NavTab::Engines || !app.allows(view.frame) {
-            return;
-        }
-        app.listener_failure = None;
-        if let Err(error) = run(app, view, &event, window, cx) {
-            app.gate.invalidate();
-            app.confirm = None;
-            app.error(error);
-        }
-        cx.notify();
-    })
+    let weak = cx.weak_entity();
+    move |_, window, cx| {
+        let _ = weak.update(cx, |app, cx| {
+            if app.active_tab != NavTab::Engines || !app.allows(view.frame) {
+                return;
+            }
+            app.listener_failure = None;
+            if let Err(error) = run(app, view, &event, window, cx) {
+                app.gate.invalidate();
+                app.confirm = None;
+                app.error(error);
+            }
+            cx.notify();
+        });
+    }
 }
 
 fn run(
@@ -60,7 +63,7 @@ fn run(
         Event::Check => {
             let edit = app
                 .listener
-                .checked_edit(cx)
+                .checked_edit(window, cx)
                 .context("请先完成输入法编辑")?;
             let (revision, mut candidate) = app.core.config_snapshot();
             ensure!(
@@ -81,7 +84,7 @@ fn run(
         Event::Select(action) => action.clone(),
         Event::Confirm(review) => {
             let edit = matches!(review.action, Action::Rebind(_))
-                .then(|| app.listener.checked_edit(cx))
+                .then(|| app.listener.checked_edit(window, cx))
                 .flatten();
             ensure!(
                 matches!(prior, Some(Confirm::Engine(ref old)) if old == review)
@@ -145,7 +148,7 @@ fn submit(
     cx.spawn_in(window, async move |weak, cx| {
         let outcome = task.await;
         // Closing a window may discard this delivery, never an accepted command.
-        let _ = weak.update_in(cx, |app, _, cx| {
+        let _ = weak.update_in(cx, |app, window, cx| {
             let delivery = app.gate.finish(
                 id,
                 app.core.command_state(),
@@ -160,7 +163,7 @@ fn submit(
                 match delivery.result {
                     Ok(()) if delivery.same_visit => {
                         if matches!(action, Action::Rebind(_))
-                            && !action.unchanged(app.listener.checked_edit(cx).as_ref())
+                            && !action.unchanged(app.listener.checked_edit(window, cx).as_ref())
                         {
                             app.message("已保存上次确认的地址，当前输入已变化，请重新检查。");
                         } else {
