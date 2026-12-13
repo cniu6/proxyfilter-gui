@@ -140,10 +140,14 @@ impl ProxyFiterApp {
     }
 
     fn busy(&self) -> Option<CommandState> {
+        let state = self.core.command_state();
+        if state == CommandState::Closing {
+            return Some(state);
+        }
         if self.preferences_pending || self.clear_pending {
             return Some(CommandState::Applying);
         }
-        self.gate.busy(self.core.command_state())
+        self.gate.busy(state)
     }
 
     fn frame(&self) -> Frame {
