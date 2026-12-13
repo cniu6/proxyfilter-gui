@@ -16,6 +16,14 @@ fn domain(target: &str) -> bool {
         })
 }
 
+/// One preview outcome: the safe display text plus the matched rule id so the
+/// list can outline the winning row. `"default"` means the fallback action.
+#[derive(Debug, Clone)]
+pub(in crate::ui) struct PreviewReport {
+    pub rule_id: String,
+    pub text: String,
+}
+
 /// Only the basename leaves this function. The full path is for matching only.
 pub(super) fn preview(
     process: &str,
@@ -23,7 +31,7 @@ pub(super) fn preview(
     number: &str,
     protocol: TransportProtocol,
     decide: impl FnOnce(&FlowQuery<'_>) -> MatchOutcome,
-) -> Result<String, String> {
+) -> Result<PreviewReport, String> {
     let ip = target.parse().ok();
     if ip.is_none() && !domain(target) {
         return Err("请输入域名或 IP，不要附带协议、端口或路径".into());
@@ -46,12 +54,15 @@ pub(super) fn preview(
     } else {
         name
     };
-    Ok(format!(
-        "上次试算 · {} / {source} / {target} / {port} → {} · {}",
-        protocol.label(),
-        decision.rule_name,
-        model::action(&decision.action)
-    ))
+    Ok(PreviewReport {
+        rule_id: decision.rule_id.clone(),
+        text: format!(
+            "上次试算 · {} / {source} / {target} / {port} → {} · {}",
+            protocol.label(),
+            decision.rule_name,
+            model::action(&decision.action)
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -78,6 +89,9 @@ mod tests {
                 action: RuleAction::DirectNic("private-adapter".into()),
                 preferred_engine: None,
                 anti_cheat_safe: false,
+                via_nic: None,
+                udp_action: None,
+                match_any_host: false,
                 hit_count: 7,
             }],
             vec![],
@@ -95,11 +109,17 @@ mod tests {
             .unwrap()
         };
         let matched = run(r"D:\private\demo.exe");
-        assert!(matched.contains("demo.exe") && matched.contains("匹配路径 · 指定网卡直连"));
-        assert!(!matched.contains("private"));
-        assert!(run("demo.exe").contains("默认兜底策略"));
+        assert!(
+            matched.text.contains("demo.exe") && matched.text.contains("匹配路径 · 指定网卡直连")
+        );
+        assert_eq!(matched.rule_id, "fixture");
+        assert!(!matched.text.contains("private"));
+        let fallback = run("demo.exe");
+        assert!(fallback.text.contains("默认兜底策略"));
+        assert_eq!(fallback.rule_id, "default");
         let unknown = run("");
-        assert!(unknown.contains("未识别进程") && unknown.contains("默认兜底策略"));
+        assert!(unknown.text.contains("未识别进程") && unknown.text.contains("默认兜底策略"));
+        assert_eq!(unknown.rule_id, "default");
         assert_eq!(before, (engine.version(), engine.hit_snapshot()));
     }
 
@@ -112,11 +132,13 @@ mod tests {
                 rule_id: "fixture".into(),
                 rule_name: name.into(),
                 action: RuleAction::DirectNic(id),
+                via_nic: None,
                 preferred_engine: None,
                 eval_ns: 0,
             })
             .unwrap();
-            assert!(text.ends_with(&format!("{name} · 指定网卡直连")));
+            assert!(text.text.ends_with(&format!("{name} · 指定网卡直连")));
+            assert_eq!(text.rule_id, "fixture");
         }
         let proxy = ProxyNode {
             id: "指定网卡直连 -> 代理名".into(),
@@ -139,8 +161,9 @@ mod tests {
             engine.preview(q)
         })
         .unwrap();
-        assert!(text.ends_with(&action.summary()));
-        assert!(!text.contains("private"));
+        assert!(text.text.ends_with(&action.summary()));
+        assert_eq!(text.rule_id, "default");
+        assert!(!text.text.contains("private"));
     }
 
     #[test]

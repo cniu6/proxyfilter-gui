@@ -2,6 +2,7 @@ mod command_races;
 mod commands;
 mod pac;
 mod probes;
+mod profiles;
 mod rollback;
 
 use super::*;

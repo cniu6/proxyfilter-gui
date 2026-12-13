@@ -220,6 +220,9 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
                 preferred_engine: None,
                 action: RuleAction::Block,
                 anti_cheat_safe: false,
+                via_nic: None,
+                udp_action: None,
+                match_any_host: false,
                 hit_count: 0,
             }],
             vec![],
@@ -455,6 +458,9 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
             preferred_engine: None,
             action: RuleAction::Block,
             anti_cheat_safe: false,
+            via_nic: None,
+            udp_action: None,
+            match_any_host: false,
             hit_count: 0,
         };
         let by_name = RoutingRule {
@@ -491,6 +497,156 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
         assert_eq!((stats.blocked_connections, stats.total_up_bytes), (2, 6));
         let hits = server.ctx.rules.hit_snapshot();
         assert_eq!((hits["name"], hits["cidr"]), (1, 1));
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Complete one no-auth SOCKS5 CONNECT handshake against the fixture upstream.
+async fn socks5_connect(tcp: &mut TcpStream) -> (String, u16) {
+    let mut hello = [0; 3];
+    tcp.read_exact(&mut hello).await.unwrap();
+    assert_eq!(hello, [5, 1, 0]);
+    tcp.write_all(&[5, 0]).await.unwrap();
+    let mut head = [0; 4];
+    tcp.read_exact(&mut head).await.unwrap();
+    assert_eq!(&head[..3], &[5, 1, 0]);
+    let host = match head[3] {
+        1 => {
+            let mut ip = [0; 4];
+            tcp.read_exact(&mut ip).await.unwrap();
+            Ipv4Addr::from(ip).to_string()
+        }
+        3 => {
+            let len = tcp.read_u8().await.unwrap() as usize;
+            let mut domain = vec![0; len];
+            tcp.read_exact(&mut domain).await.unwrap();
+            String::from_utf8(domain).unwrap()
+        }
+        atyp => panic!("unexpected SOCKS5 address type {atyp}"),
+    };
+    let port = tcp.read_u16().await.unwrap();
+    tcp.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    (host, port)
+}
+
+fn extended_rule(id: &str, action: RuleAction, udp_action: Option<RuleAction>) -> RoutingRule {
+    RoutingRule {
+        id: id.into(),
+        name: id.into(),
+        enabled: true,
+        priority: 10,
+        processes: vec![],
+        domains: vec![],
+        cidrs: vec![],
+        ports: vec![],
+        protocol: TransportProtocol::Any,
+        preferred_engine: None,
+        action,
+        anti_cheat_safe: false,
+        via_nic: None,
+        udp_action,
+        match_any_host: false,
+        hit_count: 0,
+    }
+}
+
+#[tokio::test]
+async fn udp_rule_level_via_nic_failure_never_reaches_the_upstream() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let upstream = TcpListener::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        let mut rule = extended_rule("egress", RuleAction::Proxy("up".into()), None);
+        rule.via_nic = Some("missing-nic".into());
+        server
+            .ctx
+            .rules
+            .hot_reload(vec![rule], vec![node(&upstream)], RuleAction::Direct);
+        server.protect(UdpPolicy::ProxyUdpViaSocks5);
+        let (_control, relay) = server.associate(None).await;
+        client
+            .send_to(&frame(echo.local_addr().unwrap(), b"no"), relay)
+            .await
+            .unwrap();
+        // Interface binding fails before the SOCKS5 control connection is dialed.
+        assert!(timeout(SILENCE, upstream.accept()).await.is_err());
+        no_datagram(&echo).await;
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn udp_action_splits_tcp_proxy_from_blocked_udp() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let upstream = TcpListener::bind(LOCAL).await.unwrap();
+        let echo = server.target().await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        let rule = extended_rule(
+            "split",
+            RuleAction::Proxy("up".into()),
+            Some(RuleAction::Block),
+        );
+        server
+            .ctx
+            .rules
+            .hot_reload(vec![rule], vec![node(&upstream)], RuleAction::Direct);
+        server.protect(UdpPolicy::ProxyUdpViaSocks5);
+        let (_control, relay) = server.associate(None).await;
+        // The UDP half of the same rule blocks before any upstream contact.
+        client
+            .send_to(&frame(echo.local_addr().unwrap(), b"no"), relay)
+            .await
+            .unwrap();
+        no_datagram(&echo).await;
+        assert!(timeout(SILENCE, upstream.accept()).await.is_err());
+        // The TCP half still proxies: SOCKS5 CONNECT end to end. The engine
+        // completes the upstream handshake before answering the client.
+        let mut tcp = TcpStream::connect(server.addr).await.unwrap();
+        tcp.write_all(&[5, 1, 0]).await.unwrap();
+        let mut method = [0; 2];
+        tcp.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [5, 0]);
+        let mut request = vec![5, 1, 0, 3, 12];
+        request.extend_from_slice(b"example.test");
+        request.extend_from_slice(&443u16.to_be_bytes());
+        tcp.write_all(&request).await.unwrap();
+        let (mut tunnel, _) = upstream.accept().await.unwrap();
+        let (host, port) = socks5_connect(&mut tunnel).await;
+        assert_eq!((host.as_str(), port), ("example.test", 443));
+        let mut reply = [0; 4];
+        tcp.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply[..3], &[5, 0, 0]);
+        // Consume the bound address so only tunnel payload remains.
+        match reply[3] {
+            1 => {
+                let mut rest = [0; 6];
+                tcp.read_exact(&mut rest).await.unwrap();
+            }
+            3 => {
+                let len = tcp.read_u8().await.unwrap() as usize;
+                let mut rest = vec![0; len + 2];
+                tcp.read_exact(&mut rest).await.unwrap();
+            }
+            atyp => panic!("unexpected SOCKS5 reply address type {atyp}"),
+        }
+        tcp.write_all(b"ping").await.unwrap();
+        let mut got = [0; 4];
+        tunnel.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"ping");
+        tunnel.write_all(b"pong").await.unwrap();
+        tcp.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"pong");
+        let stats = server.ctx.telemetry.snapshot(10);
+        assert_eq!(stats.blocked_connections, 1);
+        assert_eq!(stats.proxy_up_bytes, 4);
         server.stop().await;
     })
     .await

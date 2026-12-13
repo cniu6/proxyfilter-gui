@@ -24,6 +24,12 @@ const KNOWN_PROXY_CORES: &[&str] = &[
     "dnscrypt-proxy.exe",
 ];
 
+/// Executable basenames the loop guard already knows as proxy cores. Read-only
+/// hint for pickers and templates; it never authorizes or blocks traffic.
+pub fn known_proxy_cores() -> &'static [&'static str] {
+    KNOWN_PROXY_CORES
+}
+
 /// Current Windows working set in KiB, or zero if unavailable.
 pub fn current_process_rss_kb() -> u64 {
     #[cfg(target_os = "windows")]
@@ -123,5 +129,24 @@ mod tests {
         assert!(info.is_proxy_core);
         assert_eq!(info.path, path);
         assert!(process_info(0, path.into()).is_none());
+    }
+
+    #[test]
+    fn known_proxy_cores_matches_the_detection_list() {
+        let cores = known_proxy_cores();
+        assert!(!cores.is_empty());
+        assert!(cores.iter().all(|name| name.ends_with(".exe")));
+        for name in cores {
+            let path = format!(r"C:\bin\{name}");
+            assert!(
+                process_info(7, path).unwrap().is_proxy_core,
+                "{name} must flag as a proxy core"
+            );
+        }
+        assert!(
+            !process_info(7, r"C:\bin\notepad.exe".into())
+                .unwrap()
+                .is_proxy_core
+        );
     }
 }

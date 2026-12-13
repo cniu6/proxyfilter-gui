@@ -1,0 +1,181 @@
+//! Card style: each rule is a panel spelling out its conditions and action —
+//! position badge and name up top, the action pill with protocol and hit bar
+//! underneath, then full application/host/port chip rows and an ops strip.
+//! Panels sit directly in the page column; chips are the only bordered bits,
+//! so no card nests inside another card.
+mod sections;
+
+use super::super::actions;
+use super::super::filter;
+use super::super::nav_state::{disabled_reason, ActionState, RowAction};
+use super::super::rows::RuleRow;
+use super::{enable_control, shielded};
+use crate::ui::tokens::ROW_RADIUS;
+use crate::ui::widgets::pill::{position_badge, tag_pill, TagTone};
+use crate::ui::ProxyFiterApp;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, Disableable, IconName, Sizable, StyledExt,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use proxyfiter_core::Move;
+
+pub(super) fn render(app: &ProxyFiterApp, rows: &[RuleRow], cx: &Context<ProxyFiterApp>) -> Div {
+    let search = app.rule_screen.search.text(cx);
+    let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search);
+    let draft = app.rule.is_some();
+    let total = app.core.config.read().rules.len();
+    // Same hit source as the classic table: the last offline preview's rule id.
+    let hit_id = app
+        .tester
+        .result
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .map(|r| r.rule_id.as_str());
+    v_flex().gap_2().children(rows.iter().map(|row| {
+        // In-card arrows act on this row directly: it always counts as
+        // "selected", exactly like the classic row does.
+        let state = ActionState {
+            selected: true,
+            draft,
+            reorder_ok,
+            first: row.position <= 1,
+            last: row.position >= total,
+        };
+        card_row(app, row, state, hit_id == Some(row.id.as_str()), cx)
+    }))
+}
+
+fn card_row(
+    app: &ProxyFiterApp,
+    row: &RuleRow,
+    state: ActionState,
+    hit: bool,
+    cx: &Context<ProxyFiterApp>,
+) -> Stateful<Div> {
+    let selected = app.rule_screen.selected.as_deref() == Some(row.id.as_str());
+    let theme = cx.theme().clone();
+    let id = row.id.clone();
+    div()
+        .id(format!("rule-card-{id}"))
+        .flex()
+        .flex_col()
+        .rounded(ROW_RADIUS)
+        .border_2()
+        .border_color(if selected { theme.link } else { theme.border })
+        .when(selected, |p| p.bg(theme.link.opacity(0.06)))
+        .when(!row.enabled, |p| p.opacity(0.55))
+        .cursor_pointer()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if event.click_count == 2 {
+                    let rule = this
+                        .core
+                        .config
+                        .read()
+                        .rules
+                        .iter()
+                        .find(|r| r.id == id)
+                        .cloned();
+                    if let Some(rule) = rule {
+                        this.edit_rule(rule, window, cx);
+                    }
+                } else {
+                    this.rule_screen.selected = Some(id.clone());
+                    this.confirm = None;
+                    cx.notify();
+                }
+            }),
+        )
+        .child(head(row, hit, cx))
+        .child(sections::action_line(row, cx))
+        .child(sections::condition_rows(row, cx))
+        .child(ops(row, state, cx))
+}
+
+/// Badge + name (+ state pills) on the left, enable switch on the right.
+fn head(row: &RuleRow, hit: bool, cx: &Context<ProxyFiterApp>) -> Div {
+    h_flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .pt_2()
+        .child(position_badge(row.position, cx))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .font_semibold()
+                        .truncate()
+                        .child(row.name.clone()),
+                )
+                .when(!row.enabled, |r| {
+                    r.child(tag_pill("已停用", TagTone::Neutral, cx))
+                })
+                .when(hit, |r| r.child(tag_pill("命中", TagTone::Accent, cx))),
+        )
+        .child(enable_control(row, cx))
+}
+
+/// Bottom ops strip: 编辑 / 克隆 / ▲ / ▼ / 移除. The whole strip is
+/// `shielded` so a press never reaches the card's select/edit handler, and
+/// delete arms the shared `Confirm::DeleteRule` strip under the toolbar.
+fn ops(row: &RuleRow, state: ActionState, cx: &Context<ProxyFiterApp>) -> Div {
+    let arrow =
+        |key: &'static str, icon: IconName, action: RowAction, how: Move, tip: &'static str| {
+            let reason = disabled_reason(&state, action);
+            let rid = row.id.clone();
+            let name = row.name.clone();
+            Button::new(format!("card-{key}-{}", row.id))
+                .xsmall()
+                .ghost()
+                .icon(icon)
+                .accessibility_label(format!("{tip}规则 {name}"))
+                .tooltip(reason.unwrap_or(tip))
+                .disabled(reason.is_some())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.reorder_rule(&rid, how, cx);
+                }))
+        };
+    shielded(
+        // `w_full` keeps the top border spanning the card; the shielded
+        // wrapper itself already stretches to the panel's width.
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .pt_1()
+            .pb_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(actions::edit_rule_button(&row.id, "card", cx))
+            .child(actions::clone_rule_button(&row.id, "card", cx))
+            .child(arrow(
+                "up",
+                IconName::ArrowUp,
+                RowAction::Up,
+                Move::Up,
+                "上移",
+            ))
+            .child(arrow(
+                "down",
+                IconName::ArrowDown,
+                RowAction::Down,
+                Move::Down,
+                "下移",
+            ))
+            .child(actions::remove_rule_button(&row.id, "card", cx)),
+    )
+}

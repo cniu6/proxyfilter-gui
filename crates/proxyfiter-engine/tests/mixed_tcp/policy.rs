@@ -146,6 +146,9 @@ async fn direct_resolution_cannot_override_cidr_policies_or_duplicate_hits() {
             preferred_engine: None,
             action: RuleAction::Block,
             anti_cheat_safe: false,
+            via_nic: None,
+            udp_action: None,
+            match_any_host: false,
             hit_count: 0,
         };
         let fallback = RoutingRule {
@@ -215,6 +218,51 @@ async fn ipv6_loopback_direct_works_but_ipv4_proxy_guard_never_downgrades() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn rule_level_via_nic_failure_never_reaches_the_upstream() {
+    use proxyfiter_core::{RoutingRule, TransportProtocol};
+    timeout(LIMIT, async {
+        let proxy = local().await;
+        let mixed = Mixed::new(RuleAction::Direct, vec![]).await;
+        let upstream = node(&proxy, ProxyProtocol::Http);
+        let rule = RoutingRule {
+            id: "egress".into(),
+            name: "egress".into(),
+            enabled: true,
+            priority: 50,
+            processes: vec![],
+            domains: vec![],
+            cidrs: vec![],
+            ports: vec![],
+            protocol: TransportProtocol::Any,
+            preferred_engine: None,
+            action: RuleAction::Proxy("fixture".into()),
+            anti_cheat_safe: false,
+            via_nic: Some("missing-nic".into()),
+            udp_action: None,
+            match_any_host: false,
+            hit_count: 0,
+        };
+        mixed
+            .ctx
+            .rules
+            .hot_reload(vec![rule], vec![upstream], RuleAction::Direct);
+        let mut client = mixed.client().await;
+        connect(&mut client, "example.test:443", b"").await;
+        expect(&mut client, b"HTTP/1.1 502").await;
+        // Interface binding fails before connect: the upstream sees nothing.
+        assert!(timeout(Duration::from_millis(150), proxy.accept())
+            .await
+            .is_err());
+        let stats = mixed.ctx.telemetry.snapshot(10);
+        assert_eq!(stats.error_connections, 1);
+        assert_eq!(stats.blocked_connections, 0);
+        mixed.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn attributed_windows_client_can_match_a_process_block_rule() {
@@ -237,6 +285,9 @@ async fn attributed_windows_client_can_match_a_process_block_rule() {
             preferred_engine: None,
             action: RuleAction::Block,
             anti_cheat_safe: false,
+            via_nic: None,
+            udp_action: None,
+            match_any_host: false,
             hit_count: 0,
         };
         mixed

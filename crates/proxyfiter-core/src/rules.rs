@@ -1,7 +1,10 @@
 //! Pure, ordered rule evaluation. Selectors in a field are alternatives. Different
 //! fields are conjunctive, so unavailable metadata cannot satisfy a required field.
+#[cfg(test)]
+mod ext_tests;
 mod filters;
 mod index;
+mod order;
 mod policy;
 #[cfg(test)]
 mod tests;
@@ -10,6 +13,7 @@ use crate::model::{EngineMode, ProxyNode, RoutingRule, RuleAction, TransportProt
 use anyhow::Result;
 use arc_swap::ArcSwap;
 use index::RuleIndex;
+pub use order::{evaluation_order, insert_rule, move_rule, normalize_priorities, Move, Place};
 use parking_lot::Mutex;
 pub use policy::validate_rules;
 use std::collections::HashMap;
@@ -35,6 +39,8 @@ pub struct MatchOutcome {
     pub rule_id: String,
     pub rule_name: String,
     pub action: RuleAction,
+    /// Egress override for a proxied hop. Direct actions carry their own interface instead.
+    pub via_nic: Option<String>,
     pub preferred_engine: Option<EngineMode>,
     pub eval_ns: u64,
 }
@@ -127,18 +133,28 @@ impl CompiledRuleSnapshot {
 
     fn decide(&self, query: &FlowQuery<'_>, count: bool) -> MatchOutcome {
         let start = Instant::now();
-        let (id, name, action, preferred_engine) = if let Some(rule) =
+        let (id, name, stored, preferred_engine, via_nic) = if let Some(rule) =
             self.index.winner(&self.rules, query)
         {
             if count {
                 let _ = self.hits[&rule.id]
                     .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
             }
+            // UDP and QUIC flows may select a separate stored action.
+            let stored = if matches!(
+                query.protocol,
+                TransportProtocol::Udp | TransportProtocol::Quic
+            ) {
+                rule.udp_action.as_ref().unwrap_or(&rule.action)
+            } else {
+                &rule.action
+            };
             (
                 rule.id.as_str(),
                 rule.name.as_str(),
-                &rule.action,
+                stored,
                 rule.preferred_engine,
+                rule.via_nic.as_deref(),
             )
         } else if self.invalid {
             (
@@ -146,14 +162,33 @@ impl CompiledRuleSnapshot {
                 "规则配置无效，已阻断",
                 &self.default_action,
                 None,
+                None,
             )
         } else {
-            ("default", "默认兜底策略", &self.default_action, None)
+            ("default", "默认兜底策略", &self.default_action, None, None)
         };
+        let mut action = policy::resolve(stored, query.protocol, &self.proxies);
+        let mut nic = None;
+        // The override only applies to a proxy hop or its adaptive direct fallback.
+        if let Some(nic_id) = via_nic.filter(|_| {
+            matches!(
+                stored,
+                RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
+            )
+        }) {
+            match action {
+                RuleAction::Proxy(_) => nic = Some(nic_id.to_owned()),
+                RuleAction::Direct if matches!(stored, RuleAction::AdaptiveGroup { .. }) => {
+                    action = RuleAction::DirectNic(nic_id.to_owned());
+                }
+                _ => {}
+            }
+        }
         MatchOutcome {
             rule_id: id.to_owned(),
             rule_name: name.to_owned(),
-            action: policy::resolve(action, query.protocol, &self.proxies),
+            action,
+            via_nic: nic,
             preferred_engine,
             eval_ns: start.elapsed().as_nanos() as u64,
         }

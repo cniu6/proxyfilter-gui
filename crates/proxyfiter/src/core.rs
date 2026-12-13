@@ -6,6 +6,7 @@ mod exit;
 mod lifecycle;
 mod policy;
 mod probes;
+mod profiles;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -16,7 +17,8 @@ pub use commands::{AppCommand, CommandState};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use policy::LiveRules;
 use probes::Probes;
-use proxyfiter_core::{AppConfig, FakeIpPool, PersistenceStore, TelemetryStore};
+pub use profiles::SwitchReport;
+use proxyfiter_core::{AppConfig, FakeIpPool, PersistenceStore, ProfileLibrary, TelemetryStore};
 use proxyfiter_engine::{
     current_platform, current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus,
     LoopGuard, PlatformHooks, TrafficEngine,
@@ -59,6 +61,10 @@ struct Lifecycle {
     persistence: Arc<PersistenceStore>,
     session: Arc<Mutex<Option<Session>>>,
     engine_error: RwLock<Option<String>>,
+    profiles: Arc<ProfileLibrary>,
+    /// Last profile write-through failure. Kept separate from `engine_error`
+    /// because the committed config is already live and correct.
+    profile_sync_error: RwLock<Option<String>>,
     probes: Arc<Probes>,
     #[cfg(test)]
     before_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
@@ -136,6 +142,8 @@ impl UnifiedCore {
                 closing: false,
             }))),
             engine_error: RwLock::new(None),
+            profiles: Arc::new(ProfileLibrary::new(&data_dir)),
+            profile_sync_error: RwLock::new(None),
             probes: Arc::new(Probes::default()),
             #[cfg(test)]
             before_save: Mutex::new(None),
@@ -190,6 +198,7 @@ impl UnifiedCore {
     pub fn diagnostic(&self) -> Option<String> {
         let mut messages = self.recovery.clone();
         messages.extend(self.lifecycle.engine_error.read().clone());
+        messages.extend(self.lifecycle.profile_sync_error.read().clone());
         messages.extend(self.usage.error());
         (!messages.is_empty()).then(|| messages.join(" · "))
     }

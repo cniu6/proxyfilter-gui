@@ -5,15 +5,18 @@ use proxyfiter_core::{AppConfig, RoutingRule, RuleAction};
 use std::cmp::Reverse;
 
 pub(super) struct Page {
-    pub default: RuleAction,
     pub count: usize,
     pub index: usize,
     pub rules: Vec<RoutingRule>,
 }
 
-fn matches(action: &RuleAction, filter: RuleFilter) -> bool {
+fn matches(rule: &RoutingRule, filter: RuleFilter) -> bool {
+    if filter == RuleFilter::Disabled {
+        return !rule.enabled;
+    }
+    let action = &rule.action;
     match filter {
-        RuleFilter::All => true,
+        RuleFilter::All | RuleFilter::Disabled => true,
         RuleFilter::Direct => *action == RuleAction::Direct,
         RuleFilter::Proxy => matches!(
             action,
@@ -26,16 +29,11 @@ fn matches(action: &RuleAction, filter: RuleFilter) -> bool {
 
 impl Page {
     pub(super) fn new(cfg: &AppConfig, filter: RuleFilter, requested: usize) -> Self {
-        let mut visible: Vec<_> = cfg
-            .rules
-            .iter()
-            .filter(|r| matches(&r.action, filter))
-            .collect();
+        let mut visible: Vec<_> = cfg.rules.iter().filter(|r| matches(r, filter)).collect();
         visible.sort_by_key(|r| Reverse(r.priority));
         let count = visible.len();
         let index = requested.min(count.saturating_sub(1) / PAGE_SIZE);
         Self {
-            default: cfg.default_action.clone(),
             count,
             index,
             rules: visible
@@ -47,17 +45,21 @@ impl Page {
         }
     }
 
-    pub(super) fn summary(&self, filter: RuleFilter) -> String {
+    pub(super) fn summary(&self, filter: RuleFilter, original: Option<&str>) -> String {
         let label = FILTERS
             .iter()
             .find(|(item, _)| *item == filter)
             .map_or("全部", |(_, title)| *title);
-        format!(
-            "{label} · {} 条 · 第 {} / {} 页",
+        let mut text = format!(
+            "列表筛选 · {label} · {} 条 · 第 {} / {} 页",
             self.count,
             self.index + 1,
             self.count.div_ceil(PAGE_SIZE).max(1)
-        )
+        );
+        if original.is_some_and(|id| !self.rules.iter().any(|r| r.id == id)) {
+            text.push_str("\n原规则不在本页");
+        }
+        text
     }
 }
 
@@ -99,6 +101,9 @@ mod tests {
             preferred_engine: None,
             action: RuleAction::Block,
             anti_cheat_safe: false,
+            via_nic: None,
+            udp_action: None,
+            match_any_host: false,
             hit_count: 0,
         }
     }
@@ -115,8 +120,36 @@ mod tests {
             ["4", "2", "3", "1"]
         );
         assert_eq!(cfg.rules[0].id, "1");
-        assert_eq!(page.default, cfg.default_action);
-        assert!(page.summary(RuleFilter::Block).starts_with("阻断 · 4 条"));
+        assert!(page
+            .summary(RuleFilter::Block, None)
+            .starts_with("列表筛选 · 阻断 · 4 条"));
+    }
+
+    #[test]
+    fn editor_context_distinguishes_the_list_filter_from_the_original_rule() {
+        let mut cfg = AppConfig {
+            rules: (0..=PAGE_SIZE).map(|i| rule(i, 0)).collect(),
+            ..Default::default()
+        };
+        cfg.rules[0].action = RuleAction::Direct;
+        let direct = Page::new(&cfg, RuleFilter::Direct, 0);
+        let id = PAGE_SIZE.to_string();
+        let summary = direct.summary(RuleFilter::Direct, Some(&id));
+        assert!(summary.contains("列表筛选 · 直连 · 1 条"));
+        assert!(summary.contains("原规则不在本页"));
+        for original in [Some("0"), None] {
+            assert!(!direct
+                .summary(RuleFilter::Direct, original)
+                .contains("原规则不在本页"));
+        }
+        let first = Page::new(&cfg, RuleFilter::All, 0);
+        assert!(first
+            .summary(RuleFilter::All, Some(&id))
+            .contains("原规则不在本页"));
+        let last = Page::new(&cfg, RuleFilter::All, 1);
+        assert!(!last
+            .summary(RuleFilter::All, Some(&id))
+            .contains("原规则不在本页"));
     }
 
     #[test]

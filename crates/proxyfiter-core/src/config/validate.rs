@@ -137,6 +137,9 @@ impl AppConfig {
                 i + 1
             );
         }
+        if let Some(id) = &self.active_profile {
+            ensure!(crate::profiles::valid_profile_id(id), "活动档案 ID 无效");
+        }
         let mut ids = HashSet::new();
         for (i, binding) in self.nic_bindings.iter().enumerate() {
             ensure!(

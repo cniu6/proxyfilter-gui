@@ -17,7 +17,19 @@ pub(super) fn pager(
     set: fn(&mut ProxyFiterApp, usize),
     cx: &Context<ProxyFiterApp>,
 ) -> Div {
-    let pages = total.div_ceil(PAGE_SIZE).max(1);
+    pager_sized(label, total, index, PAGE_SIZE, set, cx)
+}
+
+/// Same pager with a caller-chosen page size (the profile library uses 8).
+pub(super) fn pager_sized(
+    label: &'static str,
+    total: usize,
+    index: usize,
+    page_size: usize,
+    set: fn(&mut ProxyFiterApp, usize),
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    let pages = total.div_ceil(page_size.max(1)).max(1);
     let index = index.min(pages - 1);
     h_flex()
         .items_center()
@@ -86,12 +98,16 @@ pub(super) fn deletion(
                         Confirm::DeleteRule(id) => this.change_config("规则已删除", |cfg| {
                             cfg.rules.retain(|r| &r.id != id)
                         }),
+                        Confirm::DeleteProfile(id) => {
+                            crate::ui::views::profiles::ops::delete_profile(this, id, cx)
+                        }
                         _ => false,
                     };
                     if ok {
                         match &item {
                             Confirm::DeleteNode(_) => this.node_page = 0,
                             Confirm::DeleteRule(id) => this.rule_screen.forget(id),
+                            Confirm::DeleteProfile(_) => this.profile_page = 0,
                             _ => {}
                         }
                     }

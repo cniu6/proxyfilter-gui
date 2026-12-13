@@ -28,6 +28,35 @@ fn validate_action(action: &RuleAction, nodes: &HashSet<&str>) -> Result<()> {
     Ok(())
 }
 
+fn proxied(action: &RuleAction) -> bool {
+    matches!(
+        action,
+        RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
+    )
+}
+
+fn validate_extensions(rule: &RoutingRule, nodes: &HashSet<&str>) -> Result<()> {
+    if let Some(nic) = &rule.via_nic {
+        ensure!(valid_id(nic), "出口网卡 ID 无效");
+        ensure!(
+            proxied(&rule.action) || rule.udp_action.as_ref().is_some_and(proxied),
+            "出口网卡仅适用于代理或自适应动作；直连请使用指定网卡直连"
+        );
+    }
+    if let Some(action) = &rule.udp_action {
+        ensure!(
+            rule.protocol == TransportProtocol::Any,
+            "TCP/UDP 分别处理仅适用于同时匹配 TCP 与 UDP 的规则"
+        );
+        validate_action(action, nodes)?;
+    }
+    ensure!(
+        !rule.match_any_host || (!rule.domains.is_empty() && !rule.cidrs.is_empty()),
+        "任一匹配需同时填写域名与地址"
+    );
+    Ok(())
+}
+
 pub(super) fn validate_actions(
     rules: &[RoutingRule],
     proxies: &[ProxyNode],
@@ -51,6 +80,8 @@ pub(super) fn validate_actions(
         );
         validate_action(&rule.action, &nodes)
             .with_context(|| format!("第 {} 条规则的动作无效", i + 1))?;
+        validate_extensions(rule, &nodes)
+            .with_context(|| format!("第 {} 条规则的扩展字段无效", i + 1))?;
     }
     Ok(())
 }

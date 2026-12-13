@@ -37,6 +37,10 @@ pub struct AppConfig {
     pub proxies: Vec<ProxyNode>,
     pub rules: Vec<RoutingRule>,
     pub nic_bindings: Vec<NicBindingPolicy>,
+    /// Saved profile this configuration belongs to, if any. Local machine
+    /// state: it is stripped from shared exports and never travels with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -56,6 +60,7 @@ impl Default for AppConfig {
             proxies: Vec::new(),
             rules: Vec::new(),
             nic_bindings: Vec::new(),
+            active_profile: None,
         }
     }
 }

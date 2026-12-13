@@ -1,0 +1,117 @@
+//! Rules the foreign formats cannot represent must fail loudly, while the
+//! native formats round-trip every extended field byte-for-byte semantically.
+use super::*;
+use ExportFormat::{ClashYaml as YAML, Json, ProxifierPpx as PPX, Toml};
+
+fn extended() -> AppConfig {
+    let mut cfg = profile();
+    let rule = &mut cfg.rules[1];
+    rule.cidrs = vec!["10.0.0.0/8".into(), "192.168.*.*".into()];
+    rule.match_any_host = true;
+    rule.udp_action = Some(RuleAction::Block);
+    rule.via_nic = Some("wan2".into());
+    cfg
+}
+
+#[test]
+fn foreign_exports_reject_each_unrepresentable_rule_feature() {
+    for format in [PPX, YAML] {
+        for mutate in [
+            (|r: &mut RoutingRule| r.via_nic = Some("wan2".into())) as fn(&mut RoutingRule),
+            |r| r.udp_action = Some(RuleAction::Block),
+            |r| {
+                r.cidrs = vec!["10.0.0.0/8".into()];
+                r.match_any_host = true;
+            },
+            |r| r.cidrs = vec!["127.0.0.1".into()],
+            |r| r.cidrs = vec!["10.0.0.1-10.0.0.9".into()],
+            |r| r.cidrs = vec!["192.168.*.*".into()],
+        ] {
+            let mut cfg = profile();
+            mutate(&mut cfg.rules[1]);
+            let error = export_config_string(&cfg, format).unwrap_err();
+            let text = format!("{error:#}");
+            assert!(text.contains("外部格式无法表示"), "{format:?}: {text}");
+            // Adapter ids and address text must not leak into the diagnostic.
+            assert!(!text.contains("wan2"), "{text}");
+            assert!(!text.contains("127.0.0.1"), "{text}");
+            assert!(!text.contains("10.0.0.1-10.0.0.9"), "{text}");
+        }
+    }
+    // Strict CIDRs and plain domains still export (one host field per rule,
+    // matching the pre-existing foreign-format subset).
+    let mut cfg = profile();
+    cfg.rules[1].domains = vec![];
+    cfg.rules[1].cidrs = vec!["10.0.0.0/8".into()];
+    assert!(export_config_string(&cfg, PPX).is_ok());
+    assert!(export_config_string(&cfg, YAML).is_ok());
+}
+
+#[test]
+fn imported_foreign_rules_keep_extended_fields_at_defaults() {
+    for format in [PPX, YAML] {
+        let text = export_config_string(&profile(), format).unwrap();
+        let imported = import_config_from_str(&text, format).unwrap();
+        for rule in &imported.rules {
+            assert!(rule.via_nic.is_none());
+            assert!(rule.udp_action.is_none());
+            assert!(!rule.match_any_host);
+        }
+    }
+}
+
+#[test]
+fn native_formats_round_trip_extended_rule_fields() {
+    let cfg = extended();
+    for format in [Toml, Json] {
+        let text = export_config_string(&cfg, format).unwrap();
+        assert!(text.contains("via_nic"), "{format:?}");
+        assert!(text.contains("udp_action"), "{format:?}");
+        assert!(text.contains("match_any_host"), "{format:?}");
+        let imported = import_config_from_str(&text, format).unwrap();
+        let rule = &imported.rules[1];
+        assert_eq!(rule.via_nic.as_deref(), Some("wan2"));
+        assert_eq!(rule.udp_action, Some(RuleAction::Block));
+        assert!(rule.match_any_host);
+        assert_eq!(rule.cidrs, ["10.0.0.0/8", "192.168.*.*"]);
+    }
+}
+
+#[test]
+fn profiles_without_new_fields_serialize_identically_to_before() {
+    for format in [Toml, Json] {
+        let text = export_config_string(&profile(), format).unwrap();
+        for key in ["via_nic", "udp_action", "match_any_host"] {
+            assert!(!text.contains(key), "{format:?} leaked {key}");
+        }
+    }
+    // A schema_version 3 profile written before the fields existed parses with
+    // defaults and round-trips without gaining the new keys.
+    let legacy = r#"schema_version = 3
+[[rules]]
+id = "old"
+name = "Old"
+enabled = true
+priority = 1
+processes = []
+domains = []
+cidrs = []
+ports = []
+protocol = "Any"
+action = "Block"
+"#;
+    let cfg = import_config_from_str(legacy, Toml).unwrap();
+    let rule = &cfg.rules[0];
+    assert!(rule.via_nic.is_none() && rule.udp_action.is_none() && !rule.match_any_host);
+    let text = export_config_string(&cfg, Toml).unwrap();
+    assert!(
+        !text.contains("via_nic")
+            && !text.contains("udp_action")
+            && !text.contains("match_any_host")
+    );
+    let again = import_config_from_str(&text, Toml).unwrap();
+    assert_eq!(
+        serde_json::to_value(&cfg.rules).unwrap(),
+        serde_json::to_value(&again.rules).unwrap()
+    );
+}

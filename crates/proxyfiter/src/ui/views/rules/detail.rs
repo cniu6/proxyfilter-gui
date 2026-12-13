@@ -1,0 +1,197 @@
+//! Detail bar for the selected rule: full condition chips plus the same
+//! edit/clone/remove operations the toolbar exposes, so narrow layouts keep
+//! every action reachable. Buttons come from `actions.rs`, never duplicated.
+use super::nav_state::ActionState;
+use super::rows::{HostLogic, RuleRow};
+use super::{actions, nav_state, RuleStyle};
+use crate::ui::components::{card, hint};
+use crate::ui::widgets::chips::{chip_list, text_chip_list};
+use crate::ui::widgets::pill::{action_pill, tag_pill, TagTone};
+use crate::ui::ProxyFiterApp;
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
+use gpui_kit::*;
+use proxyfiter_core::TransportProtocol;
+
+/// The detail bar complements the dense styles; cards and the flow already
+/// spell out every condition inline, so it stays hidden there.
+pub(super) fn shows_detail(style: RuleStyle) -> bool {
+    matches!(style, RuleStyle::Classic | RuleStyle::Compact)
+}
+
+pub(super) fn render(app: &ProxyFiterApp, rows: &[RuleRow], cx: &Context<ProxyFiterApp>) -> Div {
+    if !shows_detail(app.rule_screen.style) {
+        return div();
+    }
+    let Some(row) = rows
+        .iter()
+        .find(|r| app.rule_screen.selected.as_deref() == Some(r.id.as_str()))
+    else {
+        return div();
+    };
+    let search = app.rule_screen.search.text(cx);
+    let state = ActionState::for_selection(
+        app,
+        Some(row.position.saturating_sub(1)),
+        app.core.config.read().rules.len(),
+        &search,
+    );
+    let mut panel = card(cx).gap_2();
+    panel = panel.child(
+        h_flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .truncate()
+                            .child(format!("#{} · {}", row.position, row.name)),
+                    )
+                    .child(
+                        hint(
+                            format!(
+                                "{} · {} · 命中 {} 次",
+                                proto_label(row.protocol),
+                                if row.enabled {
+                                    "已启用"
+                                } else {
+                                    "已停用"
+                                },
+                                row.hit_count
+                            ),
+                            cx,
+                        )
+                        .truncate(),
+                    ),
+            )
+            .child(if app.rule.is_some() {
+                hint("编辑中", cx)
+            } else {
+                row_actions(&state, &row.id, cx)
+            }),
+    );
+    panel = panel.child(chips(row, cx));
+    panel = panel.child(action_line(row, cx));
+    panel
+}
+
+fn proto_label(proto: TransportProtocol) -> &'static str {
+    if proto == TransportProtocol::Any {
+        "全部协议"
+    } else {
+        proto.label()
+    }
+}
+
+/// Full, unfolded condition lists: the detail bar is where everything shows.
+fn chips(row: &RuleRow, cx: &Context<ProxyFiterApp>) -> Div {
+    let line = |label: &'static str, chips: Div| {
+        h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(40.))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label),
+            )
+            .child(div().flex_1().min_w_0().child(chips))
+    };
+    let apps = if row.apps.is_empty() {
+        hint("任意", cx)
+    } else {
+        text_chip_list(&row.apps, usize::MAX, cx)
+    };
+    let hosts = if row.host_logic == HostLogic::None {
+        hint("任意", cx)
+    } else {
+        let mut h = h_flex().items_center().gap_1().flex_wrap();
+        match row.host_logic {
+            HostLogic::Or => {
+                h = h.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("或"),
+                );
+            }
+            HostLogic::And => {
+                h = h.child(tag_pill("需同时满足", TagTone::Warning, cx));
+            }
+            _ => {}
+        }
+        h.child(chip_list(&row.hosts, usize::MAX, cx))
+    };
+    let ports = if row.ports.is_empty() {
+        hint("任意", cx)
+    } else {
+        text_chip_list(&row.ports, usize::MAX, cx)
+    };
+    v_flex()
+        .gap_1()
+        .child(line("应用", apps))
+        .child(line("主机", hosts))
+        .child(line("端口", ports))
+}
+
+fn action_line(row: &RuleRow, cx: &Context<ProxyFiterApp>) -> Div {
+    let mut line = h_flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .child(action_pill(row.action.kind, row.action.label.clone(), cx));
+    if let Some(nic) = &row.action.nic_label {
+        line = line.child(tag_pill(format!("经 {nic}"), TagTone::Neutral, cx));
+    }
+    if let Some(udp) = &row.action.udp_label {
+        line = line.child(tag_pill(format!("UDP: {udp}"), TagTone::Warning, cx));
+    }
+    line
+}
+
+/// Edit/clone/remove for the selected rule — the same builders the toolbar
+/// uses, disabled through the shared `nav_state` reasons.
+fn row_actions(state: &ActionState, id: &str, cx: &Context<ProxyFiterApp>) -> Div {
+    let mut row = h_flex().items_center().gap_1();
+    for (label, action) in [
+        ("编辑", nav_state::RowAction::Edit),
+        ("克隆", nav_state::RowAction::Clone),
+        ("移除", nav_state::RowAction::Remove),
+    ] {
+        let reason = nav_state::disabled_reason(state, action);
+        row = match reason {
+            None => {
+                let button = match action {
+                    nav_state::RowAction::Edit => actions::edit_rule_button(id, "dt", cx),
+                    nav_state::RowAction::Clone => actions::clone_rule_button(id, "dt", cx),
+                    _ => actions::remove_rule_button(id, "dt", cx),
+                };
+                row.child(button)
+            }
+            Some(reason) => row.child(actions::disabled_rule_button(label, "dt", reason)),
+        };
+    }
+    row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shows_detail;
+    use crate::ui::views::rules::RuleStyle;
+
+    #[test]
+    fn detail_bar_only_shows_for_classic_and_compact() {
+        assert!(shows_detail(RuleStyle::Classic));
+        assert!(shows_detail(RuleStyle::Compact));
+        assert!(!shows_detail(RuleStyle::Cards));
+        assert!(!shows_detail(RuleStyle::Flow));
+    }
+}

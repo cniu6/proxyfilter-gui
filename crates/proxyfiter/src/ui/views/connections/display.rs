@@ -2,7 +2,7 @@
 use crate::ui::tokens::LOG_LINE_LIMIT;
 use proxyfiter_core::{format_proxifier_log_line, ConnectionRecord, ConnectionState};
 
-pub(super) fn endpoint(host: &str, port: u16) -> String {
+pub(in crate::ui) fn endpoint(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -10,14 +10,14 @@ pub(super) fn endpoint(host: &str, port: u16) -> String {
     }
 }
 
-pub(super) fn process_name(row: &ConnectionRecord) -> &str {
+pub(in crate::ui) fn process_name(row: &ConnectionRecord) -> &str {
     match (row.pid, row.process_name.as_str()) {
         (0, "mixed-client") | (_, "" | "<未知进程>") => "未识别进程",
         (_, name) => name,
     }
 }
 
-pub(super) fn process(row: &ConnectionRecord) -> String {
+pub(in crate::ui) fn process(row: &ConnectionRecord) -> String {
     let name = process_name(row);
     if row.pid == 0 {
         name.to_owned()
@@ -26,7 +26,7 @@ pub(super) fn process(row: &ConnectionRecord) -> String {
     }
 }
 
-pub(super) fn state_label(state: ConnectionState) -> &'static str {
+pub(in crate::ui) fn state_label(state: ConnectionState) -> &'static str {
     match state {
         ConnectionState::Active => "活跃",
         ConnectionState::Closed => "已关闭",
@@ -55,7 +55,7 @@ pub(super) fn setup(ms: u32) -> String {
     }
 }
 
-pub(super) fn recorded(text: &str) -> &str {
+pub(in crate::ui) fn recorded(text: &str) -> &str {
     if text.is_empty() {
         "未记录"
     } else {
@@ -63,7 +63,7 @@ pub(super) fn recorded(text: &str) -> &str {
     }
 }
 
-pub(super) fn action(row: &ConnectionRecord) -> &str {
+pub(in crate::ui) fn action(row: &ConnectionRecord) -> &str {
     recorded(crate::format::action_label(&row.action_label))
 }
 

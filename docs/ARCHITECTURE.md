@@ -54,10 +54,14 @@ flowchart TD
 
 | 路由格式 | 支持的范围 | 不可等价表示的例子 |
 | --- | --- | --- |
-| [Proxifier PPX](../crates/proxyfiter-core/src/exchange/ppx.rs) | v102 的 `ProxyList` 和 `RuleList` 子集支持 SOCKS5 或 `HTTPS`（此处指 HTTP CONNECT）。最后一条规则必须启用且无筛选条件 | 代理链、认证、UDP 节点、IP 段的连字符写法、混合域名与 IP 的同一目标列表 |
-| [Clash / Mihomo YAML](../crates/proxyfiter-core/src/exchange/clash.rs) | 本机 `rule` 模式支持无认证 `http` / `socks5` 节点。每条选一种条件，包括进程名、域名、后缀、关键词、带 `no-resolve` 的 IPv4/IPv6 CIDR、目标端口或 TCP/UDP。以 `MATCH` 结束 | 监听与 TUN 设置、策略组、未知引用、禁用规则、多个字段同时要求匹配的复合条件 |
+| [Proxifier PPX](../crates/proxyfiter-core/src/exchange/ppx.rs) | v102 的 `ProxyList` 和 `RuleList` 子集支持 SOCKS5 或 `HTTPS`（此处指 HTTP CONNECT）。最后一条规则必须启用且无筛选条件 | 代理链、认证、UDP 节点、IP 段的连字符写法、混合域名与 IP 的同一目标列表、规则级出口网卡、TCP/UDP 分设动作、任一匹配与扩展地址写法（命中即整体拒绝导出） |
+| [Clash / Mihomo YAML](../crates/proxyfiter-core/src/exchange/clash.rs) | 本机 `rule` 模式支持无认证 `http` / `socks5` 节点。每条选一种条件，包括进程名、域名、后缀、关键词、带 `no-resolve` 的 IPv4/IPv6 CIDR、目标端口或 TCP/UDP。以 `MATCH` 结束 | 监听与 TUN 设置、策略组、未知引用、禁用规则、多个字段同时要求匹配的复合条件、规则级出口网卡、TCP/UDP 分设动作、任一匹配与扩展地址写法（命中即整体拒绝导出） |
 
 自适应分组和指定接口等无法保真的动作请使用原生格式。转换成功只说明通过本项目的解析与校验，不能替代在目标客户端的导入和路由实测。
+
+### 配置档案
+
+[档案库](../crates/proxyfiter-core/src/profiles.rs)把路由子集（代理节点、有序规则、默认动作）保存为 `<数据目录>/profiles/<id>.toml` 快照：上限 64 个、单文件 8 MiB、`profile_version` 当前为 1、名称 1–48 字符且大小写不敏感唯一。档案不含 `active_profile` 与本机设置；损坏、版本过新或含未支持字段的文件保留在列表中可删除。切换档案在单次提交中先同步当前档案文件、必要时自动创建「切换前备份」，失败保持原运行配置；活动档案的每次成功提交都会把最新路由写穿其文件。界面行为、限制与验收见[规则页与配置档案](RULES_PAGE.md)。
 
 ## 统计口径与资源上限
 

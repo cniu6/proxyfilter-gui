@@ -1,25 +1,39 @@
 //! Locate errors at their input without interpreting the core's error text.
+//! Only fields whose text changed are recompiled; untouched selectors keep
+//! their stored values verbatim, including legacy quoting and spacing.
+mod apply;
+
+use super::hosts::{merge_hosts, split_hosts};
+use super::terms::{join_terms, split_terms};
 use proxyfiter_core::{
     rules::validate_rules, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
 };
 
+pub(super) use apply::{values_from_rule, Values};
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(in crate::ui) enum Slot {
     Name,
-    Priority,
-    Conditions,
-    Processes,
-    Domains,
-    Cidrs,
+    Apps,
+    Hosts,
     Ports,
     Action,
+    UdpAction,
+    Nic,
     Save,
+    Conditions,
 }
 
 #[derive(Debug)]
 pub(in crate::ui) struct Issue {
     pub slot: Slot,
     pub text: String,
+}
+
+/// The core wraps each field error in a positional context; keep the
+/// localized inner reason and never echo the input or parser internals.
+fn reason(error: anyhow::Error) -> String {
+    error.chain().nth(1).unwrap_or(error.as_ref()).to_string()
 }
 
 impl Slot {
@@ -31,21 +45,24 @@ impl Slot {
     }
 
     fn policy_error(self, error: anyhow::Error) -> Issue {
-        // The outer context is the position in our single-field validation.
-        // Keep the localized explanation, never the input or parser internals.
-        let reason = error.chain().nth(1).unwrap_or(error.as_ref());
-        self.issue(reason.to_string())
+        self.issue(reason(error))
     }
 }
 
-pub(super) fn action(value: &RuleAction, nodes: &[ProxyNode]) -> Result<(), Issue> {
-    validate_rules(&[], nodes, value).map_err(|error| Slot::Action.policy_error(error))
+/// Validate a standalone action (default action or one selector's result).
+pub(in crate::ui) fn action_at(
+    value: &RuleAction,
+    nodes: &[ProxyNode],
+    slot: Slot,
+) -> Result<(), Issue> {
+    validate_rules(&[], nodes, value).map_err(|error| slot.policy_error(error))
 }
 
 pub(super) fn blank(id: String) -> RoutingRule {
     RoutingRule {
         id,
-        name: String::new(),
+        // The core requires a name; drafts overwrite it on apply anyway.
+        name: "未命名规则".into(),
         priority: 0,
         enabled: true,
         processes: vec![],
@@ -56,153 +73,89 @@ pub(super) fn blank(id: String) -> RoutingRule {
         action: RuleAction::Block,
         preferred_engine: None,
         anti_cheat_safe: false,
+        via_nic: None,
+        udp_action: None,
+        match_any_host: false,
         hit_count: 0,
     }
 }
 
-/// A trimmed snapshot of the form collected only when the user submits.
-pub(super) struct Values {
-    pub name: String,
-    pub priority: String,
-    pub processes: String,
-    pub domains: String,
-    pub cidrs: String,
-    pub ports: String,
+/// Which single-term field a chips preview validates a token against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui) enum TermKind {
+    App,
+    Port,
+    HostDomain,
+    HostAddress,
 }
 
-impl Values {
-    pub(super) fn apply(self, mut rule: RoutingRule) -> Result<RoutingRule, Issue> {
-        if self.name.is_empty() {
-            return Err(Slot::Name.issue("请输入规则名称"));
-        }
-        rule.name = self.name;
-        rule.priority = self
-            .priority
-            .parse()
-            .map_err(|_| Slot::Priority.issue("请输入 -2147483648 至 2147483647 的整数"))?;
-        let mut update =
-            |slot: Slot, raw: String, field: fn(&mut RoutingRule) -> &mut Vec<String>| {
-                let old = field(&mut rule);
-                // Field::text trims the surface. Preserve even legacy values with
-                // embedded semicolons and surrounding spaces on unrelated edits.
-                if raw == old.join("; ").trim() {
-                    return Ok(());
-                }
-                if raw.is_empty() {
-                    old.clear();
-                    return Ok(());
-                }
-                // Compile only the changed selector field with the core parser.
-                // This runs on submit only and does not publish, save or probe.
-                let mut one = blank("selector".into());
-                for term in raw.split(';').map(str::trim) {
-                    if term.is_empty() {
-                        return Err(slot.issue("分号之间不能有空条件"));
-                    }
-                    field(&mut one).push(term.to_owned());
-                }
-                validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
-                    .map_err(|error| slot.policy_error(error))?;
-                *old = std::mem::take(field(&mut one));
-                Ok(())
-            };
-        update(Slot::Processes, self.processes, |r| &mut r.processes)?;
-        update(Slot::Domains, self.domains, |r| &mut r.domains)?;
-        update(Slot::Cidrs, self.cidrs, |r| &mut r.cidrs)?;
-        update(Slot::Ports, self.ports, |r| &mut r.ports)?;
-        if rule.protocol == TransportProtocol::Any
-            && rule.processes.is_empty()
-            && rule.domains.is_empty()
-            && rule.cidrs.is_empty()
-            && rule.ports.is_empty()
-        {
-            return Err(Slot::Conditions.issue("请至少设置一项条件。兜底行为请编辑默认动作。"));
-        }
-        Ok(rule)
+/// Per-token check for the live chips preview. Returns the same localized
+/// reason the submit path would produce, without echoing the token.
+pub(in crate::ui) fn term_issue(kind: TermKind, term: &str) -> Option<String> {
+    let mut one = blank("selector".into());
+    match kind {
+        TermKind::App => one.processes.push(term.to_owned()),
+        TermKind::Port => one.ports.push(term.to_owned()),
+        TermKind::HostDomain => one.domains.push(term.to_owned()),
+        TermKind::HostAddress => one.cidrs.push(term.to_owned()),
     }
+    validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
+        .err()
+        .map(reason)
+}
+
+/// Rewrite one `;`-list only when its text changed; the stored vec keeps
+/// legacy quoting, embedded separators and edge spaces otherwise.
+fn update_field(
+    slot: Slot,
+    raw: String,
+    rule: &mut RoutingRule,
+    field: fn(&mut RoutingRule) -> &mut Vec<String>,
+) -> Result<(), Issue> {
+    let old = field(rule);
+    if raw == join_terms(old).trim() {
+        return Ok(());
+    }
+    if raw.is_empty() {
+        old.clear();
+        return Ok(());
+    }
+    let mut one = blank("selector".into());
+    for term in split_terms(&raw).map_err(|error| slot.issue(error))? {
+        field(&mut one).push(term);
+    }
+    validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
+        .map_err(|error| slot.policy_error(error))?;
+    *old = std::mem::take(field(&mut one));
+    Ok(())
+}
+
+/// The merged host text maps back to `domains`/`cidrs`. A legacy AND rule
+/// (both lists, `match_any_host=false`) keeps AND semantics until the user
+/// explicitly accepts OR; other rules derive `match_any_host` from whether
+/// both lists end up non-empty.
+fn apply_hosts(raw: String, accepted: bool, rule: &mut RoutingRule) -> Result<(), Issue> {
+    let pending = !rule.domains.is_empty() && !rule.cidrs.is_empty() && !rule.match_any_host;
+    if raw == merge_hosts(&rule.domains, &rule.cidrs).trim() && !(pending && accepted) {
+        return Ok(());
+    }
+    let (domains, cidrs) = split_hosts(&raw).map_err(|error| Slot::Hosts.issue(error))?;
+    let mut one = blank("selector".into());
+    one.domains = domains.clone();
+    one.cidrs = cidrs.clone();
+    validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
+        .map_err(|error| Slot::Hosts.policy_error(error))?;
+    rule.domains = domains;
+    rule.cidrs = cidrs;
+    rule.match_any_host = if pending && !accepted {
+        false
+    } else {
+        !rule.domains.is_empty() && !rule.cidrs.is_empty()
+    };
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{action, blank, Slot, Values};
-    use proxyfiter_core::{EngineMode, RuleAction, TransportProtocol};
-
-    fn input() -> Values {
-        Values {
-            name: "测试规则".into(),
-            priority: "100".into(),
-            processes: String::new(),
-            domains: String::new(),
-            cidrs: String::new(),
-            ports: String::new(),
-        }
-    }
-
-    #[test]
-    fn selector_edits_do_not_silently_broaden_or_split_legacy_paths() {
-        let mut rule = blank("existing".into());
-        rule.processes = vec![r" D:\private;a\b.exe".into(), "other.exe ".into()];
-        rule.preferred_engine = Some(EngineMode::MixedInbound);
-        rule.anti_cheat_safe = true;
-        rule.enabled = false;
-        rule.hit_count = 7;
-        let mut values = input();
-        values.processes = rule.processes.join("; ").trim().to_owned();
-        values.priority = i32::MIN.to_string();
-        let changed = values.apply(rule.clone()).unwrap();
-        assert_eq!(changed.processes, rule.processes);
-        assert_eq!(changed.id, rule.id);
-        assert_eq!(changed.priority, i32::MIN);
-        assert_eq!(changed.preferred_engine, rule.preferred_engine);
-        assert!(changed.anti_cheat_safe && !changed.enabled && changed.hit_count == 7);
-        let mut values = input();
-        values.processes = "a; b".into();
-        assert_eq!(values.apply(rule).unwrap().processes, ["a", "b"]);
-    }
-
-    #[test]
-    fn invalid_conditions_reuse_the_engine_parser_and_identify_the_field() {
-        for spec in ["0", "65536", "10-9", "a", "443;;53", "80;"] {
-            let mut values = input();
-            values.ports = spec.into();
-            let error = values.apply(blank("new".into())).unwrap_err();
-            assert_eq!(error.slot, Slot::Ports);
-            assert!(!error.text.is_empty() && !error.text.contains("第 1 条"));
-        }
-        for (slot, raw) in [
-            (Slot::Name, ""),
-            (Slot::Priority, "2147483648"),
-            (Slot::Processes, r"D:\private\"),
-            (Slot::Domains, "*.private..test"),
-            (Slot::Cidrs, "private/45"),
-        ] {
-            let mut values = input();
-            match slot {
-                Slot::Name => values.name = raw.into(),
-                Slot::Priority => values.priority = raw.into(),
-                Slot::Processes => values.processes = raw.into(),
-                Slot::Domains => values.domains = raw.into(),
-                Slot::Cidrs => values.cidrs = raw.into(),
-                _ => unreachable!(),
-            }
-            let error = values.apply(blank("new".into())).unwrap_err();
-            assert_eq!(error.slot, slot);
-            assert!(!error.text.contains("private"));
-        }
-    }
-
-    #[test]
-    fn explicit_conditions_and_action_failures_stay_distinct() {
-        let mut rule = blank("new".into());
-        assert_eq!(
-            input().apply(rule.clone()).unwrap_err().slot,
-            Slot::Conditions
-        );
-        rule.protocol = TransportProtocol::Udp;
-        assert!(input().apply(rule).is_ok());
-        let issue = action(&RuleAction::Proxy("missing".into()), &[]).unwrap_err();
-        assert_eq!(issue.slot, Slot::Action);
-        assert!(issue.text.contains("节点不存在"));
-        assert!(action(&RuleAction::Block, &[]).is_ok());
-    }
-}
+mod invariant_tests;
+#[cfg(test)]
+mod tests;

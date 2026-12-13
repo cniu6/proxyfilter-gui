@@ -135,3 +135,49 @@ $pac.Headers['Cache-Control']
 期望状态 `200`，类型为 `application/x-ns-proxy-autoconfig`、缓存策略为 `no-store`。脚本只返回当前本机 SOCKS5 地址，不含 `DIRECT` 或上游凭据。切回 Mixed 后重复请求应失败。测试只证明 URL 提供脚本，客户端读取、缓存与实际采用需要另外验证。
 
 每次记录提交号、系统与工具链、命令或手工场景、预期、实际结果，以及失败或未测原因。测试日志和截图需脱敏。
+
+## 规则页与配置档案改版验证记录
+
+基线：`81d569b`（main）+ 已并入的 `d240e80`（来自分支 `desktop-redesign-phase2`，规则页「列表筛选/原规则不在本页」）+ 工作区未提交改动；HEAD `d8b99be556cf81fe9aa2fdb84a1078a50f439e68`（Cascade snapshot，与 `81d569b` 内容一致）。
+
+环境：Windows 11 Pro 10.0.26300（与第二阶段起点补测同机）；rustc 1.99.0 (b940084d7 2026-09-28) x86_64-pc-windows-msvc，LLVM 23.1.1；cargo 1.99.0。以下命令均加 `--locked --offline`。
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo check --workspace --all-targets` | 通过 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 警告 |
+| `cargo test --workspace` | 345 通过 / 0 失败（proxyfiter 182、core 85、engine lib 48、mixed_tcp 17、udp_associate 9、udp_limits 4） |
+| `cargo test --workspace --no-default-features` | 204 通过 / 0 失败（proxyfiter 41、core 85、engine 48 + 17 + 9 + 4） |
+| `cargo check -p proxyfiter-engine --no-default-features` | 通过 |
+| `cargo check -p proxyfiter-engine --all-targets --all-features` | 通过 |
+| `cargo test -p proxyfiter-engine --all-features` | 78 通过 / 0 失败 |
+| `cargo build -p proxyfiter`（debug） | 通过，**未运行产物** |
+| `cargo run -p proxyfiter-core --example rule_preview` | 输出 `hits=unchanged` |
+
+`rule_bench --check`（release，单线程，先更新后查询，查询命中率 80%，单位 µs；不计磁盘、界面与网络；样本 action、rebuild 各 100 次、lookup 2,000 次）：
+
+| 规则数 | 项 | p50 | p95 | p99 | 最大值 | p99 ≤ 100 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | action | 15.100 | 18.600 | 26.500 | 178.400 | 是 |
+| 100 | rebuild | 46.300 | 80.900 | 127.400 | 155.900 | 是 |
+| 100 | lookup | 0.500 | 0.700 | 0.800 | 0.900 | 是 |
+| 1000 | action | 172.400 | 296.400 | 389.900 | 413.200 | 是 |
+| 1000 | rebuild | 569.100 | 932.300 | 1006.100 | 1200.700 | 是 |
+| 1000 | lookup | 2.100 | 4.700 | 5.700 | 20.100 | 是 |
+| 10000 | action | 2701.400 | 3602.000 | 3802.800 | 3839.100 | 是 |
+| 10000 | rebuild | 10770.300 | 18366.300 | 25058.100 | 30741.500 | 是 |
+| 10000 | lookup | 29.400 | 65.300 | 145.300 | 298.600 | 是 |
+
+9 组 p99 均低于 100 ms。与既有基线（1 万条规则 p99：动作更新 21.37 ms、端口重建 42.88 ms、查询 1.80 ms）相比本次更低；两者为不同次运行、不同提交，只作量级参照，不代表确定的提升比例。
+
+### 未执行项
+
+- **没有启动桌面程序做任何实窗验证**（用户明确要求不要启动）。四种排版样式、快捷栏下拉、编辑器、三种选择器、模板菜单、档案页、行点击/双击/键盘交互、浅深主题与两种窗口尺寸全部**未实窗验证**，须按[规则页与配置档案验收清单](RULES_PAGE.md#验收清单)人工确认。
+- 未验证：真实双网卡出口、第三方客户端互操作、高 DPI、多屏。
+
+启动独立实例（不要使用个人配置目录）：
+
+```powershell
+cargo run -p proxyfiter -- --data-dir <独立临时目录>
+```

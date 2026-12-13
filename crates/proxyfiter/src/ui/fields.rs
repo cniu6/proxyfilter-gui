@@ -28,6 +28,30 @@ impl Field {
         self.0.read(cx).value().trim().to_owned()
     }
 
+    /// The underlying input entity, for change subscriptions.
+    pub(super) fn entity(&self) -> Entity<InputState> {
+        self.0.clone()
+    }
+
+    /// Append `;`-separated terms, skipping names already present. Returns
+    /// false when the current text cannot be parsed; the field keeps its
+    /// content and its error chips stay visible.
+    pub(super) fn append_terms(
+        &self,
+        additions: &[String],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        match crate::ui::rule_draft::append_terms(&self.text(cx), additions) {
+            Ok(text) => {
+                self.entity()
+                    .update(cx, |state, cx| state.set_value(text, window, cx));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     pub(super) fn render(&self, label: &'static str, cx: &App) -> Div {
         v_flex()
             .flex_1()

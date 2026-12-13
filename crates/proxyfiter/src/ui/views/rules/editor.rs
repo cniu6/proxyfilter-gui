@@ -1,9 +1,18 @@
-//! The editor never replaces another draft. Leaving for the saved list is reversible.
-use super::{actions, model::Page};
+//! The editor never replaces another draft. Leaving for the saved list is
+//! reversible; the form is one card of sections plus a repeated save bar.
+mod action;
+mod apps;
+mod basic;
+mod chips;
+mod hosts;
+mod plan;
+mod ports;
+
+use self::plan::Section;
+use super::model::Page;
 use crate::ui::{
     components::{card, hint},
-    fields::{choice, Field},
-    rule_draft::{RuleDraft, Slot},
+    rule_draft::{PlaceChoice, RuleDraft},
     Confirm, ProxyFiterApp,
 };
 use gpui_kit::component::{
@@ -12,96 +21,98 @@ use gpui_kit::component::{
     theme::ActiveTheme,
     v_flex, IconName, Sizable, StyledExt,
 };
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::TransportProtocol;
 
-pub(super) fn render(
-    app: &ProxyFiterApp,
-    draft: &RuleDraft,
-    page: &Page,
-    cx: &Context<ProxyFiterApp>,
-) -> Div {
-    let title = if draft.is_default {
-        "默认动作"
-    } else if draft.original_id().is_some() {
-        "编辑规则"
+fn title(draft: &RuleDraft, cx: &App) -> String {
+    if draft.is_default {
+        return "默认动作".to_owned();
+    }
+    let name = draft.name.text(cx);
+    let suffix = if name.is_empty() {
+        String::new()
     } else {
-        "新建规则"
+        format!(" · {name}")
     };
-    let controls = h_flex()
-        .items_center()
-        .gap_2()
-        .flex_wrap()
-        .child(
-            Button::new("pause-rule")
-                .small()
-                .outline()
-                .icon(IconName::ArrowLeft)
-                .label("返回列表")
-                .tooltip("收起并保留草稿")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_rule_editor(false);
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("cancel-rule")
-                .small()
-                .ghost()
-                .label("放弃编辑")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = Some(Confirm::DiscardRule);
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("save-rule")
-                .small()
-                .primary()
-                .label("保存并应用")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = None;
-                    this.save_rule(cx);
-                    cx.notify();
-                })),
-        );
-    let header = h_flex()
+    if draft.original_id().is_none() {
+        format!("新建规则{suffix}")
+    } else if matches!(draft.place, PlaceChoice::After(_)) {
+        format!("克隆规则{suffix}")
+    } else {
+        format!("编辑规则{suffix}")
+    }
+}
+
+fn subtitle(draft: &RuleDraft) -> &'static str {
+    if draft.is_default {
+        "没有规则命中时执行此动作"
+    } else if draft.original_id().is_none() {
+        "新建规则 · 选择插入位置"
+    } else if matches!(draft.place, PlaceChoice::After(_)) {
+        "副本 · 保存后作为新规则插入"
+    } else {
+        "保存不改变规则位置"
+    }
+}
+
+fn save_button(id: &'static str, cx: &Context<ProxyFiterApp>) -> Button {
+    Button::new(id)
+        .small()
+        .primary()
+        .label("保存并应用")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.confirm = None;
+            this.save_rule(cx);
+            cx.notify();
+        }))
+}
+
+fn discard_button(id: &'static str, cx: &Context<ProxyFiterApp>) -> Button {
+    Button::new(id)
+        .small()
+        .ghost()
+        .label("放弃编辑")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.confirm = Some(Confirm::DiscardRule);
+            cx.notify();
+        }))
+}
+
+fn top_bar(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
+    let back_label: SharedString = if app.compact {
+        "返回列表（保留草稿）".into()
+    } else {
+        "返回列表".into()
+    };
+    h_flex()
         .items_center()
         .justify_between()
         .flex_wrap()
         .gap_2()
-        .child(div().font_semibold().child(title))
-        .child(controls);
-    annotate(card(cx).child(header), draft, Slot::Save, cx)
-        .when(app.compact, |panel| {
-            panel.child(hint(
-                format!("{} · 返回列表保留草稿", page.summary(app.rule_filter)),
-                cx,
-            ))
-        })
-        .when(app.confirm == Some(Confirm::DiscardRule), |panel| {
-            panel.child(confirm_discard(cx))
-        })
-        .when(!draft.is_default, |panel| {
-            panel.child(conditions(draft, cx))
-        })
-        .when(draft.is_default, |panel| {
-            panel.child(hint("没有规则匹配时执行此动作。仅在保存成功后生效。", cx))
-        })
         .child(
             v_flex()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .pt_3()
+                .min_w_0()
+                .child(div().font_semibold().truncate().child(title(draft, cx)))
+                .child(hint(subtitle(draft), cx)),
+        )
+        .child(
+            h_flex()
+                .items_center()
                 .gap_2()
-                .child(div().font_semibold().child("转发动作"))
-                .child(annotate(
-                    actions::render(app, draft, cx),
-                    draft,
-                    Slot::Action,
-                    cx,
-                )),
+                .flex_wrap()
+                .child(
+                    Button::new("pause-rule")
+                        .small()
+                        .outline()
+                        .icon(IconName::ArrowLeft)
+                        .label(back_label)
+                        .tooltip("收起并保留草稿")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_rule_editor(false);
+                            cx.notify();
+                        })),
+                )
+                .child(discard_button("cancel-rule", cx))
+                .child(save_button("save-rule", cx)),
         )
 }
 
@@ -136,82 +147,56 @@ fn confirm_discard(cx: &Context<ProxyFiterApp>) -> Div {
         )
 }
 
-fn annotate(panel: Div, draft: &RuleDraft, slot: Slot, cx: &App) -> Div {
-    panel.when_some(draft.issue_at(slot), |panel, reason| {
-        panel.child(hint(format!("上次保存 · {reason}"), cx).text_color(cx.theme().danger))
-    })
+fn divider(cx: &App) -> Div {
+    div().border_t_1().border_color(cx.theme().border)
 }
 
-fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
-    let input = |slot, field: &Field, label| annotate(field.render(label, cx), draft, slot, cx);
-    let protocols = [
-        TransportProtocol::Any,
-        TransportProtocol::Tcp,
-        TransportProtocol::Udp,
-    ];
-    v_flex()
-        .gap_2()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(input(Slot::Name, &draft.name, "规则名称"))
-                .child(input(
-                    Slot::Priority,
-                    &draft.priority,
-                    "优先级 · 数值越大越优先",
-                )),
-        )
-        .child(annotate(
-            div().font_semibold().pt_1().child("匹配条件"),
-            draft,
-            Slot::Conditions,
+fn section_view(
+    app: &ProxyFiterApp,
+    draft: &RuleDraft,
+    section: Section,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    match section {
+        Section::Basic => basic::render(app, draft, cx),
+        Section::Apps => apps::render(app, draft, cx),
+        Section::Hosts => hosts::render(app, draft, cx),
+        Section::Ports => ports::render(draft, cx),
+        Section::Action => action::render(app, draft, cx),
+    }
+}
+
+pub(super) fn render(
+    app: &ProxyFiterApp,
+    draft: &RuleDraft,
+    page: &Page,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    let mut panel = card(cx).child(top_bar(app, draft, cx));
+    if app.compact {
+        panel = panel.child(hint(
+            format!(
+                "{} · 返回列表保留草稿",
+                page.summary(app.rule_filter, draft.original_id())
+            ),
             cx,
-        ))
-        .child(hint(
-            "同栏多项用英文分号分隔，满足任一项即可；不同栏需同时满足。",
-            cx,
-        ))
-        .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(input(
-                    Slot::Processes,
-                    &draft.processes,
-                    "应用 · 名称或路径",
-                ))
-                .child(input(Slot::Domains, &draft.domains, "目标域名")),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(input(Slot::Cidrs, &draft.cidrs, "目标网段 · CIDR"))
-                .child(input(Slot::Ports, &draft.ports, "目标端口")),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .flex_wrap()
-                .child(hint("协议", cx))
-                .children(protocols.into_iter().enumerate().map(|(i, p)| {
-                    choice(("edit-proto", i), p.label(), draft.protocol == p).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(d) = &mut this.rule {
-                                d.protocol = p;
-                            }
-                            cx.notify();
-                        },
-                    ))
-                }))
-                .when(!protocols.contains(&draft.protocol), |row| {
-                    row.child(hint(format!("保留原值：{}", draft.protocol.label()), cx))
-                }),
-        )
-        .child(hint(
-            "来源未识别时不能命中应用条件。域名经代理时不为网段规则另查 IP。",
-            cx,
-        ))
+        ));
+    }
+    if app.confirm == Some(Confirm::DiscardRule) {
+        panel = panel.child(confirm_discard(cx));
+    }
+    for section in plan::sections(draft.is_default) {
+        panel = panel
+            .child(divider(cx))
+            .child(section_view(app, draft, *section, cx));
+    }
+    // A repeated save bar keeps submit reachable at the bottom of long forms.
+    panel.child(divider(cx)).child(
+        h_flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(discard_button("cancel-rule-bottom", cx))
+            .child(save_button("save-rule-bottom", cx)),
+    )
 }

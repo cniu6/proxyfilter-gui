@@ -1,0 +1,90 @@
+//! Column geometry for the compact style: `#n`, switch, name, the flexible
+//! summary, an action text label and the reorder pair. Header and rows read
+//! these constants through the shared `columns::cell_box`, so widths cannot
+//! drift; the narrow variant drops the summary column.
+use super::columns::{Col, ColKind};
+
+const POS: Col = Col {
+    key: "pos",
+    header: "",
+    kind: ColKind::Fixed(36.),
+};
+const SWITCH: Col = Col {
+    key: "enable",
+    header: "",
+    kind: ColKind::Fixed(40.),
+};
+const NAME: Col = Col {
+    key: "name",
+    header: "名称",
+    kind: ColKind::Grow(1.1),
+};
+const SUMMARY: Col = Col {
+    key: "summary",
+    header: "",
+    kind: ColKind::Grow(2.6),
+};
+const ACTION: Col = Col {
+    key: "action",
+    header: "动作",
+    kind: ColKind::Grow(0.9),
+};
+const REORDER: Col = Col {
+    key: "reorder",
+    header: "",
+    kind: ColKind::Fixed(46.),
+};
+
+/// Wide layout: every compact column including the match summary.
+pub(super) const COMPACT: &[Col] = &[POS, SWITCH, NAME, SUMMARY, ACTION, REORDER];
+
+/// Narrow-window layout: `#n`, switch, name, action and reorder only.
+pub(super) const COMPACT_NARROW: &[Col] = &[
+    POS,
+    SWITCH,
+    Col {
+        key: "name",
+        header: "名称",
+        kind: ColKind::Grow(1.5),
+    },
+    Col {
+        key: "action",
+        header: "动作",
+        kind: ColKind::Grow(1.0),
+    },
+    REORDER,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::views::rules::list::columns::cell_flex;
+
+    #[test]
+    fn compact_layouts_keep_position_switch_name_action_reorder() {
+        for (cols, has_summary) in [(COMPACT, true), (COMPACT_NARROW, false)] {
+            let keys: Vec<&str> = cols.iter().map(|c| c.key).collect();
+            for kept in ["pos", "enable", "name", "action", "reorder"] {
+                assert!(keys.contains(&kept), "missing {kept}");
+            }
+            assert_eq!(keys.contains(&"summary"), has_summary);
+        }
+    }
+
+    #[test]
+    fn compact_cells_share_the_cell_box_flex_contract() {
+        for col in COMPACT.iter().chain(COMPACT_NARROW.iter()) {
+            let flex = cell_flex(col.kind);
+            match col.kind {
+                ColKind::Fixed(w) => {
+                    assert_eq!(flex.fixed_px, Some(w), "{}", col.key);
+                    assert_eq!(flex.grow, 0., "{}", col.key);
+                }
+                ColKind::Grow(w) => {
+                    assert_eq!(flex.grow, w, "{}", col.key);
+                    assert!(flex.zero_basis, "{} needs basis 0", col.key);
+                }
+            }
+        }
+    }
+}

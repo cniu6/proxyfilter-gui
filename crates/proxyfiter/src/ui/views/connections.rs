@@ -1,6 +1,6 @@
 //! Session counters and the bounded, privacy-aware connection snapshot.
-mod display;
-mod table;
+pub(in crate::ui) mod display;
+pub(in crate::ui) mod table;
 #[cfg(test)]
 mod tests;
 

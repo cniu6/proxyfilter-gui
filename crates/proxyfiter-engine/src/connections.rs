@@ -1,0 +1,109 @@
+//! Read-only snapshot of the kernel TCP/UDP connection tables.
+//!
+//! One synchronous call returns one kernel view. Call it from a blocking
+//! worker, never from the UI thread. Values contain executable basenames only;
+//! no paths, command lines, credentials or cached state.
+
+use proxyfiter_core::TransportProtocol;
+use std::net::SocketAddr;
+
+#[cfg(test)]
+mod tests;
+#[cfg(windows)]
+mod windows_table;
+
+/// TCP states collapsed to what a rule author needs to read a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocketState {
+    Listen,
+    Connecting,
+    Established,
+    Closing,
+    Other,
+}
+
+/// One kernel table row. `process` is an executable basename, empty when the
+/// owner cannot be resolved (system pseudo-processes or access denied).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemConnection {
+    pub protocol: TransportProtocol,
+    pub local: SocketAddr,
+    /// UDP endpoints and TCP listeners have no remote peer.
+    pub remote: Option<SocketAddr>,
+    /// `Some` for TCP rows, `None` for UDP endpoints.
+    pub state: Option<SocketState>,
+    pub pid: u32,
+    /// Executable basename only, never a path.
+    pub process: String,
+}
+
+/// One bounded snapshot plus truncation and owner-resolution counters.
+#[derive(Debug, Default)]
+pub struct ConnectionTable {
+    pub items: Vec<SystemConnection>,
+    pub truncated: bool,
+    /// Rows whose PID could not be resolved to an executable name.
+    pub unknown_owners: usize,
+}
+
+/// Hard cap so a busy host cannot produce an unbounded list.
+pub const MAX_CONNECTIONS: usize = 8192;
+
+/// One synchronous kernel snapshot. Call it from a blocking worker, never from
+/// the UI thread. Unsupported platforms return an error, not sample data.
+pub fn list_system_connections() -> anyhow::Result<ConnectionTable> {
+    #[cfg(windows)]
+    {
+        windows_table::list()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(unavailable())
+    }
+}
+
+#[cfg(not(windows))]
+fn unavailable() -> anyhow::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "本平台尚未实现系统连接枚举",
+    )
+    .into()
+}
+
+/// Display rank: established TCP first, connecting/closing next, UDP after,
+/// listeners last. `Other` TCP states stay with the mid group.
+fn rank(item: &SystemConnection) -> u8 {
+    match (item.protocol, item.state) {
+        (TransportProtocol::Tcp, Some(SocketState::Established)) => 0,
+        (TransportProtocol::Tcp, Some(SocketState::Listen)) => 3,
+        (TransportProtocol::Tcp, _) => 1,
+        _ => 2,
+    }
+}
+
+fn remote_key(item: &SystemConnection) -> (String, u16) {
+    item.remote
+        .map(|addr| (addr.ip().to_string(), addr.port()))
+        .unwrap_or_default()
+}
+
+/// Sort into display order, then truncate so established rows survive first.
+fn finish(mut items: Vec<SystemConnection>) -> ConnectionTable {
+    items.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.process.to_lowercase().cmp(&b.process.to_lowercase()))
+            .then_with(|| remote_key(a).cmp(&remote_key(b)))
+            .then_with(|| a.local.to_string().cmp(&b.local.to_string()))
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+    let truncated = items.len() > MAX_CONNECTIONS;
+    items.truncate(MAX_CONNECTIONS);
+    let unknown_owners = items.iter().filter(|item| item.process.is_empty()).count();
+    ConnectionTable {
+        items,
+        truncated,
+        unknown_owners,
+    }
+}

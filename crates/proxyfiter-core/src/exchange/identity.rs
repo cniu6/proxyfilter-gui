@@ -58,9 +58,11 @@ pub(super) fn reconcile(previous: &[ProxyNode], cfg: &mut AppConfig) -> Result<(
     }
     // Map by wire ID exactly once so a swap cannot rewrite A -> B -> A.
     let mut budget = MAX_PROFILE_BYTES;
-    for action in
-        std::iter::once(&mut cfg.default_action).chain(cfg.rules.iter_mut().map(|r| &mut r.action))
-    {
+    for action in std::iter::once(&mut cfg.default_action).chain(
+        cfg.rules
+            .iter_mut()
+            .flat_map(|r| std::iter::once(&mut r.action).chain(r.udp_action.iter_mut())),
+    ) {
         if let RuleAction::Proxy(id) = action {
             let mapped = remap.get(id).context("导入的代理引用无效")?;
             budget = budget
