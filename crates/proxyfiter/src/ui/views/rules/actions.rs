@@ -45,13 +45,14 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyF
     }));
     v_flex()
         .gap_2()
-        .child(div().text_sm().child(format!(
-            tr::action_current(
-            match &draft.action {
-                RuleAction::DirectNic(id) => app.interface_label(id, tr::direct()),
-                other => super::model::action(other),
-            }
-        )))
+        .child(
+            div()
+                .text_sm()
+                .child(tr::action_current(match &draft.action {
+                    RuleAction::DirectNic(id) => app.interface_label(id, tr::direct()),
+                    other => super::model::action(other),
+                })),
+        )
         .child(
             h_flex()
                 .gap_2()
@@ -69,12 +70,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyF
                         }))
                 })),
         )
-        .when(count == 0, |page| {
-            page.child(hint(
-                tr::no_upstreams(),
-                cx,
-            ))
-        })
+        .when(count == 0, |page| page.child(hint(tr::no_upstreams(), cx)))
         .when(count > PAGE_SIZE, |page| {
             page.child(pager(
                 "targets",
