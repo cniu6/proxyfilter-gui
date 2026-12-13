@@ -1,6 +1,7 @@
 //! Presentation only: do not look up processes, addresses or interfaces here.
 use crate::ui::tokens::LOG_LINE_LIMIT;
-use proxyfiter_core::{format_proxifier_log_line, ConnectionRecord, ConnectionState};
+use proxyfiter_core::{format_proxifier_log_line, ConnectionRecord, ConnectionState, RuleAction};
+use std::sync::LazyLock;
 
 pub(super) fn endpoint(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
@@ -63,6 +64,18 @@ pub(super) fn recorded(text: &str) -> &str {
     }
 }
 
+/// Records store a formatted action, not a RuleAction. Derive its prefix from
+/// the same formatter as Mixed, even if the store truncated a long adapter ID.
+pub(super) fn action(row: &ConnectionRecord) -> &str {
+    static NIC_PREFIX: LazyLock<String> =
+        LazyLock::new(|| RuleAction::DirectNic(String::new()).summary());
+    if row.action_label.starts_with(NIC_PREFIX.as_str()) {
+        "指定网卡直连"
+    } else {
+        recorded(&row.action_label)
+    }
+}
+
 /// Only fields already represented by the table, with the precise timings.
 /// Never derive an error from a rule name or include a local source address.
 pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {
@@ -77,7 +90,7 @@ pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {
                 row.engine_used.short_name()
             ),
         ),
-        ("动作", recorded(&row.action_label).to_owned()),
+        ("动作", action(row).to_owned()),
         ("规则或策略说明", recorded(&row.rule_name).to_owned()),
         ("持续时长", format!("{} ms", row.lifetime_ms)),
         ("建立耗时", setup(row.rtt_ms)),
@@ -92,15 +105,17 @@ pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {
     fields
 }
 
-/// Called only in log mode. Reuse the single-line formatter, normalizing the
-/// store's placeholder in the process field only, never in the rule or target.
+/// Called only in log mode. Normalize the process and action before using the
+/// single-line formatter. A matching substring in the rule or target must stay.
 pub(super) fn logs(rows: &[&ConnectionRecord]) -> Vec<String> {
     rows.iter()
         .take(LOG_LINE_LIMIT)
         .map(|&row| {
-            if row.process_name == "<未知进程>" {
+            let label = action(row);
+            if row.process_name == "<未知进程>" || label != row.action_label {
                 let mut normalized = row.clone();
-                normalized.process_name = process_name(row).to_owned();
+                process_name(row).clone_into(&mut normalized.process_name);
+                label.clone_into(&mut normalized.action_label);
                 format_proxifier_log_line(&normalized)
             } else {
                 format_proxifier_log_line(row)

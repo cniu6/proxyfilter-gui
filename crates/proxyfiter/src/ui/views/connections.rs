@@ -10,7 +10,7 @@ use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, IconName, Selectable, Sizable, StyledExt,
+    v_flex, IconName, Selectable, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;

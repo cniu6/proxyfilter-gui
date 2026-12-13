@@ -126,7 +126,7 @@ fn record(
             .child(fixed(PROTOCOL).child(row.protocol.label()));
     }
     let path = flexible()
-        .child(clipped(display::recorded(&row.action_label).to_owned()))
+        .child(clipped(display::action(row).to_owned()))
         .child(clipped(display::recorded(&row.rule_name).to_owned()).text_color(muted));
     let traffic = fixed(TRAFFIC)
         .text_right()

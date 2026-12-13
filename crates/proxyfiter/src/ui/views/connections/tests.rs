@@ -1,6 +1,8 @@
 use super::{display, matches_filter, Mode, ProtoFilter};
 use crate::ui::tokens::LOG_LINE_LIMIT;
-use proxyfiter_core::{ConnectionRecord, ConnectionState, EngineMode, TransportProtocol};
+use proxyfiter_core::{
+    ConnectionRecord, ConnectionState, EngineMode, RuleAction, TransportProtocol,
+};
 
 fn row(id: u64) -> ConnectionRecord {
     ConnectionRecord {
@@ -103,4 +105,47 @@ fn duration_and_setup_are_distinct_for_failed_connections() {
     assert!(fields.iter().any(|(_, value)| value == "未记录具体原因"));
     assert!(fields.iter().any(|(_, value)| value == "<未知进程>"));
     assert!(!fields.iter().any(|(_, value)| value.contains("private/")));
+}
+
+#[test]
+fn adapter_action_is_private_even_when_the_engine_includes_its_id() {
+    let mut item = row(1);
+    item.action_label = RuleAction::DirectNic("QA-NIC-ONLY".into()).summary();
+    item.rule_name = "指定网卡直连 -> 策略说明".into();
+    assert_eq!(display::action(&item), "指定网卡直连");
+    let fields = display::details(&item);
+    assert!(!fields.iter().any(|(_, value)| value.contains("private/")));
+    assert!(!fields
+        .iter()
+        .any(|(_, value)| value.contains("QA-NIC-ONLY")));
+    let lines = display::logs(&[&item]);
+    assert!(!lines[0].contains("private/"));
+    assert!(!lines[0].contains("QA-NIC-ONLY"));
+    assert!(lines[0].contains("指定网卡直连 [指定网卡直连 -> 策略说明]"));
+    assert!(item.action_label.contains("QA-NIC-ONLY"));
+    item.action_label = RuleAction::DirectNic("x".repeat(600)).summary();
+    item.action_label.truncate(512);
+    assert_eq!(display::action(&item), "指定网卡直连");
+}
+
+#[test]
+fn non_adapter_actions_keep_the_original_summary() {
+    let mut item = row(1);
+    for action in [
+        RuleAction::Direct,
+        RuleAction::Block,
+        RuleAction::Proxy("指定网卡直连 -> 示例".into()),
+        RuleAction::AdaptiveGroup {
+            candidates: vec!["a".into()],
+            fallback_direct: false,
+            max_latency_ms: 100,
+        },
+    ] {
+        item.action_label = action.summary();
+        assert_eq!(display::action(&item), item.action_label);
+        assert!(display::details(&item)
+            .iter()
+            .any(|(label, value)| *label == "动作" && *value == item.action_label));
+        assert!(display::logs(&[&item])[0].contains(&item.action_label));
+    }
 }
