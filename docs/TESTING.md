@@ -157,7 +157,7 @@ $app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThr
 
 | 需求 | 重点及判定 |
 | --- | --- |
-| 双语与诊断 Release | `7d976d1` 之后的候选在本机构建 Windows Release 单文件 15,181,824 字节，SHA-256 `79D16C764C2C88416F8600642E0F0C68322FCC95BB47BC9715FEF52C4953B77F`。隔离目录分别以英文偏好与默认系统语言运行 `--help`，并以英文偏好 `--headless --run-for 2` 正常退出。九页实窗验收见[R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md)；此前 `7d976d1` 构建为 SHA-256 `58EF0A6ABB3DF45ED0689C9E3D0E6D3C69C57CCFFAE5381630069F9C24366FCA`，两者仅差高级防护页的 UDP 443 文案 |
+| 双语与诊断 Release | 本机构建 Windows Release 单文件 15,181,824 字节，SHA-256 `D54E619C0C3F14477649963811C336A43835F17CE1E34524EF8C4DC23CEF4997`。隔离目录分别以英文偏好与默认系统语言运行 `--help`，并以英文偏好 `--headless --run-for 2` 正常退出。九页实窗验收见[R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md)；此前 `7d976d1` 构建为 `58EF0A6A…66FCA`，两者仅差高级防护页的 UDP 443 与 QUIC 文案 |
 | 双语与诊断实现基线 | `2b426ed`：默认工作区 121 应用 + 58 核心 + 38/16/7/4 引擎与示例测试全部通过，严格 Clippy 与格式检查通过。隔离命令行核对英文/中文帮助、`PF1105` 与 `PF3000` 提示、`preferences.toml` 原件保留及 `logs/` 下六位事件码。这是自动化与命令行证据，不代表窗口逐页验收 |
 | R1、R3、R4 | 检查端口冲突、重复启停、分帧与合帧、上游拒绝、自连、重复 DNS、UDP 控制连接断开。被拒绝时目标不得收到被拦截的有效负载 |
 | R2、R9 | 核对优先级、进程路径、域名标签边界与 CIDR。用新请求确认更新，不以旧连接或纯预览代替真实命中 |
