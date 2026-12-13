@@ -1,5 +1,5 @@
 use super::{Journal, Kind, Shared};
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
 impl Journal {
     /// Install from the real main path only. Do not chain to the default hook:

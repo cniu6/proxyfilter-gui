@@ -1,4 +1,5 @@
 pub mod config;
+pub mod issue;
 pub mod dns;
 pub mod exchange;
 pub mod model;

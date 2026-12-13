@@ -5,6 +5,9 @@
 )]
 
 pub mod core;
+mod i18n;
+mod journal;
+mod problem;
 #[cfg(feature = "desktop")]
 mod format;
 #[cfg(feature = "desktop")]
@@ -22,7 +25,7 @@ fn main() -> Result<()> {
         let _ = proxyfiter_engine::platform::attach_parent_console();
     }
     let Some(options) = cli::Options::parse(args)? else {
-        println!("{}", cli::HELP);
+        println!("{}", i18n::cli::help());
         return Ok(());
     };
     tracing_subscriber::fmt()

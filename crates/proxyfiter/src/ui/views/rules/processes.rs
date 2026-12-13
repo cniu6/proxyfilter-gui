@@ -1,5 +1,5 @@
 //! Explicit local read. Only a user-selected basename becomes part of a draft.
-use super::picker::{Batch, MAX_CHOICES};
+use super::picker::Batch;
 use crate::i18n::rules as tr;
 use crate::ui::{
     components::{card, hint, section_header},
@@ -81,7 +81,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     };
     let panel = panel.when(batch.omitted > 0, |panel| {
         panel.child(hint(
-            format!(tr::omitted(batch.omitted, MAX_CHOICES), batch.omitted),
+            tr::omitted(batch.omitted, super::picker::MAX_CHOICES),
             cx,
         ))
     });

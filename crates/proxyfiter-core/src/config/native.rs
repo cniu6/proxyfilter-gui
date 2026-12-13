@@ -6,7 +6,7 @@ use serde_ignored::Path;
 /// selectors or options must NOT activate an older, potentially broader policy.
 #[derive(Debug, thiserror::Error)]
 #[error("{0} 文件已损坏或格式错误")]
-pub(super) struct Corrupt(pub &'static str);
+pub struct Corrupt(pub &'static str);
 
 fn check_version(version: u64) -> Result<()> {
     ensure!(
