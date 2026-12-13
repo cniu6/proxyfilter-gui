@@ -162,7 +162,7 @@ fn routing(
             [
                 (QuicFallbackPolicy::DirectUdp, tr::direct_only()),
                 (QuicFallbackPolicy::ProxyOverSocks5Udp, tr::proxy_only()),
-                (QuicFallbackPolicy::DropUdp443ToForceTcp, tr::disabled()),
+                (QuicFallbackPolicy::DropUdp443ToForceTcp, tr::drop_443()),
             ],
             |cfg, value| cfg.dns_and_leak.quic_policy = value,
             cx,
