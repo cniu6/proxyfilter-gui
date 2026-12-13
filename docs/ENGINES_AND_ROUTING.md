@@ -50,7 +50,9 @@
 
 对于直连域名，[TCP](../crates/proxyfiter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfiter-engine/src/mixed/udp/outbound/connect.rs) 先用系统解析目标，再用同一规则快照复核本地候选地址。复核保留进程与域名条件，考虑 IPv4 映射 IPv6 地址，且不重复增加命中数。只有复核后动作相同（包括相同接口 ID）的地址才能用于原定直连。没有合适地址时不转发。
 
-`AdaptiveGroup` 选择符合协议、已测健康且延迟不超过阈值的最低延迟候选者。无合格节点时，仅在明确开启 `fallback_direct`、至少一个适用候选已测且没有适用候选状态未知时允许直连。否则阻断。选择成功后实际握手失败仍返回失败。
+`AdaptiveGroup` 按[候选策略](../crates/proxyfiter-core/src/rules/policy.rs)选择有成功探测记录、耗时不超过阈值且耗时最低的节点。UDP 和 QUIC 要求节点与协议都声明支持 UDP，TCP 不会在这一层剔除 Mixed 尚不支持的上游协议。[手动探测](../crates/proxyfiter/src/core/probes.rs)只检查到节点的 TCP 连接，结果没有有效期，不能证明代理握手或 UDP 可用。
+
+若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。选择代理后实际握手失败仍返回失败。探测状态可能影响直连决策，相关边界与复测安排见[第二阶段执行计划](NEXT_PHASE_PLAN.md)。
 
 ## Windows 进程与接口
 
