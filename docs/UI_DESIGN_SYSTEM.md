@@ -27,6 +27,13 @@
 - [表格](../crates/proxyfiter/src/ui/views/connections/table.rs)在紧凑布局合并“应用 / 目标”和“协议 / 结果”。详情显示已记录的文本字段，每项最多 512 字节。持续时长与建立耗时分列。建立耗时为零时提示“未记录或不足 1 ms”。无具体失败原因时不从规则名猜测。
 - [显示函数](../crates/proxyfiter/src/ui/views/connections/display.rs)统一处理未知进程、IPv6 端点和指定网卡直连的动作文字。只隐藏该动作携带的接口 ID，不改底层记录、不整行替换。文本日志仅在打开时生成。规则名、目标和自填文字仍可能含敏感内容，分享前需复查。
 
+## 规则列表、草稿与试算
+
+- [列表模型](../crates/proxyfiter/src/ui/views/rules/model.rs)按优先级从高到低稳定排序，不改配置中的存储顺序。每页最多 12 项。[规则页](../crates/proxyfiter/src/ui/views/rules.rs)在宽窗保留已保存列表，窄窗显示当前列表摘要。切换筛选不能改变草稿的动作。
+- 返回列表只收起草稿，保留输入与独立的滚动位置。成功保存或明确确认放弃才结束编辑。使用[字段校验](../crates/proxyfiter/src/ui/rule_draft/validation.rs)定位输入错误，不能因改动其他字段拆分旧规则中的分号路径。
+- [进程候选](../crates/proxyfiter/src/ui/views/rules/picker.rs)一次只读取一批，至多暂存 2,048 对名称与 PID。过滤无法当作单项使用的名称。收起、离页或打开草稿使旧结果失效，不能在后台任务返回时重新显示。选择写入名称，不按 PID 匹配。
+- [窗口试算](../crates/proxyfiter/src/ui/views/rules/decision.rs)只看已保存规则。完整路径仅用作匹配输入，结果展示文件名并复用[动作显示函数](../crates/proxyfiter/src/format.rs)。映射地址和 Unicode 主机名的接入限制见[引擎与分流](ENGINES_AND_ROUTING.md)。
+
 ## 新建页面
 
 1. 在[视图目录](../crates/proxyfiter/src/ui/views/)按任务拆页，由[窗口外壳](../crates/proxyfiter/src/ui/shell.rs)管理导航和紧凑布局，[窗口入口](../crates/proxyfiter/src/ui/mod.rs)维护共享状态。表单、列表、对话框可继续拆为子模块。

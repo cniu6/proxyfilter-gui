@@ -48,6 +48,8 @@
 
 例如，优先级 100 的 `editor.exe` + `.example.org` + TCP 443 阻断规则先于优先级 10 的同应用直连规则。访问 `files.example.org:443` 命中前者。若客户端只提交一个 IP，域名条件不可见，可能命中后者。可用[离线预览](TESTING.md)比较两次结果。
 
+**窗口试算与实际接入可能不同。** 当前[试算输入](../crates/proxyfiter/src/ui/views/rules/decision.rs)保留 IPv4 映射的 IPv6 地址。[TCP 入口](../crates/proxyfiter-engine/src/mixed/protocol.rs)和 [UDP 入口](../crates/proxyfiter-engine/src/mixed/udp/wire.rs)会先还原为 IPv4。例如，`::ffff:127.0.0.1` 在试算时可能匹配 IPv6 条件 `::/0`，实际接入则按 `127.0.0.1` 判定。核对这类目标时请同时试算对应的 IPv4 地址。Mixed 接入只接受符合格式的 ASCII 主机名，试算接受部分 Unicode 文本不能证明客户端能按原文接入。试算只使用已保存策略，不发起实际网络连接。
+
 对于直连域名，[TCP](../crates/proxyfiter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfiter-engine/src/mixed/udp/outbound/connect.rs) 先用系统解析目标，再用同一规则快照复核本地候选地址。复核保留进程与域名条件，考虑 IPv4 映射 IPv6 地址，且不重复增加命中数。只有复核后动作相同（包括相同接口 ID）的地址才能用于原定直连。没有合适地址时不转发。
 
 `AdaptiveGroup` 按[候选策略](../crates/proxyfiter-core/src/rules/policy.rs)选择有成功探测记录、耗时不超过阈值且耗时最低的节点。UDP 和 QUIC 要求节点与协议都声明支持 UDP，TCP 不会在这一层剔除 Mixed 尚不支持的上游协议。[手动探测](../crates/proxyfiter/src/core/probes.rs)只检查到节点的 TCP 连接，结果没有有效期，不能证明代理握手或 UDP 可用。
