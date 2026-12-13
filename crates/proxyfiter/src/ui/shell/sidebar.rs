@@ -156,6 +156,7 @@ fn theme_switch(theme: &Theme) -> Button {
 #[cfg(test)]
 mod tests {
     use super::GROUPS;
+    use crate::ui::NavTab;
 
     #[test]
     fn each_page_keeps_one_unique_navigation_target() {

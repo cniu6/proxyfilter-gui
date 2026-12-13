@@ -213,6 +213,7 @@ fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &A
 #[cfg(test)]
 mod tests {
     use super::{app_label, node_entry};
+    use proxyfiter_core::telemetry::MERGED_KEY;
 
     #[test]
     fn aggregate_usage_cannot_be_attributed_to_a_node_with_the_same_id() {
