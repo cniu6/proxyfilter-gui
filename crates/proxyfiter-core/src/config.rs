@@ -10,8 +10,8 @@ mod validate;
 pub(crate) use native::{decode_json, decode_toml};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-pub use storage::PersistenceStore;
 pub(crate) use storage::{atomic_write, MAX_PROFILE_BYTES};
+pub use storage::{Language, PersistenceStore, Preferences};
 
 /// Current configuration schema version for non-breaking forward migrations.
 pub const CURRENT_SCHEMA_VERSION: u32 = 3;

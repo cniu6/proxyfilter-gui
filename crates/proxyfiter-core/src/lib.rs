@@ -7,7 +7,9 @@ pub mod protection;
 pub mod rules;
 pub mod telemetry;
 
-pub use config::{AppConfig, PersistenceStore, UsageLedger, CURRENT_SCHEMA_VERSION};
+pub use config::{
+    AppConfig, Language, PersistenceStore, Preferences, UsageLedger, CURRENT_SCHEMA_VERSION,
+};
 pub use dns::{
     DnsAndLeakConfig, DnsResolutionMode, FakeIpPool, Ipv6LeakPolicy, QuicFallbackPolicy,
 };
