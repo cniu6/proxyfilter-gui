@@ -39,6 +39,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | `c8fb146` | 修正危险操作按钮。桌面 `proxyfiter` 应用 29/29、格式、严格 Clippy 和差异检查通过。主操作与危险操作均覆盖常态、悬停和按下的文字对比度 | 窄窗实测发现总览滚到底后，首次进入监听页会跳过顶部设置 |
 | `7017111` | [逐页滚动](../crates/proxyfiter/src/ui/shell/scroll.rs)修复后，应用 30/30、格式、严格 Clippy 和差异检查通过。深浅主题下复核导航、状态和确认操作 | 按钮聚焦时定向 PageDown 未触发滚动，尚未用实体键盘复测 |
 | `72df68a` → `d82834c` | [总览](../crates/proxyfiter/src/ui/views/overview.rs)与[用量排行](../crates/proxyfiter/src/ui/views/overview/usage.rs)改版。应用 33/33、核心 52/52、格式、严格 Clippy 和差异检查通过。另以隔离副本复跑应用 33/33、核心遥测 9/9 | 新版 Release、切页延迟对照、高 DPI、多屏和长负载待测 |
+| `4d356f7` → `81a2bac` → `f2db264` | [连接页测试](../crates/proxyfiter/src/ui/views/connections/tests.rs)随应用 39/39 通过，格式、严格 Clippy 与差异检查通过。首版未使用的导入和网卡直连动作中带出的接口 ID 已修正。按记录 ID 展开、日志上限、未知进程、IPv6、时长和空／长网卡 ID 有用例 | **仅代码检查与应用测试通过。** 两种主题、两种尺寸的实窗回环、筛选、详情与日志隐私待验，步骤见[连接页验收条件](NEXT_PHASE_PLAN.md) |
 
 **B1 窗口回归。** 使用独立目录、Windows 调试版和 96 DPI，按版本核对测试副本校验值。1200×780、760×540 均查看深浅主题。下列证据仅覆盖公共布局和总览。
 

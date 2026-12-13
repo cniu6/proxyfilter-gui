@@ -21,6 +21,12 @@
 
 [总览](../crates/proxyfiter/src/ui/views/overview.rs)在宽窗使用 24 逻辑像素指标字和 288 逻辑像素宽的右侧累计区。紧凑布局改为 20 逻辑像素指标字，累计区移到趋势图下方。实时速率、采样趋势、累计字节分别标注，样本少于两次或没有转发时显示具体原因。`<其他>` 汇总项优先识别为合并统计，不反查同名节点。
 
+## 连接记录的显示约定
+
+- [列表与筛选](../crates/proxyfiter/src/ui/views/connections.rs)只用当前快照。协议选择存在窗口中，详情仅保留记录 ID，不复制一份历史记录。当前记录离开快照后收起。协议筛选、切页和刷新时的行为按[验收计划](NEXT_PHASE_PLAN.md)复核。
+- [表格](../crates/proxyfiter/src/ui/views/connections/table.rs)在紧凑布局合并“应用 / 目标”和“协议 / 结果”。详情显示已记录的文本字段，每项最多 512 字节。持续时长与建立耗时分列。建立耗时为零时提示“未记录或不足 1 ms”。无具体失败原因时不从规则名猜测。
+- [显示函数](../crates/proxyfiter/src/ui/views/connections/display.rs)统一处理未知进程、IPv6 端点和指定网卡直连的动作文字。只隐藏该动作携带的接口 ID，不改底层记录、不整行替换。文本日志仅在打开时生成。规则名、目标和自填文字仍可能含敏感内容，分享前需复查。
+
 ## 新建页面
 
 1. 在[视图目录](../crates/proxyfiter/src/ui/views/)按任务拆页，由[窗口外壳](../crates/proxyfiter/src/ui/shell.rs)管理导航和紧凑布局，[窗口入口](../crates/proxyfiter/src/ui/mod.rs)维护共享状态。表单、列表、对话框可继续拆为子模块。
