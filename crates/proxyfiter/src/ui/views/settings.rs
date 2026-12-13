@@ -84,6 +84,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                         }))
                 })),
         )
+        .child(hint(tr::days(preferences.retention_days), cx))
         .child(hint(tr::size_limit(), cx))
         .child(hint(tr::privacy(), cx));
     let journal = if app.core.journal().available() {

@@ -168,6 +168,7 @@ impl ProxyFiterApp {
             self.interfaces = None;
             self.confirm = None;
             self.pending_import = None;
+            self.clear_logs_confirmed = false;
             self.status_banner = SharedString::default();
             self.failed = false;
         }
