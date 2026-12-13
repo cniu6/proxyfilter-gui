@@ -1,4 +1,4 @@
-#![recursion_limit = "512"]
+#![recursion_limit = "256"]
 #![cfg_attr(
     all(windows, feature = "desktop", not(debug_assertions)),
     windows_subsystem = "windows"

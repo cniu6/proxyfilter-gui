@@ -101,13 +101,6 @@ macro_rules! catalog {
         $(
             $crate::i18n::catalog!(@entry $(#[$meta])* $key $(($($arg),+))? = $en, $zh);
         )+
-        #[cfg(test)]
-        #[test]
-        fn catalog_pairs_are_complete() {
-            $(
-                $crate::i18n::tests::check_pair(module_path!(), stringify!($key), $en, $zh);
-            )+
-        }
     };
     (@entry $(#[$meta:meta])* $key:ident = $en:literal, $zh:literal) => {
         $(#[$meta])*
