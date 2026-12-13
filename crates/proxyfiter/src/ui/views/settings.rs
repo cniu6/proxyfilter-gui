@@ -72,12 +72,13 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                         .label(tr::days(days))
                         .when(active, |button| button.primary())
                         .when(!active, |button| button.outline())
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.save_preferences(
                                 Preferences {
                                     retention_days: days,
                                     ..this.core.preferences()
                                 },
+                                window,
                                 cx,
                             );
                         }))
