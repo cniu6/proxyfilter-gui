@@ -28,7 +28,7 @@ pub(super) fn context(app: &ProxyFiterApp, page: &Page, cx: &App) -> Div {
     card(cx)
         .gap_1()
         .child(div().font_semibold().child("已保存规则"))
-        .child(hint(page.summary(app.rule_filter), cx).mb_1())
+        .child(hint(page.summary(app.rule_filter, selected), cx).mb_1())
         .when(page.rules.is_empty(), |panel| {
             panel.child(hint("此分类暂无规则", cx))
         })

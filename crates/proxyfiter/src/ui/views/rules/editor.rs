@@ -76,7 +76,10 @@ pub(super) fn render(
     annotate(card(cx).child(header), draft, Slot::Save, cx)
         .when(app.compact, |panel| {
             panel.child(hint(
-                format!("{} · 返回列表保留草稿", page.summary(app.rule_filter)),
+                format!(
+                    "{} · 返回列表保留草稿",
+                    page.summary(app.rule_filter, draft.original_id())
+                ),
                 cx,
             ))
         })

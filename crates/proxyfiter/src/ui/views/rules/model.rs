@@ -47,17 +47,21 @@ impl Page {
         }
     }
 
-    pub(super) fn summary(&self, filter: RuleFilter) -> String {
+    pub(super) fn summary(&self, filter: RuleFilter, original: Option<&str>) -> String {
         let label = FILTERS
             .iter()
             .find(|(item, _)| *item == filter)
             .map_or("全部", |(_, title)| *title);
-        format!(
-            "{label} · {} 条 · 第 {} / {} 页",
+        let mut text = format!(
+            "列表筛选 · {label} · {} 条 · 第 {} / {} 页",
             self.count,
             self.index + 1,
             self.count.div_ceil(PAGE_SIZE).max(1)
-        )
+        );
+        if original.is_some_and(|id| !self.rules.iter().any(|r| r.id == id)) {
+            text.push_str("\n原规则不在本页");
+        }
+        text
     }
 }
 
@@ -116,7 +120,36 @@ mod tests {
         );
         assert_eq!(cfg.rules[0].id, "1");
         assert_eq!(page.default, cfg.default_action);
-        assert!(page.summary(RuleFilter::Block).starts_with("阻断 · 4 条"));
+        assert!(page
+            .summary(RuleFilter::Block, None)
+            .starts_with("列表筛选 · 阻断 · 4 条"));
+    }
+
+    #[test]
+    fn editor_context_distinguishes_the_list_filter_from_the_original_rule() {
+        let mut cfg = AppConfig {
+            rules: (0..=PAGE_SIZE).map(|i| rule(i, 0)).collect(),
+            ..Default::default()
+        };
+        cfg.rules[0].action = RuleAction::Direct;
+        let direct = Page::new(&cfg, RuleFilter::Direct, 0);
+        let id = PAGE_SIZE.to_string();
+        let summary = direct.summary(RuleFilter::Direct, Some(&id));
+        assert!(summary.contains("列表筛选 · 直连 · 1 条"));
+        assert!(summary.contains("原规则不在本页"));
+        for original in [Some("0"), None] {
+            assert!(!direct
+                .summary(RuleFilter::Direct, original)
+                .contains("原规则不在本页"));
+        }
+        let first = Page::new(&cfg, RuleFilter::All, 0);
+        assert!(first
+            .summary(RuleFilter::All, Some(&id))
+            .contains("原规则不在本页"));
+        let last = Page::new(&cfg, RuleFilter::All, 1);
+        assert!(!last
+            .summary(RuleFilter::All, Some(&id))
+            .contains("原规则不在本页"));
     }
 
     #[test]
