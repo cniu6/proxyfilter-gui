@@ -1,5 +1,6 @@
 //! Use the immutable rule ID for every interaction, even after resorting the list.
 use super::model::{action, Page};
+use crate::i18n::rules as tr;
 use crate::ui::{
     components::{card, hint},
     controls::deletion,
@@ -27,10 +28,10 @@ pub(super) fn context(app: &ProxyFiterApp, page: &Page, cx: &App) -> Div {
     let selected = app.rule.as_ref().and_then(|draft| draft.original_id());
     card(cx)
         .gap_1()
-        .child(div().font_semibold().child("已保存规则"))
+        .child(div().font_semibold().child(tr::saved_rules()))
         .child(hint(page.summary(app.rule_filter, selected), cx).mb_1())
         .when(page.rules.is_empty(), |panel| {
-            panel.child(hint("此分类暂无规则", cx))
+            panel.child(hint(tr::no_rules_title(), cx))
         })
         .children(page.rules.iter().map(|rule| {
             let active = selected == Some(rule.id.as_str());
@@ -48,7 +49,7 @@ pub(super) fn context(app: &ProxyFiterApp, page: &Page, cx: &App) -> Div {
                     hint(
                         format!(
                             "{} · {}",
-                            if rule.enabled { "启用" } else { "停用" },
+                            if rule.enabled { tr::enabled() } else { tr::disabled() },
                             action(&rule.action)
                         ),
                         cx,
@@ -87,9 +88,10 @@ pub(super) fn rows(
                 .child(
                     hint(
                         format!(
-                            "{} · {} · 命中 {count} 次",
+                            "{} · {} · {} {count}",
                             rule.protocol.label(),
-                            action(&rule.action)
+                            action(&rule.action),
+                            tr::count_unit()
                         ),
                         cx,
                     )
@@ -98,7 +100,7 @@ pub(super) fn rows(
             let more = Button::new(format!("rule-more-{id}"))
                 .small()
                 .outline()
-                .label(if expanded { "收起" } else { "条件" })
+                .label(if expanded { tr::collapse() } else { tr::show_conditions() })
                 .toggled(expanded)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.rule_screen.expanded = (!expanded).then(|| id.clone());
@@ -112,11 +114,11 @@ pub(super) fn rows(
             } else {
                 row = row.child(hint(
                     if selected {
-                        "编辑中"
+                        tr::editor_saved()
                     } else if rule.enabled {
-                        "已启用"
+                        tr::enabled()
                     } else {
-                        "已停用"
+                        tr::disabled()
                     },
                     cx,
                 ));
@@ -129,10 +131,10 @@ pub(super) fn rows(
 
 fn conditions(rule: &RoutingRule, cx: &App) -> Div {
     let fields = [
-        ("应用", &rule.processes),
-        ("域名", &rule.domains),
-        ("网段", &rule.cidrs),
-        ("端口", &rule.ports),
+        (tr::process(), &rule.processes),
+        (tr::domain(), &rule.domains),
+        (tr::cidr(), &rule.cidrs),
+        (tr::port(), &rule.ports),
     ];
     v_flex()
         .bg(cx.theme().muted)
@@ -150,7 +152,7 @@ fn conditions(rule: &RoutingRule, cx: &App) -> Div {
         ))
         .children(fields.into_iter().map(|(label, values)| {
             let value = if values.is_empty() {
-                "不限".into()
+                tr::any().into()
             } else {
                 values.join("; ")
             };
@@ -167,12 +169,12 @@ fn operations(
     let id = rule.id.clone();
     let toggle = Switch::new(format!("rule-enabled-{id}"))
         .checked(rule.enabled)
-        .accessibility_label(format!("启用规则 {}", rule.name))
+        .accessibility_label(tr::enable_rule(&rule.name))
         .on_change(cx.listener(move |this, value, _, cx| {
             if this.rule.is_some() {
                 return;
             }
-            this.change_config("已更新规则状态", |cfg| {
+            this.change_config(tr::updated(), |cfg| {
                 if let Some(target) = cfg.rules.iter_mut().find(|r| r.id == id) {
                     target.enabled = *value;
                 }
@@ -183,7 +185,7 @@ fn operations(
     let edit = Button::new(format!("edit-rule-{}", rule.id))
         .small()
         .outline()
-        .label("编辑")
+        .label(tr::edit())
         .on_click(cx.listener(move |this, _, w, cx| {
             this.begin_rule(
                 Some(rule.clone()),

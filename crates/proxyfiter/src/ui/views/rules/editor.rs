@@ -1,5 +1,6 @@
 //! The editor never replaces another draft. Leaving for the saved list is reversible.
 use super::{actions, model::Page};
+use crate::i18n::rule_editor as tr;
 use crate::ui::{
     components::{card, hint},
     fields::{choice, Field},
@@ -23,11 +24,11 @@ pub(super) fn render(
     cx: &Context<ProxyFiterApp>,
 ) -> Div {
     let title = if draft.is_default {
-        "默认动作"
+        tr::default_title()
     } else if draft.original_id().is_some() {
-        "编辑规则"
+        tr::edit_title()
     } else {
-        "新建规则"
+        tr::new_title()
     };
     let controls = h_flex()
         .items_center()
@@ -38,8 +39,8 @@ pub(super) fn render(
                 .small()
                 .outline()
                 .icon(IconName::ArrowLeft)
-                .label("返回列表")
-                .tooltip("收起并保留草稿")
+                .label(tr::back_list())
+                .tooltip(tr::keep_draft())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_rule_editor(false);
                     cx.notify();
@@ -49,7 +50,7 @@ pub(super) fn render(
             Button::new("cancel-rule")
                 .small()
                 .ghost()
-                .label("放弃编辑")
+                .label(tr::discard())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm = Some(Confirm::DiscardRule);
                     cx.notify();
@@ -59,7 +60,7 @@ pub(super) fn render(
             Button::new("save-rule")
                 .small()
                 .primary()
-                .label("保存并应用")
+                .label(tr::save_apply())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm = None;
                     this.save_rule(cx);
@@ -90,7 +91,7 @@ pub(super) fn render(
             panel.child(conditions(draft, cx))
         })
         .when(draft.is_default, |panel| {
-            panel.child(hint("没有规则匹配时执行此动作。仅在保存成功后生效。", cx))
+            panel.child(hint(tr::default_hint(), cx))
         })
         .child(
             v_flex()
@@ -98,7 +99,7 @@ pub(super) fn render(
                 .border_color(cx.theme().border)
                 .pt_3()
                 .gap_2()
-                .child(div().font_semibold().child("转发动作"))
+                .child(div().font_semibold().child(tr::forwarding()))
                 .child(annotate(
                     actions::render(app, draft, cx),
                     draft,
@@ -113,12 +114,12 @@ fn confirm_discard(cx: &Context<ProxyFiterApp>) -> Div {
         .gap_2()
         .items_center()
         .flex_wrap()
-        .child(hint("放弃后无法恢复未保存内容。", cx))
+        .child(hint(tr::discard_warning(), cx))
         .child(
             Button::new("keep-rule")
                 .small()
                 .outline()
-                .label("继续编辑")
+                .label(tr::continue_edit())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm = None;
                     cx.notify();
@@ -128,11 +129,11 @@ fn confirm_discard(cx: &Context<ProxyFiterApp>) -> Div {
             Button::new("discard-rule")
                 .small()
                 .danger()
-                .label("确认放弃")
+                .label(tr::confirm_discard())
                 .on_click(cx.listener(|this, _, _, cx| {
                     if this.confirm == Some(Confirm::DiscardRule) {
                         this.close_rule_editor();
-                        this.message("已放弃草稿，已保存的规则不变。");
+                        this.message(tr::discarded());
                         cx.notify();
                     }
                 })),
@@ -141,7 +142,7 @@ fn confirm_discard(cx: &Context<ProxyFiterApp>) -> Div {
 
 fn annotate(panel: Div, draft: &RuleDraft, slot: Slot, cx: &App) -> Div {
     panel.when_some(draft.issue_at(slot), |panel, reason| {
-        panel.child(hint(format!("上次保存 · {reason}"), cx).text_color(cx.theme().danger))
+        panel.child(hint(tr::last_save(reason), cx).text_color(cx.theme().danger))
     })
 }
 
@@ -158,47 +159,36 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(input(Slot::Name, &draft.name, "规则名称"))
-                .child(input(
-                    Slot::Priority,
-                    &draft.priority,
-                    "优先级 · 数值越大越优先",
-                )),
+                .child(input(Slot::Name, &draft.name, tr::name_placeholder))
+                .child(input(Slot::Priority, &draft.priority, tr::priority)),
         )
         .child(annotate(
-            div().font_semibold().pt_1().child("匹配条件"),
+            div().font_semibold().pt_1().child(tr::conditions()),
             draft,
             Slot::Conditions,
             cx,
         ))
-        .child(hint(
-            "同栏多项用英文分号分隔，满足任一项即可；不同栏需同时满足。",
-            cx,
-        ))
+        .child(hint(tr::selector_hint(), cx))
         .child(
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(input(
-                    Slot::Processes,
-                    &draft.processes,
-                    "应用 · 名称或路径",
-                ))
-                .child(input(Slot::Domains, &draft.domains, "目标域名")),
+                .child(input(Slot::Processes, &draft.processes, tr::processes))
+                .child(input(Slot::Domains, &draft.domains, tr::domains)),
         )
         .child(
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(input(Slot::Cidrs, &draft.cidrs, "目标网段 · CIDR"))
-                .child(input(Slot::Ports, &draft.ports, "目标端口")),
+                .child(input(Slot::Cidrs, &draft.cidrs, tr::cidrs))
+                .child(input(Slot::Ports, &draft.ports, tr::ports)),
         )
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
                 .flex_wrap()
-                .child(hint("协议", cx))
+                .child(hint(tr::protocol(), cx))
                 .children(protocols.into_iter().enumerate().map(|(i, p)| {
                     choice(("edit-proto", i), p.label(), draft.protocol == p).on_click(cx.listener(
                         move |this, _, _, cx| {
@@ -210,11 +200,8 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
                     ))
                 }))
                 .when(!protocols.contains(&draft.protocol), |row| {
-                    row.child(hint(format!("保留原值：{}", draft.protocol.label()), cx))
+                    row.child(hint(tr::preserve_protocol(draft.protocol.label()), cx))
                 }),
         )
-        .child(hint(
-            "来源未识别时不能命中应用条件。域名经代理时不为网段规则另查 IP。",
-            cx,
-        ))
+        .child(hint(tr::metadata_hint(), cx))
 }

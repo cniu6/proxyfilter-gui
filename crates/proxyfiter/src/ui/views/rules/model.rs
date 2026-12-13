@@ -1,5 +1,6 @@
 //! Stable priority display never reorders the actual profile.
 use super::FILTERS;
+use crate::i18n::{rules as tr, rule_editor as editor_tr};
 use crate::ui::{controls::PAGE_SIZE, RuleFilter};
 use proxyfiter_core::{AppConfig, RoutingRule, RuleAction};
 use std::cmp::Reverse;
@@ -51,15 +52,16 @@ impl Page {
         let label = FILTERS
             .iter()
             .find(|(item, _)| *item == filter)
-            .map_or("全部", |(_, title)| *title);
-        let mut text = format!(
-            "列表筛选 · {label} · {} 条 · 第 {} / {} 页",
+            .map_or(tr::all(), |(_, title)| title());
+        let mut text = tr::filter_summary(
+            label,
             self.count,
             self.index + 1,
-            self.count.div_ceil(PAGE_SIZE).max(1)
+            self.count.div_ceil(PAGE_SIZE).max(1),
         );
         if original.is_some_and(|id| !self.rules.iter().any(|r| r.id == id)) {
-            text.push_str("\n原规则不在本页");
+            text.push('\n');
+            text.push_str(tr::original_not_page());
         }
         text
     }
@@ -71,15 +73,13 @@ pub(super) fn action(value: &RuleAction) -> String {
             candidates,
             fallback_direct,
             ..
-        } => format!(
-            "自适应代理 · {} 节点 · {}",
+        } => editor_tr::adaptive(
             candidates.len(),
-            if *fallback_direct {
-                "可回退直连"
-            } else {
-                "不回退直连"
-            }
+            if *fallback_direct { editor_tr::fallback_yes() } else { editor_tr::fallback_no() },
         ),
+        RuleAction::DirectNic(_) => editor_tr::adapter_direct().to_owned(),
+        RuleAction::Direct => editor_tr::direct().to_owned(),
+        RuleAction::Block => editor_tr::blocked().to_owned(),
         _ => crate::format::action_label(&value.summary()).to_owned(),
     }
 }

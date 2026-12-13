@@ -1,5 +1,6 @@
 //! Explicit local read. Only a user-selected basename becomes part of a draft.
 use super::picker::{Batch, MAX_CHOICES};
+use crate::i18n::rules as tr;
 use crate::ui::{
     components::{card, hint, section_header},
     controls::{pager, PAGE_SIZE},
@@ -50,10 +51,10 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         .outline()
         .icon(IconName::RefreshCw)
         .label(match (picker.busy(), picker.visible()) {
-            (true, true) => "读取中…",
-            (true, false) => "等待上次读取结束…",
-            (false, true) => "重新读取",
-            _ => "读取进程",
+            (true, true) => tr::reading(),
+            (true, false) => tr::waiting_read(),
+            (false, true) => tr::reread(),
+            _ => tr::read_processes(),
         })
         .disabled(picker.busy())
         .on_click(cx.listener(|this, _, _, cx| refresh(this, cx)));
@@ -62,7 +63,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
             Button::new("close-process-picker")
                 .small()
                 .ghost()
-                .label("收起并清空")
+                .label(tr::close_processes())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.rule_screen.picker.dismiss();
                     cx.notify();
@@ -70,8 +71,8 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         )
     });
     let panel = card(cx).child(section_header(
-        "从进程新建规则",
-        "按名称匹配已识别的进程，PID 仅供辨认。开始编辑或离页时清空列表。",
+        tr::from_process(),
+        tr::process_hint(),
         Some(controls.into_any_element()),
         cx,
     ));
@@ -81,14 +82,14 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     let panel = panel.when(batch.omitted > 0, |panel| {
         panel.child(hint(
             format!(
-                "已略过 {} 项。仅列出可安全填入的进程名，最多保留 {MAX_CHOICES} 项。",
+                tr::omitted(batch.omitted, MAX_CHOICES),
                 batch.omitted
             ),
             cx,
         ))
     });
     if batch.items.is_empty() {
-        return panel.child(hint("暂无可选进程。可用“新建规则”手动填写条件。", cx));
+        return panel.child(hint(tr::no_processes(), cx));
     }
     let generation = picker.generation;
     let choices = batch
@@ -110,7 +111,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                 .gap_2()
                 .flex_wrap()
                 .children(choices.map(|(index, (name, pid))| {
-                    let label = format!("{name} · PID {pid}");
+                    let label = tr::pid(name, *pid);
                     Button::new(("process", *pid as usize))
                         .small()
                         .outline()

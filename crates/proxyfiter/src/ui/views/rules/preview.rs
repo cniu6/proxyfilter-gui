@@ -27,9 +27,9 @@ pub(in crate::ui) struct TestFlow {
 impl TestFlow {
     pub(in crate::ui) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            process: Field::new("", "留空模拟未识别进程", window, cx),
-            target: Field::new("", "域名或 IP", window, cx),
-            port: Field::new("443", "1–65535", window, cx),
+            process: Field::new("", tr::unknown_process_placeholder, window, cx),
+            target: Field::new("", tr::target_placeholder, window, cx),
+            port: Field::new("443", tr::port_placeholder, window, cx),
             protocol: TransportProtocol::Tcp,
             result: None,
         }
