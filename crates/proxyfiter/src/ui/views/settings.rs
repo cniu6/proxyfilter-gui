@@ -8,6 +8,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, v_flex, Sizable, StyledExt,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::{Language, Preferences};
 
