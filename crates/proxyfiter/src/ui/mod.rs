@@ -16,10 +16,11 @@ use node_draft::NodeDraft;
 use proxyfiter_core::{
     AppConfig, EngineMode, ExportFormat, NetworkInterfaceInfo, TelemetrySnapshot,
 };
-use proxyfiter_engine::{EngineDescriptor, RunningProcessInfo};
-use rule_draft::{RuleDraft, TestFlow};
+use proxyfiter_engine::EngineDescriptor;
+use rule_draft::RuleDraft;
 use shell::NavTab;
 use std::{sync::Arc, time::Duration};
+use views::rules::TestFlow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProtoFilter {
@@ -64,14 +65,12 @@ pub struct ProxyFiterApp {
     compact: bool,
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
-    processes: Vec<RunningProcessInfo>,
     descriptors: Vec<EngineDescriptor>,
     proto_filter: ProtoFilter,
     rule_filter: RuleFilter,
     rule_screen: views::rules::Screen,
     rule_page: usize,
     node_page: usize,
-    process_page: usize,
     rule: Option<RuleDraft>,
     node: Option<NodeDraft>,
     tester: TestFlow,
@@ -109,13 +108,11 @@ impl ProxyFiterApp {
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
             interfaces: None,
-            processes: Vec::new(),
             proto_filter: ProtoFilter::All,
             rule_filter: RuleFilter::All,
             rule_screen: views::rules::Screen::default(),
             rule_page: 0,
             node_page: 0,
-            process_page: 0,
             rule: None,
             node: None,
             tester: TestFlow::new(window, cx),
@@ -131,7 +128,8 @@ impl ProxyFiterApp {
     fn navigate(&mut self, next: NavTab) {
         if self.active_tab != next {
             self.active_tab = next;
-            // Never carry displayed adapter names and addresses across pages.
+            // Discard picker metadata and invalidate any late enumeration.
+            self.rule_screen.clear_processes();
             self.interfaces = None;
             self.confirm = None;
             self.pending_import = None;

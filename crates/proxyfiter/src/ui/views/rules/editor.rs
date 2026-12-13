@@ -2,8 +2,8 @@
 use super::{actions, model::Page};
 use crate::ui::{
     components::{card, hint},
-    fields::choice,
-    rule_draft::RuleDraft,
+    fields::{choice, Field},
+    rule_draft::{RuleDraft, Slot},
     Confirm, ProxyFiterApp,
 };
 use gpui_kit::component::{
@@ -73,8 +73,7 @@ pub(super) fn render(
         .gap_2()
         .child(div().font_semibold().child(title))
         .child(controls);
-    card(cx)
-        .child(header)
+    annotate(card(cx).child(header), draft, Slot::Save, cx)
         .when(app.compact, |panel| {
             panel.child(hint(
                 format!("{} · 返回列表保留草稿", page.summary(app.rule_filter)),
@@ -97,7 +96,12 @@ pub(super) fn render(
                 .pt_3()
                 .gap_2()
                 .child(div().font_semibold().child("转发动作"))
-                .child(actions::render(app, draft, cx)),
+                .child(annotate(
+                    actions::render(app, draft, cx),
+                    draft,
+                    Slot::Action,
+                    cx,
+                )),
         )
 }
 
@@ -132,7 +136,14 @@ fn confirm_discard(cx: &Context<ProxyFiterApp>) -> Div {
         )
 }
 
+fn annotate(panel: Div, draft: &RuleDraft, slot: Slot, cx: &App) -> Div {
+    panel.when_some(draft.issue_at(slot), |panel, reason| {
+        panel.child(hint(format!("上次保存 · {reason}"), cx).text_color(cx.theme().danger))
+    })
+}
+
 fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
+    let input = |slot, field: &Field, label| annotate(field.render(label, cx), draft, slot, cx);
     let protocols = [
         TransportProtocol::Any,
         TransportProtocol::Tcp,
@@ -143,10 +154,20 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
         .child(
             h_flex()
                 .gap_2()
-                .child(draft.name.render("规则名称", cx))
-                .child(draft.priority.render("优先级 · 数值越大越优先", cx)),
+                .items_start()
+                .child(input(Slot::Name, &draft.name, "规则名称"))
+                .child(input(
+                    Slot::Priority,
+                    &draft.priority,
+                    "优先级 · 数值越大越优先",
+                )),
         )
-        .child(div().font_semibold().pt_1().child("匹配条件"))
+        .child(annotate(
+            div().font_semibold().pt_1().child("匹配条件"),
+            draft,
+            Slot::Conditions,
+            cx,
+        ))
         .child(hint(
             "同栏多项用英文分号分隔，满足任一项即可；不同栏需同时满足。",
             cx,
@@ -154,14 +175,20 @@ fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
         .child(
             h_flex()
                 .gap_2()
-                .child(draft.processes.render("应用 · 名称或路径", cx))
-                .child(draft.domains.render("目标域名", cx)),
+                .items_start()
+                .child(input(
+                    Slot::Processes,
+                    &draft.processes,
+                    "应用 · 名称或路径",
+                ))
+                .child(input(Slot::Domains, &draft.domains, "目标域名")),
         )
         .child(
             h_flex()
                 .gap_2()
-                .child(draft.cidrs.render("目标网段 · CIDR", cx))
-                .child(draft.ports.render("目标端口", cx)),
+                .items_start()
+                .child(input(Slot::Cidrs, &draft.cidrs, "目标网段 · CIDR"))
+                .child(input(Slot::Ports, &draft.ports, "目标端口")),
         )
         .child(
             h_flex()

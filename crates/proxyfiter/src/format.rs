@@ -1,4 +1,18 @@
-//! Desktop units match the binary scale used by the telemetry sampler.
+//! Desktop display helpers for policy and telemetry.
+use proxyfiter_core::RuleAction;
+use std::sync::LazyLock;
+
+/// Hide adapter IDs in both policy previews and recorded (possibly truncated)
+/// actions. Apply only to the action, never to a rule name or a complete log.
+pub fn action_label(label: &str) -> &str {
+    static NIC_PREFIX: LazyLock<String> =
+        LazyLock::new(|| RuleAction::DirectNic(String::new()).summary());
+    if label.starts_with(NIC_PREFIX.as_str()) {
+        "指定网卡直连"
+    } else {
+        label
+    }
+}
 
 /// Human-readable payload byte total, with IEC units from KiB onward.
 pub fn format_bytes(bytes: u64) -> String {

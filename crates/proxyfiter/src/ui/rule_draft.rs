@@ -1,14 +1,18 @@
-//! Draft conversion and offline preview for the rules page.
+//! Draft conversion. Preparation never touches the published policy or the disk.
+mod validation;
+
 use super::{
-    fields::{fresh_id, port, Field},
+    fields::{fresh_id, Field},
     NavTab, ProxyFiterApp,
 };
-use anyhow::{ensure, Result};
 use gpui_kit::*;
-use proxyfiter_core::{FlowQuery, RoutingRule, RuleAction, TransportProtocol};
+use proxyfiter_core::{AppConfig, RoutingRule, RuleAction, TransportProtocol};
+pub(super) use validation::Slot;
+use validation::{Issue, Values};
 
 pub(super) struct RuleDraft {
     original: Option<RoutingRule>,
+    issue: Option<Issue>,
     pub is_default: bool,
     pub name: Field,
     pub priority: Field,
@@ -21,25 +25,16 @@ pub(super) struct RuleDraft {
     pub targets_page: usize,
 }
 
-fn entries(raw: String, old: &[String]) -> Result<Vec<String>> {
-    // Preserve legacy process paths containing a semicolon when editing another field.
-    if raw == old.join("; ") {
-        return Ok(old.to_vec());
-    }
-    if raw.is_empty() {
-        return Ok(Vec::new());
-    }
-    let values = raw
-        .split(';')
-        .map(|value| value.trim().to_owned())
-        .collect::<Vec<_>>();
-    ensure!(values.iter().all(|v| !v.is_empty()), "分号之间不能有空条件");
-    Ok(values)
-}
-
 impl RuleDraft {
     pub(super) fn original_id(&self) -> Option<&str> {
         self.original.as_ref().map(|rule| rule.id.as_str())
+    }
+
+    pub(super) fn issue_at(&self, slot: Slot) -> Option<&str> {
+        self.issue
+            .as_ref()
+            .filter(|issue| issue.slot == slot)
+            .map(|issue| issue.text.as_str())
     }
 
     fn build(
@@ -82,47 +77,41 @@ impl RuleDraft {
             action,
             is_default: false,
             targets_page: 0,
+            issue: None,
         }
     }
 
-    fn read(&self, cx: &App) -> Result<RoutingRule> {
-        let mut rule = self.original.clone().unwrap_or_else(|| RoutingRule {
-            id: fresh_id("rule"),
-            name: String::new(),
-            priority: 0,
-            enabled: true,
-            processes: Vec::new(),
-            domains: Vec::new(),
-            cidrs: Vec::new(),
-            ports: Vec::new(),
-            protocol: self.protocol,
-            action: self.action.clone(),
-            preferred_engine: None,
-            anti_cheat_safe: false,
-            hit_count: 0,
-        });
-        rule.name = self.name.text(cx);
-        ensure!(!rule.name.is_empty(), "请输入规则名称");
-        rule.priority = self
-            .priority
-            .text(cx)
-            .parse()
-            .map_err(|_| anyhow::anyhow!("优先级必须是整数"))?;
-        rule.processes = entries(self.processes.text(cx), &rule.processes)?;
-        rule.domains = entries(self.domains.text(cx), &rule.domains)?;
-        rule.cidrs = entries(self.cidrs.text(cx), &rule.cidrs)?;
-        rule.ports = entries(self.ports.text(cx), &rule.ports)?;
+    fn prepare(&self, cfg: &mut AppConfig, cx: &App) -> Result<(), Issue> {
+        if self.is_default {
+            validation::action(&self.action, &cfg.proxies)?;
+            cfg.default_action.clone_from(&self.action);
+            return Ok(());
+        }
+        let values = Values {
+            name: self.name.text(cx),
+            priority: self.priority.text(cx),
+            processes: self.processes.text(cx),
+            domains: self.domains.text(cx),
+            cidrs: self.cidrs.text(cx),
+            ports: self.ports.text(cx),
+        };
+        let mut rule = self
+            .original
+            .clone()
+            .unwrap_or_else(|| validation::blank(fresh_id("rule")));
         rule.protocol = self.protocol;
         rule.action.clone_from(&self.action);
-        ensure!(
-            rule.protocol != TransportProtocol::Any
-                || !rule.processes.is_empty()
-                || !rule.domains.is_empty()
-                || !rule.cidrs.is_empty()
-                || !rule.ports.is_empty(),
-            "请至少设置一项条件；兜底行为请编辑默认动作"
-        );
-        Ok(rule)
+        let rule = values.apply(rule)?;
+        validation::action(&rule.action, &cfg.proxies)?;
+        if self.original.is_some() {
+            let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rule.id) else {
+                return Err(Slot::Save.issue("原规则已不存在，请核对配置后再编辑"));
+            };
+            *target = rule;
+        } else {
+            cfg.rules.push(rule);
+        }
+        Ok(())
     }
 }
 
@@ -135,13 +124,10 @@ impl ProxyFiterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.navigate(NavTab::Rules);
         if self.rule.is_some() {
-            self.navigate(NavTab::Rules);
             self.error("已有未完成的规则，请先保存或放弃编辑");
         } else {
-            self.navigate(NavTab::Rules);
-            self.confirm = None;
-            self.interfaces = None;
             self.rule = Some(RuleDraft::build(source, process, action, window, cx));
             self.open_rule_editor();
         }
@@ -149,96 +135,17 @@ impl ProxyFiterApp {
     }
 
     pub(super) fn save_rule(&mut self, cx: &App) {
-        let Some(draft) = &self.rule else { return };
+        let Some(draft) = &mut self.rule else { return };
         let mut cfg = self.core.config.read().clone();
-        if draft.is_default {
-            cfg.default_action.clone_from(&draft.action);
-        } else {
-            let rule = match draft.read(cx) {
-                Ok(rule) => rule,
-                Err(err) => return self.error(err),
-            };
-            if draft.original.is_some() {
-                let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rule.id) else {
-                    return self.error("原规则已不存在，请放弃编辑后重试");
-                };
-                *target = rule;
-            } else {
-                cfg.rules.push(rule);
-            }
+        if let Err(issue) = draft.prepare(&mut cfg, cx) {
+            let message = issue.text.clone();
+            draft.issue = Some(issue);
+            return self.error(message);
         }
         if self.apply(cfg, "已保存分流设置，新连接将使用更新后的规则。") {
             self.close_rule_editor();
+        } else if let Some(draft) = &mut self.rule {
+            draft.issue = Some(Slot::Save.issue("保存失败，已保留草稿。请查看页面提示后重试。"));
         }
-    }
-}
-
-pub(super) struct TestFlow {
-    pub process: Field,
-    pub target: Field,
-    pub port: Field,
-    pub protocol: TransportProtocol,
-    pub result: Option<String>,
-}
-
-impl TestFlow {
-    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
-        Self {
-            process: Field::new("", "留空模拟未识别进程", window, cx),
-            target: Field::new("", "域名或 IP", window, cx),
-            port: Field::new("443", "1–65535", window, cx),
-            protocol: TransportProtocol::Tcp,
-            result: None,
-        }
-    }
-}
-
-impl ProxyFiterApp {
-    pub(super) fn preview_rule(&mut self, cx: &App) {
-        let test = &self.tester;
-        let process = test.process.text(cx);
-        let target = test.target.text(cx);
-        let ip = target.parse().ok();
-        let protocol = test.protocol;
-        let port = port(&test.port.text(cx));
-        self.tester.result = None;
-        if target.is_empty()
-            || target.contains(['/', ' ', '@'])
-            || (ip.is_none() && target.contains(':'))
-        {
-            return self.error("请输入域名或 IP，不要附带协议、端口或路径");
-        }
-        let port = match port {
-            Ok(v) => v,
-            Err(e) => return self.error(e),
-        };
-        let name = process.rsplit(['/', '\\']).next().unwrap_or_default();
-        let decision = self.core.rule_engine.preview(&FlowQuery {
-            process_name: name,
-            process_path: &process,
-            dst_domain: ip.is_none().then_some(&target),
-            dst_ip: ip,
-            dst_port: port,
-            protocol,
-        });
-        self.message("规则试算已完成，不会建立连接或增加命中数。");
-        self.tester.result = Some(format!(
-            "上次试算 · {} / {process} / {target} / {port} → {} · {}",
-            protocol.label(),
-            decision.rule_name,
-            decision.action.summary()
-        ));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::entries;
-
-    #[test]
-    fn selector_edits_do_not_silently_broaden_or_split_legacy_paths() {
-        assert!(entries("a;;b".into(), &[]).is_err());
-        assert_eq!(entries("a; b".into(), &[]).unwrap(), ["a", "b"]);
-        assert_eq!(entries("a;b".into(), &["a;b".into()]).unwrap(), ["a;b"]);
     }
 }

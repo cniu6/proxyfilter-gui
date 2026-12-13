@@ -1,10 +1,14 @@
 //! Saved policy, local drafts and offline previews have distinct lifetimes.
 mod actions;
+mod decision;
 mod editor;
 mod list;
 mod model;
+mod picker;
 mod preview;
 mod processes;
+
+pub(in crate::ui) use preview::TestFlow;
 
 use crate::ui::{
     components::{card, hint, section_header},
@@ -26,10 +30,15 @@ pub(in crate::ui) struct Screen {
     expanded: Option<String>,
     editor: Option<model::Page>,
     alternate: ScrollHandle,
+    picker: picker::Picker,
     preview: bool,
 }
 
 impl Screen {
+    pub(in crate::ui) fn clear_processes(&mut self) {
+        self.picker.dismiss();
+    }
+
     pub(in crate::ui) fn forget(&mut self, id: &str) {
         if self.expanded.as_deref() == Some(id) {
             self.expanded = None;
@@ -39,6 +48,7 @@ impl Screen {
 
 impl ProxyFiterApp {
     pub(in crate::ui) fn open_rule_editor(&mut self) {
+        self.rule_screen.clear_processes();
         self.rule_screen.alternate = ScrollHandle::new();
         self.show_rule_editor(true);
     }

@@ -1,7 +1,6 @@
 //! Presentation only: do not look up processes, addresses or interfaces here.
 use crate::ui::tokens::LOG_LINE_LIMIT;
-use proxyfiter_core::{format_proxifier_log_line, ConnectionRecord, ConnectionState, RuleAction};
-use std::sync::LazyLock;
+use proxyfiter_core::{format_proxifier_log_line, ConnectionRecord, ConnectionState};
 
 pub(super) fn endpoint(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
@@ -64,16 +63,8 @@ pub(super) fn recorded(text: &str) -> &str {
     }
 }
 
-/// Records store a formatted action, not a RuleAction. Derive its prefix from
-/// the same formatter as Mixed, even if the store truncated a long adapter ID.
 pub(super) fn action(row: &ConnectionRecord) -> &str {
-    static NIC_PREFIX: LazyLock<String> =
-        LazyLock::new(|| RuleAction::DirectNic(String::new()).summary());
-    if row.action_label.starts_with(NIC_PREFIX.as_str()) {
-        "指定网卡直连"
-    } else {
-        recorded(&row.action_label)
-    }
+    recorded(crate::format::action_label(&row.action_label))
 }
 
 /// Only fields already represented by the table, with the precise timings.

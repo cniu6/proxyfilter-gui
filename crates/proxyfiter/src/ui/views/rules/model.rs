@@ -63,7 +63,6 @@ impl Page {
 
 pub(super) fn action(value: &RuleAction) -> String {
     match value {
-        RuleAction::DirectNic(_) => "指定网卡直连".into(),
         RuleAction::AdaptiveGroup {
             candidates,
             fallback_direct,
@@ -77,7 +76,7 @@ pub(super) fn action(value: &RuleAction) -> String {
                 "不回退直连"
             }
         ),
-        _ => value.summary(),
+        _ => crate::format::action_label(&value.summary()).to_owned(),
     }
 }
 
