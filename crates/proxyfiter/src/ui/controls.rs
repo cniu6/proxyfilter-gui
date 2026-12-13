@@ -1,5 +1,7 @@
 //! Shared interaction patterns for long lists and confirmations.
 use super::{components::hint, Confirm, ProxyFiterApp};
+use crate::i18n::{common, nodes as tr};
+use crate::problem::Problem;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, Sizable,
@@ -22,16 +24,14 @@ pub(super) fn pager(
     h_flex()
         .items_center()
         .gap_2()
-        .child(hint(
-            format!("{total} 项 · 第 {} / {pages} 页", index + 1),
-            cx,
-        ))
+        .flex_wrap()
+        .child(hint(tr::page_summary(total, index + 1, pages), cx))
         .when(index > 0, |row| {
             row.child(
                 Button::new((label, 0usize))
                     .small()
                     .outline()
-                    .label("上一页")
+                    .label(common::previous())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         set(this, index - 1);
                         cx.notify();
@@ -43,7 +43,7 @@ pub(super) fn pager(
                 Button::new((label, 1usize))
                     .small()
                     .outline()
-                    .label("下一页")
+                    .label(common::next())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         set(this, index + 1);
                         cx.notify();
@@ -64,7 +64,7 @@ pub(super) fn deletion(
             Button::new(("request-delete", index))
                 .small()
                 .ghost()
-                .label("删除")
+                .label(common::delete())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.confirm = Some(item.clone());
                     cx.notify();
@@ -77,13 +77,13 @@ pub(super) fn deletion(
             Button::new("delete-confirm")
                 .small()
                 .danger()
-                .label("确认删除")
+                .label(tr::confirm_delete())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let ok = match &item {
-                        Confirm::DeleteNode(id) => this.change_config("节点已删除", |cfg| {
+                        Confirm::DeleteNode(id) => this.change_config(tr::node_deleted(), |cfg| {
                             cfg.proxies.retain(|n| &n.id != id)
                         }),
-                        Confirm::DeleteRule(id) => this.change_config("规则已删除", |cfg| {
+                        Confirm::DeleteRule(id) => this.change_config(tr::rule_deleted(), |cfg| {
                             cfg.rules.retain(|r| &r.id != id)
                         }),
                         _ => false,
@@ -102,7 +102,7 @@ pub(super) fn deletion(
             Button::new("delete-cancel")
                 .small()
                 .outline()
-                .label("取消")
+                .label(common::cancel())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm = None;
                     cx.notify();
@@ -114,9 +114,9 @@ pub(super) fn deletion(
 /// never clears the interface ID selected in a draft.
 pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Button {
     let label = if app.interfaces.is_none() {
-        "选择网卡"
+        tr::choose_adapter()
     } else {
-        "收起网卡"
+        tr::hide_adapters()
     };
     Button::new("interface-picker")
         .small()
@@ -127,7 +127,7 @@ pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
                 this.refresh_interfaces();
             } else {
                 this.interfaces = None;
-                this.message("已收起网卡列表，保留原有选择。");
+                this.message(tr::adapter_list_hidden());
             }
             cx.notify();
         }))
@@ -142,12 +142,12 @@ impl ProxyFiterApp {
                 let found = list.iter().any(|nic| nic.is_up);
                 self.interfaces = Some(list);
                 self.message(if found {
-                    "已更新本机网卡列表"
+                    tr::refreshed()
                 } else {
-                    "当前未读取到可用网卡"
+                    tr::none_available()
                 });
             }
-            Err(err) => self.error(err),
+            Err(err) => self.problem(&err.context(Problem::new(tr::adapter_error, "PF5006"))),
         }
     }
 }
@@ -161,16 +161,11 @@ impl ProxyFiterApp {
     /// A collapsed picker is intentionally different from a failed lookup.
     pub(super) fn interface_label(&self, id: &str, clear_label: &str) -> String {
         let Some(list) = &self.interfaces else {
-            return format!("已指定网卡 · 展开可检查接口，选择“{clear_label}”可清除绑定");
+            return tr::bound_hidden(clear_label);
         };
         match list.iter().find(|nic| nic.id == id && nic.is_up) {
-            Some(nic) => format!(
-                "指定网卡 · {} · 选择“{clear_label}”可清除绑定",
-                nic.friendly_name
-            ),
-            None => format!(
-                "已选网卡不可用，绑定失败会拒绝连接。请重新选择，或选择“{clear_label}”清除绑定。"
-            ),
+            Some(nic) => tr::bound_visible(&nic.friendly_name, clear_label),
+            None => tr::bound_missing(clear_label),
         }
     }
 }

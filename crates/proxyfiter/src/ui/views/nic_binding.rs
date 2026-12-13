@@ -1,4 +1,5 @@
 //! Per-socket interface choices come only from current platform enumeration.
+use crate::i18n::nodes as tr;
 use crate::ui::{
     components::{card, hint, section_header, subcard},
     ProxyFiterApp,
@@ -14,7 +15,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .small()
         .outline()
         .icon(IconName::RefreshCw)
-        .label("刷新网卡")
+        .label(tr::refresh_adapters())
         .on_click(cx.listener(|this, _, _, cx| {
             this.refresh_interfaces();
             cx.notify();
@@ -22,32 +23,25 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
     let retained = app.core.config.read().nic_bindings.len();
     let head = card(cx)
         .child(section_header(
-            "按连接指定出口",
-            "仅 Windows。对接入 Mixed 的新连接生效；绑定失败会拒绝连接，不改系统路由。",
+            tr::adapter_title(),
+            tr::adapter_hint(),
             Some(refresh.into_any_element()),
             cx,
         ))
-        .child(hint(
-            "网卡直连在分流规则中指定；上游代理的出口请在节点中设置。程序退出后连接不会保留。",
-            cx,
-        ))
+        .child(hint(tr::adapter_scope(), cx))
         .when(retained > 0, |page| {
-            page.child(hint(
-                format!(
-                    "保留了 {retained} 项旧版网卡偏好，未写入系统。请按当前网卡重新设置分流规则。"
-                ),
-                cx,
-            ))
+            page.child(hint(tr::legacy(retained), cx))
         })
         .when(app.interfaces.is_none(), |page| {
-            page.child(hint(
-                "点击“刷新网卡”读取本机接口名称和地址。离开本页会收起列表。",
-                cx,
-            ))
+            page.child(hint(tr::adapter_privacy(), cx))
         });
     let adapters = app.adapters().iter().enumerate().map(|(i, nic)| {
         let id = nic.id.clone();
-        let state = if nic.is_up { "在线" } else { "不可用" };
+        let state = if nic.is_up {
+            tr::online()
+        } else {
+            tr::unavailable()
+        };
         let addresses = nic
             .ipv4
             .iter()
@@ -56,9 +50,11 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             .collect::<Vec<_>>()
             .join(" · ");
         subcard(cx)
+            .when(app.compact, |row| row.flex_col().items_start())
             .child(
                 v_flex()
-                    .flex_1()
+                    .when(app.compact, |info| info.w_full())
+                    .when(!app.compact, |info| info.flex_1())
                     .min_w_0()
                     .gap_1()
                     .child(
@@ -76,7 +72,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                     Button::new(("route-nic", i))
                         .small()
                         .outline()
-                        .label("新建直连规则")
+                        .label(tr::new_direct_rule())
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.begin_rule(
                                 None,

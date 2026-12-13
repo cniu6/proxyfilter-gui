@@ -1,6 +1,8 @@
 //! A node draft never mutates a profile or publishes synthetic health.
 use super::fields::{fresh_id, port, Field};
 use super::ProxyFiterApp;
+use crate::i18n::nodes as tr;
+use crate::problem::Problem;
 use gpui_kit::*;
 use proxyfiter_core::{ProxyNode, ProxyProtocol};
 
@@ -20,19 +22,19 @@ impl NodeDraft {
         Self {
             name: Field::new(
                 node.map(|n| n.name.clone()).unwrap_or_default(),
-                "节点名称",
+                tr::name_placeholder,
                 window,
                 cx,
             ),
             host: Field::new(
                 node.map(|n| n.host.clone()).unwrap_or_default(),
-                "域名或 IP，不含协议",
+                tr::host_placeholder,
                 window,
                 cx,
             ),
             port: Field::new(
                 node.map(|n| n.port.to_string()).unwrap_or_default(),
-                "1–65535",
+                || "1–65535",
                 window,
                 cx,
             ),
@@ -43,14 +45,17 @@ impl NodeDraft {
         }
     }
 
+    /// Update placeholders in place without resetting user input, focus or IME state.
+    pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
+        for field in [&self.name, &self.host, &self.port] {
+            field.refresh(window, cx);
+        }
+    }
+
     fn read(&self, cx: &App) -> anyhow::Result<ProxyNode> {
         let name = self.name.text(cx);
         let host = self.host.text(cx);
-        anyhow::ensure!(!name.is_empty() && !host.is_empty(), "请输入节点名称和地址");
-        anyhow::ensure!(
-            matches!(self.protocol, ProxyProtocol::Http | ProxyProtocol::Socks5),
-            "请选择可用的上游协议"
-        );
+        validate_fields(&name, &host, self.protocol)?;
         let mut node = self.original.clone().unwrap_or_else(|| ProxyNode {
             id: fresh_id("node"),
             name: String::new(),
@@ -76,27 +81,72 @@ impl NodeDraft {
     }
 }
 
+// Keep profile and routing validation in core. Just identify common draft
+// errors here so neither a credential-shaped input nor an address is echoed.
+fn validate_fields(name: &str, host: &str, protocol: ProxyProtocol) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !name.is_empty() && !name.chars().any(char::is_control),
+        Problem::new(tr::name_error, "PF5001")
+    );
+    anyhow::ensure!(
+        !host.is_empty()
+            && !host.contains(['/', '@', '?', '#'])
+            && !host.chars().any(char::is_whitespace)
+            && (!host.contains(':') || host.parse::<std::net::Ipv6Addr>().is_ok()),
+        Problem::new(tr::host_error, "PF5002")
+    );
+    anyhow::ensure!(
+        matches!(protocol, ProxyProtocol::Http | ProxyProtocol::Socks5),
+        Problem::new(tr::protocol_error, "PF5003")
+    );
+    Ok(())
+}
+
 impl ProxyFiterApp {
     pub(super) fn save_node(&mut self, cx: &App) {
         let Some(draft) = &self.node else { return };
         let node = match draft.read(cx) {
             Ok(value) => value,
-            Err(err) => return self.error(err),
+            Err(err) => return self.problem(&err),
         };
         let editing = draft.original.is_some();
         let mut cfg = self.core.config.read().clone();
         if editing {
             let Some(target) = cfg.proxies.iter_mut().find(|n| n.id == node.id) else {
-                return self.error("原节点已不存在，请取消编辑并重新选择");
+                return self.problem(&Problem::new(tr::missing_node, "PF5005").into());
             };
             *target = node;
         } else {
             cfg.proxies.insert(0, node);
         }
-        if self.apply(cfg, "节点已保存。需要代理的流量请在分流规则中指定此节点。")
-        {
+        if self.apply(cfg, tr::saved()) {
             self.node = None;
             self.node_page = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_fields;
+    use crate::i18n::{with_locale, Locale};
+    use crate::problem::Problem;
+    use proxyfiter_core::ProxyProtocol;
+
+    #[test]
+    fn draft_problems_retranslate_without_echoing_values() {
+        let address = "user:private@127.0.0.1";
+        let err = validate_fields("local", address, ProxyProtocol::Socks5).unwrap_err();
+        let problem = Problem::from_error(&err);
+        assert_eq!(problem.code(), "PF5002");
+        with_locale(Locale::Zh, || assert!(problem.text().contains("域名")));
+        with_locale(Locale::En, || assert!(problem.text().contains("domain")));
+        assert!(!format!("{err:#}").contains(address));
+        for value in ["", "http://localhost", "localhost:1234"] {
+            assert!(validate_fields("local", value, ProxyProtocol::Http).is_err());
+        }
+        assert!(validate_fields("", "localhost", ProxyProtocol::Http).is_err());
+        assert!(validate_fields("本地", "::1", ProxyProtocol::Socks5).is_ok());
+        assert!(validate_fields("local", "localhost", ProxyProtocol::Http).is_ok());
     }
 }

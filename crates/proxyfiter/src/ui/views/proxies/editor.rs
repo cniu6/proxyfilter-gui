@@ -1,4 +1,5 @@
 //! The selected adapter is retained when the picker is collapsed.
+use crate::i18n::{common, nodes as tr};
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     controls::interface_toggle,
@@ -19,12 +20,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
         (ProxyProtocol::Http, "HTTP CONNECT"),
     ];
     card(cx)
-        .child(section_header(
-            "节点编辑",
-            "保存不会发起探测；请仅添加你信任的代理。",
-            None,
-            cx,
-        ))
+        .child(section_header(tr::editor(), tr::trust_hint(), None, cx))
         .child(
             h_flex()
                 .gap_2()
@@ -39,18 +35,18 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                     ))
                 })),
         )
-        .child(draft.name.render("显示名称", cx))
+        .child(draft.name.render(tr::display_name(), cx))
         .child(
             h_flex()
                 .gap_3()
-                .child(draft.host.render("主机", cx))
-                .child(draft.port.render("端口", cx)),
+                .child(draft.host.render(common::hostname(), cx))
+                .child(draft.port.render(common::port(), cx)),
         )
         .when(draft.protocol == ProxyProtocol::Socks5, |view| {
             view.child(setting_switch_row(
                 "udp-node",
-                "节点支持 UDP",
-                "还需上游支持 UDP ASSOCIATE，并满足高级防护中的 UDP 策略。",
+                tr::supports_udp(),
+                tr::udp_hint(),
                 draft.udp,
                 cx.listener(|this, value, _, cx| {
                     if let Some(d) = &mut this.node {
@@ -68,7 +64,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                 .child(
                     choice(
                         "node-default-interface",
-                        "系统出口",
+                        tr::system_route(),
                         draft.interface.is_none(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -103,7 +99,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                 ),
         )
         .when_some(draft.interface.as_ref(), |page, id| {
-            let label = app.interface_label(id, "系统出口");
+            let label = app.interface_label(id, tr::system_route());
             page.child(hint(label, cx))
         })
         .child(
@@ -113,7 +109,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                     Button::new("save-node")
                         .primary()
                         .small()
-                        .label("保存节点")
+                        .label(tr::save_node())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.save_node(cx);
                             cx.notify();
@@ -123,7 +119,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                     Button::new("cancel-node")
                         .outline()
                         .small()
-                        .label("放弃编辑")
+                        .label(tr::discard())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.node = None;
                             cx.notify();

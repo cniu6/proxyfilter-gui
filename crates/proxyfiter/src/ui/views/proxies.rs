@@ -1,5 +1,6 @@
 //! Upstream choices are explicit. A TCP probe is not an end-to-end proxy test.
 mod editor;
+use crate::i18n::{common, nodes as tr};
 use crate::ui::{
     components::{card, hint, section_header, subcard},
     controls::{deletion, pager, PAGE_SIZE},
@@ -34,7 +35,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .primary()
         .small()
         .icon(IconName::Plus)
-        .label("添加节点")
+        .label(tr::add_node())
         .on_click(cx.listener(|this, _, window, cx| {
             this.interfaces = None;
             this.node = Some(NodeDraft::new(None, window, cx));
@@ -46,17 +47,12 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .child(
             card(cx)
                 .child(section_header(
-                    "上游代理",
-                    "支持无认证 SOCKS5 和 HTTP CONNECT。TCP 探测只检查节点端口。",
+                    tr::upstreams(),
+                    tr::upstream_hint(),
                     Some(add.into_any_element()),
                     cx,
                 ))
-                .when(count == 0, |page| {
-                    page.child(hint(
-                        "尚未配置节点。先添加上游，再为应用或目标选择分流规则。",
-                        cx,
-                    ))
-                })
+                .when(count == 0, |page| page.child(hint(tr::no_nodes(), cx)))
                 .when(count > PAGE_SIZE, |page| {
                     page.child(pager(
                         "nodes",
@@ -84,19 +80,21 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
         format!("{}:{}", node.host, node.port)
     };
     let protocol = match node.protocol {
-        ProxyProtocol::Socks5 if node.supports_udp => "SOCKS5 · TCP + UDP",
-        ProxyProtocol::Socks5 => "SOCKS5 · TCP",
-        ProxyProtocol::Http => "HTTP CONNECT",
-        _ => "当前不支持的协议",
+        ProxyProtocol::Socks5 if node.supports_udp => tr::socks_udp(),
+        ProxyProtocol::Socks5 => tr::socks_tcp(),
+        ProxyProtocol::Http => tr::http_tcp(),
+        _ => tr::unsupported(),
     };
     let probe = app
         .core
         .probe_status(&id)
-        .unwrap_or_else(|| "尚未探测".to_owned());
+        .unwrap_or_else(|| tr::not_probed().to_owned());
     subcard(cx)
+        .when(app.compact, |row| row.flex_col().items_start())
         .child(
             v_flex()
-                .flex_1()
+                .when(app.compact, |info| info.w_full())
+                .when(!app.compact, |info| info.flex_1())
                 .min_w_0()
                 .gap_1()
                 .child(div().text_sm().child(node.name.clone()))
@@ -106,14 +104,15 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
         .child(
             h_flex()
                 .gap_1()
+                .flex_wrap()
                 .items_center()
                 .child(
                     Button::new(("probe", index))
                         .small()
                         .outline()
-                        .label("探测")
+                        .label(tr::probe())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.report(this.core.probe_node(&id), "已请求 TCP 可达性探测");
+                            this.report(this.core.probe_node(&id), tr::probe_requested());
                             cx.notify();
                         })),
                 )
@@ -121,7 +120,7 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
                     Button::new(("edit-node", index))
                         .small()
                         .outline()
-                        .label("编辑")
+                        .label(common::edit())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.interfaces = None;
                             this.node = Some(NodeDraft::new(Some(node.clone()), window, cx));
