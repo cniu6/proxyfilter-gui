@@ -41,29 +41,34 @@ fn legacy_pac_requires_explicit_confirmation_even_at_startup() {
     core.shutdown().unwrap();
     let next = UnifiedCore::boot(dir.path().to_owned()).unwrap();
     assert_eq!(next.engine_status(), EngineStatus::Running);
-    assert_eq!(next.active_engine.read().mode(), EngineMode::SystemProxyPac);
+    assert_eq!(
+        next.lifecycle.active_engine.read().mode(),
+        EngineMode::SystemProxyPac
+    );
 }
 
 #[test]
 fn opt_in_and_revoke_pac_on_same_socket_without_downtime_or_sticky_permission() {
     let (dir, core, addr) = fixture();
-    let active = Arc::clone(&core.active_engine.read());
+    let active = Arc::clone(&core.lifecycle.active_engine.read());
     assert!(!request(addr).contains("FindProxyForURL"));
-    let mut cfg = core.config.read().clone();
+    let (revision, mut cfg) = core.config_snapshot();
     cfg.active_engine = EngineMode::SystemProxyPac;
     assert!(core.apply_config(cfg).is_err());
     assert_eq!(active.mode(), EngineMode::MixedInbound);
     core.switch_engine(EngineMode::SystemProxyPac).unwrap();
-    assert!(Arc::ptr_eq(&active, &core.active_engine.read()));
+    assert!(Arc::ptr_eq(&active, &core.lifecycle.active_engine.read()));
     assert_eq!(active.mode(), EngineMode::SystemProxyPac);
+    assert_eq!(core.config_revision(), revision + 1);
     assert!(request(addr).contains(&format!("SOCKS5 {addr}")));
     assert!(core.switch_engine(EngineMode::Tun).is_err());
     assert_eq!(active.mode(), EngineMode::SystemProxyPac);
     core.switch_engine(EngineMode::MixedInbound).unwrap();
-    assert!(Arc::ptr_eq(&active, &core.active_engine.read()));
+    assert!(Arc::ptr_eq(&active, &core.lifecycle.active_engine.read()));
     assert_eq!(active.mode(), EngineMode::MixedInbound);
     assert!(!request(addr).contains("FindProxyForURL"));
     assert!(!core.config.read().manual_pac_enabled);
+    assert_eq!(core.config_revision(), revision + 2);
     let persisted = PersistenceStore::new(dir.path()).load_or_default().unwrap();
     assert_eq!(persisted.active_engine, EngineMode::MixedInbound);
     assert!(!persisted.manual_pac_enabled);
@@ -76,7 +81,10 @@ fn unsavable_consent_never_turns_on_a_live_url() {
     let before = core.rule_engine.version();
     assert!(core.switch_engine(EngineMode::SystemProxyPac).is_err());
     assert_eq!(core.rule_engine.version(), before);
-    assert_eq!(core.active_engine.read().mode(), EngineMode::MixedInbound);
+    assert_eq!(
+        core.lifecycle.active_engine.read().mode(),
+        EngineMode::MixedInbound
+    );
     assert!(!core.config.read().manual_pac_enabled);
     assert!(!request(addr).contains("FindProxyForURL"));
 }

@@ -56,6 +56,7 @@ fn activation_failure_restores_disk_without_poisoning_backup_or_active_snapshot(
     });
     let core = UnifiedCore::boot_with(dir.path().to_owned(), registry).unwrap();
     let version = core.rule_engine.version();
+    let revision = core.config_revision();
     let alternate = free_addr();
     let original = fs::read(dir.path().join("config.toml")).unwrap();
     for addr in [primary, alternate] {
@@ -66,6 +67,7 @@ fn activation_failure_restores_disk_without_poisoning_backup_or_active_snapshot(
         assert!(error.to_string().contains("activation failed"));
         assert_eq!(core.config.read().default_action, RuleAction::Block);
         assert_eq!(core.rule_engine.version(), version);
+        assert_eq!(core.config_revision(), revision);
         assert_eq!(core.engine_status(), EngineStatus::Running);
         assert!(TcpListener::bind(primary).is_err());
         assert!(TcpListener::bind(alternate).is_ok());

@@ -72,8 +72,8 @@ impl UnifiedCore {
     }
 
     pub(super) fn launch_probe(&self, id: &str) -> Result<tokio::task::JoinHandle<()>> {
-        let session = Arc::clone(&self.session);
-        let gate = self.session.lock();
+        let session = Arc::clone(&self.lifecycle.session);
+        let gate = self.lifecycle.session.lock();
         ensure!(gate.as_ref().is_some_and(|s| !s.closing), "应用已关闭");
         let cfg = self.config.read();
         let node = cfg
@@ -83,7 +83,7 @@ impl UnifiedCore {
             .context("未找到代理节点")?
             .clone();
         let local = listener(&cfg)?;
-        let mut states = self.probes.0.write();
+        let mut states = self.lifecycle.probes.0.write();
         ensure!(
             !matches!(states.get(id), Some(Status::Running(_))),
             "节点正在检测中"
@@ -96,7 +96,7 @@ impl UnifiedCore {
                 < MAX_PROBES,
             "检测任务已满，请稍后重试"
         );
-        let pending = Arc::downgrade(&self.probes);
+        let pending = Arc::downgrade(&self.lifecycle.probes);
         let guard = Arc::clone(&self.loop_guard);
         let config = self.config.clone();
         let policy = self.rule_engine.clone();
@@ -138,7 +138,7 @@ impl UnifiedCore {
 
     /// A TCP connect result does not verify a proxy protocol or UDP capability.
     pub fn probe_status(&self, id: &str) -> Option<String> {
-        Some(match self.probes.0.read().get(id)? {
+        Some(match self.lifecycle.probes.0.read().get(id)? {
             Status::Running(_) => "TCP 检测中…".to_owned(),
             Status::Finished(label) => label.clone(),
         })

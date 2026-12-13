@@ -1,10 +1,11 @@
 //! Serialize transitions and stage complete rule, DNS and protection snapshots together.
 
-use super::{Session, UnifiedCore};
+use super::{Lifecycle, Session, UnifiedCore};
 use anyhow::{ensure, Context, Result};
 use proxyfiter_core::{AppConfig, EngineMode, ImplementationStage};
 use proxyfiter_engine::{EngineContext, EngineStatus, TrafficEngine};
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 const CLOSED: &str = "应用已关闭";
@@ -13,22 +14,67 @@ impl UnifiedCore {
     /// Apply a whole profile. A deliberate stop survives edits. Failed initial binds can
     /// be repaired in the UI by applying an available port, without restarting the app.
     pub fn apply_config(&self, cfg: AppConfig) -> Result<u64> {
-        let session = self.session.lock();
-        self.commit(session.as_ref().context(CLOSED)?, cfg)
+        self.sync(|state, session| state.commit(session, cfg))
     }
 
     /// An explicit manual PAC selection grants consent. Leaving that mode revokes it.
     pub fn switch_engine(&self, mode: EngineMode) -> Result<()> {
-        let session = self.session.lock();
+        self.sync(|state, session| state.switch(session, mode))
+    }
+
+    /// Idempotently activate the selected real engine and verify its synchronous result.
+    pub fn start_engine(&self) -> Result<()> {
+        self.sync(Lifecycle::start_engine)
+    }
+
+    /// Stop accepting and drain the listener without changing the saved selection.
+    pub fn stop_engine(&self) -> Result<()> {
+        self.sync(Lifecycle::stop_engine)
+    }
+
+    fn sync<T>(&self, operation: impl FnOnce(&Lifecycle, &mut Session) -> Result<T>) -> Result<T> {
+        let _entered = self.runtime().enter();
+        self.lifecycle.run(operation)
+    }
+
+    /// Stop relays before taking final counters. Failed flushes retain directory ownership.
+    pub fn shutdown(&self) -> Result<()> {
+        let state = &self.lifecycle;
+        let mut session = state.session.lock();
+        let Some(current) = session.as_mut() else {
+            return Ok(());
+        };
+        let _entered = self.runtime().enter();
+        stop(&**state.active_engine.read())?;
+        current.closing = true;
+        current.want_running = false;
+        state.probes.cancel_all();
+        self.sampler.abort();
+        self.usage.flush(true)?;
+        session.take();
+        Ok(())
+    }
+}
+
+impl Lifecycle {
+    pub(super) fn run<T>(
+        &self,
+        operation: impl FnOnce(&Self, &mut Session) -> Result<T>,
+    ) -> Result<T> {
+        let mut session = self.session.lock();
+        let active = session.as_mut().filter(|s| !s.closing).context(CLOSED)?;
+        operation(self, active)
+    }
+
+    pub(super) fn switch(&self, session: &Session, mode: EngineMode) -> Result<()> {
         let mut cfg = self.config.read().clone();
         cfg.active_engine = mode;
         cfg.manual_pac_enabled = mode == EngineMode::SystemProxyPac;
-        self.commit(session.as_ref().context(CLOSED)?, cfg)?;
+        self.commit(session, cfg)?;
         Ok(())
     }
 
-    fn commit(&self, session: &Session, mut cfg: AppConfig) -> Result<u64> {
-        ensure!(!session.closing, CLOSED);
+    pub(super) fn commit(&self, session: &Session, mut cfg: AppConfig) -> Result<u64> {
         cfg.validate()?;
         cfg.manual_pac_enabled &= cfg.active_engine == EngineMode::SystemProxyPac;
         let old = self.config.read().clone();
@@ -48,7 +94,6 @@ impl UnifiedCore {
         };
         let unchanged = super::Probes::restore_observations(&old, &mut cfg);
         let candidate = self.rule_engine.candidate(&cfg);
-        let _entered = self.runtime().enter();
         let reserve = !in_place && session.want_running;
         if reserve {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
@@ -101,15 +146,13 @@ impl UnifiedCore {
         *self.active_engine.write() = next;
         *committed = cfg;
         *self.engine_error.write() = None;
+        // Readers pair this revision with the profile under the same write guard.
+        self.revision.fetch_add(1, Ordering::Release);
         Ok(version)
     }
 
-    /// Idempotently activate the selected real engine and verify its synchronous result.
-    pub fn start_engine(&self) -> Result<()> {
-        let mut session = self.session.lock();
-        let session = session.as_mut().filter(|s| !s.closing).context(CLOSED)?;
+    pub(super) fn start_engine(&self, session: &mut Session) -> Result<()> {
         session.want_running = true;
-        let _entered = self.runtime().enter();
         let engine = self.active_engine.read();
         let result = (|| {
             check_engine(&**engine, &self.config.read())?;
@@ -130,32 +173,10 @@ impl UnifiedCore {
         result
     }
 
-    /// Stop accepting and drain the listener without changing the saved selection.
-    pub fn stop_engine(&self) -> Result<()> {
-        let mut session = self.session.lock();
-        let session = session.as_mut().filter(|s| !s.closing).context(CLOSED)?;
-        let _entered = self.runtime().enter();
+    pub(super) fn stop_engine(&self, session: &mut Session) -> Result<()> {
         stop(&**self.active_engine.read())?;
         session.want_running = false;
         *self.engine_error.write() = None;
-        Ok(())
-    }
-
-    /// Stop relays before taking the final counters. A failed flush can be retried while
-    /// this instance still owns the directory; no background write can follow a success.
-    pub fn shutdown(&self) -> Result<()> {
-        let mut session = self.session.lock();
-        let Some(current) = session.as_mut() else {
-            return Ok(());
-        };
-        let _entered = self.runtime().enter();
-        stop(&**self.active_engine.read())?;
-        current.closing = true;
-        current.want_running = false;
-        self.probes.cancel_all();
-        self.sampler.abort();
-        self.usage.flush(true)?;
-        session.take();
         Ok(())
     }
 }

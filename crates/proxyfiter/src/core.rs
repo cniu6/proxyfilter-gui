@@ -20,6 +20,7 @@ use proxyfiter_engine::{
 };
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 use usage::Usage;
@@ -43,8 +44,21 @@ struct Session {
     closing: bool,
 }
 
-/// Shared desktop and headless controller. Background tasks hold only the data they need,
-/// never an owning reference to the controller or its Tokio runtime.
+/// Transaction state can be shared with a worker without owning the controller or runtime.
+struct Lifecycle {
+    config: ConfigView,
+    revision: AtomicU64,
+    rule_engine: LiveRules,
+    active_engine: RwLock<Arc<dyn TrafficEngine>>,
+    registry: EngineRegistry,
+    persistence: Arc<PersistenceStore>,
+    session: Arc<Mutex<Option<Session>>>,
+    engine_error: RwLock<Option<String>>,
+    probes: Arc<Probes>,
+}
+
+/// Shared desktop and headless controller. Read-only views refer to the same committed
+/// profile and policy as the lifecycle worker. Only this owner controls shutdown.
 pub struct UnifiedCore {
     pub data_dir: PathBuf,
     pub config: ConfigView,
@@ -53,13 +67,8 @@ pub struct UnifiedCore {
     pub loop_guard: Arc<LoopGuard>,
     pub fake_ip_pool: Arc<FakeIpPool>,
     pub platform: Arc<dyn PlatformHooks>,
-    active_engine: RwLock<Arc<dyn TrafficEngine>>,
-    registry: EngineRegistry,
-    persistence: Arc<PersistenceStore>,
-    session: Arc<Mutex<Option<Session>>>,
+    lifecycle: Arc<Lifecycle>,
     recovery: Vec<String>,
-    engine_error: RwLock<Option<String>>,
-    probes: Arc<Probes>,
     usage: Arc<Usage>,
     sampler: tokio::task::JoinHandle<()>,
     runtime: Option<Runtime>,
@@ -106,14 +115,10 @@ impl UnifiedCore {
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
         let usage = Arc::new(Usage::new(Arc::clone(&persistence), Arc::clone(&telemetry)));
         let sampler = usage.start(&runtime);
-        let core = Arc::new(Self {
-            data_dir,
+        let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
+            revision: AtomicU64::new(1),
             rule_engine,
-            telemetry,
-            loop_guard,
-            fake_ip_pool: Arc::new(FakeIpPool::new()),
-            platform: current_platform(),
             active_engine: RwLock::new(engine),
             registry,
             persistence,
@@ -122,9 +127,19 @@ impl UnifiedCore {
                 want_running: true,
                 closing: false,
             }))),
-            recovery,
             engine_error: RwLock::new(None),
             probes: Arc::new(Probes::default()),
+        });
+        let core = Arc::new(Self {
+            data_dir,
+            config: lifecycle.config.clone(),
+            rule_engine: lifecycle.rule_engine.clone(),
+            telemetry,
+            loop_guard,
+            fake_ip_pool: Arc::new(FakeIpPool::new()),
+            platform: current_platform(),
+            lifecycle,
+            recovery,
             usage,
             sampler,
             runtime: Some(runtime),
@@ -139,20 +154,31 @@ impl UnifiedCore {
         self.runtime.as_ref().expect("runtime lives until Drop")
     }
 
+    /// In-process revision of the last published profile, independent of TCP observations.
+    pub fn config_revision(&self) -> u64 {
+        self.lifecycle.revision.load(Ordering::Acquire)
+    }
+
+    /// Bind an editable clone to its revision while publication is excluded.
+    pub fn config_snapshot(&self) -> (u64, AppConfig) {
+        let cfg = self.config.read();
+        (self.config_revision(), cfg.clone())
+    }
+
     /// Registry metadata, including explicitly unavailable engines.
     pub fn engine_descriptors(&self) -> Vec<EngineDescriptor> {
-        self.registry.descriptors()
+        self.lifecycle.registry.descriptors()
     }
 
     /// Read the actual engine state, including asynchronous listener failures.
     pub fn engine_status(&self) -> EngineStatus {
-        self.active_engine.read().status()
+        self.lifecycle.active_engine.read().status()
     }
 
     /// Recovery notices and outstanding engine or journal errors for the desktop.
     pub fn diagnostic(&self) -> Option<String> {
         let mut messages = self.recovery.clone();
-        messages.extend(self.engine_error.read().clone());
+        messages.extend(self.lifecycle.engine_error.read().clone());
         messages.extend(self.usage.error());
         (!messages.is_empty()).then(|| messages.join(" · "))
     }

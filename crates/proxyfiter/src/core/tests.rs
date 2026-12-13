@@ -45,8 +45,9 @@ fn rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file() {
     let occupied = reserve();
     let file = dir.path().join("config.toml");
     let original = fs::read(&file).unwrap();
-    let engine = Arc::clone(&core.active_engine.read());
+    let engine = Arc::clone(&core.lifecycle.active_engine.read());
     let version = core.rule_engine.version();
+    let revision = core.config_revision();
     assert!(core.switch_engine(EngineMode::Tun).is_err());
     for listen in [
         "0.0.0.0:8080".to_owned(),
@@ -58,8 +59,9 @@ fn rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file() {
         assert!(core.apply_config(cfg).is_err());
         assert_eq!(core.config.read().mixed_listen_addr, addr.to_string());
         assert_eq!(core.rule_engine.version(), version);
+        assert_eq!(core.config_revision(), revision);
         assert_eq!(fs::read(&file).unwrap(), original);
-        assert!(Arc::ptr_eq(&engine, &core.active_engine.read()));
+        assert!(Arc::ptr_eq(&engine, &core.lifecycle.active_engine.read()));
         assert_eq!(engine.status(), EngineStatus::Running);
         assert!(TcpListener::bind(addr).is_err());
     }
@@ -85,13 +87,13 @@ fn failed_disk_write_releases_reservation_and_keeps_committed_listener() {
 #[test]
 fn hot_reload_rebind_stop_and_explicit_restart_follow_actual_listener() {
     let (dir, core, addr) = fixture();
-    let engine = Arc::clone(&core.active_engine.read());
+    let engine = Arc::clone(&core.lifecycle.active_engine.read());
     let mut cfg = core.config.read().clone();
     cfg.default_action = RuleAction::Direct;
     cfg.mixed_listen_addr = format!("localhost:{}", addr.port());
     let previous = core.rule_engine.version();
     assert!(core.apply_config(cfg.clone()).unwrap() > previous);
-    assert!(Arc::ptr_eq(&engine, &core.active_engine.read()));
+    assert!(Arc::ptr_eq(&engine, &core.lifecycle.active_engine.read()));
     let next = free_addr();
     cfg.mixed_listen_addr = next.to_string();
     core.apply_config(cfg.clone()).unwrap();
@@ -105,14 +107,17 @@ fn hot_reload_rebind_stop_and_explicit_restart_follow_actual_listener() {
             .mixed_listen_addr,
         next.to_string()
     );
+    let before_stop = core.config_revision();
     core.stop_engine().unwrap();
     core.stop_engine().unwrap();
+    assert_eq!(core.config_revision(), before_stop);
     cfg.default_action = RuleAction::Block;
     core.apply_config(cfg).unwrap();
     assert_eq!(core.engine_status(), EngineStatus::Stopped);
     assert!(TcpListener::bind(next).is_ok());
     core.start_engine().unwrap();
     core.start_engine().unwrap();
+    assert_eq!(core.config_revision(), before_stop + 1);
     assert!(TcpListener::bind(next).is_err());
     core.shutdown().unwrap();
     core.shutdown().unwrap();
@@ -203,7 +208,8 @@ fn failed_final_write_is_visible_and_can_be_retried_exclusively() {
     core.shutdown().unwrap();
     assert!(core.diagnostic().is_none());
     assert_eq!(
-        core.persistence
+        core.lifecycle
+            .persistence
             .load_ledger()
             .unwrap()
             .unclassified_up_bytes,

@@ -97,20 +97,36 @@ async fn tcp_refusal_alone_is_still_measured() {
 fn on_demand_probe_updates_runtime_only_and_invalidates_changed_targets() {
     let (_dir, core, _) = fixture();
     let node = reserve();
-    let mut cfg = core.config.read().clone();
+    let (initial, mut cfg) = core.config_snapshot();
+    assert_eq!(initial, 1);
     cfg.proxies.push(proxy(node.local_addr().unwrap()));
     cfg.default_action = adaptive();
     core.apply_config(cfg.clone()).unwrap();
     assert_eq!(route(&core), RuleAction::Block);
     assert!(core.probe_node("unknown").is_err());
+    let (revision, before) = core.config_snapshot();
+    assert_eq!(revision, initial + 1);
+    assert!(!before.proxies[0].healthy);
+    let rules = core.rule_engine.version();
     assert!(probe(&core).contains("TCP 可达"));
+    let (after_probe, observed) = core.config_snapshot();
+    assert_eq!(after_probe, revision);
+    assert!(observed.proxies[0].healthy);
+    assert!(core.rule_engine.version() > rules);
     assert_eq!(route(&core), RuleAction::Proxy("local".to_owned()));
     assert!(core.rule_engine.lookup_proxy("local").unwrap().healthy);
-    assert!(core.persistence.load_or_default().unwrap().proxies[0]
+    assert!(core
+        .lifecycle
+        .persistence
+        .load_or_default()
+        .unwrap()
+        .proxies[0]
         .latency_ms
         .is_none());
     assert_eq!(core.telemetry.snapshot(1).total_connections, 0);
-    core.apply_config(cfg.clone()).unwrap();
+    let applied = core.apply_config(cfg.clone()).unwrap();
+    assert_eq!(applied, core.rule_engine.version());
+    assert_eq!(core.config_revision(), revision + 1);
     assert_eq!(route(&core), RuleAction::Proxy("local".to_owned()));
     cfg.proxies[0].bind_nic_id = Some("missing-local-interface".to_owned());
     core.apply_config(cfg).unwrap();
