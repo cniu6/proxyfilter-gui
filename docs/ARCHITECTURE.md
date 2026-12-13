@@ -25,6 +25,8 @@ flowchart TD
 | `proxyfiter-engine` | 监听器、会话和平台调用 | [引擎接口](../crates/proxyfiter-engine/src/lib.rs) · [Mixed 生命周期](../crates/proxyfiter-engine/src/mixed/lifecycle.rs) · [TCP](../crates/proxyfiter-engine/src/mixed/tcp.rs) · [UDP](../crates/proxyfiter-engine/src/mixed/udp.rs) |
 | `proxyfiter` | 单进程入口、运行时和窗口 | [启动](../crates/proxyfiter/src/main.rs) · [控制器](../crates/proxyfiter/src/core.rs) · [桌面导航](../crates/proxyfiter/src/ui/shell.rs) |
 
+语言偏好保存在设备本地的 `preferences.toml`，与路由配置分离；结构化错误经 [Problem](../crates/proxyfiter/src/problem.rs) 按当前语言渲染，事件码写入 `logs/` 下的有限日志。详见[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)。
+
 桌面由 GPUI 管理窗口。Tokio 后台运行采样和节点探测，Mixed 独立工作线程管理监听器及会话，使停止时能等待端口释放。`--headless` 省去窗口。`--no-default-features` 构建时不包含 GPUI。两条路径均使用 `UnifiedCore`。
 
 ## 变更如何生效
