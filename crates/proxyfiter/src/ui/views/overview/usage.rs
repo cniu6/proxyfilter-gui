@@ -79,9 +79,14 @@ fn route(label: &'static str, up: u64, down: u64, color: Hsla, cx: &App) -> Div 
         ))
 }
 
+// The ledger's overflow key is not distinguishable from a same-named historical ID.
+const MERGED_KEY: &str = "<其他>";
+
 fn app_label<'a>(name: &'a str, path: &str) -> &'a str {
     // The aggregate has no PID. Keep real applications with the same name and a known path.
-    if name.is_empty() || (name == "mixed-client" && path.is_empty()) {
+    if name == MERGED_KEY && path.is_empty() {
+        "其他应用（合并统计）"
+    } else if name.is_empty() || (name == "mixed-client" && path.is_empty()) {
         "未识别进程"
     } else {
         name
@@ -92,6 +97,22 @@ struct Entry {
     label: String,
     detail: String,
     bytes: u64,
+}
+
+fn node_entry<'a>(id: &str, bytes: u64, find_name: impl FnOnce(&str) -> Option<&'a str>) -> Entry {
+    if id == MERGED_KEY {
+        return Entry {
+            label: "其他节点（合并统计）".into(),
+            detail: String::new(),
+            bytes,
+        };
+    }
+    let name = find_name(id);
+    Entry {
+        label: name.unwrap_or(id).to_owned(),
+        detail: name.map_or_else(String::new, |_| format!("ID: {id}")),
+        bytes,
+    }
 }
 
 /// App usage excludes anonymous flows. Node IDs survive removal from the current profile.
@@ -120,20 +141,12 @@ pub(super) fn rankings(app: &ProxyFiterApp, cx: &App) -> Div {
             .into_iter()
             .take(RANK_LIMIT)
             .map(|(id, &bytes)| {
-                let name = cfg
-                    .proxies
-                    .iter()
-                    .find(|node| node.id == *id)
-                    .map(|node| &node.name);
-                Entry {
-                    label: name.unwrap_or(id).clone(),
-                    detail: if name.is_some() {
-                        format!("ID: {id}")
-                    } else {
-                        String::new()
-                    },
-                    bytes,
-                }
+                node_entry(id, bytes, |key| {
+                    cfg.proxies
+                        .iter()
+                        .find(|node| node.id == key)
+                        .map(|node| node.name.as_str())
+                })
             })
             .collect();
         (entries, cfg.advanced_protection.handle_direct_connections)
@@ -203,7 +216,23 @@ fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &A
 
 #[cfg(test)]
 mod tests {
-    use super::app_label;
+    use super::{app_label, node_entry};
+
+    #[test]
+    fn aggregate_usage_cannot_be_attributed_to_a_node_with_the_same_id() {
+        let lookup = |id: &str| match id {
+            "<其他>" => Some("未使用节点"),
+            "node-1" => Some("普通节点"),
+            _ => None,
+        };
+        let merged = node_entry("<其他>", 7, lookup);
+        assert_eq!(merged.label, "其他节点（合并统计）");
+        assert_eq!(merged.bytes, 7);
+        assert!(merged.detail.is_empty());
+        assert_eq!(node_entry("node-1", 7, lookup).label, "普通节点");
+        assert_eq!(node_entry("removed", 7, lookup).label, "removed");
+        assert_eq!(app_label("<其他>", ""), "其他应用（合并统计）");
+    }
 
     #[test]
     fn anonymous_mixed_traffic_does_not_invent_a_process() {

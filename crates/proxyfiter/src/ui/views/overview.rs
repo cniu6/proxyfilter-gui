@@ -120,7 +120,7 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
                 .items_start()
                 .child(div().font_medium().child(message))
                 .child(hint(
-                    "在客户端中将 HTTP 或 SOCKS5 代理设为本机监听地址。",
+                    "确认监听已启动，再让客户端通过 HTTP CONNECT 或 SOCKS5 接入本机地址。",
                     cx,
                 ))
                 .child(
