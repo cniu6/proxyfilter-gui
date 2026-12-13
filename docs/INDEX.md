@@ -5,7 +5,7 @@
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
-| 第二阶段从哪开始、八页如何改版、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
+| 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
 | Mixed 或手动 PAC 接入、出口和 Windows 绑定 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
