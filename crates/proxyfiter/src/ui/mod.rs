@@ -2,6 +2,7 @@
 mod components;
 mod controls;
 mod fields;
+mod gate;
 mod node_draft;
 mod palette;
 mod rule_draft;
@@ -9,8 +10,9 @@ mod shell;
 mod tokens;
 mod views;
 
-use crate::core::UnifiedCore;
+use crate::core::{CommandState, UnifiedCore};
 use fields::Field;
+use gate::{Frame, Gate};
 use gpui_kit::*;
 use node_draft::NodeDraft;
 use proxyfiter_core::{
@@ -60,6 +62,7 @@ fn mode_label(mode: EngineMode) -> &'static str {
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.
 pub struct ProxyFiterApp {
     core: Arc<UnifiedCore>,
+    gate: Gate,
     active_tab: NavTab,
     page_scrolls: shell::PageScrolls,
     compact: bool,
@@ -91,7 +94,10 @@ impl ProxyFiterApp {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if this
                 .update(cx, |app, cx| {
-                    app.snapshot = app.core.telemetry.snapshot(64);
+                    // The snapshot itself takes a mutex. Core sampling continues independently.
+                    if app.busy().is_none() {
+                        app.snapshot = app.core.telemetry.snapshot(64);
+                    }
                     cx.notify();
                 })
                 .is_err()
@@ -104,6 +110,7 @@ impl ProxyFiterApp {
             snapshot: core.telemetry.snapshot(64),
             descriptors: core.engine_descriptors(),
             core,
+            gate: Gate::default(),
             active_tab: NavTab::Overview,
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
@@ -125,8 +132,26 @@ impl ProxyFiterApp {
         }
     }
 
+    fn busy(&self) -> Option<CommandState> {
+        self.gate.busy(self.core.command_state())
+    }
+
+    fn frame(&self) -> Frame {
+        self.gate.frame(self.core.config_revision())
+    }
+
+    /// Check before reading a core lock or performing an external side effect.
+    fn allows(&self, frame: Frame) -> bool {
+        self.gate.allows(
+            frame,
+            self.core.command_state(),
+            self.core.config_revision(),
+        )
+    }
+
     fn navigate(&mut self, next: NavTab) {
         if self.active_tab != next {
+            self.gate.navigate();
             self.active_tab = next;
             // Discard picker metadata and invalidate any late enumeration.
             self.rule_screen.clear_processes();
@@ -163,16 +188,23 @@ impl ProxyFiterApp {
 
     // Release the read guard before acquiring the runtime's configuration transaction.
     fn change_config(&mut self, success: &str, edit: impl FnOnce(&mut AppConfig)) -> bool {
+        if self.busy().is_some() {
+            return false;
+        }
         let mut candidate = self.core.config.read().clone();
         edit(&mut candidate);
         self.apply(candidate, success)
     }
 
     fn apply(&mut self, cfg: AppConfig, success: &str) -> bool {
+        if self.busy().is_some() {
+            return false;
+        }
         let result = self.core.apply_config(cfg).map(|_| ());
         if !self.report(result, success) {
             return false;
         }
+        self.gate.invalidate();
         self.confirm = None;
         self.pending_import = None;
         self.tester.result = None;

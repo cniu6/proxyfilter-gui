@@ -1,4 +1,5 @@
 //! Window chrome. Each page owns its scroll position, not the draft values.
+mod busy;
 mod scroll;
 mod sidebar;
 
@@ -187,23 +188,22 @@ impl Render for ProxyFiterApp {
         } else {
             tokens::PAGE_INSET
         };
-        let body = self.active_tab.page(self, cx);
-        let page = self.page_scrolls.wrap(self.active_tab, inset, body);
+        let pane = v_flex().flex_1().min_w_0().h_full().overflow_hidden();
+        let pane = if let Some(state) = self.busy() {
+            // Do not construct a normal page or clamp its saved viewport while waiting.
+            pane.child(busy::render(self.active_tab, state, inset, cx))
+        } else {
+            let body = self.active_tab.page(self, cx);
+            let page = self.page_scrolls.wrap(self.active_tab, inset, body);
+            pane.child(self.header(inset, cx)).child(page)
+        };
         h_flex()
             .size_full()
             .text_size(tokens::BODY)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.sidebar(cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_hidden()
-                    .child(self.header(inset, cx))
-                    .child(page),
-            )
+            .child(pane)
     }
 }
 

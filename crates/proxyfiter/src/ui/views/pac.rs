@@ -1,7 +1,7 @@
 //! Manual PAC service and static script export are distinct, never system settings.
 use crate::ui::{
     components::{card, section_header},
-    ProxyFiterApp,
+    Frame, ProxyFiterApp,
 };
 use gpui_kit::component::{button::Button, IconName, Sizable};
 use gpui_kit::*;
@@ -34,13 +34,21 @@ fn current(app: &ProxyFiterApp) -> Option<Output> {
     available(cfg.active_engine, cfg.manual_pac_enabled, status)
 }
 
-fn copy_button(output: Output, label: &'static str, cx: &Context<ProxyFiterApp>) -> AnyElement {
+fn copy_button(
+    frame: Frame,
+    output: Output,
+    label: &'static str,
+    cx: &Context<ProxyFiterApp>,
+) -> AnyElement {
     Button::new("copy-pac")
         .small()
         .outline()
         .icon(IconName::Copy)
         .label(label)
         .on_click(cx.listener(move |this, _, _, cx| {
+            if !this.allows(frame) {
+                return;
+            }
             if current(this) != Some(output) {
                 this.error("监听状态已变化，请先确认当前模式正在运行");
             } else {
@@ -69,14 +77,14 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
             let url = local_pac_url(&app.core.config.read().mixed_listen_addr);
             match url {
                 Ok(url) => (url, "请将此地址手动填入支持 SOCKS5 PAC 的本机客户端。切回 Mixed 或停止监听后，地址将不可用。",
-                    Some(copy_button(Output::Url, "复制 PAC 地址", cx))),
+                    Some(copy_button(app.frame(), Output::Url, "复制 PAC 地址", cx))),
                 Err(_) => ("PAC 地址不可用".to_owned(), "请在监听引擎页检查回环地址和端口。", None),
             }
         }
         Some(Output::Script) => (
             "本机 PAC 脚本".to_owned(),
             "需客户端支持 SOCKS5 PAC。仅复制脚本，不提供 URL 或修改系统设置。改端口后请重新复制。",
-            Some(copy_button(Output::Script, "复制本机 PAC", cx)),
+            Some(copy_button(app.frame(), Output::Script, "复制本机 PAC", cx)),
         ),
         None => (
             "本机 PAC".to_owned(),
