@@ -25,9 +25,21 @@
 
 | 问题 | 处理 |
 | --- | --- |
-| 高级防护页 UDP 行与 QUIC 行都写作“阻止 UDP:443”，两个不同策略无法区分 | UDP 行保持“阻止 UDP:443 / Block UDP:443”；QUIC 行改为“丢弃 UDP:443 / Drop UDP:443”，两项策略现在一眼可分辨 |
-| QUIC 分组标题把说明塞进标签，使该行按钮折到第二行 | 标题恢复为“UDP 443 策略 / UDP 443 policy”，解释并入下方提示行 |
-| 分组标题过长时同组按钮被挤到下一行 | 标题缩短为“UDP 443 策略 / UDP 443 policy”，按钮回到同一行；“端口本身不识别协议”与“是否回退 TCP 由应用决定”两句解释并入下方提示行 |
+| 高级防护页 UDP 行与 QUIC 行都写作“阻止 UDP:443”，两个不同策略无法区分 | UDP 行保持“阻止 UDP:443 / Block UDP:443”；QUIC 行改为“丢弃 UDP:443 / Drop UDP:443”，两项策略一眼可分辨 |
+| QUIC 分组标题把解释塞进标签，使该行按钮折到第二行 | 标题恢复为“UDP 443 策略 / UDP 443 policy”，按钮回到同一行；“端口本身不识别协议”与“是否回退 TCP 由应用决定”并入下方提示行 |
+
+## 截图
+
+以下为本轮候选构建的整窗截图，只包含本程序窗口。
+
+| 文件 | 内容 |
+| --- | --- |
+| [zh-overview.png](acceptance/zh-overview.png) | 中文流量总览 |
+| [en-overview.png](acceptance/en-overview.png) | 英文流量总览 |
+| [zh-protection.png](acceptance/zh-protection.png) | 中文高级防护（UDP 与 QUIC 两项策略已分开） |
+| [en-protection.png](acceptance/en-protection.png) | 英文高级防护 |
+| [zh-settings-light.png](acceptance/zh-settings-light.png) | 浅色主题下的设置页 |
+| [en-settings-narrow.png](acceptance/en-settings-narrow.png) | 窄窗英文设置页 |
 
 ## 仍未覆盖
 
