@@ -156,6 +156,11 @@ fn collect(path: &Path, failures: &mut Vec<String>) {
             collect(&file.unwrap().path(), failures);
         }
     } else if path.extension().is_some_and(|s| s == "rs") && !path.ends_with("tests.rs") {
+        // `typography.rs` holds only installed font family names — platform
+        // identifiers that must not be translated — and no user-facing copy.
+        if path.file_name().is_some_and(|name| name == "typography.rs") {
+            return;
+        }
         let mut audit = Audit::default();
         let source = fs::read_to_string(path).unwrap();
         audit.visit_file(&syn::parse_file(&source).unwrap());

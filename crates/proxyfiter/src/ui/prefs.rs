@@ -4,10 +4,38 @@
 use super::views::rules::RuleStyle;
 use std::path::{Path, PathBuf};
 
+/// Three-state appearance preference. `System` follows Windows app mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+}
+
 /// Preferences owned by the desktop shell, not by the routing policy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UiPrefs {
     pub rule_style: RuleStyle,
+    pub theme: ThemeChoice,
 }
 
 impl UiPrefs {
@@ -39,6 +67,8 @@ impl UiPrefs {
             // Unknown keys are ignored so newer builds stay readable.
             if key == "rule_style" {
                 prefs.rule_style = RuleStyle::parse(inner);
+            } else if key == "theme" {
+                prefs.theme = ThemeChoice::parse(inner);
             }
         }
         prefs
@@ -47,7 +77,11 @@ impl UiPrefs {
     /// Persist preferences. Failure is reported by the caller as a status
     /// message; it must never panic or roll back unrelated state.
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
-        let body = format!("rule_style = \"{}\"\n", self.rule_style.key());
+        let body = format!(
+            "rule_style = \"{}\"\ntheme = \"{}\"\n",
+            self.rule_style.key(),
+            self.theme.key()
+        );
         std::fs::write(prefs_path(data_dir), body)
     }
 }
@@ -79,6 +113,7 @@ mod tests {
         assert_eq!(UiPrefs::load(&dir), UiPrefs::default());
         let prefs = UiPrefs {
             rule_style: RuleStyle::Cards,
+            theme: ThemeChoice::Dark,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(UiPrefs::load(&dir), prefs);
@@ -90,12 +125,30 @@ mod tests {
         let dir = dir();
         std::fs::write(
             prefs_path(&dir),
-            "rule_style = \"mosaic\"\nfuture_key = \"x\"\n",
+            "rule_style = \"mosaic\"\ntheme = \"sepia\"\nfuture_key = \"x\"\n",
         )
         .unwrap();
         assert_eq!(UiPrefs::load(&dir).rule_style, RuleStyle::Classic);
-        std::fs::write(prefs_path(&dir), "rule_style = \"cards\"\n").unwrap();
+        assert_eq!(UiPrefs::load(&dir).theme, ThemeChoice::System);
+        std::fs::write(
+            prefs_path(&dir),
+            "rule_style = \"cards\"\ntheme = \"light\"\n",
+        )
+        .unwrap();
         assert_eq!(UiPrefs::load(&dir).rule_style, RuleStyle::Cards);
+        assert_eq!(UiPrefs::load(&dir).theme, ThemeChoice::Light);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn files_from_before_the_theme_preference_still_load() {
+        let dir = dir();
+        std::fs::write(prefs_path(&dir), "rule_style = \"cards\"\n").unwrap();
+        let prefs = UiPrefs::load(&dir);
+        assert_eq!(prefs.rule_style, RuleStyle::Cards);
+        assert_eq!(prefs.theme, ThemeChoice::System);
+        prefs.save(&dir).unwrap();
+        assert_eq!(UiPrefs::load(&dir), prefs);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -106,6 +159,7 @@ mod tests {
             "not a line\n",
             "rule_style = cards\n",
             "rule_style = \"a\"\nrule_style = \"b\"\n",
+            "theme = \"light\"\ntheme = \"dark\"\n",
             &format!("rule_style = \"{}\"\n", "x".repeat(65)),
             "rule_style = \"a\"b\"\n",
         ] {

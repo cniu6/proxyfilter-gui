@@ -134,7 +134,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyF
                     (NicPick::Adapter, tr::select_nic()),
                 ],
                 picked,
-                |this, pick| {
+                |this, pick, _, _| {
                     if let Some(draft) = this.rule.as_mut() {
                         draft.nic_any = pick == NicPick::System;
                         // 「系统默认」 resolves through NicSel::Any, which

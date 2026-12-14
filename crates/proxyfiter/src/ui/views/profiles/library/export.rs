@@ -33,7 +33,7 @@ pub(super) fn export_row(
                 .gap_1()
                 .flex_wrap()
                 .children(FORMATS.iter().enumerate().map(|(i, (f, label))| {
-                    choice(("profile-export-fmt", i), *label, fmt == *f).on_click(cx.listener(
+                    choice(("profile-export-fmt", i), *label, fmt == *f, cx).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if let Some(open) = &mut this.profile_export {
                                 open.format = *f;

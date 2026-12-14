@@ -1,9 +1,8 @@
 //! Controlled settings: render the saved value, edit only the selected field on a fresh profile.
 use crate::i18n::protection as tr;
-use crate::ui::{components::setting_switch_row, ProxyFiterApp};
-use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex, IconName, Sizable, StyledExt,
+use crate::ui::{
+    components::{choice_group, setting_switch_row},
+    ProxyFiterApp,
 };
 use gpui_kit::*;
 use proxyfiter_core::AppConfig;
@@ -30,7 +29,7 @@ pub(super) fn toggle(
     )
 }
 
-/// Keep each choice explicit, including its group and selection for accessible labels.
+/// One shared segmented control for every choice on the page.
 pub(super) fn choices<T: Copy + Eq + 'static, const N: usize>(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -39,28 +38,14 @@ pub(super) fn choices<T: Copy + Eq + 'static, const N: usize>(
     update: fn(&mut AppConfig, T),
     cx: &Context<ProxyFiterApp>,
 ) -> Div {
-    let label = label.into();
-    let mut row = h_flex()
-        .items_center()
-        .flex_wrap()
-        .gap_2()
-        .child(div().text_xs().font_semibold().child(label.clone()));
-    for (index, (value, name)) in values.into_iter().enumerate() {
-        let button = Button::new((id, index)).small().label(name);
-        row = row.child(if value == current {
-            button
-                .primary()
-                .icon(IconName::Check)
-                .accessibility_label(tr::selected(&label, name))
-        } else {
-            button
-                .outline()
-                .accessibility_label(tr::choice(&label, name))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.change_config(tr::updated(), |cfg| update(cfg, value));
-                    cx.notify();
-                }))
-        });
-    }
-    row
+    choice_group(
+        id,
+        Some(label.into()),
+        &values,
+        current,
+        move |app, value, _, _| {
+            app.change_config(tr::updated(), |cfg| update(cfg, value));
+        },
+        cx,
+    )
 }

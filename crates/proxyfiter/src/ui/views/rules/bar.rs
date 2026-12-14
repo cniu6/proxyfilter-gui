@@ -70,7 +70,7 @@ fn style_group(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         "rule-style",
         &options,
         app.rule_screen.style,
-        |this, style| this.set_rule_style(style),
+        |this, style, _, _| this.set_rule_style(style),
         cx,
     )
 }

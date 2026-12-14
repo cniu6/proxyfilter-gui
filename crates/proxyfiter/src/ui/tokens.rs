@@ -18,3 +18,5 @@ pub const COMPACT_METRIC_SIZE: Pixels = px(20.);
 pub const CHART_HEIGHT: Pixels = px(156.);
 pub const ROUTE_WIDTH: Pixels = px(288.);
 pub const LOG_LINE_LIMIT: usize = 30;
+pub const THEME_RIPPLE_MS: u64 = 300;
+pub const THEME_RIPPLE_HOLD_MS: u64 = 340;

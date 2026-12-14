@@ -67,7 +67,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                         .into_iter()
                         .enumerate()
                         .map(|(i, p)| {
-                            choice(("test-proto", i), p.label(), test.protocol == p).on_click(
+                            choice(("test-proto", i), p.label(), test.protocol == p, cx).on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     this.tester.protocol = p;
                                     cx.notify();

@@ -8,7 +8,7 @@ use crate::ui::{
     rule_draft::{PlaceChoice, RuleDraft, Slot},
     ProxyFiterApp,
 };
-use gpui_kit::component::{h_flex, v_flex, Disableable};
+use gpui_kit::component::{button::Toggle, h_flex, v_flex, Disableable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::evaluation_order;
@@ -30,8 +30,8 @@ fn place_button(
     active: bool,
     enabled: bool,
     cx: &Context<ProxyFiterApp>,
-) -> gpui_kit::component::button::Button {
-    choice(id, label, active)
+) -> Toggle {
+    choice(id, label, active, cx)
         .disabled(!enabled)
         .on_click(cx.listener(move |this, _, _, cx| {
             if let Some(draft) = &mut this.rule {

@@ -6,7 +6,7 @@ mod sidebar;
 pub(super) use scroll::PageScrolls;
 
 use super::components::{engine_status_tag, hint};
-use super::{tokens, views, ProxyFiterApp};
+use super::{palette, tokens, typography, views, ProxyFiterApp, Ripple};
 use crate::i18n::{common, shell as tr};
 use gpui_kit::component::{
     button::Button, h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
@@ -15,6 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::RuleAction;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum NavTab {
@@ -204,14 +205,49 @@ impl Render for ProxyFiterApp {
             let page = self.page_scrolls.wrap(self.active_tab, inset, body);
             pane.child(self.header(inset, cx)).child(page)
         };
-        h_flex()
+        let mut root = h_flex()
             .size_full()
+            .relative()
+            .overflow_hidden()
+            .font(typography::font())
             .text_size(tokens::BODY)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.sidebar(cx))
-            .child(pane)
+            .child(pane);
+        if let Some(ripple) = self.ripple.as_ref() {
+            root = root.child(ripple_view(ripple));
+        }
+        root
     }
+}
+
+/// The new mode spreads from the pointer in the target canvas colour.
+fn ripple_view(ripple: &Ripple) -> Div {
+    let origin_x = f32::from(ripple.origin.x);
+    let origin_y = f32::from(ripple.origin.y);
+    let max_radius = ripple.max_radius;
+    let color = palette::canvas(ripple.dark);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .overflow_hidden()
+        .child(
+            div().absolute().rounded_full().bg(color).with_animation(
+                "theme-ripple",
+                Animation::new(Duration::from_millis(tokens::THEME_RIPPLE_MS))
+                    .with_easing(|delta| delta * delta * delta),
+                move |circle, delta| {
+                    let radius = max_radius * delta;
+                    circle
+                        .left(px(origin_x - radius))
+                        .top(px(origin_y - radius))
+                        .size(px(radius * 2.0))
+                },
+            ),
+        )
 }
 
 #[cfg(test)]

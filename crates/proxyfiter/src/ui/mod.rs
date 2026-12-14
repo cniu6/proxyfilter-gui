@@ -1,15 +1,18 @@
 //! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
+mod accent;
+pub(crate) mod appearance;
 mod components;
 mod controls;
 mod fields;
 mod gate;
 mod node_draft;
 mod palette;
-mod prefs;
+pub(crate) mod prefs;
 mod profiles_cache;
 mod rule_draft;
 mod shell;
 mod tokens;
+mod typography;
 mod views;
 mod widgets;
 
@@ -56,12 +59,34 @@ enum Confirm {
     Engine(views::engines::Review),
 }
 
+pub(crate) fn initial_theme(core: &UnifiedCore) -> prefs::ThemeChoice {
+    prefs::UiPrefs::load(&core.data_dir).theme
+}
+
 fn mode_label(mode: EngineMode) -> &'static str {
     if mode == EngineMode::SystemProxyPac {
         common::manual_pac()
     } else {
         mode.short_name()
     }
+}
+
+/// Distance from the click to the farthest viewport corner.
+fn ripple_radius(origin: Point<Pixels>, size: Size<Pixels>) -> f32 {
+    let x = f32::from(origin.x).clamp(0., f32::from(size.width));
+    let y = f32::from(origin.y).clamp(0., f32::from(size.height));
+    let width = f32::from(size.width);
+    let height = f32::from(size.height);
+    let dx = x.max(width - x);
+    let dy = y.max(height - y);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// One in-flight theme change: the new mode expands from the click point.
+struct Ripple {
+    origin: Point<Pixels>,
+    dark: bool,
+    max_radius: f32,
 }
 
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.
@@ -98,6 +123,9 @@ pub struct ProxyFiterApp {
     preferences_pending: bool,
     clear_pending: bool,
     clear_logs_confirmed: bool,
+    theme: prefs::ThemeChoice,
+    ripple: Option<Ripple>,
+    _appearance_observer: Option<Subscription>,
 }
 
 impl ProxyFiterApp {
@@ -105,6 +133,19 @@ impl ProxyFiterApp {
     pub fn new(core: Arc<UnifiedCore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         palette::apply(cx);
         let ui_prefs = prefs::UiPrefs::load(&core.data_dir);
+        let appearance_observer = {
+            let weak = cx.entity().downgrade();
+            Some(window.observe_window_appearance(move |window, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    if app.theme != prefs::ThemeChoice::System {
+                        return;
+                    }
+                    let dark = appearance::follow_system(window, cx);
+                    appearance::frame(window, dark);
+                    cx.notify();
+                });
+            }))
+        };
         let addr = core.config.read().mixed_listen_addr.clone();
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -160,6 +201,9 @@ impl ProxyFiterApp {
             preferences_pending: false,
             clear_pending: false,
             clear_logs_confirmed: false,
+            theme: ui_prefs.theme,
+            ripple: None,
+            _appearance_observer: appearance_observer,
         }
     }
 
@@ -243,6 +287,59 @@ impl ProxyFiterApp {
         self.profile_name.refresh(window, cx);
         self.import_name.refresh(window, cx);
         cx.refresh_windows();
+    }
+
+    /// Persist and animate a theme change. The ripple expands in the target
+    /// canvas colour, so the final swap is hidden once it covers the window.
+    fn set_theme(
+        &mut self,
+        choice: prefs::ThemeChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if choice == self.theme {
+            return;
+        }
+        self.theme = choice;
+        self.save_ui_prefs();
+        if cx.reduce_motion() || self.ripple.is_some() {
+            let dark = appearance::apply(choice, Some(window), cx);
+            appearance::frame(window, dark);
+            self.ripple = None;
+            cx.notify();
+            return;
+        }
+        let origin = window.mouse_position();
+        let max_radius = ripple_radius(origin, window.viewport_size());
+        let dark = appearance::is_dark(choice, Some(window), cx);
+        self.ripple = Some(Ripple {
+            origin,
+            dark,
+            max_radius,
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(tokens::THEME_RIPPLE_HOLD_MS))
+                .await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                let dark = appearance::apply(choice, Some(window), cx);
+                appearance::frame(window, dark);
+                app.ripple = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn save_ui_prefs(&mut self) {
+        let prefs = prefs::UiPrefs {
+            rule_style: self.rule_screen.style,
+            theme: self.theme,
+        };
+        if prefs.save(&self.core.data_dir).is_err() {
+            self.message(common::theme_not_saved());
+        }
     }
 
     fn clear_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -370,7 +467,10 @@ impl ProxyFiterApp {
             return;
         }
         self.rule_screen.style = style;
-        let prefs = prefs::UiPrefs { rule_style: style };
+        let prefs = prefs::UiPrefs {
+            rule_style: style,
+            theme: self.theme,
+        };
         if prefs.save(&self.core.data_dir).is_err() {
             self.message(common::style_not_saved());
         }
@@ -389,5 +489,33 @@ impl ProxyFiterApp {
         self.pending_import = None;
         self.tester.result = None;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ripple_radius;
+    use gpui_kit::{point, px, size};
+
+    #[test]
+    fn ripple_radius_reaches_the_farthest_corner() {
+        let origin = point(px(100.), px(50.));
+        let viewport = size(px(1200.), px(800.));
+        let dx: f32 = 1100.;
+        let dy: f32 = 750.;
+        let expected = (dx * dx + dy * dy).sqrt();
+        assert!((ripple_radius(origin, viewport) - expected).abs() < 0.01);
+    }
+
+    #[test]
+    fn ripple_radius_handles_edges_and_empty_viewports() {
+        let viewport = size(px(200.), px(100.));
+        // A click at the origin still covers the opposite corner.
+        let corner = (200f32 * 200. + 100. * 100.).sqrt();
+        assert!((ripple_radius(point(px(0.), px(0.)), viewport) - corner).abs() < 0.01);
+        assert_eq!(
+            ripple_radius(point(px(5.), px(5.)), size(px(0.), px(0.))),
+            0.
+        );
     }
 }

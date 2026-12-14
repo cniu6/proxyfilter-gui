@@ -12,9 +12,11 @@ crate::i18n::catalog! {
     protection = "Protection", "高级防护";
     profiles = "Profiles", "配置管理";
     settings = "Settings", "设置";
+    theme = "Theme", "主题";
+    theme_auto = "Follow system", "跟随系统";
+    theme_light = "Light theme", "浅色主题";
+    theme_dark = "Dark theme", "深色主题";
     current_page(name) = "Current page: {name}", "当前页面：{name}";
-    light = "Light theme", "切换到浅色";
-    dark = "Dark theme", "切换到深色";
     via_proxy = "Selected proxy", "指定代理";
     adaptive_direct = "Adaptive (can fall back to direct)", "自适应代理（可回退直连）";
     adaptive_only = "Adaptive (no direct fallback)", "自适应代理（不回退直连）";

@@ -1,12 +1,15 @@
 //! Native, keyboard-focusable navigation with a non-destructive active style.
 use super::{NavTab, ProxyFiterApp};
 use crate::i18n::shell as tr;
-use crate::ui::{components::hint, palette, tokens};
+use crate::ui::prefs::ThemeChoice;
+use crate::ui::widgets::segmented::{self, clicked_index};
+use crate::ui::{components::hint, tokens};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants, ToggleGroup},
     h_flex,
     scroll::ScrollableElement,
-    theme::{ActiveTheme, Theme, ThemeMode},
+    theme::ActiveTheme,
     v_flex, IconName, Selectable, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
@@ -24,6 +27,10 @@ const GROUPS: &[Group] = &[
         &[NavTab::Engines, NavTab::Protection, NavTab::Profiles],
     ),
 ];
+
+fn theme_choices() -> [ThemeChoice; 3] {
+    [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark]
+}
 
 impl ProxyFiterApp {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
@@ -88,7 +95,7 @@ impl ProxyFiterApp {
                     .pt_2()
                     .gap_1()
                     .child(self.nav_button(NavTab::Settings, cx))
-                    .child(theme_switch(theme)),
+                    .child(self.theme_switch(cx)),
             )
     }
 
@@ -133,24 +140,42 @@ impl ProxyFiterApp {
                 cx.notify();
             }))
     }
-}
 
-fn theme_switch(theme: &Theme) -> Button {
-    let (icon, label, next) = if theme.is_dark() {
-        (IconName::Sun, tr::light(), ThemeMode::Light)
-    } else {
-        (IconName::Moon, tr::dark(), ThemeMode::Dark)
-    };
-    Button::new("theme")
-        .ghost()
-        .w_full()
-        .icon(icon)
-        .accessibility_label(label)
-        .label(label)
-        .on_click(move |_, window, cx| {
-            Theme::change(next, Some(window), cx);
-            palette::apply(cx);
-        })
+    /// Three-state appearance control. The ripple starts at the pointer and
+    /// the preference is saved before the animation, so a crash cannot lose it.
+    fn theme_switch(&self, cx: &Context<Self>) -> Div {
+        let selected = theme_choices()
+            .iter()
+            .position(|choice| *choice == self.theme)
+            .unwrap_or(0);
+        let toggles = [
+            (AssetIcon::Monitor, tr::theme_auto(), 0),
+            (AssetIcon::Sun, tr::theme_light(), 1),
+            (AssetIcon::Moon, tr::theme_dark(), 2),
+        ];
+        let group = ToggleGroup::new("theme-switch")
+            .segmented()
+            .children(toggles.into_iter().map(|(icon, label, index)| {
+                segmented::option(("theme-switch", index), selected == index, cx)
+                    .icon(icon)
+                    .tooltip(label)
+            }))
+            .on_click(cx.listener(|this, states: &Vec<bool>, window, cx| {
+                let previous = theme_choices()
+                    .iter()
+                    .position(|choice| *choice == this.theme);
+                let Some(index) = clicked_index(states, previous) else {
+                    return;
+                };
+                if let Some(choice) = theme_choices().get(index).copied() {
+                    this.set_theme(choice, window, cx);
+                }
+            }));
+        v_flex()
+            .gap_1()
+            .child(hint(tr::theme(), cx).px_2())
+            .child(h_flex().px_2().child(segmented::track(group, cx)))
+    }
 }
 
 #[cfg(test)]

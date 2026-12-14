@@ -25,14 +25,14 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
             h_flex()
                 .gap_2()
                 .children(protocols.into_iter().enumerate().map(|(i, (p, label))| {
-                    choice(("node-protocol", i), label, draft.protocol == p).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    choice(("node-protocol", i), label, draft.protocol == p, cx).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             if let Some(d) = &mut this.node {
                                 d.protocol = p;
                             }
                             cx.notify();
-                        },
-                    ))
+                        }),
+                    )
                 })),
         )
         .child(draft.name.render(tr::display_name(), cx))
@@ -66,6 +66,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                         "node-default-interface",
                         tr::system_route(),
                         draft.interface.is_none(),
+                        cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(d) = &mut this.node {
@@ -86,6 +87,7 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                                 ("node-nic", i),
                                 nic.friendly_name.clone(),
                                 draft.interface.as_ref() == Some(&id),
+                                cx,
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {

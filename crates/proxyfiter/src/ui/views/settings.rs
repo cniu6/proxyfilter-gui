@@ -1,14 +1,14 @@
 //! Device-local language and diagnostic controls.
 use crate::i18n::{self, settings as tr};
 use crate::ui::{
-    components::{card, hint, section_header},
+    components::{card, choice_group, hint, section_header},
     ProxyFiterApp,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, Sizable,
+    v_flex, Sizable,
 };
-use gpui_kit::prelude::FluentBuilder;
+
 use gpui_kit::*;
 use proxyfiter_core::{Language, Preferences};
 
@@ -19,6 +19,11 @@ const RETENTION_CHOICES: [u16; 3] = [7, 14, 30];
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
     let preferences = app.core.preferences();
     let current = i18n::current();
+    let languages = [
+        (Language::System, tr::follow_system()),
+        (Language::Zh, tr::simplified_chinese()),
+        (Language::En, tr::english()),
+    ];
     let language = v_flex()
         .gap_2()
         .child(section_header(
@@ -27,29 +32,23 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             None,
             cx,
         ))
-        .child(h_flex().gap_2().flex_wrap().children([
-            language_button(
-                "settings-language-system",
-                tr::follow_system(),
-                Language::System,
-                preferences.language,
-                cx,
-            ),
-            language_button(
-                "settings-language-zh",
-                tr::simplified_chinese(),
-                Language::Zh,
-                preferences.language,
-                cx,
-            ),
-            language_button(
-                "settings-language-en",
-                tr::english(),
-                Language::En,
-                preferences.language,
-                cx,
-            ),
-        ]))
+        .child(choice_group(
+            "settings-language",
+            None,
+            &languages,
+            preferences.language,
+            move |app, choice, window, cx| {
+                app.save_preferences(
+                    Preferences {
+                        language: choice,
+                        ..app.core.preferences()
+                    },
+                    window,
+                    cx,
+                );
+            },
+            cx,
+        ))
         .child(hint(
             tr::active_language(match current {
                 i18n::Locale::En => tr::english(),
@@ -57,6 +56,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             }),
             cx,
         ));
+    let retention_options = RETENTION_CHOICES.map(|days| (days, tr::days(days)));
     let retention = v_flex()
         .gap_2()
         .child(section_header(
@@ -65,29 +65,23 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             None,
             cx,
         ))
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .children(RETENTION_CHOICES.into_iter().map(|days| {
-                    let active = preferences.retention_days == days;
-                    Button::new(("retention", days as usize))
-                        .small()
-                        .label(tr::days(days))
-                        .when(active, |button| button.primary())
-                        .when(!active, |button| button.outline())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.save_preferences(
-                                Preferences {
-                                    retention_days: days,
-                                    ..this.core.preferences()
-                                },
-                                window,
-                                cx,
-                            );
-                        }))
-                })),
-        )
+        .child(choice_group(
+            "settings-retention",
+            None,
+            &retention_options,
+            preferences.retention_days,
+            move |app, days, window, cx| {
+                app.save_preferences(
+                    Preferences {
+                        retention_days: days,
+                        ..app.core.preferences()
+                    },
+                    window,
+                    cx,
+                );
+            },
+            cx,
+        ))
         .child(hint(tr::days(preferences.retention_days), cx))
         .child(hint(tr::size_limit(), cx))
         .child(hint(tr::privacy(), cx));
@@ -136,28 +130,4 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                 .child(hint(location, cx)),
         )
         .child(retention)
-}
-
-fn language_button(
-    id: &'static str,
-    label: &'static str,
-    choice: Language,
-    selected: Language,
-    cx: &Context<ProxyFiterApp>,
-) -> Button {
-    Button::new(id)
-        .small()
-        .label(label)
-        .when(choice == selected, |button| button.primary())
-        .when(choice != selected, |button| button.outline())
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.save_preferences(
-                Preferences {
-                    language: choice,
-                    ..this.core.preferences()
-                },
-                window,
-                cx,
-            )
-        }))
 }

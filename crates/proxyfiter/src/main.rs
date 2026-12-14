@@ -70,7 +70,7 @@ fn run() -> Result<()> {
 
 #[cfg(feature = "desktop")]
 fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
-    use gpui_kit::component::theme::{ActiveTheme, Theme, ThemeMode};
+    use gpui_kit::component::theme::ActiveTheme;
     use gpui_kit::*;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -97,11 +97,16 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_kit::component::set_locale(crate::i18n::current().tag());
-            Theme::change(ThemeMode::Dark, None, cx);
+            let theme = boot
+                .as_ref()
+                .ok()
+                .map(|core| ui::initial_theme(core))
+                .unwrap_or_default();
+            ui::appearance::apply(theme, None, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -136,12 +141,16 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
                     })
                     .detach();
                     gpui_kit::open_window(options, cx, move |window, cx| {
+                        let dark = ui::appearance::apply(theme, Some(window), cx);
+                        ui::appearance::frame(window, dark);
                         window.set_window_title(title);
                         cx.new(|cx| ProxyFiterApp::new(core, window, cx))
                     })
                     .map(|_| ())
                 }
-                Err(message) => gpui_kit::open_window(options, cx, move |_, cx| {
+                Err(message) => gpui_kit::open_window(options, cx, move |window, cx| {
+                    let dark = ui::appearance::apply(theme, Some(window), cx);
+                    ui::appearance::frame(window, dark);
                     cx.new(|_| StartupError(message))
                 })
                 .map(|_| ()),

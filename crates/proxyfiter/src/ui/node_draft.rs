@@ -72,7 +72,7 @@ impl NodeDraft {
             rx_bytes: 0,
         });
         node.name = name;
-        node.host = host;
+        node.host = bare_host(&host).to_owned();
         node.port = port(&self.port.text(cx))?;
         node.protocol = self.protocol;
         node.supports_udp = self.protocol == ProxyProtocol::Socks5 && self.udp;
@@ -83,7 +83,15 @@ impl NodeDraft {
 
 // Keep profile and routing validation in core. Just identify common draft
 // errors here so neither a credential-shaped input nor an address is echoed.
+/// Accept the URI form `[::1]`; the engine expects the bare address.
+fn bare_host(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
 fn validate_fields(name: &str, host: &str, protocol: ProxyProtocol) -> anyhow::Result<()> {
+    let host = bare_host(host);
     anyhow::ensure!(
         !name.is_empty() && !name.chars().any(char::is_control),
         Problem::new(tr::name_error, "PF5001")
@@ -128,7 +136,7 @@ impl ProxyFiterApp {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_fields;
+    use super::{bare_host, validate_fields};
     use crate::i18n::{with_locale, Locale};
     use crate::problem::Problem;
     use proxyfiter_core::ProxyProtocol;
@@ -147,6 +155,11 @@ mod tests {
         }
         assert!(validate_fields("", "localhost", ProxyProtocol::Http).is_err());
         assert!(validate_fields("本地", "::1", ProxyProtocol::Socks5).is_ok());
+        assert!(validate_fields("本地", "[::1]", ProxyProtocol::Socks5).is_ok());
+        assert!(validate_fields("local", "[::1", ProxyProtocol::Socks5).is_err());
+        assert_eq!(bare_host("[::1]"), "::1");
+        assert_eq!(bare_host("::1"), "::1");
+        assert_eq!(bare_host("[::1"), "[::1");
         assert!(validate_fields("local", "localhost", ProxyProtocol::Http).is_ok());
     }
 }

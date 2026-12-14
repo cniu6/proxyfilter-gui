@@ -4,11 +4,12 @@
 use crate::i18n::rules::bar as tr;
 use crate::ui::mode_label;
 use crate::ui::shell::NavTab;
+use crate::ui::widgets::picker;
 use crate::ui::{components::engine_status_tag, Confirm, ProxyFiterApp};
 use gpui_kit::component::{
-    button::{Button, DropdownButton},
+    button::Button,
     h_flex,
-    menu::PopupMenuItem,
+    menu::{DropdownMenu, PopupMenuItem},
     theme::ActiveTheme,
     Disableable, IconName, Sizable,
 };
@@ -121,20 +122,14 @@ fn mode_groups(descriptors: &[EngineDescriptor]) -> (Vec<EngineMode>, Vec<Engine
     (real, reserved)
 }
 
-fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> DropdownButton {
+fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement {
     let active = app.core.config.read().active_engine;
     let (modes, reserved) = mode_groups(&app.descriptors);
     let entity = cx.entity().downgrade();
-    DropdownButton::new("quick-engine")
-        .button(
-            Button::new("quick-engine-button")
-                .small()
-                .outline()
-                .icon(IconName::Cpu)
-                .label(mode_label(active))
-                .tooltip(tr::switch_engine()),
-        )
-        .small()
+    picker::trigger("quick-engine-button", cx)
+        .icon(IconName::Cpu)
+        .label(mode_label(active))
+        .tooltip(tr::switch_engine())
         .dropdown_menu(move |menu, _window, _cx| {
             let mut menu = menu;
             for mode in &modes {

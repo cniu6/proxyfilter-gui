@@ -21,6 +21,7 @@ crate::i18n::catalog! {
     port = "Port", "端口";
     profile_placeholder = "Profile name", "档案名称";
     style_not_saved = "The layout changed but could not be saved. Check write access.", "已切换布局，但未能保存界面偏好。请检查写入权限。";
+    theme_not_saved = "The theme changed but could not be saved. Check write access.", "已切换主题，但未能保存界面偏好。请检查写入权限。";
     chip_domain = "D", "域";
     chip_suffix = "S", "缀";
     chip_keyword = "K", "键";

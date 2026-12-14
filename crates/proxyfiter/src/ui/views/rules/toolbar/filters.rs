@@ -16,7 +16,7 @@ pub(super) fn row(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
             .gap_1()
             .flex_wrap()
             .children(FILTERS.into_iter().enumerate().map(|(i, (filter, label))| {
-                choice(("filter-rule", i), label(), app.rule_filter == filter).on_click(
+                choice(("filter-rule", i), label(), app.rule_filter == filter, cx).on_click(
                     cx.listener(move |this, _, _, cx| {
                         if this.rule_filter != filter {
                             this.rule_filter = filter;
@@ -37,7 +37,7 @@ pub(super) fn row(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         .items_center()
         .gap_1()
         .children(protos.into_iter().enumerate().map(|(i, (proto, label))| {
-            choice(("filter-proto", i), label, screen.proto == proto).on_click(cx.listener(
+            choice(("filter-proto", i), label, screen.proto == proto, cx).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.rule_screen.proto = proto;
                     this.rule_page = 0;

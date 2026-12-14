@@ -3,13 +3,12 @@
 use crate::i18n::rules::bar as tr;
 use crate::ui::shell::NavTab;
 use crate::ui::views::profiles::{ops, FormKind};
-use crate::ui::{components::hint, ProxyFiterApp};
+use crate::ui::{components::hint, widgets::picker, ProxyFiterApp};
 use gpui_kit::component::{
-    button::{Button, DropdownButton},
     h_flex,
-    menu::PopupMenuItem,
+    menu::{DropdownMenu, PopupMenuItem},
     theme::ActiveTheme,
-    IconName, Sizable,
+    IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -53,7 +52,7 @@ fn profile_entry(info: &ProfileInfo, active_id: Option<&str>) -> ProfileEntry {
     }
 }
 
-fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> DropdownButton {
+fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement {
     let active_id = app.profiles_cache.active();
     let entries: Vec<ProfileEntry> = app
         .profiles_cache
@@ -70,16 +69,10 @@ fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> DropdownButton {
         .map(|e| e.label.clone())
         .unwrap_or_else(|| tr::unarchived().to_owned());
     let entity = cx.entity().downgrade();
-    DropdownButton::new("quick-profile")
-        .button(
-            Button::new("quick-profile-button")
-                .small()
-                .outline()
-                .icon(IconName::FileText)
-                .label(button_label)
-                .tooltip(tr::profile_switch_hint()),
-        )
-        .small()
+    picker::trigger("quick-profile-button", cx)
+        .icon(IconName::FileText)
+        .label(button_label)
+        .tooltip(tr::profile_switch_hint())
         .dropdown_menu(move |menu, _window, _cx| {
             let mut menu = menu;
             if entries.is_empty() {

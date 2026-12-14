@@ -2,10 +2,12 @@
 use super::{components::hint, gate::Edit};
 use crate::{i18n::common, problem::Problem};
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
+    button::{Toggle, ToggleVariants},
     input::{Input, InputEvent, InputState},
+    theme::ActiveTheme,
     v_flex, Sizable,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::{
     cell::{Cell, OnceCell},
@@ -108,18 +110,29 @@ impl Field {
     }
 }
 
-/// The selected option has a filled background in both color schemes.
+/// One standalone choice chip (a filter chip, a protocol chip, a placement
+/// option). It shares the segmented track's radius, height and checked fill,
+/// so a chip row and a segmented row read as one control family. The border
+/// is the shared stroke, not the kit's darker input colour, which made chips
+/// look like text fields.
 pub(super) fn choice(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     active: bool,
-) -> Button {
-    let button = Button::new(id).small().label(label);
-    if active {
-        button.primary()
-    } else {
-        button.outline()
-    }
+    cx: &App,
+) -> Toggle {
+    let label: SharedString = label.into();
+    let theme = cx.theme();
+    Toggle::new(id)
+        .small()
+        .outline()
+        .label(label.clone())
+        .tooltip(label)
+        .checked(active)
+        .when(active, |chip| {
+            chip.bg(crate::ui::palette::checked(cx))
+                .text_color(theme.foreground)
+        })
 }
 
 pub(super) fn port(value: &str) -> anyhow::Result<u16> {

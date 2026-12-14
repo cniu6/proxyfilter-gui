@@ -1,29 +1,20 @@
 //! 「模板 ▾」 dropdown for the rules toolbar.
 use super::super::templates;
 use crate::i18n::rules::templates as tr;
+use crate::ui::widgets::picker;
 use crate::ui::ProxyFiterApp;
-use gpui_kit::component::{
-    button::{Button, DropdownButton},
-    menu::PopupMenuItem,
-    Sizable,
-};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::*;
 
 /// 「模板 ▾」: each entry only opens a pre-filled draft at the top of the
 /// rule list. With an unfinished draft every entry stays disabled.
-pub(super) fn menu(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> DropdownButton {
+pub(super) fn menu(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement {
     let has_draft = app.rule.is_some();
     let items = templates::menu(app);
     let entity = cx.entity().downgrade();
-    DropdownButton::new("rule-templates")
-        .button(
-            Button::new("rule-templates-button")
-                .small()
-                .outline()
-                .label(tr::template())
-                .tooltip(tr::template_menu_hint()),
-        )
-        .small()
+    picker::trigger("rule-templates-button", cx)
+        .label(tr::template())
+        .tooltip(tr::template_menu_hint())
         .dropdown_menu(move |menu, _window, _cx| {
             let mut menu = menu;
             if has_draft {

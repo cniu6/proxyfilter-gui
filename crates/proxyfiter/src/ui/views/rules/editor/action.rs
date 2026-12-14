@@ -45,7 +45,7 @@ fn protocol_row(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
         .child(hint(tr::protocol(), cx));
     for (i, (protocol, label)) in options.into_iter().enumerate() {
         row = row.child(
-            choice(("rule-proto", i), label, draft.protocol == protocol).on_click(cx.listener(
+            choice(("rule-proto", i), label, draft.protocol == protocol, cx).on_click(cx.listener(
                 move |this, _, _, cx| {
                     if let Some(d) = &mut this.rule {
                         d.protocol = protocol;
@@ -68,6 +68,7 @@ fn protocol_row(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
             "rule-proto-legacy",
             tr::keep_original(draft.protocol.label()),
             true,
+            cx,
         ));
     }
     row
@@ -81,7 +82,7 @@ fn kind_row(side: Side, selected: ActionPick, cx: &Context<ProxyFiterApp>) -> Di
         },
         &kinds(),
         selected,
-        move |this, kind| {
+        move |this, kind, _, _| {
             if let Some(draft) = this.rule.as_mut() {
                 match side {
                     Side::Tcp => draft.action.kind = kind,

@@ -50,7 +50,7 @@ crate::i18n::catalog! {
     reserved_one = "Not enabled: tray, system service, cross-user takeover, strict TUN routing, config encryption and HTTP compatibility.", "尚未启用：托盘、系统服务、跨用户接管、TUN 严格路由、配置加密及 HTTP 兼容选项。";
     reserved_two = "DNS takeover, FakeIP, bootstrap resolution and process exemptions are reserved configuration only.", "DNS 接管、FakeIP、引导解析和进程名豁免也仅为预留配置。";
     saved = "Advanced settings saved", "已保存高级设置";
-    choice(label, name) = "{label}: {name}", "{label}：{name}";
-    selected(label, name) = "{label}: {name}, selected", "{label}：{name}，已选";
+
+
     updated = "Mixed policy updated", "已更新 Mixed 策略";
 }

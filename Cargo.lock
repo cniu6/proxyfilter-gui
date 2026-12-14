@@ -5153,6 +5153,7 @@ dependencies = [
  "proc-macro2",
  "proxyfiter-core",
  "proxyfiter-engine",
+ "raw-window-handle",
  "syn 2.0.119",
  "sys-locale",
  "tempfile",

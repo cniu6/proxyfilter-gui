@@ -32,7 +32,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
                 .gap_2()
                 .flex_wrap()
                 .children(FORMATS.iter().enumerate().map(|(i, (f, label))| {
-                    choice(("format", i), *label, fmt == *f).on_click(cx.listener(
+                    choice(("format", i), *label, fmt == *f, cx).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if this.allows(frame) {
                                 this.export_format = *f;

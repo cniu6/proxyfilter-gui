@@ -2,6 +2,7 @@ use crate::i18n::shell as tr;
 use crate::ui::tokens::{
     BODY, CAPTION, CARD_RADIUS, COMPACT_METRIC_SIZE, METRIC_SIZE, ROW_RADIUS, SUBCARD_RADIUS,
 };
+use crate::ui::{widgets::segmented::segmented, ProxyFiterApp};
 use gpui_kit::component::{
     h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, IconName, Sizable, StyledExt,
 };
@@ -208,6 +209,29 @@ pub fn mono_box(lines: Vec<String>, empty_hint: &str, cx: &App) -> Div {
         );
     }
     box_div
+}
+
+/// A labelled segmented choice row. Every page uses this so the control,
+/// height, radius and selected state stay identical.
+pub fn choice_group<T, L>(
+    id: &'static str,
+    label: Option<SharedString>,
+    options: &[(T, L)],
+    selected: T,
+    on_select: impl Fn(&mut ProxyFiterApp, T, &mut Window, &mut Context<ProxyFiterApp>)
+        + Clone
+        + 'static,
+    cx: &Context<ProxyFiterApp>,
+) -> Div
+where
+    T: Copy + PartialEq + 'static,
+    L: Into<SharedString> + Clone + 'static,
+{
+    let mut column = v_flex().min_w_0().gap_1();
+    if let Some(label) = label {
+        column = column.child(div().text_xs().font_semibold().child(label));
+    }
+    column.child(segmented(id, options, selected, on_select, cx))
 }
 
 /// Quiet secondary text for empty states, descriptions and supporting values.
