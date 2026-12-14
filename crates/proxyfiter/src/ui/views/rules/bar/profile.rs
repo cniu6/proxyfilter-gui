@@ -1,0 +1,197 @@
+//! Profile group of the quick bar: reads the shared `ProfilesCache`, routes
+//! switches through `profiles::ops` and opens the shared save-as name form.
+use crate::i18n::rules::bar as tr;
+use crate::ui::shell::NavTab;
+use crate::ui::views::profiles::{ops, FormKind};
+use crate::ui::{components::hint, ProxyFiterApp};
+use gpui_kit::component::{
+    button::{Button, DropdownButton},
+    h_flex,
+    menu::PopupMenuItem,
+    theme::ActiveTheme,
+    IconName, Sizable,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use proxyfiter_core::profiles::ProfileInfo;
+
+pub(super) fn group(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
+    let unarchived = app.profiles_cache.list().is_some() && app.profiles_cache.active().is_none();
+    h_flex()
+        .items_center()
+        .gap_1()
+        .child(picker(app, cx))
+        .when(unarchived, |group| {
+            group.child(
+                hint(tr::never_saved(), cx)
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground),
+            )
+        })
+}
+
+/// One menu-ready profile row; error entries stay visible but disabled.
+struct ProfileEntry {
+    id: String,
+    label: String,
+    active: bool,
+    disabled_reason: Option<String>,
+}
+
+/// Menu row state for one `ProfileInfo`: corrupt files keep their id and
+/// reason visible, the synthetic overflow row (empty id) is never pickable.
+fn profile_entry(info: &ProfileInfo, active_id: Option<&str>) -> ProfileEntry {
+    ProfileEntry {
+        id: info.id.clone(),
+        label: profile_label(info),
+        active: !info.id.is_empty() && active_id == Some(info.id.as_str()),
+        disabled_reason: info.error.clone().or_else(|| {
+            info.id
+                .is_empty()
+                .then(|| tr::profile_list_long().to_owned())
+        }),
+    }
+}
+
+fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> DropdownButton {
+    let active_id = app.profiles_cache.active();
+    let entries: Vec<ProfileEntry> = app
+        .profiles_cache
+        .list()
+        .map(|list| {
+            list.iter()
+                .map(|info| profile_entry(info, active_id))
+                .collect()
+        })
+        .unwrap_or_default();
+    let button_label = entries
+        .iter()
+        .find(|e| e.active)
+        .map(|e| e.label.clone())
+        .unwrap_or_else(|| tr::unarchived().to_owned());
+    let entity = cx.entity().downgrade();
+    DropdownButton::new("quick-profile")
+        .button(
+            Button::new("quick-profile-button")
+                .small()
+                .outline()
+                .icon(IconName::FileText)
+                .label(button_label)
+                .tooltip(tr::profile_switch_hint()),
+        )
+        .small()
+        .dropdown_menu(move |menu, _window, _cx| {
+            let mut menu = menu;
+            if entries.is_empty() {
+                return menu.item(PopupMenuItem::new(tr::no_profiles()).disabled(true));
+            }
+            for entry in entries.iter() {
+                menu = menu.item(match &entry.disabled_reason {
+                    Some(reason) => {
+                        PopupMenuItem::new(tr::profile_reason(&entry.label, reason)).disabled(true)
+                    }
+                    None => {
+                        let id = entry.id.clone();
+                        let app = entity.clone();
+                        PopupMenuItem::new(entry.label.clone())
+                            .checked(entry.active)
+                            .on_click(move |_, _, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    ops::switch_profile(this, &id, cx);
+                                });
+                            })
+                    }
+                });
+            }
+            menu.item(PopupMenuItem::new(tr::save_as_profile()).on_click({
+                let app = entity.clone();
+                move |_, window, cx| {
+                    let _ = app.update(cx, |this, cx| {
+                        if this.rule.is_some()
+                            || this.node.is_some()
+                            || this.pending_import.is_some()
+                        {
+                            this.message(tr::profile_save_hint());
+                        } else {
+                            ops::open_form(this, FormKind::SaveCurrent, "", window, cx);
+                        }
+                        cx.notify();
+                    });
+                }
+            }))
+            .item(PopupMenuItem::separator())
+            .item(
+                PopupMenuItem::new(tr::manage_profiles())
+                    .icon(IconName::Settings)
+                    .on_click({
+                        let app = entity.clone();
+                        move |_, _, cx| {
+                            let _ = app.update(cx, |this, cx| {
+                                this.navigate(NavTab::Profiles);
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+        })
+}
+
+fn profile_label(info: &ProfileInfo) -> String {
+    if !info.name.is_empty() {
+        info.name.clone()
+    } else if !info.id.is_empty() {
+        info.id.clone()
+    } else {
+        tr::profile_list_long_short().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{profile_entry, profile_label};
+    use proxyfiter_core::profiles::ProfileInfo;
+
+    fn info(id: &str, name: &str, error: Option<&str>) -> ProfileInfo {
+        ProfileInfo {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            summary: None,
+            modified_ms: None,
+            error: error.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn error_and_overflow_entries_stay_visible_but_disabled() {
+        let corrupt = info("p1", "", Some("校验失败"));
+        let entry = profile_entry(&corrupt, None);
+        assert_eq!(entry.label, "p1");
+        assert_eq!(entry.disabled_reason.as_deref(), Some("校验失败"));
+        assert!(!entry.active);
+
+        // The synthetic trailing row carries an empty id and no error text.
+        let overflow = info("", "", None);
+        let entry = profile_entry(&overflow, None);
+        assert_eq!(entry.label, "（列表过长）");
+        assert!(entry.disabled_reason.is_some());
+        assert!(!entry.active);
+    }
+
+    #[test]
+    fn active_marks_only_the_matching_nonempty_id() {
+        let good = info("p2", "家宽", None);
+        let entry = profile_entry(&good, Some("p2"));
+        assert!(entry.active);
+        assert!(entry.disabled_reason.is_none());
+        assert!(!profile_entry(&good, Some("other")).active);
+        // An empty id can never be the active profile.
+        assert!(!profile_entry(&info("", "", None), Some("")).active);
+    }
+
+    #[test]
+    fn label_prefers_name_then_id() {
+        assert_eq!(profile_label(&info("p", "名字", None)), "名字");
+        assert_eq!(profile_label(&info("p", "", None)), "p");
+        assert_eq!(profile_label(&info("", "", None)), "（列表过长）");
+    }
+}

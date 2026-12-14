@@ -1,3 +1,4 @@
+pub mod connections;
 pub mod direct_nic;
 pub mod hook;
 pub mod loop_guard;
@@ -19,13 +20,17 @@ use proxyfiter_core::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+pub use connections::{
+    list_system_connections, ConnectionTable, SocketState, SystemConnection, MAX_CONNECTIONS,
+};
 pub use loop_guard::{LoopCheckDecision, LoopGuard, OutboundFiveTuple};
 pub use nic::{
     bind_tcp_interface, bind_udp_interface, list_system_interfaces, try_list_system_interfaces,
 };
 pub use platform::{current_platform, PlatformCapabilities, PlatformHooks, PlatformState};
 pub use process::{
-    current_process_rss_kb, list_running_processes, lookup_tcp_peer, RunningProcessInfo,
+    current_process_rss_kb, known_proxy_cores, list_running_processes, lookup_tcp_peer,
+    RunningProcessInfo,
 };
 pub use registry::{EngineDescriptor, EngineRegistry};
 

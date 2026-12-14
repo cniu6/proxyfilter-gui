@@ -169,6 +169,13 @@ impl Lifecycle {
             return Err(error);
         }
         let version = candidate.rules.version();
+        // Snapshot the write-through payload before `cfg` moves into the guard.
+        // The profile file mirrors the committed routing, so it is built from
+        // the same `cfg` that is about to be published.
+        let write_through = cfg
+            .active_profile
+            .clone()
+            .map(|id| (id.clone(), cfg.routing_profile(&id)));
         let mut committed = self.config.0.write();
         self.probes.retain(&unchanged);
         self.rule_engine.0.store(candidate);
@@ -177,6 +184,21 @@ impl Lifecycle {
         *self.engine_error.write() = None;
         // Readers pair this revision with the profile under the same write guard.
         self.revision.fetch_add(1, Ordering::Release);
+        drop(committed);
+        // Mirror the committed routing into the active profile file only after
+        // the config lock is released. A sync failure must not rewrite a
+        // commit that already succeeded; it surfaces via `diagnostic` instead.
+        match &write_through {
+            Some((id, routing)) => {
+                if self.profiles.sync(id, routing).is_err() {
+                    self.journal.record(notices::PROFILE_SYNC.code());
+                    *self.profile_sync_error.write() = Some(notices::PROFILE_SYNC);
+                } else {
+                    *self.profile_sync_error.write() = None;
+                }
+            }
+            None => *self.profile_sync_error.write() = None,
+        }
         Ok(version)
     }
 

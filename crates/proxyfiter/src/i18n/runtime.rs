@@ -29,6 +29,12 @@ crate::i18n::catalog! {
     ledger_job = "The usage writer stopped unexpectedly.", "用量写入线程异常停止。";
     listener_stopped = "The listener stopped unexpectedly.", "监听意外停止。";
     signal_error = "Cannot wait for the shutdown signal.", "等待关闭信号失败。";
+    profile_sync = "Changes are active, but the saved profile is out of sync. Check write access.", "配置已生效，但档案同步失败。请检查写入权限。";
+    profile_active = "Switch to another profile before deleting the active one.", "无法删除当前使用的档案，请先切换到其他档案。";
+    profile_backup = "Could not save the current profile. The switch was canceled.", "无法保存当前档案，已取消切换。";
+    profile_limit = "The profile limit prevents a backup. Remove an unused profile first.", "档案数量已达上限，无法创建切换前备份。请先清理不用的档案。";
+    profile_cleanup = "Saving failed and the unused profile could not be removed. Check write access.", "保存失败，未能清理多余档案。请检查写入权限。";
+    backup_name(stamp) = "Backup before switch {stamp}", "切换前备份 {stamp}";
     prefs_warning = "Preferences could not be read. Using a backup or defaults.", "偏好设置读取异常，已使用备份或默认值。";
     prefs_save = "Cannot save preferences. Check the file version, write access and retention period (1–90 days).", "偏好设置保存失败，请检查文件版本、写权限和保留天数（1 至 90 天）。";
     prefs_cleanup = "Preferences saved, but expired logs could not be removed.", "偏好设置已保存，但过期日志清理失败。";

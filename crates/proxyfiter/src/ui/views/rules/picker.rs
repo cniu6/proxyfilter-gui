@@ -1,28 +1,50 @@
 //! One explicit read at a time. A hidden picker holds no process metadata.
 pub(super) const MAX_CHOICES: usize = 2048;
 
+/// One selectable process before same-name aggregation. `proxy_core` is a
+/// display hint only; it never authorizes or blocks traffic by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ProcItem {
+    pub name: String,
+    pub pid: u32,
+    pub proxy_core: bool,
+}
+
+/// Literal basenames only: no separators, wildcards, control characters or
+/// untrimmed edges, so a picked name round-trips through the `;` codec.
+pub(super) fn usable_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.trim() == name
+        && !name.contains([';', '*', '?', '/', '\\', '\u{fffd}'])
+        && !name.chars().any(char::is_control)
+}
+
 #[derive(Default)]
 pub(super) struct Batch {
-    pub items: Vec<(String, u32)>,
+    pub items: Vec<ProcItem>,
     pub omitted: usize,
 }
 
 impl Batch {
     /// Only keep literal basenames. A separator or wildcard must not secretly
     /// create several matches when a new draft is read back as selectors.
+    #[cfg(test)]
     pub(super) fn collect(items: impl Iterator<Item = (String, u32)>) -> Self {
+        Self::collect_flagged(items.map(|(name, pid)| (name, pid, false)))
+    }
+
+    /// Same filter rules; the flag comes from the engine's core hints.
+    pub(super) fn collect_flagged(items: impl Iterator<Item = (String, u32, bool)>) -> Self {
         let mut result = Self::default();
-        for (name, pid) in items {
-            if result.items.len() >= MAX_CHOICES
-                || pid == 0
-                || name.is_empty()
-                || name.trim() != name
-                || name.contains([';', '*', '?', '/', '\\', '\u{fffd}'])
-                || name.chars().any(char::is_control)
-            {
+        for (name, pid, proxy_core) in items {
+            if result.items.len() >= MAX_CHOICES || pid == 0 || !usable_name(&name) {
                 result.omitted += 1;
             } else {
-                result.items.push((name, pid));
+                result.items.push(ProcItem {
+                    name,
+                    pid,
+                    proxy_core,
+                });
             }
         }
         result
@@ -35,6 +57,8 @@ pub(super) struct Picker {
     worker: Option<u64>,
     pub batch: Option<Batch>,
     pub page: usize,
+    /// Names ticked in the editor panel; appended to the apps field on demand.
+    pub checked: Vec<String>,
 }
 
 impl Picker {
@@ -61,20 +85,22 @@ impl Picker {
         self.generation = self.generation.wrapping_add(1);
         self.page = 0;
         self.batch = None;
+        self.checked.clear();
     }
 
-    pub(super) fn finish(&mut self, request: u64, on_list: bool, result: Batch) -> bool {
+    pub(super) fn finish(&mut self, request: u64, relevant: bool, result: Batch) -> bool {
         if self.worker != Some(request) {
             return false;
         }
         self.worker = None;
-        if !on_list || self.generation != request {
+        if !relevant || self.generation != request {
             return false;
         }
         self.batch = Some(result);
         true
     }
 
+    #[cfg(test)]
     pub(super) fn selected(&self, generation: u64, index: usize) -> Option<String> {
         if generation != self.generation {
             return None;
@@ -83,7 +109,7 @@ impl Picker {
             .as_ref()?
             .items
             .get(index)
-            .map(|(name, _)| name.clone())
+            .map(|item| item.name.clone())
     }
 }
 
@@ -137,7 +163,10 @@ mod tests {
             .map(|value| (value.to_string(), 1)),
         );
         assert_eq!(batch.omitted, 7);
-        assert_eq!(batch.items, [("demo.exe".into(), 1)]);
+        assert_eq!(batch.items.len(), 1);
+        assert_eq!(batch.items[0].name, "demo.exe");
+        assert_eq!(batch.items[0].pid, 1);
+        assert!(!batch.items[0].proxy_core);
         let mut picker = Picker::default();
         let request = picker.begin().unwrap();
         assert!(picker.finish(request, true, batch));

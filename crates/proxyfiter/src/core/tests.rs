@@ -3,6 +3,7 @@ mod commands;
 mod pac;
 mod preferences;
 mod probes;
+mod profiles;
 mod rollback;
 
 use super::*;

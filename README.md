@@ -43,5 +43,5 @@ cargo run --locked -p proxyfiter-core --example rule_preview
 
 - [文档索引](docs/INDEX.md) · [需求与分工](docs/REQUIREMENTS.md) · [第二阶段执行计划与桌面改版](docs/NEXT_PHASE_PLAN.md)
 - [界面语言、错误码与本地诊断](docs/LOCALIZATION_AND_DIAGNOSTICS.md) · [R12/R13 实窗验收记录](docs/R12_WINDOW_ACCEPTANCE.md)
-- [引擎与规则](docs/ENGINES_AND_ROUTING.md) · [防护与 DNS 排查](docs/ADVANCED_PROTECTION.md) · [代理工具资料与用户反馈](docs/REFERENCES.md)
+- [引擎与规则](docs/ENGINES_AND_ROUTING.md) · [规则页与配置档案](docs/RULES_PAGE.md) · [防护与 DNS 排查](docs/ADVANCED_PROTECTION.md) · [代理工具资料与用户反馈](docs/REFERENCES.md)
 - [单进程架构](docs/ARCHITECTURE.md) · [开发规范](CLAUDE.md) · [界面复用](docs/UI_DESIGN_SYSTEM.md) · [测试与性能目标](docs/TESTING.md)

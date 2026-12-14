@@ -272,9 +272,10 @@ impl Route {
         record.action_label = outcome.action.summary();
         record.nic_name = match &outcome.action {
             RuleAction::DirectNic(id) => id.clone(),
-            _ => node
-                .as_ref()
-                .and_then(|node| node.bind_nic_id.clone())
+            _ => outcome
+                .via_nic
+                .clone()
+                .or_else(|| node.as_ref().and_then(|node| node.bind_nic_id.clone()))
                 .unwrap_or_default(),
         };
         Some(Self {

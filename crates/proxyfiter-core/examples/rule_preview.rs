@@ -24,6 +24,9 @@ fn fixture() -> RuleEngine {
         preferred_engine: None,
         action: RuleAction::Block,
         anti_cheat_safe: false,
+        via_nic: None,
+        udp_action: None,
+        match_any_host: false,
         hit_count: 0,
     };
     RuleEngine::new(vec![rule], vec![], RuleAction::Direct)

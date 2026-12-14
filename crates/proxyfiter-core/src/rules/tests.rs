@@ -26,6 +26,9 @@ fn rule(id: &str) -> RoutingRule {
         preferred_engine: None,
         action: RuleAction::Block,
         anti_cheat_safe: false,
+        via_nic: None,
+        udp_action: None,
+        match_any_host: false,
         hit_count: 0,
     }
 }

@@ -1,7 +1,8 @@
 use super::{FlowQuery, RoutingRule, TransportProtocol};
 use crate::issue::Issue;
 use anyhow::{ensure, Context, Result};
-use ipnet::IpNet;
+use ipnet::{IpNet, Ipv4Subnets, Ipv6Subnets};
+use std::net::{IpAddr, Ipv4Addr};
 use std::ops::RangeInclusive;
 
 fn port(text: &str) -> Result<u16> {
@@ -117,6 +118,119 @@ fn glob(mut pattern: &str, mut value: &str) -> bool {
     pattern.trim_start_matches('*').is_empty()
 }
 
+/// One address selector may expand to at most this many prefixes.
+const MAX_ENTRY_NETS: usize = 512;
+/// All address selectors of one rule share this prefix budget.
+const MAX_RULE_NETS: usize = 4096;
+
+fn invalid_address() -> anyhow::Error {
+    Issue::Network.into()
+}
+
+fn single_net(ip: IpAddr) -> Result<Vec<IpNet>> {
+    let prefix = if ip.is_ipv4() { 32 } else { 128 };
+    IpNet::new(ip, prefix)
+        .map(|net| vec![net])
+        .map_err(|_| invalid_address())
+}
+
+/// Expand `start..=end` into the fewest covering prefixes, bounded per entry.
+fn address_range(start: IpAddr, end: IpAddr) -> Result<Vec<IpNet>> {
+    match (start, end) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => {
+            ensure!(a <= b, Issue::NetworkRange);
+            if a == b {
+                return single_net(IpAddr::V4(a));
+            }
+            let nets: Vec<IpNet> = Ipv4Subnets::new(a, b, 0)
+                .map(IpNet::V4)
+                .take(MAX_ENTRY_NETS + 1)
+                .collect();
+            ensure!(nets.len() <= MAX_ENTRY_NETS, Issue::NetworkRange);
+            Ok(nets)
+        }
+        (IpAddr::V6(a), IpAddr::V6(b)) => {
+            ensure!(a <= b, Issue::NetworkRange);
+            if a == b {
+                return single_net(IpAddr::V6(a));
+            }
+            let nets: Vec<IpNet> = Ipv6Subnets::new(a, b, 0)
+                .map(IpNet::V6)
+                .take(MAX_ENTRY_NETS + 1)
+                .collect();
+            ensure!(nets.len() <= MAX_ENTRY_NETS, Issue::NetworkRange);
+            Ok(nets)
+        }
+        _ => Err(invalid_address()),
+    }
+}
+
+/// `192.168.*.*` style IPv4 selectors: exactly four octets where `*` only
+/// appears as a trailing run of whole octets, with at least one wildcard.
+fn wildcard_nets(text: &str) -> Result<Vec<IpNet>> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() != 4 || !parts.contains(&"*") {
+        return Err(invalid_address());
+    }
+    let mut lo = String::with_capacity(15);
+    let mut hi = String::with_capacity(15);
+    let mut wildcard = false;
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            lo.push('.');
+            hi.push('.');
+        }
+        if *part == "*" {
+            wildcard = true;
+            lo.push('0');
+            hi.push_str("255");
+        } else {
+            if wildcard {
+                return Err(invalid_address());
+            }
+            lo.push_str(part);
+            hi.push_str(part);
+        }
+    }
+    // Parsing the assembled addresses rejects malformed octets for free.
+    let start = lo.parse::<Ipv4Addr>().map_err(|_| invalid_address())?;
+    let end = hi.parse::<Ipv4Addr>().map_err(|_| invalid_address())?;
+    address_range(IpAddr::V4(start), IpAddr::V4(end))
+}
+
+/// Expand one `cidrs` entry: strict CIDR, single IP, `a-b` range or trailing
+/// IPv4 `*` octets. The stored text stays verbatim; expansion happens here only.
+fn address_nets(entry: &str) -> Result<Vec<IpNet>> {
+    let text = entry.trim();
+    if text.is_empty() {
+        return Err(invalid_address());
+    }
+    if text.contains('/') {
+        return text
+            .parse::<IpNet>()
+            .map(|net| vec![net])
+            .map_err(|_| invalid_address());
+    }
+    if let Some((start, end)) = text.split_once('-') {
+        let start = start
+            .trim()
+            .parse::<IpAddr>()
+            .map_err(|_| invalid_address())?;
+        let end = end
+            .trim()
+            .parse::<IpAddr>()
+            .map_err(|_| invalid_address())?;
+        return address_range(start, end);
+    }
+    if let Ok(ip) = text.parse::<IpAddr>() {
+        return single_net(ip);
+    }
+    if text.contains('*') {
+        return wildcard_nets(text);
+    }
+    Err(invalid_address())
+}
+
 pub(super) struct Normalized {
     pub name: String,
     pub path: String,
@@ -158,6 +272,7 @@ pub(super) struct Filters {
     domains: Vec<Domain>,
     networks: Vec<IpNet>,
     ports: Vec<RangeInclusive<u16>>,
+    any_host: bool,
 }
 
 impl Filters {
@@ -185,18 +300,22 @@ impl Filters {
             .iter()
             .map(|d| Domain::parse(d))
             .collect::<Result<_>>()?;
-        let networks = rule
-            .cidrs
-            .iter()
-            .map(|c| c.trim().parse::<IpNet>())
-            .collect::<Result<_, _>>()
-            .context(Issue::Network)?;
+        let mut networks = Vec::new();
+        for entry in &rule.cidrs {
+            let expanded = address_nets(entry)?;
+            ensure!(
+                networks.len() + expanded.len() <= MAX_RULE_NETS,
+                Issue::NetworkRange
+            );
+            networks.extend(expanded);
+        }
         Ok(Self {
             processes,
             has_glob,
             domains,
             networks,
             ports,
+            any_host: rule.match_any_host,
         })
     }
 
@@ -226,19 +345,24 @@ impl Filters {
         {
             return false;
         }
-        if !self.domains.is_empty()
-            && !norm
-                .domain
+        let domain_match = || {
+            norm.domain
                 .as_deref()
                 .is_some_and(|host| self.domains.iter().any(|m| m.matches(host)))
-        {
-            return false;
-        }
-        self.networks.is_empty()
-            || query.dst_ip.is_some_and(|ip| {
+        };
+        let ip_match = || {
+            query.dst_ip.is_some_and(|ip| {
                 self.networks
                     .iter()
                     .any(|net| net.contains(&ip) || net.contains(&ip.to_canonical()))
             })
+        };
+        if self.any_host && !self.domains.is_empty() && !self.networks.is_empty() {
+            return domain_match() || ip_match();
+        }
+        if !self.domains.is_empty() && !domain_match() {
+            return false;
+        }
+        self.networks.is_empty() || ip_match()
     }
 }

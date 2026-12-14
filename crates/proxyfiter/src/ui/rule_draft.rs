@@ -1,129 +1,24 @@
 //! Draft conversion. Preparation never touches the published policy or the disk.
+mod action;
+mod build;
+mod draft;
+mod hosts;
+mod seed;
+mod terms;
 mod validation;
 
-use super::{
-    fields::{fresh_id, Field},
-    NavTab, ProxyFiterApp,
-};
+use super::{NavTab, ProxyFiterApp};
 use crate::i18n::rule_editor as tr;
+pub(super) use action::{default_udp_kind, udp_node_ok, ActionPick};
+pub(super) use draft::{ActionDraft, PlaceChoice, RuleDraft};
 use gpui_kit::*;
-use proxyfiter_core::{AppConfig, RoutingRule, RuleAction, TransportProtocol};
-pub(super) use validation::Slot;
-use validation::{Issue, Values};
-
-pub(super) struct RuleDraft {
-    original: Option<RoutingRule>,
-    issue: Option<Issue>,
-    pub is_default: bool,
-    pub name: Field,
-    pub priority: Field,
-    pub processes: Field,
-    pub domains: Field,
-    pub cidrs: Field,
-    pub ports: Field,
-    pub protocol: TransportProtocol,
-    pub action: RuleAction,
-    pub targets_page: usize,
-}
-
-impl RuleDraft {
-    pub(super) fn original_id(&self) -> Option<&str> {
-        self.original.as_ref().map(|rule| rule.id.as_str())
-    }
-
-    pub(super) fn issue_at(&self, slot: Slot) -> Option<String> {
-        self.issue
-            .as_ref()
-            .filter(|issue| issue.slot == slot)
-            .map(|issue| issue.display())
-    }
-
-    pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
-        self.name.refresh(window, cx);
-        self.priority.refresh(window, cx);
-        self.processes.refresh(window, cx);
-        self.domains.refresh(window, cx);
-        self.cidrs.refresh(window, cx);
-        self.ports.refresh(window, cx);
-    }
-
-    fn build(
-        original: Option<RoutingRule>,
-        process: String,
-        action: RuleAction,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        let rule = original.as_ref();
-        let mut field = |s, hint: fn() -> &'static str| Field::new(s, hint, window, cx);
-        Self {
-            name: field(
-                rule.map(|r| r.name.clone())
-                    .unwrap_or_else(|| process.clone()),
-                tr::name_placeholder,
-            ),
-            priority: field(
-                rule.map_or(100, |r| r.priority).to_string(),
-                tr::priority_placeholder,
-            ),
-            processes: field(
-                rule.map(|r| r.processes.join("; ")).unwrap_or(process),
-                tr::processes_placeholder,
-            ),
-            domains: field(
-                rule.map(|r| r.domains.join("; ")).unwrap_or_default(),
-                tr::domains_placeholder,
-            ),
-            cidrs: field(
-                rule.map(|r| r.cidrs.join("; ")).unwrap_or_default(),
-                tr::cidrs_placeholder,
-            ),
-            ports: field(
-                rule.map(|r| r.ports.join("; ")).unwrap_or_default(),
-                tr::ports_placeholder,
-            ),
-            protocol: rule.map_or(TransportProtocol::Any, |r| r.protocol),
-            original,
-            action,
-            is_default: false,
-            targets_page: 0,
-            issue: None,
-        }
-    }
-
-    fn prepare(&self, cfg: &mut AppConfig, cx: &App) -> Result<(), Issue> {
-        if self.is_default {
-            validation::action(&self.action, &cfg.proxies)?;
-            cfg.default_action.clone_from(&self.action);
-            return Ok(());
-        }
-        let values = Values {
-            name: self.name.text(cx),
-            priority: self.priority.text(cx),
-            processes: self.processes.text(cx),
-            domains: self.domains.text(cx),
-            cidrs: self.cidrs.text(cx),
-            ports: self.ports.text(cx),
-        };
-        let mut rule = self
-            .original
-            .clone()
-            .unwrap_or_else(|| validation::blank(fresh_id("rule")));
-        rule.protocol = self.protocol;
-        rule.action.clone_from(&self.action);
-        let rule = values.apply(rule)?;
-        validation::action(&rule.action, &cfg.proxies)?;
-        if self.original.is_some() {
-            let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rule.id) else {
-                return Err(Slot::Save.issue(tr::invalid_profile));
-            };
-            *target = rule;
-        } else {
-            cfg.rules.push(rule);
-        }
-        Ok(())
-    }
-}
+pub(super) use hosts::{preview as host_preview, HostTarget};
+use proxyfiter_core::{RoutingRule, RuleAction};
+#[cfg(test)]
+pub(super) use seed::rule_from_seed;
+pub(super) use seed::RuleSeed;
+pub(super) use terms::{append_terms, join_terms, split_terms};
+pub(super) use validation::{term_issue, Slot, TermKind};
 
 impl ProxyFiterApp {
     pub(super) fn begin_rule(
@@ -144,18 +39,71 @@ impl ProxyFiterApp {
         cx.notify();
     }
 
-    pub(super) fn save_rule(&mut self, cx: &App) {
-        let Some(draft) = &mut self.rule else { return };
-        let mut cfg = self.core.config.read().clone();
-        if let Err(issue) = draft.prepare(&mut cfg, cx) {
-            let message = issue.display();
-            draft.issue = Some(issue);
-            return self.error(message);
+    /// Picker rows and templates open a pre-filled draft through the same
+    /// lifecycle as `begin_rule`; nothing is saved until the user submits.
+    pub(super) fn begin_rule_seed(
+        &mut self,
+        seed: RuleSeed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(NavTab::Rules);
+        if self.rule.is_some() {
+            self.error(tr::draft_exists());
+        } else {
+            self.rule = Some(RuleDraft::build_seeded(seed, window, cx));
+            self.open_rule_editor();
         }
+        cx.notify();
+    }
+
+    pub(super) fn save_rule(&mut self, cx: &App) {
+        let (saved, cfg) = {
+            let Some(draft) = &mut self.rule else {
+                return;
+            };
+            let mut cfg = self.core.config.read().clone();
+            let selected = self.rule_screen.selected_id().map(str::to_owned);
+            match draft.prepare(&mut cfg, selected.as_deref(), cx) {
+                Err(issue) => {
+                    let message = issue.text();
+                    draft.issue = Some(issue);
+                    return self.error(message);
+                }
+                Ok(id) => (id, cfg),
+            }
+        };
         if self.apply(cfg, tr::saved()) {
+            if let Some(id) = saved {
+                self.reveal_saved_rule(&id);
+            }
             self.close_rule_editor();
         } else if let Some(draft) = &mut self.rule {
             draft.issue = Some(Slot::Save.issue(tr::save_failed));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draft::PlaceChoice;
+    use proxyfiter_core::Place;
+
+    #[test]
+    fn place_choice_maps_to_insert_positions() {
+        assert!(matches!(PlaceChoice::Top.resolve(None), Place::Top));
+        assert!(matches!(PlaceChoice::Bottom.resolve(None), Place::Bottom));
+        assert!(matches!(
+            PlaceChoice::AfterSelected.resolve(Some("r1")),
+            Place::After("r1")
+        ));
+        assert!(matches!(
+            PlaceChoice::AfterSelected.resolve(None),
+            Place::Top
+        ));
+        assert!(matches!(
+            PlaceChoice::After("r2".into()).resolve(None),
+            Place::After("r2")
+        ));
     }
 }

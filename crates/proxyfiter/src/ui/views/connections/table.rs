@@ -40,7 +40,7 @@ pub(super) fn render(
         }))
 }
 
-fn line() -> Div {
+pub(in crate::ui) fn line() -> Div {
     h_flex()
         .w_full()
         .min_w_0()
@@ -50,11 +50,11 @@ fn line() -> Div {
         .gap_2()
 }
 
-fn flexible() -> Div {
+pub(in crate::ui) fn flexible() -> Div {
     v_flex().gap_1().flex_1().min_w_0()
 }
 
-fn fixed(width: Pixels) -> Div {
+pub(in crate::ui) fn fixed(width: Pixels) -> Div {
     v_flex().gap_1().w(width).flex_shrink_0()
 }
 
@@ -76,7 +76,7 @@ fn heading(compact: bool, cx: &App) -> Div {
         .child(fixed(TOGGLE).text_center().child(tr::view()))
 }
 
-fn clipped(value: impl Into<SharedString>) -> Div {
+pub(in crate::ui) fn clipped(value: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
         .truncate()

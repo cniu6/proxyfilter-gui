@@ -15,6 +15,7 @@ pub(super) struct Dial<'a> {
     pub target: &'a Endpoint,
     pub query: &'a FlowQuery<'a>,
     pub action: &'a RuleAction,
+    pub via_nic: Option<&'a str>,
     pub rules: &'a CompiledRuleSnapshot,
     pub listener: SocketAddr,
     pub guard: &'a LoopGuard,
@@ -60,7 +61,9 @@ impl Dial<'_> {
                     .unwrap_or(&proxy.host);
                 let hop = Endpoint::new(host, proxy.port)?;
                 self.check_proxy(&hop.host, hop.port)?;
-                let mut stream = self.dial(&hop, proxy.bind_nic_id.as_deref(), true).await?;
+                let mut stream = self
+                    .dial(&hop, self.via_nic.or(proxy.bind_nic_id.as_deref()), true)
+                    .await?;
                 match proxy.protocol {
                     ProxyProtocol::Http => http::upstream(&mut stream, target).await?,
                     ProxyProtocol::Socks5 => {

@@ -19,6 +19,14 @@ crate::i18n::catalog! {
     hostname = "Host or IP address", "域名或 IP 地址";
     protocol = "Protocol", "协议";
     port = "Port", "端口";
+    profile_placeholder = "Profile name", "档案名称";
+    style_not_saved = "The layout changed but could not be saved. Check write access.", "已切换布局，但未能保存界面偏好。请检查写入权限。";
+    chip_domain = "D", "域";
+    chip_suffix = "S", "缀";
+    chip_keyword = "K", "键";
+    chip_cidr = "C", "段";
+    chip_range = "R", "围";
+    chip_wildcard = "W", "配";
     listener_placeholder = "Loopback address:port", "回环地址:端口";
     manual_pac = "Manual PAC", "手动 PAC";
     any_protocol = "Any", "任意";

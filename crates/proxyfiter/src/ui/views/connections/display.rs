@@ -4,7 +4,7 @@ use crate::ui::tokens::LOG_LINE_LIMIT;
 use proxyfiter_core::telemetry::{format_connection_log, ConnectionLogLabels, UNKNOWN_PROCESS};
 use proxyfiter_core::{ConnectionRecord, ConnectionState};
 
-pub(super) fn endpoint(host: &str, port: u16) -> String {
+pub(in crate::ui) fn endpoint(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -12,14 +12,14 @@ pub(super) fn endpoint(host: &str, port: u16) -> String {
     }
 }
 
-pub(super) fn process_name(row: &ConnectionRecord) -> &str {
+pub(in crate::ui) fn process_name(row: &ConnectionRecord) -> &str {
     match (row.pid, row.process_name.as_str()) {
         (0, "mixed-client") | (_, "" | UNKNOWN_PROCESS) => common::unknown_process(),
         (_, name) => name,
     }
 }
 
-pub(super) fn process(row: &ConnectionRecord) -> String {
+pub(in crate::ui) fn process(row: &ConnectionRecord) -> String {
     let name = process_name(row);
     if row.pid == 0 {
         name.to_owned()
@@ -28,7 +28,7 @@ pub(super) fn process(row: &ConnectionRecord) -> String {
     }
 }
 
-pub(super) fn state_label(state: ConnectionState) -> &'static str {
+pub(in crate::ui) fn state_label(state: ConnectionState) -> &'static str {
     match state {
         ConnectionState::Active => tr::active(),
         ConnectionState::Closed => tr::closed(),
@@ -59,16 +59,20 @@ pub(super) fn setup(ms: u32) -> String {
     }
 }
 
-pub(super) fn rule(row: &ConnectionRecord) -> String {
-    let name = tr::rule_name(row.rule_source, &row.rule_name);
-    if name.is_empty() {
-        tr::not_recorded().to_owned()
+pub(in crate::ui) fn recorded(text: &str) -> &str {
+    if text.is_empty() {
+        tr::not_recorded()
     } else {
-        name.to_owned()
+        text
     }
 }
 
-pub(super) fn action(row: &ConnectionRecord) -> String {
+pub(in crate::ui) fn rule(row: &ConnectionRecord) -> String {
+    let name = tr::rule_name(row.rule_source, &row.rule_name);
+    recorded(name).to_owned()
+}
+
+pub(in crate::ui) fn action(row: &ConnectionRecord) -> String {
     if row.action_label.is_empty() {
         tr::not_recorded().to_owned()
     } else {

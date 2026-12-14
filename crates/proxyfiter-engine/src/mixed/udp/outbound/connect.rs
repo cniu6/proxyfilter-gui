@@ -14,6 +14,7 @@ pub(super) async fn open(
     target: &Target,
     action: &RuleAction,
     node: Option<&ProxyNode>,
+    via_nic: Option<&str>,
 ) -> Result<(UdpSocket, Option<TcpStream>)> {
     if let Some(node) = node {
         let host = node
@@ -27,7 +28,7 @@ pub(super) async fn open(
         })
         .await?;
         check_proxy_target(session, target, upstream)?;
-        return via_socks(session, target, node, upstream).await;
+        return via_socks(session, target, node, upstream, via_nic).await;
     }
     let direct = resolve(session, policy, &target.host, target.port, |ip| {
         policy.permits_resolved(session, target, ip, action)
@@ -85,17 +86,20 @@ async fn via_socks(
     target: &Target,
     node: &ProxyNode,
     upstream: SocketAddr,
+    via_nic: Option<&str>,
 ) -> Result<(UdpSocket, Option<TcpStream>)> {
+    // A rule-level egress override wins over the node's own binding.
+    let nic = via_nic.or(node.bind_nic_id.as_deref());
     let tcp = if upstream.is_ipv4() {
         TcpSocket::new_v4()?
     } else {
         TcpSocket::new_v6()?
     };
-    if let Some(id) = &node.bind_nic_id {
+    if let Some(id) = nic {
         bind_tcp_interface(&tcp, upstream, id).await?;
     }
     let mut control = tcp.connect(upstream).await?;
-    let socket = if let Some(id) = &node.bind_nic_id {
+    let socket = if let Some(id) = nic {
         bind_udp_interface(upstream, id).await?
     } else {
         UdpSocket::bind((control.local_addr()?.ip(), 0)).await?

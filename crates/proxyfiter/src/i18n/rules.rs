@@ -1,38 +1,27 @@
 //! Rules list, filtering, previews and saved-policy status.
+pub(crate) mod actions;
+pub(crate) mod bar;
+pub(crate) mod editor;
+pub(crate) mod list;
+pub(crate) mod pickers;
+pub(crate) mod templates;
+
 crate::i18n::catalog! {
     saved_rules = "Saved rules", "已保存规则";
     no_rules_title = "No rules in this category", "此分类暂无规则";
-    no_rules_hint = "Create a routing rule, or switch to All to view other categories.", "新建分流规则，或切换到“全部”查看其他分类。";
     all = "All", "全部";
     direct = "Direct", "直连";
     proxy = "Proxy", "代理";
     direct_nic = "Adapter", "网卡";
     block = "Block", "阻断";
     resume = "Continue editing", "继续编辑";
-    new_rule = "New rule", "新建规则";
     hide_preview = "Hide preview", "收起试算";
     show_preview = "Rule preview", "规则试算";
-    draft_hint = "Draft kept. Continue editing to save or discard it.", "草稿已保留。继续编辑后可保存或放弃。";
-    priority_hint = "Matches the first rule by descending priority; ties keep configuration order.", "按优先级从高到低匹配首条，同级按配置顺序。";
-    unmatched(action) = "Unmatched → {action}", "未命中 → {action}";
-    edit_default = "Edit default action", "编辑默认动作";
     filter_summary(label, count, page, pages) = "List filter · {label} · {count} · Page {page} of {pages}", "列表筛选 · {label} · {count} 条 · 第 {page} / {pages} 页";
     original_not_page = "Original rule is not on this page", "原规则不在本页";
-    count_unit = "items", "条";
-    editor_saved = "Editing", "编辑中";
-    enabled = "Enabled", "已启用";
     disabled = "Disabled", "已停用";
-    collapse = "Collapse", "收起";
-    show_conditions = "Conditions", "条件";
-    edit = "Edit", "编辑";
     enable_rule(name) = "Enable rule {name}", "启用规则 {name}";
     updated = "Rule status updated", "已更新规则状态";
-    process = "Application", "应用";
-    domain = "Domain", "域名";
-    cidr = "Network", "网段";
-    port = "Port", "端口";
-    any = "Any", "不限";
-    protocol_action(protocol, action) = "Protocol · {protocol}   Action · {action}", "协议 · {protocol}   动作 · {action}";
     from_process = "Create a rule from a process", "从进程新建规则";
     process_hint = "Match by process name; PID is only for identification. The list is cleared when editing starts or you leave the page.", "按名称匹配已识别的进程，PID 仅供辨认。开始编辑或离页时清空列表。";
     omitted(count, max) = "Skipped {count}. Only safe process names are shown; at most {max} are kept.", "已略过 {count} 项。仅列出可安全填入的进程名，最多保留 {max} 项。";
@@ -43,4 +32,21 @@ crate::i18n::catalog! {
     read_processes = "Read processes", "读取进程";
     close_processes = "Collapse and clear", "收起并清空";
     pid(name, pid) = "{name} · PID {pid}", "{name} · PID {pid}";
+    process_multi(name, count) = "{name} ×{count}", "{name} ×{count}";
+    search_process = "Search process names", "搜索进程名";
+    no_matching_process = "No matching process names.", "没有匹配的进程名。";
+    no_matches_title = "No matching rules", "没有匹配的规则";
+    no_matches_hint = "Adjust the filter or search, or create a new routing rule.", "调整筛选或搜索条件，或新建一条分流规则。";
+    reorder_message = "Rule order updated", "规则顺序已更新";
+    change_ellipsis = "Change…", "更改…";
+    edit_default_tooltip = "Edit the default action for unmatched connections", "编辑未命中连接的默认动作";
+    add_rule = "Add", "添加";
+    select_adapter = "Select adapter", "指定网卡";
+    clone_suffix(name) = "Copy · {name}", "副本 · {name}";
+    proxy_node_missing = "Proxy · node missing", "代理 · 节点缺失";
+    search_rules = "Search rules", "搜索规则";
+    search_all = "Search names, domains, processes, ports…", "搜索名称、域名、进程、端口…";
+    move_top = "Move to the front", "移到最前";
+    move_bottom = "Move to the end", "移到最后";
+    rule_count_range(total, first, last) = "{total} rules · showing {first}–{last}", "共 {total} 条 · 显示 {first}–{last}";
 }

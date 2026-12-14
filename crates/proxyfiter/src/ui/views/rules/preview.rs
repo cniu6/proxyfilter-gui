@@ -21,7 +21,8 @@ pub(in crate::ui) struct TestFlow {
     target: Field,
     port: Field,
     protocol: TransportProtocol,
-    pub(in crate::ui) result: Option<Result<super::decision::Preview, crate::problem::Problem>>,
+    pub(in crate::ui) result:
+        Option<Result<super::decision::PreviewReport, crate::problem::Problem>>,
 }
 
 impl TestFlow {
@@ -95,10 +96,12 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         .when_some(test.result.as_ref(), |page, result| {
             let line = div().text_sm();
             page.child(match result {
-                Ok(preview) => line.child(preview.to_string()),
-                Err(problem) => line
-                    .text_color(cx.theme().danger)
-                    .child(format!("{problem} · {}", problem.code())),
+                Ok(report) => line.child(report.text.clone()),
+                Err(problem) => line.text_color(cx.theme().danger).child(format!(
+                    "{} · {}",
+                    problem,
+                    problem.code()
+                )),
             })
         })
 }

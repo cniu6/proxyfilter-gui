@@ -49,6 +49,12 @@ crate::i18n::catalog! {
     domain_keyword = "Enter a valid domain keyword.", "域名关键字无效";
     domain = "Use an exact domain, .suffix, *.suffix or *keyword*.", "域名无效，支持精确域名、.后缀、*.后缀或 *关键字*";
     process_pattern = "Enter a valid process name or path.", "进程名或路径无效";
+    network_range = "Check the address range and reduce the number of networks.", "请检查地址范围，并减少展开后的网段数量。";
+    via_nic_id = "Select a valid outbound network interface.", "请选择有效的出口网卡。";
+    via_nic_action = "An outbound interface requires proxy or adaptive routing. For direct traffic, use Direct via interface.", "出口网卡仅适用于代理或自适应动作。直连请使用指定网卡直连。";
+    udp_action_protocol = "Select both TCP and UDP before assigning separate actions.", "分别设置动作前，请同时选择 TCP 和 UDP。";
+    any_host_fields = "Enter both a domain and an address for Match either.", "任一匹配需要同时填写域名与地址。";
+    extended_export = "Use TOML or JSON to preserve interface, protocol and extended address conditions.", "请使用 TOML 或 JSON 保留网卡、分协议动作及扩展地址条件。";
     network = "Enter a valid CIDR, such as 192.0.2.0/24.", "CIDR 无效";
     pac_address = "PAC requires a valid local listener address and port.", "PAC 需要有效的本机监听地址和端口";
     pac_loopback = "PAC requires a loopback address and a nonzero port.", "PAC 仅支持本机回环地址和非零端口";

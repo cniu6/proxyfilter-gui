@@ -1,92 +1,100 @@
 //! Locate errors at their input without interpreting the core's error text.
-//! The saved reason is structured; display resolves the current language.
+//! Only fields whose text changed are recompiled; untouched selectors keep
+//! their stored values verbatim, including legacy quoting and spacing.
+mod apply;
+
+use super::hosts::{merge_hosts, split_hosts};
+use super::terms::{join_terms, split_terms, TermError};
 use crate::{i18n::rule_editor as tr, problem::Problem};
 use proxyfiter_core::{
     rules::validate_rules, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
 };
 
+pub(super) use apply::{values_from_rule, Values};
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(in crate::ui) enum Slot {
     Name,
-    Priority,
-    Conditions,
-    Processes,
-    Domains,
-    Cidrs,
+    Apps,
+    Hosts,
     Ports,
     Action,
+    UdpAction,
+    Nic,
     Save,
+    Conditions,
+}
+
+/// A safe typed cause; never the raw `anyhow` chain, input or parser internals.
+/// Text is resolved only while rendering, so a language switch needs no replay.
+#[derive(Debug)]
+pub(in crate::ui) enum Cause {
+    Typed(Problem),
+    Local(fn() -> &'static str),
 }
 
 #[derive(Debug)]
 pub(in crate::ui) struct Issue {
     pub slot: Slot,
-    kind: IssueKind,
-    label: fn() -> &'static str,
-    /// A safe typed cause. It is formatted only when the draft is rendered.
-    reason: Option<Problem>,
+    cause: Cause,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum IssueKind {
-    Name,
-    Priority,
-    Conditions,
-    Selector,
-    Action,
-    Save,
+/// The core wraps each field error in a positional context; keep a typed inner
+/// reason and never echo the input, rule index or parser details into a field.
+fn policy_cause(error: anyhow::Error) -> Cause {
+    Cause::Typed(Problem::from_error(&error))
 }
 
 impl Slot {
     pub(super) fn issue(self, label: fn() -> &'static str) -> Issue {
-        let kind = match self {
-            Self::Name => IssueKind::Name,
-            Self::Priority => IssueKind::Priority,
-            Self::Conditions => IssueKind::Conditions,
-            Self::Processes | Self::Domains | Self::Cidrs | Self::Ports => IssueKind::Selector,
-            Self::Action => IssueKind::Action,
-            Self::Save => IssueKind::Save,
-        };
         Issue {
             slot: self,
-            kind,
-            label,
-            reason: None,
+            cause: Cause::Local(label),
         }
     }
 
+    pub(in crate::ui) fn typed(self, cause: Cause) -> Issue {
+        Issue { slot: self, cause }
+    }
+
     fn policy_error(self, error: anyhow::Error) -> Issue {
-        let mut issue = self.issue(tr::invalid_selector);
-        issue.reason = Some(Problem::from_error(&error));
-        issue
+        self.typed(policy_cause(error))
+    }
+}
+
+impl Cause {
+    /// Safe, localized text for both banner and inline display.
+    pub(in crate::ui) fn text(&self) -> String {
+        match self {
+            Self::Typed(problem) => problem.text().to_owned(),
+            Self::Local(label) => label().to_owned(),
+        }
     }
 }
 
 impl Issue {
-    pub(super) fn display(&self) -> String {
-        if let Some(reason) = self.reason {
-            // No synthetic rule index: the field already identifies the input.
-            return reason.text().to_owned();
-        }
-        match self.kind {
-            IssueKind::Name => tr::name_error().to_owned(),
-            IssueKind::Priority => tr::priority_error().to_owned(),
-            IssueKind::Conditions => tr::conditions_error().to_owned(),
-            IssueKind::Selector => tr::invalid_selector().to_owned(),
-            IssueKind::Action => tr::action_error().to_owned(),
-            IssueKind::Save => (self.label)().to_owned(),
-        }
+    /// Rendered on demand against the current language; the stored cause is
+    /// typed, so no locale text is captured when validation runs.
+    pub(in crate::ui) fn text(&self) -> String {
+        self.cause.text()
     }
 }
 
-pub(super) fn action(value: &RuleAction, nodes: &[ProxyNode]) -> Result<(), Issue> {
-    validate_rules(&[], nodes, value).map_err(|error| Slot::Action.policy_error(error))
+/// Validate a standalone action (default action or one selector's result).
+pub(in crate::ui) fn action_at(
+    value: &RuleAction,
+    nodes: &[ProxyNode],
+    slot: Slot,
+) -> Result<(), Issue> {
+    validate_rules(&[], nodes, value).map_err(|error| slot.policy_error(error))
 }
 
 pub(super) fn blank(id: String) -> RoutingRule {
     RoutingRule {
         id,
-        name: String::new(),
+        // Internal seed for validation only; `Values::apply` always replaces
+        // it with the submitted name before the rule reaches the config.
+        name: tr::draft_name_seed().to_owned(),
         priority: 0,
         enabled: true,
         processes: vec![],
@@ -97,159 +105,105 @@ pub(super) fn blank(id: String) -> RoutingRule {
         action: RuleAction::Block,
         preferred_engine: None,
         anti_cheat_safe: false,
+        via_nic: None,
+        udp_action: None,
+        match_any_host: false,
         hit_count: 0,
     }
 }
 
-/// A trimmed snapshot of the form collected only when the user submits.
-pub(super) struct Values {
-    pub name: String,
-    pub priority: String,
-    pub processes: String,
-    pub domains: String,
-    pub cidrs: String,
-    pub ports: String,
+/// Which single-term field a chips preview validates a token against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui) enum TermKind {
+    App,
+    Port,
+    HostDomain,
+    HostAddress,
 }
 
-impl Values {
-    pub(super) fn apply(self, mut rule: RoutingRule) -> Result<RoutingRule, Issue> {
-        if self.name.is_empty() {
-            return Err(Slot::Name.issue(tr::name_error));
+impl TermError {
+    pub(in crate::ui) fn cause(self) -> Cause {
+        match self {
+            Self::UnclosedQuote => Cause::Local(tr::reason_unclosed_quote),
+            Self::Empty => Cause::Local(tr::empty_condition),
         }
-        rule.name = self.name;
-        rule.priority = self
-            .priority
-            .parse()
-            .map_err(|_| Slot::Priority.issue(tr::priority_error))?;
-        let mut update =
-            |slot: Slot, raw: String, field: fn(&mut RoutingRule) -> &mut Vec<String>| {
-                let old = field(&mut rule);
-                // Field::text trims the surface. Preserve even legacy values with
-                // embedded semicolons and surrounding spaces on unrelated edits.
-                if raw == old.join("; ").trim() {
-                    return Ok(());
-                }
-                if raw.is_empty() {
-                    old.clear();
-                    return Ok(());
-                }
-                // Compile only the changed selector field with the core parser.
-                // This runs on submit only and does not publish, save or probe.
-                let mut one = blank("selector".into());
-                for term in raw.split(';').map(str::trim) {
-                    if term.is_empty() {
-                        return Err(slot.issue(tr::empty_condition));
-                    }
-                    field(&mut one).push(term.to_owned());
-                }
-                validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
-                    .map_err(|error| slot.policy_error(error))?;
-                *old = std::mem::take(field(&mut one));
-                Ok(())
-            };
-        update(Slot::Processes, self.processes, |r| &mut r.processes)?;
-        update(Slot::Domains, self.domains, |r| &mut r.domains)?;
-        update(Slot::Cidrs, self.cidrs, |r| &mut r.cidrs)?;
-        update(Slot::Ports, self.ports, |r| &mut r.ports)?;
-        if rule.protocol == TransportProtocol::Any
-            && rule.processes.is_empty()
-            && rule.domains.is_empty()
-            && rule.cidrs.is_empty()
-            && rule.ports.is_empty()
-        {
-            return Err(Slot::Conditions.issue(tr::conditions_error));
-        }
-        Ok(rule)
     }
+}
+
+impl From<TermError> for Cause {
+    fn from(error: TermError) -> Self {
+        error.cause()
+    }
+}
+
+/// Per-token check for the live chips preview. Returns the same localized
+/// reason the submit path would produce, without echoing the token.
+pub(in crate::ui) fn term_issue(kind: TermKind, term: &str) -> Option<String> {
+    let mut one = blank("selector".into());
+    match kind {
+        TermKind::App => one.processes.push(term.to_owned()),
+        TermKind::Port => one.ports.push(term.to_owned()),
+        TermKind::HostDomain => one.domains.push(term.to_owned()),
+        TermKind::HostAddress => one.cidrs.push(term.to_owned()),
+    }
+    validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
+        .err()
+        .map(policy_cause)
+        .map(|cause| cause.text())
+}
+
+/// Rewrite one `;`-list only when its text changed; the stored vec keeps
+/// legacy quoting, embedded separators and edge spaces otherwise.
+fn update_field(
+    slot: Slot,
+    raw: String,
+    rule: &mut RoutingRule,
+    field: fn(&mut RoutingRule) -> &mut Vec<String>,
+) -> Result<(), Issue> {
+    let old = field(rule);
+    if raw == join_terms(old).trim() {
+        return Ok(());
+    }
+    if raw.is_empty() {
+        old.clear();
+        return Ok(());
+    }
+    let mut one = blank("selector".into());
+    for term in split_terms(&raw).map_err(|error| slot.typed(error.cause()))? {
+        field(&mut one).push(term);
+    }
+    validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
+        .map_err(|error| slot.policy_error(error))?;
+    *old = std::mem::take(field(&mut one));
+    Ok(())
+}
+
+/// The merged host text maps back to `domains`/`cidrs`. A legacy AND rule
+/// (both lists, `match_any_host=false`) keeps AND semantics until the user
+/// explicitly accepts OR; other rules derive `match_any_host` from whether
+/// both lists end up non-empty.
+fn apply_hosts(raw: String, accepted: bool, rule: &mut RoutingRule) -> Result<(), Issue> {
+    let pending = !rule.domains.is_empty() && !rule.cidrs.is_empty() && !rule.match_any_host;
+    if raw == merge_hosts(&rule.domains, &rule.cidrs).trim() && !(pending && accepted) {
+        return Ok(());
+    }
+    let (domains, cidrs) = split_hosts(&raw).map_err(|error| Slot::Hosts.typed(error.cause()))?;
+    let mut one = blank("selector".into());
+    one.domains = domains.clone();
+    one.cidrs = cidrs.clone();
+    validate_rules(std::slice::from_ref(&one), &[], &RuleAction::Block)
+        .map_err(|error| Slot::Hosts.policy_error(error))?;
+    rule.domains = domains;
+    rule.cidrs = cidrs;
+    rule.match_any_host = if pending && !accepted {
+        false
+    } else {
+        !rule.domains.is_empty() && !rule.cidrs.is_empty()
+    };
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{action, blank, Slot, Values};
-    use crate::i18n::{with_locale, Locale};
-    use proxyfiter_core::{EngineMode, RuleAction, TransportProtocol};
-
-    fn input() -> Values {
-        Values {
-            name: "测试规则".into(),
-            priority: "100".into(),
-            processes: String::new(),
-            domains: String::new(),
-            cidrs: String::new(),
-            ports: String::new(),
-        }
-    }
-
-    #[test]
-    fn selector_edits_do_not_silently_broaden_or_split_legacy_paths() {
-        let mut rule = blank("existing".into());
-        rule.processes = vec![r" D:\private;a\b.exe".into(), "other.exe ".into()];
-        rule.preferred_engine = Some(EngineMode::MixedInbound);
-        rule.anti_cheat_safe = true;
-        rule.enabled = false;
-        rule.hit_count = 7;
-        let mut values = input();
-        values.processes = rule.processes.join("; ").trim().to_owned();
-        values.priority = i32::MIN.to_string();
-        let changed = values.apply(rule.clone()).unwrap();
-        assert_eq!(changed.processes, rule.processes);
-        assert_eq!(changed.id, rule.id);
-        assert_eq!(changed.priority, i32::MIN);
-        assert_eq!(changed.preferred_engine, rule.preferred_engine);
-        assert!(changed.anti_cheat_safe && !changed.enabled && changed.hit_count == 7);
-        let mut values = input();
-        values.processes = "a; b".into();
-        assert_eq!(values.apply(rule).unwrap().processes, ["a", "b"]);
-    }
-
-    #[test]
-    fn invalid_conditions_reuse_the_engine_parser_and_identify_the_field() {
-        for spec in ["0", "65536", "10-9", "a", "443;;53", "80;"] {
-            let mut values = input();
-            values.ports = spec.into();
-            let error = values.apply(blank("new".into())).unwrap_err();
-            assert_eq!(error.slot, Slot::Ports);
-            let text = error.display();
-            assert!(!text.is_empty() && !text.contains("第 1 条"));
-        }
-        for (slot, raw) in [
-            (Slot::Name, ""),
-            (Slot::Priority, "2147483648"),
-            (Slot::Processes, r"D:\private\"),
-            (Slot::Domains, "*.private..test"),
-            (Slot::Cidrs, "private/45"),
-        ] {
-            let mut values = input();
-            match slot {
-                Slot::Name => values.name = raw.into(),
-                Slot::Priority => values.priority = raw.into(),
-                Slot::Processes => values.processes = raw.into(),
-                Slot::Domains => values.domains = raw.into(),
-                Slot::Cidrs => values.cidrs = raw.into(),
-                _ => unreachable!(),
-            }
-            let error = values.apply(blank("new".into())).unwrap_err();
-            assert_eq!(error.slot, slot);
-            assert!(!error.display().contains("private"));
-        }
-    }
-
-    #[test]
-    fn explicit_conditions_and_action_failures_stay_distinct() {
-        let mut rule = blank("new".into());
-        assert_eq!(
-            input().apply(rule.clone()).unwrap_err().slot,
-            Slot::Conditions
-        );
-        rule.protocol = TransportProtocol::Udp;
-        assert!(input().apply(rule).is_ok());
-        let issue = action(&RuleAction::Proxy("missing".into()), &[]).unwrap_err();
-        assert_eq!(issue.slot, Slot::Action);
-        let zh = with_locale(Locale::Zh, || issue.display());
-        let en = with_locale(Locale::En, || issue.display());
-        assert!(zh.contains("节点不存在"), "{zh}");
-        assert!(!en.contains("节点不存在") && en.is_ascii(), "{en}");
-        assert!(!zh.contains("missing"));
-        assert!(action(&RuleAction::Block, &[]).is_ok());
-    }
-}
+mod invariant_tests;
+#[cfg(test)]
+mod tests;

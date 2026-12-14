@@ -92,6 +92,16 @@ pub enum Issue {
     ProcessPattern,
     #[error("CIDR 无效")]
     Network,
+    #[error("地址范围无效，或展开的网段过多")]
+    NetworkRange,
+    #[error("出口网卡 ID 无效")]
+    ViaNicId,
+    #[error("出口网卡仅适用于代理或自适应动作；直连请使用指定网卡直连")]
+    ViaNicAction,
+    #[error("TCP/UDP 分别处理仅适用于同时匹配 TCP 与 UDP 的规则")]
+    UdpActionProtocol,
+    #[error("任一匹配需同时填写域名与地址")]
+    AnyHostFields,
     #[error("PAC 需要有效的本机监听地址和端口")]
     PacAddress,
     #[error("PAC 仅支持本机回环地址和非零端口")]
@@ -104,6 +114,8 @@ pub enum Issue {
     ProfileSize,
     #[error("外部格式无法表示指定网卡，请使用原生格式")]
     InterfaceExport,
+    #[error("外部格式无法表示网卡、分协议动作、任一匹配或扩展地址，请使用原生格式")]
+    ExtendedExport,
     #[error("无法识别导入节点")]
     ProxyIdentity,
     #[error("导入包含同名同地址的重复节点，无法区分用量")]

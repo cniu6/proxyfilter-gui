@@ -5147,6 +5147,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arc-swap",
+ "chrono",
  "gpui-kit",
  "parking_lot",
  "proc-macro2",
@@ -5156,6 +5157,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "tokio",
+ "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
  "windows-sys 0.61.2",

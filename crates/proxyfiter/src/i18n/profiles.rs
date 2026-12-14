@@ -1,6 +1,14 @@
-//! Localized profile review. Keep raw profiles, free-form labels and paths out of previews.
-use crate::i18n::common;
-use proxyfiter_core::{AppConfig, EngineMode, ExportFormat, RuleAction};
+//! Localized saved-profile library, import review and inline forms.
+//! Keep raw configurations, user names and paths out of previews; render only
+//! counts, neutral action labels and catalog text in either language.
+#[cfg(test)]
+use proxyfiter_core::ExportFormat;
+use proxyfiter_core::{AppConfig, EngineMode};
+
+pub(crate) mod diff;
+pub(crate) mod form;
+mod library;
+pub(crate) mod ops;
 
 crate::i18n::catalog! {
     current_profile = "Current profile", "当前配置";
@@ -34,9 +42,73 @@ crate::i18n::catalog! {
     fixed_nic = "Selected interface", "指定网卡";
     adaptive_direct = "Adaptive proxy, direct fallback allowed", "自适应代理，允许回退直连";
     adaptive_strict = "Adaptive proxy, no direct fallback", "自适应代理，不回退直连";
+
+    // Saved-profile library, rows and inline forms
+    library_title = "Profile library", "配置档案";
+    library_hint = "Profiles contain only nodes, rules and the default action. Listener, engine, PAC consent and protection settings stay on this device.", "档案只包含节点、规则与默认动作；监听地址、引擎、手动 PAC 授权与防护等本机设置不随档案切换。";
+    unarchived = "The current configuration has not been saved as a profile.", "当前配置尚未保存为档案";
+    save_as = "Save current as a profile", "保存当前为新档案";
+    new_blank = "New blank profile", "新建空白档案";
+    refresh = "Refresh", "刷新";
+    retry = "Retry", "重试";
+    read_error(reason) = "Could not read profiles: {reason}", "读取档案失败：{reason}";
+    reading = "Reading…", "读取中…";
+    empty_library = "No profiles yet. Use New blank profile or Save current as a profile above.", "暂无档案，可点击右上角新建空白档案或保存当前配置。";
+    current_badge = "Current", "当前";
+    modified(time) = "Modified: {time}", "修改：{time}";
+    switch = "Switch", "切换";
+    copy = "Copy", "复制";
+    rename = "Rename", "重命名";
+    export = "Export", "导出";
+    collapse_export = "Hide export", "收起导出";
+    export_tip = "Only this profile's routing is exported; native formats do not carry the active-profile flag.", "导出只包含该档案的路由内容；原生格式不携带活动档案标记。";
+    store_file = "Save to exports/", "存入 exports/";
+    collapse = "Collapse", "收起";
+    delete_active_tip = "Switch to another profile first", "请先切换到其它档案";
+    corrupt_fallback = "This profile cannot be read", "档案无法读取";
+
+    // Current-configuration card and library row summaries
+    active_label(name) = "Active profile: {name}", "活动档案：{name}";
+    unarchived_name = "Not archived", "未归档";
+    row_summary(nodes, rules, enabled, action) = "{nodes} nodes · {rules} rules ({enabled} enabled) · Default: {action}", "{nodes} 个节点 · {rules} 条规则（启用 {enabled}）· 默认：{action}";
+    fallback_title = "Unreadable profile", "无法读取的档案";
+
+    // Inline name form, imported profile name and operation results
+    name_form_label = "Profile name", "档案名称";
+    import_name_label = "Profile name (used by Import as profile only)", "档案名称（仅「导入为新档案」使用）";
+    form_ok = "OK", "确定";
+    form_cancel = "Cancel", "取消";
+    name_empty = "Enter a profile name", "请输入档案名称";
+    name_too_long = "Profile name is too long", "档案名称过长";
+    name_limit = "Profile limit reached", "档案数量已达上限";
+    name_duplicate = "A profile with that name already exists", "档案名称已存在";
+    saved_blank(name) = "Created blank profile \"{name}\". Switch to it from the list.", "已创建空白档案「{name}」，可在列表中切换";
+    saved_current(name) = "Saved as profile \"{name}\".", "已保存为配置档案「{name}」";
+    renamed(name) = "Renamed the profile to \"{name}\".", "档案已重命名为「{name}」";
+    copied_as(name) = "Copied as \"{name}\".", "已复制为「{name}」";
+    deleted = "Profile deleted.", "档案已删除";
+    draft_blocks_save = "Save or discard the current edit before saving a profile.", "请先保存或放弃当前编辑，再保存配置档案";
+    exported_file(path) = "Exported: {path}", "已导出：{path}";
+
+    // Import-as-profile and switching
+    import_as = "Import as profile", "导入为新档案";
+    import_as_tip = "Save as a new profile without changing the running configuration", "只保存为新档案，不改变当前运行配置";
+    imported_as(name) = "Imported as \"{name}\". Switch to it from Profile library above.", "已导入为新档案「{name}」，可在上方「配置档案」中切换";
+    native_hint = "Native formats include the listener and protection settings: importing as a profile discards them, while replacing the current configuration applies them.", "原生格式包含本机监听与防护等设置：导入为新档案时会被丢弃，替换当前配置时会一并替换。";
+    external_hint = "External formats contain only routing content; listener and protection settings stay unchanged.", "外部格式只包含路由内容，本机监听与防护等设置不受影响。";
+    import_as_hint = "Import as profile saves only nodes, rules and the default action; listener and protection settings are not imported.", "「导入为新档案」只保存节点、规则与默认动作；本机监听与防护等设置不会导入。";
+    diff_nodes(before, after) = "Nodes: {before} → {after}", "节点：{before} → {after}";
+    diff_rules(before, after, enabled_before, enabled_after) = "Rules: {before} → {after} (enabled {enabled_before} → {enabled_after})", "规则：{before} → {after}（启用 {enabled_before} → {enabled_after}）";
+    diff_action(before, after) = "Default action: {before} → {after}", "默认动作：{before} → {after}";
+    diff_rich_fields = "Contains new rule fields (interface / UDP override / any-host match)", "包含新规则字段（出口网卡 / UDP 分设 / 任一匹配主机）";
+    diff_unchanged = "Routing content matches the current profile.", "路由内容与当前配置一致";
+    switch_blocked = "Save or discard the unfinished edit or import preview before switching profiles.", "请先保存或放弃未完成的编辑或导入预览，再切换配置档案";
+    switched = "Profile switched.", "已切换配置档案";
+    switched_with_backup(name) = "Profile switched. The previous routing was saved as \"{name}\".", "已切换配置档案，已备份为「{name}」";
 }
 
 /// Keep each format paired with the same button index in both locales.
+#[cfg(test)]
 pub(crate) fn choices() -> [(ExportFormat, &'static str); 4] {
     use ExportFormat::*;
     [
@@ -60,17 +132,7 @@ pub(crate) fn confirmation(external: bool, cfg: &AppConfig) -> &'static str {
 
 /// Rebuild text at render time so a reviewed profile is not localized in storage.
 pub(crate) fn summary(cfg: &AppConfig, engine: &str) -> Vec<String> {
-    let action = match &cfg.default_action {
-        RuleAction::Direct => common::direct(),
-        RuleAction::Block => common::block(),
-        RuleAction::Proxy(_) => fixed_proxy(),
-        RuleAction::DirectNic(_) => fixed_nic(),
-        RuleAction::AdaptiveGroup {
-            fallback_direct: true,
-            ..
-        } => adaptive_direct(),
-        RuleAction::AdaptiveGroup { .. } => adaptive_strict(),
-    };
+    let action = library::action_text(&cfg.default_action);
     let mut lines = vec![
         details(
             cfg.schema_version,
@@ -99,7 +161,9 @@ pub(crate) fn summary(cfg: &AppConfig, engine: &str) -> Vec<String> {
 mod tests {
     use super::{choices, confirmation, summary};
     use crate::i18n::{with_locale, Locale};
-    use proxyfiter_core::{AppConfig, EngineMode, ExportFormat, RuleAction};
+    #[cfg(test)]
+    use proxyfiter_core::ExportFormat;
+    use proxyfiter_core::{AppConfig, EngineMode, RuleAction};
 
     #[test]
     fn same_review_can_switch_language_without_exposing_identifiers() {

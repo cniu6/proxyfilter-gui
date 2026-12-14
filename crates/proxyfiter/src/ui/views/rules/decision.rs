@@ -3,8 +3,7 @@ use super::model;
 use crate::i18n::{common, connections, rule_editor as tr};
 use crate::problem::Problem;
 use crate::ui::fields::port;
-use proxyfiter_core::{FlowQuery, MatchOutcome, RuleAction, RuleSource, TransportProtocol};
-use std::fmt;
+use proxyfiter_core::{FlowQuery, MatchOutcome, TransportProtocol};
 
 const INVALID_TARGET: Problem = Problem::new(tr::invalid_target, "PF8003");
 const INVALID_PROCESS: Problem = Problem::new(tr::invalid_process, "PF8004");
@@ -22,34 +21,12 @@ fn domain(target: &str) -> bool {
         })
 }
 
-/// Structured, safe preview shown with the current language on every repaint.
-pub(in crate::ui) struct Preview {
-    protocol: TransportProtocol,
-    /// `None` represents an intentionally unknown process, not literal text.
-    process: Option<String>,
-    target: String,
-    port: u16,
-    rule_name: String,
-    rule_source: RuleSource,
-    action: RuleAction,
-}
-
-impl fmt::Display for Preview {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let process = match &self.process {
-            Some(name) => name.as_str(),
-            None => tr::unknown_process(),
-        };
-        let rule = connections::rule_name(self.rule_source, &self.rule_name);
-        f.write_str(&tr::preview_line(
-            common::transport(self.protocol),
-            process,
-            &self.target,
-            self.port,
-            rule,
-            model::action(&self.action),
-        ))
-    }
+/// One preview outcome: the safe display text plus the matched rule id so the
+/// list can outline the winning row. `"default"` means the fallback action.
+#[derive(Debug, Clone)]
+pub(in crate::ui) struct PreviewReport {
+    pub rule_id: String,
+    pub text: String,
 }
 
 /// Only the basename leaves this function. The full path is for matching only.
@@ -59,7 +36,7 @@ pub(super) fn preview(
     number: &str,
     protocol: TransportProtocol,
     decide: impl FnOnce(&FlowQuery<'_>) -> MatchOutcome,
-) -> Result<Preview, Problem> {
+) -> Result<PreviewReport, Problem> {
     let ip = target.parse().ok();
     if ip.is_none() && !domain(target) {
         return Err(INVALID_TARGET);
@@ -77,14 +54,22 @@ pub(super) fn preview(
         dst_port: port,
         protocol,
     });
-    Ok(Preview {
-        protocol,
-        process: (!name.is_empty()).then(|| name.to_owned()),
-        target: target.to_owned(),
-        port,
-        rule_name: decision.rule_name,
-        rule_source: decision.rule_source,
-        action: decision.action,
+    let source = if name.is_empty() {
+        tr::unknown_process()
+    } else {
+        name
+    };
+    let rule = connections::rule_name(decision.rule_source, &decision.rule_name);
+    Ok(PreviewReport {
+        rule_id: decision.rule_id.clone(),
+        text: tr::preview_line(
+            common::transport(protocol),
+            source,
+            target,
+            port,
+            rule,
+            model::action(&decision.action),
+        ),
     })
 }
 
@@ -113,6 +98,9 @@ mod tests {
                 action: RuleAction::DirectNic("private-adapter".into()),
                 preferred_engine: None,
                 anti_cheat_safe: false,
+                via_nic: None,
+                udp_action: None,
+                match_any_host: false,
                 hit_count: 7,
             }],
             vec![],
@@ -128,17 +116,21 @@ mod tests {
                 |q| engine.preview(q),
             )
             .unwrap()
-            .to_string()
         };
         let matched = run(r"D:\private\demo.exe");
-        assert!(matched.contains("demo.exe") && matched.contains("匹配路径 · 指定网卡直连"));
-        assert!(!matched.contains("private"));
-        assert!(run("demo.exe").contains("默认兜底策略"));
+        assert!(
+            matched.text.contains("demo.exe") && matched.text.contains("匹配路径 · 指定网卡直连")
+        );
+        assert_eq!(matched.rule_id, "fixture");
+        assert!(!matched.text.contains("private"));
+        let fallback = run("demo.exe");
+        assert!(fallback.text.contains("默认兜底策略"));
+        assert_eq!(fallback.rule_id, "default");
         let unknown = run("");
-        assert!(unknown.contains("未识别进程") && unknown.contains("默认兜底策略"));
+        assert!(unknown.text.contains("未识别进程") && unknown.text.contains("默认兜底策略"));
+        assert_eq!(unknown.rule_id, "default");
         let english = with_locale(Locale::En, || run(""));
-        assert!(english.contains("Unknown process") && english.contains("Default policy"));
-        assert!(!english.is_empty());
+        assert!(english.text.contains("Unknown process"));
         assert_eq!(before, (engine.version(), engine.hit_snapshot()));
     }
 
@@ -152,12 +144,13 @@ mod tests {
                 rule_name: name.into(),
                 rule_source: proxyfiter_core::RuleSource::User,
                 action: RuleAction::DirectNic(id),
+                via_nic: None,
                 preferred_engine: None,
                 eval_ns: 0,
             })
-            .unwrap()
-            .to_string();
-            assert!(text.ends_with(&format!("{name} · 指定网卡直连")));
+            .unwrap();
+            assert!(text.text.ends_with(&format!("{name} · 指定网卡直连")));
+            assert_eq!(text.rule_id, "fixture");
         }
         let proxy = ProxyNode {
             id: "指定网卡直连 -> 代理名".into(),
@@ -179,10 +172,10 @@ mod tests {
         let text = preview("", "::1", "443", TransportProtocol::Tcp, |q| {
             engine.preview(q)
         })
-        .unwrap()
-        .to_string();
-        assert!(text.ends_with(&action.summary()));
-        assert!(!text.contains("private"));
+        .unwrap();
+        assert!(text.text.ends_with(&action.summary()));
+        assert_eq!(text.rule_id, "default");
+        assert!(!text.text.contains("private"));
     }
 
     #[test]

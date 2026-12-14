@@ -207,6 +207,15 @@ pub struct RoutingRule {
     /// Legacy annotation, not a verified compatibility guarantee.
     #[serde(default)]
     pub anti_cheat_safe: bool,
+    /// Egress adapter for the proxy hop selected by Proxy/AdaptiveGroup (including an adaptive direct fallback).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_nic: Option<String>,
+    /// Action for UDP/QUIC flows. TCP keeps using `action`. Only valid with `protocol == Any`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub udp_action: Option<RuleAction>,
+    /// With both `domains` and `cidrs` set: true = domain OR address match, false (legacy) = both required.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub match_any_host: bool,
     /// Initial in-memory count. Profile imports must not manufacture live hits.
     #[serde(skip)]
     pub hit_count: u64,

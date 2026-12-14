@@ -40,7 +40,10 @@ impl Session {
         };
         let nic = match &outcome.action {
             RuleAction::DirectNic(id) => Some(id.clone()),
-            _ => node.as_ref().and_then(|n| n.bind_nic_id.clone()),
+            _ => outcome
+                .via_nic
+                .clone()
+                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
         };
         let elapsed = self.started.elapsed().as_millis() as u64;
         let record = ConnectionRecord {
@@ -84,6 +87,7 @@ impl Session {
             target: &target,
             query: &query,
             action: &outcome.action,
+            via_nic: outcome.via_nic.as_deref(),
             rules: &self.rules,
             listener: self.listener,
             guard: &self.loop_guard,

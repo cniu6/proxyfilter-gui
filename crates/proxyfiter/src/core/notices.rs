@@ -33,6 +33,11 @@ pub(super) const LEDGER_WRITE: Problem = Problem::new(tr::ledger_write, "PF1027"
 pub(super) const LEDGER_JOB: Problem = Problem::new(tr::ledger_job, "PF1028");
 pub(super) const LISTENER_STOPPED: Problem = Problem::new(tr::listener_stopped, "PF1029");
 pub(super) const SIGNAL: Problem = Problem::new(tr::signal_error, "PF1030");
+pub(super) const PROFILE_SYNC: Problem = Problem::new(tr::profile_sync, "PF1031");
+pub(super) const PROFILE_ACTIVE: Problem = Problem::new(tr::profile_active, "PF1032");
+pub(super) const PROFILE_BACKUP: Problem = Problem::new(tr::profile_backup, "PF1033");
+pub(super) const PROFILE_LIMIT: Problem = Problem::new(tr::profile_limit, "PF1034");
+pub(super) const PROFILE_CLEANUP: Problem = Problem::new(tr::profile_cleanup, "PF1035");
 pub(super) const PREFS_WARNING: Problem = Problem::new(tr::prefs_warning, "PF2001");
 pub(super) const PREFS_SAVE: Problem = Problem::new(tr::prefs_save, "PF2002");
 pub(super) const PREFS_CLEANUP: Problem = Problem::new(tr::prefs_cleanup, "PF2003");
@@ -49,6 +54,7 @@ impl super::UnifiedCore {
             .iter()
             .copied()
             .chain(*self.lifecycle.engine_error.read())
+            .chain(*self.lifecycle.profile_sync_error.read())
             .chain(self.usage.error())
             .chain(self.settings.warning())
             .chain(unavailable.then_some(LOGS_UNAVAILABLE))

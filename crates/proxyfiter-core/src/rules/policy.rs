@@ -29,6 +29,35 @@ fn validate_action(action: &RuleAction, nodes: &HashSet<&str>) -> Result<()> {
     Ok(())
 }
 
+fn proxied(action: &RuleAction) -> bool {
+    matches!(
+        action,
+        RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
+    )
+}
+
+fn validate_extensions(rule: &RoutingRule, nodes: &HashSet<&str>) -> Result<()> {
+    if let Some(nic) = &rule.via_nic {
+        ensure!(valid_id(nic), Issue::ViaNicId);
+        ensure!(
+            proxied(&rule.action) || rule.udp_action.as_ref().is_some_and(proxied),
+            Issue::ViaNicAction
+        );
+    }
+    if let Some(action) = &rule.udp_action {
+        ensure!(
+            rule.protocol == TransportProtocol::Any,
+            Issue::UdpActionProtocol
+        );
+        validate_action(action, nodes)?;
+    }
+    ensure!(
+        !rule.match_any_host || (!rule.domains.is_empty() && !rule.cidrs.is_empty()),
+        Issue::AnyHostFields
+    );
+    Ok(())
+}
+
 pub(super) fn validate_actions(
     rules: &[RoutingRule],
     proxies: &[ProxyNode],
@@ -49,6 +78,7 @@ pub(super) fn validate_actions(
             Issue::RuleId.at(Position::Rule(i + 1))
         );
         validate_action(&rule.action, &nodes).context(Position::Rule(i + 1))?;
+        validate_extensions(rule, &nodes).context(Position::Rule(i + 1))?;
     }
     Ok(())
 }

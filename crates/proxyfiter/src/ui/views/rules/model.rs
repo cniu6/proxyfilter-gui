@@ -6,15 +6,18 @@ use proxyfiter_core::{AppConfig, RoutingRule, RuleAction};
 use std::cmp::Reverse;
 
 pub(super) struct Page {
-    pub default: RuleAction,
     pub count: usize,
     pub index: usize,
     pub rules: Vec<RoutingRule>,
 }
 
-fn matches(action: &RuleAction, filter: RuleFilter) -> bool {
+fn matches(rule: &RoutingRule, filter: RuleFilter) -> bool {
+    if filter == RuleFilter::Disabled {
+        return !rule.enabled;
+    }
+    let action = &rule.action;
     match filter {
-        RuleFilter::All => true,
+        RuleFilter::All | RuleFilter::Disabled => true,
         RuleFilter::Direct => *action == RuleAction::Direct,
         RuleFilter::Proxy => matches!(
             action,
@@ -27,16 +30,11 @@ fn matches(action: &RuleAction, filter: RuleFilter) -> bool {
 
 impl Page {
     pub(super) fn new(cfg: &AppConfig, filter: RuleFilter, requested: usize) -> Self {
-        let mut visible: Vec<_> = cfg
-            .rules
-            .iter()
-            .filter(|r| matches(&r.action, filter))
-            .collect();
+        let mut visible: Vec<_> = cfg.rules.iter().filter(|r| matches(r, filter)).collect();
         visible.sort_by_key(|r| Reverse(r.priority));
         let count = visible.len();
         let index = requested.min(count.saturating_sub(1) / PAGE_SIZE);
         Self {
-            default: cfg.default_action.clone(),
             count,
             index,
             rules: visible
@@ -107,6 +105,9 @@ mod tests {
             preferred_engine: None,
             action: RuleAction::Block,
             anti_cheat_safe: false,
+            via_nic: None,
+            udp_action: None,
+            match_any_host: false,
             hit_count: 0,
         }
     }
@@ -123,7 +124,6 @@ mod tests {
             ["4", "2", "3", "1"]
         );
         assert_eq!(cfg.rules[0].id, "1");
-        assert_eq!(page.default, cfg.default_action);
         assert!(page
             .summary(RuleFilter::Block, None)
             .starts_with("列表筛选 · 阻断 · 4 条"));

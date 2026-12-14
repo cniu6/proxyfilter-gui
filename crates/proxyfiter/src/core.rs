@@ -8,6 +8,7 @@ mod notices;
 mod policy;
 mod preferences;
 mod probes;
+mod profiles;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -20,7 +21,8 @@ use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use policy::LiveRules;
 use preferences::LocalSettings;
 use probes::Probes;
-use proxyfiter_core::{AppConfig, FakeIpPool, PersistenceStore, TelemetryStore};
+pub use profiles::SwitchReport;
+use proxyfiter_core::{AppConfig, FakeIpPool, PersistenceStore, ProfileLibrary, TelemetryStore};
 use proxyfiter_engine::{
     current_platform, current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus,
     LoopGuard, PlatformHooks, TrafficEngine,
@@ -64,6 +66,10 @@ struct Lifecycle {
     session: Arc<Mutex<Option<Session>>>,
     engine_error: RwLock<Option<Problem>>,
     journal: Arc<Journal>,
+    profiles: Arc<ProfileLibrary>,
+    /// Last profile write-through failure. Kept separate from `engine_error`
+    /// because the committed config is already live and correct.
+    profile_sync_error: RwLock<Option<Problem>>,
     probes: Arc<Probes>,
     #[cfg(test)]
     before_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
@@ -189,6 +195,8 @@ impl UnifiedCore {
             }))),
             engine_error: RwLock::new(None),
             journal,
+            profiles: Arc::new(ProfileLibrary::new(&data_dir)),
+            profile_sync_error: RwLock::new(None),
             probes: Arc::new(Probes::default()),
             #[cfg(test)]
             before_save: Mutex::new(None),

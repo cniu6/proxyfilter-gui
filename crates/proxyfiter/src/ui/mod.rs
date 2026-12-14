@@ -5,10 +5,13 @@ mod fields;
 mod gate;
 mod node_draft;
 mod palette;
+mod prefs;
+mod profiles_cache;
 mod rule_draft;
 mod shell;
 mod tokens;
 mod views;
+mod widgets;
 
 use crate::core::{CommandState, UnifiedCore};
 use crate::{i18n::common, problem::Problem};
@@ -40,13 +43,16 @@ enum RuleFilter {
     Direct,
     DirectNic,
     Block,
+    Disabled,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 enum Confirm {
     DeleteNode(String),
     DeleteRule(String),
+    DeleteProfile(String),
     DiscardRule,
+    Stop,
     Engine(views::engines::Review),
 }
 
@@ -71,6 +77,12 @@ pub struct ProxyFiterApp {
     proto_filter: ProtoFilter,
     rule_filter: RuleFilter,
     rule_screen: views::rules::Screen,
+    profiles_cache: profiles_cache::ProfilesCache,
+    profile_page: usize,
+    profile_form: Option<views::profiles::ProfileForm>,
+    profile_export: Option<views::profiles::ProfileExport>,
+    profile_name: Field,
+    import_name: Field,
     rule_page: usize,
     node_page: usize,
     rule: Option<RuleDraft>,
@@ -92,6 +104,7 @@ impl ProxyFiterApp {
     /// Build the persistent input entities on the window's foreground thread.
     pub fn new(core: Arc<UnifiedCore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         palette::apply(cx);
+        let ui_prefs = prefs::UiPrefs::load(&core.data_dir);
         let addr = core.config.read().mixed_listen_addr.clone();
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -100,6 +113,7 @@ impl ProxyFiterApp {
                     // The snapshot itself takes a mutex. Core sampling continues independently.
                     if app.busy().is_none() {
                         app.snapshot = app.core.telemetry.snapshot(64);
+                        app.profiles_cache.poll(&app.core, cx);
                     }
                     cx.notify();
                 })
@@ -120,7 +134,17 @@ impl ProxyFiterApp {
             interfaces: None,
             proto_filter: ProtoFilter::All,
             rule_filter: RuleFilter::All,
-            rule_screen: views::rules::Screen::default(),
+            rule_screen: {
+                let mut screen = views::rules::Screen::new(window, cx);
+                screen.style = ui_prefs.rule_style;
+                screen
+            },
+            profiles_cache: profiles_cache::ProfilesCache::default(),
+            profile_page: 0,
+            profile_form: None,
+            profile_export: None,
+            profile_name: Field::new("", common::profile_placeholder, window, cx),
+            import_name: Field::new("", common::profile_placeholder, window, cx),
             rule_page: 0,
             node_page: 0,
             rule: None,
@@ -168,11 +192,18 @@ impl ProxyFiterApp {
             self.gate.navigate();
             self.active_tab = next;
             // Discard picker metadata and invalidate any late enumeration.
-            self.rule_screen.clear_processes();
+            self.rule_screen.clear_pickers();
             self.interfaces = None;
             self.confirm = None;
             self.pending_import = None;
             self.clear_logs_confirmed = false;
+            // Inline profile forms and the row export picker never survive a
+            // page change; entering the page forces a fresh cache read.
+            self.profile_form = None;
+            self.profile_export = None;
+            if next == NavTab::Profiles {
+                self.profiles_cache.invalidate();
+            }
             self.status_banner = SharedString::default();
             self.failed = false;
         }
@@ -209,6 +240,8 @@ impl ProxyFiterApp {
         }
         self.tester.refresh_language(window, cx);
         self.listener.refresh(window, cx);
+        self.profile_name.refresh(window, cx);
+        self.import_name.refresh(window, cx);
         cx.refresh_windows();
     }
 
@@ -310,6 +343,37 @@ impl ProxyFiterApp {
         let mut candidate = self.core.config.read().clone();
         edit(&mut candidate);
         self.apply(candidate, success)
+    }
+
+    /// Like `change_config`, but the edit may fail with a localized reason
+    /// (e.g. reordering an unknown rule id); nothing is applied on failure.
+    fn try_config(
+        &mut self,
+        success: &str,
+        edit: impl FnOnce(&mut AppConfig) -> anyhow::Result<()>,
+    ) -> bool {
+        if self.busy().is_some() {
+            return false;
+        }
+        let mut candidate = self.core.config.read().clone();
+        if let Err(error) = edit(&mut candidate) {
+            self.problem(&error);
+            return false;
+        }
+        self.apply(candidate, success)
+    }
+
+    /// Persist the rules-page style preference; failures only surface as a
+    /// status message and never roll back the in-memory choice.
+    pub(in crate::ui) fn set_rule_style(&mut self, style: views::rules::RuleStyle) {
+        if self.rule_screen.style == style {
+            return;
+        }
+        self.rule_screen.style = style;
+        let prefs = prefs::UiPrefs { rule_style: style };
+        if prefs.save(&self.core.data_dir).is_err() {
+            self.message(common::style_not_saved());
+        }
     }
 
     fn apply(&mut self, cfg: AppConfig, success: &str) -> bool {

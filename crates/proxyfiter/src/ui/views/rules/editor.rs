@@ -1,10 +1,19 @@
-//! The editor never replaces another draft. Leaving for the saved list is reversible.
-use super::{actions, model::Page};
+//! The editor never replaces another draft. Leaving for the saved list is
+//! reversible; the form is one card of sections plus a repeated save bar.
+mod action;
+mod apps;
+mod basic;
+mod chips;
+mod hosts;
+mod plan;
+mod ports;
+
+use self::plan::Section;
+use super::model::Page;
 use crate::i18n::rule_editor as tr;
 use crate::ui::{
     components::{card, hint},
-    fields::{choice, Field},
-    rule_draft::{RuleDraft, Slot},
+    rule_draft::{PlaceChoice, RuleDraft},
     Confirm, ProxyFiterApp,
 };
 use gpui_kit::component::{
@@ -13,96 +22,98 @@ use gpui_kit::component::{
     theme::ActiveTheme,
     v_flex, IconName, Sizable, StyledExt,
 };
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::TransportProtocol;
 
-pub(super) fn render(
-    app: &ProxyFiterApp,
-    draft: &RuleDraft,
-    page: &Page,
-    cx: &Context<ProxyFiterApp>,
-) -> Div {
-    let title = if draft.is_default {
-        tr::default_title()
-    } else if draft.original_id().is_some() {
-        tr::edit_title()
+fn title(draft: &RuleDraft, cx: &App) -> String {
+    if draft.is_default {
+        return tr::default_title().to_owned();
+    }
+    let name = draft.name.text(cx);
+    let suffix = if name.is_empty() {
+        String::new()
     } else {
-        tr::new_title()
+        format!(" · {name}")
     };
-    let controls = h_flex()
-        .items_center()
-        .gap_2()
-        .flex_wrap()
-        .child(
-            Button::new("pause-rule")
-                .small()
-                .outline()
-                .icon(IconName::ArrowLeft)
-                .label(tr::back_list())
-                .tooltip(tr::keep_draft())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_rule_editor(false);
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("cancel-rule")
-                .small()
-                .ghost()
-                .label(tr::discard())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = Some(Confirm::DiscardRule);
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("save-rule")
-                .small()
-                .primary()
-                .label(tr::save_apply())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = None;
-                    this.save_rule(cx);
-                    cx.notify();
-                })),
-        );
-    let header = h_flex()
+    if draft.original_id().is_none() {
+        tr::new_title_with_name(suffix)
+    } else if matches!(draft.place, PlaceChoice::After(_)) {
+        tr::clone_title_with_name(suffix)
+    } else {
+        tr::edit_title_with_name(suffix)
+    }
+}
+
+fn subtitle(draft: &RuleDraft) -> String {
+    if draft.is_default {
+        tr::default_subtitle().to_owned()
+    } else if draft.original_id().is_none() {
+        tr::new_subtitle().to_owned()
+    } else if matches!(draft.place, PlaceChoice::After(_)) {
+        tr::clone_subtitle().to_owned()
+    } else {
+        tr::edit_subtitle().to_owned()
+    }
+}
+
+fn save_button(id: &'static str, cx: &Context<ProxyFiterApp>) -> Button {
+    Button::new(id)
+        .small()
+        .primary()
+        .label(tr::save_apply())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.confirm = None;
+            this.save_rule(cx);
+            cx.notify();
+        }))
+}
+
+fn discard_button(id: &'static str, cx: &Context<ProxyFiterApp>) -> Button {
+    Button::new(id)
+        .small()
+        .ghost()
+        .label(tr::discard())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.confirm = Some(Confirm::DiscardRule);
+            cx.notify();
+        }))
+}
+
+fn top_bar(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
+    let back_label: SharedString = if app.compact {
+        tr::back_list_compact().into()
+    } else {
+        tr::back_list().into()
+    };
+    h_flex()
         .items_center()
         .justify_between()
         .flex_wrap()
         .gap_2()
-        .child(div().font_semibold().child(title))
-        .child(controls);
-    annotate(card(cx).child(header), draft, Slot::Save, cx)
-        .when(app.compact, |panel| {
-            panel.child(hint(
-                tr::draft_back(page.summary(app.rule_filter, draft.original_id())),
-                cx,
-            ))
-        })
-        .when(app.confirm == Some(Confirm::DiscardRule), |panel| {
-            panel.child(confirm_discard(cx))
-        })
-        .when(!draft.is_default, |panel| {
-            panel.child(conditions(draft, cx))
-        })
-        .when(draft.is_default, |panel| {
-            panel.child(hint(tr::default_hint(), cx))
-        })
         .child(
             v_flex()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .pt_3()
+                .min_w_0()
+                .child(div().font_semibold().truncate().child(title(draft, cx)))
+                .child(hint(subtitle(draft), cx)),
+        )
+        .child(
+            h_flex()
+                .items_center()
                 .gap_2()
-                .child(div().font_semibold().child(tr::forwarding()))
-                .child(annotate(
-                    actions::render(app, draft, cx),
-                    draft,
-                    Slot::Action,
-                    cx,
-                )),
+                .flex_wrap()
+                .child(
+                    Button::new("pause-rule")
+                        .small()
+                        .outline()
+                        .icon(IconName::ArrowLeft)
+                        .label(back_label)
+                        .tooltip(tr::keep_draft())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_rule_editor(false);
+                            cx.notify();
+                        })),
+                )
+                .child(discard_button("cancel-rule", cx))
+                .child(save_button("save-rule", cx)),
         )
 }
 
@@ -137,68 +148,53 @@ fn confirm_discard(cx: &Context<ProxyFiterApp>) -> Div {
         )
 }
 
-fn annotate(panel: Div, draft: &RuleDraft, slot: Slot, cx: &App) -> Div {
-    panel.when_some(draft.issue_at(slot), |panel, reason| {
-        panel.child(hint(tr::last_save(reason), cx).text_color(cx.theme().danger))
-    })
+fn divider(cx: &App) -> Div {
+    div().border_t_1().border_color(cx.theme().border)
 }
 
-fn conditions(draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
-    let input = |slot, field: &Field, label| annotate(field.render(label, cx), draft, slot, cx);
-    let protocols = [
-        TransportProtocol::Any,
-        TransportProtocol::Tcp,
-        TransportProtocol::Udp,
-    ];
-    v_flex()
-        .gap_2()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(input(Slot::Name, &draft.name, tr::name_placeholder()))
-                .child(input(Slot::Priority, &draft.priority, tr::priority())),
-        )
-        .child(annotate(
-            div().font_semibold().pt_1().child(tr::conditions()),
-            draft,
-            Slot::Conditions,
+fn section_view(
+    app: &ProxyFiterApp,
+    draft: &RuleDraft,
+    section: Section,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    match section {
+        Section::Basic => basic::render(app, draft, cx),
+        Section::Apps => apps::render(app, draft, cx),
+        Section::Hosts => hosts::render(app, draft, cx),
+        Section::Ports => ports::render(draft, cx),
+        Section::Action => action::render(app, draft, cx),
+    }
+}
+
+pub(super) fn render(
+    app: &ProxyFiterApp,
+    draft: &RuleDraft,
+    page: &Page,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    let mut panel = card(cx).child(top_bar(app, draft, cx));
+    if app.compact {
+        panel = panel.child(hint(
+            tr::draft_back(page.summary(app.rule_filter, draft.original_id())),
             cx,
-        ))
-        .child(hint(tr::selector_hint(), cx))
-        .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(input(Slot::Processes, &draft.processes, tr::processes()))
-                .child(input(Slot::Domains, &draft.domains, tr::domains())),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(input(Slot::Cidrs, &draft.cidrs, tr::cidrs()))
-                .child(input(Slot::Ports, &draft.ports, tr::ports())),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .flex_wrap()
-                .child(hint(tr::protocol(), cx))
-                .children(protocols.into_iter().enumerate().map(|(i, p)| {
-                    choice(("edit-proto", i), p.label(), draft.protocol == p).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(d) = &mut this.rule {
-                                d.protocol = p;
-                            }
-                            cx.notify();
-                        },
-                    ))
-                }))
-                .when(!protocols.contains(&draft.protocol), |row| {
-                    row.child(hint(tr::preserve_protocol(draft.protocol.label()), cx))
-                }),
-        )
-        .child(hint(tr::metadata_hint(), cx))
+        ));
+    }
+    if app.confirm == Some(Confirm::DiscardRule) {
+        panel = panel.child(confirm_discard(cx));
+    }
+    for section in plan::sections(draft.is_default) {
+        panel = panel
+            .child(divider(cx))
+            .child(section_view(app, draft, *section, cx));
+    }
+    // A repeated save bar keeps submit reachable at the bottom of long forms.
+    panel.child(divider(cx)).child(
+        h_flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(discard_button("cancel-rule-bottom", cx))
+            .child(save_button("save-rule-bottom", cx)),
+    )
 }

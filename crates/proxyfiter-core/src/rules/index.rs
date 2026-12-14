@@ -1,7 +1,6 @@
 use super::filters::{Filters, Normalized};
 use super::{FlowQuery, RoutingRule};
 use anyhow::{Context, Result};
-use std::cmp::Reverse;
 use std::collections::HashMap;
 
 /// Index positions are priority ranks; `source` points into the profile's input order.
@@ -30,13 +29,13 @@ impl RuleIndex {
                     && a.domains == b.domains
                     && a.cidrs == b.cidrs
                     && a.ports == b.ports
+                    && a.match_any_host == b.match_any_host
             })
     }
 
     pub fn compile(rules: &[RoutingRule]) -> Result<Self> {
         // Move small indices, not entire configuration records. Input order breaks ties.
-        let mut order: Vec<_> = (0..rules.len()).collect();
-        order.sort_unstable_by_key(|&i| (Reverse(rules[i].priority), i));
+        let order = super::order::evaluation_order(rules);
         let mut index = Self {
             ranked: Vec::with_capacity(rules.len()),
             ..Self::default()
