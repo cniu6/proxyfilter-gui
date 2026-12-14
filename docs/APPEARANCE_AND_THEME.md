@@ -46,7 +46,7 @@
 
 ## 系统强调色
 
-[强调色模块](../crates/proxyfiter/src/ui/accent.rs)读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent` 的 `AccentColorMenu`（`REG_DWORD`，ABGR）当作 `primary`。用注册表而不是 WinRT：一次调用、不加依赖、不激活 WinRT。
+[强调色模块](../crates/proxyfiter/src/ui/accent.rs)通过现有 `windows-sys` 依赖的 GDI 绑定读取 `GetSysColor(COLOR_HIGHLIGHT)`（只启用 `Win32_Graphics_Gdi` feature，没有新增 crate）。Windows 返回 `COLORREF`（BGR 字节序），模块转换成 RGB 后当作 `primary`。验证时没有采用 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent\AccentColorMenu`：这台机器上的注册表槽位已过期，显示为紫色，而系统实际选择色是蓝色。
 
 - 任何强调色都要先过对比度：填充上的标签在 4.5∶1 以上、填充与卡片在 3∶1 以上；不满足就朝远离背景的方向按 6% 一档微调，最多 24 步。纯白、纯黄、纯黑都有单测。
 - 标签色按填充亮度选（深底白字／浅底 `#101010`），不按主题选，所以黄色强调色永远是深色字。

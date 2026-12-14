@@ -36,7 +36,7 @@
 - 分段控件改成**一条轨道**：[分段组件](../crates/proxyfiter/src/ui/widgets/segmented.rs) 的 `track(group, cx)` 负责描边/背景/圆角/2 px 内边距，`option(id, checked, cx)` 只负责“选中时涂抬起的中性块”。规则页筛选行、协议行、放置位置、节点协议、网卡、档案导出格式、设置页语言与日志保留、防护页全部选择器现在都是同一个控件家族；独立筹码走 `fields::choice(id, label, active, cx)`，共用同一圆角、高度与选中色。
 - **下拉触发器统一**：[picker 组件](../crates/proxyfiter/src/ui/widgets/picker.rs) 的 `trigger(id, cx)` 给规则页的档案、引擎、模板三处下拉一个和分段轨道同高、同描边、同抬起底色的触发按钮，取代原来 `Button::outline()` 的“输入框”外观。
 - **字体栈**：[typography 模块](../crates/proxyfiter/src/ui/typography.rs) 在 shell 根元素写入 `Segoe UI Variable Text`（没装则 `Segoe UI`）、中文回退 `Microsoft YaHei UI`、`tnum` 等宽数字，显式排除日文字体。数字刷新的读数不再左右抖动。
-- **系统强调色**：[accent 模块](../crates/proxyfiter/src/ui/accent.rs) 读注册表 `AccentColorMenu`（ABGR）当 `primary`，并先把填充与标签调到满足 4.5∶1（填充本身与卡片 ≥ 3∶1）；纯白/纯黄/纯黑都有单测。读不到时回落固定蓝。
+- **系统强调色**：[accent 模块](../crates/proxyfiter/src/ui/accent.rs) 通过现有 `windows-sys` 依赖的 GDI 绑定读取 `GetSysColor(COLOR_HIGHLIGHT)`（只启用 `Win32_Graphics_Gdi` feature，没有新增 crate），把 Windows 的 `COLORREF`（BGR）转换为 RGB 后当 `primary`，并先把填充与标签调到满足 4.5∶1（填充本身与卡片 ≥ 3∶1）；纯白/纯黄/纯黑都有单测。验证发现注册表 `AccentColorMenu` 槽位在本机已过期，不能作为当前系统强调色来源；读不到 API 时回落固定蓝。
 - 主题三态（Auto/Light/Dark）、涟漪动画、原生标题栏深浅 + 圆角保持上一轮行为；侧栏主题开关也改成同一条轨道。
 - 每一条颜色都有对比度测试：小字 4.5∶1 下限、选中态文字、危险按钮三态、选中块与卡片的层次差异。
 
@@ -45,7 +45,7 @@
 ### P0 · 直接影响“像不像系统应用”
 
 - [ ] **设计令牌文件化**：把 `palette.rs` 的常量搬进 `resources/theme.json`（结构照 Argus：`light`/`dark`/`fonts`/`layout`/`fontSize`），`palette.rs` 只做解析与覆盖。收益：将来加主题、改配色不动代码，也能被截图对比。
-- [x] **系统强调色**：读 `HKCU\…\Explorer\Accent` 的 `AccentColorMenu`（注册表，不是 WinRT：一次调用、不加依赖），`primary`/`link_hover`/`ring`/`caret`/`chart_1`/`slider_thumb` 跟随；读不到时回落到 `#0067c0`/`#4cc2ff`。时机是每次应用主题（启动与切换），不实时监听系统设置。
+- [x] **系统强调色**：通过 `windows-sys` GDI 绑定读取 `GetSysColor(COLOR_HIGHLIGHT)`，将 Windows `COLORREF`（BGR）转换为 RGB；`primary`/`link_hover`/`ring`/`caret`/`chart_1`/`slider_thumb` 跟随。API 不可用时回落到 `#0067c0`/`#4cc2ff`。时机是每次应用主题（启动与切换），不实时监听系统设置。
 - [ ] **Mica**：先按 build 探测（`>= 22621`），支持时 `WindowBackgroundAppearance::MicaBackdrop` + 半透明卡片，不支持时保持实色。**必须先验证**：不透明渲染路径在 Mica 上会出现“背景透明但没填充”的问题。实窗截图对比后再默认开启。
 
 ### P1 · 功能与正确性
@@ -69,7 +69,7 @@
 | 序号 | 任务 | 产出 | 验收 |
 | --- | --- | --- | --- |
 | 1 | `resources/theme.json` + 解析层 | 令牌文件、`palette` 读取、单测（每色对比度、缺失键回落） | 截图与现在一致（±1 色阶） |
-| 2 | 系统强调色 | **已完成**：`ui/accent.rs` 读注册表并校对比度 | 6 项单测（默认蓝、浅黄、纯白、纯黑、离散度、取较好标签） |
+| 2 | 系统强调色 | **已完成**：`ui/accent.rs` 通过 `GetSysColor(COLOR_HIGHLIGHT)` 读取并校对比度 | 6 项单测（默认蓝、浅黄、纯白、纯黑、离散度、取较好标签） |
 | 3 | Mica 探测与回退 | `supports_mica()` + `MicaBackdrop` + 不透明回退 | build ≥ 22621 半透明；22000 实色无空洞 |
 | 3b | 令牌文件化 | `resources/theme.json` + 解析层，`palette` 只做覆盖 | 截图与现在一致（±1 色阶） |
 | 4 | IPv6 端到端 | 隔离数据目录 + `[::1]` 监听 + 假节点 | 客户端经 `[::1]` 接入、PAC URL 正确、规则命中 |
