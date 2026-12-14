@@ -30,6 +30,10 @@ pub(crate) fn explicit_language(args: &[OsString]) -> Option<Language> {
 pub(crate) struct Options {
     pub(crate) data_dir: PathBuf,
     pub(crate) headless: bool,
+    /// Start the window minimized (used by sign-in autostart).
+    pub(crate) minimized: bool,
+    /// Run as a Windows Service Control Manager process.
+    pub(crate) service: bool,
     pub(crate) run_for: Option<Duration>,
 }
 
@@ -39,11 +43,18 @@ impl Options {
         let mut args = args.into_iter();
         let mut data_dir = None;
         let mut headless = !cfg!(feature = "desktop");
+        let mut minimized = false;
+        let mut service = false;
         let mut run_for = None;
         while let Some(flag) = args.next() {
             match flag.to_str() {
                 Some("-h" | "--help") => return Ok(None),
                 Some("--headless") => headless = true,
+                Some("--minimized") => minimized = true,
+                Some("--service") => {
+                    headless = true;
+                    service = true;
+                }
                 Some("--data-dir") => {
                     ensure!(
                         data_dir.is_none(),
@@ -75,9 +86,15 @@ impl Options {
             headless || run_for.is_none(),
             Problem::new(tr::headless_required, "PF1106")
         );
+        ensure!(
+            !service || run_for.is_none(),
+            Problem::new(tr::service_no_duration, "PF1108")
+        );
         Ok(Some(Self {
             data_dir: data_dir.unwrap_or_else(default_data_dir),
             headless,
+            minimized,
+            service,
             run_for,
         }))
     }
@@ -107,6 +124,18 @@ mod tests {
         assert_eq!(opts.data_dir, PathBuf::from("代理 1"));
         assert_eq!(opts.run_for, Some(Duration::from_secs(2)));
         assert!(parse(&["--help"]).unwrap().is_none());
+    }
+
+    #[test]
+    fn minimized_is_a_plain_flag_that_defaults_off() {
+        assert!(!parse(&[]).unwrap().unwrap().minimized);
+        assert!(parse(&["--minimized"]).unwrap().unwrap().minimized);
+        let both = parse(&["--minimized", "--data-dir", "x"]).unwrap().unwrap();
+        assert!(both.minimized);
+        assert_eq!(both.data_dir, PathBuf::from("x"));
+        let svc = parse(&["--service"]).unwrap().unwrap();
+        assert!(svc.service && svc.headless);
+        assert!(parse(&["--service", "--run-for", "5"]).is_err());
     }
 
     #[test]

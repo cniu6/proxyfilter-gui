@@ -1,16 +1,19 @@
 use crate::i18n::shell as tr;
+use crate::ui::palette;
 use crate::ui::tokens::{
     BODY, CAPTION, CARD_RADIUS, COMPACT_METRIC_SIZE, METRIC_SIZE, ROW_RADIUS, SUBCARD_RADIUS,
 };
+use crate::ui::typography;
 use crate::ui::{widgets::segmented::segmented, ProxyFiterApp};
 use gpui_kit::component::{
-    h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, IconName, Sizable, StyledExt,
+    h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, Icon, IconName, IconNamed,
+    Sizable, StyledExt,
 };
 use gpui_kit::*;
 use proxyfiter_core::ImplementationStage;
 use proxyfiter_engine::EngineStatus;
 
-/// Standard rounded card container used across all pages.
+/// Standard rounded frosted card container used across all pages.
 pub fn card(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
@@ -87,20 +90,77 @@ pub fn kpi_card(
         .child(
             h_flex()
                 .items_center()
-                .gap_1()
+                .gap_1p5()
                 .text_size(CAPTION)
                 .font_medium()
                 .text_color(cx.theme().muted_foreground)
-                .child(icon)
+                .child(
+                    Icon::new(icon)
+                        .with_size(px(13.))
+                        .text_color(cx.theme().primary),
+                )
                 .child(title),
         )
-        .child(div().text_size(size).font_semibold().child(value))
+        .child(
+            div()
+                .font_family(typography::display_family())
+                .text_size(size)
+                .font_semibold()
+                .text_color(cx.theme().foreground)
+                .child(value),
+        )
         .child(hint(sub, cx))
 }
 
 /// Separate columns inside a single panel without nesting bordered surfaces.
 pub fn vertical_rule(cx: &App) -> Div {
     div().w(px(1.)).flex_shrink_0().bg(cx.theme().border)
+}
+
+/// Argus-style setting row with a leading 18 px icon beside the label and description.
+pub fn setting_icon_row(
+    icon: impl IconNamed,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap_4()
+        .py_1()
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w(px(200.))
+                .items_start()
+                .gap_3()
+                .child(
+                    div().pt(px(2.)).flex_shrink_0().child(
+                        Icon::new(icon)
+                            .with_size(px(18.))
+                            .text_color(theme.foreground),
+                    ),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(BODY)
+                                .font_medium()
+                                .text_color(theme.foreground)
+                                .child(title.into()),
+                        )
+                        .child(hint(detail, cx)),
+                ),
+        )
+        .child(div().flex_shrink_0().child(control))
 }
 
 /// Unified toggle setting row with title, explanation, and controlled `Switch`.
@@ -149,8 +209,32 @@ where
         )
 }
 
-// The stock success chip pairs two similar greens in dark mode. Retain the
-// theme's normal text contrast and use a light tint plus a border for state.
+/// Toggle setting row with a leading 18 px icon matching Argus settings cards.
+pub fn setting_icon_switch_row<F>(
+    id: impl Into<ElementId>,
+    icon: impl IconNamed,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    checked: bool,
+    on_change: F,
+    cx: &App,
+) -> Div
+where
+    F: Fn(&bool, &mut Window, &mut App) + 'static,
+{
+    let title: SharedString = title.into();
+    setting_icon_row(
+        icon,
+        title.clone(),
+        subtitle,
+        Switch::new(id)
+            .accessibility_label(title)
+            .checked(checked)
+            .on_change(on_change),
+        cx,
+    )
+}
+
 fn status_tag(text: &'static str, accent: Hsla, cx: &App) -> Tag {
     Tag::custom(
         accent.opacity(0.14),
@@ -190,9 +274,9 @@ pub fn mono_box(lines: Vec<String>, empty_hint: &str, cx: &App) -> Div {
     let mut box_div = v_flex()
         .p_3()
         .rounded(ROW_RADIUS)
-        .bg(theme.background)
+        .bg(palette::track(cx))
         .border_1()
-        .border_color(theme.border.opacity(0.65))
+        .border_color(theme.border)
         .gap_0p5();
     if lines.is_empty() {
         box_div = box_div.child(

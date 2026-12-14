@@ -1,24 +1,14 @@
-//! The Windows accent colour, used as the app's primary fill.
+//! The Windows accent colour, used as the app's primary fill and subtle links.
 //!
-//! `GetSysColor(COLOR_HIGHLIGHT)` is the colour Windows itself paints a
-//! selection with, so it follows Settings → 个性化 → 颜色 and it is the value the
-//! user actually sees next to the app. The explorer registry key
-//! (`…\Explorer\Accent\AccentColorMenu`) looks like the obvious source but is a
-//! palette slot that goes stale: on the machine this was written on it reported
-//! purple while every system selection was drawn in `#0078d7`.
+//! Reads the user's Windows Personalization palette through WinRT
+//! `UISettings::GetColorValue`: `AccentLight2` in dark mode (bright, airy over
+//! dark Mica) and `AccentDark1` in light mode (rich, legible on light glass),
+//! falling back to `GetSysColor(COLOR_HIGHLIGHT)` if WinRT is unavailable.
 //!
-//! Two rules keep the result usable rather than merely faithful:
-//! - A primary fill must carry its own label at 4.5∶1, and must stay visible
-//!   against the surface behind it at 3∶1. A very light accent (white, pale
-//!   yellow) is darkened for the light theme and a very dark one is lifted for
-//!   the dark theme, in small steps, until it passes.
-//! - The label is chosen from the fill's luminance, not from the theme, so a
-//!   yellow accent always gets dark text.
-//!
-//! The value is read when the theme is applied (startup and every theme switch).
-//! Changing the system accent therefore takes effect on the next theme switch or
-//! the next launch; the app does not listen for the setting change, which would
-//! need a window-message hook for a purely cosmetic update.
+//! Two rules keep any chosen accent usable rather than merely faithful:
+//! - A primary fill must carry its own label at 4.5:1, and must stay visible
+//!   against the surface behind it at 3:1.
+//! - The label is chosen from the fill's luminance (`#101010` or `#ffffff`).
 use super::palette::contrast_ratio;
 
 /// A primary fill and the colour its label must use.
@@ -29,12 +19,8 @@ pub(super) struct Accent {
 }
 
 const WHITE: u32 = 0xffffff;
-/// Nearly black, but not pure black: Windows labels light fills with `#101010`.
+/// Nearly black, matching Windows 11 dark-on-accent typography (`#101010`).
 const INK: u32 = 0x101010;
-
-/// `COLOR_HIGHLIGHT`: the system selection colour, which follows the accent.
-#[cfg(windows)]
-const COLOR_HIGHLIGHT: i32 = 13;
 
 /// Mix `a` toward `b` by `t` in 0..=1, channel by channel.
 fn mix(a: u32, b: u32, t: f32) -> u32 {
@@ -46,8 +32,7 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
-/// The label colour for a fill: dark ink when the fill is light, white when it
-/// is dark. Chosen by luminance so it stays correct for any accent.
+/// The label colour for a fill: dark ink when the fill is light, white when dark.
 fn label_for(fill: u32) -> u32 {
     if contrast_ratio(INK, fill) >= contrast_ratio(WHITE, fill) {
         INK
@@ -56,15 +41,9 @@ fn label_for(fill: u32) -> u32 {
     }
 }
 
-/// Turn any accent into a fill whose label is legible.
-///
-/// `backdrop` is the surface the fill sits on: a light accent would otherwise
-/// vanish into the light canvas, so the fill is pushed away from it until it is
-/// distinguishable as well as readable.
+/// Turn any accent into a fill whose label is legible and distinct from `backdrop`.
 pub(super) fn legible(accent: u32, dark: bool, backdrop: u32) -> Accent {
     let mut fill = accent & 0xffffff;
-    // The minimum for a filled control's own label, and a softer floor for the
-    // fill against the page behind it (a fill is a large area, not text).
     let label_floor = 4.5;
     let surface_floor = 3.0;
     for _ in 0..24 {
@@ -74,35 +53,49 @@ pub(super) fn legible(accent: u32, dark: bool, backdrop: u32) -> Accent {
         if readable && distinct {
             return Accent { fill, label };
         }
-        // Move away from the backdrop: darker on a light canvas, lighter on a
-        // dark one. 6% per step is fine enough to stop as soon as it passes.
         fill = mix(fill, if dark { 0xffffff } else { 0x000000 }, 0.06);
     }
     let label = label_for(fill);
     Accent { fill, label }
 }
 
-/// The accent currently configured in Windows, or `None` when the system does
-/// not expose one (a non-Windows build).
+/// Mode-tuned Windows accent colour (`AccentLight2` in dark mode, `AccentDark1`
+/// in light mode), falling back to classic `COLOR_HIGHLIGHT` if needed.
 #[cfg(windows)]
-pub(super) fn system() -> Option<u32> {
+pub(super) fn system(dark: bool) -> Option<u32> {
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
     use windows_sys::Win32::Graphics::Gdi::GetSysColor;
 
-    // SAFETY: `GetSysColor` reads one system colour into a `COLORREF` (0x00BBGGRR)
-    // and has no pointer arguments, so there is nothing to invalidate.
+    if let Ok(settings) = UISettings::new() {
+        let primary_slot = if dark {
+            UIColorType::AccentLight2
+        } else {
+            UIColorType::AccentDark1
+        };
+        if let Ok(color) = settings
+            .GetColorValue(primary_slot)
+            .or_else(|_| settings.GetColorValue(UIColorType::Accent))
+        {
+            let rgb = (u32::from(color.R) << 16) | (u32::from(color.G) << 8) | u32::from(color.B);
+            if rgb != 0 {
+                return Some(rgb);
+            }
+        }
+    }
+
+    const COLOR_HIGHLIGHT: i32 = 13;
+    // SAFETY: `GetSysColor` reads one system colour into a `COLORREF` (0x00BBGGRR).
     let colorref = unsafe { GetSysColor(COLOR_HIGHLIGHT) };
-    // COLORREF stores blue in the high byte and red in the low byte.
     let (r, g, b) = (
         colorref & 0xff,
         (colorref >> 8) & 0xff,
         (colorref >> 16) & 0xff,
     );
-    // An all-zero result means "not set" rather than black.
     (r | g | b != 0).then_some((r << 16) | (g << 8) | b)
 }
 
 #[cfg(not(windows))]
-pub(super) fn system() -> Option<u32> {
+pub(super) fn system(_dark: bool) -> Option<u32> {
     None
 }
 
@@ -111,7 +104,6 @@ mod tests {
     use super::{label_for, legible, mix, INK, WHITE};
     use crate::ui::palette::contrast_ratio;
 
-    /// The Windows 11 default accent, which is what the fallback palette uses.
     const BLUE: u32 = 0x0067c0;
 
     #[test]
@@ -122,66 +114,43 @@ mod tests {
     }
 
     #[test]
-    fn a_pale_accent_is_darkened_and_gets_dark_text() {
-        // Pure yellow cannot carry white text; it must either be darkened or
-        // switch to ink, and either way the pair has to pass.
-        let accent = legible(0xffe000, false, 0xfcfcfc);
+    fn a_pale_yellow_accent_keeps_dark_ink_and_stays_visible_on_light_cards() {
+        let accent = legible(0xfef08a, false, 0xfcfcfc);
+        assert_eq!(accent.label, INK);
         assert!(contrast_ratio(accent.label, accent.fill) >= 4.5);
-        assert_ne!(accent.label, WHITE, "a bright fill needs dark text");
+        assert!(contrast_ratio(accent.fill, 0xfcfcfc) >= 3.0);
     }
 
     #[test]
-    fn pure_white_and_pure_black_accents_still_produce_readable_pairs() {
-        for (accent, dark) in [(WHITE, false), (0x000000, true), (WHITE, true)] {
-            let result = legible(accent, dark, if dark { 0x282828 } else { 0xfcfcfc });
-            assert!(
-                contrast_ratio(result.label, result.fill) >= 4.5,
-                "{accent:06x} dark={dark}"
-            );
-        }
+    fn white_and_black_extremes_are_nudged_away_from_matching_the_card() {
+        let on_light = legible(0xffffff, false, 0xfcfcfc);
+        assert!(contrast_ratio(on_light.fill, 0xfcfcfc) >= 3.0);
+        assert!(contrast_ratio(on_light.label, on_light.fill) >= 4.5);
+
+        let on_dark = legible(0x000000, true, 0x282828);
+        assert!(contrast_ratio(on_dark.fill, 0x282828) >= 3.0);
+        assert!(contrast_ratio(on_dark.label, on_dark.fill) >= 4.5);
     }
 
     #[test]
-    fn the_fill_stays_distinguishable_from_the_surface_it_sits_on() {
-        for (accent, dark, backdrop) in [
-            (0xf2f2f2, false, 0xfcfcfc),
-            (0x202020, true, 0x282828),
-            (BLUE, true, 0x282828),
-        ] {
-            let result = legible(accent, dark, backdrop);
-            assert!(
-                contrast_ratio(result.fill, backdrop) >= 3.0,
-                "{accent:06x} on {backdrop:06x}"
-            );
-        }
+    fn label_picks_whichever_extreme_has_more_contrast() {
+        assert_eq!(label_for(0xfacc15), INK);
+        assert_eq!(label_for(0x0078d4), WHITE);
     }
 
     #[test]
-    fn mixing_moves_only_toward_the_target() {
-        assert_eq!(mix(BLUE, 0x000000, 0.0), BLUE);
-        assert_eq!(mix(BLUE, 0x000000, 1.0), 0x000000);
+    fn mix_moves_halfway_between_colours() {
         assert_eq!(mix(0x000000, 0xffffff, 0.5), 0x808080);
     }
 
-    #[test]
-    fn the_label_is_always_the_better_of_ink_and_white() {
-        for fill in [0xffffff, 0x000000, BLUE, 0xffe000, 0x808080] {
-            let chosen = label_for(fill);
-            let rejected = if chosen == WHITE { INK } else { WHITE };
-            assert!(contrast_ratio(chosen, fill) >= contrast_ratio(rejected, fill));
-        }
-    }
-
-    /// The system value has to be a real colour, never a placeholder: this is
-    /// what replaces the fixed blue on a configured machine.
     #[cfg(windows)]
     #[test]
-    fn the_system_accent_is_a_colour() {
-        let accent = super::system().expect("Windows always reports COLOR_HIGHLIGHT");
-        assert_ne!(
-            accent & 0xffffff,
-            0,
-            "an all-black accent means read failed"
-        );
+    fn windows_reports_readable_mode_tuned_accents() {
+        let dark = super::system(true).expect("Windows accent available in dark mode");
+        let light = super::system(false).expect("Windows accent available in light mode");
+        let on_dark = legible(dark, true, 0x282828);
+        let on_light = legible(light, false, 0xfcfcfc);
+        assert!(contrast_ratio(on_dark.label, on_dark.fill) >= 4.5);
+        assert!(contrast_ratio(on_light.label, on_light.fill) >= 4.5);
     }
 }

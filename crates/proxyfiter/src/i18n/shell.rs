@@ -22,7 +22,6 @@ crate::i18n::catalog! {
     adaptive_only = "Adaptive (no direct fallback)", "自适应代理（不回退直连）";
     scope = "Proxy clients only", "仅处理接入代理的流量";
     fallback(action) = "No match → {action}", "未命中 → {action}";
-    listener_label(address) = "View or change local listener: {address}", "查看或修改本地监听地址：{address}";
     listener_tip(address) = "Listener settings: {address}", "查看监听设置：{address}";
     available = "Implemented", "已实装可用";
     experimental = "Experimental", "实验阶段";
@@ -41,4 +40,9 @@ crate::i18n::catalog! {
     busy_note = "You can switch pages. Unsaved edits will be kept until the latest status appears.", "可以切换页面。操作结束后将显示最新状态，未提交的编辑仍会保留。";
     operation_failed(reason) = "Operation failed: {reason}", "操作失败：{reason}";
     changed = "The configuration changed. Review it before trying again.", "配置已变更，请重新核对后再操作";
+    pin_on_top = "Keep on top", "置顶窗口";
+    unpin_on_top = "Unpin window", "取消置顶";
+    tray_open = "Open ProxyFiterGUI", "打开 ProxyFiterGUI";
+    tray_hide = "Hide to tray", "隐藏到系统托盘";
+    tray_exit = "Exit ProxyFiterGUI", "退出 ProxyFiterGUI";
 }

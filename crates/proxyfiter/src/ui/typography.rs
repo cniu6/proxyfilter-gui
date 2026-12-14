@@ -1,26 +1,14 @@
-//! The application font stack, applied once on the shell root.
-//!
-//! Windows 11 draws its own UI in Segoe UI Variable; Windows 10 only has
-//! Segoe UI. Both are probed at runtime, because asking for a family that is
-//! not installed leaves GPUI to pick something arbitrary, which is worse than
-//! the older Segoe UI it would otherwise get.
-//!
-//! Two details make text feel native and stop numbers from shifting:
-//! - `Microsoft YaHei UI` is an explicit fallback, so Chinese on an
-//!   English-locale system never lands in Yu Gothic UI (the usual default),
-//!   whose glyphs and line height look wrong beside Segoe.
-//! - `tnum` is enabled, so every digit in a live counter, a duration or a byte
-//!   rate keeps one advance width. Without it the whole row twitches each time
-//!   a sample changes.
+//! The application font stack, applied on the shell root and display headings.
 use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight};
 use std::sync::Arc;
 
 /// Chinese fallback that matches Segoe's weight and x-height far better than
-/// the Japanese default.
+/// the Japanese default (`Yu Gothic UI`).
 const CJK_FALLBACK: &str = "Microsoft YaHei UI";
 
-/// The family name Windows 11 reports for Segoe UI Variable's text optical size.
+/// Windows 11 Segoe UI Variable optical text/display families.
 const VARIABLE_TEXT: &str = "Segoe UI Variable Text";
+const VARIABLE_DISPLAY: &str = "Segoe UI Variable Display";
 
 /// The family present on Windows 10 and every earlier release.
 const SEGOE_UI: &str = "Segoe UI";
@@ -33,8 +21,7 @@ fn variable_installed() -> bool {
         .is_file()
 }
 
-/// The font for the whole shell. Digits are tabular in every weight; the text
-/// family is the newest Segoe this machine actually has.
+/// Shared font stack for UI copy; digits are tabular in every weight.
 pub(super) fn font() -> Font {
     Font {
         family: if variable_installed() {
@@ -50,6 +37,15 @@ pub(super) fn font() -> Font {
         ])),
         weight: FontWeight::default(),
         style: FontStyle::default(),
+    }
+}
+
+/// Display optical size for large headings and KPI numbers.
+pub(super) fn display_family() -> &'static str {
+    if variable_installed() {
+        VARIABLE_DISPLAY
+    } else {
+        SEGOE_UI
     }
 }
 

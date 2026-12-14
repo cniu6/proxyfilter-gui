@@ -1,19 +1,23 @@
-//! Native, keyboard-focusable navigation with a non-destructive active style.
+//! Frosted translucent sidebar with a smoothly gliding Windows 11 selection pill.
 use super::{NavTab, ProxyFiterApp};
 use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
 use crate::ui::widgets::segmented::{self, clicked_index};
-use crate::ui::{components::hint, tokens};
+use crate::ui::{components::hint, palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::base::animation::cubic_bezier;
+use gpui_kit::base::motion::{transition_with_status, MotionStatus, Transition};
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonVariants, ToggleGroup},
     h_flex,
     scroll::ScrollableElement,
     theme::ActiveTheme,
-    v_flex, IconName, Selectable, Sizable, StyledExt,
+    v_flex, Icon, Selectable, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::time::Duration;
 
 type Group = (fn() -> &'static str, &'static [NavTab]);
 const GROUPS: &[Group] = &[
@@ -33,49 +37,62 @@ fn theme_choices() -> [ThemeChoice; 3] {
 }
 
 impl ProxyFiterApp {
-    pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
-        let theme = cx.theme();
+    pub(super) fn sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let width = if self.compact {
             tokens::COMPACT_SIDEBAR_WIDTH
         } else {
             tokens::SIDEBAR_WIDTH
         };
+        let nav_bounds = self.nav_bounds.clone();
+        let selected_idx = self.active_tab as usize;
+
+        let sidebar_top = nav_bounds.borrow().origin_y;
+        let target_bounds = nav_bounds.borrow().tabs[selected_idx];
+        let target_y = if target_bounds.size.height > px(0.) {
+            Some(f32::from(target_bounds.center().y - sidebar_top - px(8.)))
+        } else {
+            None
+        };
+        let marker_y = if let Some(target) = target_y {
+            let animate = self.animations && !cx.reduce_motion();
+            let policy = Transition::new(Duration::from_millis(if animate {
+                tokens::NAV_SLIDE_MS
+            } else {
+                0
+            }))
+            .ease(cubic_bezier(0.33, 0., 0.1, 1.));
+            let motion = transition_with_status("nav-marker-y", target, policy, window, cx);
+            if matches!(motion.status, MotionStatus::Delayed | MotionStatus::Running) {
+                window.request_animation_frame();
+            }
+            Some(px(motion.value))
+        } else {
+            None
+        };
+        let theme = cx.theme();
+
         let groups = GROUPS.iter().map(|&(name, tabs)| {
             v_flex()
                 .flex_shrink_0()
                 .gap_1()
-                .child(hint(name(), cx).px_2().font_medium())
+                .child(hint(name(), cx).px_2p5().font_medium())
                 .children(tabs.iter().map(|&tab| self.nav_button(tab, cx)))
         });
+
         v_flex()
+            .id("app-sidebar")
+            .relative()
             .w(width)
             .h_full()
             .flex_shrink_0()
-            .py_3()
-            .gap_3()
+            .py_2()
+            .gap_2()
             .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.sidebar_border)
-            .child(
-                h_flex()
-                    .items_center()
-                    .px_3()
-                    .gap_2()
-                    .text_size(tokens::BODY)
-                    .font_bold()
-                    .text_color(theme.sidebar_foreground)
-                    .child(
-                        h_flex()
-                            .size_7()
-                            .rounded(tokens::SUBCARD_RADIUS)
-                            .bg(theme.primary)
-                            .text_color(theme.primary_foreground)
-                            .items_center()
-                            .justify_center()
-                            .child(IconName::Network),
-                    )
-                    .child("ProxyFiter"),
-            )
+            .on_prepaint(move |bounds, _, _| {
+                nav_bounds.borrow_mut().origin_y = bounds.top();
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -93,22 +110,40 @@ impl ProxyFiterApp {
                     .border_color(theme.sidebar_border)
                     .px_2()
                     .pt_2()
-                    .gap_1()
+                    .pb_1()
+                    .gap_2()
+                    .flex()
+                    .flex_col()
                     .child(self.nav_button(NavTab::Settings, cx))
                     .child(self.theme_switch(cx)),
             )
+            .when_some(marker_y, |sidebar, top| {
+                sidebar.child(
+                    div()
+                        .absolute()
+                        .left(px(5.))
+                        .top(top)
+                        .w(px(3.))
+                        .h(px(16.))
+                        .rounded(px(2.))
+                        .bg(theme.primary),
+                )
+            })
     }
 
-    fn nav_button(&self, tab: NavTab, cx: &Context<Self>) -> Button {
+    fn nav_button(&self, tab: NavTab, cx: &Context<Self>) -> Div {
         let (label, icon) = tab.label();
         let active = self.active_tab == tab;
         let theme = cx.theme();
+        let nav_bounds = self.nav_bounds.clone();
+        let idx = tab as usize;
         let selected = ButtonCustomVariant::new(cx)
-            .color(theme.sidebar_accent)
-            .foreground(theme.sidebar_accent_foreground)
-            .active(theme.sidebar_accent)
-            .hover(theme.sidebar_accent);
-        Button::new(("nav", tab as usize))
+            .color(palette::nav_active_bg(cx))
+            .foreground(palette::nav_active_fg(cx))
+            .active(palette::nav_active_bg(cx))
+            .hover(theme.secondary_hover);
+
+        let button = Button::new(("nav", idx))
             .w_full()
             .when(self.compact, |button| button.small())
             .tab_stop(true)
@@ -129,16 +164,28 @@ impl ProxyFiterApp {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap_2()
+                    .gap_2p5()
+                    .pl_1()
                     .text_size(tokens::BODY)
                     .when(active, |row| row.font_semibold())
-                    .child(icon)
+                    .child(Icon::new(icon).with_size(px(15.)).text_color(if active {
+                        theme.primary
+                    } else {
+                        theme.muted_foreground
+                    }))
                     .child(label),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.navigate(tab);
                 cx.notify();
-            }))
+            }));
+
+        div()
+            .relative()
+            .on_prepaint(move |bounds, _, _| {
+                nav_bounds.borrow_mut().tabs[idx] = bounds;
+            })
+            .child(button)
     }
 
     /// Three-state appearance control. The ripple starts at the pointer and
@@ -174,22 +221,39 @@ impl ProxyFiterApp {
         v_flex()
             .gap_1()
             .child(hint(tr::theme(), cx).px_2())
-            .child(h_flex().px_2().child(segmented::track(group, cx)))
+            .child(h_flex().px_1().child(segmented::track(group, cx)))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ui) struct NavBounds {
+    pub(in crate::ui) origin_y: Pixels,
+    pub(in crate::ui) tabs: [Bounds<Pixels>; 9],
+}
+
+impl Default for NavBounds {
+    fn default() -> Self {
+        Self {
+            origin_y: px(0.),
+            tabs: [Bounds::default(); 9],
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::GROUPS;
-    use crate::ui::NavTab;
+    use super::{NavTab, GROUPS};
+    use std::collections::HashSet;
 
     #[test]
     fn each_page_keeps_one_unique_navigation_target() {
-        let mut tabs: Vec<_> = GROUPS
-            .iter()
-            .flat_map(|(_, group)| group.iter().map(|tab| *tab as usize))
-            .collect();
-        tabs.push(NavTab::Settings as usize);
-        assert_eq!(tabs, (0..9).collect::<Vec<_>>());
+        let mut seen = HashSet::new();
+        for &(_, tabs) in GROUPS {
+            for &tab in tabs {
+                assert!(seen.insert(tab));
+            }
+        }
+        assert!(seen.insert(NavTab::Settings));
+        assert_eq!(seen.len(), 9);
     }
 }

@@ -1,9 +1,158 @@
-//! Appearance resolution plus the native Windows frame that matches it.
-//! `ThemeChoice::System` is app-owned because the kit only knows light/dark.
+//! Appearance resolution, frosted system backdrops, DWM frame attributes
+//! and root-surface transparency for Mica / Acrylic glass on Windows 11.
 use super::palette;
-use super::prefs::ThemeChoice;
+use super::prefs::{BackdropChoice, ThemeChoice};
+use super::typography;
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::{App, Window, WindowAppearance};
+use gpui_kit::{
+    px, relative, transparent_black, App, Context, Div, IntoElement, Render, Stateful,
+    StyleRefinement, Styled, Window, WindowAppearance, WindowBackgroundAppearance,
+};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::OnceLock;
+
+/// Shared flags checked by `palette` and `ProductSurface::style` so translucent
+/// glass cards and transparent `Root` stay synchronized with the active window.
+static BACKDROP_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ACRYLIC_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Persisted interface scale factor (percent) read by `ProductSurface::prepare`.
+static UI_SCALE_PCT: AtomicU16 = AtomicU16::new(100);
+
+pub(super) fn backdrop_active() -> bool {
+    BACKDROP_ACTIVE.load(Ordering::Relaxed)
+}
+
+pub(super) fn acrylic_active() -> bool {
+    ACRYLIC_ACTIVE.load(Ordering::Relaxed)
+}
+
+#[cfg(windows)]
+pub(super) fn os_build() -> Option<u32> {
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(info: *mut OSVERSIONINFOW) -> i32;
+    }
+    static BUILD: OnceLock<Option<u32>> = OnceLock::new();
+    *BUILD.get_or_init(|| {
+        let mut info = OSVERSIONINFOW {
+            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `dwOSVersionInfoSize` matches `OSVERSIONINFOW` and `RtlGetVersion` returns NTSTATUS >= 0 on success.
+        let status = unsafe { RtlGetVersion(&mut info) };
+        (status >= 0).then_some(info.dwBuildNumber)
+    })
+}
+
+#[cfg(not(windows))]
+pub(super) fn os_build() -> Option<u32> {
+    None
+}
+
+/// Windows 11 22H2 (build 22621+) introduces `DWMWA_SYSTEMBACKDROP_TYPE`
+/// (Mica, Mica Alt and Desktop Acrylic). Build 22000 leaves transparent swapchains unfilled.
+pub(crate) fn supports_system_backdrop() -> bool {
+    os_build().is_some_and(|build| build >= 22621)
+}
+
+/// Windows 10 1809+ (build 17763+) supports `SetWindowCompositionAttribute` blur.
+pub(crate) fn supports_acrylic_blur() -> bool {
+    os_build().is_some_and(|build| build >= 17763)
+}
+
+/// Resolve `Auto` cleanly according to OS capabilities.
+pub(crate) fn resolve_backdrop(choice: BackdropChoice) -> BackdropChoice {
+    match choice {
+        BackdropChoice::Auto => {
+            if supports_system_backdrop() {
+                BackdropChoice::Mica
+            } else {
+                BackdropChoice::Solid
+            }
+        }
+        BackdropChoice::Mica | BackdropChoice::MicaAlt => {
+            if supports_system_backdrop() {
+                choice
+            } else {
+                BackdropChoice::Solid
+            }
+        }
+        BackdropChoice::Acrylic => {
+            if supports_system_backdrop() || supports_acrylic_blur() {
+                BackdropChoice::Acrylic
+            } else {
+                BackdropChoice::Solid
+            }
+        }
+        BackdropChoice::Solid => BackdropChoice::Solid,
+    }
+}
+
+/// Capability-filtered backdrop material options shared by Welcome and Settings.
+pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &'static str)> {
+    use crate::i18n::settings as tr;
+    let mut out = vec![(BackdropChoice::Auto, tr::backdrop_auto())];
+    if supports_system_backdrop() {
+        out.push((BackdropChoice::Mica, tr::backdrop_mica()));
+        if include_mica_alt {
+            out.push((BackdropChoice::MicaAlt, tr::backdrop_mica_alt()));
+        }
+        out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
+    } else if supports_acrylic_blur() {
+        out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
+    }
+    out.push((BackdropChoice::Solid, tr::backdrop_solid()));
+    out
+}
+
+/// Map the requested material to GPUI's `WindowBackgroundAppearance`.
+pub(crate) fn window_background(choice: BackdropChoice) -> WindowBackgroundAppearance {
+    let resolved = resolve_backdrop(choice);
+    BACKDROP_ACTIVE.store(resolved != BackdropChoice::Solid, Ordering::Relaxed);
+    ACRYLIC_ACTIVE.store(resolved == BackdropChoice::Acrylic, Ordering::Relaxed);
+    match resolved {
+        BackdropChoice::Mica => WindowBackgroundAppearance::MicaBackdrop,
+        BackdropChoice::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
+        BackdropChoice::Acrylic => WindowBackgroundAppearance::Blurred,
+        BackdropChoice::Auto | BackdropChoice::Solid => WindowBackgroundAppearance::Opaque,
+    }
+}
+
+/// Apply backdrop live to an existing window, including explicit DWM 22H2+
+/// `DWMWA_SYSTEMBACKDROP_TYPE` switching (Mica = 2, Acrylic = 3, MicaAlt = 4, None = 1).
+pub(crate) fn apply_backdrop(window: &Window, choice: BackdropChoice, cx: &mut App) {
+    let resolved = resolve_backdrop(choice);
+    let bg = window_background(choice);
+    window.set_background_appearance(bg);
+
+    #[cfg(windows)]
+    if supports_system_backdrop() {
+        if let Some(hwnd) = win32_hwnd(window) {
+            use windows_sys::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
+                DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+            };
+            let value = match resolved {
+                BackdropChoice::Mica => DWMSBT_MAINWINDOW,
+                BackdropChoice::MicaAlt => DWMSBT_TABBEDWINDOW,
+                BackdropChoice::Acrylic => DWMSBT_TRANSIENTWINDOW,
+                BackdropChoice::Auto | BackdropChoice::Solid => DWMSBT_NONE,
+            };
+            // SAFETY: `hwnd` belongs to this window and `value` is a 4-byte `DWM_SYSTEMBACKDROP_TYPE`.
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                    (&value as *const i32).cast(),
+                    4,
+                );
+            }
+        }
+    }
+    let _ = resolved;
+    palette::apply(cx);
+}
 
 fn dark_appearance(appearance: WindowAppearance) -> bool {
     matches!(
@@ -25,8 +174,7 @@ pub(super) fn is_dark(choice: ThemeChoice, window: Option<&Window>, cx: &App) ->
     }
 }
 
-/// Switch the global theme and re-apply the project palette. Returns the
-/// effective dark state so the native title bar can follow in the same frame.
+/// Switch the global theme and re-apply the project palette.
 pub(crate) fn apply(choice: ThemeChoice, window: Option<&mut Window>, cx: &mut App) -> bool {
     let dark = match choice {
         ThemeChoice::Light => {
@@ -55,27 +203,52 @@ pub(super) fn follow_system(window: &mut Window, cx: &mut App) -> bool {
     apply(ThemeChoice::System, Some(window), cx)
 }
 
-/// Match the native caption to the app theme and ask DWM for rounded corners.
-/// Older Windows builds simply ignore the attributes.
+/// Apply interface zoom (`ui_scale` percent) via GPUI root `rem_size`.
+pub(crate) fn apply_scale(scale: u16, window: &mut Window, _cx: &mut App) {
+    UI_SCALE_PCT.store(scale, Ordering::Relaxed);
+    window.set_rem_size(px(16. * f32::from(scale) / 100.));
+}
+
+/// Pin or unpin the window above standard windows.
+#[cfg(windows)]
+pub(crate) fn always_on_top(window: &Window, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+    let Some(hwnd) = win32_hwnd(window) else {
+        return;
+    };
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    // SAFETY: `SetWindowPos` moves z-order only (`SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE`).
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn always_on_top(_: &Window, _: bool) {}
+
+/// Match the native DWM titlebar caption polarity and ask for Windows 11 rounded corners.
 #[cfg(windows)]
 pub(crate) fn frame(window: &Window, dark: bool) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_ROUND,
     };
-
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+    let Some(hwnd) = win32_hwnd(window) else {
         return;
     };
-    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
     let dark: i32 = i32::from(dark);
     let corners = DWMWCP_ROUND;
-    // SAFETY: the handle belongs to this window and both attributes copy a
-    // four-byte integer, which is the documented size for these attributes.
+    // SAFETY: `hwnd` belongs to this window and both attributes expect 4-byte integers.
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -94,3 +267,46 @@ pub(crate) fn frame(window: &Window, dark: bool) {
 
 #[cfg(not(windows))]
 pub(crate) fn frame(_: &Window, _: bool) {}
+
+#[cfg(windows)]
+fn win32_hwnd(window: &Window) -> Option<*mut core::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as *mut core::ffi::c_void),
+        _ => None,
+    }
+}
+
+/// Register the root surface plugin before opening any window so GPUI's `Root`
+/// shares our font stack and drops its opaque background whenever Mica/Acrylic is active.
+pub(crate) fn install_surface(cx: &mut App) {
+    gpui_kit::base::Root::register_plugin(cx, |_, _| ProductSurface);
+}
+
+struct ProductSurface;
+
+impl Render for ProductSurface {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui_kit::div()
+    }
+}
+
+impl gpui_kit::base::RootPlugin for ProductSurface {
+    fn prepare(&mut self, window: &mut Window, _: &mut Context<Self>) {
+        let scale = f32::from(UI_SCALE_PCT.load(Ordering::Relaxed));
+        window.set_rem_size(px(16. * scale / 100.));
+    }
+
+    fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {
+        let font = typography::font();
+        surface.text_style().font_fallbacks = font.fallbacks;
+        surface.text_style().font_features = Some(font.features);
+        surface.text_style().line_height = Some(relative(1.4));
+        if backdrop_active() {
+            use gpui_kit::Refineable;
+            surface
+                .style()
+                .refine(&StyleRefinement::default().bg(transparent_black()));
+        }
+    }
+}

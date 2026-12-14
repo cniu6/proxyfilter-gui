@@ -5,6 +5,7 @@ mod components;
 mod controls;
 mod fields;
 mod gate;
+mod lifecycle;
 mod node_draft;
 mod palette;
 pub(crate) mod prefs;
@@ -14,6 +15,7 @@ mod shell;
 mod tokens;
 mod typography;
 mod views;
+mod welcome;
 mod widgets;
 
 use crate::core::{CommandState, UnifiedCore};
@@ -59,8 +61,8 @@ enum Confirm {
     Engine(views::engines::Review),
 }
 
-pub(crate) fn initial_theme(core: &UnifiedCore) -> prefs::ThemeChoice {
-    prefs::UiPrefs::load(&core.data_dir).theme
+pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
+    prefs::UiPrefs::load(&core.data_dir)
 }
 
 fn mode_label(mode: EngineMode) -> &'static str {
@@ -94,6 +96,9 @@ pub struct ProxyFiterApp {
     core: Arc<UnifiedCore>,
     gate: Gate,
     active_tab: NavTab,
+    page_epoch: u64,
+    page_direction: f32,
+    nav_bounds: std::rc::Rc<std::cell::RefCell<shell::NavBounds>>,
     page_scrolls: shell::PageScrolls,
     compact: bool,
     snapshot: TelemetrySnapshot,
@@ -124,8 +129,24 @@ pub struct ProxyFiterApp {
     clear_pending: bool,
     clear_logs_confirmed: bool,
     theme: prefs::ThemeChoice,
+    backdrop: prefs::BackdropChoice,
+    animations: bool,
+    close_to_tray: bool,
+    always_on_top: bool,
+    ui_scale: u16,
     ripple: Option<Ripple>,
+    onboarded: bool,
+    trim_memory: bool,
+    /// Last read of the sign-in entry and Windows service; refreshed when Settings opens.
+    autostart: bool,
+    service_state: crate::service::ServiceState,
+    service_pending: bool,
+    elevated: bool,
+    hidden_in_tray: bool,
+    exiting: bool,
+    tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
+    _activation_observer: Option<Subscription>,
 }
 
 impl ProxyFiterApp {
@@ -147,10 +168,55 @@ impl ProxyFiterApp {
             }))
         };
         let addr = core.config.read().mixed_listen_addr.clone();
-        cx.spawn(async move |this, cx| loop {
+        // Reclaim working-set memory shortly after losing focus, and wake stats
+        // immediately when returning from background or minimization.
+        let activation_observer = Some(cx.observe_window_activation(window, |app, window, cx| {
+            if window.is_window_active() {
+                app.hidden_in_tray = false;
+                if app.busy().is_none() {
+                    app.snapshot = app.core.telemetry.snapshot(64);
+                }
+                cx.notify();
+            } else {
+                app.schedule_trim(Duration::from_secs(4), cx);
+            }
+        }));
+        let app_entity = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let Some(entity) = app_entity.upgrade() else {
+                return true;
+            };
+            entity.update(cx, |app, cx| {
+                if app.close_to_tray && !app.exiting && app.tray.is_some() {
+                    app.enter_tray(window, cx);
+                    false
+                } else {
+                    app.tray = None;
+                    true
+                }
+            })
+        });
+        // Startup touches many one-off pages; settle, then release them.
+        let first_trim = ui_prefs.trim_memory;
+        if first_trim {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(8)).await;
+                let _ = this.update(cx, |app, _| {
+                    if app.trim_memory {
+                        crate::system::trim_working_set();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.spawn_in(window, async move |weak, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
-            if this
-                .update(cx, |app, cx| {
+            if weak
+                .update_in(cx, |app, window, cx| {
+                    // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
+                    if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
+                        return;
+                    }
                     // The snapshot itself takes a mutex. Core sampling continues independently.
                     if app.busy().is_none() {
                         app.snapshot = app.core.telemetry.snapshot(64);
@@ -164,12 +230,15 @@ impl ProxyFiterApp {
             }
         })
         .detach();
-        Self {
+        let mut app = Self {
             snapshot: core.telemetry.snapshot(64),
             descriptors: core.engine_descriptors(),
             core,
             gate: Gate::default(),
             active_tab: NavTab::Overview,
+            page_epoch: 0,
+            page_direction: 1.0,
+            nav_bounds: std::rc::Rc::new(std::cell::RefCell::new(shell::NavBounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
             interfaces: None,
@@ -202,8 +271,55 @@ impl ProxyFiterApp {
             clear_pending: false,
             clear_logs_confirmed: false,
             theme: ui_prefs.theme,
+            backdrop: ui_prefs.backdrop,
+            animations: ui_prefs.animations,
+            close_to_tray: ui_prefs.close_to_tray,
+            always_on_top: ui_prefs.always_on_top,
+            ui_scale: ui_prefs.ui_scale,
             ripple: None,
+            onboarded: ui_prefs.onboarded,
+            trim_memory: ui_prefs.trim_memory,
+            autostart: crate::system::autostart_enabled(),
+            service_state: crate::service::query_status(),
+            service_pending: false,
+            elevated: crate::system::is_elevated(),
+            hidden_in_tray: false,
+            exiting: false,
+            tray: None,
             _appearance_observer: appearance_observer,
+            _activation_observer: activation_observer,
+        };
+        app.spawn_tray(window, cx);
+        app
+    }
+
+    /// Trim only if the window is still in the background after `delay`.
+    fn schedule_trim(&self, delay: Duration, cx: &mut Context<Self>) {
+        if !self.trim_memory {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update_in(cx, |app, window, _| {
+                if app.trim_memory && !window.is_window_active() {
+                    crate::system::trim_working_set();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn current_prefs(&self) -> prefs::UiPrefs {
+        prefs::UiPrefs {
+            rule_style: self.rule_screen.style,
+            theme: self.theme,
+            backdrop: self.backdrop,
+            animations: self.animations,
+            close_to_tray: self.close_to_tray,
+            always_on_top: self.always_on_top,
+            ui_scale: self.ui_scale,
+            onboarded: self.onboarded,
+            trim_memory: self.trim_memory,
         }
     }
 
@@ -234,6 +350,12 @@ impl ProxyFiterApp {
     fn navigate(&mut self, next: NavTab) {
         if self.active_tab != next {
             self.gate.navigate();
+            self.page_direction = if (next as usize) > (self.active_tab as usize) {
+                1.0
+            } else {
+                -1.0
+            };
+            self.page_epoch = self.page_epoch.wrapping_add(1).max(1);
             self.active_tab = next;
             // Discard picker metadata and invalidate any late enumeration.
             self.rule_screen.clear_pickers();
@@ -241,6 +363,10 @@ impl ProxyFiterApp {
             self.confirm = None;
             self.pending_import = None;
             self.clear_logs_confirmed = false;
+            if next == NavTab::Settings {
+                self.autostart = crate::system::autostart_enabled();
+                self.refresh_service_state();
+            }
             // Inline profile forms and the row export picker never survive a
             // page change; entering the page forces a fresh cache read.
             self.profile_form = None;
@@ -286,6 +412,7 @@ impl ProxyFiterApp {
         self.listener.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.import_name.refresh(window, cx);
+        self.sync_tray_labels();
         cx.refresh_windows();
     }
 
@@ -302,7 +429,7 @@ impl ProxyFiterApp {
         }
         self.theme = choice;
         self.save_ui_prefs();
-        if cx.reduce_motion() || self.ripple.is_some() {
+        if cx.reduce_motion() || !self.animations || self.ripple.is_some() {
             let dark = appearance::apply(choice, Some(window), cx);
             appearance::frame(window, dark);
             self.ripple = None;
@@ -333,13 +460,33 @@ impl ProxyFiterApp {
     }
 
     fn save_ui_prefs(&mut self) {
-        let prefs = prefs::UiPrefs {
-            rule_style: self.rule_screen.style,
-            theme: self.theme,
-        };
-        if prefs.save(&self.core.data_dir).is_err() {
+        if self.current_prefs().save(&self.core.data_dir).is_err() {
             self.message(common::theme_not_saved());
         }
+    }
+
+    /// Switch the sign-in entry. The result is re-read so the switch always
+    /// shows what Windows actually holds, even when the write was refused.
+    fn set_autostart(&mut self, enabled: bool) {
+        if crate::system::set_autostart(enabled, &self.core.data_dir).is_err() {
+            self.problem(&Problem::new(crate::i18n::settings::autostart_failed, "PF5301").into());
+        } else {
+            self.message(crate::i18n::settings::saved());
+        }
+        self.autostart = crate::system::autostart_enabled();
+    }
+
+    fn set_trim_memory(&mut self, enabled: bool) {
+        self.trim_memory = enabled;
+        self.save_ui_prefs();
+        if enabled {
+            crate::system::trim_working_set();
+        }
+    }
+
+    fn finish_onboarding(&mut self) {
+        self.onboarded = true;
+        self.save_ui_prefs();
     }
 
     fn clear_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,11 +614,7 @@ impl ProxyFiterApp {
             return;
         }
         self.rule_screen.style = style;
-        let prefs = prefs::UiPrefs {
-            rule_style: style,
-            theme: self.theme,
-        };
-        if prefs.save(&self.core.data_dir).is_err() {
+        if self.current_prefs().save(&self.core.data_dir).is_err() {
             self.message(common::style_not_saved());
         }
     }

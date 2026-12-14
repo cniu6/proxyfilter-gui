@@ -34,3 +34,6 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# Installer output
+/dist/

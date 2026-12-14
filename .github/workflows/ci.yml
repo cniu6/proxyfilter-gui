@@ -65,8 +65,15 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable build --locked --release -p proxyfiter --bin proxyfiter
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          ./installer/build.ps1 -SkipBuild
       - uses: actions/upload-artifact@v6
         with:
           name: proxyfiter-windows-x64-release
-          path: target/release/proxyfiter.exe
+          path: |
+            target/release/proxyfiter.exe
+            dist/ProxyFiterGUI-Setup-*.exe
           if-no-files-found: error

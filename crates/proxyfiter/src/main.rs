@@ -9,6 +9,11 @@ mod format;
 mod i18n;
 mod journal;
 mod problem;
+mod service;
+#[cfg(feature = "desktop")]
+mod system;
+#[cfg(feature = "desktop")]
+mod tray;
 #[cfg(feature = "desktop")]
 mod ui;
 
@@ -47,6 +52,9 @@ fn run() -> Result<()> {
         println!("{}", i18n::cli::help());
         return Ok(());
     };
+    if options.service {
+        return crate::service::run_dispatcher(options.data_dir);
+    }
     let boot = UnifiedCore::boot_process(options.data_dir);
     if options.headless {
         let core = boot?;
@@ -57,20 +65,20 @@ fn run() -> Result<()> {
     #[cfg(feature = "desktop")]
     match boot {
         Ok(core) => {
-            desktop(Ok(std::sync::Arc::clone(&core)))?;
+            desktop(Ok(std::sync::Arc::clone(&core)), options.minimized)?;
             core.shutdown()?;
         }
         Err(error) => {
             let problem = Problem::from_error(&error);
-            desktop(Err(format!("{problem} · {}", problem.code())))?;
+            desktop(Err(format!("{problem} · {}", problem.code())), false)?;
         }
     }
     Ok(())
 }
 
 #[cfg(feature = "desktop")]
-fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
-    use gpui_kit::component::theme::ActiveTheme;
+fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -> Result<()> {
+    use gpui_kit::component::{theme::ActiveTheme, TitleBar};
     use gpui_kit::*;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -100,13 +108,17 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            ui::appearance::install_surface(cx);
             gpui_kit::component::set_locale(crate::i18n::current().tag());
-            let theme = boot
+            let prefs = boot
                 .as_ref()
                 .ok()
-                .map(|core| ui::initial_theme(core))
-                .unwrap_or_default();
-            ui::appearance::apply(theme, None, cx);
+                .map(|core| ui::initial_prefs(core))
+                .unwrap_or_else(|| ui::prefs::UiPrefs {
+                    backdrop: ui::prefs::BackdropChoice::Solid,
+                    ..Default::default()
+                });
+            ui::appearance::apply(prefs.theme, None, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -122,12 +134,8 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
                     cx,
                 ))),
                 window_min_size: Some(size(px(760.), px(540.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    appears_transparent: false,
-                    ..Default::default()
-                }),
-                ..Default::default()
+                window_background: ui::appearance::window_background(prefs.backdrop),
+                ..TitleBar::window_options()
             };
             let owner = boot.as_ref().ok().cloned();
             let opened = match boot {
@@ -141,16 +149,24 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>) -> Result<()> {
                     })
                     .detach();
                     gpui_kit::open_window(options, cx, move |window, cx| {
-                        let dark = ui::appearance::apply(theme, Some(window), cx);
+                        let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+                        ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                         ui::appearance::frame(window, dark);
+                        ui::appearance::always_on_top(window, prefs.always_on_top);
+                        ui::appearance::apply_scale(prefs.ui_scale, window, cx);
                         window.set_window_title(title);
+                        if minimized {
+                            window.minimize_window();
+                        }
                         cx.new(|cx| ProxyFiterApp::new(core, window, cx))
                     })
                     .map(|_| ())
                 }
                 Err(message) => gpui_kit::open_window(options, cx, move |window, cx| {
-                    let dark = ui::appearance::apply(theme, Some(window), cx);
+                    let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+                    ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                     ui::appearance::frame(window, dark);
+                    window.set_window_title(title);
                     cx.new(|_| StartupError(message))
                 })
                 .map(|_| ()),
