@@ -15,6 +15,7 @@
 | 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
 | 主题三态、涟漪动画、原生标题栏与分段控件 | [外观与主题](APPEARANCE_AND_THEME.md) |
 | 为什么像/不像 Windows 11、Argus 怎么做、还差哪些外观项 | [界面风格研究与剩余工作](STYLE_STUDY_AND_REMAINING_WORK.md) |
+| 内存实测、开机启动、首次运行引导、安装包、为什么没做服务 | [安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md) |
 | 双语九页的实窗结果与本轮修掉的界面问题 | [R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md) |
 | 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |
 

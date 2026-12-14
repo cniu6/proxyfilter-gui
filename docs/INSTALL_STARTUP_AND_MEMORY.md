@@ -1,0 +1,60 @@
+# 安装、开机启动、托盘服务与内存
+
+本页记录四件事：安装包与开机启动、首次引导与系统托盘、Windows 后台服务、以及 Release 实测内存占用。内存数据均为发布版（`opt-level = "s"`、thin LTO、`panic = "abort"`）在本机 Windows 11 Build 26300 上实测结果。
+
+## 内存：实测数据与优化
+
+对照对象 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 端使用原生 C + Win32 控件；本项目桌面端使用 GPU 加速的 GPUI Kit，创建窗口时需初始化 DirectX 设备、字体与纹理图集。为了让后台驻留接近纯内核开销，应用同时支持窗口最小化裁剪、托盘隐藏静默、无头模式（`--headless`）与系统服务（`--service`）：
+
+| 状态 | Working Set（工作集） | Private Commit（私有提交） |
+| --- | --- | --- |
+| `--headless`（仅内核，无窗口） | 11.57 MB | 2.87 MB |
+| GUI 打开并空闲 | 80.68 MB | 111.86 MB |
+| `--minimized` 启动后自动裁剪 | 1.91 MB | 110.86 MB |
+| 关闭窗口隐藏至托盘（进程存活） | 1.74 MB | 88.27 MB |
+
+已落地的降占机制：
+
+- **最小化/托盘静默**：窗口处于最小化或隐藏到托盘（`hidden_in_tray`）期间，1 秒 UI 遥测快照刷新与重绘自动跳过（源码见 [ui/mod.rs](../crates/proxyfiter/src/ui/mod.rs) 与 [ui/lifecycle.rs](../crates/proxyfiter/src/ui/lifecycle.rs)），代理转发与核心采样在独立运行时线程不受影响。
+- **按需内存裁剪**：开启设置项“后台时释放内存”（`ui_prefs.toml` 的 `trim_memory`，默认开启）后，启动 8 秒、失焦 4 秒或隐藏至托盘时执行 `HeapCompact` 与 `K32EmptyWorkingSet`（见 [system.rs](../crates/proxyfiter/src/system.rs)）。
+- **系统托盘与关闭即最小化**：[tray.rs](../crates/proxyfiter/src/tray.rs) 在独立 Win32 消息线程创建托盘图标并提供多语言右键菜单（打开、隐藏到托盘、退出），托盘通道按需唤醒、空闲时不唤醒 UI 线程。设置项“关闭窗口时最小化到托盘”（`close_to_tray`）开启时拦截关闭事件并释放瞬态页面状态。
+
+## 开机启动与命令行标志
+
+- 设置页“开机自动启动”写入当前用户的 `Run` 键，不请求管理员权限：
+
+```
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+  ProxyFiterGUI = "C:\...\proxyfiter.exe" --minimized [--data-dir "..."]
+```
+
+- 仅当使用自定义数据目录时附带 `--data-dir`；写入被策略拒绝时开关自动恢复并记录 `PF5301`。
+- 支持的命令行入口包括 `--minimized`、`--headless`、`--run-for <secs>` 与 `--service`（不可与 `--run-for` 同时使用，冲突返回 `PF1108`）。
+
+## 首次运行引导
+
+首次启动（`ui_prefs.toml` 未写入 `onboarded = "yes"`）在主窗口之上展示毛玻璃模态引导窗（[welcome.rs](../crates/proxyfiter/src/ui/welcome.rs)），统一使用共享设置控件选择：
+
+- 显示语言（跟随系统 / 简体中文 / English）
+- 主题模式（跟随系统 / 浅色主题 / 深色主题）
+- 窗口材质（自动 / Mica / Acrylic / 纯色）
+- 开机自启动（`--minimized`）与关闭窗口时最小化到托盘
+- 展示当前监听地址（含 IPv4 / IPv6 `[::1]` 支持），点击“开始使用”后持久化 `onboarded = "yes"`；设置页可随时重新唤起向导。
+
+## Windows 后台服务（SCM）
+
+[service.rs](../crates/proxyfiter/src/service.rs) 实现了标准 Windows Service Control Manager（服务名 `ProxyFiterService`）：
+
+- 通过 `--service --data-dir "..."` 启动 `UnifiedCore::boot_process`，响应 `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN` 优雅停机。
+- 设置页“后台服务”卡片（[settings/service.rs](../crates/proxyfiter/src/ui/views/settings/service.rs)）实时查询并展示服务状态（未安装 / 已停止 / 运行中 / 状态切换中 / 状态未知）和当前会话权限（管理员 / 标准用户）。
+- 严格遵守操作系统访问控制：**绝不自动提权或绕过 UAC**。标准用户可正常查看服务状态，执行安装/启动/停止/卸载且权限不足时安全提示 `PF5303`；若需安装控制服务，由用户主动以管理员身份运行后在设置页一键操作。
+- 注意：桌面端与 Session 0 系统服务之间尚未建立跨会话命名管道实时控制通道，服务模式目前适用于无窗口长期按已保存配置后台运行。
+
+## 安装包（NSIS）
+
+[`installer/ProxyFiterGUI.nsi`](../installer/ProxyFiterGUI.nsi) 是按用户级别安装的 NSIS 3 脚本（`RequestExecutionLevel user`，不索要管理员权限）：
+
+- 默认安装路径 `%LOCALAPPDATA%\Programs\ProxyFiterGUI`，声明 `Unicode true` 与 `ManifestDPIAware true`。
+- 提供程序本体、开始菜单快捷方式、桌面快捷方式、开机自动启动（`--minimized`，与设置页 `Run` 键完全同源）组件，内置简体中文与英文向导页。
+- 安装/卸载前检测同名进程是否正在运行，避免强杀在线代理；默认卸载保留 `%LOCALAPPDATA%\ProxyFiterGUI` 配置与诊断日志（交互卸载仅在用户明确选择“是”时删除，静默卸载永不删除用户数据）。
+- 本地构建命令：`powershell -File installer\build.ps1`；当前机器未预装 `makensis`，安装包编译随 `.github/workflows/ci.yml` 的手动 `workflow_dispatch`（`build` 模式）在 CI 中执行。
