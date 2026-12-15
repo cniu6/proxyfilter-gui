@@ -400,6 +400,39 @@ fn adaptive_group_selects_first_fastest_capable_measured_node() {
 }
 
 #[test]
+fn adaptive_group_skips_unimplemented_protocols_for_tcp_and_udp() {
+    let mut r = rule("group-compat");
+    r.action = RuleAction::AdaptiveGroup {
+        candidates: vec!["ss".into(), "s4".into(), "http".into()],
+        fallback_direct: true,
+        max_latency_ms: 100,
+    };
+    let mut ss = node("ss", Some(1));
+    ss.protocol = ProxyProtocol::Shadowsocks;
+    let mut s4 = node("s4", Some(2));
+    s4.protocol = ProxyProtocol::Socks4a;
+    let mut http = node("http", Some(12));
+    http.protocol = ProxyProtocol::Http;
+    http.supports_udp = false;
+
+    let engine = RuleEngine::new(vec![r], vec![ss, s4, http], RuleAction::Block);
+    assert_eq!(
+        engine.preview(&query()).action,
+        RuleAction::Proxy("http".into())
+    );
+    // No compatible measured UDP node in the group means no direct fallback is authorized.
+    assert_eq!(
+        engine
+            .preview(&FlowQuery {
+                protocol: TransportProtocol::Udp,
+                ..query()
+            })
+            .action,
+        RuleAction::Block
+    );
+}
+
+#[test]
 fn direct_fallback_requires_opt_in_and_measured_failure() {
     let group = |fallback_direct| RuleAction::AdaptiveGroup {
         candidates: vec!["a".into(), "b".into()],

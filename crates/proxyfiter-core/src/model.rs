@@ -98,6 +98,16 @@ impl ProxyProtocol {
     pub fn supports_udp(&self) -> bool {
         matches!(self, Self::Socks5 | Self::Shadowsocks)
     }
+
+    /// Upstream TCP protocols supported by the active Mixed relay.
+    pub fn supports_mixed_tcp(&self) -> bool {
+        matches!(self, Self::Http | Self::Socks5)
+    }
+
+    /// Upstream UDP protocols supported by the active Mixed relay.
+    pub fn supports_mixed_udp(&self) -> bool {
+        matches!(self, Self::Socks5)
+    }
 }
 
 /// Configured upstream. Debug output omits addresses, labels and credentials.

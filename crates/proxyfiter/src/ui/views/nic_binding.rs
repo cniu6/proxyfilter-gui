@@ -16,8 +16,8 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .outline()
         .icon(IconName::RefreshCw)
         .label(tr::refresh_adapters())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.refresh_interfaces();
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.refresh_interfaces(window, cx);
             cx.notify();
         }));
     let retained = app.core.config.read().nic_bindings.len();

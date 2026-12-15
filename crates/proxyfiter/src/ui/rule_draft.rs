@@ -57,7 +57,11 @@ impl ProxyFiterApp {
         cx.notify();
     }
 
-    pub(super) fn save_rule(&mut self, cx: &App) {
+    pub(super) fn save_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
         let (saved, cfg) = {
             let Some(draft) = &mut self.rule else {
                 return;
@@ -73,14 +77,16 @@ impl ProxyFiterApp {
                 Ok(id) => (id, cfg),
             }
         };
-        if self.apply(cfg, tr::saved()) {
-            if let Some(id) = saved {
-                self.reveal_saved_rule(&id);
+        self.apply_async(frame, cfg, tr::saved(), window, cx, move |app, ok, _, _| {
+            if ok {
+                if let Some(id) = saved {
+                    app.reveal_saved_rule(&id);
+                }
+                app.close_rule_editor();
+            } else if let Some(draft) = &mut app.rule {
+                draft.issue = Some(Slot::Save.issue(tr::save_failed));
             }
-            self.close_rule_editor();
-        } else if let Some(draft) = &mut self.rule {
-            draft.issue = Some(Slot::Save.issue(tr::save_failed));
-        }
+        });
     }
 }
 

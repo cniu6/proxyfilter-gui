@@ -88,9 +88,9 @@ fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement 
                         let app = entity.clone();
                         PopupMenuItem::new(entry.label.clone())
                             .checked(entry.active)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 let _ = app.update(cx, |this, cx| {
-                                    ops::switch_profile(this, &id, cx);
+                                    ops::switch_profile(this, &id, window, cx);
                                 });
                             })
                     }

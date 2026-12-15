@@ -204,13 +204,20 @@ pub(in crate::ui::views::rules) fn delete_confirm_strip(
                     .small()
                     .danger()
                     .label(tr::confirm_delete())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let ok = this.change_config(tr::deleted(), |cfg| {
-                            cfg.rules.retain(|r| r.id != rid);
-                        });
-                        if ok {
-                            this.rule_screen.forget(&rid);
-                        }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let id = rid.clone();
+                        let forget_id = rid.clone();
+                        this.change_config(
+                            tr::deleted(),
+                            window,
+                            cx,
+                            move |cfg| cfg.rules.retain(|r| r.id != id),
+                            move |app, ok, _, _| {
+                                if ok {
+                                    app.rule_screen.forget(&forget_id);
+                                }
+                            },
+                        );
                         cx.notify();
                     })),
             )

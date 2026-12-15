@@ -60,9 +60,9 @@ fn save_button(id: &'static str, cx: &Context<ProxyFiterApp>) -> Button {
         .small()
         .primary()
         .label(tr::save_apply())
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_click(cx.listener(|this, _, window, cx| {
             this.confirm = None;
-            this.save_rule(cx);
+            this.save_rule(window, cx);
             cx.notify();
         }))
 }

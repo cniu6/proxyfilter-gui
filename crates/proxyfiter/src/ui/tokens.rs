@@ -1,4 +1,5 @@
-//! Shared desktop geometry and Fluent timing constants.
+//! Shared desktop geometry and Fluent motion helpers backed by `resources/theme.json`.
+use super::theme_tokens;
 use gpui_kit::{px, Pixels};
 
 pub const COMPACT_BELOW: Pixels = px(1000.);
@@ -21,8 +22,23 @@ pub const COMPACT_METRIC_SIZE: Pixels = px(20.);
 pub const CHART_HEIGHT: Pixels = px(164.);
 pub const ROUTE_WIDTH: Pixels = px(288.);
 pub const LOG_LINE_LIMIT: usize = 30;
-pub const PAGE_ENTER_MS: u64 = 185;
-pub const NAV_SLIDE_MS: u64 = 167;
-pub const WELCOME_ENTER_MS: u64 = 210;
-pub const THEME_RIPPLE_MS: u64 = 300;
-pub const THEME_RIPPLE_HOLD_MS: u64 = 340;
+
+pub(super) fn page_enter_ms() -> u64 {
+    theme_tokens::active().motion.page_enter_ms
+}
+
+pub(super) fn nav_slide_ms() -> u64 {
+    theme_tokens::active().motion.nav_slide_ms
+}
+
+pub(super) fn welcome_enter_ms() -> u64 {
+    theme_tokens::active().motion.welcome_enter_ms
+}
+
+pub(super) fn theme_ripple_ms() -> u64 {
+    theme_tokens::active().motion.theme_ripple_ms
+}
+
+pub(super) fn theme_ripple_hold_ms() -> u64 {
+    theme_tokens::active().motion.theme_ripple_hold_ms
+}

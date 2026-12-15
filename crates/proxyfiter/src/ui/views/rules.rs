@@ -125,21 +125,32 @@ impl ProxyFiterApp {
         &mut self,
         id: &str,
         how: proxyfiter_core::Move,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let moved = self.try_config(tr::reorder_message(), move |cfg| {
-            proxyfiter_core::move_rule(&mut cfg.rules, id, how).map(|_| ())
-        });
-        if moved {
-            // Reorder only runs on the unfiltered order, so the moved rule's
-            // evaluation index maps directly onto the visible page.
-            let cfg = self.core.config.read();
-            let order = evaluation_order(&cfg.rules);
-            if let Some(position) = order.iter().position(|&i| cfg.rules[i].id == id) {
-                self.rule_page =
-                    filter::page_for_position(position, filter::page_size(self.rule_screen.style));
-            }
-        }
+        let rule_id = id.to_owned();
+        let target_id = rule_id.clone();
+        self.try_config(
+            tr::reorder_message(),
+            window,
+            cx,
+            move |cfg| proxyfiter_core::move_rule(&mut cfg.rules, &rule_id, how).map(|_| ()),
+            move |app, ok, _, _| {
+                if ok {
+                    // Reorder only runs on the unfiltered order, so the moved rule's
+                    // evaluation index maps directly onto the visible page.
+                    let cfg = app.core.config.read();
+                    let order = evaluation_order(&cfg.rules);
+                    if let Some(position) = order.iter().position(|&i| cfg.rules[i].id == target_id)
+                    {
+                        app.rule_page = filter::page_for_position(
+                            position,
+                            filter::page_size(app.rule_screen.style),
+                        );
+                    }
+                }
+            },
+        );
         cx.notify();
     }
 }

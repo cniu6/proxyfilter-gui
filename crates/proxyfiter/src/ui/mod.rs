@@ -12,13 +12,14 @@ pub(crate) mod prefs;
 mod profiles_cache;
 mod rule_draft;
 mod shell;
+mod theme_tokens;
 mod tokens;
 mod typography;
 mod views;
 mod welcome;
 mod widgets;
 
-use crate::core::{CommandState, UnifiedCore};
+use crate::core::{AppCommand, CommandState, UnifiedCore};
 use crate::{i18n::common, problem::Problem};
 use fields::Field;
 use gate::{Frame, Gate};
@@ -127,6 +128,9 @@ pub struct ProxyFiterApp {
     failed: bool,
     preferences_pending: bool,
     clear_pending: bool,
+    profiles_pending: bool,
+    interfaces_pending: bool,
+    interfaces_epoch: u64,
     clear_logs_confirmed: bool,
     theme: prefs::ThemeChoice,
     backdrop: prefs::BackdropChoice,
@@ -269,6 +273,9 @@ impl ProxyFiterApp {
             failed: false,
             preferences_pending: false,
             clear_pending: false,
+            profiles_pending: false,
+            interfaces_pending: false,
+            interfaces_epoch: 0,
             clear_logs_confirmed: false,
             theme: ui_prefs.theme,
             backdrop: ui_prefs.backdrop,
@@ -328,7 +335,7 @@ impl ProxyFiterApp {
         if state == CommandState::Closing {
             return Some(state);
         }
-        if self.preferences_pending || self.clear_pending {
+        if self.preferences_pending || self.clear_pending || self.profiles_pending {
             return Some(CommandState::Applying);
         }
         self.gate.busy(state)
@@ -360,6 +367,8 @@ impl ProxyFiterApp {
             // Discard picker metadata and invalidate any late enumeration.
             self.rule_screen.clear_pickers();
             self.interfaces = None;
+            self.interfaces_pending = false;
+            self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
             self.confirm = None;
             self.pending_import = None;
             self.clear_logs_confirmed = false;
@@ -447,7 +456,7 @@ impl ProxyFiterApp {
         cx.notify();
         cx.spawn_in(window, async move |weak, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(tokens::THEME_RIPPLE_HOLD_MS))
+                .timer(Duration::from_millis(tokens::theme_ripple_hold_ms()))
                 .await;
             let _ = weak.update_in(cx, |app, window, cx| {
                 let dark = appearance::apply(choice, Some(window), cx);
@@ -579,32 +588,44 @@ impl ProxyFiterApp {
         }
     }
 
-    // Release the read guard before acquiring the runtime's configuration transaction.
-    fn change_config(&mut self, success: &str, edit: impl FnOnce(&mut AppConfig)) -> bool {
-        if self.busy().is_some() {
-            return false;
+    // Release the read guard before queuing the runtime's background transaction.
+    fn change_config(
+        &mut self,
+        success: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut AppConfig),
+        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
         }
         let mut candidate = self.core.config.read().clone();
         edit(&mut candidate);
-        self.apply(candidate, success)
+        self.apply_async(frame, candidate, success, window, cx, on_done);
     }
 
     /// Like `change_config`, but the edit may fail with a localized reason
-    /// (e.g. reordering an unknown rule id); nothing is applied on failure.
+    /// (e.g. reordering an unknown rule id); nothing is submitted on failure.
     fn try_config(
         &mut self,
-        success: &str,
+        success: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
         edit: impl FnOnce(&mut AppConfig) -> anyhow::Result<()>,
-    ) -> bool {
-        if self.busy().is_some() {
-            return false;
+        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
         }
         let mut candidate = self.core.config.read().clone();
         if let Err(error) = edit(&mut candidate) {
             self.problem(&error);
-            return false;
+            return;
         }
-        self.apply(candidate, success)
+        self.apply_async(frame, candidate, success, window, cx, on_done);
     }
 
     /// Persist the rules-page style preference; failures only surface as a
@@ -619,19 +640,62 @@ impl ProxyFiterApp {
         }
     }
 
-    fn apply(&mut self, cfg: AppConfig, success: &str) -> bool {
-        if self.busy().is_some() {
-            return false;
-        }
-        let result = self.core.apply_config(cfg).map(|_| ());
-        if !self.report(result, success) {
-            return false;
-        }
-        self.gate.invalidate();
-        self.confirm = None;
-        self.pending_import = None;
-        self.tester.result = None;
-        true
+    fn apply_async(
+        &mut self,
+        frame: Frame,
+        cfg: AppConfig,
+        success: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let submitted = self.gate.submit(
+            frame,
+            self.core.command_state(),
+            self.core.config_revision(),
+            AppCommand::Apply(Box::new(cfg)),
+            |command, revision| self.core.try_submit(command, revision),
+        );
+        let (id, task) = match submitted {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return,
+            Err(error) => {
+                self.problem(&error);
+                return;
+            }
+        };
+        cx.spawn_in(window, async move |weak, cx| {
+            let outcome = task.await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                let Some(delivery) = app.gate.finish(
+                    id,
+                    app.core.command_state(),
+                    app.core.config_revision(),
+                    outcome,
+                ) else {
+                    return;
+                };
+                if delivery.changed {
+                    app.confirm = None;
+                    app.pending_import = None;
+                    app.tester.result = None;
+                }
+                let ok = delivery.result.is_ok();
+                on_done(app, ok, window, cx);
+                match delivery.result {
+                    Ok(()) if delivery.same_visit => app.message(success),
+                    Err(error) if delivery.same_visit => app.problem(&error),
+                    Err(error) => {
+                        let problem = Problem::from_error(&error);
+                        app.core.journal().record(problem.code());
+                    }
+                    Ok(()) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 }
 

@@ -55,6 +55,10 @@ fn run() -> Result<()> {
     if options.service {
         return crate::service::run_dispatcher(options.data_dir);
     }
+    #[cfg(feature = "desktop")]
+    if !options.headless && crate::tray::wake_existing(&options.data_dir) {
+        return Ok(());
+    }
     let boot = UnifiedCore::boot_process(options.data_dir);
     if options.headless {
         let core = boot?;

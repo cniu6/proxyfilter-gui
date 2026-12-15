@@ -1,116 +1,25 @@
 //! Semantic colors for native GPUI controls and frosted/solid desktop surfaces.
-//!
-//! When Windows backdrop (Mica / Mica Alt / Acrylic) is enabled, window
-//! containers become transparent and cards/sidebars/controls use low-alpha
-//! whites (dark mode) or frosted whites (light mode), letting the blurred
-//! desktop wallpaper tint flow through the UI like Argus and Windows 11 Settings.
-//! When running on a solid fallback window, the pre-mixed solid tokens apply.
+//! Tokens are loaded from `resources/theme.json` via `theme_tokens`.
 use super::accent;
 use super::appearance;
+use super::theme_tokens::{self, GlassMode, Palette};
 use super::tokens::{CARD_RADIUS, ROW_RADIUS};
 use gpui_kit::base::{ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme};
 use gpui_kit::component::theme::{ActiveTheme, Theme};
-use gpui_kit::{px, rgb, transparent_black, App, Hsla, Rgba};
+use gpui_kit::{px, rgb, transparent_black, App, Hsla};
 use std::time::Duration;
-
-struct Palette {
-    canvas: u32,
-    sidebar: u32,
-    panel: u32,
-    raised: u32,
-    line: u32,
-    line_strong: u32,
-    text: u32,
-    detail: u32,
-    faint: u32,
-    checked: u32,
-    track: u32,
-    nav_selected: u32,
-    nav_selected_text: u32,
-    teal: u32,
-    error: u32,
-    warning: u32,
-    success: u32,
-    info: u32,
-    primary: u32,
-    on_primary: u32,
-    hover: u32,
-    popover: u32,
-    switch: u32,
-    switch_thumb: u32,
-}
-
-const LIGHT: Palette = Palette {
-    canvas: 0xf3f3f3,
-    sidebar: 0xf9f9f9,
-    panel: 0xfcfcfc,
-    raised: 0xffffff,
-    line: 0xe1e1e1,
-    line_strong: 0xd1d1d1,
-    text: 0x1b1c22,
-    detail: 0x4b4f5d,
-    faint: 0x8e92a0,
-    checked: 0xffffff,
-    track: 0xedeeee,
-    nav_selected: 0xd6e6f3,
-    nav_selected_text: 0x003e6b,
-    teal: 0x0b8273,
-    error: 0xb4232c,
-    warning: 0x915400,
-    success: 0x0f7b4f,
-    info: 0x005fb8,
-    primary: 0x0067c0,
-    on_primary: 0xffffff,
-    hover: 0xf2f2f2,
-    popover: 0xfbfbfb,
-    switch: 0x8e92a0,
-    switch_thumb: 0xffffff,
-};
-
-const DARK: Palette = Palette {
-    canvas: 0x202020,
-    sidebar: 0x262626,
-    panel: 0x282828,
-    raised: 0x2d2d2d,
-    line: 0x303030,
-    line_strong: 0x3b3b3b,
-    text: 0xf1f2f6,
-    detail: 0xa9adbb,
-    faint: 0x6f7384,
-    checked: 0x3b3b3b,
-    track: 0x212121,
-    nav_selected: 0x2d3f48,
-    nav_selected_text: 0x9adcff,
-    teal: 0x45c8b4,
-    error: 0xff6a5c,
-    warning: 0xf4b446,
-    success: 0x4fd18b,
-    info: 0x4cc2ff,
-    primary: 0x4cc2ff,
-    on_primary: 0x00213b,
-    hover: 0x323232,
-    popover: 0x282930,
-    switch: 0x6f7384,
-    switch_thumb: 0x202020,
-};
-
-const DANGER: u32 = 0xc42b1c;
-const DANGER_HOVER: u32 = 0xa8241a;
-const DANGER_ACTIVE: u32 = 0x8f1f16;
-const ON_DANGER: u32 = 0xffffff;
 
 fn color(value: u32) -> Hsla {
     rgb(value).into()
 }
 
-fn rgba_u8(r: u8, g: u8, b: u8, a: f32) -> Hsla {
-    Rgba {
-        r: f32::from(r) / 255.,
-        g: f32::from(g) / 255.,
-        b: f32::from(b) / 255.,
-        a,
+fn palette_pair(dark: bool) -> (Palette, GlassMode) {
+    let t = theme_tokens::active();
+    if dark {
+        (t.dark, t.glass.dark)
+    } else {
+        (t.light, t.glass.light)
     }
-    .into()
 }
 
 fn luminance(value: u32) -> f64 {
@@ -132,7 +41,8 @@ pub(super) fn contrast_ratio(a: u32, b: u32) -> f64 {
 
 /// The page canvas for a target mode, used by the theme ripple before the swap.
 pub(super) fn canvas(dark: bool) -> Hsla {
-    let base = color(if dark { DARK.canvas } else { LIGHT.canvas });
+    let (p, _) = palette_pair(dark);
+    let base = color(p.canvas);
     if appearance::backdrop_active() {
         base.opacity(0.92)
     } else {
@@ -140,16 +50,13 @@ pub(super) fn canvas(dark: bool) -> Hsla {
     }
 }
 
-/// Window shell root background: clear under Mica/Acrylic, solid canvas otherwise.
+/// Window shell root background: clear under Mica, tinted under Acrylic, solid otherwise.
 pub(super) fn window_canvas(cx: &App) -> Hsla {
+    let dark = cx.theme().is_dark();
     if appearance::acrylic_active() {
         // WinUI Acrylic needs a luminosity frost layer over DWM blur so dark text
         // in Light mode stays crisp even when dark content sits behind the window.
-        if cx.theme().is_dark() {
-            rgba_u8(18, 20, 26, 0.34)
-        } else {
-            rgba_u8(248, 249, 252, 0.78)
-        }
+        palette_pair(dark).1.acrylic_canvas.hsla()
     } else if appearance::backdrop_active() {
         transparent_black()
     } else {
@@ -159,17 +66,11 @@ pub(super) fn window_canvas(cx: &App) -> Hsla {
 
 /// Active sidebar pill fill: subtle translucent frosted glass over Mica.
 pub(super) fn nav_active_bg(cx: &App) -> Hsla {
-    let dark = cx.theme().is_dark();
+    let (p, g) = palette_pair(cx.theme().is_dark());
     if appearance::backdrop_active() {
-        if dark {
-            rgba_u8(255, 255, 255, 0.085)
-        } else {
-            rgba_u8(0, 0, 0, 0.055)
-        }
-    } else if dark {
-        color(DARK.nav_selected)
+        g.nav_selected.hsla()
     } else {
-        color(LIGHT.nav_selected)
+        color(p.nav_selected)
     }
 }
 
@@ -178,44 +79,34 @@ pub(super) fn nav_active_fg(cx: &App) -> Hsla {
     let dark = cx.theme().is_dark();
     if appearance::backdrop_active() {
         cx.theme().foreground
-    } else if dark {
-        color(DARK.nav_selected_text)
     } else {
-        color(LIGHT.nav_selected_text)
+        color(palette_pair(dark).0.nav_selected_text)
     }
 }
 
 /// Selected control fill inside segmented tracks, chips and combo pickers.
 pub(super) fn checked(cx: &App) -> Hsla {
-    let dark = cx.theme().is_dark();
+    let (p, g) = palette_pair(cx.theme().is_dark());
     if appearance::backdrop_active() {
-        if dark {
-            rgba_u8(255, 255, 255, 0.13)
-        } else {
-            rgba_u8(255, 255, 255, 0.96)
-        }
+        g.checked.hsla()
     } else {
-        color(if dark { DARK.checked } else { LIGHT.checked })
+        color(p.checked)
     }
 }
 
 /// Recessed segmented control track behind [`checked`] options.
 pub(super) fn track(cx: &App) -> Hsla {
-    let dark = cx.theme().is_dark();
+    let (p, g) = palette_pair(cx.theme().is_dark());
     if appearance::backdrop_active() {
-        if dark {
-            rgba_u8(0, 0, 0, 0.24)
-        } else {
-            rgba_u8(0, 0, 0, 0.055)
-        }
+        g.track.hsla()
     } else {
-        color(if dark { DARK.track } else { LIGHT.track })
+        color(p.track)
     }
 }
 
 fn primary(cx: &App) -> accent::Accent {
     let dark = cx.theme().is_dark();
-    let p = if dark { DARK } else { LIGHT };
+    let (p, _) = palette_pair(dark);
     accent::system(dark)
         .map(|system| accent::legible(system, dark, p.panel))
         .unwrap_or(accent::Accent {
@@ -229,8 +120,11 @@ pub(super) fn apply(cx: &mut App) {
     let primary = primary(cx);
     let glass = appearance::backdrop_active();
     let dark = Theme::global(cx).is_dark();
+    let tokens = theme_tokens::active();
+    let shared = tokens.shared;
+    let (p, g) = palette_pair(dark);
+
     Theme::update(cx, |theme| {
-        let p = if dark { DARK } else { LIGHT };
         theme.radius = ROW_RADIUS;
         theme.radius_lg = CARD_RADIUS;
         theme.shadow = false;
@@ -238,65 +132,33 @@ pub(super) fn apply(cx: &mut App) {
         let c = &mut theme.colors;
 
         let panel = if glass {
-            if dark {
-                rgba_u8(255, 255, 255, 0.045)
-            } else {
-                rgba_u8(255, 255, 255, 0.64)
-            }
+            g.panel.hsla()
         } else {
             color(p.panel)
         };
         let raised = if glass {
-            if dark {
-                rgba_u8(255, 255, 255, 0.075)
-            } else {
-                rgba_u8(255, 255, 255, 0.82)
-            }
+            g.raised.hsla()
         } else {
             color(p.raised)
         };
         let sidebar = if glass {
-            if dark {
-                rgba_u8(255, 255, 255, 0.025)
-            } else {
-                rgba_u8(255, 255, 255, 0.50)
-            }
+            g.sidebar.hsla()
         } else {
             color(p.sidebar)
         };
         let hover = if glass {
-            if dark {
-                rgba_u8(255, 255, 255, 0.06)
-            } else {
-                rgba_u8(0, 0, 0, 0.04)
-            }
+            g.hover.hsla()
         } else {
             color(p.hover)
         };
-        let checked = if glass {
-            if dark {
-                rgba_u8(255, 255, 255, 0.13)
-            } else {
-                rgba_u8(255, 255, 255, 0.96)
-            }
+        let checked_fill = if glass {
+            g.checked.hsla()
         } else {
             color(p.checked)
         };
-        let line = if glass {
-            if dark {
-                rgba_u8(255, 255, 255, 0.08)
-            } else {
-                rgba_u8(0, 0, 0, 0.075)
-            }
-        } else {
-            color(p.line)
-        };
+        let line = if glass { g.line.hsla() } else { color(p.line) };
         let line_strong = if glass {
-            if dark {
-                rgba_u8(255, 255, 255, 0.14)
-            } else {
-                rgba_u8(0, 0, 0, 0.14)
-            }
+            g.line_strong.hsla()
         } else {
             color(p.line_strong)
         };
@@ -312,7 +174,7 @@ pub(super) fn apply(cx: &mut App) {
         c.secondary = panel;
         c.secondary_foreground = c.foreground;
         c.secondary_hover = hover;
-        c.secondary_active = checked;
+        c.secondary_active = checked_fill;
         c.sidebar = sidebar;
         c.sidebar_foreground = c.foreground;
         c.sidebar_border = line;
@@ -336,35 +198,34 @@ pub(super) fn apply(cx: &mut App) {
         c.button_primary_hover = c.primary_hover;
         c.button_primary_active = c.primary_active;
 
-        c.button_danger = color(DANGER);
-        c.button_danger_foreground = color(ON_DANGER);
-        c.button_danger_hover = color(DANGER_HOVER);
-        c.button_danger_active = color(DANGER_ACTIVE);
+        c.button_danger = color(shared.danger);
+        c.button_danger_foreground = color(shared.on_danger);
+        c.button_danger_hover = color(shared.danger_hover);
+        c.button_danger_active = color(shared.danger_active);
         c.danger = color(p.error);
-        c.danger_foreground = color(ON_DANGER);
-        c.danger_hover = color(DANGER_HOVER);
-        c.danger_active = color(DANGER_ACTIVE);
+        c.danger_foreground = color(shared.on_danger);
+        c.danger_hover = color(shared.danger_hover);
+        c.danger_active = color(shared.danger_active);
 
-        c.accent = checked;
+        c.accent = checked_fill;
         c.accent_foreground = c.foreground;
         c.accordion = raised;
         c.button = panel;
         c.button_foreground = c.foreground;
         c.button_hover = hover;
-        c.button_active = checked;
+        c.button_active = checked_fill;
         c.button_secondary = panel;
         c.button_secondary_foreground = c.foreground;
         c.button_secondary_hover = hover;
-        c.button_secondary_active = checked;
+        c.button_secondary_active = checked_fill;
         c.link = accent_fill;
         c.link_hover = accent_fill;
         c.link_active = accent_fill;
         c.ring = accent_fill;
         c.caret = accent_fill;
-        // High-opacity menu surface so shadows do not darken frosted popovers.
         c.popover = color(p.popover);
         c.popover_foreground = c.foreground;
-        c.selection = checked;
+        c.selection = checked_fill;
         c.progress_bar = accent_fill;
         c.chart_1 = accent_fill;
         c.chart_2 = color(p.teal);
@@ -393,22 +254,22 @@ pub(super) fn apply(cx: &mut App) {
         c.skeleton = raised;
         c.list = panel;
         c.list_hover = hover;
-        c.list_active = checked;
-        c.list_active_border = checked;
+        c.list_active = checked_fill;
+        c.list_active_border = checked_fill;
         c.list_even = panel;
         c.list_head = sidebar;
         c.table = transparent_black();
         c.table_head = transparent_black();
         c.table_head_foreground = color(p.detail);
         c.table_hover = hover;
-        c.table_active = checked;
-        c.table_active_border = checked;
+        c.table_active = checked_fill;
+        c.table_active_border = checked_fill;
         c.table_even = panel;
         c.table_row_border = line;
         c.tab_bar = sidebar;
         c.tab_bar_segmented = raised;
         c.tab = sidebar;
-        c.tab_active = checked;
+        c.tab_active = checked_fill;
         c.tab_foreground = color(p.detail);
         c.tab_active_foreground = color(p.text);
         c.title_bar = transparent_black();
@@ -428,7 +289,7 @@ pub(super) fn apply(cx: &mut App) {
         c.description_list_label = sidebar;
         c.description_list_label_foreground = color(p.detail);
         c.drag_border = accent_fill;
-        c.drop_target = checked;
+        c.drop_target = checked_fill;
         c.red = color(p.error);
         c.red_light = color(p.error);
         c.green = color(p.success);
@@ -447,16 +308,9 @@ pub(super) fn apply(cx: &mut App) {
 
 /// Thin Windows 11 / Argus scrollbars (4 px -> 6 px thumb on a 10 px clear track).
 fn style_scrollbars(dark: bool, cx: &mut App) {
-    let normal = if dark {
-        rgba_u8(255, 255, 255, 0.22)
-    } else {
-        rgba_u8(0, 0, 0, 0.20)
-    };
-    let active = if dark {
-        rgba_u8(255, 255, 255, 0.36)
-    } else {
-        rgba_u8(0, 0, 0, 0.36)
-    };
+    let (_, g) = palette_pair(dark);
+    let normal = g.scrollbar_thumb.hsla();
+    let active = g.scrollbar_active.hsla();
     let clear = transparent_black();
     gpui_kit::base::Theme::global_mut(cx).scrollbar = ScrollbarTheme::new()
         .with_mode(ScrollbarMode::Always)
@@ -497,9 +351,8 @@ fn style_scrollbars(dark: bool, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        color, contrast_ratio, DANGER, DANGER_ACTIVE, DANGER_HOVER, DARK, LIGHT, ON_DANGER,
-    };
+    use super::super::theme_tokens;
+    use super::{color, contrast_ratio};
 
     fn check_text(fg: u32, bg: u32) {
         let ratio = contrast_ratio(fg, bg);
@@ -508,19 +361,25 @@ mod tests {
 
     #[test]
     fn primary_and_danger_actions_stay_legible_in_both_modes() {
-        for p in [LIGHT, DARK] {
+        let tokens = theme_tokens::active();
+        for p in [tokens.light, tokens.dark] {
             check_text(p.on_primary, p.primary);
             check_text(p.on_primary, p.success);
             check_text(p.on_primary, p.warning);
         }
-        for bg in [DANGER, DANGER_HOVER, DANGER_ACTIVE] {
-            check_text(ON_DANGER, bg);
+        for bg in [
+            tokens.shared.danger,
+            tokens.shared.danger_hover,
+            tokens.shared.danger_active,
+        ] {
+            check_text(tokens.shared.on_danger, bg);
         }
     }
 
     #[test]
     fn small_text_has_contrast_on_both_desktop_palettes() {
-        for p in [LIGHT, DARK] {
+        let tokens = theme_tokens::active();
+        for p in [tokens.light, tokens.dark] {
             check_text(p.nav_selected_text, p.nav_selected);
             check_text(p.text, p.checked);
             check_text(p.text, p.popover);
@@ -538,7 +397,8 @@ mod tests {
 
     #[test]
     fn every_surface_steps_up_from_the_window_in_both_modes() {
-        for p in [LIGHT, DARK] {
+        let tokens = theme_tokens::active();
+        for p in [tokens.light, tokens.dark] {
             assert_ne!(p.canvas, p.panel);
             assert_ne!(p.panel, p.checked);
             assert_ne!(p.canvas, p.sidebar);
@@ -548,9 +408,10 @@ mod tests {
 
     #[test]
     fn the_ripple_canvas_matches_each_palette_and_the_modes_differ() {
-        assert_eq!(color(LIGHT.canvas), super::canvas(false));
-        assert_eq!(color(DARK.canvas), super::canvas(true));
-        assert_ne!(LIGHT.canvas, DARK.canvas);
-        assert_ne!(LIGHT.popover, DARK.popover);
+        let tokens = theme_tokens::active();
+        assert_eq!(color(tokens.light.canvas), super::canvas(false));
+        assert_eq!(color(tokens.dark.canvas), super::canvas(true));
+        assert_ne!(tokens.light.canvas, tokens.dark.canvas);
+        assert_ne!(tokens.light.popover, tokens.dark.popover);
     }
 }

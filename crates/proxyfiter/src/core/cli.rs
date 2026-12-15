@@ -31,6 +31,7 @@ pub(crate) struct Options {
     pub(crate) data_dir: PathBuf,
     pub(crate) headless: bool,
     /// Start the window minimized (used by sign-in autostart).
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) minimized: bool,
     /// Run as a Windows Service Control Manager process.
     pub(crate) service: bool,

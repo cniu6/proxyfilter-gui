@@ -113,8 +113,8 @@ fn switch_button(row: &ProfileRow, cx: &Context<ProxyFiterApp>) -> Button {
         .outline()
         .label(tr::switch())
         .disabled(row.is_active)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            ops::switch_profile(this, &id, cx);
+        .on_click(cx.listener(move |this, _, window, cx| {
+            ops::switch_profile(this, &id, window, cx);
         }))
 }
 

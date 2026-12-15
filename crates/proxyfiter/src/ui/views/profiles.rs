@@ -65,8 +65,8 @@ pub(in crate::ui) fn name_form(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
                             .small()
                             .primary()
                             .label(tr::form_ok())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                ops::submit_form(this, cx);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                ops::submit_form(this, window, cx);
                             })),
                     )
                     .child(

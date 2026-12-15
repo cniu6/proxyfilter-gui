@@ -20,7 +20,8 @@ impl ProxyFiterApp {
     }
 
     pub(super) fn spawn_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((handle, rx)) = TrayHandle::spawn(Self::tray_labels()) else {
+        let tag = crate::tray::instance_tag(&self.core.data_dir);
+        let Some((handle, rx)) = TrayHandle::spawn(Self::tray_labels(), tag) else {
             return;
         };
         self.tray = Some(handle);

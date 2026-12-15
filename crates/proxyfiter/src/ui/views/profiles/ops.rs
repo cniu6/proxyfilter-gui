@@ -2,6 +2,7 @@
 //! the profiles page. Every successful write invalidates the shared cache
 //! and refetches immediately instead of waiting for the next throttled tick.
 use super::model::{self, FormKind, ProfileForm};
+use crate::core::UnifiedCore;
 use crate::i18n::profiles as tr;
 use crate::i18n::profiles::form::issue_text;
 use crate::i18n::profiles::ops::{switch_blocker_text, switched_text};
@@ -31,9 +32,47 @@ pub(in crate::ui) fn open_form(
     app.profile_form = Some(ProfileForm { kind, error: None });
 }
 
+fn spawn_profile_op<T: Send + 'static>(
+    app: &mut ProxyFiterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFiterApp>,
+    work: impl FnOnce(&UnifiedCore) -> anyhow::Result<T> + Send + 'static,
+    on_ok: impl FnOnce(&mut ProxyFiterApp, T, &mut Window, &mut Context<ProxyFiterApp>) + 'static,
+) {
+    let frame = app.frame();
+    if app.profiles_pending || !app.allows(frame) {
+        return;
+    }
+    app.profiles_pending = true;
+    app.gate.invalidate();
+    let core = std::sync::Arc::clone(&app.core);
+    let task = cx.background_executor().spawn(async move { work(&core) });
+    cx.spawn_in(window, async move |weak, cx| {
+        let result = task.await;
+        let _ = weak.update_in(cx, |app, window, cx| {
+            app.profiles_pending = false;
+            app.gate.invalidate();
+            match result {
+                Ok(value) => {
+                    on_ok(app, value, window, cx);
+                    refresh(app, cx);
+                }
+                Err(err) => app.problem(&err),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
 /// Shared submit for every name form: validate against the cache, dispatch
-/// to the matching op and keep the typed name on failure.
-pub(in crate::ui) fn submit_form(app: &mut ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) {
+/// off the UI thread and keep the typed name on failure.
+pub(in crate::ui) fn submit_form(
+    app: &mut ProxyFiterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFiterApp>,
+) {
     let Some(form) = &app.profile_form else {
         return;
     };
@@ -69,14 +108,22 @@ pub(in crate::ui) fn submit_form(app: &mut ProxyFiterApp, cx: &mut Context<Proxy
         cx.notify();
         return;
     }
-    let result = match &kind {
-        FormKind::NewBlank => save_blank(app, &name, cx),
-        FormKind::SaveCurrent => save_current(app, &name, cx),
-        FormKind::Rename(id) => rename(app, id, &name, cx),
-        FormKind::Copy(id) => duplicate(app, id, &name, cx),
-    };
-    match result {
-        Ok(()) => {
+    let work_kind = kind.clone();
+    let work_name = name.clone();
+    spawn_profile_op(
+        app,
+        window,
+        cx,
+        move |core| match &work_kind {
+            FormKind::NewBlank => {
+                let profile = AppConfig::default().routing_profile(&work_name);
+                core.import_profile(&work_name, profile).map(|_| ())
+            }
+            FormKind::SaveCurrent => core.save_profile_as(&work_name).map(|_| ()),
+            FormKind::Rename(id) => core.rename_profile(id, &work_name),
+            FormKind::Copy(id) => core.duplicate_profile(id, &work_name).map(|_| ()),
+        },
+        move |app, _, _, _| {
             app.profile_form = None;
             app.message(match &kind {
                 FormKind::NewBlank => tr::saved_blank(&name),
@@ -84,21 +131,15 @@ pub(in crate::ui) fn submit_form(app: &mut ProxyFiterApp, cx: &mut Context<Proxy
                 FormKind::Rename(_) => tr::renamed(&name),
                 FormKind::Copy(_) => tr::copied_as(&name),
             });
-        }
-        Err(err) => {
-            // Show only a localized problem description with a fixed event
-            // code; never expose the raw error chain.
-            app.problem(&err);
-        }
-    }
-    cx.notify();
+        },
+    );
 }
 
-/// Switch the routing subset to a saved snapshot. The pre-check and the
-/// post-switch list reset live here so the quick bar and the page agree.
+/// Switch the routing subset to a saved snapshot off the UI thread.
 pub(in crate::ui) fn switch_profile(
     app: &mut ProxyFiterApp,
     id: &str,
+    window: &mut Window,
     cx: &mut Context<ProxyFiterApp>,
 ) {
     if model::switch_blocker(
@@ -110,93 +151,64 @@ pub(in crate::ui) fn switch_profile(
         cx.notify();
         return;
     }
-    match app.core.switch_profile(id) {
-        Ok(report) => {
+    let target = id.to_owned();
+    spawn_profile_op(
+        app,
+        window,
+        cx,
+        move |core| core.switch_profile(&target),
+        |app, report, _, _| {
             app.rule_screen.reset_after_profile_switch();
             app.rule_page = 0;
             app.node_page = 0;
-            refresh(app, cx);
+            app.confirm = None;
+            app.pending_import = None;
+            app.tester.result = None;
             app.message(switched_text(report.backup_name.as_deref()));
-        }
-        Err(err) => app.problem(&err),
-    }
-    cx.notify();
+        },
+    );
 }
 
-/// 「Save current as a profile」— stores the live routing and activates it.
-pub(in crate::ui) fn save_current(
-    app: &mut ProxyFiterApp,
-    name: &str,
-    cx: &mut Context<ProxyFiterApp>,
-) -> anyhow::Result<()> {
-    app.core.save_profile_as(name)?;
-    refresh(app, cx);
-    Ok(())
-}
-
-/// 「New blank profile」— stores an empty routing snapshot without activating it.
-pub(in crate::ui) fn save_blank(
-    app: &mut ProxyFiterApp,
-    name: &str,
-    cx: &mut Context<ProxyFiterApp>,
-) -> anyhow::Result<()> {
-    let profile = AppConfig::default().routing_profile(name);
-    app.core.import_profile(name, profile)?;
-    refresh(app, cx);
-    Ok(())
-}
-
-/// Row duplicate; the active profile copies the running routing.
-pub(in crate::ui) fn duplicate(
-    app: &mut ProxyFiterApp,
-    id: &str,
-    name: &str,
-    cx: &mut Context<ProxyFiterApp>,
-) -> anyhow::Result<()> {
-    app.core.duplicate_profile(id, name)?;
-    refresh(app, cx);
-    Ok(())
-}
-
-/// Row rename; pure library IO, no commit needed.
-pub(in crate::ui) fn rename(
-    app: &mut ProxyFiterApp,
-    id: &str,
-    name: &str,
-    cx: &mut Context<ProxyFiterApp>,
-) -> anyhow::Result<()> {
-    app.core.rename_profile(id, name)?;
-    refresh(app, cx);
-    Ok(())
-}
-
-/// Row delete behind the two-step confirm; returns whether it succeeded.
+/// Row delete behind the two-step confirm off the UI thread.
 pub(in crate::ui) fn delete_profile(
     app: &mut ProxyFiterApp,
     id: &str,
+    window: &mut Window,
     cx: &mut Context<ProxyFiterApp>,
-) -> bool {
-    match app.core.delete_profile(id) {
-        Ok(()) => {
-            refresh(app, cx);
+) {
+    let target = id.to_owned();
+    spawn_profile_op(
+        app,
+        window,
+        cx,
+        move |core| core.delete_profile(&target),
+        |app, _, _, _| {
+            app.confirm = None;
+            app.profile_page = 0;
             app.message(tr::deleted());
-            true
-        }
-        Err(err) => {
-            app.problem(&err);
-            false
-        }
-    }
+        },
+    );
 }
 
-/// 「Import as profile」— stores the previewed routing snapshot, never activates.
+/// 「Import as profile」— stores the previewed routing snapshot off the UI thread, never activates.
 pub(in crate::ui) fn import_named(
     app: &mut ProxyFiterApp,
     name: &str,
     profile: RoutingProfile,
+    window: &mut Window,
     cx: &mut Context<ProxyFiterApp>,
-) -> anyhow::Result<()> {
-    app.core.import_profile(name, profile)?;
-    refresh(app, cx);
-    Ok(())
+) {
+    let work_name = name.to_owned();
+    let msg_name = work_name.clone();
+    spawn_profile_op(
+        app,
+        window,
+        cx,
+        move |core| core.import_profile(&work_name, profile).map(|_| ()),
+        move |app, _, _, _| {
+            app.pending_import = None;
+            app.confirm = None;
+            app.message(tr::imported_as(msg_name));
+        },
+    );
 }

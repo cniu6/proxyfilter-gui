@@ -118,7 +118,12 @@ pub(super) fn resolve(
         let Some(node) = nodes.get(id) else {
             return RuleAction::Block;
         };
-        if needs_udp && !(node.supports_udp && node.protocol.supports_udp()) {
+        let protocol_ok = if needs_udp {
+            node.supports_udp && node.protocol.supports_mixed_udp()
+        } else {
+            node.protocol.supports_mixed_tcp()
+        };
+        if !protocol_ok || node.username.is_some() || node.password.is_some() {
             continue;
         }
         let Some(ms) = node.latency_ms else {

@@ -21,8 +21,15 @@ pub(super) fn toggle(
         title,
         detail,
         checked,
-        cx.listener(move |app, next: &bool, _, cx| {
-            app.change_config(tr::saved(), |cfg| update(cfg, *next));
+        cx.listener(move |app, next: &bool, window, cx| {
+            let checked = *next;
+            app.change_config(
+                tr::saved(),
+                window,
+                cx,
+                move |cfg| update(cfg, checked),
+                |_, _, _, _| {},
+            );
             cx.notify();
         }),
         cx,
@@ -43,8 +50,14 @@ pub(super) fn choices<T: Copy + Eq + 'static, const N: usize>(
         Some(label.into()),
         &values,
         current,
-        move |app, value, _, _| {
-            app.change_config(tr::updated(), |cfg| update(cfg, value));
+        move |app, value, window, cx| {
+            app.change_config(
+                tr::updated(),
+                window,
+                cx,
+                move |cfg| update(cfg, value),
+                |_, _, _, _| {},
+            );
         },
         cx,
     )

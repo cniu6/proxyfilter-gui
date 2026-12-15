@@ -90,26 +90,41 @@ pub(super) fn deletion(
                 .small()
                 .danger()
                 .label(tr::confirm_delete())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let ok = match &item {
-                        Confirm::DeleteNode(id) => this.change_config(tr::node_deleted(), |cfg| {
-                            cfg.proxies.retain(|n| &n.id != id)
-                        }),
-                        Confirm::DeleteRule(id) => this.change_config(tr::rule_deleted(), |cfg| {
-                            cfg.rules.retain(|r| &r.id != id)
-                        }),
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    match &item {
+                        Confirm::DeleteNode(id) => {
+                            let id = id.clone();
+                            this.change_config(
+                                tr::node_deleted(),
+                                window,
+                                cx,
+                                move |cfg| cfg.proxies.retain(|n| n.id != id),
+                                |app, ok, _, _| {
+                                    if ok {
+                                        app.node_page = 0;
+                                    }
+                                },
+                            );
+                        }
+                        Confirm::DeleteRule(id) => {
+                            let id = id.clone();
+                            let rid = id.clone();
+                            this.change_config(
+                                tr::rule_deleted(),
+                                window,
+                                cx,
+                                move |cfg| cfg.rules.retain(|r| r.id != id),
+                                move |app, ok, _, _| {
+                                    if ok {
+                                        app.rule_screen.forget(&rid);
+                                    }
+                                },
+                            );
+                        }
                         Confirm::DeleteProfile(id) => {
-                            crate::ui::views::profiles::ops::delete_profile(this, id, cx)
+                            crate::ui::views::profiles::ops::delete_profile(this, id, window, cx);
                         }
-                        _ => false,
-                    };
-                    if ok {
-                        match &item {
-                            Confirm::DeleteNode(_) => this.node_page = 0,
-                            Confirm::DeleteRule(id) => this.rule_screen.forget(id),
-                            Confirm::DeleteProfile(_) => this.profile_page = 0,
-                            _ => {}
-                        }
+                        _ => {}
                     }
                     cx.notify();
                 })),
@@ -138,11 +153,13 @@ pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
         .small()
         .outline()
         .label(label)
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_click(cx.listener(|this, _, window, cx| {
             if this.interfaces.is_none() {
-                this.refresh_interfaces();
+                this.refresh_interfaces(window, cx);
             } else {
                 this.interfaces = None;
+                this.interfaces_pending = false;
+                this.interfaces_epoch = this.interfaces_epoch.wrapping_add(1);
                 this.message(tr::adapter_list_hidden());
             }
             cx.notify();
@@ -150,21 +167,43 @@ pub(super) fn interface_toggle(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
 }
 
 impl ProxyFiterApp {
-    /// Explicitly refresh the local adapter picker; never enumerate from render.
-    pub(super) fn refresh_interfaces(&mut self) {
-        self.interfaces = None;
-        match proxyfiter_engine::try_list_system_interfaces() {
-            Ok(list) => {
-                let found = list.iter().any(|nic| nic.is_up);
-                self.interfaces = Some(list);
-                self.message(if found {
-                    tr::refreshed()
-                } else {
-                    tr::none_available()
-                });
-            }
-            Err(err) => self.problem(&err.context(Problem::new(tr::adapter_error, "PF5006"))),
+    /// Explicitly refresh the local adapter picker off the UI thread; never enumerate from render.
+    pub(super) fn refresh_interfaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.interfaces_pending {
+            return;
         }
+        self.interfaces = None;
+        self.interfaces_pending = true;
+        self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
+        let epoch = self.interfaces_epoch;
+        let task = cx
+            .background_executor()
+            .spawn(async { proxyfiter_engine::try_list_system_interfaces() });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update_in(cx, |app, _window, cx| {
+                if app.interfaces_epoch != epoch {
+                    return;
+                }
+                app.interfaces_pending = false;
+                match result {
+                    Ok(list) => {
+                        let found = list.iter().any(|nic| nic.is_up);
+                        app.interfaces = Some(list);
+                        app.message(if found {
+                            tr::refreshed()
+                        } else {
+                            tr::none_available()
+                        });
+                    }
+                    Err(err) => {
+                        app.problem(&err.context(Problem::new(tr::adapter_error, "PF5006")))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

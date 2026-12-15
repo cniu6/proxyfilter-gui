@@ -56,7 +56,7 @@ impl ProxyFiterApp {
         let marker_y = if let Some(target) = target_y {
             let animate = self.animations && !cx.reduce_motion();
             let policy = Transition::new(Duration::from_millis(if animate {
-                tokens::NAV_SLIDE_MS
+                tokens::nav_slide_ms()
             } else {
                 0
             }))

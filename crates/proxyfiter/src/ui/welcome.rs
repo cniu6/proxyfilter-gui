@@ -181,7 +181,7 @@ impl ProxyFiterApp {
             .child(h_flex().justify_end().child(start));
 
         let dialog: AnyElement = if self.animations && !cx.reduce_motion() {
-            EffectTransition::new(Duration::from_millis(tokens::WELCOME_ENTER_MS))
+            EffectTransition::new(Duration::from_millis(tokens::welcome_enter_ms()))
                 .ease(cubic_bezier(0.1, 0.9, 0.2, 1.))
                 .slide_y(px(16.), px(0.))
                 .fade(0.0, 1.0)

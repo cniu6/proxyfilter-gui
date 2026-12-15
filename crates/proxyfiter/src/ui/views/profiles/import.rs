@@ -89,7 +89,7 @@ fn import_as_button(frame: Frame, cx: &Context<ProxyFiterApp>) -> Button {
         .primary()
         .label(tr::import_as())
         .tooltip(tr::import_as_tip())
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
             if !this.allows(frame) {
                 return;
             }
@@ -106,10 +106,7 @@ fn import_as_button(frame: Frame, cx: &Context<ProxyFiterApp>) -> Button {
                 this.error(crate::i18n::profiles::form::issue_text(issue));
             } else {
                 let profile = candidate.routing_profile(&name);
-                match ops::import_named(this, &name, profile, cx) {
-                    Ok(()) => this.message(tr::imported_as(name)),
-                    Err(err) => this.problem(&err),
-                }
+                ops::import_named(this, &name, profile, window, cx);
             }
             cx.notify();
         }))
@@ -192,7 +189,11 @@ impl ProxyFiterApp {
         }
     }
 
-    fn confirm_import(&mut self, window: &mut Window, cx: &mut App) {
+    fn confirm_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
         if self.drafts_pending(window, cx) {
             return self.error(tr::unsaved());
         }
@@ -200,10 +201,19 @@ impl ProxyFiterApp {
             return;
         };
         let addr = candidate.mixed_listen_addr.clone();
-        if self.apply(candidate, tr::imported()) {
-            self.listener = Field::new(addr, common::listener_placeholder, window, cx);
-            self.rule_page = 0;
-            self.node_page = 0;
-        }
+        self.apply_async(
+            frame,
+            candidate,
+            tr::imported(),
+            window,
+            cx,
+            move |app, ok, window, cx| {
+                if ok {
+                    app.listener = Field::new(addr, common::listener_placeholder, window, cx);
+                    app.rule_page = 0;
+                    app.node_page = 0;
+                }
+            },
+        );
     }
 }

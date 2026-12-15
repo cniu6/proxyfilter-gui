@@ -1,5 +1,23 @@
 //! Lightweight Windows system-tray icon worker. Keeping tray I/O on a small
 //! dedicated thread avoids Explorer shell pauses blocking the GPU render loop.
+use std::path::Path;
+
+pub(crate) fn instance_tag(data_dir: &Path) -> String {
+    let canonical = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let text = canonical.to_string_lossy();
+    // FNV-1a 64-bit hash over normalized path bytes keeps Win32 titles free of raw paths.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        let folded = if cfg!(windows) {
+            byte.to_ascii_lowercase()
+        } else {
+            byte
+        };
+        hash ^= u64::from(folded);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("ProxyFiterTray-{hash:016x}")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrayEvent {
@@ -20,6 +38,7 @@ pub(crate) struct TrayLabels {
 mod imp {
     use super::{TrayEvent, TrayLabels};
     use std::cell::RefCell;
+    use std::path::Path;
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread::{self, JoinHandle};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -29,26 +48,29 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-        DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, PostMessageW,
-        PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenuEx, TranslateMessage,
-        HICON, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
-        WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-        WNDCLASSW,
+        DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+        PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+        TrackPopupMenuEx, TranslateMessage, HICON, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN,
+        TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
+        WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
     };
 
     const TRAY_CALLBACK: u32 = WM_APP + 1;
     const TRAY_REFRESH: u32 = WM_APP + 2;
     const TRAY_CLOSE: u32 = WM_APP + 3;
+    const TRAY_WAKE: u32 = WM_APP + 4;
     const CMD_OPEN: usize = 1001;
     const CMD_HIDE: usize = 1002;
     const CMD_EXIT: usize = 1003;
     const CLASS_NAME: &str = "ProxyFiterTrayWindow";
     const APP_TITLE: &str = "ProxyFiterGUI";
+    const TASKBAR_CREATED: &str = "TaskbarCreated";
 
     struct Context {
         events: mpsc::Sender<TrayEvent>,
         labels: Arc<Mutex<TrayLabels>>,
         icon: HICON,
+        taskbar_created: u32,
     }
 
     thread_local! {
@@ -192,6 +214,14 @@ mod imp {
                 unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
                 0
             }
+            TRAY_WAKE => {
+                CTX.with(|c| {
+                    if let Some(ctx) = c.borrow().as_ref() {
+                        let _ = ctx.events.send(TrayEvent::Show);
+                    }
+                });
+                0
+            }
             TRAY_CLOSE => {
                 let mut data = NOTIFYICONDATAW {
                     cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -233,7 +263,32 @@ mod imp {
                 unsafe { PostQuitMessage(0) };
                 0
             }
-            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            _ => {
+                let restore = CTX.with(|c| {
+                    let guard = c.borrow();
+                    guard.as_ref().and_then(|ctx| {
+                        (ctx.taskbar_created != 0 && msg == ctx.taskbar_created).then(|| {
+                            let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
+                            (tip, ctx.icon)
+                        })
+                    })
+                });
+                if let Some((tip, icon)) = restore {
+                    let mut data = NOTIFYICONDATAW {
+                        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                        hWnd: hwnd,
+                        uID: 1,
+                        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+                        uCallbackMessage: TRAY_CALLBACK,
+                        hIcon: icon,
+                        ..Default::default()
+                    };
+                    fill_tip(&mut data.szTip, tip);
+                    unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
+                    return 0;
+                }
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
         }
     }
 
@@ -244,7 +299,10 @@ mod imp {
     }
 
     impl TrayHandle {
-        pub(crate) fn spawn(initial: TrayLabels) -> Option<(Self, mpsc::Receiver<TrayEvent>)> {
+        pub(crate) fn spawn(
+            initial: TrayLabels,
+            instance_title: String,
+        ) -> Option<(Self, mpsc::Receiver<TrayEvent>)> {
             let (ev_tx, ev_rx) = mpsc::channel();
             let (ready_tx, ready_rx) = mpsc::sync_channel::<isize>(1);
             let shared_labels = Arc::new(Mutex::new(initial.clone()));
@@ -253,7 +311,7 @@ mod imp {
                 .name("proxyfiter-tray".into())
                 .spawn(move || {
                     let class = wide(CLASS_NAME);
-                    let title = wide(APP_TITLE);
+                    let title = wide(&instance_title);
                     let wc = WNDCLASSW {
                         lpfnWndProc: Some(wnd_proc),
                         lpszClassName: class.as_ptr(),
@@ -281,11 +339,14 @@ mod imp {
                             return;
                         }
                         let icon = build_icon();
+                        let taskbar_created =
+                            RegisterWindowMessageW(wide(TASKBAR_CREATED).as_ptr());
                         CTX.with(|c| {
                             *c.borrow_mut() = Some(Context {
                                 events: ev_tx,
                                 labels: thread_labels,
                                 icon,
+                                taskbar_created,
                             });
                         });
                         let mut data = NOTIFYICONDATAW {
@@ -340,21 +401,61 @@ mod imp {
             }
         }
     }
+    pub(crate) fn wake_existing(data_dir: &Path) -> bool {
+        let class = wide(CLASS_NAME);
+        let title = wide(&super::instance_tag(data_dir));
+        // SAFETY: `FindWindowW` and `PostMessageW` safely probe our per-data-dir tray message window.
+        unsafe {
+            let hwnd = FindWindowW(class.as_ptr(), title.as_ptr());
+            if hwnd.is_null() {
+                return false;
+            }
+            PostMessageW(hwnd, TRAY_WAKE, 0, 0) != 0
+        }
+    }
 }
 
 #[cfg(not(windows))]
 mod imp {
     use super::{TrayEvent, TrayLabels};
+    use std::path::Path;
     use std::sync::mpsc;
 
     pub(crate) struct TrayHandle;
 
     impl TrayHandle {
-        pub(crate) fn spawn(_: TrayLabels) -> Option<(Self, mpsc::Receiver<TrayEvent>)> {
+        pub(crate) fn spawn(_: TrayLabels, _: String) -> Option<(Self, mpsc::Receiver<TrayEvent>)> {
             None
         }
         pub(crate) fn update_labels(&self, _: TrayLabels) {}
     }
+
+    pub(crate) fn wake_existing(_: &Path) -> bool {
+        false
+    }
 }
 
-pub(crate) use imp::TrayHandle;
+pub(crate) use imp::{wake_existing, TrayHandle};
+
+#[cfg(test)]
+mod tests {
+    use super::instance_tag;
+
+    #[test]
+    fn instance_tag_is_deterministic_and_free_of_raw_paths() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let tag_a1 = instance_tag(dir_a.path());
+        let tag_a2 = instance_tag(
+            &dir_a
+                .path()
+                .join("..")
+                .join(dir_a.path().file_name().unwrap()),
+        );
+        let tag_b = instance_tag(dir_b.path());
+        assert_eq!(tag_a1, tag_a2);
+        assert_ne!(tag_a1, tag_b);
+        assert!(tag_a1.starts_with("ProxyFiterTray-"));
+        assert!(!tag_a1.contains(dir_a.path().to_str().unwrap()));
+    }
+}

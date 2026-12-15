@@ -112,8 +112,8 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &NodeDraft, cx: &Context<ProxyF
                         .primary()
                         .small()
                         .label(tr::save_node())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.save_node(cx);
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.save_node(window, cx);
                             cx.notify();
                         })),
                 )

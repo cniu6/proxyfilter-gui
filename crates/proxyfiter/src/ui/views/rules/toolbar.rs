@@ -124,8 +124,8 @@ pub(super) fn render(
                     .label(label)
                     .disabled(reason.is_some())
                     .tooltip(reason.unwrap_or(tip))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.reorder_rule(&rid, how, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.reorder_rule(&rid, how, window, cx);
                     })),
             )
         },

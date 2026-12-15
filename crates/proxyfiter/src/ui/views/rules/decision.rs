@@ -37,7 +37,14 @@ pub(super) fn preview(
     protocol: TransportProtocol,
     decide: impl FnOnce(&FlowQuery<'_>) -> MatchOutcome,
 ) -> Result<PreviewReport, Problem> {
-    let ip = target.parse().ok();
+    let raw_host = target
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(target);
+    let ip = raw_host
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .map(|addr| addr.to_canonical());
     if ip.is_none() && !domain(target) {
         return Err(INVALID_TARGET);
     }
@@ -195,6 +202,22 @@ mod tests {
             assert!(query.dst_domain.is_none() && query.dst_ip.unwrap().is_loopback());
             engine.preview(query)
         })
+        .unwrap();
+        preview("", "[::1]", "443", TransportProtocol::Tcp, |query| {
+            assert_eq!(query.dst_ip, Some("::1".parse().unwrap()));
+            engine.preview(query)
+        })
+        .unwrap();
+        preview(
+            "",
+            "::ffff:127.0.0.1",
+            "443",
+            TransportProtocol::Tcp,
+            |query| {
+                assert_eq!(query.dst_ip, Some("127.0.0.1".parse().unwrap()));
+                engine.preview(query)
+            },
+        )
         .unwrap();
     }
 }

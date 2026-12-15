@@ -307,3 +307,119 @@ async fn attributed_windows_client_can_match_a_process_block_rule() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available() {
+    timeout(LIMIT, async {
+        let Ok(v6_upstream) = TcpListener::bind("[::1]:0").await else {
+            return;
+        };
+        let v6_upstream_addr = v6_upstream.local_addr().unwrap();
+        let Ok(reserved_listener) = TcpListener::bind("[::1]:0").await else {
+            return;
+        };
+        let listen_addr = reserved_listener.local_addr().unwrap();
+        drop(reserved_listener);
+
+        let http_node = ProxyNode {
+            id: "v6-http".into(),
+            name: "v6-http".into(),
+            protocol: ProxyProtocol::Http,
+            host: "::1".into(),
+            port: v6_upstream_addr.port(),
+            username: None,
+            password: None,
+            supports_udp: false,
+            bind_nic_id: None,
+            latency_ms: Some(1),
+            healthy: true,
+            tx_bytes: 0,
+            rx_bytes: 0,
+        };
+        let socks_node = ProxyNode {
+            id: "v6-socks".into(),
+            name: "v6-socks".into(),
+            protocol: ProxyProtocol::Socks5,
+            host: "::1".into(),
+            port: v6_upstream_addr.port(),
+            username: None,
+            password: None,
+            supports_udp: false,
+            bind_nic_id: None,
+            latency_ms: Some(1),
+            healthy: true,
+            tx_bytes: 0,
+            rx_bytes: 0,
+        };
+
+        let ctx = context(
+            listen_addr,
+            RuleAction::Proxy("v6-http".into()),
+            vec![http_node, socks_node],
+        );
+        let engine = MixedInboundEngine::new();
+        engine.prepare(Arc::clone(&ctx)).unwrap();
+        engine.start(Arc::clone(&ctx)).unwrap();
+
+        let mut client = TcpStream::connect(listen_addr).await.unwrap();
+        connect(&mut client, "v6-http.invalid:443", b"ping-http").await;
+        let (mut up, _) = v6_upstream.accept().await.unwrap();
+        expect(
+            &mut up,
+            b"CONNECT v6-http.invalid:443 HTTP/1.1\r\nHost: v6-http.invalid:443\r\n\r\n",
+        )
+        .await;
+        up.write_all(OK).await.unwrap();
+        expect(&mut client, OK).await;
+        expect(&mut up, b"ping-http").await;
+        up.write_all(b"pong-http").await.unwrap();
+        expect(&mut client, b"pong-http").await;
+        client.shutdown().await.unwrap();
+        drop(up);
+
+        ctx.rules.hot_reload(
+            vec![],
+            vec![ProxyNode {
+                id: "v6-socks".into(),
+                name: "v6-socks".into(),
+                protocol: ProxyProtocol::Socks5,
+                host: "::1".into(),
+                port: v6_upstream_addr.port(),
+                username: None,
+                password: None,
+                supports_udp: false,
+                bind_nic_id: None,
+                latency_ms: Some(1),
+                healthy: true,
+                tx_bytes: 0,
+                rx_bytes: 0,
+            }],
+            RuleAction::Proxy("v6-socks".into()),
+        );
+        let mut s_client = TcpStream::connect(listen_addr).await.unwrap();
+        connect(&mut s_client, "v6-socks.invalid:443", b"ping-socks").await;
+        let (mut s_up, _) = v6_upstream.accept().await.unwrap();
+        expect(&mut s_up, &[5, 1, 0]).await;
+        s_up.write_all(&[5, 0]).await.unwrap();
+        // Domain SOCKS5 request ends with port 443.
+        let mut req_buf = [0u8; 23];
+        s_up.read_exact(&mut req_buf).await.unwrap();
+        assert_eq!(&req_buf[..5], &[5, 1, 0, 3, 16]);
+        assert_eq!(&req_buf[5..21], b"v6-socks.invalid");
+        assert_eq!(&req_buf[21..23], &443u16.to_be_bytes());
+        s_up.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+        expect(&mut s_client, OK).await;
+        expect(&mut s_up, b"ping-socks").await;
+        s_up.write_all(b"pong-socks").await.unwrap();
+        expect(&mut s_client, b"pong-socks").await;
+
+        let snap = ctx.telemetry.snapshot(4);
+        assert_eq!(snap.proxy_up_bytes, 19);
+        assert_eq!(snap.proxy_down_bytes, 19);
+        engine.stop().unwrap();
+    })
+    .await
+    .unwrap();
+}

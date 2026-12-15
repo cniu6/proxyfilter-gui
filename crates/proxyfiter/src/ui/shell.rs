@@ -175,7 +175,7 @@ impl Render for ProxyFiterApp {
             let page = self.page_scrolls.wrap(self.active_tab, inset, body);
             let animate = self.animations && !cx.reduce_motion() && self.page_epoch > 0;
             let animated_page: AnyElement = if animate {
-                EffectTransition::new(Duration::from_millis(tokens::PAGE_ENTER_MS))
+                EffectTransition::new(Duration::from_millis(tokens::page_enter_ms()))
                     .ease(cubic_bezier(0.1, 0.9, 0.2, 1.))
                     .slide_y(px(self.page_direction * 14.), px(0.))
                     .fade(0.0, 1.0)
@@ -247,7 +247,7 @@ fn ripple_view(ripple: &Ripple) -> Div {
         .child(
             div().absolute().rounded_full().bg(color).with_animation(
                 "theme-ripple",
-                Animation::new(Duration::from_millis(tokens::THEME_RIPPLE_MS))
+                Animation::new(Duration::from_millis(tokens::theme_ripple_ms()))
                     .with_easing(|delta| delta * delta * delta),
                 move |circle, delta| {
                     let radius = max_radius * delta;

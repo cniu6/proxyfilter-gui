@@ -111,7 +111,11 @@ fn validate_fields(name: &str, host: &str, protocol: ProxyProtocol) -> anyhow::R
 }
 
 impl ProxyFiterApp {
-    pub(super) fn save_node(&mut self, cx: &App) {
+    pub(super) fn save_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
         let Some(draft) = &self.node else { return };
         let node = match draft.read(cx) {
             Ok(value) => value,
@@ -127,10 +131,12 @@ impl ProxyFiterApp {
         } else {
             cfg.proxies.insert(0, node);
         }
-        if self.apply(cfg, tr::saved()) {
-            self.node = None;
-            self.node_page = 0;
-        }
+        self.apply_async(frame, cfg, tr::saved(), window, cx, |app, ok, _, _| {
+            if ok {
+                app.node = None;
+                app.node_page = 0;
+            }
+        });
     }
 }
 

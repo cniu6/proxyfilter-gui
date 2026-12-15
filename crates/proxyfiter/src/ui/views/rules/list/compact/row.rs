@@ -155,8 +155,8 @@ fn reorder(row: &RuleRow, state: ActionState, cx: &Context<ProxyFiterApp>) -> Di
                 .accessibility_label(tr::rule_hint(tip, name))
                 .tooltip(reason.unwrap_or(tip))
                 .disabled(reason.is_some())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.reorder_rule(&rid, how, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.reorder_rule(&rid, how, window, cx);
                 }))
         };
     shielded(

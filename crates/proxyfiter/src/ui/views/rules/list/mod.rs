@@ -119,15 +119,23 @@ fn enable_switch(row: &RuleRow, small: bool, cx: &Context<ProxyFiterApp>) -> Div
         .checked(row.enabled)
         .accessibility_label(crate::i18n::rules::enable_rule(&row.name))
         .when(small, |s| s.xsmall())
-        .on_change(cx.listener(move |this, value, _, cx| {
+        .on_change(cx.listener(move |this, value, window, cx| {
             if this.rule.is_some() {
                 return;
             }
-            this.change_config(crate::i18n::rules::updated(), |cfg| {
-                if let Some(target) = cfg.rules.iter_mut().find(|r| r.id == id) {
-                    target.enabled = *value;
-                }
-            });
+            let rid = id.clone();
+            let enabled = *value;
+            this.change_config(
+                crate::i18n::rules::updated(),
+                window,
+                cx,
+                move |cfg| {
+                    if let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rid) {
+                        target.enabled = enabled;
+                    }
+                },
+                |_, _, _, _| {},
+            );
             cx.notify();
         }));
     shielded(toggle)

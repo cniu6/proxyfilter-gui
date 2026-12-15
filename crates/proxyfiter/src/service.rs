@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 //! Windows Service Control Manager integration for headless background execution.
 //! All write actions strictly require OS administrator permissions and never try to
 //! elevate or bypass access controls; standard users can still inspect service state.
