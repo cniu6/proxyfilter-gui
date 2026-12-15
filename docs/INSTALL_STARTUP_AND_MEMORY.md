@@ -52,7 +52,7 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 
 [service.rs](../crates/proxyfiter/src/service.rs) 实现了标准 Windows Service Control Manager（服务名 `ProxyFiterService`）：
 
-- 通过 `--service --data-dir "..."` 启动 `UnifiedCore::boot_process`，响应 `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN` 优雅停机。
+- 通过 `--service --data-dir "..."` 启动 `UnifiedCore::boot_process`，响应 `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN` 优雅停机；安装阶段同时通过 `ChangeServiceConfig2W` 配置 `SERVICE_CONFIG_FAILURE_ACTIONS`（意外终止或被结束时按 `1s -> 5s -> 15s` 梯次自动重启恢复，24 小时重置计数器）与服务描述。
 - 设置页“后台服务”卡片（[settings/service.rs](../crates/proxyfiter/src/ui/views/settings/service.rs)）实时查询并展示服务状态（未安装 / 已停止 / 运行中 / 状态切换中 / 状态未知）和当前会话权限（管理员 / 标准用户）。
 - 严格遵守操作系统访问控制：**绝不自动提权或绕过 UAC**。标准用户可正常查看服务状态，执行安装/启动/停止/卸载且权限不足时安全提示 `PF5303`；若需安装控制服务，由用户主动以管理员身份运行后在设置页一键操作。
 - 注意：桌面端与 Session 0 系统服务之间尚未建立跨会话命名管道实时控制通道，服务模式目前适用于无窗口长期按已保存配置后台运行。

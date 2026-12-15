@@ -2,7 +2,7 @@
 
 [文档索引](INDEX.md) · [引擎与分流](ENGINES_AND_ROUTING.md) · [架构](ARCHITECTURE.md) · [测试与验收](TESTING.md)
 
-本文说明「分流规则」页与「配置管理」页中档案库的行为、限制与验收方法。只描述当前代码已实现的行为；标注「未实窗验证」的条目尚未在真实窗口中人工确认，见[验收清单](#验收清单)。
+本文说明「分流规则」页及其内嵌**配置与文件弹窗**、**进程快照弹窗**、规则显式优先级与**分协议 UDP 策略**的行为、限制与验收方法（原独立「配置管理」侧栏页签已移除，相关文档仍待同步之处会在对应条目注明）。只描述当前代码已实现的行为。
 
 路径记法：`views/…`、`rule_draft/…`、`ui/…` 相对 `crates/proxyfiter/src/ui/`；`rules/…`、`config/…`、`exchange/…`、`profiles/…`、`model.rs` 等相对 `crates/proxyfiter-core/src/`；`mixed/…`、`connections.rs` 相对 `crates/proxyfiter-engine/src/`。形如 `文件:行号` 的引用指向上述基准目录内的源码位置。
 
@@ -24,17 +24,19 @@
 | 紧凑 | 24 | 规则多、以浏览和快速启停为主 |
 | 流程 | 10 | 理解「从上到下首个命中」的判定顺序与试算路径 |
 
-页大小由 `filter::page_size(style)` 统一给出（`views/rules/filter.rs`）。经典与紧凑样式在列表下方显示选中规则详情条，卡片与流程样式不显示（`detail.rs` 的 `shows_detail`）。与旧版本相比，规则不再通过数字输入框直接编辑优先级，顺序即优先级，排序通过工具栏按钮或编辑器内的插入位置完成（见下节）。
+页大小由 `filter::page_size(style)` 统一给出（`views/rules/filter.rs`）。经典与紧凑样式在列表下方显示选中规则详情条，卡片与流程样式不显示（`detail.rs` 的 `shows_detail`）。列表快捷栏提供 **配置与文件** 按钮打开完整档案与 `.toml` 文本管理弹窗；工具栏 ▲▼ 按钮按位置调序，而规则编辑器「基本」节支持显式整数 `priority` 权重编辑与实时遮蔽检测（见下节）。
 
 ## 规则怎样生效
 
-### 顺序即优先级
+### 评估顺序、显式优先级与遮蔽检测
 
-- 引擎评估顺序 = **优先级从大到小**，同优先级按**配置中的存储顺序**（输入顺序）打破平局（`crates/proxyfiter-core/src/rules/order.rs`，`evaluation_order`）。列表自上而下显示的顺序就是评估顺序。
-- 任何重排、插入或克隆后，规则的 `priority` 字段被重写为 `(总数 − 位置) × 10` 的归一化值（`normalized_priority`，`order.rs`）。测试 `normalized_order_preserves_engine_decisions` 证明归一化不改变任何匹配结果——旧配置里手工设置的任意优先级数字在迁移后不再有意义。
-- 历史遗留的同优先级规则或极端优先级值在界面上仍按引擎顺序展示，两者命中结果一致；界面不再提供逐条数字输入。
-- **新建规则**默认插入位置为置顶（`PlaceChoice::Top`，`rule_draft/draft.rs`；模板与选择器填入同此默认，`templates.rs:50`、`pickers/conn_data/mod.rs:79`）。**克隆**默认紧随原规则（`PlaceChoice::After(id)`，`draft.rs:166`）。编辑器「基本」节可在保存前改为置顶 / 紧随选中 / 置底（`editor/basic.rs:85-104`）。
-- 存在筛选或搜索时排序入口禁用（原因「请清除筛选与搜索后调序」），因为此时可见顺序不等于真实评估顺序，重排会产生与预期不符的结果（`nav_state.rs:59`）。
+- 引擎评估顺序 = **优先级权重（`priority: i32`）从大到小**，同优先级按**配置中的存储顺序**打破平局（`crates/proxyfiter-core/src/rules/order.rs`，`evaluation_order`）。列表自上而下显示的顺序就是评估顺序。
+- **两套协同排序机制**：
+  1. 工具栏 ▲▼ / 置顶 / 置底按钮调用 `move_rule`，重排后将可见列表的 `priority` 统一归一化为 `(总数 − 位置) × 10`（`normalized_priority`）。
+  2. 规则编辑器「基本」节支持显式输入整数 **`priority` 权重** 或选用快捷预设（`高优 +100` / `默认 0` / `兜底 -100`），通过 `sort_preserving_priorities` 与 `set_rule_priority` 保存并重排，**不覆盖其他规则的自定义数值**；新建未改权重的新规则沿用 `insert_rule` 与插入位置 `PlaceChoice`。
+- **遮蔽警告（`shadowed_by`）**：对于已启用的规则，若评估序在先且启用的规则覆盖其所有协议/进程/端口/主机维度，将在规则列表四套样式与编辑器内高亮显示「`被 #K 遮蔽`」预警提示；在编辑器内实时调高权重即可即时消警。
+- **新建规则**默认插入位置为置顶（`PlaceChoice::Top`，`rule_draft/draft.rs`；模板与选择器填入同此默认，`templates.rs:50`、`pickers/conn_data/mod.rs:79`）。**克隆**默认紧随原规则（`PlaceChoice::After(id)`）。
+- 存在筛选或搜索时工具栏排序入口禁用（原因「请清除筛选与搜索后调序」），因为此时可见顺序不等于真实评估顺序（`nav_state.rs:59`）。
 
 ### 匹配语义
 
@@ -58,7 +60,7 @@
 
 ## 编辑规则
 
-编辑器分为五个折叠节（`editor/plan.rs`）：**基本**（名称、启用开关、新建规则的插入位置）、**应用程序**、**目标主机**、**端口与协议**、**动作**。默认动作编辑复用同一编辑器但只显示「动作」节（`plan.rs:21`），且不含出口网卡与 UDP 分设——`via_nic`/`udp_action` 是规则字段，默认动作只是 `RuleAction`。
+编辑器分为五个折叠节（`editor/plan.rs`）：**基本**（名称、启用开关、插入位置、**显式优先级权重输入/预设与实时遮蔽警告**）、**应用程序**、**目标主机**、**端口与协议**、**动作**（含直观分流场景卡片化的 **UDP / QUIC 独立分流策略**，支持「与 TCP 相同 / 单独指定 UDP」分段切换、一键屏蔽 UDP 防 QUIC 泄漏或 UDP 直连预设，以及当主 TCP 节点不支持 UDP 时的警示提示）。默认动作编辑复用同一编辑器但只显示「动作」节（`plan.rs:21`）。
 
 - 各条件字段实时把 `;` 分隔文本拆成条件 chips；逐项校验复用核心 `validate_rules`，错误文案与提交时一致且不回显输入内容（`rule_draft/validation.rs:92-131`）。
 - 「目标主机」字段同时显示域名/地址归类预览，非法项标记但不阻塞其它项的显示（`rule_draft/hosts.rs:121-128` `preview`）。
@@ -75,7 +77,7 @@
 | 直连 `Direct` | 由本程序直接连接目标 | — |
 | 阻断 `Block` | 拒绝连接 | — |
 | 指定网卡直连 `DirectNic(id)` | 直连但绑定指定接口 | 接口 ID 须有效；可从网卡出口页的「新建直连规则」入口带入（`rule_draft/build.rs:100-105`） |
-| 代理节点 `Proxy(id)` | 经指定无认证上游 | 节点必须存在；TCP 代理只接受 HTTP CONNECT 或 SOCKS5，UDP 代理只接受显式启用 UDP 的无认证 SOCKS5（[引擎与分流](ENGINES_AND_ROUTING.md)） |
+| 代理节点 / 代理组 `Proxy(id)` | 经指定无认证单节点或逻辑代理组（`Manual` / `AutoFastest` / `Failover` / `LoadBalance`） | 引用的单节点或代理组必须存在（组间无循环引用）；单节点/最终解析节点须符合协议要求：TCP 只接受 HTTP CONNECT 或 SOCKS5，UDP 只接受启用 UDP 的无认证 SOCKS5（[引擎与分流](ENGINES_AND_ROUTING.md)） |
 | 自适应优选 `AdaptiveGroup` | 从候选节点中按延迟自动选择 | 候选非空、无重复、引用存在、`max_latency_ms > 0`（`policy.rs:14-26`） |
 
 ### 出口网卡 `via_nic` 与分协议动作 `udp_action`
@@ -89,7 +91,7 @@
 
 ### 三种选择器
 
-- **进程选择器**（编辑器「应用程序」与「读取进程」入口）：枚举可安全填入的进程名，单批最多 2048 项（`picker.rs:2` `MAX_CHOICES`），超出部分计数提示「已略过 N 项…最多保留 2048 项」（`processes.rs:109`）。「读取进程」视图另列已知代理核心分组（`proc_editor.rs:143`），供防环规则使用。
+- **一次性静态进程快照弹窗**（`views/rules/proc_modal.rs` + `capture_app_snapshot`）：替换旧版内联列表，由工具栏或编辑器「应用程序」的「读取进程」打开居中大弹窗，打开瞬间抓取一次运行进程 + 内核连接端口/协议 + 绑定网卡名称 + 当前瞬时流量速率，**浏览过程中保持冻结不自动跳变，仅点击「重新读取」时全量替换快照**。列表始终按**实时流量速率 → 累计流量 → 活跃连接数**降序优先排列，带无限连续滚动条、实时关键词过滤、行复选、`Shift + 点击` 连续区间多选、`全选当前` / `清空已选` 按钮。从编辑器进入可将勾选进程追加至应用条件；从规则列表进入支持勾选「同时带入捕获到的目标端口」并一键创建「走代理 / 直连 / 阻断」顶部规则或带入编辑器自定义。
 - **连接选择器**（编辑器主机/端口字段旁）：两个页签——「最近连接」来自运行时快照，自身上限 64 行（`pickers/conn_data/recent.rs:70`）；「系统连接」读引擎内核表快照，引擎上限 `MAX_CONNECTIONS = 8192`（`proxyfiter-engine/src/connections.rs:50`），界面再限 4096 行（`conn_data/system.rs:8` `SYS_ROW_LIMIT`）。系统连接页签仅 Windows 可用（`conn_rows.rs:75`、`connections.rs:180` 的 `cfg!(windows)`），且只提供进程名等可填入字段。选择结果以 `;` 追加进字段并去重，字段已有无法解析的半成品文本时不覆盖（`rule_draft/terms.rs:77-87`）。
 - **网卡选择器**（动作节「出口网卡」与节点编辑）：列出本机接口及实测速率；非 Windows 平台不提供绑定（[引擎与分流](ENGINES_AND_ROUTING.md)「Windows 进程与接口」）。
 
@@ -110,30 +112,27 @@
 - 命中高亮随样式不同：经典/紧凑行边框变成功色并显示命中占比细条；卡片显示命中标记；流程样式把命中节点放大描边、之前的节点变暗、连接器显示「未命中 ↓」，命中默认规则时所有节点变暗、终点卡高亮（`list/flow/model.rs` `node_marks`）。
 - `hit_count` 只在内存中累计，重载配置后对保留 ID 的规则延续计数（`rules.rs` `hot_reload`），不写入 `config.toml`。
 
-## 配置档案
+## 配置档案与 TOML 统一管理弹窗
 
-「配置管理」页的「配置档案」卡把**路由子集**（代理节点、有序规则、默认动作）保存为 `<数据目录>/profiles/<id>.toml` 的独立快照（`crates/proxyfiter-core/src/profiles.rs`、`profiles/library.rs`）。监听地址、引擎、PAC 许可、防护、自启动等本机设置不随档案走。
+独立「配置管理」侧栏页签已移除，所有配置档案、实时 `.toml` 文本编辑与文件交换统一汇总于「分流规则」页右上角 **配置与文件** 弹窗（`crates/proxyfiter/src/ui/views/profiles/modal.rs`、`crates/proxyfiter-core/src/profiles.rs`）。快照将**路由子集**（代理节点、逻辑代理组 `proxy_groups`、有序规则、默认动作、描述 `description`、标签 `tags` 与扩展映射 `extensions`）标准化保存为 `<数据目录>/profiles/<id>.toml`。监听地址、引擎、PAC 许可、防护、自启动等本机设置不随档案走；若通过原生 OS 文件对话框（`file_dialog.rs`）或剪贴板导入 `.json` / `.yaml` / `.ppx` 外部格式，系统会统一校验并规范化转为标准 `.toml` 呈现编辑。
 
-- **切换**：先把目标档案读盘并校验；若当前有活动档案，先把运行配置同步写回其文件（失败则取消切换「无法保存当前档案，已取消切换」）；若当前路由从未归档且非默认内容，自动创建「切换前备份 时间」档案（重名加序号）；最后在一次提交中整体替换路由并写盘，任何一步失败都保持原状（`core/profiles.rs:148-196`）。会话锁保证与其它命令互斥。
-- **复制**：活动档案复制的是**运行中**的最新路由而非磁盘文件（`duplicate_profile`，`core/profiles.rs:82-92`）。
-- **重命名 / 删除**：改显示名不动 ID 与内容；活动档案不可删除（「无法删除当前使用的档案，请先切换到其他档案」，`core/profiles.rs:101-109`）。删除同时移除 `.toml` 与单代 `.bak`。
-- **保存当前为新档案**：一次提交完成建档与指针切换；提交失败会清理孤儿档案文件（`save_profile_as`，`core/profiles.rs:50-70`）。
-- **导入为新档案**：把预览过的路由存为新档案但**不改变运行配置**，成功后提示可在上方切换（`import_profile`，`core/profiles.rs:113-116`）。「替换当前配置」走原生导入路径，导入成功后 `active_profile` 置空——界面显示为「未归档配置」。
-- **导出**：`active_profile` 是本机状态，永远不出现在导出文本中（`exchange.rs:59-63`）；导出活动档案时取运行中的路由而非磁盘快照（`export_profile`，`core/profiles.rs:120-137`）。
+- **左栏（已存档案与切换）**：列表顶部展示「当前实时运行配置」入口及下方全部已存档案，提供新建空白、另存为新档案、刷新、重命名、复制与两步确认删除；右侧提供原生语法高亮 `EditorState` `.toml` 编辑器、实时校验状态栏、行列错误精准定位（`toml_error_location`）、格式化与直接写入运行配置。
+- **切换**：先把目标档案读盘并校验；若当前有活动档案，先把运行配置同步写回其文件（失败则取消切换「无法保存当前档案，已取消切换」）；若当前路由从未归档且非默认内容，自动创建「切换前备份 时间」档案（重名加序号）；最后在一次提交中整体替换路由并写盘，任何一步失败都保持原状（`core/profiles.rs`）。会话锁保证与其它命令互斥。
+- **复制 / 重命名 / 删除 / 保存**：行为沿用统一事务锁；活动档案不可删除。
+- **安全边界**：`active_profile` 是本机状态，永远不出现在导出文本中（`exchange.rs`）；读取外部格式或加载损坏/超前档案时严格拒绝未知字段与更高版本。
 
 限制（`profiles.rs:20-25`、`library.rs`）：
 
 - 档案总数上限 **64**（`MAX_PROFILES`）；显示名 1–48 字符、不含控制字符（`MAX_PROFILE_NAME_CHARS`），**大小写不敏感唯一**。
-- 单个档案文件不超过 **8 MiB**（`MAX_PROFILE_BYTES`，`config/storage.rs:10`）。
-- 损坏、版本过新、含未支持字段或超限的档案仍列在列表中并标注错误，可删除；`profile_version` 当前为 1，高于该版本的文件拒绝读取（「文件来自更新版本，无法降级或覆盖」）。
-- 每个档案保留一份单代 `.toml.bak`：`save`/`rename` 覆盖前把**可解码**的旧文件转存为备份；`sync`（活动档案的写穿）不轮换备份（`library.rs:213-242`）。
-- 列表按名称（不区分大小写）再按 ID 排序；扫描超过 `MAX_PROFILES × 2` 个文件时追加一条「档案数量超出显示上限」合成行。
+- 单个档案文件不超过 **8 MiB**（`MAX_PROFILE_BYTES`，`config/storage.rs`）。
+- 损坏、版本过新、含未支持字段或超限的档案仍列在列表中并标注错误，可删除；`profile_version` 当前为 **2**（兼容读取 v1），高于该版本的文件拒绝读取（「文件来自更新版本，无法降级或覆盖」）。
+- 每个档案保留一份单代 `.toml.bak`；列表按名称（不区分大小写）再按 ID 排序。
 
 ## 兼容性与限制
 
-- `schema_version` 仍为 **3**（`config.rs:17` `CURRENT_SCHEMA_VERSION`）。`via_nic`、`udp_action`、`match_any_host`、`hit_count` 等新字段全部 `skip_serializing_if`/`#[serde(skip)]`：未使用时不出现在 TOML/JSON 中，旧配置往返不变（`exchange/tests/ext.rs` 有专门回归）。
+- `AppConfig.schema_version` 当前为 **4**（`config.rs:17` `CURRENT_SCHEMA_VERSION`；支持内存非破坏迁移旧 v3 及更早配置），已存 `RoutingProfile.profile_version` 当前为 **2**（兼容 v1）。`proxy_groups`、`notes`、`tags`、`extensions` 等新字段全部使用 `skip_serializing_if`/`#[serde(default)]`：未使用时不出现在 TOML/JSON 中。
 - **旧版本拒绝新配置**：含新字段或 `active_profile` 的原生配置交给旧版本时，未知字段检查会拒绝整个文件（「配置含未支持字段，为避免丢失数据已拒绝导入或覆盖」，`config/native.rs:44-53`），不会静默降级丢字段。`schema_version` 高于当前版本同样拒绝（`native.rs:11-17`）。
-- **外部格式导出限制**：PPX 与 Clash YAML 无法表示出口网卡、分协议动作、任一匹配或扩展地址写法（非严格 CIDR 的地址项），命中任一情况时**整个导出失败**并提示「外部格式无法表示网卡、分协议动作、任一匹配或扩展地址，请使用原生格式」；`DirectNic` 规则与启用的网卡绑定同理（`exchange.rs:160-176`）。请改用原生 TOML/JSON。
+- **外部格式导出限制**：PPX 与 Clash YAML 无法表示逻辑代理组 `proxy_groups`、出口网卡、分协议动作、任一匹配或扩展地址写法（非严格 CIDR 的地址项），命中任一情况时**整个导出失败**；`DirectNic` 规则与启用的网卡绑定同理（`exchange.rs`）。请使用规范 `.toml` / 原生 JSON 格式。
 - **已知限制**（部分未经实机验证）：真实双网卡出口、第三方客户端互操作、高 DPI/多显示器环境未实测；进程名解析依赖系统权限，权限不足时归属显示「未知」；UDP 代理仅支持无认证且显式启用 UDP 的 SOCKS5 上游；系统连接页签仅 Windows；非 Windows 平台不提供网卡绑定。
 
 ## 验收清单

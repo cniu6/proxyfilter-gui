@@ -27,7 +27,12 @@ flowchart TD
 
 语言偏好保存在设备本地的 `preferences.toml`，与路由配置分离；结构化错误经 [Problem](../crates/proxyfiter/src/problem.rs) 按当前语言渲染，事件码写入 `logs/` 下的有限日志。详见[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)。
 
-桌面由 GPUI 管理窗口。Tokio 后台运行采样和节点探测，Mixed 独立工作线程管理监听器及会话，使停止时能等待端口释放。`--headless` 省去窗口。`--no-default-features` 构建时不包含 GPUI。两条路径均使用 `UnifiedCore`。
+桌面由 GPUI 管理窗口（共 7 个侧栏页签，已移除独立「网卡出口」与「配置管理」页签，网卡选择保留在规则/节点编辑器，配置与文件管理合并在规则页弹窗）。Tokio 后台运行采样和节点探测，Mixed 独立工作线程管理监听器及会话，使停止时能等待端口释放。`--headless` / `--service` 经 `boot_process` 加载持久化账本并立即启动监听；桌面模式经 `boot_desktop` 启动，**仅按本次会话从 0 累计统计（不跨重启写回/恢复 `usage_ledger.json`）** 且默认不开启监听端口（`auto_start_listener = false`）。`--no-default-features` 构建时不包含 GPUI。
+
+### 纯内存实时日志（10 MiB 环形缓存）与对端缓冲区复用
+
+- [MemoryLogRing](../crates/proxyfiter-core/src/mem_log.rs) 嵌入 `TelemetryStore::mem_logs()`，**上限 10 MiB（达到即自动清空旧缓冲并累计清空次数），绝不写入磁盘**。Mixed TCP/UDP 分流、代理内核/DNS 防环绕过、引擎启停及 UI 错误实时写入该内存环，在「设置 → 实时内存日志」子页签支持关键词即时搜索与按分类筛选。
+- 借鉴本地研习仓 `资料/ProxyBridge`（已 `.gitignore` 忽略）之 `g_pidtbl_buf` 策略，[windows_peer.rs](../crates/proxyfiter-engine/src/process/windows_peer.rs) 使用有界可复用全局静态缓存区（`TCP_TABLE_BUF` 与 `PATH_SCRATCH`），消除每次回环 TCP 握手时重复探测和堆分配开销。
 
 ## 变更如何生效
 
@@ -58,7 +63,7 @@ flowchart TD
 [默认数据目录](../crates/proxyfiter/src/core/cli.rs)先取环境变量 `LOCALAPPDATA`，未设置时取 `HOME`，两者都未设置时取当前目录，再追加 `ProxyFiterGUI`。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
 
 - `config.toml`（最多 8 MiB）保存运行设置，`usage_ledger.json`（最多 32 MiB）保存累计用量。两者均可能包含敏感元数据，如进程路径、节点标识和地址。使用个人可控目录，避免公开分享。
-- [原生格式](../crates/proxyfiter-core/src/config/native.rs)当前版本为 3。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
+- [原生格式](../crates/proxyfiter-core/src/config/native.rs)当前 `schema_version` 为 **4**（含逻辑代理组 `proxy_groups` 与前向保留映射 `extensions`，向下兼容并可在内存中从 v3 及以下非破坏迁移）。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
 - [持久化](../crates/proxyfiter-core/src/config/storage.rs)通过同目录临时文件替换，正常保存前把可用原件备份为同名 `.bak`。主文件缺失或语法损坏时尝试读取有效备份并提示。只有主文件和备份均不存在时才用初始值。恢复前先保留原件，以便复核。
 - [从备份启动](../crates/proxyfiter/src/core.rs)会撤销手动 PAC 授权，必须重新确认才能启用 URL。有效的 Mixed 备份仍会尝试启动监听。旧备份可能采用直连作为未匹配动作，或重新打开直连明细。看到恢复提示后，请先暂停客户端接入并核对监听、规则、默认动作和隐私设置。
 
@@ -77,11 +82,11 @@ flowchart TD
 
 ### 配置档案
 
-[档案库](../crates/proxyfiter-core/src/profiles.rs)把路由子集（代理节点、有序规则、默认动作）保存为 `<数据目录>/profiles/<id>.toml` 快照：上限 64 个、单文件 8 MiB、`profile_version` 当前为 1、名称 1–48 字符且大小写不敏感唯一。档案不含 `active_profile` 与本机设置；损坏、版本过新或含未支持字段的文件保留在列表中可删除。切换档案在单次提交中先同步当前档案文件、必要时自动创建「切换前备份」，失败保持原运行配置；活动档案的每次成功提交都会把最新路由写穿其文件。界面行为、限制与验收见[规则页与配置档案](RULES_PAGE.md)。
+[档案库](../crates/proxyfiter-core/src/profiles.rs)把路由子集（代理节点、逻辑代理组 `proxy_groups`、有序规则、默认动作、描述 `description`、标签 `tags` 与扩展 `extensions`）统一标准化为 `<数据目录>/profiles/<id>.toml` 快照：上限 64 个、单文件 8 MiB、`profile_version` 当前为 **2**（兼容读取 v1）、名称 1–48 字符且大小写不敏感唯一。独立「配置管理」侧栏页签已移除，所有档案增删改查、原生 `.toml` 实时文本编辑（含校验与行列诊断）、剪贴板与 OS 文件对话框导入（外部 `.json`/`.yaml`/`.ppx` 自动转换并规范化为 TOML）均在「分流规则」页右上角 **配置与文件** 弹窗完成（`views/profiles/modal.rs`）。档案不含 `active_profile` 与本机设置；损坏、版本过新或含未支持字段的文件保留在列表中可删除。切换档案在单次提交中先同步当前档案文件、必要时自动创建「切换前备份」，失败保持原运行配置；活动档案的每次成功提交都会把最新路由写穿其文件。界面行为、限制与验收见[规则页与配置档案](RULES_PAGE.md)。
 
 ## 统计口径与资源上限
 
-- [连接计量](../crates/proxyfiter-core/src/telemetry/flow.rs)按成功写出的 TCP 隧道字节及 UDP 有效载荷记账。应用、节点、出口是同一份流量的不同维度，不能相加。计量不等于系统网卡流量。连接数、速率和图表属于本次运行。
+- [连接计量](../crates/proxyfiter-core/src/telemetry/flow.rs)按成功写出的 TCP 隧道字节及 UDP 有效载荷记账，并分别统计实时活跃 **TCP / UDP 连接数**（`active_tcp_connections` / `active_udp_connections`）与可视化路径摘要 `RouteFlowSummary`（用于总览底部的**可视化分流拓扑**：`应用 -> 规则/防护 -> 节点/代理组/网卡/直连 -> 互联网`）。应用、节点、出口是同一份流量的不同维度，不能相加。桌面 GUI 模式仅统计本次启动期数据，无窗口/服务模式保留 `usage_ledger.json` 读写。
 - [采样](../crates/proxyfiter/src/core/usage.rs)每秒一次，按实际间隔计算速率。保留最多 60 个采样点，活动明细与终态事件各限 2,048 条。活动、结束、阻止和错误分别统计。界面读取的快照最多 2,048 条，优先显示活动连接。
 - [累计量](../crates/proxyfiter-core/src/telemetry/ledger.rs)约每 30 秒及正常退出时检查，有变化才写入。启动失败或空闲时不应覆盖现有账本和备份。应用优先按完整路径归类，旧的仅文件名记录单列。应用及节点各最多 512 个统计键。总数超限或标识长度超过 768 字节时归并到“其他”。旧账本中无法区分直连与代理的历史差额计入未分类，不回放为实时速率。关闭直连明细只影响之后的新流量，既有记录、账本和备份中的路径不会自动删除。
 - Mixed 同时管理的客户端任务最多 256 个。UDP 关联最多 64 个，每个最多缓存 16 个目标。UDP 默认空闲时间 180 秒，仅成功发出的客户端报文刷新空闲计时。容量、超时与[循环检测窗口](ADVANCED_PROTECTION.md)分别限制资源消耗。

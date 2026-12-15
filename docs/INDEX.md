@@ -7,7 +7,7 @@
 | 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
 | Mixed 或手动 PAC 接入、出口和 Windows 绑定 | [引擎与分流](ENGINES_AND_ROUTING.md) |
-| 规则页、配置档案、读取进程/连接/网卡与排版样式 | [规则页与配置档案](RULES_PAGE.md) |
+| 规则页、配置弹窗、进程快照弹窗、连接/网卡选择器与排版样式 | [规则页与配置档案](RULES_PAGE.md) |
 | 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
@@ -23,4 +23,4 @@
 
 - [核心](../crates/proxyfiter-core/src/lib.rs) → [模型](../crates/proxyfiter-core/src/model.rs) · [规则](../crates/proxyfiter-core/src/rules.rs) · [配置](../crates/proxyfiter-core/src/config.rs) · [格式交换](../crates/proxyfiter-core/src/exchange.rs) · [统计](../crates/proxyfiter-core/src/telemetry.rs) · [配置档案](../crates/proxyfiter-core/src/profiles.rs)
 - [引擎](../crates/proxyfiter-engine/src/lib.rs) → [注册表](../crates/proxyfiter-engine/src/registry.rs) · [Mixed](../crates/proxyfiter-engine/src/mixed.rs) · [本机 PAC](../crates/proxyfiter-engine/src/mixed/pac.rs) · [防环](../crates/proxyfiter-engine/src/loop_guard.rs) · [进程](../crates/proxyfiter-engine/src/process.rs) · [网卡](../crates/proxyfiter-engine/src/nic.rs) · [平台](../crates/proxyfiter-engine/src/platform.rs) · [连接表](../crates/proxyfiter-engine/src/connections.rs)
-- [应用](../crates/proxyfiter/src/main.rs) → [运行时](../crates/proxyfiter/src/core.rs) · [桌面](../crates/proxyfiter/src/ui/mod.rs) · [导航](../crates/proxyfiter/src/ui/shell.rs) · [页面](../crates/proxyfiter/src/ui/views/) · [规则页](../crates/proxyfiter/src/ui/views/rules.rs) · [档案页](../crates/proxyfiter/src/ui/views/profiles.rs) · [共享组件](../crates/proxyfiter/src/ui/components.rs)
+- [应用](../crates/proxyfiter/src/main.rs) → [运行时](../crates/proxyfiter/src/core.rs) · [桌面](../crates/proxyfiter/src/ui/mod.rs) · [导航](../crates/proxyfiter/src/ui/shell.rs) · [页面](../crates/proxyfiter/src/ui/views/) · [规则页](../crates/proxyfiter/src/ui/views/rules.rs) · [配置弹窗](../crates/proxyfiter/src/ui/views/profiles/modal.rs) · [进程弹窗](../crates/proxyfiter/src/ui/views/rules/proc_modal.rs) · [共享组件](../crates/proxyfiter/src/ui/components.rs)

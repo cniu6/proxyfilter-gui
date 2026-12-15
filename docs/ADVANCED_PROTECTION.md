@@ -21,7 +21,7 @@
 
 ## DNS 与本地上游共存
 
-1. 画出真实路径。例如，应用 → Mixed → 本机 Xray 或 Mihomo → 目标。先检查两处监听端口不同，再核实上游的出口和解析器是否又指回 Mixed。程序不根据 `xray.exe`、`mihomo.exe`、`svchost.exe` 等名称赋予直连例外。
+1. 画出真实路径。例如，应用 → Mixed → 本机 Xray 或 Mihomo → 目标。先检查两处监听端口不同，再核实上游的出口和解析器是否又指回 Mixed。当开启 **自动绕过本机代理内核**（`auto_exempt_proxy_cores = true`）与 **防止系统 DNS 客户端回环**（`prevent_dnscache_loop = true`）时，Mixed 在经由本机回环内核对端归属明确识别为下游代理内核（`clash.exe`、`mihomo.exe`、`flclash.exe`、`v2rayn.exe`、`xray.exe`、`sing-box.exe`、`clash-verge.exe`、`clash-nyanpasu.exe` 等）或 Windows DNS 客户端 `svchost.exe:53` 时，会在评估用户规则前自动直连放行（记为 `RuleSource::LoopGuard` 并写入纯内存实时日志），防止代理循环与内置 DNS 死循环；对独立拦截后端的未认证标识仍不自动赋予直连例外（`LoopGuard::inspect_flow` 保持严格校验）。
 2. 区分域名交给代理解析和真正传入 53 端口的 DNS 请求。直连域名和上游主机名可能使用系统解析。经代理传递目标域名时，远端 DNS 行为取决于上游配置。
 3. Mixed 检查发往 **目标端口 53** 的请求。TCP 按长度前缀读取完整查询，再决定是否转发该帧。UDP 按数据报检查。`block_non_a_aaaa_dns_over_proxy` 默认开启，仅对经代理的查询允许 A 和 AAAA。关闭此过滤后，独立的循环检测仍可拒绝重复或不合规问题。
 4. 结合诊断计数与应用实际重试记录复核。DoH、DoT、非标准端口及上游内部查询不在上述检查范围内。[FakeIP 地址池](../crates/proxyfiter-core/src/dns.rs)、引导解析及 DNS 模式字段不提供系统级 DNS 服务。
@@ -32,12 +32,13 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 | `udp_policy` | 允许的范围 |
 | --- | --- |
-| `BlockQuic443OnRuleMatch`（默认） | 拒绝 UDP 443，其他端口遵循规则 |
-| `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
+| `FollowRules`（默认） | 跟随命中规则放行直连或支持 UDP 的无认证 SOCKS5 代理，不强制全局拦截 |
 | `BypassUdp` | 只允许已经选中 `Direct` 或 `DirectNic` 的 UDP |
 | `ProxyUdpViaSocks5` | 只允许选中支持 UDP 的无认证 SOCKS5 节点 |
+| `BlockQuic443OnRuleMatch` | 拒绝 UDP 443，其他端口遵循规则 |
+| `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
 
-`quic_policy` 对所有 UDP 443 生效，不解析 QUIC 内容。`DropUdp443ToForceTcp` 默认阻断，是否回到 TCP 取决于客户端。`DirectUdp` 仅允许直连，`ProxyOverSocks5Udp` 仅允许代理。若要让该端口经 SOCKS5 转发，规则、节点 UDP 能力和两个策略都需允许。
+`quic_policy` 对 UDP 443 生效，不解析 QUIC 内容，默认同样为 `FollowRules`（跟随规则放行，不再默认阻止 QUIC）；可选切换为 `DirectUdp`（仅直连）、`ProxyOverSocks5Udp`（仅代理）或 `DropUdp443ToForceTcp`（丢弃 UDP:443 以诱导应用回退 TCP）。高级防护页使用统一样式下拉触发器切换这两项策略。
 
 `dns_ip_leak_protection` 与 `BlockIpv6WhenProxyIsV4` 同时开启时，对已知 IPv6 目标经 IPv4 上游的请求作限制。远端解析域名所得地址可能不可见。`DualStack` 与 `DirectIpv6` 均不强制将代理请求改为直连。
 
@@ -45,4 +46,4 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 - `handle_direct_connections` 控制直连记录和应用归因。关闭后仍计入匿名总量。既有记录不会因此消失。
 - [平台接口](../crates/proxyfiter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
-- 加密配置、HTTP 高级兼容选项、透明 DNS 劫持和自动豁免等保留字段不能当作已启用的系统能力。当前版本拒绝启用配置加密或携带节点凭据的配置。
+- 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密或携带节点凭据的配置；FakeIP 虚拟池与透明驱动接管尚未启用，`auto_exempt_proxy_cores` 与 `prevent_dnscache_loop` 已在 Mixed 接入层生效。

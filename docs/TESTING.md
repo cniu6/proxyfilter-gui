@@ -256,3 +256,33 @@ cargo run -p proxyfiter -- --data-dir <独立临时目录>
   - 首轮 QA 检出标题栏/欢迎窗 `svg()` 无着色空白、总览 Card 2/3 数据绑定、`zh-TW` 极少量简体字残余、自定义 JSON 包 `meta.name` 识别及浅色磨砂对比度偏柔问题，已全数修复并通过第二轮 28 张复拍复核；
   - 覆盖 9 页 Dark Acrylic、4 页 Light Acrylic、Dark Mica、欢迎弹窗、`en`、`zh-TW`、`ja-JP`、外部包 `fr-EXT` 键值覆盖与英文兜底、`760×540` 窄窗及 `125%` 缩放，以及 `--headless`（11.50 MB WS / 2.84 MB Priv）、`--minimized`（2.14 MB WS）、托盘最小化（3.36 MB WS）与唤醒回显（26.09 MB WS）和退出释放端口。
 - **未覆盖项**：`makensis` 安装包实装（本地缺 NSIS）、真实系统显示语言切换重启、桌面运行期真实崩溃日志 `PF9000` 计数展示、Windows 10/多屏 DPI/IME 及管理员 UAC 提权 Windows Service 全周期实操。
+
+## 引擎、总览拓扑、纯内存日志与体验精修验收（2026-12-15）
+
+完成侧栏收拢至 7 项（移除「网卡出口」、侧栏按钮禁用 `tab_stop` 并在点击后 `window.blur(cx)` 消除切页残留焦点框）、总览 TCP/UDP 拆分数与可视化分流拓扑、`boot_desktop` 会话级统计与默认监听关闭（「代理分流引擎」可持久化自启开关）、`UdpPolicy::FollowRules` / `QuicFallbackPolicy::FollowRules` 统一默认规则转发与下拉框对齐、空规则引导页改版、代理内核（`FlClash`、`v2rayN`、`Clash`、`Xray`、`sing-box`）与 `svchost.exe:53` 防环运行时直连旁路、`windows_peer` 表与路径静态缓冲区复用（借鉴 `ProxyBridge` `g_pidtbl_buf`）、SCM 故障自动重启（`SERVICE_CONFIG_FAILURE_ACTIONS`）以及「设置 → 实时内存日志（10 MiB 上限不落盘）」子页签：
+
+- **全量检查与测试（代码定稿后运行）**：
+  - `cargo fmt --all -- --check` 通过；
+  - `cargo clippy --offline --workspace --no-default-features -- -D warnings` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；
+  - `cargo test --offline --workspace --no-default-features`：**252** 通过 / 0 失败（`proxyfiter` 71、`proxyfiter-core` 99、`proxyfiter-engine` 50、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --offline --workspace --all-targets`：**464** 通过 / 0 失败（`proxyfiter` 283、`proxyfiter-core` 99、`proxyfiter-engine` 50、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）。
+- **隔离 Release 产物**：`$env:TEMP\proxyfiter-verify-target\release\proxyfiter.exe` 为 `17,142,784` 字节，SHA-256 `587F6F7A4F5B738470B01DDEF0D22A4818BBD200FC934D55C4FE075BB3EB4BF7`。
+- **Release 实窗与回环流量 QA（11 张 `1200×780` 截图）**：
+  - 验证默认启动监听关闭（`已停止`）、7 项侧栏切换至设置无聚焦框残留、规则页空态引导卡、代理分流引擎、高级防护下拉框及自动旁路开关、真实回环 `pwsh.exe` 转发后的 `TCP 1 · UDP 0` 活跃统计与总览「可视化分流拓扑」，以及「设置 → 实时内存日志」内存计数、分类筛选和实时连接/引擎记录（覆盖 Dark Acrylic 简体中文与 Light 英文）；
+  - 首轮曾因脚本点击偏移未切入实时内存日志子页签，修正坐标并重采复核通过。
+- **未覆盖项**：`FlClash.exe`/`v2rayN.exe`/`svchost.exe:53` 本机真实进程串联实窗未实机抓包（已由核心与路由单测覆盖）、管理员提权现场触发 SCM `SC_ACTION_RESTART` 进程终止恢复、`makensis` 安装包构建及远程 GitHub Actions。
+
+## 配置弹窗、代理组、显式规则优先级与进程快照弹窗验收（2026-12-15）
+
+完成五项核心架构与界面升级：移除侧栏独立「配置管理」页签并将全部档案/TOML 编辑/原生文件对话框导入收归分流规则页 **配置与文件** 弹窗（`AppConfig.schema_version = 4`、`RoutingProfile.profile_version = 2` 向下兼容 v1 与扩展映射）；`ProxyGroup`（`Manual` / `AutoFastest` + `tolerance_ms` / `Failover` / `LoadBalance`）作为一等节点接入核心引擎与代理节点/规则动作选择器；规则编辑器「基本」新增显式 `priority` 整数输入、快捷预设与实时 `shadowed_by` 遮蔽警告（四套列表样式显示权重与遮蔽徽章）；动作节重构 **UDP / QUIC 独立分流策略** 场景卡片与一键防 QUIC 泄漏预设；新增「读取进程」一次性静态冻结快照大弹窗（按实时速率优先、连续滚动条、多选 + `Shift` 连选 + 全选、捕获活跃端口/协议与绑定网卡）。
+
+- **全量检查与测试（全部代码修改完成后运行）**：
+  - `cargo fmt --all -- --check`、`git diff --check` 通过；
+  - `cargo clippy --offline --workspace --no-default-features -- -D warnings` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；
+  - `cargo test --offline --workspace --no-default-features`：**248** 通过 / 0 失败（`proxyfiter` 70、`proxyfiter-core` 97、`proxyfiter-engine` 49、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --offline --workspace --all-targets`：**460** 通过 / 0 失败（`proxyfiter` 282、`proxyfiter-core` 97、`proxyfiter-engine` 49、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）。
+- **隔离 Release 产物**（本机默认 `target\release\proxyfiter.exe` 因运行中进程未覆盖，测试编译至 `$env:TEMP\proxyfiter-verify-target\release\proxyfiter.exe`）：`17,078,272` 字节，SHA-256 `B6F0DFA0FF1B98A351E03CBDFF715481E090DCA026545D70D17135D514031DD0`。
+- **实窗多轮视觉 QA（`1200×780` 17 张截图 + `05` / `14–17` 置顶无遮挡复拍）**：
+  - 验证移除「配置管理」侧栏（保留 8 个导航项）、经典/卡片/紧凑/流程四套规则列表（含权重徽章、遮蔽标签与单一 `UDP:` 前缀）、**配置与文件** `.toml` 编辑校验弹窗与已存 v2 档案加载、**一次性进程快照**弹窗（72 进程静态采集、5 列布局、速率优先与全选/带入端口按钮）、规则编辑器权重预设 + **UDP / QUIC 独立分流策略**卡片、代理组面板（含 `±60 ms · ≤1200 ms` 容差徽章与分组编辑器成员排序），以及 Dark/Light Acrylic 主题和 `zh-CN` / `en` / `zh-TW` / `ja-JP` 四语种；
+  - 本轮由 QA 检出的经典/紧凑表窄列遮蔽重叠、双 `UDP: UDP:` 前缀、`配置与文件` 缺失图标、选中节点行低对比度与默认行英文/日文折行问题均已代码修复并在复拍中复核消除；`en`/`ja-JP` 个别长规则名、长动作胶囊及日文表头 `アプリケーシ...` 存在预期内的省略号截断，功能及文本均清晰可辨。
+- **未覆盖项**：`Shift + 点击` 跨行连选与原生 Win32 打开/保存文件对话框未在脚本模拟真实鼠标键盘组合触发（连选逻辑已在 `proc_modal::tests` 单元测试覆盖）；默认 `target\release\proxyfiter.exe` 因进程锁未原地重写；本地改动尚未推送或触发远程打包。
