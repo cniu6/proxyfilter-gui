@@ -60,13 +60,26 @@ fn adaptive() -> RuleAction {
     }
 }
 
-async fn refused_probe(include_self: bool) -> (Option<u32>, String, RuleAction) {
-    let listener = reserve();
-    let local = listener.local_addr().unwrap();
+#[cfg(not(target_os = "macos"))]
+fn closed_probe_endpoint() -> (SocketAddr, Option<tokio::net::TcpSocket>) {
     // Keep the first port bound but not listening so the connect is refused.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let refused = socket.local_addr().unwrap();
+    (refused, Some(socket))
+}
+
+#[cfg(target_os = "macos")]
+fn closed_probe_endpoint() -> (SocketAddr, Option<tokio::net::TcpSocket>) {
+    // XNU drops SYNs to bound non-listening TCP PCBs instead of sending RST, so
+    // an unbound ephemeral loopback port is needed for immediate ECONNREFUSED.
+    (free_addr(), None)
+}
+
+async fn refused_probe(include_self: bool) -> (Option<u32>, String, RuleAction) {
+    let listener = reserve();
+    let local = listener.local_addr().unwrap();
+    let (refused, _guard) = closed_probe_endpoint();
     let mut node = proxy(refused);
     let targets = [refused, local];
     let targets = if include_self {

@@ -122,12 +122,12 @@ pub(crate) fn activate(preference: Language) -> Locale {
 #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub(crate) fn activate_custom(tag: &str, data_dir: Option<&Path>) -> bool {
     external::reload(data_dir);
-    if !external::activate_custom(tag) {
-        return false;
+    let ok = external::activate_custom(tag);
+    if ok {
+        #[cfg(all(feature = "desktop", not(test)))]
+        gpui_kit::component::set_locale("en");
     }
-    #[cfg(all(feature = "desktop", not(test)))]
-    gpui_kit::component::set_locale("en");
-    true
+    ok
 }
 
 #[cfg(test)]
