@@ -1,15 +1,14 @@
 use crate::i18n::{self, settings as settings_tr, shell as tr};
 use crate::ui::palette;
-use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SUBCARD_RADIUS};
+use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SECTION_TITLE};
 use crate::ui::{
-    widgets::{picker, segmented::segmented},
+    widgets::{picker, pill::semantic_badge, segmented::segmented},
     ProxyFilterApp,
 };
 use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
     switch::Switch,
-    tag::Tag,
     theme::ActiveTheme,
     v_flex, Icon, IconName, IconNamed, Sizable, StyledExt,
 };
@@ -29,7 +28,7 @@ pub fn card(cx: &App) -> Div {
         .bg(theme.secondary)
         .border_1()
         .border_color(theme.border)
-        .gap_3()
+        .gap_2p5()
         .child(
             div()
                 .absolute()
@@ -39,30 +38,6 @@ pub fn card(cx: &App) -> Div {
                 .h(px(1.))
                 .bg(palette::card_top_sheen(cx)),
         )
-}
-
-/// Compact row card for rules, adapters, and processes.
-pub fn subcard(cx: &App) -> Div {
-    let theme = cx.theme();
-    h_flex()
-        .relative()
-        .overflow_hidden()
-        .p_3()
-        .rounded(SUBCARD_RADIUS)
-        .bg(theme.secondary)
-        .border_1()
-        .border_color(theme.border)
-        .items_center()
-        .justify_between()
-        .min_w_0()
-        .gap_3()
-}
-
-/// Interactive row card with subtle Windows 11 hover highlight.
-pub fn subcard_hover(cx: &App) -> Div {
-    let hover_bg = cx.theme().secondary_hover;
-    let border_hover = cx.theme().input;
-    subcard(cx).hover(move |s| s.bg(hover_bg).border_color(border_hover))
 }
 
 /// Unified section header with title, muted subtitle, and optional right badge/action.
@@ -80,7 +55,7 @@ pub fn section_header(
             .gap_0p5()
             .child(
                 div()
-                    .text_size(BODY)
+                    .text_size(SECTION_TITLE)
                     .font_semibold()
                     .text_color(theme.foreground)
                     .child(title.into()),
@@ -206,7 +181,7 @@ pub fn setting_icon_row(
                 .child(
                     div().pt(px(2.)).flex_shrink_0().child(
                         Icon::new(icon)
-                            .with_size(px(18.))
+                            .with_size(px(16.))
                             .text_color(theme.foreground),
                     ),
                 )
@@ -261,7 +236,7 @@ where
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
                         .child(subtitle.into()),
                 ),
@@ -300,18 +275,12 @@ where
     )
 }
 
-fn status_tag(text: &'static str, accent: Hsla, cx: &App) -> Tag {
-    Tag::custom(
-        accent.opacity(0.14),
-        cx.theme().foreground,
-        accent.opacity(0.60),
-    )
-    .small()
-    .child(text)
+fn status_tag(text: &'static str, accent: Hsla, cx: &App) -> Div {
+    semantic_badge(text, accent, cx)
 }
 
 /// Honest implementation-stage pill for engines and platform hooks.
-pub fn stage_tag(stage: ImplementationStage, cx: &App) -> Tag {
+pub fn stage_tag(stage: ImplementationStage, cx: &App) -> Div {
     let theme = cx.theme();
     let (text, accent) = match stage {
         ImplementationStage::Real => (tr::available(), theme.success),
@@ -322,7 +291,7 @@ pub fn stage_tag(stage: ImplementationStage, cx: &App) -> Tag {
 }
 
 /// Honest runtime status pill for the active engine.
-pub fn engine_status_tag(status: EngineStatus, cx: &App) -> Tag {
+pub fn engine_status_tag(status: EngineStatus, cx: &App) -> Div {
     let theme = cx.theme();
     let (label, accent) = match status {
         EngineStatus::Running => (tr::running(), theme.success),

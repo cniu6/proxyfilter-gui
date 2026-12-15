@@ -21,6 +21,7 @@ mod toolbar;
 
 pub(in crate::ui) use preview::TestFlow;
 pub(in crate::ui) use rows::{classify_host, ActionKind, HostItem, HostKind};
+pub use screen::PageSizeChoice;
 pub(in crate::ui) use screen::Screen;
 pub(in crate::ui) use style::RuleStyle;
 
@@ -38,7 +39,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{evaluation_order, TransportProtocol};
-use screen::PageSizeChoice;
 
 pub(super) type FilterLabel = fn() -> &'static str;
 
@@ -377,6 +377,7 @@ fn pagination_bar(
         |this, next, _, _| {
             this.rule_screen.page_size = next;
             this.rule_page = 0;
+            this.save_ui_prefs();
         },
         cx,
     );
@@ -473,7 +474,7 @@ fn pagination_bar(
         .text_color(theme.foreground)
         .child(nodes_tr::page_summary(total, index + 1, pages));
 
-    card(cx).py_2().px_3().child(
+    card(cx).py_1p5().px_3().child(
         h_flex()
             .w_full()
             .items_center()

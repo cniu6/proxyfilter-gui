@@ -1,6 +1,8 @@
 //! Semantic pills and tags. Every pill uses the same recipe as
 //! `components::status_tag` — 14% tint background, 60% border, foreground
 //! text — so contrast holds in both themes.
+use crate::ui::palette;
+use crate::ui::tokens::BADGE_TEXT;
 use crate::ui::views::rules::ActionKind;
 use gpui_kit::component::{theme::ActiveTheme, StyledExt};
 use gpui_kit::*;
@@ -38,15 +40,38 @@ fn tone_color(tone: Tone, cx: &App) -> Hsla {
     }
 }
 
+/// Single global semantic badge shared across Rules, Connections, Proxies,
+/// Engines, Overview, Protection and Settings so every status/protocol/action
+/// capsule has identical 19px height, 4px radius, 11px typography and contrast.
+pub fn semantic_badge(text: impl Into<SharedString>, accent: Hsla, cx: &App) -> Div {
+    let dark = cx.theme().is_dark();
+    div()
+        .h(px(19.))
+        .px_1p5()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(accent.opacity(0.42))
+        .bg(palette::status_tint(accent, dark))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_size(BADGE_TEXT)
+        .font_medium()
+        .text_color(cx.theme().foreground)
+        .child(div().min_w_0().truncate().child(text.into()))
+}
+
 fn pill_box(tone: Tone, height: f32, cx: &App) -> Div {
     let accent = tone_color(tone, cx);
+    let dark = cx.theme().is_dark();
     div()
         .h(px(height))
-        .px_2()
-        .rounded_full()
+        .px_1p5()
+        .rounded(px(4.))
         .border_1()
-        .border_color(accent.opacity(0.6))
-        .bg(accent.opacity(0.14))
+        .border_color(accent.opacity(0.42))
+        .bg(palette::status_tint(accent, dark))
         .flex()
         .items_center()
         .justify_center()
@@ -56,8 +81,8 @@ fn pill_box(tone: Tone, height: f32, cx: &App) -> Div {
 
 /// Action capsule: kind picks the semantic color, text carries the detail.
 pub fn action_pill(kind: ActionKind, text: impl Into<SharedString>, cx: &App) -> Div {
-    pill_box(action_tone(kind), 20., cx)
-        .text_xs()
+    pill_box(action_tone(kind), 19., cx)
+        .text_size(BADGE_TEXT)
         .font_medium()
         .min_w_0()
         .max_w_full()
@@ -71,14 +96,14 @@ pub fn action_accent(kind: ActionKind, cx: &App) -> Hsla {
     tone_color(action_tone(kind), cx)
 }
 
-/// 22px round position badge; digits shrink once the number needs three.
+/// 20px round position badge; digits shrink once the number needs three.
 pub fn position_badge(position: usize, cx: &App) -> Div {
     let text = position.to_string();
     let badge = div()
-        .w(px(22.))
-        .h(px(22.))
-        .rounded_full()
-        .bg(cx.theme().muted)
+        .w(px(20.))
+        .h(px(20.))
+        .rounded(px(4.))
+        .bg(cx.theme().muted.opacity(0.7))
         .flex()
         .items_center()
         .justify_center()
@@ -89,7 +114,7 @@ pub fn position_badge(position: usize, cx: &App) -> Div {
     if text.len() > 3 {
         badge.text_size(px(9.))
     } else {
-        badge.text_xs()
+        badge.text_size(BADGE_TEXT)
     }
 }
 
@@ -115,9 +140,9 @@ fn tag_tone(tone: TagTone) -> Tone {
 
 /// Small state capsule, visually lighter than `action_pill`.
 pub fn tag_pill(text: impl Into<SharedString>, tone: TagTone, cx: &App) -> Div {
-    pill_box(tag_tone(tone), 18., cx)
-        .text_xs()
-        .px_1p5()
+    pill_box(tag_tone(tone), 19., cx)
+        .text_size(BADGE_TEXT)
+        .font_medium()
         .child(text.into())
 }
 

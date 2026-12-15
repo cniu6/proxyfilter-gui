@@ -2,12 +2,12 @@
 use crate::i18n::settings as tr;
 use crate::service::ServiceState;
 use crate::ui::components::setting_icon_row;
+use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
-    tag::Tag,
     theme::ActiveTheme,
     Disableable, Sizable,
 };
@@ -21,7 +21,7 @@ pub(crate) enum ServiceOp {
     Uninstall,
 }
 
-fn state_badge(state: ServiceState, cx: &App) -> Tag {
+fn state_badge(state: ServiceState, cx: &App) -> Div {
     let theme = cx.theme();
     let (label, accent) = match state {
         ServiceState::NotInstalled => (tr::service_not_installed(), theme.muted_foreground),
@@ -30,9 +30,7 @@ fn state_badge(state: ServiceState, cx: &App) -> Tag {
         ServiceState::Pending => (tr::service_pending(), theme.info),
         ServiceState::Unknown => (tr::service_unknown(), theme.warning),
     };
-    Tag::custom(accent.opacity(0.14), theme.foreground, accent.opacity(0.60))
-        .small()
-        .child(label)
+    semantic_badge(label, accent, cx)
 }
 
 pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {

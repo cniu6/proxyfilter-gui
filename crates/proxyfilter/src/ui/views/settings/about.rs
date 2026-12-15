@@ -8,11 +8,12 @@ use crate::ui::{
     components::{card, hint, setting_icon_row},
     palette,
     tokens::{BODY, CAPTION, SUBCARD_RADIUS},
+    widgets::pill::semantic_badge,
     ProxyFilterApp,
 };
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    button::Button, h_flex, tag::Tag, theme::ActiveTheme, v_flex, Icon, Sizable, StyledExt,
+    button::Button, h_flex, theme::ActiveTheme, v_flex, Icon, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -261,15 +262,13 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         tr::privilege_standard()
     };
 
-    let version_pill = Tag::custom(primary.opacity(0.14), fg, primary.opacity(0.45))
-        .small()
-        .child(format!(
-            "v{} · {}",
-            env!("CARGO_PKG_VERSION"),
-            tr::about_edition()
-        ));
+    let version_pill = semantic_badge(
+        format!("v{} · {}", env!("CARGO_PKG_VERSION"), tr::about_edition()),
+        primary,
+        cx,
+    );
 
-    let hero = card(cx).p_4().child(
+    let hero = card(cx).p_3().child(
         h_flex()
             .w_full()
             .flex_wrap()
@@ -312,7 +311,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                                     .gap_2()
                                     .child(
                                         div()
-                                            .text_size(px(20.))
+                                            .text_size(px(18.))
                                             .font_semibold()
                                             .text_color(fg)
                                             .child("ProxyFilterGUI"),

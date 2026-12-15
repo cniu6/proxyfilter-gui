@@ -10,6 +10,7 @@ use super::super::columns::{cell_box, Col, NARROW, WIDE};
 use super::cells;
 use crate::i18n::rules::list as tr;
 use crate::ui::components::hint;
+use crate::ui::tokens::TABLE_TEXT;
 use crate::ui::widgets::chips::{app_chip_single_line, host_chip_single_line};
 use crate::ui::widgets::data_table;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
@@ -18,8 +19,8 @@ use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-const WIDE_H: f32 = 44.;
-const COMPACT_H: f32 = 62.;
+const WIDE_H: f32 = 36.;
+const COMPACT_H: f32 = 52.;
 
 pub(super) fn render(
     app: &ProxyFilterApp,
@@ -122,7 +123,7 @@ fn name_cell(row: &RuleRow, hit: bool, compact: bool, cx: &Context<ProxyFilterAp
     let has_status_tags = row.shadowed_by.is_some() || !row.enabled || hit;
     let name = div()
         .min_w_0()
-        .text_sm()
+        .text_size(TABLE_TEXT)
         .font_semibold()
         .truncate()
         .child(row.name.clone());

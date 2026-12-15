@@ -12,7 +12,7 @@ use super::super::nav_state::{disabled_reason, ActionState, RowAction, DEFAULT_R
 use super::super::rows::{self, ActionKind, RuleRow};
 use super::{attach_rule_drag, drag_grip, enable_control, shielded};
 use crate::ui::components::hint;
-use crate::ui::tokens::ROW_RADIUS;
+use crate::ui::tokens::{BODY, ROW_RADIUS};
 use crate::ui::widgets::pill::{action_pill, position_badge, tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
@@ -121,7 +121,7 @@ fn default_card(
                         .min_w_0()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(BODY)
                                 .font_semibold()
                                 .truncate()
                                 .child(tr::default_rule_title()),
@@ -241,7 +241,7 @@ fn head(row: &RuleRow, hit: bool, can_drag: bool, cx: &Context<ProxyFilterApp>) 
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_sm()
+                        .text_size(BODY)
                         .font_semibold()
                         .truncate()
                         .child(row.name.clone()),

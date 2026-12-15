@@ -5,12 +5,13 @@ use crate::i18n::connections as conn_tr;
 use crate::ui::app_icons;
 use crate::ui::components::{card, hint, section_header, vertical_rule};
 use crate::ui::palette;
-use crate::ui::tokens::SUBCARD_RADIUS;
+use crate::ui::tokens::{CAPTION, SUBCARD_RADIUS, TABLE_ROW_H, TABLE_TEXT};
+use crate::ui::widgets::{data_table, pill::semantic_badge};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    h_flex, progress::Progress, tag::Tag, theme::ActiveTheme, v_flex, Icon, IconName, Sizable,
-    StyledExt,
+    h_flex, progress::Progress, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon, IconName,
+    Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -172,13 +173,13 @@ pub(super) fn rankings(app: &ProxyFilterApp, cx: &App) -> Div {
             node_card
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .pt_3(),
+                .pt_2p5(),
         )
     } else {
         card(cx)
             .flex_row()
-            .p_4()
-            .gap_4()
+            .p_3()
+            .gap_3()
             .items_stretch()
             .child(app_card.flex_1().min_w_0())
             .child(vertical_rule(cx))
@@ -192,72 +193,94 @@ fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &A
             .gap_1()
             .child(section_header(title, empty, None, cx));
     };
+    let theme = cx.theme();
     let subtitle = tr::ranking(RANK_LIMIT);
+    let rows = entries.into_iter().enumerate().map(|(i, item)| {
+        let ratio = item.bytes as f64 / top as f64;
+        let total = format_bytes(item.bytes);
+        let bar = Progress::new((title, i))
+            .small()
+            .value((ratio * 100.) as f32)
+            .accessibility_label(tr::total_label(&item.label, &total));
+        let detail = item.detail;
+        h_flex()
+            .id((title, i + 100))
+            .h(px(30.))
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .when(i > 0, |r| r.border_t_1().border_color(theme.border))
+            .when(!detail.is_empty(), |r| {
+                r.tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+            })
+            .when_some(item.icon, |line, (path, name)| {
+                line.child(app_icons::app_icon(&path, &name, 15., cx))
+            })
+            .child(
+                div()
+                    .w(px(124.))
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(TABLE_TEXT)
+                    .font_medium()
+                    .text_color(theme.foreground)
+                    .child(item.label),
+            )
+            .child(div().flex_1().min_w(px(48.)).child(bar))
+            .child(
+                div()
+                    .w(px(72.))
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_size(CAPTION)
+                    .text_color(theme.muted_foreground)
+                    .child(total),
+            )
+    });
     v_flex()
-        .gap_3()
+        .gap_2()
         .child(section_header(title, subtitle, None, cx))
-        .children(entries.into_iter().enumerate().map(|(i, item)| {
-            let ratio = item.bytes as f64 / top as f64;
-            let total = format_bytes(item.bytes);
-            let bar = Progress::new((title, i))
-                .small()
-                .value((ratio * 100.) as f32)
-                .accessibility_label(tr::total_label(&item.label, &total));
-            let mut row = v_flex().gap_1().child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .text_xs()
-                    .when_some(item.icon, |line, (path, name)| {
-                        line.child(app_icons::app_icon(&path, &name, 16., cx))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_medium()
-                            .child(item.label),
-                    )
-                    .child(div().flex_shrink_0().child(total)),
-            );
-            if !item.detail.is_empty() {
-                row = row.child(hint(item.detail, cx).truncate().text_ellipsis_middle());
-            }
-            row.child(bar)
-        }))
+        .child(v_flex().children(rows))
 }
 
-/// Visual pipeline from application -> matched rule/guard -> resolved node/NIC -> Internet.
+/// Visual pipeline from application -> matched rule/guard -> resolved node/NIC -> Internet,
+/// rendered in the same flush `data_table` grid as Rules and Connections.
 pub(super) fn topology(app: &ProxyFilterApp, cx: &App) -> Div {
-    let theme = cx.theme();
+    let theme = cx.theme().clone();
     let snap = &app.snapshot;
-    let flows: Vec<&RouteFlowSummary> = snap.route_flows.iter().take(8).collect();
-    let panel = card(cx).gap_3().child(section_header(
-        tr::topology_title(),
-        tr::topology_subtitle(),
-        None,
-        cx,
-    ));
+    let flows: Vec<&RouteFlowSummary> = snap.route_flows.iter().take(10).collect();
     if flows.is_empty() {
-        return panel.child(
-            v_flex()
-                .rounded(SUBCARD_RADIUS)
-                .bg(palette::track(cx))
-                .border_1()
-                .border_color(theme.border)
-                .p_4()
-                .gap_2()
-                .items_center()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .child(tr::topology_empty()),
-                )
-                .child(hint(tr::topology_empty_hint(), cx)),
-        );
+        return card(cx)
+            .gap_2()
+            .child(section_header(
+                tr::topology_title(),
+                tr::topology_subtitle(),
+                None,
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .rounded(SUBCARD_RADIUS)
+                    .bg(palette::track(cx))
+                    .border_1()
+                    .border_color(theme.border)
+                    .px_3()
+                    .py_2p5()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(TABLE_TEXT)
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .child(tr::topology_empty()),
+                    )
+                    .child(hint(tr::topology_empty_hint(), cx)),
+            );
     }
     let cfg = app.core.config.read();
     let resolve_proxy_name = |id: &str| -> String {
@@ -273,62 +296,15 @@ pub(super) fn topology(app: &ProxyFilterApp, cx: &App) -> Div {
             })
             .unwrap_or_else(|| id.to_owned())
     };
-    let hop = |icon: AssetIcon, text: String, accent: Hsla| {
-        h_flex()
-            .items_center()
-            .gap_1p5()
-            .px_2p5()
-            .py_1()
-            .rounded(px(6.))
-            .bg(accent.opacity(0.12))
-            .border_1()
-            .border_color(accent.opacity(0.28))
-            .max_w(px(210.))
-            .child(Icon::new(icon).with_size(px(13.)).text_color(accent))
-            .child(
-                div()
-                    .text_xs()
-                    .font_medium()
-                    .text_color(theme.foreground)
-                    .truncate()
-                    .child(text),
-            )
-    };
     let arrow = |color: Hsla| {
-        div().px_0p5().child(
-            Icon::new(IconName::ChevronRight)
-                .with_size(px(12.))
-                .text_color(color),
-        )
+        Icon::new(IconName::ChevronRight)
+            .with_size(px(12.))
+            .text_color(color.opacity(0.75))
     };
 
-    let rows = flows.into_iter().map(|flow| {
+    let rows = flows.into_iter().enumerate().map(|(idx, flow)| {
         app_icons::warm_name_index(&flow.process_name, &flow.process_path);
         let app_name = app_label(&flow.process_name, &flow.process_path).to_owned();
-        let app_hop_el = h_flex()
-            .items_center()
-            .gap_1p5()
-            .px_2p5()
-            .py_1()
-            .rounded(px(6.))
-            .bg(theme.primary.opacity(0.12))
-            .border_1()
-            .border_color(theme.primary.opacity(0.28))
-            .max_w(px(210.))
-            .child(app_icons::app_icon(
-                &flow.process_path,
-                &flow.process_name,
-                14.,
-                cx,
-            ))
-            .child(
-                div()
-                    .text_xs()
-                    .font_medium()
-                    .text_color(theme.foreground)
-                    .truncate()
-                    .child(app_name),
-            );
         let rule_text = conn_tr::rule_name(flow.rule_source, &flow.rule_name).to_owned();
         let (route_icon, route_text, tone): (AssetIcon, String, Hsla) =
             match flow.route_kind.as_str() {
@@ -359,58 +335,117 @@ pub(super) fn topology(app: &ProxyFilterApp, cx: &App) -> Div {
                 ),
             };
         let total = flow.up_bytes.saturating_add(flow.down_bytes);
+        let hover_bg = theme.secondary_hover;
         h_flex()
+            .w_full()
+            .min_w_0()
+            .h(TABLE_ROW_H)
             .items_center()
-            .justify_between()
-            .flex_wrap()
             .gap_2()
-            .p_2p5()
-            .rounded(SUBCARD_RADIUS)
-            .bg(palette::track(cx))
-            .border_1()
-            .border_color(theme.border)
+            .px_3()
+            .text_size(TABLE_TEXT)
+            .when(idx > 0, |r| r.border_t_1().border_color(theme.border))
+            .when(idx % 2 == 1, |r| r.bg(data_table::zebra_bg(cx)))
+            .hover(move |s| s.bg(hover_bg))
+            .child(data_table::row_rail(flow.active_conns > 0, theme.success))
             .child(
                 h_flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_1p5()
+                    .w(px(164.))
+                    .flex_shrink_0()
                     .min_w_0()
-                    .when(flow.active_conns > 0, |row| {
-                        row.child(div().size(px(7.)).rounded_full().bg(theme.success))
-                    })
-                    .child(app_hop_el)
+                    .items_center()
+                    .gap_1p5()
+                    .child(app_icons::app_icon(
+                        &flow.process_path,
+                        &flow.process_name,
+                        15.,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .truncate()
+                            .child(app_name),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1p5()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .max_w(px(160.))
+                            .truncate()
+                            .text_size(CAPTION)
+                            .text_color(theme.muted_foreground)
+                            .child(rule_text),
+                    )
                     .child(arrow(tone))
-                    .child(hop(AssetIcon::Split, rule_text, theme.muted_foreground))
-                    .child(arrow(tone))
-                    .child(hop(route_icon, route_text, tone))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .min_w_0()
+                            .child(Icon::new(route_icon).with_size(px(13.)).text_color(tone))
+                            .child(semantic_badge(route_text, tone, cx)),
+                    )
                     .when(flow.route_kind != "block", |row| {
-                        row.child(arrow(tone)).child(hop(
-                            AssetIcon::Globe,
-                            tr::topology_internet().to_owned(),
-                            tone,
-                        ))
+                        row.child(arrow(tone)).child(
+                            div()
+                                .text_size(CAPTION)
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(tr::topology_internet()),
+                        )
                     }),
             )
             .child(
                 h_flex()
-                    .items_center()
-                    .gap_2()
+                    .w(px(156.))
                     .flex_shrink_0()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
                     .child(
-                        Tag::secondary()
-                            .small()
+                        div()
+                            .text_size(CAPTION)
+                            .text_color(theme.muted_foreground)
                             .child(tr::topology_flows(flow.total_conns)),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .font_semibold()
+                            .text_size(TABLE_TEXT)
+                            .font_medium()
                             .text_color(theme.foreground)
                             .child(format_bytes(total)),
                     ),
             )
     });
-    panel.child(v_flex().gap_2().children(rows))
+
+    let header = data_table::table_header(cx)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(tr::topology_title()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(CAPTION)
+                .font_normal()
+                .text_color(theme.muted_foreground)
+                .child(tr::topology_subtitle()),
+        );
+
+    data_table::table_card(cx).child(header).children(rows)
 }
 
 #[cfg(test)]

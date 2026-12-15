@@ -477,7 +477,7 @@ impl RenderOnce for Records {
                     .gap_2()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(crate::ui::tokens::SECTION_TITLE)
                             .font_semibold()
                             .text_color(cx.theme().foreground)
                             .child(tr::session(snap.total_connections)),
@@ -496,6 +496,7 @@ impl RenderOnce for Records {
 
         let toolbar = card(cx)
             .gap_2()
+            .child(top_bar)
             .child(
                 h_flex()
                     .flex_wrap()
@@ -534,8 +535,18 @@ impl RenderOnce for Records {
                 panel.child(hint(tr::private_direct(), cx))
             });
 
+        let summary_text = tr::summary_footer(
+            snap.active_connections,
+            format_bps(snap.current_down_bps),
+            format_bps(snap.current_up_bps),
+            format_bytes(snap.total_down_bytes),
+            format_bytes(snap.total_up_bytes),
+        );
+
         let body = if rows.is_empty() {
             empty(snap.recent_connections.is_empty(), direct_details, cx)
+                .child(div().h(px(1.)).bg(cx.theme().border))
+                .child(hint(summary_text, cx))
         } else if mode == Mode::Logs {
             let lines = display::logs(&rows);
             card(cx)
@@ -555,39 +566,18 @@ impl RenderOnce for Records {
                 self.sort,
                 self.sort_desc,
                 self.copied_id,
+                &summary_text,
                 &self.owner,
                 &control,
                 cx,
             )
         };
-        let summary_footer = card(cx).py_2().px_3().child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .child(hint(
-                    tr::summary_footer(
-                        snap.active_connections,
-                        format_bps(snap.current_down_bps),
-                        format_bps(snap.current_up_bps),
-                        format_bytes(snap.total_down_bytes),
-                        format_bytes(snap.total_up_bytes),
-                    ),
-                    cx,
-                )),
-        );
 
         if mode != *control.read(cx) {
             control.update(cx, |value, _| *value = mode);
         }
 
-        v_flex()
-            .gap_2p5()
-            .child(top_bar)
-            .child(toolbar)
-            .child(body)
-            .child(summary_footer)
+        v_flex().gap_2p5().child(toolbar).child(body)
     }
 }
 

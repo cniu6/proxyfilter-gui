@@ -9,6 +9,7 @@ use super::super::{attach_rule_drag, drag_grip, enable_control_small, shielded};
 use super::model::{action_text, display_name, summary};
 use crate::i18n::rules::list as tr;
 use crate::ui::components::hint;
+use crate::ui::tokens::TABLE_TEXT;
 use crate::ui::widgets::data_table;
 use crate::ui::widgets::pill::{action_accent, tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
@@ -122,7 +123,7 @@ fn cell(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_sm()
+                    .text_size(TABLE_TEXT)
                     .font_semibold()
                     .truncate()
                     .child(display_name(&row.name)),

@@ -356,6 +356,7 @@ impl ProxyFilterApp {
             rule_screen: {
                 let mut screen = views::rules::Screen::new(window, cx);
                 screen.style = ui_prefs.rule_style;
+                screen.page_size = ui_prefs.rule_page_size;
                 screen
             },
             profiles_cache: profiles_cache::ProfilesCache::default(),
@@ -435,6 +436,7 @@ impl ProxyFilterApp {
     fn current_prefs(&self) -> prefs::UiPrefs {
         prefs::UiPrefs {
             rule_style: self.rule_screen.style,
+            rule_page_size: self.rule_screen.page_size,
             conn_style: self.conn_style,
             theme: self.theme,
             backdrop: self.backdrop,

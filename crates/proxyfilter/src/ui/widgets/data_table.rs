@@ -2,7 +2,7 @@
 //! so table containers, tinted column headers, 3px selection rails, row striping,
 //! hover highlights and sortable column indicators stay 100% consistent globally.
 use crate::ui::palette;
-use crate::ui::tokens::CARD_RADIUS;
+use crate::ui::tokens::{CAPTION, CARD_RADIUS, TABLE_HEADER_H};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
@@ -39,17 +39,34 @@ pub(crate) fn table_header(cx: &App) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
+        .h(TABLE_HEADER_H)
         .items_center()
         .gap_2()
         .px_3()
-        .py_2()
         .bg(theme.muted.opacity(0.32))
         .border_b_1()
         .border_color(theme.border)
-        .text_xs()
+        .text_size(CAPTION)
         .font_semibold()
         .text_color(theme.muted_foreground)
         .child(rail_spacer())
+}
+
+/// Flush subtle footer bar anchored inside `table_card` for pagination or summary telemetry.
+pub(crate) fn table_footer(cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap_2()
+        .px_3()
+        .py_1p5()
+        .bg(theme.muted.opacity(0.22))
+        .border_t_1()
+        .border_color(theme.border)
 }
 
 /// 3px left rail spacer reserved in headers so column edges never shift relative to rows.

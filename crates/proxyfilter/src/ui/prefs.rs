@@ -2,7 +2,7 @@
 //! The file is a flat `key = "value"` list; anything unreadable resets to
 //! defaults rather than blocking startup, and writes are best-effort.
 use super::views::connections::ConnectionStyle;
-use super::views::rules::RuleStyle;
+use super::views::rules::{PageSizeChoice, RuleStyle};
 use std::path::{Path, PathBuf};
 
 /// Three-state appearance preference. `System` follows Windows app mode.
@@ -96,6 +96,7 @@ fn flag_key(value: bool) -> &'static str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiPrefs {
     pub rule_style: RuleStyle,
+    pub rule_page_size: PageSizeChoice,
     pub conn_style: ConnectionStyle,
     pub theme: ThemeChoice,
     pub backdrop: BackdropChoice,
@@ -115,6 +116,7 @@ impl Default for UiPrefs {
     fn default() -> Self {
         Self {
             rule_style: RuleStyle::default(),
+            rule_page_size: PageSizeChoice::default(),
             conn_style: ConnectionStyle::default(),
             theme: ThemeChoice::default(),
             backdrop: BackdropChoice::default(),
@@ -158,6 +160,7 @@ impl UiPrefs {
             // Unknown keys are ignored so newer builds stay readable.
             match key {
                 "rule_style" => prefs.rule_style = RuleStyle::parse(inner),
+                "rule_page_size" => prefs.rule_page_size = PageSizeChoice::parse(inner),
                 "conn_style" => prefs.conn_style = ConnectionStyle::parse(inner),
                 "theme" => prefs.theme = ThemeChoice::parse(inner),
                 "backdrop" => prefs.backdrop = BackdropChoice::parse(inner),
@@ -181,6 +184,7 @@ impl UiPrefs {
         let scale = self.ui_scale.to_string();
         let body = [
             line("rule_style", self.rule_style.key()),
+            line("rule_page_size", self.rule_page_size.key()),
             line("conn_style", self.conn_style.key()),
             line("theme", self.theme.key()),
             line("backdrop", self.backdrop.key()),
@@ -224,6 +228,7 @@ mod tests {
         assert_eq!(UiPrefs::load(&dir), UiPrefs::default());
         let prefs = UiPrefs {
             rule_style: RuleStyle::Cards,
+            rule_page_size: PageSizeChoice::Size50,
             conn_style: ConnectionStyle::Compact,
             theme: ThemeChoice::Dark,
             backdrop: BackdropChoice::Acrylic,

@@ -3,13 +3,16 @@ mod editor;
 pub(in crate::ui) mod group_editor;
 
 use crate::format::format_bytes;
-use crate::i18n::{common, nodes as tr};
+use crate::i18n::{common, connections as conn_tr, nodes as tr};
 use crate::ui::{
-    components::{card, hint, section_header, subcard_hover},
+    components::{card, hint, section_header},
     controls::{deletion, pager, PAGE_SIZE},
     fields::choice,
     node_draft::{GroupDraft, NodeDraft},
-    palette, Confirm, ProxyFilterApp, ProxyKindFilter,
+    palette,
+    tokens::{CAPTION, SECTION_TITLE, TABLE_TEXT},
+    widgets::{data_table, pill::semantic_badge},
+    Confirm, ProxyFilterApp, ProxyKindFilter,
 };
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -25,6 +28,11 @@ use proxyfilter_core::{
     TransportProtocol,
 };
 use std::collections::HashMap;
+
+const COL_PROTO: Pixels = px(162.);
+const COL_STATUS: Pixels = px(106.);
+const COL_TRAFFIC: Pixels = px(114.);
+const COL_ACTIONS: Pixels = px(178.);
 
 pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     if let Some(draft) = &app.node {
@@ -164,7 +172,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         + (if show_nodes { total_nodes } else { 0 })
         == 0;
 
-    let mut page = v_flex().gap_2().child(
+    let mut page = v_flex().gap_2p5().child(
         card(cx)
             .child(section_header(
                 tr::upstreams(),
@@ -182,21 +190,23 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     },
                     cx,
                 ))
-            })
-            .when(show_nodes && total_nodes > PAGE_SIZE, |p| {
-                p.child(pager(
-                    "nodes",
-                    total_nodes,
-                    app.node_page,
-                    |app, i| app.node_page = i,
-                    cx,
-                ))
             }),
     );
 
-    if show_groups {
+    if show_groups && !all_groups.is_empty() {
+        let mut group_table = data_table::table_card(cx).child(
+            data_table::table_header(cx)
+                .child(div().flex_1().min_w_0().child(tr::filter_groups()))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(CAPTION)
+                        .font_normal()
+                        .child(all_groups.len().to_string()),
+                ),
+        );
         for (i, grp) in all_groups.iter().enumerate() {
-            page = page.child(group_card(
+            group_table = group_table.child(group_row(
                 app,
                 i,
                 grp,
@@ -208,24 +218,79 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 cx,
             ));
         }
+        page = page.child(group_table);
     }
 
-    if show_nodes {
+    if show_nodes && !paged_nodes.is_empty() {
+        let node_header = data_table::table_header(cx)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .child(tr::filter_nodes()),
+            )
+            .child(
+                div()
+                    .w(COL_PROTO)
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .child(common::protocol()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .child(conn_tr::target()),
+            )
+            .child(
+                div()
+                    .w(COL_STATUS)
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .child(conn_tr::result()),
+            )
+            .child(
+                div()
+                    .w(COL_TRAFFIC)
+                    .flex_shrink_0()
+                    .text_right()
+                    .overflow_hidden()
+                    .truncate()
+                    .child(conn_tr::traffic()),
+            )
+            .child(div().w(COL_ACTIONS).flex_shrink_0());
+        let mut node_table = data_table::table_card(cx).child(node_header);
         for (i, node) in paged_nodes.iter().enumerate() {
             let member_groups: Vec<String> = all_groups
                 .iter()
                 .filter(|g| g.members.contains(&node.id))
                 .map(|g| g.name.clone())
                 .collect();
-            page = page.child(node_row(app, i, node, &member_groups, &nic_labels, cx));
+            node_table = node_table.child(node_row(app, i, node, &member_groups, &nic_labels, cx));
         }
+        if total_nodes > PAGE_SIZE {
+            node_table = node_table.child(data_table::table_footer(cx).child(pager(
+                "nodes",
+                total_nodes,
+                app.node_page,
+                |app, i| app.node_page = i,
+                cx,
+            )));
+        }
+        page = page.child(node_table);
     }
 
     page
 }
 
 #[allow(clippy::too_many_arguments)]
-fn group_card(
+fn group_row(
     app: &ProxyFilterApp,
     index: usize,
     grp: &ProxyGroup,
@@ -335,108 +400,120 @@ fn group_card(
         .as_ref()
         .and_then(|id| nic_labels.get(id).cloned());
 
-    subcard_hover(cx)
-        .flex_col()
+    let hover_bg = theme.secondary_hover;
+    let border = theme.border;
+    let rail_accent = active_color;
+    h_flex()
+        .w_full()
+        .min_w_0()
         .items_stretch()
         .gap_2()
+        .px_3()
+        .py_2()
+        .when(index > 0, |r| r.border_t_1().border_color(border))
+        .when(index % 2 == 1, |r| r.bg(data_table::zebra_bg(cx)))
+        .hover(move |s| s.bg(hover_bg))
+        .child(data_table::row_rail(true, rail_accent))
         .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .flex_wrap()
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
                 .child(
                     h_flex()
                         .items_center()
+                        .justify_between()
                         .gap_2()
                         .flex_wrap()
-                        .min_w_0()
                         .child(
-                            Icon::new(AssetIcon::Layers)
-                                .with_size(px(15.))
-                                .text_color(theme.primary),
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .flex_wrap()
+                                .min_w_0()
+                                .child(
+                                    Icon::new(AssetIcon::Layers)
+                                        .with_size(px(14.))
+                                        .text_color(theme.primary),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(SECTION_TITLE)
+                                        .font_semibold()
+                                        .child(grp.name.clone()),
+                                )
+                                .child(semantic_badge(
+                                    group_editor::strategy_label(grp.strategy),
+                                    strat_color,
+                                    cx,
+                                ))
+                                .child(semantic_badge(active_text, active_color, cx))
+                                .when(grp.strategy == ProxyGroupStrategy::AutoFastest, |r| {
+                                    r.child(semantic_badge(
+                                        format!(
+                                            "±{} · ≤{}",
+                                            tr::latency_ms(grp.tolerance_ms),
+                                            tr::latency_ms(grp.max_latency_ms)
+                                        ),
+                                        theme.muted_foreground,
+                                        cx,
+                                    ))
+                                })
+                                .when(grp.strategy == ProxyGroupStrategy::Failover, |r| {
+                                    r.child(semantic_badge(
+                                        format!("≤{}", tr::latency_ms(grp.max_latency_ms)),
+                                        theme.muted_foreground,
+                                        cx,
+                                    ))
+                                })
+                                .child(hint(tr::member_count(grp.members.len()), cx))
+                                .when_some(nic_note, |r, name| {
+                                    r.child(semantic_badge(name, theme.muted_foreground, cx))
+                                }),
                         )
-                        .child(div().text_sm().font_semibold().child(grp.name.clone()))
-                        .child(tag_badge(
-                            group_editor::strategy_label(grp.strategy),
-                            strat_color,
-                            theme.is_dark(),
-                        ))
-                        .child(tag_badge(active_text, active_color, theme.is_dark()))
-                        .when(grp.strategy == ProxyGroupStrategy::AutoFastest, |r| {
-                            r.child(tag_badge(
-                                format!(
-                                    "±{} · ≤{}",
-                                    tr::latency_ms(grp.tolerance_ms),
-                                    tr::latency_ms(grp.max_latency_ms)
-                                ),
-                                theme.muted_foreground,
-                                theme.is_dark(),
-                            ))
-                        })
-                        .when(grp.strategy == ProxyGroupStrategy::Failover, |r| {
-                            r.child(tag_badge(
-                                format!("≤{}", tr::latency_ms(grp.max_latency_ms)),
-                                theme.muted_foreground,
-                                theme.is_dark(),
-                            ))
-                        })
-                        .child(hint(tr::member_count(grp.members.len()), cx))
-                        .when_some(nic_note, |r, name| {
-                            r.child(tag_badge(name, theme.muted_foreground, theme.is_dark()))
-                        }),
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new(("probe-grp", index))
+                                        .xsmall()
+                                        .outline()
+                                        .icon(AssetIcon::Activity)
+                                        .label(tr::probe_group())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            match this.core.probe_all_nodes(&member_ids_for_probe) {
+                                                Ok(n) => this.message(tr::probe_all_started(n)),
+                                                Err(err) => this.problem(&err),
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("edit-grp", index))
+                                        .xsmall()
+                                        .outline()
+                                        .icon(AssetIcon::SquarePen)
+                                        .label(common::edit())
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.interfaces = None;
+                                            this.group = Some(GroupDraft::new(
+                                                Some(grp_clone.clone()),
+                                                window,
+                                                cx,
+                                            ));
+                                            this.confirm = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(delete),
+                        ),
                 )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            Button::new(("probe-grp", index))
-                                .small()
-                                .outline()
-                                .icon(AssetIcon::Activity)
-                                .label(tr::probe_group())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    match this.core.probe_all_nodes(&member_ids_for_probe) {
-                                        Ok(n) => this.message(tr::probe_all_started(n)),
-                                        Err(err) => this.problem(&err),
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new(("edit-grp", index))
-                                .small()
-                                .outline()
-                                .icon(AssetIcon::SquarePen)
-                                .label(common::edit())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.interfaces = None;
-                                    this.group =
-                                        Some(GroupDraft::new(Some(grp_clone.clone()), window, cx));
-                                    this.confirm = None;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(delete),
-                ),
+                .child(chips)
+                .when(!grp.notes.is_empty(), |card| {
+                    card.child(hint(grp.notes.clone(), cx))
+                }),
         )
-        .child(chips)
-        .when(!grp.notes.is_empty(), |card| {
-            card.child(hint(grp.notes.clone(), cx))
-        })
-}
-
-fn tag_badge(text: impl Into<SharedString>, color: Hsla, dark: bool) -> Div {
-    h_flex()
-        .px_1p5()
-        .py_0p5()
-        .rounded(px(4.))
-        .bg(palette::status_tint(color, dark))
-        .text_color(color)
-        .text_size(px(11.))
-        .font_medium()
-        .child(text.into())
 }
 
 fn node_row(
@@ -464,7 +541,7 @@ fn node_row(
         .core
         .probe_status(&id)
         .unwrap_or_else(|| tr::not_probed().to_owned());
-    let theme = cx.theme();
+    let theme = cx.theme().clone();
     let proto_color = match node.protocol {
         ProxyProtocol::Socks5 => palette::metric_colors(cx).down,
         ProxyProtocol::Http => palette::metric_colors(cx).up,
@@ -482,53 +559,104 @@ fn node_row(
         .as_ref()
         .and_then(|nic_id| nic_labels.get(nic_id).cloned());
     let node_clone = node.clone();
+    let hover_bg = theme.secondary_hover;
 
-    subcard_hover(cx)
-        .when(app.compact, |row| row.flex_col().items_start())
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .h(px(36.))
+        .items_center()
+        .gap_2()
+        .px_3()
+        .text_size(TABLE_TEXT)
+        .when(index > 0, |r| r.border_t_1().border_color(theme.border))
+        .when(index % 2 == 1, |r| r.bg(data_table::zebra_bg(cx)))
+        .hover(move |s| s.bg(hover_bg))
+        .child(data_table::row_rail(
+            node.healthy || node.latency_ms.is_some(),
+            health_color,
+        ))
         .child(
-            v_flex()
-                .when(app.compact, |info| info.w_full())
-                .when(!app.compact, |info| info.flex_1())
+            h_flex()
+                .flex_1()
                 .min_w_0()
-                .gap_1()
+                .items_center()
+                .gap_1p5()
+                .overflow_hidden()
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .flex_wrap()
-                        .child(div().text_sm().font_medium().child(node.name.clone()))
-                        .child(tag_badge(protocol, proto_color, theme.is_dark()))
-                        .child(tag_badge(probe, health_color, theme.is_dark()))
-                        .when_some(nic_label, |row, label| {
-                            row.child(tag_badge(label, theme.link, theme.is_dark()))
-                        }),
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(node.name.clone()),
                 )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_3()
-                        .flex_wrap()
-                        .child(hint(address, cx))
-                        .child(hint(
-                            tr::traffic_line(
-                                format_bytes(node.tx_bytes),
-                                format_bytes(node.rx_bytes),
-                            ),
-                            cx,
-                        ))
-                        .when(!member_groups.is_empty(), |row| {
-                            row.child(hint(tr::used_in_groups(member_groups.join(", ")), cx))
-                        }),
-                ),
+                .when_some(nic_label, |row, label| {
+                    row.child(semantic_badge(label, theme.link, cx))
+                })
+                .when(!member_groups.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(CAPTION)
+                            .text_color(theme.muted_foreground)
+                            .child(member_groups.join(", ")),
+                    )
+                }),
         )
         .child(
             h_flex()
+                .w(COL_PROTO)
+                .flex_shrink_0()
+                .overflow_hidden()
+                .items_center()
+                .child(semantic_badge(protocol, proto_color, cx).max_w_full()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .truncate()
+                .text_ellipsis_middle()
+                .text_size(CAPTION)
+                .text_color(theme.muted_foreground)
+                .child(address),
+        )
+        .child(
+            h_flex()
+                .w(COL_STATUS)
+                .flex_shrink_0()
+                .overflow_hidden()
+                .items_center()
+                .child(semantic_badge(probe, health_color, cx).max_w_full()),
+        )
+        .child(
+            div()
+                .w(COL_TRAFFIC)
+                .flex_shrink_0()
+                .overflow_hidden()
+                .text_right()
+                .text_size(CAPTION)
+                .text_color(theme.muted_foreground)
+                .truncate()
+                .child(format!(
+                    "↑{} ↓{}",
+                    format_bytes(node.tx_bytes),
+                    format_bytes(node.rx_bytes)
+                )),
+        )
+        .child(
+            h_flex()
+                .w(COL_ACTIONS)
+                .flex_shrink_0()
+                .justify_end()
                 .gap_1()
-                .flex_wrap()
                 .items_center()
                 .child(
                     Button::new(("probe", index))
-                        .small()
+                        .xsmall()
                         .outline()
                         .icon(AssetIcon::Activity)
                         .label(tr::probe())
@@ -539,7 +667,7 @@ fn node_row(
                 )
                 .child(
                     Button::new(("edit-node", index))
-                        .small()
+                        .xsmall()
                         .outline()
                         .icon(AssetIcon::SquarePen)
                         .label(common::edit())

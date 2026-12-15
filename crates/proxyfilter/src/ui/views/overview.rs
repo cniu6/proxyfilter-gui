@@ -28,19 +28,19 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
     let breakdown = if app.compact {
         card(cx)
             .child(chart)
-            .child(routes.border_t_1().border_color(cx.theme().border).pt_3())
+            .child(routes.border_t_1().border_color(cx.theme().border).pt_2p5())
     } else {
         card(cx)
             .flex_row()
             .items_stretch()
-            .gap_4()
-            .p_4()
+            .gap_3()
+            .p_3()
             .child(chart.flex_1().min_w_0())
             .child(vertical_rule(cx))
             .child(routes.w(ROUTE_WIDTH).flex_shrink_0())
     };
     v_flex()
-        .gap_3()
+        .gap_2p5()
         .child(vitals(snap, app.compact, cx))
         .child(breakdown)
         .child(usage::rankings(app, cx))
@@ -197,7 +197,7 @@ fn vital_card(spec: VitalSpec, compact: bool, cx: &App) -> Div {
     } else {
         METRIC_SIZE
     };
-    let spark_h = if compact { px(26.) } else { px(32.) };
+    let spark_h = if compact { px(22.) } else { px(26.) };
     v_flex()
         .relative()
         .overflow_hidden()
@@ -218,10 +218,10 @@ fn vital_card(spec: VitalSpec, compact: bool, cx: &App) -> Div {
         )
         .child(
             v_flex()
-                .px_3p5()
-                .pt_3()
+                .px_3()
+                .pt_2p5()
                 .pb_1()
-                .gap_1()
+                .gap_0p5()
                 .child(
                     h_flex()
                         .items_center()

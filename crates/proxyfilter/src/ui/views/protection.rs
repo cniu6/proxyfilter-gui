@@ -4,8 +4,9 @@ mod controls;
 use self::controls::{choices, dropdown, toggle};
 use crate::i18n::protection as tr;
 use crate::ui::components::{card, hint, section_header, stage_tag};
+use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{h_flex, tag::Tag, v_flex, Sizable};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex};
 use gpui_kit::*;
 use proxyfilter_core::{
     AdvancedProtectionConfig, DnsAndLeakConfig, Ipv6LeakPolicy, QuicFallbackPolicy, UdpPolicy,
@@ -56,11 +57,20 @@ fn diagnostics(app: &ProxyFilterApp, cx: &App) -> Div {
             cx,
         ))
         .child(
-            h_flex().flex_wrap().gap_2().children(
-                events.into_iter().map(|(label, count)| {
-                    Tag::secondary().small().child(format!("{label}  {count}"))
-                }),
-            ),
+            h_flex()
+                .flex_wrap()
+                .gap_1p5()
+                .children(events.into_iter().map(|(label, count)| {
+                    semantic_badge(
+                        format!("{label}  {count}"),
+                        if count > 0 {
+                            cx.theme().warning
+                        } else {
+                            cx.theme().muted_foreground
+                        },
+                        cx,
+                    )
+                })),
         )
 }
 
@@ -70,13 +80,16 @@ fn detection(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let limits = &adv.loop_detection;
+    let sep = || div().h(px(1.)).bg(cx.theme().border);
     card(cx)
+        .gap_2()
         .child(section_header(
             tr::detection_title(),
             tr::detection_summary(),
             None,
             cx,
         ))
+        .child(sep())
         .child(toggle(
             "sw-inf-conn-loop",
             tr::repeat_tcp(),
@@ -89,6 +102,7 @@ fn detection(
             },
             cx,
         ))
+        .child(sep())
         .child(toggle(
             "sw-inf-dns-loop",
             tr::repeat_dns(),
@@ -101,6 +115,7 @@ fn detection(
             },
             cx,
         ))
+        .child(sep())
         .child(choices(
             "burst-window",
             tr::window(limits.burst_window_secs),
@@ -126,6 +141,7 @@ fn detection(
             cx,
         ))
         .child(hint(tr::shared_limit(), cx))
+        .child(sep())
         .child(toggle(
             "sw-block-non-aaaa",
             tr::dns_a_aaaa(),
@@ -134,6 +150,7 @@ fn detection(
             |cfg, on| cfg.advanced_protection.block_non_a_aaaa_dns_over_proxy = on,
             cx,
         ))
+        .child(sep())
         .child(toggle(
             "sw-auto-exempt-cores",
             tr::auto_exempt(),
@@ -142,6 +159,7 @@ fn detection(
             |cfg, on| cfg.dns_and_leak.auto_exempt_proxy_cores = on,
             cx,
         ))
+        .child(sep())
         .child(toggle(
             "sw-dnscache-loop",
             tr::dnscache_loop(),
@@ -160,8 +178,11 @@ fn routing(
 ) -> Div {
     let ipv6_guard =
         adv.dns_ip_leak_protection && dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
+    let sep = || div().h(px(1.)).bg(cx.theme().border);
     card(cx)
+        .gap_2()
         .child(section_header(tr::udp_title(), tr::udp_summary(), None, cx))
+        .child(sep())
         .child(dropdown(
             "udp-pol",
             tr::udp(),
@@ -190,6 +211,7 @@ fn routing(
             cx,
         ))
         .child(hint(tr::route_hint(), cx))
+        .child(sep())
         .child(choices(
             "udp-idle",
             tr::idle(dns.udp_session_timeout_secs),
@@ -202,6 +224,7 @@ fn routing(
             |cfg, value| cfg.dns_and_leak.udp_session_timeout_secs = value,
             cx,
         ))
+        .child(sep())
         .child(toggle(
             "sw-ipv6-guard",
             tr::ipv6(),
@@ -215,6 +238,7 @@ fn routing(
             },
             cx,
         ))
+        .child(sep())
         .child(toggle(
             "sw-handle-direct",
             tr::direct_details(),

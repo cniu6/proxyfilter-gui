@@ -9,16 +9,17 @@ use self::{
     commands::{click, Event},
     state::{Action, View},
 };
-use crate::i18n::{common, engines as tr};
+use crate::i18n::{common, engines as tr, shell as shell_tr};
 use crate::ui::{
-    components::{card, hint, section_header, setting_icon_switch_row, stage_tag, subcard_hover},
-    mode_label, palette, tokens, ProxyFilterApp,
+    components::{card, hint, section_header, setting_icon_switch_row, stage_tag},
+    mode_label, palette, tokens,
+    widgets::{data_table, pill::semantic_badge},
+    ProxyFilterApp,
 };
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
-    tag::Tag,
     theme::ActiveTheme,
     v_flex, Icon, IconName, Sizable, StyledExt,
 };
@@ -75,37 +76,57 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let mut ordered: Vec<_> = app.descriptors.iter().collect();
     ordered.sort_by_key(|desc| layer_rank(desc.mode));
 
+    let theme = cx.theme().clone();
     let list = ordered.into_iter().enumerate().map(|(i, desc)| {
         let selected = view.mode == desc.mode;
         let stackable = matches!(
             desc.mode,
             EngineMode::MixedInbound | EngineMode::SystemProxyPac
         );
-        let mut row = subcard_hover(cx).child(
-            v_flex()
-                .gap_1()
-                .min_w_0()
-                .flex_1()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .flex_wrap()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_medium()
-                                .child(descriptor::title(desc.mode)),
-                        )
-                        .child(Tag::secondary().xsmall().child(layer_label(desc.mode)))
-                        .when(stackable, |r| {
-                            r.child(Tag::secondary().xsmall().child(tr::concurrent_badge()))
-                        })
-                        .child(stage_tag(desc.stage, cx))
-                        .when(selected, |row| row.child(hint(tr::selected(), cx))),
-                )
-                .child(hint(descriptor::description(desc), cx)),
-        );
+        let hover_bg = theme.secondary_hover;
+        let mut row = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap_2p5()
+            .px_3()
+            .py_2()
+            .when(i > 0, |r| r.border_t_1().border_color(theme.border))
+            .when(selected, |r| r.bg(theme.sidebar_accent))
+            .when(!selected && i % 2 == 1, |r| r.bg(data_table::zebra_bg(cx)))
+            .when(!selected, |r| r.hover(move |s| s.bg(hover_bg)))
+            .child(data_table::row_rail(selected, theme.primary))
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_size(tokens::TABLE_TEXT)
+                                    .font_semibold()
+                                    .text_color(theme.foreground)
+                                    .child(descriptor::title(desc.mode)),
+                            )
+                            .child(semantic_badge(
+                                layer_label(desc.mode),
+                                theme.muted_foreground,
+                                cx,
+                            ))
+                            .when(stackable, |r| {
+                                r.child(semantic_badge(tr::concurrent_badge(), theme.info, cx))
+                            })
+                            .child(stage_tag(desc.stage, cx))
+                            .when(selected, |row| row.child(hint(tr::selected(), cx))),
+                    )
+                    .child(hint(descriptor::description(desc), cx)),
+            );
         if desc.stage == ImplementationStage::Real && (!selected || view.needs_consent()) {
             let (label, action) = match desc.mode {
                 EngineMode::MixedInbound => (tr::use_mixed(), Action::Mixed),
@@ -114,7 +135,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             };
             row = row.child(
                 Button::new(("activate", i))
-                    .small()
+                    .xsmall()
                     .outline()
                     .label(label)
                     .on_click(click(view, Event::Select(action), cx)),
@@ -122,10 +143,23 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         }
         row
     });
+    let engines_table = data_table::table_card(cx)
+        .child(
+            data_table::table_header(cx)
+                .child(div().flex_1().min_w_0().child(shell_tr::engines()))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(tokens::CAPTION)
+                        .font_normal()
+                        .child(tr::matrix_axis_badge()),
+                ),
+        )
+        .children(list);
     v_flex()
-        .gap_2()
+        .gap_2p5()
         .child(listener(app, view, &address, auto_start, cx))
-        .children(list)
+        .child(engines_table)
         .child(hierarchy_matrix(cx))
 }
 
@@ -253,7 +287,7 @@ fn hierarchy_matrix(cx: &App) -> Div {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(tokens::SECTION_TITLE)
                                 .font_semibold()
                                 .text_color(theme.foreground)
                                 .child(tr::matrix_title()),
@@ -392,8 +426,8 @@ fn hierarchy_matrix(cx: &App) -> Div {
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .p_4()
-                .gap_3()
+                .p_3()
+                .gap_2p5()
                 .child(header)
                 .child(div().h(px(1.)).w_full().bg(info_accent.opacity(0.22)))
                 .child(stack)

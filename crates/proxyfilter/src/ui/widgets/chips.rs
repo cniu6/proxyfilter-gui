@@ -1,6 +1,7 @@
 //! Host-condition chips: a tiny kind prefix plus the pattern text, with a
 //! "+N" fold for whatever does not fit.
 use crate::ui::app_icons;
+use crate::ui::tokens::{BADGE_TEXT, CAPTION};
 use crate::ui::views::rules::{HostItem, HostKind};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder;
@@ -32,11 +33,11 @@ fn overflow_label(hidden: usize) -> String {
 /// Single bordered chip: muted prefix marker + pattern text.
 pub fn host_chip(item: &HostItem, cx: &App) -> Div {
     h_flex()
+        .h(px(21.))
         .items_center()
         .gap_1()
         .px_1p5()
-        .py_0p5()
-        .rounded(px(6.))
+        .rounded(px(4.))
         .border_1()
         .border_color(cx.theme().border)
         .max_w_full()
@@ -45,7 +46,7 @@ pub fn host_chip(item: &HostItem, cx: &App) -> Div {
         .child(
             div()
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(BADGE_TEXT)
                 .text_color(cx.theme().muted_foreground)
                 .child(host_prefix(item.kind)),
         )
@@ -53,18 +54,19 @@ pub fn host_chip(item: &HostItem, cx: &App) -> Div {
             div()
                 .min_w_0()
                 .truncate()
-                .text_xs()
+                .text_size(CAPTION)
                 .child(item.text.clone()),
         )
 }
 
 /// Single bordered chip for plain text values (apps, ports).
 pub fn text_chip(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
+    h_flex()
+        .h(px(21.))
+        .items_center()
+        .text_size(CAPTION)
         .px_1p5()
-        .py_0p5()
-        .rounded(px(6.))
+        .rounded(px(4.))
         .border_1()
         .border_color(cx.theme().border)
         .max_w_full()
@@ -81,11 +83,11 @@ pub fn app_chip(app: &str, cx: &App) -> Div {
         app_icons::resolve(app, app)
     };
     h_flex()
+        .h(px(21.))
         .items_center()
         .gap_1()
         .px_1p5()
-        .py_0p5()
-        .rounded(px(6.))
+        .rounded(px(4.))
         .border_1()
         .border_color(cx.theme().border)
         .max_w_full()
@@ -100,7 +102,13 @@ pub fn app_chip(app: &str, cx: &App) -> Div {
                     .flex_shrink_0(),
             )
         })
-        .child(div().min_w_0().truncate().text_xs().child(app.to_owned()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(CAPTION)
+                .child(app.to_owned()),
+        )
 }
 
 /// Compact single-line overflow pill (`… +N`) with full hover tooltip so table rows
@@ -112,16 +120,17 @@ fn ellipsis_overflow_badge(
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
-    div()
+    h_flex()
         .id(id)
+        .h(px(21.))
+        .items_center()
         .flex_shrink_0()
         .px_1p5()
-        .py_0p5()
-        .rounded(px(6.))
+        .rounded(px(4.))
         .bg(theme.muted.opacity(0.75))
         .border_1()
         .border_color(theme.border)
-        .text_xs()
+        .text_size(BADGE_TEXT)
         .text_color(theme.muted_foreground)
         .tooltip(move |window, cx| Tooltip::new(all_tooltip.clone()).build(window, cx))
         .child(format!("… +{hidden}"))

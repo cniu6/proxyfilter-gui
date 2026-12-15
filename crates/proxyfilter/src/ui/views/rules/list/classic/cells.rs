@@ -7,6 +7,7 @@ use super::super::hit_bar;
 use super::super::{drag_grip, enable_control, shielded};
 use crate::i18n::rules::list as tr;
 use crate::ui::components::hint;
+use crate::ui::tokens::TABLE_TEXT;
 use crate::ui::views::rules::actions::{edit_default_action, open_default_editor};
 use crate::ui::widgets::data_table;
 use crate::ui::widgets::pill::{action_pill, position_badge, tag_pill, TagTone};
@@ -43,7 +44,7 @@ pub(super) fn ports(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
         return hint(tr::any(), cx);
     }
     div()
-        .text_sm()
+        .text_size(TABLE_TEXT)
         .truncate()
         .text_ellipsis_middle()
         .child(row.ports.join("; "))
@@ -151,7 +152,7 @@ pub(super) fn default_row(
     let selected = app.rule_screen.selected.as_deref() == Some(DEFAULT_RULE_ID);
     let mut el = h_flex()
         .id("rule-row-default")
-        .h(px(44.))
+        .h(px(36.))
         .w_full()
         .items_center()
         .gap_2()
@@ -197,7 +198,7 @@ pub(super) fn default_row(
                 .child(tag_pill(tr::default(), TagTone::Neutral, cx))
                 .into_any_element(),
             "name" => div()
-                .text_sm()
+                .text_size(TABLE_TEXT)
                 .font_semibold()
                 .truncate()
                 .child(tr::default_rule_title())

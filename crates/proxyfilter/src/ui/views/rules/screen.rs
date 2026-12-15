@@ -9,7 +9,7 @@ use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum PageSizeChoice {
+pub enum PageSizeChoice {
     #[default]
     Auto,
     Size25,
@@ -18,6 +18,24 @@ pub(super) enum PageSizeChoice {
 }
 
 impl PageSizeChoice {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Size25 => "25",
+            Self::Size50 => "50",
+            Self::All => "all",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Self {
+        match value {
+            "25" => Self::Size25,
+            "50" => Self::Size50,
+            "all" => Self::All,
+            _ => Self::Auto,
+        }
+    }
+
     pub(super) fn resolve(self, style: RuleStyle) -> usize {
         match self {
             Self::Auto => filter::page_size(style),
@@ -36,7 +54,7 @@ pub(in crate::ui) struct Screen {
     pub(super) connections: pickers::connections::ConnPicker,
     pub(super) preview: bool,
     pub(in crate::ui) style: RuleStyle,
-    pub(super) page_size: PageSizeChoice,
+    pub(in crate::ui) page_size: PageSizeChoice,
     pub(super) selected: Option<String>,
     pub(super) proto: TransportProtocol,
     pub(super) search: Field,

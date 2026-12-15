@@ -52,6 +52,9 @@ fn run() -> Result<()> {
         println!("{}", i18n::cli::help());
         return Ok(());
     };
+    if options.is_default_dir {
+        cli::migrate_legacy_data_dir_if_needed(&options.data_dir);
+    }
     if options.service {
         return crate::service::run_dispatcher(options.data_dir);
     }
