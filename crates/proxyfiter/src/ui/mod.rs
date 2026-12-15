@@ -24,6 +24,7 @@ use crate::core::{AppCommand, CommandState, UnifiedCore};
 use crate::{i18n::common, problem::Problem};
 use fields::Field;
 use gate::{Frame, Gate};
+use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::*;
 use node_draft::NodeDraft;
 use proxyfiter_core::{
@@ -86,11 +87,21 @@ fn ripple_radius(origin: Point<Pixels>, size: Size<Pixels>) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-/// One in-flight theme change: the new mode expands from the click point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RipplePhase {
+    Expand,
+    Reveal,
+}
+
+/// One in-flight theme change: the new mode expands from the click point, then
+/// dissolves cleanly once the theme and DWM Mica backdrop have both settled.
 struct Ripple {
+    epoch: u64,
     origin: Point<Pixels>,
-    dark: bool,
+    from_dark: bool,
+    to_dark: bool,
     max_radius: f32,
+    phase: RipplePhase,
 }
 
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.
@@ -139,6 +150,7 @@ pub struct ProxyFiterApp {
     close_to_tray: bool,
     always_on_top: bool,
     ui_scale: u16,
+    ripple_epoch: u64,
     ripple: Option<Ripple>,
     onboarded: bool,
     trim_memory: bool,
@@ -178,6 +190,8 @@ impl ProxyFiterApp {
                     if app.theme != prefs::ThemeChoice::System {
                         return;
                     }
+                    app.ripple_epoch = app.ripple_epoch.wrapping_add(1);
+                    app.ripple = None;
                     let dark = appearance::follow_system(window, cx);
                     appearance::frame(window, dark);
                     cx.notify();
@@ -301,6 +315,7 @@ impl ProxyFiterApp {
             close_to_tray: ui_prefs.close_to_tray,
             always_on_top: ui_prefs.always_on_top,
             ui_scale: ui_prefs.ui_scale,
+            ripple_epoch: 0,
             ripple: None,
             onboarded: ui_prefs.onboarded,
             trim_memory: ui_prefs.trim_memory,
@@ -495,8 +510,10 @@ impl ProxyFiterApp {
         .detach();
     }
 
-    /// Persist and animate a theme change. The ripple expands in the target
-    /// canvas colour, so the final swap is hidden once it covers the window.
+    /// Persist and animate a theme change without flashing DWM Mica or modal state.
+    /// When Mica is active, `DWMWA_USE_IMMERSIVE_DARK_MODE` starts transitioning at
+    /// `t = 0` behind an opaque old-canvas backing while the accelerating ripple expands,
+    /// then the new theme is swapped and smoothly revealed once DWM has settled.
     fn set_theme(
         &mut self,
         choice: prefs::ThemeChoice,
@@ -506,33 +523,95 @@ impl ProxyFiterApp {
         if choice == self.theme {
             return;
         }
+        let currently_dark = cx.theme().is_dark();
+        let target_dark = appearance::is_dark(choice, Some(window), cx);
+        let had_ripple = self.ripple.is_some();
         self.theme = choice;
-        self.save_ui_prefs();
-        if cx.reduce_motion() || !self.animations || self.ripple.is_some() {
+        self.ripple_epoch = self.ripple_epoch.wrapping_add(1).max(1);
+        let epoch = self.ripple_epoch;
+
+        // Persist asynchronously so disk I/O never stalls frame 0 of the ripple.
+        let prefs_snapshot = self.current_prefs();
+        let data_dir = self.core.data_dir.clone();
+        let save_task = cx
+            .background_executor()
+            .spawn(async move { prefs_snapshot.save(&data_dir) });
+        cx.spawn(async move |weak, cx| {
+            if save_task.await.is_err() {
+                let _ = weak.update(cx, |app, cx| {
+                    app.message(common::theme_not_saved());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
+        // Skip animation when visual polarity does not change (e.g. Dark -> Auto on Dark OS).
+        if currently_dark == target_dark {
+            self.ripple = None;
+            if had_ripple {
+                appearance::frame(window, target_dark);
+            }
+            cx.notify();
+            return;
+        }
+
+        if cx.reduce_motion() || !self.animations || had_ripple {
             let dark = appearance::apply(choice, Some(window), cx);
             appearance::frame(window, dark);
             self.ripple = None;
             cx.notify();
             return;
         }
+
         let origin = window.mouse_position();
         let max_radius = ripple_radius(origin, window.viewport_size());
-        let dark = appearance::is_dark(choice, Some(window), cx);
+        let mica = appearance::mica_active();
+        if mica {
+            // Kick off Windows 11 DWM's ~250 ms Mica cross-fade now, hidden behind
+            // `palette::canvas(from_dark)`, so it finishes before `Reveal`.
+            appearance::frame(window, target_dark);
+        }
         self.ripple = Some(Ripple {
+            epoch,
             origin,
-            dark,
+            from_dark: currently_dark,
+            to_dark: target_dark,
             max_radius,
+            phase: RipplePhase::Expand,
         });
         cx.notify();
         cx.spawn_in(window, async move |weak, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(tokens::theme_ripple_hold_ms()))
                 .await;
-            let _ = weak.update_in(cx, |app, window, cx| {
-                let dark = appearance::apply(choice, Some(window), cx);
-                appearance::frame(window, dark);
-                app.ripple = None;
-                cx.notify();
+            let switched = weak
+                .update_in(cx, |app, window, cx| {
+                    if app.ripple_epoch != epoch {
+                        return false;
+                    }
+                    let dark = appearance::apply(choice, Some(window), cx);
+                    if !mica || dark != target_dark {
+                        appearance::frame(window, dark);
+                    }
+                    if let Some(ripple) = app.ripple.as_mut() {
+                        ripple.phase = RipplePhase::Reveal;
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !switched {
+                return;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(shell::RIPPLE_REVEAL_MS + 15))
+                .await;
+            let _ = weak.update(cx, |app, cx| {
+                if app.ripple_epoch == epoch {
+                    app.ripple = None;
+                    cx.notify();
+                }
             });
         })
         .detach();

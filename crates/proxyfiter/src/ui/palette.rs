@@ -39,15 +39,10 @@ pub(super) fn contrast_ratio(a: u32, b: u32) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// The page canvas for a target mode, used by the theme ripple before the swap.
+/// Opaque page canvas for a target mode, used by the theme ripple curtain and
+/// Mica backing layer so DWM's background transition never bleeds through.
 pub(super) fn canvas(dark: bool) -> Hsla {
-    let (p, _) = palette_pair(dark);
-    let base = color(p.canvas);
-    if appearance::backdrop_active() {
-        base.opacity(0.92)
-    } else {
-        base
-    }
+    color(palette_pair(dark).0.canvas)
 }
 
 /// Window shell root background: clear under Mica, tinted under Acrylic, solid otherwise.
