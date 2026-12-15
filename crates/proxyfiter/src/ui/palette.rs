@@ -39,12 +39,6 @@ pub(super) fn contrast_ratio(a: u32, b: u32) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Opaque page canvas for a target mode, used by the theme ripple curtain and
-/// Mica backing layer so DWM's background transition never bleeds through.
-pub(super) fn canvas(dark: bool) -> Hsla {
-    color(palette_pair(dark).0.canvas)
-}
-
 /// Window shell root background: clear under Mica, tinted under Acrylic, solid otherwise.
 pub(super) fn window_canvas(cx: &App) -> Hsla {
     let dark = cx.theme().is_dark();
@@ -398,7 +392,7 @@ fn style_scrollbars(dark: bool, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::super::theme_tokens;
-    use super::{color, contrast_ratio};
+    use super::contrast_ratio;
 
     fn check_text(fg: u32, bg: u32) {
         let ratio = contrast_ratio(fg, bg);
@@ -453,10 +447,8 @@ mod tests {
     }
 
     #[test]
-    fn the_ripple_canvas_matches_each_palette_and_the_modes_differ() {
+    fn the_two_modes_use_distinct_canvas_and_popover_tokens() {
         let tokens = theme_tokens::active();
-        assert_eq!(color(tokens.light.canvas), super::canvas(false));
-        assert_eq!(color(tokens.dark.canvas), super::canvas(true));
         assert_ne!(tokens.light.canvas, tokens.dark.canvas);
         assert_ne!(tokens.light.popover, tokens.dark.popover);
     }

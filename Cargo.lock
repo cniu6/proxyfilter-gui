@@ -5149,6 +5149,7 @@ dependencies = [
  "arc-swap",
  "chrono",
  "gpui-kit",
+ "image",
  "parking_lot",
  "proc-macro2",
  "proxyfiter-core",

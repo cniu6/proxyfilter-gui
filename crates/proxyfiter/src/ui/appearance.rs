@@ -26,12 +26,6 @@ pub(super) fn acrylic_active() -> bool {
     ACRYLIC_ACTIVE.load(Ordering::Relaxed)
 }
 
-/// True when Windows 11 DWM Mica / Mica Alt is active (which performs a ~250 ms
-/// compositor cross-fade whenever `DWMWA_USE_IMMERSIVE_DARK_MODE` flips).
-pub(super) fn mica_active() -> bool {
-    backdrop_active() && !acrylic_active()
-}
-
 #[cfg(windows)]
 pub(super) fn os_build() -> Option<u32> {
     use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
@@ -311,7 +305,7 @@ pub(crate) fn apply_window_icon(window: &Window) {
 pub(crate) fn apply_window_icon(_: &Window) {}
 
 #[cfg(windows)]
-fn win32_hwnd(window: &Window) -> Option<*mut core::ffi::c_void> {
+pub(super) fn win32_hwnd(window: &Window) -> Option<*mut core::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as *mut core::ffi::c_void),

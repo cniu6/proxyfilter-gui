@@ -1,6 +1,7 @@
 //! Window chrome: frameless glass titlebar, animated sidebar, airy page header,
 //! smooth directional page enter transitions and theme change ripple.
 mod busy;
+mod ripple;
 mod scroll;
 mod sidebar;
 mod statusbar;
@@ -10,7 +11,7 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 
 use super::components::hint;
-use super::{appearance, palette, tokens, typography, views, ProxyFiterApp, Ripple, RipplePhase};
+use super::{palette, tokens, typography, views, ProxyFiterApp};
 use crate::i18n::{common, shell as tr};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
@@ -206,12 +207,6 @@ impl Render for ProxyFiterApp {
             )
         };
 
-        let root_bg = match self.ripple.as_ref() {
-            Some(ripple) if ripple.phase == RipplePhase::Expand && appearance::mica_active() => {
-                palette::canvas(ripple.from_dark)
-            }
-            _ => palette::window_canvas(cx),
-        };
         let mut root = v_flex()
             .id("proxyfiter-root")
             .size_full()
@@ -219,7 +214,7 @@ impl Render for ProxyFiterApp {
             .overflow_hidden()
             .font(typography::font())
             .text_size(tokens::BODY)
-            .bg(root_bg)
+            .bg(palette::window_canvas(cx))
             .text_color(cx.theme().foreground)
             .child(self.titlebar(window, cx))
             .child(
@@ -237,63 +232,10 @@ impl Render for ProxyFiterApp {
             root = root.child(self.welcome(cx));
         }
         if let Some(ripple) = self.ripple.as_ref() {
-            root = root.child(ripple_view(ripple));
+            root = root.child(ripple::ripple_view(ripple));
         }
         root
     }
-}
-
-pub(super) const RIPPLE_REVEAL_MS: u64 = 110;
-
-/// Two-phase theme transition: an accelerating circular curtain expands from the
-/// click origin, then smoothly dissolves once the new theme and DWM Mica settle.
-fn ripple_view(ripple: &Ripple) -> Div {
-    let color = palette::canvas(ripple.to_dark);
-    let content: AnyElement = match ripple.phase {
-        RipplePhase::Expand => {
-            let origin_x = f32::from(ripple.origin.x);
-            let origin_y = f32::from(ripple.origin.y);
-            let max_radius = ripple.max_radius;
-            let start_radius = 16.0_f32.min(max_radius);
-            div()
-                .absolute()
-                .rounded_full()
-                .bg(color)
-                .with_animation(
-                    ("theme-ripple-expand", ripple.epoch),
-                    Animation::new(Duration::from_millis(tokens::theme_ripple_ms()))
-                        .with_easing(|delta| delta * delta),
-                    move |circle, delta| {
-                        let radius = start_radius + (max_radius - start_radius) * delta;
-                        circle
-                            .left(px(origin_x - radius))
-                            .top(px(origin_y - radius))
-                            .size(px(radius * 2.0))
-                    },
-                )
-                .into_any_element()
-        }
-        RipplePhase::Reveal => div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(color)
-            .with_animation(
-                ("theme-ripple-reveal", ripple.epoch),
-                Animation::new(Duration::from_millis(RIPPLE_REVEAL_MS))
-                    .with_easing(|delta| 1.0 - (1.0 - delta) * (1.0 - delta)),
-                move |veil, delta| veil.opacity(1.0 - delta),
-            )
-            .into_any_element(),
-    };
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .overflow_hidden()
-        .child(content)
 }
 
 #[cfg(test)]

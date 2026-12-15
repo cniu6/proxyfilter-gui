@@ -7,12 +7,14 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui-kit"]
+desktop = ["dep:gpui-kit", "dep:image"]
 
 [dependencies]
 anyhow.workspace = true
 chrono = "0.4"
 gpui-kit = { workspace = true, optional = true }
+# Only used to wrap the pre-switch window capture as a GPU image for the theme reveal.
+image = { version = "0.25", default-features = false, optional = true }
 parking_lot.workspace = true
 arc-swap.workspace = true
 serde.workspace = true

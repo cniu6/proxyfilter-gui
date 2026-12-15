@@ -13,6 +13,7 @@ pub(crate) mod prefs;
 mod profiles_cache;
 mod rule_draft;
 mod shell;
+mod snapshot;
 mod theme_tokens;
 mod tokens;
 mod typography;
@@ -87,21 +88,14 @@ fn ripple_radius(origin: Point<Pixels>, size: Size<Pixels>) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RipplePhase {
-    Expand,
-    Reveal,
-}
-
-/// One in-flight theme change: the new mode expands from the click point, then
-/// dissolves cleanly once the theme and DWM Mica backdrop have both settled.
+/// One in-flight theme change. The interface already shows the new theme; the
+/// snapshot of the old look covers everything outside a circle that grows from
+/// the click point, so the circle edge is the only place the two themes meet.
 struct Ripple {
     epoch: u64,
     origin: Point<Pixels>,
-    from_dark: bool,
-    to_dark: bool,
     max_radius: f32,
-    phase: RipplePhase,
+    snapshot: Arc<RenderImage>,
 }
 
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.
@@ -191,7 +185,7 @@ impl ProxyFiterApp {
                         return;
                     }
                     app.ripple_epoch = app.ripple_epoch.wrapping_add(1);
-                    app.ripple = None;
+                    app.end_ripple(window);
                     let dark = appearance::follow_system(window, cx);
                     appearance::frame(window, dark);
                     cx.notify();
@@ -510,10 +504,21 @@ impl ProxyFiterApp {
         .detach();
     }
 
-    /// Persist and animate a theme change without flashing DWM Mica or modal state.
-    /// When Mica is active, `DWMWA_USE_IMMERSIVE_DARK_MODE` starts transitioning at
-    /// `t = 0` behind an opaque old-canvas backing while the accelerating ripple expands,
-    /// then the new theme is swapped and smoothly revealed once DWM has settled.
+    /// Drop the reveal overlay and release its GPU texture.
+    fn end_ripple(&mut self, window: &mut Window) {
+        if let Some(ripple) = self.ripple.take() {
+            let _ = window.drop_image(ripple.snapshot);
+        }
+    }
+
+    /// Persist and animate a theme change without ever showing a flat fill.
+    ///
+    /// The pixels currently on screen are captured first, then the new theme is
+    /// applied at once, so the live interface underneath is already final. The
+    /// capture is painted over everything outside an accelerating circle that
+    /// grows from the clicked switch; when the circle covers the window the
+    /// overlay is removed, which changes no pixel. If the capture is not
+    /// possible the theme is simply applied without animation.
     fn set_theme(
         &mut self,
         choice: prefs::ThemeChoice,
@@ -525,7 +530,6 @@ impl ProxyFiterApp {
         }
         let currently_dark = cx.theme().is_dark();
         let target_dark = appearance::is_dark(choice, Some(window), cx);
-        let had_ripple = self.ripple.is_some();
         self.theme = choice;
         self.ripple_epoch = self.ripple_epoch.wrapping_add(1).max(1);
         let epoch = self.ripple_epoch;
@@ -546,70 +550,37 @@ impl ProxyFiterApp {
         })
         .detach();
 
-        // Skip animation when visual polarity does not change (e.g. Dark -> Auto on Dark OS).
-        if currently_dark == target_dark {
-            self.ripple = None;
-            if had_ripple {
-                appearance::frame(window, target_dark);
-            }
-            cx.notify();
-            return;
-        }
-
-        if cx.reduce_motion() || !self.animations || had_ripple {
-            let dark = appearance::apply(choice, Some(window), cx);
-            appearance::frame(window, dark);
-            self.ripple = None;
-            cx.notify();
-            return;
-        }
-
+        self.end_ripple(window);
+        // Polarity unchanged (e.g. Dark -> Auto on a dark system): nothing to reveal.
+        let animate = currently_dark != target_dark && self.animations && !cx.reduce_motion();
         let origin = window.mouse_position();
         let max_radius = ripple_radius(origin, window.viewport_size());
-        let mica = appearance::mica_active();
-        if mica {
-            // Kick off Windows 11 DWM's ~250 ms Mica cross-fade now, hidden behind
-            // `palette::canvas(from_dark)`, so it finishes before `Reveal`.
-            appearance::frame(window, target_dark);
-        }
+        // Must happen before the theme changes: the screen still shows the old look.
+        let snapshot = if animate {
+            snapshot::capture(window)
+        } else {
+            None
+        };
+        let dark = appearance::apply(choice, Some(window), cx);
+        appearance::frame(window, dark);
+        let Some(snapshot) = snapshot else {
+            cx.notify();
+            return;
+        };
         self.ripple = Some(Ripple {
             epoch,
             origin,
-            from_dark: currently_dark,
-            to_dark: target_dark,
             max_radius,
-            phase: RipplePhase::Expand,
+            snapshot,
         });
         cx.notify();
         cx.spawn_in(window, async move |weak, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(tokens::theme_ripple_hold_ms()))
                 .await;
-            let switched = weak
-                .update_in(cx, |app, window, cx| {
-                    if app.ripple_epoch != epoch {
-                        return false;
-                    }
-                    let dark = appearance::apply(choice, Some(window), cx);
-                    if !mica || dark != target_dark {
-                        appearance::frame(window, dark);
-                    }
-                    if let Some(ripple) = app.ripple.as_mut() {
-                        ripple.phase = RipplePhase::Reveal;
-                    }
-                    cx.notify();
-                    true
-                })
-                .unwrap_or(false);
-            if !switched {
-                return;
-            }
-            cx.background_executor()
-                .timer(Duration::from_millis(shell::RIPPLE_REVEAL_MS + 15))
-                .await;
-            let _ = weak.update(cx, |app, cx| {
+            let _ = weak.update_in(cx, |app, window, cx| {
                 if app.ripple_epoch == epoch {
-                    app.ripple = None;
+                    app.end_ripple(window);
                     cx.notify();
                 }
             });
