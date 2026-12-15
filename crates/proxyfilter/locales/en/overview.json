@@ -43,6 +43,7 @@
   "topology_route_bypass": "Auto-Bypass → Direct",
   "topology_route_block": "Blocked",
   "topology_route_nic": "NIC · {nic}",
-  "topology_route_proxy": "Proxy · {node}",
-  "topology_flows": "{count} flows"
+  "topology_flows": "{count} flows",
+  "topology_other_routes": "Other routes",
+  "topology_summary": "{apps} apps → {routes} routes · {total} total"
 }

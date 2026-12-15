@@ -3,6 +3,7 @@
 use crate::i18n::{self, settings as tr};
 use crate::problem::Problem;
 use crate::system::{format_diagnostics, open_folder, open_url, DiagnosticReport};
+use crate::ui::tokens::{BADGE_TEXT, PAGE_TITLE};
 use crate::ui::{
     assets,
     components::{card, hint, setting_icon_row},
@@ -240,7 +241,7 @@ fn notice_panel(kind: AboutNotice, cx: &App) -> Div {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(BADGE_TEXT)
                             .text_color(theme.muted_foreground)
                             .child(license),
                     )
@@ -311,7 +312,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                                     .gap_2()
                                     .child(
                                         div()
-                                            .text_size(px(18.))
+                                            .text_size(PAGE_TITLE)
                                             .font_semibold()
                                             .text_color(fg)
                                             .child("ProxyFilterGUI"),

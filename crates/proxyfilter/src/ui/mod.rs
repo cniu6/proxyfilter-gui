@@ -144,11 +144,14 @@ pub struct ProxyFilterApp {
     nav_bounds: std::rc::Rc<std::cell::RefCell<shell::NavBounds>>,
     page_scrolls: shell::PageScrolls,
     compact: bool,
+    wide: bool,
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
     descriptors: Vec<EngineDescriptor>,
     proto_filter: ProtoFilter,
-    conn_style: views::connections::ConnectionStyle,
+    conn_selected: Option<u64>,
+    conn_logs: bool,
+    conn_scroll: UniformListScrollHandle,
     conn_state_filter: views::connections::ConnStateFilter,
     conn_sort: views::connections::ConnSort,
     conn_sort_desc: bool,
@@ -157,7 +160,6 @@ pub struct ProxyFilterApp {
     conn_search: Field,
     #[allow(dead_code)]
     conn_search_sub: Subscription,
-    conn_copied_id: Option<u64>,
     proxy_filter: ProxyKindFilter,
     rule_filter: RuleFilter,
     rule_screen: views::rules::Screen,
@@ -167,8 +169,7 @@ pub struct ProxyFilterApp {
     profile_order: Vec<String>,
     proc_modal: Option<views::rules::proc_modal::ProcModalState>,
     profile_name: Field,
-    rule_page: usize,
-    node_page: usize,
+    proxy_scroll: UniformListScrollHandle,
     rule: Option<RuleDraft>,
     node: Option<NodeDraft>,
     group: Option<GroupDraft>,
@@ -340,9 +341,12 @@ impl ProxyFilterApp {
             nav_bounds: std::rc::Rc::new(std::cell::RefCell::new(shell::NavBounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
+            wide: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
-            conn_style: ui_prefs.conn_style,
+            conn_selected: None,
+            conn_logs: false,
+            conn_scroll: UniformListScrollHandle::new(),
             conn_state_filter: views::connections::ConnStateFilter::default(),
             conn_sort: views::connections::ConnSort::default(),
             conn_sort_desc: true,
@@ -350,23 +354,16 @@ impl ProxyFilterApp {
             conn_frozen: None,
             conn_search,
             conn_search_sub,
-            conn_copied_id: None,
             proxy_filter: ProxyKindFilter::All,
             rule_filter: RuleFilter::All,
-            rule_screen: {
-                let mut screen = views::rules::Screen::new(window, cx);
-                screen.style = ui_prefs.rule_style;
-                screen.page_size = ui_prefs.rule_page_size;
-                screen
-            },
+            rule_screen: views::rules::Screen::new(window, cx),
             profiles_cache: profiles_cache::ProfilesCache::default(),
             profile_form: None,
             profile_modal: None,
             profile_order,
             proc_modal: None,
             profile_name: Field::new("", common::profile_placeholder, window, cx),
-            rule_page: 0,
-            node_page: 0,
+            proxy_scroll: UniformListScrollHandle::new(),
             rule: None,
             node: None,
             group: None,
@@ -435,9 +432,6 @@ impl ProxyFilterApp {
 
     fn current_prefs(&self) -> prefs::UiPrefs {
         prefs::UiPrefs {
-            rule_style: self.rule_screen.style,
-            rule_page_size: self.rule_screen.page_size,
-            conn_style: self.conn_style,
             theme: self.theme,
             backdrop: self.backdrop,
             animations: self.animations,
@@ -893,26 +887,6 @@ impl ProxyFilterApp {
 
     /// Persist the rules-page style preference; failures only surface as a
     /// status message and never roll back the in-memory choice.
-    pub(in crate::ui) fn set_rule_style(&mut self, style: views::rules::RuleStyle) {
-        if self.rule_screen.style == style {
-            return;
-        }
-        self.rule_screen.style = style;
-        if self.current_prefs().save(&self.core.data_dir).is_err() {
-            self.message(common::style_not_saved());
-        }
-    }
-
-    pub(in crate::ui) fn set_conn_style(&mut self, style: views::connections::ConnectionStyle) {
-        if self.conn_style == style {
-            return;
-        }
-        self.conn_style = style;
-        if self.current_prefs().save(&self.core.data_dir).is_err() {
-            self.message(common::style_not_saved());
-        }
-    }
-
     pub(in crate::ui) fn toggle_conn_pause(&mut self) {
         if self.conn_paused {
             self.conn_paused = false;
@@ -923,17 +897,18 @@ impl ProxyFilterApp {
         }
     }
 
+    /// A header click sorts by that column in its natural direction, a second
+    /// click reverses it, and a third returns to the live snapshot order.
     pub(in crate::ui) fn set_conn_sort(&mut self, sort: views::connections::ConnSort) {
-        if self.conn_sort == sort {
-            if sort != views::connections::ConnSort::Default {
-                self.conn_sort_desc = !self.conn_sort_desc;
-            }
-        } else {
+        use views::connections::ConnSort;
+        if self.conn_sort != sort {
             self.conn_sort = sort;
-            self.conn_sort_desc = !matches!(
-                sort,
-                views::connections::ConnSort::App | views::connections::ConnSort::Target
-            );
+            self.conn_sort_desc = sort.starts_descending();
+        } else if sort != ConnSort::Default && self.conn_sort_desc == sort.starts_descending() {
+            self.conn_sort_desc = !self.conn_sort_desc;
+        } else {
+            self.conn_sort = ConnSort::Default;
+            self.conn_sort_desc = true;
         }
     }
 

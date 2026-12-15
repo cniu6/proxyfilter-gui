@@ -85,24 +85,9 @@ fn search_matches_rule(rule: &RoutingRule, query: &str) -> bool {
     hay.to_lowercase().contains(&q)
 }
 
-/// Rows per page for each list style; the pager and page slicing share this.
-pub fn page_size(style: super::RuleStyle) -> usize {
-    match style {
-        super::RuleStyle::Compact => 24,
-        super::RuleStyle::Flow => 10,
-        _ => crate::ui::controls::PAGE_SIZE,
-    }
-}
-
 /// Reordering is only safe on the full, unfiltered evaluation order.
 pub fn reorder_enabled(filter: RuleFilter, proto: TransportProtocol, search: &str) -> bool {
     filter == RuleFilter::All && proto == TransportProtocol::Any && search.trim().is_empty()
-}
-
-/// 0-based page index that keeps `position` (0-based evaluation index, only
-/// meaningful on the unfiltered order) visible after a reorder.
-pub fn page_for_position(position: usize, page_size: usize) -> usize {
-    position / page_size.max(1)
 }
 
 #[cfg(test)]

@@ -134,7 +134,8 @@ impl ProxyFilterApp {
         self.apply_async(frame, cfg, tr::saved(), window, cx, |app, ok, _, _| {
             if ok {
                 app.node = None;
-                app.node_page = 0;
+                app.proxy_scroll
+                    .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
             }
         });
     }

@@ -2,6 +2,7 @@
 //! UDP candidates are limited to unauthenticated SOCKS5 upstreams with UDP
 //! enabled; ineligible rows render disabled and the reason shows once.
 use crate::i18n::{nodes as n_tr, rules::editor as tr};
+use crate::ui::tokens::BODY;
 use crate::ui::{
     components::hint,
     controls::{pager, PAGE_SIZE},
@@ -192,7 +193,7 @@ fn node_button(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_sm()
+                .text_size(BODY)
                 .truncate()
                 .child(row.name.clone()),
         )

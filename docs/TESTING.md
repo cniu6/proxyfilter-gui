@@ -73,6 +73,11 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 **实窗待验。** 取消和确认停止、停机授权 PAC 后仍无 URL、启动与撤销、检查地址后再编辑、端口占用与保存失败保留输入、成功换址。另测慢写时导航、主题和滚动、重复操作及关闭。未捕获到短暂的忙态不能证明交互可用，尚未测改版后的 Release 性能。
 
+**紧凑表格与拓扑改版（本次提交）。** 在 Linux x86_64 容器里验证，不是 Windows 实测。`cargo fmt --all -- --check`、`cargo test --locked --workspace`（应用 273 项）和 `cargo test --locked --workspace --no-default-features` 通过。`cargo clippy --locked --workspace --all-targets` 在 Linux 上本来就有一批非 Windows 分支的未使用代码警告（`service.rs`、`system.rs`、`tray.rs`、`appearance.rs`、`app_icons.rs` 测试导入、引擎 `connections.rs`），这些文件本次未改，没有新增警告；严格模式 `-D warnings` 需在 Windows 复核。
+
+- 新增用例：[规则列表模型](../crates/proxyfilter/src/ui/views/rules/model.rs)不分页且标出不在筛选内的原规则，[代理表格行](../crates/proxyfilter/src/ui/views/proxies/rows/tests.rs)的分组、健康状态、手动组成员和本次流量（与总览“节点累计”同源，配置文件里的 `tx_bytes`/`rx_bytes` 不随运行更新，不再显示），[拓扑数据模型](../crates/proxyfilter/src/ui/views/overview/topology/graph_tests.rs)的聚合、折叠和连线分段，[界面偏好](../crates/proxyfilter/src/ui/prefs.rs)忽略已移除的 `rule_style`、`rule_page_size`、`conn_style` 键。
+- 截图用 Xvfb + lavapipe 软件渲染，1200×780，独立数据目录，只用回环端口和本机假上游，没有真实配置或凭据。字体与 Windows 不同（无 Segoe UI），进程识别仅限 Windows，所以应用一律显示“未识别进程”。Windows 实窗、高 DPI 和 760×540 窄窗待复验。
+
 ## 手动运行 GitHub Actions
 
 [工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。

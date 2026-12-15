@@ -429,7 +429,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             div()
                 .flex_1()
                 .min_w(px(200.))
-                .text_xs()
+                .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(tr::proc_col_app()),
@@ -438,7 +438,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             div()
                 .w(px(164.))
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(tr::proc_col_rate()),
@@ -447,7 +447,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             div()
                 .w(px(190.))
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(tr::proc_col_ports()),
@@ -456,7 +456,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             div()
                 .w(px(130.))
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(tr::proc_col_nic()),
@@ -466,7 +466,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .w(px(88.))
                 .flex_shrink_0()
                 .text_right()
-                .text_xs()
+                .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(tr::proc_col_pid()),
@@ -591,7 +591,7 @@ fn proc_row(
                         .min_w_0()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(tokens::BODY)
                                 .font_semibold()
                                 .truncate()
                                 .child(item.name.clone()),
@@ -603,7 +603,7 @@ fn proc_row(
                 .when(!item.path.is_empty(), |col| {
                     col.child(
                         div()
-                            .text_xs()
+                            .text_size(tokens::CAPTION)
                             .text_color(theme.muted_foreground)
                             .truncate()
                             .child(item.path.clone()),
@@ -617,7 +617,7 @@ fn proc_row(
         .gap_0p5()
         .child(if item.total_bps() > 0 {
             div()
-                .text_xs()
+                .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.primary)
                 .truncate()
@@ -628,14 +628,14 @@ fn proc_row(
                 ))
         } else {
             div()
-                .text_xs()
+                .text_size(tokens::CAPTION)
                 .text_color(theme.muted_foreground)
                 .child(tr::proc_idle())
         })
         .when(item.total_bytes() > 0, |col| {
             col.child(
                 div()
-                    .text_xs()
+                    .text_size(tokens::CAPTION)
                     .text_color(theme.muted_foreground)
                     .truncate()
                     .child(tr::proc_total_bytes(format_bytes(item.total_bytes()))),
@@ -646,7 +646,7 @@ fn proc_row(
     let ports_cell = div()
         .w(px(190.))
         .flex_shrink_0()
-        .text_xs()
+        .text_size(tokens::CAPTION)
         .text_color(if item.ports.is_empty() {
             theme.muted_foreground
         } else {
@@ -663,7 +663,7 @@ fn proc_row(
     let nic_cell = div()
         .w(px(130.))
         .flex_shrink_0()
-        .text_xs()
+        .text_size(tokens::CAPTION)
         .text_color(if item.interfaces.is_empty() {
             theme.muted_foreground
         } else {
@@ -683,7 +683,7 @@ fn proc_row(
         .w(px(88.))
         .flex_shrink_0()
         .text_right()
-        .text_xs()
+        .text_size(tokens::CAPTION)
         .text_color(theme.muted_foreground)
         .truncate()
         .child(pid_text);

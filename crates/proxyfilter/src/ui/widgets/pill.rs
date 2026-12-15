@@ -90,12 +90,6 @@ pub fn action_pill(kind: ActionKind, text: impl Into<SharedString>, cx: &App) ->
         .child(div().min_w_0().truncate().child(text.into()))
 }
 
-/// Semantic accent color for an action kind: dots, node rings and compact
-/// text labels reuse the same tone mapping as `action_pill`.
-pub fn action_accent(kind: ActionKind, cx: &App) -> Hsla {
-    tone_color(action_tone(kind), cx)
-}
-
 /// 20px round position badge; digits shrink once the number needs three.
 pub fn position_badge(position: usize, cx: &App) -> Div {
     let text = position.to_string();

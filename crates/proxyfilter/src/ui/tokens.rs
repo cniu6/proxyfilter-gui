@@ -3,6 +3,8 @@ use super::theme_tokens;
 use gpui_kit::{px, Pixels};
 
 pub const COMPACT_BELOW: Pixels = px(1000.);
+// From this width a detail panel sits beside its table instead of below it.
+pub const WIDE_FROM: Pixels = px(1280.);
 pub const SIDEBAR_WIDTH: Pixels = px(180.);
 pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(144.);
 pub const TITLEBAR_HEIGHT: Pixels = px(36.);
@@ -11,15 +13,24 @@ pub const CAPTION_WIDTH: Pixels = px(44.);
 pub const CAPTION_HEIGHT: Pixels = px(34.);
 pub const PAGE_INSET: Pixels = px(16.);
 pub const COMPACT_INSET: Pixels = px(12.);
+// One type scale for every page: title 18, section/body/table 13, caption and
+// table headers 12, badges 11. Pages never pick sizes of their own.
 pub const PAGE_TITLE: Pixels = px(18.);
 pub const SECTION_TITLE: Pixels = px(13.);
 pub const BODY: Pixels = px(13.);
-pub const TABLE_TEXT: Pixels = px(12.5);
-pub const CAPTION: Pixels = px(11.5);
+pub const TABLE_TEXT: Pixels = px(13.);
+pub const CAPTION: Pixels = px(12.);
 pub const BADGE_TEXT: Pixels = px(11.);
-pub const TABLE_HEADER_H: Pixels = px(30.);
-pub const TABLE_ROW_H: Pixels = px(34.);
-pub const TABLE_COMPACT_ROW_H: Pixels = px(28.);
+/// Dense virtual tables (connections, rules, proxies): Argus-style 30 px rows
+/// under a 32 px header, 10 px cell padding on both sides.
+pub const TABLE_HEADER_H: Pixels = px(32.);
+pub const TABLE_ROW_H: Pixels = px(30.);
+pub const TABLE_CELL_PAD: Pixels = px(10.);
+pub const TABLE_FOOTER_H: Pixels = px(30.);
+/// A table that fills the page never collapses below this.
+pub const TABLE_MIN_H: Pixels = px(220.);
+/// Fixed side panel beside a dense table (connection details).
+pub const SIDE_PANEL_W: Pixels = px(300.);
 pub const NOTICE_LIMIT: Pixels = px(84.);
 pub const CARD_RADIUS: Pixels = px(8.);
 pub const SUBCARD_RADIUS: Pixels = px(6.);

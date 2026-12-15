@@ -5,7 +5,7 @@
 //! tracking — the exact same motion engine and cubic-bezier curve as the sidebar
 //! navigation rail — so switching any option smoothly glides both the raised
 //! selection thumb and the bottom primary accent pill to the active item.
-use crate::ui::tokens::{self, ROW_RADIUS};
+use crate::ui::tokens::{self, CAPTION, ROW_RADIUS};
 use crate::ui::{palette, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::cubic_bezier;
@@ -184,7 +184,7 @@ impl RenderOnce for SlidingSegmented {
             btn = match item.content {
                 SegContent::Label(label) => btn
                     .px_2p5()
-                    .text_xs()
+                    .text_size(CAPTION)
                     .text_color(if active { fg } else { muted_fg })
                     .when(active, |el| el.font_medium())
                     .child(div().pb(px(1.)).child(label)),
@@ -386,53 +386,6 @@ where
         id,
         compact: true,
         wrap: false,
-        selected: selected_index,
-        items,
-    })
-}
-
-/// Sliding segmented control callable from `RenderOnce` views via `WeakEntity<ProxyFilterApp>`.
-pub fn segmented_weak<T, L>(
-    id: impl Into<SharedString>,
-    options: &[(T, L)],
-    selected: T,
-    wrap: bool,
-    owner: &WeakEntity<ProxyFilterApp>,
-    on_select: impl Fn(&mut ProxyFilterApp, T, &mut Window, &mut Context<ProxyFilterApp>)
-        + Clone
-        + 'static,
-) -> Div
-where
-    T: Clone + PartialEq + 'static,
-    L: Into<SharedString> + Clone + 'static,
-{
-    let id = id.into();
-    let selected_index = options.iter().position(|(value, _)| *value == selected);
-    let items: Vec<SegItem> = options
-        .iter()
-        .map(|(value, label)| {
-            let label: SharedString = label.clone().into();
-            let weak = owner.clone();
-            let value = value.clone();
-            let cb = on_select.clone();
-            SegItem {
-                content: SegContent::Label(label.clone()),
-                tooltip: label,
-                on_select: Rc::new(move |window, cx| {
-                    let value = value.clone();
-                    let cb = cb.clone();
-                    let _ = weak.update(cx, |this, cx| {
-                        cb(this, value, window, cx);
-                        cx.notify();
-                    });
-                }),
-            }
-        })
-        .collect();
-    h_flex().min_w_0().child(SlidingSegmented {
-        id,
-        compact: false,
-        wrap,
         selected: selected_index,
         items,
     })

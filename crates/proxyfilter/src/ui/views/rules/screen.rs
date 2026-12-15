@@ -1,50 +1,12 @@
-//! Rule-list screen state: selection, expansion, pickers and the per-style
-//! paging inputs. Fields are `pub(super)` so every `rules::*` sibling keeps
+//! Rule-list screen state: selection, expansion, pickers and the table's
+//! scroll position. Fields are `pub(super)` so every `rules::*` sibling keeps
 //! the access it had when the struct lived in `rules.rs`.
-use super::{filter, model, pickers, style::RuleStyle};
+use super::{model, pickers};
 use crate::i18n::rules as tr;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PageSizeChoice {
-    #[default]
-    Auto,
-    Size25,
-    Size50,
-    All,
-}
-
-impl PageSizeChoice {
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Size25 => "25",
-            Self::Size50 => "50",
-            Self::All => "all",
-        }
-    }
-
-    pub(crate) fn parse(value: &str) -> Self {
-        match value {
-            "25" => Self::Size25,
-            "50" => Self::Size50,
-            "all" => Self::All,
-            _ => Self::Auto,
-        }
-    }
-
-    pub(super) fn resolve(self, style: RuleStyle) -> usize {
-        match self {
-            Self::Auto => filter::page_size(style),
-            Self::Size25 => 25,
-            Self::Size50 => 50,
-            Self::All => usize::MAX,
-        }
-    }
-}
 
 /// The visible surface can change without dropping any draft or field entities.
 pub(in crate::ui) struct Screen {
@@ -53,8 +15,9 @@ pub(in crate::ui) struct Screen {
     pub(super) alternate: ScrollHandle,
     pub(super) connections: pickers::connections::ConnPicker,
     pub(super) preview: bool,
-    pub(in crate::ui) style: RuleStyle,
-    pub(in crate::ui) page_size: PageSizeChoice,
+    /// Scroll position of the virtual rules table; a saved or moved rule is
+    /// scrolled into view instead of turning to its page.
+    pub(super) scroll: UniformListScrollHandle,
     pub(super) selected: Option<String>,
     pub(super) proto: TransportProtocol,
     pub(super) search: Field,
@@ -78,18 +41,12 @@ impl Screen {
             alternate: ScrollHandle::new(),
             connections: pickers::connections::ConnPicker::new(window, cx),
             preview: false,
-            style: RuleStyle::default(),
-            page_size: PageSizeChoice::Auto,
+            scroll: UniformListScrollHandle::new(),
             selected: None,
             proto: TransportProtocol::Any,
             search,
             search_sub,
         }
-    }
-
-    /// Effective rows per page for the current list style and user page-size choice.
-    pub(super) fn effective_page_size(&self) -> usize {
-        self.page_size.resolve(self.style)
     }
 
     /// The rule highlighted in the saved list, used by 「紧随选中」 placement.
@@ -114,6 +71,11 @@ impl Screen {
 
     /// A profile switch replaces every rule; drop list selection, expansion
     /// and the saved-rules preview so stale rows cannot be acted on.
+    /// Back to the first rule, e.g. after a filter change or a new profile.
+    pub(in crate::ui) fn scroll_to_top(&self) {
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
     pub(in crate::ui) fn reset_after_profile_switch(&mut self) {
         self.selected = None;
         self.expanded = None;

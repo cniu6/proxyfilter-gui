@@ -1,0 +1,149 @@
+use super::*;
+use crate::i18n::{with_locale, Locale};
+
+fn node(id: &str, healthy: bool, latency: Option<u32>) -> ProxyNode {
+    ProxyNode {
+        id: id.into(),
+        name: format!("Node {id}"),
+        protocol: ProxyProtocol::Socks5,
+        host: "127.0.0.1".into(),
+        port: 1080,
+        username: None,
+        password: None,
+        supports_udp: false,
+        bind_nic_id: None,
+        latency_ms: latency,
+        healthy,
+        tx_bytes: 10,
+        rx_bytes: 100,
+    }
+}
+
+fn usage() -> HashMap<String, u64> {
+    HashMap::from([("a".to_owned(), 300), ("b".to_owned(), 40)])
+}
+
+fn group(id: &str, strategy: ProxyGroupStrategy, members: &[&str]) -> ProxyGroup {
+    ProxyGroup {
+        id: id.into(),
+        name: format!("Group {id}"),
+        strategy,
+        members: members.iter().map(|m| (*m).to_owned()).collect(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn groups_come_first_and_the_filter_picks_a_kind() {
+    let nodes = [node("a", true, Some(40)), node("b", false, None)];
+    let groups = [group("g", ProxyGroupStrategy::AutoFastest, &["a", "b"])];
+    let nics = HashMap::new();
+    let all = build(
+        &nodes,
+        &groups,
+        ProxyKindFilter::All,
+        &nics,
+        &usage(),
+        |_| None,
+    );
+    assert_eq!(
+        all.iter()
+            .map(|r| (r.kind, r.id.as_str()))
+            .collect::<Vec<_>>(),
+        [(Kind::Group, "g"), (Kind::Node, "a"), (Kind::Node, "b")]
+    );
+    assert_eq!(
+        build(
+            &nodes,
+            &groups,
+            ProxyKindFilter::Groups,
+            &nics,
+            &usage(),
+            |_| None
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        build(
+            &nodes,
+            &groups,
+            ProxyKindFilter::Nodes,
+            &nics,
+            &usage(),
+            |_| None
+        )
+        .len(),
+        2
+    );
+}
+
+#[test]
+fn node_health_reads_latency_probe_and_membership() {
+    with_locale(Locale::Zh, || {
+        let nodes = [
+            node("a", true, Some(40)),
+            node("b", false, Some(900)),
+            node("c", false, None),
+        ];
+        let groups = [group("g", ProxyGroupStrategy::Manual, &["a"])];
+        let rows = build(
+            &nodes,
+            &groups,
+            ProxyKindFilter::Nodes,
+            &HashMap::new(),
+            &usage(),
+            |id| (id == "c").then(|| "探测中".to_owned()),
+        );
+        assert_eq!(rows[0].health, Health::Up(Some(40)));
+        assert!(rows[0].status.contains("40"));
+        assert_eq!(rows[0].detail, "Group g");
+        assert_eq!(rows[1].health, Health::Down);
+        assert_eq!(rows[1].status, "不可用");
+        assert_eq!(
+            (rows[2].health.clone(), rows[2].status.as_str()),
+            (Health::Unknown, "探测中")
+        );
+        assert_eq!(rows[0].target, "127.0.0.1:1080");
+        assert_eq!(rows[0].probe_ids, ["a"]);
+    });
+}
+
+#[test]
+fn manual_groups_offer_members_and_sum_member_traffic() {
+    let nodes = [node("a", true, Some(40)), node("b", true, Some(60))];
+    let mut manual = group("m", ProxyGroupStrategy::Manual, &["a", "b"]);
+    manual.selected_member = Some("b".into());
+    let auto = group("x", ProxyGroupStrategy::AutoFastest, &["a", "b"]);
+    let rows = build(
+        &nodes,
+        &[manual, auto],
+        ProxyKindFilter::Groups,
+        &HashMap::new(),
+        &usage(),
+        |_| None,
+    );
+    assert_eq!(rows[0].choices.len(), 2);
+    assert_eq!(rows[0].chosen.as_deref(), Some("b"));
+    assert_eq!(rows[0].target, "Node b");
+    assert_eq!(rows[0].bytes, 340);
+    assert!(rows[1].choices.is_empty() && rows[1].chosen.is_none());
+    assert_eq!(rows[1].probe_ids, ["a", "b"]);
+}
+
+#[test]
+fn an_empty_group_reports_its_fallback() {
+    let mut fallback = group("f", ProxyGroupStrategy::AutoFastest, &[]);
+    fallback.fallback_direct = true;
+    let none = group("n", ProxyGroupStrategy::AutoFastest, &[]);
+    let rows = build(
+        &[],
+        &[fallback, none],
+        ProxyKindFilter::All,
+        &HashMap::new(),
+        &usage(),
+        |_| None,
+    );
+    assert_eq!(rows[0].health, Health::Fallback);
+    assert_eq!(rows[1].health, Health::Down);
+}

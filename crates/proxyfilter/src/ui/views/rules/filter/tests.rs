@@ -158,24 +158,3 @@ fn page_out_of_bounds_falls_back_in_model() {
     )
     .is_empty());
 }
-
-#[test]
-fn page_for_position_maps_evaluation_index_to_page() {
-    assert_eq!(page_for_position(0, 12), 0);
-    assert_eq!(page_for_position(11, 12), 0);
-    assert_eq!(page_for_position(12, 12), 1);
-    assert_eq!(page_for_position(25, 12), 2);
-    assert_eq!(page_for_position(usize::MAX, 0), usize::MAX);
-}
-
-#[test]
-fn page_size_follows_the_list_style() {
-    use crate::ui::views::rules::RuleStyle;
-    assert_eq!(
-        page_size(RuleStyle::Classic),
-        crate::ui::controls::PAGE_SIZE
-    );
-    assert_eq!(page_size(RuleStyle::Cards), crate::ui::controls::PAGE_SIZE);
-    assert_eq!(page_size(RuleStyle::Compact), 24);
-    assert_eq!(page_size(RuleStyle::Flow), 10);
-}

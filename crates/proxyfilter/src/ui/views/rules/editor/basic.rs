@@ -2,6 +2,7 @@
 //! position. Editing keeps the stored position; saving never moves a rule.
 use super::{chips::annotate, plan};
 use crate::i18n::rules::editor as tr;
+use crate::ui::tokens::CAPTION;
 use crate::ui::{
     components::{hint, section_header, setting_switch_row},
     rule_draft::{PlaceChoice, RuleDraft, Slot},
@@ -202,7 +203,7 @@ fn priority_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFil
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_xs()
+                        .text_size(CAPTION)
                         .text_color(cx.theme().warning)
                         .child(tr::shadow_warning(pos)),
                 ),

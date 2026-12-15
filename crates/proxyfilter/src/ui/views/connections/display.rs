@@ -112,29 +112,6 @@ pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {
     fields
 }
 
-/// One-line privacy-safe structured summary copied to clipboard on row click.
-/// Mirrors `details` / `logs`: never includes raw private NIC identifiers or local IP.
-pub(super) fn copy_summary(row: &ConnectionRecord) -> String {
-    let clean = |s: &str| -> String {
-        s.chars()
-            .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
-            .take(256)
-            .collect()
-    };
-    format!(
-        "[{}] {} | {} {} | {} -> {} | ↑ {} ↓ {} | {}",
-        state_label(row.state),
-        clean(&process(row)),
-        common::transport(row.protocol),
-        clean(&endpoint(&row.dst_host, row.dst_port)),
-        clean(&rule(row)),
-        clean(&action(row)),
-        crate::format::format_bytes(row.up_bytes),
-        crate::format::format_bytes(row.down_bytes),
-        elapsed(row.lifetime_ms),
-    )
-}
-
 /// Use exactly the same labels as the table and sanitize them before formatting.
 pub(super) fn logs(rows: &[&ConnectionRecord]) -> Vec<String> {
     rows.iter()

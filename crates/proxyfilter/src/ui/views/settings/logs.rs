@@ -3,7 +3,7 @@ use crate::format::format_bytes;
 use crate::i18n::settings as tr;
 use crate::ui::components::{card, hint, section_header};
 use crate::ui::palette;
-use crate::ui::tokens::{CAPTION, SUBCARD_RADIUS};
+use crate::ui::tokens::{BADGE_TEXT, CAPTION, SUBCARD_RADIUS};
 use crate::ui::widgets::segmented::segmented;
 use crate::ui::ProxyFilterApp;
 use chrono::Local;
@@ -160,7 +160,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                         .py_0p5()
                         .rounded(px(4.))
                         .bg(lvl_color.opacity(0.16))
-                        .text_size(px(10.5))
+                        .text_size(BADGE_TEXT)
                         .font_semibold()
                         .text_color(lvl_color)
                         .flex_shrink_0()

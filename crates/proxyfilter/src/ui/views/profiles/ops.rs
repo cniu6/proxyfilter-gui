@@ -153,8 +153,7 @@ pub(in crate::ui) fn switch_profile(
         move |core| core.switch_profile(&target),
         |app, report, _, _| {
             app.rule_screen.reset_after_profile_switch();
-            app.rule_page = 0;
-            app.node_page = 0;
+            app.rule_screen.scroll_to_top();
             app.confirm = None;
             app.tester.result = None;
             app.message(switched_text(report.backup_name.as_deref()));

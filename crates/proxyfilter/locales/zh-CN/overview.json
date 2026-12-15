@@ -43,6 +43,7 @@
   "topology_route_bypass": "自动旁路 -> 直连",
   "topology_route_block": "已拦截阻断",
   "topology_route_nic": "网卡 · {nic}",
-  "topology_route_proxy": "节点 · {node}",
-  "topology_flows": "{count} 次"
+  "topology_flows": "{count} 次",
+  "topology_other_routes": "其他出口",
+  "topology_summary": "{apps} 个应用 → {routes} 个出口 · 共 {total}"
 }

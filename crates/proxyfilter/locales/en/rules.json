@@ -9,8 +9,6 @@
   "resume": "Continue editing",
   "hide_preview": "Hide preview",
   "show_preview": "Rule preview",
-  "filter_summary": "List filter · {label} · {count} · Page {page} of {pages}",
-  "original_not_page": "Original rule is not on this page",
   "disabled": "Disabled",
   "enable_rule": "Enable rule {name}",
   "updated": "Rule status updated",
@@ -27,7 +25,6 @@
   "process_multi": "{name} ×{count}",
   "search_process": "Search process names",
   "no_matching_process": "No matching process names.",
-  "no_matches_title": "No matching rules",
   "no_matches_hint": "Adjust the filter or search, or create a new routing rule.",
   "reorder_message": "Rule order updated",
   "change_ellipsis": "Change…",
@@ -40,7 +37,6 @@
   "search_all": "Search names, domains, processes, ports…",
   "move_top": "Move to the front",
   "move_bottom": "Move to the end",
-  "rule_count_range": "Showing {first}–{last} ·",
   "priority_badge": "P{priority}",
   "shadowed_badge": "Shadowed #{pos}",
   "proc_modal_title": "Select Applications (Frozen Snapshot)",
@@ -66,7 +62,7 @@
   "empty_hero_new": "New rule",
   "empty_hero_import": "Import / manage config",
   "empty_hero_clear_filter": "Reset filters",
-  "page_size_default": "Default",
-  "page_size_all": "All",
-  "drag_order_hint": "Drag ⋮⋮ on the left to reorder priority (top matches first)"
+  "drag_order_hint": "Drag ⋮⋮ on the left to reorder priority (top matches first)",
+  "filter_summary": "List filter · {label} · {count}",
+  "original_not_in_filter": "Original rule is hidden by this filter"
 }

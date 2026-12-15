@@ -5,7 +5,5 @@
   "confirm_delete": "削除を確認",
   "confirm_delete_rule": "ルール「{name}」を削除しますか？",
   "edit_rule": "ルール {name} を編集",
-  "clone_rule": "ルール {name} を複製",
-  "remove_rule": "ルール {name} を削除",
   "deleted": "ルールを削除しました"
 }

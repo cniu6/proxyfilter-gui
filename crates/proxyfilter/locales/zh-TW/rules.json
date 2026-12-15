@@ -9,8 +9,6 @@
   "resume": "繼續編輯",
   "hide_preview": "收起試算",
   "show_preview": "規則試算",
-  "filter_summary": "列表篩選 · {label} · {count} 條 · 第 {page} / {pages} 頁",
-  "original_not_page": "原規則不在本頁",
   "disabled": "已停用",
   "enable_rule": "啟用規則 {name}",
   "updated": "已更新規則狀態",
@@ -27,7 +25,6 @@
   "process_multi": "{name} ×{count}",
   "search_process": "搜索進程名",
   "no_matching_process": "沒有匹配的進程名。",
-  "no_matches_title": "沒有匹配的規則",
   "no_matches_hint": "調整篩選或搜索條件，或新建一條分流規則。",
   "reorder_message": "規則順序已更新",
   "change_ellipsis": "更改…",
@@ -40,7 +37,6 @@
   "search_all": "搜索名稱、域名、進程、連接埠…",
   "move_top": "移到最前",
   "move_bottom": "移到最後",
-  "rule_count_range": "顯示 {first}–{last} ·",
   "priority_badge": "權重 {priority}",
   "shadowed_badge": "被 #{pos} 遮蔽",
   "proc_modal_title": "選擇應用程式（一次性靜態快照）",
@@ -66,7 +62,7 @@
   "empty_hero_new": "新建第一條規則",
   "empty_hero_import": "匯入 / 管理設定",
   "empty_hero_clear_filter": "清空篩選",
-  "page_size_default": "預設",
-  "page_size_all": "全部",
-  "drag_order_hint": "按住左側 ⋮⋮ 拖曳即可調整順序，越靠上優先權越高"
+  "drag_order_hint": "按住左側 ⋮⋮ 拖曳即可調整順序，越靠上優先權越高",
+  "filter_summary": "列表篩選 · {label} · {count} 條",
+  "original_not_in_filter": "原規則不在目前篩選中"
 }

@@ -1,17 +1,15 @@
-//! One renderer per `RuleStyle`; rows and operations are shared so a new
-//! style only needs to lay out the same `RuleRow` data differently.
+//! The rules list: one dense, virtual table (`table.rs`) plus the shared
+//! drag grip, drag payload, enable switch and the editor's side panel.
 use crate::i18n::rules::list as tr;
-mod cards;
-mod classic;
-mod columns;
-mod compact;
-mod compact_columns;
-mod flow;
+use crate::ui::tokens::{BODY, CAPTION};
+mod table;
 
-use super::{model, rows::RuleRow, RuleStyle};
+pub(super) use table::{render, visible};
+
+use super::{model, rows::RuleRow};
 use crate::ui::{
     components::{card, hint},
-    tokens::ROW_RADIUS,
+    tokens::{self, ROW_RADIUS},
     ProxyFilterApp,
 };
 use gpui_kit::component::{h_flex, switch::Switch, theme::ActiveTheme, v_flex, Sizable, StyledExt};
@@ -62,7 +60,7 @@ impl Render for DraggedRuleView {
             .border_1()
             .border_color(theme.primary)
             .shadow_md()
-            .text_xs()
+            .text_size(CAPTION)
             .font_semibold()
             .text_color(theme.foreground)
             .child(drag_grip(cx))
@@ -99,15 +97,6 @@ pub(super) fn attach_rule_drag(
     }))
 }
 
-pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
-    match app.rule_screen.style {
-        RuleStyle::Classic => classic::render(app, rows, cx),
-        RuleStyle::Cards => cards::render(app, rows, cx),
-        RuleStyle::Compact => compact::render(app, rows, cx),
-        RuleStyle::Flow => flow::render(app, rows, cx),
-    }
-}
-
 /// Read-only saved-rules panel shown beside the editor on wide windows.
 pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div {
     let selected = app.rule.as_ref().and_then(|draft| draft.original_id());
@@ -139,42 +128,44 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
         .child(hint(page.summary(app.rule_filter, selected), cx).mb_1())
         .children(page.rules.iter().map(|rule| {
             let active = selected == Some(rule.id.as_str());
-            v_flex()
+            let action = model::action_with_groups(&rule.action, &nodes, &groups);
+            h_flex()
+                .h(tokens::TABLE_ROW_H)
                 .rounded(ROW_RADIUS)
                 .px_2()
-                .py_1()
-                .gap_1()
+                .gap_2()
+                .items_center()
+                .text_size(tokens::TABLE_TEXT)
+                .when(!rule.enabled, |row| row.opacity(0.55))
                 .when(active, |row| {
-                    row.bg(cx.theme().sidebar_accent)
-                        .text_color(cx.theme().sidebar_accent_foreground)
+                    row.bg(cx.theme().primary.opacity(0.12))
+                        .text_color(cx.theme().foreground)
                 })
                 .child(
                     div()
-                        .text_sm()
-                        .font_medium()
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .child(match positions.get(rule.id.as_str()) {
-                            Some(position) => format!("#{}  {}", position, rule.name),
-                            None => rule.name.clone(),
-                        }),
-                )
-                .child(
-                    hint(
-                        tr::enabled_state_action(
-                            if rule.enabled {
-                                tr::enabled()
-                            } else {
-                                tr::disabled()
-                            },
-                            model::action_with_groups(&rule.action, &nodes, &groups),
+                        .w(px(26.))
+                        .flex_shrink_0()
+                        .text_size(tokens::CAPTION)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            positions
+                                .get(rule.id.as_str())
+                                .map_or_else(String::new, |p| p.to_string()),
                         ),
-                        cx,
-                    )
-                    .truncate()
-                    .when(active, |text| {
-                        text.text_color(cx.theme().sidebar_accent_foreground)
-                    }),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(rule.name.clone()))
+                .child(
+                    div()
+                        .max_w(px(120.))
+                        .flex_shrink_0()
+                        .truncate()
+                        .text_size(tokens::CAPTION)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if rule.enabled {
+                            action
+                        } else {
+                            tr::disabled().to_string()
+                        }),
                 )
         }))
         .child(
@@ -188,11 +179,13 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
                 .py_1()
                 .gap_0p5()
                 .bg(cx.theme().muted.opacity(0.28))
-                .child(div().text_sm().font_medium().truncate().child(format!(
-                    "{} · {}",
-                    tr::default(),
-                    tr::default_rule_title()
-                )))
+                .child(
+                    div()
+                        .text_size(BODY)
+                        .font_medium()
+                        .truncate()
+                        .child(format!("{} · {}", tr::default(), tr::default_rule_title())),
+                )
                 .child(hint(default_action_text, cx).truncate()),
         )
 }
@@ -206,13 +199,8 @@ pub(super) fn shielded(child: impl IntoElement) -> Div {
         .child(child)
 }
 
-/// Enable switch shared by every list style; wrapped in `shielded` so
-/// toggling never selects the row.
-pub(super) fn enable_control(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
-    enable_switch(row, false, cx)
-}
-
-/// XSmall variant for the 28px compact rows.
+/// Enable switch for the dense table rows; wrapped by the caller in
+/// `shielded` so toggling never selects the row.
 pub(super) fn enable_control_small(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
     enable_switch(row, true, cx)
 }

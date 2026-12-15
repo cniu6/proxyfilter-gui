@@ -10,6 +10,7 @@ use self::nodes::{form_ref, Side};
 use super::chips::annotate;
 use super::plan;
 use crate::i18n::rules::editor as tr;
+use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::{
     components::{hint, section_header},
     fields::choice,
@@ -145,7 +146,7 @@ fn conflict_bar(cx: &Context<ProxyFilterApp>) -> Div {
         .child(IconName::CircleAlert)
         .child(
             div()
-                .text_xs()
+                .text_size(CAPTION)
                 .text_color(cx.theme().warning)
                 .child(tr::split_nic_warning()),
         )
@@ -230,7 +231,7 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
                 .gap_0p5()
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(BODY)
                         .font_semibold()
                         .child(tr::udp_strategy_title()),
                 )
@@ -302,7 +303,7 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_xs()
+                        .text_size(CAPTION)
                         .text_color(theme.warning)
                         .child(tr::udp_no_cap_warn()),
                 ),

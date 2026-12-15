@@ -1,0 +1,320 @@
+//! The overview's visual routing topology: a Sankey of this session's flows,
+//! applications → route (node, group, NIC, direct, bypass, block) → internet;
+//! blocked flows stop at their route.
+//! Ribbons split each node by bytes and take the route's colour, with the
+//! heavy paths drawn stronger. Nodes are ordinary
+//! elements (icons, text, tooltips); only the ribbons are painted.
+mod graph;
+
+use super::tr;
+use super::usage::app_label;
+use crate::format::format_bytes;
+use crate::ui::app_icons;
+use crate::ui::components::{card, hint, section_header};
+use crate::ui::palette;
+use crate::ui::tokens::{CAPTION, SUBCARD_RADIUS, TABLE_TEXT};
+use crate::ui::ProxyFilterApp;
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip, Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use graph::{Band, FlowIn, Kind, Node};
+use proxyfilter_core::RouteFlowSummary;
+
+const ROW: f32 = 30.;
+const GAP: f32 = 10.;
+/// How far inside a node a ribbon starts and ends.
+const INSET: f32 = 5.;
+const MIN_RIBBON: f32 = 1.5;
+const APP_W: f32 = 196.;
+const ROUTE_W: f32 = 232.;
+const SINK_W: f32 = 150.;
+
+pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
+    let flows = inputs(app, &app.snapshot.route_flows);
+    let header = |summary: Option<AnyElement>| {
+        section_header(tr::topology_title(), tr::topology_subtitle(), summary, cx)
+    };
+    if flows.is_empty() {
+        return card(cx).gap_2().child(header(None)).child(empty(cx));
+    }
+    let g = graph::build(
+        &flows,
+        tr::other_apps(),
+        tr::topology_other_routes(),
+        tr::topology_internet(),
+    );
+    let count = g.apps.len().max(g.routes.len()).max(3);
+    let height = count as f32 * ROW + (count - 1) as f32 * GAP;
+    let slots = |nodes: &[Node]| graph::rows(nodes.len(), height, ROW, GAP);
+    let (apps, routes, sinks) = (slots(&g.apps), slots(&g.routes), slots(&g.sinks));
+    let ends = |s: &[(f32, f32)]| graph::inset(s, INSET);
+    let left = graph::bands(
+        &g.left,
+        (&g.apps, &ends(&apps)),
+        (&g.routes, &ends(&routes)),
+    );
+    let right = graph::bands(
+        &g.right,
+        (&g.routes, &ends(&routes)),
+        (&g.sinks, &ends(&sinks)),
+    );
+    // Colour follows the route; strength follows the link's share of all
+    // traffic, so the heavy paths stand out while every path stays visible.
+    let total: f64 = g.apps.iter().map(|n| n.value).sum();
+    let paint = |kind: Kind, value: f64| {
+        let share = if total > 0. {
+            (value / total) as f32
+        } else {
+            0.
+        };
+        color(kind, cx).opacity(0.16 + 0.42 * share.sqrt())
+    };
+    let left_colors: Vec<Hsla> = g
+        .left
+        .iter()
+        .map(|l| paint(g.routes[l.to].kind, l.value))
+        .collect();
+    let right_colors: Vec<Hsla> = g
+        .right
+        .iter()
+        .map(|l| paint(g.routes[l.from].kind, l.value))
+        .collect();
+    let summary = div()
+        .text_size(CAPTION)
+        .text_color(cx.theme().muted_foreground)
+        .child(tr::topology_summary(
+            g.apps.len(),
+            g.routes.len(),
+            format_bytes(g.bytes),
+        ))
+        .into_any_element();
+    card(cx).gap_3().child(header(Some(summary))).child(
+        h_flex()
+            .w_full()
+            .h(px(height))
+            .items_start()
+            .child(column("topo-app", &g.apps, &apps, APP_W, cx))
+            .child(ribbons(left, left_colors, height, 1.2))
+            .child(column("topo-route", &g.routes, &routes, ROUTE_W, cx))
+            .child(ribbons(right, right_colors, height, 0.8))
+            .child(column("topo-sink", &g.sinks, &sinks, SINK_W, cx)),
+    )
+}
+
+/// Label every flow the way the rest of the overview does.
+fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
+    let cfg = app.core.config.read();
+    let name_of = |id: &str| -> String {
+        cfg.proxy_groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone())
+            .or_else(|| {
+                cfg.proxies
+                    .iter()
+                    .find(|n| n.id == id)
+                    .map(|n| n.name.clone())
+            })
+            .unwrap_or_else(|| id.to_owned())
+    };
+    flows
+        .iter()
+        .map(|flow| {
+            app_icons::warm_name_index(&flow.process_name, &flow.process_path);
+            let (route, label) = match flow.route_kind.as_str() {
+                "proxy" => (Kind::Proxy, name_of(&flow.route_target)),
+                "direct_nic" => (Kind::Nic, tr::topology_route_nic(&flow.route_target)),
+                "bypass" => (Kind::Bypass, tr::topology_route_bypass().to_owned()),
+                "block" => (Kind::Block, tr::topology_route_block().to_owned()),
+                _ => (Kind::Direct, tr::topology_route_direct().to_owned()),
+            };
+            FlowIn {
+                app_key: format!("{}\u{0}{}", flow.process_name, flow.process_path),
+                app_label: app_label(&flow.process_name, &flow.process_path).to_owned(),
+                app_icon: (flow.process_path.clone(), flow.process_name.clone()),
+                route_key: format!("{}\u{0}{}", flow.route_kind, flow.route_target),
+                route_label: label,
+                route,
+                bytes: flow.up_bytes.saturating_add(flow.down_bytes),
+                conns: flow.total_conns,
+                active: flow.active_conns,
+            }
+        })
+        .collect()
+}
+
+fn color(kind: Kind, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match kind {
+        // The same two colours as the rate chart's legend above.
+        Kind::Proxy => theme.chart_1,
+        Kind::Direct => theme.chart_2,
+        Kind::Nic => theme.chart_3,
+        Kind::Bypass => theme.chart_4,
+        Kind::Block => theme.danger,
+        Kind::App | Kind::Internet => theme.muted_foreground,
+    }
+}
+
+/// What a node carried: bytes, or for the block, how many flows it stopped.
+fn volume(n: &Node) -> SharedString {
+    if n.kind == Kind::Block {
+        tr::topology_flows(n.conns).into()
+    } else {
+        format_bytes(n.bytes).into()
+    }
+}
+
+fn icon(kind: Kind) -> AssetIcon {
+    match kind {
+        Kind::Proxy => AssetIcon::Globe,
+        Kind::Direct => AssetIcon::Zap,
+        Kind::Nic => AssetIcon::EthernetPort,
+        Kind::Bypass => AssetIcon::ShieldCheck,
+        Kind::Block => AssetIcon::ShieldAlert,
+        Kind::App => AssetIcon::Layers,
+        Kind::Internet => AssetIcon::Globe,
+    }
+}
+
+/// One column of nodes, absolutely placed at their stacked slots.
+fn column(key: &'static str, nodes: &[Node], slots: &[(f32, f32)], width: f32, cx: &App) -> Div {
+    let theme = cx.theme();
+    let boxes = nodes
+        .iter()
+        .zip(slots)
+        .enumerate()
+        .map(|(i, (n, (top, h)))| {
+            let accent = color(n.kind, cx);
+            let tip = format!(
+                "{} · {} · {}",
+                n.label,
+                format_bytes(n.bytes),
+                tr::topology_flows(n.conns)
+            );
+            let lead = match (&n.icon, n.kind) {
+                (Some((path, name)), _) => {
+                    app_icons::app_icon(path, name, 15., cx).into_any_element()
+                }
+                (None, kind) => Icon::new(icon(kind))
+                    .with_size(px(13.))
+                    .text_color(if kind == Kind::App {
+                        theme.muted_foreground
+                    } else {
+                        accent
+                    })
+                    .into_any_element(),
+            };
+            h_flex()
+                .id((key, i))
+                .absolute()
+                .left_0()
+                .top(px(*top))
+                .w(px(width))
+                .h(px(*h))
+                .px_2()
+                .gap_1p5()
+                .items_center()
+                .overflow_hidden()
+                .rounded(SUBCARD_RADIUS)
+                .border_1()
+                .border_color(accent.opacity(0.38))
+                .bg(accent.opacity(if n.kind == Kind::App { 0.08 } else { 0.14 }))
+                .text_size(TABLE_TEXT)
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(div().flex_shrink_0().child(lead))
+                .child(div().flex_1().min_w_0().truncate().child(n.label.clone()))
+                .when(n.active > 0, |b| {
+                    b.child(
+                        div()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(theme.success)
+                            .flex_shrink_0(),
+                    )
+                })
+                .when(*h >= 22., |b| {
+                    b.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(CAPTION)
+                            .text_color(theme.muted_foreground)
+                            .child(volume(n)),
+                    )
+                })
+        });
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(width))
+        .h_full()
+        .children(boxes)
+}
+
+/// Painted ribbons between two columns; each is a filled band with cubic
+/// edges, so wide flows read as wide and crossings stay soft.
+fn ribbons(bands: Vec<Band>, colors: Vec<Hsla>, height: f32, grow: f32) -> Div {
+    div()
+        .h(px(height))
+        .flex_basis(px(0.))
+        .flex_grow(grow)
+        .flex_shrink(1.)
+        .min_w(px(28.))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let (x0, x1) = (bounds.left(), bounds.right());
+                    let mid = x0 + (x1 - x0) * 0.5;
+                    let y = |v: f32| bounds.top() + px(v);
+                    for band in &bands {
+                        // A path that carried no bytes yet (a block, a fresh
+                        // connection) still gets a hairline, so it stays visible.
+                        let band = band.thick(MIN_RIBBON);
+                        let mut path = PathBuilder::fill();
+                        path.move_to(point(x0, y(band.from.0)));
+                        path.cubic_bezier_to(
+                            point(x1, y(band.to.0)),
+                            point(mid, y(band.from.0)),
+                            point(mid, y(band.to.0)),
+                        );
+                        path.line_to(point(x1, y(band.to.1)));
+                        path.cubic_bezier_to(
+                            point(x0, y(band.from.1)),
+                            point(mid, y(band.to.1)),
+                            point(mid, y(band.from.1)),
+                        );
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, colors[band.link]);
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+fn empty(cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .rounded(SUBCARD_RADIUS)
+        .bg(palette::track(cx))
+        .border_1()
+        .border_color(theme.border)
+        .px_3()
+        .py_2p5()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap_2()
+        .child(
+            div()
+                .text_size(TABLE_TEXT)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.foreground)
+                .child(tr::topology_empty()),
+        )
+        .child(hint(tr::topology_empty_hint(), cx))
+}
