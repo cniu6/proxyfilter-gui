@@ -1,0 +1,12 @@
+{
+  "template": "Templates",
+  "template_menu_hint": "Create a rule from a common template (opens a draft, not saved automatically)",
+  "need_draft": "Save or discard the current edit first",
+  "dns_direct": "Direct DNS",
+  "dns_direct_hint": "Direct DNS · port 53",
+  "local_lan_direct": "Direct for local and LAN",
+  "proxy_core_direct": "Proxy core anti-loop direct",
+  "block_quic": "Block QUIC",
+  "block_quic_hint": "Block QUIC · UDP 443",
+  "anti_loop_direct": "Anti-loop · proxy core direct"
+}

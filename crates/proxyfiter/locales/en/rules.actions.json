@@ -1,0 +1,11 @@
+{
+  "edit": "Edit",
+  "clone": "Clone",
+  "remove": "Remove",
+  "confirm_delete": "Confirm delete",
+  "confirm_delete_rule": "Delete rule \"{name}\"?",
+  "edit_rule": "Edit rule {name}",
+  "clone_rule": "Clone rule {name}",
+  "remove_rule": "Remove rule {name}",
+  "deleted": "Rule deleted"
+}

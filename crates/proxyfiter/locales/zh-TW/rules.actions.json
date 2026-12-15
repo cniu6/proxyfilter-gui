@@ -1,0 +1,11 @@
+{
+  "edit": "編輯",
+  "clone": "克隆",
+  "remove": "移除",
+  "confirm_delete": "確認刪除",
+  "confirm_delete_rule": "確認刪除規則「{name}」？",
+  "edit_rule": "編輯規則 {name}",
+  "clone_rule": "克隆規則 {name}",
+  "remove_rule": "移除規則 {name}",
+  "deleted": "規則已刪除"
+}

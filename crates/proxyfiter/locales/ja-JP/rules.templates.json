@@ -1,0 +1,12 @@
+{
+  "template": "テンプレート",
+  "template_menu_hint": "よく使われるテンプレートからルールを作成します（下書きが開き、自動保存はされません）",
+  "need_draft": "先に現在の編集内容を保存または破棄してください",
+  "dns_direct": "DNS 直接接続",
+  "dns_direct_hint": "DNS 直接接続 · ポート 53",
+  "local_lan_direct": "ローカルおよび LAN を直接接続",
+  "proxy_core_direct": "プロキシコアのループ防止（直接接続）",
+  "block_quic": "QUIC をブロック",
+  "block_quic_hint": "QUIC をブロック · UDP 443",
+  "anti_loop_direct": "ループ防止 · プロキシコア直接接続"
+}

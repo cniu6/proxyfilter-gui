@@ -1,51 +1,85 @@
 //! The app owns one display language, shared by the CLI, all windows and workers.
-//! Keep data and protocol identifiers out of catalogs. Translate only on display.
-use proxyfiter_core::Language;
-#[cfg(not(test))]
-use std::sync::atomic::{AtomicBool, Ordering};
+//! Translations live in `crates/proxyfiter/locales/<tag>/*.json` plus optional
+//! external JSON packs on disk, with `en` guaranteed as final fallback.
+mod external;
 
-/// The language in use, distinct from the stored choice to follow the system.
+use proxyfiter_core::Language;
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::path::Path;
+#[cfg(not(test))]
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
+
+#[cfg(feature = "desktop")]
+pub(crate) use external::{custom_packs, reload as reload_external};
+
+/// Built-in embedded language pack selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub(crate) enum Locale {
-    En,
-    Zh,
+    En = 0,
+    Zh = 1,
+    ZhTw = 2,
+    Ja = 3,
 }
 
 impl Locale {
+    pub(crate) const ALL: [Self; 4] = [Self::En, Self::Zh, Self::ZhTw, Self::Ja];
+
+    pub(crate) fn from_tag(tag: &str) -> Option<Self> {
+        let mut parts = tag.trim().split(['-', '_', '.', '@']);
+        let language = parts.next()?.trim();
+        if language.eq_ignore_ascii_case("en") {
+            return Some(Self::En);
+        }
+        if language.eq_ignore_ascii_case("ja") {
+            return Some(Self::Ja);
+        }
+        if language.eq_ignore_ascii_case("zh") {
+            let subtags: Vec<_> = parts.take_while(|p| p.len() > 1).collect();
+            for part in &subtags {
+                if part.eq_ignore_ascii_case("Hant") || part.eq_ignore_ascii_case("CHT") {
+                    return Some(Self::ZhTw);
+                }
+                if part.eq_ignore_ascii_case("Hans") || part.eq_ignore_ascii_case("CHS") {
+                    return Some(Self::Zh);
+                }
+            }
+            if subtags.iter().any(|part| {
+                part.eq_ignore_ascii_case("TW")
+                    || part.eq_ignore_ascii_case("HK")
+                    || part.eq_ignore_ascii_case("MO")
+            }) {
+                return Some(Self::ZhTw);
+            }
+            return Some(Self::Zh);
+        }
+        None
+    }
+
     fn resolve(preference: Language, system: Option<&str>) -> Self {
         match preference {
             Language::En => Self::En,
             Language::Zh => Self::Zh,
-            Language::System => {
-                // Use the first UI language, not the region or keyboard layout. A
-                // Chinese UI uses our simplified catalog even on zh-Hant systems.
-                let language = system
-                    .unwrap_or_default()
-                    .trim()
-                    .split(['-', '_', '.', '@'])
-                    .next()
-                    .unwrap_or_default();
-                if language.eq_ignore_ascii_case("zh") {
-                    Self::Zh
-                } else {
-                    Self::En
-                }
-            }
+            Language::ZhTw => Self::ZhTw,
+            Language::Ja => Self::Ja,
+            Language::System => system.and_then(Self::from_tag).unwrap_or(Self::En),
         }
     }
 
-    #[cfg(any(feature = "desktop", test))]
     pub(crate) fn tag(self) -> &'static str {
         match self {
             Self::En => "en",
             Self::Zh => "zh-CN",
+            Self::ZhTw => "zh-TW",
+            Self::Ja => "ja-JP",
         }
     }
 }
 
-// One bit is enough for two catalogs; no locks, files or OS lookups on repaint.
 #[cfg(not(test))]
-static CHINESE: AtomicBool = AtomicBool::new(false);
+static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::En as u8);
 
 #[cfg(test)]
 thread_local! {
@@ -58,15 +92,17 @@ pub(crate) fn current() -> Locale {
     #[cfg(test)]
     return TEST_LOCALE.get();
     #[cfg(not(test))]
-    if CHINESE.load(Ordering::Relaxed) {
-        Locale::Zh
-    } else {
-        Locale::En
+    match ACTIVE_LOCALE.load(Ordering::Relaxed) {
+        1 => Locale::Zh,
+        2 => Locale::ZhTw,
+        3 => Locale::Ja,
+        _ => Locale::En,
     }
 }
 
 /// Called at startup and on the GPUI thread only after the preference was saved.
 pub(crate) fn activate(preference: Language) -> Locale {
+    external::clear_custom();
     let system = if preference == Language::System {
         sys_locale::get_locale()
     } else {
@@ -74,12 +110,24 @@ pub(crate) fn activate(preference: Language) -> Locale {
     };
     let locale = Locale::resolve(preference, system.as_deref());
     #[cfg(not(test))]
-    CHINESE.store(locale == Locale::Zh, Ordering::Relaxed);
+    ACTIVE_LOCALE.store(locale as u8, Ordering::Relaxed);
     #[cfg(test)]
     TEST_LOCALE.set(locale);
     #[cfg(all(feature = "desktop", not(test)))]
     gpui_kit::component::set_locale(locale.tag());
     locale
+}
+
+/// Activate an external runtime JSON pack (falls back key-by-key to `en`).
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub(crate) fn activate_custom(tag: &str, data_dir: Option<&Path>) -> bool {
+    external::reload(data_dir);
+    if !external::activate_custom(tag) {
+        return false;
+    }
+    #[cfg(all(feature = "desktop", not(test)))]
+    gpui_kit::component::set_locale("en");
+    true
 }
 
 #[cfg(test)]
@@ -94,37 +142,227 @@ pub(crate) fn with_locale<T>(locale: Locale, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// The key is a Rust function: both catalogs must exist, share the same arguments
-/// and compile. No key strings, runtime template parser or translation of user data.
+macro_rules! embed_locale_sections {
+    ($dir:literal) => {{
+        &[
+            (
+                "cli",
+                include_str!(concat!("../../locales/", $dir, "/cli.json")),
+            ),
+            (
+                "problem",
+                include_str!(concat!("../../locales/", $dir, "/problem.json")),
+            ),
+            (
+                "runtime",
+                include_str!(concat!("../../locales/", $dir, "/runtime.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "common",
+                include_str!(concat!("../../locales/", $dir, "/common.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "connections",
+                include_str!(concat!("../../locales/", $dir, "/connections.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "engines",
+                include_str!(concat!("../../locales/", $dir, "/engines.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "nodes",
+                include_str!(concat!("../../locales/", $dir, "/nodes.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "overview",
+                include_str!(concat!("../../locales/", $dir, "/overview.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "profiles",
+                include_str!(concat!("../../locales/", $dir, "/profiles.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "protection",
+                include_str!(concat!("../../locales/", $dir, "/protection.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rule_editor",
+                include_str!(concat!("../../locales/", $dir, "/rule_editor.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rules",
+                include_str!(concat!("../../locales/", $dir, "/rules.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rules.actions",
+                include_str!(concat!("../../locales/", $dir, "/rules.actions.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rules.bar",
+                include_str!(concat!("../../locales/", $dir, "/rules.bar.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rules.editor",
+                include_str!(concat!("../../locales/", $dir, "/rules.editor.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rules.list",
+                include_str!(concat!("../../locales/", $dir, "/rules.list.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rules.pickers",
+                include_str!(concat!("../../locales/", $dir, "/rules.pickers.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "rules.templates",
+                include_str!(concat!("../../locales/", $dir, "/rules.templates.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "settings",
+                include_str!(concat!("../../locales/", $dir, "/settings.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "shell",
+                include_str!(concat!("../../locales/", $dir, "/shell.json")),
+            ),
+        ]
+    }};
+}
+
+fn parse_embedded_sections(sections: &[(&str, &str)]) -> HashMap<String, &'static str> {
+    let mut out = HashMap::new();
+    for &(ns, raw) in sections {
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str(raw) else {
+            continue;
+        };
+        for (k, v) in map {
+            if let serde_json::Value::String(text) = v {
+                if !text.trim().is_empty() {
+                    let leaked: &'static str = Box::leak(text.into_boxed_str());
+                    out.insert(format!("{ns}.{k}"), leaked);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn embedded_catalog(locale: Locale) -> &'static HashMap<String, &'static str> {
+    static CACHE: [OnceLock<HashMap<String, &'static str>>; Locale::ALL.len()] =
+        [const { OnceLock::new() }; Locale::ALL.len()];
+    CACHE[locale as usize].get_or_init(|| {
+        let sections: &[(&str, &str)] = match locale {
+            Locale::En => embed_locale_sections!("en"),
+            Locale::Zh => embed_locale_sections!("zh-CN"),
+            Locale::ZhTw => embed_locale_sections!("zh-TW"),
+            Locale::Ja => embed_locale_sections!("ja-JP"),
+        };
+        parse_embedded_sections(sections)
+    })
+}
+
+pub(crate) fn lookup_in(locale: Locale, key: &'static str) -> &'static str {
+    #[cfg(not(test))]
+    if let Some(override_text) = external::lookup(locale.tag(), key) {
+        return override_text;
+    }
+    if let Some(&text) = embedded_catalog(locale).get(key) {
+        return text;
+    }
+    if locale != Locale::En {
+        if let Some(&fallback) = embedded_catalog(Locale::En).get(key) {
+            return fallback;
+        }
+    }
+    key
+}
+
+#[inline]
+pub(crate) fn lookup(key: &'static str) -> &'static str {
+    lookup_in(current(), key)
+}
+
+pub(crate) fn render(template: &str, args: &[(&str, &dyn Display)]) -> String {
+    let mut out = String::with_capacity(template.len() + 16);
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start + 1..];
+        let matched = tail.find('}').and_then(|end| {
+            args.iter()
+                .find(|(name, _)| *name == &tail[..end])
+                .map(|(_, val)| (*val, end))
+        });
+        match matched {
+            Some((value, end)) => {
+                out.push_str(&value.to_string());
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[inline]
+pub(crate) fn format_lookup(key: &'static str, args: &[(&str, &dyn Display)]) -> String {
+    render(lookup(key), args)
+}
+
+/// Typed key declarations resolved from embedded/external JSON catalogs.
 macro_rules! catalog {
-    ($($(#[$meta:meta])* $key:ident $(($($arg:ident),+ $(,)?))? = $en:literal, $zh:literal;)+) => {
+    (namespace = $ns:literal; $($(#[$meta:meta])* $key:ident $(($($arg:ident),+ $(,)?))?;)+) => {
         $(
-            $crate::i18n::catalog!(@entry $(#[$meta])* $key $(($($arg),+))? = $en, $zh);
+            $crate::i18n::catalog!(@entry $ns, $(#[$meta])* $key $(($($arg),+))?);
         )+
         #[cfg(test)]
         #[test]
         fn catalog_pairs_are_complete() {
             $(
-                $crate::i18n::tests::check_pair(module_path!(), stringify!($key), $en, $zh);
+                $(#[$meta])*
+                $crate::i18n::tests::check_json_key(
+                    concat!($ns, ".", stringify!($key)),
+                    &[$($(stringify!($arg)),+)?],
+                );
             )+
         }
     };
-    (@entry $(#[$meta:meta])* $key:ident = $en:literal, $zh:literal) => {
+    (@entry $ns:literal, $(#[$meta:meta])* $key:ident) => {
         $(#[$meta])*
+        #[allow(dead_code)]
         pub(crate) fn $key() -> &'static str {
-            match $crate::i18n::current() {
-                $crate::i18n::Locale::Zh if !$zh.is_empty() => $zh,
-                _ => $en,
-            }
+            $crate::i18n::lookup(concat!($ns, ".", stringify!($key)))
         }
     };
-    (@entry $(#[$meta:meta])* $key:ident($($arg:ident),+) = $en:literal, $zh:literal) => {
+    (@entry $ns:literal, $(#[$meta:meta])* $key:ident($($arg:ident),+)) => {
         $(#[$meta])*
+        #[allow(dead_code)]
         pub(crate) fn $key($($arg: impl ::std::fmt::Display),+) -> String {
-            match $crate::i18n::current() {
-                $crate::i18n::Locale::Zh if !$zh.is_empty() => format!($zh, $($arg = $arg),+),
-                _ => format!($en, $($arg = $arg),+),
-            }
+            $crate::i18n::format_lookup(
+                concat!($ns, ".", stringify!($key)),
+                &[$((stringify!($arg), &$arg as &dyn ::std::fmt::Display)),+],
+            )
         }
     };
 }

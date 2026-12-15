@@ -54,6 +54,8 @@ fn preference_wire_values_and_atomic_backup_round_trip() {
         (Language::System, "system", 14),
         (Language::En, "en", 1),
         (Language::Zh, "zh-CN", 90),
+        (Language::ZhTw, "zh-TW", 30),
+        (Language::Ja, "ja-JP", 7),
     ] {
         let prefs = Preferences {
             language,

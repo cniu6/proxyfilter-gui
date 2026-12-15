@@ -15,10 +15,14 @@ pub enum Language {
     #[default]
     #[serde(rename = "system")]
     System,
-    #[serde(rename = "en")]
+    #[serde(rename = "en", alias = "en-US")]
     En,
-    #[serde(rename = "zh-CN")]
+    #[serde(rename = "zh-CN", alias = "zh-Hans")]
     Zh,
+    #[serde(rename = "zh-TW", alias = "zh-Hant")]
+    ZhTw,
+    #[serde(rename = "ja-JP", alias = "ja")]
+    Ja,
 }
 
 /// Device-local UI and diagnostic preferences, independent of the active profile.
