@@ -1,12 +1,12 @@
 # 防护开关与 DNS 循环排查
 
-[文档索引](INDEX.md) · [分流规则](ENGINES_AND_ROUTING.md) · [配置字段](../crates/proxyfiter-core/src/protection.rs)
+[文档索引](INDEX.md) · [分流规则](ENGINES_AND_ROUTING.md) · [配置字段](../crates/proxyfilter-core/src/protection.rs)
 
 **作用范围仅限客户端明确送到 Mixed 的请求。** 默认 Mixed 与手动 PAC 模式共用转发检查。本机系统解析、其他代理程序自行发出的查询和应用直连流量可能不经过这里。程序不读取加密 DNS 内容，不接管网卡，不承诺消除所有循环或泄漏。
 
 ## 如何识别循环
 
-[LoopGuard](../crates/proxyfiter-engine/src/loop_guard.rs)将端点自连、重复 TCP 目标和重复 DNS 问题分别判断。下列为拒绝原因标识及处理方向。
+[LoopGuard](../crates/proxyfilter-engine/src/loop_guard.rs)将端点自连、重复 TCP 目标和重复 DNS 问题分别判断。下列为拒绝原因标识及处理方向。
 
 | 现象或原因 | 触发条件 | 排查建议 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@
 1. 画出真实路径。例如，应用 → Mixed → 本机 Xray 或 Mihomo → 目标。先检查两处监听端口不同，再核实上游的出口和解析器是否又指回 Mixed。当开启 **自动绕过本机代理内核**（`auto_exempt_proxy_cores = true`）与 **防止系统 DNS 客户端回环**（`prevent_dnscache_loop = true`）时，Mixed 在经由本机回环内核对端归属明确识别为下游代理内核（`clash.exe`、`mihomo.exe`、`flclash.exe`、`v2rayn.exe`、`xray.exe`、`sing-box.exe`、`clash-verge.exe`、`clash-nyanpasu.exe` 等）或 Windows DNS 客户端 `svchost.exe:53` 时，会在评估用户规则前自动直连放行（记为 `RuleSource::LoopGuard` 并写入纯内存实时日志），防止代理循环与内置 DNS 死循环；对独立拦截后端的未认证标识仍不自动赋予直连例外（`LoopGuard::inspect_flow` 保持严格校验）。
 2. 区分域名交给代理解析和真正传入 53 端口的 DNS 请求。直连域名和上游主机名可能使用系统解析。经代理传递目标域名时，远端 DNS 行为取决于上游配置。
 3. Mixed 检查发往 **目标端口 53** 的请求。TCP 按长度前缀读取完整查询，再决定是否转发该帧。UDP 按数据报检查。`block_non_a_aaaa_dns_over_proxy` 默认开启，仅对经代理的查询允许 A 和 AAAA。关闭此过滤后，独立的循环检测仍可拒绝重复或不合规问题。
-4. 结合诊断计数与应用实际重试记录复核。DoH、DoT、非标准端口及上游内部查询不在上述检查范围内。[FakeIP 地址池](../crates/proxyfiter-core/src/dns.rs)、引导解析及 DNS 模式字段不提供系统级 DNS 服务。
+4. 结合诊断计数与应用实际重试记录复核。DoH、DoT、非标准端口及上游内部查询不在上述检查范围内。[FakeIP 地址池](../crates/proxyfilter-core/src/dns.rs)、引导解析及 DNS 模式字段不提供系统级 DNS 服务。
 
 ## UDP 与 IPv6
 
@@ -45,5 +45,5 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 ## 只读与预留
 
 - `handle_direct_connections` 控制直连记录和应用归因。关闭后仍计入匿名总量。既有记录不会因此消失。
-- [平台接口](../crates/proxyfiter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
+- [平台接口](../crates/proxyfilter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
 - 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密或携带节点凭据的配置；FakeIP 虚拟池与透明驱动接管尚未启用，`auto_exempt_proxy_cores` 与 `prevent_dnscache_loop` 已在 Mixed 接入层生效。

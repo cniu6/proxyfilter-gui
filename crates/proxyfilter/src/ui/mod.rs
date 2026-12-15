@@ -1,0 +1,1022 @@
+//! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
+mod accent;
+pub(crate) mod app_icons;
+pub(crate) mod appearance;
+pub(crate) mod assets;
+mod components;
+mod controls;
+mod fields;
+mod gate;
+mod lifecycle;
+mod node_draft;
+mod palette;
+pub(crate) mod prefs;
+mod profiles_cache;
+mod rule_draft;
+mod shell;
+mod snapshot;
+mod theme_tokens;
+mod tokens;
+mod typography;
+mod views;
+mod welcome;
+mod widgets;
+
+use crate::core::{AppCommand, CommandState, UnifiedCore};
+use crate::{
+    i18n::{common, connections as conn_tr, settings as settings_tr},
+    problem::Problem,
+};
+use fields::Field;
+use gate::{Frame, Gate};
+use gpui_kit::component::{input::InputEvent, theme::ActiveTheme};
+use gpui_kit::*;
+use node_draft::{GroupDraft, NodeDraft};
+use proxyfilter_core::{
+    AppConfig, EngineMode, MemLogCategory, MemLogLevel, NetworkInterfaceInfo, TelemetrySnapshot,
+};
+use proxyfilter_engine::EngineDescriptor;
+use rule_draft::RuleDraft;
+use shell::NavTab;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+use views::rules::TestFlow;
+
+static ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn animations_enabled() -> bool {
+    ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn sync_animations(enabled: bool) {
+    ANIMATIONS_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum SettingsTab {
+    #[default]
+    General,
+    Logs,
+    About,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProtoFilter {
+    All,
+    Tcp,
+    Udp,
+    Quic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RuleFilter {
+    All,
+    Proxy,
+    Direct,
+    DirectNic,
+    Block,
+    Disabled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProxyKindFilter {
+    All,
+    Groups,
+    Nodes,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Confirm {
+    DeleteNode(String),
+    DeleteGroup(String),
+    DeleteRule(String),
+    DeleteProfile(String),
+    DiscardRule,
+    Stop,
+    Engine(views::engines::Review),
+}
+
+pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
+    prefs::UiPrefs::load(&core.data_dir)
+}
+
+fn mode_label(mode: EngineMode) -> &'static str {
+    if mode == EngineMode::SystemProxyPac {
+        common::manual_pac()
+    } else {
+        mode.short_name()
+    }
+}
+
+/// Distance from the click to the farthest viewport corner.
+fn ripple_radius(origin: Point<Pixels>, size: Size<Pixels>) -> f32 {
+    let x = f32::from(origin.x).clamp(0., f32::from(size.width));
+    let y = f32::from(origin.y).clamp(0., f32::from(size.height));
+    let width = f32::from(size.width);
+    let height = f32::from(size.height);
+    let dx = x.max(width - x);
+    let dy = y.max(height - y);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// One in-flight theme change. The interface already shows the new theme; the
+/// snapshot of the old look covers everything outside a circle that grows from
+/// the click point, so the circle edge is the only place the two themes meet.
+struct Ripple {
+    epoch: u64,
+    origin: Point<Pixels>,
+    max_radius: f32,
+    snapshot: Arc<RenderImage>,
+}
+
+/// Window-local drafts survive sampling, resizing, navigation and failed saves.
+pub struct ProxyFilterApp {
+    core: Arc<UnifiedCore>,
+    gate: Gate,
+    active_tab: NavTab,
+    page_epoch: u64,
+    page_direction: f32,
+    nav_bounds: std::rc::Rc<std::cell::RefCell<shell::NavBounds>>,
+    page_scrolls: shell::PageScrolls,
+    compact: bool,
+    snapshot: TelemetrySnapshot,
+    interfaces: Option<Vec<NetworkInterfaceInfo>>,
+    descriptors: Vec<EngineDescriptor>,
+    proto_filter: ProtoFilter,
+    conn_style: views::connections::ConnectionStyle,
+    conn_state_filter: views::connections::ConnStateFilter,
+    conn_sort: views::connections::ConnSort,
+    conn_sort_desc: bool,
+    conn_paused: bool,
+    conn_frozen: Option<TelemetrySnapshot>,
+    conn_search: Field,
+    #[allow(dead_code)]
+    conn_search_sub: Subscription,
+    conn_copied_id: Option<u64>,
+    proxy_filter: ProxyKindFilter,
+    rule_filter: RuleFilter,
+    rule_screen: views::rules::Screen,
+    profiles_cache: profiles_cache::ProfilesCache,
+    profile_form: Option<views::profiles::ProfileForm>,
+    profile_modal: Option<views::profiles::ProfileModalState>,
+    profile_order: Vec<String>,
+    proc_modal: Option<views::rules::proc_modal::ProcModalState>,
+    profile_name: Field,
+    rule_page: usize,
+    node_page: usize,
+    rule: Option<RuleDraft>,
+    node: Option<NodeDraft>,
+    group: Option<GroupDraft>,
+    tester: TestFlow,
+    listener: Field,
+    listener_failure: Option<Problem>,
+    confirm: Option<Confirm>,
+    status_banner: SharedString,
+    failed: bool,
+    preferences_pending: bool,
+    clear_pending: bool,
+    profiles_pending: bool,
+    interfaces_pending: bool,
+    interfaces_epoch: u64,
+    clear_logs_confirmed: bool,
+    theme: prefs::ThemeChoice,
+    backdrop: prefs::BackdropChoice,
+    animations: bool,
+    close_to_tray: bool,
+    always_on_top: bool,
+    ui_scale: u16,
+    ripple_epoch: u64,
+    ripple: Option<Ripple>,
+    onboarded: bool,
+    trim_memory: bool,
+    /// Last read of the sign-in entry and Windows service; refreshed when Settings opens.
+    autostart: bool,
+    service_state: crate::service::ServiceState,
+    service_pending: bool,
+    elevated: bool,
+    hidden_in_tray: bool,
+    exiting: bool,
+    custom_locale: Option<String>,
+    crash_log_count: usize,
+    pending_crash_scan: bool,
+    settings_tab: SettingsTab,
+    about_notice: Option<views::settings::AboutNotice>,
+    mem_log_search: Field,
+    #[allow(dead_code)]
+    mem_log_search_sub: Subscription,
+    mem_log_category: Option<MemLogCategory>,
+    last_tray_status: Option<crate::tray::TrayStatus>,
+    tray: Option<crate::tray::TrayHandle>,
+    _appearance_observer: Option<Subscription>,
+    _activation_observer: Option<Subscription>,
+}
+
+impl ProxyFilterApp {
+    /// Build the persistent input entities on the window's foreground thread.
+    pub fn new(core: Arc<UnifiedCore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        palette::apply(cx);
+        crate::i18n::reload_external(Some(&core.data_dir));
+        let ui_prefs = prefs::UiPrefs::load(&core.data_dir);
+        let custom_locale = if !ui_prefs.custom_locale.is_empty()
+            && crate::i18n::activate_custom(&ui_prefs.custom_locale, Some(&core.data_dir))
+        {
+            Some(ui_prefs.custom_locale.clone())
+        } else {
+            None
+        };
+        let appearance_observer = {
+            let weak = cx.entity().downgrade();
+            Some(window.observe_window_appearance(move |window, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    if app.theme != prefs::ThemeChoice::System {
+                        return;
+                    }
+                    app.ripple_epoch = app.ripple_epoch.wrapping_add(1);
+                    app.end_ripple(window);
+                    let dark = appearance::follow_system(window, cx);
+                    appearance::frame(window, dark);
+                    cx.notify();
+                });
+            }))
+        };
+        let addr = core.config.read().mixed_listen_addr.clone();
+        // Reclaim working-set memory shortly after losing focus, and wake stats
+        // immediately when returning from background or minimization.
+        let activation_observer = Some(cx.observe_window_activation(window, |app, window, cx| {
+            if window.is_window_active() {
+                app.hidden_in_tray = false;
+                if app.busy().is_none() {
+                    app.snapshot = app.core.telemetry.snapshot(64);
+                }
+                cx.notify();
+            } else {
+                app.schedule_trim(Duration::from_secs(4), cx);
+            }
+        }));
+        let app_entity = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let Some(entity) = app_entity.upgrade() else {
+                return true;
+            };
+            entity.update(cx, |app, cx| {
+                if app.close_to_tray && !app.exiting && app.tray.is_some() {
+                    app.enter_tray(window, cx);
+                    false
+                } else {
+                    app.tray = None;
+                    true
+                }
+            })
+        });
+        // Startup touches many one-off pages; settle, then release them.
+        let first_trim = ui_prefs.trim_memory;
+        if first_trim {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(8)).await;
+                let _ = this.update(cx, |app, _| {
+                    if app.trim_memory {
+                        crate::system::trim_working_set();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.spawn_in(window, async move |weak, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            if weak
+                .update_in(cx, |app, window, cx| {
+                    // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
+                    if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
+                        return;
+                    }
+                    // The snapshot itself takes a mutex. Core sampling continues independently.
+                    if app.busy().is_none() {
+                        app.snapshot = app.core.telemetry.snapshot(64);
+                        app.profiles_cache.poll(&app.core, cx);
+                    }
+                    if app.pending_crash_scan {
+                        app.pending_crash_scan = false;
+                        app.refresh_crash_logs(cx);
+                    }
+                    app.sync_tray_status();
+                    cx.notify();
+                })
+                .is_err()
+            {
+                break;
+            }
+        })
+        .detach();
+        sync_animations(ui_prefs.animations);
+        let mem_log_search = Field::new("", settings_tr::live_logs_search_placeholder, window, cx);
+        let mem_log_search_entity = mem_log_search.entity();
+        let mem_log_search_sub =
+            cx.subscribe(&mem_log_search_entity, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+        let conn_search = Field::new("", conn_tr::search_placeholder, window, cx);
+        let conn_search_entity = conn_search.entity();
+        let conn_search_sub = cx.subscribe(&conn_search_entity, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let profile_order = views::profiles::model::load_order(&core.data_dir);
+        let mut app = Self {
+            snapshot: core.telemetry.snapshot(64),
+            descriptors: core.engine_descriptors(),
+            core,
+            gate: Gate::default(),
+            active_tab: NavTab::Overview,
+            page_epoch: 0,
+            page_direction: 1.0,
+            nav_bounds: std::rc::Rc::new(std::cell::RefCell::new(shell::NavBounds::default())),
+            page_scrolls: shell::PageScrolls::default(),
+            compact: false,
+            interfaces: None,
+            proto_filter: ProtoFilter::All,
+            conn_style: ui_prefs.conn_style,
+            conn_state_filter: views::connections::ConnStateFilter::default(),
+            conn_sort: views::connections::ConnSort::default(),
+            conn_sort_desc: true,
+            conn_paused: false,
+            conn_frozen: None,
+            conn_search,
+            conn_search_sub,
+            conn_copied_id: None,
+            proxy_filter: ProxyKindFilter::All,
+            rule_filter: RuleFilter::All,
+            rule_screen: {
+                let mut screen = views::rules::Screen::new(window, cx);
+                screen.style = ui_prefs.rule_style;
+                screen
+            },
+            profiles_cache: profiles_cache::ProfilesCache::default(),
+            profile_form: None,
+            profile_modal: None,
+            profile_order,
+            proc_modal: None,
+            profile_name: Field::new("", common::profile_placeholder, window, cx),
+            rule_page: 0,
+            node_page: 0,
+            rule: None,
+            node: None,
+            group: None,
+            tester: TestFlow::new(window, cx),
+            listener: Field::new(addr, common::listener_placeholder, window, cx),
+            listener_failure: None,
+            confirm: None,
+            status_banner: SharedString::default(),
+            failed: false,
+            preferences_pending: false,
+            clear_pending: false,
+            profiles_pending: false,
+            interfaces_pending: false,
+            interfaces_epoch: 0,
+            clear_logs_confirmed: false,
+            theme: ui_prefs.theme,
+            backdrop: ui_prefs.backdrop,
+            animations: ui_prefs.animations,
+            close_to_tray: ui_prefs.close_to_tray,
+            always_on_top: ui_prefs.always_on_top,
+            ui_scale: ui_prefs.ui_scale,
+            ripple_epoch: 0,
+            ripple: None,
+            onboarded: ui_prefs.onboarded,
+            trim_memory: ui_prefs.trim_memory,
+            autostart: crate::system::autostart_enabled(),
+            service_state: crate::service::query_status(),
+            service_pending: false,
+            elevated: crate::system::is_elevated(),
+            hidden_in_tray: false,
+            exiting: false,
+            custom_locale,
+            crash_log_count: 0,
+            pending_crash_scan: false,
+            settings_tab: SettingsTab::default(),
+            about_notice: None,
+            mem_log_search,
+            mem_log_search_sub,
+            mem_log_category: None,
+            last_tray_status: None,
+            tray: None,
+            _appearance_observer: appearance_observer,
+            _activation_observer: activation_observer,
+        };
+        app.spawn_tray(window, cx);
+        app.sync_tray_status();
+        app.refresh_crash_logs(cx);
+        app
+    }
+
+    /// Trim only if the window is still in the background after `delay`.
+    fn schedule_trim(&self, delay: Duration, cx: &mut Context<Self>) {
+        if !self.trim_memory {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update_in(cx, |app, window, _| {
+                if app.trim_memory && !window.is_window_active() {
+                    crate::system::trim_working_set();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn current_prefs(&self) -> prefs::UiPrefs {
+        prefs::UiPrefs {
+            rule_style: self.rule_screen.style,
+            conn_style: self.conn_style,
+            theme: self.theme,
+            backdrop: self.backdrop,
+            animations: self.animations,
+            close_to_tray: self.close_to_tray,
+            always_on_top: self.always_on_top,
+            ui_scale: self.ui_scale,
+            onboarded: self.onboarded,
+            trim_memory: self.trim_memory,
+            custom_locale: self.custom_locale.clone().unwrap_or_default(),
+        }
+    }
+
+    fn busy(&self) -> Option<CommandState> {
+        let state = self.core.command_state();
+        if state == CommandState::Closing {
+            return Some(state);
+        }
+        if self.preferences_pending || self.clear_pending || self.profiles_pending {
+            return Some(CommandState::Applying);
+        }
+        self.gate.busy(state)
+    }
+
+    fn frame(&self) -> Frame {
+        self.gate.frame(self.core.config_revision())
+    }
+
+    /// Check before reading a core lock or performing an external side effect.
+    fn allows(&self, frame: Frame) -> bool {
+        self.gate.allows(
+            frame,
+            self.core.command_state(),
+            self.core.config_revision(),
+        )
+    }
+
+    fn navigate(&mut self, next: NavTab) {
+        if self.active_tab != next {
+            self.gate.navigate();
+            self.page_direction = if (next as usize) > (self.active_tab as usize) {
+                1.0
+            } else {
+                -1.0
+            };
+            self.page_epoch = self.page_epoch.wrapping_add(1).max(1);
+            self.active_tab = next;
+            // Discard picker metadata and invalidate any late enumeration.
+            self.rule_screen.clear_pickers();
+            self.interfaces = None;
+            self.interfaces_pending = false;
+            self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
+            self.confirm = None;
+            self.clear_logs_confirmed = false;
+            if next == NavTab::Settings {
+                self.autostart = crate::system::autostart_enabled();
+                self.refresh_service_state();
+                crate::i18n::reload_external(Some(&self.core.data_dir));
+                self.pending_crash_scan = true;
+            }
+            self.profile_form = None;
+            self.profile_modal = None;
+            self.proc_modal = None;
+            self.status_banner = SharedString::default();
+            self.failed = false;
+        }
+    }
+
+    fn message(&mut self, text: impl Into<SharedString>) {
+        self.status_banner = text.into();
+        self.failed = false;
+    }
+
+    fn error(&mut self, text: impl Into<SharedString>) {
+        self.status_banner = crate::i18n::shell::operation_failed(text.into()).into();
+        self.failed = true;
+    }
+
+    fn problem(&mut self, err: &anyhow::Error) {
+        let problem = Problem::from_error(err);
+        self.core.journal().record(problem.code());
+        self.core.telemetry.mem_logs().push(
+            MemLogLevel::Error,
+            MemLogCategory::Error,
+            problem.code(),
+            problem.text(),
+        );
+        self.error(format!("{problem} · {}", problem.code()));
+    }
+
+    fn refresh_localized_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(rule) = &self.rule {
+            rule.refresh_language(window, cx);
+        }
+        if let Some(node) = &self.node {
+            node.refresh_language(window, cx);
+        }
+        if let Some(group) = &self.group {
+            group.refresh_language(window, cx);
+        }
+        self.tester.refresh_language(window, cx);
+        if let Some(modal) = &self.proc_modal {
+            modal.refresh_language(window, cx);
+        }
+        self.listener.refresh(window, cx);
+        self.profile_name.refresh(window, cx);
+        self.mem_log_search.refresh(window, cx);
+        self.sync_tray_labels();
+        cx.refresh_windows();
+    }
+
+    fn activate_language(
+        &mut self,
+        language: proxyfilter_core::Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.custom_locale = None;
+        self.save_ui_prefs();
+        crate::i18n::activate(language);
+        self.refresh_localized_widgets(window, cx);
+    }
+
+    fn save_custom_locale(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::i18n::activate_custom(tag, Some(&self.core.data_dir)) {
+            self.custom_locale = Some(tag.to_owned());
+            self.save_ui_prefs();
+            self.refresh_localized_widgets(window, cx);
+            self.message(crate::i18n::settings::saved());
+            cx.notify();
+        }
+    }
+
+    fn refresh_crash_logs(&self, cx: &mut Context<Self>) {
+        let logs_dir = self.core.data_dir.join("logs");
+        let task = cx.background_executor().spawn(async move {
+            let Ok(entries) = std::fs::read_dir(&logs_dir) else {
+                return 0usize;
+            };
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| {
+                    let name = e.file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("panic-") && name.ends_with(".log")
+                })
+                .count()
+        });
+        cx.spawn(async move |weak, cx| {
+            let count = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                if app.crash_log_count != count {
+                    app.crash_log_count = count;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Drop the reveal overlay and release its GPU texture.
+    fn end_ripple(&mut self, window: &mut Window) {
+        if let Some(ripple) = self.ripple.take() {
+            let _ = window.drop_image(ripple.snapshot);
+        }
+    }
+
+    /// Persist and animate a theme change without ever showing a flat fill.
+    ///
+    /// The pixels currently on screen are captured first, then the new theme is
+    /// applied at once, so the live interface underneath is already final. The
+    /// capture is painted over everything outside an accelerating circle that
+    /// grows from the clicked switch; when the circle covers the window the
+    /// overlay is removed, which changes no pixel. If the capture is not
+    /// possible the theme is simply applied without animation.
+    fn set_theme(
+        &mut self,
+        choice: prefs::ThemeChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if choice == self.theme {
+            return;
+        }
+        let currently_dark = cx.theme().is_dark();
+        let target_dark = appearance::is_dark(choice, Some(window), cx);
+        self.theme = choice;
+        self.ripple_epoch = self.ripple_epoch.wrapping_add(1).max(1);
+        let epoch = self.ripple_epoch;
+
+        // Persist asynchronously so disk I/O never stalls frame 0 of the ripple.
+        let prefs_snapshot = self.current_prefs();
+        let data_dir = self.core.data_dir.clone();
+        let save_task = cx
+            .background_executor()
+            .spawn(async move { prefs_snapshot.save(&data_dir) });
+        cx.spawn(async move |weak, cx| {
+            if save_task.await.is_err() {
+                let _ = weak.update(cx, |app, cx| {
+                    app.message(common::theme_not_saved());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
+        self.end_ripple(window);
+        // Polarity unchanged (e.g. Dark -> Auto on a dark system): nothing to reveal.
+        let animate = currently_dark != target_dark && self.animations && !cx.reduce_motion();
+        let origin = window.mouse_position();
+        let max_radius = ripple_radius(origin, window.viewport_size());
+        // Must happen before the theme changes: the screen still shows the old look.
+        let snapshot = if animate {
+            snapshot::capture(window)
+        } else {
+            None
+        };
+        let dark = appearance::apply(choice, Some(window), cx);
+        appearance::frame(window, dark);
+        let Some(snapshot) = snapshot else {
+            cx.notify();
+            return;
+        };
+        self.ripple = Some(Ripple {
+            epoch,
+            origin,
+            max_radius,
+            snapshot,
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(tokens::theme_ripple_hold_ms()))
+                .await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                if app.ripple_epoch == epoch {
+                    app.end_ripple(window);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn save_ui_prefs(&mut self) {
+        if self.current_prefs().save(&self.core.data_dir).is_err() {
+            self.message(common::theme_not_saved());
+        }
+    }
+
+    /// Switch the sign-in entry. The result is re-read so the switch always
+    /// shows what Windows actually holds, even when the write was refused.
+    fn set_autostart(&mut self, enabled: bool) {
+        if crate::system::set_autostart(enabled, &self.core.data_dir).is_err() {
+            self.problem(&Problem::new(crate::i18n::settings::autostart_failed, "PF5301").into());
+        } else {
+            self.message(crate::i18n::settings::saved());
+        }
+        self.autostart = crate::system::autostart_enabled();
+    }
+
+    fn set_trim_memory(&mut self, enabled: bool) {
+        self.trim_memory = enabled;
+        self.save_ui_prefs();
+        if enabled {
+            crate::system::trim_working_set();
+        }
+    }
+
+    fn finish_onboarding(&mut self) {
+        self.onboarded = true;
+        self.save_ui_prefs();
+    }
+
+    fn clear_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clear_pending || self.busy().is_some() {
+            return;
+        }
+        self.clear_pending = true;
+        self.clear_logs_confirmed = false;
+        self.gate.invalidate();
+        let core = Arc::clone(&self.core);
+        let task = cx
+            .background_executor()
+            .spawn(async move { core.clear_logs() });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update_in(cx, |app, _window, cx| {
+                app.clear_pending = false;
+                match result {
+                    Ok(()) => {
+                        app.status_banner = SharedString::default();
+                        app.failed = false;
+                        app.crash_log_count = 0;
+                        app.message(crate::i18n::settings::cleared());
+                    }
+                    Err(err) => app.problem(&err),
+                }
+                cx.refresh_windows();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_preferences(
+        &mut self,
+        preferences: proxyfilter_core::Preferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preferences_pending || self.busy().is_some() {
+            return;
+        }
+        let previous = self.core.preferences();
+        if preferences == previous && self.custom_locale.is_none() {
+            if preferences.language == proxyfilter_core::Language::System
+                && self.active_tab == NavTab::Settings
+            {
+                self.activate_language(preferences.language, window, cx);
+            }
+            return;
+        }
+        self.preferences_pending = true;
+        self.clear_logs_confirmed = false;
+        self.gate.invalidate();
+        let core = Arc::clone(&self.core);
+        let task = cx
+            .background_executor()
+            .spawn(async move { core.save_preferences(preferences) });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                app.preferences_pending = false;
+                match result {
+                    Ok(()) => {
+                        app.status_banner = SharedString::default();
+                        app.failed = false;
+                        app.activate_language(preferences.language, window, cx);
+                        app.message(crate::i18n::settings::saved());
+                    }
+                    Err(err) => app.problem(&err),
+                }
+                cx.refresh_windows();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn report(&mut self, result: anyhow::Result<()>, success: &str) -> bool {
+        match result {
+            Ok(()) => {
+                self.message(success.to_owned());
+                true
+            }
+            Err(err) => {
+                self.problem(&err);
+                false
+            }
+        }
+    }
+
+    // Release the read guard before queuing the runtime's background transaction.
+    fn change_config(
+        &mut self,
+        success: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut AppConfig),
+        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let mut candidate = self.core.config.read().clone();
+        edit(&mut candidate);
+        self.apply_async(frame, candidate, success, window, cx, on_done);
+    }
+
+    /// Like `change_config`, but the edit may fail with a localized reason
+    /// (e.g. reordering an unknown rule id); nothing is submitted on failure.
+    fn try_config(
+        &mut self,
+        success: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut AppConfig) -> anyhow::Result<()>,
+        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let mut candidate = self.core.config.read().clone();
+        if let Err(error) = edit(&mut candidate) {
+            self.problem(&error);
+            return;
+        }
+        self.apply_async(frame, candidate, success, window, cx, on_done);
+    }
+
+    pub(in crate::ui) fn select_group_member(
+        &mut self,
+        group_id: String,
+        member_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let mut cfg = self.core.config.read().clone();
+        if let Some(group) = cfg.proxy_groups.iter_mut().find(|g| g.id == group_id) {
+            if group.selected_member.as_deref() == Some(member_id.as_str()) {
+                return;
+            }
+            if group.members.contains(&member_id) {
+                group.selected_member = Some(member_id);
+            }
+        }
+        self.apply_async(
+            frame,
+            cfg,
+            crate::i18n::nodes::group_saved(),
+            window,
+            cx,
+            |_, _, _, _| {},
+        );
+    }
+
+    pub(in crate::ui) fn open_profile_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = None;
+        views::profiles::ProfileModalState::open(self, window, cx);
+    }
+
+    pub(in crate::ui) fn open_proc_modal(
+        &mut self,
+        target: views::rules::proc_modal::ProcModalTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = None;
+        views::rules::proc_modal::ProcModalState::open(self, target, window, cx);
+    }
+
+    /// Persist the rules-page style preference; failures only surface as a
+    /// status message and never roll back the in-memory choice.
+    pub(in crate::ui) fn set_rule_style(&mut self, style: views::rules::RuleStyle) {
+        if self.rule_screen.style == style {
+            return;
+        }
+        self.rule_screen.style = style;
+        if self.current_prefs().save(&self.core.data_dir).is_err() {
+            self.message(common::style_not_saved());
+        }
+    }
+
+    pub(in crate::ui) fn set_conn_style(&mut self, style: views::connections::ConnectionStyle) {
+        if self.conn_style == style {
+            return;
+        }
+        self.conn_style = style;
+        if self.current_prefs().save(&self.core.data_dir).is_err() {
+            self.message(common::style_not_saved());
+        }
+    }
+
+    pub(in crate::ui) fn toggle_conn_pause(&mut self) {
+        if self.conn_paused {
+            self.conn_paused = false;
+            self.conn_frozen = None;
+        } else {
+            self.conn_paused = true;
+            self.conn_frozen = Some(self.snapshot.clone());
+        }
+    }
+
+    pub(in crate::ui) fn set_conn_sort(&mut self, sort: views::connections::ConnSort) {
+        if self.conn_sort == sort {
+            if sort != views::connections::ConnSort::Default {
+                self.conn_sort_desc = !self.conn_sort_desc;
+            }
+        } else {
+            self.conn_sort = sort;
+            self.conn_sort_desc = !matches!(
+                sort,
+                views::connections::ConnSort::App | views::connections::ConnSort::Target
+            );
+        }
+    }
+
+    fn apply_async(
+        &mut self,
+        frame: Frame,
+        cfg: AppConfig,
+        success: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let submitted = self.gate.submit(
+            frame,
+            self.core.command_state(),
+            self.core.config_revision(),
+            AppCommand::Apply(Box::new(cfg)),
+            |command, revision| self.core.try_submit(command, revision),
+        );
+        let (id, task) = match submitted {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return,
+            Err(error) => {
+                self.problem(&error);
+                return;
+            }
+        };
+        cx.spawn_in(window, async move |weak, cx| {
+            let outcome = task.await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                let Some(delivery) = app.gate.finish(
+                    id,
+                    app.core.command_state(),
+                    app.core.config_revision(),
+                    outcome,
+                ) else {
+                    return;
+                };
+                if delivery.changed {
+                    app.confirm = None;
+                    app.tester.result = None;
+                }
+                let ok = delivery.result.is_ok();
+                on_done(app, ok, window, cx);
+                match delivery.result {
+                    Ok(()) if delivery.same_visit => app.message(success),
+                    Err(error) if delivery.same_visit => app.problem(&error),
+                    Err(error) => {
+                        let problem = Problem::from_error(&error);
+                        app.core.journal().record(problem.code());
+                    }
+                    Ok(()) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ripple_radius;
+    use gpui_kit::{point, px, size};
+
+    #[test]
+    fn ripple_radius_reaches_the_farthest_corner() {
+        let origin = point(px(100.), px(50.));
+        let viewport = size(px(1200.), px(800.));
+        let dx: f32 = 1100.;
+        let dy: f32 = 750.;
+        let expected = (dx * dx + dy * dy).sqrt();
+        assert!((ripple_radius(origin, viewport) - expected).abs() < 0.01);
+    }
+
+    #[test]
+    fn ripple_radius_handles_edges_and_empty_viewports() {
+        let viewport = size(px(200.), px(100.));
+        // A click at the origin still covers the opposite corner.
+        let corner = (200f32 * 200. + 100. * 100.).sqrt();
+        assert!((ripple_radius(point(px(0.), px(0.)), viewport) - corner).abs() < 0.01);
+        assert_eq!(
+            ripple_radius(point(px(5.), px(5.)), size(px(0.), px(0.))),
+            0.
+        );
+    }
+}

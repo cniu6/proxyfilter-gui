@@ -4,7 +4,7 @@
 
 本文说明「分流规则」页及其内嵌**配置与文件弹窗**、**进程快照弹窗**、规则显式优先级与**分协议 UDP 策略**的行为、限制与验收方法（原独立「配置管理」侧栏页签已移除，相关文档仍待同步之处会在对应条目注明）。只描述当前代码已实现的行为。
 
-路径记法：`views/…`、`rule_draft/…`、`ui/…` 相对 `crates/proxyfiter/src/ui/`；`rules/…`、`config/…`、`exchange/…`、`profiles/…`、`model.rs` 等相对 `crates/proxyfiter-core/src/`；`mixed/…`、`connections.rs` 相对 `crates/proxyfiter-engine/src/`。形如 `文件:行号` 的引用指向上述基准目录内的源码位置。
+路径记法：`views/…`、`rule_draft/…`、`ui/…` 相对 `crates/proxyfilter/src/ui/`；`rules/…`、`config/…`、`exchange/…`、`profiles/…`、`model.rs` 等相对 `crates/proxyfilter-core/src/`；`mixed/…`、`connections.rs` 相对 `crates/proxyfilter-engine/src/`。形如 `文件:行号` 的引用指向上述基准目录内的源码位置。
 
 ## 范围与入口
 
@@ -30,7 +30,7 @@
 
 ### 评估顺序、显式优先级与遮蔽检测
 
-- 引擎评估顺序 = **优先级权重（`priority: i32`）从大到小**，同优先级按**配置中的存储顺序**打破平局（`crates/proxyfiter-core/src/rules/order.rs`，`evaluation_order`）。列表自上而下显示的顺序就是评估顺序。
+- 引擎评估顺序 = **优先级权重（`priority: i32`）从大到小**，同优先级按**配置中的存储顺序**打破平局（`crates/proxyfilter-core/src/rules/order.rs`，`evaluation_order`）。列表自上而下显示的顺序就是评估顺序。
 - **两套协同排序机制**：
   1. 工具栏 ▲▼ / 置顶 / 置底按钮调用 `move_rule`，重排后将可见列表的 `priority` 统一归一化为 `(总数 − 位置) × 10`（`normalized_priority`）。
   2. 规则编辑器「基本」节支持显式输入整数 **`priority` 权重** 或选用快捷预设（`高优 +100` / `默认 0` / `兜底 -100`），通过 `sort_preserving_priorities` 与 `set_rule_priority` 保存并重排，**不覆盖其他规则的自定义数值**；新建未改权重的新规则沿用 `insert_rule` 与插入位置 `PlaceChoice`。
@@ -92,7 +92,7 @@
 ### 三种选择器
 
 - **一次性静态进程快照弹窗**（`views/rules/proc_modal.rs` + `capture_app_snapshot`）：替换旧版内联列表，由工具栏或编辑器「应用程序」的「读取进程」打开居中大弹窗，打开瞬间抓取一次运行进程 + 内核连接端口/协议 + 绑定网卡名称 + 当前瞬时流量速率，**浏览过程中保持冻结不自动跳变，仅点击「重新读取」时全量替换快照**。列表始终按**实时流量速率 → 累计流量 → 活跃连接数**降序优先排列，带无限连续滚动条、实时关键词过滤、行复选、`Shift + 点击` 连续区间多选、`全选当前` / `清空已选` 按钮。从编辑器进入可将勾选进程追加至应用条件；从规则列表进入支持勾选「同时带入捕获到的目标端口」并一键创建「走代理 / 直连 / 阻断」顶部规则或带入编辑器自定义。
-- **连接选择器**（编辑器主机/端口字段旁）：两个页签——「最近连接」来自运行时快照，自身上限 64 行（`pickers/conn_data/recent.rs:70`）；「系统连接」读引擎内核表快照，引擎上限 `MAX_CONNECTIONS = 8192`（`proxyfiter-engine/src/connections.rs:50`），界面再限 4096 行（`conn_data/system.rs:8` `SYS_ROW_LIMIT`）。系统连接页签仅 Windows 可用（`conn_rows.rs:75`、`connections.rs:180` 的 `cfg!(windows)`），且只提供进程名等可填入字段。选择结果以 `;` 追加进字段并去重，字段已有无法解析的半成品文本时不覆盖（`rule_draft/terms.rs:77-87`）。
+- **连接选择器**（编辑器主机/端口字段旁）：两个页签——「最近连接」来自运行时快照，自身上限 64 行（`pickers/conn_data/recent.rs:70`）；「系统连接」读引擎内核表快照，引擎上限 `MAX_CONNECTIONS = 8192`（`proxyfilter-engine/src/connections.rs:50`），界面再限 4096 行（`conn_data/system.rs:8` `SYS_ROW_LIMIT`）。系统连接页签仅 Windows 可用（`conn_rows.rs:75`、`connections.rs:180` 的 `cfg!(windows)`），且只提供进程名等可填入字段。选择结果以 `;` 追加进字段并去重，字段已有无法解析的半成品文本时不覆盖（`rule_draft/terms.rs:77-87`）。
 - **网卡选择器**（动作节「出口网卡」与节点编辑）：列出本机接口及实测速率；非 Windows 平台不提供绑定（[引擎与分流](ENGINES_AND_ROUTING.md)「Windows 进程与接口」）。
 
 ### 模板
@@ -114,7 +114,7 @@
 
 ## 配置档案与 TOML 统一管理弹窗
 
-独立「配置管理」侧栏页签已移除，所有配置档案、实时 `.toml` 文本编辑与文件交换统一汇总于「分流规则」页右上角 **配置与文件** 弹窗（`crates/proxyfiter/src/ui/views/profiles/modal.rs`、`crates/proxyfiter-core/src/profiles.rs`）。快照将**路由子集**（代理节点、逻辑代理组 `proxy_groups`、有序规则、默认动作、描述 `description`、标签 `tags` 与扩展映射 `extensions`）标准化保存为 `<数据目录>/profiles/<id>.toml`。监听地址、引擎、PAC 许可、防护、自启动等本机设置不随档案走；若通过原生 OS 文件对话框（`file_dialog.rs`）或剪贴板导入 `.json` / `.yaml` / `.ppx` 外部格式，系统会统一校验并规范化转为标准 `.toml` 呈现编辑。
+独立「配置管理」侧栏页签已移除，所有配置档案、实时 `.toml` 文本编辑与文件交换统一汇总于「分流规则」页右上角 **配置与文件** 弹窗（`crates/proxyfilter/src/ui/views/profiles/modal.rs`、`crates/proxyfilter-core/src/profiles.rs`）。快照将**路由子集**（代理节点、逻辑代理组 `proxy_groups`、有序规则、默认动作、描述 `description`、标签 `tags` 与扩展映射 `extensions`）标准化保存为 `<数据目录>/profiles/<id>.toml`。监听地址、引擎、PAC 许可、防护、自启动等本机设置不随档案走；若通过原生 OS 文件对话框（`file_dialog.rs`）或剪贴板导入 `.json` / `.yaml` / `.ppx` 外部格式，系统会统一校验并规范化转为标准 `.toml` 呈现编辑。
 
 - **左栏（已存档案与切换）**：列表顶部展示「当前实时运行配置」入口及下方全部已存档案，提供新建空白、另存为新档案、刷新、重命名、复制与两步确认删除；右侧提供原生语法高亮 `EditorState` `.toml` 编辑器、实时校验状态栏、行列错误精准定位（`toml_error_location`）、格式化与直接写入运行配置。
 - **切换**：先把目标档案读盘并校验；若当前有活动档案，先把运行配置同步写回其文件（失败则取消切换「无法保存当前档案，已取消切换」）；若当前路由从未归档且非默认内容，自动创建「切换前备份 时间」档案（重名加序号）；最后在一次提交中整体替换路由并写盘，任何一步失败都保持原状（`core/profiles.rs`）。会话锁保证与其它命令互斥。
@@ -145,14 +145,14 @@ cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --workspace --no-default-features
-cargo run --release -p proxyfiter-core --example rule_bench -- --check
-cargo run -p proxyfiter-core --example rule_preview
+cargo run --release -p proxyfilter-core --example rule_bench -- --check
+cargo run -p proxyfilter-core --example rule_preview
 ```
 
 启动独立实例做手工验收（**不要使用个人配置目录**）：
 
 ```powershell
-cargo run -p proxyfiter -- --data-dir <独立临时目录>
+cargo run -p proxyfilter -- --data-dir <独立临时目录>
 ```
 
 手工检查清单（每项记录浅色/深色与 1200×780、760×540 两种窗口尺寸）：

@@ -15,9 +15,9 @@
 # Logs & runtime local state
 *.log
 /exports/
-**/exports/**/proxyfiter-*
-/ProxyFiterGUI/
-.proxyfiter.lock
+**/exports/**/proxyfilter-*
+/ProxyFilterGUI/
+.proxyfilter.lock
 config.toml
 config.toml.bak
 usage_ledger.json

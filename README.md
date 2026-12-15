@@ -1,47 +1,152 @@
-# ProxyFiterGUI
+<div align="center">
 
-用一个 Rust 桌面程序管理本机代理、应用分流和用量。Windows 的 `proxyfiter.exe` 集成中文 GPUI 窗口与 Tokio 转发服务，也支持无窗口运行。
+<img src="crates/proxyfilter/resources/icons/logo-128.png" width="76" height="76" alt="ProxyFilterGUI Logo" />
 
-**首次启动默认监听 `127.0.0.1:17890`，没有预设节点或规则，未匹配的请求直连。** 只有主动接入该端口的客户端才受规则管理。需要限制未匹配流量时，先将默认动作改为阻断。程序不会自动更改系统代理、DNS、路由或启动项。
+# ProxyFilterGUI
 
-运行前可先查看[已验基线与复现方法](docs/TESTING.md)和[未完成事项与验收计划](docs/ROADMAP_AND_ISSUES.md)，了解真实网卡、客户端兼容性及系统功能的边界。
+**轻量、现代、原生 Rust 打造的 Windows 代理分流与流量管理桌面客户端**
+
+*Lightweight, native Rust desktop proxy router and traffic splitter for Windows — built with GPUI Kit & Tokio.*
+
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
+[![UI](https://img.shields.io/badge/UI-GPUI%20Kit%200.8-6f42c1)](https://gpui-kit.com/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078d4?logo=windows)](https://github.com/cniu6/proxyfilter-gui)
+[![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue)](Cargo.toml)
+
+[快速开始](#快速开始) · [核心特性](#核心特性) · [引擎层级](#引擎能力与层级定位) · [构建与测试](#从源码构建与测试) · [文档索引](#文档与架构)
+
+</div>
+
+---
+
+## 简介
+
+**ProxyFilterGUI** 将桌面图形界面与异步转发核心集成于单一原生可执行文件 `proxyfilter.exe` 中，无需 Electron 或 WebView2 运行时。程序默认克制运行：
+
+- **默认不自动开启监听端口**，不自动修改系统代理、DNS、路由表或开机启动项；
+- **内置不可删除的「默认保底规则」（默认动作：直连）**，确保未命中规则的流量不会意外断网；
+- **纯本地运行**，不收集遥测，不向磁盘写入凭据、域名清单或原始通信内容。
+
+---
+
+## 核心特性
+
+### 桌面体验与视觉体系
+- **Windows 11 Fluent 原生风格**：基于 `GPUI Kit` 与 `windows-rs`，支持自适应磨砂材质（`Auto` / `Mica` / `Mica Alt` / `Acrylic` / 纯色）、系统强调色同步与无边框玻璃标题栏。
+- **三态主题与流畅动效**：支持 `Auto`（实时跟随 Windows 外观）/ `Light` / `Dark` 及点击原点圆形涟漪切换，全站导航与分段切换统一配备 2D 滑块过渡动画（可在设置中关闭）。
+- **低内存与后台保活**：支持失去焦点后释放空闲工作集、关闭窗口最小化到托盘，以及以无窗口 Windows 后台服务（`ProxyFilterService`）持续运行。
+- **可扩展多语言体系**：内置 **简体中文 / 繁體中文 / English / 日本語**，首次启动自动匹配系统语言；支持在 `locales/<tag>/` 放入外部 JSON 语言包，缺失键自动回退至英文。
+
+### 分流规则、配置与节点
+- **统一数据表格与多视图**：分流规则与连接记录共用统一的表格、卡片与紧凑视图，支持列排序、原生提取 Windows `.exe` 应用图标、单行等高 `… +N` 折叠与底部分页。
+- **拖拽排序优先级**：规则按从上到下的顺序匹配，每行左侧提供 6 点拖拽手柄（`⋮⋮`），支持跨页拖拽与置顶/上移/下移/置底，右侧提供一键启用开关。
+- **一次性进程快照弹窗**：按需抓取当前系统进程列表（含图标、端口、网卡与瞬时速率优先排序），支持搜索、Shift/Ctrl 多选与一键导入规则。
+- **集成式配置与文件管理**：在分流规则页直接弹窗管理多份配置档案，内置实时校验的源码编辑器，支持 **TOML / JSON / Clash YAML / Proxifier PPX** 导入与归一化。
+- **代理节点与代理组**：支持无认证 `SOCKS5` 与 `HTTP CONNECT` 上游节点（含 IPv4 / IPv6），支持代理组（手动选择、故障转移、负载均衡）与 TCP 连通探测。
+
+### 转发、防环与诊断
+- **并发 Mixed 端口与本机 PAC**：支持 `HTTP CONNECT`、`SOCKS5 TCP` 及 `SOCKS5 UDP ASSOCIATE`（按规则对 UDP 分流或单独控制），可与本机 `/proxy.pac` 地址并发开启。
+- **代理防环与 DNS 保护**：内置自循环与主流代理核心（Clash / FlClash / Mihomo / v2rayN / sing-box / Xray 及其内置 DNS）识别绕过机制，防止回环死循环。
+- **可视化总览与纯内存日志**：首页按 TCP / UDP 分别统计活跃连接并展示会话内累计流量与分流路径；设置页提供 **10 MiB 纯内存实时日志流**（满额自动清空、永不落盘，支持分类过滤与关键词搜索）及「关于」页一键复制脱敏诊断信息。
+
+---
+
+## 引擎能力与层级定位
+
+ProxyFilterGUI 在「代理分流引擎」页清晰划分上层应用代理到下层内核拦截的能力边界，当前状态严格区分「已实装可用」与「预留接口」：
+
+| 层级 | 引擎模式 | 当前状态 | 适用场景与边界 |
+| :--- | :--- | :--- | :--- |
+| **L1** | **Mixed 端口分流代理** (`HTTP CONNECT` / `SOCKS5` + UDP) | 已实装可用 | 仅监听回环地址（IPv4 / IPv6 / `localhost`），需在应用中手动指向监听地址，不改动系统代理 |
+| **L2** | **本机手动 PAC 地址** (`/proxy.pac`) | 已实装可用 | 与 Mixed 并发提供本机 PAC 脚本地址，由支持 PAC 的客户端手动填入，不写入系统注册表 |
+| **L3–L8** | 系统代理 / Winsock Hook / TUN / WFP / WinDivert | 预留接口 | 保留配置与架构扩展位，当前版本不加载驱动、不修改系统路由或系统代理 |
+
+---
 
 ## 快速开始
 
-Windows 需要 Rust stable（MSVC 工具链）、Visual Studio C++ 构建工具和 Windows SDK。进入仓库根目录后即可构建并启动桌面应用。
+### 1. 构建并启动
+
+Windows 环境需要 Rust stable（MSVC 工具链）、Visual Studio C++ 构建工具与 Windows SDK：
 
 ```powershell
-cargo build --locked --release -p proxyfiter --bin proxyfiter
-.\target\release\proxyfiter.exe
+cargo build --locked --release -p proxyfilter --bin proxyfilter
+.\target\release\proxyfilter.exe
 ```
 
-1. 在 **监听引擎** 确认状态和端口。换址时填写回环 IP 或 `localhost` 和非零端口，点 **检查变更 → 确认执行**。检查格式不代表端口可用，处理结束后以实际监听状态为准。入站不要求口令，本机其他进程也能访问。请在可信环境使用。
-2. 在 **代理节点** 添加无认证 SOCKS5 或 HTTP CONNECT 上游。**探测** 只测试到节点的 TCP 可达性。没有上游时也可使用直连或阻断规则。
-3. 在 **分流规则 → 新建规则** 中填写条件、优先级和动作，点 **保存并应用**。**返回列表** 会保留草稿，点 **继续编辑** 可恢复。使用 **规则试算 → 试算匹配** 检查已保存策略，了解[试算与实际接入的差异](docs/ENGINES_AND_ROUTING.md)。Windows 下可通过 **网卡出口** 为本程序的新出站连接指定接口。
-4. 在目标应用中手动填写实际监听地址，选择 SOCKS5 或支持 CONNECT 的 HTTP 代理。普通明文 HTTP 转发不受支持。UDP 需要客户端使用 SOCKS5 UDP ASSOCIATE，并满足[防护策略](docs/ADVANCED_PROTECTION.md)。
-5. 在 **连接记录** 核对命中与出口，在 **流量总览** 查看实时和累计用量。停止监听或退出程序会结束中继连接。
-
-## 使用 PAC 或交换配置
-
-若客户端支持 SOCKS5 PAC，可在 Mixed 运行时从 **配置管理** 复制静态脚本。需要本机 URL 时，进入 **监听引擎 → 启用手动 PAC → 确认执行**，在监听运行后点击 **复制 PAC 地址**，手动填入客户端。默认 Mixed 不提供该 URL。[启停步骤和旧配置说明](docs/ENGINES_AND_ROUTING.md)列出了两种接入方式的限制。
-
-在 **配置管理** 选择格式，复制配置文本后点击 **读取剪贴板并预览**，核对摘要再确认。TOML、JSON 替换完整配置，PPX、Clash YAML 只交换[可转换的路由子集](docs/ARCHITECTURE.md)。导出内容可能含节点地址和进程路径，请妥善保存。
-
-Windows 默认数据目录为 `%LOCALAPPDATA%\ProxyFiterGUI`。同一目录只允许一个活动实例。`--data-dir` 指定独立目录，`--headless` 跳过窗口，`--run-for` 让无窗口实例在指定秒数后退出。示例及端口隔离方法见[构建与验收](docs/TESTING.md)。
-
-## 测试与手动打包
+如需制作每用户 NSIS 安装包（需安装 [NSIS 3](https://nsis.sourceforge.io/)）：
 
 ```powershell
+powershell -File installer\build.ps1
+# 输出：dist\ProxyFilterGUI-Setup-0.1.0.exe
+```
+
+### 2. 基本使用流程
+
+1. **启动监听**：进入 **代理分流引擎**，核对回环地址（默认 `127.0.0.1:17890`，支持 `[::1]:port` 或 `localhost:port`），点击 **启动监听**；按需开启「启动软件时自动开启监听端口」或并发的 **手动 PAC**。
+2. **添加上游节点或代理组**：进入 **代理节点**，新增无认证 `SOCKS5` 或 `HTTP CONNECT` 上游节点（可选组合为代理组），并可点击 **探测** 检查 TCP 可达性；仅使用直连 / 网卡绑定 / 阻断规则时可不配置上游。
+3. **配置分流规则**：进入 **分流规则**，可点击 **+ 添加**、**读取进程**（多选当前运行程序）或 **配置与文件**（切换档案 / 导入 TOML、JSON、Clash YAML、PPX）；拖拽左侧手柄调整顺序，通过 **规则试算** 验证命中结果。
+4. **客户端接入与观测**：在目标应用中配置代理为本机监听地址（SOCKS5 或 HTTP CONNECT），随后在 **连接记录**、**流量总览** 与 **设置 → 实时内存日志** 中查看实时命中与流量去向。
+
+### 3. 命令行参数与数据目录
+
+默认数据目录为 `%LOCALAPPDATA%\ProxyFilterGUI`（同一目录采用单实例锁保护）：
+
+| 参数 | 说明 |
+| :--- | :--- |
+| `--data-dir <PATH>` | 使用独立数据目录（便于多环境隔离或验收测试） |
+| `--minimized` | 启动后最小化至系统托盘 |
+| `--headless` | 无窗口模式运行核心转发服务（低内存占用） |
+| `--run-for <SECONDS>` | 无窗口模式运行指定秒数后自动退出 |
+
+---
+
+## 从源码构建与测试
+
+```powershell
+# 代码格式与静态检查
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --no-default-features -- -D warnings
+cargo clippy --locked --workspace --all-targets -- -D warnings
+
+# 跨平台核心测试与完整桌面测试
 cargo test --locked --workspace --no-default-features
-cargo test --locked --workspace
-cargo run --locked -p proxyfiter-core --example rule_preview
+cargo test --locked --workspace --all-targets
+
+# 规则匹配示例
+cargo run --locked -p proxyfilter-core --example rule_preview
 ```
 
-[GitHub Actions](.github/workflows/ci.yml) 仅手动运行。进入 **Actions → ProxyFiterGUI → Run workflow**，选择 `test`（默认，仅检查测试）或 `build`（全部检查通过后打包）。后者可在该次运行的 **Artifacts** 下载 `proxyfiter-windows-x64-release`，其中只有 `proxyfiter.exe`。推送、PR、标签均不触发，也不自动发布。
+### GitHub Actions（仅手动触发）
 
-## 文档
+[.github/workflows/ci.yml](.github/workflows/ci.yml) 仅配置了 `workflow_dispatch`，普通推送、PR 与标签**均不会**自动触发打包。需要云端验证或构建产物时，前往仓库 **Actions → ProxyFilterGUI → Run workflow**：
 
-- [文档索引](docs/INDEX.md) · [需求与分工](docs/REQUIREMENTS.md) · [第二阶段执行计划与桌面改版](docs/NEXT_PHASE_PLAN.md)
-- [界面语言、错误码与本地诊断](docs/LOCALIZATION_AND_DIAGNOSTICS.md) · [主题与原生窗口](docs/APPEARANCE_AND_THEME.md) · [R12/R13 实窗验收记录](docs/R12_WINDOW_ACCEPTANCE.md)
-- [引擎与规则](docs/ENGINES_AND_ROUTING.md) · [规则页与配置档案](docs/RULES_PAGE.md) · [防护与 DNS 排查](docs/ADVANCED_PROTECTION.md) · [代理工具资料与用户反馈](docs/REFERENCES.md)
-- [单进程架构](docs/ARCHITECTURE.md) · [开发规范](CLAUDE.md) · [界面复用](docs/UI_DESIGN_SYSTEM.md) · [测试与性能目标](docs/TESTING.md)
+- `test`（默认）：在 Linux / macOS / Windows 上运行跨平台测试、格式检查与 Clippy；
+- `build`：全部测试通过后构建 Windows x64 Release，并上传包含 `proxyfilter.exe` 与 `ProxyFilterGUI-Setup-*.exe` 的制品包 `proxyfilter-windows-x64-release`。
+
+---
+
+## 项目结构
+
+```text
+├── crates/
+│   ├── proxyfilter-core/    # 配置模型、分流规则引擎、多格式交换、遥测与纯内存日志
+│   ├── proxyfilter-engine/  # Mixed HTTP/SOCKS5/UDP 转发、本机 PAC、防环、进程与网卡接口
+│   └── proxyfilter/         # GPUI Kit 桌面壳、托盘/Windows 服务集成、4 语言 JSON 包与诊断
+├── installer/               # NSIS 安装脚本 (ProxyFilterGUI.nsi) 与构建脚本 (build.ps1)
+├── docs/                    # 架构设计、UI 规范、主题材质、测试基线与路线图文档
+└── .github/workflows/       # 手动触发的 test / build 工作流
+```
+
+## 文档与架构
+
+- [文档总索引](docs/INDEX.md) · [单进程架构](docs/ARCHITECTURE.md) · [开发规范](CLAUDE.md)
+- [引擎与分流规则](docs/ENGINES_AND_ROUTING.md) · [规则页与配置档案](docs/RULES_PAGE.md) · [高级防护与 DNS 防环](docs/ADVANCED_PROTECTION.md)
+- [界面设计系统](docs/UI_DESIGN_SYSTEM.md) · [磨砂外观与主题动效](docs/APPEARANCE_AND_THEME.md) · [多语言与诊断日志](docs/LOCALIZATION_AND_DIAGNOSTICS.md)
+- [安装、开机启动与内存优化](docs/INSTALL_STARTUP_AND_MEMORY.md) · [构建与验收基线](docs/TESTING.md) · [路线图与已知边界](docs/ROADMAP_AND_ISSUES.md)
+
+---
+
+## 许可证
+
+本项目采用 [MIT](Cargo.toml) 与 [Apache-2.0](Cargo.toml) 双重开源许可证发布，您可任选其一遵守。

@@ -22,9 +22,9 @@
 
 已落地的降占机制：
 
-- **最小化/托盘静默**：窗口处于最小化或隐藏到托盘（`hidden_in_tray`）期间，1 秒 UI 遥测快照刷新与重绘自动跳过（源码见 [ui/mod.rs](../crates/proxyfiter/src/ui/mod.rs) 与 [ui/lifecycle.rs](../crates/proxyfiter/src/ui/lifecycle.rs)），代理转发与核心采样在独立运行时线程不受影响。
-- **按需内存裁剪**：开启设置项“后台时释放内存”（`ui_prefs.toml` 的 `trim_memory`，默认开启）后，启动 8 秒、失焦 4 秒或隐藏至托盘时执行 `HeapCompact` 与 `K32EmptyWorkingSet`（见 [system.rs](../crates/proxyfiter/src/system.rs)）。
-- **系统托盘、壳重启恢复与单实例唤醒**：[tray.rs](../crates/proxyfiter/src/tray.rs) 在独立 Win32 消息线程创建托盘图标并提供多语言右键菜单（打开、隐藏到托盘、退出），托盘通道按需唤醒、空闲时不唤醒 UI 线程；注册 `TaskbarCreated` 消息在 Explorer 重启后自动重添托盘图标，并按隔离数据目录哈希标记窗口（不泄露路径）实现同目录二次启动时唤醒已有实例而非新建监听。设置项“关闭窗口时最小化到托盘”（`close_to_tray`）开启时拦截关闭事件并释放瞬态页面状态。
+- **最小化/托盘静默**：窗口处于最小化或隐藏到托盘（`hidden_in_tray`）期间，1 秒 UI 遥测快照刷新与重绘自动跳过（源码见 [ui/mod.rs](../crates/proxyfilter/src/ui/mod.rs) 与 [ui/lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs)），代理转发与核心采样在独立运行时线程不受影响。
+- **按需内存裁剪**：开启设置项“后台时释放内存”（`ui_prefs.toml` 的 `trim_memory`，默认开启）后，启动 8 秒、失焦 4 秒或隐藏至托盘时执行 `HeapCompact` 与 `K32EmptyWorkingSet`（见 [system.rs](../crates/proxyfilter/src/system.rs)）。
+- **系统托盘、壳重启恢复与单实例唤醒**：[tray.rs](../crates/proxyfilter/src/tray.rs) 在独立 Win32 消息线程创建托盘图标并提供多语言右键菜单（打开、隐藏到托盘、退出），托盘通道按需唤醒、空闲时不唤醒 UI 线程；注册 `TaskbarCreated` 消息在 Explorer 重启后自动重添托盘图标，并按隔离数据目录哈希标记窗口（不泄露路径）实现同目录二次启动时唤醒已有实例而非新建监听。设置项“关闭窗口时最小化到托盘”（`close_to_tray`）开启时拦截关闭事件并释放瞬态页面状态。
 
 ## 开机启动与命令行标志
 
@@ -32,7 +32,7 @@
 
 ```
 HKCU\Software\Microsoft\Windows\CurrentVersion\Run
-  ProxyFiterGUI = "C:\...\proxyfiter.exe" --minimized [--data-dir "..."]
+  ProxyFilterGUI = "C:\...\proxyfilter.exe" --minimized [--data-dir "..."]
 ```
 
 - 仅当使用自定义数据目录时附带 `--data-dir`；写入被策略拒绝时开关自动恢复并记录 `PF5301`。
@@ -40,7 +40,7 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 
 ## 首次运行引导
 
-首次启动（`ui_prefs.toml` 未写入 `onboarded = "yes"`）在主窗口之上展示毛玻璃模态引导窗（[welcome.rs](../crates/proxyfiter/src/ui/welcome.rs)），统一使用共享设置控件选择：
+首次启动（`ui_prefs.toml` 未写入 `onboarded = "yes"`）在主窗口之上展示毛玻璃模态引导窗（[welcome.rs](../crates/proxyfilter/src/ui/welcome.rs)），统一使用共享设置控件选择：
 
 - 展示 40 px 品牌图标与共享下拉语言选择器（跟随系统 / 简体中文 / 繁體中文 / 日本語 / English 及外部 JSON 语言包）
 - 主题模式（跟随系统 / 浅色主题 / 深色主题）
@@ -50,18 +50,18 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 
 ## Windows 后台服务（SCM）
 
-[service.rs](../crates/proxyfiter/src/service.rs) 实现了标准 Windows Service Control Manager（服务名 `ProxyFiterService`）：
+[service.rs](../crates/proxyfilter/src/service.rs) 实现了标准 Windows Service Control Manager（服务名 `ProxyFilterService`）：
 
 - 通过 `--service --data-dir "..."` 启动 `UnifiedCore::boot_process`，响应 `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN` 优雅停机；安装阶段同时通过 `ChangeServiceConfig2W` 配置 `SERVICE_CONFIG_FAILURE_ACTIONS`（意外终止或被结束时按 `1s -> 5s -> 15s` 梯次自动重启恢复，24 小时重置计数器）与服务描述。
-- 设置页“后台服务”卡片（[settings/service.rs](../crates/proxyfiter/src/ui/views/settings/service.rs)）实时查询并展示服务状态（未安装 / 已停止 / 运行中 / 状态切换中 / 状态未知）和当前会话权限（管理员 / 标准用户）。
+- 设置页“后台服务”卡片（[settings/service.rs](../crates/proxyfilter/src/ui/views/settings/service.rs)）实时查询并展示服务状态（未安装 / 已停止 / 运行中 / 状态切换中 / 状态未知）和当前会话权限（管理员 / 标准用户）。
 - 严格遵守操作系统访问控制：**绝不自动提权或绕过 UAC**。标准用户可正常查看服务状态，执行安装/启动/停止/卸载且权限不足时安全提示 `PF5303`；若需安装控制服务，由用户主动以管理员身份运行后在设置页一键操作。
 - 注意：桌面端与 Session 0 系统服务之间尚未建立跨会话命名管道实时控制通道，服务模式目前适用于无窗口长期按已保存配置后台运行。
 
 ## 安装包（NSIS）
 
-[`installer/ProxyFiterGUI.nsi`](../installer/ProxyFiterGUI.nsi) 是按用户级别安装的 NSIS 3 脚本（`RequestExecutionLevel user`，不索要管理员权限）：
+[`installer/ProxyFilterGUI.nsi`](../installer/ProxyFilterGUI.nsi) 是按用户级别安装的 NSIS 3 脚本（`RequestExecutionLevel user`，不索要管理员权限）：
 
-- 默认安装路径 `%LOCALAPPDATA%\Programs\ProxyFiterGUI`，声明 `Unicode true` 与 `ManifestDPIAware true`。
+- 默认安装路径 `%LOCALAPPDATA%\Programs\ProxyFilterGUI`，声明 `Unicode true` 与 `ManifestDPIAware true`。
 - 提供程序本体、自定义程序图标（`icon.ico`）、开始菜单快捷方式、桌面快捷方式、开机自动启动（`--minimized`，与设置页 `Run` 键完全同源）组件，内置简体中文、繁體中文、日本語与英文向导页。
-- 安装/卸载前检测同名进程是否正在运行，避免强杀在线代理；默认卸载保留 `%LOCALAPPDATA%\ProxyFiterGUI` 配置与诊断日志（交互卸载仅在用户明确选择“是”时删除，静默卸载永不删除用户数据）。
+- 安装/卸载前检测同名进程是否正在运行，避免强杀在线代理；默认卸载保留 `%LOCALAPPDATA%\ProxyFilterGUI` 配置与诊断日志（交互卸载仅在用户明确选择“是”时删除，静默卸载永不删除用户数据）。
 - 本地构建命令：`powershell -File installer\build.ps1`；当前机器未预装 `makensis`，安装包编译随 `.github/workflows/ci.yml` 的手动 `workflow_dispatch`（`build` 模式）在 CI 中执行。

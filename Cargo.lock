@@ -5142,7 +5142,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "proxyfiter"
+name = "proxyfilter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -5152,8 +5152,8 @@ dependencies = [
  "image",
  "parking_lot",
  "proc-macro2",
- "proxyfiter-core",
- "proxyfiter-engine",
+ "proxyfilter-core",
+ "proxyfilter-engine",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -5169,7 +5169,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "proxyfiter-core"
+name = "proxyfilter-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -5190,14 +5190,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "proxyfiter-engine"
+name = "proxyfilter-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "arc-swap",
  "dashmap",
  "parking_lot",
- "proxyfiter-core",
+ "proxyfilter-core",
  "serde",
  "smoltcp",
  "thiserror 2.0.21",

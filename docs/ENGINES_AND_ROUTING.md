@@ -4,7 +4,7 @@
 
 ## 八种模式的边界
 
-[注册表](../crates/proxyfiter-engine/src/registry.rs)列出两种可用的本机接入模式和六个预留后端。两种模式共用一个回环监听器、同一套规则和转发逻辑。选择未实现或缺少工厂的模式会被拒绝。所有中继连接都依赖本进程存活。
+[注册表](../crates/proxyfilter-engine/src/registry.rs)列出两种可用的本机接入模式和六个预留后端。两种模式共用一个回环监听器、同一套规则和转发逻辑。选择未实现或缺少工厂的模式会被拒绝。所有中继连接都依赖本进程存活。
 
 | 模式 | 当前能力 | 使用限制 |
 | --- | --- | --- |
@@ -25,19 +25,19 @@
 
 ## 手动使用 PAC
 
-[脚本生成器](../crates/proxyfiter-core/src/pac.rs)只输出一个 `FindProxyForURL`，把客户端指向 `SOCKS5 回环地址:端口`。脚本不含凭据、路由表或 `DIRECT` 备用路径。最终仍由本地规则决定出口，可能直连。客户端必须支持 SOCKS5 PAC，改端口后需重新复制。
+[脚本生成器](../crates/proxyfilter-core/src/pac.rs)只输出一个 `FindProxyForURL`，把客户端指向 `SOCKS5 回环地址:端口`。脚本不含凭据、路由表或 `DIRECT` 备用路径。最终仍由本地规则决定出口，可能直连。客户端必须支持 SOCKS5 PAC，改端口后需重新复制。
 
 - **复制静态脚本**时，保持默认 Mixed 运行，在 **代理分流引擎** 页展开内嵌的 **手动 PAC** 面板点 **复制本机 PAC**。可自行将文本保存为 `.pac` 文件，交给支持它的客户端。默认模式不提供 HTTP 下载地址。
 - **使用本机 URL** 时，打开 **代理分流引擎 → 启用手动 PAC → 确认执行**。若此前已主动停止，另点 **启动监听**。在 **代理分流引擎** 内嵌 PAC 面板点 **复制 PAC 地址**，把它填入目标应用的 PAC 地址栏。示例为 `http://127.0.0.1:17890/proxy.pac`，IPv6 格式为 `http://[::1]:17890/proxy.pac`。以实际复制的数值地址和端口为准。
 - **停止提供 URL** 时，在 **代理分流引擎** 中选择 Mixed 的 **使用此引擎**，清除 PAC 许可。只停止监听会暂时关闭服务，保留模式选择。桌面端默认在启动时关闭监听端口（`auto_start_listener = false`，保底规则 `default_action = Direct`），可在 **代理分流引擎** 页开启「启动软件时自动开启监听端口」。软件不会修改第三方客户端中的设置，需自行移除旧 URL。
 
-[本机 PAC 服务](../crates/proxyfiter-engine/src/mixed/pac.rs)仅接受无正文的 `GET /proxy.pac HTTP/1.1`，`Host` 必须与实际数字地址和端口完全一致。该请求直接返回脚本，不进入代理转发。配置里的 `localhost` 会转为 `127.0.0.1`。请求头上限为 4 KiB，处理时限 3 秒。
+[本机 PAC 服务](../crates/proxyfilter-engine/src/mixed/pac.rs)仅接受无正文的 `GET /proxy.pac HTTP/1.1`，`Host` 必须与实际数字地址和端口完全一致。该请求直接返回脚本，不进入代理转发。配置里的 `localhost` 会转为 `127.0.0.1`。请求头上限为 4 KiB，处理时限 3 秒。
 
 无窗口模式沿用同一份配置。只有 `active_engine = "SystemProxyPac"` 和 `manual_pac_enabled = true` 同时满足才会启动该模式。旧配置若选择 PAC 但缺少许可，或启动时从配置备份恢复了 PAC 模式，需要在界面重新确认或改回 Mixed。未确认时无窗口模式报错退出。请先停止程序再手动编辑配置文件。
 
 ## 路由判定
 
-[规则引擎](../crates/proxyfiter-core/src/rules.rs)按优先级从大到小选择首个符合条件的启用规则。同优先级沿用配置顺序。同一字段内任一值匹配即可，不同字段必须同时满足。未匹配时用 `default_action`，新配置默认为 `Direct`。预览和实际匹配共用判定，只有实际匹配累计命中。
+[规则引擎](../crates/proxyfilter-core/src/rules.rs)按优先级从大到小选择首个符合条件的启用规则。同优先级沿用配置顺序。同一字段内任一值匹配即可，不同字段必须同时满足。未匹配时用 `default_action`，新配置默认为 `Direct`。预览和实际匹配共用判定，只有实际匹配累计命中。
 
 | 条件 | 例子与边界 |
 | --- | --- |
@@ -48,18 +48,18 @@
 
 例如，优先级 100 的 `editor.exe` + `.example.org` + TCP 443 阻断规则先于优先级 10 的同应用直连规则。访问 `files.example.org:443` 命中前者。若客户端只提交一个 IP，域名条件不可见，可能命中后者。可用[离线预览](TESTING.md)比较两次结果。
 
-**窗口试算与实际接入已对齐 IPv4 映射地址。** [试算输入](../crates/proxyfiter/src/ui/views/rules/decision.rs)会剥离 IPv6 方括号并用 `IpAddr::to_canonical` 将 `::ffff:127.0.0.1` 等 IPv4 映射的 IPv6 地址规范化为 IPv4，与 [TCP 入口](../crates/proxyfiter-engine/src/mixed/protocol.rs) 及 [UDP 入口](../crates/proxyfiter-engine/src/mixed/udp/wire.rs) 判定一致。Mixed 接入仍只接受符合格式的 ASCII 主机名，试算只使用已保存策略，不发起实际网络连接。
+**窗口试算与实际接入已对齐 IPv4 映射地址。** [试算输入](../crates/proxyfilter/src/ui/views/rules/decision.rs)会剥离 IPv6 方括号并用 `IpAddr::to_canonical` 将 `::ffff:127.0.0.1` 等 IPv4 映射的 IPv6 地址规范化为 IPv4，与 [TCP 入口](../crates/proxyfilter-engine/src/mixed/protocol.rs) 及 [UDP 入口](../crates/proxyfilter-engine/src/mixed/udp/wire.rs) 判定一致。Mixed 接入仍只接受符合格式的 ASCII 主机名，试算只使用已保存策略，不发起实际网络连接。
 
-对于直连域名，[TCP](../crates/proxyfiter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfiter-engine/src/mixed/udp/outbound/connect.rs) 先用系统解析目标，再用同一规则快照复核本地候选地址。复核保留进程与域名条件，考虑 IPv4 映射 IPv6 地址，且不重复增加命中数。只有复核后动作相同（包括相同接口 ID）的地址才能用于原定直连。没有合适地址时不转发。
+对于直连域名，[TCP](../crates/proxyfilter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfilter-engine/src/mixed/udp/outbound/connect.rs) 先用系统解析目标，再用同一规则快照复核本地候选地址。复核保留进程与域名条件，考虑 IPv4 映射 IPv6 地址，且不重复增加命中数。只有复核后动作相同（包括相同接口 ID）的地址才能用于原定直连。没有合适地址时不转发。
 
-`AdaptiveGroup` 按[候选策略](../crates/proxyfiter-core/src/rules/policy.rs)选择有成功探测记录、协议与 Mixed 相兼容（TCP 限无认证 HTTP CONNECT 或 SOCKS5，UDP/QUIC 限启用 UDP 且无认证的 SOCKS5）、耗时不超过阈值且耗时最低的节点。[手动探测](../crates/proxyfiter/src/core/probes.rs)只检查到节点的 TCP 连接，结果在会话内保留、没有自动过期机制，不能证明代理握手或 UDP 可用。
+`AdaptiveGroup` 按[候选策略](../crates/proxyfilter-core/src/rules/policy.rs)选择有成功探测记录、协议与 Mixed 相兼容（TCP 限无认证 HTTP CONNECT 或 SOCKS5，UDP/QUIC 限启用 UDP 且无认证的 SOCKS5）、耗时不超过阈值且耗时最低的节点。[手动探测](../crates/proxyfilter/src/core/probes.rs)只检查到节点的 TCP 连接，结果在会话内保留、没有自动过期机制，不能证明代理握手或 UDP 可用。
 
-若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。同一节点解析到多个地址时，前一地址 TCP 拒绝、下一地址在连接前被本地策略拒绝，整次结果记为未知。单纯 TCP 拒绝仍计为有耗时的失败。两者对允许直连回退的区别见[回归测试](../crates/proxyfiter/src/core/tests/probes.rs)。选择代理后实际握手失败仍返回失败。
+若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。同一节点解析到多个地址时，前一地址 TCP 拒绝、下一地址在连接前被本地策略拒绝，整次结果记为未知。单纯 TCP 拒绝仍计为有耗时的失败。两者对允许直连回退的区别见[回归测试](../crates/proxyfilter/src/core/tests/probes.rs)。选择代理后实际握手失败仍返回失败。
 
-规则另有五项扩展：`via_nic` 为代理跳指定出口网卡，优先于节点自身的 `bind_nic_id`，绑定失败即拒绝连接；`match_any_host` 让域名与地址条件取「或」，缺省（旧配置）为「与」且通常不会命中；`priority: i32` 支持在规则编辑器中显式输入整数权重或选用预设，保存与编辑通过 `sort_preserving_priorities` / `set_rule_priority` 保留自定义数值并按降序（同权重按存储顺序）评估，同时通过 `shadowed_by` 检测是否被更高优先级的启用规则完全遮蔽（工具栏 ▲▼ 调序按钮仍按位置归一化）；逻辑代理组 [`ProxyGroup`](../crates/proxyfiter-core/src/model.rs)（支持手动 `Manual`、带防抖容差 `tolerance_ms` 的自动测速 `AutoFastest`、故障转移 `Failover` 与负载均衡 `LoadBalance`）与单节点共用 `RuleAction::Proxy(id)`，按组策略解析为具体可兼容节点；`notes` / `tags` 及配置级 `extensions` 供注释标签和向后/向前可扩展字段使用。编辑、校验、档案弹窗与验收边界见[规则页与配置档案](RULES_PAGE.md)。
+规则另有五项扩展：`via_nic` 为代理跳指定出口网卡，优先于节点自身的 `bind_nic_id`，绑定失败即拒绝连接；`match_any_host` 让域名与地址条件取「或」，缺省（旧配置）为「与」且通常不会命中；`priority: i32` 支持在规则编辑器中显式输入整数权重或选用预设，保存与编辑通过 `sort_preserving_priorities` / `set_rule_priority` 保留自定义数值并按降序（同权重按存储顺序）评估，同时通过 `shadowed_by` 检测是否被更高优先级的启用规则完全遮蔽（工具栏 ▲▼ 调序按钮仍按位置归一化）；逻辑代理组 [`ProxyGroup`](../crates/proxyfilter-core/src/model.rs)（支持手动 `Manual`、带防抖容差 `tolerance_ms` 的自动测速 `AutoFastest`、故障转移 `Failover` 与负载均衡 `LoadBalance`）与单节点共用 `RuleAction::Proxy(id)`，按组策略解析为具体可兼容节点；`notes` / `tags` 及配置级 `extensions` 供注释标签和向后/向前可扩展字段使用。编辑、校验、档案弹窗与验收边界见[规则页与配置档案](RULES_PAGE.md)。
 
 ## Windows 进程与接口
 
-[进程查询](../crates/proxyfiter-engine/src/process.rs)按回环 TCP 连接双方地址和端口查找客户端及可执行文件路径。UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
+[进程查询](../crates/proxyfilter-engine/src/process.rs)按回环 TCP 连接双方地址和端口查找客户端及可执行文件路径。UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
 
-[接口选择](../crates/proxyfiter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。非 Windows 平台不提供该绑定，实际双网卡出口须另行验收。
+[接口选择](../crates/proxyfilter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。非 Windows 平台不提供该绑定，实际双网卡出口须另行验收。

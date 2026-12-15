@@ -4,7 +4,7 @@
 
 ## 方法与边界
 
-- 候选：`target/release/proxyfiter.exe`，15,181,824 字节，SHA-256 `D54E619C0C3F14477649963811C336A43835F17CE1E34524EF8C4DC23CEF4997`；Windows 11，96 DPI。
+- 候选：`target/release/proxyfilter.exe`，15,181,824 字节，SHA-256 `D54E619C0C3F14477649963811C336A43835F17CE1E34524EF8C4DC23CEF4997`；Windows 11，96 DPI。
 - 每次启动都用独立临时数据目录（`--data-dir`），预写 `preferences.toml` 选择语言；不触碰真实配置、系统代理、网卡与网络。
 - 切页通过向窗口投递鼠标消息完成，再用 `PrintWindow` 抓整窗图像。截图只含本程序窗口。
 - 只读操作：切页、切主题、切语言、改留存天数、清日志确认流程。未新建规则或节点，未改监听端口。

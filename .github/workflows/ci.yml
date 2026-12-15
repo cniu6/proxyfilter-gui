@@ -1,5 +1,5 @@
-name: ProxyFiterGUI
-run-name: ProxyFiterGUI ${{ inputs.mode }} (${{ github.ref_name }})
+name: ProxyFilterGUI
+run-name: ProxyFilterGUI ${{ inputs.mode }} (${{ github.ref_name }})
 
 'on':
   workflow_dispatch:
@@ -39,8 +39,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable test --locked --workspace --no-default-features
-      - run: cargo +stable check --locked -p proxyfiter-engine --no-default-features
-      - run: cargo +stable check --locked -p proxyfiter-engine --all-targets --all-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
 
   desktop:
     name: Windows desktop
@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
-      - run: cargo +stable build --locked --release -p proxyfiter --bin proxyfiter
+      - run: cargo +stable build --locked --release -p proxyfilter --bin proxyfilter
       - name: Build installer
         shell: pwsh
         run: |
@@ -72,8 +72,8 @@ jobs:
           ./installer/build.ps1 -SkipBuild
       - uses: actions/upload-artifact@v6
         with:
-          name: proxyfiter-windows-x64-release
+          name: proxyfilter-windows-x64-release
           path: |
-            target/release/proxyfiter.exe
-            dist/ProxyFiterGUI-Setup-*.exe
+            target/release/proxyfilter.exe
+            dist/ProxyFilterGUI-Setup-*.exe
           if-no-files-found: error

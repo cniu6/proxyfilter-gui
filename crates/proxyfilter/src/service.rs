@@ -1,0 +1,446 @@
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
+//! Windows Service Control Manager integration for headless background execution.
+//! All write actions strictly require OS administrator permissions and never try to
+//! elevate or bypass access controls; standard users can still inspect service state.
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
+#[cfg(windows)]
+const SERVICE_DISPLAY: &str = "ProxyFilterService";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServiceState {
+    NotInstalled,
+    Stopped,
+    Running,
+    Pending,
+    Unknown,
+}
+
+#[derive(Debug)]
+pub(crate) enum ServiceError {
+    AccessDenied,
+    Io(io::Error),
+}
+
+pub(crate) fn service_command(exe: &Path, data_dir: &Path) -> String {
+    format!(
+        "\"{}\" --service --data-dir \"{}\"",
+        exe.display(),
+        data_dir.display()
+    )
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::{service_command, ServiceError, ServiceState, SERVICE_DISPLAY, SERVICE_NAME};
+    use crate::core::UnifiedCore;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Condvar, Mutex, OnceLock};
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_ACCESS_DENIED, ERROR_SERVICE_ALREADY_RUNNING,
+        ERROR_SERVICE_DOES_NOT_EXIST, NO_ERROR,
+    };
+    use windows_sys::Win32::System::Services::{
+        ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
+        OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, RegisterServiceCtrlHandlerExW,
+        SetServiceStatus, StartServiceCtrlDispatcherW, StartServiceW, SC_ACTION, SC_ACTION_RESTART,
+        SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO,
+        SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG,
+        SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_SHUTDOWN,
+        SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
+        SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING,
+        SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOP,
+        SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+    };
+
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    struct Handle(SC_HANDLE);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: handle was opened by `OpenSCManagerW` / `OpenServiceW` / `CreateServiceW`.
+                unsafe { CloseServiceHandle(self.0) };
+            }
+        }
+    }
+
+    fn last_error() -> ServiceError {
+        let code = unsafe { GetLastError() };
+        if code == ERROR_ACCESS_DENIED {
+            ServiceError::AccessDenied
+        } else {
+            ServiceError::Io(io::Error::from_raw_os_error(code as i32))
+        }
+    }
+
+    fn open_manager(access: u32) -> Result<Handle, ServiceError> {
+        // SAFETY: null strings open local active SCM database.
+        let handle = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), access) };
+        if handle.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Handle(handle))
+        }
+    }
+
+    fn open_service(scm: &Handle, access: u32) -> Result<Option<Handle>, ServiceError> {
+        let name = wide(SERVICE_NAME);
+        // SAFETY: `scm.0` is an open SCM handle and `name` is NUL-terminated.
+        let svc = unsafe { OpenServiceW(scm.0, name.as_ptr(), access) };
+        if svc.is_null() {
+            let code = unsafe { GetLastError() };
+            if code == ERROR_SERVICE_DOES_NOT_EXIST {
+                Ok(None)
+            } else if code == ERROR_ACCESS_DENIED {
+                Err(ServiceError::AccessDenied)
+            } else {
+                Err(ServiceError::Io(io::Error::from_raw_os_error(code as i32)))
+            }
+        } else {
+            Ok(Some(Handle(svc)))
+        }
+    }
+
+    pub(crate) fn query_status() -> ServiceState {
+        let Ok(scm) = open_manager(SC_MANAGER_CONNECT) else {
+            return ServiceState::Unknown;
+        };
+        let svc = match open_service(&scm, SERVICE_QUERY_STATUS) {
+            Ok(Some(svc)) => svc,
+            Ok(None) => return ServiceState::NotInstalled,
+            Err(_) => return ServiceState::Unknown,
+        };
+        let mut status = SERVICE_STATUS_PROCESS::default();
+        let mut needed = 0u32;
+        // SAFETY: buffer size matches `SERVICE_STATUS_PROCESS`.
+        let ok = unsafe {
+            QueryServiceStatusEx(
+                svc.0,
+                SC_STATUS_PROCESS_INFO,
+                (&mut status as *mut SERVICE_STATUS_PROCESS).cast(),
+                std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                &mut needed,
+            )
+        };
+        if ok == 0 {
+            return ServiceState::Unknown;
+        }
+        match status.dwCurrentState {
+            SERVICE_RUNNING => ServiceState::Running,
+            SERVICE_STOPPED => ServiceState::Stopped,
+            SERVICE_START_PENDING | SERVICE_STOP_PENDING => ServiceState::Pending,
+            _ => ServiceState::Unknown,
+        }
+    }
+
+    pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
+        let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
+        let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+        let command = wide(&service_command(&exe, data_dir));
+        let name = wide(SERVICE_NAME);
+        let display = wide(SERVICE_DISPLAY);
+        // If already registered, leave configuration intact and succeed cleanly.
+        if let Some(_existing) = open_service(&scm, SERVICE_QUERY_STATUS)? {
+            return Ok(());
+        }
+        // SAFETY: strings are NUL-terminated UTF-16 buffers.
+        let svc = unsafe {
+            CreateServiceW(
+                scm.0,
+                name.as_ptr(),
+                display.as_ptr(),
+                SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_CHANGE_CONFIG,
+                SERVICE_WIN32_OWN_PROCESS,
+                SERVICE_AUTO_START,
+                SERVICE_ERROR_NORMAL,
+                command.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if svc.is_null() {
+            return Err(last_error());
+        }
+        let guard = Handle(svc);
+        configure_recovery(&guard);
+        Ok(())
+    }
+
+    /// Configures Windows SCM automatic service restart on unexpected termination
+    /// (1s -> 5s -> 15s backoff, reset counter every 24h) and sets a human-readable description.
+    fn configure_recovery(svc: &Handle) {
+        let mut actions = [
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 1_000,
+            },
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 5_000,
+            },
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 15_000,
+            },
+        ];
+        let failure = SERVICE_FAILURE_ACTIONSW {
+            dwResetPeriod: 86_400,
+            lpRebootMsg: std::ptr::null_mut(),
+            lpCommand: std::ptr::null_mut(),
+            cActions: actions.len() as u32,
+            lpsaActions: actions.as_mut_ptr(),
+        };
+        // SAFETY: `failure` references `actions` on the stack for the duration of this call.
+        unsafe {
+            let _ = ChangeServiceConfig2W(
+                svc.0,
+                SERVICE_CONFIG_FAILURE_ACTIONS,
+                (&failure as *const SERVICE_FAILURE_ACTIONSW).cast(),
+            );
+        }
+        let mut desc_buf = wide("ProxyFilter background traffic routing service");
+        let desc = SERVICE_DESCRIPTIONW {
+            lpDescription: desc_buf.as_mut_ptr(),
+        };
+        unsafe {
+            let _ = ChangeServiceConfig2W(
+                svc.0,
+                SERVICE_CONFIG_DESCRIPTION,
+                (&desc as *const SERVICE_DESCRIPTIONW).cast(),
+            );
+        }
+    }
+
+    pub(crate) fn start() -> Result<(), ServiceError> {
+        let scm = open_manager(SC_MANAGER_CONNECT)?;
+        let Some(svc) = open_service(&scm, SERVICE_START | SERVICE_QUERY_STATUS)? else {
+            return Err(ServiceError::Io(io::Error::from(io::ErrorKind::NotFound)));
+        };
+        // SAFETY: zero extra arguments passed.
+        if unsafe { StartServiceW(svc.0, 0, std::ptr::null()) } == 0 {
+            let code = unsafe { GetLastError() };
+            if code != ERROR_SERVICE_ALREADY_RUNNING {
+                return Err(if code == ERROR_ACCESS_DENIED {
+                    ServiceError::AccessDenied
+                } else {
+                    ServiceError::Io(io::Error::from_raw_os_error(code as i32))
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop() -> Result<(), ServiceError> {
+        let scm = open_manager(SC_MANAGER_CONNECT)?;
+        let Some(svc) = open_service(&scm, SERVICE_STOP | SERVICE_QUERY_STATUS)? else {
+            return Ok(());
+        };
+        let mut status = SERVICE_STATUS::default();
+        // SAFETY: SCM writes updated state into `status`.
+        if unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut status) } == 0 {
+            return Err(last_error());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn uninstall() -> Result<(), ServiceError> {
+        let scm = open_manager(SC_MANAGER_CONNECT)?;
+        let Some(svc) = open_service(&scm, DELETE_ACCESS | SERVICE_STOP | SERVICE_QUERY_STATUS)?
+        else {
+            return Ok(());
+        };
+        let mut ignored = SERVICE_STATUS::default();
+        // SAFETY: attempt stop first; `DeleteService` marks for removal either way.
+        unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut ignored) };
+        if unsafe { DeleteService(svc.0) } == 0 {
+            return Err(last_error());
+        }
+        Ok(())
+    }
+
+    struct DispatchContext {
+        data_dir: PathBuf,
+        stop_flag: AtomicBool,
+        pair: (Mutex<bool>, Condvar),
+    }
+
+    static DISPATCH: OnceLock<DispatchContext> = OnceLock::new();
+    static STATUS_HANDLE: OnceLock<isize> = OnceLock::new();
+
+    fn set_state(handle: SERVICE_STATUS_HANDLE, state: u32, exit_code: u32) {
+        let status = SERVICE_STATUS {
+            dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+            dwCurrentState: state,
+            dwControlsAccepted: if state == SERVICE_RUNNING {
+                SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN
+            } else {
+                0
+            },
+            dwWin32ExitCode: exit_code,
+            dwServiceSpecificExitCode: 0,
+            dwCheckPoint: 0,
+            dwWaitHint: 2000,
+        };
+        // SAFETY: `handle` came from `RegisterServiceCtrlHandlerExW`.
+        unsafe { SetServiceStatus(handle, &status) };
+    }
+
+    unsafe extern "system" fn control_handler(
+        control: u32,
+        _event_type: u32,
+        _event_data: *mut core::ffi::c_void,
+        _context: *mut core::ffi::c_void,
+    ) -> u32 {
+        if matches!(control, SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN) {
+            if let Some(handle) = STATUS_HANDLE.get() {
+                set_state(*handle as SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, 0);
+            }
+            if let Some(ctx) = DISPATCH.get() {
+                ctx.stop_flag.store(true, Ordering::Release);
+                let (lock, cv) = &ctx.pair;
+                *lock.lock().unwrap() = true;
+                cv.notify_all();
+            }
+        }
+        NO_ERROR
+    }
+
+    unsafe extern "system" fn service_main(_argc: u32, _argv: *mut windows_sys::core::PWSTR) {
+        let name = wide(SERVICE_NAME);
+        let handle = unsafe {
+            RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(control_handler), std::ptr::null())
+        };
+        if handle.is_null() {
+            return;
+        }
+        let _ = STATUS_HANDLE.set(handle as isize);
+        set_state(handle, SERVICE_START_PENDING, 0);
+
+        let Some(ctx) = DISPATCH.get() else {
+            set_state(handle, SERVICE_STOPPED, 1);
+            return;
+        };
+
+        let Ok(core) = UnifiedCore::boot_process(ctx.data_dir.clone()) else {
+            set_state(handle, SERVICE_STOPPED, 1);
+            return;
+        };
+        set_state(handle, SERVICE_RUNNING, 0);
+
+        let (lock, cv) = &ctx.pair;
+        let mut stopped = lock.lock().unwrap();
+        while !*stopped && !ctx.stop_flag.load(Ordering::Acquire) {
+            stopped = cv.wait(stopped).unwrap();
+        }
+        drop(stopped);
+
+        let exit_code = u32::from(core.shutdown().is_err());
+        set_state(handle, SERVICE_STOPPED, exit_code);
+    }
+
+    pub(crate) fn run_dispatcher(data_dir: PathBuf) -> anyhow::Result<()> {
+        let _ = DISPATCH.set(DispatchContext {
+            data_dir,
+            stop_flag: AtomicBool::new(false),
+            pair: (Mutex::new(false), Condvar::new()),
+        });
+        let name = wide(SERVICE_NAME);
+        let table = [
+            SERVICE_TABLE_ENTRYW {
+                lpServiceName: name.as_ptr().cast_mut(),
+                lpServiceProc: Some(service_main),
+            },
+            SERVICE_TABLE_ENTRYW {
+                lpServiceName: std::ptr::null_mut(),
+                lpServiceProc: None,
+            },
+        ];
+        // SAFETY: terminated two-element `SERVICE_TABLE_ENTRYW` array as documented by Win32.
+        if unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::{ServiceError, ServiceState};
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    pub(crate) fn query_status() -> ServiceState {
+        ServiceState::NotInstalled
+    }
+    pub(crate) fn install(_: &Path) -> Result<(), ServiceError> {
+        Err(ServiceError::Io(io::Error::from(
+            io::ErrorKind::Unsupported,
+        )))
+    }
+    pub(crate) fn start() -> Result<(), ServiceError> {
+        Err(ServiceError::Io(io::Error::from(
+            io::ErrorKind::Unsupported,
+        )))
+    }
+    pub(crate) fn stop() -> Result<(), ServiceError> {
+        Err(ServiceError::Io(io::Error::from(
+            io::ErrorKind::Unsupported,
+        )))
+    }
+    pub(crate) fn uninstall() -> Result<(), ServiceError> {
+        Err(ServiceError::Io(io::Error::from(
+            io::ErrorKind::Unsupported,
+        )))
+    }
+    pub(crate) fn run_dispatcher(_: PathBuf) -> anyhow::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported).into())
+    }
+}
+
+pub(crate) fn query_status() -> ServiceState {
+    imp::query_status()
+}
+pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
+    imp::install(data_dir)
+}
+pub(crate) fn start() -> Result<(), ServiceError> {
+    imp::start()
+}
+pub(crate) fn stop() -> Result<(), ServiceError> {
+    imp::stop()
+}
+pub(crate) fn uninstall() -> Result<(), ServiceError> {
+    imp::uninstall()
+}
+pub(crate) fn run_dispatcher(data_dir: PathBuf) -> anyhow::Result<()> {
+    imp::run_dispatcher(data_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn service_command_binds_service_flag_and_data_dir() {
+        let exe = PathBuf::from(r"C:\Program Files\ProxyFilterGUI\proxyfilter.exe");
+        let dir = PathBuf::from(r"C:\Data\Proxy Filter");
+        assert_eq!(
+            service_command(&exe, &dir),
+            r#""C:\Program Files\ProxyFilterGUI\proxyfilter.exe" --service --data-dir "C:\Data\Proxy Filter""#
+        );
+    }
+}

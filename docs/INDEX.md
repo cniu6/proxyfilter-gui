@@ -1,4 +1,4 @@
-# ProxyFiterGUI 文档索引
+# ProxyFilterGUI 文档索引
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
@@ -21,6 +21,6 @@
 
 ## 代码入口
 
-- [核心](../crates/proxyfiter-core/src/lib.rs) → [模型](../crates/proxyfiter-core/src/model.rs) · [规则](../crates/proxyfiter-core/src/rules.rs) · [配置](../crates/proxyfiter-core/src/config.rs) · [格式交换](../crates/proxyfiter-core/src/exchange.rs) · [统计](../crates/proxyfiter-core/src/telemetry.rs) · [配置档案](../crates/proxyfiter-core/src/profiles.rs)
-- [引擎](../crates/proxyfiter-engine/src/lib.rs) → [注册表](../crates/proxyfiter-engine/src/registry.rs) · [Mixed](../crates/proxyfiter-engine/src/mixed.rs) · [本机 PAC](../crates/proxyfiter-engine/src/mixed/pac.rs) · [防环](../crates/proxyfiter-engine/src/loop_guard.rs) · [进程](../crates/proxyfiter-engine/src/process.rs) · [网卡](../crates/proxyfiter-engine/src/nic.rs) · [平台](../crates/proxyfiter-engine/src/platform.rs) · [连接表](../crates/proxyfiter-engine/src/connections.rs)
-- [应用](../crates/proxyfiter/src/main.rs) → [运行时](../crates/proxyfiter/src/core.rs) · [桌面](../crates/proxyfiter/src/ui/mod.rs) · [导航](../crates/proxyfiter/src/ui/shell.rs) · [页面](../crates/proxyfiter/src/ui/views/) · [规则页](../crates/proxyfiter/src/ui/views/rules.rs) · [配置弹窗](../crates/proxyfiter/src/ui/views/profiles/modal.rs) · [进程弹窗](../crates/proxyfiter/src/ui/views/rules/proc_modal.rs) · [共享组件](../crates/proxyfiter/src/ui/components.rs)
+- [核心](../crates/proxyfilter-core/src/lib.rs) → [模型](../crates/proxyfilter-core/src/model.rs) · [规则](../crates/proxyfilter-core/src/rules.rs) · [配置](../crates/proxyfilter-core/src/config.rs) · [格式交换](../crates/proxyfilter-core/src/exchange.rs) · [统计](../crates/proxyfilter-core/src/telemetry.rs) · [配置档案](../crates/proxyfilter-core/src/profiles.rs)
+- [引擎](../crates/proxyfilter-engine/src/lib.rs) → [注册表](../crates/proxyfilter-engine/src/registry.rs) · [Mixed](../crates/proxyfilter-engine/src/mixed.rs) · [本机 PAC](../crates/proxyfilter-engine/src/mixed/pac.rs) · [防环](../crates/proxyfilter-engine/src/loop_guard.rs) · [进程](../crates/proxyfilter-engine/src/process.rs) · [网卡](../crates/proxyfilter-engine/src/nic.rs) · [平台](../crates/proxyfilter-engine/src/platform.rs) · [连接表](../crates/proxyfilter-engine/src/connections.rs)
+- [应用](../crates/proxyfilter/src/main.rs) → [运行时](../crates/proxyfilter/src/core.rs) · [桌面](../crates/proxyfilter/src/ui/mod.rs) · [导航](../crates/proxyfilter/src/ui/shell.rs) · [页面](../crates/proxyfilter/src/ui/views/) · [规则页](../crates/proxyfilter/src/ui/views/rules.rs) · [配置弹窗](../crates/proxyfilter/src/ui/views/profiles/modal.rs) · [进程弹窗](../crates/proxyfilter/src/ui/views/rules/proc_modal.rs) · [共享组件](../crates/proxyfilter/src/ui/components.rs)

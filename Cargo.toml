@@ -1,17 +1,17 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/proxyfiter-core",
-    "crates/proxyfiter-engine",
-    "crates/proxyfiter",
+    "crates/proxyfilter-core",
+    "crates/proxyfilter-engine",
+    "crates/proxyfilter",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["ProxyFiterGUI Contributors"]
+authors = ["ProxyFilterGUI Contributors"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/cniu6/proxyfiter-gui"
+repository = "https://github.com/cniu6/proxyfilter-gui"
 
 [workspace.dependencies]
 anyhow = "1.0"

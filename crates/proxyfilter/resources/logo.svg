@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">ProxyFilterGUI</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c323b"/>
+      <stop offset="1" stop-color="#15181e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.68" cy="0.32" r="0.58">
+      <stop offset="0" stop-color="#4cc2ff" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#4cc2ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="proxyGrad" x1="0" y1="0.5" x2="1" y2="0">
+      <stop offset="0" stop-color="#4cc2ff"/>
+      <stop offset="1" stop-color="#76d6ff"/>
+    </linearGradient>
+    <linearGradient id="directGrad" x1="0" y1="0.5" x2="1" y2="1">
+      <stop offset="0" stop-color="#36b8a5"/>
+      <stop offset="1" stop-color="#56dec8"/>
+    </linearGradient>
+  </defs>
+    <!-- Windows 11 Squircle Tile -->
+  <rect x="48" y="48" width="928" height="928" rx="224" ry="224" fill="url(#tile)"/>
+  <rect x="48" y="48" width="928" height="928" rx="224" ry="224" fill="url(#glow)"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" ry="208" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="12"/>
+  <!-- Symmetrical horizontal-to-split routing fork -->
+  <path d="M 464 512 L 596 340 L 748 340" fill="none" stroke="url(#proxyGrad)" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 464 512 L 596 684 L 748 684" fill="none" stroke="url(#directGrad)" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 248 512 L 464 512" fill="none" stroke="#f1f2f6" stroke-width="64" stroke-linecap="round"/>
+  <!-- Endpoint & junction nodes -->
+  <circle cx="248" cy="512" r="62" fill="#f1f2f6"/>
+  <circle cx="248" cy="512" r="24" fill="#181c23"/>
+  <circle cx="464" cy="512" r="76" fill="#20252f" stroke="#4cc2ff" stroke-width="26"/>
+  <circle cx="748" cy="340" r="72" fill="#4cc2ff"/>
+  <circle cx="748" cy="684" r="66" fill="#45c8b4"/>
+</svg>

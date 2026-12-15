@@ -34,12 +34,12 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 | 主线提交 | 范围与结果 | 仍需验证 |
 | --- | --- | --- |
-| `8ab1e31` | 无窗口 `proxyfiter` 应用 18/18、严格 Clippy 通过。隔离副本另复跑[探测专项](../crates/proxyfiter/src/core/tests/probes.rs) 3/3 和应用 18/18。首地址 TCP 拒绝、次地址自连时，允许回退的单候选组现在返回未知耗时并阻断。仅 TCP 拒绝的对照组保留已测失败 | 未引入协议握手和观测有效期。此处未验真实网卡 |
-| `379d85a` | 桌面 `proxyfiter` 应用 28/28、格式与严格 Clippy 通过。含[页头动作](../crates/proxyfiter/src/ui/shell.rs)、[导航唯一性](../crates/proxyfiter/src/ui/shell/sidebar.rs)与[文字配色](../crates/proxyfiter/src/ui/palette.rs)测试 | 首次审阅发现危险按钮有独立配色，见下一行 |
-| `c8fb146` | 修正危险操作按钮。桌面 `proxyfiter` 应用 29/29、格式、严格 Clippy 和差异检查通过。主操作与危险操作均覆盖常态、悬停和按下的文字对比度 | 窄窗实测发现总览滚到底后，首次进入监听页会跳过顶部设置 |
-| `7017111` | [逐页滚动](../crates/proxyfiter/src/ui/shell/scroll.rs)修复后，应用 30/30、格式、严格 Clippy 和差异检查通过。深浅主题下复核导航、状态和确认操作 | 按钮聚焦时定向 PageDown 未触发滚动，尚未用实体键盘复测 |
-| `72df68a` → `d82834c` | [总览](../crates/proxyfiter/src/ui/views/overview.rs)与[用量排行](../crates/proxyfiter/src/ui/views/overview/usage.rs)改版。应用 33/33、核心 52/52、格式、严格 Clippy 和差异检查通过。另以隔离副本复跑应用 33/33、核心遥测 9/9 | 新版 Release、切页延迟对照、高 DPI、多屏和长负载待测 |
-| `4d356f7` → `81a2bac` → `f2db264` | [连接页测试](../crates/proxyfiter/src/ui/views/connections/tests.rs)随应用 39/39 通过，格式、严格 Clippy 与差异检查通过。首版未使用的导入和网卡直连动作中带出的接口 ID 已修正。按记录 ID 展开、日志上限、未知进程、IPv6、时长和空／长网卡 ID 有用例 | 两种主题、两种尺寸的调试版实窗回环通过。真实网卡、真实流量下的未知进程及高 DPI 待测 |
+| `8ab1e31` | 无窗口 `proxyfilter` 应用 18/18、严格 Clippy 通过。隔离副本另复跑[探测专项](../crates/proxyfilter/src/core/tests/probes.rs) 3/3 和应用 18/18。首地址 TCP 拒绝、次地址自连时，允许回退的单候选组现在返回未知耗时并阻断。仅 TCP 拒绝的对照组保留已测失败 | 未引入协议握手和观测有效期。此处未验真实网卡 |
+| `379d85a` | 桌面 `proxyfilter` 应用 28/28、格式与严格 Clippy 通过。含[页头动作](../crates/proxyfilter/src/ui/shell.rs)、[导航唯一性](../crates/proxyfilter/src/ui/shell/sidebar.rs)与[文字配色](../crates/proxyfilter/src/ui/palette.rs)测试 | 首次审阅发现危险按钮有独立配色，见下一行 |
+| `c8fb146` | 修正危险操作按钮。桌面 `proxyfilter` 应用 29/29、格式、严格 Clippy 和差异检查通过。主操作与危险操作均覆盖常态、悬停和按下的文字对比度 | 窄窗实测发现总览滚到底后，首次进入监听页会跳过顶部设置 |
+| `7017111` | [逐页滚动](../crates/proxyfilter/src/ui/shell/scroll.rs)修复后，应用 30/30、格式、严格 Clippy 和差异检查通过。深浅主题下复核导航、状态和确认操作 | 按钮聚焦时定向 PageDown 未触发滚动，尚未用实体键盘复测 |
+| `72df68a` → `d82834c` | [总览](../crates/proxyfilter/src/ui/views/overview.rs)与[用量排行](../crates/proxyfilter/src/ui/views/overview/usage.rs)改版。应用 33/33、核心 52/52、格式、严格 Clippy 和差异检查通过。另以隔离副本复跑应用 33/33、核心遥测 9/9 | 新版 Release、切页延迟对照、高 DPI、多屏和长负载待测 |
+| `4d356f7` → `81a2bac` → `f2db264` | [连接页测试](../crates/proxyfilter/src/ui/views/connections/tests.rs)随应用 39/39 通过，格式、严格 Clippy 与差异检查通过。首版未使用的导入和网卡直连动作中带出的接口 ID 已修正。按记录 ID 展开、日志上限、未知进程、IPv6、时长和空／长网卡 ID 有用例 | 两种主题、两种尺寸的调试版实窗回环通过。真实网卡、真实流量下的未知进程及高 DPI 待测 |
 
 **B1 窗口回归。** 使用独立目录、Windows 调试版和 96 DPI，按版本核对测试副本校验值。1200×780、760×540 均查看深浅主题。下列证据仅覆盖公共布局和总览。
 
@@ -54,9 +54,9 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 - 用虚构接口标识和回环自连拒绝场景核对连接表、详情与日志，三处均未显示接口 ID、进程路径或来源端口，代理名称与相似前缀的规则名保留。该场景在网卡绑定之前就拒绝，不验证实际出口，也不保证用户输入的自由文本无敏感信息。
 - 快速从日志切至 TCP 时，`PrintWindow` 有一次采得纯色帧，随后独立五轮未复现。作为观察项保留，未判定为持续渲染故障。
 
-**B4 后端分批验证。** 无窗口应用测试与桌面应用测试分别记录。`134ee04` 无窗口应用 18/18、核心 52/52，格式、严格 Clippy 及差异检查通过。配置版本只在发布成功时递增，启停和[探测](../crates/proxyfiter/src/core/tests/probes.rs)不增加配置版本。`8b35558` 无窗口应用 22/22、格式和严格 Clippy 通过。[命令测试](../crates/proxyfiter/src/core/tests/commands.rs)与[回滚测试](../crates/proxyfiter/src/core/tests/rollback.rs)覆盖过期请求、占用端口、非法输入、配置或 PAC 保存失败与激活失败恢复。
+**B4 后端分批验证。** 无窗口应用测试与桌面应用测试分别记录。`134ee04` 无窗口应用 18/18、核心 52/52，格式、严格 Clippy 及差异检查通过。配置版本只在发布成功时递增，启停和[探测](../crates/proxyfilter/src/core/tests/probes.rs)不增加配置版本。`8b35558` 无窗口应用 22/22、格式和严格 Clippy 通过。[命令测试](../crates/proxyfilter/src/core/tests/commands.rs)与[回滚测试](../crates/proxyfilter/src/core/tests/rollback.rs)覆盖过期请求、占用端口、非法输入、配置或 PAC 保存失败与激活失败恢复。
 
-`9c955f9` 通过默认应用 53/53、无窗口应用 28/28。两组均含新增的 6 个[竞争用例](../crates/proxyfiter/src/core/tests/command_races.rs)。它们在应用测试包内，可用 `cargo test --locked -p proxyfiter --no-default-features --all-targets command_races -- --test-threads=1` 单独筛选。受控占满 16 个阻塞线程，核对受理不等会话锁、忙时拒绝重复操作、关闭后拒新、释放后仅一次保存尝试，成功递增配置版本，失败保留旧版。另验丢弃回填时继续执行、最后一位持有者退出和端口、目录释放。受控释放线程的结果不能推断真实 DNS 阻塞时的关闭上限。窗口慢写和万条规则端到端延迟仍待接入后复验。
+`9c955f9` 通过默认应用 53/53、无窗口应用 28/28。两组均含新增的 6 个[竞争用例](../crates/proxyfilter/src/core/tests/command_races.rs)。它们在应用测试包内，可用 `cargo test --locked -p proxyfilter --no-default-features --all-targets command_races -- --test-threads=1` 单独筛选。受控占满 16 个阻塞线程，核对受理不等会话锁、忙时拒绝重复操作、关闭后拒新、释放后仅一次保存尝试，成功递增配置版本，失败保留旧版。另验丢弃回填时继续执行、最后一位持有者退出和端口、目录释放。受控释放线程的结果不能推断真实 DNS 阻塞时的关闭上限。窗口慢写和万条规则端到端延迟仍待接入后复验。
 
 **B2b 首批规则编辑。** `bb22300` 默认应用 47/47。后续 `9c955f9` 同时含该布局和上述 6 个竞争用例。其 Windows 调试版用 16 条规则复核两种尺寸与主题、分栏及窄窗摘要、同优先级顺序、两页 12+4 条、直连 2 条、阻断 14 条、代理 0 条。第二页收起草稿、切页再恢复，以及取消和二次确认放弃均通过。四次退出后原配置逐字节未变。更换筛选后若原规则不在当前页，旧摘要存在歧义，后续提示单独核对。
 
@@ -64,23 +64,23 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 - Windows 调试版、96 DPI、1200×780 与 760×540，深浅主题。试算分别填虚构路径和留空，结果显示文件名或未识别进程，指定网卡直连不显示接口 ID。端口 `65536`、倒序 `400-300`、优先级 `900z` 均在输入旁提示。未测非法协议输入。
 - 隔离目录制造备份路径冲突，保存失败后旧文件不变。收起草稿，切到配置页再返回，输入仍在。成功改名并保存后，含分号的旧路径仍是一个选择条件。
-- 隔离副本复跑规则相关 12/12，属于上述 61 项的子集。覆盖试算不改变命中和版本、拒绝带分号的新进程候选、请求代次和离页清理。进程与接口使用合成数据，没有实际枚举。[未保存草稿阻止导入](../crates/proxyfiter/src/ui/views/profiles.rs)仅核对代码，未触发剪贴板读取。
+- 隔离副本复跑规则相关 12/12，属于上述 61 项的子集。覆盖试算不改变命中和版本、拒绝带分号的新进程候选、请求代次和离页清理。进程与接口使用合成数据，没有实际枚举。[未保存草稿阻止导入](../crates/proxyfilter/src/ui/views/profiles.rs)仅核对代码，未触发剪贴板读取。
 - 另以无窗口模式检查三组配置。合法的旧分号路径、最小优先级和禁用的虚构网卡规则可启动退出。两种无效端口均拒启，不回退到较旧的有效备份。主配置、账本与两份备份的字节及修改时间都未变。
 
-**独立文案。** `61a58ff` 增加“列表筛选”和“原规则不在本页”提示。默认应用 62/62、格式、严格 Clippy 和差异检查通过。隔离副本另复跑 62/62，[新增用例](../crates/proxyfiter/src/ui/views/rules/model.rs)覆盖更换筛选、跨页、新建及原规则仍在当前页。前述 `81d569b` 窗口证据不含这一改动。
+**独立文案。** `61a58ff` 增加“列表筛选”和“原规则不在本页”提示。默认应用 62/62、格式、严格 Clippy 和差异检查通过。隔离副本另复跑 62/62，[新增用例](../crates/proxyfilter/src/ui/views/rules/model.rs)覆盖更换筛选、跨页、新建及原规则仍在当前页。前述 `81d569b` 窗口证据不含这一改动。
 
-**B4 首批窗口代码。** `b00364f` → `14fd02d` 接入公共忙态与监听命令。`3ea8076` 修复闭包生命周期和输入法标记范围接口后，默认应用 71/71、格式、严格 Clippy 与差异检查通过。新增 9 项[窗口请求](../crates/proxyfiter/src/ui/gate/tests.rs)及[监听确认](../crates/proxyfiter/src/ui/views/engines/state.rs)用例，覆盖后端先空闲但结果尚未回填、双击、过期回调、关闭、停机切 PAC、输入改变与重新确认。隔离副本另复跑默认应用 71/71 和其中的 9 项专项用例。状态用例不等于实窗操作。
+**B4 首批窗口代码。** `b00364f` → `14fd02d` 接入公共忙态与监听命令。`3ea8076` 修复闭包生命周期和输入法标记范围接口后，默认应用 71/71、格式、严格 Clippy 与差异检查通过。新增 9 项[窗口请求](../crates/proxyfilter/src/ui/gate/tests.rs)及[监听确认](../crates/proxyfilter/src/ui/views/engines/state.rs)用例，覆盖后端先空闲但结果尚未回填、双击、过期回调、关闭、停机切 PAC、输入改变与重新确认。隔离副本另复跑默认应用 71/71 和其中的 9 项专项用例。状态用例不等于实窗操作。
 
 **实窗待验。** 取消和确认停止、停机授权 PAC 后仍无 URL、启动与撤销、检查地址后再编辑、端口占用与保存失败保留输入、成功换址。另测慢写时导航、主题和滚动、重复操作及关闭。未捕获到短暂的忙态不能证明交互可用，尚未测改版后的 Release 性能。
 
 ## 手动运行 GitHub Actions
 
-[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFiterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
+[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
 
 | 模式 | 检查 | 下载内容 |
 | --- | --- | --- |
 | `test`（默认） | Ubuntu、macOS、Windows 的无窗口测试和引擎特性检查。Windows 桌面格式、Clippy、工作区测试 | 不打包，无制品 |
-| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfiter-windows-x64-release`，解压后只有 `proxyfiter.exe` |
+| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，解压后只有 `proxyfilter.exe` |
 
 仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
 
@@ -96,41 +96,41 @@ git rev-parse HEAD
 
 # 无窗口测试。Linux、macOS 也执行这一组
 cargo test --locked --workspace --no-default-features
-cargo check --locked -p proxyfiter-engine --no-default-features
-cargo check --locked -p proxyfiter-engine --all-targets --all-features
+cargo check --locked -p proxyfilter-engine --no-default-features
+cargo check --locked -p proxyfilter-engine --all-targets --all-features
 
 # Windows 默认桌面构建
 cargo fmt --all -- --check
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo build --locked --release -p proxyfiter --bin proxyfiter
+cargo build --locked --release -p proxyfilter --bin proxyfilter
 ```
 
-局部修改可先执行 `cargo test --locked -p proxyfiter-core -p proxyfiter-engine`。上面的 `cargo check` 只做编译检查。复现全特性引擎测试用 `cargo test --locked -p proxyfiter-engine --all-features`，不安装或启动驱动。`--no-default-features` 省去 GPUI 编译，不等于已验证各平台的桌面窗口。
+局部修改可先执行 `cargo test --locked -p proxyfilter-core -p proxyfilter-engine`。上面的 `cargo check` 只做编译检查。复现全特性引擎测试用 `cargo test --locked -p proxyfilter-engine --all-features`，不安装或启动驱动。`--no-default-features` 省去 GPUI 编译，不等于已验证各平台的桌面窗口。
 
-[TCP 集成测试](../crates/proxyfiter-engine/tests/mixed_tcp.rs)和 [UDP 集成测试](../crates/proxyfiter-engine/tests/udp_associate.rs)使用本地回环端点。可单独执行 `cargo test --locked -p proxyfiter-engine --test mixed_tcp --test udp_associate`，检查握手、转发、DNS、防环、规则切换、用量与释放。测试不会验证真实公网代理的兼容性。
+[TCP 集成测试](../crates/proxyfilter-engine/tests/mixed_tcp.rs)和 [UDP 集成测试](../crates/proxyfilter-engine/tests/udp_associate.rs)使用本地回环端点。可单独执行 `cargo test --locked -p proxyfilter-engine --test mixed_tcp --test udp_associate`，检查握手、转发、DNS、防环、规则切换、用量与释放。测试不会验证真实公网代理的兼容性。
 
 ## 规则预览与 100 毫秒目标
 
 ```powershell
 # 内置示例应命中 Block 并显示 hits=unchanged，不需要代理、网络或本地配置
-cargo run --locked -p proxyfiter-core --example rule_preview
+cargo run --locked -p proxyfilter-core --example rule_preview
 # 自定义试算需要一份本地 TOML 或 JSON 配置，最后一个参数是已知目标 IP
-cargo run --locked -p proxyfiter-core --example rule_preview -- profile.toml editor.exe files.example.org 443 tcp 192.0.2.5
+cargo run --locked -p proxyfilter-core --example rule_preview -- profile.toml editor.exe files.example.org 443 tcp 192.0.2.5
 # 输出微秒。有任一组 p99 超过 100 ms 则 --check 返回失败
-cargo run --locked --release -p proxyfiter-core --example rule_bench -- --check
+cargo run --locked --release -p proxyfilter-core --example rule_bench -- --check
 ```
 
-[预览](../crates/proxyfiter-core/examples/rule_preview.rs)使用传入的进程名或路径。`-` 表示未知。协议可选 `tcp`、`udp`、`quic`。预览不查询 DNS，也不证明出口可用。[基准](../crates/proxyfiter-core/examples/rule_bench.rs)对 100、1,000、10,000 条规则分别测量。每组预热后各执行 100 次单动作修改和端口修改重建，再执行 2,000 次查询（80% 命中）。记录每组 p50、p95、p99、最大值和环境。单写后单读，不计输入复制、配置解析、磁盘、UI 或网络时间。测试结果不代表端到端延迟保证。
+[预览](../crates/proxyfilter-core/examples/rule_preview.rs)使用传入的进程名或路径。`-` 表示未知。协议可选 `tcp`、`udp`、`quic`。预览不查询 DNS，也不证明出口可用。[基准](../crates/proxyfilter-core/examples/rule_bench.rs)对 100、1,000、10,000 条规则分别测量。每组预热后各执行 100 次单动作修改和端口修改重建，再执行 2,000 次查询（80% 命中）。记录每组 p50、p95、p99、最大值和环境。单写后单读，不计输入复制、配置解析、磁盘、UI 或网络时间。测试结果不代表端到端延迟保证。
 
 ## 隔离运行
 
 用独立目录，勿复用个人配置。以下示例让系统选一个回环端口并在写入配置前释放。若端口随后被占用，程序应报错，换新目录和端口重试。不要终止占用者。测试默认动作设为 `Block`，不需要公网连接或修改系统网络。
 
 ```powershell
-$exe = (Resolve-Path .\target\release\proxyfiter.exe).Path
-$dir = Join-Path $env:TEMP ("proxyfiter-check-" + [guid]::NewGuid())
+$exe = (Resolve-Path .\target\release\proxyfilter.exe).Path
+$dir = Join-Path $env:TEMP ("proxyfilter-check-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $dir | Out-Null
 $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $reservation.Start()
@@ -171,7 +171,7 @@ $app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThr
 
 ### 本机 PAC 检查
 
-在以上隔离窗口中，按[手动 PAC 步骤](ENGINES_AND_ROUTING.md)启用，保留示例的回环地址与端口。相关[回环测试](../crates/proxyfiter-engine/tests/mixed_tcp/manual_pac.rs)也覆盖默认模式与手动模式的区别。在同一 PowerShell 7 窗口用以下命令读取该实例的脚本，不修改系统代理。
+在以上隔离窗口中，按[手动 PAC 步骤](ENGINES_AND_ROUTING.md)启用，保留示例的回环地址与端口。相关[回环测试](../crates/proxyfilter-engine/tests/mixed_tcp/manual_pac.rs)也覆盖默认模式与手动模式的区别。在同一 PowerShell 7 窗口用以下命令读取该实例的脚本，不修改系统代理。
 
 ```powershell
 $pac = Invoke-WebRequest -Uri "http://127.0.0.1:$port/proxy.pac" -TimeoutSec 5 -MaximumRedirection 0
@@ -196,13 +196,13 @@ $pac.Headers['Cache-Control']
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo check --workspace --all-targets` | 通过 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 0 警告 |
-| `cargo test --workspace` | 345 通过 / 0 失败（proxyfiter 182、core 85、engine lib 48、mixed_tcp 17、udp_associate 9、udp_limits 4） |
-| `cargo test --workspace --no-default-features` | 204 通过 / 0 失败（proxyfiter 41、core 85、engine 48 + 17 + 9 + 4） |
-| `cargo check -p proxyfiter-engine --no-default-features` | 通过 |
-| `cargo check -p proxyfiter-engine --all-targets --all-features` | 通过 |
-| `cargo test -p proxyfiter-engine --all-features` | 78 通过 / 0 失败 |
-| `cargo build -p proxyfiter`（debug） | 通过，**未运行产物** |
-| `cargo run -p proxyfiter-core --example rule_preview` | 输出 `hits=unchanged` |
+| `cargo test --workspace` | 345 通过 / 0 失败（proxyfilter 182、core 85、engine lib 48、mixed_tcp 17、udp_associate 9、udp_limits 4） |
+| `cargo test --workspace --no-default-features` | 204 通过 / 0 失败（proxyfilter 41、core 85、engine 48 + 17 + 9 + 4） |
+| `cargo check -p proxyfilter-engine --no-default-features` | 通过 |
+| `cargo check -p proxyfilter-engine --all-targets --all-features` | 通过 |
+| `cargo test -p proxyfilter-engine --all-features` | 78 通过 / 0 失败 |
+| `cargo build -p proxyfilter`（debug） | 通过，**未运行产物** |
+| `cargo run -p proxyfilter-core --example rule_preview` | 输出 `hits=unchanged` |
 
 `rule_bench --check`（release，单线程，先更新后查询，查询命中率 80%，单位 µs；不计磁盘、界面与网络；样本 action、rebuild 各 100 次、lookup 2,000 次）：
 
@@ -228,7 +228,7 @@ $pac.Headers['Cache-Control']
 启动独立实例（不要使用个人配置目录）：
 
 ```powershell
-cargo run -p proxyfiter -- --data-dir <独立临时目录>
+cargo run -p proxyfilter -- --data-dir <独立临时目录>
 ```
 
 ## 第三阶段与桌面磨砂重构验证（2026-12-15）
@@ -236,7 +236,7 @@ cargo run -p proxyfiter -- --data-dir <独立临时目录>
 基于基线 `47c17d3` 之后完成的视觉令牌外部化（`resources/theme.json`）、后台配置/网卡/档案异步命令、规则 `::ffff:` 试算对齐、`AdaptiveGroup` 协议兼容性检查、`TaskbarCreated` 托盘恢复、单实例唤醒与 IPv6 `[::1]` 上游集成回归：
 
 - **编译与静态检查**：`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --no-default-features -- -D warnings`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；`cargo check --offline --workspace --no-default-features` 通过。
-- **隔离 Release 构建**：Windows x64 Release（`$env:TEMP\proxyfiter-verify-target\release\proxyfiter.exe`）`17,093,632` 字节，SHA-256 `1F4AAE450E099CF1325EDE9DF79C2DC70B54313E0865988187E5881FF413D913`。
+- **隔离 Release 构建**：Windows x64 Release（`$env:TEMP\proxyfilter-verify-target\release\proxyfilter.exe`）`17,093,632` 字节，SHA-256 `1F4AAE450E099CF1325EDE9DF79C2DC70B54313E0865988187E5881FF413D913`。
 - **DWM 桌面合成截图验收**（`verify_glass.ps1` / `verify_full.ps1`）：
   - **全部 9 页**（Dark Acrylic `1200×780`）、**Dark/Light Acrylic & Mica**（总览、规则、防护、设置含底部后台服务/诊断/关于卡片）、**首次引导弹窗**、**全英文界面**（0 汉字残留）、**`760×540` 窄窗**及 **`125%` 界面缩放**（总览与设置页）均通过视觉检查，无裁切、重叠或低对比度文本。
 - **同一进程托盘与转发闭环**：随机空闲端口 HTTP CONNECT 连续回显测试下，关闭前 WS `81.20 MB` → 托盘隐藏 WS `3.07 MB`（转发不中断）→ 同目录二次启动自动唤醒原窗且第二进程返回 0 退出，恢复后 WS `14.23 MB` → 托盘退出命令返回 0 并立即释放监听端口。
@@ -244,14 +244,14 @@ cargo run -p proxyfiter -- --data-dir <独立临时目录>
 
 ## 品牌图标、JSON 多语言与 Argus 视觉精修验证（2026-12-15）
 
-完成全套品牌图标（[logo.svg](../crates/proxyfiter/resources/logo.svg)、[icon.ico](../crates/proxyfiter/resources/icons/icon.ico)、[build.rs](../crates/proxyfiter/build.rs) Win32 资源嵌入、`WM_SETICON`、3× 超采样托盘图标与统一 `1.8 px` Lucide 图标）、4 语种与外部扩展 JSON 语言包、总览 4 卡 `Sparkline`、26 px 底栏与浅色磨砂对比度精修，并修复 `mixed_tcp::policy` IPv6 SOCKS5 用例在任务退出前采样字节的竞争：
+完成全套品牌图标（[logo.svg](../crates/proxyfilter/resources/logo.svg)、[icon.ico](../crates/proxyfilter/resources/icons/icon.ico)、[build.rs](../crates/proxyfilter/build.rs) Win32 资源嵌入、`WM_SETICON`、3× 超采样托盘图标与统一 `1.8 px` Lucide 图标）、4 语种与外部扩展 JSON 语言包、总览 4 卡 `Sparkline`、26 px 底栏与浅色磨砂对比度精修，并修复 `mixed_tcp::policy` IPv6 SOCKS5 用例在任务退出前采样字节的竞争：
 
 - **全量检查与测试（所有代码修改完成后执行）**：
   - `cargo fmt --all -- --check`、`git diff --check` 通过；
   - `cargo clippy --offline --workspace --no-default-features -- -D warnings` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；
-  - `cargo test --offline --workspace --no-default-features`：共 **242** 通过 / 0 失败（`proxyfiter` 70、`proxyfiter-core` 93、`proxyfiter-engine` 48、`mixed_tcp` 18、`udp_associate` 9、`udp_limits` 4）；
-  - `cargo test --offline --workspace --all-targets`：共 **449** 通过 / 0 失败（`proxyfiter` 277、`proxyfiter-core` 93、`proxyfiter-engine` 48、`mixed_tcp` 18、`udp_associate` 9、`udp_limits` 4）。
-- **最终 Windows x64 Release 产物**：`target\release\proxyfiter.exe` 为 `16,759,296` 字节，SHA-256 `DB65FBEFE1F5FC8004689F3CAF205991EAC2EA0388A74E88746CBD1C296269DE`（含嵌入式 `VERSIONINFO` 与 `ICON` 资源）。
+  - `cargo test --offline --workspace --no-default-features`：共 **242** 通过 / 0 失败（`proxyfilter` 70、`proxyfilter-core` 93、`proxyfilter-engine` 48、`mixed_tcp` 18、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --offline --workspace --all-targets`：共 **449** 通过 / 0 失败（`proxyfilter` 277、`proxyfilter-core` 93、`proxyfilter-engine` 48、`mixed_tcp` 18、`udp_associate` 9、`udp_limits` 4）。
+- **最终 Windows x64 Release 产物**：`target\release\proxyfilter.exe` 为 `16,759,296` 字节，SHA-256 `DB65FBEFE1F5FC8004689F3CAF205991EAC2EA0388A74E88746CBD1C296269DE`（含嵌入式 `VERSIONINFO` 与 `ICON` 资源）。
 - **两轮 28 张实窗截图视觉复核与托盘闭环**（在随后 1 行设置描述换行微调前的同批 Release 构建 `023F1F2EDB31702D4E2858E013A62CB558B9A51934CCE3C4ADE435798F672B1E` 执行，`icons=1`）：
   - 首轮 QA 检出标题栏/欢迎窗 `svg()` 无着色空白、总览 Card 2/3 数据绑定、`zh-TW` 极少量简体字残余、自定义 JSON 包 `meta.name` 识别及浅色磨砂对比度偏柔问题，已全数修复并通过第二轮 28 张复拍复核；
   - 覆盖 9 页 Dark Acrylic、4 页 Light Acrylic、Dark Mica、欢迎弹窗、`en`、`zh-TW`、`ja-JP`、外部包 `fr-EXT` 键值覆盖与英文兜底、`760×540` 窄窗及 `125%` 缩放，以及 `--headless`（11.50 MB WS / 2.84 MB Priv）、`--minimized`（2.14 MB WS）、托盘最小化（3.36 MB WS）与唤醒回显（26.09 MB WS）和退出释放端口。
@@ -264,9 +264,9 @@ cargo run -p proxyfiter -- --data-dir <独立临时目录>
 - **全量检查与测试（代码定稿后运行）**：
   - `cargo fmt --all -- --check` 通过；
   - `cargo clippy --offline --workspace --no-default-features -- -D warnings` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；
-  - `cargo test --offline --workspace --no-default-features`：**252** 通过 / 0 失败（`proxyfiter` 71、`proxyfiter-core` 99、`proxyfiter-engine` 50、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）；
-  - `cargo test --offline --workspace --all-targets`：**464** 通过 / 0 失败（`proxyfiter` 283、`proxyfiter-core` 99、`proxyfiter-engine` 50、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）。
-- **隔离 Release 产物**：`$env:TEMP\proxyfiter-verify-target\release\proxyfiter.exe` 为 `17,142,784` 字节，SHA-256 `587F6F7A4F5B738470B01DDEF0D22A4818BBD200FC934D55C4FE075BB3EB4BF7`。
+  - `cargo test --offline --workspace --no-default-features`：**252** 通过 / 0 失败（`proxyfilter` 71、`proxyfilter-core` 99、`proxyfilter-engine` 50、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --offline --workspace --all-targets`：**464** 通过 / 0 失败（`proxyfilter` 283、`proxyfilter-core` 99、`proxyfilter-engine` 50、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）。
+- **隔离 Release 产物**：`$env:TEMP\proxyfilter-verify-target\release\proxyfilter.exe` 为 `17,142,784` 字节，SHA-256 `587F6F7A4F5B738470B01DDEF0D22A4818BBD200FC934D55C4FE075BB3EB4BF7`。
 - **Release 实窗与回环流量 QA（11 张 `1200×780` 截图）**：
   - 验证默认启动监听关闭（`已停止`）、7 项侧栏切换至设置无聚焦框残留、规则页空态引导卡、代理分流引擎、高级防护下拉框及自动旁路开关、真实回环 `pwsh.exe` 转发后的 `TCP 1 · UDP 0` 活跃统计与总览「可视化分流拓扑」，以及「设置 → 实时内存日志」内存计数、分类筛选和实时连接/引擎记录（覆盖 Dark Acrylic 简体中文与 Light 英文）；
   - 首轮曾因脚本点击偏移未切入实时内存日志子页签，修正坐标并重采复核通过。
@@ -279,10 +279,10 @@ cargo run -p proxyfiter -- --data-dir <独立临时目录>
 - **全量检查与测试（全部代码修改完成后运行）**：
   - `cargo fmt --all -- --check`、`git diff --check` 通过；
   - `cargo clippy --offline --workspace --no-default-features -- -D warnings` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；
-  - `cargo test --offline --workspace --no-default-features`：**248** 通过 / 0 失败（`proxyfiter` 70、`proxyfiter-core` 97、`proxyfiter-engine` 49、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）；
-  - `cargo test --offline --workspace --all-targets`：**460** 通过 / 0 失败（`proxyfiter` 282、`proxyfiter-core` 97、`proxyfiter-engine` 49、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）。
-- **隔离 Release 产物**（本机默认 `target\release\proxyfiter.exe` 因运行中进程未覆盖，测试编译至 `$env:TEMP\proxyfiter-verify-target\release\proxyfiter.exe`）：`17,078,272` 字节，SHA-256 `B6F0DFA0FF1B98A351E03CBDFF715481E090DCA026545D70D17135D514031DD0`。
+  - `cargo test --offline --workspace --no-default-features`：**248** 通过 / 0 失败（`proxyfilter` 70、`proxyfilter-core` 97、`proxyfilter-engine` 49、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --offline --workspace --all-targets`：**460** 通过 / 0 失败（`proxyfilter` 282、`proxyfilter-core` 97、`proxyfilter-engine` 49、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4）。
+- **隔离 Release 产物**（本机默认 `target\release\proxyfilter.exe` 因运行中进程未覆盖，测试编译至 `$env:TEMP\proxyfilter-verify-target\release\proxyfilter.exe`）：`17,078,272` 字节，SHA-256 `B6F0DFA0FF1B98A351E03CBDFF715481E090DCA026545D70D17135D514031DD0`。
 - **实窗多轮视觉 QA（`1200×780` 17 张截图 + `05` / `14–17` 置顶无遮挡复拍）**：
   - 验证移除「配置管理」侧栏（保留 8 个导航项）、经典/卡片/紧凑/流程四套规则列表（含权重徽章、遮蔽标签与单一 `UDP:` 前缀）、**配置与文件** `.toml` 编辑校验弹窗与已存 v2 档案加载、**一次性进程快照**弹窗（72 进程静态采集、5 列布局、速率优先与全选/带入端口按钮）、规则编辑器权重预设 + **UDP / QUIC 独立分流策略**卡片、代理组面板（含 `±60 ms · ≤1200 ms` 容差徽章与分组编辑器成员排序），以及 Dark/Light Acrylic 主题和 `zh-CN` / `en` / `zh-TW` / `ja-JP` 四语种；
   - 本轮由 QA 检出的经典/紧凑表窄列遮蔽重叠、双 `UDP: UDP:` 前缀、`配置与文件` 缺失图标、选中节点行低对比度与默认行英文/日文折行问题均已代码修复并在复拍中复核消除；`en`/`ja-JP` 个别长规则名、长动作胶囊及日文表头 `アプリケーシ...` 存在预期内的省略号截断，功能及文本均清晰可辨。
-- **未覆盖项**：`Shift + 点击` 跨行连选与原生 Win32 打开/保存文件对话框未在脚本模拟真实鼠标键盘组合触发（连选逻辑已在 `proc_modal::tests` 单元测试覆盖）；默认 `target\release\proxyfiter.exe` 因进程锁未原地重写；本地改动尚未推送或触发远程打包。
+- **未覆盖项**：`Shift + 点击` 跨行连选与原生 Win32 打开/保存文件对话框未在脚本模拟真实鼠标键盘组合触发（连选逻辑已在 `proc_modal::tests` 单元测试覆盖）；默认 `target\release\proxyfilter.exe` 因进程锁未原地重写；本地改动尚未推送或触发远程打包。

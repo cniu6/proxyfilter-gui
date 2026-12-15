@@ -1,21 +1,21 @@
-# ProxyFiterGUI 开发规范
+# ProxyFilterGUI 开发规范
 
 人和自动化代理均遵守本规范。先读[需求与分工](docs/REQUIREMENTS.md)、[架构](docs/ARCHITECTURE.md)与[验证方法](docs/TESTING.md)。项目文档使用中文。用户可见的行为、限制、提示和错误同时提供简体中文与英文。修改已有功能时先补能复现问题的测试。
 
 ## 保持边界，优先复用
 
-采用 Rust 2021 工作区。Windows 默认产物为单进程 `proxyfiter.exe`，组合 Tokio 和 `gpui-kit = 0.8.1`（`gpui-fast`、`component`、`assets`）。升级先检查[工作区清单](Cargo.toml)和锁文件，说明兼容性与回退方案。
+采用 Rust 2021 工作区。Windows 默认产物为单进程 `proxyfilter.exe`，组合 Tokio 和 `gpui-kit = 0.8.1`（`gpui-fast`、`component`、`assets`）。升级先检查[工作区清单](Cargo.toml)和锁文件，说明兼容性与回退方案。
 
 | 位置 | 职责 | 禁止事项 |
 | --- | --- | --- |
-| [核心](crates/proxyfiter-core/src/lib.rs) | 模型、规则、格式交换、持久化、计量 | 引用桌面框架、驱动，或在规则匹配中联网 |
-| [引擎](crates/proxyfiter-engine/src/lib.rs) | 监听与转发、防护、平台适配 | 引用 GPUI、硬编码备用出口、把预留项标成已运行 |
-| [运行时](crates/proxyfiter/src/core.rs) | 协调配置、生命周期、采样与恢复 | 绕过校验，或把写盘失败报告为保存成功 |
-| [桌面](crates/proxyfiter/src/ui/mod.rs) | 显示快照、维护编辑草稿、提交命令 | 直接写配置、操作系统、转发数据或阻塞渲染线程等待网络 |
+| [核心](crates/proxyfilter-core/src/lib.rs) | 模型、规则、格式交换、持久化、计量 | 引用桌面框架、驱动，或在规则匹配中联网 |
+| [引擎](crates/proxyfilter-engine/src/lib.rs) | 监听与转发、防护、平台适配 | 引用 GPUI、硬编码备用出口、把预留项标成已运行 |
+| [运行时](crates/proxyfilter/src/core.rs) | 协调配置、生命周期、采样与恢复 | 绕过校验，或把写盘失败报告为保存成功 |
+| [桌面](crates/proxyfilter/src/ui/mod.rs) | 显示快照、维护编辑草稿、提交命令 | 直接写配置、操作系统、转发数据或阻塞渲染线程等待网络 |
 
 - 一个模块只负责一种变化。页面按功能拆分，单文件建议不超过 250 行。先查[设计规范](docs/UI_DESIGN_SYSTEM.md)，复用尺寸、组件、格式化和表单校验。公开类型、trait 和函数写简短文档注释，解释关键边界。行内注释说明原因。
-- 新引擎实现 `TrafficEngine`，由 [EngineRegistry](crates/proxyfiter-engine/src/registry.rs) 创建。按实际通路标注 `stage()` 和 `capabilities()`，补启动失败、停止、重复绑定及回环端到端测试。枚举、依赖和编译开关均不能证明数据面可用。
-- 操作系统能力放在[平台层](crates/proxyfiter-engine/src/platform.rs)，按目标条件编译。区分未知、不可用、已禁用和已启用。写入系统设置的功能必须有明确授权、撤销路径和独立验收。
+- 新引擎实现 `TrafficEngine`，由 [EngineRegistry](crates/proxyfilter-engine/src/registry.rs) 创建。按实际通路标注 `stage()` 和 `capabilities()`，补启动失败、停止、重复绑定及回环端到端测试。枚举、依赖和编译开关均不能证明数据面可用。
+- 操作系统能力放在[平台层](crates/proxyfilter-engine/src/platform.rs)，按目标条件编译。区分未知、不可用、已禁用和已启用。写入系统设置的功能必须有明确授权、撤销路径和独立验收。
 
 ## 双语与诊断
 

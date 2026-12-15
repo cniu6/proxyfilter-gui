@@ -1,0 +1,53 @@
+[package]
+name = "proxyfilter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["desktop"]
+desktop = ["dep:gpui-kit", "dep:image"]
+
+[dependencies]
+anyhow.workspace = true
+chrono = "0.4"
+gpui-kit = { workspace = true, optional = true }
+# Only used to wrap the pre-switch window capture as a GPU image for the theme reveal.
+image = { version = "0.25", default-features = false, optional = true }
+parking_lot.workspace = true
+arc-swap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+sys-locale = "0.3.2"
+proxyfilter-core = { path = "../proxyfilter-core" }
+proxyfilter-engine = { path = "../proxyfilter-engine" }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = ["UI_ViewManagement"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Memory",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+toml = "0.8"

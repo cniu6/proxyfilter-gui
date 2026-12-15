@@ -1,0 +1,38 @@
+[package]
+name = "proxyfilter-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["mixed-inbound"]
+mixed-inbound = []
+# Reserved feature names do not enable drivers or a working data plane.
+engine-tun = []
+engine-windivert = []
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+dashmap.workspace = true
+arc-swap.workspace = true
+smoltcp.workspace = true
+proxyfilter-core = { path = "../proxyfilter-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_Networking_WinSock",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+] }

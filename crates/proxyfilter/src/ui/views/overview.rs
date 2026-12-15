@@ -1,0 +1,433 @@
+//! Session rates, Argus-style vital sparkline cards, and cumulative route breakdowns.
+mod usage;
+
+use crate::format::{format_bps, format_bytes, format_duration_ns};
+use crate::i18n::{common, overview as tr};
+use crate::ui::components::{card, hint, section_header, vertical_rule};
+use crate::ui::palette;
+use crate::ui::tokens::{
+    CAPTION, CARD_RADIUS, CHART_HEIGHT, COMPACT_METRIC_SIZE, METRIC_SIZE, ROUTE_WIDTH,
+    SUBCARD_RADIUS,
+};
+use crate::ui::typography;
+use crate::ui::widgets::sparkline::sparkline;
+use crate::ui::{NavTab, ProxyFilterApp};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::{
+    button::Button, chart::AreaChart, h_flex, theme::ActiveTheme, v_flex, Icon, Sizable, StyledExt,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use proxyfilter_core::{TelemetrySnapshot, ThroughputPoint};
+
+/// Render the latest snapshot without sampling or changing the active engine.
+pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl IntoElement {
+    let snap = &app.snapshot;
+    let chart = throughput(&snap.history, cx);
+    let routes = usage::routes(snap, cx);
+    let breakdown = if app.compact {
+        card(cx)
+            .child(chart)
+            .child(routes.border_t_1().border_color(cx.theme().border).pt_3())
+    } else {
+        card(cx)
+            .flex_row()
+            .items_stretch()
+            .gap_4()
+            .p_4()
+            .child(chart.flex_1().min_w_0())
+            .child(vertical_rule(cx))
+            .child(routes.w(ROUTE_WIDTH).flex_shrink_0())
+    };
+    v_flex()
+        .gap_3()
+        .child(vitals(snap, app.compact, cx))
+        .child(breakdown)
+        .child(usage::rankings(app, cx))
+        .child(usage::topology(app, cx))
+}
+
+struct VitalSpec {
+    title: &'static str,
+    value: String,
+    sub: String,
+    ceiling: String,
+    color: Hsla,
+    series: Vec<f64>,
+}
+
+fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
+    let mc = palette::metric_colors(cx);
+    // Split cumulative up/down proportional samples across history, plus throughput curves.
+    let total_bytes = snap.total_down_bytes.saturating_add(snap.total_up_bytes);
+    let proxy_bytes = snap.proxy_down_bytes.saturating_add(snap.proxy_up_bytes);
+    let share_pct = if total_bytes > 0 {
+        ((proxy_bytes as f64 / total_bytes as f64) * 100.0).round() as u64
+    } else {
+        0
+    };
+    let rate = |bps| {
+        if snap.history.is_empty() {
+            tr::sampling().to_owned()
+        } else {
+            format_bps(bps)
+        }
+    };
+    let down_series: Vec<f64> = snap.history.iter().map(|p| p.down_kbps).collect();
+    let up_series: Vec<f64> = snap.history.iter().map(|p| p.up_kbps).collect();
+    let active_series: Vec<f64> = snap
+        .history
+        .iter()
+        .map(|p| p.active_connections as f64)
+        .collect();
+    let ratio_series: Vec<f64> = snap
+        .history
+        .iter()
+        .map(|p| {
+            let sum = p.direct_kbps + p.proxy_kbps;
+            if sum > 0.0 {
+                (p.proxy_kbps / sum) * 100.0
+            } else {
+                0.0
+            }
+        })
+        .collect();
+
+    let peak_down = down_series.iter().copied().fold(0.0_f64, f64::max);
+    let peak_up = up_series.iter().copied().fold(0.0_f64, f64::max);
+    let peak_active = snap
+        .history
+        .iter()
+        .map(|p| p.active_connections)
+        .max()
+        .unwrap_or(0)
+        .max(snap.active_connections as u64);
+    let rate_ceiling = |peak: f64| {
+        if peak > 0.0 {
+            chart_rate(peak)
+        } else {
+            String::new()
+        }
+    };
+
+    let eval_value = if snap.avg_rule_eval_ns == 0 {
+        format!("{share_pct}%")
+    } else {
+        format_duration_ns(snap.avg_rule_eval_ns)
+    };
+    let eval_title = if snap.avg_rule_eval_ns == 0 {
+        tr::proxy_share()
+    } else {
+        tr::rule_eval_kpi()
+    };
+    let eval_sub = if snap.blocked_connections > 0 {
+        tr::rule_eval_blocked(snap.blocked_connections)
+    } else {
+        tr::proxy_share_sub(format_bytes(proxy_bytes), format_bytes(total_bytes))
+    };
+
+    let specs = [
+        VitalSpec {
+            title: tr::download(),
+            value: rate(snap.current_down_bps),
+            sub: tr::total_down(format_bytes(snap.total_down_bytes)),
+            ceiling: rate_ceiling(peak_down),
+            color: mc.down,
+            series: down_series,
+        },
+        VitalSpec {
+            title: tr::upload(),
+            value: rate(snap.current_up_bps),
+            sub: tr::total_up(format_bytes(snap.total_up_bytes)),
+            ceiling: rate_ceiling(peak_up),
+            color: mc.up,
+            series: up_series,
+        },
+        VitalSpec {
+            title: tr::active(),
+            value: snap.active_connections.to_string(),
+            sub: tr::active_tcp_udp(
+                snap.active_tcp_connections,
+                snap.active_udp_connections,
+                snap.total_connections,
+            ),
+            ceiling: if peak_active > 0 {
+                peak_active.to_string()
+            } else {
+                String::new()
+            },
+            color: mc.active,
+            series: active_series,
+        },
+        VitalSpec {
+            title: eval_title,
+            value: eval_value,
+            sub: eval_sub,
+            ceiling: if share_pct > 0 {
+                format!("{share_pct}%")
+            } else {
+                String::new()
+            },
+            color: mc.eval,
+            series: ratio_series,
+        },
+    ];
+
+    let [c0, c1, c2, c3] = specs.map(|s| vital_card(s, compact, cx));
+    if compact {
+        v_flex()
+            .gap_2p5()
+            .child(h_flex().gap_2p5().items_stretch().child(c0).child(c1))
+            .child(h_flex().gap_2p5().items_stretch().child(c2).child(c3))
+    } else {
+        h_flex()
+            .gap_3()
+            .items_stretch()
+            .child(c0)
+            .child(c1)
+            .child(c2)
+            .child(c3)
+    }
+}
+
+fn vital_card(spec: VitalSpec, compact: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let metric_size = if compact {
+        COMPACT_METRIC_SIZE
+    } else {
+        METRIC_SIZE
+    };
+    let spark_h = if compact { px(26.) } else { px(32.) };
+    v_flex()
+        .relative()
+        .overflow_hidden()
+        .flex_1()
+        .min_w_0()
+        .rounded(CARD_RADIUS)
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .bg(palette::card_top_sheen(cx)),
+        )
+        .child(
+            v_flex()
+                .px_3p5()
+                .pt_3()
+                .pb_1()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size(px(6.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(spec.color),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(CAPTION)
+                                        .font_medium()
+                                        .text_color(theme.muted_foreground)
+                                        .truncate()
+                                        .child(spec.title),
+                                ),
+                        )
+                        .when(!spec.ceiling.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.muted_foreground.opacity(0.75))
+                                    .child(spec.ceiling),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .font_family(typography::display_family())
+                        .text_size(metric_size)
+                        .font_semibold()
+                        .line_height(relative(1.1))
+                        .text_color(theme.foreground)
+                        .truncate()
+                        .child(spec.value),
+                )
+                .child(hint(spec.sub, cx).truncate()),
+        )
+        .child(sparkline(spec.series, spec.color, spark_h, cx))
+}
+
+fn waiting_for_data(points: &[ThroughputPoint]) -> Option<&'static str> {
+    match points {
+        [] => Some(tr::awaiting_data()),
+        [_] => Some(tr::one_sample()),
+        _ if points
+            .iter()
+            .all(|p| p.direct_kbps == 0. && p.proxy_kbps == 0.) =>
+        {
+            Some(tr::idle())
+        }
+        _ => None,
+    }
+}
+
+fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFilterApp>) -> Div {
+    let theme = cx.theme();
+    let legend = h_flex()
+        .gap_3()
+        .child(route_label(common::direct(), theme.chart_2))
+        .child(route_label(common::proxy(), theme.chart_1));
+    let panel = v_flex().gap_3().child(section_header(
+        tr::by_route(),
+        tr::period(points.len()),
+        Some(legend.into_any_element()),
+        cx,
+    ));
+    if let Some(message) = waiting_for_data(points) {
+        return panel.child(
+            v_flex()
+                .min_h(CHART_HEIGHT)
+                .rounded(SUBCARD_RADIUS)
+                .bg(palette::track(cx))
+                .border_1()
+                .border_color(theme.border)
+                .p_4()
+                .gap_2()
+                .items_center()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .size_9()
+                        .rounded_full()
+                        .bg(palette::status_tint(theme.primary, theme.is_dark()))
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(AssetIcon::Activity)
+                                .with_size(px(18.))
+                                .text_color(theme.primary),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(message),
+                )
+                .child(hint(tr::listener_help(), cx))
+                .child(
+                    Button::new("overview-listener")
+                        .small()
+                        .outline()
+                        .icon(AssetIcon::Radio)
+                        .label(tr::listener_settings())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(NavTab::Engines);
+                            cx.notify();
+                        })),
+                ),
+        );
+    }
+    // Interpolate linearly. A smoothed curve can overshoot actual samples.
+    panel.child(
+        v_flex().h(CHART_HEIGHT).w_full().child(
+            AreaChart::new(points.to_vec())
+                .id("overview-throughput-chart")
+                .appear(false)
+                .x(|p| p.tick_label.clone())
+                .x_tick_count(4)
+                .y_axis(true)
+                .y_tick_format(chart_rate)
+                .y(|p| p.direct_kbps)
+                .name(common::direct())
+                .stroke(theme.chart_2)
+                .fill(theme.chart_2.opacity(0.18))
+                .linear()
+                .y(|p| p.proxy_kbps)
+                .name(common::proxy())
+                .stroke(theme.chart_1)
+                .fill(theme.chart_1.opacity(0.14))
+                .linear()
+                .tooltip_value(|_, _, value| chart_rate(value).into()),
+        ),
+    )
+}
+
+fn route_label(label: &'static str, color: Hsla) -> Div {
+    h_flex()
+        .gap_1()
+        .items_center()
+        .text_xs()
+        .child(div().size_2().rounded_full().bg(color))
+        .child(label)
+}
+
+// Only the history is expressed in KiB/s. The shared formatter expects B/s.
+fn chart_rate(kib_per_second: f64) -> String {
+    let bytes = kib_per_second * 1024.;
+    if bytes > 0. && bytes < 1. {
+        "<1 B/s".to_owned()
+    } else {
+        format_bps(bytes.round() as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chart_rate, waiting_for_data, ThroughputPoint};
+
+    #[test]
+    fn a_rate_chart_needs_two_samples_and_measured_traffic() {
+        let mut points = vec![];
+        assert_eq!(waiting_for_data(&points), Some("等待首次采样"));
+        points.push(ThroughputPoint::default());
+        assert!(waiting_for_data(&points).unwrap().contains("首个样本"));
+        points.push(ThroughputPoint::default());
+        assert_eq!(waiting_for_data(&points), Some("采样期间没有转发流量"));
+        points[1].proxy_kbps = 0.01;
+        assert_eq!(waiting_for_data(&points), None);
+        points[1].proxy_kbps = 0.;
+        points[0].direct_kbps = 1.;
+        assert_eq!(waiting_for_data(&points), None);
+    }
+
+    #[test]
+    fn an_existing_history_is_translated_without_changing_samples() {
+        use crate::i18n::{with_locale, Locale};
+        let history = [ThroughputPoint::default(), ThroughputPoint::default()];
+        with_locale(Locale::En, || {
+            assert_eq!(
+                waiting_for_data(&history),
+                Some("No traffic during this period")
+            );
+            assert_eq!(chart_rate(1.5), "1.5 KiB/s");
+        });
+        with_locale(Locale::Zh, || {
+            assert_eq!(waiting_for_data(&history), Some("采样期间没有转发流量"));
+        });
+    }
+
+    #[test]
+    fn chart_and_kpi_units_agree() {
+        assert_eq!(chart_rate(0.), "0 B/s");
+        assert_eq!(chart_rate(0.5), "512 B/s");
+        assert_eq!(chart_rate(1.5), "1.5 KiB/s");
+        assert_eq!(chart_rate(1536.), "1.5 MiB/s");
+    }
+}

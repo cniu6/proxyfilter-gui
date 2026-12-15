@@ -1,0 +1,132 @@
+//! Resolve only the immediate hop. A proxied target stays in the client's
+//! SOCKS5 datagram, including when the target is a remote DNS name.
+use super::{Policy, Session, Target};
+use crate::mixed::{socks, Blocked, Endpoint};
+use crate::nic::{bind_tcp_interface, bind_udp_interface};
+use anyhow::{ensure, Context, Result};
+use proxyfilter_core::{ProxyNode, RuleAction};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
+
+pub(super) async fn open(
+    session: &Session,
+    policy: &Policy,
+    target: &Target,
+    action: &RuleAction,
+    node: Option<&ProxyNode>,
+    via_nic: Option<&str>,
+) -> Result<(UdpSocket, Option<TcpStream>)> {
+    if let Some(node) = node {
+        let host = node
+            .host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(&node.host);
+        let hop = Endpoint::new(host, node.port)?;
+        let upstream = resolve(session, policy, &hop.host, hop.port, |ip| {
+            !policy.blocks_ipv6(target, ip)
+        })
+        .await?;
+        check_proxy_target(session, target, upstream)?;
+        return via_socks(session, target, node, upstream, via_nic).await;
+    }
+    let direct = resolve(session, policy, &target.host, target.port, |ip| {
+        policy.permits_resolved(session, target, ip, action)
+    })
+    .await?;
+    let socket = match action {
+        RuleAction::DirectNic(id) => bind_udp_interface(direct, id).await?,
+        RuleAction::Direct => {
+            let local = match direct {
+                SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            };
+            UdpSocket::bind((local, 0)).await?
+        }
+        _ => anyhow::bail!("UDP requires a usable selected route"),
+    };
+    socket.connect(direct).await?;
+    ensure!(socket.local_addr()? != direct, "UDP socket loop");
+    Ok((socket, None))
+}
+
+async fn resolve(
+    session: &Session,
+    policy: &Policy,
+    host: &str,
+    port: u16,
+    permits: impl Fn(IpAddr) -> bool,
+) -> Result<SocketAddr> {
+    ensure!(port != 0, "invalid UDP destination port");
+    let mut rejected = None;
+    for addr in lookup_host((host, port)).await?.take(16) {
+        let ip = addr.ip().to_canonical();
+        if let Some(reason) = session.loop_check(&ip.to_string(), port) {
+            rejected = Some(Blocked(reason));
+        } else if policy.invalid_address(ip) || !permits(ip) {
+            rejected = Some(Blocked("UDP destination rejected after resolution"));
+        } else {
+            return Ok(SocketAddr::new(ip, port));
+        }
+    }
+    Err(rejected.context("no address for UDP hop")?.into())
+}
+
+fn check_proxy_target(session: &Session, target: &Target, upstream: SocketAddr) -> Result<()> {
+    Blocked::check(session.published.ctx.loop_guard.check_upstream_loop(
+        &target.host,
+        target.port,
+        &upstream.ip().to_string(),
+        upstream.port(),
+    ))
+}
+
+async fn via_socks(
+    session: &Session,
+    target: &Target,
+    node: &ProxyNode,
+    upstream: SocketAddr,
+    via_nic: Option<&str>,
+) -> Result<(UdpSocket, Option<TcpStream>)> {
+    // A rule-level egress override wins over the node's own binding.
+    let nic = via_nic.or(node.bind_nic_id.as_deref());
+    let tcp = if upstream.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    if let Some(id) = nic {
+        bind_tcp_interface(&tcp, upstream, id).await?;
+    }
+    let mut control = tcp.connect(upstream).await?;
+    let socket = if let Some(id) = nic {
+        bind_udp_interface(upstream, id).await?
+    } else {
+        UdpSocket::bind((control.local_addr()?.ip(), 0)).await?
+    };
+    let local = socket.local_addr()?;
+    let (host, port) =
+        socks::upstream(&mut control, 3, &local.ip().to_string(), local.port()).await?;
+    ensure!(port != 0, "SOCKS5 returned an invalid UDP port");
+    // Unspecified BND.ADDR is commonly returned by wildcard listeners. Do not
+    // allow a control peer to redirect datagrams to unrelated third parties.
+    let ip = if host.eq_ignore_ascii_case(&node.host) {
+        upstream.ip()
+    } else {
+        let ip = host
+            .parse::<IpAddr>()
+            .context("unsupported SOCKS5 UDP relay hostname")?
+            .to_canonical();
+        ensure!(
+            ip.is_unspecified() || ip == upstream.ip(),
+            "unexpected SOCKS5 UDP relay host"
+        );
+        upstream.ip()
+    };
+    Blocked::check(session.loop_check(&ip.to_string(), port))?;
+    let relay = SocketAddr::new(ip, port);
+    ensure!(local != relay, "SOCKS5 UDP socket loop");
+    check_proxy_target(session, target, relay)?;
+    socket.connect(relay).await?;
+    Ok((socket, Some(control)))
+}

@@ -1,0 +1,182 @@
+//! Product brand assets and unified Fluent-stroke Lucide icons.
+//! Using an explicit icon allowlist avoids bundling the entire upstream asset
+//! catalog while restyling Lucide's 2 px stroke down to a crisp 1.8 px edge.
+use gpui_kit::{AssetSource, Result, SharedString};
+use std::borrow::Cow;
+
+pub(crate) const LOGO_PATH: &str = "proxyfilter/logo.svg";
+pub(crate) const LOGO_PNG_PATH: &str = "proxyfilter/logo.png";
+const LOGO_SVG: &[u8] = include_bytes!("../../resources/logo.svg");
+const LOGO_PNG: &[u8] = include_bytes!("../../resources/icons/logo-128.png");
+const STROKE_WIDTH: &str = "1.8";
+
+gpui_kit::assets::icon_assets!(
+    ProductIcons,
+    [
+        Activity,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        ArrowUpDown,
+        Ban,
+        Check,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        ChevronUp,
+        CircleAlert,
+        CircleCheck,
+        Copy,
+        Cpu,
+        Delete,
+        EthernetPort,
+        FileText,
+        FolderOpen,
+        Funnel,
+        Gauge,
+        GitBranch,
+        Globe,
+        Info,
+        Languages,
+        Layers,
+        LayoutDashboard,
+        Minimize2,
+        Monitor,
+        Moon,
+        Network,
+        Palette,
+        Pause,
+        Pin,
+        PinOff,
+        Play,
+        Plus,
+        Power,
+        Radio,
+        RefreshCw,
+        Rocket,
+        Search,
+        Server,
+        Settings,
+        Settings2,
+        Shield,
+        ShieldAlert,
+        ShieldCheck,
+        SlidersHorizontal,
+        Sparkles,
+        Split,
+        Square,
+        SquarePen,
+        SquareTerminal,
+        Sun,
+        Trash,
+        WindowClose,
+        WindowMaximize,
+        WindowMinimize,
+        WindowRestore,
+        Zap,
+    ]
+);
+
+fn restyle(svg: &[u8]) -> Cow<'static, [u8]> {
+    let text = String::from_utf8_lossy(svg);
+    if !text.contains("stroke-width=\"2\"") {
+        return Cow::Owned(svg.to_vec());
+    }
+    Cow::Owned(
+        text.replacen(
+            "stroke-width=\"2\"",
+            &format!("stroke-width=\"{STROKE_WIDTH}\""),
+            1,
+        )
+        .into_bytes(),
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ProductAssets;
+
+impl AssetSource for ProductAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO_PATH {
+            return Ok(Some(Cow::Borrowed(LOGO_SVG)));
+        }
+        if path == LOGO_PNG_PATH {
+            return Ok(Some(Cow::Borrowed(LOGO_PNG)));
+        }
+        if let Some(bytes) = ProductIcons.load(path)? {
+            return Ok(Some(restyle(&bytes)));
+        }
+        if let Some(bytes) = gpui_kit::assets::Assets.load(path)? {
+            return Ok(Some(restyle(&bytes)));
+        }
+        Ok(None)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut paths = ProductIcons.list(path)?;
+        paths.extend(gpui_kit::assets::Assets.list(path)?);
+        if LOGO_PATH.starts_with(path) {
+            paths.push(LOGO_PATH.into());
+        }
+        if LOGO_PNG_PATH.starts_with(path) {
+            paths.push(LOGO_PNG_PATH.into());
+        }
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProductAssets, LOGO_PATH, LOGO_PNG_PATH, STROKE_WIDTH};
+    #[cfg_attr(not(test), allow(unused_imports))]
+    use gpui_kit::assets::IconName;
+    use gpui_kit::AssetSource;
+
+    #[test]
+    fn logo_and_product_icons_are_embedded_with_unified_stroke() {
+        let logo = ProductAssets.load(LOGO_PATH).unwrap().expect("logo svg");
+        let logo_text = String::from_utf8_lossy(&logo);
+        assert!(logo_text.contains("<svg"));
+        assert!(logo_text.contains("ProxyFilterGUI"));
+        let logo_png = ProductAssets
+            .load(LOGO_PNG_PATH)
+            .unwrap()
+            .expect("logo png");
+        assert!(logo_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        for icon in [
+            IconName::LayoutDashboard,
+            IconName::Activity,
+            IconName::Split,
+            IconName::Globe,
+            IconName::EthernetPort,
+            IconName::Cpu,
+            IconName::ShieldCheck,
+            IconName::Layers,
+            IconName::Settings,
+            IconName::Zap,
+            IconName::Trash,
+            IconName::RefreshCw,
+        ] {
+            let bytes = ProductAssets
+                .load(&icon.path())
+                .unwrap()
+                .unwrap_or_else(|| panic!("missing icon {}", icon.path()));
+            let svg = String::from_utf8_lossy(&bytes);
+            assert!(svg.contains("<svg"), "{}", icon.path());
+            assert!(
+                !svg.contains("stroke-width=\"2\""),
+                "unrestyled stroke in {}",
+                icon.path()
+            );
+            assert!(
+                svg.contains(&format!("stroke-width=\"{STROKE_WIDTH}\"")),
+                "expected stroke {STROKE_WIDTH} in {}",
+                icon.path()
+            );
+        }
+    }
+}

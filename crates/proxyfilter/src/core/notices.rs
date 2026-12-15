@@ -1,0 +1,102 @@
+//! Stable event identities. Only these codes, never an error chain, go to the journal.
+
+use crate::{i18n::runtime as tr, journal::Journal, problem::Problem};
+use std::sync::{Arc, Weak};
+use tracing::{Event, Level, Metadata, Subscriber};
+use tracing_subscriber::{layer::Context, prelude::*, Layer};
+
+pub(super) const DATA_LOCK: Problem = Problem::new(tr::data_lock, "PF1001");
+pub(super) const CONFIG_READ: Problem = Problem::new(tr::config_read, "PF1002");
+pub(super) const CONFIG_INVALID: Problem = Problem::new(tr::config_invalid, "PF1003");
+pub(super) const LEDGER_READ: Problem = Problem::new(tr::ledger_read, "PF1004");
+pub(super) const CONFIG_CREATE: Problem = Problem::new(tr::config_create, "PF1005");
+pub(super) const CONFIG_RESTORED: Problem = Problem::new(tr::config_restored, "PF1006");
+pub(super) const LEDGER_RESTORED: Problem = Problem::new(tr::ledger_restored, "PF1007");
+pub(super) const ENGINE_UNKNOWN: Problem = Problem::new(tr::engine_unknown, "PF1010");
+pub(super) const RUNTIME_START: Problem = Problem::new(tr::runtime_start, "PF1011");
+pub(super) const CLOSING: Problem = Problem::new(tr::stopping, "PF1012");
+pub(super) const BUSY: Problem = Problem::new(tr::busy, "PF1013");
+pub(super) const STALE: Problem = Problem::new(tr::stale, "PF1014");
+pub(super) const TASK_STOPPED: Problem = Problem::new(tr::task_stopped, "PF1015");
+pub(super) const RESERVE: Problem = Problem::new(tr::reserve, "PF1016");
+pub(super) const SAVE: Problem = Problem::new(tr::save, "PF1017");
+pub(super) const ACTIVATE: Problem = Problem::new(tr::activate, "PF1018");
+pub(super) const RESTART: Problem = Problem::new(tr::restart, "PF1019");
+pub(super) const ROLLBACK: Problem = Problem::new(tr::rollback, "PF1020");
+pub(super) const CLEANUP: Problem = Problem::new(tr::cleanup, "PF1021");
+pub(super) const START: Problem = Problem::new(tr::start, "PF1022");
+pub(super) const STOP: Problem = Problem::new(tr::stop, "PF1023");
+pub(super) const NO_PAC: Problem = Problem::new(tr::no_pac, "PF1024");
+pub(super) const PAC_INVALID: Problem = Problem::new(tr::pac_invalid, "PF1025");
+pub(super) const UNSUPPORTED: Problem = Problem::new(tr::unsupported, "PF1026");
+pub(super) const LEDGER_WRITE: Problem = Problem::new(tr::ledger_write, "PF1027");
+pub(super) const LEDGER_JOB: Problem = Problem::new(tr::ledger_job, "PF1028");
+pub(super) const LISTENER_STOPPED: Problem = Problem::new(tr::listener_stopped, "PF1029");
+pub(super) const SIGNAL: Problem = Problem::new(tr::signal_error, "PF1030");
+pub(super) const PROFILE_SYNC: Problem = Problem::new(tr::profile_sync, "PF1031");
+pub(super) const PROFILE_ACTIVE: Problem = Problem::new(tr::profile_active, "PF1032");
+pub(super) const PROFILE_BACKUP: Problem = Problem::new(tr::profile_backup, "PF1033");
+pub(super) const PROFILE_LIMIT: Problem = Problem::new(tr::profile_limit, "PF1034");
+pub(super) const PROFILE_CLEANUP: Problem = Problem::new(tr::profile_cleanup, "PF1035");
+pub(super) const PREFS_WARNING: Problem = Problem::new(tr::prefs_warning, "PF2001");
+pub(super) const PREFS_SAVE: Problem = Problem::new(tr::prefs_save, "PF2002");
+pub(super) const PREFS_CLEANUP: Problem = Problem::new(tr::prefs_cleanup, "PF2003");
+pub(super) const LOGS_CLEAR: Problem = Problem::new(tr::logs_clear, "PF2004");
+pub(super) const LOGS_UNAVAILABLE: Problem = Problem::new(tr::logs_unavailable, "PF2005");
+
+impl super::UnifiedCore {
+    /// Render current diagnostics at read time so changing languages never leaves stale text.
+    pub fn diagnostic(&self) -> Option<String> {
+        let unavailable =
+            self.command_state() != super::CommandState::Closing && !self.journal().available();
+        let messages: Vec<_> = self
+            .recovery
+            .iter()
+            .copied()
+            .chain(*self.lifecycle.engine_error.read())
+            .chain(*self.lifecycle.profile_sync_error.read())
+            .chain(self.usage.error())
+            .chain(self.settings.warning())
+            .chain(unavailable.then_some(LOGS_UNAVAILABLE))
+            .map(|problem| format!("{problem} · {}", problem.code()))
+            .collect();
+        (!messages.is_empty()).then(|| messages.join(" · "))
+    }
+}
+
+/// Preserve precise typed validation failures while providing safe context for unknowns.
+pub(super) fn classify(error: anyhow::Error, fallback: Problem) -> anyhow::Error {
+    let problem = Problem::from_error(&error).or(fallback);
+    error.context(problem)
+}
+
+pub(super) fn record(journal: &Journal, error: &anyhow::Error) {
+    journal.record(Problem::from_error(error).code());
+}
+
+// Engine tracing contains addresses and raw IO errors. Never visit fields or use a
+// formatting subscriber. Filter even when embedded crates emit unrelated events.
+struct EngineEvents(Weak<Journal>);
+
+impl<S: Subscriber> Layer<S> for EngineEvents {
+    fn enabled(&self, meta: &Metadata<'_>, _: Context<'_, S>) -> bool {
+        meta.target().starts_with("proxyfilter_engine::") && *meta.level() <= Level::WARN
+    }
+
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        if let Some(journal) = self.0.upgrade() {
+            journal.record(if *event.metadata().level() == Level::ERROR {
+                "PF1009"
+            } else {
+                "PF1008"
+            });
+        }
+    }
+}
+
+/// Process-wide hooks are explicitly installed by the application, never test fixtures.
+pub(super) fn install(journal: &Arc<Journal>) {
+    journal.install_panic_hook();
+    let subscriber = tracing_subscriber::registry().with(EngineEvents(Arc::downgrade(journal)));
+    let _ = tracing::subscriber::set_global_default(subscriber);
+}

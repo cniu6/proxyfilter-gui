@@ -41,7 +41,7 @@
 
 - [ ] **凭据与 TLS（R3、R7，配置与引擎）**。先选定安全凭据存储及撤销方式，再分别验证代理认证和客户端到代理的 TLS。错误凭据、证书无效及存储不可用时拒绝连接，不降级为明文或直连。日志、备份和剪贴板不得含口令。
 - [ ] **配置文件加密（R7，配置）**。当前仅有预留字段，尚未实现文件加解密，启用加密的配置会被拒绝。独立设计口令保护与旧版迁移流程。验证正确口令可恢复原配置，错误口令或迁移失败时不覆盖原件和有效备份，不写出明文副本。
-- [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [tray.rs](../crates/proxyfiter/src/tray.rs)、[lifecycle.rs](../crates/proxyfiter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfiter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
+- [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [tray.rs](../crates/proxyfilter/src/tray.rs)、[lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfilter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
 - [ ] **系统集成（R1、R11，平台）**。登录自启、服务及系统代理写入分别审批。依赖明确授权和变更前状态记录。验收取消、权限拒绝、异常终止、卸载及还原，不覆盖用户后续修改。保存偏好和手动 PAC 均不算系统接管。
 - [ ] **TUN 与 DNS（R3、R4，网络后端）**。先定义虚拟网卡、路由、DNS 和 FakeIP 的责任边界。仅在隔离测试机验收 IPv4/IPv6、UDP 会话、休眠恢复及异常退出后的路由与 DNS 还原。现有地址池不提供 DNS 应答。
 - [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。分别评估 WFP 过滤、WFP 重定向和 WinDivert 的权限、签名及系统兼容性。每条路线独立验证应用归属、冲突、启动失败、卸载和恢复，未通过前保持不可启动。`WinsockHook` 仅保留入口，不计划默认启用。

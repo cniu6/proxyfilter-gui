@@ -15,7 +15,7 @@
 | English | `language = "en"` | 内置英语 JSON 语言包（全量保底） |
 | 外部 JSON 语言包 | `ui_prefs.toml` 的 `custom_locale` | 读取 `<exe_dir>/locales/` 或 `<data_dir>/locales/` 下自定义 `<tag>.json` / `<tag>/*.json`，缺失条目逐键回退至 `en` |
 
-- 语言属于**设备本地偏好**，保存[偏好设置](../crates/proxyfiter-core/src/config/storage/preferences.rs)与[运行时](../crates/proxyfiter/src/core/preferences.rs)两张表，不进入路由配置 `config.toml`，因此切换语言不会改动、上传或重算任何规则、节点、默认动作和用量。
+- 语言属于**设备本地偏好**，保存[偏好设置](../crates/proxyfilter-core/src/config/storage/preferences.rs)与[运行时](../crates/proxyfilter/src/core/preferences.rs)两张表，不进入路由配置 `config.toml`，因此切换语言不会改动、上传或重算任何规则、节点、默认动作和用量。
 - 偏好文件损坏、版本不符或含未知字段时**不覆盖原件**，当次运行用内存默认值并记录 `PF2001`。保存失败记录 `PF2002`，过期日志清理失败记录 `PF2003`。
 - 切换立即生效，不重启监听。已保存的草稿、输入框内容和滚动位置保留；异步结果按当前语言重新渲染，见下文“结果保留结构”。
 - 命令行只读取**明确指定**的 `--data-dir` 中的偏好，`--help` 与参数错误因此也有正确语言。未指定目录时不打开用户真实档案，直接用系统语言判断。
@@ -24,33 +24,33 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfiter/locales/) | 分命名空间外部化 JSON 语言包（每语种 20 个 `.json` 文件）；英文为全量兜底基准 |
-| [i18n/mod.rs](../crates/proxyfiter/src/i18n/mod.rs) | 懒加载 `OnceLock` 多语种 JSON 目录、BCP-47 标签匹配、安全占位符渲染与逐键 `en` 保底 |
-| [i18n/external.rs](../crates/proxyfiter/src/i18n/external.rs) | 运行时扫描 `<exe_dir>/locales` 与 `<data_dir>/locales`；支持目录型或单文件扩展包及 `_meta.name`/`meta.name`，限 256 KiB 且拒绝符号链接 |
-| [i18n/](../crates/proxyfiter/src/i18n/) 各模块 | 按功能定义精简 `catalog!` 键与具名占位符列表，由编译/单测校验键完整度 |
-| [problem/validation.rs](../crates/proxyfiter/src/problem/validation.rs) | 每个结构化错误对应一个说明和稳定事件码 |
-| [core/notices.rs](../crates/proxyfiter/src/core/notices.rs) | 运行期提示（保存、回滚、日志、监听）的事件码 |
+| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfilter/locales/) | 分命名空间外部化 JSON 语言包（每语种 20 个 `.json` 文件）；英文为全量兜底基准 |
+| [i18n/mod.rs](../crates/proxyfilter/src/i18n/mod.rs) | 懒加载 `OnceLock` 多语种 JSON 目录、BCP-47 标签匹配、安全占位符渲染与逐键 `en` 保底 |
+| [i18n/external.rs](../crates/proxyfilter/src/i18n/external.rs) | 运行时扫描 `<exe_dir>/locales` 与 `<data_dir>/locales`；支持目录型或单文件扩展包及 `_meta.name`/`meta.name`，限 256 KiB 且拒绝符号链接 |
+| [i18n/](../crates/proxyfilter/src/i18n/) 各模块 | 按功能定义精简 `catalog!` 键与具名占位符列表，由编译/单测校验键完整度 |
+| [problem/validation.rs](../crates/proxyfilter/src/problem/validation.rs) | 每个结构化错误对应一个说明和稳定事件码 |
+| [core/notices.rs](../crates/proxyfilter/src/core/notices.rs) | 运行期提示（保存、回滚、日志、监听）的事件码 |
 
 规则：
 
 1. 用户填写的名称、路径、域名、CIDR、进程名、网卡 ID、节点地址一律按原文显示，不翻译、不进入文案表。
 2. **禁止用替换中文或比较名称来判断动作、来源或错误类型**。动作、规则来源和错误原因都保留结构化枚举或在渲染时按类型分支。
-3. 协议名、单位、品牌与输入示例（`UDP`、`ms`、`192.0.2.0/24`、`1–65535`、`ProxyFiter`）保持一致，由[目录自检](../crates/proxyfiter/src/i18n/tests.rs)显式列入例外，而不是放宽规则。
-4. [源码扫描](../crates/proxyfiter/src/i18n/tests/literals.rs)会解析 `ui/`、`main.rs`、`core/cli.rs`、`format.rs`，发现硬编码中文或直接可见英文就使测试失败。新增页面或组件先接入目录再提交。
+3. 协议名、单位、品牌与输入示例（`UDP`、`ms`、`192.0.2.0/24`、`1–65535`、`ProxyFilter`）保持一致，由[目录自检](../crates/proxyfilter/src/i18n/tests.rs)显式列入例外，而不是放宽规则。
+4. [源码扫描](../crates/proxyfilter/src/i18n/tests/literals.rs)会解析 `ui/`、`main.rs`、`core/cli.rs`、`format.rs`，发现硬编码中文或直接可见英文就使测试失败。新增页面或组件先接入目录再提交。
 5. 每个目录的 `catalog_pairs_are_complete` 测试会校验 4 个内置 JSON 包键完整度、占位符对称性、空文案，以及 `en`/`zh-CN` 中不混入其它语种文本。
 
 ## 结果保留结构，按语言渲染
 
 可长时间停留在界面上的结果不能保存已经拼好的字符串，否则切换语言后会看到旧语言。当前实现：
 
-- 规则试算保存[结构化的 `Preview`](../crates/proxyfiter/src/ui/views/rules/decision.rs)（协议、进程、目标、端口、规则来源、动作），每次绘制时按当前语言渲染。
+- 规则试算保存[结构化的 `Preview`](../crates/proxyfilter/src/ui/views/rules/decision.rs)（协议、进程、目标、端口、规则来源、动作），每次绘制时按当前语言渲染。
 - 连接记录、日志、节点探测、诊断横幅、监听提示都保留枚举或事件码，在读取时转成文字。
 - 节点探测结果保存为 `Observation::{Reachable, Failed}`，失败是稳定事件码而不是英文/中文句子。
 
 ## 错误如何到达用户
 
-1. 校验和导入在[核心错误类型](../crates/proxyfiter-core/src/issue.rs)返回结构化 `Issue`，出错位置用一基的 `Position::{Node, Rule, Binding, Default}` 作为 `anyhow` 上下文保存。
-2. 应用层[Problem::from_error](../crates/proxyfiter/src/problem.rs)只取 `Problem`、`Issue`、`Corrupt`、`io::ErrorKind` 和位置，映射为一句可操作说明加一个事件码，例如 `PF3012`（监听地址不是回环）、`PF3031`（引用的代理节点不存在）、`PF3001`（来自更新版本的文件）、`PF3003`（未知字段）、`PF6210`（Clash 末尾缺少 MATCH）、`PF6116`（PPX 根元素缺失）。
+1. 校验和导入在[核心错误类型](../crates/proxyfilter-core/src/issue.rs)返回结构化 `Issue`，出错位置用一基的 `Position::{Node, Rule, Binding, Default}` 作为 `anyhow` 上下文保存。
+2. 应用层[Problem::from_error](../crates/proxyfilter/src/problem.rs)只取 `Problem`、`Issue`、`Corrupt`、`io::ErrorKind` 和位置，映射为一句可操作说明加一个事件码，例如 `PF3012`（监听地址不是回环）、`PF3031`（引用的代理节点不存在）、`PF3001`（来自更新版本的文件）、`PF3003`（未知字段）、`PF6210`（Clash 末尾缺少 MATCH）、`PF6116`（PPX 根元素缺失）。
 3. 无法识别的错误统一为 `PF0000` 与通用说明，绝不回显 `anyhow` 错误链、系统错误原文、地址、路径、配置片段或 panic 内容。识别只依据类型，不依据字符串。
 4. 命令行失败只输出一行“说明 · 事件码”并以非零状态退出；窗口启动失败显示同样的说明、启动建议和事件码，不会创建可编辑的替代配置。
 
@@ -59,12 +59,12 @@
 
 ## 本地诊断文件
 
-- 位置：`<数据目录>\logs\`，Windows 默认 `%LOCALAPPDATA%\ProxyFiterGUI\logs\`。数据目录只允许一个活动实例，删除日志不影响配置和用量账本。
+- 位置：`<数据目录>\logs\`，Windows 默认 `%LOCALAPPDATA%\ProxyFilterGUI\logs\`。数据目录只允许一个活动实例，删除日志不影响配置和用量账本。
 - 每个文件行格式为 UTC 时间、版本、构建类型和六位事件码，例如 `2026-12-13T14:00:58Z 0.1.0 debug PF3000`。不写错误全文、崩溃原文、凭据、地址、路径或流量内容。
 - 普通错误与 panic 分两条通道；按 UTC 日和文件大小轮转，单文件约 1 MiB，两个通道合计上限约 8 MiB。超过留存天数（默认 14 天，可设 1–90 天）的文件会被清理。
 - 只处理本程序自己命名的文件；符号链接、硬链接、非本程序命名的文件都不会被读取或删除。
 - 日志目录不可用不会阻止转发，界面显示 `PF2005`。清理需要在设置页二次确认，确认状态在切页时失效。
-- 设置页可调整留存天数并手动清理；清理失败为 `PF2004`。[UI 运行循环](../crates/proxyfiter/src/ui/mod.rs)在后台线程统计崩溃日志份数并展示在诊断卡片中。
+- 设置页可调整留存天数并手动清理；清理失败为 `PF2004`。[UI 运行循环](../crates/proxyfilter/src/ui/mod.rs)在后台线程统计崩溃日志份数并展示在诊断卡片中。
 
 ## 依赖库自带界面的语言
 
