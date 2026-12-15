@@ -37,3 +37,6 @@ desktop.ini
 
 # Installer output
 /dist/
+
+# Reference materials (local analysis only, never committed)
+/资料/
