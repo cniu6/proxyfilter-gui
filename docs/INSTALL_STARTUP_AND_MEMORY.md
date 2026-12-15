@@ -8,16 +8,16 @@
 
 | 状态 | Working Set（工作集） | Private Commit（私有提交） |
 | --- | --- | --- |
-| `--headless`（仅内核，无窗口） | 11.57 MB | 2.87 MB |
-| GUI 打开并空闲 | 80.68 MB | 111.86 MB |
-| `--minimized` 启动后自动裁剪 | 1.91 MB | 110.86 MB |
-| 关闭窗口隐藏至托盘（进程存活） | 1.74 MB | 88.27 MB |
+| `--headless`（仅内核，无窗口） | 11.50 MB | 2.84 MB |
+| GUI 打开并空闲 | 71.48 MB | 97.68 MB |
+| `--minimized` 启动后自动裁剪 | 2.14 MB | 105.01 MB |
+| 关闭窗口隐藏至托盘（进程存活） | 3.36 MB | 93.16 MB |
 
-同一进程生命周期闭环实测（隔离 Release `17,093,632` 字节，SHA-256 `1F4AAE450E099CF1325EDE9DF79C2DC70B54313E0865988187E5881FF413D913`，随机回环端口持续执行 HTTP CONNECT 回显）：
+同一进程生命周期闭环实测（本机 Release `023F1F2E...` 随机回环端口持续执行 HTTP CONNECT 回显；终版可执行文件 [TESTING](TESTING.md#品牌图标json-多语言与-argus-视觉精修验证2026-12-15) 校验为 `16,759,296` 字节）：
 
-- 关闭前活跃：Working Set `81.20 MB` / Private Commit `89.00 MB`（回显通过）
-- 关闭窗口隐藏到托盘（`alive=True`, `visible=False`）：Working Set 降至 `3.07 MB`（驻留期间继续完成回显转发）
-- 同数据目录二次启动唤醒已有实例（第二进程返回码 `0` 退出，`visible=True`）：恢复后 Working Set `14.23 MB`（继续完成回显转发）
+- 关闭前活跃：Working Set `71.48 MB` / Private Commit `97.68 MB`（回显通过）
+- 关闭窗口隐藏到托盘（`alive=True`, `visible=False`）：Working Set 降至 `3.36 MB`（驻留期间继续完成回显转发）
+- 同数据目录二次启动唤醒已有实例（第二进程返回码 `0` 退出，`visible=True`）：恢复后 Working Set `26.09 MB`（继续完成回显转发）
 - 右键托盘“退出”：主进程退出码 `0` 正常关闭，监听端口即时释放
 
 已落地的降占机制：
@@ -42,7 +42,7 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 
 首次启动（`ui_prefs.toml` 未写入 `onboarded = "yes"`）在主窗口之上展示毛玻璃模态引导窗（[welcome.rs](../crates/proxyfiter/src/ui/welcome.rs)），统一使用共享设置控件选择：
 
-- 显示语言（跟随系统 / 简体中文 / English）
+- 展示 40 px 品牌图标与共享下拉语言选择器（跟随系统 / 简体中文 / 繁體中文 / 日本語 / English 及外部 JSON 语言包）
 - 主题模式（跟随系统 / 浅色主题 / 深色主题）
 - 窗口材质（自动 / Mica / Acrylic / 纯色）
 - 开机自启动（`--minimized`）与关闭窗口时最小化到托盘
@@ -62,6 +62,6 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 [`installer/ProxyFiterGUI.nsi`](../installer/ProxyFiterGUI.nsi) 是按用户级别安装的 NSIS 3 脚本（`RequestExecutionLevel user`，不索要管理员权限）：
 
 - 默认安装路径 `%LOCALAPPDATA%\Programs\ProxyFiterGUI`，声明 `Unicode true` 与 `ManifestDPIAware true`。
-- 提供程序本体、开始菜单快捷方式、桌面快捷方式、开机自动启动（`--minimized`，与设置页 `Run` 键完全同源）组件，内置简体中文与英文向导页。
+- 提供程序本体、自定义程序图标（`icon.ico`）、开始菜单快捷方式、桌面快捷方式、开机自动启动（`--minimized`，与设置页 `Run` 键完全同源）组件，内置简体中文、繁體中文、日本語与英文向导页。
 - 安装/卸载前检测同名进程是否正在运行，避免强杀在线代理；默认卸载保留 `%LOCALAPPDATA%\ProxyFiterGUI` 配置与诊断日志（交互卸载仅在用户明确选择“是”时删除，静默卸载永不删除用户数据）。
 - 本地构建命令：`powershell -File installer\build.ps1`；当前机器未预装 `makensis`，安装包编译随 `.github/workflows/ci.yml` 的手动 `workflow_dispatch`（`build` 模式）在 CI 中执行。

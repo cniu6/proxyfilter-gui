@@ -8,11 +8,15 @@
 
 - **版本探测与安全回退**：通过 `RtlGetVersion` 获取真实系统内部版本号。仅当 Build `>= 22621`（Windows 11 22H2+）时请求 `DWMWA_SYSTEMBACKDROP_TYPE`（`DWMSBT_MAINWINDOW = 2` 云母、`DWMSBT_TABBEDWINDOW = 4` 深色云母、`DWMSBT_TRANSIENTWINDOW = 3` 亚克力、`DWMSBT_NONE = 1` 纯色）；Build `>= 17763`（Windows 10 1809+）保留亚克力模糊选项；更低版本或 `Auto` 不支持时回落到 `Solid`，避免透明交换链出现未填充黑块。
 - **根表面透明插件**：启动前通过 `Root::register_plugin` 注册 `ProductSurface`，在启用系统材质时把 GPUI `Root` 背景设为 `transparent_black()`，并统一注入字体栈、等宽数字（`tnum`）、1.4 倍行高和动态 `rem_size` 界面缩放。
-- **分层玻璃表面**：启用磨砂材质时，深色侧栏与卡片使用低透明白色叠加（卡片 `rgba(255,255,255,0.045)`、悬停 `0.06`、选中 `0.13`），浅色侧栏与卡片使用半透白色磨砂（卡片 `0.64`、抬起 `0.82`）；当选择 **Acrylic** 时，窗口画布额外叠加 WinUI 风格亮度遮罩（浅色 `rgba(248,249,252,0.78)`、深色 `rgba(18,20,26,0.34)`），保证即使在深色窗口或多彩壁纸之上，浅色模式无边框标题栏与正文字体依然保持清晰对比度。
+- **分层玻璃表面**：启用磨砂材质时，深色侧栏与卡片使用低透明白色叠加（卡片 `rgba(255,255,255,0.042)`、悬停 `0.055`、选中 `0.125`），浅色侧栏与卡片使用半透白色磨砂（卡片 `0.72`、抬起 `0.88`）；当选择 **Acrylic** 时，窗口画布额外叠加 WinUI 风格亮度遮罩（浅色 `rgba(248,249,252,0.86)`、深色 `rgba(18,20,26,0.36)`）并微调浅色细节字 `#3e4250`，保证即使在深色窗口或多彩壁纸之上，浅色模式标题栏、底栏与禁用按钮依然保持清晰对比度。
 
-## 无边框玻璃标题栏与桌面动效
+## 无边框玻璃标题栏、品牌图标与桌面动效
 
-- **无边框集成标题栏**（[shell/titlebar.rs](../crates/proxyfiter/src/ui/shell/titlebar.rs)）：基于 `TitleBar::window_options()` 构建 38 px 玻璃标题栏，支持窗口拖拽区、居中监听状态胶囊（点击跳转监听引擎页）、窗口置顶按钮（`HWND_TOPMOST`）以及原生 `44×34` `WindowControlArea::{Min, Max, Close}` 标题栏按钮（兼容 Windows 11 Snap Layouts）。
+- **品牌视觉与原生 Windows 图标**：
+  - [logo.svg](../crates/proxyfiter/resources/logo.svg)、多分辨率 [icon.ico](../crates/proxyfiter/resources/icons/icon.ico)（`16–48` 32bpp DIB + `64/256` PNG 混合图标）与高清 [logo-128.png](../crates/proxyfiter/resources/icons/logo-128.png) 构成统一路由分叉标识。
+  - [build.rs](../crates/proxyfiter/build.rs) 发现 Windows SDK `rc.exe` 并将图标资源与 `VERSIONINFO` 嵌入 Windows EXE；窗口创建时通过 `apply_window_icon`（`WM_SETICON`）绑定大小标题/任务栏图标；[tray.rs](../crates/proxyfiter/src/tray.rs) 以 3× 超采样渲染 DPI 自适应抗锯齿多状态托盘图标（运行中/空闲/降级状态角点）。
+  - [assets.rs](../crates/proxyfiter/src/ui/assets.rs) 为桌面端统一嵌入 `1.8 px` 精细描边的 Lucide 图标集。
+- **无边框集成标题栏与底栏**（[shell/titlebar.rs](../crates/proxyfiter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfiter/src/ui/shell/statusbar.rs)）：基于 `TitleBar::window_options()` 构建 38 px 玻璃标题栏（含 20 px 全彩品牌图标、居中监听状态与实时速率胶囊、置顶 Pin 及 `44×34` 原生窗口控制区），底部配备 26 px 遥测与语言状态栏。
 - **原生 DWM 属性**：通过 `DwmSetWindowAttribute` 同步 `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`。
 - **界面动效与开关**：
   - 侧栏 `3×16 px` 强调色指示条通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`167 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；
@@ -35,5 +39,5 @@
 
 ## 验证情况与未覆盖范围
 
-- **已在本机实机（Windows 11 Build 26300）验证**：通过 DWM 桌面屏幕合成截图（`CopyFromScreen`）覆盖 **Dark Acrylic**、**Dark Mica**、**Light Acrylic**、**Light Mica** 下的总览、规则、高级防护、设置页（含底部后台服务与诊断卡片）及首次引导弹窗，所有页面字体对比度、控件统一性、标题栏按钮与滚动条表现正常。
-- **未覆盖 / 后续范围**：Windows 10（Build < 22621）实体机回退效果、系统高对比度主题、多显示器跨屏高 DPI 缩放、中文输入法候选框定位，以及设计令牌从 Rust 代码外部化到 `resources/theme.json`。
+- **已在本机实机（Windows 11 Build 26300）验证**：通过 DWM 桌面屏幕合成截图（`CopyFromScreen`）覆盖 **Dark Acrylic**、**Dark Mica**、**Light Acrylic**、**Light Mica** 下的全 9 页、总览 4 卡 `Sparkline` 曲线、26 px 底栏、品牌 PNG 图标、设置页与首次引导弹窗，所有页面字体对比度、控件统一性、标题栏按钮与滚动条表现正常。
+- **未覆盖 / 后续范围**：Windows 10（Build < 22621）实体机回退效果、系统高对比度主题、多显示器跨屏高 DPI 缩放，以及中文输入法候选框定位。

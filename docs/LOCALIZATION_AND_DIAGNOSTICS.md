@@ -2,15 +2,18 @@
 
 [文档索引](INDEX.md) · [需求 R12、R13](REQUIREMENTS.md) · [构建与验收](TESTING.md)
 
-本页说明用户可见文字如何选择语言、失败如何变成可读说明，以及本机诊断文件的范围。实现基线为 `2b426ed`。所有用户可见文案必须同时有简体中文与英文，英文是兜底，任何只做了中文的地方都算漏翻。
+本页说明用户可见文字如何选择语言、失败如何变成可读说明，以及本机诊断文件的范围。所有用户可见文案必须保证英文兜底（“保底是英文”），任何语言或外部扩展包缺失条目均按键值级回退。
 
 ## 语言选择
 
 | 设置 | 保存值 | 实际显示 |
 | --- | --- | --- |
-| 跟随系统（默认） | `language = "system"` | 首个 UI 语言为 `zh*` 时用简体中文，其余（含无语言、`C`）用英语 |
-| 简体中文 | `language = "zh-CN"` | 固定简体中文 |
-| English | `language = "en"` | 固定英语 |
+| 跟随系统（默认） | `language = "system"` | 按首个 UI 语言标签精确映射 `zh-TW`/`zh-Hant`、`zh-CN`/`zh-Hans`、`ja`/`ja-JP`，其余（含 `en*`、`C`）回退英语 |
+| 简体中文 | `language = "zh-CN"` | 内置简体中文 JSON 语言包 |
+| 繁體中文 | `language = "zh-TW"` | 内置繁體中文 JSON 语言包 |
+| 日本語 | `language = "ja-JP"` | 内置日语 JSON 语言包 |
+| English | `language = "en"` | 内置英语 JSON 语言包（全量保底） |
+| 外部 JSON 语言包 | `ui_prefs.toml` 的 `custom_locale` | 读取 `<exe_dir>/locales/` 或 `<data_dir>/locales/` 下自定义 `<tag>.json` / `<tag>/*.json`，缺失条目逐键回退至 `en` |
 
 - 语言属于**设备本地偏好**，保存[偏好设置](../crates/proxyfiter-core/src/config/storage/preferences.rs)与[运行时](../crates/proxyfiter/src/core/preferences.rs)两张表，不进入路由配置 `config.toml`，因此切换语言不会改动、上传或重算任何规则、节点、默认动作和用量。
 - 偏好文件损坏、版本不符或含未知字段时**不覆盖原件**，当次运行用内存默认值并记录 `PF2001`。保存失败记录 `PF2002`，过期日志清理失败记录 `PF2003`。
@@ -21,8 +24,10 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| [i18n/mod.rs](../crates/proxyfiter/src/i18n/mod.rs) | `catalog!` 宏：一次声明中英两条，编译期检查参数一致 |
-| [i18n/](../crates/proxyfiter/src/i18n/) 各文件 | 按功能的静态文案，参数用具名占位符 |
+| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfiter/locales/) | 分命名空间外部化 JSON 语言包（每语种 20 个 `.json` 文件）；英文为全量兜底基准 |
+| [i18n/mod.rs](../crates/proxyfiter/src/i18n/mod.rs) | 懒加载 `OnceLock` 多语种 JSON 目录、BCP-47 标签匹配、安全占位符渲染与逐键 `en` 保底 |
+| [i18n/external.rs](../crates/proxyfiter/src/i18n/external.rs) | 运行时扫描 `<exe_dir>/locales` 与 `<data_dir>/locales`；支持目录型或单文件扩展包及 `_meta.name`/`meta.name`，限 256 KiB 且拒绝符号链接 |
+| [i18n/](../crates/proxyfiter/src/i18n/) 各模块 | 按功能定义精简 `catalog!` 键与具名占位符列表，由编译/单测校验键完整度 |
 | [problem/validation.rs](../crates/proxyfiter/src/problem/validation.rs) | 每个结构化错误对应一个说明和稳定事件码 |
 | [core/notices.rs](../crates/proxyfiter/src/core/notices.rs) | 运行期提示（保存、回滚、日志、监听）的事件码 |
 
@@ -30,9 +35,9 @@
 
 1. 用户填写的名称、路径、域名、CIDR、进程名、网卡 ID、节点地址一律按原文显示，不翻译、不进入文案表。
 2. **禁止用替换中文或比较名称来判断动作、来源或错误类型**。动作、规则来源和错误原因都保留结构化枚举或在渲染时按类型分支。
-3. 协议名、单位、品牌与输入示例（`UDP`、`ms`、`192.0.2.0/24`、`1–65535`、`ProxyFiter`）在两种语言中保持一致，由[目录自检](../crates/proxyfiter/src/i18n/tests.rs)显式列入例外，而不是放宽规则。
+3. 协议名、单位、品牌与输入示例（`UDP`、`ms`、`192.0.2.0/24`、`1–65535`、`ProxyFiter`）保持一致，由[目录自检](../crates/proxyfiter/src/i18n/tests.rs)显式列入例外，而不是放宽规则。
 4. [源码扫描](../crates/proxyfiter/src/i18n/tests/literals.rs)会解析 `ui/`、`main.rs`、`core/cli.rs`、`format.rs`，发现硬编码中文或直接可见英文就使测试失败。新增页面或组件先接入目录再提交。
-5. 每个目录自动生成 `catalog_pairs_are_complete` 测试，检查空文案、英文里含中文、中文未翻译，以及中文句子里夹带英文单词。
+5. 每个目录的 `catalog_pairs_are_complete` 测试会校验 4 个内置 JSON 包键完整度、占位符对称性、空文案，以及 `en`/`zh-CN` 中不混入其它语种文本。
 
 ## 结果保留结构，按语言渲染
 
@@ -59,7 +64,7 @@
 - 普通错误与 panic 分两条通道；按 UTC 日和文件大小轮转，单文件约 1 MiB，两个通道合计上限约 8 MiB。超过留存天数（默认 14 天，可设 1–90 天）的文件会被清理。
 - 只处理本程序自己命名的文件；符号链接、硬链接、非本程序命名的文件都不会被读取或删除。
 - 日志目录不可用不会阻止转发，界面显示 `PF2005`。清理需要在设置页二次确认，确认状态在切页时失效。
-- 设置页可调整留存天数并手动清理；清理失败为 `PF2004`。
+- 设置页可调整留存天数并手动清理；清理失败为 `PF2004`。[UI 运行循环](../crates/proxyfiter/src/ui/mod.rs)在后台线程统计崩溃日志份数并展示在诊断卡片中。
 
 ## 依赖库自带界面的语言
 
@@ -71,23 +76,13 @@
 | 可见菜单 | 输入框右键菜单（剪切/复制/粘贴/全选）、清空按钮、显示/隐藏密码、命令面板占位、列表与设置搜索框、分页、表格排序、对话框确定/取消均有中英对照，中文与英文文案互不混用 |
 | 本项目未使用的组件 | `Combobox` 未使用，`Combobox.placeholder` 的键名大小写与库内 YAML 不一致，一旦启用会显示键名原文；复制按钮的 `Copy` 无障碍标签缺键。两者都是上游库缺陷，本项目不自行绕过，升级时一并复核 |
 
-## 已执行的验证（`2b426ed`）
+## 已执行的最新验证
 
-| 项目 | 结果 |
-| --- | --- |
-| 默认工作区测试 | 121 应用 + 58 核心 + 38/16/7/4 引擎与示例，全部通过 |
-| 无窗口构建测试 | 53 项通过 |
-| 严格 Clippy（`-D warnings`）、`cargo fmt --check`、`git diff --check` | 通过 |
-| 隔离命令行、英文偏好 | 英文帮助与 `PF1105` 提示 |
-| 隔离命令行、中文偏好 | 中文帮助与 `PF1105` 提示 |
-| 损坏配置 | 中文 `PF3000`，`preferences.toml` 字节未变，日志写入六位事件码 |
-| 无窗口运行 | `--run-for 1` 正常退出，生成配置与日志目录 |
-| 依赖库文案静态核查 | 只读扫锁定源码：127 处 `t!` 字面量全部命中 YAML，0 缺键；120 条消息中英对照无汉字混入、无用英文充数 |
+- 全部工作区测试通过（桌面 `--all-targets` 449 项、无窗口 `--no-default-features` 242 项），包含 4 语种 JSON 键完整度、占位符一致、外部 JSON 目录/单文件包探测、超大文件/越界标签/符号链接拒绝单测。
+- Release 构建下实窗截图验证（[VERIFY](TESTING.md#品牌图标json-多语言与-argus-视觉精修验证2026-12-15)）覆盖 `en`、`zh-CN`、`zh-TW`、`ja-JP` 与外部自定义包 `fr-EXT` 混合键值回退。
 
 ## 尚未验证
 
-- **窗口逐页实窗验收已补做（2026-12-13）。** Release 构建下九个页面在中英两种语言、深浅主题、1216×819 与 780×579 两种尺寸均逐页截图核对，见[R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md)。该轮同时修掉了 UDP 443 文案重复与标题过长导致按钮折行两处问题。
-- 未覆盖：真实键盘与输入法组合输入、高 DPI、多屏、切换系统显示语言后重启、新建节点/规则等写操作。
-- 系统语言注入（切换系统区域后重启）、高 DPI、多屏和 Release 构建下的双语表现未测。
-- panic 留档只在隔离子进程验证，不能推断所有崩溃都可记录。
+- 真实键盘与输入法组合输入、多屏跨 DPI、切换 Windows 系统显示语言后重启、新建节点/规则等全量写操作未在本轮现场执行。
+- panic 留档只在隔离子进程验证，设置页崩溃计数展示待真实未捕获崩溃现场触发日志后复核。
 - 远程 GitHub Actions 的 `test`/`build` 未运行。

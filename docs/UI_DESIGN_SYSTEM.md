@@ -12,8 +12,10 @@
 
 | 复用入口 | 约定 |
 | --- | --- |
-| [尺寸](../crates/proxyfiter/src/ui/tokens.rs) | 以逻辑像素计。视口宽度低于 1000 时侧栏由 184 缩至 144，正文边距由 20 缩至 12。正文 14、辅助 12、标题 18。卡片、子卡片、行圆角分别为 10、8、6。长提示区域最高 84，超出后单独滚动 |
-| [调色板](../crates/proxyfiter/src/ui/palette.rs) | Windows 11 中性令牌，深浅各一套。画布 `#f3f3f3`／`#202020`，侧栏 `#f9f9f9`／`#262626`，卡片 `#fcfcfc`／`#282828`，选中块 `#ffffff`／`#3b3b3b`，轨道 `#edeeee`／`#212121`，主文字 `#1b1c22`／`#f1f2f6`，主色 `#0067c0`／`#4cc2ff`。页面只读语义色，不复制这些常量 |
+| [尺寸](../crates/proxyfiter/src/ui/tokens.rs) | 以逻辑像素计。视口宽度低于 1000 时侧栏由 188 缩至 148，正文边距由 20 缩至 12。标题栏 38、状态栏 26。正文 14、辅助 12、页标题 21、大号 KPI 26（窄窗 20）。卡片、子卡片、行圆角分别为 10、8、6 |
+| [调色板](../crates/proxyfiter/src/ui/palette.rs) | 颜色与磨砂参数集中于 [theme.json](../crates/proxyfiter/resources/theme.json) 并由 [theme_tokens.rs](../crates/proxyfiter/src/ui/theme_tokens.rs) 解析。包含深浅中性表面、Acrylic 亮度遮罩、Argus KPI 专属曲线色与表状态色调。页面只读语义色，不复制常量 |
+| [资源与图标](../crates/proxyfiter/src/ui/assets.rs) | `ProductAssets` 按需打包内置 SVG/PNG 品牌图标与 Lucide 白名单子集，并将默认 `2 px` 描边统一微调为精细 `1.8 px` |
+| [底部状态栏](../crates/proxyfiter/src/ui/shell/statusbar.rs) | 26 px 紧凑底栏实时展示引擎状态、活跃连接、驻留内存、匹配耗时、当前缩放、可点击语言开关（`language_picker`）与版本号 |
 | 主题切换 | `Theme::change` 会恢复库默认值，随后调用 `palette::apply` 统一设置控件颜色、圆角与焦点环。不要每帧改全局主题。Argus 的同类做法与剩余项见[界面风格研究](STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 对比度 | 小字对比度测试下限 4.5∶1。区分错误文字、按钮背景和选中态，主操作、危险操作分别核对常态、悬停、按下。静态颜色测试后还要检查实窗焦点、禁用态和遮挡 |
 
@@ -21,7 +23,7 @@
 
 [处理中的视图](../crates/proxyfiter/src/ui/shell/busy.rs)替代普通页头、正文和滚动容器，保留侧栏与主题切换。核心仍工作或窗口尚未收到结果时，[定时刷新](../crates/proxyfiter/src/ui/mod.rs)仅通知重绘，不读取可能阻塞的诊断或遥测快照。后台计量继续。响应旧按钮前还须单独核对来源和版本，不能依赖页面已隐藏。
 
-[总览](../crates/proxyfiter/src/ui/views/overview.rs)在宽窗使用 24 逻辑像素指标字和 288 逻辑像素宽的右侧累计区。紧凑布局改为 20 逻辑像素指标字，累计区移到趋势图下方。实时速率、采样趋势、累计字节分别标注，样本少于两次或没有转发时显示具体原因。`<其他>` 汇总项优先识别为合并统计，不反查同名节点。
+[总览](../crates/proxyfiter/src/ui/views/overview.rs)顶部采用 Argus 风格四卡 Vitais KPI 网格（实时下行、实时上行、活跃连接、代理占比/规则耗时），每张卡片内嵌 [PathBuilder 矢量迷你曲线](../crates/proxyfiter/src/ui/widgets/sparkline.rs) 与顶部高光边；宽窗右侧为 288 逻辑像素累计区，紧凑布局改为 2×2 卡片网格并将累计区移至趋势图下方。实时速率、采样趋势、累计字节分别标注，样本少于两次或没有转发时显示具体原因。`<其他>` 汇总项优先识别为合并统计，不反查同名节点。
 
 ## 连接记录的显示约定
 
@@ -41,7 +43,7 @@
 0. 所有可见文字、输入提示和无障碍名称先接入 [i18n 目录](../crates/proxyfiter/src/i18n/)，禁止直接写字面量；持久结果保存结构并按当前语言渲染。详见[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)。
 1. 在[视图目录](../crates/proxyfiter/src/ui/views/)按任务拆页，由[窗口外壳](../crates/proxyfiter/src/ui/shell.rs)管理导航和紧凑布局，[窗口入口](../crates/proxyfiter/src/ui/mod.rs)维护共享状态。表单、列表、对话框可继续拆为子模块。
 2. 先找[尺寸令牌](../crates/proxyfiter/src/ui/tokens.rs)和[公共组件](../crates/proxyfiter/src/ui/components.rs)。重复的圆角、侧栏宽度、图表尺寸、间距和行数限制应集中定义。新交互优先复用已有按钮、输入框、开关和标签。
-3. 卡片用 `card` / `subcard`，分组用 `section_header`，指标用 `kpi_card`，同组指标之间用 `vertical_rule`，开关用 `setting_switch_row`。`stage_tag` 表示实现阶段，`engine_status_tag` 表示当前状态。两者不能互相代替。
+3. 卡片用 `card` / `subcard` / `subcard_hover`，分组用 `section_header`，语言切换统一复用 `language_picker`，同组区域间用 `vertical_rule`，开关与图标设置行用 `setting_switch_row` / `setting_icon_row` / `setting_icon_switch_row`。`stage_tag` 表示实现阶段，`engine_status_tag` 表示当前状态。两者不能互相代替。
 4. 使用[共享格式化函数](../crates/proxyfiter/src/format.rs)统一大小与速率。明确单位、采样时段和统计范围。空数据、未知与真实零值分别呈现。不能用虚构流量填图。
 
 ## 交互验收

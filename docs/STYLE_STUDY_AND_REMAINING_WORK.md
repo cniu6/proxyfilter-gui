@@ -11,7 +11,10 @@
 | 窗口材质与透明根表面 | `WindowBackgroundAppearance::MicaBackdrop` + `RtlGetVersion >= 22621` + `RootPlugin` 透明化 | 已在 [appearance.rs](../crates/proxyfiter/src/ui/appearance.rs) 实现 `Auto / Mica / Mica Alt / Acrylic / Solid` 探测与热切换、`ProductSurface` 根表面透明化 |
 | 半透明卡片与浅色磨砂可读性 | 低透明度表面叠加桌面背景色彩渗透 | 已在 [palette.rs](../crates/proxyfiter/src/ui/palette.rs) 实现深/浅色半透明卡片与侧栏，并为 Light Acrylic 增加 WinUI 亮度遮罩以保证高对比度 |
 | 系统强调色 | WinRT `UISettings::GetColorValue`（深色 `AccentLight2` / 浅色 `AccentDark1`） | 已在 [accent.rs](../crates/proxyfiter/src/ui/accent.rs) 实现 WinRT `UISettings` 读取（含 `GetSysColor` 回退及 WCAG 对比度修正） |
-| 标题栏与窗口布局 | Frameless 标题栏 + `WindowControlArea` 原生字幕按钮 + 置顶控制 | 已在 [titlebar.rs](../crates/proxyfiter/src/ui/shell/titlebar.rs) 实现 38 px 玻璃标题栏、状态胶囊、置顶 Pin 与 `44×34` 原生窗口控制区 |
+| 标题栏与窗口布局 | Frameless 标题栏 + `WindowControlArea` 原生字幕按钮 + 置顶控制 + 底栏 | 已在 [titlebar.rs](../crates/proxyfiter/src/ui/shell/titlebar.rs) 实现 38 px 玻璃标题栏、全彩品牌图标、实时速率胶囊与 `44×34` 原生按钮，并在 [statusbar.rs](../crates/proxyfiter/src/ui/shell/statusbar.rs) 增加 26 px 遥测与语言底栏 |
+| 概览 KPI 趋势卡 | 顶部 4 卡实时核心指标 + 矢量平滑曲线 | 已在 [overview.rs](../crates/proxyfiter/src/ui/views/overview.rs) 与 [sparkline.rs](../crates/proxyfiter/src/ui/widgets/sparkline.rs) 实现基于 `PathBuilder` 的 4 卡 Vitals 网格（实时下行、上行、活跃连接、规则耗时/代理占比） |
+| 图标与 EXE 资源 | 统一精细描边图标 + 原生 `.exe` 与 DPI 托盘图标 | 已生成 [logo.svg](../crates/proxyfiter/resources/logo.svg)、[icon.ico](../crates/proxyfiter/resources/icons/icon.ico)，通过 [build.rs](../crates/proxyfiter/build.rs) 嵌入 EXE 资源与版本信息，统一 `1.8 px` Lucide 描边并在 [tray.rs](../crates/proxyfiter/src/tray.rs) 实现 3× 超采样多状态托盘图标 |
+| 扩展多语言 JSON 包 | 不限双语、可外部扩展且英语全保底 | 已拆分为 [locales/](../crates/proxyfiter/locales/)（`en`、`zh-CN`、`zh-TW`、`ja-JP`），支持 `<exe_dir|data_dir>/locales/` 运行时发现与逐键英语兜底 |
 | 动效细节 | Fluent `167–185 ms` 曲线、指示条平滑移动、页面切换过渡 | 已实现侧栏 `nav-marker-y` 滑动（`167 ms`）、页面方向性 `EffectTransition`（`185 ms`）、引导弹窗动效（`210 ms`）、主题脉冲涟漪及 `animations` 设置开关 |
 | 设置页与引导 | 分组图标卡片、界面缩放（`rem_size`）、首次引导、后台驻留/托盘与服务入口 | 已重写 [settings.rs](../crates/proxyfiter/src/ui/views/settings.rs)、[welcome.rs](../crates/proxyfiter/src/ui/welcome.rs)，接入系统托盘、[service.rs](../crates/proxyfiter/src/service.rs) 及工作集回收 |
 

@@ -241,3 +241,18 @@ cargo run -p proxyfiter -- --data-dir <独立临时目录>
   - **全部 9 页**（Dark Acrylic `1200×780`）、**Dark/Light Acrylic & Mica**（总览、规则、防护、设置含底部后台服务/诊断/关于卡片）、**首次引导弹窗**、**全英文界面**（0 汉字残留）、**`760×540` 窄窗**及 **`125%` 界面缩放**（总览与设置页）均通过视觉检查，无裁切、重叠或低对比度文本。
 - **同一进程托盘与转发闭环**：随机空闲端口 HTTP CONNECT 连续回显测试下，关闭前 WS `81.20 MB` → 托盘隐藏 WS `3.07 MB`（转发不中断）→ 同目录二次启动自动唤醒原窗且第二进程返回 0 退出，恢复后 WS `14.23 MB` → 托盘退出命令返回 0 并立即释放监听端口。
 - **未覆盖项**：管理员 UAC 提权安装/控制 Windows Service 全流程实机测试、Windows 10（Build `< 22621`）真机、多显示器跨 DPI 拖动、中文输入法候选框位置，以及 GitHub Actions 远程手动 `workflow_dispatch`。
+
+## 品牌图标、JSON 多语言与 Argus 视觉精修验证（2026-12-15）
+
+完成全套品牌图标（[logo.svg](../crates/proxyfiter/resources/logo.svg)、[icon.ico](../crates/proxyfiter/resources/icons/icon.ico)、[build.rs](../crates/proxyfiter/build.rs) Win32 资源嵌入、`WM_SETICON`、3× 超采样托盘图标与统一 `1.8 px` Lucide 图标）、4 语种与外部扩展 JSON 语言包、总览 4 卡 `Sparkline`、26 px 底栏与浅色磨砂对比度精修，并修复 `mixed_tcp::policy` IPv6 SOCKS5 用例在任务退出前采样字节的竞争：
+
+- **全量检查与测试（所有代码修改完成后执行）**：
+  - `cargo fmt --all -- --check`、`git diff --check` 通过；
+  - `cargo clippy --offline --workspace --no-default-features -- -D warnings` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；
+  - `cargo test --offline --workspace --no-default-features`：共 **242** 通过 / 0 失败（`proxyfiter` 70、`proxyfiter-core` 93、`proxyfiter-engine` 48、`mixed_tcp` 18、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --offline --workspace --all-targets`：共 **449** 通过 / 0 失败（`proxyfiter` 277、`proxyfiter-core` 93、`proxyfiter-engine` 48、`mixed_tcp` 18、`udp_associate` 9、`udp_limits` 4）。
+- **最终 Windows x64 Release 产物**：`target\release\proxyfiter.exe` 为 `16,759,296` 字节，SHA-256 `DB65FBEFE1F5FC8004689F3CAF205991EAC2EA0388A74E88746CBD1C296269DE`（含嵌入式 `VERSIONINFO` 与 `ICON` 资源）。
+- **两轮 28 张实窗截图视觉复核与托盘闭环**（在随后 1 行设置描述换行微调前的同批 Release 构建 `023F1F2EDB31702D4E2858E013A62CB558B9A51934CCE3C4ADE435798F672B1E` 执行，`icons=1`）：
+  - 首轮 QA 检出标题栏/欢迎窗 `svg()` 无着色空白、总览 Card 2/3 数据绑定、`zh-TW` 极少量简体字残余、自定义 JSON 包 `meta.name` 识别及浅色磨砂对比度偏柔问题，已全数修复并通过第二轮 28 张复拍复核；
+  - 覆盖 9 页 Dark Acrylic、4 页 Light Acrylic、Dark Mica、欢迎弹窗、`en`、`zh-TW`、`ja-JP`、外部包 `fr-EXT` 键值覆盖与英文兜底、`760×540` 窄窗及 `125%` 缩放，以及 `--headless`（11.50 MB WS / 2.84 MB Priv）、`--minimized`（2.14 MB WS）、托盘最小化（3.36 MB WS）与唤醒回显（26.09 MB WS）和退出释放端口。
+- **未覆盖项**：`makensis` 安装包实装（本地缺 NSIS）、真实系统显示语言切换重启、桌面运行期真实崩溃日志 `PF9000` 计数展示、Windows 10/多屏 DPI/IME 及管理员 UAC 提权 Windows Service 全周期实操。
