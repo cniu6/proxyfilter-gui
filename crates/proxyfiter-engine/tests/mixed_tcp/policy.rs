@@ -414,11 +414,13 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
         expect(&mut s_up, b"ping-socks").await;
         s_up.write_all(b"pong-socks").await.unwrap();
         expect(&mut s_client, b"pong-socks").await;
+        s_client.shutdown().await.unwrap();
+        drop(s_up);
 
+        engine.stop().unwrap();
         let snap = ctx.telemetry.snapshot(4);
         assert_eq!(snap.proxy_up_bytes, 19);
         assert_eq!(snap.proxy_down_bytes, 19);
-        engine.stop().unwrap();
     })
     .await
     .unwrap();
