@@ -4,7 +4,7 @@ mod row_ops;
 
 pub(super) use row_ops::*;
 
-use crate::i18n::rules::{self as tr, actions as a_tr};
+use crate::i18n::rules as tr;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::Sizable;
@@ -33,16 +33,6 @@ pub(super) fn edit_default_action(cx: &Context<ProxyFilterApp>) -> Button {
         .small()
         .outline()
         .label(tr::change_ellipsis())
-        .tooltip(tr::edit_default_tooltip())
-        .on_click(cx.listener(|this, _, window, cx| open_default_editor(this, window, cx)))
-}
-
-/// Toolbar 「编辑」 button when the built-in Default rule row is selected.
-pub(super) fn edit_default_toolbar_button(cx: &Context<ProxyFilterApp>) -> Button {
-    Button::new("tb-edit-default")
-        .small()
-        .outline()
-        .label(a_tr::edit())
         .tooltip(tr::edit_default_tooltip())
         .on_click(cx.listener(|this, _, window, cx| open_default_editor(this, window, cx)))
 }

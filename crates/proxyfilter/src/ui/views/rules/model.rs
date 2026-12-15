@@ -1,13 +1,14 @@
 //! Stable priority display never reorders the actual profile.
 use super::FILTERS;
 use crate::i18n::{rule_editor as editor_tr, rules as tr};
-use crate::ui::{controls::PAGE_SIZE, RuleFilter};
+use crate::ui::RuleFilter;
 use proxyfilter_core::{AppConfig, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use std::cmp::Reverse;
 
+/// Every saved rule that passes the list filter, in evaluation order. It is
+/// read-only context beside the editor; there is no paging.
 pub(super) struct Page {
     pub count: usize,
-    pub index: usize,
     pub rules: Vec<RoutingRule>,
 }
 
@@ -29,20 +30,12 @@ fn matches(rule: &RoutingRule, filter: RuleFilter) -> bool {
 }
 
 impl Page {
-    pub(super) fn new(cfg: &AppConfig, filter: RuleFilter, requested: usize) -> Self {
+    pub(super) fn new(cfg: &AppConfig, filter: RuleFilter) -> Self {
         let mut visible: Vec<_> = cfg.rules.iter().filter(|r| matches(r, filter)).collect();
         visible.sort_by_key(|r| Reverse(r.priority));
-        let count = visible.len();
-        let index = requested.min(count.saturating_sub(1) / PAGE_SIZE);
         Self {
-            count,
-            index,
-            rules: visible
-                .into_iter()
-                .skip(index * PAGE_SIZE)
-                .take(PAGE_SIZE)
-                .cloned()
-                .collect(),
+            count: visible.len(),
+            rules: visible.into_iter().cloned().collect(),
         }
     }
 
@@ -51,15 +44,10 @@ impl Page {
             .iter()
             .find(|(item, _)| *item == filter)
             .map_or(tr::all(), |(_, title)| title());
-        let mut text = tr::filter_summary(
-            label,
-            self.count,
-            self.index + 1,
-            self.count.div_ceil(PAGE_SIZE).max(1),
-        );
+        let mut text = tr::filter_summary(label, self.count);
         if original.is_some_and(|id| !self.rules.iter().any(|r| r.id == id)) {
             text.push('\n');
-            text.push_str(tr::original_not_page());
+            text.push_str(tr::original_not_in_filter());
         }
         text
     }
@@ -96,7 +84,7 @@ pub(super) fn action(value: &RuleAction) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{action, AppConfig, Page, RoutingRule, RuleAction, RuleFilter, PAGE_SIZE};
+    use super::{action, AppConfig, Page, RoutingRule, RuleAction, RuleFilter};
     use proxyfilter_core::TransportProtocol;
 
     fn rule(id: usize, priority: i32) -> RoutingRule {
@@ -128,7 +116,7 @@ mod tests {
             rules: vec![rule(1, i32::MIN), rule(2, 0), rule(3, 0), rule(4, i32::MAX)],
             ..Default::default()
         };
-        let page = Page::new(&cfg, RuleFilter::Block, 0);
+        let page = Page::new(&cfg, RuleFilter::Block);
         assert_eq!(
             page.rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
             ["4", "2", "3", "1"]
@@ -140,45 +128,25 @@ mod tests {
     }
 
     #[test]
-    fn editor_context_distinguishes_the_list_filter_from_the_original_rule() {
+    fn editor_context_lists_every_filtered_rule_and_flags_a_hidden_original() {
         let mut cfg = AppConfig {
-            rules: (0..=PAGE_SIZE).map(|i| rule(i, 0)).collect(),
+            rules: (0..40).map(|i| rule(i, 0)).collect(),
             ..Default::default()
         };
         cfg.rules[0].action = RuleAction::Direct;
-        let direct = Page::new(&cfg, RuleFilter::Direct, 0);
-        let id = PAGE_SIZE.to_string();
-        let summary = direct.summary(RuleFilter::Direct, Some(&id));
+        let all = Page::new(&cfg, RuleFilter::All);
+        assert_eq!((all.count, all.rules.len()), (40, 40));
+        assert!(!all.summary(RuleFilter::All, Some("39")).contains("原规则"));
+        let direct = Page::new(&cfg, RuleFilter::Direct);
+        let summary = direct.summary(RuleFilter::Direct, Some("39"));
         assert!(summary.contains("列表筛选 · 直连 · 1 条"));
-        assert!(summary.contains("原规则不在本页"));
-        for original in [Some("0"), None] {
-            assert!(!direct
-                .summary(RuleFilter::Direct, original)
-                .contains("原规则不在本页"));
-        }
-        let first = Page::new(&cfg, RuleFilter::All, 0);
-        assert!(first
-            .summary(RuleFilter::All, Some(&id))
-            .contains("原规则不在本页"));
-        let last = Page::new(&cfg, RuleFilter::All, 1);
-        assert!(!last
-            .summary(RuleFilter::All, Some(&id))
-            .contains("原规则不在本页"));
-    }
-
-    #[test]
-    fn filtered_page_stays_valid_after_removing_the_last_row() {
-        let mut cfg = AppConfig {
-            rules: (0..=PAGE_SIZE).map(|i| rule(i, 0)).collect(),
-            ..Default::default()
-        };
-        let page = Page::new(&cfg, RuleFilter::All, 1);
-        assert_eq!((page.index, page.rules.len()), (1, 1));
-        cfg.rules.pop();
-        let page = Page::new(&cfg, RuleFilter::All, 1);
-        assert_eq!((page.index, page.rules.len()), (0, PAGE_SIZE));
-        let page = Page::new(&cfg, RuleFilter::Direct, usize::MAX);
-        assert_eq!((page.index, page.count), (0, 0));
+        assert!(summary.contains("原规则不在当前筛选中"));
+        assert!(!direct
+            .summary(RuleFilter::Direct, Some("0"))
+            .contains("原规则"));
+        assert!(!direct.summary(RuleFilter::Direct, None).contains("原规则"));
+        cfg.rules.clear();
+        assert_eq!(Page::new(&cfg, RuleFilter::All).count, 0);
     }
 
     #[test]

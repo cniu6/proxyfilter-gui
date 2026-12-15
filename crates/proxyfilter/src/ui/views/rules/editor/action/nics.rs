@@ -3,6 +3,7 @@
 //! disabled. The fixed note states the no-fallback rule verbatim.
 use super::super::plan;
 use crate::i18n::rules::editor as tr;
+use crate::ui::tokens::BODY;
 use crate::ui::{
     components::hint, controls::interface_toggle, rule_draft::RuleDraft,
     widgets::segmented::segmented, ProxyFilterApp,
@@ -80,7 +81,12 @@ fn nic_row(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().truncate().child(tr::nic_state(name, state)))
+                .child(
+                    div()
+                        .text_size(BODY)
+                        .truncate()
+                        .child(tr::nic_state(name, state)),
+                )
                 .when(!detail.is_empty(), |col| {
                     col.child(hint(detail.join(" · "), cx))
                 }),

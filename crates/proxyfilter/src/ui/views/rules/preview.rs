@@ -1,5 +1,6 @@
 //! Preview a proposed connection without touching hit counters or making network calls.
 use crate::i18n::rule_editor as tr;
+use crate::ui::tokens::BODY;
 use crate::ui::{
     components::{card, section_header},
     fields::Field,
@@ -94,7 +95,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 ),
         )
         .when_some(test.result.as_ref(), |page, result| {
-            let line = div().text_sm();
+            let line = div().text_size(BODY);
             page.child(match result {
                 Ok(report) => line.child(report.text.clone()),
                 Err(problem) => line.text_color(cx.theme().danger).child(format!(

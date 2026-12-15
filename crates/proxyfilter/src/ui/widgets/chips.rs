@@ -201,7 +201,7 @@ pub fn app_chip_list(items: &[String], limit: usize, cx: &App) -> Div {
         row = row.child(
             div()
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(CAPTION)
                 .text_color(cx.theme().muted_foreground)
                 .child(overflow_label(hidden)),
         );
@@ -225,7 +225,7 @@ pub fn text_chip_list(items: &[String], limit: usize, cx: &App) -> Div {
         row = row.child(
             div()
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(CAPTION)
                 .text_color(cx.theme().muted_foreground)
                 .child(overflow_label(hidden)),
         );
@@ -243,7 +243,7 @@ pub fn chip_list(items: &[HostItem], limit: usize, cx: &App) -> Div {
     if hidden > 0 {
         row = row.child(
             div()
-                .text_xs()
+                .text_size(CAPTION)
                 .text_color(cx.theme().muted_foreground)
                 .child(overflow_label(hidden)),
         );

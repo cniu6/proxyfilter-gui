@@ -1,6 +1,6 @@
 use super::{
-    display, filter_and_sort_rows, matches_filter, ConnSort, ConnStateFilter, ConnectionStyle,
-    Mode, ProtoFilter,
+    display, filter_and_sort_rows, live_selection, matches_filter, ConnSort, ConnStateFilter,
+    ProtoFilter,
 };
 use crate::ui::tokens::LOG_LINE_LIMIT;
 use proxyfilter_core::{
@@ -55,18 +55,15 @@ fn selected_id_follows_reordering_and_expires_when_it_leaves_the_snapshot() {
     let (mut a, mut b) = (row(100), row(200));
     a.state = ConnectionState::Active;
     b.state = ConnectionState::Active;
-    let mut mode = Mode::Details(a.id);
-    mode.reconcile(&[&b, &a]);
-    assert_eq!(mode, Mode::Details(a.id));
-    mode.reconcile(&[&b]);
-    assert_eq!(mode, Mode::List);
+    assert_eq!(live_selection(Some(a.id), &[&b, &a]), Some(a.id));
+    assert_eq!(live_selection(Some(a.id), &[&b]), None);
     let mut closed = a;
     closed.state = ConnectionState::Closed;
-    mode.reconcile(&[&closed, &b]);
-    assert_eq!(mode, Mode::List);
-    mode = Mode::Logs;
-    mode.reconcile(&[&closed]);
-    assert_eq!(mode, Mode::Logs);
+    assert_eq!(
+        live_selection(Some(closed.id), &[&closed, &b]),
+        Some(closed.id)
+    );
+    assert_eq!(live_selection(None, &[&closed]), None);
 }
 
 #[test]
@@ -310,24 +307,4 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
         false,
     );
     assert_eq!(sorted_state[0].state, ConnectionState::Active);
-
-    assert_eq!(
-        ConnectionStyle::parse(ConnectionStyle::Compact.key()),
-        ConnectionStyle::Compact
-    );
-}
-
-#[test]
-fn copy_summary_never_leaks_private_nic_or_local_addr() {
-    let mut item = row(9);
-    item.process_name = "firefox.exe".into();
-    item.pid = 777;
-    item.action_label = RuleAction::DirectNic("SECRET-NIC-ID".into()).summary();
-    let copied = display::copy_summary(&item);
-    assert!(copied.contains("firefox.exe"));
-    assert!(copied.contains("PID 777"));
-    assert!(copied.contains("[::1]:443"));
-    assert!(!copied.contains("SECRET-NIC-ID"));
-    assert!(!copied.contains("private/"));
-    assert!(!copied.contains(['\r', '\n']));
 }

@@ -75,6 +75,16 @@ pub(super) fn action_label(action: &RuleAction) -> &'static str {
 }
 
 impl ProxyFilterApp {
+    /// Pages whose main content is a dense table own their scrolling.
+    fn fills_viewport(&self) -> bool {
+        match self.active_tab {
+            NavTab::Connections => true,
+            NavTab::Rules => self.rules_fill_viewport(),
+            NavTab::Proxies => self.node.is_none() && self.group.is_none(),
+            _ => false,
+        }
+    }
+
     /// Lightweight translucent page heading replacing the old opaque top slab.
     fn page_header(&self, inset: Pixels, cx: &Context<Self>) -> Div {
         let action = action_label(&self.core.config.read().default_action);
@@ -159,6 +169,7 @@ fn notice(message: SharedString, failed: bool, cx: &App) -> Div {
 impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compact = window.viewport_size().width < tokens::COMPACT_BELOW;
+        self.wide = window.viewport_size().width >= tokens::WIDE_FROM;
         let inset = if self.compact {
             tokens::COMPACT_INSET
         } else {
@@ -169,7 +180,13 @@ impl Render for ProxyFilterApp {
             pane.child(busy::render(self.active_tab, state, inset, cx))
         } else {
             let body = self.active_tab.page(self, cx);
-            let page = self.page_scrolls.wrap(self.active_tab, inset, body);
+            let page = if self.fills_viewport() {
+                PageScrolls::fill(self.active_tab, inset, body).into_any_element()
+            } else {
+                self.page_scrolls
+                    .wrap(self.active_tab, inset, body)
+                    .into_any_element()
+            };
             let animate = self.animations && !cx.reduce_motion() && self.page_epoch > 0;
             let animated_page: AnyElement = if animate {
                 EffectTransition::new(Duration::from_millis(tokens::page_enter_ms()))

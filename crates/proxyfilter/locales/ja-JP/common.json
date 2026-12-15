@@ -17,7 +17,6 @@
   "protocol": "プロトコル",
   "port": "ポート",
   "profile_placeholder": "プロファイル名",
-  "style_not_saved": "レイアウトを変更しましたが、保存できませんでした。書き込み権限を確認してください。",
   "theme_not_saved": "テーマを変更しましたが、保存できませんでした。書き込み権限を確認してください。",
   "chip_domain": "完全",
   "chip_suffix": "末尾",

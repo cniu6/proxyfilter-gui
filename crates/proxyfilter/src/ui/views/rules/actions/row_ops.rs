@@ -6,7 +6,7 @@ use crate::ui::{components::hint, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, Disableable, IconName, Sizable,
+    h_flex, Disableable, Sizable,
 };
 use gpui_kit::*;
 
@@ -89,55 +89,6 @@ pub(in crate::ui::views::rules) fn edit_rule_icon(
             if let Some(rule) = rule {
                 this.edit_rule(rule, w, cx);
             }
-        }))
-}
-
-/// Icon-only 「克隆」; same duplicate-into-draft behaviour as the text button.
-pub(in crate::ui::views::rules) fn clone_rule_icon(
-    id: &str,
-    name: &str,
-    prefix: &'static str,
-    cx: &Context<ProxyFilterApp>,
-) -> Button {
-    let rid = id.to_owned();
-    Button::new(format!("{prefix}-clone-{rid}"))
-        .xsmall()
-        .ghost()
-        .icon(IconName::Copy)
-        .accessibility_label(tr::clone_rule(name))
-        .tooltip(tr::clone())
-        .on_click(cx.listener(move |this, _, w, cx| {
-            let rule = this
-                .core
-                .config
-                .read()
-                .rules
-                .iter()
-                .find(|r| r.id == rid)
-                .cloned();
-            if let Some(rule) = rule {
-                this.clone_rule(&rule, w, cx);
-            }
-        }))
-}
-
-/// Icon-only 「移除」; arms the same `Confirm::DeleteRule` strip.
-pub(in crate::ui::views::rules) fn remove_rule_icon(
-    id: &str,
-    name: &str,
-    prefix: &'static str,
-    cx: &Context<ProxyFilterApp>,
-) -> Button {
-    let rid = id.to_owned();
-    Button::new(format!("{prefix}-remove-{rid}"))
-        .xsmall()
-        .ghost()
-        .icon(AssetIcon::Trash)
-        .accessibility_label(tr::remove_rule(name))
-        .tooltip(tr::remove())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.confirm = Some(Confirm::DeleteRule(rid.clone()));
-            cx.notify();
         }))
 }
 

@@ -17,7 +17,6 @@
   "protocol": "Protocol",
   "port": "Port",
   "profile_placeholder": "Profile name",
-  "style_not_saved": "The layout changed but could not be saved. Check write access.",
   "theme_not_saved": "The theme changed but could not be saved. Check write access.",
   "chip_domain": "D",
   "chip_suffix": "S",

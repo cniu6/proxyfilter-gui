@@ -18,8 +18,6 @@ crate::i18n::catalog! {
     resume;
     hide_preview;
     show_preview;
-    filter_summary(label, count, page, pages);
-    original_not_page;
     disabled;
     enable_rule(name);
     updated;
@@ -36,7 +34,6 @@ crate::i18n::catalog! {
     process_multi(name, count);
     search_process;
     no_matching_process;
-    no_matches_title;
     no_matches_hint;
     reorder_message;
     change_ellipsis;
@@ -49,7 +46,6 @@ crate::i18n::catalog! {
     search_all;
     move_top;
     move_bottom;
-    rule_count_range(first, last);
     priority_badge(priority);
     shadowed_badge(pos);
     proc_modal_title;
@@ -75,7 +71,7 @@ crate::i18n::catalog! {
     empty_hero_new;
     empty_hero_import;
     empty_hero_clear_filter;
-    page_size_default;
-    page_size_all;
     drag_order_hint;
+    filter_summary(label, count);
+    original_not_in_filter;
 }

@@ -7,7 +7,5 @@ crate::i18n::catalog! {
     confirm_delete;
     confirm_delete_rule(name);
     edit_rule(name);
-    clone_rule(name);
-    remove_rule(name);
     deleted;
 }

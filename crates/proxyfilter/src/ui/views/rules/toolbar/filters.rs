@@ -21,7 +21,7 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         |this, filter, _, _| {
             if this.rule_filter != filter {
                 this.rule_filter = filter;
-                this.rule_page = 0;
+                this.rule_screen.scroll_to_top();
                 this.rule_screen.selected = None;
             }
             this.confirm = None;
@@ -39,7 +39,7 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         screen.proto,
         |this, proto, _, _| {
             this.rule_screen.proto = proto;
-            this.rule_page = 0;
+            this.rule_screen.scroll_to_top();
             this.rule_screen.selected = None;
         },
         cx,

@@ -1,10 +1,12 @@
 //! Shared interaction patterns for long lists and confirmations.
+use super::widgets::dense_table::icon_action;
 use super::{components::hint, Confirm, ProxyFilterApp};
 use crate::i18n::{common, nodes as tr};
 use crate::problem::Problem;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, Sizable,
+    h_flex, IconName, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -64,91 +66,101 @@ pub(super) fn pager_sized(
         })
 }
 
-/// A second, distinct button prevents a repeated click deleting another row.
-pub(super) fn deletion(
+/// The same two-step delete for dense table rows: a trash icon first, then
+/// an inline red confirm and a cancel cross in the same 30 px row.
+pub(super) fn deletion_icon(
     app: &ProxyFilterApp,
     item: Confirm,
-    index: usize,
+    key: impl Into<SharedString>,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
+    let key: SharedString = key.into();
     if app.confirm.as_ref() != Some(&item) {
         return h_flex().child(
-            Button::new(("request-delete", index))
-                .small()
-                .ghost()
-                .label(common::delete())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.confirm = Some(item.clone());
-                    cx.notify();
-                })),
+            icon_action(
+                format!("ask-delete-{key}"),
+                AssetIcon::Trash,
+                common::delete(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.confirm = Some(item.clone());
+                cx.notify();
+            })),
         );
     }
     h_flex()
-        .gap_1()
+        .gap_0p5()
+        .items_center()
         .child(
-            Button::new("delete-confirm")
-                .small()
+            Button::new(format!("confirm-delete-{key}"))
+                .xsmall()
                 .danger()
                 .label(tr::confirm_delete())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    match &item {
-                        Confirm::DeleteNode(id) => {
-                            let id = id.clone();
-                            this.change_config(
-                                tr::node_deleted(),
-                                window,
-                                cx,
-                                move |cfg| cfg.proxies.retain(|n| n.id != id),
-                                |app, ok, _, _| {
-                                    if ok {
-                                        app.node_page = 0;
-                                    }
-                                },
-                            );
-                        }
-                        Confirm::DeleteGroup(id) => {
-                            let id = id.clone();
-                            this.change_config(
-                                tr::group_deleted(),
-                                window,
-                                cx,
-                                move |cfg| cfg.proxy_groups.retain(|g| g.id != id),
-                                |_, _, _, _| {},
-                            );
-                        }
-                        Confirm::DeleteRule(id) => {
-                            let id = id.clone();
-                            let rid = id.clone();
-                            this.change_config(
-                                tr::rule_deleted(),
-                                window,
-                                cx,
-                                move |cfg| cfg.rules.retain(|r| r.id != id),
-                                move |app, ok, _, _| {
-                                    if ok {
-                                        app.rule_screen.forget(&rid);
-                                    }
-                                },
-                            );
-                        }
-                        Confirm::DeleteProfile(id) => {
-                            crate::ui::views::profiles::ops::delete_profile(this, id, window, cx);
-                        }
-                        _ => {}
-                    }
+                    perform_delete(this, &item, window, cx);
                     cx.notify();
                 })),
         )
         .child(
-            Button::new("delete-cancel")
-                .small()
-                .outline()
-                .label(common::cancel())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = None;
-                    cx.notify();
-                })),
+            icon_action(
+                format!("cancel-delete-{key}"),
+                IconName::Close,
+                common::cancel(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm = None;
+                cx.notify();
+            })),
         )
+}
+
+fn perform_delete(
+    this: &mut ProxyFilterApp,
+    item: &Confirm,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    match item {
+        Confirm::DeleteNode(id) => {
+            let id = id.clone();
+            this.change_config(
+                tr::node_deleted(),
+                window,
+                cx,
+                move |cfg| cfg.proxies.retain(|n| n.id != id),
+                |_, _, _, _| {},
+            );
+        }
+        Confirm::DeleteGroup(id) => {
+            let id = id.clone();
+            this.change_config(
+                tr::group_deleted(),
+                window,
+                cx,
+                move |cfg| cfg.proxy_groups.retain(|g| g.id != id),
+                |_, _, _, _| {},
+            );
+        }
+        Confirm::DeleteRule(id) => {
+            let id = id.clone();
+            let rid = id.clone();
+            this.change_config(
+                tr::rule_deleted(),
+                window,
+                cx,
+                move |cfg| cfg.rules.retain(|r| r.id != id),
+                move |app, ok, _, _| {
+                    if ok {
+                        app.rule_screen.forget(&rid);
+                    }
+                },
+            );
+        }
+        Confirm::DeleteProfile(id) => {
+            crate::ui::views::profiles::ops::delete_profile(this, id, window, cx);
+        }
+        _ => {}
+    }
 }
 
 /// Reveal local adapter metadata only at the user's request. Closing a picker

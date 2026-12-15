@@ -12,7 +12,6 @@ crate::i18n::catalog! {
     unsupported;
     not_probed;
     probe;
-    probe_requested;
     editor;
     trust_hint;
     display_name;
@@ -28,7 +27,6 @@ crate::i18n::catalog! {
     host_error;
     protocol_error;
     missing_node;
-    page_summary(total, page, pages);
     confirm_delete;
     node_deleted;
     rule_deleted;
@@ -56,7 +54,6 @@ crate::i18n::catalog! {
     filter_all;
     filter_groups;
     filter_nodes;
-    summary_strip(nodes, healthy, groups, tx, rx);
     traffic_line(tx, rx);
     group_editor;
     group_hint;
@@ -71,7 +68,6 @@ crate::i18n::catalog! {
     selected_members_empty;
     available_members;
     set_active;
-    active_member(name);
     fallback_direct;
     fallback_hint;
     max_latency;
@@ -87,6 +83,13 @@ crate::i18n::catalog! {
     probe_group;
     used_in_groups(names);
     no_groups_or_nodes;
+    col_name;
+    col_type;
+    empty_title;
+    table_summary(groups, nodes, online, total);
+    table_hint;
+    page_summary(total, page, pages);
+    col_traffic;
 }
 
 #[cfg(test)]

@@ -3,9 +3,10 @@
 //! every action reachable. Buttons come from `actions.rs`, never duplicated.
 use super::nav_state::{ActionState, DEFAULT_RULE_ID};
 use super::rows::{self, HostLogic, RuleRow};
-use super::{actions, nav_state, RuleStyle};
+use super::{actions, nav_state};
 use crate::i18n::rules::{actions as a_tr, list as tr};
 use crate::ui::components::{card, hint};
+use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::chips::{app_chip_list, chip_list, text_chip_list};
 use crate::ui::widgets::pill::{action_pill, tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
@@ -13,16 +14,7 @@ use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
-/// The detail bar complements the dense styles; cards and the flow already
-/// spell out every condition inline, so it stays hidden there.
-pub(super) fn shows_detail(style: RuleStyle) -> bool {
-    matches!(style, RuleStyle::Classic | RuleStyle::Compact)
-}
-
 pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
-    if !shows_detail(app.rule_screen.style) {
-        return div();
-    }
     if app.rule_screen.selected.as_deref() == Some(DEFAULT_RULE_ID) {
         let (kind, label) = {
             let cfg = app.core.config.read();
@@ -36,7 +28,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                     div()
                         .w(px(40.))
                         .flex_shrink_0()
-                        .text_xs()
+                        .text_size(CAPTION)
                         .text_color(cx.theme().muted_foreground)
                         .child(label),
                 )
@@ -61,7 +53,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                                     .child(tag_pill(tr::default(), TagTone::Neutral, cx))
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(BODY)
                                             .font_semibold()
                                             .truncate()
                                             .child(tr::default_rule_title()),
@@ -112,7 +104,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                     .gap_0p5()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(BODY)
                             .font_semibold()
                             .truncate()
                             .child(tr::rule_position(row.position, &row.name)),
@@ -162,7 +154,7 @@ fn chips(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
                 div()
                     .w(px(40.))
                     .flex_shrink_0()
-                    .text_xs()
+                    .text_size(CAPTION)
                     .text_color(cx.theme().muted_foreground)
                     .child(label),
             )
@@ -181,7 +173,7 @@ fn chips(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
             HostLogic::Or => {
                 h = h.child(
                     div()
-                        .text_xs()
+                        .text_size(CAPTION)
                         .text_color(cx.theme().muted_foreground)
                         .child(tr::or()),
                 );
@@ -243,18 +235,4 @@ fn row_actions(state: &ActionState, id: &str, cx: &Context<ProxyFilterApp>) -> D
         };
     }
     row
-}
-
-#[cfg(test)]
-mod tests {
-    use super::shows_detail;
-    use crate::ui::views::rules::RuleStyle;
-
-    #[test]
-    fn detail_bar_only_shows_for_classic_and_compact() {
-        assert!(shows_detail(RuleStyle::Classic));
-        assert!(shows_detail(RuleStyle::Compact));
-        assert!(!shows_detail(RuleStyle::Cards));
-        assert!(!shows_detail(RuleStyle::Flow));
-    }
 }

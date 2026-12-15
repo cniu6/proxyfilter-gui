@@ -1,8 +1,6 @@
 //! Small UI preferences persisted next to `config.toml` as `ui_prefs.toml`.
 //! The file is a flat `key = "value"` list; anything unreadable resets to
 //! defaults rather than blocking startup, and writes are best-effort.
-use super::views::connections::ConnectionStyle;
-use super::views::rules::{PageSizeChoice, RuleStyle};
 use std::path::{Path, PathBuf};
 
 /// Three-state appearance preference. `System` follows Windows app mode.
@@ -95,9 +93,6 @@ fn flag_key(value: bool) -> &'static str {
 /// Preferences owned by the desktop shell, not by the routing policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiPrefs {
-    pub rule_style: RuleStyle,
-    pub rule_page_size: PageSizeChoice,
-    pub conn_style: ConnectionStyle,
     pub theme: ThemeChoice,
     pub backdrop: BackdropChoice,
     pub animations: bool,
@@ -115,9 +110,6 @@ pub struct UiPrefs {
 impl Default for UiPrefs {
     fn default() -> Self {
         Self {
-            rule_style: RuleStyle::default(),
-            rule_page_size: PageSizeChoice::default(),
-            conn_style: ConnectionStyle::default(),
             theme: ThemeChoice::default(),
             backdrop: BackdropChoice::default(),
             animations: true,
@@ -159,9 +151,6 @@ impl UiPrefs {
             }
             // Unknown keys are ignored so newer builds stay readable.
             match key {
-                "rule_style" => prefs.rule_style = RuleStyle::parse(inner),
-                "rule_page_size" => prefs.rule_page_size = PageSizeChoice::parse(inner),
-                "conn_style" => prefs.conn_style = ConnectionStyle::parse(inner),
                 "theme" => prefs.theme = ThemeChoice::parse(inner),
                 "backdrop" => prefs.backdrop = BackdropChoice::parse(inner),
                 "animations" => prefs.animations = parse_flag(inner, true),
@@ -183,9 +172,6 @@ impl UiPrefs {
         let line = |key: &str, value: &str| format!("{key} = \"{value}\"\n");
         let scale = self.ui_scale.to_string();
         let body = [
-            line("rule_style", self.rule_style.key()),
-            line("rule_page_size", self.rule_page_size.key()),
-            line("conn_style", self.conn_style.key()),
             line("theme", self.theme.key()),
             line("backdrop", self.backdrop.key()),
             line("animations", flag_key(self.animations)),
@@ -227,9 +213,6 @@ mod tests {
         let dir = dir();
         assert_eq!(UiPrefs::load(&dir), UiPrefs::default());
         let prefs = UiPrefs {
-            rule_style: RuleStyle::Cards,
-            rule_page_size: PageSizeChoice::Size50,
-            conn_style: ConnectionStyle::Compact,
             theme: ThemeChoice::Dark,
             backdrop: BackdropChoice::Acrylic,
             animations: false,
@@ -273,30 +256,28 @@ mod tests {
         let dir = dir();
         std::fs::write(
             prefs_path(&dir),
-            "rule_style = \"mosaic\"\ntheme = \"sepia\"\nfuture_key = \"x\"\n",
+            "theme = \"sepia\"\nbackdrop = \"mica_alt\"\nfuture_key = \"x\"\n",
         )
         .unwrap();
-        assert_eq!(UiPrefs::load(&dir).rule_style, RuleStyle::Classic);
         assert_eq!(UiPrefs::load(&dir).theme, ThemeChoice::System);
-        std::fs::write(
-            prefs_path(&dir),
-            "rule_style = \"cards\"\ntheme = \"light\"\nbackdrop = \"mica_alt\"\n",
-        )
-        .unwrap();
-        assert_eq!(UiPrefs::load(&dir).rule_style, RuleStyle::Cards);
-        assert_eq!(UiPrefs::load(&dir).theme, ThemeChoice::Light);
         assert_eq!(UiPrefs::load(&dir).backdrop, BackdropChoice::MicaAlt);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn files_from_before_the_theme_preference_still_load() {
+    fn retired_table_style_keys_are_ignored() {
+        // Builds before the dense tables stored a list style and a page size.
         let dir = dir();
-        std::fs::write(prefs_path(&dir), "rule_style = \"cards\"\n").unwrap();
+        std::fs::write(
+            prefs_path(&dir),
+            "rule_style = \"cards\"\nrule_page_size = \"50\"\nconn_style = \"compact\"\ntheme = \"light\"\n",
+        )
+        .unwrap();
         let prefs = UiPrefs::load(&dir);
-        assert_eq!(prefs.rule_style, RuleStyle::Cards);
-        assert_eq!(prefs.theme, ThemeChoice::System);
+        assert_eq!(prefs.theme, ThemeChoice::Light);
         prefs.save(&dir).unwrap();
+        let saved = std::fs::read_to_string(prefs_path(&dir)).unwrap();
+        assert!(!saved.contains("rule_style") && !saved.contains("conn_style"));
         assert_eq!(UiPrefs::load(&dir), prefs);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -306,11 +287,11 @@ mod tests {
         let dir = dir();
         for body in [
             "not a line\n",
-            "rule_style = cards\n",
-            "rule_style = \"a\"\nrule_style = \"b\"\n",
+            "theme = light\n",
+            "backdrop = \"a\"\nbackdrop = \"b\"\n",
             "theme = \"light\"\ntheme = \"dark\"\n",
-            &format!("rule_style = \"{}\"\n", "x".repeat(65)),
-            "rule_style = \"a\"b\"\n",
+            &format!("custom_locale = \"{}\"\n", "x".repeat(65)),
+            "theme = \"a\"b\"\n",
         ] {
             std::fs::write(prefs_path(&dir), body).unwrap();
             assert_eq!(UiPrefs::load(&dir), UiPrefs::default(), "{body}");

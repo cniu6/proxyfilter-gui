@@ -150,7 +150,7 @@ impl ProxyFilterApp {
             .items_center()
             .justify_between()
             .gap_3()
-            .text_size(px(11.5))
+            .text_size(tokens::CAPTION)
             .bg(theme.sidebar)
             .border_t_1()
             .border_color(theme.sidebar_border)

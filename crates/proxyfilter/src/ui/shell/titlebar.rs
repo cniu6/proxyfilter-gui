@@ -79,7 +79,7 @@ impl ProxyFilterApp {
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
-            .text_size(px(11.5))
+            .text_size(tokens::CAPTION)
             .text_color(theme.muted_foreground)
             .hover(move |s| s.bg(theme.secondary_hover).text_color(theme.foreground))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

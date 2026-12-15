@@ -21,7 +21,6 @@ crate::i18n::catalog! {
     protocol;
     port;
     profile_placeholder;
-    style_not_saved;
     theme_not_saved;
     chip_domain;
     chip_suffix;

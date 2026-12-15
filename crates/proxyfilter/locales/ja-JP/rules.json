@@ -9,8 +9,6 @@
   "resume": "編集を続ける",
   "hide_preview": "プレビューを隠す",
   "show_preview": "ルールプレビュー",
-  "filter_summary": "一覧フィルター · {label} · {count} 件 · {page} / {pages} ページ",
-  "original_not_page": "元のルールはこのページにありません",
   "disabled": "無効",
   "enable_rule": "ルール「{name}」を有効化",
   "updated": "ルールの状態を更新しました",
@@ -27,7 +25,6 @@
   "process_multi": "{name} ×{count}",
   "search_process": "プロセス名を検索",
   "no_matching_process": "一致するプロセス名はありません。",
-  "no_matches_title": "一致するルールがありません",
   "no_matches_hint": "フィルターや検索条件を調整するか、新しいルーティングルールを作成してください。",
   "reorder_message": "ルールの順序を更新しました",
   "change_ellipsis": "変更…",
@@ -40,7 +37,6 @@
   "search_all": "名前、ドメイン、プロセス、ポートを検索…",
   "move_top": "先頭へ移動",
   "move_bottom": "末尾へ移動",
-  "rule_count_range": "{first}–{last} 件を表示 ·",
   "priority_badge": "優先度 {priority}",
   "shadowed_badge": "#{pos} で無効化",
   "proc_modal_title": "アプリケーション選択（静的スナップショット）",
@@ -66,7 +62,7 @@
   "empty_hero_new": "最初のルールを作成",
   "empty_hero_import": "設定のインポート / 管理",
   "empty_hero_clear_filter": "フィルターをリセット",
-  "page_size_default": "標準",
-  "page_size_all": "すべて",
-  "drag_order_hint": "左端の ⋮⋮ をドラッグして優先順を並び替え（上ほど優先）"
+  "drag_order_hint": "左端の ⋮⋮ をドラッグして優先順を並び替え（上ほど優先）",
+  "filter_summary": "一覧フィルター · {label} · {count} 件",
+  "original_not_in_filter": "元のルールは現在のフィルターで非表示です"
 }

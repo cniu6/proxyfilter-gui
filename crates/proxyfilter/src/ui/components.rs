@@ -315,16 +315,17 @@ pub fn mono_box(lines: Vec<String>, empty_hint: &str, cx: &App) -> Div {
     if lines.is_empty() {
         box_div = box_div.child(
             div()
-                .text_xs()
+                .text_size(CAPTION)
                 .text_color(theme.muted_foreground)
                 .child(empty_hint.to_string()),
         );
     } else {
-        box_div = box_div.children(
-            lines
-                .into_iter()
-                .map(|line| div().text_xs().text_color(theme.foreground).child(line)),
-        );
+        box_div = box_div.children(lines.into_iter().map(|line| {
+            div()
+                .text_size(CAPTION)
+                .text_color(theme.foreground)
+                .child(line)
+        }));
     }
     box_div
 }
@@ -347,7 +348,7 @@ where
 {
     let mut column = v_flex().min_w_0().gap_1();
     if let Some(label) = label {
-        column = column.child(div().text_xs().font_semibold().child(label));
+        column = column.child(div().text_size(CAPTION).font_semibold().child(label));
     }
     column.child(segmented(id, options, selected, on_select, cx))
 }

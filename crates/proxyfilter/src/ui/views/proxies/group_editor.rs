@@ -1,5 +1,6 @@
 //! Editor for a logical `ProxyGroup`: strategy, member order, latency bounds and NIC.
 use crate::i18n::nodes as tr;
+use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     controls::interface_toggle,
@@ -107,12 +108,12 @@ pub(super) fn render(
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(CAPTION)
                                     .font_medium()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(format!("#{}", idx + 1)),
                             )
-                            .child(div().text_sm().truncate().child(label)),
+                            .child(div().text_size(BODY).truncate().child(label)),
                     )
                     .child(
                         h_flex()

@@ -1,7 +1,8 @@
-//! List toolbar: row actions + reorder on the first line, search and the
-//! status/protocol chips on the second, count range and paging on the third.
-//! Button availability comes from `nav_state::disabled_reason`, shared with
-//! the in-row arrows so both always agree.
+//! List toolbar: add, the selection actions the rows don't carry (clone,
+//! remove, top, bottom) and the page tools on the first line; search and the
+//! status/protocol chips on the second. Editing and one-step moves live on
+//! every row (pen, ↑↓), so they are not repeated here. Availability comes
+//! from `nav_state::disabled_reason`, shared with the in-row arrows.
 mod filters;
 pub(super) mod template;
 
@@ -54,11 +55,10 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
                 this.begin_rule(None, String::new(), RuleAction::Direct, w, cx)
             }))
     };
-    // Clone/edit/remove share one availability decision with the row arrows.
+    // Clone/remove share one availability decision with the row arrows.
     let mut row_actions = h_flex().items_center().gap_1().child(add);
     for (label, action) in [
         (a_tr::clone(), RowAction::Clone),
-        (a_tr::edit(), RowAction::Edit),
         (a_tr::remove(), RowAction::Remove),
     ] {
         let reason = nav_state::disabled_reason_for(&state, is_default_selected, action);
@@ -68,12 +68,9 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
                 "tb",
                 reason.unwrap_or(tr::select_rule()),
             ))
-        } else if is_default_selected && action == RowAction::Edit {
-            row_actions.child(actions::edit_default_toolbar_button(cx))
         } else if let Some(id) = &sel_id {
             let button = match action {
                 RowAction::Clone => actions::clone_rule_button(id, "tb", cx),
-                RowAction::Edit => actions::edit_rule_button(id, "tb", cx),
                 _ => actions::remove_rule_button(id, "tb", cx),
             };
             row_actions.child(button)
@@ -92,14 +89,6 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
             RowAction::Top,
             Move::Top,
             rules_tr::move_top(),
-        ),
-        ("up", tr::up(), RowAction::Up, Move::Up, tr::up_one()),
-        (
-            "down",
-            tr::down(),
-            RowAction::Down,
-            Move::Down,
-            tr::down_one(),
         ),
         (
             "bottom",

@@ -10,6 +10,7 @@ use self::{
     state::{Action, View},
 };
 use crate::i18n::{common, engines as tr, shell as shell_tr};
+use crate::ui::tokens::{BADGE_TEXT, CAPTION};
 use crate::ui::{
     components::{card, hint, section_header, setting_icon_switch_row, stage_tag},
     mode_label, palette, tokens,
@@ -183,7 +184,7 @@ fn hierarchy_matrix(cx: &App) -> Div {
             .border_1()
             .border_color(color.opacity(0.45))
             .bg(palette::status_tint(color, dark))
-            .text_size(px(10.5))
+            .text_size(BADGE_TEXT)
             .font_medium()
             .text_color(color)
             .flex_shrink_0()
@@ -323,7 +324,7 @@ fn hierarchy_matrix(cx: &App) -> Div {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.))
+                    .text_size(BADGE_TEXT)
                     .font_semibold()
                     .text_color(tone)
                     .child(tier_code),
@@ -363,7 +364,7 @@ fn hierarchy_matrix(cx: &App) -> Div {
                                 .gap_1p5()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(CAPTION)
                                         .font_semibold()
                                         .text_color(theme.foreground)
                                         .child(title),
@@ -405,7 +406,7 @@ fn hierarchy_matrix(cx: &App) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_xs()
+                .text_size(CAPTION)
                 .font_medium()
                 .text_color(theme.foreground)
                 .child(tr::matrix_tip()),

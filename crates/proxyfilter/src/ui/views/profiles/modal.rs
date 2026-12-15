@@ -301,7 +301,7 @@ fn badge_pill(text: impl Into<SharedString>, color: Hsla, dark: bool) -> Div {
         .rounded(px(4.))
         .bg(palette::status_tint(color, dark))
         .text_color(color)
-        .text_size(px(11.))
+        .text_size(tokens::BADGE_TEXT)
         .font_medium()
         .child(text.into())
 }
@@ -385,7 +385,12 @@ fn render_left_pane(
                 .items_center()
                 .justify_between()
                 .gap_1()
-                .child(div().text_sm().font_semibold().child(tr::default_config()))
+                .child(
+                    div()
+                        .text_size(tokens::BODY)
+                        .font_semibold()
+                        .child(tr::default_config()),
+                )
                 .when(unarchived, |line| {
                     line.child(badge_pill(
                         tr::current_badge(),
@@ -447,7 +452,7 @@ impl Render for DraggedProfileView {
             .border_1()
             .border_color(theme.primary)
             .shadow_md()
-            .text_xs()
+            .text_size(tokens::CAPTION)
             .font_medium()
             .text_color(theme.foreground)
             .child(self.0.clone())
@@ -599,7 +604,7 @@ fn profile_list_row(
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(tokens::BODY)
                                     .font_medium()
                                     .child(title.clone()),
                             )
@@ -759,7 +764,12 @@ fn render_right_pane(
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_sm().font_semibold().child(target_title))
+                    .child(
+                        div()
+                            .text_size(tokens::BODY)
+                            .font_semibold()
+                            .child(target_title),
+                    )
                     .when(modal.dirty, |row| {
                         row.child(badge_pill(
                             tr::unsaved_changes(),
@@ -893,14 +903,14 @@ fn render_right_pane(
         } => h_flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_size(tokens::CAPTION)
             .text_color(theme.success)
             .child(Icon::new(IconName::Check).with_size(px(14.)))
             .child(tr::valid_check(*nodes, *groups, *rules)),
         TomlCheck::Invalid(msg) => h_flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_size(tokens::CAPTION)
             .text_color(theme.danger)
             .child(Icon::new(IconName::CircleAlert).with_size(px(14.)))
             .child(div().flex_1().min_w_0().truncate().child(msg.clone())),
@@ -1179,8 +1189,7 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
             match res {
                 Ok(_) => {
                     app.rule_screen.reset_after_profile_switch();
-                    app.rule_page = 0;
-                    app.node_page = 0;
+                    app.rule_screen.scroll_to_top();
                     app.confirm = None;
                     app.tester.result = None;
                     ops::refresh(app, cx);

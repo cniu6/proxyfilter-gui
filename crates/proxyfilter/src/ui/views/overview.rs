@@ -1,4 +1,5 @@
 //! Session rates, Argus-style vital sparkline cards, and cumulative route breakdowns.
+mod topology;
 mod usage;
 
 use crate::format::{format_bps, format_bytes, format_duration_ns};
@@ -6,8 +7,8 @@ use crate::i18n::{common, overview as tr};
 use crate::ui::components::{card, hint, section_header, vertical_rule};
 use crate::ui::palette;
 use crate::ui::tokens::{
-    CAPTION, CARD_RADIUS, CHART_HEIGHT, COMPACT_METRIC_SIZE, METRIC_SIZE, ROUTE_WIDTH,
-    SUBCARD_RADIUS,
+    BADGE_TEXT, BODY, CAPTION, CARD_RADIUS, CHART_HEIGHT, COMPACT_METRIC_SIZE, METRIC_SIZE,
+    ROUTE_WIDTH, SUBCARD_RADIUS,
 };
 use crate::ui::typography;
 use crate::ui::widgets::sparkline::sparkline;
@@ -44,7 +45,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         .child(vitals(snap, app.compact, cx))
         .child(breakdown)
         .child(usage::rankings(app, cx))
-        .child(usage::topology(app, cx))
+        .child(topology::render(app, cx))
 }
 
 struct VitalSpec {
@@ -251,7 +252,7 @@ fn vital_card(spec: VitalSpec, compact: bool, cx: &App) -> Div {
                         .when(!spec.ceiling.is_empty(), |row| {
                             row.child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(BADGE_TEXT)
                                     .text_color(theme.muted_foreground.opacity(0.75))
                                     .child(spec.ceiling),
                             )
@@ -325,7 +326,7 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFilterApp>) -> Div {
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(BODY)
                         .font_medium()
                         .text_color(theme.foreground)
                         .child(message),
@@ -373,7 +374,7 @@ fn route_label(label: &'static str, color: Hsla) -> Div {
     h_flex()
         .gap_1()
         .items_center()
-        .text_xs()
+        .text_size(CAPTION)
         .child(div().size_2().rounded_full().bg(color))
         .child(label)
 }

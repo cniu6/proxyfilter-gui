@@ -43,6 +43,7 @@
   "topology_route_bypass": "自動バイパス → 直接",
   "topology_route_block": "ブロック済み",
   "topology_route_nic": "NIC · {nic}",
-  "topology_route_proxy": "ノード · {node}",
-  "topology_flows": "{count} 件"
+  "topology_flows": "{count} 件",
+  "topology_other_routes": "その他の経路",
+  "topology_summary": "{apps} アプリ → {routes} 経路 · 計 {total}"
 }

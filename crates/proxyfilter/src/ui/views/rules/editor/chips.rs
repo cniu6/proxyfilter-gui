@@ -2,6 +2,7 @@
 //! sections. An invalid token is danger-colored AND gets a text reason —
 //! color alone never carries the error.
 use crate::i18n::rules::editor as tr;
+use crate::ui::tokens::CAPTION;
 use crate::ui::{
     components::hint,
     fields::Field,
@@ -71,14 +72,14 @@ fn chip_view(chip: &Chip, cx: &App) -> Div {
     if let Some(prefix) = chip.prefix {
         view = view.child(
             div()
-                .text_xs()
+                .text_size(CAPTION)
                 .text_color(theme.muted_foreground)
                 .child(prefix),
         );
     }
     view.child(
         div()
-            .text_xs()
+            .text_size(CAPTION)
             .text_color(if invalid {
                 theme.danger
             } else {
@@ -98,7 +99,7 @@ pub(super) fn chip_row(chips: &[Chip], limit: usize, cx: &App) -> Div {
     if hidden > 0 {
         row = row.child(
             div()
-                .text_xs()
+                .text_size(CAPTION)
                 .text_color(cx.theme().muted_foreground)
                 .child(format!("+{hidden}")),
         );

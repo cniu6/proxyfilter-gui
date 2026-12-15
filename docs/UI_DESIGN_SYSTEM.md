@@ -12,9 +12,10 @@
 
 | 复用入口 | 约定 |
 | --- | --- |
-| [尺寸](../crates/proxyfilter/src/ui/tokens.rs) | 以逻辑像素计。视口宽度低于 1000 时侧栏由 188 缩至 148，正文边距由 20 缩至 12。标题栏 38、状态栏 26。正文 14、辅助 12、页标题 21、大号 KPI 26（窄窗 20）。卡片、子卡片、行圆角分别为 10、8、6 |
+| [尺寸](../crates/proxyfilter/src/ui/tokens.rs) | 以逻辑像素计。视口宽度低于 1000 时侧栏由 180 缩至 144，正文边距由 16 缩至 12，宽于 1280 时表格显示全部列。标题栏 36、状态栏 25。字号只用 `PAGE_TITLE` 18、`SECTION_TITLE`/`BODY`/`TABLE_TEXT` 13、`CAPTION` 12、`BADGE_TEXT` 11 这几档，页面不再写 `text_xs`、`text_sm` 或零散的 `px` 字号。大号 KPI 22（窄窗 18）。卡片、子卡片、行圆角分别为 8、6、6 |
 | [调色板](../crates/proxyfilter/src/ui/palette.rs) | 颜色与磨砂参数集中于 [theme.json](../crates/proxyfilter/resources/theme.json) 并由 [theme_tokens.rs](../crates/proxyfilter/src/ui/theme_tokens.rs) 解析。包含深浅中性表面、Acrylic 亮度遮罩、Argus KPI 专属曲线色与表状态色调。页面只读语义色，不复制常量 |
 | [资源与图标](../crates/proxyfilter/src/ui/assets.rs) | `ProductAssets` 按需打包内置 SVG/PNG 品牌图标与 Lucide 白名单子集，并将默认 `2 px` 描边统一微调为精细 `1.8 px` |
+| [紧凑表格](../crates/proxyfilter/src/ui/widgets/dense_table.rs) | 连接记录、分流规则、代理节点共用一套 Argus 式表格：表头 32、行高 30、单元格左右各 10，只用一种紧凑布局。正文是 `uniform_list` 虚拟列表，连续滚动不分页。只有当前排序列显示箭头，选中行左侧有强调色竖条和浅底，底栏一行显示总数与说明。行内操作统一用 `icon_action`（带悬停提示的小图标按钮），删除用 `deletion_icon` 两步确认 |
 | [底部状态栏](../crates/proxyfilter/src/ui/shell/statusbar.rs) | 26 px 紧凑底栏实时展示引擎状态、活跃连接、驻留内存、匹配耗时、当前缩放、可点击语言开关（`language_picker`）与版本号 |
 | 主题切换 | `Theme::change` 会恢复库默认值，随后调用 `palette::apply` 统一设置控件颜色、圆角与焦点环。不要每帧改全局主题。Argus 的同类做法与剩余项见[界面风格研究](STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 对比度 | 小字对比度测试下限 4.5∶1。区分错误文字、按钮背景和选中态，主操作、危险操作分别核对常态、悬停、按下。静态颜色测试后还要检查实窗焦点、禁用态和遮挡 |
@@ -25,15 +26,17 @@
 
 [总览](../crates/proxyfilter/src/ui/views/overview.rs)顶部采用 Argus 风格四卡 Vitais KPI 网格（实时下行、实时上行、活跃连接、代理占比/规则耗时），每张卡片内嵌 [PathBuilder 矢量迷你曲线](../crates/proxyfilter/src/ui/widgets/sparkline.rs) 与顶部高光边；宽窗右侧为 288 逻辑像素累计区，紧凑布局改为 2×2 卡片网格并将累计区移至趋势图下方。实时速率、采样趋势、累计字节分别标注，样本少于两次或没有转发时显示具体原因。`<其他>` 汇总项优先识别为合并统计，不反查同名节点。
 
+[可视化分流拓扑](../crates/proxyfilter/src/ui/views/overview/topology.rs)是一张流向图：左列应用（最多 7 个，其余并入“其他应用”）、中列出口（节点、代理组、直连、指定网卡、防护放行、拦截，最多 6 个）、右列互联网。每个节点同高，连线在节点内按字节份额分段，颜色与速率图图例一致（代理用 `chart_1`、直连用 `chart_2`），流量越大的路径越不透明。拦截只到中列为止，显示拦截次数；没有字节的路径也画一条细线。[纯数据模型](../crates/proxyfilter/src/ui/views/overview/topology/graph.rs)与绘制分开，可单独测试。
+
 ## 连接记录的显示约定
 
 - [列表与筛选](../crates/proxyfilter/src/ui/views/connections.rs)只用当前快照。协议选择存在窗口中，详情仅保留记录 ID，不复制一份历史记录。当前记录离开快照后收起。协议筛选、切页和刷新时的行为按[验收计划](NEXT_PHASE_PLAN.md)复核。
-- [表格](../crates/proxyfilter/src/ui/views/connections/table.rs)在紧凑布局合并“应用 / 目标”和“协议 / 结果”。详情显示已记录的文本字段，每项最多 512 字节。持续时长与建立耗时分列。建立耗时为零时提示“未记录或不足 1 ms”。无具体失败原因时不从规则名猜测。
+- [表格](../crates/proxyfilter/src/ui/views/connections/table.rs)只有一种紧凑布局，8 列可点表头排序，选中后在右侧（窄窗在下方）显示详情。列表是实时快照，不提供复制按钮。窄窗合并“应用 / 目标”和“协议 / 结果”。详情显示已记录的文本字段，每项最多 512 字节。持续时长与建立耗时分列。建立耗时为零时提示“未记录或不足 1 ms”。无具体失败原因时不从规则名猜测。
 - [显示函数](../crates/proxyfilter/src/ui/views/connections/display.rs)统一处理未知进程、IPv6 端点和指定网卡直连的动作文字。只隐藏该动作携带的接口 ID，不改底层记录、不整行替换。文本日志仅在打开时生成。规则名、目标和自填文字仍可能含敏感内容，分享前需复查。
 
 ## 规则列表、草稿与试算
 
-- [列表模型](../crates/proxyfilter/src/ui/views/rules/model.rs)按优先级从高到低稳定排序，不改配置中的存储顺序。每页最多 12 项。[规则页](../crates/proxyfilter/src/ui/views/rules.rs)在宽窗保留已保存列表，窄窗显示当前列表摘要。切换筛选不能改变草稿的动作。
+- [列表模型](../crates/proxyfilter/src/ui/views/rules/model.rs)按优先级从高到低稳定排序，不改配置中的存储顺序。列表不分页，全部规则在一个虚拟列表里连续滚动，默认规则固定在表格底部，每一行（包括默认规则）都有编辑笔图标。[规则页](../crates/proxyfilter/src/ui/views/rules.rs)在宽窗保留已保存列表，窄窗显示当前列表摘要。切换筛选不能改变草稿的动作。
 - 返回列表只收起草稿，保留输入与独立的滚动位置。成功保存或明确确认放弃才结束编辑。使用[字段校验](../crates/proxyfilter/src/ui/rule_draft/validation.rs)定位输入错误，不能因改动其他字段拆分旧规则中的分号路径。
 - [进程候选](../crates/proxyfilter/src/ui/views/rules/picker.rs)一次只读取一批，至多暂存 2,048 对名称与 PID。过滤无法当作单项使用的名称。收起、离页或打开草稿使旧结果失效，不能在后台任务返回时重新显示。选择写入名称，不按 PID 匹配。
 - [窗口试算](../crates/proxyfilter/src/ui/views/rules/decision.rs)只看已保存规则。完整路径仅用作匹配输入，结果展示文件名并复用[动作显示函数](../crates/proxyfilter/src/format.rs)。映射地址和 Unicode 主机名的接入限制见[引擎与分流](ENGINES_AND_ROUTING.md)。

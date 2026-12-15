@@ -44,6 +44,19 @@ impl PageScrolls {
             )
             .vertical_scrollbar(handle)
     }
+
+    /// Table pages fill the viewport instead of scrolling as a whole: their
+    /// toolbar stays put and the dense table scrolls its own rows.
+    pub(super) fn fill(tab: NavTab, inset: Pixels, body: AnyElement) -> impl IntoElement {
+        v_flex()
+            .id(("page-fill", tab as usize))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .p(inset)
+            .child(body)
+    }
 }
 
 #[cfg(test)]

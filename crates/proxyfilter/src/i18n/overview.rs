@@ -45,6 +45,7 @@ crate::i18n::catalog! {
     topology_route_bypass;
     topology_route_block;
     topology_route_nic(nic);
-    topology_route_proxy(node);
     topology_flows(count);
+    topology_other_routes;
+    topology_summary(apps, routes, total);
 }
