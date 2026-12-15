@@ -6,6 +6,7 @@ pub const COMPACT_BELOW: Pixels = px(1000.);
 pub const SIDEBAR_WIDTH: Pixels = px(188.);
 pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(148.);
 pub const TITLEBAR_HEIGHT: Pixels = px(38.);
+pub const STATUSBAR_HEIGHT: Pixels = px(26.);
 pub const CAPTION_WIDTH: Pixels = px(44.);
 pub const CAPTION_HEIGHT: Pixels = px(34.);
 pub const PAGE_INSET: Pixels = px(20.);

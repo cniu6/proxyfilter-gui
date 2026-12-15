@@ -6,6 +6,7 @@ use crate::ui::mode_label;
 use crate::ui::shell::NavTab;
 use crate::ui::widgets::picker;
 use crate::ui::{components::engine_status_tag, Confirm, ProxyFiterApp};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::Button,
     h_flex,
@@ -127,7 +128,7 @@ fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement 
     let (modes, reserved) = mode_groups(&app.descriptors);
     let entity = cx.entity().downgrade();
     picker::trigger("quick-engine-button", cx)
-        .icon(IconName::Cpu)
+        .icon(AssetIcon::Radio)
         .label(mode_label(active))
         .tooltip(tr::switch_engine())
         .dropdown_menu(move |menu, _window, _cx| {

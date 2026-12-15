@@ -1,6 +1,7 @@
 //! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
 mod accent;
 pub(crate) mod appearance;
+pub(crate) mod assets;
 mod components;
 mod controls;
 mod fields;
@@ -148,6 +149,10 @@ pub struct ProxyFiterApp {
     elevated: bool,
     hidden_in_tray: bool,
     exiting: bool,
+    custom_locale: Option<String>,
+    crash_log_count: usize,
+    pending_crash_scan: bool,
+    last_tray_status: Option<crate::tray::TrayStatus>,
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
     _activation_observer: Option<Subscription>,
@@ -157,7 +162,15 @@ impl ProxyFiterApp {
     /// Build the persistent input entities on the window's foreground thread.
     pub fn new(core: Arc<UnifiedCore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         palette::apply(cx);
+        crate::i18n::reload_external(Some(&core.data_dir));
         let ui_prefs = prefs::UiPrefs::load(&core.data_dir);
+        let custom_locale = if !ui_prefs.custom_locale.is_empty()
+            && crate::i18n::activate_custom(&ui_prefs.custom_locale, Some(&core.data_dir))
+        {
+            Some(ui_prefs.custom_locale.clone())
+        } else {
+            None
+        };
         let appearance_observer = {
             let weak = cx.entity().downgrade();
             Some(window.observe_window_appearance(move |window, cx| {
@@ -226,6 +239,11 @@ impl ProxyFiterApp {
                         app.snapshot = app.core.telemetry.snapshot(64);
                         app.profiles_cache.poll(&app.core, cx);
                     }
+                    if app.pending_crash_scan {
+                        app.pending_crash_scan = false;
+                        app.refresh_crash_logs(cx);
+                    }
+                    app.sync_tray_status();
                     cx.notify();
                 })
                 .is_err()
@@ -292,11 +310,17 @@ impl ProxyFiterApp {
             elevated: crate::system::is_elevated(),
             hidden_in_tray: false,
             exiting: false,
+            custom_locale,
+            crash_log_count: 0,
+            pending_crash_scan: false,
+            last_tray_status: None,
             tray: None,
             _appearance_observer: appearance_observer,
             _activation_observer: activation_observer,
         };
         app.spawn_tray(window, cx);
+        app.sync_tray_status();
+        app.refresh_crash_logs(cx);
         app
     }
 
@@ -327,6 +351,7 @@ impl ProxyFiterApp {
             ui_scale: self.ui_scale,
             onboarded: self.onboarded,
             trim_memory: self.trim_memory,
+            custom_locale: self.custom_locale.clone().unwrap_or_default(),
         }
     }
 
@@ -375,6 +400,8 @@ impl ProxyFiterApp {
             if next == NavTab::Settings {
                 self.autostart = crate::system::autostart_enabled();
                 self.refresh_service_state();
+                crate::i18n::reload_external(Some(&self.core.data_dir));
+                self.pending_crash_scan = true;
             }
             // Inline profile forms and the row export picker never survive a
             // page change; entering the page forces a fresh cache read.
@@ -404,13 +431,7 @@ impl ProxyFiterApp {
         self.error(format!("{problem} · {}", problem.code()));
     }
 
-    fn activate_language(
-        &mut self,
-        language: proxyfiter_core::Language,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        crate::i18n::activate(language);
+    fn refresh_localized_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(rule) = &self.rule {
             rule.refresh_language(window, cx);
         }
@@ -423,6 +444,55 @@ impl ProxyFiterApp {
         self.import_name.refresh(window, cx);
         self.sync_tray_labels();
         cx.refresh_windows();
+    }
+
+    fn activate_language(
+        &mut self,
+        language: proxyfiter_core::Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.custom_locale = None;
+        self.save_ui_prefs();
+        crate::i18n::activate(language);
+        self.refresh_localized_widgets(window, cx);
+    }
+
+    fn save_custom_locale(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::i18n::activate_custom(tag, Some(&self.core.data_dir)) {
+            self.custom_locale = Some(tag.to_owned());
+            self.save_ui_prefs();
+            self.refresh_localized_widgets(window, cx);
+            self.message(crate::i18n::settings::saved());
+            cx.notify();
+        }
+    }
+
+    fn refresh_crash_logs(&self, cx: &mut Context<Self>) {
+        let logs_dir = self.core.data_dir.join("logs");
+        let task = cx.background_executor().spawn(async move {
+            let Ok(entries) = std::fs::read_dir(&logs_dir) else {
+                return 0usize;
+            };
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| {
+                    let name = e.file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("panic-") && name.ends_with(".log")
+                })
+                .count()
+        });
+        cx.spawn(async move |weak, cx| {
+            let count = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                if app.crash_log_count != count {
+                    app.crash_log_count = count;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Persist and animate a theme change. The ripple expands in the target
@@ -517,6 +587,7 @@ impl ProxyFiterApp {
                     Ok(()) => {
                         app.status_banner = SharedString::default();
                         app.failed = false;
+                        app.crash_log_count = 0;
                         app.message(crate::i18n::settings::cleared());
                     }
                     Err(err) => app.problem(&err),
@@ -539,7 +610,7 @@ impl ProxyFiterApp {
             return;
         }
         let previous = self.core.preferences();
-        if preferences == previous {
+        if preferences == previous && self.custom_locale.is_none() {
             if preferences.language == proxyfiter_core::Language::System
                 && self.active_tab == NavTab::Settings
             {

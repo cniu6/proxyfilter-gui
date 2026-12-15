@@ -4,6 +4,7 @@ use crate::i18n::rules::bar as tr;
 use crate::ui::shell::NavTab;
 use crate::ui::views::profiles::{ops, FormKind};
 use crate::ui::{components::hint, widgets::picker, ProxyFiterApp};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
@@ -70,7 +71,7 @@ fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement 
         .unwrap_or_else(|| tr::unarchived().to_owned());
     let entity = cx.entity().downgrade();
     picker::trigger("quick-profile-button", cx)
-        .icon(IconName::FileText)
+        .icon(AssetIcon::Layers)
         .label(button_label)
         .tooltip(tr::profile_switch_hint())
         .dropdown_menu(move |menu, _window, _cx| {

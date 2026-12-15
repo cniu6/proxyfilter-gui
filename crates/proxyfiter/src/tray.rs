@@ -26,6 +26,14 @@ pub(crate) enum TrayEvent {
     Exit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TrayStatus {
+    Running,
+    #[default]
+    Idle,
+    Degraded,
+}
+
 #[derive(Clone)]
 pub(crate) struct TrayLabels {
     pub(crate) tip: &'static str,
@@ -36,7 +44,7 @@ pub(crate) struct TrayLabels {
 
 #[cfg(windows)]
 mod imp {
-    use super::{TrayEvent, TrayLabels};
+    use super::{TrayEvent, TrayLabels, TrayStatus};
     use std::cell::RefCell;
     use std::path::Path;
     use std::sync::{mpsc, Arc, Mutex};
@@ -49,16 +57,17 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
         DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
-        PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-        TrackPopupMenuEx, TranslateMessage, HICON, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN,
-        TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
-        WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+        GetSystemMetrics, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+        SetForegroundWindow, TrackPopupMenuEx, TranslateMessage, HICON, MF_SEPARATOR, MF_STRING,
+        MSG, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND,
+        WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
     };
 
     const TRAY_CALLBACK: u32 = WM_APP + 1;
     const TRAY_REFRESH: u32 = WM_APP + 2;
     const TRAY_CLOSE: u32 = WM_APP + 3;
     const TRAY_WAKE: u32 = WM_APP + 4;
+    const TRAY_STATUS: u32 = WM_APP + 5;
     const CMD_OPEN: usize = 1001;
     const CMD_HIDE: usize = 1002;
     const CMD_EXIT: usize = 1003;
@@ -69,7 +78,9 @@ mod imp {
     struct Context {
         events: mpsc::Sender<TrayEvent>,
         labels: Arc<Mutex<TrayLabels>>,
+        status: TrayStatus,
         icon: HICON,
+        size: usize,
         taskbar_created: u32,
     }
 
@@ -88,43 +99,154 @@ mod imp {
         }
     }
 
-    /// Generate a crisp 16x16 rounded-square proxy glyph without needing an `.ico` asset.
-    fn build_icon() -> HICON {
-        const SIZE: usize = 16;
-        let mut xor_mask = [0u8; SIZE * SIZE * 4];
-        let mut and_mask = [0u8; SIZE * SIZE / 8];
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let corner = (x == 0 || x == 15) && (y == 0 || y == 15);
-                let idx = (y * SIZE + x) * 4;
-                if corner {
-                    let bit = y * SIZE + x;
-                    and_mask[bit / 8] |= 1 << (7 - (bit % 8));
-                    continue;
+    fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        let vx = bx - ax;
+        let vy = by - ay;
+        let wx = px - ax;
+        let wy = py - ay;
+        let len_sq = vx * vx + vy * vy;
+        let t = if len_sq > 1e-6 {
+            ((wx * vx + wy * vy) / len_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (px - (ax + t * vx)).hypot(py - (ay + t * vy))
+    }
+
+    fn rounded_box_sdf(px: f32, py: f32, half: f32, r: f32) -> f32 {
+        let qx = (px - 0.5).abs() - half + r;
+        let qy = (py - 0.5).abs() - half + r;
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+    }
+
+    fn blend(dst: [f32; 4], src: [f32; 4], coverage: f32) -> [f32; 4] {
+        let sa = (src[3] * coverage).clamp(0.0, 1.0);
+        if sa <= 0.001 {
+            return dst;
+        }
+        let inv = 1.0 - sa;
+        [
+            src[0] * sa + dst[0] * inv,
+            src[1] * sa + dst[1] * inv,
+            src[2] * sa + dst[2] * inv,
+            (sa + dst[3] * inv).clamp(0.0, 1.0),
+        ]
+    }
+
+    /// Generate an anti-aliased DPI-aware squircle tray icon with routing prism & live status dot.
+    pub(super) fn build_icon(size: usize, status: TrayStatus) -> HICON {
+        let size = size.clamp(16, 48);
+        let ss: usize = 3;
+        let aa = 1.1 / (size as f32);
+        let mut xor_mask = vec![0u8; size * size * 4];
+        let stride = size.div_ceil(8);
+        let mut and_mask = vec![0u8; stride * size];
+
+        let status_color = match status {
+            TrayStatus::Running => [79. / 255., 209. / 255., 139. / 255., 1.0],
+            TrayStatus::Degraded => [1.0, 106. / 255., 92. / 255., 1.0],
+            TrayStatus::Idle => [142. / 255., 146. / 255., 160. / 255., 1.0],
+        };
+
+        let samples = (ss * ss) as f32;
+        for y in 0..size {
+            for x in 0..size {
+                let mut acc = [0.0f32; 4];
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let u = (x as f32 + (sx as f32 + 0.5) / ss as f32) / size as f32;
+                        let v = (y as f32 + (sy as f32 + 0.5) / ss as f32) / size as f32;
+
+                        // Squircle base tile
+                        let sd_tile = rounded_box_sdf(u, v, 0.45, 0.11);
+                        let tile_cov = ((aa * 0.5 - sd_tile) / aa).clamp(0.0, 1.0);
+                        let grad = v.clamp(0.0, 1.0);
+                        let mut col = [
+                            (44.0 * (1.0 - grad) + 21.0 * grad) / 255.0,
+                            (50.0 * (1.0 - grad) + 24.0 * grad) / 255.0,
+                            (59.0 * (1.0 - grad) + 30.0 * grad) / 255.0,
+                            1.0,
+                        ];
+                        // Crisp inner rim highlight
+                        let rim_band = 1.0 - ((sd_tile + 0.025).abs() / (aa * 1.1)).clamp(0.0, 1.0);
+                        col = blend(col, [1.0, 1.0, 1.0, 0.24], rim_band);
+                        let mut px_col = [col[0], col[1], col[2], tile_cov];
+
+                        // Routing branches: upper proxy cyan (#4cc2ff), lower direct teal (#45c8b4), stem (#f1f2f6)
+                        let r_line = 0.058;
+                        let d_proxy = dist_to_segment(u, v, 0.44, 0.50, 0.60, 0.30)
+                            .min(dist_to_segment(u, v, 0.60, 0.30, 0.78, 0.30));
+                        let cov_p = ((r_line + aa * 0.5 - d_proxy) / aa).clamp(0.0, 1.0);
+                        px_col = blend(
+                            px_col,
+                            [76. / 255., 194. / 255., 1.0, 1.0],
+                            cov_p * tile_cov,
+                        );
+
+                        let d_direct = dist_to_segment(u, v, 0.44, 0.50, 0.60, 0.70)
+                            .min(dist_to_segment(u, v, 0.60, 0.70, 0.78, 0.70));
+                        let cov_d = ((r_line + aa * 0.5 - d_direct) / aa).clamp(0.0, 1.0);
+                        px_col = blend(
+                            px_col,
+                            [69. / 255., 200. / 255., 180. / 255., 1.0],
+                            cov_d * tile_cov,
+                        );
+
+                        let d_stem = dist_to_segment(u, v, 0.24, 0.50, 0.44, 0.50);
+                        let cov_s = ((r_line + aa * 0.5 - d_stem) / aa).clamp(0.0, 1.0);
+                        px_col = blend(
+                            px_col,
+                            [241. / 255., 242. / 255., 246. / 255., 1.0],
+                            cov_s * tile_cov,
+                        );
+
+                        // Endpoint dots
+                        let d_end_p = (u - 0.78).hypot(v - 0.30) - 0.085;
+                        px_col = blend(
+                            px_col,
+                            [76. / 255., 194. / 255., 1.0, 1.0],
+                            ((aa * 0.5 - d_end_p) / aa).clamp(0.0, 1.0) * tile_cov,
+                        );
+                        let d_hub = (u - 0.44).hypot(v - 0.50) - 0.082;
+                        px_col = blend(
+                            px_col,
+                            [76. / 255., 194. / 255., 1.0, 1.0],
+                            ((aa * 0.5 - d_hub) / aa).clamp(0.0, 1.0) * tile_cov,
+                        );
+
+                        // Bottom-right live status indicator dot with dark halo cutout
+                        let d_badge = (u - 0.80).hypot(v - 0.80);
+                        let halo_cov = ((0.18 + aa * 0.5 - d_badge) / aa).clamp(0.0, 1.0);
+                        px_col = blend(px_col, [21. / 255., 24. / 255., 30. / 255., 1.0], halo_cov);
+                        let dot_cov = ((0.125 + aa * 0.5 - d_badge) / aa).clamp(0.0, 1.0);
+                        px_col = blend(px_col, status_color, dot_cov);
+
+                        acc[0] += px_col[0];
+                        acc[1] += px_col[1];
+                        acc[2] += px_col[2];
+                        acc[3] += px_col[3];
+                    }
                 }
-                // Simple bright routing fork over Windows blue badge (#0078d7 BGRA).
-                let is_glyph = (x == 7 || x == 8) && (3..=12).contains(&y)
-                    || (y == 4 && (4..=11).contains(&x))
-                    || ((y == 7 || y == 8) && (4..=11).contains(&x))
-                    || (x == 4 && (4..=11).contains(&y))
-                    || (x == 11 && (4..=11).contains(&y));
-                let (b, g, r, a) = if is_glyph {
-                    (255u8, 255u8, 255u8, 255u8)
-                } else {
-                    (215u8, 120u8, 0u8, 255u8)
-                };
+                let r = ((acc[0] / samples) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let g = ((acc[1] / samples) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let b = ((acc[2] / samples) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let a = ((acc[3] / samples) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let idx = (y * size + x) * 4;
                 xor_mask[idx] = b;
                 xor_mask[idx + 1] = g;
                 xor_mask[idx + 2] = r;
                 xor_mask[idx + 3] = a;
+                if a < 16 {
+                    and_mask[y * stride + (x / 8)] |= 1 << (7 - (x % 8));
+                }
             }
         }
-        // SAFETY: 16x16 32bpp RGBA buffers match `CreateIcon` dimensions.
+        // SAFETY: `size x size` 32bpp BGRA + 1bpp AND buffers match `CreateIcon`.
         unsafe {
             CreateIcon(
                 std::ptr::null_mut(),
-                SIZE as i32,
-                SIZE as i32,
+                size as i32,
+                size as i32,
                 1,
                 32,
                 and_mask.as_ptr(),
@@ -220,6 +342,44 @@ mod imp {
                         let _ = ctx.events.send(TrayEvent::Show);
                     }
                 });
+                0
+            }
+            TRAY_STATUS => {
+                let next = match wparam {
+                    1 => TrayStatus::Running,
+                    2 => TrayStatus::Degraded,
+                    _ => TrayStatus::Idle,
+                };
+                let updated = CTX.with(|c| {
+                    let mut guard = c.borrow_mut();
+                    let ctx = guard.as_mut()?;
+                    if ctx.status == next {
+                        return None;
+                    }
+                    ctx.status = next;
+                    let old = ctx.icon;
+                    let new_icon = build_icon(ctx.size, next);
+                    if !new_icon.is_null() {
+                        ctx.icon = new_icon;
+                        if !old.is_null() {
+                            unsafe { DestroyIcon(old) };
+                        }
+                    }
+                    let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
+                    Some((tip, ctx.icon))
+                });
+                if let Some((tip, icon)) = updated {
+                    let mut data = NOTIFYICONDATAW {
+                        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                        hWnd: hwnd,
+                        uID: 1,
+                        uFlags: NIF_TIP | NIF_ICON,
+                        hIcon: icon,
+                        ..Default::default()
+                    };
+                    fill_tip(&mut data.szTip, tip);
+                    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+                }
                 0
             }
             TRAY_CLOSE => {
@@ -338,14 +498,17 @@ mod imp {
                             let _ = ready_tx.send(0);
                             return;
                         }
-                        let icon = build_icon();
+                        let sm = GetSystemMetrics(SM_CXSMICON).max(16) as usize;
+                        let icon = build_icon(sm, TrayStatus::Idle);
                         let taskbar_created =
                             RegisterWindowMessageW(wide(TASKBAR_CREATED).as_ptr());
                         CTX.with(|c| {
                             *c.borrow_mut() = Some(Context {
                                 events: ev_tx,
                                 labels: thread_labels,
+                                status: TrayStatus::Idle,
                                 icon,
+                                size: sm,
                                 taskbar_created,
                             });
                         });
@@ -388,6 +551,16 @@ mod imp {
             // SAFETY: asks the tray window thread to refresh the tooltip text.
             unsafe { PostMessageW(self.hwnd as HWND, TRAY_REFRESH, 0, 0) };
         }
+
+        pub(crate) fn update_status(&self, status: TrayStatus) {
+            let code = match status {
+                TrayStatus::Running => 1,
+                TrayStatus::Degraded => 2,
+                TrayStatus::Idle => 0,
+            };
+            // SAFETY: updates the tray glyph indicator badge on the tray worker thread.
+            unsafe { PostMessageW(self.hwnd as HWND, TRAY_STATUS, code, 0) };
+        }
     }
 
     impl Drop for TrayHandle {
@@ -417,7 +590,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::{TrayEvent, TrayLabels};
+    use super::{TrayEvent, TrayLabels, TrayStatus};
     use std::path::Path;
     use std::sync::mpsc;
 
@@ -428,6 +601,7 @@ mod imp {
             None
         }
         pub(crate) fn update_labels(&self, _: TrayLabels) {}
+        pub(crate) fn update_status(&self, _: TrayStatus) {}
     }
 
     pub(crate) fn wake_existing(_: &Path) -> bool {
@@ -457,5 +631,23 @@ mod tests {
         assert_ne!(tag_a1, tag_b);
         assert!(tag_a1.starts_with("ProxyFiterTray-"));
         assert!(!tag_a1.contains(dir_a.path().to_str().unwrap()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tray_icon_renders_valid_hicons_across_dpi_sizes() {
+        for size in [16usize, 20, 24, 32] {
+            for status in [
+                super::TrayStatus::Running,
+                super::TrayStatus::Idle,
+                super::TrayStatus::Degraded,
+            ] {
+                let icon = super::imp::build_icon(size, status);
+                assert!(!icon.is_null(), "size={size}");
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon(icon);
+                }
+            }
+        }
     }
 }

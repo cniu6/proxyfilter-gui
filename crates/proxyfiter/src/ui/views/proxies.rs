@@ -2,14 +2,17 @@
 mod editor;
 use crate::i18n::{common, nodes as tr};
 use crate::ui::{
-    components::{card, hint, section_header, subcard},
+    components::{card, hint, section_header, subcard_hover},
     controls::{deletion, pager, PAGE_SIZE},
     node_draft::NodeDraft,
-    Confirm, ProxyFiterApp,
+    palette, Confirm, ProxyFiterApp,
 };
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, IconName, Sizable,
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -89,7 +92,13 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
         .core
         .probe_status(&id)
         .unwrap_or_else(|| tr::not_probed().to_owned());
-    subcard(cx)
+    let theme = cx.theme();
+    let proto_color = match node.protocol {
+        ProxyProtocol::Socks5 => palette::metric_colors(cx).down,
+        ProxyProtocol::Http => palette::metric_colors(cx).up,
+        _ => theme.muted_foreground,
+    };
+    subcard_hover(cx)
         .when(app.compact, |row| row.flex_col().items_start())
         .child(
             v_flex()
@@ -97,8 +106,24 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
                 .when(!app.compact, |info| info.flex_1())
                 .min_w_0()
                 .gap_1()
-                .child(div().text_sm().child(node.name.clone()))
-                .child(hint(format!("{address} · {protocol}"), cx))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_sm().font_medium().child(node.name.clone()))
+                        .child(
+                            h_flex()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(px(4.))
+                                .bg(palette::status_tint(proto_color, theme.is_dark()))
+                                .text_color(proto_color)
+                                .text_size(px(11.))
+                                .font_medium()
+                                .child(protocol),
+                        ),
+                )
+                .child(hint(address, cx))
                 .child(hint(probe, cx)),
         )
         .child(
@@ -110,6 +135,7 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
                     Button::new(("probe", index))
                         .small()
                         .outline()
+                        .icon(AssetIcon::Activity)
                         .label(tr::probe())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.report(this.core.probe_node(&id), tr::probe_requested());
@@ -120,6 +146,7 @@ fn row(app: &ProxyFiterApp, index: usize, node: ProxyNode, cx: &Context<ProxyFit
                     Button::new(("edit-node", index))
                         .small()
                         .outline()
+                        .icon(AssetIcon::SquarePen)
                         .label(common::edit())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.interfaces = None;

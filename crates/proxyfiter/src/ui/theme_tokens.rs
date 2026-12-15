@@ -39,6 +39,10 @@ pub(super) struct Palette {
     pub popover: u32,
     pub switch: u32,
     pub switch_thumb: u32,
+    pub chart_down: u32,
+    pub chart_up: u32,
+    pub chart_active: u32,
+    pub chart_eval: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,7 +125,7 @@ impl ThemeTokens {
                 line: 0xe1e1e1,
                 line_strong: 0xd1d1d1,
                 text: 0x1b1c22,
-                detail: 0x4b4f5d,
+                detail: 0x3e4250,
                 faint: 0x8e92a0,
                 checked: 0xffffff,
                 track: 0xedeeee,
@@ -138,6 +142,10 @@ impl ThemeTokens {
                 popover: 0xfbfbfb,
                 switch: 0x8e92a0,
                 switch_thumb: 0xffffff,
+                chart_down: 0x0078d4,
+                chart_up: 0x0f7b4f,
+                chart_active: 0x6246ea,
+                chart_eval: 0xb25c00,
             },
             dark: Palette {
                 canvas: 0x202020,
@@ -164,35 +172,39 @@ impl ThemeTokens {
                 popover: 0x282930,
                 switch: 0x6f7384,
                 switch_thumb: 0x202020,
+                chart_down: 0x46cff4,
+                chart_up: 0x4fd18b,
+                chart_active: 0x9b8cff,
+                chart_eval: 0xf4b446,
             },
             glass: GlassTokens {
                 light: GlassMode {
-                    panel: g(255, 255, 255, 0.64),
-                    raised: g(255, 255, 255, 0.82),
-                    sidebar: g(255, 255, 255, 0.50),
+                    panel: g(255, 255, 255, 0.72),
+                    raised: g(255, 255, 255, 0.88),
+                    sidebar: g(255, 255, 255, 0.58),
                     hover: g(0, 0, 0, 0.04),
                     checked: g(255, 255, 255, 0.96),
-                    line: g(0, 0, 0, 0.075),
-                    line_strong: g(0, 0, 0, 0.14),
-                    nav_selected: g(0, 0, 0, 0.055),
-                    track: g(0, 0, 0, 0.055),
-                    acrylic_canvas: g(248, 249, 252, 0.78),
+                    line: g(0, 0, 0, 0.08),
+                    line_strong: g(0, 0, 0, 0.16),
+                    nav_selected: g(0, 0, 0, 0.06),
+                    track: g(0, 0, 0, 0.06),
+                    acrylic_canvas: g(248, 249, 252, 0.86),
                     scrollbar_thumb: g(0, 0, 0, 0.20),
                     scrollbar_active: g(0, 0, 0, 0.36),
                 },
                 dark: GlassMode {
-                    panel: g(255, 255, 255, 0.045),
-                    raised: g(255, 255, 255, 0.075),
+                    panel: g(255, 255, 255, 0.042),
+                    raised: g(255, 255, 255, 0.072),
                     sidebar: g(255, 255, 255, 0.025),
-                    hover: g(255, 255, 255, 0.06),
-                    checked: g(255, 255, 255, 0.13),
-                    line: g(255, 255, 255, 0.08),
-                    line_strong: g(255, 255, 255, 0.14),
+                    hover: g(255, 255, 255, 0.055),
+                    checked: g(255, 255, 255, 0.125),
+                    line: g(255, 255, 255, 0.075),
+                    line_strong: g(255, 255, 255, 0.13),
                     nav_selected: g(255, 255, 255, 0.085),
                     track: g(0, 0, 0, 0.24),
-                    acrylic_canvas: g(18, 20, 26, 0.34),
-                    scrollbar_thumb: g(255, 255, 255, 0.22),
-                    scrollbar_active: g(255, 255, 255, 0.36),
+                    acrylic_canvas: g(18, 20, 26, 0.36),
+                    scrollbar_thumb: g(255, 255, 255, 0.20),
+                    scrollbar_active: g(255, 255, 255, 0.34),
                 },
             },
             motion: MotionTokens {
@@ -316,6 +328,10 @@ struct RawPalette {
     popover: Option<String>,
     switch: Option<String>,
     switch_thumb: Option<String>,
+    chart_down: Option<String>,
+    chart_up: Option<String>,
+    chart_active: Option<String>,
+    chart_eval: Option<String>,
 }
 
 impl Palette {
@@ -344,6 +360,10 @@ impl Palette {
         self.popover = hex_color(r.popover.as_deref(), self.popover);
         self.switch = hex_color(r.switch.as_deref(), self.switch);
         self.switch_thumb = hex_color(r.switch_thumb.as_deref(), self.switch_thumb);
+        self.chart_down = hex_color(r.chart_down.as_deref(), self.chart_down);
+        self.chart_up = hex_color(r.chart_up.as_deref(), self.chart_up);
+        self.chart_active = hex_color(r.chart_active.as_deref(), self.chart_active);
+        self.chart_eval = hex_color(r.chart_eval.as_deref(), self.chart_eval);
     }
 }
 

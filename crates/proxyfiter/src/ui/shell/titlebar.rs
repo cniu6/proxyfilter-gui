@@ -1,8 +1,9 @@
 //! Frameless integrated Windows 11 glass titlebar (brand, live listener pill,
 //! always-on-top pin and native Win32 caption controls for Snap Layouts).
 use super::{NavTab, ProxyFiterApp};
+use crate::format::format_bps;
 use crate::i18n::shell as tr;
-use crate::ui::tokens;
+use crate::ui::{assets, palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     h_flex, theme::ActiveTheme, tooltip::Tooltip, GlobalState, Icon, IconName, Sizable, StyledExt,
@@ -44,14 +45,11 @@ impl ProxyFiterApp {
             .items_center()
             .window_control_area(WindowControlArea::Drag)
             .child(
-                h_flex()
-                    .size_6()
-                    .rounded(tokens::ROW_RADIUS)
-                    .bg(theme.primary)
-                    .text_color(theme.primary_foreground)
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(IconName::Network).with_size(px(13.))),
+                img(assets::LOGO_PNG_PATH)
+                    .size(px(20.))
+                    .rounded(px(5.))
+                    .object_fit(ObjectFit::Contain)
+                    .flex_shrink_0(),
             )
             .child(
                 div()
@@ -62,6 +60,15 @@ impl ProxyFiterApp {
             );
 
         let tip_text: SharedString = tr::listener_tip(&addr).into();
+        let mc = palette::metric_colors(cx);
+        let live_rates =
+            (status == EngineStatus::Running && !self.compact && !self.snapshot.history.is_empty())
+                .then(|| {
+                    (
+                        format!("↓ {}", format_bps(self.snapshot.current_down_bps)),
+                        format!("↑ {}", format_bps(self.snapshot.current_up_bps)),
+                    )
+                });
         let status_pill = h_flex()
             .id("titlebar-listener-pill")
             .h(px(24.))
@@ -84,7 +91,12 @@ impl ProxyFiterApp {
             .child(div().size(px(6.)).rounded_full().bg(dot_color))
             .child(div().font_medium().text_color(theme.foreground).child(mode))
             .child(div().child("·"))
-            .child(div().child(addr));
+            .child(div().child(addr))
+            .when_some(live_rates, |pill, (down, up)| {
+                pill.child(div().text_color(theme.border).child("|"))
+                    .child(div().text_color(mc.down).child(down))
+                    .child(div().text_color(mc.up).child(up))
+            });
 
         h_flex()
             .id("window-titlebar")

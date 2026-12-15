@@ -94,6 +94,57 @@ pub(super) fn checked(cx: &App) -> Hsla {
     }
 }
 
+/// Semantic metric colors for Argus-style KPI sparklines and status pills.
+#[derive(Clone, Copy)]
+pub(super) struct MetricColors {
+    pub(super) down: Hsla,
+    pub(super) up: Hsla,
+    pub(super) active: Hsla,
+    pub(super) eval: Hsla,
+}
+
+pub(super) fn metric_colors(cx: &App) -> MetricColors {
+    let (p, _) = palette_pair(cx.theme().is_dark());
+    MetricColors {
+        down: color(p.chart_down),
+        up: color(p.chart_up),
+        active: color(p.chart_active),
+        eval: color(p.chart_eval),
+    }
+}
+
+/// Top hairline sheen inside glass surfaces (subtle luminous top border on dark glass).
+pub(super) fn card_top_sheen(cx: &App) -> Hsla {
+    if cx.theme().is_dark() {
+        Hsla {
+            h: 0.,
+            s: 0.,
+            l: 1.,
+            a: if appearance::backdrop_active() {
+                0.09
+            } else {
+                0.05
+            },
+        }
+    } else {
+        Hsla {
+            h: 0.,
+            s: 0.,
+            l: 1.,
+            a: if appearance::backdrop_active() {
+                0.70
+            } else {
+                0.40
+            },
+        }
+    }
+}
+
+/// Soft translucent tint chip matching Argus heat/status cells.
+pub(super) fn status_tint(color: Hsla, dark: bool) -> Hsla {
+    color.opacity(if dark { 0.16 } else { 0.11 })
+}
+
 /// Recessed segmented control track behind [`checked`] options.
 pub(super) fn track(cx: &App) -> Hsla {
     let (p, g) = palette_pair(cx.theme().is_dark());

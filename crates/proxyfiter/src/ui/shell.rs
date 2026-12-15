@@ -3,6 +3,7 @@
 mod busy;
 mod scroll;
 mod sidebar;
+mod statusbar;
 mod titlebar;
 
 pub(super) use scroll::PageScrolls;
@@ -11,6 +12,7 @@ pub(super) use sidebar::NavBounds;
 use super::components::hint;
 use super::{palette, tokens, typography, views, ProxyFiterApp, Ripple};
 use crate::i18n::{common, shell as tr};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::component::{
     h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName, StyledExt,
@@ -34,17 +36,17 @@ pub(super) enum NavTab {
 }
 
 impl NavTab {
-    fn label(self) -> (&'static str, IconName) {
+    fn label(self) -> (&'static str, AssetIcon) {
         match self {
-            Self::Overview => (tr::overview(), IconName::LayoutDashboard),
-            Self::Connections => (tr::connections(), IconName::SquareTerminal),
-            Self::Rules => (tr::rules(), IconName::Settings2),
-            Self::Proxies => (tr::proxies(), IconName::Globe),
-            Self::NicBinding => (tr::adapters(), IconName::Network),
-            Self::Engines => (tr::engines(), IconName::Cpu),
-            Self::Protection => (tr::protection(), IconName::Ban),
-            Self::Profiles => (tr::profiles(), IconName::FileText),
-            Self::Settings => (tr::settings(), IconName::Settings),
+            Self::Overview => (tr::overview(), AssetIcon::LayoutDashboard),
+            Self::Connections => (tr::connections(), AssetIcon::Activity),
+            Self::Rules => (tr::rules(), AssetIcon::Split),
+            Self::Proxies => (tr::proxies(), AssetIcon::Globe),
+            Self::NicBinding => (tr::adapters(), AssetIcon::EthernetPort),
+            Self::Engines => (tr::engines(), AssetIcon::Radio),
+            Self::Protection => (tr::protection(), AssetIcon::ShieldCheck),
+            Self::Profiles => (tr::profiles(), AssetIcon::Layers),
+            Self::Settings => (tr::settings(), AssetIcon::Settings),
         }
     }
 
@@ -221,7 +223,8 @@ impl Render for ProxyFiterApp {
                     .w_full()
                     .child(self.sidebar(window, cx))
                     .child(pane),
-            );
+            )
+            .child(self.statusbar(cx));
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple_view(ripple));
         }

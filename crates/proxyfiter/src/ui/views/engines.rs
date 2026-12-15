@@ -11,7 +11,7 @@ use self::{
 };
 use crate::i18n::{common, engines as tr};
 use crate::ui::{
-    components::{card, hint, section_header, stage_tag, subcard},
+    components::{card, hint, section_header, stage_tag, subcard_hover},
     mode_label, Confirm, ProxyFiterApp,
 };
 use gpui_kit::component::{
@@ -44,7 +44,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
     };
     let list = app.descriptors.iter().enumerate().map(|(i, desc)| {
         let selected = view.mode == desc.mode;
-        let mut row = subcard(cx).child(
+        let mut row = subcard_hover(cx).child(
             v_flex()
                 .gap_1()
                 .min_w_0()

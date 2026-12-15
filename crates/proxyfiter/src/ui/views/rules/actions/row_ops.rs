@@ -3,6 +3,7 @@
 //! confirm semantics stay identical across list styles.
 use crate::i18n::rules::{actions as tr, bar as bar_tr};
 use crate::ui::{components::hint, Confirm, ProxyFiterApp};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, Disableable, IconName, Sizable,
@@ -73,7 +74,7 @@ pub(in crate::ui::views::rules) fn edit_rule_icon(
     Button::new(format!("{prefix}-edit-{rid}"))
         .xsmall()
         .ghost()
-        .icon(IconName::FileText)
+        .icon(AssetIcon::SquarePen)
         .accessibility_label(tr::edit_rule(name))
         .tooltip(tr::edit())
         .on_click(cx.listener(move |this, _, w, cx| {
@@ -131,7 +132,7 @@ pub(in crate::ui::views::rules) fn remove_rule_icon(
     Button::new(format!("{prefix}-remove-{rid}"))
         .xsmall()
         .ghost()
-        .icon(IconName::Delete)
+        .icon(AssetIcon::Trash)
         .accessibility_label(tr::remove_rule(name))
         .tooltip(tr::remove())
         .on_click(cx.listener(move |this, _, _, cx| {

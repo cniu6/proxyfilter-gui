@@ -1,22 +1,28 @@
-use crate::i18n::shell as tr;
+use crate::i18n::{self, settings as settings_tr, shell as tr};
 use crate::ui::palette;
-use crate::ui::tokens::{
-    BODY, CAPTION, CARD_RADIUS, COMPACT_METRIC_SIZE, METRIC_SIZE, ROW_RADIUS, SUBCARD_RADIUS,
+use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SUBCARD_RADIUS};
+use crate::ui::{
+    widgets::{picker, segmented::segmented},
+    ProxyFiterApp,
 };
-use crate::ui::typography;
-use crate::ui::{widgets::segmented::segmented, ProxyFiterApp};
 use gpui_kit::component::{
-    h_flex, switch::Switch, tag::Tag, theme::ActiveTheme, v_flex, Icon, IconName, IconNamed,
-    Sizable, StyledExt,
+    h_flex,
+    menu::{DropdownMenu, PopupMenuItem},
+    switch::Switch,
+    tag::Tag,
+    theme::ActiveTheme,
+    v_flex, Icon, IconName, IconNamed, Sizable, StyledExt,
 };
 use gpui_kit::*;
-use proxyfiter_core::ImplementationStage;
+use proxyfiter_core::{ImplementationStage, Language, Preferences};
 use proxyfiter_engine::EngineStatus;
 
 /// Standard rounded frosted card container used across all pages.
 pub fn card(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
+        .relative()
+        .overflow_hidden()
         .min_w_0()
         .p_3()
         .rounded(CARD_RADIUS)
@@ -24,12 +30,23 @@ pub fn card(cx: &App) -> Div {
         .border_1()
         .border_color(theme.border)
         .gap_3()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .bg(palette::card_top_sheen(cx)),
+        )
 }
 
 /// Compact row card for rules, adapters, and processes.
 pub fn subcard(cx: &App) -> Div {
     let theme = cx.theme();
     h_flex()
+        .relative()
+        .overflow_hidden()
         .p_3()
         .rounded(SUBCARD_RADIUS)
         .bg(theme.secondary)
@@ -39,6 +56,13 @@ pub fn subcard(cx: &App) -> Div {
         .justify_between()
         .min_w_0()
         .gap_3()
+}
+
+/// Interactive row card with subtle Windows 11 hover highlight.
+pub fn subcard_hover(cx: &App) -> Div {
+    let hover_bg = cx.theme().secondary_hover;
+    let border_hover = cx.theme().input;
+    subcard(cx).hover(move |s| s.bg(hover_bg).border_color(border_hover))
 }
 
 /// Unified section header with title, muted subtitle, and optional right badge/action.
@@ -69,47 +93,87 @@ pub fn section_header(
     row
 }
 
-/// One equal-width metric in a shared strip. The caption names the time range.
-pub fn kpi_card(
-    title: &'static str,
-    value: String,
-    sub: String,
-    icon: IconName,
-    compact: bool,
-    cx: &App,
-) -> Div {
-    let size = if compact {
-        COMPACT_METRIC_SIZE
+/// Shared language selector used by both Welcome onboarding and Settings.
+/// Built-in options stay uniform alongside any external JSON packs in `locales/`.
+pub fn language_picker(
+    id: &'static str,
+    app: &ProxyFiterApp,
+    cx: &Context<ProxyFiterApp>,
+) -> impl IntoElement {
+    let selected = app.core.preferences().language;
+    let custom_active = app.custom_locale.clone();
+    let custom_packs = i18n::custom_packs();
+
+    let current_label: SharedString = if let Some(tag) = &custom_active {
+        custom_packs
+            .iter()
+            .find(|p| p.tag == *tag)
+            .map(|p| p.display_name.clone())
+            .unwrap_or_else(|| settings_tr::language_pack_custom(tag))
+            .into()
     } else {
-        METRIC_SIZE
+        match selected {
+            Language::System => settings_tr::follow_system().into(),
+            Language::Zh => settings_tr::simplified_chinese().into(),
+            Language::ZhTw => settings_tr::traditional_chinese().into(),
+            Language::En => settings_tr::english().into(),
+            Language::Ja => settings_tr::japanese().into(),
+        }
     };
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_1()
-        .child(
-            h_flex()
-                .items_center()
-                .gap_1p5()
-                .text_size(CAPTION)
-                .font_medium()
-                .text_color(cx.theme().muted_foreground)
-                .child(
-                    Icon::new(icon)
-                        .with_size(px(13.))
-                        .text_color(cx.theme().primary),
-                )
-                .child(title),
-        )
-        .child(
-            div()
-                .font_family(typography::display_family())
-                .text_size(size)
-                .font_semibold()
-                .text_color(cx.theme().foreground)
-                .child(value),
-        )
-        .child(hint(sub, cx))
+
+    let entity = cx.entity().downgrade();
+    picker::trigger(id, cx)
+        .icon(IconName::Globe)
+        .label(current_label)
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu;
+            let builtins = [
+                (Language::System, settings_tr::follow_system()),
+                (Language::Zh, settings_tr::simplified_chinese()),
+                (Language::ZhTw, settings_tr::traditional_chinese()),
+                (Language::En, settings_tr::english()),
+                (Language::Ja, settings_tr::japanese()),
+            ];
+            for (choice, label) in builtins {
+                let checked = custom_active.is_none() && selected == choice;
+                let handle = entity.clone();
+                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                    move |_, window, cx| {
+                        let _ = handle.update(cx, |this, cx| {
+                            this.save_preferences(
+                                Preferences {
+                                    language: choice,
+                                    ..this.core.preferences()
+                                },
+                                window,
+                                cx,
+                            );
+                        });
+                    },
+                ));
+            }
+            if !custom_packs.is_empty() {
+                menu = menu.item(PopupMenuItem::separator());
+                for pack in &custom_packs {
+                    let checked = custom_active.as_deref() == Some(pack.tag.as_str());
+                    let tag = pack.tag.clone();
+                    let label = if pack.display_name == pack.tag {
+                        settings_tr::language_pack_custom(&pack.tag)
+                    } else {
+                        format!("{} ({})", pack.display_name, pack.tag)
+                    };
+                    let handle = entity.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                        move |_, window, cx| {
+                            let _ = handle.update(cx, |this, cx| {
+                                this.save_custom_locale(&tag, window, cx);
+                            });
+                        },
+                    ));
+                }
+            }
+            menu
+        })
 }
 
 /// Separate columns inside a single panel without nesting bordered surfaces.
@@ -130,12 +194,13 @@ pub fn setting_icon_row(
         .items_center()
         .justify_between()
         .flex_wrap()
-        .gap_4()
+        .gap_x_5()
+        .gap_y_2()
         .py_1()
         .child(
             h_flex()
                 .flex_1()
-                .min_w(px(200.))
+                .min_w(px(230.))
                 .items_start()
                 .gap_3()
                 .child(

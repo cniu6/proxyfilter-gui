@@ -13,7 +13,7 @@
     "line": "#e1e1e1",
     "line_strong": "#d1d1d1",
     "text": "#1b1c22",
-    "detail": "#4b4f5d",
+    "detail": "#3e4250",
     "faint": "#8e92a0",
     "checked": "#ffffff",
     "track": "#edeeee",
@@ -29,7 +29,11 @@
     "hover": "#f2f2f2",
     "popover": "#fbfbfb",
     "switch": "#8e92a0",
-    "switch_thumb": "#ffffff"
+    "switch_thumb": "#ffffff",
+    "chart_down": "#0078d4",
+    "chart_up": "#0f7b4f",
+    "chart_active": "#6246ea",
+    "chart_eval": "#b25c00"
   },
   "dark": {
     "canvas": "#202020",
@@ -55,36 +59,40 @@
     "hover": "#323232",
     "popover": "#282930",
     "switch": "#6f7384",
-    "switch_thumb": "#202020"
+    "switch_thumb": "#202020",
+    "chart_down": "#46cff4",
+    "chart_up": "#4fd18b",
+    "chart_active": "#9b8cff",
+    "chart_eval": "#f4b446"
   },
   "glass": {
     "light": {
-      "panel": [255, 255, 255, 0.64],
-      "raised": [255, 255, 255, 0.82],
-      "sidebar": [255, 255, 255, 0.50],
+      "panel": [255, 255, 255, 0.72],
+      "raised": [255, 255, 255, 0.88],
+      "sidebar": [255, 255, 255, 0.58],
       "hover": [0, 0, 0, 0.04],
       "checked": [255, 255, 255, 0.96],
-      "line": [0, 0, 0, 0.075],
-      "line_strong": [0, 0, 0, 0.14],
-      "nav_selected": [0, 0, 0, 0.055],
-      "track": [0, 0, 0, 0.055],
-      "acrylic_canvas": [248, 249, 252, 0.78],
+      "line": [0, 0, 0, 0.08],
+      "line_strong": [0, 0, 0, 0.16],
+      "nav_selected": [0, 0, 0, 0.06],
+      "track": [0, 0, 0, 0.06],
+      "acrylic_canvas": [248, 249, 252, 0.86],
       "scrollbar_thumb": [0, 0, 0, 0.20],
       "scrollbar_active": [0, 0, 0, 0.36]
     },
     "dark": {
-      "panel": [255, 255, 255, 0.045],
-      "raised": [255, 255, 255, 0.075],
+      "panel": [255, 255, 255, 0.042],
+      "raised": [255, 255, 255, 0.072],
       "sidebar": [255, 255, 255, 0.025],
-      "hover": [255, 255, 255, 0.06],
-      "checked": [255, 255, 255, 0.13],
-      "line": [255, 255, 255, 0.08],
-      "line_strong": [255, 255, 255, 0.14],
+      "hover": [255, 255, 255, 0.055],
+      "checked": [255, 255, 255, 0.125],
+      "line": [255, 255, 255, 0.075],
+      "line_strong": [255, 255, 255, 0.13],
       "nav_selected": [255, 255, 255, 0.085],
       "track": [0, 0, 0, 0.24],
-      "acrylic_canvas": [18, 20, 26, 0.34],
-      "scrollbar_thumb": [255, 255, 255, 0.22],
-      "scrollbar_active": [255, 255, 255, 0.36]
+      "acrylic_canvas": [18, 20, 26, 0.36],
+      "scrollbar_thumb": [255, 255, 255, 0.20],
+      "scrollbar_active": [255, 255, 255, 0.34]
     }
   },
   "motion": {

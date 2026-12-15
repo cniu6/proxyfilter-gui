@@ -4,3 +4,4 @@ pub mod chips;
 pub mod picker;
 pub mod pill;
 pub mod segmented;
+pub mod sparkline;

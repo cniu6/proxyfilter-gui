@@ -1,10 +1,12 @@
 //! Per-socket interface choices come only from current platform enumeration.
 use crate::i18n::nodes as tr;
 use crate::ui::{
-    components::{card, hint, section_header, subcard},
-    ProxyFiterApp,
+    components::{card, hint, section_header, subcard_hover},
+    palette, ProxyFiterApp,
 };
-use gpui_kit::component::{button::Button, v_flex, IconName, Sizable};
+use gpui_kit::component::{
+    button::Button, h_flex, theme::ActiveTheme, v_flex, IconName, Sizable, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::RuleAction;
@@ -49,7 +51,13 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             .cloned()
             .collect::<Vec<_>>()
             .join(" · ");
-        subcard(cx)
+        let theme = cx.theme();
+        let dot_color = if nic.is_up {
+            theme.success
+        } else {
+            theme.muted_foreground
+        };
+        subcard_hover(cx)
             .when(app.compact, |row| row.flex_col().items_start())
             .child(
                 v_flex()
@@ -58,9 +66,29 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                     .min_w_0()
                     .gap_1()
                     .child(
-                        div()
-                            .text_sm()
-                            .child(format!("{} · {state}", nic.friendly_name)),
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .child(nic.friendly_name.clone()),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded(px(4.))
+                                    .bg(palette::status_tint(dot_color, theme.is_dark()))
+                                    .text_color(dot_color)
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .child(div().size(px(5.)).rounded_full().bg(dot_color))
+                                    .child(state),
+                            ),
                     )
                     .child(hint(id.clone(), cx))
                     .when(!addresses.is_empty(), |page| {

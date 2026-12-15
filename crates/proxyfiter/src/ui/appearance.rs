@@ -268,6 +268,42 @@ pub(crate) fn frame(window: &Window, dark: bool) {
 #[cfg(not(windows))]
 pub(crate) fn frame(_: &Window, _: bool) {}
 
+/// Bind the embedded multi-size product `.ico` resource to the HWND for
+/// crisp taskbar, Alt+Tab, and Snap Layout icons.
+#[cfg(windows)]
+pub(crate) fn apply_window_icon(window: &Window) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+        LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, WM_SETICON,
+    };
+    let Some(hwnd) = win32_hwnd(window) else {
+        return;
+    };
+    // SAFETY: Resource ID `1` is linked via `build.rs` when `rc.exe` embeds `icon.ico`.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        let big_w = GetSystemMetrics(SM_CXICON).max(32);
+        let big_h = GetSystemMetrics(SM_CYICON).max(32);
+        let sm_w = GetSystemMetrics(SM_CXSMICON).max(16);
+        let sm_h = GetSystemMetrics(SM_CYSMICON).max(16);
+        // Win32 MAKEINTRESOURCEW(1) expects integer atom 1 cast to PCWSTR.
+        #[allow(clippy::manual_dangling_ptr)]
+        let icon_res = 1usize as *const u16;
+        let big = LoadImageW(module, icon_res, IMAGE_ICON, big_w, big_h, LR_DEFAULTCOLOR);
+        if !big.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big as isize);
+        }
+        let small = LoadImageW(module, icon_res, IMAGE_ICON, sm_w, sm_h, LR_DEFAULTCOLOR);
+        if !small.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn apply_window_icon(_: &Window) {}
+
 #[cfg(windows)]
 fn win32_hwnd(window: &Window) -> Option<*mut core::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};

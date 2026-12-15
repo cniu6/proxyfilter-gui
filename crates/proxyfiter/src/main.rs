@@ -109,7 +109,7 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
+        .with_assets(ui::assets::ProductAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             ui::appearance::install_surface(cx);
@@ -156,6 +156,7 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -
                         let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                         ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                         ui::appearance::frame(window, dark);
+                        ui::appearance::apply_window_icon(window);
                         ui::appearance::always_on_top(window, prefs.always_on_top);
                         ui::appearance::apply_scale(prefs.ui_scale, window, cx);
                         window.set_window_title(title);
@@ -170,6 +171,7 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -
                     let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                     ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                     ui::appearance::frame(window, dark);
+                    ui::appearance::apply_window_icon(window);
                     window.set_window_title(title);
                     cx.new(|_| StartupError(message))
                 })

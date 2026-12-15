@@ -8,7 +8,9 @@ pub(crate) use service::ServiceOp;
 use crate::i18n::{self, settings as tr, shell as shell_tr};
 use crate::ui::{
     appearance,
-    components::{card, choice_group, hint, setting_icon_row, setting_icon_switch_row},
+    components::{
+        card, choice_group, hint, language_picker, setting_icon_row, setting_icon_switch_row,
+    },
     prefs::{ThemeChoice, UI_SCALES},
     tokens::BODY,
     ProxyFiterApp,
@@ -22,7 +24,7 @@ use gpui_kit::component::{
     v_flex, Sizable, StyledExt,
 };
 use gpui_kit::*;
-use proxyfiter_core::{Language, Preferences};
+use proxyfiter_core::Preferences;
 
 /// Shortcuts offered for local diagnostic retention; the core accepts 1–90.
 const RETENTION_CHOICES: [u16; 3] = [7, 14, 30];
@@ -54,40 +56,31 @@ fn group(title: &str, rows: Vec<Div>, cx: &App) -> Div {
 /// Render settings without probing storage on paint; live status comes from `ProxyFiterApp`.
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
     let preferences = app.core.preferences();
-    let current = i18n::current();
-    let languages = [
-        (Language::System, tr::follow_system()),
-        (Language::Zh, tr::simplified_chinese()),
-        (Language::En, tr::english()),
-    ];
+    let active_lang = if let Some(tag) = &app.custom_locale {
+        i18n::custom_packs()
+            .into_iter()
+            .find(|p| p.tag == *tag)
+            .map(|p| p.display_name)
+            .unwrap_or_else(|| tr::language_pack_custom(tag))
+    } else {
+        match i18n::current() {
+            i18n::Locale::En => tr::english(),
+            i18n::Locale::Zh => tr::simplified_chinese(),
+            i18n::Locale::ZhTw => tr::traditional_chinese(),
+            i18n::Locale::Ja => tr::japanese(),
+        }
+        .to_owned()
+    };
     let language = setting_icon_row(
         AssetIcon::Languages,
         tr::language(),
         format!(
-            "{} {}",
+            "{} {} {}",
             tr::language_summary(),
-            tr::active_language(match current {
-                i18n::Locale::En => tr::english(),
-                i18n::Locale::Zh => tr::simplified_chinese(),
-            })
+            tr::active_language(active_lang),
+            tr::language_pack_hint()
         ),
-        choice_group(
-            "settings-language",
-            None,
-            &languages,
-            preferences.language,
-            move |app, choice, window, cx| {
-                app.save_preferences(
-                    Preferences {
-                        language: choice,
-                        ..app.core.preferences()
-                    },
-                    window,
-                    cx,
-                );
-            },
-            cx,
-        ),
+        language_picker("settings-language", app, cx),
         cx,
     );
 
@@ -271,15 +264,21 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                 cx.notify();
             }
         }));
+    let crash_status = if app.crash_log_count > 0 {
+        tr::diagnostic_crash_present(app.crash_log_count)
+    } else {
+        tr::diagnostic_crash_none().to_owned()
+    };
     let diagnostics_row = setting_icon_row(
         AssetIcon::Shield,
         tr::diagnostics(),
         format!(
-            "{} {} · {} · {}",
+            "{} [{}] {}\n{} {}",
             tr::diagnostics_summary(),
             journal,
             location,
-            tr::crash_log_note()
+            tr::crash_log_note(),
+            crash_status
         ),
         clear,
         cx,

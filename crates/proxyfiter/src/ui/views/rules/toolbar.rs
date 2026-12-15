@@ -177,7 +177,7 @@ pub(super) fn render(
         .items_center()
         .gap_2()
         .flex_wrap()
-        .child(hint(rules_tr::rule_count_range(total, first, last), cx))
+        .child(hint(rules_tr::rule_count_range(first, last), cx))
         .child(pager_sized(
             "rules",
             total,

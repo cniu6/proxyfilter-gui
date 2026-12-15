@@ -41,7 +41,7 @@ pub(super) fn row(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
     } else {
         tr::privilege_standard()
     };
-    let detail = format!("{} {} {}", tr::service_summary(), "·", privilege);
+    let detail = format!("{}\n{}", tr::service_summary(), privilege);
     let busy = app.service_pending;
 
     let refresh = Button::new("service-refresh")

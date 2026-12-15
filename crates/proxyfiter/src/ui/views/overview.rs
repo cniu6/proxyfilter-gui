@@ -1,15 +1,22 @@
-//! Session rates and cumulative payload totals have different time ranges.
+//! Session rates, Argus-style vital sparkline cards, and cumulative route breakdowns.
 mod usage;
 
 use crate::format::{format_bps, format_bytes, format_duration_ns};
 use crate::i18n::{common, overview as tr};
-use crate::ui::components::{card, hint, kpi_card, section_header, vertical_rule};
-use crate::ui::tokens::{CHART_HEIGHT, ROUTE_WIDTH, SUBCARD_RADIUS};
-use crate::ui::{NavTab, ProxyFiterApp};
-use gpui_kit::component::{
-    button::Button, chart::AreaChart, h_flex, theme::ActiveTheme, v_flex, IconName, Sizable,
-    StyledExt,
+use crate::ui::components::{card, hint, section_header, vertical_rule};
+use crate::ui::palette;
+use crate::ui::tokens::{
+    CAPTION, CARD_RADIUS, CHART_HEIGHT, COMPACT_METRIC_SIZE, METRIC_SIZE, ROUTE_WIDTH,
+    SUBCARD_RADIUS,
 };
+use crate::ui::typography;
+use crate::ui::widgets::sparkline::sparkline;
+use crate::ui::{NavTab, ProxyFiterApp};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::{
+    button::Button, chart::AreaChart, h_flex, theme::ActiveTheme, v_flex, Icon, Sizable, StyledExt,
+};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::{TelemetrySnapshot, ThroughputPoint};
 
@@ -34,14 +41,30 @@ pub fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> impl Into
     };
     v_flex()
         .gap_3()
-        .child(metrics(snap, app.compact, cx))
+        .child(vitals(snap, app.compact, cx))
         .child(breakdown)
         .child(usage::rankings(app, cx))
-        .child(diagnostics(snap, cx))
 }
 
-fn metrics(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
-    // The sampler's default zero is not a measured idle interval yet.
+struct VitalSpec {
+    title: &'static str,
+    value: String,
+    sub: String,
+    ceiling: String,
+    color: Hsla,
+    series: Vec<f64>,
+}
+
+fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
+    let mc = palette::metric_colors(cx);
+    // Split cumulative up/down proportional samples across history, plus throughput curves.
+    let total_bytes = snap.total_down_bytes.saturating_add(snap.total_up_bytes);
+    let proxy_bytes = snap.proxy_down_bytes.saturating_add(snap.proxy_up_bytes);
+    let share_pct = if total_bytes > 0 {
+        ((proxy_bytes as f64 / total_bytes as f64) * 100.0).round() as u64
+    } else {
+        0
+    };
     let rate = |bps| {
         if snap.history.is_empty() {
             tr::sampling().to_owned()
@@ -49,40 +72,199 @@ fn metrics(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
             format_bps(bps)
         }
     };
-    let panel = if compact {
-        card(cx)
-    } else {
-        card(cx).p_4().gap_4()
+    let down_series: Vec<f64> = snap.history.iter().map(|p| p.down_kbps).collect();
+    let up_series: Vec<f64> = snap.history.iter().map(|p| p.up_kbps).collect();
+    let active_series: Vec<f64> = snap
+        .history
+        .iter()
+        .map(|p| p.active_connections as f64)
+        .collect();
+    let ratio_series: Vec<f64> = snap
+        .history
+        .iter()
+        .map(|p| {
+            let sum = p.direct_kbps + p.proxy_kbps;
+            if sum > 0.0 {
+                (p.proxy_kbps / sum) * 100.0
+            } else {
+                0.0
+            }
+        })
+        .collect();
+
+    let peak_down = down_series.iter().copied().fold(0.0_f64, f64::max);
+    let peak_up = up_series.iter().copied().fold(0.0_f64, f64::max);
+    let peak_active = snap
+        .history
+        .iter()
+        .map(|p| p.active_connections)
+        .max()
+        .unwrap_or(0)
+        .max(snap.active_connections as u64);
+    let rate_ceiling = |peak: f64| {
+        if peak > 0.0 {
+            chart_rate(peak)
+        } else {
+            String::new()
+        }
     };
-    panel
-        .flex_row()
-        .items_stretch()
-        .child(kpi_card(
-            tr::download(),
-            rate(snap.current_down_bps),
-            tr::total_down(format_bytes(snap.total_down_bytes)),
-            IconName::ArrowDown,
-            compact,
-            cx,
-        ))
-        .child(vertical_rule(cx))
-        .child(kpi_card(
-            tr::upload(),
-            rate(snap.current_up_bps),
-            tr::total_up(format_bytes(snap.total_up_bytes)),
-            IconName::ArrowUp,
-            compact,
-            cx,
-        ))
-        .child(vertical_rule(cx))
-        .child(kpi_card(
-            tr::active(),
-            snap.active_connections.to_string(),
-            tr::session_total(snap.total_connections),
-            IconName::Network,
-            compact,
-            cx,
-        ))
+
+    let eval_value = if snap.avg_rule_eval_ns == 0 {
+        format!("{share_pct}%")
+    } else {
+        format_duration_ns(snap.avg_rule_eval_ns)
+    };
+    let eval_title = if snap.avg_rule_eval_ns == 0 {
+        tr::proxy_share()
+    } else {
+        tr::rule_eval_kpi()
+    };
+    let eval_sub = if snap.blocked_connections > 0 {
+        tr::rule_eval_blocked(snap.blocked_connections)
+    } else {
+        tr::proxy_share_sub(format_bytes(proxy_bytes), format_bytes(total_bytes))
+    };
+
+    let specs = [
+        VitalSpec {
+            title: tr::download(),
+            value: rate(snap.current_down_bps),
+            sub: tr::total_down(format_bytes(snap.total_down_bytes)),
+            ceiling: rate_ceiling(peak_down),
+            color: mc.down,
+            series: down_series,
+        },
+        VitalSpec {
+            title: tr::upload(),
+            value: rate(snap.current_up_bps),
+            sub: tr::total_up(format_bytes(snap.total_up_bytes)),
+            ceiling: rate_ceiling(peak_up),
+            color: mc.up,
+            series: up_series,
+        },
+        VitalSpec {
+            title: tr::active(),
+            value: snap.active_connections.to_string(),
+            sub: tr::session_total(snap.total_connections),
+            ceiling: if peak_active > 0 {
+                peak_active.to_string()
+            } else {
+                String::new()
+            },
+            color: mc.active,
+            series: active_series,
+        },
+        VitalSpec {
+            title: eval_title,
+            value: eval_value,
+            sub: eval_sub,
+            ceiling: if share_pct > 0 {
+                format!("{share_pct}%")
+            } else {
+                String::new()
+            },
+            color: mc.eval,
+            series: ratio_series,
+        },
+    ];
+
+    let [c0, c1, c2, c3] = specs.map(|s| vital_card(s, compact, cx));
+    if compact {
+        v_flex()
+            .gap_2p5()
+            .child(h_flex().gap_2p5().items_stretch().child(c0).child(c1))
+            .child(h_flex().gap_2p5().items_stretch().child(c2).child(c3))
+    } else {
+        h_flex()
+            .gap_3()
+            .items_stretch()
+            .child(c0)
+            .child(c1)
+            .child(c2)
+            .child(c3)
+    }
+}
+
+fn vital_card(spec: VitalSpec, compact: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let metric_size = if compact {
+        COMPACT_METRIC_SIZE
+    } else {
+        METRIC_SIZE
+    };
+    let spark_h = if compact { px(26.) } else { px(32.) };
+    v_flex()
+        .relative()
+        .overflow_hidden()
+        .flex_1()
+        .min_w_0()
+        .rounded(CARD_RADIUS)
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .bg(palette::card_top_sheen(cx)),
+        )
+        .child(
+            v_flex()
+                .px_3p5()
+                .pt_3()
+                .pb_1()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size(px(6.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(spec.color),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(CAPTION)
+                                        .font_medium()
+                                        .text_color(theme.muted_foreground)
+                                        .truncate()
+                                        .child(spec.title),
+                                ),
+                        )
+                        .when(!spec.ceiling.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.muted_foreground.opacity(0.75))
+                                    .child(spec.ceiling),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .font_family(typography::display_family())
+                        .text_size(metric_size)
+                        .font_semibold()
+                        .line_height(relative(1.1))
+                        .text_color(theme.foreground)
+                        .truncate()
+                        .child(spec.value),
+                )
+                .child(hint(spec.sub, cx).truncate()),
+        )
+        .child(sparkline(spec.series, spec.color, spark_h, cx))
 }
 
 fn waiting_for_data(points: &[ThroughputPoint]) -> Option<&'static str> {
@@ -103,8 +285,8 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
     let theme = cx.theme();
     let legend = h_flex()
         .gap_3()
-        .child(route_label(common::direct(), theme.chart_1))
-        .child(route_label(common::proxy(), theme.chart_2));
+        .child(route_label(common::direct(), theme.chart_2))
+        .child(route_label(common::proxy(), theme.chart_1));
     let panel = v_flex().gap_3().child(section_header(
         tr::by_route(),
         tr::period(points.len()),
@@ -114,17 +296,41 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
     if let Some(message) = waiting_for_data(points) {
         return panel.child(
             v_flex()
-                .bg(theme.muted)
+                .min_h(CHART_HEIGHT)
                 .rounded(SUBCARD_RADIUS)
-                .p_3()
+                .bg(palette::track(cx))
+                .border_1()
+                .border_color(theme.border)
+                .p_4()
                 .gap_2()
-                .items_start()
-                .child(div().font_medium().child(message))
+                .items_center()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .size_9()
+                        .rounded_full()
+                        .bg(palette::status_tint(theme.primary, theme.is_dark()))
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(AssetIcon::Activity)
+                                .with_size(px(18.))
+                                .text_color(theme.primary),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(message),
+                )
                 .child(hint(tr::listener_help(), cx))
                 .child(
                     Button::new("overview-listener")
                         .small()
                         .outline()
+                        .icon(AssetIcon::Radio)
                         .label(tr::listener_settings())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.navigate(NavTab::Engines);
@@ -145,13 +351,13 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFiterApp>) -> Div {
                 .y_tick_format(chart_rate)
                 .y(|p| p.direct_kbps)
                 .name(common::direct())
-                .stroke(theme.chart_1)
-                .fill(theme.chart_1.opacity(0.16))
+                .stroke(theme.chart_2)
+                .fill(theme.chart_2.opacity(0.18))
                 .linear()
                 .y(|p| p.proxy_kbps)
                 .name(common::proxy())
-                .stroke(theme.chart_2)
-                .fill(theme.chart_2.opacity(0.12))
+                .stroke(theme.chart_1)
+                .fill(theme.chart_1.opacity(0.14))
                 .linear()
                 .tooltip_value(|_, _, value| chart_rate(value).into()),
         ),
@@ -175,22 +381,6 @@ fn chart_rate(kib_per_second: f64) -> String {
     } else {
         format_bps(bytes.round() as u64)
     }
-}
-
-fn diagnostics(snap: &TelemetrySnapshot, cx: &App) -> Div {
-    let memory = match snap.daemon_rss_kb {
-        0 => tr::unavailable().to_owned(),
-        kib => format_bytes(kib.saturating_mul(1024)),
-    };
-    let latency = match snap.avg_rule_eval_ns {
-        0 => common::no_data().to_owned(),
-        ns => format_duration_ns(ns),
-    };
-    h_flex()
-        .flex_wrap()
-        .gap_4()
-        .child(hint(tr::memory(memory), cx))
-        .child(hint(tr::rule_time(latency), cx))
 }
 
 #[cfg(test)]

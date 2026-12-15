@@ -64,6 +64,7 @@ fn live_and_terminal_bytes_are_counted_once_per_route() {
     assert_eq!(live.history.len(), 1);
     assert_eq!(live.history[0].direct_kbps, 2.0);
     assert_eq!(live.history[0].proxy_kbps, 3.0);
+    assert_eq!(live.history[0].active_connections, 2);
     assert_eq!(live.current_up_bps, 1536);
     assert_eq!(live.app_summaries[0].down_bps, 3584);
     udp.add_bytes(0, 1);

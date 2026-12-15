@@ -2,6 +2,7 @@
 use super::{common, display, select, tr, Mode};
 use crate::format::format_bytes;
 use crate::ui::components::{card, hint};
+use crate::ui::palette;
 use crate::ui::tokens::{CAPTION, ROW_RADIUS};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -92,7 +93,38 @@ fn result(state: ConnectionState, cx: &App) -> Div {
         ConnectionState::Blocked => theme.warning,
         ConnectionState::Error => theme.danger,
     };
-    div().text_color(color).child(display::state_label(state))
+    h_flex()
+        .px_1p5()
+        .py_0p5()
+        .rounded(px(4.))
+        .bg(palette::status_tint(color, theme.is_dark()))
+        .text_color(color)
+        .font_medium()
+        .child(display::state_label(state))
+}
+
+fn proto_badge(protocol: proxyfiter_core::TransportProtocol, cx: &App) -> Div {
+    let theme = cx.theme();
+    let mc = palette::metric_colors(cx);
+    let color = match protocol {
+        proxyfiter_core::TransportProtocol::Tcp => mc.down,
+        proxyfiter_core::TransportProtocol::Udp => mc.up,
+        proxyfiter_core::TransportProtocol::Quic => mc.active,
+        proxyfiter_core::TransportProtocol::Icmp | proxyfiter_core::TransportProtocol::Any => {
+            theme.muted_foreground
+        }
+    };
+    h_flex()
+        .w(px(46.))
+        .justify_center()
+        .px_1p5()
+        .py_0p5()
+        .rounded(px(4.))
+        .bg(palette::status_tint(color, theme.is_dark()))
+        .text_color(color)
+        .text_size(px(11.))
+        .font_medium()
+        .child(common::transport(protocol))
 }
 
 fn record(
@@ -105,13 +137,14 @@ fn record(
     let muted = cx.theme().muted_foreground;
     let target = display::endpoint(&row.dst_host, row.dst_port);
     let process = flexible().child(clipped(display::process_name(row).to_owned()).font_medium());
-    let mut cols = line();
+    let hover_bg = cx.theme().secondary_hover;
+    let mut cols = line().px_2().hover(move |s| s.bg(hover_bg));
     if compact {
         cols = cols
             .child(process.child(clipped(target).text_color(muted)))
             .child(
                 fixed(PROTOCOL)
-                    .child(common::transport(row.protocol))
+                    .child(proto_badge(row.protocol, cx))
                     .child(result(row.state, cx)),
             );
     } else {
@@ -127,7 +160,7 @@ fn record(
                     .child(clipped(target))
                     .child(hint(crate::ui::mode_label(row.engine_used), cx)),
             )
-            .child(fixed(PROTOCOL).child(common::transport(row.protocol)));
+            .child(fixed(PROTOCOL).child(proto_badge(row.protocol, cx)));
     }
     let path = flexible()
         .child(clipped(display::action(row)))

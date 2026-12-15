@@ -22,14 +22,14 @@ pub(super) fn routes(snap: &TelemetrySnapshot, cx: &App) -> Div {
             common::direct(),
             snap.direct_up_bytes,
             snap.direct_down_bytes,
-            theme.chart_1,
+            theme.chart_2,
             cx,
         ))
         .child(route(
             common::proxy(),
             snap.proxy_up_bytes,
             snap.proxy_down_bytes,
-            theme.chart_2,
+            theme.chart_1,
             cx,
         ));
     let other_up = snap

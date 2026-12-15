@@ -105,6 +105,8 @@ pub struct UiPrefs {
     pub onboarded: bool,
     /// Give resident memory back while the window is in the background.
     pub trim_memory: bool,
+    /// Optional external JSON language pack tag under `<exe_dir|data_dir>/locales/`.
+    pub custom_locale: String,
 }
 
 impl Default for UiPrefs {
@@ -119,6 +121,7 @@ impl Default for UiPrefs {
             ui_scale: 100,
             onboarded: false,
             trim_memory: true,
+            custom_locale: String::new(),
         }
     }
 }
@@ -160,6 +163,7 @@ impl UiPrefs {
                 "ui_scale" => prefs.ui_scale = parse_scale(inner),
                 "onboarded" => prefs.onboarded = parse_flag(inner, false),
                 "trim_memory" => prefs.trim_memory = parse_flag(inner, true),
+                "custom_locale" => prefs.custom_locale = inner.trim().to_owned(),
                 _ => {}
             }
         }
@@ -181,6 +185,7 @@ impl UiPrefs {
             line("ui_scale", &scale),
             line("onboarded", flag_key(self.onboarded)),
             line("trim_memory", flag_key(self.trim_memory)),
+            line("custom_locale", &self.custom_locale),
         ]
         .concat();
         std::fs::write(prefs_path(data_dir), body)
@@ -222,6 +227,7 @@ mod tests {
             ui_scale: 115,
             onboarded: true,
             trim_memory: false,
+            custom_locale: "ko-KR".into(),
         };
         prefs.save(&dir).unwrap();
         assert_eq!(UiPrefs::load(&dir), prefs);

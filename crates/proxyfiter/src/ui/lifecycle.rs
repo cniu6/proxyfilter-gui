@@ -5,8 +5,9 @@ use super::{appearance, prefs::BackdropChoice, ProxyFiterApp};
 use crate::i18n::{settings as settings_tr, shell as shell_tr};
 use crate::problem::Problem;
 use crate::service::ServiceError;
-use crate::tray::{TrayEvent, TrayHandle, TrayLabels};
+use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
+use proxyfiter_engine::EngineStatus;
 use std::time::Duration;
 
 impl ProxyFiterApp {
@@ -77,6 +78,20 @@ impl ProxyFiterApp {
     pub(super) fn sync_tray_labels(&self) {
         if let Some(tray) = &self.tray {
             tray.update_labels(Self::tray_labels());
+        }
+    }
+
+    pub(super) fn sync_tray_status(&mut self) {
+        let next = match self.core.engine_status() {
+            EngineStatus::Running => TrayStatus::Running,
+            EngineStatus::Degraded => TrayStatus::Degraded,
+            EngineStatus::StubReady | EngineStatus::Stopped => TrayStatus::Idle,
+        };
+        if self.last_tray_status != Some(next) {
+            self.last_tray_status = Some(next);
+            if let Some(tray) = &self.tray {
+                tray.update_status(next);
+            }
         }
     }
 

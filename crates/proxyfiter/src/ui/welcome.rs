@@ -2,8 +2,8 @@
 //! the core preferences a new device needs before entering the main shell.
 use crate::i18n::{settings as tr, shell as shell_tr};
 use crate::ui::{
-    appearance,
-    components::{choice_group, hint, setting_icon_row, setting_icon_switch_row},
+    appearance, assets,
+    components::{choice_group, hint, language_picker, setting_icon_row, setting_icon_switch_row},
     prefs::ThemeChoice,
     tokens, ProxyFiterApp,
 };
@@ -13,21 +13,15 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, IconName, StyledExt,
+    v_flex, StyledExt,
 };
 use gpui_kit::*;
-use proxyfiter_core::{Language, Preferences};
 use std::time::Duration;
 
 impl ProxyFiterApp {
     /// A frosted scrim overlay with an animated onboarding dialog shown once per device.
     pub(super) fn welcome(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let languages = [
-            (Language::System, tr::follow_system()),
-            (Language::Zh, tr::simplified_chinese()),
-            (Language::En, tr::english()),
-        ];
         let themes = [
             (ThemeChoice::System, shell_tr::theme_auto()),
             (ThemeChoice::Light, shell_tr::theme_light()),
@@ -39,23 +33,7 @@ impl ProxyFiterApp {
             AssetIcon::Languages,
             tr::language(),
             tr::language_summary(),
-            choice_group(
-                "welcome-language",
-                None,
-                &languages,
-                self.core.preferences().language,
-                move |app, choice, window, cx| {
-                    app.save_preferences(
-                        Preferences {
-                            language: choice,
-                            ..app.core.preferences()
-                        },
-                        window,
-                        cx,
-                    );
-                },
-                cx,
-            ),
+            language_picker("welcome-language", self, cx),
             cx,
         );
         let appearance_row = setting_icon_row(
@@ -153,15 +131,11 @@ impl ProxyFiterApp {
                     .items_center()
                     .gap_3()
                     .child(
-                        h_flex()
-                            .size_9()
-                            .flex_shrink_0()
-                            .rounded(tokens::SUBCARD_RADIUS)
-                            .bg(theme.primary)
-                            .text_color(theme.primary_foreground)
-                            .items_center()
-                            .justify_center()
-                            .child(IconName::Network),
+                        img(assets::LOGO_PNG_PATH)
+                            .size(px(40.))
+                            .rounded(px(10.))
+                            .object_fit(ObjectFit::Contain)
+                            .flex_shrink_0(),
                     )
                     .child(
                         v_flex()

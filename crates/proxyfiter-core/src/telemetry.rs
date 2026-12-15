@@ -35,6 +35,7 @@ pub struct ThroughputPoint {
     pub down_kbps: f64,
     pub direct_kbps: f64,
     pub proxy_kbps: f64,
+    pub active_connections: u64,
 }
 
 /// Cumulative payload bytes and current session counts, rates (bytes/s) and events.

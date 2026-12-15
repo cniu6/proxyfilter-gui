@@ -20,6 +20,7 @@ impl State {
             down_kbps: kib(delta.down),
             direct_kbps: kib(direct.combined()),
             proxy_kbps: kib(proxy.combined()),
+            active_connections: self.counts.active as u64,
         }
     }
 
@@ -75,6 +76,7 @@ impl TelemetryStore {
                 down_kbps,
                 direct_kbps,
                 proxy_kbps,
+                active_connections: 0,
             });
         }
     }
