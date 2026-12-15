@@ -18,6 +18,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+/// The accent pill sits in the bottom of the selected thumb, so the label is
+/// lifted by half of this padding to keep equal room above the glyphs and
+/// between the glyphs and the pill.
+const LIFT: Pixels = px(4.);
+const BAR_H: f32 = 2.;
+const BAR_INSET: f32 = 2.5;
+
 #[derive(Default)]
 struct SegBounds {
     origin_x: Pixels,
@@ -187,8 +194,8 @@ impl RenderOnce for SlidingSegmented {
                     .text_size(CAPTION)
                     .text_color(if active { fg } else { muted_fg })
                     .when(active, |el| el.font_medium())
-                    .child(div().pb(px(1.)).child(label)),
-                SegContent::Icon(icon) => btn.w(px(26.)).child(div().pb(px(1.)).child(
+                    .child(div().pb(LIFT).child(label)),
+                SegContent::Icon(icon) => btn.w(px(26.)).child(div().pb(LIFT).child(
                     Icon::new(icon).with_size(px(13.)).text_color(if active {
                         primary
                     } else {
@@ -201,10 +208,10 @@ impl RenderOnce for SlidingSegmented {
                 btn = btn.child(
                     div()
                         .absolute()
-                        .bottom(px(1.))
+                        .bottom(px(BAR_INSET))
                         .left(px(6.))
                         .right(px(6.))
-                        .h(px(2.5))
+                        .h(px(BAR_H))
                         .rounded_full()
                         .bg(primary),
                 );
@@ -250,14 +257,14 @@ impl RenderOnce for SlidingSegmented {
             .when_some(animated_rect, |track, (x, y, w, h)| {
                 let bar_w = Self::accent_bar_width(w);
                 let bar_x = x + (w - bar_w) * 0.5;
-                let bar_y = y + h - 2.5;
+                let bar_y = y + h - BAR_INSET - BAR_H;
                 track.child(
                     div()
                         .absolute()
                         .left(px(bar_x))
                         .top(px(bar_y))
                         .w(px(bar_w))
-                        .h(px(2.5))
+                        .h(px(BAR_H))
                         .rounded_full()
                         .bg(primary),
                 )

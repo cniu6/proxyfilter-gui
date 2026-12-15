@@ -1,12 +1,13 @@
 use crate::i18n::{self, settings as settings_tr, shell as tr};
 use crate::ui::palette;
-use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SECTION_TITLE};
+use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, FILTER_H, ROW_RADIUS, SECTION_TITLE};
 use crate::ui::{
     widgets::{picker, pill::semantic_badge, segmented::segmented},
     ProxyFilterApp,
 };
 use gpui_kit::component::{
     h_flex,
+    input::{Input, InputState},
     menu::{DropdownMenu, PopupMenuItem},
     switch::Switch,
     theme::ActiveTheme,
@@ -15,6 +16,16 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use proxyfilter_core::{ImplementationStage, Language, Preferences};
 use proxyfilter_engine::EngineStatus;
+
+/// Every search box in the app: a leading magnifier, and the same height as the
+/// segmented filters that usually sit beside it, so a filter row lines up.
+pub fn search_input(state: &Entity<InputState>, label: impl Into<SharedString>) -> Input {
+    Input::new(state)
+        .small()
+        .h(FILTER_H)
+        .prefix(IconName::Search)
+        .aria_label(label)
+}
 
 /// Standard rounded frosted card container used across all pages.
 pub fn card(cx: &App) -> Div {

@@ -3,12 +3,11 @@
 use super::connections::ConnTab;
 use super::{conn_bar, conn_rows};
 use crate::i18n::rules::pickers as tr;
+use crate::ui::components::search_input;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex,
-    input::Input,
-    v_flex, Disableable, Sizable,
+    h_flex, v_flex, Disableable, Sizable,
 };
 use gpui_kit::*;
 
@@ -90,11 +89,10 @@ fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             conn.tab == ConnTab::System,
             cx,
         ));
-    let search = v_flex().flex_1().min_w(px(160.)).child(
-        Input::new(&conn.search_field().entity())
-            .small()
-            .aria_label(tr::search_connections()),
-    );
+    let search = v_flex().flex_1().min_w(px(160.)).child(search_input(
+        &conn.search_field().entity(),
+        tr::search_connections(),
+    ));
     let mut controls = h_flex().gap_1().items_center();
     if conn.tab == ConnTab::System {
         controls = controls.child(

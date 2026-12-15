@@ -151,9 +151,6 @@ impl ProxyFilterApp {
             .justify_between()
             .gap_3()
             .text_size(tokens::CAPTION)
-            .bg(theme.sidebar)
-            .border_t_1()
-            .border_color(theme.sidebar_border)
             .child(left)
             .child(right)
     }

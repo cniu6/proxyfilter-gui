@@ -52,7 +52,7 @@ pub(super) fn cell(row: &RuleRow, field: Field, ctx: Ctx, cx: &Context<ProxyFilt
             .justify_end()
             .gap_1p5()
             .when(row.hit_count > 0, |c| {
-                c.child(div().w(px(22.)).child(hit_bar(row.hit_ratio, cx)))
+                c.child(div().w(px(24.)).child(hit_bar(row.hit_ratio, cx)))
             })
             .child(dt::muted(tr::count_times(row.hit_count), cx)),
         Field::Edit => shielded(row_actions(row, ctx, cx)),

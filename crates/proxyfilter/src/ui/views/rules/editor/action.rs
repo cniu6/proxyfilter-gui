@@ -241,7 +241,7 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
 
     let preset_btn =
         |id: &'static str, label: &'static str, kind: ActionPick, active: bool| -> Button {
-            let mut btn = Button::new(id).xsmall();
+            let mut btn = Button::new(id).small();
             if active {
                 btn = btn.primary();
             } else {

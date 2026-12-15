@@ -13,9 +13,10 @@
 | 复用入口 | 约定 |
 | --- | --- |
 | [尺寸](../crates/proxyfilter/src/ui/tokens.rs) | 以逻辑像素计。视口宽度低于 1000 时侧栏由 180 缩至 144，正文边距由 16 缩至 12，宽于 1280 时表格显示全部列。标题栏 36、状态栏 25。字号只用 `PAGE_TITLE` 18、`SECTION_TITLE`/`BODY`/`TABLE_TEXT` 13、`CAPTION` 12、`BADGE_TEXT` 11 这几档，页面不再写 `text_xs`、`text_sm` 或零散的 `px` 字号。大号 KPI 22（窄窗 18）。卡片、子卡片、行圆角分别为 8、6、6 |
-| [调色板](../crates/proxyfilter/src/ui/palette.rs) | 颜色与磨砂参数集中于 [theme.json](../crates/proxyfilter/resources/theme.json) 并由 [theme_tokens.rs](../crates/proxyfilter/src/ui/theme_tokens.rs) 解析。包含深浅中性表面、Acrylic 亮度遮罩、Argus KPI 专属曲线色与表状态色调。页面只读语义色，不复制常量 |
+| [调色板](../crates/proxyfilter/src/ui/palette.rs) | 颜色与磨砂参数集中于 [theme.json](../crates/proxyfilter/resources/theme.json) 并由 [theme_tokens.rs](../crates/proxyfilter/src/ui/theme_tokens.rs) 解析。包含云母底渐变、内容层、深浅卡片表面、Acrylic 亮度遮罩、Argus KPI 专属曲线色与表状态色调，层次见[外观与主题](APPEARANCE_AND_THEME.md#云母配色与内容层)。页面只读语义色，不复制常量 |
 | [资源与图标](../crates/proxyfilter/src/ui/assets.rs) | `ProductAssets` 按需打包内置 SVG/PNG 品牌图标与 Lucide 白名单子集，并将默认 `2 px` 描边统一微调为精细 `1.8 px` |
-| [紧凑表格](../crates/proxyfilter/src/ui/widgets/dense_table.rs) | 连接记录、分流规则、代理节点共用一套 Argus 式表格：表头 32、行高 30、单元格左右各 10，只用一种紧凑布局。正文是 `uniform_list` 虚拟列表，连续滚动不分页。只有当前排序列显示箭头，选中行左侧有强调色竖条和浅底，底栏一行显示总数与说明。行内操作统一用 `icon_action`（带悬停提示的小图标按钮），删除用 `deletion_icon` 两步确认 |
+| [紧凑表格](../crates/proxyfilter/src/ui/widgets/dense_table.rs) | 连接记录、分流规则、代理节点共用一套 Argus 式表格：表头 32、行高 30、单元格左右各 10，只用一种紧凑布局。正文是 `uniform_list` 虚拟列表，连续滚动不分页。只有当前排序列显示箭头，选中行左侧有强调色竖条和浅底，底栏一行显示总数与说明。单元格里的次要文字（`dt::muted`）与正文同为 13，只靠颜色区分主次，同一行文字共用一条基线。行内操作统一用 `icon_action`（带悬停提示的小图标按钮），删除用 `deletion_icon` 两步确认 |
+| [分段控件](../crates/proxyfilter/src/ui/widgets/segmented.rs)与[搜索框](../crates/proxyfilter/src/ui/components.rs) | 分段控件高 32（选中块 26，内缩 2，边框 1）。选中块底部的强调色条高 2、离底 2.5，文字上移 2，文字上方、文字与色条之间留白相同。搜索框一律用 `search_input`：带放大镜前缀、高度 `FILTER_H` 32，与同一行的分段控件对齐。同一行的按钮、输入框和预设按钮统一用 `small`（24），不混用 `xsmall` |
 | [底部状态栏](../crates/proxyfilter/src/ui/shell/statusbar.rs) | 26 px 紧凑底栏实时展示引擎状态、活跃连接、驻留内存、匹配耗时、当前缩放、可点击语言开关（`language_picker`）与版本号 |
 | 主题切换 | `Theme::change` 会恢复库默认值，随后调用 `palette::apply` 统一设置控件颜色、圆角与焦点环。不要每帧改全局主题。Argus 的同类做法与剩余项见[界面风格研究](STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 对比度 | 小字对比度测试下限 4.5∶1。区分错误文字、按钮背景和选中态，主操作、危险操作分别核对常态、悬停、按下。静态颜色测试后还要检查实窗焦点、禁用态和遮挡 |

@@ -290,12 +290,13 @@ pub(crate) fn empty(
         .children(action.map(|a| div().pt_1().child(a)))
 }
 
-/// Muted secondary text inside a cell (PID, path, member list).
+/// Muted secondary text inside a cell (PID, path, member list). Same size as
+/// the row text so mixed cells share one baseline; colour carries the rank.
 pub(crate) fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .min_w_0()
         .truncate()
-        .text_size(CAPTION)
+        .text_size(TABLE_TEXT)
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }

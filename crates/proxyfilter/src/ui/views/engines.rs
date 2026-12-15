@@ -136,7 +136,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             };
             row = row.child(
                 Button::new(("activate", i))
-                    .xsmall()
+                    .small()
                     .outline()
                     .label(label)
                     .on_click(click(view, Event::Select(action), cx)),

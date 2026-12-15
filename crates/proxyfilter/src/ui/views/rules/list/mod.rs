@@ -233,13 +233,13 @@ fn enable_switch(row: &RuleRow, small: bool, cx: &Context<ProxyFilterApp>) -> Di
     shielded(toggle)
 }
 
-/// Small proportional bar under each row; width comes from `hit_ratio`.
+/// Small proportional bar beside the hit count; the busiest rule fills it.
 pub(super) fn hit_bar(ratio: f32, cx: &App) -> Div {
     h_flex()
-        .h(px(3.))
+        .h(px(4.))
         .w_full()
         .rounded_full()
-        .bg(cx.theme().muted)
+        .bg(cx.theme().border)
         // Clip the fill: `relative` sizes against the track, and rounding can
         // push a 1.0 fill a fraction past it.
         .overflow_hidden()
