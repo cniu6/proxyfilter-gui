@@ -15,10 +15,15 @@
 | 动效细节 | Fluent `167–185 ms` 曲线、指示条平滑移动、页面切换过渡 | 已实现侧栏 `nav-marker-y` 滑动（`167 ms`）、页面方向性 `EffectTransition`（`185 ms`）、引导弹窗动效（`210 ms`）、主题脉冲涟漪及 `animations` 设置开关 |
 | 设置页与引导 | 分组图标卡片、界面缩放（`rem_size`）、首次引导、后台驻留/托盘与服务入口 | 已重写 [settings.rs](../crates/proxyfiter/src/ui/views/settings.rs)、[welcome.rs](../crates/proxyfiter/src/ui/welcome.rs)，接入系统托盘、[service.rs](../crates/proxyfiter/src/service.rs) 及工作集回收 |
 
+| 策略与试算对齐 | 无 | 已在 [decision.rs](../crates/proxyfiter/src/ui/views/rules/decision.rs) 对齐 `::ffff:` 映射 IPv6 地址规范化，并在 [policy.rs](../crates/proxyfiter-core/src/rules/policy.rs) 补齐 `AdaptiveGroup` 对 Mixed TCP/UDP 协议兼容性检查 |
+| 后台任务调度 | 前台同步提交存在界面微卡顿 | 已将设置提交、规则增删改排序、节点保存、配置导入、档案切换与网卡接口枚举全部迁至后台任务 |
+| 设计令牌外部化 | Rust 硬编码色值与动效数值 | 已抽离至 [theme.json](../crates/proxyfiter/resources/theme.json) 并由 [theme_tokens.rs](../crates/proxyfiter/src/ui/theme_tokens.rs) 统一解析与回退 |
+
 ## 二、仍待后续迭代的项
 
 ### P1 · 环境兼容与进阶工程项
-- [ ] **设计令牌 JSON 外部化**：将 `palette.rs` 中的中性/玻璃颜色与动效常量抽离至 `resources/theme.json`，支持热加载或自定义配色。
+- [x] **设计令牌 JSON 外部化**：已将中性/磨砂层颜色与动效常量抽离至 `resources/theme.json`，保留完整缺失键回退与对比度单测；后续如需用户导入自定义主题文件，可在现有解析器上补充独立校验与回滚策略。
+- [x] **全 9 页、英文界面、窄窗、125% 缩放与同一进程托盘闭环实测**：已通过 Release 构建 DWM 屏幕合成截图与活跃回环代理验证（Windows 11 Build 26300）。
 - [ ] **Win10 / 高对比度 / 多屏 DPI / 输入法现场实测**：验证 Build `< 22621` 机器无空洞降级、高对比度 `SystemColors`、多显示器跨 DPI 拖动与中文 IME 候选框定位。
-- [ ] **真实网络环境端到端验证**：[已覆盖环回单元与集成测试，包括 `[::1]` 协议回归]；仍缺实际外部 IPv6 上游网络、跨会话 `--service` 管理员权限端到端生命周期实测与命名管道 IPC。
+- [ ] **真实网络环境端到端验证**：已完成 `[::1]` 监听 + IPv6 HTTP CONNECT / SOCKS5 上游回环集成回归；仍缺实际外部 IPv6 上游网络、跨会话 `--service` 管理员权限端到端生命周期实测与命名管道 IPC。
 - [ ] **NSIS 安装包 CI 产物实装测试**：本地缺少 `makensis`，需在 GitHub Actions 手动 `workflow_dispatch`（`build`）产出 `ProxyFiterGUI-Setup-*.exe` 后在纯净测试机验证安装/自启/卸载完整流程。

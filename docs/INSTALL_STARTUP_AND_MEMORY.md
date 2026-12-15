@@ -13,11 +13,18 @@
 | `--minimized` 启动后自动裁剪 | 1.91 MB | 110.86 MB |
 | 关闭窗口隐藏至托盘（进程存活） | 1.74 MB | 88.27 MB |
 
+同一进程生命周期闭环实测（隔离 Release `17,093,632` 字节，SHA-256 `1F4AAE450E099CF1325EDE9DF79C2DC70B54313E0865988187E5881FF413D913`，随机回环端口持续执行 HTTP CONNECT 回显）：
+
+- 关闭前活跃：Working Set `81.20 MB` / Private Commit `89.00 MB`（回显通过）
+- 关闭窗口隐藏到托盘（`alive=True`, `visible=False`）：Working Set 降至 `3.07 MB`（驻留期间继续完成回显转发）
+- 同数据目录二次启动唤醒已有实例（第二进程返回码 `0` 退出，`visible=True`）：恢复后 Working Set `14.23 MB`（继续完成回显转发）
+- 右键托盘“退出”：主进程退出码 `0` 正常关闭，监听端口即时释放
+
 已落地的降占机制：
 
 - **最小化/托盘静默**：窗口处于最小化或隐藏到托盘（`hidden_in_tray`）期间，1 秒 UI 遥测快照刷新与重绘自动跳过（源码见 [ui/mod.rs](../crates/proxyfiter/src/ui/mod.rs) 与 [ui/lifecycle.rs](../crates/proxyfiter/src/ui/lifecycle.rs)），代理转发与核心采样在独立运行时线程不受影响。
 - **按需内存裁剪**：开启设置项“后台时释放内存”（`ui_prefs.toml` 的 `trim_memory`，默认开启）后，启动 8 秒、失焦 4 秒或隐藏至托盘时执行 `HeapCompact` 与 `K32EmptyWorkingSet`（见 [system.rs](../crates/proxyfiter/src/system.rs)）。
-- **系统托盘与关闭即最小化**：[tray.rs](../crates/proxyfiter/src/tray.rs) 在独立 Win32 消息线程创建托盘图标并提供多语言右键菜单（打开、隐藏到托盘、退出），托盘通道按需唤醒、空闲时不唤醒 UI 线程。设置项“关闭窗口时最小化到托盘”（`close_to_tray`）开启时拦截关闭事件并释放瞬态页面状态。
+- **系统托盘、壳重启恢复与单实例唤醒**：[tray.rs](../crates/proxyfiter/src/tray.rs) 在独立 Win32 消息线程创建托盘图标并提供多语言右键菜单（打开、隐藏到托盘、退出），托盘通道按需唤醒、空闲时不唤醒 UI 线程；注册 `TaskbarCreated` 消息在 Explorer 重启后自动重添托盘图标，并按隔离数据目录哈希标记窗口（不泄露路径）实现同目录二次启动时唤醒已有实例而非新建监听。设置项“关闭窗口时最小化到托盘”（`close_to_tray`）开启时拦截关闭事件并释放瞬态页面状态。
 
 ## 开机启动与命令行标志
 

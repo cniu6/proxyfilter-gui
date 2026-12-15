@@ -44,5 +44,5 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 ## 只读与预留
 
 - `handle_direct_connections` 控制直连记录和应用归因。关闭后仍计入匿名总量。既有记录不会因此消失。
-- [平台接口](../crates/proxyfiter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。保存登录偏好不会写入启动项。托盘、服务、其他用户接管及系统代理写入尚未实现。
+- [平台接口](../crates/proxyfiter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
 - 加密配置、HTTP 高级兼容选项、透明 DNS 劫持和自动豁免等保留字段不能当作已启用的系统能力。当前版本拒绝启用配置加密或携带节点凭据的配置。

@@ -230,3 +230,14 @@ $pac.Headers['Cache-Control']
 ```powershell
 cargo run -p proxyfiter -- --data-dir <独立临时目录>
 ```
+
+## 第三阶段与桌面磨砂重构验证（2026-12-15）
+
+基于基线 `47c17d3` 之后完成的视觉令牌外部化（`resources/theme.json`）、后台配置/网卡/档案异步命令、规则 `::ffff:` 试算对齐、`AdaptiveGroup` 协议兼容性检查、`TaskbarCreated` 托盘恢复、单实例唤醒与 IPv6 `[::1]` 上游集成回归：
+
+- **编译与静态检查**：`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --no-default-features -- -D warnings`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 均零警告通过；`cargo check --offline --workspace --no-default-features` 通过。
+- **隔离 Release 构建**：Windows x64 Release（`$env:TEMP\proxyfiter-verify-target\release\proxyfiter.exe`）`17,093,632` 字节，SHA-256 `1F4AAE450E099CF1325EDE9DF79C2DC70B54313E0865988187E5881FF413D913`。
+- **DWM 桌面合成截图验收**（`verify_glass.ps1` / `verify_full.ps1`）：
+  - **全部 9 页**（Dark Acrylic `1200×780`）、**Dark/Light Acrylic & Mica**（总览、规则、防护、设置含底部后台服务/诊断/关于卡片）、**首次引导弹窗**、**全英文界面**（0 汉字残留）、**`760×540` 窄窗**及 **`125%` 界面缩放**（总览与设置页）均通过视觉检查，无裁切、重叠或低对比度文本。
+- **同一进程托盘与转发闭环**：随机空闲端口 HTTP CONNECT 连续回显测试下，关闭前 WS `81.20 MB` → 托盘隐藏 WS `3.07 MB`（转发不中断）→ 同目录二次启动自动唤醒原窗且第二进程返回 0 退出，恢复后 WS `14.23 MB` → 托盘退出命令返回 0 并立即释放监听端口。
+- **未覆盖项**：管理员 UAC 提权安装/控制 Windows Service 全流程实机测试、Windows 10（Build `< 22621`）真机、多显示器跨 DPI 拖动、中文输入法候选框位置，以及 GitHub Actions 远程手动 `workflow_dispatch`。
