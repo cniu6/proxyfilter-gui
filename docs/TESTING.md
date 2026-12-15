@@ -78,6 +78,17 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 - 新增用例：[规则列表模型](../crates/proxyfilter/src/ui/views/rules/model.rs)不分页且标出不在筛选内的原规则，[代理表格行](../crates/proxyfilter/src/ui/views/proxies/rows/tests.rs)的分组、健康状态、手动组成员和本次流量（与总览“节点累计”同源，配置文件里的 `tx_bytes`/`rx_bytes` 不随运行更新，不再显示），[拓扑数据模型](../crates/proxyfilter/src/ui/views/overview/topology/graph_tests.rs)的聚合、折叠和连线分段，[界面偏好](../crates/proxyfilter/src/ui/prefs.rs)忽略已移除的 `rule_style`、`rule_page_size`、`conn_style` 键。
 - 截图用 Xvfb + lavapipe 软件渲染，1200×780，独立数据目录，只用回环端口和本机假上游，没有真实配置或凭据。字体与 Windows 不同（无 Segoe UI），进程识别仅限 Windows，所以应用一律显示“未识别进程”。Windows 实窗、高 DPI 和 760×540 窄窗待复验。
 
+**云母配色与界面细节检查（本次提交）。** 同样在 Linux x86_64 容器里验证。`cargo fmt --all -- --check`、`cargo test --locked --workspace`（应用 273 项）和 `--no-default-features` 通过，`cargo clippy` 只有上面那批未改文件的既有警告。逐页截了深浅两套图（总览、拓扑、连接记录、分流规则、规则编辑、代理节点、代理分流引擎、高级防护、设置），并按像素量了表格各列文字的上下边。本次修正的问题：
+
+- 分段控件的强调色条贴着文字底部，文字上方留白比下方多；改为文字上移、色条离底 2.5，上下留白相同。
+- 连接记录、分流规则、设置日志的搜索框高 24，旁边的分段控件高 32；统一为 32，并且都带放大镜（原来只有日志搜索框有）。
+- 规则表“名称”列比同行其他列低约 1.5 px（13 号正文旁边是 12 号次要文字）；次要文字改为同号。
+- 规则表命中数旁的小条按全部命中总数计算，几次命中只画出一个点，轨道色又接近底色；改为以命中最多的规则为满格，轨道用分隔线颜色。
+- 页头下有提示条时，提示条紧贴标题；改为和正文同样的间距。
+- 规则编辑器“放弃编辑”是无边框按钮，夹在两个有边框按钮之间；改为描边按钮。优先级预设、UDP 预设、引擎“启用手动 PAC”从 20 高改为 24，与同行输入框和按钮一致。
+
+纯色回退只能在 Linux 上截图，Windows 11 真云母、亚克力和高 DPI 下的效果待实机复验。
+
 ## 手动运行 GitHub Actions
 
 [工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。

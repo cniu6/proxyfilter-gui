@@ -70,7 +70,7 @@ fn save_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
 fn discard_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
     Button::new(id)
         .small()
-        .ghost()
+        .outline()
         .label(tr::discard())
         .on_click(cx.listener(|this, _, _, cx| {
             this.confirm = Some(Confirm::DiscardRule);

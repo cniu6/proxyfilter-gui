@@ -47,7 +47,7 @@ pub struct RuleRow {
     pub ports: Vec<String>,
     pub protocol: TransportProtocol,
     pub hit_count: u64,
-    /// `hit_count / total_hits`, clamped to 0..=1; 0 when the ledger is empty.
+    /// `hit_count` against the busiest rule, clamped to 0..=1; 0 when nothing hit.
     pub hit_ratio: f32,
 }
 
@@ -102,11 +102,13 @@ pub fn rows_at_with_groups(
     hits: &HashMap<String, u64>,
     nics: &HashMap<String, String>,
 ) -> Vec<RuleRow> {
-    // Denominator uses the same per-rule resolution as the rows themselves.
-    let total_hits: u64 = rules
+    // The busiest rule fills the bar; the denominator uses the same per-rule
+    // resolution as the rows themselves.
+    let top_hits: u64 = rules
         .iter()
         .map(|r| hits.get(&r.id).copied().unwrap_or(r.hit_count))
-        .fold(0u64, |acc, v| acc.saturating_add(v));
+        .max()
+        .unwrap_or(0);
     let shadows = proxyfilter_core::shadowed_by(rules);
     picks
         .iter()
@@ -119,7 +121,7 @@ pub fn rows_at_with_groups(
                     nodes,
                     groups,
                     hits,
-                    total_hits,
+                    top_hits,
                     nics,
                 )
             })
@@ -135,14 +137,14 @@ fn row_of(
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
     hits: &HashMap<String, u64>,
-    total_hits: u64,
+    top_hits: u64,
     nics: &HashMap<String, String>,
 ) -> RuleRow {
     let hit_count = hits.get(&rule.id).copied().unwrap_or(rule.hit_count);
-    let hit_ratio = if total_hits == 0 {
+    let hit_ratio = if top_hits == 0 {
         0.0
     } else {
-        (hit_count as f64 / total_hits as f64).clamp(0.0, 1.0) as f32
+        (hit_count as f64 / top_hits as f64).clamp(0.0, 1.0) as f32
     };
     let (host_logic, hosts) = hosts_of(rule);
     RuleRow {

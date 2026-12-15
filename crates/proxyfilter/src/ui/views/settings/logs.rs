@@ -1,7 +1,7 @@
 //! Pure in-memory live diagnostic log stream sub-tab inside Settings (~10 MiB cap, never on disk).
 use crate::format::format_bytes;
 use crate::i18n::settings as tr;
-use crate::ui::components::{card, hint, section_header};
+use crate::ui::components::{card, hint, search_input, section_header};
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION, SUBCARD_RADIUS};
 use crate::ui::widgets::segmented::segmented;
@@ -11,11 +11,10 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
-    input::Input,
     scroll::ScrollableElement,
     tag::Tag,
     theme::ActiveTheme,
-    v_flex, IconName, Sizable, StyledExt,
+    v_flex, Sizable, StyledExt,
 };
 use gpui_kit::*;
 use proxyfilter_core::{MemLogCategory, MemLogLevel};
@@ -104,14 +103,10 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(
-                    div().flex_1().min_w(px(220.)).child(
-                        Input::new(&app.mem_log_search.entity())
-                            .small()
-                            .prefix(IconName::Search)
-                            .aria_label(tr::live_logs_search_placeholder()),
-                    ),
-                )
+                .child(div().flex_1().min_w(px(220.)).child(search_input(
+                    &app.mem_log_search.entity(),
+                    tr::live_logs_search_placeholder(),
+                )))
                 .child(segmented(
                     "live-log-cat",
                     &[

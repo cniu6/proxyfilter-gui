@@ -96,7 +96,10 @@ impl ProxyFilterApp {
             .px(inset)
             .pt_3()
             .pb_1()
-            .gap_1p5()
+            // A notice gets the same breathing room under the title as the
+            // page content gets under the notice.
+            .when(has_notice, |header| header.gap_2p5().pb_0())
+            .when(!has_notice, |header| header.gap_1p5())
             .child(
                 h_flex()
                     .items_baseline()
@@ -175,7 +178,20 @@ impl Render for ProxyFilterApp {
         } else {
             tokens::PAGE_INSET
         };
-        let pane = v_flex().flex_1().min_w_0().h_full().overflow_hidden();
+        // Pages sit on one content layer over the Mica base, as in WinUI apps: a hairline
+        // on the top, left and bottom edges and rounded corners facing the sidebar.
+        let pane = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .bg(palette::content_layer(cx))
+            .border_t_1()
+            .border_l_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .rounded_tl(tokens::CARD_RADIUS)
+            .rounded_bl(tokens::CARD_RADIUS);
         let pane = if let Some(state) = self.busy() {
             pane.child(busy::render(self.active_tab, state, inset, cx))
         } else {
@@ -225,7 +241,7 @@ impl Render for ProxyFilterApp {
             .overflow_hidden()
             .font(typography::font())
             .text_size(tokens::BODY)
-            .bg(palette::window_canvas(cx))
+            .bg(palette::window_base(cx))
             .text_color(cx.theme().foreground)
             .child(self.titlebar(window, cx))
             .child(

@@ -17,6 +17,8 @@ pub(super) struct SharedColors {
 pub(super) struct Palette {
     pub canvas: u32,
     pub sidebar: u32,
+    /// Far end of the Mica base gradient; `sidebar` is its near end.
+    pub base_end: u32,
     pub panel: u32,
     pub raised: u32,
     pub line: u32,
@@ -76,6 +78,8 @@ pub(super) struct GlassMode {
     pub line_strong: GlassRgba,
     pub nav_selected: GlassRgba,
     pub track: GlassRgba,
+    /// Content layer over the Mica base (WinUI LayerFillColorDefault).
+    pub layer: GlassRgba,
     pub acrylic_canvas: GlassRgba,
     pub scrollbar_thumb: GlassRgba,
     pub scrollbar_active: GlassRgba,
@@ -118,19 +122,20 @@ impl ThemeTokens {
                 on_danger: 0xffffff,
             },
             light: Palette {
-                canvas: 0xf3f3f3,
-                sidebar: 0xf9f9f9,
-                panel: 0xfcfcfc,
+                canvas: 0xf6f7fa,
+                sidebar: 0xebeff6,
+                base_end: 0xf3f2f6,
+                panel: 0xfdfdfe,
                 raised: 0xffffff,
-                line: 0xe1e1e1,
-                line_strong: 0xd1d1d1,
+                line: 0xe3e5eb,
+                line_strong: 0xd1d5dc,
                 text: 0x1b1c22,
                 detail: 0x3e4250,
                 faint: 0x8e92a0,
                 checked: 0xffffff,
-                track: 0xedeeee,
-                nav_selected: 0xd6e6f3,
-                nav_selected_text: 0x003e6b,
+                track: 0xeceef3,
+                nav_selected: 0xdfe3eb,
+                nav_selected_text: 0x1b1c22,
                 teal: 0x0b8273,
                 error: 0xb4232c,
                 warning: 0x915400,
@@ -138,8 +143,8 @@ impl ThemeTokens {
                 info: 0x005fb8,
                 primary: 0x0067c0,
                 on_primary: 0xffffff,
-                hover: 0xf2f2f2,
-                popover: 0xfbfbfb,
+                hover: 0xf1f3f7,
+                popover: 0xfbfbfc,
                 switch: 0x8e92a0,
                 switch_thumb: 0xffffff,
                 chart_down: 0x0078d4,
@@ -148,30 +153,31 @@ impl ThemeTokens {
                 chart_eval: 0xb25c00,
             },
             dark: Palette {
-                canvas: 0x202020,
-                sidebar: 0x262626,
-                panel: 0x282828,
-                raised: 0x2d2d2d,
-                line: 0x303030,
-                line_strong: 0x3b3b3b,
+                canvas: 0x25272d,
+                sidebar: 0x1c1e24,
+                base_end: 0x211f26,
+                panel: 0x2b2d33,
+                raised: 0x31333a,
+                line: 0x35373e,
+                line_strong: 0x41444c,
                 text: 0xf1f2f6,
                 detail: 0xa9adbb,
                 faint: 0x6f7384,
-                checked: 0x3b3b3b,
-                track: 0x212121,
-                nav_selected: 0x2d3f48,
-                nav_selected_text: 0x9adcff,
+                checked: 0x393b43,
+                track: 0x212328,
+                nav_selected: 0x2b2d34,
+                nav_selected_text: 0xf1f2f6,
                 teal: 0x45c8b4,
-                error: 0xff6a5c,
+                error: 0xff7062,
                 warning: 0xf4b446,
                 success: 0x4fd18b,
                 info: 0x4cc2ff,
                 primary: 0x4cc2ff,
                 on_primary: 0x00213b,
-                hover: 0x323232,
-                popover: 0x282930,
+                hover: 0x31333a,
+                popover: 0x2c2e35,
                 switch: 0x6f7384,
-                switch_thumb: 0x202020,
+                switch_thumb: 0x1c1e24,
                 chart_down: 0x46cff4,
                 chart_up: 0x4fd18b,
                 chart_active: 0x9b8cff,
@@ -188,6 +194,7 @@ impl ThemeTokens {
                     line_strong: g(0, 0, 0, 0.16),
                     nav_selected: g(0, 0, 0, 0.06),
                     track: g(0, 0, 0, 0.06),
+                    layer: g(255, 255, 255, 0.50),
                     acrylic_canvas: g(248, 249, 252, 0.86),
                     scrollbar_thumb: g(0, 0, 0, 0.20),
                     scrollbar_active: g(0, 0, 0, 0.36),
@@ -202,6 +209,7 @@ impl ThemeTokens {
                     line_strong: g(255, 255, 255, 0.13),
                     nav_selected: g(255, 255, 255, 0.085),
                     track: g(0, 0, 0, 0.24),
+                    layer: g(58, 58, 58, 0.30),
                     acrylic_canvas: g(18, 20, 26, 0.36),
                     scrollbar_thumb: g(255, 255, 255, 0.20),
                     scrollbar_active: g(255, 255, 255, 0.34),
@@ -306,6 +314,7 @@ impl SharedColors {
 struct RawPalette {
     canvas: Option<String>,
     sidebar: Option<String>,
+    base_end: Option<String>,
     panel: Option<String>,
     raised: Option<String>,
     line: Option<String>,
@@ -338,6 +347,7 @@ impl Palette {
     fn apply(&mut self, r: RawPalette) {
         self.canvas = hex_color(r.canvas.as_deref(), self.canvas);
         self.sidebar = hex_color(r.sidebar.as_deref(), self.sidebar);
+        self.base_end = hex_color(r.base_end.as_deref(), self.base_end);
         self.panel = hex_color(r.panel.as_deref(), self.panel);
         self.raised = hex_color(r.raised.as_deref(), self.raised);
         self.line = hex_color(r.line.as_deref(), self.line);
@@ -384,6 +394,7 @@ struct RawGlassMode {
     line_strong: Option<(u8, u8, u8, f32)>,
     nav_selected: Option<(u8, u8, u8, f32)>,
     track: Option<(u8, u8, u8, f32)>,
+    layer: Option<(u8, u8, u8, f32)>,
     acrylic_canvas: Option<(u8, u8, u8, f32)>,
     scrollbar_thumb: Option<(u8, u8, u8, f32)>,
     scrollbar_active: Option<(u8, u8, u8, f32)>,
@@ -400,6 +411,7 @@ impl GlassMode {
         self.line_strong = glass_rgba(r.line_strong, self.line_strong);
         self.nav_selected = glass_rgba(r.nav_selected, self.nav_selected);
         self.track = glass_rgba(r.track, self.track);
+        self.layer = glass_rgba(r.layer, self.layer);
         self.acrylic_canvas = glass_rgba(r.acrylic_canvas, self.acrylic_canvas);
         self.scrollbar_thumb = glass_rgba(r.scrollbar_thumb, self.scrollbar_thumb);
         self.scrollbar_active = glass_rgba(r.scrollbar_active, self.scrollbar_active);

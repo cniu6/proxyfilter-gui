@@ -118,7 +118,7 @@ fn priority_preset(
     active: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Button {
-    let mut btn = Button::new(id).xsmall();
+    let mut btn = Button::new(id).small();
     if active {
         btn = btn.primary();
     } else {

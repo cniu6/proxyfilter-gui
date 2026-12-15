@@ -4,7 +4,7 @@
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::{rule_editor, rules as tr, rules::pickers as ptr};
 use crate::ui::app_icons;
-use crate::ui::components::hint;
+use crate::ui::components::{hint, search_input};
 use crate::ui::fields::fresh_id;
 use crate::ui::rule_draft::{split_terms, PlaceChoice, RuleSeed};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
@@ -13,7 +13,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     scroll::ScrollableElement,
     theme::ActiveTheme,
     v_flex, Disableable, Icon, IconName, Sizable, StyledExt,
@@ -370,11 +370,10 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .border_b_1()
         .border_color(theme.border)
         .child(
-            div().flex_1().min_w(px(220.)).child(
-                Input::new(&modal.search)
-                    .small()
-                    .aria_label(tr::search_process()),
-            ),
+            div()
+                .flex_1()
+                .min_w(px(220.))
+                .child(search_input(&modal.search, tr::search_process())),
         )
         .child(
             h_flex()

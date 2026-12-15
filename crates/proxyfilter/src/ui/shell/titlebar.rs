@@ -105,8 +105,6 @@ impl ProxyFilterApp {
             .flex_shrink_0()
             .items_center()
             .justify_between()
-            .border_b_1()
-            .border_color(theme.border.opacity(0.6))
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 GlobalState::suppress_text_selection(cx)
             })

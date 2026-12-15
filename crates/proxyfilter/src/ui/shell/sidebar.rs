@@ -78,9 +78,6 @@ impl ProxyFilterApp {
             .flex_shrink_0()
             .py_2()
             .gap_2()
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.sidebar_border)
             .on_prepaint(move |bounds, _, _| {
                 nav_bounds.borrow_mut().origin_y = bounds.top();
             })

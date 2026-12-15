@@ -250,13 +250,13 @@ fn hit_ratio_is_safe_for_zero_single_and_overflow() {
     // Empty ledger -> 0.
     let rows = build_rows(&rules, &[0, 1], &[], &HashMap::new(), &HashMap::new());
     assert_eq!(rows[0].hit_ratio, 0.0);
-    // Single row takes the whole bar.
+    // The busiest rule takes the whole bar; others scale against it.
     let mut hits = HashMap::new();
     hits.insert("a".to_owned(), 10);
     hits.insert("b".to_owned(), 30);
     let rows = build_rows(&rules, &[0, 1], &[], &hits, &HashMap::new());
-    assert!((rows[0].hit_ratio - 0.25).abs() < f32::EPSILON);
-    assert!((rows[1].hit_ratio - 0.75).abs() < f32::EPSILON);
+    assert!((rows[0].hit_ratio - 1.0 / 3.0).abs() < f32::EPSILON);
+    assert!((rows[1].hit_ratio - 1.0).abs() < f32::EPSILON);
     // Saturating arithmetic: huge counts cannot wrap into a negative ratio.
     let rows = build_rows(
         &rules,

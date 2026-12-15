@@ -6,7 +6,9 @@ use super::theme_tokens::{self, GlassMode, Palette};
 use super::tokens::{CARD_RADIUS, ROW_RADIUS};
 use gpui_kit::base::{ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme};
 use gpui_kit::component::theme::{ActiveTheme, Theme};
-use gpui_kit::{px, rgb, transparent_black, App, Hsla};
+use gpui_kit::{
+    linear_color_stop, linear_gradient, px, rgb, transparent_black, App, Background, Hsla,
+};
 use std::time::Duration;
 
 fn color(value: u32) -> Hsla {
@@ -39,15 +41,33 @@ pub(super) fn contrast_ratio(a: u32, b: u32) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Window shell root background: clear under Mica, tinted under Acrylic, solid otherwise.
-pub(super) fn window_canvas(cx: &App) -> Hsla {
+/// Mica base under the title bar, sidebar and status bar: clear under real Mica,
+/// tinted under Acrylic, and a soft two-stop wash in the solid fallback that stands
+/// in for Mica's blurred wallpaper tint.
+pub(super) fn window_base(cx: &App) -> Background {
     let dark = cx.theme().is_dark();
+    let (p, g) = palette_pair(dark);
     if appearance::acrylic_active() {
         // WinUI Acrylic needs a luminosity frost layer over DWM blur so dark text
         // in Light mode stays crisp even when dark content sits behind the window.
-        palette_pair(dark).1.acrylic_canvas.hsla()
+        g.acrylic_canvas.hsla().into()
     } else if appearance::backdrop_active() {
-        transparent_black()
+        transparent_black().into()
+    } else {
+        linear_gradient(
+            135.,
+            linear_color_stop(color(p.sidebar), 0.),
+            linear_color_stop(color(p.base_end), 1.),
+        )
+    }
+}
+
+/// Content layer that holds every page, one step lighter than the Mica base
+/// (WinUI LayerFillColorDefault). Translucent over a real backdrop.
+pub(super) fn content_layer(cx: &App) -> Hsla {
+    let (_, g) = palette_pair(cx.theme().is_dark());
+    if appearance::backdrop_active() {
+        g.layer.hsla()
     } else {
         cx.theme().background
     }
@@ -63,7 +83,7 @@ pub(super) fn nav_active_bg(cx: &App) -> Hsla {
     }
 }
 
-/// Active sidebar text color: crisp primary ink on glass, accent-tinted on solid fallback.
+/// Active sidebar text color: primary ink, as in the WinUI navigation pane.
 pub(super) fn nav_active_fg(cx: &App) -> Hsla {
     let dark = cx.theme().is_dark();
     if appearance::backdrop_active() {
@@ -424,7 +444,7 @@ mod tests {
             check_text(p.text, p.checked);
             check_text(p.text, p.popover);
             check_text(p.detail, p.popover);
-            for bg in [p.sidebar, p.canvas, p.panel, p.raised] {
+            for bg in [p.sidebar, p.base_end, p.canvas, p.panel, p.raised] {
                 check_text(p.text, bg);
                 check_text(p.detail, bg);
                 check_text(p.primary, bg);
@@ -442,6 +462,7 @@ mod tests {
             assert_ne!(p.canvas, p.panel);
             assert_ne!(p.panel, p.checked);
             assert_ne!(p.canvas, p.sidebar);
+            assert_ne!(p.sidebar, p.base_end);
             assert_ne!(p.line, p.line_strong);
         }
     }

@@ -2,8 +2,9 @@
 use super::super::FILTERS;
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
+use crate::ui::components::search_input;
 use crate::ui::{widgets::segmented, ProxyFilterApp};
-use gpui_kit::component::{h_flex, input::Input, v_flex, Sizable};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
@@ -48,13 +49,10 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .items_center()
         .gap_2()
         .flex_wrap()
-        .child(
-            v_flex().flex_1().min_w(px(200.)).child(
-                Input::new(&screen.search.entity())
-                    .small()
-                    .aria_label(rules_tr::search_rules()),
-            ),
-        )
+        .child(v_flex().flex_1().min_w(px(200.)).child(search_input(
+            &screen.search.entity(),
+            rules_tr::search_rules(),
+        )))
         .child(status)
         .child(proto_chips)
 }
