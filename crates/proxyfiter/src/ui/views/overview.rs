@@ -44,6 +44,7 @@ pub fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> impl Into
         .child(vitals(snap, app.compact, cx))
         .child(breakdown)
         .child(usage::rankings(app, cx))
+        .child(usage::topology(app, cx))
 }
 
 struct VitalSpec {
@@ -145,7 +146,11 @@ fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
         VitalSpec {
             title: tr::active(),
             value: snap.active_connections.to_string(),
-            sub: tr::session_total(snap.total_connections),
+            sub: tr::active_tcp_udp(
+                snap.active_tcp_connections,
+                snap.active_udp_connections,
+                snap.total_connections,
+            ),
             ceiling: if peak_active > 0 {
                 peak_active.to_string()
             } else {

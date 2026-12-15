@@ -14,6 +14,7 @@
   "blocked": "Block",
   "direct": "Direct",
   "proxy_node": "Proxy · {name}",
+  "proxy_group_badge": "Group · {name}",
   "preview_title": "Rule preview",
   "preview_hint": "Matches saved rules only. It does not count hits, resolve domains, forward traffic or run protection checks.",
   "process_path": "Process name or path",
@@ -55,5 +56,6 @@
   "reason_numeric_host": "This entry looks like an IP address but is not a valid IP, network, range or wildcard.",
   "latency_placeholder": "ms",
   "draft_name_seed": "Draft rule",
-  "reason_insert": "The insertion position is invalid. The rule was not saved."
+  "reason_insert": "The insertion position is invalid. The rule was not saved.",
+  "reason_priority": "Enter an integer priority (e.g. 500, 100, 0, -100)."
 }

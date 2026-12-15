@@ -50,6 +50,43 @@ crate::i18n::catalog! {
     online;
     unavailable;
     new_direct_rule;
+    add_group;
+    probe_all;
+    probe_all_started(count);
+    filter_all;
+    filter_groups;
+    filter_nodes;
+    summary_strip(nodes, healthy, groups, tx, rx);
+    traffic_line(tx, rx);
+    group_editor;
+    group_hint;
+    group_name;
+    group_notes;
+    strategy;
+    strat_manual;
+    strat_auto;
+    strat_failover;
+    strat_lb;
+    members;
+    selected_members_empty;
+    available_members;
+    set_active;
+    active_member(name);
+    fallback_direct;
+    fallback_hint;
+    max_latency;
+    tolerance_ms;
+    save_group;
+    group_saved;
+    group_deleted;
+    group_empty_err;
+    member_count(count);
+    latency_ms(ms);
+    resolved_direct;
+    resolved_none;
+    probe_group;
+    used_in_groups(names);
+    no_groups_or_nodes;
 }
 
 #[cfg(test)]

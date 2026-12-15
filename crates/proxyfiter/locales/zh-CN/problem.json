@@ -1,5 +1,6 @@
 {
   "node": "第 {n} 个节点：{reason}",
+  "group": "第 {n} 个代理组：{reason}",
   "rule": "第 {n} 条规则：{reason}",
   "binding": "第 {n} 项网卡绑定：{reason}",
   "default_action": "默认动作：{reason}",
@@ -39,6 +40,11 @@
   "missing_candidate": "自适应组引用的代理节点不存在",
   "duplicate_candidate": "自适应组的候选节点重复",
   "proxy_id": "代理节点的 ID 无效或重复",
+  "group_id": "代理组的 ID 无效、重复或与节点 ID 冲突",
+  "group_name": "代理组名称不能为空或包含控制字符",
+  "empty_group": "代理组至少需要包含一个成员节点",
+  "group_member": "代理组引用的成员不存在或存在循环引用",
+  "group_selection": "代理组当前选中的成员不在成员列表中",
   "rule_id": "规则的 ID 无效或重复",
   "port_digits": "端口需要数字",
   "port_range": "端口必须在 1 到 65535 之间",

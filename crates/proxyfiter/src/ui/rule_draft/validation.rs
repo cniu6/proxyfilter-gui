@@ -7,7 +7,8 @@ use super::hosts::{merge_hosts, split_hosts};
 use super::terms::{join_terms, split_terms, TermError};
 use crate::{i18n::rule_editor as tr, problem::Problem};
 use proxyfiter_core::{
-    rules::validate_rules, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
+    rules::{validate_routing, validate_rules},
+    ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
 };
 
 pub(super) use apply::{values_from_rule, Values};
@@ -15,6 +16,7 @@ pub(super) use apply::{values_from_rule, Values};
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(in crate::ui) enum Slot {
     Name,
+    Priority,
     Apps,
     Hosts,
     Ports,
@@ -84,9 +86,10 @@ impl Issue {
 pub(in crate::ui) fn action_at(
     value: &RuleAction,
     nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
     slot: Slot,
 ) -> Result<(), Issue> {
-    validate_rules(&[], nodes, value).map_err(|error| slot.policy_error(error))
+    validate_routing(&[], nodes, groups, value).map_err(|error| slot.policy_error(error))
 }
 
 pub(super) fn blank(id: String) -> RoutingRule {
@@ -108,6 +111,8 @@ pub(super) fn blank(id: String) -> RoutingRule {
         via_nic: None,
         udp_action: None,
         match_any_host: false,
+        notes: String::new(),
+        tags: Vec::new(),
         hit_count: 0,
     }
 }

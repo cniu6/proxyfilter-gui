@@ -1,0 +1,1123 @@
+//! Unified Config & Profile Manager Modal triggered directly from the Rules page.
+//! Standardizes on one future-proof extensible `.toml` storage format while importing
+//! external `.json`, `.yaml`, and `.ppx` files cleanly into canonical TOML for editing.
+use super::{
+    file_dialog,
+    model::{self, FormKind, ProfileRow, RowKind},
+    name_form, ops,
+};
+use crate::i18n::{common, profiles as tr};
+use crate::problem::Problem;
+use crate::ui::components::hint;
+use crate::ui::{palette, tokens, Confirm, ProxyFiterApp};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    input::{Editor, EditorState, InputEvent},
+    scroll::ScrollableElement,
+    theme::ActiveTheme,
+    v_flex, Disableable, Icon, IconName, Sizable, StyledExt,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use proxyfiter_core::config::MAX_PROFILE_BYTES;
+use proxyfiter_core::{
+    decode_profile_toml, encode_profile_toml, import_profile_from_str,
+    profiles::toml_error_location, ExportFormat, ProfileInfo, RoutingProfile,
+};
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::ui) enum ModalTarget {
+    LiveRouting,
+    SavedProfile { id: String, name: String },
+}
+
+#[derive(Debug, Clone)]
+pub(in crate::ui) enum TomlCheck {
+    Valid {
+        nodes: usize,
+        groups: usize,
+        rules: usize,
+        canonical: String,
+    },
+    Invalid(String),
+}
+
+pub(in crate::ui) struct ProfileModalState {
+    pub target: ModalTarget,
+    pub editor: Entity<EditorState>,
+    pub dirty: bool,
+    pub busy: bool,
+    pub check: TomlCheck,
+    _sub: Subscription,
+}
+
+impl ProfileModalState {
+    pub(in crate::ui) fn open(
+        app: &mut ProxyFiterApp,
+        window: &mut Window,
+        cx: &mut Context<ProxyFiterApp>,
+    ) {
+        let initial_target = if let Some(active_id) = app.core.active_profile() {
+            let title = app
+                .profiles_cache
+                .list()
+                .and_then(|list| list.iter().find(|p| p.id == active_id))
+                .map(|info| info.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| active_id.clone());
+            ModalTarget::SavedProfile {
+                id: active_id,
+                name: title,
+            }
+        } else {
+            ModalTarget::LiveRouting
+        };
+        let target_id = match &initial_target {
+            ModalTarget::LiveRouting => None,
+            ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
+        };
+        let raw = app.core.read_profile_toml(target_id).unwrap_or_default();
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx).language("toml");
+            state.set_value(raw.clone(), window, cx);
+            state
+        });
+        let sub = cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                if let Some(modal) = &mut this.profile_modal {
+                    modal.dirty = true;
+                    let text = modal.editor.read(cx).value().to_string();
+                    modal.check = check_toml(&text);
+                }
+                cx.notify();
+            }
+        });
+        let check = check_toml(&raw);
+        app.profile_modal = Some(Self {
+            target: initial_target,
+            editor,
+            dirty: false,
+            busy: false,
+            check,
+            _sub: sub,
+        });
+        ops::refresh(app, cx);
+    }
+
+    fn load_text(&mut self, target: ModalTarget, raw: String, window: &mut Window, cx: &mut App) {
+        self.target = target;
+        self.dirty = false;
+        self.check = check_toml(&raw);
+        self.editor
+            .update(cx, |ed, cx| ed.set_value(raw, window, cx));
+    }
+}
+
+fn check_toml(raw: &str) -> TomlCheck {
+    if raw.len() > MAX_PROFILE_BYTES {
+        return TomlCheck::Invalid(tr::file_too_large().to_owned());
+    }
+    if let Ok(parsed) = decode_profile_toml(raw) {
+        let canonical = encode_profile_toml(&parsed).unwrap_or_else(|_| raw.to_owned());
+        return TomlCheck::Valid {
+            nodes: parsed.proxies.len(),
+            groups: parsed.proxy_groups.len(),
+            rules: parsed.rules.len(),
+            canonical,
+        };
+    }
+    // Also accept canonical full AppConfig TOML cleanly and convert to RoutingProfile.
+    if let Ok(imported) = import_profile_from_str(raw, ExportFormat::Toml, "Config") {
+        let canonical = encode_profile_toml(&imported.profile).unwrap_or_else(|_| raw.to_owned());
+        return TomlCheck::Valid {
+            nodes: imported.profile.proxies.len(),
+            groups: imported.profile.proxy_groups.len(),
+            rules: imported.profile.rules.len(),
+            canonical,
+        };
+    }
+    if let Some((line, col)) = toml_error_location(raw) {
+        return TomlCheck::Invalid(tr::parse_error_at(line, col));
+    }
+    match decode_profile_toml(raw) {
+        Err(err) => TomlCheck::Invalid(Problem::from_error(&err).to_string()),
+        Ok(_) => unreachable!(),
+    }
+}
+
+fn detect_import_format(path: &Path, raw: &str) -> ExportFormat {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("json") => ExportFormat::Json,
+        Some("yaml" | "yml") => ExportFormat::ClashYaml,
+        Some("ppx") => ExportFormat::ProxifierPpx,
+        Some("toml") => ExportFormat::Toml,
+        _ => sniff_clipboard_format(raw),
+    }
+}
+
+fn sniff_clipboard_format(raw: &str) -> ExportFormat {
+    let trimmed = raw.trim_start();
+    if trimmed.starts_with('{') {
+        ExportFormat::Json
+    } else if trimmed.starts_with('<') && trimmed.contains("ProxifierProfile") {
+        ExportFormat::ProxifierPpx
+    } else if trimmed.contains("rules:") && !trimmed.contains("[[rules]]") {
+        ExportFormat::ClashYaml
+    } else {
+        ExportFormat::Toml
+    }
+}
+
+fn import_any_to_toml(
+    raw: &str,
+    fmt_hint: Option<ExportFormat>,
+    name_hint: &str,
+) -> anyhow::Result<String> {
+    if fmt_hint.is_none_or(|f| f == ExportFormat::Toml) {
+        if let Ok(p) = decode_profile_toml(raw) {
+            return encode_profile_toml(&p);
+        }
+    }
+    let fmt = fmt_hint.unwrap_or_else(|| sniff_clipboard_format(raw));
+    let imported = import_profile_from_str(raw, fmt, name_hint)?;
+    encode_profile_toml(&imported.profile)
+}
+
+pub(crate) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Option<Stateful<Div>> {
+    let modal = app.profile_modal.as_ref()?;
+    let theme = cx.theme().clone();
+    let list: Vec<ProfileInfo> = app
+        .profiles_cache
+        .list()
+        .map(<[ProfileInfo]>::to_vec)
+        .unwrap_or_default();
+    let active = app.profiles_cache.active();
+    let rows = model::rows(&list, active);
+
+    let header = h_flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2p5()
+                .child(
+                    Icon::new(AssetIcon::Layers)
+                        .with_size(px(18.))
+                        .text_color(theme.primary),
+                )
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(tokens::BODY)
+                                        .font_semibold()
+                                        .child(tr::modal_title()),
+                                )
+                                .child(badge_pill(tr::schema_badge(), theme.link, theme.is_dark())),
+                        )
+                        .child(hint(tr::modal_subtitle(), cx)),
+                ),
+        )
+        .child(
+            Button::new("profile-modal-close")
+                .small()
+                .ghost()
+                .icon(IconName::Close)
+                .label(tr::close_modal())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.profile_modal = None;
+                    this.profile_form = None;
+                    this.confirm = None;
+                    cx.notify();
+                })),
+        );
+
+    let left_pane = render_left_pane(app, modal, &rows, cx);
+    let right_pane = render_right_pane(app, modal, cx);
+
+    let dialog = v_flex()
+        .id("profile-manager-dialog")
+        .w(px(980.))
+        .max_w_full()
+        .h(px(640.))
+        .max_h_full()
+        .rounded(tokens::CARD_RADIUS)
+        .bg(theme.popover)
+        .border_1()
+        .border_color(theme.border)
+        .shadow_lg()
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(left_pane)
+                .child(right_pane),
+        );
+
+    Some(
+        div()
+            .id("profile-manager-backdrop")
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .p_6()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0., 0., 0., 0.52))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.profile_modal = None;
+                    this.profile_form = None;
+                    this.confirm = None;
+                    cx.notify();
+                }),
+            )
+            .child(dialog),
+    )
+}
+
+fn badge_pill(text: impl Into<SharedString>, color: Hsla, dark: bool) -> Div {
+    div()
+        .flex_shrink_0()
+        .px_2()
+        .py_0p5()
+        .rounded(px(4.))
+        .bg(palette::status_tint(color, dark))
+        .text_color(color)
+        .text_size(px(11.))
+        .font_medium()
+        .child(text.into())
+}
+
+fn render_left_pane(
+    app: &ProxyFiterApp,
+    modal: &ProfileModalState,
+    rows: &[ProfileRow],
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    let theme = cx.theme();
+    let is_live = modal.target == ModalTarget::LiveRouting;
+    let unarchived = app.profiles_cache.list().is_some() && app.profiles_cache.active().is_none();
+
+    let top_actions = h_flex()
+        .gap_1()
+        .flex_wrap()
+        .child(
+            Button::new("modal-new-blank")
+                .small()
+                .outline()
+                .icon(IconName::Plus)
+                .label(tr::new_blank())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    ops::open_form(this, FormKind::NewBlank, "", window, cx);
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("modal-save-current")
+                .small()
+                .outline()
+                .label(tr::save_as())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    ops::open_form(this, FormKind::SaveCurrent, "", window, cx);
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("modal-refresh-list")
+                .small()
+                .ghost()
+                .icon(AssetIcon::RefreshCw)
+                .tooltip(tr::refresh())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    ops::refresh(this, cx);
+                    cx.notify();
+                })),
+        );
+
+    let live_card = div()
+        .id("modal-target-live")
+        .p_2p5()
+        .rounded(tokens::SUBCARD_RADIUS)
+        .border_1()
+        .border_color(if is_live { theme.primary } else { theme.border })
+        .bg(if is_live {
+            theme.primary.opacity(0.08)
+        } else {
+            theme.secondary
+        })
+        .cursor_pointer()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                if let Ok(raw) = this.core.read_profile_toml(None) {
+                    if let Some(modal) = &mut this.profile_modal {
+                        modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
+                    }
+                }
+                cx.notify();
+            }),
+        )
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .child(div().text_sm().font_semibold().child(tr::live_config()))
+                        .when(unarchived, |line| {
+                            line.child(badge_pill(
+                                tr::unarchived_name(),
+                                theme.warning,
+                                theme.is_dark(),
+                            ))
+                        }),
+                )
+                .child(hint(tr::live_hint(), cx)),
+        );
+
+    v_flex()
+        .w(px(320.))
+        .h_full()
+        .flex_shrink_0()
+        .border_r_1()
+        .border_color(theme.border)
+        .p_3()
+        .gap_2()
+        .child(top_actions)
+        .when(
+            matches!(
+                app.profile_form.as_ref().map(|f| &f.kind),
+                Some(FormKind::NewBlank | FormKind::SaveCurrent)
+            ),
+            |col| col.children(name_form(app, cx)),
+        )
+        .child(live_card)
+        .child(
+            v_flex()
+                .id("modal-profiles-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .gap_1p5()
+                .when(rows.is_empty(), |col| {
+                    col.child(hint(tr::empty_library(), cx))
+                })
+                .children(
+                    rows.iter()
+                        .enumerate()
+                        .map(|(i, row)| profile_list_row(app, modal, row, i, cx)),
+                ),
+        )
+}
+
+fn profile_list_row(
+    app: &ProxyFiterApp,
+    modal: &ProfileModalState,
+    row: &ProfileRow,
+    index: usize,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    if row.kind == RowKind::Overflow {
+        return hint(row.error.clone().unwrap_or_else(|| row.title.clone()), cx);
+    }
+    let theme = cx.theme();
+    let selected = matches!(
+        &modal.target,
+        ModalTarget::SavedProfile { id, .. } if id == &row.id
+    );
+    let corrupt = row.kind == RowKind::Corrupt;
+    let id = row.id.clone();
+    let title = row.title.clone();
+    let confirming = matches!(
+        &app.confirm,
+        Some(Confirm::DeleteProfile(target)) if target == &row.id
+    );
+    let editing_name = matches!(
+        app.profile_form.as_ref().map(|f| &f.kind),
+        Some(FormKind::Rename(target) | FormKind::Copy(target)) if target == &row.id
+    );
+
+    let mut card = v_flex()
+        .p_2()
+        .rounded(tokens::ROW_RADIUS)
+        .border_1()
+        .border_color(if selected {
+            theme.primary
+        } else {
+            theme.border
+        })
+        .bg(if selected {
+            theme.primary.opacity(0.08)
+        } else {
+            theme.secondary
+        })
+        .gap_1();
+
+    card = card.child(
+        div()
+            .id(("modal-prof-pick", index))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener({
+                    let id = id.clone();
+                    let title = title.clone();
+                    move |this, _, window, cx| {
+                        if corrupt {
+                            return;
+                        }
+                        match this.core.read_profile_toml(Some(&id)) {
+                            Ok(raw) => {
+                                if let Some(m) = &mut this.profile_modal {
+                                    m.load_text(
+                                        ModalTarget::SavedProfile {
+                                            id: id.clone(),
+                                            name: title.clone(),
+                                        },
+                                        raw,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                            Err(err) => this.problem(&err),
+                        }
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_medium()
+                                    .child(title.clone()),
+                            )
+                            .when(row.is_active, |r| {
+                                r.child(badge_pill(
+                                    tr::current_badge(),
+                                    theme.success,
+                                    theme.is_dark(),
+                                ))
+                            }),
+                    )
+                    .when_some(row.summary.clone(), |col, s| col.child(hint(s, cx)))
+                    .when_some(row.modified.clone(), |col, m| {
+                        col.child(hint(tr::modified(m), cx))
+                    })
+                    .when(corrupt, |col| {
+                        col.child(
+                            hint(
+                                row.error
+                                    .clone()
+                                    .unwrap_or_else(|| tr::corrupt_fallback().to_owned()),
+                                cx,
+                            )
+                            .text_color(theme.warning),
+                        )
+                    }),
+            ),
+    );
+
+    let mut ops_row = h_flex().gap_1().flex_wrap().items_center();
+    if !corrupt {
+        ops_row = ops_row
+            .when(!row.is_active, |r| {
+                let id = id.clone();
+                r.child(
+                    Button::new(("modal-switch", index))
+                        .xsmall()
+                        .primary()
+                        .label(tr::switch())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            ops::switch_profile(this, &id, window, cx);
+                        })),
+                )
+            })
+            .child({
+                let id = id.clone();
+                let title = title.clone();
+                Button::new(("modal-rename", index))
+                    .xsmall()
+                    .outline()
+                    .label(tr::rename())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        ops::open_form(
+                            this,
+                            FormKind::Rename(id.clone()),
+                            title.clone(),
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    }))
+            })
+            .child({
+                let id = id.clone();
+                let title = title.clone();
+                Button::new(("modal-copy", index))
+                    .xsmall()
+                    .outline()
+                    .label(tr::copy())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let (taken, _) =
+                            model::taken_names(this.profiles_cache.list().unwrap_or(&[]), None);
+                        let def = model::copy_default(&title, &taken);
+                        ops::open_form(this, FormKind::Copy(id.clone()), def, window, cx);
+                        cx.notify();
+                    }))
+            });
+    }
+    if confirming {
+        let id = id.clone();
+        ops_row = ops_row
+            .child(
+                Button::new(("modal-del-yes", index))
+                    .xsmall()
+                    .danger()
+                    .label(tr::confirm_delete())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let clear_target = matches!(
+                            this.profile_modal.as_ref().map(|m| &m.target),
+                            Some(ModalTarget::SavedProfile { id: cur, .. }) if cur == &id
+                        );
+                        ops::delete_profile(this, &id, window, cx);
+                        if clear_target {
+                            if let Ok(raw) = this.core.read_profile_toml(None) {
+                                if let Some(m) = &mut this.profile_modal {
+                                    m.load_text(ModalTarget::LiveRouting, raw, window, cx);
+                                }
+                            }
+                        }
+                    })),
+            )
+            .child(
+                Button::new(("modal-del-no", index))
+                    .xsmall()
+                    .ghost()
+                    .label(common::cancel())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm = None;
+                        cx.notify();
+                    })),
+            );
+    } else if !row.is_active {
+        let id = id.clone();
+        ops_row = ops_row.child(
+            Button::new(("modal-del", index))
+                .xsmall()
+                .ghost()
+                .icon(AssetIcon::Trash)
+                .tooltip(common::delete())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.confirm = Some(Confirm::DeleteProfile(id.clone()));
+                    cx.notify();
+                })),
+        );
+    }
+
+    card = card.child(ops_row);
+    if editing_name {
+        card = card.children(name_form(app, cx));
+    }
+    card
+}
+
+fn render_right_pane(
+    app: &ProxyFiterApp,
+    modal: &ProfileModalState,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    let theme = cx.theme().clone();
+    let target_title = match &modal.target {
+        ModalTarget::LiveRouting => tr::live_config().to_owned(),
+        ModalTarget::SavedProfile { name, .. } => name.clone(),
+    };
+    let is_saved = matches!(modal.target, ModalTarget::SavedProfile { .. });
+    let valid = matches!(modal.check, TomlCheck::Valid { .. });
+
+    let tools =
+        h_flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_sm().font_semibold().child(target_title))
+                    .when(modal.dirty, |row| {
+                        row.child(badge_pill(
+                            tr::unsaved_changes(),
+                            theme.warning,
+                            theme.is_dark(),
+                        ))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        Button::new("modal-open-file")
+                            .small()
+                            .outline()
+                            .icon(IconName::FolderOpen)
+                            .label(tr::open_file())
+                            .disabled(modal.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                open_file_into_editor(this, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("modal-paste-import")
+                            .small()
+                            .outline()
+                            .label(tr::paste_clipboard())
+                            .disabled(modal.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let Some(raw) = cx
+                                    .read_from_clipboard()
+                                    .and_then(|c| c.text())
+                                    .filter(|s| !s.trim().is_empty())
+                                else {
+                                    this.error(tr::empty_clipboard());
+                                    cx.notify();
+                                    return;
+                                };
+                                match import_any_to_toml(&raw, None, "Clipboard") {
+                                    Ok(toml_text) => {
+                                        if let Some(m) = &mut this.profile_modal {
+                                            m.editor.update(cx, |ed, cx| {
+                                                ed.replace_all(toml_text.clone(), window, cx)
+                                            });
+                                            m.dirty = true;
+                                            m.check = check_toml(&toml_text);
+                                        }
+                                        this.message(tr::ready());
+                                    }
+                                    Err(err) => this.problem(&err),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("modal-export-file")
+                            .small()
+                            .outline()
+                            .label(tr::save_file())
+                            .disabled(modal.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                save_editor_to_file(this, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("modal-copy-toml")
+                            .small()
+                            .outline()
+                            .icon(IconName::Copy)
+                            .label(tr::copy())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(m) = &this.profile_modal {
+                                    let raw = m.editor.read(cx).value().to_string();
+                                    this.copy_text(Ok(raw), tr::copied(), cx);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("modal-format-toml")
+                            .small()
+                            .outline()
+                            .label(tr::format_toml())
+                            .disabled(!valid)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Some(m) = &mut this.profile_modal {
+                                    if let TomlCheck::Valid { canonical, .. } = &m.check {
+                                        let text = canonical.clone();
+                                        m.editor
+                                            .update(cx, |ed, cx| ed.replace_all(text, window, cx));
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("modal-reload-toml")
+                            .small()
+                            .ghost()
+                            .icon(AssetIcon::RefreshCw)
+                            .label(tr::reload_toml())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let target = this.profile_modal.as_ref().map(|m| m.target.clone());
+                                if let Some(t) = target {
+                                    let id_opt = match &t {
+                                        ModalTarget::LiveRouting => None,
+                                        ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
+                                    };
+                                    match this.core.read_profile_toml(id_opt) {
+                                        Ok(raw) => {
+                                            if let Some(m) = &mut this.profile_modal {
+                                                m.load_text(t, raw, window, cx);
+                                            }
+                                        }
+                                        Err(err) => this.problem(&err),
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+
+    let status_line = match &modal.check {
+        TomlCheck::Valid {
+            nodes,
+            groups,
+            rules,
+            ..
+        } => h_flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(theme.success)
+            .child(Icon::new(IconName::Check).with_size(px(14.)))
+            .child(tr::valid_check(*nodes, *groups, *rules)),
+        TomlCheck::Invalid(msg) => h_flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(theme.danger)
+            .child(Icon::new(IconName::CircleAlert).with_size(px(14.)))
+            .child(div().flex_1().min_w_0().truncate().child(msg.clone())),
+    };
+
+    let footer = h_flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .flex_wrap()
+        .child(hint(tr::ext_convert_hint(), cx))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("modal-create-from-toml")
+                        .small()
+                        .outline()
+                        .label(tr::save_as_new())
+                        .disabled(!valid || modal.busy || app.profiles_pending)
+                        .on_click(cx.listener(|this, _, _, cx| create_new_from_editor(this, cx))),
+                )
+                .when(is_saved, |row| {
+                    row.child(
+                        Button::new("modal-save-file-profile")
+                            .small()
+                            .outline()
+                            .label(tr::save_to_profile())
+                            .disabled(!valid || modal.busy || app.profiles_pending)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| save_editor_to_profile(this, cx)),
+                            ),
+                    )
+                })
+                .child(
+                    Button::new("modal-apply-live")
+                        .small()
+                        .primary()
+                        .label(tr::apply_live())
+                        .disabled(!valid || modal.busy || app.profiles_pending)
+                        .on_click(cx.listener(|this, _, _, cx| apply_editor_live(this, cx))),
+                ),
+        );
+
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .p_3()
+        .gap_2()
+        .child(tools)
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(260.))
+                .w_full()
+                .child(Editor::new(&modal.editor).h(relative(1.)).w_full().small()),
+        )
+        .child(
+            div()
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(6.))
+                .bg(theme.secondary)
+                .border_1()
+                .border_color(theme.border)
+                .child(status_line),
+        )
+        .child(footer)
+}
+
+fn open_file_into_editor(
+    app: &mut ProxyFiterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFiterApp>,
+) {
+    let Some(m) = &mut app.profile_modal else {
+        return;
+    };
+    if m.busy {
+        return;
+    }
+    m.busy = true;
+    let task = cx.background_executor().spawn(async {
+        let Some(path) = file_dialog::pick_open_file() else {
+            return Ok(None);
+        };
+        let meta = std::fs::metadata(&path)?;
+        if meta.len() as usize > MAX_PROFILE_BYTES {
+            anyhow::bail!("{}", tr::file_too_large());
+        }
+        let raw = std::fs::read_to_string(&path)?;
+        let fmt = detect_import_format(&path, &raw);
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Imported");
+        let canonical = import_any_to_toml(&raw, Some(fmt), stem)?;
+        Ok(Some((path.display().to_string(), canonical)))
+    });
+    cx.spawn_in(window, async move |weak, cx| {
+        let res = task.await;
+        let _ = weak.update_in(cx, |app, window, cx| {
+            if let Some(m) = &mut app.profile_modal {
+                m.busy = false;
+            }
+            match res {
+                Ok(Some((path_text, toml_text))) => {
+                    if let Some(m) = &mut app.profile_modal {
+                        m.editor
+                            .update(cx, |ed, cx| ed.replace_all(toml_text.clone(), window, cx));
+                        m.dirty = true;
+                        m.check = check_toml(&toml_text);
+                    }
+                    app.message(tr::imported_file(path_text));
+                }
+                Ok(None) => {}
+                Err(err) => app.problem(&err),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+fn save_editor_to_file(
+    app: &mut ProxyFiterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFiterApp>,
+) {
+    let Some(m) = &mut app.profile_modal else {
+        return;
+    };
+    if m.busy {
+        return;
+    }
+    let raw = m.editor.read(cx).value().to_string();
+    let content = match &m.check {
+        TomlCheck::Valid { canonical, .. } => canonical.clone(),
+        TomlCheck::Invalid(_) => raw,
+    };
+    let default_name = match &m.target {
+        ModalTarget::LiveRouting => "proxyfiter-routing.toml".to_owned(),
+        ModalTarget::SavedProfile { id, .. } => format!("{id}.toml"),
+    };
+    let exports_dir = app.core.data_dir.join("exports");
+    m.busy = true;
+    let task = cx.background_executor().spawn(async move {
+        let path = file_dialog::pick_save_toml_file(&default_name).unwrap_or_else(|| {
+            let _ = std::fs::create_dir_all(&exports_dir);
+            exports_dir.join(&default_name)
+        });
+        std::fs::write(&path, content.as_bytes())?;
+        Ok::<String, anyhow::Error>(path.display().to_string())
+    });
+    cx.spawn_in(window, async move |weak, cx| {
+        let res = task.await;
+        let _ = weak.update_in(cx, |app, _window, cx| {
+            if let Some(m) = &mut app.profile_modal {
+                m.busy = false;
+            }
+            match res {
+                Ok(path) => app.message(tr::exported_file(path)),
+                Err(err) => app.problem(&err),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+fn save_editor_to_profile(app: &mut ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) {
+    let Some(m) = &mut app.profile_modal else {
+        return;
+    };
+    let ModalTarget::SavedProfile { id, .. } = &m.target else {
+        return;
+    };
+    let id = id.clone();
+    let raw = m.editor.read(cx).value().to_string();
+    m.busy = true;
+    let core = app.core.clone();
+    let task = cx
+        .background_executor()
+        .spawn(async move { core.save_profile_toml(&id, &raw) });
+    cx.spawn(async move |weak, cx| {
+        let res: anyhow::Result<RoutingProfile> = task.await;
+        let _ = weak.update(cx, |app, cx| {
+            if let Some(m) = &mut app.profile_modal {
+                m.busy = false;
+                if res.is_ok() {
+                    m.dirty = false;
+                }
+            }
+            match res {
+                Ok(profile) => {
+                    ops::refresh(app, cx);
+                    if let Some(m) = &mut app.profile_modal {
+                        if let ModalTarget::SavedProfile { name, .. } = &mut m.target {
+                            *name = profile.name.clone();
+                        }
+                    }
+                    app.message(tr::saved_profile_file(profile.name));
+                }
+                Err(err) => app.problem(&err),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+fn create_new_from_editor(app: &mut ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) {
+    let Some(m) = &mut app.profile_modal else {
+        return;
+    };
+    let raw = m.editor.read(cx).value().to_string();
+    m.busy = true;
+    let core = app.core.clone();
+    let stamp = chrono::Local::now().format("%m%d-%H%M").to_string();
+    let fallback = format!("Profile-{stamp}");
+    let task = cx
+        .background_executor()
+        .spawn(async move { core.create_profile_from_toml(&raw, &fallback) });
+    cx.spawn(async move |weak, cx| {
+        let res = task.await;
+        let _ = weak.update(cx, |app, cx| {
+            if let Some(m) = &mut app.profile_modal {
+                m.busy = false;
+            }
+            match res {
+                Ok((new_id, profile)) => {
+                    ops::refresh(app, cx);
+                    if let Some(m) = &mut app.profile_modal {
+                        m.target = ModalTarget::SavedProfile {
+                            id: new_id,
+                            name: profile.name.clone(),
+                        };
+                        m.dirty = false;
+                    }
+                    app.message(tr::imported_as(profile.name));
+                }
+                Err(err) => app.problem(&err),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+fn apply_editor_live(app: &mut ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) {
+    let Some(m) = &mut app.profile_modal else {
+        return;
+    };
+    let raw = m.editor.read(cx).value().to_string();
+    m.busy = true;
+    let core = app.core.clone();
+    let task = cx
+        .background_executor()
+        .spawn(async move { core.apply_profile_toml(&raw) });
+    cx.spawn(async move |weak, cx| {
+        let res = task.await;
+        let _ = weak.update(cx, |app, cx| {
+            if let Some(m) = &mut app.profile_modal {
+                m.busy = false;
+                if res.is_ok() {
+                    m.dirty = false;
+                }
+            }
+            match res {
+                Ok(_) => {
+                    app.rule_screen.reset_after_profile_switch();
+                    app.rule_page = 0;
+                    app.node_page = 0;
+                    app.confirm = None;
+                    app.tester.result = None;
+                    ops::refresh(app, cx);
+                    app.message(tr::applied_live_toml());
+                }
+                Err(err) => app.problem(&err),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}

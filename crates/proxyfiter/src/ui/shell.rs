@@ -29,11 +29,9 @@ pub(super) enum NavTab {
     Connections = 1,
     Rules = 2,
     Proxies = 3,
-    NicBinding = 4,
-    Engines = 5,
-    Protection = 6,
-    Profiles = 7,
-    Settings = 8,
+    Engines = 4,
+    Protection = 5,
+    Settings = 6,
 }
 
 impl NavTab {
@@ -43,10 +41,8 @@ impl NavTab {
             Self::Connections => (tr::connections(), AssetIcon::Activity),
             Self::Rules => (tr::rules(), AssetIcon::Split),
             Self::Proxies => (tr::proxies(), AssetIcon::Globe),
-            Self::NicBinding => (tr::adapters(), AssetIcon::EthernetPort),
             Self::Engines => (tr::engines(), AssetIcon::Radio),
             Self::Protection => (tr::protection(), AssetIcon::ShieldCheck),
-            Self::Profiles => (tr::profiles(), AssetIcon::Layers),
             Self::Settings => (tr::settings(), AssetIcon::Settings),
         }
     }
@@ -57,16 +53,14 @@ impl NavTab {
             Self::Connections => views::connections::render(app, cx).into_any_element(),
             Self::Rules => views::rules::render(app, cx).into_any_element(),
             Self::Proxies => views::proxies::render(app, cx).into_any_element(),
-            Self::NicBinding => views::nic_binding::render(app, cx).into_any_element(),
             Self::Engines => views::engines::render(app, cx).into_any_element(),
             Self::Protection => views::protection::render(app, cx).into_any_element(),
-            Self::Profiles => views::profiles::render(app, cx).into_any_element(),
             Self::Settings => views::settings::render(app, cx).into_any_element(),
         }
     }
 }
 
-fn action_label(action: &RuleAction) -> &'static str {
+pub(super) fn action_label(action: &RuleAction) -> &'static str {
     match action {
         RuleAction::Direct => common::direct(),
         RuleAction::Block => common::block(),
@@ -230,6 +224,12 @@ impl Render for ProxyFiterApp {
         // so toggling theme inside Welcome never resets its enter transition.
         if !self.onboarded {
             root = root.child(self.welcome(cx));
+        }
+        if let Some(modal) = views::profiles::modal::render(self, cx) {
+            root = root.child(modal);
+        }
+        if let Some(modal) = views::rules::proc_modal::render(self, cx) {
+            root = root.child(modal);
         }
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple::ripple_view(ripple));

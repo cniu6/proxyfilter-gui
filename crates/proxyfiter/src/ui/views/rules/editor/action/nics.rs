@@ -8,10 +8,7 @@ use crate::ui::{
     widgets::segmented::segmented, ProxyFiterApp,
 };
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex,
-    theme::ActiveTheme,
-    v_flex, Disableable, Sizable,
+    button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -94,11 +91,11 @@ fn nic_row(
         .w_full()
         .small()
         .child(inner);
-    button = if selected {
-        button.primary()
-    } else {
-        button.outline()
-    };
+    button = button.outline();
+    if selected {
+        let primary = cx.theme().primary;
+        button = button.bg(primary.opacity(0.16)).border_color(primary);
+    }
     if !nic.is_up {
         return button.disabled(true);
     }

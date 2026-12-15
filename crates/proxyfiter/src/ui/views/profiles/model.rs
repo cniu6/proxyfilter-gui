@@ -129,7 +129,8 @@ pub(in crate::ui) enum FormKind {
     Copy(String),
 }
 
-/// Row export picker state: which profile id is expanding its format row.
+#[cfg(test)]
+#[allow(dead_code)]
 #[derive(Debug)]
 pub(in crate::ui) struct ProfileExport {
     pub id: String,

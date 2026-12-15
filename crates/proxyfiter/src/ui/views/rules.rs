@@ -11,7 +11,7 @@ mod nav_state;
 mod picker;
 mod pickers;
 mod preview;
-mod proc_editor;
+pub(in crate::ui) mod proc_modal;
 mod processes;
 mod rows;
 mod screen;
@@ -26,13 +26,20 @@ pub(in crate::ui) use style::RuleStyle;
 
 use crate::i18n::rules as tr;
 use crate::ui::{
-    components::{card, section_header},
-    fields, NavTab, ProxyFiterApp, RuleFilter,
+    components::{card, hint, section_header},
+    fields, palette, NavTab, ProxyFiterApp, RuleFilter,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    tag::Tag,
+    theme::ActiveTheme,
+    v_flex, Icon, IconName, Sizable, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::evaluation_order;
+use proxyfiter_core::{evaluation_order, RuleAction, TransportProtocol};
 
 pub(super) type FilterLabel = fn() -> &'static str;
 
@@ -168,7 +175,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
                 .child(form.min_w_0().flex_1())
         };
     }
-    let all = {
+    let (total_rules, default_action, all) = {
         let cfg = app.core.config.read();
         let hits = app.core.rule_engine.hit_snapshot();
         let search = app.rule_screen.search.text(cx);
@@ -177,14 +184,19 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
             .as_deref()
             .map(rows::nic_names)
             .unwrap_or_default();
-        filter::visible_rows(
-            &cfg.rules,
-            &cfg.proxies,
-            app.rule_filter,
-            app.rule_screen.proto,
-            &search,
-            &hits,
-            &nics,
+        (
+            cfg.rules.len(),
+            cfg.default_action.clone(),
+            filter::visible_rows_with_groups(
+                &cfg.rules,
+                &cfg.proxies,
+                &cfg.proxy_groups,
+                app.rule_filter,
+                app.rule_screen.proto,
+                &search,
+                &hits,
+                &nics,
+            ),
         )
     };
     let total = all.len();
@@ -196,18 +208,40 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .take(page_size)
         .cloned()
         .collect();
-    let mut view = v_flex()
-        .gap_3()
-        .child(bar::render(app, cx))
-        .child(toolbar::render(app, &all, index, cx));
+    let mut view = v_flex().gap_3().child(bar::render(app, cx));
+    if total_rules == 0 {
+        if app.rule_screen.preview {
+            view = view.child(preview::render(app, cx));
+        }
+        view = view.child(empty_hero(app, &default_action, cx));
+        return view.when(app.rule.is_none(), |view| {
+            view.children(
+                pickers::conn_view::panel(app, false, cx).map(|panel| card(cx).child(panel)),
+            )
+        });
+    }
+    view = view.child(toolbar::render(app, &all, index, cx));
     if app.rule_screen.preview {
         view = view.child(preview::render(app, cx));
     }
     if page_rows.is_empty() {
+        let reset = Button::new("reset-rule-filters")
+            .small()
+            .outline()
+            .icon(AssetIcon::RefreshCw)
+            .label(tr::empty_hero_clear_filter())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.rule_filter = RuleFilter::All;
+                this.rule_screen.proto = TransportProtocol::Any;
+                this.rule_screen.search.set_text("", window, cx);
+                this.rule_page = 0;
+                cx.notify();
+            }))
+            .into_any_element();
         view = view.child(card(cx).child(section_header(
             tr::no_matches_title(),
             tr::no_matches_hint(),
-            None,
+            Some(reset),
             cx,
         )));
     } else {
@@ -215,7 +249,90 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
     }
     view = view.child(detail::render(app, &all, cx));
     view.when(app.rule.is_none(), |view| {
-        view.child(processes::render(app, cx))
-            .children(pickers::conn_view::panel(app, false, cx).map(|panel| card(cx).child(panel)))
+        view.children(pickers::conn_view::panel(app, false, cx).map(|panel| card(cx).child(panel)))
     })
+}
+
+fn empty_hero(
+    app: &ProxyFiterApp,
+    default_action: &RuleAction,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
+    let theme = cx.theme();
+    let fallback = crate::ui::shell::action_label(default_action);
+    card(cx)
+        .py_6()
+        .px_5()
+        .items_center()
+        .gap_3()
+        .child(
+            h_flex()
+                .size_11()
+                .rounded_full()
+                .bg(palette::status_tint(theme.primary, theme.is_dark()))
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(AssetIcon::Split)
+                        .with_size(px(20.))
+                        .text_color(theme.primary),
+                ),
+        )
+        .child(
+            v_flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(tr::empty_hero_title()),
+                )
+                .child(
+                    div()
+                        .max_w(px(540.))
+                        .child(hint(tr::empty_hero_subtitle(), cx)),
+                ),
+        )
+        .child(
+            Tag::secondary()
+                .small()
+                .child(tr::empty_hero_fallback(fallback)),
+        )
+        .child(
+            h_flex()
+                .flex_wrap()
+                .justify_center()
+                .items_center()
+                .gap_2()
+                .pt_1()
+                .child(
+                    Button::new("empty-new-rule")
+                        .small()
+                        .primary()
+                        .icon(IconName::Plus)
+                        .label(tr::empty_hero_new())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.begin_rule(None, String::new(), RuleAction::Direct, window, cx)
+                        })),
+                )
+                .child(processes::read_button_for(
+                    app,
+                    proc_modal::ProcModalTarget::QuickCreate,
+                    cx,
+                ))
+                .child(
+                    Button::new("empty-open-profiles")
+                        .small()
+                        .outline()
+                        .icon(AssetIcon::SlidersHorizontal)
+                        .label(tr::empty_hero_import())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_profile_modal(window, cx);
+                            cx.notify();
+                        })),
+                )
+                .child(toolbar::template::menu(app, cx)),
+        )
 }

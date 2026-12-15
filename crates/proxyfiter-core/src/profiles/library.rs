@@ -327,6 +327,60 @@ impl ProfileLibrary {
         }
         Err(anyhow!("无法生成不重复的档案 ID"))
     }
+
+    /// Read canonical TOML text of a stored profile (for the in-app TOML editor).
+    pub fn read_raw_toml(&self, id: &str) -> Result<String> {
+        ensure!(valid_profile_id(id), "档案 ID 无效");
+        let _guard = ACCESS.lock();
+        let bytes = read_file(&self.path(id))?.ok_or_else(|| anyhow!("档案不存在"))?;
+        let profile = decode_profile(&bytes)?;
+        encode_profile(&profile)
+    }
+
+    /// Validate raw TOML text and overwrite an existing profile (keeping `.bak` safety).
+    pub fn save_raw_toml(&self, id: &str, raw: &str) -> Result<RoutingProfile> {
+        let mut parsed = decode_profile_toml(raw)?;
+        parsed.profile_version = PROFILE_VERSION;
+        self.save(id, &parsed)?;
+        Ok(parsed)
+    }
+
+    /// Decode a canonical TOML profile and store it as a new saved profile entry.
+    pub fn create_from_toml(&self, raw: &str) -> Result<(String, RoutingProfile)> {
+        let mut parsed = decode_profile_toml(raw)?;
+        parsed.profile_version = PROFILE_VERSION;
+        let name = parsed.name.trim().to_string();
+        let id = self.create(&name, &parsed)?;
+        Ok((id, parsed))
+    }
+}
+
+/// Public entry point to decode canonical TOML profile text cleanly.
+pub fn decode_profile_toml(raw: &str) -> Result<RoutingProfile> {
+    ensure!(raw.len() <= MAX_PROFILE_BYTES, "档案文件超过 8 MiB");
+    decode_profile(raw.as_bytes())
+}
+
+/// Public entry point to serialize a validated profile into extensible canonical TOML.
+pub fn encode_profile_toml(profile: &RoutingProfile) -> Result<String> {
+    let mut normalized = profile.clone();
+    normalized.profile_version = PROFILE_VERSION;
+    encode_profile(&normalized)
+}
+
+/// If `raw` has a TOML syntax error, return its 1-based `(line, column)` without leaking content.
+pub fn toml_error_location(raw: &str) -> Option<(usize, usize)> {
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let err = toml::from_str::<toml::Table>(text).err()?;
+    let offset = err.span().map(|s| s.start).unwrap_or(0).min(text.len());
+    let prefix = &text[..offset];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let col = prefix
+        .rsplit('\n')
+        .next()
+        .map(|s| s.chars().count() + 1)
+        .unwrap_or(1);
+    Some((line, col))
 }
 
 /// Read a profile file, rejecting symlinks, directories and oversized content
@@ -373,6 +427,8 @@ fn decode_profile(bytes: &[u8]) -> Result<RoutingProfile> {
 }
 
 fn encode_profile(profile: &RoutingProfile) -> Result<String> {
-    profile.validate()?;
-    toml::to_string_pretty(profile).map_err(|_| anyhow!("档案无法保存为 TOML"))
+    let mut normalized = profile.clone();
+    normalized.profile_version = PROFILE_VERSION;
+    normalized.validate()?;
+    toml::to_string_pretty(&normalized).map_err(|_| anyhow!("档案无法保存为 TOML"))
 }

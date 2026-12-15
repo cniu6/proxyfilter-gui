@@ -1,14 +1,20 @@
 //! Read-only breakdowns of the same cumulative usage displayed in the KPI row.
 use super::{common, route_label, tr};
 use crate::format::format_bytes;
+use crate::i18n::connections as conn_tr;
 use crate::ui::components::{card, hint, section_header, vertical_rule};
+use crate::ui::palette;
+use crate::ui::tokens::SUBCARD_RADIUS;
 use crate::ui::ProxyFiterApp;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    h_flex, progress::Progress, theme::ActiveTheme, v_flex, Sizable, StyledExt,
+    h_flex, progress::Progress, tag::Tag, theme::ActiveTheme, v_flex, Icon, IconName, Sizable,
+    StyledExt,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::telemetry::{MERGED_KEY, UNKNOWN_PROCESS};
-use proxyfiter_core::TelemetrySnapshot;
+use proxyfiter_core::{RouteFlowSummary, TelemetrySnapshot};
 
 const RANK_LIMIT: usize = 5;
 
@@ -208,6 +214,166 @@ fn ranking(title: &'static str, empty: &'static str, entries: Vec<Entry>, cx: &A
             }
             row.child(bar)
         }))
+}
+
+/// Visual pipeline from application -> matched rule/guard -> resolved node/NIC -> Internet.
+pub(super) fn topology(app: &ProxyFiterApp, cx: &App) -> Div {
+    let theme = cx.theme();
+    let snap = &app.snapshot;
+    let flows: Vec<&RouteFlowSummary> = snap.route_flows.iter().take(8).collect();
+    let panel = card(cx).gap_3().child(section_header(
+        tr::topology_title(),
+        tr::topology_subtitle(),
+        None,
+        cx,
+    ));
+    if flows.is_empty() {
+        return panel.child(
+            v_flex()
+                .rounded(SUBCARD_RADIUS)
+                .bg(palette::track(cx))
+                .border_1()
+                .border_color(theme.border)
+                .p_4()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(tr::topology_empty()),
+                )
+                .child(hint(tr::topology_empty_hint(), cx)),
+        );
+    }
+    let cfg = app.core.config.read();
+    let resolve_proxy_name = |id: &str| -> String {
+        cfg.proxy_groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone())
+            .or_else(|| {
+                cfg.proxies
+                    .iter()
+                    .find(|n| n.id == id)
+                    .map(|n| n.name.clone())
+            })
+            .unwrap_or_else(|| id.to_owned())
+    };
+    let hop = |icon: AssetIcon, text: String, accent: Hsla| {
+        h_flex()
+            .items_center()
+            .gap_1p5()
+            .px_2p5()
+            .py_1()
+            .rounded(px(6.))
+            .bg(accent.opacity(0.12))
+            .border_1()
+            .border_color(accent.opacity(0.28))
+            .max_w(px(210.))
+            .child(Icon::new(icon).with_size(px(13.)).text_color(accent))
+            .child(
+                div()
+                    .text_xs()
+                    .font_medium()
+                    .text_color(theme.foreground)
+                    .truncate()
+                    .child(text),
+            )
+    };
+    let arrow = |color: Hsla| {
+        div().px_0p5().child(
+            Icon::new(IconName::ChevronRight)
+                .with_size(px(12.))
+                .text_color(color),
+        )
+    };
+
+    let rows = flows.into_iter().map(|flow| {
+        let app_name = app_label(&flow.process_name, &flow.process_path).to_owned();
+        let rule_text = conn_tr::rule_name(flow.rule_source, &flow.rule_name).to_owned();
+        let (route_icon, route_text, tone): (AssetIcon, String, Hsla) =
+            match flow.route_kind.as_str() {
+                "proxy" => (
+                    AssetIcon::Globe,
+                    tr::topology_route_proxy(resolve_proxy_name(&flow.route_target)),
+                    theme.chart_1,
+                ),
+                "direct_nic" => (
+                    AssetIcon::EthernetPort,
+                    tr::topology_route_nic(&flow.route_target),
+                    theme.chart_2,
+                ),
+                "bypass" => (
+                    AssetIcon::ShieldCheck,
+                    tr::topology_route_bypass().to_owned(),
+                    theme.info,
+                ),
+                "block" => (
+                    AssetIcon::ShieldCheck,
+                    tr::topology_route_block().to_owned(),
+                    theme.danger,
+                ),
+                _ => (
+                    AssetIcon::Zap,
+                    tr::topology_route_direct().to_owned(),
+                    theme.chart_2,
+                ),
+            };
+        let total = flow.up_bytes.saturating_add(flow.down_bytes);
+        h_flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap_2()
+            .p_2p5()
+            .rounded(SUBCARD_RADIUS)
+            .bg(palette::track(cx))
+            .border_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .min_w_0()
+                    .when(flow.active_conns > 0, |row| {
+                        row.child(div().size(px(7.)).rounded_full().bg(theme.success))
+                    })
+                    .child(hop(AssetIcon::Cpu, app_name, theme.primary))
+                    .child(arrow(tone))
+                    .child(hop(AssetIcon::Split, rule_text, theme.muted_foreground))
+                    .child(arrow(tone))
+                    .child(hop(route_icon, route_text, tone))
+                    .when(flow.route_kind != "block", |row| {
+                        row.child(arrow(tone)).child(hop(
+                            AssetIcon::Globe,
+                            tr::topology_internet().to_owned(),
+                            tone,
+                        ))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(
+                        Tag::secondary()
+                            .small()
+                            .child(tr::topology_flows(flow.total_conns)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(theme.foreground)
+                            .child(format_bytes(total)),
+                    ),
+            )
+    });
+    panel.child(v_flex().gap_2().children(rows))
 }
 
 #[cfg(test)]

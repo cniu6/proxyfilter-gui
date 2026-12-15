@@ -3,22 +3,29 @@
 #[cfg(test)]
 mod ext_tests;
 mod filters;
+#[cfg(test)]
+mod groups_tests;
 mod index;
 mod order;
 mod policy;
 #[cfg(test)]
 mod tests;
 
-use crate::model::{EngineMode, ProxyNode, RoutingRule, RuleAction, RuleSource, TransportProtocol};
+use crate::model::{
+    EngineMode, ProxyGroup, ProxyNode, RoutingRule, RuleAction, RuleSource, TransportProtocol,
+};
 use anyhow::Result;
 use arc_swap::ArcSwap;
 use index::RuleIndex;
-pub use order::{evaluation_order, insert_rule, move_rule, normalize_priorities, Move, Place};
+pub use order::{
+    evaluation_order, insert_rule, move_rule, normalize_priorities, set_rule_priority, shadowed_by,
+    sort_preserving_priorities, Move, Place,
+};
 use parking_lot::Mutex;
-pub use policy::validate_rules;
+pub use policy::{preview_group_resolution, validate_routing, validate_rules, GroupResolution};
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -54,6 +61,8 @@ pub struct CompiledRuleSnapshot {
     index: Arc<RuleIndex>,
     hits: Arc<HashMap<String, Arc<AtomicU64>>>,
     proxies: HashMap<String, ProxyNode>,
+    groups: HashMap<String, ProxyGroup>,
+    rr: Arc<AtomicUsize>,
     default_action: RuleAction,
     invalid: bool,
 }
@@ -67,7 +76,18 @@ impl CompiledRuleSnapshot {
         proxies: Vec<ProxyNode>,
         default_action: RuleAction,
     ) -> Self {
-        Self::build(version, rules, proxies, default_action, None)
+        Self::compile_with_groups(version, rules, proxies, Vec::new(), default_action)
+    }
+
+    /// Infallible compile supporting logical proxy groups alongside nodes.
+    pub fn compile_with_groups(
+        version: u64,
+        rules: Vec<RoutingRule>,
+        proxies: Vec<ProxyNode>,
+        groups: Vec<ProxyGroup>,
+        default_action: RuleAction,
+    ) -> Self {
+        Self::build(version, rules, proxies, groups, default_action, None)
             .unwrap_or_else(|_| Self::blocked(version))
     }
 
@@ -78,6 +98,8 @@ impl CompiledRuleSnapshot {
             index: Arc::default(),
             hits: Arc::default(),
             proxies: HashMap::new(),
+            groups: HashMap::new(),
+            rr: Arc::default(),
             default_action: RuleAction::Block,
             invalid: true,
         }
@@ -87,10 +109,11 @@ impl CompiledRuleSnapshot {
         version: u64,
         rules: Vec<RoutingRule>,
         proxies: Vec<ProxyNode>,
+        groups: Vec<ProxyGroup>,
         default_action: RuleAction,
         previous: Option<&Self>,
     ) -> Result<Self> {
-        policy::validate_actions(&rules, &proxies, &default_action)?;
+        policy::validate_actions(&rules, &proxies, &groups, &default_action)?;
         let previous = previous.filter(|old| !old.invalid);
         let index = match previous {
             Some(old) if RuleIndex::reusable(&old.rules, &rules) => Arc::clone(&old.index),
@@ -111,12 +134,15 @@ impl CompiledRuleSnapshot {
             }
             Arc::new(next)
         };
+        let rr = previous.map(|old| Arc::clone(&old.rr)).unwrap_or_default();
         Ok(Self {
             version,
             rules,
             index,
             hits,
             proxies: proxies.into_iter().map(|p| (p.id.clone(), p)).collect(),
+            groups: groups.into_iter().map(|g| (g.id.clone(), g)).collect(),
+            rr,
             default_action,
             invalid: false,
         })
@@ -177,19 +203,28 @@ impl CompiledRuleSnapshot {
                 None,
             )
         };
-        let mut action = policy::resolve(stored, query.protocol, &self.proxies);
+        let resolved = policy::resolve_with_groups(
+            stored,
+            query.protocol,
+            &self.proxies,
+            &self.groups,
+            count.then_some(self.rr.as_ref()),
+        );
+        let mut action = resolved.action;
         let mut nic = None;
-        // The override only applies to a proxy hop or its adaptive direct fallback.
-        if let Some(nic_id) = via_nic.filter(|_| {
-            matches!(
-                stored,
-                RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
-            )
-        }) {
-            match action {
-                RuleAction::Proxy(_) => nic = Some(nic_id.to_owned()),
-                RuleAction::Direct if matches!(stored, RuleAction::AdaptiveGroup { .. }) => {
-                    action = RuleAction::DirectNic(nic_id.to_owned());
+        // Override priority: explicit rule via_nic > resolved proxy-group bind_nic_id > node bind_nic_id.
+        let proxied_stored = matches!(
+            stored,
+            RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
+        );
+        if proxied_stored {
+            match (&action, via_nic, resolved.via_nic.as_deref()) {
+                (RuleAction::Proxy(_), Some(rule_nic), _) => nic = Some(rule_nic.to_owned()),
+                (RuleAction::Proxy(_), None, Some(group_nic)) => nic = Some(group_nic.to_owned()),
+                (RuleAction::Direct, Some(rule_nic), _)
+                    if matches!(stored, RuleAction::AdaptiveGroup { .. }) =>
+                {
+                    action = RuleAction::DirectNic(rule_nic.to_owned());
                 }
                 _ => {}
             }
@@ -208,6 +243,11 @@ impl CompiledRuleSnapshot {
     /// Look up the upstream in the exact policy version that selected its ID.
     pub fn lookup_proxy(&self, id: &str) -> Option<ProxyNode> {
         self.proxies.get(id).cloned()
+    }
+
+    /// Look up a configured logical proxy group by ID.
+    pub fn lookup_group(&self, id: &str) -> Option<ProxyGroup> {
+        self.groups.get(id).cloned()
     }
 
     /// Return current counts for all configured rules, including disabled ones.
@@ -232,11 +272,22 @@ impl RuleEngine {
         proxies: Vec<ProxyNode>,
         default_action: RuleAction,
     ) -> Self {
+        Self::new_with_groups(rules, proxies, Vec::new(), default_action)
+    }
+
+    /// Start at version one with logical proxy groups. Invalid input yields a blocking snapshot.
+    pub fn new_with_groups(
+        rules: Vec<RoutingRule>,
+        proxies: Vec<ProxyNode>,
+        groups: Vec<ProxyGroup>,
+        default_action: RuleAction,
+    ) -> Self {
         Self {
-            snapshot: ArcSwap::from_pointee(CompiledRuleSnapshot::compile(
+            snapshot: ArcSwap::from_pointee(CompiledRuleSnapshot::compile_with_groups(
                 1,
                 rules,
                 proxies,
+                groups,
                 default_action,
             )),
             reload: Mutex::new(()),
@@ -275,13 +326,30 @@ impl RuleEngine {
         proxies: Vec<ProxyNode>,
         default_action: RuleAction,
     ) -> u64 {
+        self.hot_reload_with_groups(rules, proxies, Vec::new(), default_action)
+    }
+
+    /// Publish the next policy including logical proxy groups atomically.
+    pub fn hot_reload_with_groups(
+        &self,
+        rules: Vec<RoutingRule>,
+        proxies: Vec<ProxyNode>,
+        groups: Vec<ProxyGroup>,
+        default_action: RuleAction,
+    ) -> u64 {
         // Serialize only writers so a slow earlier compilation cannot replace a newer version.
         let _guard = self.reload.lock();
         let current = self.snapshot.load();
         let version = current.version.saturating_add(1);
-        let next =
-            CompiledRuleSnapshot::build(version, rules, proxies, default_action, Some(&current))
-                .unwrap_or_else(|_| CompiledRuleSnapshot::blocked(version));
+        let next = CompiledRuleSnapshot::build(
+            version,
+            rules,
+            proxies,
+            groups,
+            default_action,
+            Some(&current),
+        )
+        .unwrap_or_else(|_| CompiledRuleSnapshot::blocked(version));
         self.snapshot.store(Arc::new(next));
         version
     }

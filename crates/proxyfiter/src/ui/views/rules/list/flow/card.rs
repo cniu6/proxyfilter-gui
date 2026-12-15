@@ -79,6 +79,18 @@ fn head(row: &RuleRow, mark: NodeMark, state: ActionState, cx: &Context<ProxyFit
                 })
                 .when(mark == NodeMark::Hit, |r| {
                     r.child(tag_pill(tr::hits(), TagTone::Accent, cx))
+                })
+                .child(tag_pill(
+                    crate::i18n::rules::priority_badge(row.priority),
+                    TagTone::Neutral,
+                    cx,
+                ))
+                .when_some(row.shadowed_by, |r, pos| {
+                    r.child(tag_pill(
+                        crate::i18n::rules::shadowed_badge(pos),
+                        TagTone::Warning,
+                        cx,
+                    ))
                 }),
         )
         .child(enable_control(row, cx))

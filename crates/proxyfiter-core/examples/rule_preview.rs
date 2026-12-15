@@ -3,7 +3,7 @@
 //! cargo run -p proxyfiter-core --example rule_preview -- profile.toml editor.exe example.org 443 tcp
 use anyhow::{bail, ensure, Context, Result};
 use proxyfiter_core::{
-    import_config_from_str, rules::validate_rules, ExportFormat, FlowQuery, RoutingRule,
+    import_config_from_str, rules::validate_routing, ExportFormat, FlowQuery, RoutingRule,
     RuleAction, RuleEngine, TransportProtocol,
 };
 use std::{env, fs, net::IpAddr, path::Path};
@@ -27,6 +27,8 @@ fn fixture() -> RuleEngine {
         via_nic: None,
         udp_action: None,
         match_any_host: false,
+        notes: String::new(),
+        tags: Vec::new(),
         hit_count: 0,
     };
     RuleEngine::new(vec![rule], vec![], RuleAction::Direct)
@@ -42,8 +44,18 @@ fn load(path: &str) -> Result<RuleEngine> {
     // Parser diagnostics can carry source lines, including credentials.
     let cfg = import_config_from_str(&text, format)
         .map_err(|_| anyhow::anyhow!("配置无效或含不支持的选项"))?;
-    validate_rules(&cfg.rules, &cfg.proxies, &cfg.default_action)?;
-    Ok(RuleEngine::new(cfg.rules, cfg.proxies, cfg.default_action))
+    validate_routing(
+        &cfg.rules,
+        &cfg.proxies,
+        &cfg.proxy_groups,
+        &cfg.default_action,
+    )?;
+    Ok(RuleEngine::new_with_groups(
+        cfg.rules,
+        cfg.proxies,
+        cfg.proxy_groups,
+        cfg.default_action,
+    ))
 }
 
 fn main() -> Result<()> {

@@ -63,5 +63,19 @@
   "latency_limit": "遅延上限（ms、>0）",
   "allow_fallback": "直接接続へのフォールバックを許可",
   "fallback_hint": "1 つ以上の候補を計測済みで、かつすべてが失敗またはタイムアウトした場合にのみ許可されます。未計測または不明な候補ではフォールバックしません。",
-  "ineligible_candidates": "保存済みの候補ノード {ineligible} 件は UDP アップストリーム要件を満たしていませんが、保存時に保持されます。"
+  "ineligible_candidates": "保存済みの候補ノード {ineligible} 件は UDP アップストリーム要件を満たしていませんが、保存時に保持されます。",
+  "priority_label": "優先度重み（整数・値が大きいほど先に一致）",
+  "priority_placeholder": "例: 100",
+  "priority_high": "高 (+100)",
+  "priority_normal": "標準 (0)",
+  "priority_low": "予備 (-100)",
+  "shadow_warning": "上位ルール #{pos} に完全にシャドウされているため、このままでは一致しません。",
+  "group_kind_tag": "グループ · {strategy}",
+  "udp_strategy_title": "UDP / QUIC 個別ポリシー",
+  "udp_strategy_desc": "TCP と異なるルートを UDP / QUIC に割り当てます（例：TCP はプロキシ、QUIC UDP:443 をブロックまたはゲーム UDP を直接接続）。",
+  "udp_same_mode": "TCP と同じ",
+  "udp_split_mode": "UDP を個別設定",
+  "udp_preset_block_quic": "UDP をブロック (QUIC 対策)",
+  "udp_preset_direct": "UDP を直接接続",
+  "udp_no_cap_warn": "選択中のプロキシは UDP 非対応です。下の個別設定でブロックまたは直接接続を選択できます。"
 }

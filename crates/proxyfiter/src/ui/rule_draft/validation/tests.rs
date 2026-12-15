@@ -45,6 +45,7 @@ fn invalid_conditions_reuse_the_engine_parser_and_identify_the_field() {
         assert!(!error.text().contains("private") && !error.text().contains("1.2.3"));
     }
     expect_issue(Slot::Name, |v| v.name = String::new());
+    expect_issue(Slot::Priority, |v| v.priority = "abc".into());
     expect_issue(Slot::Apps, |v| v.apps = r"D:\private\".into());
     expect_issue(Slot::Hosts, |v| v.hosts = "*.private..test".into());
     expect_issue(Slot::Hosts, |v| v.hosts = "1.2.3".into());
@@ -60,15 +61,17 @@ fn conditions_protocol_and_action_failures_stay_distinct() {
     let mut rule = blank("new".into());
     rule.protocol = TransportProtocol::Udp;
     assert!(values_from_rule(&rule).apply(rule, false).is_ok());
-    let issue = action_at(&RuleAction::Proxy("missing".into()), &[], Slot::Action).unwrap_err();
+    let issue =
+        action_at(&RuleAction::Proxy("missing".into()), &[], &[], Slot::Action).unwrap_err();
     assert_eq!(issue.slot, Slot::Action);
     assert!(issue.text().contains("节点不存在"));
-    assert!(action_at(&RuleAction::Block, &[], Slot::UdpAction).is_ok());
+    assert!(action_at(&RuleAction::Block, &[], &[], Slot::UdpAction).is_ok());
 }
 
 #[test]
 fn stored_errors_follow_a_live_language_switch() {
-    let issue = action_at(&RuleAction::Proxy("missing".into()), &[], Slot::Action).unwrap_err();
+    let issue =
+        action_at(&RuleAction::Proxy("missing".into()), &[], &[], Slot::Action).unwrap_err();
     let zh = with_locale(Locale::Zh, || issue.text());
     let en = with_locale(Locale::En, || issue.text());
     assert_eq!(zh, with_locale(Locale::Zh, problem::missing_proxy));

@@ -152,7 +152,7 @@ fn action_line(row: &RuleRow, cx: &Context<ProxyFiterApp>) -> Div {
         line = line.child(tag_pill(tr::via(nic), TagTone::Neutral, cx));
     }
     if let Some(udp) = &row.action.udp_label {
-        line = line.child(tag_pill(format!("UDP: {udp}"), TagTone::Warning, cx));
+        line = line.child(tag_pill(udp.clone(), TagTone::Warning, cx));
     }
     line
 }

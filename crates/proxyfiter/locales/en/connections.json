@@ -60,5 +60,6 @@
   "udp_unsupported_proxy": "UDP requires a SOCKS5 node with UDP enabled and no authentication",
   "udp_policy": "Blocked by UDP / QUIC policy",
   "udp_limit": "UDP destination limit reached",
-  "udp_guard": "Blocked by UDP protection"
+  "udp_guard": "Blocked by UDP protection",
+  "loop_guard": "ProxyCore / DNS auto-bypass"
 }

@@ -14,6 +14,7 @@
   "blocked": "ブロック",
   "direct": "直接接続",
   "proxy_node": "プロキシ · {name}",
+  "proxy_group_badge": "グループ · {name}",
   "preview_title": "ルールプレビュー",
   "preview_hint": "保存済みのルールのみと照合します。ヒット数の加算、ドメイン解決、トラフィック転送、保護チェックは行われません。",
   "process_path": "プロセス名またはパス",
@@ -55,5 +56,6 @@
   "reason_numeric_host": "IP アドレスのように見えますが、有効な IP、ネットワーク、範囲、またはワイルドカードではありません。",
   "latency_placeholder": "ms",
   "draft_name_seed": "下書きルール",
-  "reason_insert": "挿入位置が無効なため、ルールは保存されませんでした。"
+  "reason_insert": "挿入位置が無効なため、ルールは保存されませんでした。",
+  "reason_priority": "優先度には整数（例: 500、100、0、-100）を入力してください。"
 }

@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
+pub mod snapshot;
 #[cfg(windows)]
 mod windows_peer;
+
+pub use snapshot::{build_app_snapshot, capture_app_snapshot, AppPortEntry, AppProcessSnapshot};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunningProcessInfo {
@@ -15,10 +18,15 @@ pub struct RunningProcessInfo {
 const KNOWN_PROXY_CORES: &[&str] = &[
     "xray.exe",
     "v2ray.exe",
+    "v2rayn.exe",
     "sing-box.exe",
     "mihomo.exe",
     "clash.exe",
+    "clash-meta.exe",
+    "clash-verge.exe",
     "clash-verge-service.exe",
+    "clash-nyanpasu.exe",
+    "flclash.exe",
     "ss-local.exe",
     "naive.exe",
     "dnscrypt-proxy.exe",

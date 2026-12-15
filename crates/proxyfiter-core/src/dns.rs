@@ -45,8 +45,10 @@ impl Ipv6LeakPolicy {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum QuicFallbackPolicy {
+    #[default]
+    FollowRules,
     ProxyOverSocks5Udp,
     DropUdp443ToForceTcp,
     DirectUdp,
@@ -55,6 +57,7 @@ pub enum QuicFallbackPolicy {
 impl QuicFallbackPolicy {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::FollowRules => "跟随规则处理 UDP:443（推荐）",
             Self::ProxyOverSocks5Udp => "UDP:443 仅允许 SOCKS5 UDP 代理",
             Self::DropUdp443ToForceTcp => "阻止 UDP:443（由应用决定是否回退 TCP）",
             Self::DirectUdp => "UDP:443 仅允许规则选中的直连",
@@ -100,7 +103,12 @@ impl Default for DnsAndLeakConfig {
                 "v2ray.exe".to_string(),
                 "sing-box.exe".to_string(),
                 "mihomo.exe".to_string(),
+                "flclash.exe".to_string(),
+                "v2rayn.exe".to_string(),
+                "clash-verge.exe".to_string(),
                 "clash-verge-service.exe".to_string(),
+                "clash-nyanpasu.exe".to_string(),
+                "clash-meta.exe".to_string(),
                 "clash.exe".to_string(),
                 "ss-local.exe".to_string(),
                 "naive.exe".to_string(),
@@ -112,8 +120,47 @@ impl Default for DnsAndLeakConfig {
             udp_session_timeout_secs: 180,
             cig_sandbox_auto_fallback: true,
             ipv6_policy: Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4,
-            quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
+            quic_policy: QuicFallbackPolicy::FollowRules,
         }
+    }
+}
+
+/// Reason why a local flow was automatically bypassed to Direct without recursing into upstream proxies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoBypassReason {
+    ProxyCore,
+    DnsCacheLoop,
+}
+
+impl DnsAndLeakConfig {
+    /// Checks verified local peer identity for proxy-core recursion or Windows Dnscache port-53 loops.
+    pub fn check_auto_bypass(
+        &self,
+        process_name: &str,
+        process_path: &str,
+        dst_port: u16,
+    ) -> Option<AutoBypassReason> {
+        let base = if !process_name.is_empty() {
+            process_name
+        } else {
+            process_path.rsplit(['\\', '/']).next().unwrap_or("")
+        };
+        if base.is_empty() {
+            return None;
+        }
+        if self.prevent_dnscache_loop && dst_port == 53 && base.eq_ignore_ascii_case("svchost.exe")
+        {
+            return Some(AutoBypassReason::DnsCacheLoop);
+        }
+        if self.auto_exempt_proxy_cores
+            && self
+                .exempt_process_names
+                .iter()
+                .any(|item| !item.trim().is_empty() && base.eq_ignore_ascii_case(item.trim()))
+        {
+            return Some(AutoBypassReason::ProxyCore);
+        }
+        None
     }
 }
 
@@ -238,5 +285,33 @@ mod tests {
             pool.lookup_domain(IpAddr::V4(ip1)).as_deref(),
             Some("api.github.com")
         );
+    }
+
+    #[test]
+    fn check_auto_bypass_handles_proxy_cores_and_dnscache_loop() {
+        let cfg = DnsAndLeakConfig::default();
+        assert_eq!(
+            cfg.check_auto_bypass("FlClash.exe", "", 443),
+            Some(AutoBypassReason::ProxyCore)
+        );
+        assert_eq!(
+            cfg.check_auto_bypass("", r"D:\Apps\v2rayN\v2rayN.exe", 10808),
+            Some(AutoBypassReason::ProxyCore)
+        );
+        assert_eq!(
+            cfg.check_auto_bypass("SVCHOST.EXE", "", 53),
+            Some(AutoBypassReason::DnsCacheLoop)
+        );
+        assert_eq!(cfg.check_auto_bypass("svchost.exe", "", 443), None);
+        assert_eq!(cfg.check_auto_bypass("chrome.exe", "", 443), None);
+        assert_eq!(cfg.check_auto_bypass("", "", 53), None);
+
+        let disabled = DnsAndLeakConfig {
+            auto_exempt_proxy_cores: false,
+            prevent_dnscache_loop: false,
+            ..cfg
+        };
+        assert_eq!(disabled.check_auto_bypass("FlClash.exe", "", 443), None);
+        assert_eq!(disabled.check_auto_bypass("svchost.exe", "", 53), None);
     }
 }

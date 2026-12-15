@@ -29,11 +29,13 @@ crate::i18n::catalog! {
     udp_title;
     udp_summary;
     udp;
+    follow_rules;
     direct_only;
     proxy_only;
     disable_443;
     block_all;
     quic;
+    quic_allow;
     drop_443;
     route_hint;
     idle(secs);
@@ -44,6 +46,10 @@ crate::i18n::catalog! {
     ipv6_detail;
     direct_details;
     direct_details_detail;
+    auto_exempt;
+    auto_exempt_detail;
+    dnscache_loop;
+    dnscache_loop_detail;
     reserved_title;
     reserved_summary;
     autostart;

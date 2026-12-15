@@ -7,6 +7,8 @@ use thiserror::Error;
 pub enum Position {
     #[error("第 {0} 个节点")]
     Node(usize),
+    #[error("第 {0} 个代理组")]
+    Group(usize),
     #[error("第 {0} 条规则")]
     Rule(usize),
     #[error("第 {0} 项网卡绑定")]
@@ -72,6 +74,16 @@ pub enum Issue {
     DuplicateCandidate,
     #[error("代理节点的 ID 无效或重复")]
     ProxyId,
+    #[error("代理组的 ID 无效、重复或与节点冲突")]
+    GroupId,
+    #[error("代理组名称不能为空或包含控制字符")]
+    GroupName,
+    #[error("代理组至少需要包含一个成员节点")]
+    EmptyGroup,
+    #[error("代理组引用的成员不存在或存在循环引用")]
+    GroupMember,
+    #[error("代理组当前选中的成员不在成员列表中")]
+    GroupSelection,
     #[error("规则的 ID 无效或重复")]
     RuleId,
     #[error("端口需要数字")]

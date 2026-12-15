@@ -149,6 +149,8 @@ async fn direct_resolution_cannot_override_cidr_policies_or_duplicate_hits() {
             via_nic: None,
             udp_action: None,
             match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
             hit_count: 0,
         };
         let fallback = RoutingRule {
@@ -241,6 +243,8 @@ async fn rule_level_via_nic_failure_never_reaches_the_upstream() {
             via_nic: Some("missing-nic".into()),
             udp_action: None,
             match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
             hit_count: 0,
         };
         mixed
@@ -288,6 +292,8 @@ async fn attributed_windows_client_can_match_a_process_block_rule() {
             via_nic: None,
             udp_action: None,
             match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
             hit_count: 0,
         };
         mixed
@@ -421,6 +427,70 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
         let snap = ctx.telemetry.snapshot(4);
         assert_eq!(snap.proxy_up_bytes, 19);
         assert_eq!(snap.proxy_down_bytes, 19);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn proxy_group_routes_tcp_streams_across_load_balanced_nodes() {
+    use proxyfiter_core::{ProxyGroup, ProxyGroupStrategy, RoutingRule, TransportProtocol};
+    timeout(LIMIT, async {
+        let up_a = local().await;
+        let up_b = local().await;
+        let mixed = Mixed::new(RuleAction::Direct, vec![]).await;
+        let mut na = node(&up_a, ProxyProtocol::Http);
+        na.id = "na".into();
+        na.healthy = true;
+        na.latency_ms = Some(20);
+        let mut nb = node(&up_b, ProxyProtocol::Http);
+        nb.id = "nb".into();
+        nb.healthy = true;
+        nb.latency_ms = Some(30);
+        let grp = ProxyGroup {
+            id: "grp-lb".into(),
+            name: "LB".into(),
+            strategy: ProxyGroupStrategy::LoadBalance,
+            members: vec!["na".into(), "nb".into()],
+            ..Default::default()
+        };
+        let rule = RoutingRule {
+            id: "via-group".into(),
+            name: "via-group".into(),
+            priority: 10,
+            protocol: TransportProtocol::Tcp,
+            action: RuleAction::Proxy("grp-lb".into()),
+            ..Default::default()
+        };
+        mixed.ctx.rules.hot_reload_with_groups(
+            vec![rule],
+            vec![na, nb],
+            vec![grp],
+            RuleAction::Direct,
+        );
+
+        let mut c1 = mixed.client().await;
+        connect(&mut c1, "one.example:443", b"req1").await;
+        let (mut s1, _) = up_a.accept().await.unwrap();
+        let mut buf = [0u8; 64];
+        let n = s1.read(&mut buf).await.unwrap();
+        assert!(std::str::from_utf8(&buf[..n])
+            .unwrap()
+            .contains("one.example:443"));
+        s1.write_all(OK).await.unwrap();
+        expect(&mut c1, OK).await;
+
+        let mut c2 = mixed.client().await;
+        connect(&mut c2, "two.example:443", b"req2").await;
+        let (mut s2, _) = up_b.accept().await.unwrap();
+        let n2 = s2.read(&mut buf).await.unwrap();
+        assert!(std::str::from_utf8(&buf[..n2])
+            .unwrap()
+            .contains("two.example:443"));
+        s2.write_all(OK).await.unwrap();
+        expect(&mut c2, OK).await;
+
+        mixed.stop().await;
     })
     .await
     .unwrap();

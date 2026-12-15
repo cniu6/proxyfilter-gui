@@ -114,6 +114,7 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
         _ => base.clone(),
     };
     result.proxies.clear();
+    result.proxy_groups.clear();
     result.rules.clear();
     result.default_action = if format == ExportFormat::ProxifierPpx {
         ppx::parse(raw, &mut result)?
@@ -165,14 +166,15 @@ fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
         Issue::InterfaceExport
     );
     // Foreign formats only carry strict CIDRs, plain domains and Direct/Block/Proxy
-    // actions; anything richer must fail loudly instead of being dropped silently.
+    // actions to concrete nodes; proxy groups and richer fields stay native TOML/JSON.
     ensure!(
-        cfg.rules.iter().all(|r| {
-            r.via_nic.is_none()
-                && r.udp_action.is_none()
-                && !r.match_any_host
-                && r.cidrs.iter().all(|c| c.trim().parse::<IpNet>().is_ok())
-        }),
+        cfg.proxy_groups.is_empty()
+            && cfg.rules.iter().all(|r| {
+                r.via_nic.is_none()
+                    && r.udp_action.is_none()
+                    && !r.match_any_host
+                    && r.cidrs.iter().all(|c| c.trim().parse::<IpNet>().is_ok())
+            }),
         Issue::ExtendedExport
     );
     let mut rules: Vec<_> = cfg.rules.iter().collect();
@@ -224,6 +226,8 @@ fn rule(origin: &str, index: usize, action: RuleAction) -> RoutingRule {
         via_nic: None,
         udp_action: None,
         match_any_host: false,
+        notes: String::new(),
+        tags: Vec::new(),
         hit_count: 0,
     }
 }

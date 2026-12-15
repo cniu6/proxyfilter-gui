@@ -6,4 +6,5 @@ pub(in crate::ui) mod conn_data;
 pub(in crate::ui) mod conn_rows;
 pub(in crate::ui) mod conn_view;
 pub(in crate::ui) mod connections;
+#[cfg(test)]
 pub(in crate::ui) mod proc_rows;

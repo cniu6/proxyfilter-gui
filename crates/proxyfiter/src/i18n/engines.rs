@@ -63,4 +63,6 @@ crate::i18n::catalog! {
     copy_script;
     local_pac;
     pac_inactive;
+    auto_start_title;
+    auto_start_summary;
 }

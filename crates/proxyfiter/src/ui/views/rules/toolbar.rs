@@ -3,7 +3,7 @@
 //! Button availability comes from `nav_state::disabled_reason`, shared with
 //! the in-row arrows so both always agree.
 mod filters;
-mod template;
+pub(super) mod template;
 
 use super::nav_state::{self, ActionState, RowAction};
 use super::rows::RuleRow;
@@ -162,7 +162,11 @@ pub(super) fn render(
                 .gap_1()
                 .child(template::menu(app, cx))
                 .child(preview)
-                .child(processes::read_button(app, cx)),
+                .child(processes::read_button_for(
+                    app,
+                    super::proc_modal::ProcModalTarget::QuickCreate,
+                    cx,
+                )),
         );
 
     // ---- Row 3: visible range + pager. ----

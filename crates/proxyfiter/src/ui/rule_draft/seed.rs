@@ -36,6 +36,7 @@ impl RuleDraft {
         Self::assemble(
             None,
             seed.name,
+            "0".to_owned(),
             seed.apps,
             seed.hosts,
             seed.ports,
@@ -55,6 +56,7 @@ impl RuleDraft {
 pub(in crate::ui) fn rule_from_seed(seed: &RuleSeed) -> RoutingRule {
     Values {
         name: seed.name.clone(),
+        priority: "0".into(),
         enabled: true,
         apps: seed.apps.clone(),
         hosts: seed.hosts.clone(),

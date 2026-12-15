@@ -1,7 +1,7 @@
 //! Rule-list screen state: selection, expansion, pickers and the per-style
 //! paging inputs. Fields are `pub(super)` so every `rules::*` sibling keeps
 //! the access it had when the struct lived in `rules.rs`.
-use super::{model, picker, pickers, style::RuleStyle};
+use super::{model, pickers, style::RuleStyle};
 use crate::i18n::rules as tr;
 use crate::ui::{fields::Field, ProxyFiterApp};
 use gpui_kit::component::input::InputEvent;
@@ -13,8 +13,6 @@ pub(in crate::ui) struct Screen {
     expanded: Option<String>,
     pub(super) editor: Option<model::Page>,
     pub(super) alternate: ScrollHandle,
-    pub(super) picker: picker::Picker,
-    pub(super) proc_search: Field,
     pub(super) connections: pickers::connections::ConnPicker,
     pub(super) preview: bool,
     pub(in crate::ui) style: RuleStyle,
@@ -24,9 +22,6 @@ pub(in crate::ui) struct Screen {
     // Held only for its Drop side effect: it keeps the search subscription alive.
     #[allow(dead_code)]
     search_sub: Subscription,
-    // Same for the process-picker search box; typing also resets its page.
-    #[allow(dead_code)]
-    proc_sub: Subscription,
 }
 
 impl Screen {
@@ -38,22 +33,11 @@ impl Screen {
                 cx.notify();
             }
         });
-        let proc_search = Field::new("", tr::search_process, window, cx);
-        let proc_entity = proc_search.entity();
-        let proc_sub = cx.subscribe(&proc_entity, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.rule_screen.picker.page = 0;
-                cx.notify();
-            }
-        });
         Self {
             expanded: None,
             editor: None,
             alternate: ScrollHandle::new(),
-            picker: picker::Picker::default(),
-            proc_search,
             connections: pickers::connections::ConnPicker::new(window, cx),
-            proc_sub,
             preview: false,
             style: RuleStyle::default(),
             selected: None,
@@ -71,7 +55,6 @@ impl Screen {
     /// Every picker drops its metadata and invalidates late reads: leaving
     /// the page, opening or closing the editor all land here.
     pub(in crate::ui) fn clear_pickers(&mut self) {
-        self.picker.dismiss();
         self.connections.dismiss();
     }
 
@@ -90,7 +73,6 @@ impl Screen {
         self.selected = None;
         self.expanded = None;
         self.preview = false;
-        self.picker.dismiss();
         self.connections.dismiss();
     }
 }

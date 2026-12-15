@@ -10,7 +10,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-pub(crate) const MAX_PROFILE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_PROFILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_LEDGER_BYTES: usize = 32 * 1024 * 1024;
 
 /// Serialize read/rotate/replace across handles in this single-process application.

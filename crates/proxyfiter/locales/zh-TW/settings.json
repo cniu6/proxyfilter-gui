@@ -77,5 +77,19 @@
   "language_pack_custom": "外部語言套件 ({tag})",
   "language_pack_hint": "JSON 語言套件位於 locales/<tag>/ 目錄，遺漏條目會自動以英文作為後備顯示。",
   "diagnostic_crash_present": "記錄目錄中保留有 {count} 份未捕捉當機記錄。",
-  "diagnostic_crash_none": "目前記錄目錄未發現當機記錄。"
+  "diagnostic_crash_none": "目前記錄目錄未發現當機記錄。",
+  "tab_general": "常規設定",
+  "tab_live_logs": "即時記憶體日誌",
+  "live_logs_title": "即時記憶體日誌（純記憶體，不寫盤）",
+  "live_logs_summary": "記憶體佔用 {used} / {max} · 滿 10 MiB 自動清空 · 永不寫入磁碟",
+  "live_logs_cleared_note": "已自動清空 {count} 次",
+  "live_logs_ram_only": "純記憶體環形快取",
+  "live_logs_search_placeholder": "輸入關鍵字搜尋進程、目標、動作或錯誤…",
+  "live_logs_clear": "清空日誌",
+  "live_logs_empty": "暫無符合條件的即時日誌記錄",
+  "live_logs_filter_all": "全部",
+  "live_logs_filter_conn": "連線分流",
+  "live_logs_filter_bypass": "繞過與攔截",
+  "live_logs_filter_engine": "引擎",
+  "live_logs_filter_error": "錯誤"
 }

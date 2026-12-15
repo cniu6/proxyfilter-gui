@@ -77,5 +77,19 @@
   "language_pack_custom": "External language pack ({tag})",
   "language_pack_hint": "JSON language packs live under locales/<tag>/ with automatic English fallback.",
   "diagnostic_crash_present": "Found {count} uncaught crash log file(s) in logs.",
-  "diagnostic_crash_none": "No uncaught crash records found in logs."
+  "diagnostic_crash_none": "No uncaught crash records found in logs.",
+  "tab_general": "General settings",
+  "tab_live_logs": "Live logs (RAM)",
+  "live_logs_title": "In-memory live log stream",
+  "live_logs_summary": "Using {used} / {max} in RAM · Auto-clears at 10 MiB · Never written to disk",
+  "live_logs_cleared_note": "Auto-cleared {count} time(s)",
+  "live_logs_ram_only": "Pure memory buffer",
+  "live_logs_search_placeholder": "Search logs by process, host, action or error…",
+  "live_logs_clear": "Clear",
+  "live_logs_empty": "No matching log entries in memory",
+  "live_logs_filter_all": "All",
+  "live_logs_filter_conn": "Routing",
+  "live_logs_filter_bypass": "Bypass & Guard",
+  "live_logs_filter_engine": "Engine",
+  "live_logs_filter_error": "Errors"
 }

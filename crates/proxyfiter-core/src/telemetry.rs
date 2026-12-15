@@ -10,12 +10,16 @@ mod usage;
 pub use flow::FlowGuard;
 pub use log::{format_connection_log, format_proxifier_log_line, ConnectionLogLabels};
 
-use crate::model::{AppUsageSummary, ConnectionRecord, ConnectionState};
+use crate::mem_log::MemoryLogRing;
+use crate::model::{
+    AppUsageSummary, ConnectionRecord, ConnectionState, RouteFlowSummary, TransportProtocol,
+};
 use flow::Active;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use usage::{Bytes, Traffic, Usage};
 
 /// Stable usage-ledger overflow key, not a localized label.
@@ -52,6 +56,8 @@ pub struct TelemetrySnapshot {
     pub current_up_bps: u64,
     pub current_down_bps: u64,
     pub active_connections: usize,
+    pub active_tcp_connections: usize,
+    pub active_udp_connections: usize,
     pub total_connections: u64,
     pub closed_connections: u64,
     pub error_connections: u64,
@@ -61,11 +67,14 @@ pub struct TelemetrySnapshot {
     pub history: Vec<ThroughputPoint>,
     pub recent_connections: Vec<ConnectionRecord>,
     pub app_summaries: Vec<AppUsageSummary>,
+    pub route_flows: Vec<RouteFlowSummary>,
 }
 
 #[derive(Default)]
 struct Counts {
     active: usize,
+    active_tcp: usize,
+    active_udp: usize,
     closed: u64,
     failed: u64,
     blocked: u64,
@@ -81,8 +90,13 @@ impl Counts {
             .saturating_add(self.blocked)
     }
 
-    fn open(&mut self, eval_ns: u64) {
+    fn open(&mut self, eval_ns: u64, proto: TransportProtocol) {
         self.active += 1;
+        match proto {
+            TransportProtocol::Tcp => self.active_tcp += 1,
+            TransportProtocol::Udp | TransportProtocol::Quic => self.active_udp += 1,
+            TransportProtocol::Icmp | TransportProtocol::Any => {}
+        }
         // A rejection before rule matching is reported with no evaluation time.
         if eval_ns > 0 {
             self.eval_ns += u128::from(eval_ns);
@@ -90,8 +104,15 @@ impl Counts {
         }
     }
 
-    fn finish(&mut self, state: ConnectionState) {
+    fn finish(&mut self, state: ConnectionState, proto: TransportProtocol) {
         self.active -= 1;
+        match proto {
+            TransportProtocol::Tcp => self.active_tcp = self.active_tcp.saturating_sub(1),
+            TransportProtocol::Udp | TransportProtocol::Quic => {
+                self.active_udp = self.active_udp.saturating_sub(1);
+            }
+            TransportProtocol::Icmp | TransportProtocol::Any => {}
+        }
         match state {
             ConnectionState::Closed => self.closed += 1,
             ConnectionState::Blocked => self.blocked += 1,
@@ -135,12 +156,18 @@ impl State {
 pub struct TelemetryStore {
     state: Mutex<State>,
     daemon_rss_kb: AtomicU64,
+    logs: Arc<MemoryLogRing>,
 }
 
 impl TelemetryStore {
     /// Creates an empty session without fabricated history or demo events.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Bounded pure-RAM live diagnostic log ring buffer (10 MiB cap, never written to disk).
+    pub fn mem_logs(&self) -> &Arc<MemoryLogRing> {
+        &self.logs
     }
 
     /// Publishes the process working set in KiB, or zero if unavailable.
@@ -166,6 +193,8 @@ impl TelemetryStore {
         state.chart.clear();
         state.counts = Counts {
             active: state.counts.active,
+            active_tcp: state.counts.active_tcp,
+            active_udp: state.counts.active_udp,
             ..Counts::default()
         };
         state.previous = Traffic::default();
@@ -198,6 +227,8 @@ impl TelemetryStore {
             current_up_bps: state.rate.up,
             current_down_bps: state.rate.down,
             active_connections: counts.active,
+            active_tcp_connections: counts.active_tcp,
+            active_udp_connections: counts.active_udp,
             total_connections: counts.total(),
             closed_connections: counts.closed,
             error_connections: counts.failed,
@@ -214,6 +245,7 @@ impl TelemetryStore {
                 .take(max_conns.min(RING_CAPACITY))
                 .collect(),
             app_summaries: state.usage.summaries(),
+            route_flows: state.usage.flow_summaries(),
         };
         drop(state);
         result.app_summaries.sort_unstable_by(|a, b| {
@@ -222,6 +254,17 @@ impl TelemetryStore {
                 .cmp(&a.up_bytes.saturating_add(a.down_bytes))
                 .then_with(|| a.process_name.cmp(&b.process_name))
                 .then_with(|| a.process_path.cmp(&b.process_path))
+        });
+        result.route_flows.sort_unstable_by(|a, b| {
+            b.active_conns
+                .cmp(&a.active_conns)
+                .then_with(|| {
+                    b.up_bytes
+                        .saturating_add(b.down_bytes)
+                        .cmp(&a.up_bytes.saturating_add(a.down_bytes))
+                })
+                .then_with(|| b.total_conns.cmp(&a.total_conns))
+                .then_with(|| a.process_name.cmp(&b.process_name))
         });
         result
     }

@@ -51,7 +51,7 @@ impl EngineMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum TransportProtocol {
     Tcp,
     Udp,
@@ -145,6 +145,80 @@ impl std::fmt::Debug for ProxyNode {
     }
 }
 
+/// Strategy used by a logical [`ProxyGroup`] when picking its active upstream node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum ProxyGroupStrategy {
+    /// Operator chooses the active member explicitly.
+    #[default]
+    Manual,
+    /// Selects the lowest-latency healthy member within `max_latency_ms`.
+    AutoFastest,
+    /// Tries members in configured priority order and fails over past unhealthy ones.
+    Failover,
+    /// Rotates across healthy compatible members per flow.
+    LoadBalance,
+}
+
+const fn default_group_latency_ms() -> u32 {
+    2500
+}
+
+const fn default_group_tolerance_ms() -> u32 {
+    30
+}
+
+/// Logical upstream selector referenced by rules identically to a single proxy node.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub strategy: ProxyGroupStrategy,
+    #[serde(default)]
+    pub members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_member: Option<String>,
+    #[serde(default = "default_group_latency_ms")]
+    pub max_latency_ms: u32,
+    #[serde(default = "default_group_tolerance_ms")]
+    pub tolerance_ms: u32,
+    #[serde(default)]
+    pub fallback_direct: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind_nic_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+}
+
+impl Default for ProxyGroup {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            strategy: ProxyGroupStrategy::Manual,
+            members: Vec::new(),
+            selected_member: None,
+            max_latency_ms: default_group_latency_ms(),
+            tolerance_ms: default_group_tolerance_ms(),
+            fallback_direct: false,
+            bind_nic_id: None,
+            notes: String::new(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ProxyGroup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyGroup")
+            .field("strategy", &self.strategy)
+            .field("members", &self.members.len())
+            .field("max_latency_ms", &self.max_latency_ms)
+            .field("tolerance_ms", &self.tolerance_ms)
+            .field("fallback_direct", &self.fallback_direct)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkInterfaceInfo {
     pub id: String,
@@ -226,9 +300,40 @@ pub struct RoutingRule {
     /// With both `domains` and `cidrs` set: true = domain OR address match, false (legacy) = both required.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub match_any_host: bool,
+    /// Operator annotation / rationale for this rule.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    /// Optional rule labels for grouping, filtering and forward extensions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Initial in-memory count. Profile imports must not manufacture live hits.
     #[serde(skip)]
     pub hit_count: u64,
+}
+
+impl Default for RoutingRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            priority: 0,
+            processes: Vec::new(),
+            domains: Vec::new(),
+            cidrs: Vec::new(),
+            ports: Vec::new(),
+            protocol: TransportProtocol::Any,
+            preferred_engine: None,
+            action: RuleAction::Direct,
+            anti_cheat_safe: false,
+            via_nic: None,
+            udp_action: None,
+            match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
+            hit_count: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +385,7 @@ pub enum RuleSource {
     UdpPolicy,
     UdpLimit,
     UdpGuard,
+    LoopGuard,
 }
 
 /// A bounded connection event. `rule_name` retains its original text for logs.
@@ -320,6 +426,21 @@ pub struct AppUsageSummary {
     pub up_bps: u64,
     pub down_bps: u64,
     pub primary_action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RouteFlowSummary {
+    pub process_name: String,
+    pub process_path: String,
+    pub rule_name: String,
+    pub rule_source: RuleSource,
+    pub action_label: String,
+    pub route_kind: String,
+    pub route_target: String,
+    pub active_conns: u32,
+    pub total_conns: u64,
+    pub up_bytes: u64,
+    pub down_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

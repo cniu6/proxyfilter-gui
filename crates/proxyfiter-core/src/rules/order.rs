@@ -116,6 +116,90 @@ pub fn normalize_priorities(rules: &mut Vec<RoutingRule>) {
     rewrite_priorities(rules);
 }
 
+/// Reorder the Vec into `evaluation_order` without altering any custom numeric `priority` values.
+pub fn sort_preserving_priorities(rules: &mut Vec<RoutingRule>) {
+    let order = evaluation_order(rules);
+    *rules = apply_order(rules, order);
+}
+
+/// Update one rule's explicit priority while keeping all other rules' numeric priorities intact.
+pub fn set_rule_priority(rules: &mut Vec<RoutingRule>, id: &str, priority: i32) -> Result<()> {
+    let Some(rule) = rules.iter_mut().find(|r| r.id == id) else {
+        return Err(anyhow::anyhow!("找不到指定的规则"));
+    };
+    rule.priority = priority;
+    sort_preserving_priorities(rules);
+    Ok(())
+}
+
+/// Return a map of `lower_rule_id -> 1-based evaluation position of first shadowing higher rule`.
+/// Only flags guaranteed shadows: both rules enabled, higher rule matches same/broader protocol
+/// and every selector dimension on the higher rule is wildcard or covers the lower rule's entries.
+pub fn shadowed_by(rules: &[RoutingRule]) -> std::collections::HashMap<String, usize> {
+    use crate::model::TransportProtocol;
+    let mut out = std::collections::HashMap::new();
+    let order = evaluation_order(rules);
+    let ordered: Vec<(usize, &RoutingRule)> = order
+        .iter()
+        .enumerate()
+        .map(|(pos, &idx)| (pos + 1, &rules[idx]))
+        .collect();
+    for (idx, (_, lower)) in ordered.iter().enumerate() {
+        if !lower.enabled {
+            continue;
+        }
+        for &(higher_pos, higher) in &ordered[..idx] {
+            if !higher.enabled {
+                continue;
+            }
+            if strictly_covers(higher, lower, TransportProtocol::Any) {
+                out.insert(lower.id.clone(), higher_pos);
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn norm_list_covered(higher: &[String], lower: &[String]) -> bool {
+    if higher.is_empty() {
+        return true;
+    }
+    if lower.is_empty() {
+        return false;
+    }
+    let set: std::collections::HashSet<String> = higher
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    lower
+        .iter()
+        .all(|item| set.contains(&item.trim().to_ascii_lowercase()))
+}
+
+fn strictly_covers(
+    higher: &RoutingRule,
+    lower: &RoutingRule,
+    any_proto: crate::model::TransportProtocol,
+) -> bool {
+    if higher.protocol != any_proto && higher.protocol != lower.protocol {
+        return false;
+    }
+    if !norm_list_covered(&higher.processes, &lower.processes)
+        || !norm_list_covered(&higher.ports, &lower.ports)
+    {
+        return false;
+    }
+    if higher.domains.is_empty() && higher.cidrs.is_empty() {
+        return true;
+    }
+    if higher.match_any_host != lower.match_any_host {
+        return false;
+    }
+    norm_list_covered(&higher.domains, &lower.domains)
+        && norm_list_covered(&higher.cidrs, &lower.cidrs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +222,8 @@ mod tests {
             via_nic: None,
             udp_action: None,
             match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
             hit_count: 0,
         }
     }

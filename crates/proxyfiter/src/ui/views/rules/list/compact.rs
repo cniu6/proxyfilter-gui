@@ -27,7 +27,8 @@ pub(super) fn render(app: &ProxyFiterApp, rows: &[RuleRow], cx: &Context<ProxyFi
     // row tree: a queued config writer would deadlock a recursive read here.
     let (total, empty, kind, label) = {
         let cfg = app.core.config.read();
-        let (kind, label) = rows::describe_action(&cfg.default_action, &cfg.proxies);
+        let (kind, label) =
+            rows::describe_action_with_groups(&cfg.default_action, &cfg.proxies, &cfg.proxy_groups);
         (cfg.rules.len(), cfg.rules.is_empty(), kind, label)
     };
     let cols: &[Col] = if app.compact { COMPACT_NARROW } else { COMPACT };
@@ -79,14 +80,23 @@ fn default_row(cols: &[Col], kind: &ActionKind, label: &str, cx: &Context<ProxyF
         .border_color(theme.border)
         .bg(theme.muted.opacity(0.3));
     for col in cols {
+        match col.key {
+            "enable" => continue,
+            "pos" => {
+                el = el.child(
+                    div()
+                        .w(px(84.))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(tr::default()),
+                );
+                continue;
+            }
+            _ => {}
+        }
         let inner = match col.key {
-            "pos" => div()
-                .w_full()
-                .text_right()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(tr::default())
-                .into_any_element(),
             "name" => div()
                 .text_sm()
                 .font_semibold()

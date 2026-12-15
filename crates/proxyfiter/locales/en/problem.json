@@ -1,5 +1,6 @@
 {
   "node": "Proxy {n}: {reason}",
+  "group": "Proxy group {n}: {reason}",
   "rule": "Rule {n}: {reason}",
   "binding": "Binding {n}: {reason}",
   "default_action": "Default action: {reason}",
@@ -39,6 +40,11 @@
   "missing_candidate": "An adaptive group references a missing proxy.",
   "duplicate_candidate": "A proxy appears more than once in the adaptive group.",
   "proxy_id": "Check that the proxy ID is valid and unique.",
+  "group_id": "Proxy group ID is invalid, duplicate or conflicts with a node ID.",
+  "group_name": "Proxy group name cannot be empty or contain control characters.",
+  "empty_group": "Add at least one member to the proxy group.",
+  "group_member": "A proxy group references a missing member or contains a cycle.",
+  "group_selection": "Selected proxy group member is not part of its member list.",
   "rule_id": "Check that the rule ID is valid and unique.",
   "port_digits": "Use digits only for a port.",
   "port_range": "The port must be between 1 and 65535.",

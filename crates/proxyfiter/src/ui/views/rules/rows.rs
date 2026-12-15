@@ -4,11 +4,11 @@ use crate::i18n::rules as tr;
 mod action;
 mod hosts;
 
-pub use action::{describe_action, ActionKind, ActionView};
+pub use action::{describe_action, describe_action_with_groups, ActionKind, ActionView};
 pub use hosts::{classify_host, HostItem, HostKind};
 
 use proxyfiter_core::{
-    NetworkInterfaceInfo, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
+    NetworkInterfaceInfo, ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
 };
 use std::collections::HashMap;
 
@@ -33,6 +33,8 @@ pub struct RuleRow {
     pub enabled: bool,
     /// 1-based position in evaluation order (highest priority first).
     pub position: usize,
+    pub priority: i32,
+    pub shadowed_by: Option<usize>,
     pub action: ActionView,
     pub host_logic: HostLogic,
     /// Every domain and CIDR entry, in stored order; renderers decide how
@@ -79,13 +81,23 @@ pub fn nic_names(interfaces: &[NetworkInterfaceInfo]) -> HashMap<String, String>
         .collect()
 }
 
-/// Build rows for explicit `(evaluation_position, rule_index)` picks, so
-/// filtered views keep each rule's global evaluation position and the hit
-/// ratio still divides by the unfiltered total.
+#[cfg(test)]
 pub fn rows_at(
     rules: &[RoutingRule],
     picks: &[(usize, usize)],
     nodes: &[ProxyNode],
+    hits: &HashMap<String, u64>,
+    nics: &HashMap<String, String>,
+) -> Vec<RuleRow> {
+    rows_at_with_groups(rules, picks, nodes, &[], hits, nics)
+}
+
+/// Build rows for explicit `(evaluation_position, rule_index)` picks cleanly.
+pub fn rows_at_with_groups(
+    rules: &[RoutingRule],
+    picks: &[(usize, usize)],
+    nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
     hits: &HashMap<String, u64>,
     nics: &HashMap<String, String>,
 ) -> Vec<RuleRow> {
@@ -94,20 +106,33 @@ pub fn rows_at(
         .iter()
         .map(|r| hits.get(&r.id).copied().unwrap_or(r.hit_count))
         .fold(0u64, |acc, v| acc.saturating_add(v));
+    let shadows = proxyfiter_core::shadowed_by(rules);
     picks
         .iter()
         .filter_map(|&(pos, i)| {
-            rules
-                .get(i)
-                .map(|r| row_of(r, pos + 1, nodes, hits, total_hits, nics))
+            rules.get(i).map(|r| {
+                row_of(
+                    r,
+                    pos + 1,
+                    shadows.get(&r.id).copied(),
+                    nodes,
+                    groups,
+                    hits,
+                    total_hits,
+                    nics,
+                )
+            })
         })
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row_of(
     rule: &RoutingRule,
     position: usize,
+    shadowed_by: Option<usize>,
     nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
     hits: &HashMap<String, u64>,
     total_hits: u64,
     nics: &HashMap<String, String>,
@@ -128,7 +153,9 @@ fn row_of(
         },
         enabled: rule.enabled,
         position,
-        action: action_of(rule, nodes, nics),
+        priority: rule.priority,
+        shadowed_by,
+        action: action_of(rule, nodes, groups, nics),
         host_logic,
         hosts,
         apps: rule.processes.clone(),
@@ -171,9 +198,10 @@ fn hosts_of(rule: &RoutingRule) -> (HostLogic, Vec<HostItem>) {
 fn action_of(
     rule: &RoutingRule,
     nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
     nics: &HashMap<String, String>,
 ) -> ActionView {
-    let describe = |action: &RuleAction| describe_action(action, nodes);
+    let describe = |action: &RuleAction| describe_action_with_groups(action, nodes, groups);
     let (kind, label) = describe(&rule.action);
     let (udp_label, udp_kind) = rule
         .udp_action

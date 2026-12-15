@@ -18,22 +18,22 @@ const SWITCH: Col = Col {
 const NAME: Col = Col {
     key: "name",
     header: tr::name,
-    kind: ColKind::Grow(1.1),
+    kind: ColKind::Grow(1.5),
 };
 const SUMMARY: Col = Col {
     key: "summary",
     header: || "",
-    kind: ColKind::Grow(2.6),
+    kind: ColKind::Grow(1.9),
 };
 const ACTION: Col = Col {
     key: "action",
     header: tr::action,
-    kind: ColKind::Grow(0.9),
+    kind: ColKind::Grow(1.5),
 };
 const REORDER: Col = Col {
     key: "reorder",
     header: || "",
-    kind: ColKind::Fixed(46.),
+    kind: ColKind::Fixed(72.),
 };
 
 /// Wide layout: every compact column including the match summary.

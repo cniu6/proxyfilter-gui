@@ -124,7 +124,19 @@ fn head(row: &RuleRow, hit: bool, cx: &Context<ProxyFiterApp>) -> Div {
                 .when(!row.enabled, |r| {
                     r.child(tag_pill(tr::disabled(), TagTone::Neutral, cx))
                 })
-                .when(hit, |r| r.child(tag_pill(tr::hits(), TagTone::Accent, cx))),
+                .when(hit, |r| r.child(tag_pill(tr::hits(), TagTone::Accent, cx)))
+                .child(tag_pill(
+                    crate::i18n::rules::priority_badge(row.priority),
+                    TagTone::Neutral,
+                    cx,
+                ))
+                .when_some(row.shadowed_by, |r, pos| {
+                    r.child(tag_pill(
+                        crate::i18n::rules::shadowed_badge(pos),
+                        TagTone::Warning,
+                        cx,
+                    ))
+                }),
         )
         .child(enable_control(row, cx))
 }

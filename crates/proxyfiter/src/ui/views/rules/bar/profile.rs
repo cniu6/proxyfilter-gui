@@ -1,15 +1,15 @@
 //! Profile group of the quick bar: reads the shared `ProfilesCache`, routes
 //! switches through `profiles::ops` and opens the shared save-as name form.
 use crate::i18n::rules::bar as tr;
-use crate::ui::shell::NavTab;
 use crate::ui::views::profiles::{ops, FormKind};
 use crate::ui::{components::hint, widgets::picker, ProxyFiterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
+    button::Button,
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
     theme::ActiveTheme,
-    IconName,
+    IconName, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -21,6 +21,17 @@ pub(super) fn group(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
         .items_center()
         .gap_1()
         .child(picker(app, cx))
+        .child(
+            Button::new("open-config-modal")
+                .small()
+                .outline()
+                .icon(AssetIcon::SlidersHorizontal)
+                .label(tr::config_manager())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_profile_modal(window, cx);
+                    cx.notify();
+                })),
+        )
         .when(unarchived, |group| {
             group.child(
                 hint(tr::never_saved(), cx)
@@ -101,10 +112,7 @@ fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement 
                 let app = entity.clone();
                 move |_, window, cx| {
                     let _ = app.update(cx, |this, cx| {
-                        if this.rule.is_some()
-                            || this.node.is_some()
-                            || this.pending_import.is_some()
-                        {
+                        if this.rule.is_some() || this.node.is_some() {
                             this.message(tr::profile_save_hint());
                         } else {
                             ops::open_form(this, FormKind::SaveCurrent, "", window, cx);
@@ -119,9 +127,9 @@ fn picker(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement 
                     .icon(IconName::Settings)
                     .on_click({
                         let app = entity.clone();
-                        move |_, _, cx| {
+                        move |_, window, cx| {
                             let _ = app.update(cx, |this, cx| {
-                                this.navigate(NavTab::Profiles);
+                                this.open_profile_modal(window, cx);
                                 cx.notify();
                             });
                         }

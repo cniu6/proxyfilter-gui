@@ -4,10 +4,12 @@ use serde::{Deserialize, Serialize};
 /// rule or downgrades a proxy route to direct.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum UdpPolicy {
+    /// Route UDP per matched rule (Direct, DirectNic, or SOCKS5 UDP proxy).
+    #[default]
+    FollowRules,
     /// Only admit UDP when the selected route is Direct or DirectNic.
     BypassUdp,
     /// Block UDP:443 on a rule match; application fallback is not guaranteed.
-    #[default]
     BlockQuic443OnRuleMatch,
     /// Block all UDP ports when a rule matches
     BlockAllUdpOnRuleMatch,
@@ -18,6 +20,7 @@ pub enum UdpPolicy {
 impl UdpPolicy {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::FollowRules => "跟随分流规则处理 UDP（直连与 SOCKS5 UDP）",
             Self::BypassUdp => "仅允许规则选中的直连 UDP",
             Self::BlockQuic443OnRuleMatch => "规则匹配时阻止 UDP:443",
             Self::BlockAllUdpOnRuleMatch => "规则匹配时阻止所有 UDP 端口流量",
@@ -27,10 +30,11 @@ impl UdpPolicy {
 
     pub fn all() -> &'static [Self] {
         &[
+            Self::FollowRules,
             Self::BypassUdp,
+            Self::ProxyUdpViaSocks5,
             Self::BlockQuic443OnRuleMatch,
             Self::BlockAllUdpOnRuleMatch,
-            Self::ProxyUdpViaSocks5,
         ]
     }
 }
@@ -151,7 +155,7 @@ impl Default for AdvancedProtectionConfig {
         Self {
             dns_ip_leak_protection: true,
             handle_direct_connections: true,
-            udp_policy: UdpPolicy::BlockQuic443OnRuleMatch,
+            udp_policy: UdpPolicy::FollowRules,
             block_non_a_aaaa_dns_over_proxy: true,
             loop_detection: LoopDetectionConfig::default(),
             profile_encryption: ProfileEncryptionConfig::default(),

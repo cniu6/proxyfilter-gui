@@ -59,7 +59,11 @@ fn run() -> Result<()> {
     if !options.headless && crate::tray::wake_existing(&options.data_dir) {
         return Ok(());
     }
-    let boot = UnifiedCore::boot_process(options.data_dir);
+    let boot = if options.headless {
+        UnifiedCore::boot_process(options.data_dir)
+    } else {
+        UnifiedCore::boot_desktop(options.data_dir)
+    };
     if options.headless {
         let core = boot?;
         let result = core.wait_for_exit(options.run_for);

@@ -1,5 +1,5 @@
 use crate::dns::DnsAndLeakConfig;
-use crate::model::{EngineMode, NicBindingPolicy, ProxyNode, RoutingRule, RuleAction};
+use crate::model::{EngineMode, NicBindingPolicy, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use crate::protection::{AdvancedProtectionConfig, AutostartConfig};
 mod native;
 mod storage;
@@ -9,12 +9,12 @@ mod validate;
 
 pub(crate) use native::{decode_json, decode_toml};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-pub(crate) use storage::{atomic_write, MAX_PROFILE_BYTES};
-pub use storage::{Language, PersistenceStore, Preferences};
+use std::collections::{BTreeMap, HashMap};
+pub(crate) use storage::atomic_write;
+pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 
 /// Current configuration schema version for non-breaking forward migrations.
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 /// Local settings and routing profile. Missing version means a legacy profile.
 #[derive(Clone, Serialize, Deserialize)]
@@ -26,6 +26,10 @@ pub struct AppConfig {
     /// Explicit operator opt-in. Legacy PAC engine preferences must not open a URL.
     #[serde(default)]
     pub manual_pac_enabled: bool,
+    /// Auto-start the local proxy listener when opening the desktop UI.
+    /// Defaults to `false` so desktop startup never opens ports unexpectedly.
+    #[serde(default)]
+    pub auto_start_listener: bool,
     pub mixed_listen_addr: String,
     pub tun_name: String,
     pub tun_mtu: u16,
@@ -35,8 +39,13 @@ pub struct AppConfig {
     pub autostart: AutostartConfig,
     pub default_action: RuleAction,
     pub proxies: Vec<ProxyNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_groups: Vec<ProxyGroup>,
     pub rules: Vec<RoutingRule>,
     pub nic_bindings: Vec<NicBindingPolicy>,
+    /// Reserved forward-compatible metadata/extension entries for future schema additions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, String>,
     /// Saved profile this configuration belongs to, if any. Local machine
     /// state: it is stripped from shared exports and never travels with them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +58,7 @@ impl Default for AppConfig {
             schema_version: CURRENT_SCHEMA_VERSION,
             active_engine: EngineMode::MixedInbound,
             manual_pac_enabled: false,
+            auto_start_listener: false,
             mixed_listen_addr: "127.0.0.1:17890".to_string(),
             tun_name: "ProxyFiter-TUN".to_string(),
             tun_mtu: 1500,
@@ -58,8 +68,10 @@ impl Default for AppConfig {
             autostart: AutostartConfig::default(),
             default_action: RuleAction::Direct,
             proxies: Vec::new(),
+            proxy_groups: Vec::new(),
             rules: Vec::new(),
             nic_bindings: Vec::new(),
+            extensions: BTreeMap::new(),
             active_profile: None,
         }
     }

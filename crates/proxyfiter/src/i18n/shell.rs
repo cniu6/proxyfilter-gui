@@ -8,7 +8,6 @@ crate::i18n::catalog! {
     connections;
     rules;
     proxies;
-    adapters;
     engines;
     protection;
     profiles;

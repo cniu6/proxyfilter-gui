@@ -80,4 +80,18 @@ crate::i18n::catalog! {
     language_pack_hint;
     diagnostic_crash_present(count);
     diagnostic_crash_none;
+    tab_general;
+    tab_live_logs;
+    live_logs_title;
+    live_logs_summary(used, max);
+    live_logs_cleared_note(count);
+    live_logs_ram_only;
+    live_logs_search_placeholder;
+    live_logs_clear;
+    live_logs_empty;
+    live_logs_filter_all;
+    live_logs_filter_conn;
+    live_logs_filter_bypass;
+    live_logs_filter_engine;
+    live_logs_filter_error;
 }

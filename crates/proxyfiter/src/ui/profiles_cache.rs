@@ -38,6 +38,7 @@ impl ProfilesCache {
     }
 
     /// Failure text of the most recent read, if it failed.
+    #[allow(dead_code)]
     pub(in crate::ui) fn error(&self) -> Option<&str> {
         self.read_error.as_deref()
     }

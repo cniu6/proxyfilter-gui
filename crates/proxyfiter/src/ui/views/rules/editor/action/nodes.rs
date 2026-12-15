@@ -1,7 +1,7 @@
 //! Proxy-node pickers shared by the TCP action and the optional UDP split.
 //! UDP candidates are limited to unauthenticated SOCKS5 upstreams with UDP
 //! enabled; ineligible rows render disabled and the reason shows once.
-use crate::i18n::rules::editor as tr;
+use crate::i18n::{nodes as n_tr, rules::editor as tr};
 use crate::ui::{
     components::hint,
     controls::{pager, PAGE_SIZE},
@@ -10,10 +10,10 @@ use crate::ui::{
     ProxyFiterApp,
 };
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex, v_flex, Disableable, Sizable,
+    button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable, Sizable,
 };
 use gpui_kit::*;
+use proxyfiter_core::{preview_group_resolution, ProxyGroupStrategy, TransportProtocol};
 
 /// Which action selector a picker edits; UDP rows filter by engine support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,28 +80,61 @@ fn set_page(side: Side) -> fn(&mut ProxyFiterApp, usize) {
 struct NodeRow {
     id: String,
     name: String,
-    protocol: &'static str,
+    protocol: String,
+    is_group: bool,
     udp_capable: bool,
     udp_eligible: bool,
 }
 
-fn node_rows(app: &ProxyFiterApp, page: usize) -> (usize, Vec<NodeRow>) {
+fn node_rows(app: &ProxyFiterApp, page: usize, include_groups: bool) -> (usize, Vec<NodeRow>) {
     let cfg = app.core.config.read();
-    let total = cfg.proxies.len();
-    let start = page.min(total.saturating_sub(1) / PAGE_SIZE) * PAGE_SIZE;
-    let rows = cfg
-        .proxies
-        .iter()
-        .skip(start)
-        .take(PAGE_SIZE)
-        .map(|node| NodeRow {
+    let mut all = Vec::with_capacity(
+        cfg.proxies.len()
+            + if include_groups {
+                cfg.proxy_groups.len()
+            } else {
+                0
+            },
+    );
+    if include_groups {
+        for group in &cfg.proxy_groups {
+            let strat = match group.strategy {
+                ProxyGroupStrategy::Manual => n_tr::strat_manual(),
+                ProxyGroupStrategy::AutoFastest => n_tr::strat_auto(),
+                ProxyGroupStrategy::Failover => n_tr::strat_failover(),
+                ProxyGroupStrategy::LoadBalance => n_tr::strat_lb(),
+            };
+            let udp_ok = preview_group_resolution(
+                &group.id,
+                TransportProtocol::Udp,
+                &cfg.proxies,
+                &cfg.proxy_groups,
+            )
+            .resolved_node_id
+            .is_some();
+            all.push(NodeRow {
+                id: group.id.clone(),
+                name: group.name.clone(),
+                protocol: tr::group_kind_tag(strat),
+                is_group: true,
+                udp_capable: udp_ok,
+                udp_eligible: udp_ok,
+            });
+        }
+    }
+    for node in &cfg.proxies {
+        all.push(NodeRow {
             id: node.id.clone(),
             name: node.name.clone(),
-            protocol: node.protocol.label(),
+            protocol: node.protocol.label().to_owned(),
+            is_group: false,
             udp_capable: node.supports_udp,
             udp_eligible: udp_node_ok(node),
-        })
-        .collect();
+        });
+    }
+    let total = all.len();
+    let start = page.min(total.saturating_sub(1) / PAGE_SIZE) * PAGE_SIZE;
+    let rows = all.into_iter().skip(start).take(PAGE_SIZE).collect();
     (total, rows)
 }
 
@@ -123,10 +156,33 @@ fn node_button(
     cx: &Context<ProxyFiterApp>,
 ) -> Button {
     let id = row.id.clone();
-    let status = app
-        .core
-        .probe_status(&row.id)
-        .unwrap_or_else(|| tr::unprobed().to_owned());
+    let status = if row.is_group {
+        let cfg = app.core.config.read();
+        let res = preview_group_resolution(
+            &row.id,
+            if side.is_udp() {
+                TransportProtocol::Udp
+            } else {
+                TransportProtocol::Tcp
+            },
+            &cfg.proxies,
+            &cfg.proxy_groups,
+        );
+        match res.resolved_node_id {
+            Some(nid) => cfg
+                .proxies
+                .iter()
+                .find(|n| n.id == nid)
+                .map(|n| n.name.clone())
+                .unwrap_or_else(|| tr::unprobed().to_owned()),
+            None if res.fallback_direct => n_tr::resolved_direct().to_owned(),
+            None => n_tr::resolved_none().to_owned(),
+        }
+    } else {
+        app.core
+            .probe_status(&row.id)
+            .unwrap_or_else(|| tr::unprobed().to_owned())
+    };
     let inner = h_flex()
         .w_full()
         .items_center()
@@ -140,10 +196,14 @@ fn node_button(
                 .truncate()
                 .child(row.name.clone()),
         )
-        .child(hint(row.protocol, cx))
+        .child(hint(row.protocol.clone(), cx))
         .child(tag_pill(
             if row.udp_capable { "TCP+UDP" } else { "TCP" },
-            TagTone::Neutral,
+            if row.is_group {
+                TagTone::Accent
+            } else {
+                TagTone::Neutral
+            },
             cx,
         ))
         .child(hint(status, cx));
@@ -151,11 +211,11 @@ fn node_button(
         .w_full()
         .small()
         .child(inner);
-    button = if picked_now {
-        button.primary()
-    } else {
-        button.outline()
-    };
+    button = button.outline();
+    if picked_now {
+        let primary = cx.theme().primary;
+        button = button.bg(primary.opacity(0.16)).border_color(primary);
+    }
     if side.is_udp() && !row.udp_eligible {
         return button.disabled(true);
     }
@@ -189,7 +249,7 @@ pub(super) fn node_list(
     let Some(form) = form_ref(draft, side) else {
         return v_flex();
     };
-    let (total, rows) = node_rows(app, form.page);
+    let (total, rows) = node_rows(app, form.page, !multi);
     let mut body = v_flex().gap_1();
     if side.is_udp() {
         body = body.child(hint(tr::udp_node_hint(), cx));

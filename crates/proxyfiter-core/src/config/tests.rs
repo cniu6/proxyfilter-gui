@@ -85,7 +85,57 @@ fn migration_retains_original_until_valid_save_then_backs_it_up_verbatim() {
     );
     assert!(fs::read_to_string(path)
         .unwrap()
-        .contains("schema_version = 3"));
+        .contains(&format!("schema_version = {CURRENT_SCHEMA_VERSION}")));
+}
+
+#[test]
+fn v3_config_and_proxy_groups_roundtrip_into_v4() {
+    let raw = format!(
+        "schema_version = 3\n{}{}",
+        "default_action = { Proxy = \"grp-main\" }\n",
+        r#"[[proxies]]
+id = "n1"
+name = "Tokyo"
+protocol = "Socks5"
+host = "127.0.0.1"
+port = 1080
+supports_udp = true
+
+[[proxy_groups]]
+id = "grp-main"
+name = "主力选线"
+strategy = "AutoFastest"
+members = ["n1"]
+max_latency_ms = 800
+tolerance_ms = 50
+fallback_direct = true
+
+[[rules]]
+id = "r1"
+name = "Browser"
+enabled = true
+priority = 250
+processes = ["chrome.exe"]
+domains = []
+cidrs = []
+ports = []
+protocol = "Any"
+action = { Proxy = "grp-main" }
+notes = "browser traffic"
+tags = ["web", "fast"]
+"#
+    );
+    let cfg = decode_toml(&raw).unwrap();
+    assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(cfg.proxy_groups.len(), 1);
+    assert_eq!(cfg.proxy_groups[0].name, "主力选线");
+    assert_eq!(cfg.rules[0].priority, 250);
+    assert_eq!(cfg.rules[0].notes, "browser traffic");
+    assert_eq!(cfg.rules[0].tags, vec!["web", "fast"]);
+    let toml_out = export_config_string(&cfg, ExportFormat::Toml).unwrap();
+    let again = import_config_from_str(&toml_out, ExportFormat::Toml).unwrap();
+    assert_eq!(again.proxy_groups, cfg.proxy_groups);
+    assert_eq!(again.rules[0].notes, "browser traffic");
 }
 
 #[test]

@@ -94,6 +94,13 @@ pub struct UnifiedCore {
     runtime: Option<Runtime>,
 }
 
+#[derive(Clone, Copy)]
+struct BootOptions {
+    process: bool,
+    session_only: bool,
+    respect_auto_start: bool,
+}
+
 impl UnifiedCore {
     /// Fail on corrupt storage. A valid but unavailable listener stays editable in the UI.
     pub fn boot(data_dir: PathBuf) -> Result<Arc<Self>> {
@@ -101,21 +108,56 @@ impl UnifiedCore {
     }
 
     fn boot_with(data_dir: PathBuf, registry: EngineRegistry) -> Result<Arc<Self>> {
-        Self::initialize(data_dir, registry, false)
+        Self::initialize(
+            data_dir,
+            registry,
+            BootOptions {
+                process: false,
+                session_only: false,
+                respect_auto_start: false,
+            },
+        )
     }
 
-    /// Only the executable installs process-wide locale, tracing and panic handling.
+    /// Headless/service runtime: loads persisted ledger and starts the listener immediately.
     pub(crate) fn boot_process(data_dir: PathBuf) -> Result<Arc<Self>> {
-        Self::initialize(data_dir, EngineRegistry::with_defaults(), true)
+        Self::initialize(
+            data_dir,
+            EngineRegistry::with_defaults(),
+            BootOptions {
+                process: true,
+                session_only: false,
+                respect_auto_start: false,
+            },
+        )
     }
 
-    fn initialize(data_dir: PathBuf, registry: EngineRegistry, process: bool) -> Result<Arc<Self>> {
+    /// Desktop runtime: uses session-only counters (zero on launch) and keeps
+    /// the listener off on launch unless `auto_start_listener` is explicitly enabled.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn boot_desktop(data_dir: PathBuf) -> Result<Arc<Self>> {
+        Self::initialize(
+            data_dir,
+            EngineRegistry::with_defaults(),
+            BootOptions {
+                process: true,
+                session_only: true,
+                respect_auto_start: true,
+            },
+        )
+    }
+
+    fn initialize(
+        data_dir: PathBuf,
+        registry: EngineRegistry,
+        opts: BootOptions,
+    ) -> Result<Arc<Self>> {
         let lock = lock_directory(&data_dir).context(notices::DATA_LOCK)?;
         let persistence = Arc::new(PersistenceStore::new(&data_dir));
         let settings = LocalSettings::load(&persistence);
         let prefs = settings.value();
         let journal = Arc::new(Journal::open(&data_dir, prefs.retention_days));
-        if process {
+        if opts.process {
             crate::i18n::activate(prefs.language);
             notices::install(&journal);
         }
@@ -133,9 +175,14 @@ impl UnifiedCore {
             // require explicit confirmation before opening the URL on recovery.
             cfg.manual_pac_enabled &= config_warning.is_none()
                 && cfg.active_engine == proxyfiter_core::EngineMode::SystemProxyPac;
-            let (ledger, usage_warning) = persistence
-                .load_ledger_with_warning()
-                .context(notices::LEDGER_READ)?;
+            let (ledger, usage_warning) = if opts.session_only {
+                (None, None)
+            } else {
+                let (loaded, warn) = persistence
+                    .load_ledger_with_warning()
+                    .context(notices::LEDGER_READ)?;
+                (Some(loaded), warn)
+            };
             if config_warning.is_none()
                 && !data_dir
                     .join("config.toml")
@@ -171,14 +218,18 @@ impl UnifiedCore {
             journal.close();
         })?;
         let telemetry = Arc::new(TelemetryStore::new());
-        telemetry.restore_ledger(&ledger);
+        if let Some(ledger) = &ledger {
+            telemetry.restore_ledger(ledger);
+        }
         telemetry.set_process_rss_kb(current_process_rss_kb());
+        let start_now = !opts.respect_auto_start || cfg.auto_start_listener;
         let loop_guard = Arc::new(LoopGuard::new());
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
         let usage = Arc::new(Usage::new(
             Arc::clone(&persistence),
             Arc::clone(&telemetry),
             Arc::clone(&journal),
+            !opts.session_only,
         ));
         let sampler = usage.start(&runtime);
         let lifecycle = Arc::new(Lifecycle {
@@ -190,7 +241,7 @@ impl UnifiedCore {
             persistence,
             session: Arc::new(Mutex::new(Some(Session {
                 _lock: lock,
-                want_running: true,
+                want_running: start_now,
                 closing: false,
             }))),
             engine_error: RwLock::new(None),
@@ -217,8 +268,17 @@ impl UnifiedCore {
             sampler,
             runtime: Some(runtime),
         });
-        // A recoverable bind error is retained as a localized diagnostic by start_engine.
-        let _ = core.start_engine();
+        if start_now {
+            // A recoverable bind error is retained as a localized diagnostic by start_engine.
+            let _ = core.start_engine();
+        } else {
+            core.telemetry.mem_logs().push(
+                proxyfiter_core::MemLogLevel::Info,
+                proxyfiter_core::MemLogCategory::Engine,
+                "startup",
+                "Desktop started with listener off (auto_start_listener=false)",
+            );
+        }
         Ok(core)
     }
 

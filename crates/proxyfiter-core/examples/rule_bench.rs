@@ -34,6 +34,8 @@ fn rule(i: usize) -> RoutingRule {
         via_nic: None,
         udp_action: None,
         match_any_host: false,
+        notes: String::new(),
+        tags: Vec::new(),
         hit_count: 0,
     };
     match i % 10 {

@@ -1,10 +1,13 @@
 //! Localized import-preview diff lines. Counts and neutral action labels are
 //! the only dynamic data; external formats and native formats describe their
 //! local-setting behaviour without guessing from translated text.
+#[cfg(test)]
 use crate::i18n::profiles as tr;
+#[cfg(test)]
 use proxyfiter_core::{AppConfig, RuleAction};
 
 /// Cheap routing snapshot of a configuration, copied under the config guard.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct DiffBase {
     pub(crate) nodes: usize,
@@ -13,6 +16,7 @@ pub(crate) struct DiffBase {
     pub(crate) default_action: RuleAction,
 }
 
+#[cfg(test)]
 impl DiffBase {
     pub(crate) fn of(cfg: &AppConfig) -> Self {
         Self {
@@ -25,6 +29,7 @@ impl DiffBase {
 }
 
 /// One localized preview line; `warn` renders it in the danger color.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct DiffLine {
     pub(crate) text: String,
@@ -33,6 +38,7 @@ pub(crate) struct DiffLine {
 
 /// What the pending import changes relative to the live configuration.
 /// `native` is true for TOML/JSON, which also carry local settings.
+#[cfg(test)]
 pub(crate) fn import_diff(
     current: &DiffBase,
     candidate: &AppConfig,
@@ -142,6 +148,8 @@ mod tests {
             via_nic: None,
             udp_action: None,
             match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
             hit_count: 0,
         }
     }

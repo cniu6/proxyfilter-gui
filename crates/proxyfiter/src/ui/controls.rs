@@ -106,6 +106,16 @@ pub(super) fn deletion(
                                 },
                             );
                         }
+                        Confirm::DeleteGroup(id) => {
+                            let id = id.clone();
+                            this.change_config(
+                                tr::group_deleted(),
+                                window,
+                                cx,
+                                move |cfg| cfg.proxy_groups.retain(|g| g.id != id),
+                                |_, _, _, _| {},
+                            );
+                        }
                         Confirm::DeleteRule(id) => {
                             let id = id.clone();
                             let rid = id.clone();

@@ -22,20 +22,30 @@ mod welcome;
 mod widgets;
 
 use crate::core::{AppCommand, CommandState, UnifiedCore};
-use crate::{i18n::common, problem::Problem};
+use crate::{
+    i18n::{common, settings as settings_tr},
+    problem::Problem,
+};
 use fields::Field;
 use gate::{Frame, Gate};
-use gpui_kit::component::theme::ActiveTheme;
+use gpui_kit::component::{input::InputEvent, theme::ActiveTheme};
 use gpui_kit::*;
-use node_draft::NodeDraft;
+use node_draft::{GroupDraft, NodeDraft};
 use proxyfiter_core::{
-    AppConfig, EngineMode, ExportFormat, NetworkInterfaceInfo, TelemetrySnapshot,
+    AppConfig, EngineMode, MemLogCategory, MemLogLevel, NetworkInterfaceInfo, TelemetrySnapshot,
 };
 use proxyfiter_engine::EngineDescriptor;
 use rule_draft::RuleDraft;
 use shell::NavTab;
 use std::{sync::Arc, time::Duration};
 use views::rules::TestFlow;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum SettingsTab {
+    #[default]
+    General,
+    Logs,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProtoFilter {
@@ -55,9 +65,17 @@ enum RuleFilter {
     Disabled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProxyKindFilter {
+    All,
+    Groups,
+    Nodes,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum Confirm {
     DeleteNode(String),
+    DeleteGroup(String),
     DeleteRule(String),
     DeleteProfile(String),
     DiscardRule,
@@ -112,23 +130,22 @@ pub struct ProxyFiterApp {
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
     descriptors: Vec<EngineDescriptor>,
     proto_filter: ProtoFilter,
+    proxy_filter: ProxyKindFilter,
     rule_filter: RuleFilter,
     rule_screen: views::rules::Screen,
     profiles_cache: profiles_cache::ProfilesCache,
-    profile_page: usize,
     profile_form: Option<views::profiles::ProfileForm>,
-    profile_export: Option<views::profiles::ProfileExport>,
+    profile_modal: Option<views::profiles::ProfileModalState>,
+    proc_modal: Option<views::rules::proc_modal::ProcModalState>,
     profile_name: Field,
-    import_name: Field,
     rule_page: usize,
     node_page: usize,
     rule: Option<RuleDraft>,
     node: Option<NodeDraft>,
+    group: Option<GroupDraft>,
     tester: TestFlow,
     listener: Field,
     listener_failure: Option<Problem>,
-    export_format: ExportFormat,
-    pending_import: Option<AppConfig>,
     confirm: Option<Confirm>,
     status_banner: SharedString,
     failed: bool,
@@ -158,6 +175,11 @@ pub struct ProxyFiterApp {
     custom_locale: Option<String>,
     crash_log_count: usize,
     pending_crash_scan: bool,
+    settings_tab: SettingsTab,
+    mem_log_search: Field,
+    #[allow(dead_code)]
+    mem_log_search_sub: Subscription,
+    mem_log_category: Option<MemLogCategory>,
     last_tray_status: Option<crate::tray::TrayStatus>,
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
@@ -260,6 +282,14 @@ impl ProxyFiterApp {
             }
         })
         .detach();
+        let mem_log_search = Field::new("", settings_tr::live_logs_search_placeholder, window, cx);
+        let mem_log_search_entity = mem_log_search.entity();
+        let mem_log_search_sub =
+            cx.subscribe(&mem_log_search_entity, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
         let mut app = Self {
             snapshot: core.telemetry.snapshot(64),
             descriptors: core.engine_descriptors(),
@@ -273,6 +303,7 @@ impl ProxyFiterApp {
             compact: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
+            proxy_filter: ProxyKindFilter::All,
             rule_filter: RuleFilter::All,
             rule_screen: {
                 let mut screen = views::rules::Screen::new(window, cx);
@@ -280,20 +311,18 @@ impl ProxyFiterApp {
                 screen
             },
             profiles_cache: profiles_cache::ProfilesCache::default(),
-            profile_page: 0,
             profile_form: None,
-            profile_export: None,
+            profile_modal: None,
+            proc_modal: None,
             profile_name: Field::new("", common::profile_placeholder, window, cx),
-            import_name: Field::new("", common::profile_placeholder, window, cx),
             rule_page: 0,
             node_page: 0,
             rule: None,
             node: None,
+            group: None,
             tester: TestFlow::new(window, cx),
             listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
-            export_format: ExportFormat::Toml,
-            pending_import: None,
             confirm: None,
             status_banner: SharedString::default(),
             failed: false,
@@ -322,6 +351,10 @@ impl ProxyFiterApp {
             custom_locale,
             crash_log_count: 0,
             pending_crash_scan: false,
+            settings_tab: SettingsTab::default(),
+            mem_log_search,
+            mem_log_search_sub,
+            mem_log_category: None,
             last_tray_status: None,
             tray: None,
             _appearance_observer: appearance_observer,
@@ -404,7 +437,6 @@ impl ProxyFiterApp {
             self.interfaces_pending = false;
             self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
             self.confirm = None;
-            self.pending_import = None;
             self.clear_logs_confirmed = false;
             if next == NavTab::Settings {
                 self.autostart = crate::system::autostart_enabled();
@@ -412,13 +444,9 @@ impl ProxyFiterApp {
                 crate::i18n::reload_external(Some(&self.core.data_dir));
                 self.pending_crash_scan = true;
             }
-            // Inline profile forms and the row export picker never survive a
-            // page change; entering the page forces a fresh cache read.
             self.profile_form = None;
-            self.profile_export = None;
-            if next == NavTab::Profiles {
-                self.profiles_cache.invalidate();
-            }
+            self.profile_modal = None;
+            self.proc_modal = None;
             self.status_banner = SharedString::default();
             self.failed = false;
         }
@@ -437,6 +465,12 @@ impl ProxyFiterApp {
     fn problem(&mut self, err: &anyhow::Error) {
         let problem = Problem::from_error(err);
         self.core.journal().record(problem.code());
+        self.core.telemetry.mem_logs().push(
+            MemLogLevel::Error,
+            MemLogCategory::Error,
+            problem.code(),
+            problem.text(),
+        );
         self.error(format!("{problem} · {}", problem.code()));
     }
 
@@ -447,10 +481,16 @@ impl ProxyFiterApp {
         if let Some(node) = &self.node {
             node.refresh_language(window, cx);
         }
+        if let Some(group) = &self.group {
+            group.refresh_language(window, cx);
+        }
         self.tester.refresh_language(window, cx);
+        if let Some(modal) = &self.proc_modal {
+            modal.refresh_language(window, cx);
+        }
         self.listener.refresh(window, cx);
         self.profile_name.refresh(window, cx);
-        self.import_name.refresh(window, cx);
+        self.mem_log_search.refresh(window, cx);
         self.sync_tray_labels();
         cx.refresh_windows();
     }
@@ -749,6 +789,55 @@ impl ProxyFiterApp {
         self.apply_async(frame, candidate, success, window, cx, on_done);
     }
 
+    pub(in crate::ui) fn select_group_member(
+        &mut self,
+        group_id: String,
+        member_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let mut cfg = self.core.config.read().clone();
+        if let Some(group) = cfg.proxy_groups.iter_mut().find(|g| g.id == group_id) {
+            if group.selected_member.as_deref() == Some(member_id.as_str()) {
+                return;
+            }
+            if group.members.contains(&member_id) {
+                group.selected_member = Some(member_id);
+            }
+        }
+        self.apply_async(
+            frame,
+            cfg,
+            crate::i18n::nodes::group_saved(),
+            window,
+            cx,
+            |_, _, _, _| {},
+        );
+    }
+
+    pub(in crate::ui) fn open_profile_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = None;
+        views::profiles::ProfileModalState::open(self, window, cx);
+    }
+
+    pub(in crate::ui) fn open_proc_modal(
+        &mut self,
+        target: views::rules::proc_modal::ProcModalTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = None;
+        views::rules::proc_modal::ProcModalState::open(self, target, window, cx);
+    }
+
     /// Persist the rules-page style preference; failures only surface as a
     /// status message and never roll back the in-memory choice.
     pub(in crate::ui) fn set_rule_style(&mut self, style: views::rules::RuleStyle) {
@@ -798,7 +887,6 @@ impl ProxyFiterApp {
                 };
                 if delivery.changed {
                     app.confirm = None;
-                    app.pending_import = None;
                     app.tester.result = None;
                 }
                 let ok = delivery.result.is_ok();

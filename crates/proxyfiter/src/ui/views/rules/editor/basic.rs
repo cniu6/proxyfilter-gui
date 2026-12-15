@@ -8,7 +8,13 @@ use crate::ui::{
     rule_draft::{PlaceChoice, RuleDraft, Slot},
     ProxyFiterApp,
 };
-use gpui_kit::component::{button::Toggle, h_flex, v_flex, Disableable};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants, Toggle},
+    h_flex,
+    input::Input,
+    theme::ActiveTheme,
+    v_flex, Disableable, IconName, Sizable,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfiter_core::evaluation_order;
@@ -65,6 +71,9 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyF
             cx,
         ));
     body = body.child(position_block(app, draft, cx));
+    if !draft.is_default {
+        body = body.child(priority_block(app, draft, cx));
+    }
     v_flex()
         .gap_2()
         .child(section_header(title, subtitle, None, cx))
@@ -122,6 +131,107 @@ fn position_block(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFite
                 .flex_wrap()
                 .child(hint(tr::position_summary(position, total), cx))
                 .child(hint(tr::move_hint(), cx)),
+        );
+    }
+    block
+}
+
+fn priority_preset(
+    id: &'static str,
+    label: &'static str,
+    value: &'static str,
+    active: bool,
+    cx: &Context<ProxyFiterApp>,
+) -> Button {
+    let mut btn = Button::new(id).xsmall();
+    if active {
+        btn = btn.primary();
+    } else {
+        btn = btn.outline();
+    }
+    btn.label(label)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if let Some(d) = &mut this.rule {
+                d.priority.set_text(value, window, cx);
+                d.priority_custom = true;
+                d.issue = None;
+            }
+            cx.notify();
+        }))
+}
+
+fn priority_block(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
+    let current_val = draft.priority.text(cx);
+    let presets = h_flex()
+        .gap_1()
+        .items_center()
+        .flex_wrap()
+        .child(priority_preset(
+            "prio-high",
+            tr::priority_high(),
+            "100",
+            current_val == "100",
+            cx,
+        ))
+        .child(priority_preset(
+            "prio-normal",
+            tr::priority_normal(),
+            "0",
+            current_val == "0",
+            cx,
+        ))
+        .child(priority_preset(
+            "prio-low",
+            tr::priority_low(),
+            "-100",
+            current_val == "-100",
+            cx,
+        ));
+    let mut block = v_flex().gap_1().child(annotate(
+        v_flex()
+            .gap_1()
+            .child(hint(tr::priority_label(), cx))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .child(
+                        div().w(px(160.)).child(
+                            Input::new(&draft.priority.entity())
+                                .small()
+                                .aria_label(tr::priority_label()),
+                        ),
+                    )
+                    .child(presets),
+            ),
+        draft,
+        Slot::Priority,
+        cx,
+    ));
+    let shadowed = {
+        let cfg = app.core.config.read();
+        draft.preview_shadowed_by(&cfg.rules, app.rule_screen.selected_id(), cx)
+    };
+    if let Some(pos) = shadowed {
+        block = block.child(
+            h_flex()
+                .items_center()
+                .gap_1p5()
+                .p_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(cx.theme().warning.opacity(0.6))
+                .bg(cx.theme().warning.opacity(0.08))
+                .child(IconName::CircleAlert)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(cx.theme().warning)
+                        .child(tr::shadow_warning(pos)),
+                ),
         );
     }
     block

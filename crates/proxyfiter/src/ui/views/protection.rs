@@ -1,7 +1,7 @@
 //! Mixed settings have a smaller scope than OS-wide traffic control.
 mod controls;
 
-use self::controls::{choices, toggle};
+use self::controls::{choices, dropdown, toggle};
 use crate::i18n::protection as tr;
 use crate::ui::components::{card, hint, section_header, stage_tag};
 use crate::ui::ProxyFiterApp;
@@ -18,7 +18,7 @@ pub fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> impl Into
     let (left, right, login) = {
         let cfg = app.core.config.read();
         (
-            detection(&cfg.advanced_protection, cx),
+            detection(&cfg.advanced_protection, &cfg.dns_and_leak, cx),
             routing(&cfg.advanced_protection, &cfg.dns_and_leak, cx),
             cfg.autostart.launch_on_login,
         )
@@ -64,7 +64,11 @@ fn diagnostics(app: &ProxyFiterApp, cx: &App) -> Div {
         )
 }
 
-fn detection(adv: &AdvancedProtectionConfig, cx: &Context<ProxyFiterApp>) -> Div {
+fn detection(
+    adv: &AdvancedProtectionConfig,
+    dns: &DnsAndLeakConfig,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
     let limits = &adv.loop_detection;
     card(cx)
         .child(section_header(
@@ -130,6 +134,22 @@ fn detection(adv: &AdvancedProtectionConfig, cx: &Context<ProxyFiterApp>) -> Div
             |cfg, on| cfg.advanced_protection.block_non_a_aaaa_dns_over_proxy = on,
             cx,
         ))
+        .child(toggle(
+            "sw-auto-exempt-cores",
+            tr::auto_exempt(),
+            tr::auto_exempt_detail(),
+            dns.auto_exempt_proxy_cores,
+            |cfg, on| cfg.dns_and_leak.auto_exempt_proxy_cores = on,
+            cx,
+        ))
+        .child(toggle(
+            "sw-dnscache-loop",
+            tr::dnscache_loop(),
+            tr::dnscache_loop_detail(),
+            dns.prevent_dnscache_loop,
+            |cfg, on| cfg.dns_and_leak.prevent_dnscache_loop = on,
+            cx,
+        ))
         .child(hint(tr::dns_scope(), cx))
 }
 
@@ -142,11 +162,12 @@ fn routing(
         adv.dns_ip_leak_protection && dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
     card(cx)
         .child(section_header(tr::udp_title(), tr::udp_summary(), None, cx))
-        .child(choices(
+        .child(dropdown(
             "udp-pol",
             tr::udp(),
             adv.udp_policy,
             [
+                (UdpPolicy::FollowRules, tr::follow_rules()),
                 (UdpPolicy::BypassUdp, tr::direct_only()),
                 (UdpPolicy::ProxyUdpViaSocks5, tr::proxy_only()),
                 (UdpPolicy::BlockQuic443OnRuleMatch, tr::disable_443()),
@@ -155,11 +176,12 @@ fn routing(
             |cfg, value| cfg.advanced_protection.udp_policy = value,
             cx,
         ))
-        .child(choices(
+        .child(dropdown(
             "quic-pol",
             tr::quic(),
             dns.quic_policy,
             [
+                (QuicFallbackPolicy::FollowRules, tr::quic_allow()),
                 (QuicFallbackPolicy::DirectUdp, tr::direct_only()),
                 (QuicFallbackPolicy::ProxyOverSocks5Udp, tr::proxy_only()),
                 (QuicFallbackPolicy::DropUdp443ToForceTcp, tr::drop_443()),

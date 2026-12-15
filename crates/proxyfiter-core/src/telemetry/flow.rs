@@ -1,6 +1,6 @@
 use super::usage::{Bytes, Route, Usage};
 use super::{ConnectionRecord, ConnectionState, TelemetryStore, RING_CAPACITY};
-use crate::model::RuleAction;
+use crate::model::{RuleAction, TransportProtocol};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
@@ -10,7 +10,9 @@ struct Pending {
     down: AtomicU64,
     rtt: AtomicU32,
     route: Route,
+    proto: TransportProtocol,
     app: Option<String>,
+    flow: Option<String>,
 }
 
 /// A registered flow holds its own counters. The guard never borrows an event row,
@@ -28,7 +30,7 @@ impl Active {
             up: p.up.swap(0, Relaxed),
             down: p.down.swap(0, Relaxed),
         };
-        usage.add(&p.route, p.app.as_deref(), bytes);
+        usage.add(&p.route, p.app.as_deref(), p.flow.as_deref(), bytes);
         if let Some(row) = &mut self.record {
             row.up_bytes = row.up_bytes.saturating_add(bytes.up);
             row.down_bytes = row.down_bytes.saturating_add(bytes.down);
@@ -74,6 +76,7 @@ impl FlowGuard {
             self.store.state.lock().usage.add(
                 &self.pending.route,
                 self.pending.app.as_deref(),
+                self.pending.flow.as_deref(),
                 Bytes { up, down },
             );
             return;
@@ -116,9 +119,12 @@ impl Drop for FlowGuard {
                 state.remember(record);
             }
         }
-        state.counts.finish(self.terminal);
+        state.counts.finish(self.terminal, self.pending.proto);
         if let Some(name) = &self.pending.app {
             state.usage.close(name);
+        }
+        if let Some(flow) = &self.pending.flow {
+            state.usage.close_flow(flow);
         }
     }
 }
@@ -136,20 +142,27 @@ impl TelemetryStore {
         record.up_bytes = 0;
         record.down_bytes = 0;
         record.state = ConnectionState::Active;
+        let proto = record.protocol;
         let mut state = self.state.lock();
-        state.counts.open(eval_ns);
+        state.counts.open(eval_ns, proto);
         let route = state.usage.route(action);
         let visible = handle_direct || !matches!(route, Route::Direct);
-        let app = visible.then(|| {
+        let (app, flow) = if visible {
             super::log::bound_record(&mut record);
-            state.usage.open(&record)
-        });
+            let app = state.usage.open(&record);
+            let flow = state.usage.open_flow(&record, action);
+            (Some(app), Some(flow))
+        } else {
+            (None, None)
+        };
         let pending = Arc::new(Pending {
             up: AtomicU64::default(),
             down: AtomicU64::default(),
             rtt: AtomicU32::new(record.rtt_ms),
             route,
+            proto,
             app,
+            flow,
         });
         let slot = (state.active.len() < RING_CAPACITY).then(|| {
             let slot = state.next;
@@ -184,12 +197,13 @@ impl TelemetryStore {
         }
         super::log::bound_record(&mut record);
         let mut state = self.state.lock();
-        state.counts.open(eval_ns);
-        state.counts.finish(record.state);
+        state.counts.open(eval_ns, record.protocol);
+        state.counts.finish(record.state, record.protocol);
         let name = state.usage.open(&record);
         state.usage.add(
             &Route::Unclassified,
             Some(&name),
+            None,
             Bytes {
                 up: record.up_bytes,
                 down: record.down_bytes,

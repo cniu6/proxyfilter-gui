@@ -50,6 +50,9 @@ fn live_and_terminal_bytes_are_counted_once_per_route() {
     let live = store.snapshot(2);
     assert_eq!(live.total_connections, 2);
     assert_eq!(live.active_connections, 2);
+    assert_eq!(live.active_tcp_connections, 1);
+    assert_eq!(live.active_udp_connections, 1);
+    assert_eq!(live.route_flows.len(), 2);
     assert_eq!(live.app_summaries[0].active_conns, 2);
     assert_eq!(live.recent_connections[1].rtt_ms, 8);
     assert_eq!(live.recent_connections[1].down_bytes, 3072);
@@ -73,6 +76,8 @@ fn live_and_terminal_bytes_are_counted_once_per_route() {
     let end = store.snapshot(10);
     assert_eq!(end.total_connections, 2);
     assert_eq!(end.active_connections, 0);
+    assert_eq!(end.active_tcp_connections, 0);
+    assert_eq!(end.active_udp_connections, 0);
     assert_eq!(end.closed_connections, 1);
     assert_eq!(end.error_connections, 1);
     assert_eq!(end.recent_connections.len(), 2);

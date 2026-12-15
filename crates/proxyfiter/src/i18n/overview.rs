@@ -7,6 +7,7 @@ crate::i18n::catalog! {
     total_down(bytes);
     total_up(bytes);
     active;
+    active_tcp_udp(tcp, udp, count);
     session_total(count);
     awaiting_data;
     one_sample;
@@ -35,4 +36,15 @@ crate::i18n::catalog! {
     proxy_share_sub(proxy, total);
     rule_eval_kpi;
     rule_eval_blocked(count);
+    topology_title;
+    topology_subtitle;
+    topology_empty;
+    topology_empty_hint;
+    topology_internet;
+    topology_route_direct;
+    topology_route_bypass;
+    topology_route_block;
+    topology_route_nic(nic);
+    topology_route_proxy(node);
+    topology_flows(count);
 }

@@ -1,5 +1,5 @@
 use super::{AppUsageSummary, ConnectionRecord};
-use crate::model::RuleAction;
+use crate::model::{RouteFlowSummary, RuleAction, RuleSource};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -90,10 +90,48 @@ pub(super) struct App {
 }
 
 #[derive(Default)]
+pub(super) struct FlowPath {
+    pub process_name: String,
+    pub process_path: String,
+    pub rule_name: String,
+    pub rule_source: RuleSource,
+    pub action_label: String,
+    pub route_kind: String,
+    pub route_target: String,
+    pub active: u32,
+    pub total: u64,
+    pub bytes: Bytes,
+}
+
+#[derive(Default)]
 pub(super) struct Usage {
     pub traffic: Traffic,
     pub apps: HashMap<String, App>,
     pub nodes: HashMap<String, u64>,
+    pub flows: HashMap<String, FlowPath>,
+}
+
+fn classify_flow(
+    action: &RuleAction,
+    source: RuleSource,
+    nic_name: &str,
+) -> (&'static str, String) {
+    if matches!(source, RuleSource::LoopGuard) {
+        return ("bypass", String::new());
+    }
+    match action {
+        RuleAction::Direct => ("direct", String::new()),
+        RuleAction::DirectNic(id) => (
+            "direct_nic",
+            if nic_name.is_empty() {
+                id.clone()
+            } else {
+                nic_name.to_owned()
+            },
+        ),
+        RuleAction::Proxy(id) => ("proxy", id.clone()),
+        RuleAction::Block | RuleAction::AdaptiveGroup { .. } => ("block", String::new()),
+    }
 }
 
 impl Usage {
@@ -134,7 +172,39 @@ impl Usage {
         }
     }
 
-    pub fn add(&mut self, route: &Route, name: Option<&str>, bytes: Bytes) {
+    pub fn open_flow(&mut self, record: &ConnectionRecord, action: &RuleAction) -> String {
+        let identity = if record.process_path.is_empty() {
+            &record.process_name
+        } else {
+            &record.process_path
+        };
+        let (kind, target) = classify_flow(action, record.rule_source, &record.nic_name);
+        let raw_key = format!("{identity}|{}|{kind}|{target}", record.rule_name);
+        let k = key(&self.flows, &raw_key);
+        let path = self.flows.entry(k.clone()).or_default();
+        path.active = path.active.saturating_add(1);
+        path.total = path.total.saturating_add(1);
+        if k != OTHER {
+            path.process_name.clone_from(&record.process_name);
+            path.process_path.clone_from(&record.process_path);
+            path.rule_name.clone_from(&record.rule_name);
+            path.rule_source = record.rule_source;
+            path.action_label.clone_from(&record.action_label);
+            path.route_kind = kind.to_owned();
+            path.route_target = target;
+        } else if path.route_kind.is_empty() {
+            path.route_kind = kind.to_owned();
+        }
+        k
+    }
+
+    pub fn close_flow(&mut self, key: &str) {
+        if let Some(flow) = self.flows.get_mut(key) {
+            flow.active = flow.active.saturating_sub(1);
+        }
+    }
+
+    pub fn add(&mut self, route: &Route, name: Option<&str>, flow: Option<&str>, bytes: Bytes) {
         if bytes == Bytes::default() {
             return;
         }
@@ -151,6 +221,9 @@ impl Usage {
         }
         if let Some(app) = name.and_then(|name| self.apps.get_mut(name)) {
             app.bytes.add(bytes);
+        }
+        if let Some(path) = flow.and_then(|k| self.flows.get_mut(k)) {
+            path.bytes.add(bytes);
         }
     }
 
@@ -173,6 +246,11 @@ impl Usage {
         }
         // A live guard, including an overflow guard, may still refer to these IDs.
         self.nodes.values_mut().for_each(|n| *n = 0);
+        self.flows.retain(|_, flow| flow.active > 0);
+        for flow in self.flows.values_mut() {
+            flow.total = u64::from(flow.active);
+            flow.bytes = Bytes::default();
+        }
     }
 
     pub fn sample_apps(&mut self, elapsed: Duration) {
@@ -199,6 +277,26 @@ impl Usage {
                 up_bps: app.rate.up,
                 down_bps: app.rate.down,
                 primary_action: app.action.clone(),
+            })
+            .collect()
+    }
+
+    pub fn flow_summaries(&self) -> Vec<RouteFlowSummary> {
+        self.flows
+            .iter()
+            .filter(|(k, _)| *k != OTHER)
+            .map(|(_, flow)| RouteFlowSummary {
+                process_name: flow.process_name.clone(),
+                process_path: flow.process_path.clone(),
+                rule_name: flow.rule_name.clone(),
+                rule_source: flow.rule_source,
+                action_label: flow.action_label.clone(),
+                route_kind: flow.route_kind.clone(),
+                route_target: flow.route_target.clone(),
+                active_conns: flow.active,
+                total_conns: flow.total,
+                up_bytes: flow.bytes.up,
+                down_bytes: flow.bytes.down,
             })
             .collect()
     }

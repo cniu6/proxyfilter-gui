@@ -44,6 +44,8 @@ fn rule(id: &str, action: RuleAction) -> RoutingRule {
         via_nic: None,
         udp_action: None,
         match_any_host: false,
+        notes: String::new(),
+        tags: Vec::new(),
         hit_count: 0,
     }
 }
@@ -52,9 +54,13 @@ fn profile(name: &str) -> RoutingProfile {
     RoutingProfile {
         profile_version: 1,
         name: name.to_string(),
+        description: String::new(),
+        tags: Vec::new(),
         proxies: vec![node("n1"), node("n2")],
+        proxy_groups: Vec::new(),
         rules: vec![rule("r1", RuleAction::Proxy("n1".into()))],
         default_action: RuleAction::Direct,
+        extensions: std::collections::BTreeMap::new(),
     }
 }
 

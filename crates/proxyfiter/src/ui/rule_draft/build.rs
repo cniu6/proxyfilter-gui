@@ -3,10 +3,13 @@
 use super::action::{self, NicSel};
 use super::draft::{watch, ActionDraft, PlaceChoice, RuleDraft};
 use super::validation::{self, action_at, blank, Slot};
-use crate::i18n::rule_editor as tr;
+use crate::i18n::{rule_editor as tr, rules::editor as editor_tr};
 use crate::ui::fields::{fresh_id, Field};
 use gpui_kit::*;
-use proxyfiter_core::{insert_rule, AppConfig, RoutingRule, RuleAction, TransportProtocol};
+use proxyfiter_core::{
+    insert_rule, shadowed_by, sort_preserving_priorities, AppConfig, RoutingRule, RuleAction,
+    TransportProtocol,
+};
 
 impl RuleDraft {
     /// `action` seeds a brand-new draft; for saved rules the stored action
@@ -19,9 +22,10 @@ impl RuleDraft {
         cx: &mut Context<crate::ui::ProxyFiterApp>,
     ) -> Self {
         let values = original.as_ref().map(validation::values_from_rule);
-        let (name, apps, hosts, ports, protocol, enabled) = match &values {
+        let (name, priority, apps, hosts, ports, protocol, enabled) = match &values {
             Some(v) => (
                 v.name.clone(),
+                v.priority.clone(),
                 v.apps.clone(),
                 v.hosts.clone(),
                 v.ports.clone(),
@@ -30,6 +34,7 @@ impl RuleDraft {
             ),
             None => (
                 process.clone(),
+                "0".to_owned(),
                 process,
                 String::new(),
                 String::new(),
@@ -40,6 +45,7 @@ impl RuleDraft {
         Self::assemble(
             original,
             name,
+            priority,
             apps,
             hosts,
             ports,
@@ -59,6 +65,7 @@ impl RuleDraft {
     pub(super) fn assemble(
         original: Option<RoutingRule>,
         name: String,
+        priority: String,
         apps: String,
         hosts: String,
         ports: String,
@@ -69,10 +76,11 @@ impl RuleDraft {
         window: &mut Window,
         cx: &mut Context<crate::ui::ProxyFiterApp>,
     ) -> Self {
-        let (name_f, apps_f, hosts_f, ports_f) = {
+        let (name_f, priority_f, apps_f, hosts_f, ports_f) = {
             let mut field = |s: String, hint: fn() -> &'static str| Field::new(s, hint, window, cx);
             (
                 field(name, tr::name_placeholder),
+                field(priority, editor_tr::priority_placeholder),
                 field(apps, tr::processes_placeholder),
                 field(hosts, tr::hosts_label),
                 field(ports, tr::ports_label),
@@ -123,6 +131,8 @@ impl RuleDraft {
             is_default: false,
             place,
             name: name_f,
+            priority: priority_f,
+            priority_custom: false,
             enabled,
             apps: apps_f,
             hosts: hosts_f,
@@ -139,6 +149,18 @@ impl RuleDraft {
         };
         let mut subs = Vec::new();
         watch(&draft.name, &mut subs, cx);
+        let p_entity = draft.priority.entity();
+        subs.push(cx.subscribe(
+            &p_entity,
+            |app, _, event: &gpui_kit::component::input::InputEvent, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    if let Some(d) = &mut app.rule {
+                        d.priority_custom = true;
+                    }
+                    cx.notify();
+                }
+            },
+        ));
         watch(&draft.apps, &mut subs, cx);
         watch(&draft.hosts, &mut subs, cx);
         watch(&draft.ports, &mut subs, cx);
@@ -161,7 +183,7 @@ impl RuleDraft {
         if self.is_default {
             let spec = self.action.spec(cx);
             let action = spec.to_action(&NicSel::Any, Slot::Action)?;
-            action_at(&action, &cfg.proxies, Slot::Action)?;
+            action_at(&action, &cfg.proxies, &cfg.proxy_groups, Slot::Action)?;
             cfg.default_action = action;
             return Ok(None);
         }
@@ -173,20 +195,84 @@ impl RuleDraft {
                 .unwrap_or_else(|| blank(fresh_id("rule"))),
             preserve,
         )?;
-        action_at(&rule.action, &cfg.proxies, Slot::Action)?;
+        action_at(&rule.action, &cfg.proxies, &cfg.proxy_groups, Slot::Action)?;
         if let Some(udp) = &rule.udp_action {
-            action_at(udp, &cfg.proxies, Slot::UdpAction)?;
+            action_at(udp, &cfg.proxies, &cfg.proxy_groups, Slot::UdpAction)?;
         }
         let id = rule.id.clone();
-        // A rule whose id is still in the config is replaced in place,
-        // keeping its evaluation position and priority. New rules, clones
-        // (fresh id) and the default action all insert at the chosen place.
+        // Existing rules preserve custom priority ordering without overwriting
+        // other rules' weights. New rules with an explicit priority preserve
+        // all weights and resolve ties using the chosen placement.
         if let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rule.id) {
             *target = rule;
+            sort_preserving_priorities(&mut cfg.rules);
+        } else if self.priority_custom {
+            let insert_at = match self.place.resolve(selected) {
+                proxyfiter_core::Place::Top => 0,
+                proxyfiter_core::Place::Bottom => cfg.rules.len(),
+                proxyfiter_core::Place::After(anchor) => cfg
+                    .rules
+                    .iter()
+                    .position(|r| r.id == anchor)
+                    .map(|p| p + 1)
+                    .unwrap_or(cfg.rules.len()),
+            };
+            cfg.rules.insert(insert_at.min(cfg.rules.len()), rule);
+            sort_preserving_priorities(&mut cfg.rules);
         } else {
             insert_rule(&mut cfg.rules, rule, self.place.resolve(selected))
                 .map_err(|_| Slot::Save.issue(tr::reason_insert))?;
         }
         Ok(Some(id))
+    }
+
+    /// Evaluate whether the live draft is shadowed by an enabled higher-priority rule.
+    pub(in crate::ui) fn preview_shadowed_by(
+        &self,
+        rules: &[RoutingRule],
+        selected: Option<&str>,
+        cx: &App,
+    ) -> Option<usize> {
+        if self.is_default || !self.enabled {
+            return None;
+        }
+        let mut preview_rules = rules.to_vec();
+        let base = self
+            .original
+            .clone()
+            .unwrap_or_else(|| blank("__draft_preview__".into()));
+        let mut rule = match self.values(cx).apply(base, true) {
+            Ok(r) => r,
+            Err(_) => {
+                return self
+                    .original_id()
+                    .and_then(|id| shadowed_by(rules).get(id).copied());
+            }
+        };
+        if !self.priority_custom && self.original.is_none() {
+            rule.priority = match self.place.resolve(selected) {
+                proxyfiter_core::Place::Top => {
+                    preview_rules.first().map(|r| r.priority + 10).unwrap_or(10)
+                }
+                proxyfiter_core::Place::Bottom => preview_rules
+                    .last()
+                    .map(|r| r.priority.saturating_sub(10))
+                    .unwrap_or(0),
+                proxyfiter_core::Place::After(anchor) => preview_rules
+                    .iter()
+                    .find(|r| r.id == anchor)
+                    .map(|r| r.priority)
+                    .unwrap_or(0),
+            };
+        }
+        let id = rule.id.clone();
+        if let Some(target) = preview_rules.iter_mut().find(|r| r.id == id) {
+            *target = rule;
+            sort_preserving_priorities(&mut preview_rules);
+        } else {
+            preview_rules.push(rule);
+            sort_preserving_priorities(&mut preview_rules);
+        }
+        shadowed_by(&preview_rules).get(&id).copied()
     }
 }

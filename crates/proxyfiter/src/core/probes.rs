@@ -82,6 +82,43 @@ impl Probes {
 }
 
 impl UnifiedCore {
+    /// Probe multiple nodes cleanly (up to `MAX_PROBES` concurrent probes).
+    /// Returns how many probes were queued immediately.
+    pub fn probe_all_nodes(&self, ids: &[String]) -> Result<usize> {
+        let targets: Vec<String> = if ids.is_empty() {
+            self.config
+                .read()
+                .proxies
+                .iter()
+                .map(|n| n.id.clone())
+                .collect()
+        } else {
+            ids.to_vec()
+        };
+        let mut started = 0usize;
+        for id in targets {
+            match self.launch_probe(&id) {
+                Ok(_) => started += 1,
+                Err(err) => {
+                    // Stop cleanly if the concurrency pool is full or another probe is already running.
+                    if let Some(problem) = err.downcast_ref::<Problem>() {
+                        if problem.code() == "PF1202" {
+                            continue;
+                        }
+                        if problem.code() == "PF1203" {
+                            break;
+                        }
+                    }
+                    if started == 0 {
+                        return Err(err);
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(started)
+    }
+
     /// Schedule a bounded check of a configured node, never blocking the UI on DNS or TCP.
     pub fn probe_node(&self, id: &str) -> Result<()> {
         self.launch_probe(id).map(drop)
@@ -145,9 +182,14 @@ impl UnifiedCore {
                 current.latency_ms = elapsed;
                 let rules = cfg.rules.clone();
                 let nodes = cfg.proxies.clone();
+                let groups = cfg.proxy_groups.clone();
                 let default = cfg.default_action.clone();
                 drop(cfg);
-                policy.0.load().rules.hot_reload(rules, nodes, default);
+                policy
+                    .0
+                    .load()
+                    .rules
+                    .hot_reload_with_groups(rules, nodes, groups, default);
             }
         });
         states.insert(id.to_owned(), Status::Running(task.abort_handle()));

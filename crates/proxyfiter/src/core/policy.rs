@@ -2,7 +2,9 @@
 //! Failed transitions cannot publish candidate settings to an existing listener.
 
 use arc_swap::ArcSwap;
-use proxyfiter_core::{AppConfig, FlowQuery, MatchOutcome, ProxyNode, RuleEngine, TelemetryStore};
+use proxyfiter_core::{
+    AppConfig, FlowQuery, MatchOutcome, ProxyGroup, ProxyNode, RuleEngine, TelemetryStore,
+};
 use proxyfiter_engine::{EngineContext, LoopGuard};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,9 +19,10 @@ impl LiveRules {
         telemetry: Arc<TelemetryStore>,
         guard: Arc<LoopGuard>,
     ) -> Self {
-        let rules = RuleEngine::new(
+        let rules = RuleEngine::new_with_groups(
             cfg.rules.clone(),
             cfg.proxies.clone(),
+            cfg.proxy_groups.clone(),
             cfg.default_action.clone(),
         );
         Self(Arc::new(ArcSwap::from_pointee(context(
@@ -30,9 +33,10 @@ impl LiveRules {
     pub(super) fn candidate(&self, cfg: &AppConfig) -> Arc<EngineContext> {
         let current = self.0.load();
         let rules = current.rules.fork();
-        rules.hot_reload(
+        rules.hot_reload_with_groups(
             cfg.rules.clone(),
             cfg.proxies.clone(),
+            cfg.proxy_groups.clone(),
             cfg.default_action.clone(),
         );
         Arc::new(context(
@@ -61,6 +65,11 @@ impl LiveRules {
     /// Return a configured node and transient probe results for the current session.
     pub fn lookup_proxy(&self, id: &str) -> Option<ProxyNode> {
         self.0.load().rules.lookup_proxy(id)
+    }
+
+    /// Return a configured logical proxy group from the live snapshot.
+    pub fn lookup_group(&self, id: &str) -> Option<ProxyGroup> {
+        self.0.load().rules.snapshot().lookup_group(id)
     }
 }
 

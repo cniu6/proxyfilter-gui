@@ -29,8 +29,8 @@ pub use nic::{
 };
 pub use platform::{current_platform, PlatformCapabilities, PlatformHooks, PlatformState};
 pub use process::{
-    current_process_rss_kb, known_proxy_cores, list_running_processes, lookup_tcp_peer,
-    RunningProcessInfo,
+    build_app_snapshot, capture_app_snapshot, current_process_rss_kb, known_proxy_cores,
+    list_running_processes, lookup_tcp_peer, AppPortEntry, AppProcessSnapshot, RunningProcessInfo,
 };
 pub use registry::{EngineDescriptor, EngineRegistry};
 

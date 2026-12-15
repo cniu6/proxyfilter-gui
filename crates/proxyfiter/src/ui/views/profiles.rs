@@ -1,18 +1,14 @@
-//! Saved routing snapshots ("profiles") managed next to the live settings.
-//! Clipboard import has a review step: the reviewed object, not a second read,
-//! is passed to the runtime only after the user confirms replacement.
-mod current;
-mod export;
-mod import;
-mod library;
+//! Saved routing snapshots ("profiles") managed in a modal directly from Rules.
+mod file_dialog;
+pub(in crate::ui) mod modal;
 mod model;
 pub(in crate::ui) mod ops;
 
-pub(in crate::ui) use model::{FormKind, ProfileExport, ProfileForm};
+pub(in crate::ui) use modal::ProfileModalState;
+pub(in crate::ui) use model::{FormKind, ProfileForm};
 
-use super::pac;
 use crate::i18n::profiles as tr;
-use crate::ui::{components::hint, mode_label, ProxyFiterApp};
+use crate::ui::ProxyFiterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -21,28 +17,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfiter_core::AppConfig;
 
-/// Export formats offered by both the current-config card and row export.
-pub(in crate::ui) const FORMATS: [(proxyfiter_core::ExportFormat, &str); 4] = [
-    (proxyfiter_core::ExportFormat::Toml, "TOML"),
-    (proxyfiter_core::ExportFormat::Json, "JSON"),
-    (proxyfiter_core::ExportFormat::ProxifierPpx, "Proxifier PPX"),
-    (proxyfiter_core::ExportFormat::ClashYaml, "Clash YAML"),
-];
-
-/// Render only sanitized metadata; serialized exports never live in app state.
-pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
-    v_flex()
-        .gap_3()
-        .child(library::render(app, cx))
-        .child(current::render(app, cx))
-        .child(import::render(app, cx))
-        .child(export::render(app, cx))
-        .child(pac::render(app, cx))
-}
-
-/// The single inline name form shared by the library strip, row forms and the
+/// The single inline name form shared by the modal library strip and the
 /// quick-bar save-as. Callers decide *when* it may appear; at most one
 /// `profile_form` exists, so the button ids never collide.
 pub(in crate::ui) fn name_form(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Option<Div> {
@@ -81,14 +57,9 @@ pub(in crate::ui) fn name_form(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>)
                     ),
             )
             .when_some(form.error.clone(), |view, error| {
-                view.child(hint(error, cx).text_color(cx.theme().danger))
+                view.child(crate::ui::components::hint(error, cx).text_color(cx.theme().danger))
             }),
     )
-}
-
-/// Sanitized summary lines for a configuration snapshot (live or preview).
-fn summary(cfg: &AppConfig) -> Vec<String> {
-    tr::summary(cfg, mode_label(cfg.active_engine))
 }
 
 impl ProxyFiterApp {

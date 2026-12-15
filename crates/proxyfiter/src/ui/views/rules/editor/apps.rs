@@ -1,6 +1,6 @@
 //! ② 应用程序: one `;`-separated field plus the live chips preview and the
 //! user-triggered process picker that appends filenames to the draft.
-use super::super::proc_editor;
+use super::super::proc_modal::ProcModalTarget;
 use super::super::processes;
 use super::{chips, plan};
 use crate::i18n::rules::editor as tr;
@@ -33,16 +33,9 @@ pub(super) fn render(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyF
             body = body.child(chips::parse_error(&message, cx));
         }
     }
-    body = body.child(
-        h_flex()
-            .items_center()
-            .gap_2()
-            .flex_wrap()
-            .child(processes::read_button(app, cx)),
-    );
-    if let Some(panel) = proc_editor::editor_panel(app, cx) {
-        body = body.child(panel);
-    }
+    body = body.child(h_flex().items_center().gap_2().flex_wrap().child(
+        processes::read_button_for(app, ProcModalTarget::DraftApps, cx),
+    ));
     v_flex()
         .gap_2()
         .child(section_header(title, subtitle, None, cx))

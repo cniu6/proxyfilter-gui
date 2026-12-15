@@ -2,6 +2,7 @@
 crate::i18n::catalog! {
     namespace = "problem";
     node(n, reason);
+    group(n, reason);
     rule(n, reason);
     binding(n, reason);
     default_action(reason);
@@ -41,6 +42,11 @@ crate::i18n::catalog! {
     missing_candidate;
     duplicate_candidate;
     proxy_id;
+    group_id;
+    group_name;
+    empty_group;
+    group_member;
+    group_selection;
     rule_id;
     port_digits;
     port_range;

@@ -6,9 +6,10 @@ use super::wire::{Datagram, Target};
 use super::Session;
 use crate::EngineContext;
 use proxyfiter_core::{
-    AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord, ConnectionState,
-    DnsAndLeakConfig, FakeIpPool, FlowQuery, Ipv6LeakPolicy, MatchOutcome, ProxyNode,
-    ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol, UdpPolicy,
+    AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot, ConnectionRecord,
+    ConnectionState, DnsAndLeakConfig, FakeIpPool, FlowQuery, Ipv6LeakPolicy, MatchOutcome,
+    MemLogCategory, MemLogLevel, ProxyNode, ProxyProtocol, QuicFallbackPolicy, RuleAction,
+    RuleSource, TransportProtocol, UdpPolicy,
 };
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -121,6 +122,7 @@ impl Policy {
         // Neither a bypass preference nor a protocol mismatch grants permission
         // to turn a winning Proxy/Block rule into an unbound Direct socket.
         let udp_blocked = match self.protection.udp_policy {
+            UdpPolicy::FollowRules => false,
             UdpPolicy::BlockAllUdpOnRuleMatch => true,
             UdpPolicy::BlockQuic443OnRuleMatch => port == 443,
             UdpPolicy::BypassUdp => proxied,
@@ -129,6 +131,7 @@ impl Policy {
         udp_blocked
             || (port == 443
                 && match self.dns.quic_policy {
+                    QuicFallbackPolicy::FollowRules => false,
                     QuicFallbackPolicy::DropUdp443ToForceTcp => true,
                     QuicFallbackPolicy::ProxyOverSocks5Udp => !proxied,
                     QuicFallbackPolicy::DirectUdp => proxied,
@@ -209,15 +212,62 @@ impl Route {
     pub fn select(session: &Session, policy: &Policy, packet: &Datagram<'_>) -> Option<Self> {
         let target = &packet.target;
         let ip = target.ip();
-        let outcome = policy.rules.evaluate(&FlowQuery {
-            process_name: &session.process.name,
-            process_path: &session.process.path,
-            dst_domain: ip.is_none().then_some(target.host.as_str()),
-            dst_ip: ip,
-            dst_port: target.port,
-            protocol: TransportProtocol::Udp,
-        });
+        let auto_bypass =
+            policy
+                .dns
+                .check_auto_bypass(&session.process.name, &session.process.path, target.port);
+        let outcome = if let Some(reason) = auto_bypass {
+            let (rule_name, tag) = match reason {
+                AutoBypassReason::ProxyCore => ("ProxyCore Auto-Bypass", "proxy-core"),
+                AutoBypassReason::DnsCacheLoop => ("Dnscache Loop Guard", "dnscache-port53"),
+            };
+            session.published.ctx.telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Bypass,
+                if session.process.name.is_empty() {
+                    "mixed-client"
+                } else {
+                    &session.process.name
+                },
+                format!(
+                    "UDP bypass ({tag}) -> {}:{} -> Direct",
+                    target.host, target.port
+                ),
+            );
+            MatchOutcome {
+                rule_id: "auto-bypass".into(),
+                rule_name: rule_name.into(),
+                rule_source: RuleSource::LoopGuard,
+                action: RuleAction::Direct,
+                via_nic: None,
+                preferred_engine: None,
+                eval_ns: 0,
+            }
+        } else {
+            policy.rules.evaluate(&FlowQuery {
+                process_name: &session.process.name,
+                process_path: &session.process.path,
+                dst_domain: ip.is_none().then_some(target.host.as_str()),
+                dst_ip: ip,
+                dst_port: target.port,
+                protocol: TransportProtocol::Udp,
+            })
+        };
+        let proc_name = if session.process.name.is_empty() {
+            "mixed-client"
+        } else {
+            &session.process.name
+        };
         let blocked = |reason: (RuleSource, &str)| {
+            session.published.ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Bypass,
+                proc_name,
+                format!(
+                    "UDP blocked -> {}:{}: {}",
+                    target.host, target.port, reason.1
+                ),
+            );
             policy.block(session, target, reason, outcome.eval_ns, &outcome.action);
             None
         };
@@ -260,11 +310,25 @@ impl Route {
                 Some(node)
             }
         };
-        if policy.rejects(target.port, node.is_some()) {
+        if auto_bypass.is_none() && policy.rejects(target.port, node.is_some()) {
             return blocked((RuleSource::UdpPolicy, "UDP / QUIC 策略限制"));
         }
         if let Some(reason) = policy.dns_check(session, packet, node.is_some()) {
             return blocked(guard_reason(reason));
+        }
+        if auto_bypass.is_none() {
+            session.published.ctx.telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Connection,
+                proc_name,
+                format!(
+                    "UDP {}:{} [{}] -> {}",
+                    target.host,
+                    target.port,
+                    outcome.rule_name,
+                    outcome.action.summary()
+                ),
+            );
         }
         let mut record = policy.record(session, target);
         record.rule_name.clone_from(&outcome.rule_name);

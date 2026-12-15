@@ -60,5 +60,6 @@
   "udp_unsupported_proxy": "UDP 僅支援已啟用 UDP 的無認證 SOCKS5 節點",
   "udp_policy": "UDP / QUIC 策略限制",
   "udp_limit": "UDP 目標數達到上限",
-  "udp_guard": "UDP 防護已封鎖"
+  "udp_guard": "UDP 防護已封鎖",
+  "loop_guard": "代理核心 / DNS 防迴路直連"
 }

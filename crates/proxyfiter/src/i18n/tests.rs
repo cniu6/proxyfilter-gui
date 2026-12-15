@@ -22,6 +22,12 @@ fn known(word: &str) -> bool {
             | "Mixed"
             | "Clash"
             | "Mihomo"
+            | "Xray"
+            | "FlClash"
+            | "rayN"
+            | "sing"
+            | "box"
+            | "svchost"
             | "Proxifier"
             | "WinDivert"
             | "Winsock"
@@ -79,6 +85,7 @@ fn known(word: &str) -> bool {
             | "TCP"
             | "exports"
             | "proxy"
+            | "Shift"
             | "WS"
     )
 }

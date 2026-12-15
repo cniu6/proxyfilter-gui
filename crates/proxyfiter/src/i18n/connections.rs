@@ -66,6 +66,7 @@ crate::i18n::catalog! {
     udp_policy;
     udp_limit;
     udp_guard;
+    loop_guard;
 }
 
 /// Re-render the decision in the selected language, without consulting current rules.
@@ -86,5 +87,6 @@ pub(crate) fn rule_name(source: RuleSource, name: &str) -> &str {
         RuleSource::UdpPolicy => udp_policy(),
         RuleSource::UdpLimit => udp_limit(),
         RuleSource::UdpGuard => udp_guard(),
+        RuleSource::LoopGuard => loop_guard(),
     }
 }

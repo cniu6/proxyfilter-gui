@@ -1,15 +1,31 @@
 //! List narrowing for the rules page: status chips, protocol chips and the
 //! search box. Pure predicates so the toolbar and tests share one source.
-use super::rows::{rows_at, RuleRow};
+use super::rows::{rows_at_with_groups, RuleRow};
 use crate::ui::RuleFilter;
-use proxyfiter_core::{evaluation_order, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
+use proxyfiter_core::{
+    evaluation_order, ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
+};
 use std::collections::HashMap;
 
-/// Rows after status + protocol + free-text filtering. Positions stay global
-/// evaluation ranks and hit ratios keep the unfiltered denominator.
+/// Rows after status + protocol + free-text filtering.
+#[cfg(test)]
 pub fn visible_rows(
     rules: &[RoutingRule],
     nodes: &[ProxyNode],
+    filter: RuleFilter,
+    proto: TransportProtocol,
+    search: &str,
+    hits: &HashMap<String, u64>,
+    nics: &HashMap<String, String>,
+) -> Vec<RuleRow> {
+    visible_rows_with_groups(rules, nodes, &[], filter, proto, search, hits, nics)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn visible_rows_with_groups(
+    rules: &[RoutingRule],
+    nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
     filter: RuleFilter,
     proto: TransportProtocol,
     search: &str,
@@ -28,7 +44,7 @@ pub fn visible_rows(
         })
         .map(|(pos, &i)| (pos, i))
         .collect();
-    rows_at(rules, &picks, nodes, hits, nics)
+    rows_at_with_groups(rules, &picks, nodes, groups, hits, nics)
 }
 
 fn status_matches(filter: RuleFilter, rule: &RoutingRule) -> bool {

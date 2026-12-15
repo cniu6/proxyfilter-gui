@@ -135,6 +135,8 @@ mod tests {
             name: "规则".into(),
             enabled: true,
             position: 1,
+            priority: 0,
+            shadowed_by: None,
             action: ActionView {
                 kind: ActionKind::Direct,
                 label: "直连".into(),

@@ -18,15 +18,13 @@ pub(super) struct Template {
 /// result falls back to the engine's static core list — the template still
 /// works before the user ever reads processes.
 fn detected_cores(app: &ProxyFiterApp) -> Vec<String> {
-    app.rule_screen
-        .picker
-        .batch
+    app.proc_modal
         .as_ref()
-        .map(|batch| {
-            batch
+        .map(|modal| {
+            modal
                 .items
                 .iter()
-                .filter(|item| item.proxy_core)
+                .filter(|item| item.proxy_core && super::picker::usable_name(&item.name))
                 .map(|item| item.name.clone())
                 .collect()
         })

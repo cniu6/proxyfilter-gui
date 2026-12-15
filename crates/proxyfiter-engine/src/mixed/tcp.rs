@@ -7,8 +7,8 @@ use crate::LoopGuard;
 use anyhow::{Context, Result};
 use proxyfiter_core::telemetry::FlowGuard;
 use proxyfiter_core::{
-    AdvancedProtectionConfig, ConnectionRecord, ConnectionState, FlowQuery, RuleAction,
-    TransportProtocol,
+    AdvancedProtectionConfig, AutoBypassReason, ConnectionRecord, ConnectionState, FlowQuery,
+    MatchOutcome, MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol,
 };
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -33,7 +33,58 @@ impl Session {
             dst_port: target.port,
             protocol: TransportProtocol::Tcp,
         };
-        let outcome = self.rules.evaluate(&query);
+        let outcome = if let Some(reason) =
+            self.dns
+                .check_auto_bypass(&process.name, &process.path, target.port)
+        {
+            let (rule_name, tag) = match reason {
+                AutoBypassReason::ProxyCore => ("ProxyCore Auto-Bypass", "proxy-core"),
+                AutoBypassReason::DnsCacheLoop => ("Dnscache Loop Guard", "dnscache-port53"),
+            };
+            self.telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Bypass,
+                &process.name,
+                format!(
+                    "TCP bypass ({tag}) -> {}:{} -> Direct",
+                    target.host, target.port
+                ),
+            );
+            MatchOutcome {
+                rule_id: "auto-bypass".into(),
+                rule_name: rule_name.into(),
+                rule_source: RuleSource::LoopGuard,
+                action: RuleAction::Direct,
+                via_nic: None,
+                preferred_engine: None,
+                eval_ns: 0,
+            }
+        } else {
+            self.rules.evaluate(&query)
+        };
+        let proc_log_name = if process.name.is_empty() {
+            "mixed-client"
+        } else {
+            &process.name
+        };
+        if !matches!(outcome.rule_source, RuleSource::LoopGuard) {
+            self.telemetry.mem_logs().push(
+                if matches!(outcome.action, RuleAction::Block) {
+                    MemLogLevel::Warn
+                } else {
+                    MemLogLevel::Info
+                },
+                MemLogCategory::Connection,
+                proc_log_name,
+                format!(
+                    "TCP {}:{} [{}] -> {}",
+                    target.host,
+                    target.port,
+                    outcome.rule_name,
+                    outcome.action.summary()
+                ),
+            );
+        }
         let node = match &outcome.action {
             RuleAction::Proxy(id) => self.rules.lookup_proxy(id),
             _ => None,
@@ -103,11 +154,31 @@ impl Session {
         let upstream = match result {
             Ok(stream) => stream,
             Err(error) => {
+                let proc_name = if process.name.is_empty() {
+                    "mixed-client"
+                } else {
+                    &process.name
+                };
                 let reply = if error.is::<Blocked>() {
                     flow.block();
+                    self.telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        proc_name,
+                        format!("TCP blocked -> {}:{}: {error}", target.host, target.port),
+                    );
                     Reply::Denied
                 } else {
                     flow.fail();
+                    self.telemetry.mem_logs().push(
+                        MemLogLevel::Error,
+                        MemLogCategory::Error,
+                        proc_name,
+                        format!(
+                            "TCP dial failed -> {}:{}: {error}",
+                            target.host, target.port
+                        ),
+                    );
                     if error.is::<tokio::time::error::Elapsed>() {
                         Reply::Timeout
                     } else {
@@ -144,10 +215,33 @@ impl Session {
                 Ok(())
             }
             Err(err) => {
+                let proc_name = if process.name.is_empty() {
+                    "mixed-client"
+                } else {
+                    &process.name
+                };
                 if err.is::<Blocked>() {
                     flow.block();
+                    self.telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        proc_name,
+                        format!(
+                            "TCP stream blocked -> {}:{}: {err}",
+                            target.host, target.port
+                        ),
+                    );
                 } else {
                     flow.fail();
+                    self.telemetry.mem_logs().push(
+                        MemLogLevel::Error,
+                        MemLogCategory::Error,
+                        proc_name,
+                        format!(
+                            "TCP relay closed with error -> {}:{}: {err}",
+                            target.host, target.port
+                        ),
+                    );
                 }
                 Err(err)
             }

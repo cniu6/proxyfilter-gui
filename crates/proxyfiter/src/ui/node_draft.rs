@@ -4,7 +4,7 @@ use super::ProxyFiterApp;
 use crate::i18n::nodes as tr;
 use crate::problem::Problem;
 use gpui_kit::*;
-use proxyfiter_core::{ProxyNode, ProxyProtocol};
+use proxyfiter_core::{ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyProtocol};
 
 pub(super) struct NodeDraft {
     original: Option<ProxyNode>,
@@ -137,6 +137,139 @@ impl ProxyFiterApp {
                 app.node_page = 0;
             }
         });
+    }
+
+    pub(super) fn save_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let Some(draft) = &self.group else { return };
+        let group = match draft.read(cx) {
+            Ok(value) => value,
+            Err(err) => return self.problem(&err),
+        };
+        let editing = draft.original.is_some();
+        let mut cfg = self.core.config.read().clone();
+        if editing {
+            let Some(target) = cfg.proxy_groups.iter_mut().find(|g| g.id == group.id) else {
+                return self.problem(&Problem::new(tr::missing_node, "PF5005").into());
+            };
+            *target = group;
+        } else {
+            cfg.proxy_groups.insert(0, group);
+        }
+        self.apply_async(
+            frame,
+            cfg,
+            tr::group_saved(),
+            window,
+            cx,
+            |app, ok, _, _| {
+                if ok {
+                    app.group = None;
+                }
+            },
+        );
+    }
+}
+
+pub(super) struct GroupDraft {
+    pub original: Option<ProxyGroup>,
+    pub name: Field,
+    pub strategy: ProxyGroupStrategy,
+    pub members: Vec<String>,
+    pub selected_member: Option<String>,
+    pub max_latency: Field,
+    pub tolerance: Field,
+    pub fallback_direct: bool,
+    pub interface: Option<String>,
+    pub notes: Field,
+}
+
+impl GroupDraft {
+    pub(super) fn new(source: Option<ProxyGroup>, window: &mut Window, cx: &mut App) -> Self {
+        let grp = source.as_ref();
+        Self {
+            name: Field::new(
+                grp.map(|g| g.name.clone()).unwrap_or_default(),
+                tr::group_name,
+                window,
+                cx,
+            ),
+            strategy: grp.map_or(ProxyGroupStrategy::Manual, |g| g.strategy),
+            members: grp.map(|g| g.members.clone()).unwrap_or_default(),
+            selected_member: grp.and_then(|g| g.selected_member.clone()),
+            max_latency: Field::new(
+                grp.map(|g| g.max_latency_ms.to_string())
+                    .unwrap_or_else(|| "2500".to_owned()),
+                || "2500",
+                window,
+                cx,
+            ),
+            tolerance: Field::new(
+                grp.map(|g| g.tolerance_ms.to_string())
+                    .unwrap_or_else(|| "30".to_owned()),
+                || "30",
+                window,
+                cx,
+            ),
+            fallback_direct: grp.is_some_and(|g| g.fallback_direct),
+            interface: grp.and_then(|g| g.bind_nic_id.clone()),
+            notes: Field::new(
+                grp.map(|g| g.notes.clone()).unwrap_or_default(),
+                tr::group_notes,
+                window,
+                cx,
+            ),
+            original: source,
+        }
+    }
+
+    pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
+        for field in [&self.name, &self.max_latency, &self.tolerance, &self.notes] {
+            field.refresh(window, cx);
+        }
+    }
+
+    fn read(&self, cx: &App) -> anyhow::Result<ProxyGroup> {
+        let name = self.name.text(cx);
+        anyhow::ensure!(
+            !name.is_empty() && !name.chars().any(char::is_control),
+            Problem::new(tr::name_error, "PF5011")
+        );
+        anyhow::ensure!(
+            !self.members.is_empty(),
+            Problem::new(tr::group_empty_err, "PF5012")
+        );
+        let max_latency_ms = self
+            .max_latency
+            .text(cx)
+            .parse::<u32>()
+            .ok()
+            .filter(|v| *v > 0)
+            .unwrap_or(2500);
+        let tolerance_ms = self.tolerance.text(cx).parse::<u32>().unwrap_or(30);
+        let selected_member = self
+            .selected_member
+            .as_ref()
+            .filter(|s| self.members.contains(s))
+            .cloned()
+            .or_else(|| self.members.first().cloned());
+        let mut group = self.original.clone().unwrap_or_else(|| ProxyGroup {
+            id: fresh_id("grp"),
+            ..Default::default()
+        });
+        group.name = name;
+        group.strategy = self.strategy;
+        group.members.clone_from(&self.members);
+        group.selected_member = selected_member;
+        group.max_latency_ms = max_latency_ms;
+        group.tolerance_ms = tolerance_ms;
+        group.fallback_direct = self.fallback_direct;
+        group.bind_nic_id.clone_from(&self.interface);
+        group.notes = self.notes.text(cx);
+        Ok(group)
     }
 }
 

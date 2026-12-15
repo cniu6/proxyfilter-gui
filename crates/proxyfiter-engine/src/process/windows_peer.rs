@@ -1,5 +1,6 @@
 //! Read-only Windows process metadata and TCP ownership snapshots.
 use super::{process_info, RunningProcessInfo};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::mem::{offset_of, size_of, size_of_val};
 use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -67,13 +68,19 @@ pub(super) fn list() -> Option<Vec<RunningProcessInfo>> {
     Some(processes)
 }
 
-/// Rust u32 storage aligns the count and both Windows OWNER_PID row types.
-fn table(family: u32) -> Option<Vec<u32>> {
-    let mut words = Vec::<u32>::new();
-    let mut bytes = 0;
+const MAX_RETAINED_TABLE_WORDS: usize = 256 * 1024;
+static TCP_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static PATH_SCRATCH: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// Reuses a bounded scratch buffer (ProxyBridge g_pidtbl_buf style) so normal
+/// lookups hit a single Win32 GetExtendedTcpTable call with zero heap churn.
+fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Option<R> {
+    let mut words = std::mem::take(&mut *TCP_TABLE_BUF.lock());
+    let mut result_val = None;
     for _ in 0..4 {
+        let mut bytes = (words.len() * size_of::<u32>()) as u32;
         let buf = (!words.is_empty()).then_some(words.as_mut_ptr().cast());
-        // A null probe returns the required size. Connections can change before the next call.
+        // SAFETY: `words` lives across the call and `bytes` matches its byte length.
         let result = unsafe {
             GetExtendedTcpTable(
                 buf,
@@ -85,14 +92,21 @@ fn table(family: u32) -> Option<Vec<u32>> {
             )
         };
         if result == 0 {
-            return Some(words);
+            result_val = inspect(&words);
+            break;
         }
         if result != ERROR_INSUFFICIENT_BUFFER.0 || !(4..=8 * 1024 * 1024).contains(&bytes) {
-            return None;
+            break;
         }
         words.resize((bytes as usize).div_ceil(size_of::<u32>()), 0);
     }
-    None
+    if words.capacity() <= MAX_RETAINED_TABLE_WORDS {
+        let mut slot = TCP_TABLE_BUF.lock();
+        if slot.capacity() < words.capacity() {
+            *slot = words;
+        }
+    }
+    result_val
 }
 
 // SAFETY: T must be an integer-only Win32 row valid for any bit pattern,
@@ -130,27 +144,45 @@ fn matches_v6(row: &MIB_TCP6ROW_OWNER_PID, peer: SocketAddrV6, listener: SocketA
 
 pub(super) fn lookup(peer: SocketAddr, listener: SocketAddr) -> Option<RunningProcessInfo> {
     let pid = match (peer, listener) {
-        (SocketAddr::V4(client), SocketAddr::V4(server)) => {
-            let data = table(AF_INET.0.into())?;
+        (SocketAddr::V4(client), SocketAddr::V4(server)) => with_table(AF_INET.0.into(), |data| {
             let rows = unsafe {
-                rows::<MIB_TCPROW_OWNER_PID>(&data, offset_of!(MIB_TCPTABLE_OWNER_PID, table))?
+                rows::<MIB_TCPROW_OWNER_PID>(data, offset_of!(MIB_TCPTABLE_OWNER_PID, table))?
             };
             rows.iter()
-                .find(|row| matches_v4(row, client, server))?
-                .dwOwningPid
-        }
+                .find(|row| matches_v4(row, client, server))
+                .map(|row| row.dwOwningPid)
+        })?,
         (SocketAddr::V6(client), SocketAddr::V6(server)) => {
-            let data = table(AF_INET6.0.into())?;
-            let rows = unsafe {
-                rows::<MIB_TCP6ROW_OWNER_PID>(&data, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))?
-            };
-            rows.iter()
-                .find(|row| matches_v6(row, client, server))?
-                .dwOwningPid
+            with_table(AF_INET6.0.into(), |data| {
+                let rows = unsafe {
+                    rows::<MIB_TCP6ROW_OWNER_PID>(data, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))?
+                };
+                rows.iter()
+                    .find(|row| matches_v6(row, client, server))
+                    .map(|row| row.dwOwningPid)
+            })?
         }
         _ => return None,
     };
-    query(pid, &mut vec![0; 32768])
+    let mut scratch = std::mem::take(&mut *PATH_SCRATCH.lock());
+    if scratch.len() < 4096 {
+        scratch.resize(4096, 0);
+    }
+    let info = query(pid, &mut scratch).or_else(|| {
+        if scratch.len() < 32768 {
+            scratch.resize(32768, 0);
+            query(pid, &mut scratch)
+        } else {
+            None
+        }
+    });
+    if scratch.capacity() <= 32768 {
+        let mut slot = PATH_SCRATCH.lock();
+        if slot.capacity() < scratch.capacity() {
+            *slot = scratch;
+        }
+    }
+    info
 }
 
 #[cfg(test)]

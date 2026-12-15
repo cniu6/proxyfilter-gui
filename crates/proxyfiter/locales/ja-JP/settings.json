@@ -77,5 +77,19 @@
   "language_pack_custom": "外部言語パック ({tag})",
   "language_pack_hint": "JSON 言語パックは locales/<tag>/ に配置され、未翻訳項目は自動的に英語にフォールバックします。",
   "diagnostic_crash_present": "ログフォルダに {count} 件の未処理クラッシュ記録があります。",
-  "diagnostic_crash_none": "現在、クラッシュ記録はありません。"
+  "diagnostic_crash_none": "現在、クラッシュ記録はありません。",
+  "tab_general": "全般設定",
+  "tab_live_logs": "リアルタイムログ",
+  "live_logs_title": "メモリ内リアルタイムログ（ディスク書込なし）",
+  "live_logs_summary": "使用中 {used} / {max} · 10 MiB 到達で自動クリア · ディスクには一切保存しません",
+  "live_logs_cleared_note": "自動クリア {count} 回",
+  "live_logs_ram_only": "メモリ専用バッファ",
+  "live_logs_search_placeholder": "プロセス、接続先、アクション、エラーを検索…",
+  "live_logs_clear": "クリア",
+  "live_logs_empty": "一致するログ記録がメモリにありません",
+  "live_logs_filter_all": "すべて",
+  "live_logs_filter_conn": "ルーティング",
+  "live_logs_filter_bypass": "バイパス・保護",
+  "live_logs_filter_engine": "エンジン",
+  "live_logs_filter_error": "エラー"
 }

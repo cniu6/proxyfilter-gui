@@ -29,6 +29,8 @@ fn rule(id: &str) -> RoutingRule {
         via_nic: None,
         udp_action: None,
         match_any_host: false,
+        notes: String::new(),
+        tags: Vec::new(),
         hit_count: 0,
     }
 }

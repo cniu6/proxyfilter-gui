@@ -66,4 +66,18 @@ crate::i18n::catalog! {
     allow_fallback;
     fallback_hint;
     ineligible_candidates(ineligible);
+    priority_label;
+    priority_placeholder;
+    priority_high;
+    priority_normal;
+    priority_low;
+    shadow_warning(pos);
+    group_kind_tag(strategy);
+    udp_strategy_title;
+    udp_strategy_desc;
+    udp_same_mode;
+    udp_split_mode;
+    udp_preset_block_quic;
+    udp_preset_direct;
+    udp_no_cap_warn;
 }

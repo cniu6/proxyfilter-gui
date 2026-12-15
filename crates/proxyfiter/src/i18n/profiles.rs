@@ -2,8 +2,7 @@
 //! Keep raw configurations, user names and paths out of previews; render only
 //! counts, neutral action labels and catalog text in either language.
 #[cfg(test)]
-use proxyfiter_core::ExportFormat;
-use proxyfiter_core::{AppConfig, EngineMode};
+use proxyfiter_core::{AppConfig, EngineMode, ExportFormat};
 
 pub(crate) mod diff;
 pub(crate) mod form;
@@ -98,6 +97,30 @@ crate::i18n::catalog! {
     switch_blocked;
     switched;
     switched_with_backup(name);
+    modal_title;
+    modal_subtitle;
+    live_config;
+    live_hint;
+    schema_badge;
+    open_file;
+    save_file;
+    paste_clipboard;
+    format_toml;
+    reload_toml;
+    save_to_profile;
+    apply_live;
+    save_as_new;
+    valid_check(nodes, groups, rules);
+    parse_error_at(line, col);
+    imported_file(path);
+    file_too_large;
+    saved_profile_file(name);
+    applied_live_toml;
+    confirm_delete;
+    unsaved_changes;
+    ext_convert_hint;
+    close_modal;
+    rename_inline;
 }
 
 /// Keep each format paired with the same button index in both locales.
@@ -113,6 +136,7 @@ pub(crate) fn choices() -> [(ExportFormat, &'static str); 4] {
 }
 
 /// An external routing import never changes local PAC consent.
+#[cfg(test)]
 pub(crate) fn confirmation(external: bool, cfg: &AppConfig) -> &'static str {
     if external {
         replace_routes()
@@ -124,6 +148,7 @@ pub(crate) fn confirmation(external: bool, cfg: &AppConfig) -> &'static str {
 }
 
 /// Rebuild text at render time so a reviewed profile is not localized in storage.
+#[cfg(test)]
 pub(crate) fn summary(cfg: &AppConfig, engine: &str) -> Vec<String> {
     let action = library::action_text(&cfg.default_action);
     let mut lines = vec![

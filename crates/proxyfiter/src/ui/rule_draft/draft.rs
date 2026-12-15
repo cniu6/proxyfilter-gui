@@ -115,10 +115,12 @@ impl ActionDraft {
 
 pub struct RuleDraft {
     pub(super) original: Option<RoutingRule>,
-    pub(super) issue: Option<Issue>,
+    pub(in crate::ui) issue: Option<Issue>,
     pub is_default: bool,
     pub place: PlaceChoice,
     pub name: Field,
+    pub priority: Field,
+    pub priority_custom: bool,
     pub enabled: bool,
     pub apps: Field,
     pub hosts: Field,
@@ -163,6 +165,7 @@ impl RuleDraft {
     /// are untouched, so switching language never clears an edit.
     pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
         self.name.refresh(window, cx);
+        self.priority.refresh(window, cx);
         self.apps.refresh(window, cx);
         self.hosts.refresh(window, cx);
         self.ports.refresh(window, cx);
@@ -203,6 +206,7 @@ impl RuleDraft {
     pub(super) fn values(&self, cx: &App) -> Values {
         Values {
             name: self.name.text(cx),
+            priority: self.priority.text(cx),
             enabled: self.enabled,
             apps: self.apps.text(cx),
             hosts: self.hosts.text(cx),

@@ -1,0 +1,172 @@
+//! Lightweight native Windows file open/save dialog helper via comdlg32.dll.
+use std::path::PathBuf;
+
+/// Run a synchronous OS open-file dialog on a background thread.
+pub(super) fn pick_open_file() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let filter = format!(
+            "TOML (*.toml)\0*.toml\0JSON (*.json)\0*.json\0{} (*.yaml;*.yml)\0*.yaml;*.yml\0{} (*.ppx)\0*.ppx\0*.*\0*.*\0\0",
+            "Clash YAML", "Proxifier PPX"
+        );
+        win32::open_dialog(&filter, "toml")
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Run a synchronous OS save-file dialog on a background thread for canonical TOML.
+pub(super) fn pick_save_toml_file(default_name: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let filter = "TOML (*.toml)\0*.toml\0*.*\0*.*\0\0";
+        win32::save_dialog(filter, "toml", default_name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = default_name;
+        None
+    }
+}
+
+#[cfg(windows)]
+mod win32 {
+    use std::ffi::{c_void, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::PathBuf;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[repr(C)]
+    struct OpenFileNameW {
+        l_struct_size: u32,
+        hwnd_owner: isize,
+        h_instance: isize,
+        lpstr_filter: *const u16,
+        lpstr_custom_filter: *mut u16,
+        n_max_cust_filter: u32,
+        n_filter_index: u32,
+        lpstr_file: *mut u16,
+        n_max_file: u32,
+        lpstr_file_title: *mut u16,
+        n_max_file_title: u32,
+        lpstr_initial_dir: *const u16,
+        lpstr_title: *const u16,
+        flags: u32,
+        n_file_offset: u16,
+        n_file_extension: u16,
+        lpstr_def_ext: *const u16,
+        l_cust_data: isize,
+        lpfn_hook: isize,
+        lp_template_name: *const u16,
+        pv_reserved: *mut c_void,
+        dw_reserved: u32,
+        flags_ex: u32,
+    }
+
+    type ComdlgFn = unsafe extern "system" fn(*mut OpenFileNameW) -> i32;
+
+    const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
+    const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+    const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+    const OFN_EXPLORER: u32 = 0x0008_0000;
+
+    fn wide_z(s: &str) -> Vec<u16> {
+        let mut out: Vec<u16> = std::ffi::OsStr::new(s).encode_wide().collect();
+        if out.last() != Some(&0) {
+            out.push(0);
+        }
+        out
+    }
+
+    fn load_proc(sym: &[u8]) -> Option<ComdlgFn> {
+        let lib = wide_z("comdlg32.dll");
+        unsafe {
+            let module = LoadLibraryW(lib.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            let proc = GetProcAddress(module, sym.as_ptr())?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                ComdlgFn,
+            >(proc))
+        }
+    }
+
+    pub(super) fn open_dialog(filter: &str, def_ext: &str) -> Option<PathBuf> {
+        let proc = load_proc(b"GetOpenFileNameW\0")?;
+        run_dialog(
+            proc,
+            filter,
+            def_ext,
+            "",
+            OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
+        )
+    }
+
+    pub(super) fn save_dialog(filter: &str, def_ext: &str, default_name: &str) -> Option<PathBuf> {
+        let proc = load_proc(b"GetSaveFileNameW\0")?;
+        run_dialog(
+            proc,
+            filter,
+            def_ext,
+            default_name,
+            OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR,
+        )
+    }
+
+    fn run_dialog(
+        func: ComdlgFn,
+        filter: &str,
+        def_ext: &str,
+        initial_file: &str,
+        flags: u32,
+    ) -> Option<PathBuf> {
+        let filter_w: Vec<u16> = std::ffi::OsStr::new(filter).encode_wide().collect();
+        let def_w = wide_z(def_ext);
+        let mut file_buf = vec![0u16; 32768];
+        if !initial_file.is_empty() {
+            let init: Vec<u16> = std::ffi::OsStr::new(initial_file).encode_wide().collect();
+            let copy_len = init.len().min(file_buf.len() - 1);
+            file_buf[..copy_len].copy_from_slice(&init[..copy_len]);
+        }
+        let mut ofn = OpenFileNameW {
+            l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+            hwnd_owner: 0,
+            h_instance: 0,
+            lpstr_filter: filter_w.as_ptr(),
+            lpstr_custom_filter: null_mut(),
+            n_max_cust_filter: 0,
+            n_filter_index: 1,
+            lpstr_file: file_buf.as_mut_ptr(),
+            n_max_file: file_buf.len() as u32,
+            lpstr_file_title: null_mut(),
+            n_max_file_title: 0,
+            lpstr_initial_dir: null(),
+            lpstr_title: null(),
+            flags,
+            n_file_offset: 0,
+            n_file_extension: 0,
+            lpstr_def_ext: def_w.as_ptr(),
+            l_cust_data: 0,
+            lpfn_hook: 0,
+            lp_template_name: null(),
+            pv_reserved: null_mut(),
+            dw_reserved: 0,
+            flags_ex: 0,
+        };
+        let ok = unsafe { func(&mut ofn) };
+        if ok == 0 {
+            return None;
+        }
+        let nul = file_buf.iter().position(|&c| c == 0).unwrap_or(0);
+        if nul == 0 {
+            return None;
+        }
+        Some(PathBuf::from(OsString::from_wide(&file_buf[..nul])))
+    }
+}

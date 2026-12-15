@@ -10,8 +10,8 @@ use super::notices;
 use super::{CommandState, Lifecycle, Session, UnifiedCore};
 use anyhow::{anyhow, ensure, Context, Result};
 use proxyfiter_core::{
-    export_profile_string, AppConfig, ExportFormat, ProfileInfo, ProfileLibrary, RoutingProfile,
-    RuleAction,
+    decode_profile_toml, encode_profile_toml, export_profile_string, import_profile_from_str,
+    AppConfig, ExportFormat, ProfileInfo, ProfileLibrary, RoutingProfile, RuleAction,
 };
 
 /// Outcome of `switch_profile`: which pre-switch snapshot, if any, was
@@ -136,6 +136,105 @@ impl UnifiedCore {
         };
         export_profile_string(&profile, format)
     }
+
+    /// Read canonical extensible TOML for a saved profile or (when `None`) the live routing subset.
+    pub fn read_profile_toml(&self, id: Option<&str>) -> Result<String> {
+        self.profiles_ready()?;
+        let cur = self.config.read().clone();
+        match id {
+            None => encode_profile_toml(&cur.routing_profile("Live Routing")),
+            Some(target) if cur.active_profile.as_deref() == Some(target) => {
+                let name = self
+                    .lifecycle
+                    .profiles
+                    .load(target)
+                    .map(|p| p.name)
+                    .unwrap_or_else(|_| target.to_owned());
+                encode_profile_toml(&cur.routing_profile(&name))
+            }
+            Some(target) => self.lifecycle.profiles.read_raw_toml(target),
+        }
+    }
+
+    /// Parse canonical TOML (accepting either native `RoutingProfile` or full `AppConfig` routing
+    /// subset) and persist it into `id`, syncing live runtime if `id` is currently active.
+    pub fn save_profile_toml(&self, id: &str, raw: &str) -> Result<RoutingProfile> {
+        self.sync(CommandState::Applying, |state, session| {
+            let parsed = parse_canonical_or_config_toml(raw, None)?;
+            let canonical = encode_profile_toml(&parsed)?;
+            let saved = state.profiles.save_raw_toml(id, &canonical)?;
+            let mut cur = state.config.read().clone();
+            if cur.active_profile.as_deref() == Some(id) {
+                cur = cur.with_routing(&saved);
+                cur.active_profile = Some(id.to_owned());
+                state.commit(session, cur)?;
+            }
+            Ok(saved)
+        })
+    }
+
+    /// Apply raw canonical TOML directly onto the active live routing subset (leaving local
+    /// settings intact and backing up/syncing if bound to an active profile).
+    pub fn apply_profile_toml(&self, raw: &str) -> Result<RoutingProfile> {
+        self.sync(CommandState::Applying, |state, session| {
+            let cur = state.config.read().clone();
+            let parsed = parse_canonical_or_config_toml(raw, None)?;
+            let mut next = cur.with_routing(&parsed);
+            next.active_profile = cur.active_profile.clone();
+            state.commit(session, next)?;
+            Ok(parsed)
+        })
+    }
+
+    /// Create a brand-new saved profile from canonical TOML text (or exported TOML config).
+    pub fn create_profile_from_toml(
+        &self,
+        raw: &str,
+        name_hint: &str,
+    ) -> Result<(String, RoutingProfile)> {
+        self.profiles_ready()?;
+        let parsed = parse_canonical_or_config_toml(
+            raw,
+            (!name_hint.trim().is_empty()).then_some(name_hint),
+        )?;
+        let canonical = encode_profile_toml(&parsed)?;
+        self.lifecycle.profiles.create_from_toml(&canonical)
+    }
+
+    /// Switch the selected member of a `Manual` (or fallback-sticky) proxy group live.
+    pub fn select_group_member(&self, group_id: &str, member_id: &str) -> Result<()> {
+        self.sync(CommandState::Applying, |state, session| {
+            let mut cfg = state.config.read().clone();
+            let group = cfg
+                .proxy_groups
+                .iter_mut()
+                .find(|g| g.id == group_id)
+                .ok_or_else(|| anyhow!(notices::CONFIG_INVALID))?;
+            ensure!(
+                group.members.iter().any(|m| m == member_id),
+                notices::CONFIG_INVALID
+            );
+            group.selected_member = Some(member_id.to_owned());
+            state.commit(session, cfg)?;
+            Ok(())
+        })
+    }
+}
+
+fn parse_canonical_or_config_toml(
+    raw: &str,
+    fallback_name: Option<&str>,
+) -> Result<RoutingProfile> {
+    if let Ok(mut profile) = decode_profile_toml(raw) {
+        if let Some(name) = fallback_name {
+            profile.name = name.trim().to_owned();
+        }
+        profile.validate()?;
+        return Ok(profile);
+    }
+    let name = fallback_name.unwrap_or("Imported Profile");
+    let imported = import_profile_from_str(raw, ExportFormat::Toml, name)?;
+    Ok(imported.profile)
 }
 
 impl Lifecycle {
@@ -161,6 +260,7 @@ impl Lifecycle {
                 .sync(&active, &cur.routing_profile(&active))
                 .context(notices::PROFILE_BACKUP)?;
         } else if !cur.proxies.is_empty()
+            || !cur.proxy_groups.is_empty()
             || !cur.rules.is_empty()
             || cur.default_action != RuleAction::Direct
         {

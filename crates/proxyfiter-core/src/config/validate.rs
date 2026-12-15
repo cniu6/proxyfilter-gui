@@ -1,6 +1,6 @@
 use super::{AppConfig, CURRENT_SCHEMA_VERSION};
 use crate::issue::{Issue, Position};
-use crate::rules::validate_rules;
+use crate::rules::validate_routing;
 use crate::EngineMode;
 use anyhow::{ensure, Context, Result};
 use std::collections::HashSet;
@@ -36,11 +36,12 @@ impl AppConfig {
             _ => "",
         };
         format!(
-            "配置 v{} · {}{} · {} 个节点 · {} 条规则（启用 {}） · {} 项网卡绑定",
+            "配置 v{} · {}{} · {} 个节点 · {} 个代理组 · {} 条规则（启用 {}） · {} 项网卡绑定",
             self.schema_version,
             self.active_engine.short_name(),
             pac_notice,
             self.proxies.len(),
+            self.proxy_groups.len(),
             self.rules.len(),
             self.rules.iter().filter(|r| r.enabled).count(),
             self.nic_bindings.len()
@@ -149,6 +150,17 @@ impl AppConfig {
                 Issue::Binding.at(Position::Binding(i + 1))
             );
         }
-        validate_rules(&self.rules, &self.proxies, &self.default_action)
+        for (k, v) in &self.extensions {
+            ensure!(
+                valid_text(k) && !v.chars().any(char::is_control),
+                Issue::InvalidFields
+            );
+        }
+        validate_routing(
+            &self.rules,
+            &self.proxies,
+            &self.proxy_groups,
+            &self.default_action,
+        )
     }
 }

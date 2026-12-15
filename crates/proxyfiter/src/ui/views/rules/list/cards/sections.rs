@@ -33,7 +33,7 @@ pub(super) fn action_line(row: &RuleRow, cx: &Context<ProxyFiterApp>) -> Div {
             line.child(tag_pill(tr::via(nic), TagTone::Neutral, cx))
         })
         .when_some(row.action.udp_label.as_ref(), |line, udp| {
-            line.child(tag_pill(format!("UDP: {udp}"), TagTone::Warning, cx))
+            line.child(tag_pill(udp.clone(), TagTone::Warning, cx))
         })
         .child(tag_pill(proto, TagTone::Neutral, cx))
         .child(

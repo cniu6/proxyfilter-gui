@@ -11,9 +11,10 @@ use self::{
 };
 use crate::i18n::{common, engines as tr};
 use crate::ui::{
-    components::{card, hint, section_header, stage_tag, subcard_hover},
+    components::{card, hint, section_header, setting_icon_switch_row, stage_tag, subcard_hover},
     mode_label, Confirm, ProxyFiterApp,
 };
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -27,13 +28,14 @@ pub(in crate::ui) use state::Review;
 
 /// Every control observes one committed selection and the current live status.
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
-    let (frame, mode, granted, address) = {
+    let (frame, mode, granted, address, auto_start) = {
         let cfg = app.core.config.read();
         (
             app.frame(),
             cfg.active_engine,
             cfg.manual_pac_enabled,
             cfg.mixed_listen_addr.clone(),
+            cfg.auto_start_listener,
         )
     };
     let view = View {
@@ -78,7 +80,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
     });
     v_flex()
         .gap_2()
-        .child(listener(app, view, &address, cx))
+        .child(listener(app, view, &address, auto_start, cx))
         .when(
             view.mode == EngineMode::SystemProxyPac && view.granted,
             |page| page.child(super::pac::render(app, cx)),
@@ -86,7 +88,13 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
         .children(list)
 }
 
-fn listener(app: &ProxyFiterApp, view: View, address: &str, cx: &Context<ProxyFiterApp>) -> Div {
+fn listener(
+    app: &ProxyFiterApp,
+    view: View,
+    address: &str,
+    auto_start: bool,
+    cx: &Context<ProxyFiterApp>,
+) -> Div {
     let control = view.control().filter(|_| {
         app.descriptors
             .iter()
@@ -150,7 +158,28 @@ fn listener(app: &ProxyFiterApp, view: View, address: &str, cx: &Context<ProxyFi
             panel = panel.child(confirm(view, review, warning, cx));
         }
     }
-    panel
+    panel = panel
+        .child(div().h(px(1.)).bg(cx.theme().border))
+        .child(setting_icon_switch_row(
+            "engines-auto-start",
+            AssetIcon::Power,
+            tr::auto_start_title(),
+            tr::auto_start_summary(),
+            auto_start,
+            cx.listener(|app, next: &bool, window, cx| {
+                let enabled = *next;
+                app.change_config(
+                    tr::saved(),
+                    window,
+                    cx,
+                    move |cfg| cfg.auto_start_listener = enabled,
+                    |_, _, _, _| {},
+                );
+                cx.notify();
+            }),
+            cx,
+        ));
+    panel.child(super::pac::render(app, cx))
 }
 
 fn confirm(view: View, review: &Review, warning: String, cx: &Context<ProxyFiterApp>) -> Div {

@@ -100,6 +100,18 @@ impl Field {
         }
     }
 
+    /// Replace the input value while keeping focus/cursor management in InputState.
+    pub(super) fn set_text(
+        &self,
+        value: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let value: SharedString = value.into();
+        self.entity()
+            .update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+
     pub(super) fn render(&self, label: &'static str, cx: &App) -> Div {
         v_flex()
             .flex_1()

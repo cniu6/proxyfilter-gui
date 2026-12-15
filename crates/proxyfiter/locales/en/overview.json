@@ -5,6 +5,7 @@
   "total_down": "Total down: {bytes}",
   "total_up": "Total up: {bytes}",
   "active": "Active connections",
+  "active_tcp_udp": "TCP {tcp} · UDP {udp} · Session {count}",
   "session_total": "This session: {count}",
   "awaiting_data": "Waiting for the first sample",
   "one_sample": "One sample received. Waiting for the next one.",
@@ -32,5 +33,16 @@
   "proxy_share": "Proxy share",
   "proxy_share_sub": "{proxy} of {total}",
   "rule_eval_kpi": "Rule eval",
-  "rule_eval_blocked": "Blocked {count}"
+  "rule_eval_blocked": "Blocked {count}",
+  "topology_title": "Visual Routing Pipeline",
+  "topology_subtitle": "Live session paths from applications through ProxyFiter rules and nodes to the Internet",
+  "topology_empty": "No routed flows in this session yet",
+  "topology_empty_hint": "App → Matched Rule / Guard → Proxy Node / Direct NIC → Internet",
+  "topology_internet": "Internet",
+  "topology_route_direct": "Direct",
+  "topology_route_bypass": "Auto-Bypass → Direct",
+  "topology_route_block": "Blocked",
+  "topology_route_nic": "NIC · {nic}",
+  "topology_route_proxy": "Proxy · {node}",
+  "topology_flows": "{count} flows"
 }

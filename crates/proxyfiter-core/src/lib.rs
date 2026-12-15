@@ -2,6 +2,7 @@ pub mod config;
 pub mod dns;
 pub mod exchange;
 pub mod issue;
+pub mod mem_log;
 pub mod model;
 pub mod pac;
 pub mod profiles;
@@ -13,16 +14,21 @@ pub use config::{
     AppConfig, Language, PersistenceStore, Preferences, UsageLedger, CURRENT_SCHEMA_VERSION,
 };
 pub use dns::{
-    DnsAndLeakConfig, DnsResolutionMode, FakeIpPool, Ipv6LeakPolicy, QuicFallbackPolicy,
+    AutoBypassReason, DnsAndLeakConfig, DnsResolutionMode, FakeIpPool, Ipv6LeakPolicy,
+    QuicFallbackPolicy,
 };
 pub use exchange::{
     export_config_string, export_config_to_dir, export_profile_string, import_config_from_str,
     import_profile_from_str, ExportFormat, ProfileImport,
 };
+pub use mem_log::{
+    MemLogCategory, MemLogLevel, MemoryLogEntry, MemoryLogRing, MemoryLogSnapshot,
+    MAX_MEM_LOG_BYTES,
+};
 pub use model::*;
 pub use profiles::{
-    ProfileInfo, ProfileLibrary, ProfileSummary, RoutingProfile, MAX_PROFILES,
-    MAX_PROFILE_NAME_CHARS,
+    decode_profile_toml, encode_profile_toml, ProfileInfo, ProfileLibrary, ProfileSummary,
+    RoutingProfile, CURRENT_PROFILE_VERSION, MAX_PROFILES, MAX_PROFILE_NAME_CHARS,
 };
 pub use protection::{
     is_allowed_dns_qtype_over_proxy, AdvancedProtectionConfig, AutostartConfig,
@@ -30,8 +36,9 @@ pub use protection::{
     UdpPolicy,
 };
 pub use rules::{
-    evaluation_order, insert_rule, move_rule, normalize_priorities, CompiledRuleSnapshot,
-    FlowQuery, MatchOutcome, Move, Place, RuleEngine,
+    evaluation_order, insert_rule, move_rule, normalize_priorities, preview_group_resolution,
+    set_rule_priority, shadowed_by, sort_preserving_priorities, validate_routing, validate_rules,
+    CompiledRuleSnapshot, FlowQuery, GroupResolution, MatchOutcome, Move, Place, RuleEngine,
 };
 pub use telemetry::{
     format_proxifier_log_line, TelemetrySnapshot, TelemetryStore, ThroughputPoint,

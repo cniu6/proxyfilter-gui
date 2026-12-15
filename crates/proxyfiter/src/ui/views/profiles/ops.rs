@@ -8,7 +8,7 @@ use crate::i18n::profiles::form::issue_text;
 use crate::i18n::profiles::ops::{switch_blocker_text, switched_text};
 use crate::ui::ProxyFiterApp;
 use gpui_kit::*;
-use proxyfiter_core::{AppConfig, RoutingProfile};
+use proxyfiter_core::AppConfig;
 
 /// Invalidate the shared cache and refetch immediately (manual 刷新/重试).
 pub(in crate::ui) fn refresh(app: &mut ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) {
@@ -77,10 +77,8 @@ pub(in crate::ui) fn submit_form(
         return;
     };
     let kind = form.kind.clone();
-    // A draft or pending import may have opened after the form did.
-    if matches!(kind, FormKind::SaveCurrent)
-        && (app.rule.is_some() || app.node.is_some() || app.pending_import.is_some())
-    {
+    // A draft may have opened after the form did.
+    if matches!(kind, FormKind::SaveCurrent) && (app.rule.is_some() || app.node.is_some()) {
         if let Some(form) = &mut app.profile_form {
             form.error = Some(tr::draft_blocks_save().to_owned());
         }
@@ -142,11 +140,7 @@ pub(in crate::ui) fn switch_profile(
     window: &mut Window,
     cx: &mut Context<ProxyFiterApp>,
 ) {
-    if model::switch_blocker(
-        app.rule.is_some(),
-        app.node.is_some(),
-        app.pending_import.is_some(),
-    ) {
+    if model::switch_blocker(app.rule.is_some(), app.node.is_some(), false) {
         app.error(switch_blocker_text());
         cx.notify();
         return;
@@ -162,7 +156,6 @@ pub(in crate::ui) fn switch_profile(
             app.rule_page = 0;
             app.node_page = 0;
             app.confirm = None;
-            app.pending_import = None;
             app.tester.result = None;
             app.message(switched_text(report.backup_name.as_deref()));
         },
@@ -184,31 +177,7 @@ pub(in crate::ui) fn delete_profile(
         move |core| core.delete_profile(&target),
         |app, _, _, _| {
             app.confirm = None;
-            app.profile_page = 0;
             app.message(tr::deleted());
-        },
-    );
-}
-
-/// 「Import as profile」— stores the previewed routing snapshot off the UI thread, never activates.
-pub(in crate::ui) fn import_named(
-    app: &mut ProxyFiterApp,
-    name: &str,
-    profile: RoutingProfile,
-    window: &mut Window,
-    cx: &mut Context<ProxyFiterApp>,
-) {
-    let work_name = name.to_owned();
-    let msg_name = work_name.clone();
-    spawn_profile_op(
-        app,
-        window,
-        cx,
-        move |core| core.import_profile(&work_name, profile).map(|_| ()),
-        move |app, _, _, _| {
-            app.pending_import = None;
-            app.confirm = None;
-            app.message(tr::imported_as(msg_name));
         },
     );
 }

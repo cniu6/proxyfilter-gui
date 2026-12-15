@@ -223,6 +223,8 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
                 via_nic: None,
                 udp_action: None,
                 match_any_host: false,
+                notes: String::new(),
+                tags: Vec::new(),
                 hit_count: 0,
             }],
             vec![],
@@ -461,6 +463,8 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
             via_nic: None,
             udp_action: None,
             match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
             hit_count: 0,
         };
         let by_name = RoutingRule {
@@ -550,6 +554,8 @@ fn extended_rule(id: &str, action: RuleAction, udp_action: Option<RuleAction>) -
         via_nic: None,
         udp_action,
         match_any_host: false,
+        notes: String::new(),
+        tags: Vec::new(),
         hit_count: 0,
     }
 }

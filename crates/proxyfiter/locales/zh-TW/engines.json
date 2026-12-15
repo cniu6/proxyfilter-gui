@@ -31,7 +31,7 @@
   "review_expired": "地址或監聽狀態已變化，請重新檢查。",
   "invalid_action": "當前監聽狀態不允許此操作。",
   "unavailable": "當前引擎不可用。",
-  "mixed_name": "本地 Mixed 入站代理（HTTP CONNECT / SOCKS5）",
+  "mixed_name": "Mixed 連接埠分流代理（HTTP CONNECT / SOCKS5）",
   "pac_name": "本機代理 + 手動 PAC 地址",
   "divert_name": "Windows WinDivert 驅動",
   "tun_name": "TUN 虛擬網路卡",
@@ -59,5 +59,7 @@
   "script_usage": "需客戶端支援 SOCKS5 PAC。僅複製腳本，不提供 URL 或修改系統設定。改連接埠後請重新複製。",
   "copy_script": "複製本機 PAC",
   "local_pac": "本機 PAC",
-  "pac_inactive": "請先啟動監聽。Mixed 可複製靜態腳本，手動 PAC 模式可複製本機 URL。"
+  "pac_inactive": "請先啟動監聽。Mixed 可複製靜態腳本，手動 PAC 模式可複製本機 URL。",
+  "auto_start_title": "啟動軟體時自動開啟監聽連接埠",
+  "auto_start_summary": "預設關閉以保持啟動精簡與零連接埠佔用；開啟後每次開啟桌面端將立即啟動分流監聽。"
 }

@@ -32,13 +32,15 @@ pub(super) fn context(app: &ProxyFiterApp, page: &model::Page, cx: &App) -> Div 
     let selected = app.rule.as_ref().and_then(|draft| draft.original_id());
     // Evaluation positions come from the core ordering, not raw priority.
     // Keys are owned so the config guard drops before the panel is built.
-    let positions: std::collections::HashMap<String, usize> = {
+    let (positions, nodes, groups) = {
         let cfg = app.core.config.read();
-        proxyfiter_core::evaluation_order(&cfg.rules)
-            .iter()
-            .enumerate()
-            .map(|(pos, &i)| (cfg.rules[i].id.clone(), pos + 1))
-            .collect()
+        let pos: std::collections::HashMap<String, usize> =
+            proxyfiter_core::evaluation_order(&cfg.rules)
+                .iter()
+                .enumerate()
+                .map(|(pos, &i)| (cfg.rules[i].id.clone(), pos + 1))
+                .collect();
+        (pos, cfg.proxies.clone(), cfg.proxy_groups.clone())
     };
     card(cx)
         .gap_1()
@@ -81,7 +83,7 @@ pub(super) fn context(app: &ProxyFiterApp, page: &model::Page, cx: &App) -> Div 
                             } else {
                                 tr::disabled()
                             },
-                            model::action(&rule.action),
+                            model::action_with_groups(&rule.action, &nodes, &groups),
                         ),
                         cx,
                     )

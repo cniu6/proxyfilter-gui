@@ -60,5 +60,6 @@
   "udp_unsupported_proxy": "UDP には、UDP が有効で認証なしの SOCKS5 ノードが必要です",
   "udp_policy": "UDP / QUIC ポリシーによりブロックされました",
   "udp_limit": "UDP 送信先数の上限に達しました",
-  "udp_guard": "UDP 保護によりブロックされました"
+  "udp_guard": "UDP 保護によりブロックされました",
+  "loop_guard": "プロキシコア / DNS ループ回避バイパス"
 }

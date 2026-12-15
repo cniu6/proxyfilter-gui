@@ -14,6 +14,7 @@
   "blocked": "封鎖",
   "direct": "直連",
   "proxy_node": "代理 · {name}",
+  "proxy_group_badge": "代理組 · {name}",
   "preview_title": "規則試算",
   "preview_hint": "僅匹配已保存的規則，不計命中，不解析域名或執行轉發、防護檢查。",
   "process_path": "進程名或路徑",
@@ -55,5 +56,6 @@
   "reason_numeric_host": "該條目看起來像 IP 地址，但不是合法的 IP、網段、範圍或通配。",
   "latency_placeholder": "ms",
   "draft_name_seed": "草稿規則",
-  "reason_insert": "插入位置無效，規則未保存。"
+  "reason_insert": "插入位置無效，規則未保存。",
+  "reason_priority": "請輸入整數優先級權重（如 500、100、0、-100）。"
 }

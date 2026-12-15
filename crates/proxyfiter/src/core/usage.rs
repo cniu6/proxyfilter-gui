@@ -19,6 +19,7 @@ pub(super) struct Usage {
     telemetry: Arc<TelemetryStore>,
     checkpoint: Mutex<Checkpoint>,
     journal: Arc<Journal>,
+    persist_ledger: bool,
     error: RwLock<Option<Problem>>,
 }
 
@@ -32,6 +33,7 @@ impl Usage {
         persistence: Arc<PersistenceStore>,
         telemetry: Arc<TelemetryStore>,
         journal: Arc<Journal>,
+        persist_ledger: bool,
     ) -> Self {
         // Compare to the restored in-memory representation, not its older disk schema.
         // A failed or idle session must never migrate or rotate the user's ledger.
@@ -40,6 +42,7 @@ impl Usage {
             persistence,
             telemetry,
             journal,
+            persist_ledger,
             checkpoint: Mutex::new(Checkpoint {
                 previous,
                 closed: false,
@@ -86,6 +89,11 @@ impl Usage {
     pub(super) fn flush(&self, final_write: bool) -> Result<()> {
         let mut checkpoint = self.checkpoint.lock();
         if checkpoint.closed {
+            return Ok(());
+        }
+        if !self.persist_ledger {
+            *self.error.write() = None;
+            checkpoint.closed = final_write;
             return Ok(());
         }
         // Take the snapshot *inside* this lock. A pending background save must never

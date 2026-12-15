@@ -2,7 +2,7 @@
 use super::FILTERS;
 use crate::i18n::{rule_editor as editor_tr, rules as tr};
 use crate::ui::{controls::PAGE_SIZE, RuleFilter};
-use proxyfiter_core::{AppConfig, RoutingRule, RuleAction};
+use proxyfiter_core::{AppConfig, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use std::cmp::Reverse;
 
 pub(super) struct Page {
@@ -65,6 +65,14 @@ impl Page {
     }
 }
 
+pub(super) fn action_with_groups(
+    value: &RuleAction,
+    nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
+) -> String {
+    super::rows::describe_action_with_groups(value, nodes, groups).1
+}
+
 pub(super) fn action(value: &RuleAction) -> String {
     match value {
         RuleAction::AdaptiveGroup {
@@ -108,6 +116,8 @@ mod tests {
             via_nic: None,
             udp_action: None,
             match_any_host: false,
+            notes: String::new(),
+            tags: Vec::new(),
             hit_count: 0,
         }
     }

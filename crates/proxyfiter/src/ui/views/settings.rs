@@ -1,6 +1,7 @@
 //! Device-local settings, organized into Argus-style icon-led frosted cards:
 //! appearance/backdrop, startup & tray memory, Windows SCM background service,
 //! diagnostics/panic logs, and app metadata.
+mod logs;
 mod service;
 
 pub(crate) use service::ServiceOp;
@@ -13,7 +14,8 @@ use crate::ui::{
     },
     prefs::{ThemeChoice, UI_SCALES},
     tokens::BODY,
-    ProxyFiterApp,
+    widgets::segmented::segmented,
+    ProxyFiterApp, SettingsTab,
 };
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -55,6 +57,25 @@ fn group(title: &str, rows: Vec<Div>, cx: &App) -> Div {
 
 /// Render settings without probing storage on paint; live status comes from `ProxyFiterApp`.
 pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Div {
+    let tabs = segmented(
+        "settings-subtabs",
+        &[
+            (SettingsTab::General, tr::tab_general()),
+            (SettingsTab::Logs, tr::tab_live_logs()),
+        ],
+        app.settings_tab,
+        |this, next, _, _| {
+            this.settings_tab = next;
+        },
+        cx,
+    );
+    let header_tabs = h_flex().items_center().child(tabs);
+    if app.settings_tab == SettingsTab::Logs {
+        return v_flex()
+            .gap_4()
+            .child(header_tabs)
+            .child(logs::render(app, cx));
+    }
     let preferences = app.core.preferences();
     let active_lang = if let Some(tag) = &app.custom_locale {
         i18n::custom_packs()
@@ -330,6 +351,7 @@ pub(crate) fn render(app: &ProxyFiterApp, cx: &mut Context<ProxyFiterApp>) -> Di
 
     v_flex()
         .gap_4()
+        .child(header_tabs)
         .child(group(
             tr::general(),
             vec![language, theme_row, backdrop_row, animations_row, scale_row],

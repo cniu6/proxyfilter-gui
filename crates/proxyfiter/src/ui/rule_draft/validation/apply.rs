@@ -11,6 +11,7 @@ use proxyfiter_core::{RoutingRule, TransportProtocol};
 /// A trimmed snapshot of the form collected only when the user submits.
 pub(in crate::ui) struct Values {
     pub name: String,
+    pub priority: String,
     pub enabled: bool,
     pub apps: String,
     pub hosts: String,
@@ -31,6 +32,7 @@ pub(in crate::ui) fn values_from_rule(rule: &RoutingRule) -> Values {
     let nic = super::super::action::draft_nic(rule);
     Values {
         name: rule.name.trim().to_owned(),
+        priority: rule.priority.to_string(),
         enabled: rule.enabled,
         apps: join_terms(&rule.processes).trim().to_owned(),
         hosts: merge_hosts(&rule.domains, &rule.cidrs).trim().to_owned(),
@@ -64,6 +66,12 @@ impl Values {
         if self.name != rule.name.trim() {
             rule.name = self.name;
         }
+        let priority = self
+            .priority
+            .trim()
+            .parse::<i32>()
+            .map_err(|_| Slot::Priority.issue(tr::reason_priority))?;
+        rule.priority = priority;
         rule.enabled = self.enabled;
         update_field(Slot::Apps, self.apps, &mut rule, |r| &mut r.processes)?;
         apply_hosts(self.hosts, self.legacy_and_accepted, &mut rule)?;

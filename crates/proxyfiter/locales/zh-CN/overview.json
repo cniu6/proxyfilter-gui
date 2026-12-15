@@ -5,6 +5,7 @@
   "total_down": "累计下行 {bytes}",
   "total_up": "累计上行 {bytes}",
   "active": "活跃连接",
+  "active_tcp_udp": "TCP {tcp} · UDP {udp} · 本次累计 {count} 条",
   "session_total": "本次运行共 {count} 条",
   "awaiting_data": "等待首次采样",
   "one_sample": "收到首个样本，等待下一次采样",
@@ -32,5 +33,16 @@
   "proxy_share": "代理占比",
   "proxy_share_sub": "{proxy} / {total}",
   "rule_eval_kpi": "规则耗时",
-  "rule_eval_blocked": "已拦截 {count}"
+  "rule_eval_blocked": "已拦截 {count}",
+  "topology_title": "可视化分流拓扑",
+  "topology_subtitle": "本次启动后各应用经分流规则、节点/代理组或指定网卡通往互联网的实时路径",
+  "topology_empty": "本次启动尚无已分流连接",
+  "topology_empty_hint": "应用程序 → 规则 / 环路防护 → 代理节点 / 指定网卡 / 直连 → 互联网",
+  "topology_internet": "互联网",
+  "topology_route_direct": "直连出口",
+  "topology_route_bypass": "自动旁路 -> 直连",
+  "topology_route_block": "已拦截阻断",
+  "topology_route_nic": "网卡 · {nic}",
+  "topology_route_proxy": "节点 · {node}",
+  "topology_flows": "{count} 次"
 }

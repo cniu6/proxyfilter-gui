@@ -23,52 +23,52 @@ pub(super) struct Col {
 const ENABLE: Col = Col {
     key: "enable",
     header: || "",
-    kind: ColKind::Fixed(44.),
+    kind: ColKind::Fixed(40.),
 };
 const POSITION: Col = Col {
     key: "pos",
     header: || "#",
-    kind: ColKind::Fixed(40.),
+    kind: ColKind::Fixed(36.),
 };
 const NAME: Col = Col {
     key: "name",
     header: tr::name,
-    kind: ColKind::Grow(1.2),
+    kind: ColKind::Grow(1.9),
 };
 const APPS: Col = Col {
     key: "apps",
     header: tr::applications,
-    kind: ColKind::Grow(1.4),
+    kind: ColKind::Grow(1.25),
 };
 const HOSTS: Col = Col {
     key: "hosts",
     header: tr::target_host,
-    kind: ColKind::Grow(1.8),
+    kind: ColKind::Grow(1.45),
 };
 const PORTS: Col = Col {
     key: "ports",
     header: tr::port,
-    kind: ColKind::Grow(0.8),
+    kind: ColKind::Grow(0.75),
 };
 const PROTO: Col = Col {
     key: "proto",
     header: tr::protocol,
-    kind: ColKind::Fixed(56.),
+    kind: ColKind::Fixed(78.),
 };
 const ACTION: Col = Col {
     key: "action",
     header: tr::action,
-    kind: ColKind::Grow(1.6),
+    kind: ColKind::Grow(1.9),
 };
 const HITS: Col = Col {
     key: "hits",
     header: tr::hits,
-    kind: ColKind::Fixed(80.),
+    kind: ColKind::Fixed(68.),
 };
 const REORDER: Col = Col {
     key: "reorder",
     header: || "",
-    kind: ColKind::Fixed(56.),
+    kind: ColKind::Fixed(76.),
 };
 
 /// Wide layout: the full Proxifier-style column set.
@@ -131,12 +131,13 @@ pub(super) fn cell_flex(kind: ColKind) -> CellFlex {
 pub(super) fn cell_box(kind: ColKind) -> Div {
     let flex = cell_flex(kind);
     match flex.fixed_px {
-        Some(w) => div().w(px(w)).flex_shrink_0(),
+        Some(w) => div().w(px(w)).flex_shrink_0().overflow_hidden(),
         None => div()
             .flex_grow(flex.grow)
             .flex_shrink(flex.shrink)
             .flex_basis(gpui_kit::relative(0.))
-            .min_w_0(),
+            .min_w_0()
+            .overflow_hidden(),
     }
 }
 

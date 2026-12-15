@@ -1,11 +1,14 @@
 //! Localized rendering helpers for library rows, summaries and action labels.
 //! All text is rebuilt from catalog keys at render time so a language switch
 //! never mutates a stored profile or a pending import.
+#[cfg(test)]
 use crate::i18n::profiles as tr;
+#[cfg(test)]
 use proxyfiter_core::RuleAction;
 
 /// Neutral label for a routing action. The variant is decided structurally,
 /// never by comparing display text, and proxy/interface ids are not rendered.
+#[cfg(test)]
 pub(crate) fn action_text(action: &RuleAction) -> &'static str {
     match action {
         RuleAction::Direct => crate::i18n::common::direct(),

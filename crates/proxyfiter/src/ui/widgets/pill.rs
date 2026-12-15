@@ -59,8 +59,10 @@ pub fn action_pill(kind: ActionKind, text: impl Into<SharedString>, cx: &App) ->
     pill_box(action_tone(kind), 20., cx)
         .text_xs()
         .font_medium()
+        .min_w_0()
         .max_w_full()
-        .child(text.into())
+        .overflow_hidden()
+        .child(div().min_w_0().truncate().child(text.into()))
 }
 
 /// Semantic accent color for an action kind: dots, node rings and compact

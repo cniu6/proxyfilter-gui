@@ -1,6 +1,6 @@
 //! Action display model: labels that never leak node or adapter identifiers.
 use crate::i18n::{rule_editor as editor_tr, rules as tr};
-use proxyfiter_core::{ProxyNode, RuleAction};
+use proxyfiter_core::{ProxyGroup, ProxyNode, RuleAction};
 
 /// Coarse action family used for chip coloring; labels carry the detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,9 +30,17 @@ pub struct ActionView {
     pub nic_label: Option<String>,
 }
 
-/// Resolve one action to `(kind, safe label)` without a whole rule; used for
-/// the default-action row which has no `RoutingRule` to wrap.
+/// Resolve one action to `(kind, safe label)` without a whole rule.
 pub fn describe_action(action: &RuleAction, nodes: &[ProxyNode]) -> (ActionKind, String) {
+    describe_action_with_groups(action, nodes, &[])
+}
+
+/// Resolve one action against both single nodes and logical proxy groups.
+pub fn describe_action_with_groups(
+    action: &RuleAction,
+    nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
+) -> (ActionKind, String) {
     match action {
         RuleAction::Direct => (ActionKind::Direct, tr::direct().to_owned()),
         RuleAction::Block => (ActionKind::Block, tr::block().to_owned()),
@@ -41,10 +49,16 @@ pub fn describe_action(action: &RuleAction, nodes: &[ProxyNode]) -> (ActionKind,
             editor_tr::adapter_direct().to_owned(),
         ),
         RuleAction::Proxy(id) => {
-            let label = nodes
+            let label = groups
                 .iter()
-                .find(|n| &n.id == id)
-                .map(|n| editor_tr::proxy_node(&n.name))
+                .find(|g| &g.id == id)
+                .map(|g| editor_tr::proxy_group_badge(&g.name))
+                .or_else(|| {
+                    nodes
+                        .iter()
+                        .find(|n| &n.id == id)
+                        .map(|n| editor_tr::proxy_node(&n.name))
+                })
                 .unwrap_or_else(|| tr::proxy_node_missing().to_owned());
             (ActionKind::Proxy, label)
         }

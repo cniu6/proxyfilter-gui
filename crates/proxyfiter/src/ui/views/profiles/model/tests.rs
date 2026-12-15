@@ -51,6 +51,7 @@ fn row_summary_and_modified_text_follow_the_language() {
     let mut entry = info("p", "档案", None);
     entry.summary = Some(ProfileSummary {
         nodes: 2,
+        groups: 0,
         rules: 5,
         enabled_rules: 3,
         default_action: "Direct".to_owned(),

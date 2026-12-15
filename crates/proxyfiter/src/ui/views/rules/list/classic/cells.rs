@@ -59,7 +59,7 @@ pub(super) fn action(row: &RuleRow, cx: &Context<ProxyFiterApp>) -> Div {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .truncate()
-                .child(format!("UDP: {udp}")),
+                .child(udp.clone()),
         );
     }
     if let Some(nic) = &row.action.nic_label {
@@ -143,12 +143,23 @@ pub(super) fn default_row(
         // Same 3px rail spacer as data rows and the header.
         .child(div().w(px(3.)).flex_shrink_0());
     for col in cols {
+        match col.key {
+            "enable" => continue,
+            "pos" => {
+                el = el.child(
+                    div()
+                        .w(px(84.))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(tr::default()),
+                );
+                continue;
+            }
+            _ => {}
+        }
         let inner = match col.key {
-            "pos" => div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(tr::default())
-                .into_any_element(),
             "name" => div()
                 .text_sm()
                 .font_semibold()

@@ -46,7 +46,7 @@ pub(super) fn render(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
 fn default_group(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> Div {
     let (kind, label) = {
         let cfg = app.core.config.read();
-        rows::describe_action(&cfg.default_action, &cfg.proxies)
+        rows::describe_action_with_groups(&cfg.default_action, &cfg.proxies, &cfg.proxy_groups)
     };
     h_flex()
         .items_center()

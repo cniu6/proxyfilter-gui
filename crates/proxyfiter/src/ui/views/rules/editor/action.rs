@@ -11,13 +11,18 @@ use super::chips::annotate;
 use super::plan;
 use crate::i18n::rules::editor as tr;
 use crate::ui::{
-    components::{hint, section_header, setting_switch_row},
+    components::{hint, section_header},
     fields::choice,
-    rule_draft::{default_udp_kind, ActionDraft, ActionPick, RuleDraft},
+    rule_draft::{default_udp_kind, udp_node_ok, ActionDraft, ActionPick, RuleDraft},
     widgets::segmented::segmented,
     ProxyFiterApp,
 };
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, Icon, IconName, Sizable, StyledExt,
+};
 use gpui_kit::*;
 use proxyfiter_core::TransportProtocol;
 
@@ -147,32 +152,169 @@ fn conflict_bar(cx: &Context<ProxyFiterApp>) -> Div {
         )
 }
 
-/// 「UDP 使用不同动作」 plus the second selector while it is on.
-fn udp_block(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
-    let mut block = v_flex().gap_2().child(setting_switch_row(
-        "udp-split",
-        tr::udp_separate(),
-        tr::udp_only_hint(),
-        draft.udp.is_some(),
-        cx.listener(|this, _, window, cx| {
-            if let Some(d) = &mut this.rule {
-                if d.udp.is_some() {
-                    d.udp = None;
-                } else {
-                    let kind = default_udp_kind(d.action.kind);
-                    d.udp = Some(ActionDraft::new(kind, window, cx));
-                }
-                d.touch_action();
+fn tcp_lacks_udp_capability(app: &ProxyFiterApp, draft: &RuleDraft) -> bool {
+    let cfg = app.core.config.read();
+    match draft.action.kind {
+        ActionPick::Proxy => {
+            let Some(id) = draft.action.node.as_deref() else {
+                return false;
+            };
+            if let Some(node) = cfg.proxies.iter().find(|n| n.id == id) {
+                return !udp_node_ok(node);
             }
-            cx.notify();
-        }),
+            if let Some(group) = cfg.proxy_groups.iter().find(|g| g.id == id) {
+                return !group.members.is_empty()
+                    && !group.members.iter().any(|mid| {
+                        cfg.proxies
+                            .iter()
+                            .find(|n| n.id == *mid)
+                            .is_some_and(udp_node_ok)
+                    });
+            }
+            false
+        }
+        ActionPick::Adaptive => {
+            !draft.action.adaptive.candidates.is_empty()
+                && !draft.action.adaptive.candidates.iter().any(|id| {
+                    cfg.proxies
+                        .iter()
+                        .find(|n| n.id == *id)
+                        .is_some_and(udp_node_ok)
+                })
+        }
+        ActionPick::Direct | ActionPick::Block => false,
+    }
+}
+
+/// Rich Per-Protocol UDP policy card with mode segmented switch, scenario copy,
+/// 1-click QUIC/Direct presets, and UDP capability warning on TCP upstream.
+fn udp_block(app: &ProxyFiterApp, draft: &RuleDraft, cx: &Context<ProxyFiterApp>) -> Div {
+    let theme = cx.theme().clone();
+    let split = draft.udp.is_some();
+    let block_quic_active = draft
+        .udp
+        .as_ref()
+        .is_some_and(|u| u.kind == ActionPick::Block);
+    let direct_udp_active = draft
+        .udp
+        .as_ref()
+        .is_some_and(|u| u.kind == ActionPick::Direct);
+
+    let mode_switch = segmented(
+        "udp-split-mode",
+        &[(false, tr::udp_same_mode()), (true, tr::udp_split_mode())],
+        split,
+        |this, want_split, window, _cx| {
+            if let Some(d) = &mut this.rule {
+                if want_split && d.udp.is_none() {
+                    let kind = default_udp_kind(d.action.kind);
+                    d.udp = Some(ActionDraft::new(kind, window, _cx));
+                    d.touch_action();
+                } else if !want_split && d.udp.is_some() {
+                    d.udp = None;
+                    d.touch_action();
+                }
+            }
+        },
         cx,
-    ));
+    );
+
+    let header = h_flex()
+        .items_start()
+        .justify_between()
+        .gap_3()
+        .flex_wrap()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(px(220.))
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .child(tr::udp_strategy_title()),
+                )
+                .child(hint(tr::udp_strategy_desc(), cx)),
+        )
+        .child(mode_switch);
+
+    let preset_btn =
+        |id: &'static str, label: &'static str, kind: ActionPick, active: bool| -> Button {
+            let mut btn = Button::new(id).xsmall();
+            if active {
+                btn = btn.primary();
+            } else {
+                btn = btn.outline();
+            }
+            btn.label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(d) = &mut this.rule {
+                        d.udp = Some(ActionDraft::new(kind, window, cx));
+                        d.touch_action();
+                    }
+                    cx.notify();
+                }))
+        };
+
+    let presets = h_flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .child(preset_btn(
+            "udp-preset-block-quic",
+            tr::udp_preset_block_quic(),
+            ActionPick::Block,
+            block_quic_active,
+        ))
+        .child(preset_btn(
+            "udp-preset-direct",
+            tr::udp_preset_direct(),
+            ActionPick::Direct,
+            direct_udp_active,
+        ));
+
+    let mut block = v_flex()
+        .gap_2p5()
+        .p_3()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary.opacity(0.45))
+        .child(header)
+        .child(presets);
+
+    if !split && tcp_lacks_udp_capability(app, draft) {
+        block = block.child(
+            h_flex()
+                .items_center()
+                .gap_1p5()
+                .p_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.warning.opacity(0.6))
+                .bg(theme.warning.opacity(0.08))
+                .child(
+                    Icon::new(IconName::CircleAlert)
+                        .with_size(px(14.))
+                        .text_color(theme.warning),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(tr::udp_no_cap_warn()),
+                ),
+        );
+    }
+
     if draft.udp.is_some() {
-        block =
-            block
-                .child(hint(tr::udp_action(), cx))
-                .child(action_block(app, draft, Side::Udp, cx));
+        block = block
+            .child(div().h(px(1.)).w_full().bg(theme.border.opacity(0.7)))
+            .child(hint(tr::udp_action(), cx))
+            .child(action_block(app, draft, Side::Udp, cx));
     }
     block
 }

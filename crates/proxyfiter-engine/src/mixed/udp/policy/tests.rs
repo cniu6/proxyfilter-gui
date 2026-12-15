@@ -71,3 +71,12 @@ fn ipv6_leak_guard_and_idle_limits_apply_before_sending() {
     Arc::make_mut(&mut cfg.dns).udp_session_timeout_secs = 0;
     assert_eq!(cfg.idle().as_secs(), 1);
 }
+
+#[test]
+fn follow_rules_permits_direct_and_proxied_udp_including_443() {
+    let policy = policy(UdpPolicy::FollowRules, QuicFallbackPolicy::FollowRules);
+    for port in [53u16, 443u16, 8443u16] {
+        assert!(!policy.rejects(port, false), "direct UDP:{port} allowed");
+        assert!(!policy.rejects(port, true), "proxied UDP:{port} allowed");
+    }
+}

@@ -5,6 +5,7 @@
   "total_down": "累計下り: {bytes}",
   "total_up": "累計上り: {bytes}",
   "active": "アクティブな接続",
+  "active_tcp_udp": "TCP {tcp} · UDP {udp} · 今回合計 {count}",
   "session_total": "今回のセッション: {count} 件",
   "awaiting_data": "初回サンプルを待機中",
   "one_sample": "初回サンプルを受信しました。次のサンプルを待機しています。",
@@ -32,5 +33,16 @@
   "proxy_share": "プロキシ比率",
   "proxy_share_sub": "{proxy} / {total}",
   "rule_eval_kpi": "ルール判定",
-  "rule_eval_blocked": "ブロック {count}"
+  "rule_eval_blocked": "ブロック {count}",
+  "topology_title": "ルーティングトポロジー",
+  "topology_subtitle": "アプリからルール・ノード／アダプターを経由しインターネットへ至る今回の実経路",
+  "topology_empty": "今回のセッションではまだルーティング経路がありません",
+  "topology_empty_hint": "アプリ → ルール / ループ保護 → プロキシ / 指定NIC / 直接 → インターネット",
+  "topology_internet": "インターネット",
+  "topology_route_direct": "直接接続",
+  "topology_route_bypass": "自動バイパス → 直接",
+  "topology_route_block": "ブロック済み",
+  "topology_route_nic": "NIC · {nic}",
+  "topology_route_proxy": "ノード · {node}",
+  "topology_flows": "{count} 件"
 }

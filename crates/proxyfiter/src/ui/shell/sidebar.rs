@@ -22,14 +22,8 @@ use std::time::Duration;
 type Group = (fn() -> &'static str, &'static [NavTab]);
 const GROUPS: &[Group] = &[
     (tr::monitor, &[NavTab::Overview, NavTab::Connections]),
-    (
-        tr::routing,
-        &[NavTab::Rules, NavTab::Proxies, NavTab::NicBinding],
-    ),
-    (
-        tr::system,
-        &[NavTab::Engines, NavTab::Protection, NavTab::Profiles],
-    ),
+    (tr::routing, &[NavTab::Rules, NavTab::Proxies]),
+    (tr::system, &[NavTab::Engines, NavTab::Protection]),
 ];
 
 fn theme_choices() -> [ThemeChoice; 3] {
@@ -146,7 +140,7 @@ impl ProxyFiterApp {
         let button = Button::new(("nav", idx))
             .w_full()
             .when(self.compact, |button| button.small())
-            .tab_stop(true)
+            .tab_stop(false)
             .map(|button| {
                 if active {
                     button.custom(selected)
@@ -175,8 +169,9 @@ impl ProxyFiterApp {
                     }))
                     .child(label),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.navigate(tab);
+                window.blur(cx);
                 cx.notify();
             }));
 
@@ -228,14 +223,14 @@ impl ProxyFiterApp {
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct NavBounds {
     pub(in crate::ui) origin_y: Pixels,
-    pub(in crate::ui) tabs: [Bounds<Pixels>; 9],
+    pub(in crate::ui) tabs: [Bounds<Pixels>; 7],
 }
 
 impl Default for NavBounds {
     fn default() -> Self {
         Self {
             origin_y: px(0.),
-            tabs: [Bounds::default(); 9],
+            tabs: [Bounds::default(); 7],
         }
     }
 }
@@ -254,6 +249,6 @@ mod tests {
             }
         }
         assert!(seen.insert(NavTab::Settings));
-        assert_eq!(seen.len(), 9);
+        assert_eq!(seen.len(), 7);
     }
 }

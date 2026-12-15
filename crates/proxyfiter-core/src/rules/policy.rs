@@ -1,17 +1,29 @@
-use super::{filters::Filters, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
+use super::{filters::Filters, ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
 use crate::issue::{Issue, Position};
+use crate::model::ProxyGroupStrategy;
 use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control)
 }
 
-fn validate_action(action: &RuleAction, nodes: &HashSet<&str>) -> Result<()> {
+fn valid_note(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+fn validate_action(
+    action: &RuleAction,
+    nodes: &HashSet<&str>,
+    targets: &HashSet<&str>,
+) -> Result<()> {
     match action {
         RuleAction::Direct | RuleAction::Block => {}
         RuleAction::DirectNic(id) => ensure!(valid_id(id), Issue::InterfaceId),
-        RuleAction::Proxy(id) => ensure!(nodes.contains(id.as_str()), Issue::MissingProxy),
+        RuleAction::Proxy(id) => ensure!(targets.contains(id.as_str()), Issue::MissingProxy),
         RuleAction::AdaptiveGroup {
             candidates,
             max_latency_ms,
@@ -36,7 +48,11 @@ fn proxied(action: &RuleAction) -> bool {
     )
 }
 
-fn validate_extensions(rule: &RoutingRule, nodes: &HashSet<&str>) -> Result<()> {
+fn validate_extensions(
+    rule: &RoutingRule,
+    nodes: &HashSet<&str>,
+    targets: &HashSet<&str>,
+) -> Result<()> {
     if let Some(nic) = &rule.via_nic {
         ensure!(valid_id(nic), Issue::ViaNicId);
         ensure!(
@@ -49,18 +65,53 @@ fn validate_extensions(rule: &RoutingRule, nodes: &HashSet<&str>) -> Result<()> 
             rule.protocol == TransportProtocol::Any,
             Issue::UdpActionProtocol
         );
-        validate_action(action, nodes)?;
+        validate_action(action, nodes, targets)?;
     }
     ensure!(
         !rule.match_any_host || (!rule.domains.is_empty() && !rule.cidrs.is_empty()),
         Issue::AnyHostFields
     );
+    ensure!(valid_note(&rule.notes), Issue::InvalidFields);
+    for tag in &rule.tags {
+        ensure!(valid_id(tag), Issue::InvalidFields);
+    }
+    Ok(())
+}
+
+fn check_group_cycles(groups: &[ProxyGroup], map: &HashMap<&str, usize>) -> Result<()> {
+    fn visit(
+        idx: usize,
+        groups: &[ProxyGroup],
+        map: &HashMap<&str, usize>,
+        marks: &mut [u8],
+    ) -> Result<()> {
+        match marks[idx] {
+            2 => return Ok(()),
+            1 => return Err(Issue::GroupMember.at(Position::Group(idx + 1))),
+            _ => {}
+        }
+        marks[idx] = 1;
+        for m in &groups[idx].members {
+            if let Some(&sub) = map.get(m.as_str()) {
+                visit(sub, groups, map, marks).context(Position::Group(idx + 1))?;
+            }
+        }
+        marks[idx] = 2;
+        Ok(())
+    }
+    let mut marks = vec![0u8; groups.len()];
+    for i in 0..groups.len() {
+        if marks[i] == 0 {
+            visit(i, groups, map, &mut marks)?;
+        }
+    }
     Ok(())
 }
 
 pub(super) fn validate_actions(
     rules: &[RoutingRule],
     proxies: &[ProxyNode],
+    groups: &[ProxyGroup],
     default_action: &RuleAction,
 ) -> Result<()> {
     let mut nodes = HashSet::with_capacity(proxies.len());
@@ -70,15 +121,60 @@ pub(super) fn validate_actions(
             Issue::ProxyId.at(Position::Node(i + 1))
         );
     }
-    validate_action(default_action, &nodes).context(Position::Default)?;
+    let mut targets = nodes.clone();
+    let mut group_idx = HashMap::with_capacity(groups.len());
+    for (i, group) in groups.iter().enumerate() {
+        ensure!(
+            valid_id(&group.id) && targets.insert(group.id.as_str()),
+            Issue::GroupId.at(Position::Group(i + 1))
+        );
+        group_idx.insert(group.id.as_str(), i);
+    }
+    for (i, group) in groups.iter().enumerate() {
+        let pos = Position::Group(i + 1);
+        ensure!(
+            !group.name.trim().is_empty() && !group.name.chars().any(char::is_control),
+            Issue::GroupName.at(pos)
+        );
+        ensure!(group.max_latency_ms > 0, Issue::LatencyLimit.at(pos));
+        ensure!(
+            group
+                .bind_nic_id
+                .as_deref()
+                .is_none_or(|nic| !nic.trim().is_empty() && !nic.chars().any(char::is_control)),
+            Issue::ProxyInterface.at(pos)
+        );
+        ensure!(valid_note(&group.notes), Issue::InvalidFields.at(pos));
+        ensure!(!group.members.is_empty(), Issue::EmptyGroup.at(pos));
+        let mut seen = HashSet::with_capacity(group.members.len());
+        for member in &group.members {
+            ensure!(
+                targets.contains(member.as_str()),
+                Issue::GroupMember.at(pos)
+            );
+            ensure!(
+                seen.insert(member.as_str()),
+                Issue::DuplicateCandidate.at(pos)
+            );
+        }
+        if let Some(selected) = &group.selected_member {
+            ensure!(
+                seen.contains(selected.as_str()),
+                Issue::GroupSelection.at(pos)
+            );
+        }
+    }
+    check_group_cycles(groups, &group_idx)?;
+
+    validate_action(default_action, &nodes, &targets).context(Position::Default)?;
     let mut ids = HashSet::with_capacity(rules.len());
     for (i, rule) in rules.iter().enumerate() {
         ensure!(
             valid_id(&rule.id) && ids.insert(&rule.id),
             Issue::RuleId.at(Position::Rule(i + 1))
         );
-        validate_action(&rule.action, &nodes).context(Position::Rule(i + 1))?;
-        validate_extensions(rule, &nodes).context(Position::Rule(i + 1))?;
+        validate_action(&rule.action, &nodes, &targets).context(Position::Rule(i + 1))?;
+        validate_extensions(rule, &nodes, &targets).context(Position::Rule(i + 1))?;
     }
     Ok(())
 }
@@ -90,14 +186,283 @@ pub fn validate_rules(
     proxies: &[ProxyNode],
     default_action: &RuleAction,
 ) -> Result<()> {
-    validate_actions(rules, proxies, default_action)?;
+    validate_routing(rules, proxies, &[], default_action)
+}
+
+/// Validate rules, proxy nodes, logical proxy groups, and default action cleanly.
+pub fn validate_routing(
+    rules: &[RoutingRule],
+    proxies: &[ProxyNode],
+    groups: &[ProxyGroup],
+    default_action: &RuleAction,
+) -> Result<()> {
+    validate_actions(rules, proxies, groups, default_action)?;
     for (index, rule) in rules.iter().enumerate() {
         Filters::compile(rule).context(Position::Rule(index + 1))?;
     }
     Ok(())
 }
 
-pub(super) fn resolve(
+/// Resolution result for display badges and group diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupResolution {
+    pub resolved_node_id: Option<String>,
+    pub fallback_direct: bool,
+    pub latency_ms: Option<u32>,
+    pub healthy: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ResolvedRoute {
+    pub action: RuleAction,
+    pub via_nic: Option<String>,
+    pub latency_ms: Option<u32>,
+    pub healthy: bool,
+}
+
+pub(super) fn resolve_with_groups(
+    action: &RuleAction,
+    proto: TransportProtocol,
+    proxies: &HashMap<String, ProxyNode>,
+    groups: &HashMap<String, ProxyGroup>,
+    rr: Option<&AtomicUsize>,
+) -> ResolvedRoute {
+    match action {
+        RuleAction::Proxy(id) => {
+            resolve_target(id, proto, proxies, groups, rr, 0).unwrap_or(ResolvedRoute {
+                action: RuleAction::Block,
+                via_nic: None,
+                latency_ms: None,
+                healthy: false,
+            })
+        }
+        RuleAction::AdaptiveGroup { .. } => ResolvedRoute {
+            action: resolve_adaptive(action, proto, proxies),
+            via_nic: None,
+            latency_ms: None,
+            healthy: false,
+        },
+        other => ResolvedRoute {
+            action: other.clone(),
+            via_nic: None,
+            latency_ms: None,
+            healthy: false,
+        },
+    }
+}
+
+/// Preview which concrete node a group currently selects for display on cards/pickers.
+pub fn preview_group_resolution(
+    group_id: &str,
+    proto: TransportProtocol,
+    proxies: &[ProxyNode],
+    groups: &[ProxyGroup],
+) -> GroupResolution {
+    let proxy_map: HashMap<String, ProxyNode> =
+        proxies.iter().map(|p| (p.id.clone(), p.clone())).collect();
+    let group_map: HashMap<String, ProxyGroup> =
+        groups.iter().map(|g| (g.id.clone(), g.clone())).collect();
+    match resolve_target(group_id, proto, &proxy_map, &group_map, None, 0) {
+        Some(res) => match res.action {
+            RuleAction::Proxy(node_id) => GroupResolution {
+                resolved_node_id: Some(node_id),
+                fallback_direct: false,
+                latency_ms: res.latency_ms,
+                healthy: res.healthy,
+            },
+            RuleAction::Direct | RuleAction::DirectNic(_) => GroupResolution {
+                resolved_node_id: None,
+                fallback_direct: true,
+                latency_ms: None,
+                healthy: false,
+            },
+            _ => GroupResolution {
+                resolved_node_id: None,
+                fallback_direct: false,
+                latency_ms: None,
+                healthy: false,
+            },
+        },
+        None => GroupResolution {
+            resolved_node_id: None,
+            fallback_direct: false,
+            latency_ms: None,
+            healthy: false,
+        },
+    }
+}
+
+fn node_compatible(node: &ProxyNode, proto: TransportProtocol) -> bool {
+    let needs_udp = matches!(proto, TransportProtocol::Udp | TransportProtocol::Quic);
+    let proto_ok = if needs_udp {
+        node.supports_udp && node.protocol.supports_mixed_udp()
+    } else {
+        node.protocol.supports_mixed_tcp()
+    };
+    proto_ok && node.username.is_none() && node.password.is_none()
+}
+
+fn resolve_target(
+    id: &str,
+    proto: TransportProtocol,
+    proxies: &HashMap<String, ProxyNode>,
+    groups: &HashMap<String, ProxyGroup>,
+    rr: Option<&AtomicUsize>,
+    depth: usize,
+) -> Option<ResolvedRoute> {
+    if let Some(node) = proxies.get(id) {
+        if !node_compatible(node, proto) {
+            return None;
+        }
+        return Some(ResolvedRoute {
+            action: RuleAction::Proxy(node.id.clone()),
+            via_nic: node.bind_nic_id.clone(),
+            latency_ms: node.latency_ms,
+            healthy: node.healthy,
+        });
+    }
+    if depth >= 8 {
+        return None;
+    }
+    let group = groups.get(id)?;
+    let mut candidates: Vec<(&str, ResolvedRoute)> = Vec::new();
+    let mut fallback_seen = false;
+    for member_id in &group.members {
+        let Some(mut resolved) = resolve_target(member_id, proto, proxies, groups, rr, depth + 1)
+        else {
+            continue;
+        };
+        if resolved.via_nic.is_none() {
+            resolved.via_nic = group.bind_nic_id.clone();
+        }
+        match resolved.action {
+            RuleAction::Proxy(_) => candidates.push((member_id.as_str(), resolved)),
+            RuleAction::Direct | RuleAction::DirectNic(_) => fallback_seen = true,
+            _ => {}
+        }
+    }
+
+    if candidates.is_empty() {
+        return Some(ResolvedRoute {
+            action: if group.fallback_direct || fallback_seen {
+                RuleAction::Direct
+            } else {
+                RuleAction::Block
+            },
+            via_nic: group.bind_nic_id.clone(),
+            latency_ms: None,
+            healthy: false,
+        });
+    }
+
+    let picked = match group.strategy {
+        ProxyGroupStrategy::Manual => {
+            if let Some(sel) = group.selected_member.as_deref() {
+                if let Some((_, route)) = candidates.iter().find(|(m, _)| *m == sel) {
+                    return Some(route.clone());
+                }
+            }
+            candidates.into_iter().next().map(|(_, r)| r)
+        }
+        ProxyGroupStrategy::Failover => {
+            if let Some((_, route)) = candidates.iter().find(|(_, r)| r.healthy) {
+                Some(route.clone())
+            } else if group.fallback_direct {
+                return Some(ResolvedRoute {
+                    action: RuleAction::Direct,
+                    via_nic: None,
+                    latency_ms: None,
+                    healthy: false,
+                });
+            } else {
+                candidates.into_iter().next().map(|(_, r)| r)
+            }
+        }
+        ProxyGroupStrategy::AutoFastest => {
+            let healthy_within: Vec<(&str, &ResolvedRoute, u32)> = candidates
+                .iter()
+                .filter_map(|(m, r)| {
+                    if r.healthy {
+                        r.latency_ms
+                            .filter(|&ms| ms <= group.max_latency_ms)
+                            .map(|ms| (*m, r, ms))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if let Some((_, best_route, best_ms)) =
+                healthy_within.iter().min_by_key(|(_, _, ms)| *ms)
+            {
+                if let Some(sel) = group.selected_member.as_deref() {
+                    if let Some((_, sel_route, sel_ms)) =
+                        healthy_within.iter().find(|(m, _, _)| *m == sel)
+                    {
+                        if *sel_ms <= best_ms.saturating_add(group.tolerance_ms) {
+                            return Some((*sel_route).clone());
+                        }
+                    }
+                }
+                Some((*best_route).clone())
+            } else if group.fallback_direct {
+                return Some(ResolvedRoute {
+                    action: RuleAction::Direct,
+                    via_nic: None,
+                    latency_ms: None,
+                    healthy: false,
+                });
+            } else if let Some((_, any_healthy)) = candidates
+                .iter()
+                .filter(|(_, r)| r.healthy)
+                .min_by_key(|(_, r)| r.latency_ms.unwrap_or(u32::MAX))
+            {
+                Some(any_healthy.clone())
+            } else if candidates.iter().all(|(_, r)| r.latency_ms.is_none()) {
+                if let Some(sel) = group.selected_member.as_deref() {
+                    if let Some((_, route)) = candidates.iter().find(|(m, _)| *m == sel) {
+                        return Some(route.clone());
+                    }
+                }
+                candidates.into_iter().next().map(|(_, r)| r)
+            } else {
+                None
+            }
+        }
+        ProxyGroupStrategy::LoadBalance => {
+            let healthy_pool: Vec<&ResolvedRoute> = candidates
+                .iter()
+                .filter_map(|(_, r)| r.healthy.then_some(r))
+                .collect();
+            let pool: Vec<&ResolvedRoute> = if !healthy_pool.is_empty() {
+                healthy_pool
+            } else if group.fallback_direct {
+                return Some(ResolvedRoute {
+                    action: RuleAction::Direct,
+                    via_nic: None,
+                    latency_ms: None,
+                    healthy: false,
+                });
+            } else {
+                candidates.iter().map(|(_, r)| r).collect()
+            };
+            let idx = rr.map(|c| c.fetch_add(1, Ordering::Relaxed)).unwrap_or(0) % pool.len();
+            Some(pool[idx].clone())
+        }
+    };
+
+    Some(picked.unwrap_or(ResolvedRoute {
+        action: if group.fallback_direct {
+            RuleAction::Direct
+        } else {
+            RuleAction::Block
+        },
+        via_nic: None,
+        latency_ms: None,
+        healthy: false,
+    }))
+}
+
+fn resolve_adaptive(
     action: &RuleAction,
     proto: TransportProtocol,
     nodes: &HashMap<String, ProxyNode>,
@@ -110,7 +475,6 @@ pub(super) fn resolve(
     else {
         return action.clone();
     };
-    let needs_udp = matches!(proto, TransportProtocol::Udp | TransportProtocol::Quic);
     let mut measured = false;
     let mut unknown = false;
     let mut best = None;
@@ -118,12 +482,7 @@ pub(super) fn resolve(
         let Some(node) = nodes.get(id) else {
             return RuleAction::Block;
         };
-        let protocol_ok = if needs_udp {
-            node.supports_udp && node.protocol.supports_mixed_udp()
-        } else {
-            node.protocol.supports_mixed_tcp()
-        };
-        if !protocol_ok || node.username.is_some() || node.password.is_some() {
+        if !node_compatible(node, proto) {
             continue;
         }
         let Some(ms) = node.latency_ms else {

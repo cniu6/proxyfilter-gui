@@ -9,7 +9,7 @@ use super::super::{enable_control_small, shielded};
 use super::model::{action_text, display_name, summary};
 use crate::i18n::rules::list as tr;
 use crate::ui::components::hint;
-use crate::ui::widgets::pill::action_accent;
+use crate::ui::widgets::pill::{action_accent, tag_pill, TagTone};
 use crate::ui::ProxyFiterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -100,11 +100,31 @@ fn cell(row: &RuleRow, col: &Col, state: ActionState, cx: &Context<ProxyFiterApp
             .child(format!("#{}", row.position))
             .into_any_element(),
         "enable" => enable_control_small(row, cx).into_any_element(),
-        "name" => div()
-            .text_sm()
-            .font_semibold()
-            .truncate()
-            .child(display_name(&row.name))
+        "name" => h_flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .font_semibold()
+                    .truncate()
+                    .child(display_name(&row.name)),
+            )
+            .child(tag_pill(
+                crate::i18n::rules::priority_badge(row.priority),
+                TagTone::Neutral,
+                cx,
+            ))
+            .when_some(row.shadowed_by, |r, pos| {
+                r.child(tag_pill(
+                    crate::i18n::rules::shadowed_badge(pos),
+                    TagTone::Warning,
+                    cx,
+                ))
+            })
             .into_any_element(),
         "summary" => hint(summary(row), cx).truncate().into_any_element(),
         "action" => action_label(row, cx).into_any_element(),

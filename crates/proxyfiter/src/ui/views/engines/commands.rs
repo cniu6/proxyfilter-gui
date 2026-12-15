@@ -160,7 +160,6 @@ fn submit(
             if let Some(delivery) = delivery {
                 if delivery.changed {
                     app.tester.result = None;
-                    app.pending_import = None;
                 }
                 match delivery.result {
                     Ok(()) if delivery.same_visit => {

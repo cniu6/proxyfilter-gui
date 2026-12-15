@@ -16,8 +16,8 @@ use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-const WIDE_H: f32 = 40.;
-const COMPACT_H: f32 = 56.;
+const WIDE_H: f32 = 54.;
+const COMPACT_H: f32 = 66.;
 
 pub(super) fn render(
     app: &ProxyFiterApp,
@@ -124,26 +124,48 @@ fn cell(
 
 fn name_cell(row: &RuleRow, hit: bool, compact: bool, cx: &Context<ProxyFiterApp>) -> Div {
     let name = div()
+        .w_full()
+        .min_w_0()
         .text_sm()
         .font_semibold()
         .truncate()
         .child(row.name.clone());
+    let tags = h_flex()
+        .items_center()
+        .gap_1()
+        .flex_wrap()
+        .overflow_hidden()
+        .child(tag_pill(
+            crate::i18n::rules::priority_badge(row.priority),
+            TagTone::Neutral,
+            cx,
+        ))
+        .when_some(row.shadowed_by, |r, pos| {
+            r.child(tag_pill(
+                crate::i18n::rules::shadowed_badge(pos),
+                TagTone::Warning,
+                cx,
+            ))
+        })
+        .when(!row.enabled, |r| {
+            r.child(tag_pill(tr::disabled(), TagTone::Neutral, cx))
+        })
+        .when(hit, |r| r.child(tag_pill(tr::hits(), TagTone::Accent, cx)));
     if compact {
         return v_flex()
             .min_w_0()
             .gap_0p5()
+            .justify_center()
             .child(name)
+            .child(tags)
             .child(hint(compact_summary(row), cx).truncate());
     }
-    h_flex()
-        .items_center()
-        .gap_1()
+    v_flex()
         .min_w_0()
-        .child(div().flex_1().min_w_0().child(name))
-        .when(!row.enabled, |r| {
-            r.child(tag_pill(tr::disabled(), TagTone::Neutral, cx))
-        })
-        .when(hit, |r| r.child(tag_pill(tr::hits(), TagTone::Accent, cx)))
+        .gap_1()
+        .justify_center()
+        .child(name)
+        .child(tags)
 }
 
 /// `应用 → 主机:端口 · 协议` for the narrow two-line name cell.

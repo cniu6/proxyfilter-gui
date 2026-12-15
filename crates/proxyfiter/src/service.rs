@@ -45,15 +45,16 @@ mod imp {
         ERROR_SERVICE_DOES_NOT_EXIST, NO_ERROR,
     };
     use windows_sys::Win32::System::Services::{
-        CloseServiceHandle, ControlService, CreateServiceW, DeleteService, OpenSCManagerW,
-        OpenServiceW, QueryServiceStatusEx, RegisterServiceCtrlHandlerExW, SetServiceStatus,
-        StartServiceCtrlDispatcherW, StartServiceW, SC_HANDLE, SC_MANAGER_CONNECT,
-        SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_SHUTDOWN,
-        SERVICE_ACCEPT_STOP, SERVICE_AUTO_START, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
-        SERVICE_ERROR_NORMAL, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
-        SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS,
-        SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW,
-        SERVICE_WIN32_OWN_PROCESS,
+        ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
+        OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, RegisterServiceCtrlHandlerExW,
+        SetServiceStatus, StartServiceCtrlDispatcherW, StartServiceW, SC_ACTION, SC_ACTION_RESTART,
+        SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO,
+        SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG,
+        SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_SHUTDOWN,
+        SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
+        SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING,
+        SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOP,
+        SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
     };
 
     const DELETE_ACCESS: u32 = 0x0001_0000;
@@ -158,7 +159,7 @@ mod imp {
                 scm.0,
                 name.as_ptr(),
                 display.as_ptr(),
-                SERVICE_QUERY_STATUS | SERVICE_START,
+                SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_CHANGE_CONFIG,
                 SERVICE_WIN32_OWN_PROCESS,
                 SERVICE_AUTO_START,
                 SERVICE_ERROR_NORMAL,
@@ -173,8 +174,54 @@ mod imp {
         if svc.is_null() {
             return Err(last_error());
         }
-        let _guard = Handle(svc);
+        let guard = Handle(svc);
+        configure_recovery(&guard);
         Ok(())
+    }
+
+    /// Configures Windows SCM automatic service restart on unexpected termination
+    /// (1s -> 5s -> 15s backoff, reset counter every 24h) and sets a human-readable description.
+    fn configure_recovery(svc: &Handle) {
+        let mut actions = [
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 1_000,
+            },
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 5_000,
+            },
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 15_000,
+            },
+        ];
+        let failure = SERVICE_FAILURE_ACTIONSW {
+            dwResetPeriod: 86_400,
+            lpRebootMsg: std::ptr::null_mut(),
+            lpCommand: std::ptr::null_mut(),
+            cActions: actions.len() as u32,
+            lpsaActions: actions.as_mut_ptr(),
+        };
+        // SAFETY: `failure` references `actions` on the stack for the duration of this call.
+        unsafe {
+            let _ = ChangeServiceConfig2W(
+                svc.0,
+                SERVICE_CONFIG_FAILURE_ACTIONS,
+                (&failure as *const SERVICE_FAILURE_ACTIONSW).cast(),
+            );
+        }
+        let mut desc_buf = wide("ProxyFiter background traffic routing service");
+        let desc = SERVICE_DESCRIPTIONW {
+            lpDescription: desc_buf.as_mut_ptr(),
+        };
+        unsafe {
+            let _ = ChangeServiceConfig2W(
+                svc.0,
+                SERVICE_CONFIG_DESCRIPTION,
+                (&desc as *const SERVICE_DESCRIPTIONW).cast(),
+            );
+        }
     }
 
     pub(crate) fn start() -> Result<(), ServiceError> {

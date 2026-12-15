@@ -13,33 +13,49 @@ mod tests;
 pub use library::ProfileLibrary;
 
 use crate::config::AppConfig;
-use crate::model::{ProxyNode, RoutingRule, RuleAction};
+use crate::model::{ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Maximum number of profile files kept under `profiles/`.
 pub const MAX_PROFILES: usize = 64;
 /// Display-name limit measured in characters after trimming.
 pub const MAX_PROFILE_NAME_CHARS: usize = 48;
 
-const PROFILE_VERSION: u32 = 1;
+/// Current saved profile schema version (backward-compatible with v1).
+pub const CURRENT_PROFILE_VERSION: u32 = 2;
+const PROFILE_VERSION: u32 = CURRENT_PROFILE_VERSION;
 
-/// A saved routing snapshot: nodes, ordered rules and the default action only.
+pub use library::{decode_profile_toml, encode_profile_toml, toml_error_location};
+/// A saved routing snapshot: nodes, proxy groups, ordered rules and default action.
 ///
 /// `profile_version` is checked on decode so a file written by a newer build is
 /// refused instead of silently losing fields.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RoutingProfile {
-    /// Snapshot format version; currently always 1.
+    /// Snapshot format version; currently v2 (reads v1 seamlessly).
     pub profile_version: u32,
     /// Display name shown in profile pickers; unique per library, case-insensitive.
     pub name: String,
-    /// Proxy nodes referenced by rules and actions.
+    /// Optional human description for this routing profile.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Optional profile tags for grouping and future organization features.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Proxy nodes referenced by rules, proxy groups and actions.
     pub proxies: Vec<ProxyNode>,
+    /// Logical proxy groups referenced like first-class nodes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_groups: Vec<ProxyGroup>,
     /// Ordered rules; storage order and priority order are kept aligned.
     pub rules: Vec<RoutingRule>,
     /// Fallback action when no rule matches.
     pub default_action: RuleAction,
+    /// Reserved forward-compatible metadata entries for additive profile upgrades.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, String>,
 }
 
 /// Counts-only view of a profile for list UIs; never includes node data.
@@ -47,6 +63,8 @@ pub struct RoutingProfile {
 pub struct ProfileSummary {
     /// Number of proxy nodes in the snapshot.
     pub nodes: usize,
+    /// Number of proxy groups in the snapshot.
+    pub groups: usize,
     /// Number of routing rules in the snapshot.
     pub rules: usize,
     /// Number of rules that are currently enabled.
@@ -89,6 +107,7 @@ impl RoutingProfile {
     pub fn summary(&self) -> ProfileSummary {
         ProfileSummary {
             nodes: self.proxies.len(),
+            groups: self.proxy_groups.len(),
             rules: self.rules.len(),
             enabled_rules: self.rules.iter().filter(|rule| rule.enabled).count(),
             default_action: neutral_label(&self.default_action),
@@ -103,6 +122,7 @@ impl std::fmt::Debug for RoutingProfile {
             .field("profile_version", &self.profile_version)
             .field("name", &self.name)
             .field("proxies", &self.proxies.len())
+            .field("proxy_groups", &self.proxy_groups.len())
             .field("rules", &self.rules.len())
             .field("default_action", &neutral_label(&self.default_action))
             .finish()
@@ -158,9 +178,13 @@ impl AppConfig {
         RoutingProfile {
             profile_version: PROFILE_VERSION,
             name: name.to_string(),
+            description: String::new(),
+            tags: Vec::new(),
             proxies: self.proxies.clone(),
+            proxy_groups: self.proxy_groups.clone(),
             rules: self.rules.clone(),
             default_action: self.default_action.clone(),
+            extensions: self.extensions.clone(),
         }
     }
 
@@ -169,8 +193,10 @@ impl AppConfig {
     pub fn with_routing(&self, profile: &RoutingProfile) -> AppConfig {
         let mut cfg = self.clone();
         cfg.proxies = profile.proxies.clone();
+        cfg.proxy_groups = profile.proxy_groups.clone();
         cfg.rules = profile.rules.clone();
         cfg.default_action = profile.default_action.clone();
+        cfg.extensions = profile.extensions.clone();
         for node in &mut cfg.proxies {
             node.latency_ms = None;
             node.healthy = false;

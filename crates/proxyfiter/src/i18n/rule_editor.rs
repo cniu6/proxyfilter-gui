@@ -16,6 +16,7 @@ crate::i18n::catalog! {
     blocked;
     direct;
     proxy_node(name);
+    proxy_group_badge(name);
     preview_title;
     preview_hint;
     process_path;
@@ -58,4 +59,5 @@ crate::i18n::catalog! {
     latency_placeholder;
     draft_name_seed;
     reason_insert;
+    reason_priority;
 }

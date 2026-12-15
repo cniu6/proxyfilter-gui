@@ -8,7 +8,10 @@ use gpui_kit::*;
 
 /// 「模板 ▾」: each entry only opens a pre-filled draft at the top of the
 /// rule list. With an unfinished draft every entry stays disabled.
-pub(super) fn menu(app: &ProxyFiterApp, cx: &Context<ProxyFiterApp>) -> impl IntoElement {
+pub(in crate::ui::views::rules) fn menu(
+    app: &ProxyFiterApp,
+    cx: &Context<ProxyFiterApp>,
+) -> impl IntoElement {
     let has_draft = app.rule.is_some();
     let items = templates::menu(app);
     let entity = cx.entity().downgrade();

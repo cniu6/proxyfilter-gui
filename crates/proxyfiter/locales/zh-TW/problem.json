@@ -1,5 +1,6 @@
 {
   "node": "第 {n} 個節點：{reason}",
+  "group": "第 {n} 個代理組：{reason}",
   "rule": "第 {n} 條規則：{reason}",
   "binding": "第 {n} 項網路卡綁定：{reason}",
   "default_action": "預設動作：{reason}",
@@ -39,6 +40,11 @@
   "missing_candidate": "自適應組引用的代理節點不存在",
   "duplicate_candidate": "自適應組的候選節點重複",
   "proxy_id": "代理節點的 ID 無效或重複",
+  "group_id": "代理組的 ID 無效、重複或與節點 ID 衝突",
+  "group_name": "代理組名稱不能為空或包含控制字元",
+  "empty_group": "代理組至少需要包含一個成員節點",
+  "group_member": "代理組引用的成員不存在或存在循環引用",
+  "group_selection": "代理組目前選中的成員不在成員列表中",
   "rule_id": "規則的 ID 無效或重複",
   "port_digits": "連接埠需要數字",
   "port_range": "連接埠必須在 1 到 65535 之間",

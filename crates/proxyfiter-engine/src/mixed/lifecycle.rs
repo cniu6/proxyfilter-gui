@@ -6,7 +6,7 @@ use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
 use anyhow::{bail, ensure, Context, Result};
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
-use proxyfiter_core::{EngineMode, ImplementationStage};
+use proxyfiter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
@@ -206,13 +206,16 @@ impl<const PAC: bool> TrafficEngine for LocalEngine<PAC> {
             Some((_, listener)) => listener,
             None => bind(address)?,
         };
-        state.worker = Some(start_worker(
-            listener,
-            Published {
-                mode: state.mode,
-                ctx,
-            },
-        )?);
+        let listen_addr = ctx.mixed_listen_addr.clone();
+        let mode = state.mode;
+        let telemetry = ctx.telemetry.clone();
+        state.worker = Some(start_worker(listener, Published { mode, ctx })?);
+        telemetry.mem_logs().push(
+            MemLogLevel::Info,
+            MemLogCategory::Engine,
+            "listener",
+            format!("Started {mode:?} on {listen_addr}"),
+        );
         Ok(())
     }
     fn replace_context(&self, ctx: Arc<EngineContext>) -> Result<()> {
@@ -228,10 +231,27 @@ impl<const PAC: bool> TrafficEngine for LocalEngine<PAC> {
         let mut state = self.state.lock();
         state.reservation = None;
         if let Some(worker) = state.worker.take() {
+            let published = worker.context.load_full();
+            let mode = published.mode;
+            let listen_addr = published.ctx.mixed_listen_addr.clone();
+            let telemetry = published.ctx.telemetry.clone();
+            drop(published);
             let _ = worker.shutdown.send(true);
             if worker.thread.join().is_err() {
+                telemetry.mem_logs().push(
+                    MemLogLevel::Error,
+                    MemLogCategory::Error,
+                    "listener",
+                    format!("Listener thread exited abnormally ({mode:?} on {listen_addr})"),
+                );
                 bail!("本机代理监听线程异常退出");
             }
+            telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Engine,
+                "listener",
+                format!("Stopped {mode:?} on {listen_addr}"),
+            );
         }
         Ok(())
     }

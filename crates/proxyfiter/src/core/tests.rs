@@ -224,3 +224,34 @@ fn failed_final_write_is_visible_and_can_be_retried_exclusively() {
         4
     );
 }
+
+#[test]
+fn desktop_boot_leaves_listener_stopped_by_default_and_skips_ledger_persistence() {
+    let addr = free_addr();
+    let dir = profile(addr);
+    let ledger = dir.path().join("usage_ledger.json");
+    fs::write(&ledger, br#"{"per_app_up_bytes":{"prior":99}}"#).unwrap();
+
+    let core = UnifiedCore::boot_desktop(dir.path().to_owned()).unwrap();
+    assert_eq!(core.engine_status(), EngineStatus::Stopped);
+    assert!(core.diagnostic().is_none());
+    // Startup leaves an in-memory log entry confirming listener stays stopped.
+    let startup_logs = core.telemetry.mem_logs().snapshot("startup", None, 10);
+    assert!(!startup_logs.entries.is_empty());
+    // Desktop sessions start clean at zero instead of carrying over previous runs.
+    assert_eq!(core.telemetry.snapshot(10).total_up_bytes, 0);
+    core.telemetry.add_live_bytes(11, 22);
+
+    // Updating rules/config while stopped keeps the listener off until explicit Start.
+    let mut cfg = core.config.read().clone();
+    cfg.mixed_listen_addr = free_addr().to_string();
+    core.apply_config(cfg).unwrap();
+    assert_eq!(core.engine_status(), EngineStatus::Stopped);
+
+    core.shutdown().unwrap();
+    // Session-only desktop shutdown leaves disk usage_ledger.json untouched.
+    assert_eq!(
+        fs::read_to_string(&ledger).unwrap(),
+        r#"{"per_app_up_bytes":{"prior":99}}"#
+    );
+}

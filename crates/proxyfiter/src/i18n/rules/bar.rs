@@ -14,6 +14,7 @@ crate::i18n::catalog! {
     confirm_action;
     cancel;
     manage_profiles;
+    config_manager;
     save_as_profile;
     profile_switch_hint;
     profile_save_hint;

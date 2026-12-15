@@ -1,8 +1,10 @@
 //! One explicit read at a time. A hidden picker holds no process metadata.
+#[cfg(test)]
 pub(super) const MAX_CHOICES: usize = 2048;
 
 /// One selectable process before same-name aggregation. `proxy_core` is a
 /// display hint only; it never authorizes or blocks traffic by itself.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProcItem {
     pub name: String,
@@ -19,12 +21,14 @@ pub(super) fn usable_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct Batch {
     pub items: Vec<ProcItem>,
     pub omitted: usize,
 }
 
+#[cfg(test)]
 impl Batch {
     /// Only keep literal basenames. A separator or wildcard must not secretly
     /// create several matches when a new draft is read back as selectors.
@@ -51,6 +55,7 @@ impl Batch {
     }
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct Picker {
     pub generation: u64,
@@ -61,6 +66,7 @@ pub(super) struct Picker {
     pub checked: Vec<String>,
 }
 
+#[cfg(test)]
 impl Picker {
     pub(super) fn busy(&self) -> bool {
         self.worker.is_some()
