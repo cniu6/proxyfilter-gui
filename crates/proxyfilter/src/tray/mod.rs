@@ -85,6 +85,16 @@ pub(crate) fn request_show() {
     }
 }
 
+/// Ask the live instance to exit through the tray drain loop so preferences
+/// save first. Returns false when no tray drain is registered.
+pub(crate) fn request_exit() -> bool {
+    if let Some(sender) = SHOW_SIGNAL.get() {
+        sender.send(TrayEvent::Exit).is_ok()
+    } else {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::instance_tag;

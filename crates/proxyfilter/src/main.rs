@@ -198,6 +198,22 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -
     application.on_reopen(|_| crate::tray::request_show());
     application.run(move |cx| {
         gpui_kit::init(cx);
+        // macOS citizenship: a real application menu so Cmd+Q works and the
+        // menu bar shows this app instead of the previous frontmost one.
+        // Quit rides the tray drain so preferences save before teardown.
+        #[cfg(target_os = "macos")]
+        {
+            gpui_kit::actions!(desktop_menu, [QuitApplication]);
+            cx.bind_keys([gpui_kit::KeyBinding::new("cmd-q", QuitApplication, None)]);
+            cx.on_action(|_: &QuitApplication, cx| {
+                if !crate::tray::request_exit() {
+                    cx.quit();
+                }
+            });
+            cx.set_menus([gpui_kit::Menu::new("ProxyFilterGUI").items([
+                gpui_kit::MenuItem::action(crate::i18n::shell::tray_exit(), QuitApplication),
+            ])]);
+        }
         ui::appearance::install_surface(cx);
         gpui_kit::component::set_locale(crate::i18n::current().tag());
         let prefs = boot
