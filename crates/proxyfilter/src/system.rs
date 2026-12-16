@@ -380,6 +380,10 @@ mod imp {
         // SAFETY: `hwnd` carries the live NSView obtained synchronously above.
         let view: &NSView = unsafe { &*(hwnd as *const NSView) };
         if let Some(window) = view.window() {
+            // orderFront alone cannot bring back a Dock-minimized window.
+            if window.isMiniaturized() {
+                window.deminiaturize(None);
+            }
             window.orderFront(None);
         }
     }

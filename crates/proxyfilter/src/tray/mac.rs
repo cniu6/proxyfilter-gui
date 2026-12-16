@@ -178,7 +178,8 @@ pub(crate) struct TrayHandle {
     exit_item: Retained<NSMenuItem>,
     status: Cell<TrayStatus>,
     mtm: MainThreadMarker,
-    _wake: WakeListener,
+    // Optional: tray still works when the wake socket cannot bind.
+    _wake: Option<WakeListener>,
 }
 
 impl TrayHandle {
@@ -213,7 +214,8 @@ impl TrayHandle {
         item.setMenu(Some(&menu));
 
         // The instance title is the per-data-dir tag; the wake socket carries it.
-        let wake = WakeListener::bind(&instance_title, ev_tx)?;
+        // A bind failure (race, read-only /tmp) must not cost the whole tray.
+        let wake = WakeListener::bind(&instance_title, ev_tx);
 
         Some(Self {
             item,
