@@ -154,9 +154,6 @@ pub(crate) fn default_data_dir() -> PathBuf {
     }
 }
 
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
