@@ -315,3 +315,83 @@ fn a_fresh_profile_opens_no_port_and_saved_choices_are_kept() {
     let saved = decode_toml(legacy()).unwrap();
     assert_eq!(saved.active_engine, EngineMode::MixedInbound);
 }
+
+#[test]
+fn v4_pac_fields_migrate_to_v5_drop_on_save_and_still_reject_unknowns() {
+    use crate::issue::Issue;
+
+    let v4_mixed = r#"schema_version = 4
+active_engine = "MixedInbound"
+manual_pac_enabled = false
+mixed_listen_addr = "127.0.0.1:17890"
+default_action = "Direct"
+"#;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let backup = dir.path().join("config.toml.bak");
+    let store = PersistenceStore::new(dir.path());
+    fs::write(&path, v4_mixed).unwrap();
+    fs::write(&backup, v4_mixed).unwrap();
+
+    // Load succeeds without modifying the on-disk file yet.
+    let cfg = store.load_or_default().unwrap();
+    assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(cfg.active_engine, EngineMode::MixedInbound);
+    assert_eq!(fs::read_to_string(&path).unwrap(), v4_mixed);
+
+    // Saving backs up the original v4 file verbatim and writes clean v5 without manual_pac_enabled.
+    store.save_config(&cfg).unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), v4_mixed);
+    let saved_toml = fs::read_to_string(&path).unwrap();
+    assert!(saved_toml.contains(&format!("schema_version = {CURRENT_SCHEMA_VERSION}")));
+    assert!(!saved_toml.contains("manual_pac_enabled"));
+    assert!(!saved_toml.contains("SystemProxyPac"));
+    assert_eq!(
+        store.load_or_default().unwrap().active_engine,
+        EngineMode::MixedInbound
+    );
+
+    // Legacy v4 config with SystemProxyPac + manual_pac_enabled = true maps cleanly to MixedInbound.
+    let v4_pac_toml = r#"schema_version = 4
+active_engine = "SystemProxyPac"
+manual_pac_enabled = true
+mixed_listen_addr = "127.0.0.1:17890"
+default_action = "Direct"
+"#;
+    let migrated_toml = decode_toml(v4_pac_toml).unwrap();
+    assert_eq!(migrated_toml.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(migrated_toml.active_engine, EngineMode::MixedInbound);
+
+    let v4_pac_json = r#"{"schema_version":4,"active_engine":"SystemProxyPac","manual_pac_enabled":true,"default_action":"Direct"}"#;
+    let migrated_json = decode_json(v4_pac_json).unwrap();
+    assert_eq!(migrated_json.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(migrated_json.active_engine, EngineMode::MixedInbound);
+
+    // Unknown fields alongside retired PAC fields are still rejected (PF3003).
+    let v4_with_unknown = format!("{v4_mixed}unexpected_future_key = true\n");
+    let err = decode_toml(&v4_with_unknown).unwrap_err();
+    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::UnknownFields));
+
+    // Fresh v5 files must reject retired PAC fields/variants rather than carrying them forward.
+    let v5_with_pac_field = format!(
+        "schema_version = {CURRENT_SCHEMA_VERSION}\nactive_engine = \"MixedInbound\"\nmanual_pac_enabled = false\n"
+    );
+    let err = decode_toml(&v5_with_pac_field).unwrap_err();
+    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::UnknownFields));
+
+    let v5_with_pac_engine =
+        format!("schema_version = {CURRENT_SCHEMA_VERSION}\nactive_engine = \"SystemProxyPac\"\n");
+    let err = decode_toml(&v5_with_pac_engine).unwrap_err();
+    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::InvalidFields));
+
+    let v5_json_pac_engine = format!(
+        r#"{{"schema_version":{CURRENT_SCHEMA_VERSION},"active_engine":"SystemProxyPac"}}"#
+    );
+    let err = decode_json(&v5_json_pac_engine).unwrap_err();
+    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::InvalidFields));
+
+    // Future schema versions remain rejected (PF3001).
+    let future = format!("schema_version = {}\n", CURRENT_SCHEMA_VERSION + 1);
+    let err = decode_toml(&future).unwrap_err();
+    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::FutureVersion));
+}

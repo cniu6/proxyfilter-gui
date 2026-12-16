@@ -15,6 +15,7 @@ mod profiles_cache;
 mod rule_draft;
 mod shell;
 mod snapshot;
+pub(crate) mod startup_error;
 mod theme_tokens;
 mod tokens;
 mod typography;

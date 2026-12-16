@@ -15,5 +15,23 @@ crate::i18n::catalog! {
     #[cfg(feature = "desktop")]
     startup_advice;
     #[cfg(feature = "desktop")]
+    startup_error_label;
+    #[cfg(feature = "desktop")]
+    startup_code_label;
+    #[cfg(feature = "desktop")]
+    startup_advice_label;
+    #[cfg(feature = "desktop")]
+    startup_safety_note;
+    #[cfg(feature = "desktop")]
+    startup_open_dir;
+    #[cfg(feature = "desktop")]
+    startup_open_dir_failed;
+    #[cfg(feature = "desktop")]
+    startup_copy_diag;
+    #[cfg(feature = "desktop")]
+    startup_copied;
+    #[cfg(feature = "desktop")]
+    startup_close;
+    #[cfg(feature = "desktop")]
     window_error;
 }

@@ -1,6 +1,8 @@
 use super::{AppConfig, UsageLedger, CURRENT_SCHEMA_VERSION};
 use crate::issue::Issue;
+use crate::model::EngineMode;
 use anyhow::{anyhow, ensure, Result};
+use serde::Deserialize;
 use serde_ignored::Path;
 
 /// Only unreadable syntax qualifies for backup recovery. Unsupported schemas,
@@ -8,6 +10,8 @@ use serde_ignored::Path;
 #[derive(Debug, thiserror::Error)]
 #[error("{0} 文件已损坏或格式错误")]
 pub struct Corrupt(pub &'static str);
+
+const LAST_PAC_SCHEMA_VERSION: u64 = 4;
 
 fn check_version(version: u64) -> Result<()> {
     ensure!(
@@ -17,8 +21,23 @@ fn check_version(version: u64) -> Result<()> {
     Ok(())
 }
 
+/// Deserialize `AppConfig.active_engine`, migrating the retired `SystemProxyPac`
+/// value from pre-v5 profiles to `EngineMode::MixedInbound` without keeping a PAC
+/// variant on [`EngineMode`].
+pub(super) fn deserialize_engine_mode<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<EngineMode, D::Error> {
+    use serde::de::{value::StrDeserializer, IntoDeserializer};
+    let raw = String::deserialize(de)?;
+    if raw == "SystemProxyPac" {
+        return Ok(EngineMode::MixedInbound);
+    }
+    let str_de: StrDeserializer<'_, D::Error> = raw.as_str().into_deserializer();
+    EngineMode::deserialize(str_de)
+}
+
 // These are the only removed v1/v2 fields. They represented session state, not policy.
-fn old_counter(path: Path<'_>) -> bool {
+fn old_counter(path: &Path<'_>) -> bool {
     let Path::Map {
         parent:
             Path::Seq {
@@ -42,11 +61,28 @@ fn old_counter(path: Path<'_>) -> bool {
     )
 }
 
-fn migrate<'de>(de: impl serde::Deserializer<'de>) -> Result<AppConfig> {
+// Retired fields accepted only from legacy profiles during forward migration.
+fn retired_field(source_version: u64, path: &Path<'_>) -> bool {
+    if source_version <= LAST_PAC_SCHEMA_VERSION {
+        if let Path::Map {
+            parent: Path::Root,
+            key,
+        } = path
+        {
+            if key == "manual_pac_enabled" {
+                return true;
+            }
+        }
+    }
+    old_counter(path)
+}
+
+fn migrate<'de>(source_version: u64, de: impl serde::Deserializer<'de>) -> Result<AppConfig> {
     let mut unknown = false;
-    let mut cfg: AppConfig = serde_ignored::deserialize(de, |path| unknown |= !old_counter(path))
-        // serde errors may echo the entire line, including a password.
-        .map_err(|_| anyhow!(Issue::InvalidFields))?;
+    let mut cfg: AppConfig =
+        serde_ignored::deserialize(de, |path| unknown |= !retired_field(source_version, &path))
+            // serde errors may echo the entire line, including a password.
+            .map_err(|_| anyhow!(Issue::InvalidFields))?;
     ensure!(!unknown, Issue::UnknownFields);
     cfg.migrate_if_needed();
     cfg.validate()?;
@@ -59,43 +95,61 @@ pub(crate) fn decode_toml(raw: &str) -> Result<AppConfig> {
     if root.is_empty() {
         return Err(Corrupt("TOML").into());
     }
-    if let Some(version) = root.get("schema_version") {
+    let source_version = if let Some(version) = root.get("schema_version") {
         let v = version
             .as_integer()
             .and_then(|v| u64::try_from(v).ok())
             .ok_or_else(|| anyhow!(Issue::InvalidVersion))?;
         check_version(v)?;
+        v
+    } else {
+        0
+    };
+    if source_version > LAST_PAC_SCHEMA_VERSION
+        && root.get("active_engine").and_then(toml::Value::as_str) == Some("SystemProxyPac")
+    {
+        return Err(anyhow!(Issue::InvalidFields));
     }
     drop(root);
-    migrate(toml::Deserializer::new(raw))
+    migrate(source_version, toml::Deserializer::new(raw))
 }
 
-fn check_json(raw: &str) -> Result<()> {
+fn check_json_root(raw: &str) -> Result<(u64, bool)> {
     let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| Corrupt("JSON"))?;
     let root = value.as_object().ok_or(Corrupt("JSON"))?;
     if root.is_empty() {
         return Err(Corrupt("JSON").into());
     }
-    if let Some(version) = root.get("schema_version") {
-        check_version(
-            version
-                .as_u64()
-                .ok_or_else(|| anyhow!(Issue::InvalidVersion))?,
-        )?;
-    }
-    Ok(())
+    let source_version = if let Some(version) = root.get("schema_version") {
+        let v = version
+            .as_u64()
+            .ok_or_else(|| anyhow!(Issue::InvalidVersion))?;
+        check_version(v)?;
+        v
+    } else {
+        0
+    };
+    let has_retired_pac_engine = root
+        .get("active_engine")
+        .and_then(serde_json::Value::as_str)
+        == Some("SystemProxyPac");
+    Ok((source_version, has_retired_pac_engine))
 }
 
 pub(crate) fn decode_json(raw: &str) -> Result<AppConfig> {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    check_json(raw)?;
+    let (source_version, has_retired_pac_engine) = check_json_root(raw)?;
+    ensure!(
+        !(source_version > LAST_PAC_SCHEMA_VERSION && has_retired_pac_engine),
+        Issue::InvalidFields
+    );
     // Parse the original stream again so duplicate fields are rejected by serde.
-    migrate(&mut serde_json::Deserializer::from_str(raw))
+    migrate(source_version, &mut serde_json::Deserializer::from_str(raw))
 }
 
 pub(super) fn decode_ledger(raw: &str) -> Result<UsageLedger> {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    check_json(raw)?;
+    let _ = check_json_root(raw)?;
     serde_json::from_str(raw).map_err(|_| anyhow!(Issue::LedgerFields))
 }
 

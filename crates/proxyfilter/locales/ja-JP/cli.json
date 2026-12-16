@@ -9,5 +9,14 @@
   "unknown_option": "不明なオプションです。サポートされているオプションは --help で確認してください。",
   "startup_title": "ProxyFilterGUI を起動できませんでした",
   "startup_advice": "データフォルダー、プロファイル、および使用量ファイルを確認してください。他のインスタンスが実行中の場合は終了してから再試行してください。",
+  "startup_error_label": "エラー詳細",
+  "startup_code_label": "エラーコード",
+  "startup_advice_label": "推奨される対処",
+  "startup_safety_note": "既存の設定とデータを保護するため、ProxyFilterGUI は元のファイルを自動的にリセットまたは上書きしません。",
+  "startup_open_dir": "データフォルダーを開く",
+  "startup_open_dir_failed": "データフォルダーを自動で開けませんでした。ローカルのアプリデータフォルダーを手動で確認してください。",
+  "startup_copy_diag": "エラーコードをコピー",
+  "startup_copied": "診断サマリーをコピーしました",
+  "startup_close": "閉じる",
   "window_error": "アプリケーションウィンドウを開けません。表示環境を確認して再試行してください。"
 }

@@ -82,6 +82,7 @@ fn run() -> Result<()> {
         crate::elevation::cleanup_verify_file(&options.data_dir, nonce);
         #[cfg(feature = "desktop")]
         {
+            let data_dir = options.data_dir.clone();
             let boot =
                 waited_boot.unwrap_or_else(|| UnifiedCore::boot_desktop(options.data_dir.clone()));
             match boot {
@@ -94,8 +95,14 @@ fn run() -> Result<()> {
                     core.shutdown()?;
                 }
                 Err(error) => {
-                    let problem = Problem::from_error(&error);
-                    desktop(Err(format!("{problem} · {}", problem.code())), false, None)?;
+                    desktop(
+                        Err(ui::startup_error::StartupFailure {
+                            problem: Problem::from_error(&error),
+                            data_dir,
+                        }),
+                        false,
+                        None,
+                    )?;
                 }
             }
             return Ok(());
@@ -110,6 +117,8 @@ fn run() -> Result<()> {
     if !options.headless && crate::tray::wake_existing(&options.data_dir) {
         return Ok(());
     }
+    #[cfg(feature = "desktop")]
+    let boot_data_dir = options.data_dir.clone();
     let boot = if options.headless {
         UnifiedCore::boot_process(options.data_dir)
     } else {
@@ -132,8 +141,14 @@ fn run() -> Result<()> {
             core.shutdown()?;
         }
         Err(error) => {
-            let problem = Problem::from_error(&error);
-            desktop(Err(format!("{problem} · {}", problem.code())), false, None)?;
+            desktop(
+                Err(ui::startup_error::StartupFailure {
+                    problem: Problem::from_error(&error),
+                    data_dir: boot_data_dir,
+                }),
+                false,
+                None,
+            )?;
         }
     }
     Ok(())
@@ -217,34 +232,34 @@ fn initial_window_bounds(
 }
 
 #[cfg(feature = "desktop")]
+fn startup_error_window_bounds(cx: &gpui_kit::App) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    use gpui_kit::{px, size, Bounds};
+    let primary = cx
+        .primary_display()
+        .or_else(|| cx.displays().first().cloned());
+    let (sw, sh) = primary
+        .as_ref()
+        .map(|d| {
+            let b = d.bounds();
+            (f32::from(b.size.width), f32::from(b.size.height))
+        })
+        .unwrap_or((1920., 1080.));
+    let w = 780.0_f32.min((sw - 48.).max(360.));
+    let h = 580.0_f32.min((sh - 64.).max(320.));
+    Bounds::centered(None, size(px(w), px(h)), cx)
+}
+
+#[cfg(feature = "desktop")]
 fn desktop(
-    boot: Result<std::sync::Arc<UnifiedCore>, String>,
+    boot: Result<std::sync::Arc<UnifiedCore>, ui::startup_error::StartupFailure>,
     minimized: bool,
     auto_activate: Option<crate::elevation::ElevationTarget>,
 ) -> Result<()> {
-    use gpui_kit::component::{theme::ActiveTheme, TitleBar};
+    use gpui_kit::component::TitleBar;
     use gpui_kit::*;
     use std::cell::RefCell;
     use std::rc::Rc;
     use ui::ProxyFilterApp;
-
-    // Do not create an editable default profile when storage is unavailable or invalid.
-    struct StartupError(String);
-    impl Render for StartupError {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .p_8()
-                .gap_4()
-                .bg(cx.theme().background)
-                .text_color(cx.theme().foreground)
-                .child(crate::i18n::cli::startup_title())
-                .child(self.0.clone())
-                .child(crate::i18n::cli::startup_advice())
-        }
-    }
 
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
@@ -289,9 +304,14 @@ fn desktop(
         .detach();
 
         let title = "ProxyFilterGUI";
+        let window_bounds = if boot.is_ok() {
+            initial_window_bounds(&prefs, cx)
+        } else {
+            startup_error_window_bounds(cx)
+        };
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(initial_window_bounds(&prefs, cx))),
+            window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             window_min_size: Some(size(px(760.), px(540.))),
             window_background: ui::appearance::window_background(prefs.backdrop),
             // Linux defaults to server-side decorations, which stacks the
@@ -333,13 +353,13 @@ fn desktop(
                 })
                 .map(|_| ())
             }
-            Err(message) => gpui_kit::open_window(options, cx, move |window, cx| {
+            Err(failure) => gpui_kit::open_window(options, cx, move |window, cx| {
                 let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                 ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                 ui::appearance::frame(window, dark);
                 ui::appearance::apply_window_icon(window);
                 window.set_window_title(title);
-                cx.new(|_| StartupError(message))
+                cx.new(|_| ui::startup_error::StartupErrorView::new(failure))
             })
             .map(|_| ()),
         };
