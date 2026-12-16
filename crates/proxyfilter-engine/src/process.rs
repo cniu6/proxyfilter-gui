@@ -7,6 +7,8 @@ pub(crate) mod linux_procfs;
 pub mod snapshot;
 #[cfg(windows)]
 mod windows_peer;
+#[cfg(windows)]
+mod windows_udp;
 
 pub use snapshot::{build_app_snapshot, capture_app_snapshot, AppPortEntry, AppProcessSnapshot};
 
@@ -75,30 +77,68 @@ pub fn lookup_tcp_peer(peer: SocketAddr, listener: SocketAddr) -> Option<Running
     {
         return None;
     }
-    lookup_tcp_owner(peer, listener)
+    #[cfg(windows)]
+    {
+        windows_peer::lookup(peer, listener)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_procfs::tcp_owner(std::path::Path::new("/proc"), peer, listener)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
 }
 
 /// Identify the process owning the TCP socket `local` → `remote`, such as an
-/// application connection captured on a TUN adapter. Takes a synchronous
-/// kernel snapshot. Unknown owners must never be treated as trusted.
+/// application connection captured on a TUN adapter or WinDivert hook. Takes a
+/// synchronous kernel snapshot. Unknown owners must never be treated as trusted.
 pub fn lookup_tcp_owner(local: SocketAddr, remote: SocketAddr) -> Option<RunningProcessInfo> {
+    let local = SocketAddr::new(local.ip().to_canonical(), local.port());
+    let remote = SocketAddr::new(remote.ip().to_canonical(), remote.port());
     if local.port() == 0
         || remote.port() == 0
         || local.ip().is_unspecified()
         || remote.ip().is_unspecified()
+        || local.is_ipv4() != remote.is_ipv4()
     {
         return None;
     }
     #[cfg(windows)]
     {
-        windows_peer::lookup(local, remote)
+        windows_peer::lookup_owner(local, remote)
     }
     #[cfg(target_os = "linux")]
     {
         linux_procfs::tcp_owner(std::path::Path::new("/proc"), local, remote)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
-    None
+    {
+        None
+    }
+}
+
+/// Identify the process owning a local UDP socket endpoint, if unambiguous.
+/// Matches exact `(ip, port)` first, then an unambiguous same-family wildcard
+/// bind on that port. Unknown or ambiguous owners must never be guessed.
+pub fn lookup_udp_owner(local: SocketAddr) -> Option<RunningProcessInfo> {
+    let local = SocketAddr::new(local.ip().to_canonical(), local.port());
+    if local.port() == 0 {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        windows_udp::lookup_udp_owner(local)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_procfs::udp_owner(std::path::Path::new("/proc"), local)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
 }
 
 fn process_info(pid: u32, path: String) -> Option<RunningProcessInfo> {
@@ -195,5 +235,29 @@ mod tests {
                 .unwrap()
                 .is_proxy_core
         );
+    }
+
+    #[test]
+    fn owner_lookups_reject_zero_ports_unspecified_and_mismatched_families() {
+        let v4 = "198.18.0.1:50000".parse().unwrap();
+        let v6 = "[2001:db8::1]:443".parse().unwrap();
+        assert!(lookup_tcp_owner(v4, v6).is_none());
+        assert!(lookup_tcp_owner("0.0.0.0:50000".parse().unwrap(), v4).is_none());
+        assert!(lookup_tcp_owner(v4, "198.18.0.2:0".parse().unwrap()).is_none());
+        assert!(lookup_udp_owner("127.0.0.1:0".parse().unwrap()).is_none());
+        assert!(lookup_udp_owner("[::1]:0".parse().unwrap()).is_none());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn live_udp_owner_identifies_ephemeral_loopback_socket() {
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let local = sock.local_addr().unwrap();
+        let owner = lookup_udp_owner(local).unwrap();
+        assert_eq!(owner.pid, std::process::id());
+        if let SocketAddr::V4(v4) = local {
+            let mapped = SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port());
+            assert_eq!(lookup_udp_owner(mapped).unwrap().pid, owner.pid);
+        }
     }
 }
