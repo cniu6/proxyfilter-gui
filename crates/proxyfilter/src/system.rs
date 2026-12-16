@@ -381,6 +381,9 @@ mod imp {
         // makeKeyAndOrderFront cannot raise us above another active app; the
         // application itself must be activated first.
         if let Some(mtm) = MainThreadMarker::new() {
+            // activate() leaves the window behind other active apps; the
+            // deprecated forceful variant is the only one that lands in front.
+            #[allow(deprecated)]
             NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
         }
         // SAFETY: `hwnd` carries the live NSView obtained synchronously above.

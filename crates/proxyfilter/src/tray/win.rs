@@ -393,6 +393,10 @@ impl TrayHandle {
         // SAFETY: updates the tray glyph indicator badge on the tray worker thread.
         unsafe { PostMessageW(self.hwnd as HWND, TRAY_STATUS, code, 0) };
     }
+
+    /// No-op on Windows: the taskbar glyph keeps its fixed tile tone and does
+    /// not invert with the system appearance the way the macOS menu bar does.
+    pub(crate) fn repaint(&self) {}
 }
 
 impl Drop for TrayHandle {

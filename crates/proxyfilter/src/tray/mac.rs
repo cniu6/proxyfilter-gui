@@ -10,8 +10,7 @@ use objc2::{
     define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSApplication, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSData, NSObject, NSString};
 use std::cell::Cell;
@@ -83,11 +82,12 @@ fn png_bytes(rgba: Vec<u8>, size: usize) -> Option<Vec<u8>> {
 fn status_icon(status: TrayStatus, mtm: MainThreadMarker) -> Option<Retained<NSImage>> {
     // The menu bar inverts with the system appearance; pick the tile tone
     // that keeps contrast instead of trusting the app theme.
-    let dark_bar = NSApplication::sharedApplication(mtm)
-        .effectiveAppearance()
-        .name()
-        .to_string()
-        .contains("Dark");
+    let _ = mtm;
+    // `AppleInterfaceStyle` is nil-safe, unlike `effectiveAppearance().name()`
+    // on dynamic appearances.
+    let dark_bar = objc2_foundation::NSUserDefaults::standardUserDefaults()
+        .stringForKey(&NSString::from_str("AppleInterfaceStyle"))
+        .is_some_and(|style| style.to_string() == "Dark");
     // Render at 3x so the menu bar stays crisp on Retina displays.
     let rgba = glyph::render_tone(ICON_POINTS * 3, status, dark_bar);
     let png = png_bytes(rgba, ICON_POINTS * 3)?;
@@ -251,8 +251,14 @@ impl TrayHandle {
             return;
         }
         self.status.set(status);
+        self.repaint();
+    }
+
+    /// Re-render the glyph at the current status; the menu bar tone tracks
+    /// the system appearance even when the engine status does not move.
+    pub(crate) fn repaint(&self) {
         if let Some(button) = self.item.button(self.mtm) {
-            if let Some(icon) = status_icon(status, self.mtm) {
+            if let Some(icon) = status_icon(self.status.get(), self.mtm) {
                 button.setImage(Some(&icon));
             }
         }
