@@ -87,7 +87,13 @@ pub fn lookup_tcp_peer(peer: SocketAddr, listener: SocketAddr) -> Option<Running
     {
         linux_procfs::tcp_owner(std::path::Path::new("/proc"), peer, listener)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        // libproc matches the exact tuple; keep the loopback attribution the
+        // Mixed listener had before the Windows table split.
+        macos_libproc::tcp_owner(peer, listener)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         None
     }
