@@ -3,8 +3,11 @@
 //!
 //! Uses `gpui_kit::base::motion::transition_with_status` + `on_prepaint` bounds
 //! tracking — the exact same motion engine and cubic-bezier curve as the sidebar
-//! navigation rail — so switching any option smoothly glides both the raised
-//! selection thumb and the bottom primary accent pill to the active item.
+//! navigation rail — so switching any option smoothly glides the raised
+//! selection thumb to the active item. As in Argus, the thumb is a face with a
+//! 1 px stroke (and a soft shadow in the light theme), with no accent bar under
+//! the text: the label stays on the track's middle, the same line as the text
+//! of every button beside the control.
 use crate::ui::tokens::{self, BODY, ROW_RADIUS};
 use crate::ui::{palette, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -17,13 +20,6 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
-
-/// The accent pill sits in the bottom of the selected thumb, so the label is
-/// lifted by half of this padding to keep equal room above the glyphs and
-/// between the glyphs and the pill.
-const LIFT: Pixels = px(4.);
-const BAR_H: f32 = 2.;
-const BAR_INSET: f32 = 2.5;
 
 #[derive(Default)]
 struct SegBounds {
@@ -76,12 +72,6 @@ struct SlidingSegmented {
     wrap: bool,
     selected: Option<usize>,
     items: Vec<SegItem>,
-}
-
-impl SlidingSegmented {
-    fn accent_bar_width(thumb_w: f32) -> f32 {
-        (thumb_w * 0.48).clamp(12., 26.)
-    }
 }
 
 impl RenderOnce for SlidingSegmented {
@@ -152,6 +142,8 @@ impl RenderOnce for SlidingSegmented {
         let checked_bg = palette::checked(cx);
         let hover_bg = theme.secondary_hover.opacity(0.65);
         let primary = theme.primary;
+        let stroke = theme.border;
+        let dark = theme.is_dark();
         let fg = theme.foreground;
         let muted_fg = theme.muted_foreground;
         let use_fallback = animated_rect.is_none();
@@ -177,7 +169,9 @@ impl RenderOnce for SlidingSegmented {
                 .justify_center()
                 .rounded(inner_radius)
                 .cursor_pointer()
-                .when(active && use_fallback, |el| el.bg(checked_bg))
+                .when(active && use_fallback, |el| {
+                    el.bg(checked_bg).border_1().border_color(stroke)
+                })
                 .when(!active, |el| {
                     el.hover(move |s| s.bg(hover_bg).text_color(fg))
                 })
@@ -194,28 +188,16 @@ impl RenderOnce for SlidingSegmented {
                     .text_size(BODY)
                     .text_color(if active { fg } else { muted_fg })
                     .when(active, |el| el.font_medium())
-                    .child(div().pb(LIFT).child(label)),
-                SegContent::Icon(icon) => btn.w(px(26.)).child(div().pb(LIFT).child(
-                    Icon::new(icon).with_size(px(13.)).text_color(if active {
-                        primary
-                    } else {
-                        muted_fg
-                    }),
-                )),
+                    .child(super::label::label(label)),
+                SegContent::Icon(icon) => {
+                    btn.w(px(26.))
+                        .child(Icon::new(icon).with_size(px(13.)).text_color(if active {
+                            primary
+                        } else {
+                            muted_fg
+                        }))
+                }
             };
-
-            if active && use_fallback {
-                btn = btn.child(
-                    div()
-                        .absolute()
-                        .bottom(px(BAR_INSET))
-                        .left(px(6.))
-                        .right(px(6.))
-                        .h(px(BAR_H))
-                        .rounded_full()
-                        .bg(primary),
-                );
-            }
 
             options_row = options_row.child(
                 div()
@@ -250,26 +232,25 @@ impl RenderOnce for SlidingSegmented {
                         .w(px(w))
                         .h(px(h))
                         .rounded(inner_radius)
-                        .bg(checked_bg),
+                        .bg(checked_bg)
+                        .border_1()
+                        .border_color(stroke)
+                        .when(!dark, |thumb| thumb.shadow(thumb_shadow())),
                 )
             })
             .child(options_row)
-            .when_some(animated_rect, |track, (x, y, w, h)| {
-                let bar_w = Self::accent_bar_width(w);
-                let bar_x = x + (w - bar_w) * 0.5;
-                let bar_y = y + h - BAR_INSET - BAR_H;
-                track.child(
-                    div()
-                        .absolute()
-                        .left(px(bar_x))
-                        .top(px(bar_y))
-                        .w(px(bar_w))
-                        .h(px(BAR_H))
-                        .rounded_full()
-                        .bg(primary),
-                )
-            })
     }
+}
+
+/// Argus's lift for the chosen option: 1 px down, 2 px blur, 8 % black.
+fn thumb_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: hsla(0., 0., 0., 0.08),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(2.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
 }
 
 /// One labelled sliding segmented control (single-row).
@@ -400,15 +381,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{SegBounds, SlidingSegmented};
+    use super::SegBounds;
     use gpui_kit::{point, px, size, Bounds};
-
-    #[test]
-    fn accent_bar_width_stays_proportional_and_clamped() {
-        assert_eq!(SlidingSegmented::accent_bar_width(24.), 12.);
-        assert!((SlidingSegmented::accent_bar_width(40.) - 19.2).abs() < 1e-4);
-        assert_eq!(SlidingSegmented::accent_bar_width(120.), 26.);
-    }
 
     #[test]
     fn relative_rect_tracks_2d_wrapped_positions_and_skips_unmeasured() {

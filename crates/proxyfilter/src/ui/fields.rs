@@ -139,8 +139,7 @@ pub(super) fn choice(
     Toggle::new(id)
         .outline()
         .px_3()
-        .text_size(crate::ui::tokens::BODY)
-        .label(label.clone())
+        .child(crate::ui::widgets::label::label(label.clone()).text_size(crate::ui::tokens::BODY))
         .tooltip(label)
         .checked(active)
         .when(active, |chip| {

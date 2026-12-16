@@ -21,7 +21,11 @@ use proxyfilter_engine::EngineStatus;
 /// Every search box in the app: a leading magnifier, and the same height as the
 /// segmented filters that usually sit beside it, so a filter row lines up.
 pub fn search_input(state: &Entity<InputState>, label: impl Into<SharedString>) -> Input {
-    control::input(state, label).prefix(IconName::Search)
+    control::input(state, label).prefix(
+        div()
+            .pt(control::INPUT_PREFIX_NUDGE)
+            .child(Icon::new(IconName::Search)),
+    )
 }
 
 /// Standard rounded frosted card container used across all pages.
