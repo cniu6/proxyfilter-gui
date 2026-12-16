@@ -1,5 +1,5 @@
-use super::RuleAction;
 use crate::i18n::{common, shell as tr, with_locale, Locale};
+use proxyfilter_core::RuleAction;
 
 fn action_label(action: &RuleAction) -> &'static str {
     match action {
