@@ -15,7 +15,7 @@ pub(super) use toast::{ToastItem, ToastKind};
 
 use super::components::hint;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
-use crate::i18n::{common, shell as tr};
+use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::component::{
@@ -23,7 +23,6 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::RuleAction;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,20 +59,6 @@ impl NavTab {
             Self::Protection => views::protection::render(app, cx).into_any_element(),
             Self::Settings => views::settings::render(app, cx).into_any_element(),
         }
-    }
-}
-
-pub(super) fn action_label(action: &RuleAction) -> &'static str {
-    match action {
-        RuleAction::Direct => common::direct(),
-        RuleAction::Block => common::block(),
-        RuleAction::DirectNic(_) => common::direct_nic(),
-        RuleAction::Proxy(_) => tr::via_proxy(),
-        RuleAction::AdaptiveGroup {
-            fallback_direct: true,
-            ..
-        } => tr::adaptive_direct(),
-        RuleAction::AdaptiveGroup { .. } => tr::adaptive_only(),
     }
 }
 

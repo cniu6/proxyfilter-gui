@@ -1,5 +1,19 @@
-use super::{action_label, RuleAction};
-use crate::i18n::{with_locale, Locale};
+use super::RuleAction;
+use crate::i18n::{common, shell as tr, with_locale, Locale};
+
+fn action_label(action: &RuleAction) -> &'static str {
+    match action {
+        RuleAction::Direct => common::direct(),
+        RuleAction::Block => common::block(),
+        RuleAction::DirectNic(_) => common::direct_nic(),
+        RuleAction::Proxy(_) => tr::via_proxy(),
+        RuleAction::AdaptiveGroup {
+            fallback_direct: true,
+            ..
+        } => tr::adaptive_direct(),
+        RuleAction::AdaptiveGroup { .. } => tr::adaptive_only(),
+    }
+}
 
 #[test]
 fn header_action_names_preserve_fallback_semantics_without_private_identifiers() {
