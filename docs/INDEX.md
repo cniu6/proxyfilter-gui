@@ -6,7 +6,7 @@
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
-| Mixed 或手动 PAC 接入、出口和 Windows 绑定 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| L1–L8 引擎边界、Mixed/PAC 接入、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
 | 规则页、配置弹窗、进程快照弹窗、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
 | 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
@@ -23,5 +23,5 @@
 ## 代码入口
 
 - [核心](../crates/proxyfilter-core/src/lib.rs) → [模型](../crates/proxyfilter-core/src/model.rs) · [规则](../crates/proxyfilter-core/src/rules.rs) · [配置](../crates/proxyfilter-core/src/config.rs) · [格式交换](../crates/proxyfilter-core/src/exchange.rs) · [统计](../crates/proxyfilter-core/src/telemetry.rs) · [配置档案](../crates/proxyfilter-core/src/profiles.rs)
-- [引擎](../crates/proxyfilter-engine/src/lib.rs) → [注册表](../crates/proxyfilter-engine/src/registry.rs) · [Mixed](../crates/proxyfilter-engine/src/mixed.rs) · [本机 PAC](../crates/proxyfilter-engine/src/mixed/pac.rs) · [防环](../crates/proxyfilter-engine/src/loop_guard.rs) · [进程](../crates/proxyfilter-engine/src/process.rs) · [Linux 进程](../crates/proxyfilter-engine/src/process/linux_procfs.rs) · [网卡](../crates/proxyfilter-engine/src/nic.rs) · [平台](../crates/proxyfilter-engine/src/platform.rs) · [连接表](../crates/proxyfilter-engine/src/connections.rs)
+- [引擎](../crates/proxyfilter-engine/src/lib.rs) → [注册表](../crates/proxyfilter-engine/src/registry.rs) · [兼容探测](../crates/proxyfilter-engine/src/os_compat.rs) · [Mixed](../crates/proxyfilter-engine/src/mixed.rs) · [本机 PAC](../crates/proxyfilter-engine/src/mixed/pac.rs) · [系统代理](../crates/proxyfilter-engine/src/system_proxy.rs) · [TUN](../crates/proxyfilter-engine/src/tun.rs) · [WFP](../crates/proxyfilter-engine/src/wfp.rs) · [WinDivert](../crates/proxyfilter-engine/src/windivert_engine.rs) · [防环](../crates/proxyfilter-engine/src/loop_guard.rs) · [进程](../crates/proxyfilter-engine/src/process.rs) · [Linux 进程](../crates/proxyfilter-engine/src/process/linux_procfs.rs) · [网卡](../crates/proxyfilter-engine/src/nic.rs) · [平台](../crates/proxyfilter-engine/src/platform.rs) · [连接表](../crates/proxyfilter-engine/src/connections.rs)
 - [应用](../crates/proxyfilter/src/main.rs) → [运行时](../crates/proxyfilter/src/core.rs) · [桌面](../crates/proxyfilter/src/ui/mod.rs) · [导航](../crates/proxyfilter/src/ui/shell.rs) · [页面](../crates/proxyfilter/src/ui/views/) · [规则页](../crates/proxyfilter/src/ui/views/rules.rs) · [配置弹窗](../crates/proxyfilter/src/ui/views/profiles/modal.rs) · [进程弹窗](../crates/proxyfilter/src/ui/views/rules/proc_modal.rs) · [共享组件](../crates/proxyfilter/src/ui/components.rs)

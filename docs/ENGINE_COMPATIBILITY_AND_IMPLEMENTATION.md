@@ -25,10 +25,10 @@
 
 ### L1：Mixed 混合本地代理（HTTP CONNECT / 明文 HTTP / SOCKS5 TCP & UDP）
 - **核心能力**：回环单端口同时识别 SOCKS5（首字节 `0x05`）、`HTTP CONNECT` 隧道与 **RFC 9110 明文 HTTP 代理请求**（`GET/POST/PUT/DELETE/HEAD/PATCH/OPTIONS http://host[:port]/path`），统一走 `RuleEngine` + `LoopGuard` + `TelemetryStore`。
-- **上游认证补齐**：支持无认证及 **RFC 1929 SOCKS5 用户名/密码认证**、**HTTP `Proxy-Authorization: Basic` 认证**。
+- **上游认证边界**：当前配置校验（`crates/proxyfilter-core/src/config/validate.rs`）与转发链路仅接受无认证 HTTP CONNECT / SOCKS5 上游节点，配置携带 `username`/`password` 会被显式拒绝（避免明文凭据落盘与未授权降级）；带认证上游与客户端到代理 TLS 留在[路线图 P2](ROADMAP_AND_ISSUES.md) 评审。
 - **跨平台进程归属**：
-  - Windows：通过 `GetExtendedTcpTable`（IPv4/IPv6）映射回环四元组到 PID 与完整可执行路径；
-  - Linux：解析 `/proc/net/tcp` & `/proc/net/tcp6` + `/proc/<pid>/fd` socket inode；
+  - Windows：Mixed 回环入站通过 `lookup_tcp_peer`（`GetExtendedTcpTable`，仅回环 `ESTABLISHED`）映射四元组；TUN 与 WinDivert 等非回环场景通过 `lookup_tcp_owner`（支持非回环 `SYN_SENT | ESTABLISHED`）与 `lookup_udp_owner`（`GetExtendedUdpTable`，精确端点优先、无精确项时仅在唯一 PID 匹配时回退同族通配绑定，多 PID 歧义返回未知）定位进程与完整路径；
+  - Linux：解析 `/proc/net/tcp{,6}`、`/proc/net/udp{,6}` 与 `/proc/<pid>/fd` socket inode（UDP 沿用相同的精确/唯一通配归属逻辑）；
   - macOS：预留 `proc_pidinfo` / `libproc` 映射。
 
 ### L2：本机 PAC 与跨平台系统代理（`SystemProxyPac` + `SystemProxyManager`）
@@ -58,11 +58,10 @@
   3. `<data_dir>/drivers/<amd64|arm64|x86>/wintun.dll`
   4. `System32/wintun.dll`
 - **路由接管与零断网回滚**：
-  - Windows 使用 IP Helper API（`CreateUnicastIpAddressEntry`、`GetBestRoute2`、`CreateIpForwardEntry2`、`DeleteIpForwardEntry2`）：先为所有已配置的代理上游 IP 添加指向**物理默认网关**的 `/32` 绕过路由，再添加拆分默认路由 `0.0.0.0/1` 与 `128.0.0.0/1`（不删除系统原有 `0.0.0.0/0`），退出或崩溃重连时删除拆分路由即瞬时恢复原网络；
-  - Linux 打开 `/dev/net/tun`（`IFF_TUN | IFF_NO_PI`），在独立路由表 1898 放 `default dev <tun>`，再加两条规则：`pref 1898 lookup main suppress_prefixlength 0`（局域网等明细路由照常走主表）和 `pref 1899 not fwmark 0x1898 lookup 1898`。协议栈自己的上游 TCP/UDP 套接字打 `SO_MARK 0x1898`，跳过 1898 表、走原默认路由，不会绕回 TUN。启动前先清掉上次崩溃残留的同号规则和表，停止时删除。目前只接管 IPv4；
-  - macOS 通过 `PF_SYSTEM` / `SYSPROTO_CONTROL` (`com.apple.net.utun_control`) 创建 `utunX`（处理 4 字节协议头）。加分裂路由前先用 `route -n get default` 记下物理出口网卡，协议栈上游套接字用 `IP_BOUND_IF` / `IPV6_BOUND_IF` 钉在该网卡上绕过 utun（仅交叉编译检查，未实机验证）；
-  - Windows 目前只为代理节点 IP 加 `/32` 绕过，规则判为“直连”的流量出站时仍按分裂路由回到 Wintun，需要按 Linux/macOS 思路补出站绑定（待 Windows 实机修复）。
-- **用户态协议栈（`smoltcp 0.14`）**：直接复用工作区 `smoltcp`，实现 IPv4/IPv6 + TCP 透明终止与 UDP 数据报转发，按本机连接表反查源进程后进入同一套 `RuleEngine` + `LoopGuard` + 上游 `Dial`。
+  - Windows 使用 IP Helper API（`CreateUnicastIpAddressEntry`、`GetBestRoute2`、`ConvertInterfaceLuidToIndex`、`CreateIpForwardEntry2`、`DeleteIpForwardEntry2`）：在安装拆分默认路由 `0.0.0.0/1` 与 `128.0.0.0/1`（不删除系统原有 `0.0.0.0/0`）前，先探测物理默认 IPv4（及可选 IPv6）出口网卡索引，拒绝回环、零/Wintun 自身 LUID 或零索引（无可用物理默认 IPv4 出口时拒绝启动，避免无保护自环）；同时为已配置代理上游 IP 添加指向物理默认网关的 `/32` 绕过路由，并通过 `OutboundGuard::WindowsUnicastIf { v4, v6 }` 在协议栈所有非回环出站 TCP/UDP 套接字上设置 `IP_UNICAST_IF`（网络字节序）/`IPV6_UNICAST_IF`（主机字节序），使规则判为直连及热更新后新增代理节点的出站流量均绕过 Wintun 直出物理网卡；访问回环地址（如本机代理核）时自动跳过网卡钉选，规则或节点已显式指定 `DirectNic`/`via_nic` 时不覆盖用户的物理网卡绑定；退出时删除拆分路由恢复原网络（Windows 管理员实机加载 `wintun.dll` 抓包尚未现场验证，当前已完成路由谓词与 `IP_UNICAST_IF` 套接字单测）；
+  - Linux 打开 `/dev/net/tun`（`IFF_TUN | IFF_NO_PI`），在独立路由表 1898 放 `default dev <tun>`，再加两条规则：`pref 1898 lookup main suppress_prefixlength 0`（局域网等明细路由照常走主表）和 `pref 1899 not fwmark 0x1898 lookup 1898`。协议栈自己的上游 TCP/UDP 套接字打 `SO_MARK 0x1898`（与 `SO_BINDTODEVICE` 正交，显式 `DirectNic` 场景仍保留标记），跳过 1898 表、走原默认路由，不会绕回 TUN。启动前先清掉上次崩溃残留的同号规则和表，停止时删除。目前只接管 IPv4；
+  - macOS 通过 `PF_SYSTEM` / `SYSPROTO_CONTROL` (`com.apple.net.utun_control`) 创建 `utunX`（处理 4 字节协议头）。加分裂路由前先用 `route -n get default` 记下物理出口网卡，协议栈上游套接字用 `IP_BOUND_IF` / `IPV6_BOUND_IF` 钉在该网卡上绕过 utun（回环与显式 `DirectNic` 跳过钉选；仅交叉编译检查，未实机验证）。
+- **用户态协议栈（`smoltcp 0.14`）**：在独立多线程 Tokio 运行时中实现 IPv4/IPv6 + TCP 透明终止与 UDP 数据报转发（上游连接与中继拆至 `tun/upstream.rs`），对同一规则快照执行判定并结合 `lookup_tcp_owner` / `lookup_udp_owner` 反查源进程后进入 `RuleEngine` + `LoopGuard`。TCP 上行具备背压控制（`pending_rx` + 通道余量检查，通道满时暂停 `recv_slice` 让 `smoltcp` 收缩接收窗口，客户端 FIN 后待接收缓冲排空再关闭上游写端，客户端 RST 时退出下行读避免泄漏）；UDP 命中代理规则时走无认证 SOCKS5 `UDP ASSOCIATE` 中继（校验中继主机、监控 TCP 控制连接 EOF、按空闲与关闭状态及时回收会话），对 HTTP 节点、未启用 UDP 或缺失节点严格 fail-closed 阻断而不降级直连。
 
 ### L6：Windows WFP Callout 重定向（内核驱动边界）
 - `FWPM_LAYER_ALE_CONNECT_REDIRECT_V4/V6` 必须在内核态注册 Callout（`.sys` 驱动），Windows 10 1607+ 与 Windows 11 开启 Secure Boot/HVCI 时强制要求 **EV 证书 + 微软 Partner Center HLK 签名**。
@@ -82,7 +81,8 @@
   - 运行时动态加载官方签名 `WinDivert.dll` + 同目录 `WinDivert64.sys`（x64）/ `WinDivert32.sys`（x86）；
   - 过滤表达式内置 `not impostor` 防止重注入回环，显式放行 DHCP（UDP 67/68/546/547）与本程序自身中继/上游连接；
   - **8 KB 原子端口决策位图**：对已判定 `DIRECT` 的连接后续数据包 1 次原子读直接放行，避免高频调用 `GetExtendedTcpTable` 吃满 CPU；
-  - **双栈本机透明中继 + Peer 校验**：改写命中 `PROXY` 规则的 TCP SYN 目的端口到本机中继监听口并互换源/目的地址（重算 IP/TCP 校验和），`accept()` 后校验对端地址与原始流表一致再交由 `RuleEngine` 上游转发；UDP 报文前插/剥离 SOCKS5 UDP 头并复用上游 UDP ASSOCIATE；
+  - **进程归属与自进程豁免**：改用 `lookup_tcp_owner`（支持非回环 `SYN_SENT | ESTABLISHED`）与 `lookup_udp_owner` 反查源 PID，确保按进程规则命中与 `self_pid` 自身出站连接豁免生效；
+  - **本机透明 TCP 中继 + Peer 校验（UDP 中继待补）**：改写命中 `PROXY` / `DirectNic` 规则的 IPv4 TCP SYN 目的端口到本机中继监听口并互换源/目的地址（重算 IP/TCP 校验和），`accept()` 后校验对端地址与原始流表一致再交由 `RuleEngine` 上游转发；WinDivert 的独立 UDP 中继循环与 IPv6 中继监听尚未实现，实机管理员驱动抓包亦待验证；
   - **精准 Windows 错误诊断**：区分 `ERROR_FILE_NOT_FOUND(2)`（驱动缺失/被杀软隔离）、`ERROR_ACCESS_DENIED(5)`（缺管理员权限）、`ERROR_INVALID_IMAGE_HASH(577)`（签名校验失败）、`ERROR_SERVICE_DISABLED(1058)`（残留服务被禁用）、`ERROR_DRIVER_BLOCKED(1275)`（被 Windows 11 24H2 HVCI/内存完整性拦截）以及 ARM64 无官方签名驱动。
 
 ---

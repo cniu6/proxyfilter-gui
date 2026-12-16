@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | R1 启停、R2 规则 | 端口冲突与回滚、同端口切换、规则快照及不计命中的预览已测。`8ab1e31` 修复多地址探测本地拒绝误计为已测。`134ee04` 与 `8b35558` 分离配置版本并加入后台命令，`9c955f9` 通过受控排队与关闭测试 | 其余页面后台提交、映射地址试算与实际入口差异、协议兼容与探测有效期、多应用并发和持续重载 |
 | R3 转发、R4 防护 | 本机 HTTP CONNECT、SOCKS5 TCP/UDP、自连、重复 DNS、类型过滤、默认 `FollowRules` UDP/QUIC 与 `FlClash`/`v2rayN`/`svchost.exe:53` 运行时自动旁路已测 | 真实上游、不同解析路径与本地代理共存验证 |
-| R5 应用与出口 | Windows 回环进程归属、套接字绑定、失效接口拒绝已测 | 真实双网卡出口。独立 `DirectNic` 引擎未实现 |
+| R5 应用与出口 | Windows 回环/非回环 TCP (`SYN_SENT\|ESTAB`) 与 UDP 进程归属、Linux `/proc` TCP/UDP 归属、跨平台套接字绑定、独立 `DirectNic` 引擎与失效接口拒绝已测 | 真实双网卡出口与不依赖本进程中继的独立网卡路径 |
 | R6 用量、R7 配置 | 回显字节、直连隐私、账本恢复、旧配置迁移和 PPX/YAML 子集样本已测 | 长时间压力、真实剪贴板、第三方版本互操作 |
 | R8 窗口、R9 性能 | 侧栏收拢至 7 项（移除「网卡出口」）、焦点轮廓残留修复、空规则引导页、总览 TCP/UDP 与拓扑流、设置 10 MiB 纯内存实时日志子页签均已通过 Release 实窗 11 截图验收 | 实体键盘、负载恢复、高 DPI、多屏与端到端保存延迟待验 |
 | R10 按需构建 | 手动工作流通过本地静态检查，Windows Release 已在本机构建 | 远程两种模式及下载验收，未公开发布 |
@@ -19,7 +19,7 @@
 
 ## P0 · 对外提供构建前复核
 
-当前交付限 [Mixed 与手动 PAC](ENGINES_AND_ROUTING.md) 共用的回环监听。Windows `DirectNic` 动作只绑定 Mixed 出站套接字。独立 `DirectNic`、WFP 过滤、WFP 重定向、TUN、WinDivert 和 WinsockHook 六个注册项全部拒绝启动。
+当前经完整实窗与回环验收的默认稳定交付仍为 [Mixed 与手动 PAC](ENGINES_AND_ROUTING.md) 共用的回环监听。代码层现已实装 L1 明文 HTTP、L2 可选 OS 系统代理、L4 独立 `DirectNic`、L5 TUN（`smoltcp 0.14` + Windows `OutboundGuard::WindowsUnicastIf` 防回环 + 跨平台 TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed 代理 + TCP 背压）、L7 零驱动 WFP 动态会话防火墙与 L8 WinDivert（TCP NAT 中继与 `self_pid` 豁免，UDP 中继待补）；L3 `WinsockHook` 与 L6 `WfpCalloutRedirect` 保持诚实预留并拒绝启动。除 Linux 命名空间 TUN 实测外，Windows 管理员实机下的 `wintun.dll`、WFP BFE 与 `WinDivert.dll` 抓包尚未现场验收。
 
 - [x] **语言切换（R12，桌面与运行时）**。已完成 `en`、`zh-CN`、`zh-TW`、`ja-JP` 外部化 JSON 包与外部目录扩展包支持（含 `zh-TW` 全量繁简校对与 `_meta`/`meta` 显示名称），并于 Release 构建复核 4 语种及外部 `fr-EXT` 包的实时渲染。仍未做输入法组合输入与切换 Windows 系统显示语言后重启。
 - [ ] **错误与日志（R13，运行时与配置验证）**。分别核对屏显、标准错误和本机文件。检查错误码、并发与轮转、调整留存和清理确认、目录不可用及隔离子进程 panic。确认清理不影响账本、配置或无关文件。
@@ -43,9 +43,9 @@
 - [ ] **配置文件加密（R7，配置）**。当前仅有预留字段，尚未实现文件加解密，启用加密的配置会被拒绝。独立设计口令保护与旧版迁移流程。验证正确口令可恢复原配置，错误口令或迁移失败时不覆盖原件和有效备份，不写出明文副本。
 - [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [tray.rs](../crates/proxyfilter/src/tray.rs)、[lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfilter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
 - [ ] **系统集成（R1、R11，平台）**。登录自启、服务及系统代理写入分别审批。依赖明确授权和变更前状态记录。验收取消、权限拒绝、异常终止、卸载及还原，不覆盖用户后续修改。保存偏好和手动 PAC 均不算系统接管。
-- [ ] **TUN 与 DNS（R3、R4，网络后端）**。先定义虚拟网卡、路由、DNS 和 FakeIP 的责任边界。仅在隔离测试机验收 IPv4/IPv6、UDP 会话、休眠恢复及异常退出后的路由与 DNS 还原。现有地址池不提供 DNS 应答。
-- [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。分别评估 WFP 过滤、WFP 重定向和 WinDivert 的权限、签名及系统兼容性。每条路线独立验证应用归属、冲突、启动失败、卸载和恢复，未通过前保持不可启动。`WinsockHook` 仅保留入口，不计划默认启用。
-- [ ] **独立网卡路径（R5，平台与路由）**。须先证明连接不依赖本进程中继。用双网卡受控长连接验证程序退出前后连接是否存活、出口是否保持及新连接策略，分别记录正常退出、异常退出和网卡失效结果。
+- [ ] **TUN 与 DNS（R3、R4，网络后端）**。TUN 数据面（Linux 策略路由 + `SO_MARK`、macOS `IP_BOUND_IF`、Windows `OutboundGuard::WindowsUnicastIf` + TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed + TCP 背压）已在代码与模拟/回环单测落地，但仍缺 Windows 管理员 `wintun.dll` 与 macOS `utun` 实机抓包、TUN IPv6、休眠恢复、异常退出路由还原及 FakeIP/内置 DNS 应答（现有地址池不提供 DNS 应答）。
+- [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。零驱动 L7 WFP 动态会话与 L8 WinDivert TCP NAT（含 `self_pid` 豁免）已在代码层落地，仍缺 L8 WinDivert UDP 中继与 IPv6 中继监听，以及隔离测试机上的管理员实机权限、签名/HVCI 冲突、启动失败与退出清理验收。L6 `WfpCalloutRedirect` 与 L3 `WinsockHook` 保持预留不可启动。
+- [ ] **独立网卡路径（R5，平台与路由）**。L4 独立 `DirectNic` 引擎已按套接字级绑定实装，但仍经本进程转发；若需连接不依赖本进程中继，须另行设计并在双网卡受控长连接上验证程序退出前后连接存活、出口保持及网卡失效结果。
 
 ## 已知风险与排查
 
