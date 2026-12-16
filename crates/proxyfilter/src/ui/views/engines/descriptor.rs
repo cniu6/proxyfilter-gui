@@ -23,12 +23,13 @@ pub(super) fn description(desc: &EngineDescriptor) -> String {
             if desc.stage != ImplementationStage::Real || !caps.tcp || !caps.udp {
                 return tr::unavailable().to_owned();
             }
+            // The PAC layer runs on the Mixed port, so it only adds what it serves.
+            if desc.mode == EngineMode::SystemProxyPac {
+                return tr::pac_detail().to_owned();
+            }
             let mut parts = vec![tr::local_detail()];
             if caps.process_attribution {
                 parts.push(tr::attribution());
-            }
-            if desc.mode == EngineMode::SystemProxyPac {
-                parts.push(tr::pac_detail());
             }
             parts.join(" ")
         }

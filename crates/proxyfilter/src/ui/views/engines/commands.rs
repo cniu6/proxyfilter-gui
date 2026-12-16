@@ -21,8 +21,36 @@ pub(super) fn click(
     event: Event,
     cx: &Context<ProxyFilterApp>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let dispatch = dispatch(view, event, cx);
+    move |_, window, cx| dispatch(window, cx)
+}
+
+/// A layer switch: turning it on runs `on`, turning it off runs `off`. The
+/// switch only reports the wish; the page redraws from the committed state.
+pub(super) fn toggle(
+    view: View,
+    on: Action,
+    off: Action,
+    cx: &Context<ProxyFilterApp>,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    let on = dispatch(view, Event::Select(on), cx);
+    let off = dispatch(view, Event::Select(off), cx);
+    move |next, window, cx| {
+        if *next {
+            on(window, cx)
+        } else {
+            off(window, cx)
+        }
+    }
+}
+
+fn dispatch(
+    view: View,
+    event: Event,
+    cx: &Context<ProxyFilterApp>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
     let weak = cx.weak_entity();
-    move |_, window, cx| {
+    move |window, cx| {
         let _ = weak.update(cx, |app, cx| {
             if app.active_tab != NavTab::Engines || !app.allows(view.frame) {
                 return;

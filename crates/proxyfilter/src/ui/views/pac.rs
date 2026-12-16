@@ -2,10 +2,7 @@
 use crate::i18n::engines as tr;
 use crate::problem::Problem;
 use crate::ui::widgets::control::ControlExt;
-use crate::ui::{
-    components::{card, section_header},
-    Frame, ProxyFilterApp,
-};
+use crate::ui::{Frame, ProxyFilterApp};
 use gpui_kit::component::{button::Button, IconName};
 use gpui_kit::*;
 use proxyfilter_core::{
@@ -44,6 +41,7 @@ fn copy_button(
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     Button::new("copy-pac")
+        .dense()
         .icon(IconName::Copy)
         .text_label(label)
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -65,23 +63,23 @@ fn copy_button(
         .into_any_element()
 }
 
-/// Only advertise a URL when the opt-in local HTTP endpoint is running.
-pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
-    let (title, detail, button) = match current(app) {
-        Some(Output::Url) => {
-            let url = local_pac_url(&app.core.config.read().mixed_listen_addr);
-            match url {
-                Ok(url) => (
-                    url,
-                    tr::url_usage(),
-                    Some(copy_button(app.frame(), Output::Url, tr::copy_url(), cx)),
-                ),
-                Err(_) => (tr::url_unavailable().to_owned(), tr::check_address(), None),
-            }
-        }
+/// What the PAC layer row adds while the listener runs: the URL line (only
+/// in manual PAC mode, the opt-in HTTP endpoint) and one dense copy button.
+/// Mixed mode offers the static script instead. Nothing while stopped.
+pub(super) fn layer_extras(
+    app: &ProxyFilterApp,
+    cx: &Context<ProxyFilterApp>,
+) -> (Option<String>, Option<AnyElement>) {
+    match current(app) {
+        Some(Output::Url) => match local_pac_url(&app.core.config.read().mixed_listen_addr) {
+            Ok(url) => (
+                Some(url),
+                Some(copy_button(app.frame(), Output::Url, tr::copy_url(), cx)),
+            ),
+            Err(_) => (Some(tr::url_unavailable().to_owned()), None),
+        },
         Some(Output::Script) => (
-            tr::script().to_owned(),
-            tr::script_usage(),
+            None,
             Some(copy_button(
                 app.frame(),
                 Output::Script,
@@ -89,9 +87,8 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 cx,
             )),
         ),
-        None => (tr::local_pac().to_owned(), tr::pac_inactive(), None),
-    };
-    card(cx).child(section_header(title, detail, button, cx))
+        None => (None, None),
+    }
 }
 
 #[cfg(test)]

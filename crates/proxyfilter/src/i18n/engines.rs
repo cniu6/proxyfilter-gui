@@ -2,7 +2,6 @@
 
 crate::i18n::catalog! {
     namespace = "engines";
-    selected;
     use_mixed;
     enable_pac;
     stop;
@@ -12,7 +11,6 @@ crate::i18n::catalog! {
     manual_setup;
     endpoint;
     discard;
-    review;
     confirm_action;
     stop_warning;
     pac_warning;
@@ -58,14 +56,10 @@ crate::i18n::catalog! {
     copy_url;
     url_unavailable;
     check_address;
-    script;
     script_usage;
     copy_script;
-    local_pac;
-    pac_inactive;
     auto_start_title;
     auto_start_summary;
-    concurrency_note;
     concurrent_badge;
     layer_l7;
     layer_pac;
@@ -95,4 +89,20 @@ crate::i18n::catalog! {
     matrix_desc_tun;
     matrix_row_kernel;
     matrix_desc_kernel;
+    port_title;
+    save;
+    test;
+    test_tooltip;
+    exit_found(ip, ms);
+    exit_failed(text, code);
+    exit_testing;
+    exit_idle;
+    exit_needs_listener;
+    exit_no_listener;
+    exit_refused;
+    exit_timeout;
+    exit_bad_reply;
+    base_layer;
+    reserved_layer;
+    layers_title;
 }
