@@ -1,0 +1,50 @@
+name: PR Check
+run-name: PR Check ${{ github.event.pull_request.number }} (${{ github.event.pull_request.head.ref }})
+
+# 仅在 PR 向 main 提出或更新时触发只读检查，不打包也不发布制品。
+# 规则集 branch-protection.json 要求这些检查通过后才能合并到 main。
+'on':
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+  portable:
+    name: PR Headless (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable test --locked --workspace --no-default-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
+
+  desktop:
+    name: PR Windows desktop
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +stable test --locked --workspace
