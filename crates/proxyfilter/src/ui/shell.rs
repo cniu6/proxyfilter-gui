@@ -1,6 +1,7 @@
 //! Window chrome: frameless glass titlebar, animated sidebar, airy page header,
 //! smooth directional page enter transitions and theme change ripple.
 mod busy;
+mod frame;
 mod ripple;
 mod scroll;
 mod sidebar;

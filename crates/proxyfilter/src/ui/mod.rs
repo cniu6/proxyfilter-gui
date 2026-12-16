@@ -191,6 +191,9 @@ pub struct ProxyFilterApp {
     animations: bool,
     close_to_tray: bool,
     always_on_top: bool,
+    /// Titlebar press armed for a window move (Linux client decorations).
+    #[cfg(target_os = "linux")]
+    title_drag: bool,
     ui_scale: u16,
     ripple_epoch: u64,
     ripple: Option<Ripple>,
@@ -387,6 +390,8 @@ impl ProxyFilterApp {
             animations: ui_prefs.animations,
             close_to_tray: ui_prefs.close_to_tray,
             always_on_top: ui_prefs.always_on_top,
+            #[cfg(target_os = "linux")]
+            title_drag: false,
             ui_scale: ui_prefs.ui_scale,
             ripple_epoch: 0,
             ripple: None,

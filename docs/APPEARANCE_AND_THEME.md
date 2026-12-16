@@ -26,6 +26,7 @@
   - [build.rs](../crates/proxyfilter/build.rs) 发现 Windows SDK `rc.exe` 并将图标资源与 `VERSIONINFO` 嵌入 Windows EXE；窗口创建时通过 `apply_window_icon`（`WM_SETICON`）绑定大小标题/任务栏图标；[tray.rs](../crates/proxyfilter/src/tray.rs) 以 3× 超采样渲染 DPI 自适应抗锯齿多状态托盘图标（运行中/空闲/降级状态角点）。
   - [assets.rs](../crates/proxyfilter/src/ui/assets.rs) 为桌面端统一嵌入 `1.8 px` 精细描边的 Lucide 图标集。
 - **无边框集成标题栏与底栏**（[shell/titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：基于 `TitleBar::window_options()` 构建 38 px 玻璃标题栏（含 20 px 全彩品牌图标、居中监听状态与实时速率胶囊、置顶 Pin 及 `44×34` 原生窗口控制区），底部配备 26 px 遥测与语言状态栏。
+- **Linux 窗口边框**：Linux 请求自绘边框（`WindowDecorations::Client`），不再叠系统标题栏。拖动、双击最大化、右键窗口菜单和三个窗口按钮由 [shell/frame.rs](../crates/proxyfilter/src/ui/shell/frame.rs) 处理，边缘缩放和阴影来自 Root 的 `window_border`。桌面不允许自绘时（如 X11 没有合成器）退回系统边框，此时隐藏我们自己的三个按钮。Windows 仍走原生命中测试和贴靠布局。
 - **原生 DWM 属性**：通过 `DwmSetWindowAttribute` 同步 `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`。
 - **界面动效与开关**：
   - 侧栏 `3×16 px` 强调色指示条通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`167 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；

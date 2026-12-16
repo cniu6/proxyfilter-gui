@@ -146,6 +146,11 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -
                 ))),
                 window_min_size: Some(size(px(760.), px(540.))),
                 window_background: ui::appearance::window_background(prefs.backdrop),
+                // Linux defaults to server-side decorations, which stacks the
+                // desktop's title bar on top of ours. Ask to draw the frame
+                // ourselves; GPUI falls back when the desktop cannot allow it.
+                #[cfg(target_os = "linux")]
+                window_decorations: Some(WindowDecorations::Client),
                 ..TitleBar::window_options()
             };
             let owner = boot.as_ref().ok().cloned();
