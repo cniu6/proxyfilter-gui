@@ -18,7 +18,7 @@ pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 
 /// Current configuration schema version.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 fn default_true() -> bool {
     true
