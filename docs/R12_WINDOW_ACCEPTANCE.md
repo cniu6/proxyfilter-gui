@@ -47,7 +47,8 @@ macOS 托盘适配（PR #2，隔离目录 `/tmp/pf-edge`、回环端口，裁剪
 
 | 文件 | 内容 |
 | --- | --- |
-| [macos-tray/overview-light.png](acceptance/macos-tray/overview-light.png) | 浅色主题 macOS 流量总览整窗 |
+| [macos-tray/overview-light.png](acceptance/macos-tray/overview-light.png) | 浅色主题 macOS 流量总览整窗（侧边栏品牌头） |
+| [macos-tray/overview-dark.png](acceptance/macos-tray/overview-dark.png) | 深色主题 macOS 流量总览整窗（跟随系统外观） |
 | [macos-tray/tray-menu.png](acceptance/macos-tray/tray-menu.png) | 菜单栏托盘三项菜单（打开 / 隐藏到托盘 / 退出） |
 | [macos-tray/icon-light-menubar.png](acceptance/macos-tray/icon-light-menubar.png) | 浅色菜单栏下的深色图标 |
 | [macos-tray/icon-dark-menubar.png](acceptance/macos-tray/icon-dark-menubar.png) | 深色菜单栏下的浅色自适应图标 |
