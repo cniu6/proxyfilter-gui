@@ -81,6 +81,11 @@ impl Locale {
 #[cfg(not(test))]
 static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::En as u8);
 
+#[cfg(all(feature = "desktop", not(test)))]
+thread_local! {
+    static OVERRIDE_LOCALE: std::cell::Cell<Option<Locale>> = const { std::cell::Cell::new(None) };
+}
+
 #[cfg(test)]
 thread_local! {
     // Keep existing Chinese regression fixtures independent of the test host and
@@ -92,11 +97,17 @@ pub(crate) fn current() -> Locale {
     #[cfg(test)]
     return TEST_LOCALE.get();
     #[cfg(not(test))]
-    match ACTIVE_LOCALE.load(Ordering::Relaxed) {
-        1 => Locale::Zh,
-        2 => Locale::ZhTw,
-        3 => Locale::Ja,
-        _ => Locale::En,
+    {
+        #[cfg(feature = "desktop")]
+        if let Some(locale) = OVERRIDE_LOCALE.get() {
+            return locale;
+        }
+        match ACTIVE_LOCALE.load(Ordering::Relaxed) {
+            1 => Locale::Zh,
+            2 => Locale::ZhTw,
+            3 => Locale::Ja,
+            _ => Locale::En,
+        }
     }
 }
 
@@ -130,16 +141,32 @@ pub(crate) fn activate_custom(tag: &str, data_dir: Option<&Path>) -> bool {
     ok
 }
 
-#[cfg(test)]
+/// Run `f` with a thread-local built-in locale override without mutating the
+/// process display language. Used by bilingual startup recovery screens and tests.
+#[cfg(any(feature = "desktop", test))]
 pub(crate) fn with_locale<T>(locale: Locale, f: impl FnOnce() -> T) -> T {
-    struct Restore(Locale);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            TEST_LOCALE.set(self.0);
+    #[cfg(test)]
+    {
+        struct Restore(Locale);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                TEST_LOCALE.set(self.0);
+            }
         }
+        let _guard = Restore(TEST_LOCALE.replace(locale));
+        f()
     }
-    let _guard = Restore(TEST_LOCALE.replace(locale));
-    f()
+    #[cfg(not(test))]
+    {
+        struct Restore(Option<Locale>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                OVERRIDE_LOCALE.set(self.0);
+            }
+        }
+        let _guard = Restore(OVERRIDE_LOCALE.replace(Some(locale)));
+        f()
+    }
 }
 
 macro_rules! embed_locale_sections {

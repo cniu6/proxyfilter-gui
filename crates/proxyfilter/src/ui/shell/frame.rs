@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 /// Which of our own caption buttons to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Captions {
+pub(in crate::ui) struct Captions {
     pub min: bool,
     pub max: bool,
     pub close: bool,
@@ -34,7 +34,7 @@ impl Captions {
     /// dead duplicates: `WindowControlArea` hit testing only exists in the
     /// Windows backend). On Linux, draw our buttons only when we draw the frame:
     /// under server-side decorations the window manager already shows its own set.
-    pub(super) fn for_window(window: &Window) -> Self {
+    pub(in crate::ui) fn for_window(window: &Window) -> Self {
         if cfg!(target_os = "macos") {
             return Self::NONE;
         }
@@ -109,7 +109,10 @@ pub(super) fn drag_row(row: Stateful<Div>, _: &mut Context<ProxyFilterApp>) -> S
 
 /// Give a caption button its action. Windows keeps the native hit test
 /// (Snap Layouts on maximize); Linux runs the action on click.
-pub(super) fn caption_action(button: Stateful<Div>, area: WindowControlArea) -> Stateful<Div> {
+pub(in crate::ui) fn caption_action(
+    button: Stateful<Div>,
+    area: WindowControlArea,
+) -> Stateful<Div> {
     let button = button.window_control_area(area);
     if !cfg!(target_os = "linux") {
         return button;

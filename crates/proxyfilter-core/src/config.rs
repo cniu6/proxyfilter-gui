@@ -19,7 +19,8 @@ pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 
 /// Current configuration schema version for non-breaking forward migrations.
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+/// v5 retires PAC mode (`manual_pac_enabled` and `EngineMode::SystemProxyPac`).
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 fn default_true() -> bool {
     true
@@ -35,6 +36,7 @@ fn is_true(v: &bool) -> bool {
 pub struct AppConfig {
     #[serde(default)]
     pub schema_version: u32,
+    #[serde(deserialize_with = "native::deserialize_engine_mode")]
     pub active_engine: EngineMode,
     /// Auto-start the local proxy listener when opening the desktop UI.
     /// Defaults to `false` so desktop startup never opens ports unexpectedly.

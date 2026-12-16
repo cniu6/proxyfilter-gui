@@ -79,6 +79,13 @@ impl Problem {
     pub(crate) fn text(self) -> &'static str {
         (self.label)()
     }
+
+    /// Render this problem in a specific built-in locale without altering the
+    /// active display language (used for bilingual startup failure recovery).
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn display_in(self, locale: crate::i18n::Locale) -> String {
+        crate::i18n::with_locale(locale, || self.to_string())
+    }
 }
 
 impl fmt::Display for Problem {

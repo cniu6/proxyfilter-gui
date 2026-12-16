@@ -71,4 +71,12 @@ fn input_and_import_diagnostics_have_stable_codes_in_both_languages() {
         assert_ne!(en, zh);
         assert!(!en.contains("secret") && !zh.contains("secret"));
     }
+    let unknown_fields = Problem::from_error(&anyhow::Error::new(Issue::UnknownFields));
+    assert_eq!(unknown_fields.code(), "PF3003");
+    let before = crate::i18n::current();
+    let zh_text = unknown_fields.display_in(Locale::Zh);
+    let en_text = unknown_fields.display_in(Locale::En);
+    assert_eq!(crate::i18n::current(), before);
+    assert!(zh_text.contains("未支持字段"));
+    assert!(en_text.contains("unsupported fields"));
 }
