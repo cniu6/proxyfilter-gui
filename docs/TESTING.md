@@ -437,7 +437,7 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **环境**：Ubuntu 24.04 容器（root），`rustc 1.97.0`；Windows、macOS 只做交叉编译检查。
 - `cargo fmt --all --check` 通过；`cargo clippy --workspace --all-targets` 无新增警告（剩余均为合并前已有的未使用项）。
 - `cargo test --locked --workspace`：**509** 通过 / 0 失败（`proxyfilter` 285、`proxyfilter-core` 102、`proxyfilter-engine` 87、`mixed_tcp` 22、`udp_associate` 9、`udp_limits` 4）。
-- `cargo test --locked --workspace --no-default-features`：**297** 通过 / 0 失败。
+- `cargo test --locked --workspace --no-default-features`：**299** 通过 / 0 失败。
 - 新增测试：`a_fresh_profile_opens_no_port_and_saved_choices_are_kept`（新配置默认 TUN、不开 PAC 与自动启动，缺字段按 TUN 读取，旧配置保留原模式）、`each_system_lists_only_its_modes_with_tun_first`、`planned_alternatives_are_explained_in_every_language`、`tun_is_the_default_the_port_is_opt_in_and_pac_stacks_on_it`。
 - 交叉编译：`cargo check -p proxyfilter --target x86_64-pc-windows-msvc`、`cargo check -p proxyfilter-engine -p proxyfilter-core --tests --target x86_64-pc-windows-msvc` 与 `--target x86_64-apple-darwin` 均通过。
 - **Linux 网络命名空间实测**（两个独立 netns 加 veth，服务端 `203.0.113.5`，不碰宿主机路由）：TUN 直连 HTTP 与 UDP 回显正常；按进程 TCP 规则生效；按进程 UDP 规则拦住 `python3.13`、放行复制改名的解释器；停止后 `ip rule` 恢复到三条默认规则，表 1898 与 TUN 网卡均已删除。
@@ -448,7 +448,7 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 
 本次补齐 Linux StatusNotifier 托盘、抽象 Unix socket 单实例唤醒、X11 隐藏/恢复与置顶、Linux 窗口图标和 `app_id`、XDG 数据目录/旧目录迁移、Linux 字体回退，以及 Linux 设置页平台项裁剪；同时修复自绘关闭按钮不走 `close_to_tray` 的问题。X11 ClientMessage 在短连接关闭前做一次 round-trip，避免 KWin 偶发收不到 `_NET_WM_STATE` 或激活请求。高分辨率 X11 虚拟显示器会从根屏幕尺寸推导量化缩放，但不覆盖显式 `Xft.dpi`、`GDK_SCALE` 或 `GPUI_X11_SCALE_FACTOR`；无合成器时不再退回系统标题栏，而是用 X Shape 裁掉客户端阴影预留，保持全窗口自绘且无黑边。合成器状态和形状连接按窗口生命周期缓存，形状请求只刷新 void 请求，不在界面线程等待服务器往返。Linux 页面进入动画在普通 X11 下可能停在首帧导致页面空白，当前 Linux 使用即时切页。
 
-- **检查**：`cargo fmt --all -- --check`、`git diff --check`、`cargo check --workspace --all-targets` 与 `cargo check -p proxyfilter --no-default-features` 通过；`cargo test -p proxyfilter --features desktop` **297** 通过 / 0 失败。
+- **检查**：`cargo fmt --all -- --check`、`git diff --check`、`cargo check --workspace --all-targets` 与 `cargo check -p proxyfilter --no-default-features` 通过；`cargo test -p proxyfilter --features desktop` **299** 通过 / 0 失败。
 - **隔离实窗验证**：KDE Plasma X11（2560×1920、192 DPI、无 `_NET_WM_CM_S0` 合成器），debug 构建，独立数据目录与回环监听 `127.0.0.1:50596`，未更改路由、DNS、系统代理、启动项或驱动。StatusNotifier 注册为 `org.kde.StatusNotifierItem-<pid>-1`；自绘关闭按钮在 `close_to_tray` 开启时保持进程存活并将同一窗口置于 `_NET_WM_STATE_HIDDEN, _NET_WM_STATE_SKIP_TASKBAR`；二次启动唤醒返回 `0` 并恢复聚焦原窗口，恢复后只剩 `_NET_WM_STATE_FOCUSED`（`SKIP_TASKBAR` 已清除）。无合成器黑边复测中窗口仍使用自绘最小化、最大化、关闭按钮，`_GTK_FRAME_EXTENTS` 为缩放后的 40 px 但 X Shape 已裁掉不可见预留；设置页在动画开关开启时也能完整渲染。
 - **归档截图**：[Linux 主窗口](acceptance/linux-kde-overview.png)、[Linux 设置页](acceptance/linux-kde-settings.png)、[KDE 托盘图标](acceptance/linux-kde-tray.png)。设置页在 Linux 不显示 Windows 专属的窗口材质、内存裁剪和 SCM 服务卡片，托盘开关可用。
 - **未覆盖**：Wayland 原生会话（无统一隐藏/激活协议，当前只能退化为最小化/尽力激活）、GNOME AppIndicator 宿主、Windows/macOS 回归实窗、高 DPI 多显示器遍历。
