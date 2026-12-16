@@ -13,13 +13,12 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
-use super::components::hint;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::component::{
-    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName, StyledExt,
+    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
