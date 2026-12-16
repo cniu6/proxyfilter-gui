@@ -4,7 +4,7 @@ use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented;
-use crate::ui::{components::hint, palette, tokens};
+use crate::ui::{assets, components::hint, palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::motion::{transition_with_status, MotionStatus, Transition};
@@ -82,6 +82,32 @@ impl ProxyFilterApp {
             .on_prepaint(move |bounds, _, _| {
                 nav_bounds.borrow_mut().origin_y = bounds.top();
             })
+            .child(
+                // Brand header: the titlebar is a pure drag strip, so the logo
+                // and wordmark introduce the app at the top of the sidebar.
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_2p5()
+                    .when(!self.compact, |row| row.pb_1())
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        img(assets::LOGO_PNG_PATH)
+                            .size(px(20.))
+                            .rounded(px(5.))
+                            .object_fit(ObjectFit::Contain)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens::BODY)
+                            .font_semibold()
+                            .text_color(theme.foreground)
+                            .truncate()
+                            .child("ProxyFilterGUI"),
+                    ),
+            )
             .child(
                 v_flex()
                     .flex_1()
