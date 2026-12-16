@@ -1,17 +1,12 @@
 //! Controlled settings: render the saved value, edit only the selected field on a fresh profile.
 use crate::i18n::protection as tr;
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{
     components::{choice_group, setting_switch_row},
     tokens::BODY,
-    widgets::picker,
     ProxyFilterApp,
 };
-use gpui_kit::component::{
-    h_flex,
-    menu::{DropdownMenu, PopupMenuItem},
-    theme::ActiveTheme,
-    StyledExt,
-};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, StyledExt};
 use gpui_kit::*;
 use proxyfilter_core::AppConfig;
 
@@ -59,12 +54,12 @@ pub(super) fn dropdown<T: Copy + Eq + 'static, const N: usize>(
         .map(|(_, text)| *text)
         .unwrap_or(values[0].1);
     let entity = cx.entity().downgrade();
-    let trigger = picker::trigger(id, cx)
-        .label(label)
-        .dropdown_menu(move |mut menu, _, _| {
+    let trigger = control::picker(id)
+        .text_label(label)
+        .picker_menu(move |mut menu, _, _| {
             for (value, text) in values {
                 let handle = entity.clone();
-                menu = menu.item(PopupMenuItem::new(text).checked(value == current).on_click(
+                menu = menu.item(control::menu_item(text).checked(value == current).on_click(
                     move |_, window, cx| {
                         let _ = handle.update(cx, |this, cx| {
                             this.change_config(

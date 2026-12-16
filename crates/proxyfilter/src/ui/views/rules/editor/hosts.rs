@@ -5,6 +5,7 @@ use super::super::pickers::conn_view;
 use super::{chips, plan};
 use crate::i18n::rules::editor as tr;
 use crate::ui::tokens::CAPTION;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{hint, section_header},
     rule_draft::{host_preview, term_issue, HostTarget, RuleDraft, Slot, TermKind},
@@ -12,7 +13,7 @@ use crate::ui::{
     widgets::chips::host_prefix,
     ProxyFilterApp,
 };
-use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, IconName, Sizable};
+use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, IconName};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -76,9 +77,7 @@ fn legacy_and_bar(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Option<Div
             .child(
                 h_flex().child(
                     Button::new("hosts-match-any")
-                        .small()
-                        .outline()
-                        .label(tr::match_any_mode())
+                        .text_label(tr::match_any_mode())
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(d) = &mut this.rule {
                                 d.legacy_and_accepted = true;

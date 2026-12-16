@@ -7,6 +7,7 @@ use crate::ui::app_icons;
 use crate::ui::components::{hint, search_input};
 use crate::ui::fields::fresh_id;
 use crate::ui::rule_draft::{split_terms, PlaceChoice, RuleSeed};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::component::{
@@ -327,10 +328,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .gap_1p5()
                 .child(
                     Button::new("proc-modal-refresh")
-                        .small()
-                        .outline()
                         .icon(IconName::RefreshCw)
-                        .label(if modal.loading {
+                        .text_label(if modal.loading {
                             tr::reading()
                         } else {
                             tr::reread()
@@ -350,10 +349,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 )
                 .child(
                     Button::new("proc-modal-close")
-                        .small()
                         .ghost()
                         .icon(IconName::Close)
-                        .label(tr::close_processes())
+                        .text_label(tr::close_processes())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.proc_modal = None;
                             cx.notify();
@@ -381,9 +379,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .gap_1p5()
                 .child(
                     Button::new("proc-modal-select-all")
-                        .small()
-                        .outline()
-                        .label(tr::proc_select_all(filtered.len()))
+                        .text_label(tr::proc_select_all(filtered.len()))
                         .disabled(filtered.is_empty() || modal.loading)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let visible = this
@@ -401,9 +397,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 )
                 .child(
                     Button::new("proc-modal-clear-sel")
-                        .small()
                         .ghost()
-                        .label(tr::proc_clear_sel())
+                        .text_label(tr::proc_clear_sel())
                         .disabled(selected_count == 0)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(m) = &mut this.proc_modal {
@@ -762,9 +757,8 @@ fn render_footer(
         ProcModalTarget::DraftApps => {
             right = right.child(
                 Button::new("proc-modal-apply-apps")
-                    .small()
                     .primary()
-                    .label(ptr::added_apps(selected_count))
+                    .text_label(ptr::added_apps(selected_count))
                     .disabled(!has_selection)
                     .on_click(cx.listener(|this, _, window, cx| {
                         let Some(m) = &this.proc_modal else {
@@ -794,13 +788,11 @@ fn render_footer(
             let quick_btn =
                 |id: &'static str, label: &'static str, action_kind: Option<RuleAction>| {
                     let enabled = has_selection && action_kind.is_some();
-                    let mut btn = Button::new(id).small();
+                    let mut btn = Button::new(id);
                     if matches!(action_kind, Some(RuleAction::Proxy(_))) {
                         btn = btn.primary();
-                    } else {
-                        btn = btn.outline();
                     }
-                    btn.label(label)
+                    btn.text_label(label)
                         .disabled(!enabled)
                         .when(action_kind.is_none(), |b| {
                             b.tooltip(tr::proxy_node_missing())
@@ -829,9 +821,7 @@ fn render_footer(
                 ))
                 .child(
                     Button::new("proc-modal-open-draft")
-                        .small()
-                        .outline()
-                        .label(tr::proc_open_draft(selected_count))
+                        .text_label(tr::proc_open_draft(selected_count))
                         .disabled(!has_selection)
                         .on_click(cx.listener(|this, _, window, cx| {
                             open_draft_from_modal(this, window, cx);

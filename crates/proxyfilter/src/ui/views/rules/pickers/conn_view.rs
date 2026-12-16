@@ -4,10 +4,11 @@ use super::connections::ConnTab;
 use super::{conn_bar, conn_rows};
 use crate::i18n::rules::pickers as tr;
 use crate::ui::components::search_input;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, Disableable, Sizable,
+    h_flex, v_flex, Disableable,
 };
 use gpui_kit::*;
 
@@ -37,9 +38,7 @@ fn entry(
     cx: &Context<ProxyFilterApp>,
 ) -> Button {
     Button::new(id)
-        .small()
-        .outline()
-        .label(label)
+        .text_label(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.open_connections(tab, cx);
         }))
@@ -97,9 +96,8 @@ fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     if conn.tab == ConnTab::System {
         controls = controls.child(
             Button::new("conn-reread")
-                .small()
                 .ghost()
-                .label(crate::i18n::rules::reread())
+                .text_label(crate::i18n::rules::reread())
                 .disabled(conn.busy() || !cfg!(windows))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.read_connections(true, cx);
@@ -108,9 +106,8 @@ fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     }
     controls = controls.child(
         Button::new("conn-dismiss")
-            .small()
             .ghost()
-            .label(crate::i18n::rules::close_processes())
+            .text_label(crate::i18n::rules::close_processes())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.rule_screen.connections.dismiss();
                 cx.notify();
@@ -132,12 +129,8 @@ fn tab_button(
     active: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Button {
-    let button = Button::new(id).small().label(label);
-    let styled = if active {
-        button.primary()
-    } else {
-        button.outline()
-    };
+    let button = Button::new(id).text_label(label);
+    let styled = if active { button.primary() } else { button };
     styled.on_click(cx.listener(move |this, _, _, cx| {
         this.open_connections(tab, cx);
     }))

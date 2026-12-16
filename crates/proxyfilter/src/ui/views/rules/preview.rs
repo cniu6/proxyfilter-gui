@@ -1,6 +1,7 @@
 //! Preview a proposed connection without touching hit counters or making network calls.
 use crate::i18n::rule_editor as tr;
 use crate::ui::tokens::BODY;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, section_header},
     fields::Field,
@@ -10,7 +11,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -79,8 +79,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 .child(
                     Button::new("test-route")
                         .primary()
-                        .small()
-                        .label(tr::run_preview())
+                        .text_label(tr::run_preview())
                         .on_click(cx.listener(|this, _, _, cx| {
                             let form = &mut this.tester;
                             form.result = Some(super::decision::preview(

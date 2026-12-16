@@ -11,10 +11,11 @@ use super::rows::RuleRow;
 use super::{actions, processes};
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::{actions as a_tr, list as tr};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{components::card, ProxyFilterApp};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, Disableable, IconName, Sizable,
+    h_flex, Disableable, IconName,
 };
 use gpui_kit::*;
 use proxyfilter_core::{Move, RuleAction};
@@ -38,19 +39,17 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
     // ---- Row 1: page actions left, preview + process read right. ----
     let add = if draft {
         Button::new("resume-rule")
-            .small()
             .primary()
-            .label(rules_tr::resume())
+            .text_label(rules_tr::resume())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_rule_editor(true);
                 cx.notify();
             }))
     } else {
         Button::new("new-rule")
-            .small()
             .primary()
             .icon(IconName::Plus)
-            .label(rules_tr::add_rule())
+            .text_label(rules_tr::add_rule())
             .on_click(cx.listener(|this, _, w, cx| {
                 this.begin_rule(None, String::new(), RuleAction::Direct, w, cx)
             }))
@@ -106,9 +105,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
             let rid = sel_id.clone().unwrap_or_default();
             row.child(
                 Button::new(format!("reorder-{key}"))
-                    .small()
-                    .outline()
-                    .label(label)
+                    .text_label(label)
                     .disabled(reason.is_some())
                     .tooltip(reason.unwrap_or(tip))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -118,9 +115,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
         },
     );
     let preview = Button::new("toggle-rule-preview")
-        .small()
-        .outline()
-        .label(if screen.preview {
+        .text_label(if screen.preview {
             rules_tr::hide_preview()
         } else {
             rules_tr::show_preview()

@@ -5,7 +5,7 @@
 //! tracking — the exact same motion engine and cubic-bezier curve as the sidebar
 //! navigation rail — so switching any option smoothly glides both the raised
 //! selection thumb and the bottom primary accent pill to the active item.
-use crate::ui::tokens::{self, CAPTION, ROW_RADIUS};
+use crate::ui::tokens::{self, BODY, ROW_RADIUS};
 use crate::ui::{palette, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::cubic_bezier;
@@ -191,7 +191,7 @@ impl RenderOnce for SlidingSegmented {
             btn = match item.content {
                 SegContent::Label(label) => btn
                     .px_2p5()
-                    .text_size(CAPTION)
+                    .text_size(BODY)
                     .text_color(if active { fg } else { muted_fg })
                     .when(active, |el| el.font_medium())
                     .child(div().pb(LIFT).child(label)),

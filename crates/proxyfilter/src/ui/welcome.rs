@@ -1,6 +1,7 @@
 //! First-run welcome modal: frosted Windows 11 onboarding dialog covering
 //! the core preferences a new device needs before entering the main shell.
 use crate::i18n::{settings as tr, shell as shell_tr};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     appearance, assets,
     components::{choice_group, hint, language_picker, setting_icon_row, setting_icon_switch_row},
@@ -110,7 +111,7 @@ impl ProxyFilterApp {
         let address = self.core.config.read().mixed_listen_addr.clone();
         let start = Button::new("welcome-start")
             .primary()
-            .label(tr::welcome_start())
+            .text_label(tr::welcome_start())
             .on_click(cx.listener(|app, _, _, cx| {
                 app.finish_onboarding();
                 cx.notify();

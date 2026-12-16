@@ -11,6 +11,7 @@ use super::chips::annotate;
 use super::plan;
 use crate::i18n::rules::editor as tr;
 use crate::ui::tokens::{BODY, CAPTION};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{hint, section_header},
     fields::choice,
@@ -241,13 +242,11 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
 
     let preset_btn =
         |id: &'static str, label: &'static str, kind: ActionPick, active: bool| -> Button {
-            let mut btn = Button::new(id).small();
+            let mut btn = Button::new(id);
             if active {
                 btn = btn.primary();
-            } else {
-                btn = btn.outline();
             }
-            btn.label(label)
+            btn.text_label(label)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(d) = &mut this.rule {
                         d.udp = Some(ActionDraft::new(kind, window, cx));

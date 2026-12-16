@@ -1,14 +1,15 @@
 use crate::i18n::{self, settings as settings_tr, shell as tr};
 use crate::ui::palette;
-use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, FILTER_H, ROW_RADIUS, SECTION_TITLE};
+use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SECTION_TITLE};
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{
-    widgets::{picker, pill::semantic_badge, segmented::segmented},
+    widgets::{pill::semantic_badge, segmented::segmented},
     ProxyFilterApp,
 };
 use gpui_kit::component::{
     h_flex,
     input::{Input, InputState},
-    menu::{DropdownMenu, PopupMenuItem},
+    menu::PopupMenuItem,
     switch::Switch,
     theme::ActiveTheme,
     v_flex, Icon, IconName, IconNamed, Sizable, StyledExt,
@@ -20,11 +21,7 @@ use proxyfilter_engine::EngineStatus;
 /// Every search box in the app: a leading magnifier, and the same height as the
 /// segmented filters that usually sit beside it, so a filter row lines up.
 pub fn search_input(state: &Entity<InputState>, label: impl Into<SharedString>) -> Input {
-    Input::new(state)
-        .small()
-        .h(FILTER_H)
-        .prefix(IconName::Search)
-        .aria_label(label)
+    control::input(state, label).prefix(IconName::Search)
 }
 
 /// Standard rounded frosted card container used across all pages.
@@ -108,10 +105,10 @@ pub fn language_picker(
     };
 
     let entity = cx.entity().downgrade();
-    picker::trigger(id, cx)
+    control::picker(id)
         .icon(IconName::Globe)
-        .label(current_label)
-        .dropdown_menu(move |menu, _, _| {
+        .text_label(current_label)
+        .picker_menu(move |menu, _, _| {
             let mut menu = menu;
             let builtins = [
                 (Language::System, settings_tr::follow_system()),
@@ -123,7 +120,7 @@ pub fn language_picker(
             for (choice, label) in builtins {
                 let checked = custom_active.is_none() && selected == choice;
                 let handle = entity.clone();
-                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                menu = menu.item(control::menu_item(label).checked(checked).on_click(
                     move |_, window, cx| {
                         let _ = handle.update(cx, |this, cx| {
                             this.save_preferences(
@@ -149,7 +146,7 @@ pub fn language_picker(
                         format!("{} ({})", pack.display_name, pack.tag)
                     };
                     let handle = entity.clone();
-                    menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                    menu = menu.item(control::menu_item(label).checked(checked).on_click(
                         move |_, window, cx| {
                             let _ = handle.update(cx, |this, cx| {
                                 this.save_custom_locale(&tag, window, cx);

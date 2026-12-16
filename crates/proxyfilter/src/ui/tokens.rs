@@ -32,9 +32,15 @@ pub const TABLE_MIN_H: Pixels = px(220.);
 /// Fixed side panel beside a dense table (connection details).
 pub const SIDE_PANEL_W: Pixels = px(300.);
 pub const NOTICE_LIMIT: Pixels = px(84.);
-/// Height of a filter row: search boxes match the segmented control track
-/// (26 px thumb, 2 px inset and a 1 px border on each side).
-pub const FILTER_H: Pixels = px(32.);
+/// One height for every control on a page or in a dialog: buttons, pickers,
+/// text fields, segmented tracks (26 px thumb, 2 px inset, 1 px border) and
+/// dropdown items. See `widgets::control`.
+pub const CONTROL_H: Pixels = px(32.);
+/// Controls inside a 30 px table or list row.
+pub const CONTROL_DENSE_H: Pixels = px(24.);
+pub const MENU_ITEM_H: Pixels = px(32.);
+/// A dropdown is at least this wide even under a short trigger like "TCP".
+pub const MENU_MIN_W: Pixels = px(160.);
 pub const CARD_RADIUS: Pixels = px(8.);
 pub const SUBCARD_RADIUS: Pixels = px(6.);
 pub const ROW_RADIUS: Pixels = px(6.);

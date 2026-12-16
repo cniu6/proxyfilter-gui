@@ -3,9 +3,9 @@ use super::{components::hint, gate::Edit};
 use crate::{i18n::common, problem::Problem};
 use gpui_kit::component::{
     button::{Toggle, ToggleVariants},
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     theme::ActiveTheme,
-    v_flex, Sizable,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -118,12 +118,13 @@ impl Field {
             .min_w_0()
             .gap_1()
             .child(hint(label, cx))
-            .child(Input::new(&self.0).small().aria_label(label))
+            .child(crate::ui::widgets::control::input(&self.0, label))
     }
 }
 
 /// One standalone choice chip (a filter chip, a protocol chip, a placement
-/// option). It shares the segmented track's radius, height and checked fill,
+/// option). It shares the 32 px control height, body text, the segmented
+/// track's radius and its checked fill,
 /// so a chip row and a segmented row read as one control family. The border
 /// is the shared stroke, not the kit's darker input colour, which made chips
 /// look like text fields.
@@ -136,8 +137,9 @@ pub(super) fn choice(
     let label: SharedString = label.into();
     let theme = cx.theme();
     Toggle::new(id)
-        .small()
         .outline()
+        .px_3()
+        .text_size(crate::ui::tokens::BODY)
         .label(label.clone())
         .tooltip(label)
         .checked(active)

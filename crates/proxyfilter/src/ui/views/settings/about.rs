@@ -4,6 +4,7 @@ use crate::i18n::{self, settings as tr};
 use crate::problem::Problem;
 use crate::system::{format_diagnostics, open_folder, open_url, DiagnosticReport};
 use crate::ui::tokens::{BADGE_TEXT, PAGE_TITLE};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     assets,
     components::{card, hint, setting_icon_row},
@@ -335,20 +336,16 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     .gap_2()
                     .child(
                         Button::new("about-changelog")
-                            .small()
-                            .outline()
                             .icon(AssetIcon::FileText)
-                            .label(tr::about_changelog())
+                            .text_label(tr::about_changelog())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 trigger_url(this, RELEASES_URL, cx);
                             })),
                     )
                     .child(
                         Button::new("about-exit")
-                            .small()
-                            .outline()
                             .icon(AssetIcon::Power)
-                            .label(tr::about_exit())
+                            .text_label(tr::about_exit())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.exit_application(window, cx);
                             })),
@@ -458,10 +455,8 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         tr::about_diag_title(),
         tr::about_diag_summary(),
         Button::new("about-copy-diagnostics")
-            .small()
-            .outline()
             .icon(AssetIcon::Copy)
-            .label(tr::about_diag_copy())
+            .text_label(tr::about_diag_copy())
             .on_click(cx.listener(|this, _, _, cx| {
                 let text = build_diagnostics(this);
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -476,9 +471,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         tr::welcome_guide(),
         tr::welcome_guide_summary(),
         Button::new("about-show-welcome")
-            .small()
-            .outline()
-            .label(tr::show_welcome())
+            .text_label(tr::show_welcome())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.onboarded = false;
                 cx.notify();
@@ -492,9 +485,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         tr::about_license_title(),
         tr::about_license_summary(),
         Button::new("about-toggle-license")
-            .small()
-            .outline()
-            .label(if license_open {
+            .text_label(if license_open {
                 tr::about_hide_notice()
             } else {
                 tr::about_view_license()
@@ -516,9 +507,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         tr::about_third_party_title(),
         tr::about_third_party_summary(),
         Button::new("about-toggle-third-party")
-            .small()
-            .outline()
-            .label(if third_party_open {
+            .text_label(if third_party_open {
                 tr::about_hide_notice()
             } else {
                 tr::about_view_third_party()
@@ -543,10 +532,8 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             app.core.data_dir.display()
         ),
         Button::new("about-open-data-folder")
-            .small()
-            .outline()
             .icon(AssetIcon::FolderOpen)
-            .label(tr::open_folder())
+            .text_label(tr::open_folder())
             .on_click(cx.listener(|this, _, _, cx| {
                 if open_folder(&this.core.data_dir).is_err() {
                     this.problem(&Problem::new(tr::open_folder_failed, "PF5302").into());

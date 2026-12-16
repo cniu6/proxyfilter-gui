@@ -7,6 +7,7 @@ use crate::ui::app_icons;
 use crate::ui::components::{card, hint, mono_box, search_input, section_header};
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, SECTION_TITLE};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::{dense_table, segmented};
 use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -14,7 +15,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, IconName, Sizable, StyledExt,
+    v_flex, IconName, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -111,32 +112,28 @@ fn toolbar(app: &ProxyFilterApp, direct_details: bool, cx: &Context<ProxyFilterA
     let theme = cx.theme();
     let paused = app.conn_paused;
     let pause = Button::new("conn-pause-toggle")
-        .small()
         .icon(if paused {
             AssetIcon::Play
         } else {
             AssetIcon::Pause
         })
-        .label(if paused {
+        .text_label(if paused {
             tr::resume_refresh()
         } else {
             tr::pause_refresh()
         })
         .when(paused, |b| b.primary())
-        .when(!paused, |b| b.outline())
         .on_click(cx.listener(|this, _, _, cx| {
             this.toggle_conn_pause();
             cx.notify();
         }));
     let logs = Button::new("conn-logs-toggle")
-        .small()
-        .outline()
         .icon(if app.conn_logs {
             IconName::ArrowLeft
         } else {
             IconName::FileText
         })
-        .label(if app.conn_logs {
+        .text_label(if app.conn_logs {
             tr::back()
         } else {
             tr::logs()

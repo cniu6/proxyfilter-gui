@@ -2,14 +2,10 @@
 //! switches through `profiles::ops` and opens the shared save-as name form.
 use crate::i18n::{profiles as prof_tr, rules::bar as tr};
 use crate::ui::views::profiles::{ops, FormKind};
-use crate::ui::{widgets::picker, ProxyFilterApp};
+use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::Button,
-    h_flex,
-    menu::{DropdownMenu, PopupMenuItem},
-    IconName, Sizable,
-};
+use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, IconName};
 use gpui_kit::*;
 use proxyfilter_core::profiles::ProfileInfo;
 
@@ -20,10 +16,8 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .child(picker(app, cx))
         .child(
             Button::new("open-config-modal")
-                .small()
-                .outline()
                 .icon(AssetIcon::SlidersHorizontal)
-                .label(tr::config_manager())
+                .text_label(tr::config_manager())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_profile_modal(window, cx);
                     cx.notify();
@@ -87,24 +81,24 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
         .map(|e| e.label.clone())
         .unwrap_or_else(|| prof_tr::default_config().to_owned());
     let entity = cx.entity().downgrade();
-    picker::trigger("quick-profile-button", cx)
+    control::picker("quick-profile-button")
         .icon(AssetIcon::Layers)
-        .label(button_label)
+        .text_label(button_label)
         .tooltip(tr::profile_switch_hint())
-        .dropdown_menu(move |menu, _window, _cx| {
+        .picker_menu(move |menu, _window, _cx| {
             let mut menu = menu;
             if entries.is_empty() {
-                return menu.item(PopupMenuItem::new(tr::no_profiles()).disabled(true));
+                return menu.item(control::menu_item(tr::no_profiles()).disabled(true));
             }
             for entry in entries.iter() {
                 menu = menu.item(match &entry.disabled_reason {
                     Some(reason) => {
-                        PopupMenuItem::new(tr::profile_reason(&entry.label, reason)).disabled(true)
+                        control::menu_item(tr::profile_reason(&entry.label, reason)).disabled(true)
                     }
                     None => {
                         let id = entry.id.clone();
                         let app = entity.clone();
-                        PopupMenuItem::new(entry.label.clone())
+                        control::menu_item(entry.label.clone())
                             .checked(entry.active)
                             .on_click(move |_, window, cx| {
                                 let _ = app.update(cx, |this, cx| {
@@ -114,7 +108,7 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                     }
                 });
             }
-            menu.item(PopupMenuItem::new(tr::save_as_profile()).on_click({
+            menu.item(control::menu_item(tr::save_as_profile()).on_click({
                 let app = entity.clone();
                 move |_, window, cx| {
                     let _ = app.update(cx, |this, cx| {
@@ -129,7 +123,7 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
             }))
             .item(PopupMenuItem::separator())
             .item(
-                PopupMenuItem::new(tr::manage_profiles())
+                control::menu_item(tr::manage_profiles())
                     .icon(IconName::Settings)
                     .on_click({
                         let app = entity.clone();

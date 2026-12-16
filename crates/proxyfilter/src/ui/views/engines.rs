@@ -11,6 +11,7 @@ use self::{
 };
 use crate::i18n::{common, engines as tr, shell as shell_tr};
 use crate::ui::tokens::{BADGE_TEXT, CAPTION};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, hint, section_header, setting_icon_switch_row, stage_tag},
     mode_label, palette, tokens,
@@ -136,9 +137,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             };
             row = row.child(
                 Button::new(("activate", i))
-                    .small()
-                    .outline()
-                    .label(label)
+                    .text_label(label)
                     .on_click(click(view, Event::Select(action), cx)),
             );
         }
@@ -451,11 +450,10 @@ fn listener(
     let status_button = control.map(|action| {
         let is_stop = action == Action::Stop;
         let btn = Button::new("engine-control")
-            .small()
-            .label(if is_stop { tr::stop() } else { tr::start() })
+            .text_label(if is_stop { tr::stop() } else { tr::start() })
             .on_click(click(view, Event::Select(action), cx));
         if is_stop {
-            btn.outline().into_any_element()
+            btn.into_any_element()
         } else {
             btn.primary().into_any_element()
         }
@@ -488,16 +486,12 @@ fn listener(
                         .flex_shrink_0()
                         .child(
                             Button::new("revert-listener")
-                                .small()
-                                .outline()
-                                .label(tr::discard())
+                                .text_label(tr::discard())
                                 .on_click(click(view, Event::Revert, cx)),
                         )
                         .child(
                             Button::new("check-listener")
-                                .small()
-                                .outline()
-                                .label(tr::review())
+                                .text_label(tr::review())
                                 .on_click(click(view, Event::Check, cx)),
                         ),
                 ),
@@ -570,15 +564,12 @@ pub(super) fn confirm_modal_actions(
         .items_center()
         .child(
             Button::new("cancel-engine")
-                .small()
-                .outline()
-                .label(common::cancel())
+                .text_label(common::cancel())
                 .on_click(click(view, Event::Cancel, cx)),
         )
         .child({
             let btn = Button::new("confirm-engine")
-                .small()
-                .label(tr::confirm_action())
+                .text_label(tr::confirm_action())
                 .on_click(click(view, Event::Confirm(review.clone()), cx));
             if danger {
                 btn.danger()

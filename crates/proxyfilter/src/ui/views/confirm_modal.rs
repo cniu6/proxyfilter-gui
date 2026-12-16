@@ -1,6 +1,7 @@
 //! Centered modal dialog for destructive/disruptive confirmation actions such as
 //! stopping the live proxy listener, enabling manual PAC, or rebinding ports.
 use crate::i18n::{common, engines as eng_tr, rules::bar as bar_tr};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -22,9 +23,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .gap_2()
                 .child(
                     Button::new("confirm-modal-cancel")
-                        .small()
-                        .outline()
-                        .label(common::cancel())
+                        .text_label(common::cancel())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.confirm = None;
                             cx.notify();
@@ -32,9 +31,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 )
                 .child(
                     Button::new("confirm-modal-stop")
-                        .small()
                         .danger()
-                        .label(bar_tr::confirm_action())
+                        .text_label(bar_tr::confirm_action())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.confirm = None;
                             this.report(this.core.stop_engine(), bar_tr::listen_stopped());
@@ -109,7 +107,7 @@ fn modal_frame(
         )
         .child(
             Button::new("confirm-modal-close")
-                .xsmall()
+                .dense()
                 .ghost()
                 .icon(IconName::Close)
                 .accessibility_label(eng_tr::cancelled())

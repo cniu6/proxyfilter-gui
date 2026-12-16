@@ -8,9 +8,7 @@ use crate::ui::{
     components::hint, controls::interface_toggle, rule_draft::RuleDraft,
     widgets::segmented::segmented, ProxyFilterApp,
 };
-use gpui_kit::component::{
-    button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable, Sizable,
-};
+use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::NetworkInterfaceInfo;
@@ -95,9 +93,10 @@ fn nic_row(
     // need their own id space or the first two buttons would collide.
     let mut button = Button::new(("rule-nic-row", index))
         .w_full()
-        .small()
+        .h_auto()
+        .min_h(crate::ui::tokens::CONTROL_H)
+        .py_1()
         .child(inner);
-    button = button.outline();
     if selected {
         let primary = cx.theme().primary;
         button = button.bg(primary.opacity(0.16)).border_color(primary);

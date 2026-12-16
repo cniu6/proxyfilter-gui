@@ -4,6 +4,7 @@
 //! triggers the repaint that refreshes the chips.
 use super::{chips, plan};
 use crate::i18n::rules::editor as tr;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{hint, section_header},
     rule_draft::{join_terms, split_terms, RuleDraft, Slot, TermKind},
@@ -11,7 +12,7 @@ use crate::ui::{
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, Sizable,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -42,15 +43,8 @@ fn quick_ports(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
         let active = terms.iter().any(|term| term == port);
         row = row.child(
             Button::new(("quick-port", i))
-                .small()
-                .map(|button| {
-                    if active {
-                        button.primary()
-                    } else {
-                        button.outline()
-                    }
-                })
-                .label(*port)
+                .map(|button| if active { button.primary() } else { button })
+                .text_label(*port)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(d) = &mut this.rule {
                         let raw = d.ports.text(cx);

@@ -2,6 +2,7 @@
 use crate::i18n::settings as tr;
 use crate::service::ServiceState;
 use crate::ui::components::setting_icon_row;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -9,7 +10,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    Disableable, Sizable,
+    Disableable,
 };
 use gpui_kit::*;
 
@@ -43,8 +44,6 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
     let busy = app.service_pending;
 
     let refresh = Button::new("service-refresh")
-        .small()
-        .outline()
         .icon(AssetIcon::RefreshCw)
         .tooltip(tr::service_refresh())
         .disabled(busy)
@@ -64,9 +63,8 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
         ServiceState::NotInstalled => {
             controls = controls.child(
                 Button::new("service-install")
-                    .small()
                     .primary()
-                    .label(tr::service_install())
+                    .text_label(tr::service_install())
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.service_action(ServiceOp::Install, window, cx);
@@ -77,10 +75,9 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
             controls = controls
                 .child(
                     Button::new("service-start")
-                        .small()
                         .primary()
                         .icon(AssetIcon::Play)
-                        .label(tr::service_start())
+                        .text_label(tr::service_start())
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.service_action(ServiceOp::Start, window, cx);
@@ -88,10 +85,9 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
                 )
                 .child(
                     Button::new("service-uninstall")
-                        .small()
                         .danger()
                         .icon(AssetIcon::Trash)
-                        .label(tr::service_uninstall())
+                        .text_label(tr::service_uninstall())
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.service_action(ServiceOp::Uninstall, window, cx);
@@ -102,10 +98,8 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
             controls = controls
                 .child(
                     Button::new("service-stop")
-                        .small()
-                        .outline()
                         .icon(AssetIcon::Square)
-                        .label(tr::service_stop())
+                        .text_label(tr::service_stop())
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.service_action(ServiceOp::Stop, window, cx);
@@ -113,10 +107,9 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
                 )
                 .child(
                     Button::new("service-uninstall")
-                        .small()
                         .danger()
                         .icon(AssetIcon::Trash)
-                        .label(tr::service_uninstall())
+                        .text_label(tr::service_uninstall())
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.service_action(ServiceOp::Uninstall, window, cx);

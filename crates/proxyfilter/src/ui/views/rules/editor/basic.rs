@@ -3,6 +3,7 @@
 use super::{chips::annotate, plan};
 use crate::i18n::rules::editor as tr;
 use crate::ui::tokens::CAPTION;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{hint, section_header, setting_switch_row},
     rule_draft::{PlaceChoice, RuleDraft, Slot},
@@ -12,9 +13,8 @@ use crate::ui::{
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
-    input::Input,
     theme::ActiveTheme,
-    v_flex, IconName, Sizable,
+    v_flex, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -118,13 +118,11 @@ fn priority_preset(
     active: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Button {
-    let mut btn = Button::new(id).small();
+    let mut btn = Button::new(id);
     if active {
         btn = btn.primary();
-    } else {
-        btn = btn.outline();
     }
-    btn.label(label)
+    btn.text_label(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             if let Some(d) = &mut this.rule {
                 d.priority.set_text(value, window, cx);
@@ -171,13 +169,10 @@ fn priority_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFil
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(
-                        div().w(px(160.)).child(
-                            Input::new(&draft.priority.entity())
-                                .small()
-                                .aria_label(tr::priority_label()),
-                        ),
-                    )
+                    .child(div().w(px(160.)).child(crate::ui::widgets::control::input(
+                        &draft.priority.entity(),
+                        tr::priority_label(),
+                    )))
                     .child(presets),
             ),
         draft,

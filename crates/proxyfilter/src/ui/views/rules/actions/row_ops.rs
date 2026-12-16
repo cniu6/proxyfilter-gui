@@ -2,11 +2,12 @@
 //! row all build their edit/clone/remove controls here so availability and
 //! confirm semantics stay identical across list styles.
 use crate::i18n::rules::{actions as tr, bar as bar_tr};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{components::hint, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, Disableable, Sizable,
+    h_flex, Disableable,
 };
 use gpui_kit::*;
 
@@ -18,9 +19,7 @@ pub(in crate::ui::views::rules) fn edit_rule_button(
 ) -> Button {
     let rid = id.to_owned();
     Button::new(format!("{prefix}-edit-{rid}"))
-        .small()
-        .outline()
-        .label(tr::edit())
+        .text_label(tr::edit())
         .on_click(cx.listener(move |this, _, w, cx| {
             let rule = this
                 .core
@@ -44,9 +43,7 @@ pub(in crate::ui::views::rules) fn clone_rule_button(
 ) -> Button {
     let rid = id.to_owned();
     Button::new(format!("{prefix}-clone-{rid}"))
-        .small()
-        .outline()
-        .label(tr::clone())
+        .text_label(tr::clone())
         .on_click(cx.listener(move |this, _, w, cx| {
             let rule = this
                 .core
@@ -72,7 +69,7 @@ pub(in crate::ui::views::rules) fn edit_rule_icon(
 ) -> Button {
     let rid = id.to_owned();
     Button::new(format!("{prefix}-edit-{rid}"))
-        .xsmall()
+        .dense()
         .ghost()
         .icon(AssetIcon::SquarePen)
         .accessibility_label(tr::edit_rule(name))
@@ -100,9 +97,7 @@ pub(in crate::ui::views::rules) fn remove_rule_button(
 ) -> Button {
     let rid = id.to_owned();
     Button::new(format!("{prefix}-remove-{rid}"))
-        .small()
-        .outline()
-        .label(tr::remove())
+        .text_label(tr::remove())
         .on_click(cx.listener(move |this, _, _, cx| {
             this.confirm = Some(Confirm::DeleteRule(rid.clone()));
             cx.notify();
@@ -117,9 +112,7 @@ pub(in crate::ui::views::rules) fn disabled_rule_button(
     reason: &'static str,
 ) -> Button {
     Button::new(format!("{prefix}-none-{label}"))
-        .small()
-        .outline()
-        .label(label)
+        .text_label(label)
         .disabled(true)
         .tooltip(reason)
         .on_click(|_, _, _| {})
@@ -153,9 +146,8 @@ pub(in crate::ui::views::rules) fn delete_confirm_strip(
             .child(hint(tr::confirm_delete_rule(name), cx))
             .child(
                 Button::new("rule-delete-confirm")
-                    .small()
                     .danger()
-                    .label(tr::confirm_delete())
+                    .text_label(tr::confirm_delete())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let id = rid.clone();
                         let forget_id = rid.clone();
@@ -175,9 +167,7 @@ pub(in crate::ui::views::rules) fn delete_confirm_strip(
             )
             .child(
                 Button::new("rule-delete-cancel")
-                    .small()
-                    .outline()
-                    .label(bar_tr::cancel())
+                    .text_label(bar_tr::cancel())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirm = None;
                         cx.notify();

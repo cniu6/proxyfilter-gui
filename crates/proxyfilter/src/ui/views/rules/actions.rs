@@ -5,9 +5,9 @@ mod row_ops;
 pub(super) use row_ops::*;
 
 use crate::i18n::rules as tr;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::Sizable;
 use gpui_kit::*;
 
 /// Shared helper to launch the Default fallback rule editor.
@@ -30,9 +30,7 @@ pub(super) fn open_default_editor(
 /// cards/flow rows.
 pub(super) fn edit_default_action(cx: &Context<ProxyFilterApp>) -> Button {
     Button::new("edit-default-action")
-        .small()
-        .outline()
-        .label(tr::change_ellipsis())
+        .text_label(tr::change_ellipsis())
         .tooltip(tr::edit_default_tooltip())
         .on_click(cx.listener(|this, _, window, cx| open_default_editor(this, window, cx)))
 }

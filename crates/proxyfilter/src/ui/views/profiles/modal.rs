@@ -9,6 +9,7 @@ use super::{
 use crate::i18n::{common, profiles as tr};
 use crate::problem::Problem;
 use crate::ui::components::hint;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -229,10 +230,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         )
         .child(
             Button::new("profile-modal-close")
-                .small()
                 .ghost()
                 .icon(IconName::Close)
-                .label(tr::close_modal())
+                .text_label(tr::close_modal())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.profile_modal = None;
                     this.profile_form = None;
@@ -321,10 +321,8 @@ fn render_left_pane(
         .flex_wrap()
         .child(
             Button::new("modal-new-blank")
-                .small()
-                .outline()
                 .icon(IconName::Plus)
-                .label(tr::new_blank())
+                .text_label(tr::new_blank())
                 .on_click(cx.listener(|this, _, window, cx| {
                     ops::open_form(this, FormKind::NewBlank, "", window, cx);
                     cx.notify();
@@ -332,9 +330,7 @@ fn render_left_pane(
         )
         .child(
             Button::new("modal-save-current")
-                .small()
-                .outline()
-                .label(tr::save_as())
+                .text_label(tr::save_as())
                 .on_click(cx.listener(|this, _, window, cx| {
                     ops::open_form(this, FormKind::SaveCurrent, "", window, cx);
                     cx.notify();
@@ -342,7 +338,6 @@ fn render_left_pane(
         )
         .child(
             Button::new("modal-refresh-list")
-                .small()
                 .ghost()
                 .icon(AssetIcon::RefreshCw)
                 .tooltip(tr::refresh())
@@ -638,9 +633,9 @@ fn profile_list_row(
                 let id = id.clone();
                 r.child(
                     Button::new(("modal-switch", index))
-                        .xsmall()
+                        .dense()
                         .primary()
-                        .label(tr::switch())
+                        .text_label(tr::switch())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             ops::switch_profile(this, &id, window, cx);
                         })),
@@ -650,7 +645,7 @@ fn profile_list_row(
                 let id = id.clone();
                 let title = title.clone();
                 Button::new(("modal-rename", index))
-                    .xsmall()
+                    .dense()
                     .ghost()
                     .icon(AssetIcon::SquarePen)
                     .tooltip(tr::rename())
@@ -669,7 +664,7 @@ fn profile_list_row(
                 let id = id.clone();
                 let title = title.clone();
                 Button::new(("modal-copy", index))
-                    .xsmall()
+                    .dense()
                     .ghost()
                     .icon(IconName::Copy)
                     .tooltip(tr::copy())
@@ -687,9 +682,9 @@ fn profile_list_row(
         ops_row = ops_row
             .child(
                 Button::new(("modal-del-yes", index))
-                    .xsmall()
+                    .dense()
                     .danger()
-                    .label(tr::confirm_delete())
+                    .text_label(tr::confirm_delete())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let clear_target = matches!(
                             this.profile_modal.as_ref().map(|m| &m.target),
@@ -707,9 +702,9 @@ fn profile_list_row(
             )
             .child(
                 Button::new(("modal-del-no", index))
-                    .xsmall()
+                    .dense()
                     .ghost()
-                    .label(common::cancel())
+                    .text_label(common::cancel())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirm = None;
                         cx.notify();
@@ -719,7 +714,7 @@ fn profile_list_row(
         let id = id.clone();
         ops_row = ops_row.child(
             Button::new(("modal-del", index))
-                .xsmall()
+                .dense()
                 .ghost()
                 .icon(AssetIcon::Trash)
                 .tooltip(common::delete())
@@ -785,10 +780,8 @@ fn render_right_pane(
                     .flex_wrap()
                     .child(
                         Button::new("modal-open-file")
-                            .small()
-                            .outline()
                             .icon(IconName::FolderOpen)
-                            .label(tr::open_file())
+                            .text_label(tr::open_file())
                             .disabled(modal.busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 open_file_into_editor(this, window, cx)
@@ -796,9 +789,7 @@ fn render_right_pane(
                     )
                     .child(
                         Button::new("modal-paste-import")
-                            .small()
-                            .outline()
-                            .label(tr::paste_clipboard())
+                            .text_label(tr::paste_clipboard())
                             .disabled(modal.busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let Some(raw) = cx
@@ -828,9 +819,7 @@ fn render_right_pane(
                     )
                     .child(
                         Button::new("modal-export-file")
-                            .small()
-                            .outline()
-                            .label(tr::save_file())
+                            .text_label(tr::save_file())
                             .disabled(modal.busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 save_editor_to_file(this, window, cx)
@@ -838,10 +827,8 @@ fn render_right_pane(
                     )
                     .child(
                         Button::new("modal-copy-toml")
-                            .small()
-                            .outline()
                             .icon(IconName::Copy)
-                            .label(tr::copy())
+                            .text_label(tr::copy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(m) = &this.profile_modal {
                                     let raw = m.editor.read(cx).value().to_string();
@@ -852,9 +839,7 @@ fn render_right_pane(
                     )
                     .child(
                         Button::new("modal-format-toml")
-                            .small()
-                            .outline()
-                            .label(tr::format_toml())
+                            .text_label(tr::format_toml())
                             .disabled(!valid)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let Some(m) = &mut this.profile_modal {
@@ -869,10 +854,9 @@ fn render_right_pane(
                     )
                     .child(
                         Button::new("modal-reload-toml")
-                            .small()
                             .ghost()
                             .icon(AssetIcon::RefreshCw)
-                            .label(tr::reload_toml())
+                            .text_label(tr::reload_toml())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let target = this.profile_modal.as_ref().map(|m| m.target.clone());
                                 if let Some(t) = target {
@@ -928,18 +912,14 @@ fn render_right_pane(
                 .gap_2()
                 .child(
                     Button::new("modal-create-from-toml")
-                        .small()
-                        .outline()
-                        .label(tr::save_as_new())
+                        .text_label(tr::save_as_new())
                         .disabled(!valid || modal.busy || app.profiles_pending)
                         .on_click(cx.listener(|this, _, _, cx| create_new_from_editor(this, cx))),
                 )
                 .when(is_saved, |row| {
                     row.child(
                         Button::new("modal-save-file-profile")
-                            .small()
-                            .outline()
-                            .label(tr::save_to_profile())
+                            .text_label(tr::save_to_profile())
                             .disabled(!valid || modal.busy || app.profiles_pending)
                             .on_click(
                                 cx.listener(|this, _, _, cx| save_editor_to_profile(this, cx)),
@@ -948,9 +928,8 @@ fn render_right_pane(
                 })
                 .child(
                     Button::new("modal-apply-live")
-                        .small()
                         .primary()
-                        .label(tr::apply_live())
+                        .text_label(tr::apply_live())
                         .disabled(!valid || modal.busy || app.profiles_pending)
                         .on_click(cx.listener(|this, _, _, cx| apply_editor_live(this, cx))),
                 ),

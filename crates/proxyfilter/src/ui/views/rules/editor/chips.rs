@@ -8,7 +8,7 @@ use crate::ui::{
     fields::Field,
     rule_draft::{split_terms, term_issue, RuleDraft, Slot, TermKind},
 };
-use gpui_kit::component::{h_flex, input::Input, theme::ActiveTheme, v_flex, IconName, Sizable};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -41,7 +41,7 @@ pub(super) fn field_shell(label: &'static str, field: &Field, cx: &App) -> Div {
         .min_w_0()
         .gap_1()
         .child(hint(label, cx))
-        .child(Input::new(&field.entity()).small().aria_label(label))
+        .child(crate::ui::widgets::control::input(&field.entity(), label))
 }
 
 /// Attach the last-save error for `slot` right under its input.
