@@ -5,7 +5,7 @@ use super::frame::{self, Captions};
 use super::{NavTab, ProxyFilterApp};
 use crate::format::format_bps;
 use crate::i18n::shell as tr;
-use crate::ui::{assets, palette, tokens};
+use crate::ui::{palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     h_flex, theme::ActiveTheme, tooltip::Tooltip, GlobalState, Icon, IconName, Sizable, StyledExt,
@@ -38,9 +38,9 @@ impl ProxyFilterApp {
             tokens::SIDEBAR_WIDTH
         };
 
-        // macOS keeps native traffic lights at the window's top-left; the brand
-        // must start right of them. The remaining width fits the mark, not the
-        // wordmark, so macOS shows the logo only — the menu bar carries the name.
+        // macOS keeps native traffic lights at the window's top-left. The brand
+        // (logo + wordmark) lives in the sidebar header, so the titlebar stays
+        // a pure drag strip; the inset only clears the traffic lights.
         let mac = cfg!(target_os = "macos");
         let brand = h_flex()
             .w(side_w)
@@ -54,23 +54,7 @@ impl ProxyFilterApp {
             .pr_2()
             .gap_2()
             .items_center()
-            .window_control_area(WindowControlArea::Drag)
-            .child(
-                img(assets::LOGO_PNG_PATH)
-                    .size(px(20.))
-                    .rounded(px(5.))
-                    .object_fit(ObjectFit::Contain)
-                    .flex_shrink_0(),
-            )
-            .when(!mac, |row| {
-                row.child(
-                    div()
-                        .text_size(tokens::BODY)
-                        .font_semibold()
-                        .text_color(theme.foreground)
-                        .child("ProxyFilterGUI"),
-                )
-            });
+            .window_control_area(WindowControlArea::Drag);
 
         let tip_text: SharedString = match &addr {
             Some(addr) => tr::listener_tip(addr).into(),
