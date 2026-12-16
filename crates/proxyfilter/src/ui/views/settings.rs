@@ -24,8 +24,9 @@ use gpui_kit::component::{
     h_flex,
     switch::Switch,
     theme::ActiveTheme,
-    v_flex, StyledExt,
+    v_flex, Disableable, StyledExt,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::Preferences;
 
@@ -194,24 +195,34 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
+    // Desktops without a tray say so instead of offering a dead switch: there
+    // closing the window always quits.
+    let tray_supported = crate::tray::tray_supported();
     let tray_row = setting_icon_row(
         AssetIcon::Minimize2,
         tr::close_to_tray(),
-        tr::close_to_tray_summary(),
+        if tray_supported {
+            tr::close_to_tray_summary()
+        } else {
+            tr::close_to_tray_unsupported()
+        },
         h_flex()
             .items_center()
             .gap_3()
-            .child(
-                Button::new("hide-to-tray")
-                    .text_label(shell_tr::tray_hide())
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.hide_to_tray(window, cx);
-                    })),
-            )
+            .when(tray_supported, |row| {
+                row.child(
+                    Button::new("hide-to-tray")
+                        .text_label(shell_tr::tray_hide())
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.hide_to_tray(window, cx);
+                        })),
+                )
+            })
             .child(
                 Switch::new("settings-close-to-tray")
                     .accessibility_label(tr::close_to_tray())
-                    .checked(app.close_to_tray)
+                    .checked(app.close_to_tray && tray_supported)
+                    .disabled(!tray_supported)
                     .on_change(cx.listener(|app, next: &bool, _, cx| {
                         app.set_close_to_tray(*next);
                         cx.notify();

@@ -37,11 +37,19 @@ impl ProxyFilterApp {
             tokens::SIDEBAR_WIDTH
         };
 
+        // macOS keeps native traffic lights at the window's top-left; the brand
+        // must start right of them. The remaining width fits the mark, not the
+        // wordmark, so macOS shows the logo only — the menu bar carries the name.
+        let mac = cfg!(target_os = "macos");
         let brand = h_flex()
             .w(side_w)
             .flex_shrink_0()
             .h_full()
-            .pl_3()
+            .pl(if mac {
+                tokens::TRAFFIC_LIGHT_INSET
+            } else {
+                px(12.)
+            })
             .pr_2()
             .gap_2()
             .items_center()
@@ -53,13 +61,15 @@ impl ProxyFilterApp {
                     .object_fit(ObjectFit::Contain)
                     .flex_shrink_0(),
             )
-            .child(
-                div()
-                    .text_size(tokens::BODY)
-                    .font_semibold()
-                    .text_color(theme.foreground)
-                    .child("ProxyFilterGUI"),
-            );
+            .when(!mac, |row| {
+                row.child(
+                    div()
+                        .text_size(tokens::BODY)
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child("ProxyFilterGUI"),
+                )
+            });
 
         let tip_text: SharedString = tr::listener_tip(&addr).into();
         let mc = palette::metric_colors(cx);

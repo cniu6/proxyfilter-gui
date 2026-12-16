@@ -174,6 +174,7 @@ impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compact = window.viewport_size().width < tokens::COMPACT_BELOW;
         self.wide = window.viewport_size().width >= tokens::WIDE_FROM;
+        self.track_window_geometry(window);
         let inset = if self.compact {
             tokens::COMPACT_INSET
         } else {

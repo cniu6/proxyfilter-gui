@@ -56,6 +56,7 @@ crate::i18n::catalog! {
     ui_scale_summary;
     close_to_tray;
     close_to_tray_summary;
+    close_to_tray_unsupported;
     crash_log_note;
     service_section;
     service_title;

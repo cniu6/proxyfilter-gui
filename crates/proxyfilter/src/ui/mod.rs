@@ -191,10 +191,15 @@ pub struct ProxyFilterApp {
     animations: bool,
     close_to_tray: bool,
     always_on_top: bool,
-    /// Titlebar press armed for a window move (Linux client decorations).
-    #[cfg(target_os = "linux")]
+    /// Titlebar press armed for a window move (Linux client decorations and
+    /// macOS, where the app owns titlebar dragging).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     title_drag: bool,
     ui_scale: u16,
+    /// Last normal window frame, written back to `ui_prefs.toml` at most once
+    /// per couple of seconds while the user resizes or moves the window.
+    window_geometry: Option<prefs::WindowGeometry>,
+    last_geometry_write: std::time::Instant,
     ripple_epoch: u64,
     ripple: Option<Ripple>,
     onboarded: bool,
@@ -273,6 +278,7 @@ impl ProxyFilterApp {
                     app.enter_tray(window, cx);
                     false
                 } else {
+                    app.save_ui_prefs();
                     app.tray = None;
                     true
                 }
@@ -390,9 +396,11 @@ impl ProxyFilterApp {
             animations: ui_prefs.animations,
             close_to_tray: ui_prefs.close_to_tray,
             always_on_top: ui_prefs.always_on_top,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             title_drag: false,
             ui_scale: ui_prefs.ui_scale,
+            window_geometry: ui_prefs.window_geometry,
+            last_geometry_write: std::time::Instant::now(),
             ripple_epoch: 0,
             ripple: None,
             onboarded: ui_prefs.onboarded,
@@ -449,6 +457,30 @@ impl ProxyFilterApp {
             onboarded: self.onboarded,
             trim_memory: self.trim_memory,
             custom_locale: self.custom_locale.clone().unwrap_or_default(),
+            window_geometry: self.window_geometry,
+        }
+    }
+
+    /// Capture the live window frame while it is neither maximized nor
+    /// fullscreen, persisting at a gentle cadence so any exit path keeps the
+    /// last layout.
+    pub(super) fn track_window_geometry(&mut self, window: &Window) {
+        let WindowBounds::Windowed(bounds) = window.window_bounds() else {
+            return;
+        };
+        let geometry = prefs::WindowGeometry {
+            x: f32::from(bounds.origin.x).round() as i32,
+            y: f32::from(bounds.origin.y).round() as i32,
+            width: f32::from(bounds.size.width).round().max(0.) as u32,
+            height: f32::from(bounds.size.height).round().max(0.) as u32,
+        };
+        if self.window_geometry == Some(geometry) {
+            return;
+        }
+        self.window_geometry = Some(geometry);
+        if self.last_geometry_write.elapsed() >= Duration::from_secs(2) {
+            self.save_ui_prefs();
+            self.last_geometry_write = std::time::Instant::now();
         }
     }
 

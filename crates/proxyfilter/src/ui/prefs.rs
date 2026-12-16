@@ -90,6 +90,49 @@ fn flag_key(value: bool) -> &'static str {
     }
 }
 
+/// Last normal (non-maximized) window frame in logical pixels, so a reopened
+/// window lands where the user left it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl WindowGeometry {
+    fn parse(value: &str) -> Option<Self> {
+        let mut parts = value.split(',');
+        let next = |part: Option<&str>| part?.trim().parse::<i32>().ok();
+        let x = next(parts.next())?;
+        let y = next(parts.next())?;
+        let width = next(parts.next())?;
+        let height = next(parts.next())?;
+        if parts.next().is_some() {
+            return None;
+        }
+        // Sanity bounds reject corrupt or hostile values without clamping real
+        // multi-monitor layouts: negative origins are normal left of the
+        // primary display.
+        if !(-16384..=16384).contains(&x) || !(-16384..=16384).contains(&y) {
+            return None;
+        }
+        if !(320..=16384).contains(&width) || !(320..=16384).contains(&height) {
+            return None;
+        }
+        Some(Self {
+            x,
+            y,
+            width: width as u32,
+            height: height as u32,
+        })
+    }
+
+    fn encode(self) -> String {
+        format!("{},{},{},{}", self.x, self.y, self.width, self.height)
+    }
+}
+
 /// Preferences owned by the desktop shell, not by the routing policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiPrefs {
@@ -105,6 +148,8 @@ pub struct UiPrefs {
     pub trim_memory: bool,
     /// Optional external JSON language pack tag under `<exe_dir|data_dir>/locales/`.
     pub custom_locale: String,
+    /// Restored window frame; `None` centers a default-size window.
+    pub window_geometry: Option<WindowGeometry>,
 }
 
 impl Default for UiPrefs {
@@ -119,6 +164,7 @@ impl Default for UiPrefs {
             onboarded: false,
             trim_memory: true,
             custom_locale: String::new(),
+            window_geometry: None,
         }
     }
 }
@@ -160,6 +206,7 @@ impl UiPrefs {
                 "onboarded" => prefs.onboarded = parse_flag(inner, false),
                 "trim_memory" => prefs.trim_memory = parse_flag(inner, true),
                 "custom_locale" => prefs.custom_locale = inner.trim().to_owned(),
+                "window_geometry" => prefs.window_geometry = WindowGeometry::parse(inner),
                 _ => {}
             }
         }
@@ -171,6 +218,10 @@ impl UiPrefs {
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
         let line = |key: &str, value: &str| format!("{key} = \"{value}\"\n");
         let scale = self.ui_scale.to_string();
+        let geometry = self
+            .window_geometry
+            .map(WindowGeometry::encode)
+            .unwrap_or_default();
         let body = [
             line("theme", self.theme.key()),
             line("backdrop", self.backdrop.key()),
@@ -181,6 +232,7 @@ impl UiPrefs {
             line("onboarded", flag_key(self.onboarded)),
             line("trim_memory", flag_key(self.trim_memory)),
             line("custom_locale", &self.custom_locale),
+            line("window_geometry", &geometry),
         ]
         .concat();
         std::fs::write(prefs_path(data_dir), body)
@@ -222,9 +274,48 @@ mod tests {
             onboarded: true,
             trim_memory: false,
             custom_locale: "ko-KR".into(),
+            window_geometry: Some(WindowGeometry {
+                x: -1200,
+                y: 64,
+                width: 1200,
+                height: 780,
+            }),
         };
         prefs.save(&dir).unwrap();
         assert_eq!(UiPrefs::load(&dir), prefs);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn window_geometry_rejects_corrupt_values_and_keeps_real_edges() {
+        // Multi-monitor layouts legitimately carry negative origins.
+        assert!(WindowGeometry::parse("-1600,40,1200,780").is_some());
+        assert!(WindowGeometry::parse("0,0,320,320").is_some());
+        for bad in [
+            "",
+            "1,2,3",
+            "1,2,3,4,5",
+            "0,0,319,780",
+            "0,0,1200,20000",
+            "-20000,0,1200,780",
+            "a,b,c,d",
+        ] {
+            assert!(WindowGeometry::parse(bad).is_none(), "{bad}");
+        }
+        let dir = dir();
+        std::fs::write(prefs_path(&dir), "window_geometry = \"10,20,1200,780\"\n").unwrap();
+        let loaded = UiPrefs::load(&dir);
+        assert_eq!(
+            loaded.window_geometry,
+            Some(WindowGeometry {
+                x: 10,
+                y: 20,
+                width: 1200,
+                height: 780,
+            })
+        );
+        std::fs::write(prefs_path(&dir), "window_geometry = \"a,b,c,d\"\n").unwrap();
+        assert_eq!(UiPrefs::load(&dir).window_geometry, None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
