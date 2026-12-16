@@ -251,8 +251,10 @@ pub(super) fn apply(cx: &mut App) {
         let accent_label = color(primary.label);
         c.primary = accent_fill;
         c.primary_foreground = accent_label;
-        c.primary_hover = accent_fill;
-        c.primary_active = accent_fill;
+        // Fluent accent buttons lighten on hover and again when pressed, so a
+        // primary button reacts like every other control.
+        c.primary_hover = accent_fill.opacity(0.9);
+        c.primary_active = accent_fill.opacity(0.8);
         c.button_primary = c.primary;
         c.button_primary_foreground = c.primary_foreground;
         c.button_primary_hover = c.primary_hover;

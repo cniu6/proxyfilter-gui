@@ -9,7 +9,7 @@ use crate::ui::{
     views::connections::table,
     ProxyFilterApp,
 };
-use gpui_kit::component::{button::Button, h_flex, switch::Switch, v_flex, Sizable, StyledExt};
+use gpui_kit::component::{button::Button, h_flex, switch::Switch, v_flex, StyledExt};
 use gpui_kit::*;
 
 const PORT: Pixels = px(48.);
@@ -182,9 +182,8 @@ fn pick_button(
         .is_some_and(|s| s.key == picked.key);
     let picked = picked.clone();
     Button::new(id)
-        .small()
-        .outline()
         .w_full()
+        .h(crate::ui::tokens::TABLE_ROW_H)
         .toggled(selected)
         .child(content)
         .on_click(cx.listener(move |this, _, _, cx| {

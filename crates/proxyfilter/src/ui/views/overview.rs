@@ -11,6 +11,7 @@ use crate::ui::tokens::{
     ROUTE_WIDTH, SUBCARD_RADIUS,
 };
 use crate::ui::typography;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::sparkline::sparkline;
 use crate::ui::{NavTab, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -334,10 +335,8 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFilterApp>) -> Div {
                 .child(hint(tr::listener_help(), cx))
                 .child(
                     Button::new("overview-listener")
-                        .small()
-                        .outline()
                         .icon(AssetIcon::Radio)
-                        .label(tr::listener_settings())
+                        .text_label(tr::listener_settings())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.navigate(NavTab::Engines);
                             cx.notify();

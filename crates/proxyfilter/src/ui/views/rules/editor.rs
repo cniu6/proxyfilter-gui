@@ -11,6 +11,7 @@ mod ports;
 use self::plan::Section;
 use super::model::Page;
 use crate::i18n::rule_editor as tr;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, hint},
     rule_draft::{PlaceChoice, RuleDraft},
@@ -20,7 +21,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, IconName, Sizable, StyledExt,
+    v_flex, IconName, StyledExt,
 };
 use gpui_kit::*;
 
@@ -57,9 +58,8 @@ fn subtitle(draft: &RuleDraft) -> String {
 
 fn save_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
     Button::new(id)
-        .small()
         .primary()
-        .label(tr::save_apply())
+        .text_label(tr::save_apply())
         .on_click(cx.listener(|this, _, window, cx| {
             this.confirm = None;
             this.save_rule(window, cx);
@@ -69,9 +69,7 @@ fn save_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
 
 fn discard_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
     Button::new(id)
-        .small()
-        .outline()
-        .label(tr::discard())
+        .text_label(tr::discard())
         .on_click(cx.listener(|this, _, _, cx| {
             this.confirm = Some(Confirm::DiscardRule);
             cx.notify();
@@ -102,10 +100,8 @@ fn top_bar(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>
                 .flex_wrap()
                 .child(
                     Button::new("pause-rule")
-                        .small()
-                        .outline()
                         .icon(IconName::ArrowLeft)
-                        .label(back_label)
+                        .text_label(back_label)
                         .tooltip(tr::keep_draft())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_rule_editor(false);
@@ -125,9 +121,7 @@ fn confirm_discard(cx: &Context<ProxyFilterApp>) -> Div {
         .child(hint(tr::discard_warning(), cx))
         .child(
             Button::new("keep-rule")
-                .small()
-                .outline()
-                .label(tr::continue_edit())
+                .text_label(tr::continue_edit())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm = None;
                     cx.notify();
@@ -135,9 +129,8 @@ fn confirm_discard(cx: &Context<ProxyFilterApp>) -> Div {
         )
         .child(
             Button::new("discard-rule")
-                .small()
                 .danger()
-                .label(tr::confirm_discard())
+                .text_label(tr::confirm_discard())
                 .on_click(cx.listener(|this, _, _, cx| {
                     if this.confirm == Some(Confirm::DiscardRule) {
                         this.close_rule_editor();

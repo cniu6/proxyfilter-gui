@@ -4,15 +4,10 @@
 use crate::i18n::rules::bar as tr;
 use crate::ui::mode_label;
 use crate::ui::shell::NavTab;
-use crate::ui::widgets::picker;
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{components::engine_status_tag, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::Button,
-    h_flex,
-    menu::{DropdownMenu, PopupMenuItem},
-    Disableable, IconName, Sizable,
-};
+use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, Disableable, IconName};
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage};
 use proxyfilter_engine::{EngineDescriptor, EngineStatus};
@@ -29,9 +24,7 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             == Some(ImplementationStage::Real)
     };
     let control = Button::new("bar-engine-control")
-        .small()
-        .outline()
-        .label(if running {
+        .text_label(if running {
             tr::stop_listening()
         } else {
             tr::start_listening()
@@ -81,17 +74,17 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
     let active = app.core.config.read().active_engine;
     let (modes, reserved) = mode_groups(&app.descriptors);
     let entity = cx.entity().downgrade();
-    picker::trigger("quick-engine-button", cx)
+    control::picker("quick-engine-button")
         .icon(AssetIcon::Radio)
-        .label(mode_label(active))
+        .text_label(mode_label(active))
         .tooltip(tr::switch_engine())
-        .dropdown_menu(move |menu, _window, _cx| {
+        .picker_menu(move |menu, _window, _cx| {
             let mut menu = menu;
             for mode in &modes {
                 let mode = *mode;
                 let app = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(mode_label(mode))
+                    control::menu_item(mode_label(mode))
                         .checked(mode == active)
                         .disabled(mode == active)
                         .on_click(move |_, _, cx| {
@@ -113,13 +106,13 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
             if !reserved.is_empty() {
                 menu = menu
                     .item(PopupMenuItem::separator())
-                    .item(PopupMenuItem::new(tr::engine_reserved()).disabled(true));
+                    .item(control::menu_item(tr::engine_reserved()).disabled(true));
                 for mode in &reserved {
-                    menu = menu.item(PopupMenuItem::new(mode_label(*mode)).disabled(true));
+                    menu = menu.item(control::menu_item(mode_label(*mode)).disabled(true));
                 }
             }
             menu.item(PopupMenuItem::separator()).item(
-                PopupMenuItem::new(tr::manage_engines())
+                control::menu_item(tr::manage_engines())
                     .icon(IconName::Settings)
                     .on_click({
                         let app = entity.clone();

@@ -3,10 +3,11 @@ use super::widgets::dense_table::icon_action;
 use super::{components::hint, Confirm, ProxyFilterApp};
 use crate::i18n::{common, nodes as tr};
 use crate::problem::Problem;
+use crate::ui::widgets::control::ControlExt;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, IconName, Sizable,
+    h_flex, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -43,9 +44,7 @@ pub(super) fn pager_sized(
         .when(index > 0, |row| {
             row.child(
                 Button::new((label, 0usize))
-                    .small()
-                    .outline()
-                    .label(common::previous())
+                    .text_label(common::previous())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         set(this, index - 1);
                         cx.notify();
@@ -55,9 +54,7 @@ pub(super) fn pager_sized(
         .when(index + 1 < pages, |row| {
             row.child(
                 Button::new((label, 1usize))
-                    .small()
-                    .outline()
-                    .label(common::next())
+                    .text_label(common::next())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         set(this, index + 1);
                         cx.notify();
@@ -93,9 +90,9 @@ pub(super) fn deletion_icon(
         .items_center()
         .child(
             Button::new(format!("confirm-delete-{key}"))
-                .xsmall()
+                .dense()
                 .danger()
-                .label(tr::confirm_delete())
+                .text_label(tr::confirm_delete())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     perform_delete(this, &item, window, cx);
                     cx.notify();
@@ -172,9 +169,7 @@ pub(super) fn interface_toggle(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp
         tr::hide_adapters()
     };
     Button::new("interface-picker")
-        .small()
-        .outline()
-        .label(label)
+        .text_label(label)
         .on_click(cx.listener(|this, _, window, cx| {
             if this.interfaces.is_none() {
                 this.refresh_interfaces(window, cx);

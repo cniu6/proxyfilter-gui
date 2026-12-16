@@ -1,5 +1,6 @@
 //! The selected adapter is retained when the picker is collapsed.
 use crate::i18n::{common, nodes as tr};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     controls::interface_toggle,
@@ -9,7 +10,7 @@ use crate::ui::{
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, Sizable,
+    h_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -107,8 +108,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                 .child(
                     Button::new("save-node")
                         .primary()
-                        .small()
-                        .label(tr::save_node())
+                        .text_label(tr::save_node())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.save_node(window, cx);
                             cx.notify();
@@ -116,9 +116,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                 )
                 .child(
                     Button::new("cancel-node")
-                        .outline()
-                        .small()
-                        .label(tr::discard())
+                        .text_label(tr::discard())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.node = None;
                             cx.notify();

@@ -2,6 +2,7 @@
 use super::{NavTab, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented;
 use crate::ui::{components::hint, palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -190,7 +191,7 @@ impl ProxyFilterApp {
             .hover(theme.secondary_hover);
 
         let button = Button::new(("nav", idx))
-            .xsmall()
+            .dense()
             .tab_stop(false)
             .map(|button| {
                 if active {

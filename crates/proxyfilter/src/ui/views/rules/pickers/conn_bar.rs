@@ -2,13 +2,14 @@
 //! checkboxes plus 【加入草稿】 or 【用它新建规则】.
 use super::conn_data::CondFlags;
 use crate::i18n::rules::pickers as tr;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{components::hint, ProxyFilterApp};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
     theme::ActiveTheme,
-    v_flex, Disableable, Sizable,
+    v_flex, Disableable,
 };
 use gpui_kit::*;
 
@@ -95,18 +96,16 @@ pub(super) fn condition_bar(
     ));
     let action = if has_draft {
         Button::new("conn-apply")
-            .small()
             .primary()
-            .label(tr::add_to_draft())
+            .text_label(tr::add_to_draft())
             .disabled(!any_checked(&cond))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.apply_conn_terms(window, cx);
             }))
     } else {
         Button::new("conn-seed")
-            .small()
             .primary()
-            .label(tr::create_rule())
+            .text_label(tr::create_rule())
             .disabled(!picked.has_terms())
             .on_click(cx.listener(|this, _, window, cx| {
                 this.seed_rule_from_conn(window, cx);

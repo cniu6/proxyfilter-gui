@@ -1,11 +1,12 @@
 //! Manual PAC service and static script export are distinct, never system settings.
 use crate::i18n::engines as tr;
 use crate::problem::Problem;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, section_header},
     Frame, ProxyFilterApp,
 };
-use gpui_kit::component::{button::Button, IconName, Sizable};
+use gpui_kit::component::{button::Button, IconName};
 use gpui_kit::*;
 use proxyfilter_core::{
     pac::{local_pac, local_pac_url},
@@ -43,10 +44,8 @@ fn copy_button(
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     Button::new("copy-pac")
-        .small()
-        .outline()
         .icon(IconName::Copy)
-        .label(label)
+        .text_label(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             if !this.allows(frame) {
                 return;

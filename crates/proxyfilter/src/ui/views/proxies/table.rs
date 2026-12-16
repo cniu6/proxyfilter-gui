@@ -7,11 +7,11 @@ use crate::format::format_bytes;
 use crate::i18n::{common, connections as conn_tr, nodes as tr};
 use crate::ui::controls::deletion_icon;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dense_table::{self as dt, Col};
-use crate::ui::widgets::{picker, pill::semantic_badge};
+use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::{palette, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -286,18 +286,18 @@ fn member_picker(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> impl IntoEleme
     let group_id = row.id.clone();
     let entity = cx.entity().downgrade();
     div().min_w_0().child(
-        picker::trigger(format!("proxy-member-{}", row.id), cx)
-            .xsmall()
-            .label(label)
+        control::picker(format!("proxy-member-{}", row.id))
+            .dense()
+            .text_label(label)
             .tooltip(tr::set_active())
-            .dropdown_menu(move |menu, _, _| {
+            .picker_menu(move |menu, _, _| {
                 let mut menu = menu;
                 for (member, label) in &choices {
                     let member = member.clone();
                     let gid = group_id.clone();
                     let entity = entity.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(label.clone())
+                        control::menu_item(label.clone())
                             .checked(chosen.as_deref() == Some(member.as_str()))
                             .on_click(move |_, window, cx| {
                                 let _ = entity.update(cx, |this, cx| {

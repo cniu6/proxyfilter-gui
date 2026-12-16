@@ -10,6 +10,7 @@ use crate::ui::tokens::{
     CAPTION, CARD_RADIUS, TABLE_CELL_PAD, TABLE_FOOTER_H, TABLE_HEADER_H, TABLE_MIN_H, TABLE_ROW_H,
     TABLE_TEXT,
 };
+use crate::ui::widgets::control::ControlExt;
 use gpui_kit::component::{
     h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, Icon, IconName, Sizable,
     StyledExt,
@@ -312,7 +313,7 @@ pub(crate) fn icon_action(
     let tooltip: SharedString = tooltip.into();
     Button::new(id)
         .ghost()
-        .xsmall()
+        .dense()
         .icon(icon)
         .tooltip(tooltip.clone())
         .accessibility_label(tooltip)

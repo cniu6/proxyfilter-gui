@@ -23,9 +23,10 @@ pub(in crate::ui) use rows::{classify_host, ActionKind, HostItem, HostKind};
 pub(in crate::ui) use screen::Screen;
 
 use crate::i18n::rules as tr;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{components::card, fields, NavTab, ProxyFilterApp, RuleFilter};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{button::Button, h_flex, v_flex, Sizable};
+use gpui_kit::component::{button::Button, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{evaluation_order, TransportProtocol};
@@ -209,10 +210,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     view = view.child(table);
     if total_rules > 0 && all.is_empty() {
         let reset = Button::new("reset-rule-filters")
-            .small()
-            .outline()
             .icon(AssetIcon::RefreshCw)
-            .label(tr::empty_hero_clear_filter())
+            .text_label(tr::empty_hero_clear_filter())
             .on_click(cx.listener(|this, _, window, cx| {
                 this.rule_filter = RuleFilter::All;
                 this.rule_screen.proto = TransportProtocol::Any;

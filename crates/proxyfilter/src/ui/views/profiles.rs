@@ -8,12 +8,13 @@ pub(in crate::ui) use modal::ProfileModalState;
 pub(in crate::ui) use model::{FormKind, ProfileForm};
 
 use crate::i18n::profiles as tr;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, Sizable,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -38,18 +39,15 @@ pub(in crate::ui) fn name_form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp
                     )
                     .child(
                         Button::new("profile-form-ok")
-                            .small()
                             .primary()
-                            .label(tr::form_ok())
+                            .text_label(tr::form_ok())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 ops::submit_form(this, window, cx);
                             })),
                     )
                     .child(
                         Button::new("profile-form-cancel")
-                            .small()
-                            .outline()
-                            .label(tr::form_cancel())
+                            .text_label(tr::form_cancel())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.profile_form = None;
                                 cx.notify();

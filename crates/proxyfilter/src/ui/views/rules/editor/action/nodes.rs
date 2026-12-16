@@ -10,9 +10,7 @@ use crate::ui::{
     widgets::pill::{tag_pill, TagTone},
     ProxyFilterApp,
 };
-use gpui_kit::component::{
-    button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable, Sizable,
-};
+use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable};
 use gpui_kit::*;
 use proxyfilter_core::{preview_group_resolution, ProxyGroupStrategy, TransportProtocol};
 
@@ -210,9 +208,7 @@ fn node_button(
         .child(hint(status, cx));
     let mut button = Button::new(format!("node-row-{}-{index}", side.key()))
         .w_full()
-        .small()
         .child(inner);
-    button = button.outline();
     if picked_now {
         let primary = cx.theme().primary;
         button = button.bg(primary.opacity(0.16)).border_color(primary);

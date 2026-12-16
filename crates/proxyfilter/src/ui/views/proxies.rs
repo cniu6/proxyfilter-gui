@@ -7,6 +7,7 @@ mod rows;
 mod table;
 
 use crate::i18n::nodes as tr;
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, section_header},
     node_draft::{GroupDraft, NodeDraft},
@@ -15,7 +16,7 @@ use crate::ui::{
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, IconName, Sizable,
+    h_flex, v_flex, IconName,
 };
 use gpui_kit::*;
 
@@ -33,10 +34,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .flex_wrap()
         .child(
             Button::new("probe-all-nodes")
-                .small()
-                .outline()
                 .icon(AssetIcon::Activity)
-                .label(tr::probe_all())
+                .text_label(tr::probe_all())
                 .on_click(cx.listener(|this, _, _, cx| {
                     match this.core.probe_all_nodes(&[]) {
                         Ok(n) => this.message(tr::probe_all_started(n)),
@@ -47,10 +46,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         )
         .child(
             Button::new("new-proxy-group")
-                .small()
-                .outline()
                 .icon(AssetIcon::Layers)
-                .label(tr::add_group())
+                .text_label(tr::add_group())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.interfaces = None;
                     this.group = Some(GroupDraft::new(None, window, cx));
@@ -61,9 +58,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(
             Button::new("new-node")
                 .primary()
-                .small()
                 .icon(IconName::Plus)
-                .label(tr::add_node())
+                .text_label(tr::add_node())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.interfaces = None;
                     this.node = Some(NodeDraft::new(None, window, cx));

@@ -4,6 +4,7 @@ use crate::i18n::settings as tr;
 use crate::ui::components::{card, hint, search_input, section_header};
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION, SUBCARD_RADIUS};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented::segmented;
 use crate::ui::ProxyFilterApp;
 use chrono::Local;
@@ -66,10 +67,9 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     }
 
     let clear = Button::new("clear-live-mem-logs")
-        .small()
         .danger()
         .icon(AssetIcon::Trash)
-        .label(tr::live_logs_clear())
+        .text_label(tr::live_logs_clear())
         .on_click(cx.listener(|this, _, _, cx| {
             this.core.telemetry.mem_logs().clear();
             cx.notify();

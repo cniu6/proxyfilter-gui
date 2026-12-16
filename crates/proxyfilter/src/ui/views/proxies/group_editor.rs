@@ -1,6 +1,7 @@
 //! Editor for a logical `ProxyGroup`: strategy, member order, latency bounds and NIC.
 use crate::i18n::nodes as tr;
 use crate::ui::tokens::{BODY, CAPTION};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     controls::interface_toggle,
@@ -14,7 +15,7 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     theme::ActiveTheme,
-    v_flex, Disableable, IconName, Sizable, StyledExt,
+    v_flex, Disableable, IconName, StyledExt,
 };
 use gpui_kit::*;
 use proxyfilter_core::ProxyGroupStrategy;
@@ -130,7 +131,7 @@ pub(super) fn render(
                             )
                             .child(
                                 Button::new(("grp-up", idx))
-                                    .xsmall()
+                                    .dense()
                                     .ghost()
                                     .icon(IconName::ArrowUp)
                                     .disabled(idx == 0)
@@ -149,7 +150,7 @@ pub(super) fn render(
                             )
                             .child(
                                 Button::new(("grp-dn", idx))
-                                    .xsmall()
+                                    .dense()
                                     .ghost()
                                     .icon(IconName::ArrowDown)
                                     .disabled(idx + 1 >= total)
@@ -168,7 +169,7 @@ pub(super) fn render(
                             )
                             .child(
                                 Button::new(("grp-rm", idx))
-                                    .xsmall()
+                                    .dense()
                                     .ghost()
                                     .icon(IconName::Close)
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -355,9 +356,8 @@ pub(super) fn render(
                 .child(
                     Button::new("save-group")
                         .primary()
-                        .small()
                         .icon(AssetIcon::Check)
-                        .label(tr::save_group())
+                        .text_label(tr::save_group())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.save_group(window, cx);
                             cx.notify();
@@ -365,9 +365,7 @@ pub(super) fn render(
                 )
                 .child(
                     Button::new("cancel-group")
-                        .outline()
-                        .small()
-                        .label(tr::discard())
+                        .text_label(tr::discard())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.group = None;
                             cx.notify();

@@ -9,6 +9,7 @@ pub(in crate::ui) use about::AboutNotice;
 pub(crate) use service::ServiceOp;
 
 use crate::i18n::{self, settings as tr, shell as shell_tr};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     appearance,
     components::{card, choice_group, language_picker, setting_icon_row, setting_icon_switch_row},
@@ -23,7 +24,7 @@ use gpui_kit::component::{
     h_flex,
     switch::Switch,
     theme::ActiveTheme,
-    v_flex, Sizable, StyledExt,
+    v_flex, StyledExt,
 };
 use gpui_kit::*;
 use proxyfilter_core::Preferences;
@@ -202,9 +203,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             .gap_3()
             .child(
                 Button::new("hide-to-tray")
-                    .small()
-                    .outline()
-                    .label(shell_tr::tray_hide())
+                    .text_label(shell_tr::tray_hide())
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.hide_to_tray(window, cx);
                     })),
@@ -279,10 +278,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         tr::log_location_custom()
     };
     let clear = Button::new("clear-diagnostic-logs")
-        .small()
         .danger()
         .icon(AssetIcon::Trash)
-        .label(if app.clear_logs_confirmed {
+        .text_label(if app.clear_logs_confirmed {
             tr::clear_logs_again()
         } else {
             tr::clear_logs()
