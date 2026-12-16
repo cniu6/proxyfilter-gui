@@ -21,7 +21,12 @@ pub(crate) fn ctx(action: RuleAction) -> Arc<EngineContext> {
 
 /// A loopback echo server; returns its address.
 pub(crate) async fn echo_server() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    echo_server_on(SocketAddr::from(([127, 0, 0, 1], 0))).await
+}
+
+/// An echo server on `bind`, for tests that need a particular address.
+pub(crate) async fn echo_server_on(bind: SocketAddr) -> SocketAddr {
+    let listener = TcpListener::bind(bind).await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
