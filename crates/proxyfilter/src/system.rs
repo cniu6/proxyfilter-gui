@@ -370,8 +370,164 @@ mod imp {
     }
 
     #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(super) fn x11_scale_from_screen_dimensions(
+        width_px: u32,
+        height_px: u32,
+        width_mm: u32,
+        height_mm: u32,
+    ) -> Option<f32> {
+        if width_px == 0 || height_px == 0 || width_mm == 0 || height_mm == 0 {
+            return None;
+        }
+        let ppmm =
+            ((width_px as f64 * height_px as f64) / (width_mm as f64 * height_mm as f64)).sqrt();
+        const MM_PER_INCH: f64 = 25.4;
+        const BASE_DPI: f64 = 96.0;
+        const QUANTIZE_STEP: f64 = 12.0;
+        let scale =
+            ((ppmm * (QUANTIZE_STEP * MM_PER_INCH / BASE_DPI)).round() / QUANTIZE_STEP).max(1.0);
+        (scale <= 20.0).then_some(scale as f32)
+    }
+
+    /// X11 virtual displays often report useful root-screen millimetres while
+    /// RandR outputs report 0mm; upstream GPUI then falls back to scale 1 and
+    /// renders tiny on high-resolution desktops. Supply the same quantized DPI
+    /// scale through GPUI's documented override before the first window/thread
+    /// is created. An explicit user override always wins.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn prepare_x11_scale_factor() {
+        if std::env::var_os("GPUI_X11_SCALE_FACTOR").is_some()
+            || std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var_os("DISPLAY").is_none()
+        {
+            return;
+        }
+        let Some((conn, screen_num)) = x11_connection() else {
+            return;
+        };
+        let Some(screen) = conn.setup().roots.get(screen_num) else {
+            return;
+        };
+        let Some(scale) = x11_scale_from_screen_dimensions(
+            screen.width_in_pixels.into(),
+            screen.height_in_pixels.into(),
+            screen.width_in_millimeters.into(),
+            screen.height_in_millimeters.into(),
+        ) else {
+            return;
+        };
+        if scale > 1.0 {
+            // SAFETY: this runs before GPUI or Tokio create worker threads, so
+            // no other thread can concurrently read or write the environment.
+            unsafe {
+                std::env::set_var("GPUI_X11_SCALE_FACTOR", scale.to_string());
+            }
+        }
+    }
+
+    /// Whether client-side decorations can be composited correctly on Linux.
+    /// X11 transparent shadow padding turns opaque/black without a compositor;
+    /// Wayland always has one. `_NET_SUPPORTING_WM_CHECK` only proves a window
+    /// manager exists, so the compositor selection owner is checked instead.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn linux_compositor_available() -> bool {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            return true;
+        }
+        if std::env::var_os("DISPLAY").is_none() {
+            return false;
+        }
+        use x11rb::protocol::xproto::ConnectionExt;
+        let Some((conn, screen)) = x11_connection() else {
+            return false;
+        };
+        let atom_name = format!("_NET_WM_CM_S{screen}");
+        let Some(atom) = intern_atom(&conn, atom_name.as_bytes()) else {
+            return false;
+        };
+        conn.get_selection_owner(atom)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| reply.owner != x11rb::NONE)
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
     pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
         x11_window_id(window).map(|id| id as isize)
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(super) fn client_shadow_clip_rect(
+        width: i32,
+        height: i32,
+        margin: i32,
+        tiling: &gpui_kit::Tiling,
+    ) -> (i32, i32, i32, i32) {
+        let left = if tiling.left { 0 } else { margin };
+        let top = if tiling.top { 0 } else { margin };
+        let right = if tiling.right { 0 } else { margin };
+        let bottom = if tiling.bottom { 0 } else { margin };
+        (
+            left,
+            top,
+            (width - left - right).max(1),
+            (height - top - bottom).max(1),
+        )
+    }
+
+    /// Clip the transparent shadow reserve of a client-decorated X11 window
+    /// when no compositor can blend it. The X shape extension is independent
+    /// of compositing, so the desktop shows through instead of the alpha-zero
+    /// pixels becoming a thick black frame. Input is clipped too: invisible
+    /// pixels must not capture clicks.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn clip_uncomposited_client_shadow(window: &gpui_kit::Window) {
+        use gpui_kit::Decorations;
+        use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+        use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as _, Rectangle};
+
+        let composited = linux_compositor_available();
+        let Decorations::Client { tiling } = window.window_decorations() else {
+            return;
+        };
+        let Some(xid) = x11_window_id(window) else {
+            return;
+        };
+        let Some((conn, _screen)) = x11_connection() else {
+            return;
+        };
+        let inset = f32::from(window.client_inset().unwrap_or(gpui_kit::px(20.)));
+        let scale = window.scale_factor();
+        let logical_bounds = window.window_bounds().get_bounds();
+        let width = (f32::from(logical_bounds.size.width) * scale)
+            .round()
+            .max(1.0) as i32;
+        let height = (f32::from(logical_bounds.size.height) * scale)
+            .round()
+            .max(1.0) as i32;
+        let margin = if composited {
+            0
+        } else {
+            (inset * scale).round().max(0.0) as i32
+        };
+        let (x, y, rect_width, rect_height) =
+            client_shadow_clip_rect(width, height, margin, &tiling);
+        let rect = Rectangle {
+            x: x.clamp(0, i16::MAX as i32) as i16,
+            y: y.clamp(0, i16::MAX as i32) as i16,
+            width: rect_width.min(u16::MAX as i32) as u16,
+            height: rect_height.min(u16::MAX as i32) as u16,
+        };
+        for kind in [SK::BOUNDING, SK::INPUT] {
+            let _ =
+                conn.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, xid, 0, 0, &[rect]);
+        }
+        // The connection is short-lived; round-trip before dropping it so the
+        // shape request cannot be lost while the window is being resized.
+        if let Ok(cookie) = conn.get_input_focus() {
+            let _ = cookie.reply();
+        }
+        let _ = conn.flush();
     }
 
     /// Map and activate an X11 window. Source indication 2 is the user-directed
@@ -596,6 +752,16 @@ pub(crate) fn trim_working_set() {
     imp::trim_working_set()
 }
 
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+pub(crate) fn prepare_x11_scale_factor() {
+    imp::prepare_x11_scale_factor()
+}
+
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+pub(crate) fn clip_uncomposited_client_shadow(window: &gpui_kit::Window) {
+    imp::clip_uncomposited_client_shadow(window)
+}
+
 #[cfg(feature = "desktop")]
 pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
     imp::hwnd_of(window)
@@ -789,6 +955,48 @@ mod tests {
         assert!(validate_https_url("https://").is_err());
         assert!(validate_https_url("https://example.com & calc.exe").is_err());
         assert!(validate_https_url("https://example.com/a\"b").is_err());
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    #[test]
+    fn uncomposited_shadow_clip_removes_only_untiled_margins() {
+        let tiling = gpui_kit::Tiling {
+            top: false,
+            bottom: false,
+            left: false,
+            right: false,
+        };
+        assert_eq!(
+            imp::client_shadow_clip_rect(2400, 1600, 40, &tiling),
+            (40, 40, 2320, 1520)
+        );
+        let tiled = gpui_kit::Tiling {
+            top: true,
+            bottom: false,
+            left: true,
+            right: false,
+        };
+        assert_eq!(
+            imp::client_shadow_clip_rect(2400, 1600, 40, &tiled),
+            (0, 0, 2360, 1560)
+        );
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    #[test]
+    fn x11_root_screen_dimensions_produce_quantized_hidpi_scale() {
+        assert_eq!(
+            imp::x11_scale_from_screen_dimensions(2560, 1920, 339, 254),
+            Some(2.0)
+        );
+        assert_eq!(
+            imp::x11_scale_from_screen_dimensions(1920, 1080, 508, 286),
+            Some(1.0)
+        );
+        assert_eq!(
+            imp::x11_scale_from_screen_dimensions(2560, 1920, 0, 254),
+            None
+        );
     }
 
     #[test]
