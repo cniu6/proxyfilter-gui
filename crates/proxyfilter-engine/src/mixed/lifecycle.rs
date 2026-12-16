@@ -272,7 +272,7 @@ impl<const PAC: bool> TrafficEngine for LocalEngine<PAC> {
         ImplementationStage::Real
     }
     fn capabilities(&self) -> EngineCapabilities {
-        let mut notes = String::from("仅限回环地址、客户端显式配置；支持明文 HTTP、HTTP CONNECT / SOCKS5 TCP、SOCKS5 UDP ASSOCIATE。上游仅支持无认证 HTTP CONNECT（TCP）和 SOCKS5。Windows 按 TCP 对端尽力识别应用。");
+        let mut notes = String::from("仅限回环地址、客户端显式配置；支持明文 HTTP、HTTP CONNECT / SOCKS5 TCP、SOCKS5 UDP ASSOCIATE。上游仅支持无认证 HTTP CONNECT（TCP）和 SOCKS5。Windows 与 Linux 按 TCP 对端尽力识别应用。");
         if self.mode() == EngineMode::SystemProxyPac {
             notes.push_str(
                 "请在支持 SOCKS5 PAC 的客户端手动填写本机 /proxy.pac 地址，不会修改系统代理。",
@@ -281,7 +281,7 @@ impl<const PAC: bool> TrafficEngine for LocalEngine<PAC> {
         EngineCapabilities {
             tcp: true,
             udp: true,
-            process_attribution: cfg!(windows),
+            process_attribution: cfg!(any(windows, target_os = "linux")),
             anti_cheat_safe: false,
             zero_drop_on_exit: false,
             requires_admin: false,

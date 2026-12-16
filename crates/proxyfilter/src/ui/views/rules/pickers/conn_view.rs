@@ -98,7 +98,7 @@ fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             Button::new("conn-reread")
                 .ghost()
                 .text_label(crate::i18n::rules::reread())
-                .disabled(conn.busy() || !cfg!(windows))
+                .disabled(conn.busy() || !cfg!(any(windows, target_os = "linux")))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.read_connections(true, cx);
                 })),

@@ -1,6 +1,9 @@
+use proxyfilter_core::same_program;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_procfs;
 pub mod snapshot;
 #[cfg(windows)]
 mod windows_peer;
@@ -72,11 +75,29 @@ pub fn lookup_tcp_peer(peer: SocketAddr, listener: SocketAddr) -> Option<Running
     {
         return None;
     }
+    lookup_tcp_owner(peer, listener)
+}
+
+/// Identify the process owning the TCP socket `local` → `remote`, such as an
+/// application connection captured on a TUN adapter. Takes a synchronous
+/// kernel snapshot. Unknown owners must never be treated as trusted.
+pub fn lookup_tcp_owner(local: SocketAddr, remote: SocketAddr) -> Option<RunningProcessInfo> {
+    if local.port() == 0
+        || remote.port() == 0
+        || local.ip().is_unspecified()
+        || remote.ip().is_unspecified()
+    {
+        return None;
+    }
     #[cfg(windows)]
     {
-        windows_peer::lookup(peer, listener)
+        windows_peer::lookup(local, remote)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_procfs::tcp_owner(std::path::Path::new("/proc"), local, remote)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     None
 }
 
@@ -85,9 +106,7 @@ fn process_info(pid: u32, path: String) -> Option<RunningProcessInfo> {
     if name.is_empty() || pid == 0 {
         return None;
     }
-    let is_proxy_core = KNOWN_PROXY_CORES
-        .iter()
-        .any(|k| name.eq_ignore_ascii_case(k));
+    let is_proxy_core = KNOWN_PROXY_CORES.iter().any(|k| same_program(&name, k));
     Some(RunningProcessInfo {
         pid,
         name,
@@ -102,6 +121,20 @@ pub fn list_running_processes() -> Vec<RunningProcessInfo> {
     #[cfg(windows)]
     if let Some(processes) = windows_peer::list() {
         return processes;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut processes = linux_procfs::running_processes(std::path::Path::new("/proc"));
+        if !processes.is_empty() {
+            processes.sort_by_cached_key(|p| {
+                (
+                    !p.is_proxy_core,
+                    p.name.to_ascii_lowercase(),
+                    p.path.to_ascii_lowercase(),
+                )
+            });
+            return processes;
+        }
     }
     std::env::current_exe()
         .ok()
@@ -127,6 +160,12 @@ mod tests {
             assert!(lookup_tcp_peer(addr, local).is_none());
             assert!(lookup_tcp_peer(local, addr).is_none());
         }
+    }
+
+    #[test]
+    fn linux_core_names_without_exe_count_as_proxy_cores() {
+        let info = process_info(9, "/usr/local/bin/mihomo".into()).unwrap();
+        assert!(info.is_proxy_core);
     }
 
     #[test]

@@ -156,12 +156,28 @@ impl DnsAndLeakConfig {
             && self
                 .exempt_process_names
                 .iter()
-                .any(|item| !item.trim().is_empty() && base.eq_ignore_ascii_case(item.trim()))
+                .any(|item| same_program(base, item))
         {
             return Some(AutoBypassReason::ProxyCore);
         }
         None
     }
+}
+
+/// Whether two executable names refer to the same program. Windows names carry
+/// `.exe` while Linux and macOS names do not, so `xray` matches `xray.exe`.
+pub fn same_program(name: &str, known: &str) -> bool {
+    fn strip(s: &str) -> &str {
+        let s = s.trim();
+        match s.len().checked_sub(4) {
+            Some(cut) if s.is_char_boundary(cut) && s[cut..].eq_ignore_ascii_case(".exe") => {
+                &s[..cut]
+            }
+            _ => s,
+        }
+    }
+    let (a, b) = (strip(name), strip(known));
+    !a.is_empty() && a.eq_ignore_ascii_case(b)
 }
 
 /// In-memory, bidirectional FakeIP mapping in `198.18.0.0/15`. The pool does
@@ -288,6 +304,16 @@ mod tests {
     }
 
     #[test]
+    fn program_names_match_with_or_without_exe_suffix() {
+        assert!(same_program("xray", "xray.exe"));
+        assert!(same_program("Sing-Box.EXE", "sing-box"));
+        assert!(same_program(" clash ", "clash"));
+        assert!(!same_program("clash-verge", "clash.exe"));
+        assert!(!same_program("", ".exe"));
+        assert!(!same_program("中文", "中.exe"));
+    }
+
+    #[test]
     fn check_auto_bypass_handles_proxy_cores_and_dnscache_loop() {
         let cfg = DnsAndLeakConfig::default();
         assert_eq!(
@@ -302,6 +328,15 @@ mod tests {
             cfg.check_auto_bypass("SVCHOST.EXE", "", 53),
             Some(AutoBypassReason::DnsCacheLoop)
         );
+        assert_eq!(
+            cfg.check_auto_bypass("xray", "/usr/local/bin/xray", 443),
+            Some(AutoBypassReason::ProxyCore)
+        );
+        assert_eq!(
+            cfg.check_auto_bypass("", "/opt/clash/mihomo", 7890),
+            Some(AutoBypassReason::ProxyCore)
+        );
+        assert_eq!(cfg.check_auto_bypass("clash-verge-rev", "", 443), None);
         assert_eq!(cfg.check_auto_bypass("svchost.exe", "", 443), None);
         assert_eq!(cfg.check_auto_bypass("chrome.exe", "", 443), None);
         assert_eq!(cfg.check_auto_bypass("", "", 53), None);

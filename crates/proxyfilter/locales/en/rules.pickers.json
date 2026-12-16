@@ -33,7 +33,7 @@
   "reading_system": "Reading system connections…",
   "no_system_matches": "No matching system connections.",
   "no_connection_matches": "No matching connection records.",
-  "windows_only": "System connection enumeration is Windows-only.",
+  "windows_only": "System connections can be listed on Windows and Linux only.",
   "table_truncated": "The system connection table was truncated; the list may be incomplete.",
   "read_failed": "Could not read system connections. Check access and try again. ({code})",
   "add_from_processes": "Add from processes",

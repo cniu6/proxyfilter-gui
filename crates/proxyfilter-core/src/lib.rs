@@ -14,8 +14,8 @@ pub use config::{
     AppConfig, Language, PersistenceStore, Preferences, UsageLedger, CURRENT_SCHEMA_VERSION,
 };
 pub use dns::{
-    AutoBypassReason, DnsAndLeakConfig, DnsResolutionMode, FakeIpPool, Ipv6LeakPolicy,
-    QuicFallbackPolicy,
+    same_program, AutoBypassReason, DnsAndLeakConfig, DnsResolutionMode, FakeIpPool,
+    Ipv6LeakPolicy, QuicFallbackPolicy,
 };
 pub use exchange::{
     export_config_string, export_config_to_dir, export_profile_string, import_config_from_str,

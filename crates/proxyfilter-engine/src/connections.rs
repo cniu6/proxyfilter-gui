@@ -56,13 +56,61 @@ pub fn list_system_connections() -> anyhow::Result<ConnectionTable> {
     {
         windows_table::list()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        Ok(linux_list(std::path::Path::new("/proc")))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         Err(unavailable())
     }
 }
 
-#[cfg(not(windows))]
+/// Linux rows from procfs. Sockets of processes this user cannot inspect keep
+/// PID 0 and an empty name, exactly like an unresolvable Windows owner.
+#[cfg(target_os = "linux")]
+fn linux_list(root: &std::path::Path) -> ConnectionTable {
+    use crate::process::linux_procfs;
+    let mut rows = linux_procfs::tcp_rows(root);
+    rows.extend(linux_procfs::udp_rows(root));
+    let owners = linux_procfs::inode_owners(root, None, None);
+    let mut names: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
+    let items = rows
+        .into_iter()
+        .map(|row| {
+            let state = row.socket_state();
+            let pid = owners.get(&row.inode).copied().unwrap_or(0);
+            let process = if pid == 0 {
+                String::new()
+            } else {
+                names
+                    .entry(pid)
+                    .or_insert_with(|| {
+                        linux_procfs::process(root, pid)
+                            .map(|p| p.name)
+                            .unwrap_or_default()
+                    })
+                    .clone()
+            };
+            let remote = match (row.protocol, state) {
+                (TransportProtocol::Tcp, Some(SocketState::Listen))
+                | (TransportProtocol::Udp, _) => None,
+                _ => Some(row.remote),
+            };
+            SystemConnection {
+                protocol: row.protocol,
+                local: row.local,
+                remote,
+                state,
+                pid,
+                process,
+            }
+        })
+        .collect();
+    finish(items)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn unavailable() -> anyhow::Error {
     std::io::Error::new(
         std::io::ErrorKind::Unsupported,
