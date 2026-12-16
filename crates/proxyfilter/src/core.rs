@@ -3,6 +3,8 @@
 pub(crate) mod cli;
 mod commands;
 mod exit;
+#[cfg(feature = "desktop")]
+mod exit_ip;
 mod lifecycle;
 mod notices;
 mod policy;
@@ -17,6 +19,8 @@ use crate::{journal::Journal, problem::Problem};
 use anyhow::{Context, Result};
 use commands::Commands;
 pub use commands::{AppCommand, CommandState};
+#[cfg(feature = "desktop")]
+pub(crate) use exit_ip::ExitCheck;
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use policy::LiveRules;
 use preferences::LocalSettings;
@@ -71,6 +75,8 @@ struct Lifecycle {
     /// because the committed config is already live and correct.
     profile_sync_error: RwLock<Option<Problem>>,
     probes: Arc<Probes>,
+    #[cfg(feature = "desktop")]
+    exit_ip: Arc<exit_ip::ExitIp>,
     #[cfg(test)]
     before_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
@@ -249,6 +255,8 @@ impl UnifiedCore {
             profiles: Arc::new(ProfileLibrary::new(&data_dir)),
             profile_sync_error: RwLock::new(None),
             probes: Arc::new(Probes::default()),
+            #[cfg(feature = "desktop")]
+            exit_ip: Arc::default(),
             #[cfg(test)]
             before_save: Mutex::new(None),
         });
