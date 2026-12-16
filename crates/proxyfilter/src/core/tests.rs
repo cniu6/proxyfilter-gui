@@ -33,16 +33,20 @@ fn profile(addr: SocketAddr) -> TempDir {
 }
 
 fn fixture() -> (TempDir, Arc<UnifiedCore>, SocketAddr) {
-    let addr = free_addr();
-    let dir = profile(addr);
-    let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
-    assert_eq!(
-        core.engine_status(),
-        EngineStatus::Running,
-        "{:?}",
-        core.diagnostic()
-    );
-    (dir, core, addr)
+    // Binding an ephemeral port requires releasing the reservation first.
+    // Another parallel test can win that gap, especially on Windows CI, so
+    // retry independent candidates rather than synchronizing the whole suite.
+    let mut diagnostic = None;
+    for _ in 0..16 {
+        let addr = free_addr();
+        let dir = profile(addr);
+        let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
+        if core.engine_status() == EngineStatus::Running {
+            return (dir, core, addr);
+        }
+        diagnostic = core.diagnostic();
+    }
+    panic!("fixture listener did not start after 16 attempts: {diagnostic:?}");
 }
 
 #[test]
