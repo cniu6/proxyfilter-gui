@@ -23,7 +23,11 @@ impl Session {
         process: ClientProcess,
         request: Request,
     ) -> Result<()> {
-        let Request { command, target } = request;
+        let Request {
+            command,
+            target,
+            initial_payload,
+        } = request;
         let dst_ip = target.host.parse::<IpAddr>().ok();
         let query = FlowQuery {
             process_name: &process.name,
@@ -151,7 +155,7 @@ impl Session {
             .unwrap_or_else(|err| Err(err.into()));
         // Long-lived tunnels must not retain retired rule tables.
         drop(self.rules);
-        let upstream = match result {
+        let mut upstream = match result {
             Ok(stream) => stream,
             Err(error) => {
                 let proc_name = if process.name.is_empty() {
@@ -194,6 +198,22 @@ impl Session {
         command
             .reply(client.get_mut(), Reply::Connected(bound))
             .await?;
+        if !initial_payload.is_empty() {
+            if let Err(err) = upstream.get_mut().write_all(&initial_payload).await {
+                flow.fail();
+                self.telemetry.mem_logs().push(
+                    MemLogLevel::Error,
+                    MemLogCategory::Error,
+                    proc_log_name,
+                    format!(
+                        "TCP initial HTTP payload write failed -> {}:{}: {err}",
+                        target.host, target.port
+                    ),
+                );
+                return Err(err.into());
+            }
+            flow.add_bytes(initial_payload.len() as u64, 0);
+        }
         let check_dns = target.port == 53
             && (self.protection.loop_detection.infinite_dns_loop_detection
                 || (node.is_some() && self.protection.block_non_a_aaaa_dns_over_proxy));

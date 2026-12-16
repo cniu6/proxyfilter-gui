@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Command {
     HttpConnect,
+    HttpPlain,
     SocksConnect,
     UdpAssociate,
 }
@@ -49,6 +50,7 @@ impl Endpoint {
 pub(super) struct Request {
     pub command: Command,
     pub target: Endpoint,
+    pub initial_payload: Vec<u8>,
 }
 
 pub(super) async fn negotiate(stream: &mut BufReader<TcpStream>) -> Result<Request> {
@@ -87,6 +89,19 @@ impl Command {
             };
             stream
                 .write_all(format!("HTTP/1.1 {status}\r\n\r\n").as_bytes())
+                .await?;
+            return Ok(());
+        }
+        if self == Command::HttpPlain {
+            // Plain HTTP proxy requests forward the origin server's response directly.
+            let status = match reply {
+                Reply::Connected(_) => return Ok(()),
+                Reply::Denied => "403 Forbidden",
+                Reply::Unavailable => "502 Bad Gateway",
+                Reply::Timeout => "504 Gateway Timeout",
+            };
+            stream
+                .write_all(format!("HTTP/1.1 {status}\r\nConnection: close\r\n\r\n").as_bytes())
                 .await?;
             return Ok(());
         }

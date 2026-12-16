@@ -41,6 +41,70 @@ async fn split_http_request_includes_bracketed_ipv6_and_preserves_binary_payload
 }
 
 #[tokio::test]
+async fn plain_http_proxy_rewrites_to_origin_form_strips_proxy_headers_and_preserves_body() {
+    timeout(LIMIT, async {
+        let (mut wire, mut receiver) = pair().await;
+        let send = async {
+            wire.write_all(
+                b"POST http://[::1]:8080/api/items?k=1#frag HTTP/1.1\r\n\
+                  Host: [::1]:8080\r\n\
+                  Proxy-Connection: keep-alive\r\n\
+                  Proxy-Authorization: Basic secret\r\n\
+                  Content-Length: 4\r\n\r\nbody",
+            )
+            .await
+            .unwrap();
+        };
+        let (_, request) = tokio::join!(send, negotiate(&mut receiver));
+        let request = request.unwrap();
+        assert_eq!(request.command, Command::HttpPlain);
+        assert_eq!(request.target.host, "::1");
+        assert_eq!(request.target.port, 8080);
+        let rewritten = String::from_utf8(request.initial_payload).unwrap();
+        assert!(rewritten.starts_with("POST /api/items?k=1 HTTP/1.1\r\n"));
+        assert!(rewritten.contains("Host: [::1]:8080\r\n"));
+        assert!(rewritten.contains("Content-Length: 4\r\n"));
+        assert!(rewritten.contains("Connection: close\r\n\r\n"));
+        assert!(!rewritten.contains("Proxy-Connection"));
+        assert!(!rewritten.contains("Proxy-Authorization"));
+        let mut body = [0u8; 4];
+        receiver.read_exact(&mut body).await.unwrap();
+        assert_eq!(&body, b"body");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn plain_http_proxy_defaults_port_80_and_rejects_relative_or_userinfo_uri() {
+    timeout(LIMIT, async {
+        let (mut wire, mut receiver) = pair().await;
+        wire.write_all(b"GET http://example.com HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+        let req = negotiate(&mut receiver).await.unwrap();
+        assert_eq!(req.command, Command::HttpPlain);
+        assert_eq!(req.target.host, "example.com");
+        assert_eq!(req.target.port, 80);
+        let head = String::from_utf8(req.initial_payload).unwrap();
+        assert!(head.starts_with("GET / HTTP/1.1\r\n"));
+        assert!(head.contains("Host: example.com\r\n"));
+
+        for bad in [
+            "GET /relative HTTP/1.1\r\nHost: example.com\r\n\r\n",
+            "GET http://user@example.com/ HTTP/1.1\r\n\r\n",
+            "GET https://example.com/ HTTP/1.1\r\n\r\n",
+        ] {
+            let (mut w, mut r) = pair().await;
+            w.write_all(bad.as_bytes()).await.unwrap();
+            assert!(http::request(&mut r).await.is_err(), "should reject {bad}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn reject_bad_connect_authority_malformed_headers_and_header_flood() {
     timeout(LIMIT, async {
         for target in [
