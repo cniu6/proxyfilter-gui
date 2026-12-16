@@ -5,7 +5,7 @@ use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented;
-use crate::ui::widgets::sparkline::sparkline;
+use crate::ui::widgets::sparkline::{dual_sparkline, window_60s, WINDOW_SECS};
 use crate::ui::{assets, components::hint, palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::cubic_bezier;
@@ -63,6 +63,7 @@ impl ProxyFilterApp {
         } else {
             None
         };
+        let traffic_footer = self.traffic_footer(cx);
         let theme = cx.theme();
 
         let groups = GROUPS.iter().map(|&(name, tabs)| {
@@ -129,7 +130,7 @@ impl ProxyFilterApp {
                     .id("navigation")
                     .children(groups),
             )
-            .child(self.traffic_footer(cx))
+            .child(traffic_footer)
             .child(
                 h_flex()
                     .w_full()
@@ -216,75 +217,166 @@ impl ProxyFilterApp {
 
     /// Compact live traffic card above the footer: soft sparkline box,
     /// side-by-side up/down rates, and centered session total below.
-    fn traffic_footer(&self, cx: &Context<Self>) -> Div {
+    /// Compact 60-second smooth dual-line traffic chart (amber upload + sky-blue download)
+    /// with interactive hover scrubbing and aligned numeric readouts.
+    fn traffic_footer(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let mc = palette::metric_colors(cx);
+        let dark = theme.is_dark();
         let snap = &self.snapshot;
-        let series: Vec<f64> = snap
-            .history
-            .iter()
-            .map(|p| (p.up_kbps + p.down_kbps).max(0.0))
-            .collect();
-        let total = format_bytes(snap.total_up_bytes + snap.total_down_bytes);
 
-        let rate = |icon: IconName, color: Hsla, formatted: String| {
-            h_flex()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .text_size(tokens::CAPTION)
-                .font_medium()
-                .text_color(theme.foreground)
-                .child(Icon::new(icon).with_size(px(11.)).text_color(color))
-                .child(formatted)
+        let up_raw: Vec<f64> = snap.history.iter().map(|p| p.up_kbps).collect();
+        let down_raw: Vec<f64> = snap.history.iter().map(|p| p.down_kbps).collect();
+        let up_win = window_60s(&up_raw);
+        let down_win = window_60s(&down_raw);
+
+        let up_color = if dark {
+            hsla(35. / 360., 0.90, 0.56, 1.0)
+        } else {
+            hsla(31. / 360., 0.88, 0.44, 1.0)
         };
+        let down_color = if dark {
+            hsla(204. / 360., 0.94, 0.58, 1.0)
+        } else {
+            hsla(208. / 360., 0.88, 0.45, 1.0)
+        };
+        let guide_color = theme.border.opacity(if dark { 0.48 } else { 0.65 });
+
+        let hovered = self.sparkline_hover.filter(|&s| s < WINDOW_SECS);
+        let (display_up_bps, display_down_bps) = match hovered {
+            Some(slot) => (
+                (up_win[slot] * 1024.0).round().max(0.0) as u64,
+                (down_win[slot] * 1024.0).round().max(0.0) as u64,
+            ),
+            None => (snap.current_up_bps, snap.current_down_bps),
+        };
+
+        let split_val = |s: String| -> (String, String) {
+            match s.split_once(' ') {
+                Some((v, u)) => (v.to_string(), u.to_string()),
+                None => (s, String::new()),
+            }
+        };
+        let (up_num, up_unit) = split_val(format_bps(display_up_bps));
+        let (down_num, down_unit) = split_val(format_bps(display_down_bps));
+        let (bot_icon, bot_num, bot_unit, bot_color) = match hovered {
+            Some(slot) => {
+                let ago = WINDOW_SECS - 1 - slot;
+                let label = if ago == 0 {
+                    "0s".to_string()
+                } else {
+                    format!("-{ago}s")
+                };
+                (IconName::Info, label, "60s".to_string(), theme.primary)
+            }
+            None => {
+                let (n, u) = split_val(format_bytes(snap.total_up_bytes + snap.total_down_bytes));
+                (IconName::Globe, n, u, theme.foreground)
+            }
+        };
+
+        let row = |icon: IconName, icon_color: Hsla, num: String, num_color: Hsla, unit: String| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .px_1()
+                .child(Icon::new(icon).with_size(px(12.)).text_color(icon_color))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_right()
+                        .pr_2()
+                        .text_size(tokens::CAPTION)
+                        .font_medium()
+                        .text_color(num_color)
+                        .child(num),
+                )
+                .child(
+                    div()
+                        .w(px(36.))
+                        .text_right()
+                        .text_size(px(10.5))
+                        .text_color(theme.muted_foreground)
+                        .child(unit),
+                )
+        };
+
+        let chart_bounds = self.sparkline_bounds.clone();
+        let chart_hover_bounds = self.sparkline_bounds.clone();
+        let chart = div()
+            .id("sidebar-sparkline-60s")
+            .w_full()
+            .cursor_crosshair()
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                let b = chart_hover_bounds.get();
+                let w = f32::from(b.size.width);
+                if w <= 4.0 {
+                    return;
+                }
+                let rel = ((f32::from(ev.position.x - b.left()) - 2.0) / (w - 4.0)).clamp(0.0, 1.0);
+                let slot = (rel * (WINDOW_SECS - 1) as f32).round() as usize;
+                let slot = slot.min(WINDOW_SECS - 1);
+                if this.sparkline_hover != Some(slot) {
+                    this.sparkline_hover = Some(slot);
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered && this.sparkline_hover.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .child(dual_sparkline(
+                up_win,
+                down_win,
+                up_color,
+                down_color,
+                guide_color,
+                hovered,
+                chart_bounds,
+                px(44.),
+            ));
 
         v_flex()
             .w_full()
             .flex_shrink_0()
             .px_2p5()
             .pb_0p5()
-            .gap_1p5()
-            .child(
-                div()
-                    .w_full()
-                    .rounded(tokens::ROW_RADIUS)
-                    .bg(theme.primary.opacity(0.06))
-                    .overflow_hidden()
-                    .child(sparkline(series, theme.primary, px(28.), cx)),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_around()
-                    .gap_1()
-                    .child(rate(
-                        IconName::ArrowUp,
-                        mc.up,
-                        format_bps(snap.current_up_bps),
-                    ))
-                    .child(rate(
-                        IconName::ArrowDown,
-                        mc.down,
-                        format_bps(snap.current_down_bps),
-                    )),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .gap_1()
-                    .text_size(tokens::CAPTION)
-                    .text_color(theme.muted_foreground)
-                    .child(
-                        Icon::new(IconName::Globe)
-                            .with_size(px(11.))
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(total),
-            )
+            .gap_1()
+            .child(chart)
+            .child(row(
+                IconName::ArrowUp,
+                up_color,
+                up_num,
+                if display_up_bps > 0 || hovered.is_some() {
+                    up_color
+                } else {
+                    theme.foreground
+                },
+                up_unit,
+            ))
+            .child(row(
+                IconName::ArrowDown,
+                down_color,
+                down_num,
+                if display_down_bps > 0 || hovered.is_some() {
+                    down_color
+                } else {
+                    theme.foreground
+                },
+                down_unit,
+            ))
+            .child(row(
+                bot_icon,
+                if hovered.is_some() {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+                bot_num,
+                bot_color,
+                bot_unit,
+            ))
     }
 
     fn settings_footer_button(&self, cx: &Context<Self>) -> Div {

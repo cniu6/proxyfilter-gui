@@ -1,0 +1,150 @@
+<div align="center">
+
+<img src="crates/proxyfilter/resources/icons/logo-128.png" width="80" height="80" alt="ProxyFilterGUI Logo" />
+
+# ProxyFilterGUI
+
+**A lightweight, modern, native-Rust cross-platform desktop proxy router and transparent per-app traffic splitter**
+
+*Built with GPUI Kit & Tokio.*
+
+<p>
+  <a href="README.md"><img src="https://flagcdn.com/w20/cn.png" alt="CN" /> 简体中文</a> ·
+  <a href="README.en.md"><img src="https://flagcdn.com/w20/us.png" alt="US" /> <b>English</b></a> ·
+  <a href="README.zh-TW.md"><img src="https://flagcdn.com/w20/tw.png" alt="TW" /> 繁體中文</a> ·
+  <a href="README.ja.md"><img src="https://flagcdn.com/w20/jp.png" alt="JP" /> 日本語</a>
+</p>
+
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
+[![UI](https://img.shields.io/badge/UI-GPUI%20Kit%200.8-6f42c1)](https://gpui-kit.com/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](https://github.com/cniu6/proxyfilter-gui)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+
+[Screenshots](#screenshots) · [Features](#features) · [Engine Matrix](#engine-matrix) · [Download & Packaging](#download--packaging) · [Build from Source](#build-from-source)
+
+</div>
+
+---
+
+## Introduction
+
+**ProxyFilterGUI** bundles a desktop GUI and an async network routing core into a single native executable — no Electron, no WebView2 (the Windows release binary is only about **15.2 MiB**, with very low idle memory). It follows a restrained and transparent philosophy:
+
+- **No local listening port by default**, and it never silently changes system proxy, DNS, routes or startup items;
+- **A built-in, undeletable "Default fallback rule" (action: Direct)** that can be toggled and reordered, so unmatched traffic never goes offline unexpectedly;
+- **Zero telemetry** — hit logs and the 10 MiB diagnostic log live in memory only; credentials, domain lists and raw payloads are never written to disk.
+
+---
+
+## Screenshots
+
+### Windows (real window, live sample traffic)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overview-dark.png" alt="Overview (dark)" /><br />
+      <sub><b>Overview · Dark</b> — live rates, dual-line chart, per-app / per-node totals, routing topology</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overview-light.png" alt="Overview (light)" /><br />
+      <sub><b>Overview · Light</b> — adaptive day theme and sidebar mini traffic chart</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/connections-dark.png" alt="Connections" /><br />
+      <sub><b>Connections</b> — compact table with process, target, matched rule, route and bytes</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/rules-dark.png" alt="Routing rules" /><br />
+      <sub><b>Routing rules</b> — whole-row drag reordering, undeletable default rule, hit bars</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/proxies-dark.png" alt="Proxies and groups" /><br />
+      <sub><b>Proxies &amp; groups</b> — HTTP CONNECT / SOCKS5, auto-select, failover, load balance</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/engines-dark.png" alt="Engines" /><br />
+      <sub><b>Engines</b> — <code>wintun.dll</code> / <code>WinDivert</code> readiness, port status, takeover layers</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/protection-dark.png" alt="Protection" /><br />
+      <sub><b>Advanced protection</b> — loop / DNS-loop guard, proxy-core bypass, UDP/QUIC policy</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings-dark.png" alt="Settings" /><br />
+      <sub><b>Settings</b> — tri-state theme with ripple, Mica backdrop, languages, in-memory log</sub>
+    </td>
+  </tr>
+</table>
+
+> **macOS / Linux screenshots: coming soon.** Real-device captures are pending; earlier cross-platform acceptance notes live in [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md).
+
+---
+
+## Features
+
+- **Native desktop on three platforms**
+  - **Windows 11/10**: Fluent backdrop (`Auto` / `Mica` / `Mica Alt` / `Acrylic` / solid), system accent sync, UAC elevation with re-verification, background service (`ProxyFilterService`).
+  - **macOS**: native traffic-light drag titlebar, auto-activation, light/dark tray icon, loopback process attribution.
+  - **Linux**: StatusNotifier tray, single-instance socket wake-up, XDG data dirs, X11 HiDPI scaling.
+- **Tri-state theme & fluid motion**: `Auto` (follows system) / `Light` / `Dark`, circular ripple switch, sliding nav indicator and page transitions (can be disabled).
+- **Four languages + external JSON packs**: Simplified Chinese / Traditional Chinese / English / Japanese, first launch follows the system language, external JSON packs are hot-loaded with English fallback; startup failures show a bilingual diagnostic window with the exact failing field.
+- **Dense tables & rule engine**: virtual lists, native `.exe` icons, whole-row drag priority, one-shot process snapshots, profile manager with **TOML / JSON / Clash YAML / Proxifier PPX** import & export.
+
+---
+
+## Engine Matrix
+
+All transparent modes are **injection-free** (no DLL injection, no Winsock LSP):
+
+| Engine | Platform | Requirements | Notes |
+| :--- | :--- | :--- | :--- |
+| **TUN adapter** (`smoltcp`) | Win / Linux / macOS | admin / root; Win needs signed `wintun.dll` | Recommended: dual-stack TCP/UDP for all apps, built-in upstream bypass |
+| **WinDivert intercept** | Windows | admin + `WinDivert.dll` / `WinDivert64.sys` | ProxyBridge-style lock-free port bitmap + NAT relay |
+| **WFP callout redirect** | Windows | admin + signed driver | Kernel redirect to loopback with process attribution |
+| **nftables per-app redirect** | Linux | root + `nft` + cgroup v2 | Own `inet proxyfilter` table, auto-cleaned on stop |
+| **eBPF connect hooks** | Linux | root + cgroup v2 + kernel 5.14+ | Rewrites destinations in-kernel, no firewall changes |
+| **Network Extension** | macOS | signed app bundle | Apple-supported per-app transparent proxy, no root |
+| **pf redirect** | macOS | root | Dedicated pf anchor + `DIOCNATLOOK` |
+| **Windows WFP firewall** | Windows | admin (no extra driver) | Per-app / CIDR / port block and leak guard, auto-cleanup on exit |
+| **Pinned NIC egress** | Win / Linux / macOS | admin / root | Zero-port NIC pinning, fallback-to-direct or block when the NIC disappears |
+| **Mixed local port + system proxy** | all | **no admin** | Loopback `HTTP` / `CONNECT` / `SOCKS5 TCP+UDP`, one-click system proxy restored on stop |
+
+---
+
+## Download & Packaging
+
+- **Run directly**: `target/release/proxyfilter.exe` (size-optimised: `opt-level = "s"`, `lto = "fat"`, `strip`, `panic = "abort"`; drivers in `drivers/amd64/`).
+- **Portable zip**: `dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip` (executable + `drivers/amd64/*`).
+
+| Option | Command | Output |
+| :--- | :--- | :--- |
+| **A. Portable release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `proxyfilter.exe` + portable zip |
+| **B. NSIS installer** | `powershell -File installer/build.ps1` (needs NSIS 3) | `dist/ProxyFilterGUI-Setup-0.1.0.exe` |
+| **C. GitHub Actions** | [.github/workflows/ci.yml](.github/workflows/ci.yml) (manual `workflow_dispatch` only) | `proxyfilter-windows-x64-release` artifact |
+
+CLI flags: `--data-dir <PATH>` (isolated data dir), `--minimized`, `--headless`, `--run-for <SECONDS>`. Default data dir: `%LOCALAPPDATA%\ProxyFilterGUI` (Linux `$XDG_DATA_HOME/ProxyFilterGUI`, macOS `~/Library/Application Support/ProxyFilterGUI`).
+
+---
+
+## Build from Source
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --offline --locked --workspace --no-default-features -- -D warnings
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+cargo test --offline --locked --workspace --all-targets
+cargo build --offline --locked --release -p proxyfilter
+```
+
+Docs: [Index](docs/INDEX.md) · [Architecture](docs/ARCHITECTURE.md) · [Engines & routing](docs/ENGINES_AND_ROUTING.md) · [UI design system](docs/UI_DESIGN_SYSTEM.md) · [Localization & diagnostics](docs/LOCALIZATION_AND_DIAGNOSTICS.md) · [Testing](docs/TESTING.md)
+
+## License
+
+Released under the [MIT](LICENSE) license.

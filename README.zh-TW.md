@@ -1,0 +1,146 @@
+<div align="center">
+
+<img src="crates/proxyfilter/resources/icons/logo-128.png" width="80" height="80" alt="ProxyFilterGUI Logo" />
+
+# ProxyFilterGUI
+
+**輕量、現代、原生 Rust 打造的跨平台代理分流與透明接管桌面用戶端**
+
+*以 GPUI Kit 與 Tokio 構建。*
+
+<p>
+  <a href="README.md"><img src="https://flagcdn.com/w20/cn.png" alt="CN" /> 简体中文</a> ·
+  <a href="README.en.md"><img src="https://flagcdn.com/w20/us.png" alt="US" /> English</a> ·
+  <a href="README.zh-TW.md"><img src="https://flagcdn.com/w20/tw.png" alt="TW" /> <b>繁體中文</b></a> ·
+  <a href="README.ja.md"><img src="https://flagcdn.com/w20/jp.png" alt="JP" /> 日本語</a>
+</p>
+
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
+[![UI](https://img.shields.io/badge/UI-GPUI%20Kit%200.8-6f42c1)](https://gpui-kit.com/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](https://github.com/cniu6/proxyfilter-gui)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+
+[介面預覽](#介面預覽) · [核心特性](#核心特性) · [引擎矩陣](#引擎能力矩陣) · [下載與打包](#下載與打包) · [從原始碼建置](#從原始碼建置)
+
+</div>
+
+---
+
+## 簡介
+
+**ProxyFilterGUI** 將桌面圖形介面與非同步網路分流核心整合於單一原生執行檔，無需 Electron 或 WebView2（Windows Release 僅約 **15.2 MiB**，閒置記憶體極低）。程式堅持克制與透明：
+
+- **預設不開啟本機監聽埠**，不擅自修改系統代理、DNS、路由表或開機啟動項；
+- **內建不可刪除的「預設保底規則」（動作：直連）**，可自由開關並調整優先順序，避免未命中流量意外斷網；
+- **純本機零遙測**，命中記錄與 10 MiB 診斷日誌僅存於記憶體，不將憑證、網域清單或原始通訊內容寫入磁碟。
+
+---
+
+## 介面預覽
+
+### Windows 實機截圖（含即時範例流量）
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overview-dark.png" alt="流量總覽（深色）" /><br />
+      <sub><b>深色 · 流量總覽</b>（即時速率、雙線曲線、應用/節點累計與分流拓撲）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overview-light.png" alt="流量總覽（淺色）" /><br />
+      <sub><b>淺色 · 流量總覽</b>（自適應日間主題與側邊欄迷你流量圖）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/connections-dark.png" alt="連線記錄" /><br />
+      <sub><b>連線記錄</b>（緊湊表格：程序、目標、命中規則、去向與流量）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/rules-dark.png" alt="分流規則" /><br />
+      <sub><b>分流規則</b>（整列拖曳排序、不可刪預設規則、命中計數）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/proxies-dark.png" alt="代理節點與代理組" /><br />
+      <sub><b>代理節點與代理組</b>（HTTP CONNECT / SOCKS5、自動選路、故障轉移、負載均衡）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/engines-dark.png" alt="代理分流引擎" /><br />
+      <sub><b>代理分流引擎</b>（<code>wintun.dll</code> / <code>WinDivert</code> 就緒檢測與接管層級）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/protection-dark.png" alt="進階防護" /><br />
+      <sub><b>進階防護</b>（連線/DNS 防環、代理核心自繞過、UDP/QUIC 策略）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings-dark.png" alt="設定" /><br />
+      <sub><b>設定</b>（三態主題漣漪切換、Mica 材質、多語言、純記憶體日誌）</sub>
+    </td>
+  </tr>
+</table>
+
+> **macOS / Linux 截圖：待補充。** 需於對應真機擷取；歷史跨平台驗收記錄見 [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md)。
+
+---
+
+## 核心特性
+
+- **原生三端桌面體驗**：Windows 11/10（Fluent 磨砂材質、系統強調色、UAC 提權二次驗證、背景服務）、macOS（原生紅黃綠標題列、選單列明暗托盤圖示）、Linux（StatusNotifier 托盤、單一實例喚醒、XDG 目錄、X11 HiDPI）。
+- **三態主題與流暢動效**：`Auto` / `Light` / `Dark`，圓形漣漪擴散切換、導覽滑塊與頁面轉場（可於設定關閉）。
+- **四語言與外部 JSON 語言包**：簡體中文 / 繁體中文 / English / 日本語，首次啟動依系統語言，外部語言包熱載入並以英文保底；啟動失敗時彈出雙語診斷視窗並標明具體出錯欄位。
+- **緊湊表格與規則引擎**：虛擬清單、原生 `.exe` 圖示、整列拖曳調整優先順序、一次性程序快照、設定檔管理支援 **TOML / JSON / Clash YAML / Proxifier PPX** 匯入匯出。
+
+---
+
+## 引擎能力矩陣
+
+所有透明接管模式均**不注入第三方程序**：
+
+| 引擎 | 平台 | 前置條件 | 說明 |
+| :--- | :--- | :--- | :--- |
+| **TUN 虛擬網卡** | Win / Linux / macOS | 管理員 / root；Win 需簽章 `wintun.dll` | 預設推薦：雙棧 TCP/UDP 全應用接管 |
+| **WinDivert 攔截** | Windows | 管理員 + `WinDivert` | 無鎖埠位圖 + NAT 中繼 |
+| **WFP Callout 重新導向** | Windows | 管理員 + 簽章驅動 | 核心層導向回環埠並帶程序歸屬 |
+| **nftables 按程式重新導向** | Linux | root + `nft` + cgroup v2 | 獨立表，停止後自動清理 |
+| **eBPF 連線鉤子** | Linux | root + cgroup v2 + 核心 5.14+ | 核心態改寫目的位址 |
+| **Network Extension** | macOS | 簽章應用 | 蘋果官方按應用透明代理，免 root |
+| **pf 防火牆重新導向** | macOS | root | 獨立 pf 錨點 |
+| **Windows WFP 防火牆** | Windows | 管理員（免驅動） | 按應用/CIDR/埠阻斷與防洩漏 |
+| **指定網卡出站** | 三端 | 管理員 / root | 零埠綁定網卡，網卡消失時可回退直連或阻斷 |
+| **Mixed 本機埠 + 系統代理** | 全平台 | **免管理員** | 回環 `HTTP` / `CONNECT` / `SOCKS5`，停止時自動還原系統代理 |
+
+---
+
+## 下載與打包
+
+- **直接執行**：`target/release/proxyfilter.exe`（體積最佳化，驅動位於 `drivers/amd64/`）。
+- **免安裝壓縮包**：`dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip`。
+
+| 方案 | 指令 | 產物 |
+| :--- | :--- | :--- |
+| **A. 免安裝 Release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `proxyfilter.exe` + 壓縮包 |
+| **B. NSIS 安裝程式** | `powershell -File installer/build.ps1`（需 NSIS 3） | `dist/ProxyFilterGUI-Setup-0.1.0.exe` |
+| **C. GitHub Actions** | [.github/workflows/ci.yml](.github/workflows/ci.yml)（僅手動觸發） | `proxyfilter-windows-x64-release` |
+
+命令列參數：`--data-dir <PATH>`、`--minimized`、`--headless`、`--run-for <SECONDS>`。預設資料目錄：`%LOCALAPPDATA%\ProxyFilterGUI`。
+
+---
+
+## 從原始碼建置
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+cargo test --offline --locked --workspace --all-targets
+cargo build --offline --locked --release -p proxyfilter
+```
+
+文件：[索引](docs/INDEX.md) · [架構](docs/ARCHITECTURE.md) · [引擎與分流](docs/ENGINES_AND_ROUTING.md) · [介面設計](docs/UI_DESIGN_SYSTEM.md) · [測試](docs/TESTING.md)
+
+## 授權
+
+本專案採用 [MIT](LICENSE) 授權。

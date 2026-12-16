@@ -2,6 +2,12 @@
 //! Display is for library diagnostics; desktop and CLI must use the presentation catalog.
 use thiserror::Error;
 
+/// Secret-safe structural diagnostic (field path, schema version, or sanitized parse reason)
+/// attached beneath an [`Issue`] so recovery UIs can tell the user exactly which field failed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{0}")]
+pub struct ConfigDiagnostic(pub String);
+
 /// A one-based position, never a user-supplied name, address, selector or path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum Position {

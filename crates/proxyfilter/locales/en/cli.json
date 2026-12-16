@@ -10,6 +10,7 @@
   "startup_title": "ProxyFilterGUI could not start",
   "startup_advice": "Check the data directory, profile and usage file. Close any other instance before retrying.",
   "startup_error_label": "Error Details",
+  "startup_detail_label": "Field & Diagnostic Detail",
   "startup_code_label": "Error Code",
   "startup_advice_label": "Suggested Actions",
   "startup_safety_note": "To protect your existing configuration and data, ProxyFilterGUI will not silently reset or overwrite original files.",

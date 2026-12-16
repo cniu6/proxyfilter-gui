@@ -1,0 +1,146 @@
+<div align="center">
+
+<img src="crates/proxyfilter/resources/icons/logo-128.png" width="80" height="80" alt="ProxyFilterGUI Logo" />
+
+# ProxyFilterGUI
+
+**軽量・モダン・ネイティブ Rust 製のクロスプラットフォーム プロキシ振り分け / 透過キャプチャ デスクトップクライアント**
+
+*GPUI Kit と Tokio で構築。*
+
+<p>
+  <a href="README.md"><img src="https://flagcdn.com/w20/cn.png" alt="CN" /> 简体中文</a> ·
+  <a href="README.en.md"><img src="https://flagcdn.com/w20/us.png" alt="US" /> English</a> ·
+  <a href="README.zh-TW.md"><img src="https://flagcdn.com/w20/tw.png" alt="TW" /> 繁體中文</a> ·
+  <a href="README.ja.md"><img src="https://flagcdn.com/w20/jp.png" alt="JP" /> <b>日本語</b></a>
+</p>
+
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
+[![UI](https://img.shields.io/badge/UI-GPUI%20Kit%200.8-6f42c1)](https://gpui-kit.com/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0078d4)](https://github.com/cniu6/proxyfilter-gui)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+
+[スクリーンショット](#スクリーンショット) · [主な機能](#主な機能) · [エンジン一覧](#エンジン一覧) · [ダウンロードとパッケージ](#ダウンロードとパッケージ) · [ソースからビルド](#ソースからビルド)
+
+</div>
+
+---
+
+## 概要
+
+**ProxyFilterGUI** は、デスクトップ GUI と非同期ネットワーク振り分けコアを単一のネイティブ実行ファイルに統合しています（Electron / WebView2 不要。Windows リリースは約 **15.2 MiB**、待機時メモリも極小）。控えめで透明性のある設計方針です。
+
+- **既定ではローカル待受ポートを開かず**、システムプロキシ・DNS・ルート・自動起動を勝手に変更しません。
+- **削除できない組み込み「既定フォールバックルール」（動作: 直接接続）** を搭載。オン/オフと優先順位の変更が可能で、未一致トラフィックが突然切断されることを防ぎます。
+- **テレメトリ完全ゼロ**。ヒットログと 10 MiB の診断ログはメモリ上のみで、資格情報・ドメイン一覧・生の通信内容をディスクに書き込みません。
+
+---
+
+## スクリーンショット
+
+### Windows（実機・サンプルトラフィック表示）
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overview-dark.png" alt="概要（ダーク）" /><br />
+      <sub><b>ダーク · 概要</b>（リアルタイム速度、2 本線グラフ、アプリ/ノード累計、振り分けトポロジー）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overview-light.png" alt="概要（ライト）" /><br />
+      <sub><b>ライト · 概要</b>（昼間テーマ対応とサイドバーのミニグラフ）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/connections-dark.png" alt="接続ログ" /><br />
+      <sub><b>接続ログ</b>（コンパクトな表: プロセス・宛先・一致ルール・経路・転送量）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/rules-dark.png" alt="振り分けルール" /><br />
+      <sub><b>振り分けルール</b>（行全体ドラッグで並べ替え、削除不可の既定ルール、ヒット数）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/proxies-dark.png" alt="プロキシとグループ" /><br />
+      <sub><b>プロキシ / グループ</b>（HTTP CONNECT・SOCKS5、自動選択、フェイルオーバー、負荷分散）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/engines-dark.png" alt="エンジン" /><br />
+      <sub><b>エンジン</b>（<code>wintun.dll</code> / <code>WinDivert</code> の準備状況とキャプチャ層）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/protection-dark.png" alt="高度な保護" /><br />
+      <sub><b>高度な保護</b>（接続/DNS ループ防止、プロキシコア自動除外、UDP/QUIC ポリシー）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings-dark.png" alt="設定" /><br />
+      <sub><b>設定</b>（3 状態テーマと波紋切替、Mica、多言語、メモリ内ログ）</sub>
+    </td>
+  </tr>
+</table>
+
+> **macOS / Linux のスクリーンショットは準備中です。** 実機での取得後に追加します。過去のクロスプラットフォーム検証は [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md) を参照してください。
+
+---
+
+## 主な機能
+
+- **3 プラットフォーム対応のネイティブ UI**：Windows 11/10（Fluent バックドロップ、システムアクセント同期、UAC 昇格と再検証、バックグラウンドサービス）、macOS（ネイティブのタイトルバー、ライト/ダーク対応トレイ）、Linux（StatusNotifier トレイ、単一インスタンス、XDG ディレクトリ、X11 HiDPI）。
+- **3 状態テーマと滑らかなアニメーション**：`Auto` / `Light` / `Dark`、円形の波紋切替、ナビのスライド表示、ページ遷移（設定でオフ可能）。
+- **4 言語 + 外部 JSON 言語パック**：簡体字中国語 / 繁体字中国語 / English / 日本語。初回起動時はシステム言語に追従し、外部パックはホットロード、欠落キーは英語にフォールバック。起動失敗時は失敗フィールドを明示した二言語の診断ウィンドウを表示します。
+- **高密度テーブルとルールエンジン**：仮想リスト、ネイティブ `.exe` アイコン、行全体ドラッグで優先度変更、プロセススナップショット、**TOML / JSON / Clash YAML / Proxifier PPX** のインポート/エクスポート。
+
+---
+
+## エンジン一覧
+
+すべての透過キャプチャは **インジェクション不要** です。
+
+| エンジン | 対応 OS | 要件 | 説明 |
+| :--- | :--- | :--- | :--- |
+| **TUN アダプタ** | Win / Linux / macOS | 管理者 / root、Win は署名済み `wintun.dll` | 推奨。全アプリの TCP/UDP をデュアルスタックで取り込み |
+| **WinDivert 傍受** | Windows | 管理者 + `WinDivert` | ロックフリーのポートビットマップ + NAT 中継 |
+| **WFP Callout リダイレクト** | Windows | 管理者 + 署名ドライバ | カーネルでループバックへ転送、プロセス情報付き |
+| **nftables アプリ別リダイレクト** | Linux | root + `nft` + cgroup v2 | 専用テーブル、停止時に自動削除 |
+| **eBPF 接続フック** | Linux | root + cgroup v2 + カーネル 5.14+ | カーネル内で宛先を書き換え |
+| **Network Extension** | macOS | 署名済みアプリ | Apple 公式のアプリ別透過プロキシ（root 不要） |
+| **pf リダイレクト** | macOS | root | 専用 pf アンカー |
+| **Windows WFP ファイアウォール** | Windows | 管理者（ドライバ不要） | アプリ/CIDR/ポート単位のブロックとリーク防止 |
+| **NIC 固定出口** | 3 OS | 管理者 / root | ポート不要で NIC を固定。NIC 消失時は直接接続へ切替またはブロック |
+| **Mixed ローカルポート + システムプロキシ** | 全 OS | **管理者不要** | ループバック `HTTP` / `CONNECT` / `SOCKS5`、停止時にシステムプロキシを復元 |
+
+---
+
+## ダウンロードとパッケージ
+
+- **そのまま実行**：`target/release/proxyfilter.exe`（サイズ最適化済み、ドライバは `drivers/amd64/`）。
+- **ポータブル ZIP**：`dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip`。
+
+| 方式 | コマンド | 成果物 |
+| :--- | :--- | :--- |
+| **A. ポータブル Release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `proxyfilter.exe` + ZIP |
+| **B. NSIS インストーラ** | `powershell -File installer/build.ps1`（NSIS 3 が必要） | `dist/ProxyFilterGUI-Setup-0.1.0.exe` |
+| **C. GitHub Actions** | [.github/workflows/ci.yml](.github/workflows/ci.yml)（手動実行のみ） | `proxyfilter-windows-x64-release` |
+
+コマンドライン：`--data-dir <PATH>`、`--minimized`、`--headless`、`--run-for <SECONDS>`。既定のデータ保存先は `%LOCALAPPDATA%\ProxyFilterGUI` です。
+
+---
+
+## ソースからビルド
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+cargo test --offline --locked --workspace --all-targets
+cargo build --offline --locked --release -p proxyfilter
+```
+
+ドキュメント：[索引](docs/INDEX.md) · [アーキテクチャ](docs/ARCHITECTURE.md) · [エンジンと振り分け](docs/ENGINES_AND_ROUTING.md) · [UI デザイン](docs/UI_DESIGN_SYSTEM.md) · [テスト](docs/TESTING.md)
+
+## ライセンス
+
+[MIT](LICENSE) ライセンスで公開しています。
