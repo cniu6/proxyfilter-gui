@@ -35,6 +35,9 @@ fn spawn_wake_listener(
             while !stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // A client that connects but never writes must not starve
+                        // later wake requests or block tray shutdown forever.
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
                         let mut byte = [0u8; 1];
                         let _ = stream.read(&mut byte);
                         if events.send(TrayEvent::Show).is_err() {
@@ -237,6 +240,41 @@ pub(crate) fn wake_existing(data_dir: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_silent_wake_client_does_not_block_later_wakes() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let tag = format!(
+            "test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let (events, rx) = mpsc::channel();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread = super::spawn_wake_listener(tag.clone(), events, stop.clone()).unwrap();
+        let silent = super::UnixStream::connect_addr(&super::wake_addr(&tag).unwrap()).unwrap();
+        super::wake_socket(&tag).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let woke = loop {
+            if rx.try_recv().is_ok() {
+                break true;
+            }
+            if Instant::now() > deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        drop(silent);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = super::wake_socket(&tag);
+        let _ = thread.join();
+        assert!(woke, "a silent client starved the wake listener");
+    }
+
     #[test]
     fn notifier_icon_is_argb_network_order() {
         let icons = super::ksni_icon(crate::tray::TrayStatus::Running);
