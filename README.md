@@ -144,24 +144,24 @@
 
 ## 下载与打包方案
 
-### 1. 本机可直接打开的可执行文件与便携包
+### 获取版本与更新
 
-编译及驱动拉取完成后，以下两个产物均可**直接运行**：
+**设置 → 关于** 首次打开时从 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) 检查正式版。尚未发布时会提示等待。连接失败可填入本次会话的 HTTP(S) 正向代理后重试。发现更新会显示版本和说明，确认下载后可查看进度或取消。安装前再次核对 SHA-256，安装版打开系统向导，便携版保留旧程序并在下次启动生效。参见[更新与无障碍说明](docs/UPDATES_AND_ACCESSIBILITY.md)。
 
-- **直接双击运行的主程序**：`target/release/proxyfilter.exe`（已启用 `opt-level = "s"`、`lto = "fat"`、`strip = true`、`panic = "abort"` 最小化体积优化，同级 `drivers/amd64/` 目录已预置官方 SHA-256 校验通过的 `wintun.dll`、`WinDivert.dll` 与 `WinDivert64.sys`）。
-- **单文件便携压缩包**：`dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip`（内含 `proxyfilter.exe` + `drivers/amd64/*`，解压至任意文件夹即可使用）。
+| 平台 | 构建入口 | 分发内容 |
+| --- | --- | --- |
+| Windows x64 便携版 | `powershell -File installer/build.ps1 -PortableOnly` | 单 EXE 与含指南、许可的 ZIP。默认内嵌经过校验的 Wintun 和 WinDivert，启用相应引擎时才释放所需文件 |
+| Windows x64 安装版 | `powershell -File installer/build.ps1`，需 NSIS 3 | 另生成每用户安装向导。普通 `cargo build` 和 `-SkipDrivers` 均不自动下载驱动 |
+| Linux / macOS | [本机打包步骤](docs/UNIX_PACKAGING.md) | x64、arm64 便携包和更新用原始程序，另可生成 Linux `.deb` 或 macOS `.pkg` |
+| GitHub Actions | [手动工作流](.github/workflows/ci.yml) 的 `build` | 检查通过后上传 Windows 制品，需另行创建正式 Release |
 
-### 2. 三种打包方案记录
+### 键盘、读屏与命令行
 
-| 打包方式 | 工具 / 脚本 | 产物输出 | 说明 |
-| :--- | :--- | :--- | :--- |
-| **方案 A：单文件便携 Release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `target/release/proxyfilter.exe` + `dist/ProxyFilterGUI-*-portable.zip` | 绿色免安装，自动下载并校验 `wintun.dll` 与 `WinDivert` 放到同级 `drivers/amd64/` |
-| **方案 B：Windows NSIS 安装包** | `powershell -File installer/build.ps1`（需安装 [NSIS 3](https://nsis.sourceforge.io/)：`winget install NSIS.NSIS`） | `dist/ProxyFilterGUI-Setup-0.1.0.exe` | 每用户静默/向导安装，内置程序、签名驱动、开始菜单快捷方式与卸载清理 |
-| **方案 C：GitHub Actions 云端打包** | [.github/workflows/ci.yml](.github/workflows/ci.yml)（仅 `workflow_dispatch` 手动触发） | Artifact: `proxyfilter-windows-x64-release` | 仅在手动选择 `build` 模式且全量跨平台测试通过后构建 Release 与 NSIS 安装包，普通 push 不消耗打包分钟数 |
+用 Tab 和 Shift+Tab 移动焦点，Enter 或空格激活。读屏器可以读取侧栏、分段选项、状态和下载进度。跨平台读屏验收范围见[实窗记录](docs/R12_WINDOW_ACCEPTANCE.md)。
 
-### 3. 命令行参数与数据目录
+自动化工具先运行 `proxyfilter --help`，再读取随包的 [agent-readme.md](agent-readme.md)。CLI 可直接调用，无需 MCP 服务。无窗口启动会立即运行所选引擎，空目录默认 TUN。指南提供仅回环的隔离样例。
 
-默认数据目录为 `%LOCALAPPDATA%\ProxyFilterGUI`（Linux 为 `$XDG_DATA_HOME/ProxyFilterGUI`，macOS 为 `~/Library/Application Support/ProxyFilterGUI`）：
+默认数据目录在 Windows 为 `%LOCALAPPDATA%\ProxyFilterGUI`，Linux 为 `$XDG_DATA_HOME/proxyfiltergui`（未设置则为 `~/.local/share/proxyfiltergui`），macOS 通常为 `~/ProxyFilterGUI`。
 
 | 参数 | 说明 |
 | :--- | :--- |

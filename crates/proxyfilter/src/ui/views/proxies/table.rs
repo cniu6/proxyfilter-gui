@@ -139,16 +139,19 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<Proxy
 fn row_el(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
     let id = row.id.clone();
     let kind = row.kind;
-    let mut line = dt::row(("proxy-row", hash(&row.id, kind)), false, false, cx).on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-            if event.click_count >= 2 {
-                open_editor(this, kind, &id, window, cx);
-            }
-        }),
-    );
+    let mut line = dt::row(("proxy-row", hash(&row.id, kind)), false, false, cx)
+        .role(Role::Group)
+        .aria_label(format!("{} · {}", row.name, row.type_label))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if event.click_count >= 2 {
+                    open_editor(this, kind, &id, window, cx);
+                }
+            }),
+        );
     for (field, col) in columns(app.compact) {
-        line = line.child(dt::cell(*col).child(cell(app, row, *field, cx)));
+        line = line.child(dt::cell(*col).child(cell(row, *field, cx)));
     }
     line
 }
@@ -183,12 +186,7 @@ fn open_editor(
     cx.notify();
 }
 
-fn cell(
-    app: &ProxyFilterApp,
-    row: &ProxyRow,
-    field: Field,
-    cx: &Context<ProxyFilterApp>,
-) -> AnyElement {
+fn cell(row: &ProxyRow, field: Field, cx: &Context<ProxyFilterApp>) -> AnyElement {
     let theme = cx.theme();
     match field {
         Field::Name => {
@@ -244,7 +242,7 @@ fn cell(
             .when(row.bytes == 0, |d| d.text_color(theme.muted_foreground))
             .child(format_bytes(row.bytes))
             .into_any_element(),
-        Field::Actions => actions(app, row, cx).into_any_element(),
+        Field::Actions => actions(row, cx).into_any_element(),
     }
 }
 
@@ -316,7 +314,7 @@ fn member_picker(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> impl IntoEleme
     )
 }
 
-fn actions(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
+fn actions(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
     let key = format!(
         "{}-{}",
         if row.kind == Kind::Group { "g" } else { "n" },
@@ -339,6 +337,7 @@ fn actions(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             dt::icon_action(format!("probe-{key}"), AssetIcon::Activity, probe_tip)
+                .accessibility_label(format!("{probe_tip} · {}", row.name))
                 .disabled(ids.is_empty())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     match this.core.probe_all_nodes(&ids) {
@@ -349,11 +348,11 @@ fn actions(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -
                 })),
         )
         .child(
-            dt::icon_action(format!("edit-{key}"), AssetIcon::SquarePen, common::edit()).on_click(
-                cx.listener(move |this, _, window, cx| {
+            dt::icon_action(format!("edit-{key}"), AssetIcon::SquarePen, common::edit())
+                .accessibility_label(format!("{} · {}", common::edit(), row.name))
+                .on_click(cx.listener(move |this, _, window, cx| {
                     open_editor(this, kind, &id, window, cx);
-                }),
-            ),
+                })),
         )
-        .child(deletion_icon(app, confirm, key, cx))
+        .child(deletion_icon(&row.name, confirm, key, cx))
 }

@@ -196,6 +196,15 @@ pub(super) fn check_json_key(full_key: &'static str, args: &[&str]) {
 }
 
 #[test]
+fn about_names_the_workspace_license_separately_from_bundled_components() {
+    for locale in Locale::ALL {
+        let summary = lookup_in(locale, "settings.about_license_summary");
+        assert!(summary.contains(env!("CARGO_PKG_LICENSE")));
+        assert!(!summary.contains("Apache-2.0"));
+    }
+}
+
+#[test]
 fn resolve_the_users_ui_language_not_a_country_code() {
     for tag in ["zh", "zh-CN", "zh-Hans", "zh_CHS", " zh_SG@variant "] {
         assert_eq!(Locale::resolve(Language::System, Some(tag)), Locale::Zh);

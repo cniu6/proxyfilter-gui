@@ -14,6 +14,8 @@
   "theme_light": "ライトテーマ",
   "theme_dark": "ダークテーマ",
   "current_page": "現在のページ: {name}",
+  "segment_selected": "{name}、選択中",
+  "segment_unselected": "{name}、未選択",
   "listener_tip": "リスナー設定: {address}",
   "available": "実装済み",
   "experimental": "実験的",
@@ -41,5 +43,11 @@
   "statusbar_mem": "メモリ {size}",
   "statusbar_eval": "判定 {time}",
   "statusbar_refresh": "1秒更新",
-  "engine_tip": "エンジン設定"
+  "engine_tip": "エンジン設定",
+  "open_language_settings": "言語設定を開く",
+  "open_about": "バージョン情報 {version} を開く",
+  "caption_minimize": "ウィンドウを最小化",
+  "caption_maximize": "ウィンドウを最大化または復元",
+  "caption_close": "ウィンドウを閉じる",
+  "navigation": "メインナビゲーション"
 }

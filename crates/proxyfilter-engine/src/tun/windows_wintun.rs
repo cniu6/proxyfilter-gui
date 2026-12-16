@@ -3,17 +3,14 @@
 //! and HVCI enabled.
 
 use super::device::{OutboundGuard, TunConfig, TunDevice};
-use crate::os_compat::{driver_arch_dir, locate_runtime_binary};
+use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use std::ffi::{c_void, OsStr};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
 use std::time::Duration;
-use windows::core::{GUID, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{
-    FreeLibrary, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
-};
+use windows::core::{GUID, PCSTR};
+use windows::Win32::Foundation::{ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE};
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
     DeleteIpForwardEntry2, GetBestRoute2, InitializeIpForwardEntry,
@@ -24,7 +21,7 @@ use windows::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, IN6_ADDR, IN6_ADDR_0, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_IN6,
     SOCKADDR_IN6_0, SOCKADDR_INET,
 };
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::System::Threading::WaitForSingleObject;
 
 const WINTUN_RING_CAPACITY: u32 = 0x0040_0000; // 4 MiB ring buffer
@@ -50,7 +47,7 @@ type WintunAllocateSendPacketFn =
 type WintunSendPacketFn = unsafe extern "system" fn(session: *mut c_void, packet: *const u8);
 
 struct WintunApi {
-    module: HMODULE,
+    _library: DriverLibrary,
     create_adapter: WintunCreateAdapterFn,
     close_adapter: WintunCloseAdapterFn,
     get_adapter_luid: WintunGetAdapterLuidFn,
@@ -65,16 +62,6 @@ struct WintunApi {
 
 unsafe impl Send for WintunApi {}
 unsafe impl Sync for WintunApi {}
-
-impl Drop for WintunApi {
-    fn drop(&mut self) {
-        if !self.module.is_invalid() {
-            unsafe {
-                let _ = FreeLibrary(self.module);
-            }
-        }
-    }
-}
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s)
@@ -94,18 +81,12 @@ unsafe fn load_sym<T>(module: HMODULE, name: &[u8]) -> Result<T> {
 }
 
 impl WintunApi {
-    fn load(dll_path: &Path) -> Result<Self> {
-        let wpath = wide(&dll_path.to_string_lossy());
-        let module = unsafe { LoadLibraryW(PCWSTR(wpath.as_ptr())) }.with_context(|| {
-            format!(
-                "加载 {} 失败（请确认架构与本机 {} 匹配）",
-                dll_path.display(),
-                driver_arch_dir()
-            )
-        })?;
+    fn load() -> Result<Self> {
+        let library = DriverLibrary::load("wintun.dll")?;
+        let module = library.module;
         unsafe {
             Ok(Self {
-                module,
+                _library: library,
                 create_adapter: load_sym(module, b"WintunCreateAdapter\0")?,
                 close_adapter: load_sym(module, b"WintunCloseAdapter\0")?,
                 get_adapter_luid: load_sym(module, b"WintunGetAdapterLUID\0")?,
@@ -329,13 +310,7 @@ unsafe impl Sync for WintunDevice {}
 
 impl WintunDevice {
     pub fn open(cfg: &TunConfig) -> Result<Self> {
-        let dll = locate_runtime_binary("wintun.dll", None).with_context(|| {
-            format!(
-                "未找到微软签名驱动 wintun.dll，请将其放置到程序目录或 drivers/{}/wintun.dll",
-                driver_arch_dir()
-            )
-        })?;
-        let api = WintunApi::load(&dll)?;
+        let api = WintunApi::load()?;
 
         let wname = wide(&cfg.name);
         let wtype = wide("ProxyFilterGUI");

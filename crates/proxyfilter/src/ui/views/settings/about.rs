@@ -38,6 +38,10 @@ const THIRD_PARTY: &[(&str, &str)] = &[
     ("image", "MIT/Apache-2.0"),
     ("smoltcp", "0BSD"),
     ("tracing", "MIT"),
+    ("reqwest", "MIT/Apache-2.0"),
+    ("sha2", "MIT/Apache-2.0"),
+    ("semver", "MIT/Apache-2.0"),
+    ("tempfile", "MIT/Apache-2.0"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +69,10 @@ fn sub_link(
     let fg = cx.theme().foreground;
     h_flex()
         .id(id)
+        .tab_index(0)
+        .role(Role::Link)
+        .aria_label(label)
+        .focus_visible(|s| s.border_1().border_color(cx.theme().primary))
         .items_center()
         .gap_1p5()
         .px_2()
@@ -93,6 +101,10 @@ fn quick_link_card(
     let muted_fg = cx.theme().muted_foreground;
     let top_row = h_flex()
         .id(id)
+        .tab_index(0)
+        .role(Role::Link)
+        .aria_label(title)
+        .focus_visible(|s| s.border_1().border_color(cx.theme().primary))
         .w_full()
         .items_center()
         .justify_between()
@@ -581,6 +593,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .max_w(px(900.))
         .gap_4()
         .child(hero)
+        .child(crate::ui::updates::panel(app, cx))
         .child(
             h_flex()
                 .w_full()

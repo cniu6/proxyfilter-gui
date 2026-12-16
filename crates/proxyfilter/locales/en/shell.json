@@ -14,6 +14,8 @@
   "theme_light": "Light theme",
   "theme_dark": "Dark theme",
   "current_page": "Current page: {name}",
+  "segment_selected": "{name}, selected",
+  "segment_unselected": "{name}, not selected",
   "listener_tip": "Listener settings: {address}",
   "available": "Implemented",
   "experimental": "Experimental",
@@ -41,5 +43,11 @@
   "statusbar_mem": "WS {size}",
   "statusbar_eval": "Eval {time}",
   "statusbar_refresh": "1s live",
-  "engine_tip": "Engine settings"
+  "engine_tip": "Engine settings",
+  "open_language_settings": "Open language settings",
+  "open_about": "Open About page (version {version})",
+  "caption_minimize": "Minimize window",
+  "caption_maximize": "Maximize or restore window",
+  "caption_close": "Close window",
+  "navigation": "Main navigation"
 }

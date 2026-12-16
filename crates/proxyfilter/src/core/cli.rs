@@ -216,6 +216,44 @@ mod tests {
     }
 
     #[test]
+    fn help_names_the_bundled_agent_guide_in_every_locale() {
+        use crate::i18n::{self, Locale};
+        use std::path::Path;
+
+        const GUIDE: &str = "agent-readme.md";
+        for locale in Locale::ALL {
+            let text = i18n::with_locale(locale, tr::help);
+            assert!(text.contains(GUIDE), "help in {locale:?} misses {GUIDE}");
+            assert!(
+                !text.contains("{guide}"),
+                "help in {locale:?} left a raw catalog placeholder"
+            );
+            for option in [
+                "--data-dir",
+                "--headless",
+                "--run-for",
+                "--service",
+                "--help",
+            ] {
+                assert!(text.contains(option), "help in {locale:?} misses {option}");
+            }
+        }
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent-readme.md");
+        assert!(bundled.is_file(), "repo-root agent guide is missing");
+    }
+
+    #[test]
+    fn help_never_advertises_unimplemented_switches() {
+        let text = tr::help();
+        for fabricated in ["--mcp", "--json", "--print-config", "--dry-run", "--tun"] {
+            assert!(
+                !text.contains(fabricated),
+                "help advertises an option that does not exist: {fabricated}"
+            );
+        }
+    }
+
+    #[test]
     fn invalid_args_never_start_with_defaults() {
         for args in [
             &["--data-dir"][..],

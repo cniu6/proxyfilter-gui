@@ -13,6 +13,8 @@ mod probes;
 mod profiles;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "desktop")]
+pub(crate) mod update;
 
 use crate::{journal::Journal, problem::Problem};
 use anyhow::{Context, Result};

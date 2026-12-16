@@ -269,6 +269,11 @@ macro_rules! embed_locale_sections {
                 "shell",
                 include_str!(concat!("../../locales/", $dir, "/shell.json")),
             ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "update",
+                include_str!(concat!("../../locales/", $dir, "/update.json")),
+            ),
         ]
     }};
 }
@@ -421,6 +426,8 @@ pub(crate) mod rules;
 pub(crate) mod settings;
 #[cfg(feature = "desktop")]
 pub(crate) mod shell;
+#[cfg(feature = "desktop")]
+pub(crate) mod update;
 
 #[cfg(test)]
 mod tests;

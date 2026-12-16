@@ -1,5 +1,4 @@
 {
-  "help": "ProxyFilterGUI\nproxyfilter [--data-dir ディレクトリ] [--minimized] [--headless [--run-for 秒数]] [--service]\n--data-dir ディレクトリ  プロファイル、使用量、設定、ログに独立したフォルダーを使用する\n--minimized              ウィンドウを最小化して起動する（サインイン時の自動起動用）\n--headless               ウィンドウなしで実行する（コンソールで Ctrl+C を押して停止）\n--run-for 秒数           ウィンドウなしで 1〜86400 秒実行し、使用量を保存して終了する\n--service                Windows サービスコントロールマネージャー配下で実行する\n-h, --help               リスナーを起動せずにこのヘルプを表示する",
   "duplicate_dir": "--data-dir を複数回指定することはできません。",
   "missing_dir": "--data-dir の後にディレクトリを指定してください。",
   "duplicate_duration": "--run-for を複数回指定することはできません。",
@@ -19,5 +18,6 @@
   "startup_copy_diag": "エラーコードをコピー",
   "startup_copied": "診断サマリーをコピーしました",
   "startup_close": "閉じる",
-  "window_error": "アプリケーションウィンドウを開けません。表示環境を確認して再試行してください。"
+  "window_error": "アプリケーションウィンドウを開けません。表示環境を確認して再試行してください。",
+  "help_text": "ProxyFilterGUI\nproxyfilter [--data-dir ディレクトリ] [--minimized] [--headless [--run-for 秒数]] [--service]\n--data-dir ディレクトリ  プロファイル、使用量、設定、ログに独立したフォルダーを使用する\n--minimized              ウィンドウを最小化して起動する（サインイン時の自動起動用）\n--headless               ウィンドウなしで実行する（コンソールで Ctrl+C を押して停止）\n--run-for 秒数           ウィンドウなしで 1〜86400 秒実行し、使用量を保存して終了する\n--service                Windows サービスコントロールマネージャー配下で実行する\n-h, --help               リスナーを起動せずにこのヘルプを表示する\nこのビルドに同梱された自動化ガイド：{guide}"
 }

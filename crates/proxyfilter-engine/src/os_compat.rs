@@ -27,6 +27,29 @@ pub struct HostEnvironment {
     pub linux_btf: bool,
 }
 
+impl HostEnvironment {
+    /// Whether a usable Wintun DLL is discoverable or embedded in this build.
+    ///
+    /// This is a readiness-only check: an embedded payload is described by the
+    /// compiled-in manifest and is not materialized on disk here.
+    pub fn has_wintun(&self) -> bool {
+        self.wintun_dll.is_some() || cfg!(proxyfilter_embedded_drivers)
+    }
+
+    /// Whether a same-source WinDivert DLL/kernel-driver pair is available.
+    ///
+    /// Both files must be discoverable on disk in the same directory or both
+    /// present in the compiled-in embedded manifest. This is readiness-only and
+    /// never creates files.
+    pub fn has_windivert(&self) -> bool {
+        let disk_pair = match (&self.windivert_dll, &self.windivert_sys) {
+            (Some(dll), Some(sys)) => dll.parent() == sys.parent(),
+            _ => false,
+        };
+        disk_pair || cfg!(proxyfilter_embedded_drivers)
+    }
+}
+
 /// Concrete runtime readiness for a given engine mode on this exact machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReadinessLevel {
@@ -218,7 +241,7 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                                 .to_owned(),
                         search_hint: Some(format!("drivers/{arch_dir}/wintun.dll")),
                     }
-                } else if env.wintun_dll.is_none() {
+                } else if !env.has_wintun() {
                     EngineReadiness {
                         mode,
                         level: ReadinessLevel::MissingDriver,
@@ -311,7 +334,7 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                     search_hint: Some(format!("drivers/{arch_dir}/WinDivert.dll")),
                 };
             }
-            if env.windivert_dll.is_none() || env.windivert_sys.is_none() {
+            if !env.has_windivert() {
                 return EngineReadiness {
                     mode,
                     level: ReadinessLevel::MissingDriver,
@@ -530,6 +553,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn driver_availability_requires_a_same_source_windivert_pair() {
+        let mut env = HostEnvironment {
+            os_family: "windows",
+            arch: "x86_64",
+            os_version: String::new(),
+            windows_build: None,
+            is_elevated: false,
+            secure_boot: None,
+            hvci_enabled: None,
+            test_signing: None,
+            wintun_dll: Some(PathBuf::from("app/drivers/wintun.dll")),
+            windivert_dll: Some(PathBuf::from("app/drivers/WinDivert.dll")),
+            windivert_sys: Some(PathBuf::from("app/drivers/WinDivert64.sys")),
+            linux_tun_device: false,
+            linux_btf: false,
+        };
+        assert!(env.has_wintun());
+        assert!(env.has_windivert());
+
+        env.windivert_sys = Some(PathBuf::from("other/WinDivert64.sys"));
+        #[cfg(not(proxyfilter_embedded_drivers))]
+        assert!(
+            !env.has_windivert(),
+            "different directories must not be paired"
+        );
+        #[cfg(proxyfilter_embedded_drivers)]
+        assert!(env.has_windivert(), "embedded pair remains available");
+
+        env.windivert_sys = None;
+        env.windivert_dll = None;
+        #[cfg(not(proxyfilter_embedded_drivers))]
+        assert!(!env.has_windivert());
+        #[cfg(proxyfilter_embedded_drivers)]
+        assert!(env.has_windivert(), "embedded pair remains available");
+
+        env.wintun_dll = None;
+        #[cfg(not(proxyfilter_embedded_drivers))]
+        assert!(!env.has_wintun());
+        #[cfg(proxyfilter_embedded_drivers)]
+        assert!(env.has_wintun(), "embedded wintun remains available");
+    }
+
+    #[test]
     fn windows_marketing_versions_map_accurately_across_generations() {
         assert_eq!(format_windows_version(6, 1, 7601), "Windows 7 (Build 7601)");
         assert_eq!(
@@ -598,5 +664,50 @@ mod tests {
             assess_engine(EngineMode::MixedInbound, &win11_x64_std).level,
             ReadinessLevel::Ready
         );
+    }
+
+    /// In an embed-enabled Windows x64 build, readiness is based on compiled-in
+    /// bytes rather than files on disk. This test never materializes a driver.
+    #[cfg(windows)]
+    #[test]
+    fn embedded_payloads_satisfy_driver_readiness_without_files_on_disk() {
+        let env = HostEnvironment {
+            os_family: "windows",
+            arch: "x86_64",
+            os_version: String::new(),
+            windows_build: Some(26100),
+            is_elevated: true,
+            secure_boot: Some(false),
+            hvci_enabled: Some(false),
+            test_signing: Some(false),
+            wintun_dll: None,
+            windivert_dll: None,
+            windivert_sys: None,
+            linux_tun_device: false,
+            linux_btf: false,
+        };
+        #[cfg(proxyfilter_embedded_drivers)]
+        {
+            assert_eq!(
+                assess_engine(EngineMode::Tun, &env).level,
+                ReadinessLevel::Ready
+            );
+            // HVCI is disabled in this fixture so WinDivert is not policy-blocked.
+            assert_eq!(
+                assess_engine(EngineMode::WinDivert, &env).level,
+                ReadinessLevel::Ready
+            );
+        }
+        #[cfg(not(proxyfilter_embedded_drivers))]
+        {
+            assert_eq!(
+                assess_engine(EngineMode::Tun, &env).level,
+                ReadinessLevel::MissingDriver
+            );
+            assert_eq!(
+                assess_engine(EngineMode::WinDivert, &env).level,
+                ReadinessLevel::MissingDriver
+            );
+        }
     }
 }

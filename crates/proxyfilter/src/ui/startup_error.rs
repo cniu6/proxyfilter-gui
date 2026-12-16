@@ -553,6 +553,9 @@ impl Render for StartupErrorView {
 
         v_flex()
             .id("startup-error-root")
+            .role(Role::AlertDialog)
+            .aria_label(tr::startup_title())
+            .aria_description(format!("{} · {code}", self.failure.problem.text()))
             .size_full()
             .overflow_hidden()
             .font(typography::font())

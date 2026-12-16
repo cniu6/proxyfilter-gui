@@ -1,16 +1,12 @@
 //! Dynamic `WinDivert.dll` 2.2 FFI loader with exact 64-byte `WINDIVERT_ADDRESS`
 //! ABI layout, sibling `.sys` verification, and Win32 error code translation.
 
-use crate::os_compat::{driver_arch_dir, locate_runtime_binary};
-use anyhow::{bail, ensure, Context, Result};
-use std::ffi::{c_char, c_void, CString, OsStr};
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
-use windows::core::{PCSTR, PCWSTR};
-use windows::Win32::Foundation::{
-    FreeLibrary, GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE,
-};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use crate::embedded_drivers::DriverLibrary;
+use anyhow::{bail, Context, Result};
+use std::ffi::{c_char, c_void, CString};
+use windows::core::PCSTR;
+use windows::Win32::Foundation::{GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 
 pub const WINDIVERT_LAYER_NETWORK: u32 = 0;
 pub const WINDIVERT_SHUTDOWN_BOTH: u32 = 3;
@@ -93,7 +89,7 @@ type WinDivertHelperCalcChecksumsFn = unsafe extern "C" fn(
 ) -> i32;
 
 struct WinDivertApi {
-    module: HMODULE,
+    _library: DriverLibrary,
     open: WinDivertOpenFn,
     recv: WinDivertRecvFn,
     send: WinDivertSendFn,
@@ -106,23 +102,6 @@ struct WinDivertApi {
 unsafe impl Send for WinDivertApi {}
 unsafe impl Sync for WinDivertApi {}
 
-impl Drop for WinDivertApi {
-    fn drop(&mut self) {
-        if !self.module.is_invalid() {
-            unsafe {
-                let _ = FreeLibrary(self.module);
-            }
-        }
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
-
 unsafe fn load_sym<T>(module: HMODULE, name: &[u8]) -> Result<T> {
     let ptr = GetProcAddress(module, PCSTR(name.as_ptr())).with_context(|| {
         format!(
@@ -134,18 +113,12 @@ unsafe fn load_sym<T>(module: HMODULE, name: &[u8]) -> Result<T> {
 }
 
 impl WinDivertApi {
-    fn load(dll_path: &Path) -> Result<Self> {
-        let wpath = wide(&dll_path.to_string_lossy());
-        let module = unsafe { LoadLibraryW(PCWSTR(wpath.as_ptr())) }.with_context(|| {
-            format!(
-                "加载 {} 失败（请确认架构与本机 {} 一致）",
-                dll_path.display(),
-                driver_arch_dir()
-            )
-        })?;
+    fn load() -> Result<Self> {
+        let library = DriverLibrary::load("WinDivert.dll")?;
+        let module = library.module;
         unsafe {
             Ok(Self {
-                module,
+                _library: library,
                 open: load_sym(module, b"WinDivertOpen\0")?,
                 recv: load_sym(module, b"WinDivertRecv\0")?,
                 send: load_sym(module, b"WinDivertSend\0")?,
@@ -181,26 +154,8 @@ unsafe impl Sync for WinDivertHandle {}
 
 impl WinDivertHandle {
     pub fn open(filter: &str, priority: i16) -> Result<Self> {
-        let dll = locate_runtime_binary("WinDivert.dll", None).with_context(|| {
-            format!(
-                "未找到 WinDivert.dll，请将 WinDivert.dll 与 WinDivert64.sys 放入 drivers/{}/",
-                driver_arch_dir()
-            )
-        })?;
-        let sys_name = if cfg!(target_arch = "x86") {
-            "WinDivert32.sys"
-        } else {
-            "WinDivert64.sys"
-        };
-        let sibling_sys = dll.parent().map(|d| d.join(sys_name));
-        ensure!(
-            sibling_sys.as_ref().is_some_and(|p| p.is_file()),
-            "在 {} 同级目录未找到对应的内核驱动 {}",
-            dll.display(),
-            sys_name
-        );
+        let api = WinDivertApi::load()?;
 
-        let api = WinDivertApi::load(&dll)?;
         let c_filter = CString::new(filter).context("WinDivert 过滤表达式包含非法空字节")?;
         let handle = unsafe { (api.open)(c_filter.as_ptr(), WINDIVERT_LAYER_NETWORK, priority, 0) };
         if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {

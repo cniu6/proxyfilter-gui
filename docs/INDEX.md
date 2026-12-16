@@ -3,6 +3,9 @@
 | 想了解什么 | 从这里开始 |
 | --- | --- |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
+| 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
+| 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
+| Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |

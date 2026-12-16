@@ -139,6 +139,9 @@ impl ProxyFilterApp {
             }));
         let panel = v_flex()
             .id("welcome")
+            .role(Role::Dialog)
+            .aria_label(tr::welcome_title())
+            .aria_description(tr::welcome_body())
             .w(px(560.))
             .max_w_full()
             .p_5()
@@ -198,5 +201,20 @@ impl ProxyFilterApp {
             .bg(hsla(0., 0., 0., 0.48))
             .occlude()
             .child(dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::{settings as tr, with_locale, Locale};
+
+    #[test]
+    fn welcome_dialog_has_a_localized_name_and_description() {
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                assert!(!tr::welcome_title().is_empty());
+                assert!(!tr::welcome_body().is_empty());
+            });
+        }
     }
 }

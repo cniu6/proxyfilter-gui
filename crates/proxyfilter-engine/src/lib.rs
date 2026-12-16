@@ -1,5 +1,7 @@
 pub mod connections;
 pub mod direct_nic;
+#[cfg(windows)]
+mod embedded_drivers;
 pub mod loop_guard;
 pub mod mixed;
 pub mod nic;

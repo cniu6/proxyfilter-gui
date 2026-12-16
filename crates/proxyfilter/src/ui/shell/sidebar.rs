@@ -77,6 +77,8 @@ impl ProxyFilterApp {
         let mac = cfg!(target_os = "macos");
         v_flex()
             .id("app-sidebar")
+            .role(Role::Navigation)
+            .aria_label(tr::navigation())
             .relative()
             .w(width)
             .h_full()
@@ -172,7 +174,6 @@ impl ProxyFilterApp {
         let button = Button::new(("nav", idx))
             .w_full()
             .when(self.compact, |button| button.small())
-            .tab_stop(false)
             .map(|button| {
                 if active {
                     button.custom(selected)
@@ -201,9 +202,11 @@ impl ProxyFilterApp {
                     }))
                     .child(label),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.navigate(tab);
-                window.blur(cx);
+                if !event.is_keyboard() {
+                    window.blur(cx);
+                }
                 cx.notify();
             }));
 
@@ -392,7 +395,6 @@ impl ProxyFilterApp {
 
         let button = Button::new(("nav", idx))
             .dense()
-            .tab_stop(false)
             .map(|button| {
                 if active {
                     button.custom(selected)
@@ -408,9 +410,11 @@ impl ProxyFilterApp {
             } else {
                 tr::settings().to_owned()
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.navigate(NavTab::Settings);
-                window.blur(cx);
+                if !event.is_keyboard() {
+                    window.blur(cx);
+                }
                 cx.notify();
             }));
 

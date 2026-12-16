@@ -87,6 +87,10 @@ impl ProxyFilterApp {
                 });
         let status_pill = h_flex()
             .id("titlebar-listener-pill")
+            .role(Role::Button)
+            .tab_index(0)
+            .focus_visible(|s| s.border_1().border_color(cx.theme().primary))
+            .aria_label(tip_text.clone())
             .h(px(24.))
             .px_2p5()
             .gap_1p5()
@@ -190,6 +194,15 @@ impl ProxyFilterApp {
         };
         let pin_btn = div()
             .id("caption-pin")
+            .tab_index(0)
+            .role(Role::Button)
+            .aria_toggled(if pinned {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .focus_visible(|s| s.border_1().border_color(theme.primary))
+            .aria_label(pin_tip)
             .w(tokens::CAPTION_WIDTH)
             .h_full()
             .flex()
@@ -247,5 +260,25 @@ impl ProxyFilterApp {
                     ))
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::{shell as tr, with_locale, Locale};
+
+    #[test]
+    fn caption_buttons_have_localized_accessible_names() {
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                for name in [
+                    tr::caption_minimize(),
+                    tr::caption_maximize(),
+                    tr::caption_close(),
+                ] {
+                    assert!(!name.is_empty());
+                }
+            });
+        }
     }
 }

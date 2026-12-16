@@ -112,6 +112,16 @@ fn record(row: &ConnectionRecord, selected: bool, cx: &Context<ProxyFilterApp>) 
             .into_any_element(),
     ];
     let mut line = dt::row(("conn-row", id), selected, false, cx)
+        .tab_index(0)
+        .role(Role::Button)
+        .aria_label(format!(
+            "{} · {} · {}",
+            display::process_name(row),
+            display::endpoint(&row.dst_host, row.dst_port),
+            display::action(row)
+        ))
+        .aria_expanded(selected)
+        .focus_visible(|style| style.border_1().border_color(theme.primary))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
             this.conn_selected = if this.conn_selected == Some(id) {

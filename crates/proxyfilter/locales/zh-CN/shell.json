@@ -14,6 +14,8 @@
   "theme_light": "浅色主题",
   "theme_dark": "深色主题",
   "current_page": "当前页面：{name}",
+  "segment_selected": "{name}，已选中",
+  "segment_unselected": "{name}，未选中",
   "listener_tip": "查看监听设置：{address}",
   "available": "已实装可用",
   "experimental": "实验阶段",
@@ -41,5 +43,11 @@
   "statusbar_mem": "驻留 {size}",
   "statusbar_eval": "匹配 {time}",
   "statusbar_refresh": "1秒刷新",
-  "engine_tip": "查看引擎设置"
+  "engine_tip": "查看引擎设置",
+  "open_language_settings": "打开语言设置",
+  "open_about": "打开关于页面（版本 {version}）",
+  "caption_minimize": "最小化窗口",
+  "caption_maximize": "最大化或还原窗口",
+  "caption_close": "关闭窗口",
+  "navigation": "主导航"
 }

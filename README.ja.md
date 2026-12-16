@@ -117,16 +117,13 @@
 
 ## ダウンロードとパッケージ
 
-- **そのまま実行**：`target/release/proxyfilter.exe`（サイズ最適化済み、ドライバは `drivers/amd64/`）。
-- **ポータブル ZIP**：`dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip`。
+**設定 → バージョン情報** を開くと [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) の正式版を確認します。接続できない場合は、このセッション用の HTTP(S) フォワードプロキシを設定して再試行できます。ダウンロードの進捗確認とキャンセルが可能です。SHA-256 の検証後にもう一度確認すると、インストーラーを開きます。ポータブル版は旧版をバックアップして置き換え、次回起動時に反映します。
 
-| 方式 | コマンド | 成果物 |
-| :--- | :--- | :--- |
-| **A. ポータブル Release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `proxyfilter.exe` + ZIP |
-| **B. NSIS インストーラ** | `powershell -File installer/build.ps1`（NSIS 3 が必要） | `dist/ProxyFilterGUI-Setup-0.1.0.exe` |
-| **C. GitHub Actions** | [.github/workflows/ci.yml](.github/workflows/ci.yml)（手動実行のみ） | `proxyfilter-windows-x64-release` |
+- Windows x64 は `powershell -File installer/build.ps1` で単体 EXE、ガイドとライセンス付き ZIP、NSIS 3 インストーラーを作成します。`-PortableOnly` で NSIS を省略できます。内蔵の Wintun と WinDivert は必要なときに展開します。
+- Linux と macOS は[パッケージ手順](docs/UNIX_PACKAGING.md)に従って x64、arm64 ポータブル版、`.deb`、`.pkg` を作成できます。[GitHub Actions](.github/workflows/ci.yml) の手動ビルドは Windows 成果物のみをアップロードします。
+- Tab と Shift+Tab で移動し、Enter またはスペースで操作します。ナビゲーション、選択項目、進捗には読み上げ用の名前があります。[検証範囲](docs/R12_WINDOW_ACCEPTANCE.md)もご覧ください。
+- 自動化には `proxyfilter --help` と同梱の [CLI ガイド](agent-readme.md)を使用します。MCP サーバーは不要です。`--headless` は選択されたエンジンをすぐに起動します。空のディレクトリでは既定の TUN に注意してください。
 
-コマンドライン：`--data-dir <PATH>`、`--minimized`、`--headless`、`--run-for <SECONDS>`。既定のデータ保存先は `%LOCALAPPDATA%\ProxyFilterGUI` です。
 
 ---
 

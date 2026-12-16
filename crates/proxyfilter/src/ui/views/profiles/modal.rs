@@ -285,6 +285,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
     Some(
         div()
             .id("profile-manager-backdrop")
+            .role(Role::Dialog)
+            .aria_label(tr::modal_title())
             .occlude()
             .absolute()
             .top_0()
@@ -352,6 +354,7 @@ fn render_left_pane(
             Button::new("modal-refresh-list")
                 .ghost()
                 .icon(AssetIcon::RefreshCw)
+                .accessibility_label(tr::refresh())
                 .tooltip(tr::refresh())
                 .on_click(cx.listener(|this, _, _, cx| {
                     ops::refresh(this, cx);
@@ -365,6 +368,11 @@ fn render_left_pane(
     };
     let live_card = v_flex()
         .id("modal-target-live")
+        .role(Role::Button)
+        .aria_label(tr::default_config())
+        .aria_selected(is_live)
+        .tab_index(0)
+        .focus_visible(|s| s.border_2().border_color(theme.primary))
         .p_2p5()
         .gap_1()
         .rounded(tokens::SUBCARD_RADIUS)
@@ -376,17 +384,14 @@ fn render_left_pane(
             theme.secondary
         })
         .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                if let Ok(raw) = this.core.read_profile_toml(None) {
-                    if let Some(modal) = &mut this.profile_modal {
-                        modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
-                    }
+        .on_click(cx.listener(|this, _, window, cx| {
+            if let Ok(raw) = this.core.read_profile_toml(None) {
+                if let Some(modal) = &mut this.profile_modal {
+                    modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
                 }
-                cx.notify();
-            }),
-        )
+            }
+            cx.notify();
+        }))
         .child(
             h_flex()
                 .items_center()
@@ -594,6 +599,13 @@ fn profile_list_row(
     card = card.child(
         div()
             .id(("modal-prof-pick", index))
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .aria_selected(selected)
+            .when(!corrupt, |el| {
+                el.tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(theme.primary))
+            })
             .cursor_pointer()
             .on_click(cx.listener({
                 let id = id.clone();

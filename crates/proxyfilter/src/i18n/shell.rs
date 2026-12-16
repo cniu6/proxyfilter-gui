@@ -16,6 +16,9 @@ crate::i18n::catalog! {
     theme_light;
     theme_dark;
     current_page(name);
+    navigation;
+    segment_selected(name);
+    segment_unselected(name);
     listener_tip(address);
     engine_tip;
     available;
@@ -44,4 +47,9 @@ crate::i18n::catalog! {
     statusbar_mem(size);
     statusbar_eval(time);
     statusbar_refresh;
+    open_language_settings;
+    open_about(version);
+    caption_minimize;
+    caption_maximize;
+    caption_close;
 }

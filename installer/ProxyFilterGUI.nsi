@@ -37,6 +37,7 @@ BrandingText "${APP_NAME} ${VERSION}"
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) ProxyFilterGUI Contributors"
 VIAddVersionKey "FileDescription" "${APP_NAME} setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
@@ -44,6 +45,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
+!include "FileFunc.nsh"
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\crates\proxyfilter\resources\icons\icon.ico"
@@ -51,7 +53,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 !insertmacro MUI_PAGE_WELCOME
 ; The MIT permission notice accompanies every copy of the software.
-!insertmacro MUI_PAGE_LICENSE "LICENSE"
+!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -125,6 +127,17 @@ LangString KEEP_DATA ${LANG_JAPANESE} "%LOCALAPPDATA%\ProxyFilterGUI 内の設�
 !macroend
 
 Function .onInit
+  ; A confirmed update starts the wizard and then shuts down gracefully. Never kill the listener.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/WAITPID=" $1
+  ${IfNot} ${Errors}
+    System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r1) p.r2'
+    ${If} $2 != 0
+      System::Call 'kernel32::WaitForSingleObject(p r2, i 30000)'
+      System::Call 'kernel32::CloseHandle(p r2)'
+    ${EndIf}
+  ${EndIf}
   !insertmacro RefuseIfRunning
 FunctionEnd
 
@@ -136,14 +149,12 @@ Section "$(SEC_CORE)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${EXE_PATH}"
-!ifdef DRIVERS_DIR
-  SetOutPath "$INSTDIR\drivers\amd64"
-  File /nonfatal "${DRIVERS_DIR}\wintun.dll"
-  File /nonfatal "${DRIVERS_DIR}\WinDivert.dll"
-  File /nonfatal "${DRIVERS_DIR}\WinDivert64.sys"
-  SetOutPath "$INSTDIR"
+  File "..\agent-readme.md"
+  File "/oname=LICENSE.txt" "..\LICENSE"
+!ifdef DRIVER_LICENSES
+  File "${DRIVER_LICENSES}\Wintun-LICENSE.txt"
+  File "${DRIVER_LICENSES}\WinDivert-LICENSE.txt"
 !endif
-  File "/oname=LICENSE.txt" "LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -184,6 +195,9 @@ Section "Uninstall"
   Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
   RMDir "$INSTDIR\drivers\amd64"
   RMDir "$INSTDIR\drivers"
+  Delete "$INSTDIR\agent-readme.md"
+  Delete "$INSTDIR\Wintun-LICENSE.txt"
+  Delete "$INSTDIR\WinDivert-LICENSE.txt"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

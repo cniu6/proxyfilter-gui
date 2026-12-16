@@ -64,26 +64,23 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
-      - run: cargo +stable build --locked --release -p proxyfilter --bin proxyfilter
-      - name: Fetch verified Windows drivers (Wintun + WinDivert)
-        shell: pwsh
-        run: |
-          ./installer/fetch_drivers.ps1 -OutDir dist/drivers -Arch amd64
-          New-Item -ItemType Directory -Force -Path target/release/drivers/amd64 | Out-Null
-          Copy-Item -Force dist/drivers/amd64/* target/release/drivers/amd64/
-      - name: Build installer
+      - name: Package Windows x64 with verified embedded drivers
         shell: pwsh
         run: |
           choco install nsis -y --no-progress
-          ./installer/build.ps1 -SkipBuild -SkipDrivers
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
+          $env:RUSTUP_TOOLCHAIN = 'stable'
+          ./installer/build.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: proxyfilter-windows-x64-release
           # LICENSE ships beside the binaries: the MIT permission notice must
           # accompany copies of the software.
           path: |
-            target/release/proxyfilter.exe
-            target/release/drivers/amd64/*
+            dist/ProxyFilterGUI-*-windows-x64-portable.exe
+            dist/ProxyFilterGUI-*-windows-x64-portable.zip
             dist/ProxyFilterGUI-Setup-*.exe
+            dist/agent-readme.md
+            dist/drivers/amd64/*-LICENSE.txt
             LICENSE
           if-no-files-found: error

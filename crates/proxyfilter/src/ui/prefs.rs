@@ -248,16 +248,8 @@ mod tests {
     use super::*;
 
     fn dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "proxyfilter-prefs-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        // Parallel Windows tests can observe the same system clock tick.
+        tempfile::tempdir().unwrap().keep()
     }
 
     #[test]

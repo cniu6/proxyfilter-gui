@@ -1,5 +1,4 @@
 {
-  "help": "ProxyFilterGUI\nproxyfilter [--data-dir 目录] [--minimized] [--headless [--run-for 秒数]] [--service]\n--data-dir 目录    指定独立的配置、用量、偏好和日志目录\n--minimized        以最小化窗口启动（开机自启使用）\n--headless         无窗口运行，按 Ctrl+C 停止（需要控制台）\n--run-for 秒数     无窗口运行 1 至 86400 秒后保存用量并退出\n--service          作为 Windows 服务在后台运行\n-h, --help         显示帮助，不启动监听",
   "duplicate_dir": "不能重复指定 --data-dir。",
   "missing_dir": "--data-dir 后需要指定目录。",
   "duplicate_duration": "不能重复指定 --run-for。",
@@ -19,5 +18,6 @@
   "startup_copy_diag": "复制错误码",
   "startup_copied": "已复制诊断摘要",
   "startup_close": "关闭窗口",
-  "window_error": "无法打开应用窗口，请检查显示环境后重试。"
+  "window_error": "无法打开应用窗口，请检查显示环境后重试。",
+  "help_text": "ProxyFilterGUI\nproxyfilter [--data-dir 目录] [--minimized] [--headless [--run-for 秒数]] [--service]\n--data-dir 目录    指定独立的配置、用量、偏好和日志目录\n--minimized        以最小化窗口启动（开机自启使用）\n--headless         无窗口运行，按 Ctrl+C 停止（需要控制台）\n--run-for 秒数     无窗口运行 1 至 86400 秒后保存用量并退出\n--service          作为 Windows 服务在后台运行\n-h, --help         显示帮助，不启动监听\n随包提供的自动化使用指南：{guide}"
 }

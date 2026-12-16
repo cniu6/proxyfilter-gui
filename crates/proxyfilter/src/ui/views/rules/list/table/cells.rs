@@ -224,6 +224,7 @@ fn row_actions(row: &RuleRow, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
                 icon,
                 reason.unwrap_or(tip),
             )
+            .accessibility_label(format!("{tip} · {}", row.name))
             .disabled(reason.is_some())
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.reorder_rule(&rid, how, window, cx);
