@@ -1,9 +1,11 @@
 //! Frosted translucent sidebar with a smoothly gliding Windows 11 selection pill.
 use super::{NavTab, ProxyFilterApp};
+use crate::format::{format_bps, format_bytes};
 use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented;
+use crate::ui::widgets::sparkline::sparkline;
 use crate::ui::{assets, components::hint, palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::cubic_bezier;
@@ -14,7 +16,7 @@ use gpui_kit::component::{
     h_flex,
     scroll::ScrollableElement,
     theme::ActiveTheme,
-    v_flex, Icon, Selectable, Sizable, StyledExt,
+    v_flex, Icon, IconName, Selectable, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -63,6 +65,18 @@ impl ProxyFilterApp {
         };
         let theme = cx.theme();
 
+        // Page identity moves into the sidebar: the content pane starts
+        // directly with its cards, so the heading and routing note sit here.
+        let (action, scope) = {
+            let cfg = self.core.config.read();
+            let scope = if crate::ui::opens_port(cfg.active_engine) {
+                tr::scope()
+            } else {
+                tr::scope_system()
+            };
+            (super::action_label(&cfg.default_action), scope)
+        };
+
         let groups = GROUPS.iter().map(|&(name, tabs)| {
             v_flex()
                 .flex_shrink_0()
@@ -110,6 +124,28 @@ impl ProxyFilterApp {
             )
             .child(
                 v_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_2p5()
+                    .pb_1()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(tokens::PAGE_TITLE)
+                            .font_semibold()
+                            .text_color(theme.foreground)
+                            .truncate()
+                            .child(self.active_tab.label().0),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens::CAPTION)
+                            .text_color(theme.muted_foreground)
+                            .child(format!("{} · {}", scope, tr::fallback(action))),
+                    ),
+            )
+            .child(
+                v_flex()
                     .flex_1()
                     .min_h_0()
                     .p_2()
@@ -119,6 +155,7 @@ impl ProxyFilterApp {
                     .id("navigation")
                     .children(groups),
             )
+            .child(self.traffic_footer(cx))
             .child(
                 h_flex()
                     .w_full()
@@ -203,6 +240,66 @@ impl ProxyFilterApp {
                 nav_bounds.borrow_mut().tabs[idx] = bounds;
             })
             .child(button)
+    }
+
+    /// Clash-style compact traffic readout pinned above the footer: a mini
+    /// sparkline of combined throughput plus up/down rates and the session total.
+    fn traffic_footer(&self, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let mc = palette::metric_colors(cx);
+        let snap = &self.snapshot;
+        let series: Vec<f64> = snap
+            .history
+            .iter()
+            .map(|p| (p.up_kbps + p.down_kbps).max(0.0))
+            .collect();
+        let total = format_bytes(snap.total_up_bytes + snap.total_down_bytes);
+
+        let metric = |icon: IconName, color: Hsla, value: String| {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(Icon::new(icon).with_size(px(11.)).text_color(color))
+                .child(
+                    div()
+                        .text_size(tokens::CAPTION)
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .truncate()
+                        .child(value),
+                )
+        };
+
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .px_2p5()
+            .pb_1()
+            .gap_1()
+            .child(sparkline(series, theme.primary, px(26.), cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .child(metric(
+                        IconName::ArrowUp,
+                        mc.up,
+                        format_bps(snap.current_up_bps),
+                    ))
+                    .child(metric(
+                        IconName::ArrowDown,
+                        mc.down,
+                        format_bps(snap.current_down_bps),
+                    )),
+            )
+            .child(h_flex().w_full().items_center().child(metric(
+                IconName::Globe,
+                theme.muted_foreground,
+                total,
+            )))
     }
 
     fn settings_footer_button(&self, cx: &Context<Self>) -> Div {
