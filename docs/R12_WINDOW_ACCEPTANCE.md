@@ -53,6 +53,17 @@ macOS 托盘适配（PR #2，隔离目录 `/tmp/pf-edge`、回环端口，裁剪
 | [macos-tray/icon-light-menubar.png](acceptance/macos-tray/icon-light-menubar.png) | 浅色菜单栏下的深色图标 |
 | [macos-tray/icon-dark-menubar.png](acceptance/macos-tray/icon-dark-menubar.png) | 深色菜单栏下的浅色自适应图标 |
 
+## Linux/KDE 托盘补充验收（2026-12-16）
+
+| 文件 | 内容 |
+| --- | --- |
+| [linux-kde-overview.png](acceptance/linux-kde-overview.png) | KDE X11 HiDPI 中文流量总览，无合成器下仍保持自绘窗口边框且无黑边 |
+| [linux-kde-settings.png](acceptance/linux-kde-settings.png) | Linux HiDPI 设置页，Windows 专属材质/内存/服务项已隐藏，托盘开关可用 |
+| [linux-kde-tray.png](acceptance/linux-kde-tray.png) | KDE StatusNotifier 托盘图标 |
+
+实测自绘关闭按钮隐藏到托盘、D-Bus 激活恢复、同数据目录二次启动唤醒并静默退出；恢复后 `SKIP_TASKBAR` 清除。详细命令与未覆盖项见 [TESTING.md](TESTING.md#linuxkde-桌面托盘与单实例唤醒验收2026-12-16)。
+>>>>>>> origin/linux-tray-adaptation
+
 ## 仍未覆盖
 
 - 真实键盘与输入法组合输入、高 DPI、多屏拖动、切换系统显示语言后重启。

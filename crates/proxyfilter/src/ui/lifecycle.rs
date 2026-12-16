@@ -111,8 +111,12 @@ impl ProxyFilterApp {
         }
     }
 
+    pub(super) fn has_visual_tray(&self) -> bool {
+        self.tray.as_ref().is_some_and(TrayHandle::visual)
+    }
+
     pub(super) fn enter_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tray.is_none() {
+        if !self.has_visual_tray() {
             window.minimize_window();
             return;
         }
@@ -120,7 +124,15 @@ impl ProxyFilterApp {
         self.interfaces = None;
         self.rule_screen.clear_pickers();
         if let Some(hwnd) = crate::system::hwnd_of(window) {
+            #[cfg(target_os = "linux")]
+            {
+                window.minimize_window();
+                crate::system::set_window_skip_taskbar(hwnd, true);
+            }
+            #[cfg(not(target_os = "linux"))]
             crate::system::hide_hwnd(hwnd);
+        } else {
+            window.minimize_window();
         }
         if self.trim_memory {
             crate::system::trim_working_set();
@@ -131,7 +143,14 @@ impl ProxyFilterApp {
 
     pub(crate) fn restore_from_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hidden_in_tray = false;
-        if let Some(hwnd) = crate::system::hwnd_of(window) {
+        let hwnd = crate::system::hwnd_of(window);
+        #[cfg(target_os = "linux")]
+        if let Some(hwnd) = hwnd {
+            // Clear the taskbar suppression before the unmap-minimize state is
+            // reevaluated; KWin can otherwise reapply the old minimized state.
+            crate::system::set_window_skip_taskbar(hwnd, false);
+        }
+        if let Some(hwnd) = hwnd {
             crate::system::show_hwnd(hwnd);
         }
         let dark = appearance::is_dark(self.theme, Some(window), cx);
@@ -139,10 +158,31 @@ impl ProxyFilterApp {
         appearance::apply_backdrop(window, self.backdrop, cx);
         appearance::always_on_top(window, self.always_on_top);
         window.activate_window();
+        #[cfg(target_os = "linux")]
+        if let Some(hwnd) = hwnd {
+            crate::system::set_window_skip_taskbar(hwnd, false);
+        }
         if self.busy().is_none() {
             self.snapshot = self.core.telemetry.snapshot(64);
         }
         cx.notify();
+    }
+
+    /// Close the window unless the user asked it to retreat into a live tray.
+    /// Returns whether the caller may destroy the window.
+    pub(in crate::ui) fn close_window_or_tray(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.close_to_tray && !self.exiting && self.has_visual_tray() {
+            self.enter_tray(window, cx);
+            false
+        } else {
+            self.save_ui_prefs();
+            self.tray = None;
+            true
+        }
     }
 
     pub(in crate::ui) fn exit_application(&mut self, window: &mut Window, cx: &mut Context<Self>) {

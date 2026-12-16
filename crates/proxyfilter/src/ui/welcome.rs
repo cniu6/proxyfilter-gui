@@ -19,7 +19,6 @@ use gpui_kit::component::{
     theme::ActiveTheme,
     v_flex, StyledExt,
 };
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -94,25 +93,34 @@ impl ProxyFilterApp {
             cx,
         );
 
-        let tray_supported = crate::tray::tray_supported();
-        let options_card = v_flex()
+        let tray_supported = crate::tray::tray_supported()
+            && self
+                .tray
+                .as_ref()
+                .is_some_and(crate::tray::TrayHandle::visual);
+        let mut rows = vec![language, appearance_row];
+        if appearance::materials_configurable() {
+            rows.push(backdrop_row);
+        }
+        rows.push(autostart);
+        if tray_supported {
+            rows.push(close_tray);
+        }
+        let mut options_card = v_flex()
             .rounded(tokens::SUBCARD_RADIUS)
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
             .px_3()
             .py_2()
-            .gap_2()
-            .child(language)
-            .child(horizontal_rule(cx))
-            .child(appearance_row)
-            .child(horizontal_rule(cx))
-            .child(backdrop_row)
-            .child(horizontal_rule(cx))
-            .child(autostart)
-            .when(tray_supported, |card| {
-                card.child(horizontal_rule(cx)).child(close_tray)
-            });
+            .gap_2();
+        let last_row = rows.len().saturating_sub(1);
+        for (index, row) in rows.into_iter().enumerate() {
+            options_card = options_card.child(row);
+            if index != last_row {
+                options_card = options_card.child(horizontal_rule(cx));
+            }
+        }
 
         let intro = {
             let cfg = self.core.config.read();

@@ -7,14 +7,14 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui-kit", "dep:image"]
+desktop = ["dep:gpui-kit", "dep:image", "dep:ksni", "dep:libc", "dep:raw-window-handle", "dep:x11rb"]
 
 [dependencies]
 anyhow.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui-kit = { workspace = true, optional = true }
 # Only used to wrap the pre-switch window capture as a GPU image for the theme reveal.
-image = { version = "0.25", default-features = false, optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 parking_lot.workspace = true
 arc-swap.workspace = true
 serde.workspace = true
@@ -25,6 +25,12 @@ sys-locale = "0.3.2"
 proxyfilter-core = { path = "../proxyfilter-core" }
 proxyfilter-engine = { path = "../proxyfilter-engine" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", features = ["blocking"], optional = true }
+libc = { version = "0.2", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+x11rb = { version = "0.13", default-features = false, features = ["shape", "resource_manager"], optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Menu-bar tray, window hide/level and relaunch wake through AppKit. These
 # exact versions already ship inside gpui-fast-macos, so the lockfile adds no
@@ -32,10 +38,10 @@ proxyfilter-engine = { path = "../proxyfilter-engine" }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
-raw-window-handle = "0.6"
+raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
+raw-window-handle = { version = "0.6", optional = true }
 windows = { version = "0.61", features = ["UI_ViewManagement"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

@@ -113,6 +113,24 @@ pub(in crate::ui) fn caption_action(
     button: Stateful<Div>,
     area: WindowControlArea,
 ) -> Stateful<Div> {
+    caption_action_impl(button, area, None)
+}
+
+/// Caption action for the primary app window, whose close button can hide to
+/// the tray instead of closing.
+pub(super) fn app_caption_action(
+    button: Stateful<Div>,
+    area: WindowControlArea,
+    app: &Entity<ProxyFilterApp>,
+) -> Stateful<Div> {
+    caption_action_impl(button, area, Some(app.clone()))
+}
+
+fn caption_action_impl(
+    button: Stateful<Div>,
+    area: WindowControlArea,
+    app: Option<Entity<ProxyFilterApp>>,
+) -> Stateful<Div> {
     let button = button.window_control_area(area);
     if !cfg!(target_os = "linux") {
         return button;
@@ -127,8 +145,15 @@ pub(in crate::ui) fn caption_action(
             match area {
                 WindowControlArea::Min => window.minimize_window(),
                 WindowControlArea::Max => window.zoom_window(),
-                // The tray is Windows-only, so closing on Linux always quits.
-                WindowControlArea::Close => window.remove_window(),
+                WindowControlArea::Close => {
+                    let remove = match &app {
+                        Some(app) => app.update(cx, |app, cx| app.close_window_or_tray(window, cx)),
+                        None => true,
+                    };
+                    if remove {
+                        window.remove_window();
+                    }
+                }
                 WindowControlArea::Drag => {}
             }
         })

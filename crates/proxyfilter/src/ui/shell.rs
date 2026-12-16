@@ -149,7 +149,14 @@ impl Render for ProxyFilterApp {
                     .wrap(self.active_tab, inset, body)
                     .into_any_element()
             };
-            let animate = self.animations && !cx.reduce_motion() && self.page_epoch > 0;
+            // GPUI's timed opacity transition can remain at its first frame on
+            // plain X11 (no compositor/frame callback), leaving a navigated
+            // page invisible. Linux keeps instant navigation; other platforms
+            // retain the enter animation.
+            let animate = self.animations
+                && !cfg!(target_os = "linux")
+                && !cx.reduce_motion()
+                && self.page_epoch > 0;
             let animated_page: AnyElement = if animate {
                 EffectTransition::new(Duration::from_millis(tokens::page_enter_ms()))
                     .ease(cubic_bezier(0.1, 0.9, 0.2, 1.))

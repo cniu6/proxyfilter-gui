@@ -121,6 +121,10 @@ fn run() -> Result<()> {
     }
     #[cfg(feature = "desktop")]
     let boot_data_dir = options.data_dir.clone();
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    if !options.headless {
+        crate::system::prepare_x11_scale_factor();
+    }
     let boot = if options.headless {
         UnifiedCore::boot_process(options.data_dir)
     } else {
@@ -311,14 +315,25 @@ fn desktop(
         } else {
             startup_error_window_bounds(cx)
         };
+        #[cfg(target_os = "linux")]
+        let window_icon = image::load_from_memory_with_format(
+            include_bytes!("../resources/icons/logo-128.png"),
+            image::ImageFormat::Png,
+        )
+        .ok()
+        .map(|icon| std::sync::Arc::new(icon.into_rgba8()));
+        #[cfg(not(target_os = "linux"))]
+        let window_icon = None;
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut options = WindowOptions {
+            app_id: cfg!(target_os = "linux").then(|| "proxyfiltergui".to_owned()),
+            icon: window_icon,
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             window_min_size: Some(size(px(760.), px(540.))),
             window_background: ui::appearance::window_background(prefs.backdrop),
-            // Linux defaults to server-side decorations, which stacks the
-            // desktop's title bar on top of ours. Ask to draw the frame
-            // ourselves; GPUI falls back when the desktop cannot allow it.
+            // Keep the Linux frame application-drawn on both composited and
+            // plain X11. Without a compositor the shadow reserve is clipped by
+            // the X shape extension instead of falling back to a native frame.
             #[cfg(target_os = "linux")]
             window_decorations: Some(WindowDecorations::Client),
             ..TitleBar::window_options()
