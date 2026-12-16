@@ -31,54 +31,73 @@
 
 ## 界面预览
 
-### 1. 流量总览（深色 Mica / 浅色外观自适应 + 侧边栏实时读数）
+### Windows 端实机截图（含实时示例流量与分流数据）
+
+#### 1. 流量总览（深色 / 浅色自适应 + 实时速率曲线 + 可视化分流拓扑）
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/overview-dark.png" alt="流量总览（深色主题）" /><br />
-      <sub><b>深色主题 · 流量总览</b>（侧边栏品牌头、迷你折线图与实时速率）</sub>
+      <img src="docs/screenshots/overview-dark.png" alt="Windows 流量总览（深色主题）" /><br />
+      <sub><b>深色主题 · 流量总览</b>（实时下行/上行、双线速率曲线、应用/节点累计与分流拓扑）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/overview-light.png" alt="流量总览（浅色主题）" /><br />
-      <sub><b>浅色主题 · 流量总览</b>（自适应日间图标与 Fluent 亮色卡片）</sub>
+      <img src="docs/screenshots/overview-light.png" alt="Windows 流量总览（浅色主题）" /><br />
+      <sub><b>浅色主题 · 流量总览</b>（自适应日间图标、侧边栏迷你流量图与 Fluent 亮色卡片）</sub>
     </td>
   </tr>
 </table>
 
-### 2. 分流规则、代理节点、分流引擎与高级防护
+#### 2. 连接记录与分流规则（实时连接追踪 + 拖拽优先级 + 命中统计）
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/rules-dark.png" alt="分流规则" /><br />
-      <sub><b>分流规则</b>（全行拖拽排序、内置默认保底规则、进程快照与弹窗配置管理）</sub>
+      <img src="docs/screenshots/connections-dark.png" alt="Windows 连接记录" /><br />
+      <sub><b>连接记录</b>（紧凑表格视图、进程与目标匹配规则、实时上下行与延迟统计）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/proxies-dark.png" alt="代理节点与代理组" /><br />
-      <sub><b>代理节点与代理组</b>（SOCKS5 / HTTP CONNECT、故障转移与负载均衡）</sub>
+      <img src="docs/screenshots/rules-dark.png" alt="Windows 分流规则" /><br />
+      <sub><b>分流规则</b>（整行拖拽排序、内置不可删默认保底规则、命中计数条与弹窗配置管理）</sub>
     </td>
   </tr>
+</table>
+
+#### 3. 代理节点、代理组与分流引擎
+
+<table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/engines-dark.png" alt="代理分流引擎" /><br />
-      <sub><b>代理分流引擎</b>（运行环境检测、驱动就绪徽章与无注入接管层级）</sub>
+      <img src="docs/screenshots/proxies-dark.png" alt="Windows 代理节点与代理组" /><br />
+      <sub><b>代理节点与代理组</b>（HTTP CONNECT / SOCKS5 节点、自动选路策略与本次流量统计）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/protection-dark.png" alt="高级防护" /><br />
+      <img src="docs/screenshots/engines-dark.png" alt="Windows 代理分流引擎" /><br />
+      <sub><b>代理分流引擎</b>（<code>wintun.dll</code> / <code>WinDivert</code> 驱动就绪检测、端口状态与接管层级）</sub>
+    </td>
+  </tr>
+</table>
+
+#### 4. 高级防护与系统设置
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/protection-dark.png" alt="Windows 高级防护" /><br />
       <sub><b>高级防护</b>（循环连接/DNS 防环、代理核心自绕过与 UDP/QUIC 策略）</sub>
     </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings-dark.png" alt="Windows 设置与内存日志" /><br />
+      <sub><b>常规设置</b>（三态主题涟漪切换、Windows 磨砂材质、多语言与 10 MiB 纯内存日志）</sub>
+    </td>
   </tr>
 </table>
 
-### 3. 设置与纯内存诊断日志
+### macOS / Linux 端实机截图（待补充）
 
-<p align="center">
-  <img src="docs/screenshots/settings-dark.png" width="76%" alt="设置与内存日志" /><br />
-  <sub><b>常规设置</b>（三态主题涟漪切换、Windows 磨砂材质、多语言与纯内存日志）</sub>
-</p>
-
-> 更多跨平台实窗验收截图（macOS 菜单栏自适应托盘、Linux KDE X11 HiDPI 托盘与双语 `PF3003` 启动错误页）见 [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md)。
+> 当前仅在 **Windows** 本机完成实机构建与多页面示例流量截图采集；**macOS**（红绿灯拖拽标题栏、菜单栏自适应托盘、Network Extension / pf）与 **Linux**（KDE StatusNotifier 托盘、nftables / eBPF）的实机截图槽位暂空，待对应真机运行后补齐。
+>
+> 历史阶段性跨平台验收记录可参考 [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md)。
 
 ---
 
