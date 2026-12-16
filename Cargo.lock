@@ -5196,6 +5196,8 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "dashmap",
+ "ipnet",
+ "libc",
  "parking_lot",
  "proxyfilter-core",
  "serde",

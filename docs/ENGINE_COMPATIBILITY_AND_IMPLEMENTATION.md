@@ -1,0 +1,96 @@
+# ProxyFilterGUI 全层引擎技术调研与跨系统版本兼容矩阵
+
+[文档索引](INDEX.md) · [引擎与分流规则](ENGINES_AND_ROUTING.md) · [高级防护与防环](ADVANCED_PROTECTION.md)
+
+本文档汇总了 **ProxyFilterGUI** L1 → L8 八层流量引擎在 **Windows 7/8.1/10/11（x64 / ARM64 / x86）**、**Linux（内核 5.4+ / 6.x）** 与 **macOS（12–15 Intel / Apple Silicon）** 下的底层原理、开源参考（`InterceptSuite/ProxyBridge`、`WireGuard Wintun`、`WinDivert 2.2`、`smoltcp`、Windows BFE/WFP、WinINet）及版本兼容边界。
+
+---
+
+## 1. 跨操作系统与版本兼容总表
+
+| 层级 | 引擎模式 | Win 7/8.1 (x64) | Win 10 (1809–22H2 x64) | Win 11 21H2–25H2 (x64) | Win 11 ARM64 | Linux (5.4+/6.x) | macOS (12–15) | 权限与驱动要求 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **L1** | `MixedInbound` | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 标准用户、零驱动 |
+| **L2** | `SystemProxyPac` | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | GNOME/KDE + PAC | `networksetup` + PAC | 标准用户、零驱动 |
+| **L3** | `WinsockHook` | 已废弃 (LSP) | 受 UWP/反作弊拦截 | 受 PPL/ACG/HVCI 拦截 | 不可行 | `LD_PRELOAD` 局限 | SIP 禁止注入 | 仅保留诊断，推荐 L5/L8 |
+| **L4** | `DirectNic` | 完整支持 (`IP_UNICAST_IF`) | 完整支持 | 完整支持 | 完整支持 | 完整支持 (`SO_BINDTODEVICE`) | 完整支持 (`IP_BOUND_IF`) | 标准用户（Linux 绑定需 `CAP_NET_RAW`/root） |
+| **L5** | `Tun` (`smoltcp` + 虚拟网卡) | 需 `wintun.dll` | 需 `wintun.dll` (amd64) | 需 `wintun.dll` (amd64, WHQL) | 需 `wintun.dll` (arm64, WHQL) | `/dev/net/tun` 原生支持 | `utun` 原生支持 | 管理员/root；Windows 需官方签名 `wintun.dll` |
+| **L6** | `WfpCalloutRedirect` | 需 EV 签名 `.sys` | 需 WHQL/HLK `.sys` | 需 WHQL+HVCI `.sys` | 需原生 ARM64 `.sys` | 对应 eBPF cgroup | 对应 `NETransparentProxyProvider` | 需微软 HLK 认证内核驱动，保留环境探测 |
+| **L7** | `WfpFirewall` (用户态 BFE) | 完整支持 | 完整支持 | 完整支持 (Secure Boot/HVCI 兼容) | 完整支持 | `nft`/`iptables` 独立链 | `pf` 锚点规则 | 管理员/root、**零内核驱动** |
+| **L8** | `WinDivert` (透明包改写) | 需 `WinDivert64.sys` | 需 `WinDivert.dll/sys` | 需签名驱动，**注意 24H2 HVCI/内存完整性拦截** | **无官方签名 ARM64 驱动** | 对应 eBPF/TPROXY | 不适用 | 管理员 + 官方 `WinDivert.dll` & `.sys` |
+
+---
+
+## 2. 各引擎核心原理、版本坑点与修补方案
+
+### L1：Mixed 混合本地代理（HTTP CONNECT / 明文 HTTP / SOCKS5 TCP & UDP）
+- **核心能力**：回环单端口同时识别 SOCKS5（首字节 `0x05`）、`HTTP CONNECT` 隧道与 **RFC 9110 明文 HTTP 代理请求**（`GET/POST/PUT/DELETE/HEAD/PATCH/OPTIONS http://host[:port]/path`），统一走 `RuleEngine` + `LoopGuard` + `TelemetryStore`。
+- **上游认证补齐**：支持无认证及 **RFC 1929 SOCKS5 用户名/密码认证**、**HTTP `Proxy-Authorization: Basic` 认证**。
+- **跨平台进程归属**：
+  - Windows：通过 `GetExtendedTcpTable`（IPv4/IPv6）映射回环四元组到 PID 与完整可执行路径；
+  - Linux：解析 `/proc/net/tcp` & `/proc/net/tcp6` + `/proc/<pid>/fd` socket inode；
+  - macOS：预留 `proc_pidinfo` / `libproc` 映射。
+
+### L2：本机 PAC 与跨平台系统代理（`SystemProxyPac` + `SystemProxyManager`）
+- **双模式协同**：默认继续只提供安全的回环 `/proxy.pac`（不静默改系统），同时提供显式可开关、**退出/崩溃安全恢复**的 `SystemProxyManager`：
+  - **Windows 7 / 8.1 / 10 / 11**：先快照 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`ProxyEnable` / `ProxyServer` / `ProxyOverride` / `AutoConfigURL`），写入代理地址或 PAC URL 并包含回环与局域网绕过表（`<local>;localhost;127.*;10.*;172.16.*;192.168.*;::1`），最后调用 `wininet.dll` 的 `InternetSetOptionW(INTERNET_OPTION_SETTINGS_CHANGED)` + `INTERNET_OPTION_REFRESH` 立即通知全部浏览器与 WinINet 客户端；停止或 `Drop` 时按快照原样恢复。
+  - **macOS 12–15**：通过 `networksetup -listallnetworkservices` 枚举启用服务，记录原状态并设置 `-setwebproxy` / `-setsecurewebproxy` / `-setsocksfirewallproxy` 或 `-setautoproxyurl`，停止时精准还原。
+  - **Linux**：识别 GNOME (`gsettings` `org.gnome.system.proxy`) 与 KDE (`kwriteconfig6`/`kwriteconfig5`)，快照并恢复原代理模式。
+
+### L3：Winsock Hook / DLL 注入（兼容性分析与边界）
+- **Windows 版本演进限制**：
+  - Windows 8 起微软正式弃用 Winsock2 LSP，UWP/Store AppContainer 进程拒绝加载非签名 LSP；
+  - Windows 10/11 启用 **ACG（任意代码防护）/ CFG / PPL（受保护进程）** 及反作弊（BattlEye、EAC、Vanguard）环境时，外部 DLL 注入会直接失败或触发安全拦截。
+- **架构结论**：不向第三方进程注入未签名 DLL；本层保留实时系统安全策略探测，明确引导用户选用 **L5 TUN** 或 **L8 WinDivert** 实现零进程注入的透明分流。
+
+### L4：多网卡直连绑定引擎（`DirectNic`）
+- **跨平台套接字出站绑定**：
+  - **Windows 7–11**：`IP_UNICAST_IF`（IPv4 网络字节序）与 `IPV6_UNICAST_IF`（IPv6 主机字节序）+ 源地址 `bind()`，仅绑定已连接且存在首选源地址的适配器，绝不静默回退默认网卡。
+  - **Linux**：`setsockopt(SO_BINDTODEVICE)` + `/sys/class/net` 枚举（不依赖额外 crate）。
+  - **macOS**：`setsockopt(IP_BOUND_IF / IPV6_BOUND_IF)` + `if_nametoindex`。
+- **独立引擎运行**：启用 `DirectNic` 模式时，核验至少存在可用活动网卡并启动回环转发入口，结合 `nic_bindings` 策略和规则级 `DirectNic(id)` 强制走指定物理网卡。
+
+### L5：跨平台 TUN 虚拟网卡引擎（`Wintun` / Linux `/dev/net/tun` / macOS `utun` + `smoltcp 0.14`）
+- **为什么选择 Wintun（Windows）**：WireGuard 官方发布的 `wintun.dll` 已通过 **Microsoft WHQL 签名**，在 **Windows 7/8.1/10/11（含 x64 与 ARM64、Secure Boot 开启、HVCI 开启）** 下均可直接运行，无需测试签名模式。
+- **动态加载与架构自适应**：运行时通过 `LoadLibraryW` 按当前 CPU 架构自动检索：
+  1. `<exe_dir>/wintun.dll`
+  2. `<exe_dir>/drivers/<amd64|arm64|x86>/wintun.dll`
+  3. `<data_dir>/drivers/<amd64|arm64|x86>/wintun.dll`
+  4. `System32/wintun.dll`
+- **路由接管与零断网回滚**：
+  - Windows 使用 IP Helper API（`CreateUnicastIpAddressEntry`、`GetBestRoute2`、`CreateIpForwardEntry2`、`DeleteIpForwardEntry2`）：先为所有已配置的代理上游 IP 添加指向**物理默认网关**的 `/32` 绕过路由，再添加拆分默认路由 `0.0.0.0/1` 与 `128.0.0.0/1`（不删除系统原有 `0.0.0.0/0`），退出或崩溃重连时删除拆分路由即瞬时恢复原网络；
+  - Linux 打开 `/dev/net/tun`（`IFF_TUN | IFF_NO_PI`），出站物理套接字打 `SO_MARK` 配合 `ip rule fwmark` 走 `main` 路由表避免自环；
+  - macOS 通过 `PF_SYSTEM` / `SYSPROTO_CONTROL` (`com.apple.net.utun_control`) 创建 `utunX`（处理 4 字节协议头）并配合 `IP_BOUND_IF` 绕过。
+- **用户态协议栈（`smoltcp 0.14`）**：直接复用工作区 `smoltcp`，实现 IPv4/IPv6 + TCP 透明终止与 UDP 数据报转发，按本机连接表反查源进程后进入同一套 `RuleEngine` + `LoopGuard` + 上游 `Dial`。
+
+### L6：Windows WFP Callout 重定向（内核驱动边界）
+- `FWPM_LAYER_ALE_CONNECT_REDIRECT_V4/V6` 必须在内核态注册 Callout（`.sys` 驱动），Windows 10 1607+ 与 Windows 11 开启 Secure Boot/HVCI 时强制要求 **EV 证书 + 微软 Partner Center HLK 签名**。
+- 本层提供真实签名环境探测（检测 Windows 版本、Secure Boot、HVCI、TestSigning 状态），不伪造未实装的重定向驱动；需要透明重定向请使用 **L5 TUN** 或 **L8 WinDivert**，需要内核级拦截与防泄漏请使用零驱动的 **L7 WFP 防火墙**。
+
+### L7：Windows WFP 用户态防火墙与防泄漏引擎（`WfpFirewall`，零驱动）
+- **核心优势**：直接调用系统原生 `fwpuclnt.dll`（Base Filtering Engine），**不需要任何内核驱动**，在 **Windows 7 / 8.1 / 10 / 11（x64 & ARM64、Secure Boot + HVCI 全开）** 下只需管理员权限即可真实生效。
+- **崩溃安全设计**：使用 `FWPM_SESSION_FLAG_DYNAMIC` 打开动态会话——哪怕程序被任务管理器强杀或意外崩溃，Windows 内核 BFE 会在句柄释放瞬间**自动清除本程序添加的全部 SubLayer 与 Filter**，绝无残留断网风险。
+- **实时规则映射**：
+  - 最高权重放行本程序自身路径（`FwpmGetAppIdFromFileName0`）及回环地址（`127.0.0.0/8`、`::1`）；
+  - 将启用的 `RuleAction::Block` 规则（按进程可执行路径、目标 IP/CIDR、目标端口、TCP/UDP 协议）编译为真实 `FWPM_LAYER_ALE_AUTH_CONNECT_V4/V6` 内核阻断规则；
+  - 联动高级防护开关：支持内核级阻断 UDP:443（强制 QUIC 降级 TCP）与 IPv6 防泄漏；
+  - 支持在 BFE 事务（`FwpmTransactionBegin0/Commit0`）内热更新规则集。
+
+### L8：WinDivert 2.2 透明分流引擎（参考 `InterceptSuite/ProxyBridge`）
+- **核心设计（吸收 `ProxyBridge` 实战经验）**：
+  - 运行时动态加载官方签名 `WinDivert.dll` + 同目录 `WinDivert64.sys`（x64）/ `WinDivert32.sys`（x86）；
+  - 过滤表达式内置 `not impostor` 防止重注入回环，显式放行 DHCP（UDP 67/68/546/547）与本程序自身中继/上游连接；
+  - **8 KB 原子端口决策位图**：对已判定 `DIRECT` 的连接后续数据包 1 次原子读直接放行，避免高频调用 `GetExtendedTcpTable` 吃满 CPU；
+  - **双栈本机透明中继 + Peer 校验**：改写命中 `PROXY` 规则的 TCP SYN 目的端口到本机中继监听口并互换源/目的地址（重算 IP/TCP 校验和），`accept()` 后校验对端地址与原始流表一致再交由 `RuleEngine` 上游转发；UDP 报文前插/剥离 SOCKS5 UDP 头并复用上游 UDP ASSOCIATE；
+  - **精准 Windows 错误诊断**：区分 `ERROR_FILE_NOT_FOUND(2)`（驱动缺失/被杀软隔离）、`ERROR_ACCESS_DENIED(5)`（缺管理员权限）、`ERROR_INVALID_IMAGE_HASH(577)`（签名校验失败）、`ERROR_SERVICE_DISABLED(1058)`（残留服务被禁用）、`ERROR_DRIVER_BLOCKED(1275)`（被 Windows 11 24H2 HVCI/内存完整性拦截）以及 ARM64 无官方签名驱动。
+
+---
+
+## 3. 可选外部签名驱动放置路径
+
+由于 `wintun.dll` 与 `WinDivert.dll` / `WinDivert64.sys` 属于第三方微软签名二进制组件，ProxyFilterGUI 不强行内嵌未审核二进制，而在启动对应引擎时自动按以下顺序检索：
+
+1. 程序同目录：`./wintun.dll` 或 `./WinDivert.dll` + `./WinDivert64.sys`
+2. 程序架构子目录：`./drivers/<amd64|arm64|x86>/`
+3. 用户数据目录：`%LOCALAPPDATA%\ProxyFilterGUI\drivers\<amd64|arm64|x86>\`
+4. 系统目录（仅 `wintun.dll`）：`%SystemRoot%\System32\wintun.dll`

@@ -21,6 +21,7 @@ tracing.workspace = true
 parking_lot.workspace = true
 dashmap.workspace = true
 arc-swap.workspace = true
+ipnet.workspace = true
 smoltcp.workspace = true
 proxyfilter-core = { path = "../proxyfilter-core" }
 
@@ -29,10 +30,18 @@ windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WindowsFilteringPlatform",
+    "Win32_Networking_WinInet",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_System_Console",
-    "Win32_System_Registry",
-    "Win32_Networking_WinSock",
-    "Win32_System_Threading",
+    "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Rpc",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
 ] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
