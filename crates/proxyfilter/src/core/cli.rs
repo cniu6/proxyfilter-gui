@@ -232,6 +232,45 @@ fn migrate_legacy_between(legacy: &Path, target: &Path) {
             }
         }
     }
+    migrate_locale_tree(&legacy.join("locales"), &target.join("locales"), 2);
+}
+
+fn migrate_locale_tree(src: &Path, dst: &Path, depth: usize) {
+    const MAX_PACK_FILE_BYTES: u64 = 256 * 1024;
+
+    let Ok(meta) = std::fs::symlink_metadata(src) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_file() {
+        if meta.len() <= MAX_PACK_FILE_BYTES
+            && src
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            && !dst.exists()
+        {
+            if let Some(parent) = dst.parent() {
+                if std::fs::create_dir_all(parent).is_ok() {
+                    let _ = std::fs::copy(src, dst);
+                }
+            }
+        }
+        return;
+    }
+    if !meta.is_dir() || depth == 0 {
+        return;
+    }
+    if std::fs::create_dir_all(dst).is_err() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(src) {
+        for entry in entries.flatten() {
+            migrate_locale_tree(&entry.path(), &dst.join(entry.file_name()), depth - 1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -365,6 +404,36 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(target.join("config.toml.bak")).unwrap(),
             "newer backup"
+        );
+    }
+
+    #[test]
+    fn legacy_language_packs_migrate_without_overwriting_target_files() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("legacy");
+        let target = root.path().join("target");
+        std::fs::create_dir_all(legacy.join("locales/ko-KR")).unwrap();
+        std::fs::create_dir_all(target.join("locales/ko-KR")).unwrap();
+        std::fs::write(
+            legacy.join("locales/ko-KR/shell.json"),
+            "{\"quit\":\"종료\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            legacy.join("locales/fr-FR.json"),
+            "{\"shell\":{\"quit\":\"Quitter\"}}",
+        )
+        .unwrap();
+        std::fs::write(target.join("locales/ko-KR/shell.json"), "target").unwrap();
+
+        migrate_legacy_between(&legacy, &target);
+        assert_eq!(
+            std::fs::read_to_string(target.join("locales/ko-KR/shell.json")).unwrap(),
+            "target"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join("locales/fr-FR.json")).unwrap(),
+            "{\"shell\":{\"quit\":\"Quitter\"}}"
         );
     }
 }
