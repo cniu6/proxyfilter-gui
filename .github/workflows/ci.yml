@@ -79,8 +79,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: proxyfilter-windows-x64-release
+          # LICENSE ships beside the binaries: the MIT permission notice must
+          # accompany copies of the software.
           path: |
             target/release/proxyfilter.exe
             target/release/drivers/amd64/*
             dist/ProxyFilterGUI-Setup-*.exe
+            LICENSE
           if-no-files-found: error

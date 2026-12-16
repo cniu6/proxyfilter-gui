@@ -50,6 +50,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_UNICON "..\crates\proxyfilter\resources\icons\icon.ico"
 
 !insertmacro MUI_PAGE_WELCOME
+; The MIT permission notice accompanies every copy of the software.
+!insertmacro MUI_PAGE_LICENSE "LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -141,6 +143,7 @@ Section "$(SEC_CORE)" SecCore
   File /nonfatal "${DRIVERS_DIR}\WinDivert64.sys"
   SetOutPath "$INSTDIR"
 !endif
+  File "/oname=LICENSE.txt" "LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -181,6 +184,7 @@ Section "Uninstall"
   Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
   RMDir "$INSTDIR\drivers\amd64"
   RMDir "$INSTDIR\drivers"
+  Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
