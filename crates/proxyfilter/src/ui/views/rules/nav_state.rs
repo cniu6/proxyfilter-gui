@@ -3,8 +3,8 @@
 use super::filter;
 use crate::i18n::rules::list as tr;
 
-/// Synthetic selection id for the pinned bottom Default fallback rule row.
-pub(super) const DEFAULT_RULE_ID: &str = "__default__";
+/// Stable selection id for the built-in Default fallback rule row.
+pub(super) use proxyfilter_core::DEFAULT_RULE_ID;
 
 /// Row-level actions that need only a selection (no reorder context).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,11 +76,8 @@ pub(super) fn disabled_reason_for(
     is_default: bool,
     action: RowAction,
 ) -> Option<&'static str> {
-    if is_default {
-        return match action {
-            RowAction::Edit => state.draft.then_some(tr::need_draft()),
-            _ => Some(tr::default_immutable()),
-        };
+    if is_default && matches!(action, RowAction::Clone | RowAction::Remove) {
+        return Some(tr::default_immutable());
     }
     disabled_reason(state, action)
 }
@@ -199,5 +196,27 @@ mod tests {
             TransportProtocol::Any,
             " x "
         ));
+    }
+
+    #[test]
+    fn default_rule_can_edit_and_reorder_but_cannot_clone_or_remove() {
+        let mid = state(true, false, false);
+        for allowed in [
+            RowAction::Edit,
+            RowAction::Top,
+            RowAction::Up,
+            RowAction::Down,
+            RowAction::Bottom,
+        ] {
+            assert_eq!(disabled_reason_for(&mid, true, allowed), None);
+        }
+        assert_eq!(
+            disabled_reason_for(&mid, true, RowAction::Clone),
+            Some(tr::default_immutable())
+        );
+        assert_eq!(
+            disabled_reason_for(&mid, true, RowAction::Remove),
+            Some(tr::default_immutable())
+        );
     }
 }

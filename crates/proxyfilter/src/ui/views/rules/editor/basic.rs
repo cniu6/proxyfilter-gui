@@ -18,16 +18,16 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::evaluation_order;
+use proxyfilter_core::{evaluation_order_with_default, OrderEntry};
 
-/// 1-based evaluation position and total for the saved rule being edited.
+/// 1-based evaluation position and total (including Default) for the saved rule being edited.
 fn saved_position(app: &ProxyFilterApp, id: &str) -> Option<(usize, usize)> {
     let cfg = app.core.config.read();
-    let order = evaluation_order(&cfg.rules);
+    let order = evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority);
     order
         .iter()
-        .position(|&i| cfg.rules[i].id == id)
-        .map(|pos| (pos + 1, cfg.rules.len()))
+        .position(|entry| matches!(*entry, OrderEntry::Rule(i) if cfg.rules[i].id == id))
+        .map(|pos| (pos + 1, order.len()))
 }
 
 pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
@@ -181,7 +181,13 @@ fn priority_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFil
     ));
     let shadowed = {
         let cfg = app.core.config.read();
-        draft.preview_shadowed_by(&cfg.rules, app.rule_screen.selected_id(), cx)
+        draft.preview_shadowed_by(
+            &cfg.rules,
+            cfg.default_rule_enabled,
+            cfg.default_rule_priority,
+            app.rule_screen.selected_id(),
+            cx,
+        )
     };
     if let Some(pos) = shadowed {
         block = block.child(

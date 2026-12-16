@@ -60,6 +60,8 @@ fn profile(name: &str) -> RoutingProfile {
         proxy_groups: Vec::new(),
         rules: vec![rule("r1", RuleAction::Proxy("n1".into()))],
         default_action: RuleAction::Direct,
+        default_rule_enabled: true,
+        default_rule_priority: None,
         extensions: std::collections::BTreeMap::new(),
     }
 }

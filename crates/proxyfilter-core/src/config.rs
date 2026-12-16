@@ -21,6 +21,14 @@ pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 /// Current configuration schema version for non-breaking forward migrations.
 pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 /// Local settings and routing profile. Missing version means a legacy profile.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,6 +51,14 @@ pub struct AppConfig {
     pub advanced_protection: AdvancedProtectionConfig,
     pub autostart: AutostartConfig,
     pub default_action: RuleAction,
+    /// Whether the built-in Default fallback rule is active during evaluation.
+    /// Defaults to `true`; can be toggled on/off but never deleted.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub default_rule_enabled: bool,
+    /// Evaluation priority of the built-in Default rule relative to user rules.
+    /// `None` places it at the bottom after all user rules; `Some(p)` interleaves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_rule_priority: Option<i32>,
     pub proxies: Vec<ProxyNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_groups: Vec<ProxyGroup>,
@@ -72,6 +88,8 @@ impl Default for AppConfig {
             advanced_protection: AdvancedProtectionConfig::default(),
             autostart: AutostartConfig::default(),
             default_action: RuleAction::Direct,
+            default_rule_enabled: true,
+            default_rule_priority: None,
             proxies: Vec::new(),
             proxy_groups: Vec::new(),
             rules: Vec::new(),

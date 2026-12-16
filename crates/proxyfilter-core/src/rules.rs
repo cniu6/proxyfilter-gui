@@ -18,8 +18,10 @@ use anyhow::Result;
 use arc_swap::ArcSwap;
 use index::RuleIndex;
 pub use order::{
-    evaluation_order, insert_rule, move_rule, move_rule_to, move_rule_to_index,
-    normalize_priorities, set_rule_priority, shadowed_by, sort_preserving_priorities, Move, Place,
+    evaluation_order, evaluation_order_with_default, insert_rule, insert_rule_with_default,
+    move_entry, move_entry_to, move_rule, move_rule_to, move_rule_to_index, normalize_priorities,
+    set_rule_priority, shadowed_by, shadowed_by_with_default, sort_preserving_priorities, Move,
+    OrderEntry, Place, DEFAULT_RULE_ID,
 };
 use parking_lot::Mutex;
 pub use policy::{preview_group_resolution, validate_routing, validate_rules, GroupResolution};
@@ -53,6 +55,24 @@ pub struct MatchOutcome {
     pub eval_ns: u64,
 }
 
+/// Evaluation state for the built-in non-deletable Default rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultRulePolicy {
+    pub enabled: bool,
+    /// `None` keeps the Default rule at the bottom after all user rules;
+    /// `Some(p)` evaluates it at priority `p` alongside user rules.
+    pub priority: Option<i32>,
+}
+
+impl Default for DefaultRulePolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            priority: None,
+        }
+    }
+}
+
 /// Immutable routing and proxy configuration with per-rule shared live counters.
 #[derive(Debug)]
 pub struct CompiledRuleSnapshot {
@@ -60,10 +80,12 @@ pub struct CompiledRuleSnapshot {
     rules: Vec<RoutingRule>,
     index: Arc<RuleIndex>,
     hits: Arc<HashMap<String, Arc<AtomicU64>>>,
+    default_hits: Arc<AtomicU64>,
     proxies: HashMap<String, ProxyNode>,
     groups: HashMap<String, ProxyGroup>,
     rr: Arc<AtomicUsize>,
     default_action: RuleAction,
+    default_policy: DefaultRulePolicy,
     invalid: bool,
 }
 
@@ -87,8 +109,35 @@ impl CompiledRuleSnapshot {
         groups: Vec<ProxyGroup>,
         default_action: RuleAction,
     ) -> Self {
-        Self::build(version, rules, proxies, groups, default_action, None)
-            .unwrap_or_else(|_| Self::blocked(version))
+        Self::compile_with_policy(
+            version,
+            rules,
+            proxies,
+            groups,
+            default_action,
+            DefaultRulePolicy::default(),
+        )
+    }
+
+    /// Infallible compile supporting groups and toggleable/reorderable Default rule policy.
+    pub fn compile_with_policy(
+        version: u64,
+        rules: Vec<RoutingRule>,
+        proxies: Vec<ProxyNode>,
+        groups: Vec<ProxyGroup>,
+        default_action: RuleAction,
+        default_policy: DefaultRulePolicy,
+    ) -> Self {
+        Self::build(
+            version,
+            rules,
+            proxies,
+            groups,
+            default_action,
+            default_policy,
+            None,
+        )
+        .unwrap_or_else(|_| Self::blocked(version))
     }
 
     fn blocked(version: u64) -> Self {
@@ -97,10 +146,12 @@ impl CompiledRuleSnapshot {
             rules: Vec::new(),
             index: Arc::default(),
             hits: Arc::default(),
+            default_hits: Arc::default(),
             proxies: HashMap::new(),
             groups: HashMap::new(),
             rr: Arc::default(),
             default_action: RuleAction::Block,
+            default_policy: DefaultRulePolicy::default(),
             invalid: true,
         }
     }
@@ -111,6 +162,7 @@ impl CompiledRuleSnapshot {
         proxies: Vec<ProxyNode>,
         groups: Vec<ProxyGroup>,
         default_action: RuleAction,
+        default_policy: DefaultRulePolicy,
         previous: Option<&Self>,
     ) -> Result<Self> {
         policy::validate_actions(&rules, &proxies, &groups, &default_action)?;
@@ -134,16 +186,21 @@ impl CompiledRuleSnapshot {
             }
             Arc::new(next)
         };
+        let default_hits = previous
+            .map(|old| Arc::clone(&old.default_hits))
+            .unwrap_or_default();
         let rr = previous.map(|old| Arc::clone(&old.rr)).unwrap_or_default();
         Ok(Self {
             version,
             rules,
             index,
             hits,
+            default_hits,
             proxies: proxies.into_iter().map(|p| (p.id.clone(), p)).collect(),
             groups: groups.into_iter().map(|g| (g.id.clone(), g)).collect(),
             rr,
             default_action,
+            default_policy,
             invalid: false,
         })
     }
@@ -160,9 +217,36 @@ impl CompiledRuleSnapshot {
 
     fn decide(&self, query: &FlowQuery<'_>, count: bool) -> MatchOutcome {
         let start = Instant::now();
-        let (id, name, rule_source, stored, preferred_engine, via_nic) = if let Some(rule) =
-            self.index.winner(&self.rules, query)
-        {
+        let winner = self.index.winner(&self.rules, query);
+        let default_outranks_winner = self.default_policy.enabled
+            && self
+                .default_policy
+                .priority
+                .is_some_and(|dp| winner.is_none_or(|rule| dp > rule.priority));
+        let (id, name, rule_source, stored, preferred_engine, via_nic) = if self.invalid {
+            (
+                "invalid",
+                "规则配置无效，已阻断",
+                RuleSource::Invalid,
+                &self.default_action,
+                None,
+                None,
+            )
+        } else if default_outranks_winner {
+            if count {
+                let _ = self
+                    .default_hits
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+            }
+            (
+                "default",
+                "默认兜底策略",
+                RuleSource::Default,
+                &self.default_action,
+                None,
+                None,
+            )
+        } else if let Some(rule) = winner {
             if count {
                 let _ = self.hits[&rule.id]
                     .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
@@ -184,21 +268,27 @@ impl CompiledRuleSnapshot {
                 rule.preferred_engine,
                 rule.via_nic.as_deref(),
             )
-        } else if self.invalid {
-            (
-                "invalid",
-                "规则配置无效，已阻断",
-                RuleSource::Invalid,
-                &self.default_action,
-                None,
-                None,
-            )
-        } else {
+        } else if self.default_policy.enabled {
+            if count {
+                let _ = self
+                    .default_hits
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+            }
             (
                 "default",
                 "默认兜底策略",
                 RuleSource::Default,
                 &self.default_action,
+                None,
+                None,
+            )
+        } else {
+            // Default rule is disabled and no user rule matched: safe direct passthrough.
+            (
+                "passthrough",
+                "直连放行",
+                RuleSource::Default,
+                &RuleAction::Direct,
                 None,
                 None,
             )
@@ -272,6 +362,11 @@ impl CompiledRuleSnapshot {
             .map(|(id, hits)| (id.clone(), hits.load(Ordering::Relaxed)))
             .collect()
     }
+
+    /// Return live hit count for the built-in Default rule.
+    pub fn default_hit_count(&self) -> u64 {
+        self.default_hits.load(Ordering::Relaxed)
+    }
 }
 
 /// Concurrent rule engine. Readers do not take the reload mutex.
@@ -297,13 +392,31 @@ impl RuleEngine {
         groups: Vec<ProxyGroup>,
         default_action: RuleAction,
     ) -> Self {
+        Self::new_with_policy(
+            rules,
+            proxies,
+            groups,
+            default_action,
+            DefaultRulePolicy::default(),
+        )
+    }
+
+    /// Start at version one with groups and toggleable/reorderable Default rule policy.
+    pub fn new_with_policy(
+        rules: Vec<RoutingRule>,
+        proxies: Vec<ProxyNode>,
+        groups: Vec<ProxyGroup>,
+        default_action: RuleAction,
+        default_policy: DefaultRulePolicy,
+    ) -> Self {
         Self {
-            snapshot: ArcSwap::from_pointee(CompiledRuleSnapshot::compile_with_groups(
+            snapshot: ArcSwap::from_pointee(CompiledRuleSnapshot::compile_with_policy(
                 1,
                 rules,
                 proxies,
                 groups,
                 default_action,
+                default_policy,
             )),
             reload: Mutex::new(()),
         }
@@ -352,6 +465,24 @@ impl RuleEngine {
         groups: Vec<ProxyGroup>,
         default_action: RuleAction,
     ) -> u64 {
+        self.hot_reload_with_policy(
+            rules,
+            proxies,
+            groups,
+            default_action,
+            DefaultRulePolicy::default(),
+        )
+    }
+
+    /// Publish the next policy including groups and Default rule enabled/priority state atomically.
+    pub fn hot_reload_with_policy(
+        &self,
+        rules: Vec<RoutingRule>,
+        proxies: Vec<ProxyNode>,
+        groups: Vec<ProxyGroup>,
+        default_action: RuleAction,
+        default_policy: DefaultRulePolicy,
+    ) -> u64 {
         // Serialize only writers so a slow earlier compilation cannot replace a newer version.
         let _guard = self.reload.lock();
         let current = self.snapshot.load();
@@ -362,11 +493,17 @@ impl RuleEngine {
             proxies,
             groups,
             default_action,
+            default_policy,
             Some(&current),
         )
         .unwrap_or_else(|_| CompiledRuleSnapshot::blocked(version));
         self.snapshot.store(Arc::new(next));
         version
+    }
+
+    /// Return live hit count for the built-in Default rule.
+    pub fn default_hit_count(&self) -> u64 {
+        self.snapshot.load().default_hit_count()
     }
 
     /// Return the version actually published to readers.

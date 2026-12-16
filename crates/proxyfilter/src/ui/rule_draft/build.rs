@@ -7,8 +7,8 @@ use crate::i18n::{rule_editor as tr, rules::editor as editor_tr};
 use crate::ui::fields::{fresh_id, Field};
 use gpui_kit::*;
 use proxyfilter_core::{
-    insert_rule, shadowed_by, sort_preserving_priorities, AppConfig, RoutingRule, RuleAction,
-    TransportProtocol,
+    insert_rule_with_default, shadowed_by_with_default, sort_preserving_priorities, AppConfig,
+    RoutingRule, RuleAction, TransportProtocol, DEFAULT_RULE_ID,
 };
 
 impl RuleDraft {
@@ -200,6 +200,7 @@ impl RuleDraft {
             let action = spec.to_action(&NicSel::Any, Slot::Action)?;
             action_at(&action, &cfg.proxies, &cfg.proxy_groups, Slot::Action)?;
             cfg.default_action = action;
+            cfg.default_rule_enabled = self.enabled;
             return Ok(None);
         }
         let preserve =
@@ -235,16 +236,24 @@ impl RuleDraft {
             cfg.rules.insert(insert_at.min(cfg.rules.len()), rule);
             sort_preserving_priorities(&mut cfg.rules);
         } else {
-            insert_rule(&mut cfg.rules, rule, self.place.resolve(selected))
-                .map_err(|_| Slot::Save.issue(tr::reason_insert))?;
+            insert_rule_with_default(
+                &mut cfg.rules,
+                &mut cfg.default_rule_priority,
+                rule,
+                self.place.resolve(selected),
+            )
+            .map_err(|_| Slot::Save.issue(tr::reason_insert))?;
         }
         Ok(Some(id))
     }
 
-    /// Evaluate whether the live draft is shadowed by an enabled higher-priority rule.
+    /// Evaluate whether the live draft is shadowed by an enabled higher-priority rule
+    /// (including an enabled built-in Default rule placed above it).
     pub(in crate::ui) fn preview_shadowed_by(
         &self,
         rules: &[RoutingRule],
+        default_enabled: bool,
+        default_priority: Option<i32>,
         selected: Option<&str>,
         cx: &App,
     ) -> Option<usize> {
@@ -252,42 +261,51 @@ impl RuleDraft {
             return None;
         }
         let mut preview_rules = rules.to_vec();
+        let mut preview_default_priority = default_priority;
         let base = self
             .original
             .clone()
             .unwrap_or_else(|| blank("__draft_preview__".into()));
-        let mut rule = match self.values(cx).apply(base, true) {
+        let rule = match self.values(cx).apply(base, true) {
             Ok(r) => r,
             Err(_) => {
-                return self
-                    .original_id()
-                    .and_then(|id| shadowed_by(rules).get(id).copied());
+                return self.original_id().and_then(|id| {
+                    shadowed_by_with_default(rules, default_enabled, default_priority)
+                        .get(id)
+                        .copied()
+                });
             }
         };
-        if !self.priority_custom && self.original.is_none() {
-            rule.priority = match self.place.resolve(selected) {
-                proxyfilter_core::Place::Top => {
-                    preview_rules.first().map(|r| r.priority + 10).unwrap_or(10)
-                }
-                proxyfilter_core::Place::Bottom => preview_rules
-                    .last()
-                    .map(|r| r.priority.saturating_sub(10))
-                    .unwrap_or(0),
-                proxyfilter_core::Place::After(anchor) => preview_rules
-                    .iter()
-                    .find(|r| r.id == anchor)
-                    .map(|r| r.priority)
-                    .unwrap_or(0),
-            };
-        }
         let id = rule.id.clone();
         if let Some(target) = preview_rules.iter_mut().find(|r| r.id == id) {
             *target = rule;
             sort_preserving_priorities(&mut preview_rules);
+        } else if !self.priority_custom {
+            let place = self.place.resolve(selected);
+            let _ = insert_rule_with_default(
+                &mut preview_rules,
+                &mut preview_default_priority,
+                rule,
+                place,
+            );
         } else {
-            preview_rules.push(rule);
+            let insert_at = match self.place.resolve(selected) {
+                proxyfilter_core::Place::Top => 0,
+                proxyfilter_core::Place::Bottom => preview_rules.len(),
+                proxyfilter_core::Place::After(anchor) if anchor == DEFAULT_RULE_ID => {
+                    preview_rules.len()
+                }
+                proxyfilter_core::Place::After(anchor) => preview_rules
+                    .iter()
+                    .position(|r| r.id == anchor)
+                    .map(|p| p + 1)
+                    .unwrap_or(preview_rules.len()),
+            };
+            preview_rules.insert(insert_at.min(preview_rules.len()), rule);
             sort_preserving_priorities(&mut preview_rules);
         }
-        shadowed_by(&preview_rules).get(&id).copied()
+        shadowed_by_with_default(&preview_rules, default_enabled, preview_default_priority)
+            .get(&id)
+            .copied()
     }
 }

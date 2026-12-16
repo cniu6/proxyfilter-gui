@@ -29,6 +29,7 @@ pub enum HostLogic {
 #[derive(Debug, Clone)]
 pub struct RuleRow {
     pub id: String,
+    pub is_default: bool,
     pub name: String,
     pub enabled: bool,
     /// 1-based position in evaluation order (highest priority first).
@@ -94,6 +95,7 @@ pub fn rows_at(
 }
 
 /// Build rows for explicit `(evaluation_position, rule_index)` picks cleanly.
+#[cfg(test)]
 pub fn rows_at_with_groups(
     rules: &[RoutingRule],
     picks: &[(usize, usize)],
@@ -130,7 +132,7 @@ pub fn rows_at_with_groups(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn row_of(
+pub(super) fn row_of(
     rule: &RoutingRule,
     position: usize,
     shadowed_by: Option<usize>,
@@ -149,6 +151,7 @@ fn row_of(
     let (host_logic, hosts) = hosts_of(rule);
     RuleRow {
         id: rule.id.clone(),
+        is_default: false,
         name: if rule.name.is_empty() {
             rule.id.clone()
         } else {
@@ -164,6 +167,55 @@ fn row_of(
         apps: rule.processes.clone(),
         ports: rule.ports.clone(),
         protocol: rule.protocol,
+        hit_count,
+        hit_ratio,
+    }
+}
+
+/// Build the unified `RuleRow` view model for the built-in Default fallback rule.
+pub(super) fn default_row_view(
+    cfg: &proxyfilter_core::AppConfig,
+    position: usize,
+    hit_count: u64,
+    top_hits: u64,
+    nics: &HashMap<String, String>,
+) -> RuleRow {
+    let (kind, label) =
+        describe_action_with_groups(&cfg.default_action, &cfg.proxies, &cfg.proxy_groups);
+    let nic_label = match &cfg.default_action {
+        RuleAction::DirectNic(id) => Some(
+            nics.get(id)
+                .cloned()
+                .unwrap_or_else(|| tr::select_adapter().to_owned()),
+        ),
+        _ => None,
+    };
+    let hit_ratio = if top_hits == 0 {
+        0.0
+    } else {
+        (hit_count as f64 / top_hits as f64).clamp(0.0, 1.0) as f32
+    };
+    RuleRow {
+        id: proxyfilter_core::DEFAULT_RULE_ID.to_owned(),
+        is_default: true,
+        name: crate::i18n::rules::list::default_rule_title().to_owned(),
+        enabled: cfg.default_rule_enabled,
+        position,
+        priority: cfg.default_rule_priority.unwrap_or(i32::MIN),
+        shadowed_by: None,
+        action: ActionView {
+            kind,
+            label,
+            udp_label: None,
+            udp_kind: None,
+            via_nic: false,
+            nic_label,
+        },
+        host_logic: HostLogic::None,
+        hosts: Vec::new(),
+        apps: Vec::new(),
+        ports: Vec::new(),
+        protocol: TransportProtocol::Any,
         hit_count,
         hit_ratio,
     }

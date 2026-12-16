@@ -32,7 +32,7 @@
   "no_matching_rules": "現在のフィルターに一致するルールはありません。",
   "no_rules_yet": "ルールがまだありません。新しいルールを作成すると、評価順の先頭に配置されます。",
   "default_rule_title": "デフォルト（フォールバック）",
-  "default_immutable": "組み込みのデフォルトルールは複製・移動・削除できません",
+  "default_immutable": "組み込みのデフォルトルールは有効化や優先順の変更が可能ですが、複製・削除はできません",
   "enabled_of_total": "有効 {enabled} / 全 {total} 件",
   "order_hint": "上から順に照合し、一致しなければデフォルトを使用",
   "col_enabled": "有効",

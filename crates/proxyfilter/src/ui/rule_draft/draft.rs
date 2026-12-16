@@ -164,10 +164,17 @@ impl RuleDraft {
         self.original.as_ref().map(|rule| rule.id.as_str())
     }
 
+    /// Configure this draft as the built-in Default rule editor with its initial enabled state.
+    pub fn configure_default(&mut self, enabled: bool) {
+        self.is_default = true;
+        self.enabled = enabled;
+        self.initial.enabled = enabled;
+    }
+
     /// Whether any editable field differs from when the draft was opened.
     pub fn is_dirty(&self, cx: &App) -> bool {
         if self.is_default {
-            self.action.spec(cx) != self.initial.action
+            self.action.spec(cx) != self.initial.action || self.enabled != self.initial.enabled
         } else {
             self.values(cx) != self.initial
         }

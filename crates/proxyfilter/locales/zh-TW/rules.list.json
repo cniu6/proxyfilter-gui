@@ -32,7 +32,7 @@
   "no_matching_rules": "沒有符合當前篩選的規則。",
   "no_rules_yet": "還沒有規則。新建規則後，它會按評估順序排在最前。",
   "default_rule_title": "預設保底規則",
-  "default_immutable": "內建預設保底規則不可複製、移動或刪除",
+  "default_immutable": "內建預設保底規則可開關和調整優先權，不可刪除或複製",
   "enabled_of_total": "已啟用 {enabled} / 共 {total} 項",
   "order_hint": "由上到下依序比對，未命中走預設保底規則",
   "col_enabled": "啟用",

@@ -1,19 +1,17 @@
 //! Cells of the rules table and the pinned fallback row. Controls sit inside
 //! `shielded`, so pressing them never selects or starts dragging the row.
 use super::super::super::actions::{edit_rule_icon, open_default_editor};
-use super::super::super::nav_state::{disabled_reason, ActionState, RowAction, DEFAULT_RULE_ID};
-use super::super::super::rows::{self, HostLogic, RuleRow};
+use super::super::super::nav_state::{disabled_reason, ActionState, RowAction};
+use super::super::super::rows::{HostLogic, RuleRow};
 use super::super::{drag_grip, enable_control_small, hit_bar, shielded};
-use super::{default_selected, Field};
+use super::Field;
 use crate::i18n::rules::list as tr;
 use crate::ui::widgets::chips::{app_chip_single_line, host_chip_single_line};
-use crate::ui::widgets::dense_table::{self as dt, Col};
+use crate::ui::widgets::dense_table as dt;
 use crate::ui::widgets::pill::{action_pill, position_badge, tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    h_flex, switch::Switch, theme::ActiveTheme, Disableable, IconName, Sizable, StyledExt,
-};
+use gpui_kit::component::{h_flex, Disableable, IconName, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{Move, TransportProtocol};
@@ -79,7 +77,17 @@ fn name(row: &RuleRow, hit: bool, cx: &App) -> Div {
         .w_full()
         .items_center()
         .gap_1p5()
-        .child(div().min_w_0().flex_1().truncate().child(row.name.clone()))
+        .when(row.is_default, |r| {
+            r.child(tag_pill(tr::default(), TagTone::Neutral, cx))
+        })
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .when(row.is_default, |d| d.font_medium())
+                .child(row.name.clone()),
+        )
         .when_some(row.shadowed_by, |r, pos| {
             r.child(tag_pill(
                 crate::i18n::rules::shadowed_badge(pos),
@@ -143,10 +151,21 @@ fn row_actions(row: &RuleRow, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
                 this.reorder_rule(&rid, how, window, cx);
             }))
         };
+    let edit_btn = if row.is_default {
+        dt::icon_action(
+            "rule-default-edit",
+            AssetIcon::SquarePen,
+            tr::edit_default(),
+        )
+        .disabled(ctx.draft)
+        .on_click(cx.listener(|this, _, window, cx| open_default_editor(this, window, cx)))
+    } else {
+        edit_rule_icon(&row.id, &row.name, "rule-table", cx).disabled(ctx.draft)
+    };
     h_flex()
         .items_center()
         .gap_0p5()
-        .child(edit_rule_icon(&row.id, &row.name, "rule-table", cx).disabled(ctx.draft))
+        .child(edit_btn)
         .child(arrow(
             "up",
             IconName::ArrowUp,
@@ -161,80 +180,4 @@ fn row_actions(row: &RuleRow, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
             Move::Down,
             tr::down(),
         ))
-}
-
-/// The fallback row, pinned under the virtual list so it is always in view.
-/// It uses the same columns as every rule and is edited with the same pen.
-pub(super) fn default_row(
-    app: &ProxyFilterApp,
-    cols: &[(Field, Col)],
-    hit: bool,
-    cx: &Context<ProxyFilterApp>,
-) -> Stateful<Div> {
-    let (kind, label) = {
-        let cfg = app.core.config.read();
-        rows::describe_action_with_groups(&cfg.default_action, &cfg.proxies, &cfg.proxy_groups)
-    };
-    let theme = cx.theme();
-    let selected = default_selected(app);
-    let base = theme.muted.opacity(0.22);
-    let success = theme.success;
-    let border = theme.border;
-    let draft = app.rule.is_some();
-    let mut el = dt::row("rule-row-default", selected, false, cx)
-        .flex_shrink_0()
-        .border_t_1()
-        .border_color(border)
-        .cursor_pointer()
-        .when(!selected, |r| r.bg(base))
-        .when(hit && !selected, |r| r.bg(success.opacity(0.12)))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                if event.click_count == 2 {
-                    open_default_editor(this, window, cx);
-                } else {
-                    this.rule_screen.selected = Some(DEFAULT_RULE_ID.to_owned());
-                    this.confirm = None;
-                    cx.notify();
-                }
-            }),
-        );
-    for (field, col) in cols {
-        let inner = match field {
-            Field::Position => tag_pill(tr::default(), TagTone::Neutral, cx),
-            Field::Name => div()
-                .min_w_0()
-                .truncate()
-                .font_medium()
-                .child(tr::default_rule_title()),
-            Field::Apps | Field::Hosts | Field::Ports => any(cx),
-            Field::Proto => proto(TransportProtocol::Any, cx),
-            Field::Action => action_pill(kind, label.clone(), cx),
-            Field::Hits => dt::muted("—", cx),
-            Field::Edit => shielded(
-                h_flex().items_center().child(
-                    dt::icon_action(
-                        "rule-default-edit",
-                        AssetIcon::SquarePen,
-                        tr::edit_default(),
-                    )
-                    .disabled(draft)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| open_default_editor(this, window, cx)),
-                    ),
-                ),
-            )
-            .pr(px(44.)),
-            Field::Enable => shielded(
-                Switch::new("rule-default-enabled")
-                    .checked(true)
-                    .disabled(true)
-                    .xsmall()
-                    .tooltip(tr::default_immutable()),
-            ),
-        };
-        el = el.child(dt::cell(*col).child(inner));
-    }
-    el
 }

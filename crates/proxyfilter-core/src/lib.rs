@@ -37,10 +37,12 @@ pub use protection::{
     UdpPolicy,
 };
 pub use rules::{
-    evaluation_order, insert_rule, move_rule, move_rule_to, move_rule_to_index,
-    normalize_priorities, preview_group_resolution, set_rule_priority, shadowed_by,
-    sort_preserving_priorities, validate_routing, validate_rules, CompiledRuleSnapshot, FlowQuery,
-    GroupResolution, MatchOutcome, Move, Place, RuleEngine,
+    evaluation_order, evaluation_order_with_default, insert_rule, insert_rule_with_default,
+    move_entry, move_entry_to, move_rule, move_rule_to, move_rule_to_index, normalize_priorities,
+    preview_group_resolution, set_rule_priority, shadowed_by, shadowed_by_with_default,
+    sort_preserving_priorities, validate_routing, validate_rules, CompiledRuleSnapshot,
+    DefaultRulePolicy, FlowQuery, GroupResolution, MatchOutcome, Move, OrderEntry, Place,
+    RuleEngine, DEFAULT_RULE_ID,
 };
 pub use telemetry::{
     format_proxifier_log_line, TelemetrySnapshot, TelemetryStore, ThroughputPoint,
