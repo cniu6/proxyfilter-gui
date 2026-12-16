@@ -67,6 +67,7 @@
   "service_failed": "無法完成 Windows 服務操作。",
   "privilege_admin": "當前權限：管理員",
   "privilege_standard": "當前權限：標準用戶（安裝或控制服務需要管理員權限）",
+  "privilege_standard_user": "當前權限：標準用戶",
   "traditional_chinese": "繁體中文",
   "japanese": "日本語",
   "language_pack_custom": "外部語言套件 ({tag})",

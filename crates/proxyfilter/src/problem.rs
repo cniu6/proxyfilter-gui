@@ -59,6 +59,7 @@ impl Problem {
             ErrorKind::StorageFull => Self::new(tr::space, "PF0005"),
             ErrorKind::ReadOnlyFilesystem => Self::new(tr::read_only, "PF0006"),
             ErrorKind::TimedOut => Self::new(tr::timeout, "PF0007"),
+            ErrorKind::Unsupported => Self::new(tr::unsupported, "PF0008"),
             _ => Self::UNKNOWN,
         }
     }

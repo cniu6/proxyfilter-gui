@@ -349,6 +349,19 @@ mod imp {
         view.window()
     }
 
+    /// Bring the application to the foreground once at launch: a CLI-spawned
+    /// process opens its window unfocused (grey traffic lights, buried under
+    /// the active app) unless the application itself is activated.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub(crate) fn activate_app() {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSApplication;
+        if let Some(mtm) = MainThreadMarker::new() {
+            #[allow(deprecated)]
+            NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+        }
+    }
+
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -373,7 +386,16 @@ mod imp {
 
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     pub(crate) fn show_hwnd(hwnd: isize) {
-        use objc2_app_kit::NSView;
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSView};
+        // makeKeyAndOrderFront cannot raise us above another active app; the
+        // application itself must be activated first.
+        if let Some(mtm) = MainThreadMarker::new() {
+            // activate() leaves the window behind other active apps; the
+            // deprecated forceful variant is the only one that lands in front.
+            #[allow(deprecated)]
+            NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+        }
         // SAFETY: `hwnd` carries the live NSView obtained synchronously above.
         let view: &NSView = unsafe { &*(hwnd as *const NSView) };
         if let Some(window) = view.window() {
@@ -457,6 +479,11 @@ pub(crate) fn is_elevated() -> bool {
 
 pub(crate) fn trim_working_set() {
     imp::trim_working_set()
+}
+
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+pub(crate) fn activate_app() {
+    imp::activate_app()
 }
 
 #[cfg(feature = "desktop")]

@@ -67,6 +67,7 @@
   "service_failed": "Windows サービス操作を完了できませんでした。",
   "privilege_admin": "現在のセッション: 管理者",
   "privilege_standard": "現在のセッション: 標準ユーザー（サービスのインストールには管理者権限が必要）",
+  "privilege_standard_user": "現在のセッション: 標準ユーザー",
   "traditional_chinese": "繁體中文",
   "japanese": "日本語",
   "language_pack_custom": "外部言語パック ({tag})",

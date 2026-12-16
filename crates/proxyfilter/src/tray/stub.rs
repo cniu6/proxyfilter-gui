@@ -13,6 +13,7 @@ impl TrayHandle {
     }
     pub(crate) fn update_labels(&self, _: TrayLabels) {}
     pub(crate) fn update_status(&self, _: TrayStatus) {}
+    pub(crate) fn repaint(&self) {}
 }
 
 pub(crate) fn wake_existing(_: &Path) -> bool {

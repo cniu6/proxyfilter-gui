@@ -216,10 +216,14 @@ pub(super) fn render(
     card(cx)
         .gap_2()
         .child(
+            // Narrow windows cannot fit the title row and the control side by
+            // side; wrapping keeps the button inside the card where its clicks
+            // land instead of overflowing past the clip edge.
             h_flex()
                 .items_center()
                 .justify_between()
                 .gap_3()
+                .when(app.compact, |row| row.flex_wrap())
                 .child(title)
                 .children(status_button(app, view, cx)),
         )

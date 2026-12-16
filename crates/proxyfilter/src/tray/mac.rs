@@ -79,9 +79,17 @@ fn png_bytes(rgba: Vec<u8>, size: usize) -> Option<Vec<u8>> {
         .map(|_| buf.into_inner())
 }
 
-fn status_icon(status: TrayStatus) -> Option<Retained<NSImage>> {
+fn status_icon(status: TrayStatus, mtm: MainThreadMarker) -> Option<Retained<NSImage>> {
+    // The menu bar inverts with the system appearance; pick the tile tone
+    // that keeps contrast instead of trusting the app theme.
+    let _ = mtm;
+    // `AppleInterfaceStyle` is nil-safe, unlike `effectiveAppearance().name()`
+    // on dynamic appearances.
+    let dark_bar = objc2_foundation::NSUserDefaults::standardUserDefaults()
+        .stringForKey(&NSString::from_str("AppleInterfaceStyle"))
+        .is_some_and(|style| style.to_string() == "Dark");
     // Render at 3x so the menu bar stays crisp on Retina displays.
-    let rgba = glyph::render(ICON_POINTS * 3, status);
+    let rgba = glyph::render_tone(ICON_POINTS * 3, status, dark_bar);
     let png = png_bytes(rgba, ICON_POINTS * 3)?;
     let data = NSData::from_vec(png);
     let image = NSImage::initWithData(NSImage::alloc(), &data)?;
@@ -206,7 +214,7 @@ impl TrayHandle {
         let bar = NSStatusBar::systemStatusBar();
         let item = bar.statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
-            if let Some(icon) = status_icon(TrayStatus::Idle) {
+            if let Some(icon) = status_icon(TrayStatus::Idle, mtm) {
                 button.setImage(Some(&icon));
             }
             button.setToolTip(Some(&NSString::from_str(initial.tip)));
@@ -243,8 +251,14 @@ impl TrayHandle {
             return;
         }
         self.status.set(status);
+        self.repaint();
+    }
+
+    /// Re-render the glyph at the current status; the menu bar tone tracks
+    /// the system appearance even when the engine status does not move.
+    pub(crate) fn repaint(&self) {
         if let Some(button) = self.item.button(self.mtm) {
-            if let Some(icon) = status_icon(status) {
+            if let Some(icon) = status_icon(self.status.get(), self.mtm) {
                 button.setImage(Some(&icon));
             }
         }
