@@ -12,7 +12,7 @@
 | L2 | `SystemProxyPac` | 已实装 | 同端口并发提供 `/proxy.pac`；同时提供默认关闭的跨平台可选 OS 系统代理开关（Windows WinINet / macOS `networksetup` / Linux `gsettings`），停止或退出自动还原 |
 | L3 | `WinsockHook` | 诚实预留 | Winsock LSP 自 Windows 8 起弃用，且现代沙箱/PPL/反作弊拦截 DLL 注入；绝不注入第三方进程 |
 | L4 | `DirectNic` | 已实装 | 跨平台套接字级网卡绑定（Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF`、Linux `SO_BINDTODEVICE`、macOS `IP_BOUND_IF`/`IPV6_BOUND_IF`），校验活动网卡且不改系统路由 |
-| L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈 + 分裂默认路由与上游 `/32` 绕过；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
+| L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈；Windows 用分裂默认路由加上游 `/32` 绕过，Linux 用独立路由表 1898 加 `ip rule`，自身上游套接字打 `SO_MARK 0x1898` 走原默认路由，macOS 用分裂路由加 `IP_BOUND_IF` 把上游钉在物理网卡；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
 | L6 | `WfpCalloutRedirect` | 诚实预留 | 内核 ALE 重定向需要 EV 证书 + WHQL/HLK 签名的独立 `.sys` 驱动；不加载未签名内核驱动 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理 |
 | L8 | `WinDivert` | 已实装 | 参考 ProxyBridge 架构：动态加载签名 `WinDivert.dll` + `WinDivert64.sys`/`WinDivert32.sys`，内置 8 KB 无锁 65536 端口直连位图与回环 NAT 中继；仅支持 Windows x64/x86 管理员环境 |
@@ -70,8 +70,8 @@
 
 规则另有五项扩展：`via_nic` 为代理跳指定出口网卡，优先于节点自身的 `bind_nic_id`，绑定失败即拒绝连接；`match_any_host` 让域名与地址条件取「或」，缺省（旧配置）为「与」且通常不会命中；`priority: i32` 支持在规则编辑器中显式输入整数权重或选用预设，保存与编辑通过 `sort_preserving_priorities` / `set_rule_priority` 保留自定义数值并按降序（同权重按存储顺序）评估，同时通过 `shadowed_by` 检测是否被更高优先级的启用规则完全遮蔽（工具栏 ▲▼ 调序按钮仍按位置归一化）；逻辑代理组 [`ProxyGroup`](../crates/proxyfilter-core/src/model.rs)（支持手动 `Manual`、带防抖容差 `tolerance_ms` 的自动测速 `AutoFastest`、故障转移 `Failover` 与负载均衡 `LoadBalance`）与单节点共用 `RuleAction::Proxy(id)`，按组策略解析为具体可兼容节点；`notes` / `tags` 及配置级 `extensions` 供注释标签和向后/向前可扩展字段使用。编辑、校验、档案弹窗与验收边界见[规则页与配置档案](RULES_PAGE.md)。
 
-## Windows 进程与接口
+## Windows 与 Linux 的进程与接口
 
-[进程查询](../crates/proxyfilter-engine/src/process.rs)按回环 TCP 连接双方地址和端口查找客户端及可执行文件路径。UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
+[进程查询](../crates/proxyfilter-engine/src/process.rs)按回环 TCP 连接双方地址和端口查找客户端及可执行文件路径。Windows 查 `GetExtendedTcpTable`；Linux 读 `/proc/net/tcp`、`tcp6` 找到套接字 inode，再扫 `/proc/<pid>/fd` 找到进程，路径取 `/proc/<pid>/exe`，读不到时退回进程名。TUN 收到 SYN 时 Linux 也能按源端口查到发起进程（Windows 的连接表只含已建立连接，SYN 阶段查不到）。macOS 暂不识别进程。UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
 
 [接口选择](../crates/proxyfilter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。非 Windows 平台不提供该绑定，实际双网卡出口须另行验收。

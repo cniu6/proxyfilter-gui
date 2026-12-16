@@ -1,9 +1,12 @@
 //! Unix TUN devices:
-//! - Linux: `/dev/net/tun` with `IFF_TUN | IFF_NO_PI` + `ip` split-default routing.
+//! - Linux: `/dev/net/tun` with `IFF_TUN | IFF_NO_PI` + policy routing: a
+//!   dedicated table sends unmarked traffic into the TUN, and the stack marks
+//!   its own upstream sockets with `SO_MARK` so they skip that table.
 //! - macOS: `PF_SYSTEM` / `SYSPROTO_CONTROL` (`com.apple.net.utun_control`) with
-//!   4-byte AF header framing + `ifconfig`/`route` setup and clean teardown.
+//!   4-byte AF header framing + `ifconfig`/`route` setup and clean teardown;
+//!   upstream sockets are pinned to the physical interface with `IP_BOUND_IF`.
 
-use super::device::{TunConfig, TunDevice};
+use super::device::{OutboundGuard, TunConfig, TunDevice};
 use anyhow::{bail, ensure, Context, Result};
 use std::os::unix::io::RawFd;
 use std::process::Command;
@@ -16,7 +19,74 @@ pub struct UnixTunDevice {
     fd: RawFd,
     #[cfg(target_os = "macos")]
     has_af_header: bool,
+    #[cfg(target_os = "macos")]
     routes_installed: Vec<String>,
+    guard: OutboundGuard,
+    #[cfg(target_os = "linux")]
+    policy_installed: bool,
+}
+
+/// Routing table that holds the TUN default route on Linux.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_TUN_TABLE: u32 = 1898;
+/// `ip rule` priority of the "use main table, but not its default" rule; the
+/// TUN rule sits right after it.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_RULE_PREF: u32 = 1898;
+/// Firewall mark on the engine's own upstream sockets.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_OUTBOUND_MARK: u32 = 0x1898;
+
+#[cfg(target_os = "linux")]
+fn linux_policy_rules() -> [Vec<String>; 2] {
+    let table = LINUX_TUN_TABLE.to_string();
+    let mark = format!("{LINUX_OUTBOUND_MARK:#x}");
+    [
+        vec![
+            "pref".into(),
+            LINUX_RULE_PREF.to_string(),
+            "lookup".into(),
+            "main".into(),
+            "suppress_prefixlength".into(),
+            "0".into(),
+        ],
+        vec![
+            "pref".into(),
+            (LINUX_RULE_PREF + 1).to_string(),
+            "not".into(),
+            "fwmark".into(),
+            mark,
+            "lookup".into(),
+            table,
+        ],
+    ]
+}
+
+/// Remove our rules and table, including leftovers from a crashed run.
+#[cfg(target_os = "linux")]
+fn linux_remove_policy() {
+    for pref in [LINUX_RULE_PREF, LINUX_RULE_PREF + 1] {
+        // A crashed run can leave several copies; stop at the first failure.
+        for _ in 0..8 {
+            let ok = Command::new("ip")
+                .args(["-4", "rule", "del", "pref", &pref.to_string()])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if !ok {
+                break;
+            }
+        }
+    }
+    let _ = Command::new("ip")
+        .args([
+            "-4",
+            "route",
+            "flush",
+            "table",
+            &LINUX_TUN_TABLE.to_string(),
+        ])
+        .output();
 }
 
 unsafe impl Send for UnixTunDevice {}
@@ -71,7 +141,8 @@ impl UnixTunDevice {
             name: actual_name.clone(),
             mtu: usize::from(cfg.mtu),
             fd,
-            routes_installed: Vec::new(),
+            guard: OutboundGuard::FwMark(LINUX_OUTBOUND_MARK),
+            policy_installed: false,
         };
 
         run_cmd("ip", &["addr", "replace", &cidr, "dev", &actual_name])?;
@@ -79,12 +150,30 @@ impl UnixTunDevice {
             "ip",
             &["link", "set", "dev", &actual_name, "mtu", &mtu_str, "up"],
         )?;
-        for net in ["0.0.0.0/1", "128.0.0.0/1"] {
-            run_cmd(
-                "ip",
-                &["route", "replace", net, "dev", &actual_name, "metric", "5"],
-            )?;
-            dev.routes_installed.push(net.to_owned());
+
+        // Split routes in the main table would also catch the engine's own
+        // upstream sockets and loop them back into the TUN. Policy routing lets
+        // marked sockets keep using the main table's real default route.
+        linux_remove_policy();
+        dev.policy_installed = true;
+        let table = LINUX_TUN_TABLE.to_string();
+        run_cmd(
+            "ip",
+            &[
+                "-4",
+                "route",
+                "replace",
+                "default",
+                "dev",
+                &actual_name,
+                "table",
+                &table,
+            ],
+        )?;
+        for rule in linux_policy_rules() {
+            let mut args = vec!["-4", "rule", "add"];
+            args.extend(rule.iter().map(String::as_str));
+            run_cmd("ip", &args)?;
         }
         Ok(dev)
     }
@@ -176,6 +265,22 @@ impl UnixTunDevice {
             .unwrap_or(name_len as usize);
         let actual_name = String::from_utf8_lossy(&name_buf[..end]).into_owned();
 
+        // Find the physical default interface before our routes hide it; the
+        // stack pins its upstream sockets there so they skip the utun routes.
+        let physical = match macos_default_interface() {
+            Ok(name) => name,
+            Err(err) => {
+                unsafe { libc::close(fd) };
+                return Err(err);
+            }
+        };
+        let physical_c = std::ffi::CString::new(physical.clone())?;
+        let physical_index = unsafe { libc::if_nametoindex(physical_c.as_ptr()) };
+        if physical_index == 0 {
+            unsafe { libc::close(fd) };
+            bail!("找不到物理网卡 {physical} 的接口编号，无法避免 TUN 回环");
+        }
+
         let ip_str = cfg.ipv4_addr.to_string();
         let mtu_str = cfg.mtu.to_string();
         run_cmd(
@@ -196,6 +301,7 @@ impl UnixTunDevice {
             fd,
             has_af_header: true,
             routes_installed: Vec::new(),
+            guard: OutboundGuard::BoundInterface(physical_index),
         };
         for net in ["0.0.0.0/1", "128.0.0.0/1"] {
             run_cmd(
@@ -211,6 +317,31 @@ impl UnixTunDevice {
     pub fn open(_cfg: &TunConfig) -> Result<Self> {
         bail!("当前 Unix 平台不支持原生 TUN 设备")
     }
+}
+
+/// Interface of the current IPv4 default route, e.g. `en0`.
+#[cfg(target_os = "macos")]
+fn macos_default_interface() -> Result<String> {
+    let out = Command::new("route")
+        .args(["-n", "get", "default"])
+        .output()
+        .context("执行 route -n get default 失败")?;
+    ensure!(
+        out.status.success(),
+        "读取默认路由失败: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    parse_route_get_interface(&String::from_utf8_lossy(&out.stdout))
+        .context("默认路由没有出口网卡，无法避免 TUN 回环")
+}
+
+/// Pull the `interface:` line out of `route -n get` output.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn parse_route_get_interface(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("interface:")?.trim();
+        (!value.is_empty() && !value.starts_with("utun")).then(|| value.to_owned())
+    })
 }
 
 fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
@@ -229,10 +360,9 @@ fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
 impl Drop for UnixTunDevice {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
-        for net in self.routes_installed.drain(..) {
-            let _ = Command::new("ip")
-                .args(["route", "del", &net, "dev", &self.name])
-                .output();
+        if self.policy_installed {
+            linux_remove_policy();
+            self.policy_installed = false;
         }
         #[cfg(target_os = "macos")]
         for net in self.routes_installed.drain(..) {
@@ -254,6 +384,10 @@ impl TunDevice for UnixTunDevice {
 
     fn mtu(&self) -> usize {
         self.mtu
+    }
+
+    fn outbound_guard(&self) -> OutboundGuard {
+        self.guard
     }
 
     fn try_recv(&self) -> Result<Option<Vec<u8>>> {
@@ -320,5 +454,33 @@ impl TunDevice for UnixTunDevice {
             return Err(std::io::Error::last_os_error()).context("写入 TUN 设备失败");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_route_get_interface;
+
+    #[test]
+    fn route_get_output_yields_physical_interface() {
+        let text = "   route to: default\ndestination: default\n       mask: default\n    gateway: 192.168.1.1\n  interface: en0\n      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING>\n";
+        assert_eq!(parse_route_get_interface(text).as_deref(), Some("en0"));
+        // Our own utun must never be chosen as the bypass interface.
+        assert_eq!(parse_route_get_interface("  interface: utun4\n"), None);
+        assert_eq!(parse_route_get_interface("gateway: 10.0.0.1\n"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_policy_rules_skip_marked_sockets() {
+        let rules = super::linux_policy_rules();
+        assert_eq!(
+            rules[0].join(" "),
+            "pref 1898 lookup main suppress_prefixlength 0"
+        );
+        assert_eq!(
+            rules[1].join(" "),
+            "pref 1899 not fwmark 0x1898 lookup 1898"
+        );
     }
 }

@@ -5,7 +5,7 @@
 //! and `AdvancedProtectionConfig`, relays allowed flows to direct sockets,
 //! pinned NICs, or HTTP/SOCKS5 upstreams, and accounts telemetry live.
 
-use super::device::{TunConfig, TunDevice};
+use super::device::{OutboundGuard, TunConfig, TunDevice};
 use crate::nic::{bind_tcp_interface, bind_udp_interface};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
@@ -318,6 +318,7 @@ pub struct TunStack {
     udp_sessions: HashMap<(SocketAddr, SocketAddr), UdpSessionEntry>,
     udp_reply_tx: mpsc::Sender<Vec<u8>>,
     udp_reply_rx: mpsc::Receiver<Vec<u8>>,
+    guard: OutboundGuard,
 }
 
 impl TunStack {
@@ -349,6 +350,7 @@ impl TunStack {
             udp_sessions: HashMap::new(),
             udp_reply_tx,
             udp_reply_rx,
+            guard: cfg.outbound_guard,
         }
     }
 
@@ -514,9 +516,10 @@ impl TunStack {
 
             let ctx_clone = Arc::clone(ctx);
             let action = outcome.action.clone();
+            let guard = self.guard;
             rt.spawn(async move {
                 run_tcp_upstream(
-                    ctx_clone, dst, action, node, nic, flow, to_up_rx, from_up_tx,
+                    ctx_clone, dst, action, node, nic, guard, flow, to_up_rx, from_up_tx,
                 )
                 .await;
             });
@@ -644,6 +647,7 @@ impl TunStack {
 
         let reply_tx = self.udp_reply_tx.clone();
         let action = outcome.action.clone();
+        let guard = self.guard;
         rt.spawn(async move {
             let bind_res = match &action {
                 RuleAction::DirectNic(id) => bind_udp_interface(dst, id).await,
@@ -660,6 +664,10 @@ impl TunStack {
                 flow.fail();
                 return;
             };
+            if guard.protect(&sock, dst.is_ipv6()).is_err() {
+                flow.fail();
+                return;
+            }
             if sock.connect(dst).await.is_err() {
                 flow.fail();
                 return;
@@ -794,12 +802,14 @@ async fn run_tcp_upstream(
     action: RuleAction,
     node: Option<ProxyNode>,
     nic: Option<String>,
+    guard: OutboundGuard,
     flow: proxyfilter_core::telemetry::FlowGuard,
     mut to_upstream: mpsc::Receiver<Vec<u8>>,
     from_upstream: mpsc::Sender<Vec<u8>>,
 ) {
     let start = Instant::now();
-    let stream_res = connect_upstream(&ctx, dst, &action, node.as_ref(), nic.as_deref()).await;
+    let stream_res =
+        connect_upstream(&ctx, dst, &action, node.as_ref(), nic.as_deref(), guard).await;
     let Ok(upstream) = stream_res else {
         flow.fail();
         return;
@@ -841,9 +851,10 @@ async fn connect_upstream(
     action: &RuleAction,
     node: Option<&ProxyNode>,
     nic: Option<&str>,
+    guard: OutboundGuard,
 ) -> Result<TcpStream> {
     match action {
-        RuleAction::Direct | RuleAction::DirectNic(_) => dial_raw(ctx, dst, nic).await,
+        RuleAction::Direct | RuleAction::DirectNic(_) => dial_raw(ctx, dst, nic, guard).await,
         RuleAction::Proxy(_) => {
             let proxy = node.context("缺少代理节点")?;
             ensure!(
@@ -859,7 +870,8 @@ async fn connect_upstream(
                 .await?
                 .next()
                 .context("无法解析代理节点地址")?;
-            let mut stream = dial_raw(ctx, hop_addr, nic.or(proxy.bind_nic_id.as_deref())).await?;
+            let nic = nic.or(proxy.bind_nic_id.as_deref());
+            let mut stream = dial_raw(ctx, hop_addr, nic, guard).await?;
             match proxy.protocol {
                 ProxyProtocol::Http => {
                     let target_auth = if dst.is_ipv6() {
@@ -902,12 +914,17 @@ async fn dial_raw(
     ctx: &Arc<EngineContext>,
     target: SocketAddr,
     nic: Option<&str>,
+    guard: OutboundGuard,
 ) -> Result<TcpStream> {
     let sock = if target.is_ipv4() {
         TcpSocket::new_v4()?
     } else {
         TcpSocket::new_v6()?
     };
+    // Without the guard this socket would be routed back into the TUN adapter.
+    guard
+        .protect(&sock, target.is_ipv6())
+        .context("无法为 TUN 出站连接设置防回环标记")?;
     if let Some(id) = nic {
         bind_tcp_interface(&sock, target, id).await?;
     }

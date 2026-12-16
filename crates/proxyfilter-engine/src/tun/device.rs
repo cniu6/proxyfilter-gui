@@ -19,6 +19,74 @@ pub struct TunConfig {
     /// Upstream proxy server IPs that must be pinned to the physical gateway
     /// with `/32` (or `/128`) bypass routes so outbound proxy hops never loop.
     pub bypass_ips: Vec<IpAddr>,
+    /// How the stack keeps its own outbound sockets off the TUN routes. Set
+    /// from the opened device, never guessed before the routes exist.
+    pub outbound_guard: OutboundGuard,
+}
+
+/// Marks the engine's own upstream sockets so the OS routes them through the
+/// physical network instead of back into the TUN adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutboundGuard {
+    /// No marking (tests, Windows which pins proxy hops with /32 routes).
+    #[default]
+    None,
+    /// Linux `SO_MARK`; the TUN policy rule skips packets with this mark.
+    FwMark(u32),
+    /// macOS `IP_BOUND_IF` / `IPV6_BOUND_IF` to the physical interface index.
+    BoundInterface(u32),
+}
+
+impl OutboundGuard {
+    /// Apply the guard to a socket before it connects or sends.
+    #[cfg(unix)]
+    pub fn protect(&self, socket: &impl std::os::fd::AsRawFd, ipv6: bool) -> std::io::Result<()> {
+        let fd = socket.as_raw_fd();
+        let (level, name, value) = match *self {
+            Self::None => return Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::FwMark(mark) => (libc::SOL_SOCKET, libc::SO_MARK, mark),
+            #[cfg(target_os = "macos")]
+            Self::BoundInterface(index) => {
+                const IP_BOUND_IF: libc::c_int = 25;
+                const IPV6_BOUND_IF: libc::c_int = 125;
+                if ipv6 {
+                    (libc::IPPROTO_IPV6, IPV6_BOUND_IF, index)
+                } else {
+                    (libc::IPPROTO_IP, IP_BOUND_IF, index)
+                }
+            }
+            #[allow(unreachable_patterns)]
+            _ => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "当前平台不支持该出站防回环方式",
+                ))
+            }
+        };
+        let _ = ipv6;
+        // SAFETY: `value` outlives the call and the length matches its type.
+        let rc = unsafe {
+            libc::setsockopt(
+                fd,
+                level,
+                name,
+                (&value as *const u32).cast(),
+                std::mem::size_of::<u32>() as libc::socklen_t,
+            )
+        };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    /// Windows keeps its existing route-based bypass, so this is a no-op there.
+    #[cfg(not(unix))]
+    pub fn protect<T>(&self, _socket: &T, _ipv6: bool) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Default for TunConfig {
@@ -31,6 +99,7 @@ impl Default for TunConfig {
             ipv6_addr: Ipv6Addr::new(0xfd00, 0x0198, 0x0018, 0, 0, 0, 0, 1),
             ipv6_prefix: 64,
             bypass_ips: Vec::new(),
+            outbound_guard: OutboundGuard::None,
         }
     }
 }
@@ -57,6 +126,10 @@ pub trait TunDevice: Send + Sync {
     fn wait_readable(&self, timeout: Duration);
     /// Inject a raw IP packet back into the host OS network stack.
     fn send(&self, packet: &[u8]) -> Result<()>;
+    /// Guard the stack must put on its own outbound sockets for this device.
+    fn outbound_guard(&self) -> OutboundGuard {
+        OutboundGuard::None
+    }
 }
 
 /// Thread-safe in-memory TUN device used for deterministic headless packet tests.

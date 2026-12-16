@@ -83,8 +83,8 @@
 ### 三种选择器
 
 - **一次性静态进程快照弹窗**（`views/rules/proc_modal.rs` + `capture_app_snapshot`）：替换旧版内联列表，由工具栏或编辑器「应用程序」的「读取进程」打开居中大弹窗，打开瞬间抓取一次运行进程 + 内核连接端口/协议 + 绑定网卡名称 + 当前瞬时流量速率，**浏览过程中保持冻结不自动跳变，仅点击「重新读取」时全量替换快照**。列表始终按**实时流量速率 → 累计流量 → 活跃连接数**降序优先排列，带无限连续滚动条、实时关键词过滤、行复选、`Shift + 点击` 连续区间多选、`全选当前` / `清空已选` 按钮。从编辑器进入可将勾选进程追加至应用条件；从规则列表进入支持勾选「同时带入捕获到的目标端口」并一键创建「走代理 / 直连 / 阻断」顶部规则或带入编辑器自定义。
-- **连接选择器**（编辑器主机/端口字段旁）：两个页签——「最近连接」来自运行时快照，自身上限 64 行（`pickers/conn_data/recent.rs:70`）；「系统连接」读引擎内核表快照，引擎上限 `MAX_CONNECTIONS = 8192`（`proxyfilter-engine/src/connections.rs:50`），界面再限 4096 行（`conn_data/system.rs:8` `SYS_ROW_LIMIT`）。系统连接页签仅 Windows 可用（`conn_rows.rs:75`、`connections.rs:180` 的 `cfg!(windows)`），且只提供进程名等可填入字段。选择结果以 `;` 追加进字段并去重，字段已有无法解析的半成品文本时不覆盖（`rule_draft/terms.rs:77-87`）。
-- **网卡选择器**（动作节「出口网卡」与节点编辑）：列出本机接口及实测速率；非 Windows 平台不提供绑定（[引擎与分流](ENGINES_AND_ROUTING.md)「Windows 进程与接口」）。
+- **连接选择器**（编辑器主机/端口字段旁）：两个页签——「最近连接」来自运行时快照，自身上限 64 行（`pickers/conn_data/recent.rs:70`）；「系统连接」读引擎内核表快照，引擎上限 `MAX_CONNECTIONS = 8192`（`proxyfilter-engine/src/connections.rs:50`），界面再限 4096 行（`conn_data/system.rs:8` `SYS_ROW_LIMIT`）。系统连接页签仅 Windows 与 Linux 可用（`conn_rows.rs`、`conn_view.rs`、`connections.rs` 的 `cfg!(any(windows, target_os = "linux"))`，Linux 读 `/proc/net`），且只提供进程名等可填入字段。选择结果以 `;` 追加进字段并去重，字段已有无法解析的半成品文本时不覆盖（`rule_draft/terms.rs:77-87`）。
+- **网卡选择器**（动作节「出口网卡」与节点编辑）：列出本机接口及实测速率；非 Windows 平台不提供绑定（[引擎与分流](ENGINES_AND_ROUTING.md)「Windows 与 Linux 的进程与接口」）。
 
 ### 模板
 
@@ -124,7 +124,7 @@
 - `AppConfig.schema_version` 当前为 **4**（`config.rs:17` `CURRENT_SCHEMA_VERSION`；支持内存非破坏迁移旧 v3 及更早配置），已存 `RoutingProfile.profile_version` 当前为 **2**（兼容 v1）。`proxy_groups`、`notes`、`tags`、`extensions` 等新字段全部使用 `skip_serializing_if`/`#[serde(default)]`：未使用时不出现在 TOML/JSON 中。
 - **旧版本拒绝新配置**：含新字段或 `active_profile` 的原生配置交给旧版本时，未知字段检查会拒绝整个文件（「配置含未支持字段，为避免丢失数据已拒绝导入或覆盖」，`config/native.rs:44-53`），不会静默降级丢字段。`schema_version` 高于当前版本同样拒绝（`native.rs:11-17`）。
 - **外部格式导出限制**：PPX 与 Clash YAML 无法表示逻辑代理组 `proxy_groups`、出口网卡、分协议动作、任一匹配或扩展地址写法（非严格 CIDR 的地址项），命中任一情况时**整个导出失败**；`DirectNic` 规则与启用的网卡绑定同理（`exchange.rs`）。请使用规范 `.toml` / 原生 JSON 格式。
-- **已知限制**（部分未经实机验证）：真实双网卡出口、第三方客户端互操作、高 DPI/多显示器环境未实测；进程名解析依赖系统权限，权限不足时归属显示「未知」；UDP 代理仅支持无认证且显式启用 UDP 的 SOCKS5 上游；系统连接页签仅 Windows；非 Windows 平台不提供网卡绑定。
+- **已知限制**（部分未经实机验证）：真实双网卡出口、第三方客户端互操作、高 DPI/多显示器环境未实测；进程名解析依赖系统权限，权限不足时归属显示「未知」；UDP 代理仅支持无认证且显式启用 UDP 的 SOCKS5 上游；系统连接页签仅 Windows 与 Linux；非 Windows 平台不提供网卡绑定。
 
 ## 验收清单
 

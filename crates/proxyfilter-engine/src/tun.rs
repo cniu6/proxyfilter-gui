@@ -129,7 +129,7 @@ impl TrafficEngine for TunEngine {
         EngineCapabilities {
             tcp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             udp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
-            process_attribution: cfg!(windows),
+            process_attribution: cfg!(any(windows, target_os = "linux")),
             anti_cheat_safe: true,
             zero_drop_on_exit: false,
             requires_admin: true,
@@ -157,8 +157,9 @@ impl TrafficEngine for TunEngine {
         Self::verify_prerequisites()?;
 
         let bypass_ips = Self::collect_bypass_ips(&ctx);
-        let cfg = TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips);
+        let mut cfg = TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips);
         let device = Self::open_platform_device(&cfg)?;
+        cfg.outbound_guard = device.outbound_guard();
         let adapter_name = device.name().to_owned();
 
         let ctx_swap = Arc::new(ArcSwap::from(Arc::clone(&ctx)));
@@ -170,7 +171,12 @@ impl TrafficEngine for TunEngine {
         let thread = thread::Builder::new()
             .name("tun-smoltcp-worker".into())
             .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread()
+                // This thread spends its life in the blocking smoltcp loop and
+                // never drives the runtime, so upstream tasks need their own
+                // workers; a current-thread runtime would never poll them.
+                let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .thread_name("tun-upstream")
                     .enable_all()
                     .max_blocking_threads(16)
                     .build()
