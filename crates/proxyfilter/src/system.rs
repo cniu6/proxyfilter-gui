@@ -1,5 +1,6 @@
-//! Small Windows integrations the desktop shell needs: starting at sign-in,
-//! checking privilege, showing/hiding the window and giving idle memory back.
+//! Small OS integrations the desktop shell needs: starting at sign-in
+//! (Windows `Run` key, Linux XDG autostart, macOS LaunchAgent), checking
+//! privilege, showing/hiding the window and giving idle memory back.
 use std::io;
 use std::path::Path;
 
@@ -19,10 +20,75 @@ pub(crate) fn autostart_command(exe: &Path, data_dir: Option<&Path>) -> String {
 
 /// The default data folder needs no flag; any other one must be named.
 pub(crate) fn custom_data_dir(data_dir: &Path) -> Option<&Path> {
-    let default = std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .map(|base| base.join("ProxyFilterGUI"));
-    (default.as_deref() != Some(data_dir)).then_some(data_dir)
+    (crate::core::cli::default_data_dir() != data_dir).then_some(data_dir)
+}
+
+/// One argument of a freedesktop `Exec=` line: quoted when needed, with the
+/// reserved characters escaped and `%` doubled so it is never a field code.
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+pub(crate) fn desktop_exec_arg(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:+,@".contains(c));
+    let arg = arg.replace('%', "%%");
+    if plain {
+        return arg;
+    }
+    let mut out = String::from("\"");
+    for c in arg.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+/// The program and arguments started at sign-in on Linux and macOS.
+#[cfg_attr(not(any(test, unix)), allow(dead_code))]
+pub(crate) fn autostart_args(exe: &Path, data_dir: Option<&Path>) -> Vec<String> {
+    let mut args = vec![exe.display().to_string(), "--minimized".to_owned()];
+    if let Some(dir) = data_dir {
+        args.push("--data-dir".to_owned());
+        args.push(dir.display().to_string());
+    }
+    args
+}
+
+/// `~/.config/autostart/proxyfilter-gui.desktop` contents.
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+pub(crate) fn desktop_entry(args: &[String]) -> String {
+    let exec: Vec<String> = args.iter().map(|a| desktop_exec_arg(a)).collect();
+    format!(
+        "[Desktop Entry]\nType=Application\nName=ProxyFilterGUI\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        exec.join(" ")
+    )
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// `~/Library/LaunchAgents/<label>.plist` contents.
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+pub(crate) fn launch_agent_plist(label: &str, args: &[String]) -> String {
+    let items: String = args
+        .iter()
+        .map(|a| format!("        <string>{}</string>\n", xml_escape(a)))
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n<dict>\n    <key>Label</key>\n    <string>{}</string>\n\
+    <key>ProgramArguments</key>\n    <array>\n{items}    </array>\n\
+    <key>RunAtLoad</key>\n    <true/>\n</dict>\n</plist>\n",
+        xml_escape(label)
+    )
 }
 
 #[cfg(windows)]
@@ -209,14 +275,58 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use std::io;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
-    pub(crate) fn autostart_enabled() -> bool {
-        false
+    /// Per-user sign-in entry: an XDG autostart file on Linux, a LaunchAgent
+    /// on macOS. Nothing system-wide is touched.
+    fn autostart_file() -> Option<PathBuf> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if cfg!(target_os = "macos") {
+            return home.map(|h| {
+                h.join("Library/LaunchAgents")
+                    .join("com.proxyfiltergui.app.plist")
+            });
+        }
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| home.map(|h| h.join(".config")))?;
+        Some(config.join("autostart").join("proxyfilter-gui.desktop"))
     }
 
-    pub(crate) fn set_autostart(_: bool, _: &Path) -> io::Result<()> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
+    pub(crate) fn autostart_enabled() -> bool {
+        let Some(text) = autostart_file().and_then(|p| std::fs::read_to_string(p).ok()) else {
+            return false;
+        };
+        !text.lines().any(|line| {
+            let line = line.trim();
+            line.eq_ignore_ascii_case("Hidden=true")
+                || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
+        })
+    }
+
+    pub(crate) fn set_autostart(enabled: bool, data_dir: &Path) -> io::Result<()> {
+        if !cfg!(any(target_os = "linux", target_os = "macos")) {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+        let path = autostart_file().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        if !enabled {
+            return match std::fs::remove_file(&path) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+                _ => Ok(()),
+            };
+        }
+        let exe = std::env::current_exe()?;
+        let args = super::autostart_args(&exe, super::custom_data_dir(data_dir));
+        let text = if cfg!(target_os = "macos") {
+            super::launch_agent_plist("com.proxyfiltergui.app", &args)
+        } else {
+            super::desktop_entry(&args)
+        };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, text)
     }
 
     pub(crate) fn is_elevated() -> bool {
@@ -399,13 +509,36 @@ mod tests {
     }
 
     #[test]
+    fn linux_autostart_entry_quotes_paths_safely() {
+        let exe = PathBuf::from("/opt/Proxy Filter/proxyfilter");
+        let dir = PathBuf::from("/home/me/50% \"data\"");
+        let entry = desktop_entry(&autostart_args(&exe, Some(&dir)));
+        assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
+        assert!(entry.contains(
+            "Exec=\"/opt/Proxy Filter/proxyfilter\" --minimized --data-dir \"/home/me/50%% \\\"data\\\"\"\n"
+        ));
+        assert_eq!(
+            desktop_exec_arg("/usr/bin/proxyfilter"),
+            "/usr/bin/proxyfilter"
+        );
+        assert_eq!(desktop_exec_arg("$HOME"), "\"\\$HOME\"");
+    }
+
+    #[test]
+    fn macos_launch_agent_lists_each_argument() {
+        let args = autostart_args(&PathBuf::from("/Applications/A&B.app/x"), None);
+        let plist = launch_agent_plist("com.proxyfiltergui.app", &args);
+        assert!(plist.contains("<string>/Applications/A&amp;B.app/x</string>"));
+        assert!(plist.contains("<string>--minimized</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>"));
+    }
+
+    #[test]
     fn only_a_non_default_folder_is_written_to_the_command() {
         let other = PathBuf::from(r"D:\elsewhere");
         assert_eq!(custom_data_dir(&other), Some(other.as_path()));
-        if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-            let default = PathBuf::from(base).join("ProxyFilterGUI");
-            assert_eq!(custom_data_dir(&default), None);
-        }
+        let default = crate::core::cli::default_data_dir();
+        assert_eq!(custom_data_dir(&default), None);
     }
 
     #[test]

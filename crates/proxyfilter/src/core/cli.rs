@@ -106,7 +106,8 @@ impl Options {
     }
 }
 
-fn default_data_dir() -> PathBuf {
+/// `%LOCALAPPDATA%\\ProxyFilterGUI` on Windows, `~/ProxyFilterGUI` elsewhere.
+pub(crate) fn default_data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)

@@ -5,7 +5,9 @@
 //! - Windows 7–11: `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 //!   + `WinINet::InternetSetOptionW(INTERNET_OPTION_SETTINGS_CHANGED / REFRESH)`.
 //! - macOS 12–15: `networksetup` per active network service.
-//! - Linux (GNOME desktop): `gsettings org.gnome.system.proxy`.
+//! - Linux GNOME (and other GTK desktops): `gsettings org.gnome.system.proxy`.
+//! - Linux KDE Plasma 5/6: `kioslaverc` `[Proxy Settings]` through
+//!   `kwriteconfig6`/`kwriteconfig5`, then KIO is told to reload.
 
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
@@ -45,6 +47,8 @@ pub struct SystemProxySnapshot {
     pub macos_services: Vec<macos::ServiceProxySnapshot>,
     #[cfg(target_os = "linux")]
     pub linux_gnome: Option<linux::GnomeProxySnapshot>,
+    #[cfg(target_os = "linux")]
+    pub linux_kde: Option<linux::kde::KdeProxySnapshot>,
 }
 
 /// Validate a target before writing anything to the OS registry/configuration.
@@ -583,6 +587,16 @@ mod linux {
 
     /// Convert the Windows-style bypass list into GNOME `ignore-hosts`.
     pub(super) fn gnome_ignore_hosts(bypass: &str) -> String {
+        let quoted: Vec<String> = bypass_hosts(bypass)
+            .iter()
+            .map(|h| format!("'{}'", h.replace(['\\', '\''], "")))
+            .collect();
+        format!("[{}]", quoted.join(", "))
+    }
+
+    /// Windows-style bypass list (`10.*;172.2?.*;<local>`) as plain hosts and
+    /// CIDR ranges that Linux desktops understand.
+    pub(super) fn bypass_hosts(bypass: &str) -> Vec<String> {
         let mut hosts: Vec<String> = Vec::new();
         let mut push = |h: String| {
             if !h.is_empty() && !hosts.contains(&h) {
@@ -599,11 +613,7 @@ mod linux {
                 }
             }
         }
-        let quoted: Vec<String> = hosts
-            .iter()
-            .map(|h| format!("'{}'", h.replace(['\\', '\''], "")))
-            .collect();
-        format!("[{}]", quoted.join(", "))
+        hosts
     }
 
     /// `10.*` → `10.0.0.0/8`, `192.168.*` → `192.168.0.0/16`.
@@ -675,7 +685,7 @@ mod linux {
         Ok(())
     }
 
-    pub fn read_status() -> Result<SystemProxyStatus> {
+    fn gnome_read_status() -> Result<SystemProxyStatus> {
         let mode = get("org.gnome.system.proxy", "mode")?;
         let http_host = get("org.gnome.system.proxy.http", "host").unwrap_or_default();
         let http_port = get("org.gnome.system.proxy.http", "port").unwrap_or_default();
@@ -689,7 +699,7 @@ mod linux {
         })
     }
 
-    pub fn capture_snapshot() -> Result<SystemProxySnapshot> {
+    fn gnome_capture_snapshot() -> Result<SystemProxySnapshot> {
         let gnome = GnomeProxySnapshot {
             mode: get("org.gnome.system.proxy", "mode")?,
             http_host: get("org.gnome.system.proxy.http", "host").unwrap_or_default(),
@@ -707,7 +717,7 @@ mod linux {
         })
     }
 
-    pub fn apply(target: &SystemProxyTarget) -> Result<()> {
+    fn gnome_apply(target: &SystemProxyTarget) -> Result<()> {
         match target {
             SystemProxyTarget::Manual { server, bypass } => {
                 let (host, port) = split_host_port(server)?;
@@ -751,10 +761,7 @@ mod linux {
         Ok(())
     }
 
-    pub fn restore(snapshot: &SystemProxySnapshot) -> Result<()> {
-        let Some(g) = &snapshot.linux_gnome else {
-            return Ok(());
-        };
+    fn gnome_restore(g: &GnomeProxySnapshot) -> Result<()> {
         let _ = set(
             "org.gnome.system.proxy.http",
             "host",
@@ -782,6 +789,242 @@ mod linux {
             &format!("'{}'", g.autoconfig_url),
         );
         set("org.gnome.system.proxy", "mode", &format!("'{}'", g.mode))
+    }
+
+    /// True inside a KDE Plasma session, whose apps read `kioslaverc` and
+    /// ignore GNOME's settings.
+    pub(super) fn is_kde(current_desktop: Option<&str>, full_session: Option<&str>) -> bool {
+        current_desktop.is_some_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
+            || full_session.is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    }
+
+    fn running_kde() -> bool {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+        let session = std::env::var("KDE_FULL_SESSION").ok();
+        is_kde(desktop.as_deref(), session.as_deref())
+    }
+
+    pub fn read_status() -> Result<SystemProxyStatus> {
+        if running_kde() {
+            kde::read_status()
+        } else {
+            gnome_read_status()
+        }
+    }
+
+    pub fn capture_snapshot() -> Result<SystemProxySnapshot> {
+        if running_kde() {
+            Ok(SystemProxySnapshot {
+                linux_kde: Some(kde::capture()?),
+                ..Default::default()
+            })
+        } else {
+            gnome_capture_snapshot()
+        }
+    }
+
+    pub fn apply(target: &SystemProxyTarget) -> Result<()> {
+        if running_kde() {
+            kde::apply(target)
+        } else {
+            gnome_apply(target)
+        }
+    }
+
+    pub fn restore(snapshot: &SystemProxySnapshot) -> Result<()> {
+        if let Some(k) = &snapshot.linux_kde {
+            kde::restore(k)?;
+        }
+        if let Some(g) = &snapshot.linux_gnome {
+            gnome_restore(g)?;
+        }
+        Ok(())
+    }
+
+    /// KDE Plasma proxy settings in `kioslaverc` `[Proxy Settings]`.
+    pub mod kde {
+        use super::super::*;
+        use std::process::Command;
+
+        const FILE: &str = "kioslaverc";
+        const GROUP: &str = "Proxy Settings";
+        /// Every key this module may write, so restore puts each one back.
+        pub(crate) const KEYS: [&str; 7] = [
+            "ProxyType",
+            "httpProxy",
+            "httpsProxy",
+            "socksProxy",
+            "NoProxyFor",
+            "ReversedException",
+            "Proxy Config Script",
+        ];
+        /// `kreadconfig` prints its `--default` for a missing key; this
+        /// marker lets a missing key be told apart from an empty one.
+        const ABSENT: &str = "__proxyfilter_absent__";
+
+        #[derive(Debug, Clone, Default, PartialEq, Eq)]
+        pub struct KdeProxySnapshot {
+            /// Each key in `KEYS` with its value, `None` when it was absent.
+            pub values: Vec<(String, Option<String>)>,
+        }
+
+        fn find(names: &[&'static str]) -> Option<&'static str> {
+            let path = std::env::var_os("PATH")?;
+            names
+                .iter()
+                .copied()
+                .find(|name| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+        }
+
+        fn writer() -> Result<&'static str> {
+            find(&["kwriteconfig6", "kwriteconfig5"])
+                .context("找不到 kwriteconfig6 或 kwriteconfig5，无法写入 KDE 代理设置")
+        }
+
+        fn reader() -> Result<&'static str> {
+            find(&["kreadconfig6", "kreadconfig5"])
+                .context("找不到 kreadconfig6 或 kreadconfig5，无法读取 KDE 代理设置")
+        }
+
+        fn read(key: &str) -> Result<Option<String>> {
+            let tool = reader()?;
+            let out = Command::new(tool)
+                .args([
+                    "--file",
+                    FILE,
+                    "--group",
+                    GROUP,
+                    "--key",
+                    key,
+                    "--default",
+                    ABSENT,
+                ])
+                .output()
+                .with_context(|| format!("执行 {tool} 失败"))?;
+            ensure!(
+                out.status.success(),
+                "{tool} 读取 {key} 失败: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            let value = String::from_utf8_lossy(&out.stdout)
+                .trim_end_matches('\n')
+                .to_owned();
+            Ok((value != ABSENT).then_some(value))
+        }
+
+        fn write(key: &str, value: Option<&str>) -> Result<()> {
+            let tool = writer()?;
+            let mut cmd = Command::new(tool);
+            cmd.args(["--file", FILE, "--group", GROUP, "--key", key]);
+            match value {
+                Some(v) => cmd.arg(v),
+                None => cmd.arg("--delete"),
+            };
+            let out = cmd.output().with_context(|| format!("执行 {tool} 失败"))?;
+            ensure!(
+                out.status.success(),
+                "{tool} 写入 {key} 失败: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            Ok(())
+        }
+
+        /// Ask running KIO workers to reread the proxy settings. Apps that
+        /// are not KIO based read the file on their next start.
+        fn notify() {
+            let _ = Command::new("dbus-send")
+                .args([
+                    "--type=signal",
+                    "/KIO/Scheduler",
+                    "org.kde.KIO.Scheduler.reparseSlaveConfiguration",
+                    "string:",
+                ])
+                .output();
+        }
+
+        /// KDE's own format: scheme, host, a space, then the port.
+        pub(crate) fn proxy_url(scheme: &str, host: &str, port: u16) -> String {
+            if host.contains(':') {
+                format!("{scheme}://[{host}] {port}")
+            } else {
+                format!("{scheme}://{host} {port}")
+            }
+        }
+
+        /// `http://127.0.0.1 7890` (or `http://h:7890`) back to `127.0.0.1:7890`.
+        pub(crate) fn parse_proxy_url(raw: &str) -> Option<String> {
+            let rest = raw.split_once("://").map_or(raw, |(_, r)| r).trim();
+            if rest.is_empty() {
+                return None;
+            }
+            Some(match rest.rsplit_once(' ') {
+                Some((host, port)) => format!("{}:{}", host.trim(), port.trim()),
+                None => rest.trim_end_matches('/').to_owned(),
+            })
+        }
+
+        pub fn read_status() -> Result<SystemProxyStatus> {
+            let kind = read("ProxyType")?.unwrap_or_default();
+            let http = read("httpProxy")?.unwrap_or_default();
+            let script = read("Proxy Config Script")?.unwrap_or_default();
+            Ok(SystemProxyStatus {
+                enabled: kind == "1",
+                server: (kind == "1").then(|| parse_proxy_url(&http)).flatten(),
+                bypass: read("NoProxyFor")?.filter(|v| !v.is_empty()),
+                pac_url: (kind == "2" && !script.is_empty()).then_some(script),
+                platform_note: format!("Linux KDE kioslaverc (ProxyType={kind})"),
+            })
+        }
+
+        pub fn capture() -> Result<KdeProxySnapshot> {
+            let mut values = Vec::with_capacity(KEYS.len());
+            for key in KEYS {
+                values.push((key.to_owned(), read(key)?));
+            }
+            Ok(KdeProxySnapshot { values })
+        }
+
+        pub fn apply(target: &SystemProxyTarget) -> Result<()> {
+            let want = match target {
+                SystemProxyTarget::Manual { server, bypass } => {
+                    let (host, port) = split_host_port(server)?;
+                    // The mixed port speaks HTTP, CONNECT and SOCKS5.
+                    write("httpProxy", Some(&proxy_url("http", &host, port)))?;
+                    write("httpsProxy", Some(&proxy_url("http", &host, port)))?;
+                    write("socksProxy", Some(&proxy_url("socks", &host, port)))?;
+                    if !bypass.trim().is_empty() {
+                        let hosts = super::bypass_hosts(bypass).join(",");
+                        write("NoProxyFor", Some(&hosts))?;
+                        write("ReversedException", Some("false"))?;
+                    }
+                    write("ProxyType", Some("1"))?;
+                    "1"
+                }
+                SystemProxyTarget::Pac { url } => {
+                    write("Proxy Config Script", Some(url.trim()))?;
+                    write("ProxyType", Some("2"))?;
+                    "2"
+                }
+            };
+            notify();
+            let got = read("ProxyType")?.unwrap_or_default();
+            ensure!(
+                got == want,
+                "写入后读回的 KDE 代理类型是 {got}，不是 {want}，设置没有生效"
+            );
+            Ok(())
+        }
+
+        pub fn restore(snapshot: &KdeProxySnapshot) -> Result<()> {
+            let mut first_error = None;
+            for (key, value) in &snapshot.values {
+                if let Err(err) = write(key, value.as_deref()) {
+                    first_error.get_or_insert(err);
+                }
+            }
+            notify();
+            first_error.map_or(Ok(()), Err)
+        }
     }
 }
 
@@ -943,6 +1186,42 @@ mod tests {
         assert_eq!(
             super::linux::gnome_ignore_hosts("*.corp.example;'x"),
             "['*.corp.example', 'x']"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kde_session_is_detected_from_the_environment() {
+        use super::linux::is_kde;
+        assert!(is_kde(Some("KDE"), None));
+        assert!(is_kde(Some("ubuntu:KDE"), None));
+        assert!(is_kde(None, Some("true")));
+        assert!(!is_kde(Some("GNOME"), None));
+        assert!(!is_kde(Some("ubuntu:GNOME"), Some("")));
+        assert!(!is_kde(None, None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kde_proxy_values_use_kde_format_and_read_back() {
+        use super::linux::kde::{parse_proxy_url, proxy_url};
+        assert_eq!(
+            proxy_url("http", "127.0.0.1", 17890),
+            "http://127.0.0.1 17890"
+        );
+        assert_eq!(proxy_url("socks", "::1", 7890), "socks://[::1] 7890");
+        assert_eq!(
+            parse_proxy_url("http://127.0.0.1 17890").as_deref(),
+            Some("127.0.0.1:17890")
+        );
+        assert_eq!(
+            parse_proxy_url("http://10.0.0.1:3128/").as_deref(),
+            Some("10.0.0.1:3128")
+        );
+        assert_eq!(parse_proxy_url(""), None);
+        assert_eq!(
+            super::linux::bypass_hosts("localhost;10.*;<local>").join(","),
+            "localhost,10.0.0.0/8"
         );
     }
 

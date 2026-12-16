@@ -35,7 +35,7 @@
 - **双模式协同**：默认继续只提供安全的回环 `/proxy.pac`（不静默改系统），同时提供显式可开关、**退出/崩溃安全恢复**的 `SystemProxyManager`：
   - **Windows 7 / 8.1 / 10 / 11**：先快照 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`ProxyEnable` / `ProxyServer` / `ProxyOverride` / `AutoConfigURL`），写入代理地址或 PAC URL 并包含回环与局域网绕过表（`<local>;localhost;127.*;10.*;172.16.*;192.168.*;::1`），最后调用 `wininet.dll` 的 `InternetSetOptionW(INTERNET_OPTION_SETTINGS_CHANGED)` + `INTERNET_OPTION_REFRESH` 立即通知全部浏览器与 WinINet 客户端；停止或 `Drop` 时按快照原样恢复。
   - **macOS 12–15**：通过 `networksetup -listallnetworkservices` 枚举启用服务，记录原状态并设置 `-setwebproxy` / `-setsecurewebproxy` / `-setsocksfirewallproxy` 或 `-setautoproxyurl`，停止时精准还原。
-  - **Linux**：仅 GNOME（`gsettings` `org.gnome.system.proxy`）。写 HTTP、HTTPS、SOCKS 三项（都指向 Mixed 端口）和 `ignore-hosts`（由 Windows 绕过表换算成 CIDR），写完读回模式核对；快照并还原上述各项。`gsettings` 在找不到桌面会话 D-Bus 时（常见于 sudo/root 或无桌面）会返回成功但不保存，现在会识别这种情况并报错。KDE（`kwriteconfig5/6` 写 `kioslaverc`）尚未实现。
+  - **Linux**：GNOME（`gsettings` `org.gnome.system.proxy`）。写 HTTP、HTTPS、SOCKS 三项（都指向 Mixed 端口）和 `ignore-hosts`（由 Windows 绕过表换算成 CIDR），写完读回模式核对；快照并还原上述各项。`gsettings` 在找不到桌面会话 D-Bus 时（常见于 sudo/root 或无桌面）会返回成功但不保存，现在会识别这种情况并报错。KDE Plasma 会话（`XDG_CURRENT_DESKTOP` 含 KDE 或 `KDE_FULL_SESSION=true`）改用 `kwriteconfig6`/`kwriteconfig5` 写 `kioslaverc` 的 `[Proxy Settings]`（`ProxyType`、HTTP/HTTPS/SOCKS、`NoProxyFor` 或 PAC 脚本），读回 `ProxyType` 核对并通知 KIO 重新读取；还原时原本没有的键会删除。
 
 ### L3：Winsock Hook / DLL 注入（兼容性分析与边界）
 - **Windows 版本演进限制**：
@@ -61,8 +61,8 @@
   - Windows 使用 IP Helper API（`CreateUnicastIpAddressEntry`、`GetBestRoute2`、`CreateIpForwardEntry2`、`DeleteIpForwardEntry2`）：先为所有已配置的代理上游 IP 添加指向**物理默认网关**的 `/32` 绕过路由，再添加拆分默认路由 `0.0.0.0/1` 与 `128.0.0.0/1`（不删除系统原有 `0.0.0.0/0`），退出或崩溃重连时删除拆分路由即瞬时恢复原网络；
   - Linux 打开 `/dev/net/tun`（`IFF_TUN | IFF_NO_PI`），在独立路由表 1898 放 `default dev <tun>`，再加两条规则：`pref 1898 lookup main suppress_prefixlength 0`（局域网等明细路由照常走主表）和 `pref 1899 not fwmark 0x1898 lookup 1898`。协议栈自己的上游 TCP/UDP 套接字打 `SO_MARK 0x1898`，跳过 1898 表、走原默认路由，不会绕回 TUN。启动前先清掉上次崩溃残留的同号规则和表，停止时删除。目前只接管 IPv4；
   - macOS 通过 `PF_SYSTEM` / `SYSPROTO_CONTROL` (`com.apple.net.utun_control`) 创建 `utunX`（处理 4 字节协议头）。加分裂路由前先用 `route -n get default` 记下物理出口网卡，协议栈上游套接字用 `IP_BOUND_IF` / `IPV6_BOUND_IF` 钉在该网卡上绕过 utun（仅交叉编译检查，未实机验证）；
-  - Windows 目前只为代理节点 IP 加 `/32` 绕过，规则判为“直连”的流量出站时仍按分裂路由回到 Wintun，需要按 Linux/macOS 思路补出站绑定（待 Windows 实机修复）。
-- **用户态协议栈（`smoltcp 0.14`）**：直接复用工作区 `smoltcp`，实现 IPv4/IPv6 + TCP 透明终止与 UDP 数据报转发，按本机连接表反查源进程后进入同一套 `RuleEngine` + `LoopGuard` + 上游 `Dial`。
+  - Windows 在装路由前用 `GetBestRoute2` 记下物理默认路由的接口序号，协议栈自己的 IPv4 上游套接字用 `IP_UNICAST_IF` 钉在该网卡上，规则判为“直连”的流量也不会绕回 Wintun（Wintun 只接管 IPv4，IPv6 套接字不钉；仅交叉编译检查，未实机验证）。
+- **用户态协议栈（`smoltcp 0.14`）**：直接复用工作区 `smoltcp`，实现 IPv4/IPv6 + TCP 透明终止与 UDP 数据报转发，按本机连接表反查源进程（TCP 在 SYN 阶段查，UDP 逐流查；Windows 连接表、Linux `/proc`、macOS libproc）后进入同一套 `RuleEngine` + `LoopGuard` + 上游 `Dial`。
 
 ### L6：Windows WFP Callout 重定向（内核驱动边界）
 - `FWPM_LAYER_ALE_CONNECT_REDIRECT_V4/V6` 必须在内核态注册 Callout（`.sys` 驱动），Windows 10 1607+ 与 Windows 11 开启 Secure Boot/HVCI 时强制要求 **EV 证书 + 微软 Partner Center HLK 签名**。

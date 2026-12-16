@@ -268,11 +268,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     } else {
         tr::unavailable()
     };
-    let location = if std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .map(|p| p.join("ProxyFilterGUI"))
-        == Some(app.core.data_dir.clone())
-    {
+    let location = if crate::core::cli::default_data_dir() == app.core.data_dir {
         tr::log_location_default()
     } else {
         tr::log_location_custom()

@@ -70,8 +70,8 @@
 
 规则另有五项扩展：`via_nic` 为代理跳指定出口网卡，优先于节点自身的 `bind_nic_id`，绑定失败即拒绝连接；`match_any_host` 让域名与地址条件取「或」，缺省（旧配置）为「与」且通常不会命中；`priority: i32` 支持在规则编辑器中显式输入整数权重或选用预设，保存与编辑通过 `sort_preserving_priorities` / `set_rule_priority` 保留自定义数值并按降序（同权重按存储顺序）评估，同时通过 `shadowed_by` 检测是否被更高优先级的启用规则完全遮蔽（工具栏 ▲▼ 调序按钮仍按位置归一化）；逻辑代理组 [`ProxyGroup`](../crates/proxyfilter-core/src/model.rs)（支持手动 `Manual`、带防抖容差 `tolerance_ms` 的自动测速 `AutoFastest`、故障转移 `Failover` 与负载均衡 `LoadBalance`）与单节点共用 `RuleAction::Proxy(id)`，按组策略解析为具体可兼容节点；`notes` / `tags` 及配置级 `extensions` 供注释标签和向后/向前可扩展字段使用。编辑、校验、档案弹窗与验收边界见[规则页与配置档案](RULES_PAGE.md)。
 
-## Windows 与 Linux 的进程与接口
+## 三端的进程与接口
 
-[进程查询](../crates/proxyfilter-engine/src/process.rs)按回环 TCP 连接双方地址和端口查找客户端及可执行文件路径。Windows 查 `GetExtendedTcpTable`；Linux 读 `/proc/net/tcp`、`tcp6` 找到套接字 inode，再扫 `/proc/<pid>/fd` 找到进程，路径取 `/proc/<pid>/exe`，读不到时退回进程名。TUN 收到 SYN 时 Linux 也能按源端口查到发起进程（Windows 的连接表只含已建立连接，SYN 阶段查不到）。macOS 暂不识别进程。UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
+[进程查询](../crates/proxyfilter-engine/src/process.rs)按连接两端的地址和端口查找发起程序及可执行文件路径。Windows 查 `GetExtendedTcpTable` / `GetExtendedUdpTable`；Linux 读 `/proc/net/tcp`、`tcp6`、`udp`、`udp6` 找到套接字 inode，再扫 `/proc/<pid>/fd` 找到进程，路径取 `/proc/<pid>/exe`，读不到时退回进程名；macOS 用 libproc 逐个进程读套接字（[macos_libproc](../crates/proxyfilter-engine/src/process/macos_libproc.rs)），和 `lsof -i` 同一来源。Mixed 按回环连接查客户端。TUN 收到 SYN 时三端都能按“本地 → 远端”查到发起进程（Windows 的连接表在 `SYN_SENT` 阶段就有这一行）；TUN 的 UDP 也逐流查询，已连接的套接字优先，其次同地址未连接的，最后同端口通配绑定。Mixed 的 UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
 
-[接口选择](../crates/proxyfilter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。非 Windows 平台不提供该绑定，实际双网卡出口须另行验收。
+[接口选择](../crates/proxyfilter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。Linux 用 `SO_BINDTODEVICE`（标识为网卡名，通常需要 root 或 `CAP_NET_RAW`），macOS 用 `IP_BOUND_IF`；实际双网卡出口须另行验收。

@@ -129,7 +129,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 **合入 L1–L8 引擎提交后的 Linux 修复。** 新引擎代码在 Linux / macOS 上编译不过：`wfp.rs` 非 Windows 分支用了 `bail!` 却只导入了 `ensure`。已按平台拆开导入，`windivert_engine.rs` 和 `wfp.rs` 里只在 Windows 用到的导入一并加上 `cfg(windows)`。`nic::tests::unavailable_is_distinct_from_success` 断言非 Windows 无法列网卡，而 `unix_nic` 已能列出，改为只在非 Windows 非 Unix 平台运行，另加 Unix 用例确认能列出带 `127.0.0.1` 的回环网卡。修完后默认工作区（应用 281、核心 100、引擎 57/21/9/4）、`--no-default-features`（应用 73，其余同上）与引擎全特性均通过；新引擎页在 Linux 自绘边框下深浅各截一张，未点系统代理开关。
 
-**Linux 引擎实测与修复（本次提交）。** 基于 031f386，在 Ubuntu 24.04 x86_64 容器（内核 6.18，rustc / cargo 1.97.0，root）里验证，不是 Windows 或 macOS 实测。
+**Linux 引擎实测与修复（f9a0b61）。** 基于 031f386，在 Ubuntu 24.04 x86_64 容器（内核 6.18，rustc / cargo 1.97.0，root）里验证，不是 Windows 或 macOS 实测。
 
 - **TUN 在所有平台都不转发流量（已修）。** 协议栈线程建的是单线程 tokio 运行时，而这个线程一直在跑阻塞的 smoltcp 循环、从不驱动运行时，所以 `rt.spawn` 出去的上游 TCP/UDP 任务永远不会执行：握手能完成，请求发进去就没有下文。改为两个工作线程的多线程运行时。
 - **Linux / macOS TUN 自环（已修）。** 原先在主表加 `0.0.0.0/1`、`128.0.0.0/1`，协议栈自己的上游连接也被路由回 TUN。Linux 改为独立路由表加 `ip rule` 和 `SO_MARK`，macOS 改为 `IP_BOUND_IF` 钉物理网卡，细节见[引擎兼容性](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) L5。
@@ -145,6 +145,24 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 - 系统代理用临时 `dbus-run-session` 的 dconf 测，没碰宿主或用户设置：有会话时写入 manual、SOCKS、`ignore-hosts`，还原后回到 `none`；无会话时如实报错。
 - 自绘边框：Xvfb + xfwm4（开合成器）下是我们自己的标题栏和最小化、最大化、关闭三个按钮，没有系统标题栏；openbox + picom 下 GPUI 退回系统边框，我们的按钮隐藏（openbox 不支持 `_GTK_FRAME_EXTENTS`）。引擎页深浅各截一张，确认改过的说明文字。
 - 未覆盖：Windows 与 macOS 实机、Wayland 会话、TUN 的 IPv6、KDE 系统代理。另发现 Windows TUN 只为代理节点加 `/32` 绕过，规则判为直连的流量仍会回到 Wintun，需在 Windows 上补。Linux 欢迎页和设置里的“随 Windows 启动”等文字仍写 Windows，Linux 开机自启也未实现。
+
+**三端 TUN 与按应用分流（本次提交）。** 基于 f9a0b61，同一 Ubuntu 24.04 容器（root，rustc / cargo 1.97.0）。Linux 是实测；Windows 和 macOS 只做了交叉编译检查和不依赖系统调用的单元测试，没有实机。
+
+- **Windows TUN 直连绕回（已修，待实机）。** 原先只给代理节点加 `/32` 绕过路由，规则判为直连的流量会顺着 `0/1`、`128/1` 回到 Wintun。现在打开网卡前记下物理默认路由的接口序号，协议栈自己的 IPv4 上游套接字用 `IP_UNICAST_IF` 钉到这块网卡（和 L4 直连网卡同一个选项）。Wintun 只接管 IPv4，所以 IPv6 套接字不钉。
+- **Windows TUN 按应用规则不生效（已修，待实机）。** 进程表只认 `ESTABLISHED`，而 TUN 拿到的是 SYN，应用那一侧还在 `SYN_SENT`；协议栈在 Windows 上又走的是只认回环的查询。现在 `SYN_SENT` 和 `ESTABLISHED` 都认，三端 TUN 都按“本地 → 远端”精确查连接所属程序。
+- **macOS 按应用（新增，待实机）。** 新增 `process/macos_libproc.rs`，用 `proc_listallpids`、`PROC_PIDLISTFDS`、`PROC_PIDFDSOCKETINFO` 读每个进程的套接字（和 `lsof -i` 同一来源）。`libc` 没有这些结构体，按 XNU `sys/proc_info.h` 手写，并用单元测试固定字段偏移。Mixed、TUN、直连网卡的进程识别和系统连接页签在 macOS 上一并打开。
+- **TUN 的 UDP 也能按应用分流（三端）。** 以前 UDP 流不查进程，按进程写的规则对 UDP 无效。新增 `lookup_udp_owner`：已连接且四元组一致的套接字优先，其次同地址未连接的，最后是同端口通配绑定。Linux 读 `/proc/net/udp{,6}`，Windows 读 `GetExtendedUdpTable`，macOS 读 libproc。
+- **KDE 系统代理（新增）。** KDE Plasma 会话（`XDG_CURRENT_DESKTOP` 含 KDE 或 `KDE_FULL_SESSION=true`）改写 `kioslaverc` 的 `[Proxy Settings]`，用 `kwriteconfig6`/`kwriteconfig5`，写完读回 `ProxyType` 核对，并通知 KIO 重新读取。备份记下 7 个键原来的值，原本没有的键还原时删除。其他桌面仍走 GNOME `gsettings`。
+- **Linux / macOS 开机自启（新增）。** Linux 写 `~/.config/autostart/proxyfilter-gui.desktop`（遵守 `XDG_CONFIG_HOME`），macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.app.plist`；都只动当前用户。默认数据目录的判断改为和启动参数共用一个函数，不再只看 `LOCALAPPDATA`。
+- **文案。** “随 Windows 启动”、主题跟随、内存归还、关于页简介、网卡提示和系统连接提示改成不限定 Windows 的说法，四种语言同步。
+
+验证：
+
+- `cargo fmt --all -- --check`、`cargo test --locked --workspace`（应用 283、核心 101、引擎 73/22/9/4）和 `--no-default-features`（应用 73，其余同上）通过。`cargo clippy --workspace --all-targets` 没有新增警告。`cargo check -p proxyfilter-engine -p proxyfilter-core --tests --target x86_64-pc-windows-msvc` 和 `cargo check -p proxyfilter --target x86_64-pc-windows-msvc` 无错误无警告；`cargo check -p proxyfilter-engine --tests --target x86_64-apple-darwin` 通过，只剩原有的两条未使用警告。应用本体在本机交叉编译 macOS 会卡在 GPUI 需要的苹果 SDK，和改动无关。
+- TUN 实测仍在两个网络命名空间里做：规则“进程 python3.13、协议 UDP、阻断”时，Python 的 UDP 超时，同一个解释器复制成 `otherpy` 后 UDP 收到回显，Python 的 TCP 照常拿到页面。原有的“进程 curl 阻断”（curl 超时、Python 放行）和无规则时的 TCP/UDP 也复测通过，停止后没有残留路由。
+- KDE：装 `libkf5config-bin`，用临时 `XDG_CONFIG_HOME` 跑临时示例（用完删掉）：手动代理写出 `ProxyType=1`、HTTP/HTTPS/SOCKS 和转换后的 `NoProxyFor`，读回状态正确；还原后文件和之前逐字一致；PAC 同样写入并还原。
+- 开机自启：Xvfb + xfwm4 下在欢迎页点“登录时启动”，临时 `XDG_CONFIG_HOME` 里生成 `.desktop`，`Exec` 指向当前程序并带 `--minimized --data-dir`；重启后开关显示为开，再点一次文件被删除。
+- 未覆盖：Windows 与 macOS 实机（TUN 直连不绕回、按应用 TCP/UDP、macOS 系统连接页签、LaunchAgent 自启）、Wayland、TUN 的 IPv6、真实 KDE 会话里浏览器是否立即生效。TUN 每条新连接都在协议栈线程里同步查一次进程表，连接非常多时可能拖慢，后续可改成异步或缓存。
 
 ## 手动运行 GitHub Actions
 
