@@ -14,6 +14,7 @@ crate::i18n::catalog! {
     space;
     read_only;
     timeout;
+    unsupported;
     corrupt;
     future_version;
     invalid_fields;
