@@ -76,6 +76,7 @@ crate::i18n::catalog! {
     service_failed;
     privilege_admin;
     privilege_standard;
+    privilege_standard_user;
     traditional_chinese;
     japanese;
     language_pack_custom(tag);

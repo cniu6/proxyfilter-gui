@@ -72,6 +72,7 @@
   "service_failed": "Could not complete the Windows service operation.",
   "privilege_admin": "Current session: Administrator",
   "privilege_standard": "Current session: Standard user (admin needed to install service)",
+  "privilege_standard_user": "Current session: Standard user",
   "traditional_chinese": "繁體中文",
   "japanese": "日本語",
   "language_pack_custom": "External language pack ({tag})",
