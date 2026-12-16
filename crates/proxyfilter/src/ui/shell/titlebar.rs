@@ -159,6 +159,7 @@ impl ProxyFilterApp {
         let active_plain = theme.secondary_active;
         let fg = theme.foreground;
 
+        let app_entity = cx.entity();
         let native_btn =
             move |id: &'static str, area: WindowControlArea, icon: IconName, close: bool| {
                 let (hover_bg, press_bg, hover_fg) = if close {
@@ -177,7 +178,7 @@ impl ProxyFilterApp {
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .active(move |s| s.bg(press_bg).text_color(hover_fg))
                     .child(Icon::new(icon).small());
-                frame::caption_action(button, area)
+                frame::app_caption_action(button, area, &app_entity)
             };
         let captions = Captions::for_window(window);
 

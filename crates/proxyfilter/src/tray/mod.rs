@@ -1,19 +1,24 @@
 //! System tray integration. Windows hosts a lightweight Win32 worker thread so
 //! Explorer shell pauses never block the GPU render loop; macOS owns a menu-bar
-//! status item on the AppKit main thread. Other desktops fall back to a stub and
-//! the interface says honestly that no tray exists there.
+//! status item on the AppKit main thread; Linux uses StatusNotifier over D-Bus.
+//! Other desktops fall back to a stub and the interface says honestly that no
+//! tray exists there.
 mod glyph;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod stub;
 #[cfg(windows)]
 mod win;
 
+#[cfg(target_os = "linux")]
+use linux as imp;
 #[cfg(target_os = "macos")]
 use mac as imp;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use stub as imp;
 #[cfg(windows)]
 use win as imp;
@@ -39,7 +44,7 @@ pub(crate) fn instance_tag(data_dir: &Path) -> String {
 
 /// Whether this desktop offers a real tray the window can retreat into.
 pub(crate) fn tray_supported() -> bool {
-    cfg!(any(windows, target_os = "macos"))
+    cfg!(any(windows, target_os = "linux", target_os = "macos"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

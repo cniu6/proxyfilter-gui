@@ -309,8 +309,19 @@ fn desktop(
         } else {
             startup_error_window_bounds(cx)
         };
+        #[cfg(target_os = "linux")]
+        let window_icon = image::load_from_memory_with_format(
+            include_bytes!("../resources/icons/logo-128.png"),
+            image::ImageFormat::Png,
+        )
+        .ok()
+        .map(|icon| std::sync::Arc::new(icon.into_rgba8()));
+        #[cfg(not(target_os = "linux"))]
+        let window_icon = None;
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut options = WindowOptions {
+            app_id: cfg!(target_os = "linux").then(|| "proxyfiltergui".to_owned()),
+            icon: window_icon,
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             window_min_size: Some(size(px(760.), px(540.))),
             window_background: ui::appearance::window_background(prefs.backdrop),

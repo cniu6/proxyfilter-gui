@@ -131,24 +131,56 @@ impl Options {
     }
 }
 
-/// `%LOCALAPPDATA%\\ProxyFilterGUI` on Windows, `~/ProxyFilterGUI` elsewhere.
+/// `%LOCALAPPDATA%\ProxyFilterGUI` on Windows; Linux follows the XDG base
+/// directory specification instead of creating a capitalized folder in `$HOME`.
 pub(crate) fn default_data_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ProxyFilterGUI")
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(base) = std::env::var_os("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+        {
+            return base.join("proxyfiltergui");
+        }
+        return std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".local/share/proxyfiltergui");
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("ProxyFilterGUI")
+    }
 }
 
-/// One-time non-destructive migration from the pre-rename default data directory
-/// (`ProxyFiterGUI`) into `ProxyFilterGUI`. Runs only when `target` does not yet
-/// contain `config.toml`; never deletes legacy files or copies `.lock` handles.
+/// One-time non-destructive migration from legacy default data directories.
+/// Runs only when `target` does not yet contain `config.toml`; never deletes
+/// legacy files or copies `.lock` handles.
 pub(crate) fn migrate_legacy_data_dir_if_needed(target: &Path) {
-    let Some(parent) = target.parent() else {
+    #[cfg(target_os = "linux")]
+    {
+        // Linux builds first stored directly in `$HOME/ProxyFilterGUI`; the
+        // older misspelled directory is still migrated when no newer data exists.
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            migrate_legacy_between(&home.join("ProxyFilterGUI"), target);
+            migrate_legacy_between(&home.join(LEGACY_DATA_DIR_NAME), target);
+        }
         return;
-    };
-    let legacy = parent.join(LEGACY_DATA_DIR_NAME);
-    migrate_legacy_between(&legacy, target);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let Some(parent) = target.parent() else {
+            return;
+        };
+        let legacy = parent.join(LEGACY_DATA_DIR_NAME);
+        migrate_legacy_between(&legacy, target);
+    }
 }
 
 fn migrate_legacy_between(legacy: &Path, target: &Path) {
@@ -165,6 +197,8 @@ fn migrate_legacy_between(legacy: &Path, target: &Path) {
         "preferences.toml.bak",
         "ui_prefs.toml",
         "profile_order.json",
+        "usage_ledger.json",
+        "usage_ledger.json.bak",
     ] {
         let src = legacy.join(name);
         let dst = target.join(name);

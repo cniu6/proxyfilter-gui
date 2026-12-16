@@ -60,7 +60,7 @@ flowchart TD
 
 ## 配置与备份
 
-[默认数据目录](../crates/proxyfilter/src/core/cli.rs)先取环境变量 `LOCALAPPDATA`，未设置时取 `HOME`，两者都未设置时取当前目录，再追加 `ProxyFilterGUI`。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
+[默认数据目录](../crates/proxyfilter/src/core/cli.rs)在 Windows 取 `%LOCALAPPDATA%\ProxyFilterGUI`（未设置时退回 `HOME` 或当前目录）；Linux 遵守 XDG Base Directory，优先 `$XDG_DATA_HOME/proxyfiltergui`，否则 `~/.local/share/proxyfiltergui`，并从旧的 `~/ProxyFilterGUI` 与拼写错误目录非破坏迁移。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
 
 - `config.toml`（最多 8 MiB）保存运行设置，`usage_ledger.json`（最多 32 MiB）保存累计用量。两者均可能包含敏感元数据，如进程路径、节点标识和地址。使用个人可控目录，避免公开分享。
 - [原生格式](../crates/proxyfilter-core/src/config/native.rs)当前 `schema_version` 为 **4**（含逻辑代理组 `proxy_groups` 与前向保留映射 `extensions`，向下兼容并可在内存中从 v3 及以下非破坏迁移）。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。

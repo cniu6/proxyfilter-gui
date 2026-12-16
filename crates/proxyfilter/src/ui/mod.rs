@@ -288,16 +288,7 @@ impl ProxyFilterApp {
             let Some(entity) = app_entity.upgrade() else {
                 return true;
             };
-            entity.update(cx, |app, cx| {
-                if app.close_to_tray && !app.exiting && app.tray.is_some() {
-                    app.enter_tray(window, cx);
-                    false
-                } else {
-                    app.save_ui_prefs();
-                    app.tray = None;
-                    true
-                }
-            })
+            entity.update(cx, |app, cx| app.close_window_or_tray(window, cx))
         });
         // Startup touches many one-off pages; settle, then release them.
         let first_trim = ui_prefs.trim_memory;

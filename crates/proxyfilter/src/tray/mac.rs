@@ -229,6 +229,10 @@ impl TrayHandle {
         })
     }
 
+    pub(crate) fn visual(&self) -> bool {
+        true
+    }
+
     pub(crate) fn update_labels(&self, labels: TrayLabels) {
         self.open_item.setTitle(&NSString::from_str(labels.open));
         self.hide_item.setTitle(&NSString::from_str(labels.hide));
