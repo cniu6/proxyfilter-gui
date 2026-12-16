@@ -389,6 +389,19 @@ mod imp {
         (scale <= 20.0).then_some(scale as f32)
     }
 
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(super) fn explicit_gdk_scale(value: &str) -> bool {
+        matches!(value.trim().parse::<u32>(), Ok(scale) if scale > 0)
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(super) fn xft_dpi_configured(db: &x11rb::resource_manager::Database) -> bool {
+        db.get_value::<f32>("Xft.dpi", "Xft.dpi")
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     /// X11 virtual displays often report useful root-screen millimetres while
     /// RandR outputs report 0mm; upstream GPUI then falls back to scale 1 and
     /// renders tiny on high-resolution desktops. Supply the same quantized DPI
@@ -416,13 +429,25 @@ mod imp {
         ) else {
             return;
         };
-        if scale > 1.0 {
-            // SAFETY: startup calls this before the Tokio runtime or GPUI create
-            // worker threads, so no other thread can concurrently read or write
-            // the environment.
-            unsafe {
-                std::env::set_var("GPUI_X11_SCALE_FACTOR", scale.to_string());
+        if scale <= 1.0 {
+            return;
+        }
+        if std::env::var("GDK_SCALE")
+            .ok()
+            .is_some_and(|value| explicit_gdk_scale(&value))
+        {
+            return;
+        }
+        if let Ok(db) = x11rb::resource_manager::new_from_default(&conn) {
+            if xft_dpi_configured(&db) {
+                return;
             }
+        }
+        // SAFETY: startup calls this before the Tokio runtime or GPUI create
+        // worker threads, so no other thread can concurrently read or write
+        // the environment.
+        unsafe {
+            std::env::set_var("GPUI_X11_SCALE_FACTOR", scale.to_string());
         }
     }
 
@@ -981,6 +1006,20 @@ mod tests {
             imp::client_shadow_clip_rect(2400, 1600, 40, &tiled),
             (0, 0, 2360, 1560)
         );
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    #[test]
+    fn explicit_x11_scale_settings_are_detected() {
+        assert!(imp::explicit_gdk_scale("2"));
+        assert!(imp::explicit_gdk_scale(" 1 "));
+        assert!(!imp::explicit_gdk_scale("1.5"));
+        assert!(!imp::explicit_gdk_scale("0"));
+
+        let with_dpi = x11rb::resource_manager::Database::new_from_data(b"Xft.dpi: 144\n");
+        assert!(imp::xft_dpi_configured(&with_dpi));
+        let without_dpi = x11rb::resource_manager::Database::new_from_data(b"Xcursor.size: 24\n");
+        assert!(!imp::xft_dpi_configured(&without_dpi));
     }
 
     #[cfg(all(feature = "desktop", target_os = "linux"))]
