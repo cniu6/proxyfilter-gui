@@ -256,9 +256,10 @@ impl ProxyFilterApp {
         let total = format_bytes(snap.total_up_bytes + snap.total_down_bytes);
 
         let metric = |icon: IconName, color: Hsla, value: String| {
+            // Clash-style centered rows, one per line: values of any length
+            // can never crowd a neighbour out or overflow the sidebar width.
             h_flex()
-                .flex_1()
-                .min_w_0()
+                .w_full()
                 .items_center()
                 .justify_center()
                 .gap_1()
@@ -268,7 +269,6 @@ impl ProxyFilterApp {
                         .text_size(tokens::CAPTION)
                         .font_medium()
                         .text_color(theme.foreground)
-                        .truncate()
                         .child(value),
                 )
         };
@@ -280,26 +280,17 @@ impl ProxyFilterApp {
             .pb_1()
             .gap_1()
             .child(sparkline(series, theme.primary, px(26.), cx))
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .child(metric(
-                        IconName::ArrowUp,
-                        mc.up,
-                        format_bps(snap.current_up_bps),
-                    ))
-                    .child(metric(
-                        IconName::ArrowDown,
-                        mc.down,
-                        format_bps(snap.current_down_bps),
-                    )),
-            )
-            .child(h_flex().w_full().items_center().child(metric(
-                IconName::Globe,
-                theme.muted_foreground,
-                total,
-            )))
+            .child(metric(
+                IconName::ArrowUp,
+                mc.up,
+                format_bps(snap.current_up_bps),
+            ))
+            .child(metric(
+                IconName::ArrowDown,
+                mc.down,
+                format_bps(snap.current_down_bps),
+            ))
+            .child(metric(IconName::Globe, theme.muted_foreground, total))
     }
 
     fn settings_footer_button(&self, cx: &Context<Self>) -> Div {
