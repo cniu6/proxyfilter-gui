@@ -9,6 +9,7 @@ mod socks;
 mod tcp;
 mod udp;
 
+pub(crate) use lifecycle::LoopbackRunner;
 pub use lifecycle::{MixedInboundEngine, SystemProxyPacEngine};
 
 use crate::{EngineContext, LoopGuard};
@@ -118,10 +119,12 @@ impl Session {
     ) -> Result<()> {
         let deadline = tokio::time::Instant::now() + CLIENT_HANDSHAKE;
         if self.mode == EngineMode::SystemProxyPac {
-            let mut first = [0];
-            if tokio::time::timeout_at(deadline, stream.peek(&mut first)).await?? == 1
-                && first[0] == b'G'
-            {
+            let mut prefix = [0u8; 6];
+            let peeked = tokio::time::timeout_at(deadline, stream.peek(&mut prefix)).await??;
+            let looks_like_absolute_get = peeked >= 5
+                && prefix[..4].eq_ignore_ascii_case(b"GET ")
+                && prefix[4].eq_ignore_ascii_case(&b'h');
+            if peeked >= 1 && prefix[0] == b'G' && !looks_like_absolute_get {
                 // A pending connection must not open a new PAC request after opt-out.
                 ensure!(context.load().mode == self.mode, "PAC 已关闭");
                 return tokio::select! {

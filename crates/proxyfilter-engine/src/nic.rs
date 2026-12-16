@@ -4,6 +4,8 @@ use proxyfilter_core::NetworkInterfaceInfo;
 use std::net::SocketAddr;
 use tokio::net::{TcpSocket, UdpSocket};
 
+#[cfg(unix)]
+mod unix_nic;
 #[cfg(windows)]
 mod windows_nic;
 
@@ -21,11 +23,15 @@ pub fn try_list_system_interfaces() -> Result<Vec<NetworkInterfaceInfo>> {
             .map(|nic| nic.info)
             .collect())
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        unix_nic::adapters()
+    }
+    #[cfg(not(any(windows, unix)))]
     Err(unavailable())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn unavailable() -> anyhow::Error {
     std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -44,7 +50,14 @@ pub async fn bind_tcp_interface(socket: &TcpSocket, target: SocketAddr, id: &str
         socket.bind(binding.source)?;
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        let binding = unix_nic::select(target, id).await?;
+        binding.pin(socket)?;
+        socket.bind(binding.source)?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = (socket, target, id);
         Err(unavailable())
@@ -61,7 +74,14 @@ pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocke
         binding.pin(&socket)?;
         Ok(socket)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        let binding = unix_nic::select(target, id).await?;
+        let socket = UdpSocket::bind(binding.source).await?;
+        binding.pin(&socket)?;
+        Ok(socket)
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = (target, id);
         Err(unavailable())

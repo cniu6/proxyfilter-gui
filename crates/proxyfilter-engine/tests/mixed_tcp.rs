@@ -17,6 +17,8 @@ use tokio::time::timeout;
 
 #[path = "mixed_tcp/manual_pac.rs"]
 mod manual_pac;
+#[path = "mixed_tcp/plain_http.rs"]
+mod plain_http;
 #[path = "mixed_tcp/policy.rs"]
 mod policy;
 #[path = "mixed_tcp/proxy.rs"]

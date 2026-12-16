@@ -35,7 +35,11 @@ pub(super) async fn request(stream: &mut TcpStream) -> Result<Request> {
             port != 0 || command == Command::UdpAssociate,
             "missing destination port"
         );
-        Ok(Request { command, target })
+        Ok(Request {
+            command,
+            target,
+            initial_payload: Vec::new(),
+        })
     }
     .await;
     if result.is_err() {
