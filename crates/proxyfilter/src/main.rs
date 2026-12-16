@@ -119,6 +119,10 @@ fn run() -> Result<()> {
     }
     #[cfg(feature = "desktop")]
     let boot_data_dir = options.data_dir.clone();
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    if !options.headless {
+        crate::system::prepare_x11_scale_factor();
+    }
     let boot = if options.headless {
         UnifiedCore::boot_process(options.data_dir)
     } else {
@@ -263,8 +267,6 @@ fn desktop(
 
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
-    #[cfg(target_os = "linux")]
-    crate::system::prepare_x11_scale_factor();
     let application = gpui_kit::application().with_assets(ui::assets::ProductAssets);
     // Dock icon / relaunch with no visible windows brings the window back from
     // the tray instead of doing nothing; the ping rides the tray event channel.
