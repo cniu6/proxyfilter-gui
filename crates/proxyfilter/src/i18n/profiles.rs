@@ -2,7 +2,7 @@
 //! Keep raw configurations, user names and paths out of previews; render only
 //! counts, neutral action labels and catalog text in either language.
 #[cfg(test)]
-use proxyfilter_core::{AppConfig, EngineMode, ExportFormat};
+use proxyfilter_core::{AppConfig, ExportFormat};
 
 pub(crate) mod diff;
 pub(crate) mod form;
@@ -20,7 +20,6 @@ crate::i18n::catalog! {
     routing_hint;
     replace_hint;
     replace_routes;
-    allow_pac;
     replace_profile;
     cancel_import;
     canceled;
@@ -36,8 +35,6 @@ crate::i18n::catalog! {
     imported;
     details(version, engine, nodes, rules, enabled, bindings);
     routing(address, action);
-    pac_allowed;
-    pac_unconfirmed;
     fixed_proxy;
     fixed_nic;
     adaptive_direct;
@@ -141,13 +138,11 @@ pub(crate) fn choices() -> [(ExportFormat, &'static str); 4] {
     ]
 }
 
-/// An external routing import never changes local PAC consent.
+/// External routing imports replace only routes; full native imports replace the profile.
 #[cfg(test)]
-pub(crate) fn confirmation(external: bool, cfg: &AppConfig) -> &'static str {
+pub(crate) fn confirmation(external: bool) -> &'static str {
     if external {
         replace_routes()
-    } else if cfg.active_engine == EngineMode::SystemProxyPac && cfg.manual_pac_enabled {
-        allow_pac()
     } else {
         replace_profile()
     }
@@ -157,7 +152,7 @@ pub(crate) fn confirmation(external: bool, cfg: &AppConfig) -> &'static str {
 #[cfg(test)]
 pub(crate) fn summary(cfg: &AppConfig, engine: &str) -> Vec<String> {
     let action = library::action_text(&cfg.default_action);
-    let mut lines = vec![
+    vec![
         details(
             cfg.schema_version,
             engine,
@@ -167,27 +162,14 @@ pub(crate) fn summary(cfg: &AppConfig, engine: &str) -> Vec<String> {
             cfg.nic_bindings.len(),
         ),
         routing(&cfg.mixed_listen_addr, action),
-    ];
-    if cfg.active_engine == EngineMode::SystemProxyPac {
-        lines.push(
-            if cfg.manual_pac_enabled {
-                pac_allowed()
-            } else {
-                pac_unconfirmed()
-            }
-            .into(),
-        );
-    }
-    lines
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::{choices, confirmation, summary};
     use crate::i18n::{with_locale, Locale};
-    #[cfg(test)]
-    use proxyfilter_core::ExportFormat;
-    use proxyfilter_core::{AppConfig, EngineMode, RuleAction};
+    use proxyfilter_core::{AppConfig, ExportFormat, RuleAction};
 
     #[test]
     fn same_review_can_switch_language_without_exposing_identifiers() {
@@ -206,6 +188,7 @@ mod tests {
                     text.contains(title) && text.contains(action) && text.contains("[::1]:8181")
                 );
                 assert!(!text.contains("private-node-name"));
+                assert_ne!(confirmation(true), confirmation(false));
                 assert_eq!(
                     choices().map(|(format, _)| format),
                     [
@@ -239,32 +222,6 @@ mod tests {
                     assert!(text.contains(expected));
                     assert!(!text.contains("private-candidate"));
                 }
-            });
-        }
-    }
-
-    #[test]
-    fn distinguish_pac_opt_in_from_external_routes_and_unconfirmed_profiles() {
-        for (locale, consent, routes, unconfirmed) in [
-            (
-                Locale::En,
-                "allow local PAC",
-                "Replace routes",
-                "requires confirmation",
-            ),
-            (Locale::Zh, "允许本机 PAC", "确认替换路由", "尚未确认"),
-        ] {
-            with_locale(locale, || {
-                let mut cfg = AppConfig {
-                    active_engine: EngineMode::SystemProxyPac,
-                    manual_pac_enabled: true,
-                    ..Default::default()
-                };
-                assert!(confirmation(false, &cfg).contains(consent));
-                assert_eq!(confirmation(true, &cfg), routes);
-                cfg.manual_pac_enabled = false;
-                assert!(!confirmation(false, &cfg).contains(consent));
-                assert!(summary(&cfg, "PAC").last().unwrap().contains(unconfirmed));
             });
         }
     }

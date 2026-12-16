@@ -34,7 +34,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
-use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
+use proxyfilter_engine::{assess_engine, probe_host, ReadinessLevel};
 pub(in crate::ui) use state::Review;
 
 fn readiness_badge(level: &ReadinessLevel, cx: &App) -> Div {
@@ -162,12 +162,11 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
 
 /// Every control observes one committed selection and the current live status.
 pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let (frame, mode, granted, address, auto_start) = {
+    let (frame, mode, address, auto_start) = {
         let cfg = app.core.config.read();
         (
             app.frame(),
             cfg.active_engine,
-            cfg.manual_pac_enabled,
             cfg.mixed_listen_addr.clone(),
             cfg.auto_start_listener,
         )
@@ -175,7 +174,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let view = View {
         frame,
         mode,
-        granted,
         status: app.core.engine_status(),
     };
     v_flex()
@@ -189,10 +187,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
 /// Whether a mode's switch is on, and whether the user can flip it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LayerSwitch {
-    /// The local port while PAC runs on it: on, and PAC has to go first.
-    Base,
-    /// Manual PAC: an opt-in addition to the local port.
-    Optional { on: bool },
     /// A mode that runs on its own. Turning it off returns to the fallback.
     Exclusive { mode: EngineMode, on: bool },
     /// The fallback mode while it is selected: there is nothing to turn back to.
@@ -224,16 +218,13 @@ fn layer_switch(
     if stage != ImplementationStage::Real {
         return LayerSwitch::Reserved;
     }
-    match mode {
-        EngineMode::MixedInbound if view.mode == EngineMode::SystemProxyPac => LayerSwitch::Base,
-        EngineMode::SystemProxyPac => LayerSwitch::Optional {
-            on: view.mode == EngineMode::SystemProxyPac && view.granted,
-        },
-        other if other == fallback && view.mode == other => LayerSwitch::Default,
-        other => LayerSwitch::Exclusive {
-            mode: other,
-            on: view.mode == other,
-        },
+    if mode == fallback && view.mode == mode {
+        LayerSwitch::Default
+    } else {
+        LayerSwitch::Exclusive {
+            mode,
+            on: view.mode == mode,
+        }
     }
 }
 
@@ -261,64 +252,15 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
         let readiness = assess_engine(desc.mode, &app.host_env);
         let on = matches!(
             switch,
-            LayerSwitch::Base
-                | LayerSwitch::Default
-                | LayerSwitch::Optional { on: true }
-                | LayerSwitch::Exclusive { on: true, .. }
+            LayerSwitch::Default | LayerSwitch::Exclusive { on: true, .. }
         );
         let implemented = desc.stage == ImplementationStage::Real;
-        let (url, copy) = if desc.mode == EngineMode::SystemProxyPac {
-            super::pac::layer_extras(app, cx)
-        } else {
-            (None, None)
-        };
-        let pac_sys_proxy_btn = if desc.mode == EngineMode::SystemProxyPac
-            && view.mode == EngineMode::SystemProxyPac
-            && view.granted
-            && view.status == EngineStatus::Running
-        {
-            let applied = app.core.is_os_system_proxy_applied();
-            let btn = Button::new("pac-row-sys-proxy")
-                .dense()
-                .icon(IconName::Globe)
-                .text_label(if applied {
-                    tr::sys_proxy_applied_badge()
-                } else {
-                    tr::sys_proxy_apply_pac()
-                })
-                .tooltip(tr::sys_proxy_summary())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let enable = !this.core.is_os_system_proxy_applied();
-                    match this.core.set_os_system_proxy(enable) {
-                        Ok(()) => {
-                            this.message(if enable {
-                                tr::sys_proxy_enabled()
-                            } else {
-                                tr::sys_proxy_restored()
-                            });
-                        }
-                        Err(err) => this.problem(&err),
-                    }
-                    cx.notify();
-                }));
-            Some(if applied {
-                btn.primary().into_any_element()
-            } else {
-                btn.into_any_element()
-            })
-        } else {
-            None
-        };
         let title = descriptor::title(desc.mode);
         let control = Switch::new(("layer", i))
             .accessibility_label(title)
             .checked(on)
             .map(|s| match switch {
-                LayerSwitch::Base => s.disabled(true).tooltip(tr::base_layer()),
                 LayerSwitch::Default => s.disabled(true).tooltip(tr::default_layer()),
-                LayerSwitch::Optional { .. } => {
-                    s.on_change(toggle(view, Action::Pac, Action::Mixed, cx))
-                }
                 LayerSwitch::Exclusive { mode, .. } => {
                     s.on_change(toggle(view, switch_action(mode), switch_action(back), cx))
                 }
@@ -368,18 +310,8 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                             .child(readiness_badge(&readiness.level, cx)),
                     )
                     .child(hint(descriptor::description(desc), cx))
-                    .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground))
-                    .when_some(url, |col, url| {
-                        col.child(
-                            div()
-                                .text_size(tokens::CAPTION)
-                                .text_color(theme.foreground)
-                                .child(url),
-                        )
-                    }),
+                    .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground)),
             )
-            .children(pac_sys_proxy_btn)
-            .children(copy)
             .child(div().flex_shrink_0().child(control))
     });
     data_table::table_card(cx)
@@ -425,7 +357,6 @@ pub(super) fn confirm_modal_actions(
     let view = review.source;
     let (title, danger) = match &review.action {
         Action::Stop => (tr::stop(), true),
-        Action::Pac => (tr::enable_pac(), false),
         Action::Rebind(_) => (tr::save(), false),
         Action::Start => (tr::start(), false),
         Action::Mixed => (tr::use_mixed(), false),
@@ -460,71 +391,53 @@ mod tests {
     use proxyfilter_core::{EngineMode, ImplementationStage::*};
     use proxyfilter_engine::EngineStatus;
 
-    fn view(mode: EngineMode, granted: bool) -> View {
+    fn view(mode: EngineMode) -> View {
         View {
             frame: Gate::default().frame(1),
             mode,
-            granted,
             status: EngineStatus::Running,
         }
     }
 
     #[test]
-    fn tun_is_the_default_the_port_is_opt_in_and_pac_stacks_on_it() {
+    fn tun_is_the_default_and_local_port_switches_exclusively() {
         let tun = EngineMode::Tun;
         let mixed = EngineMode::MixedInbound;
-        let pac = EngineMode::SystemProxyPac;
         let sw = |mode, stage, v| layer_switch(mode, stage, v, tun);
         // The default mode cannot be switched off: there is nothing to return to.
-        assert_eq!(sw(tun, Real, view(tun, false)), LayerSwitch::Default);
+        assert_eq!(sw(tun, Real, view(tun)), LayerSwitch::Default);
         // The local port is off by default and switches on like any other mode.
         assert_eq!(
-            sw(mixed, Real, view(tun, false)),
+            sw(mixed, Real, view(tun)),
             LayerSwitch::Exclusive {
                 mode: mixed,
                 on: false
             }
         );
         assert_eq!(
-            sw(mixed, Real, view(mixed, false)),
+            sw(mixed, Real, view(mixed)),
             LayerSwitch::Exclusive {
                 mode: mixed,
                 on: true
             }
         );
         assert_eq!(
-            sw(tun, Real, view(mixed, false)),
+            sw(tun, Real, view(mixed)),
             LayerSwitch::Exclusive {
                 mode: tun,
                 on: false
             }
         );
-        // PAC runs on the port, so the port stays on under it.
-        assert_eq!(sw(mixed, Real, view(pac, true)), LayerSwitch::Base);
-        assert_eq!(sw(mixed, Real, view(pac, false)), LayerSwitch::Base);
-        assert_eq!(
-            sw(pac, Real, view(tun, false)),
-            LayerSwitch::Optional { on: false }
-        );
-        assert_eq!(
-            sw(pac, Real, view(pac, true)),
-            LayerSwitch::Optional { on: true }
-        );
-        // A PAC selection nobody confirmed is shown off until confirmed here.
-        assert_eq!(
-            sw(pac, Real, view(pac, false)),
-            LayerSwitch::Optional { on: false }
-        );
         // A mode that is not implemented never offers a working switch.
-        for mode in [tun, pac, EngineMode::WfpCalloutRedirect] {
+        for mode in [tun, EngineMode::WfpCalloutRedirect] {
             assert_eq!(
-                sw(mode, PreRegisteredStub, view(tun, false)),
+                sw(mode, PreRegisteredStub, view(tun)),
                 LayerSwitch::Reserved
             );
         }
         // Where TUN is not built, the local port is the fallback and stays on.
         assert_eq!(
-            layer_switch(mixed, Real, view(mixed, false), mixed),
+            layer_switch(mixed, Real, view(mixed), mixed),
             LayerSwitch::Default
         );
     }

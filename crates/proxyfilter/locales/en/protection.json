@@ -5,7 +5,7 @@
   "dns_type": "DNS type blocked",
   "dns_malformed": "Malformed DNS",
   "diagnostics_title": "Mixed protection · blocked this session",
-  "diagnostics_summary": "Local HTTP CONNECT and SOCKS5 listener traffic only; manual PAC is included.",
+  "diagnostics_summary": "Local HTTP CONNECT and SOCKS5 listener traffic only.",
   "detection_title": "Connection and DNS loop detection",
   "detection_summary": "Self-listener and selected-upstream loops remain blocked even when frequency limits are disabled.",
   "repeat_tcp": "Limit repeated TCP connections",

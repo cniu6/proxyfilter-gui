@@ -29,7 +29,6 @@ crate::i18n::catalog! {
     chip_range;
     chip_wildcard;
     listener_placeholder;
-    manual_pac;
     any_protocol;
     close;
 }

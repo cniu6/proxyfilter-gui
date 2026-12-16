@@ -25,7 +25,7 @@ fn async_commands_report_only_published_revisions_and_actual_listener_state() {
         revision + 1
     );
     assert_eq!(core.engine_status(), EngineStatus::Stopped);
-    let mode = EngineMode::SystemProxyPac;
+    let mode = EngineMode::MixedInbound;
     assert_eq!(
         submit(&core, AppCommand::Switch(mode), revision + 1).unwrap(),
         revision + 2
@@ -39,7 +39,6 @@ fn async_commands_report_only_published_revisions_and_actual_listener_state() {
     let persisted = PersistenceStore::new(dir.path()).load_or_default().unwrap();
     assert_eq!(persisted.default_action, RuleAction::Direct);
     assert_eq!(persisted.active_engine, mode);
-    assert!(persisted.manual_pac_enabled);
 }
 
 #[test]
@@ -56,7 +55,7 @@ fn stale_commands_cannot_mutate_the_profile_or_listener() {
     let rules = core.rule_engine.version();
     for cmd in [
         AppCommand::Apply(Box::new(old)),
-        AppCommand::Switch(EngineMode::SystemProxyPac),
+        AppCommand::Switch(EngineMode::MixedInbound),
         AppCommand::Stop,
     ] {
         let error = submit(&core, cmd, stale).unwrap_err();
@@ -84,14 +83,13 @@ fn async_failures_keep_errors_old_config_and_reservations_consistent() {
     let busy = reserve();
     let free = free_addr();
     fs::create_dir(file.with_extension("toml.bak")).unwrap();
-    let pac = submit(
+    let switch_err = submit(
         &core,
-        AppCommand::Switch(EngineMode::SystemProxyPac),
+        AppCommand::Switch(EngineMode::MixedInbound),
         revision,
     )
     .unwrap_err();
-    assert!(pac.to_string().contains("配置保存失败"));
-    assert!(!core.config.read().manual_pac_enabled);
+    assert!(switch_err.to_string().contains("配置保存失败"));
     assert_eq!(core.config_revision(), revision);
     assert_eq!(
         core.lifecycle.active_engine.read().mode(),

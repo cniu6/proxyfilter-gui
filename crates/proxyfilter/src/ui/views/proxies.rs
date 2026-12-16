@@ -16,7 +16,7 @@ use crate::ui::{
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, IconName,
+    h_flex, v_flex, Disableable, IconName,
 };
 use gpui_kit::*;
 
@@ -28,6 +28,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         return group_editor::render(app, draft, cx);
     }
 
+    let has_nodes = !app.core.config.read().proxies.is_empty();
     let header_actions = h_flex()
         .items_center()
         .gap_2()
@@ -36,6 +37,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             Button::new("probe-all-nodes")
                 .icon(AssetIcon::Activity)
                 .text_label(tr::probe_all())
+                .disabled(!has_nodes)
                 .on_click(cx.listener(|this, _, _, cx| {
                     match this.core.probe_all_nodes(&[]) {
                         Ok(n) => this.message(tr::probe_all_started(n)),

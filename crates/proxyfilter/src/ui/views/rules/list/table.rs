@@ -3,6 +3,8 @@
 //! pinned fallback row, drag-to-reorder, and a summary footer.
 mod cells;
 
+pub(super) use cells::preview_cell;
+
 use super::super::actions::open_default_editor;
 use super::super::filter;
 use super::super::rows::{self, RuleRow};
@@ -10,6 +12,7 @@ use super::attach_rule_drag;
 use crate::i18n::rules::list as tr;
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::ProxyFilterApp;
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -100,7 +103,11 @@ pub(in crate::ui::views::rules) fn render(
         .map(|(field, _)| dt::label(header(*field)))
         .collect();
     let widths: Vec<Col> = cols.iter().map(|(_, col)| *col).collect();
-    let frame = dt::frame(cx).child(dt::header(&widths, labels, cx));
+    let table_width = app.rule_screen.table_width.clone();
+    let frame = dt::frame(cx).child(
+        dt::header(&widths, labels, cx)
+            .on_prepaint(move |bounds, _, _| table_width.set(bounds.size.width)),
+    );
     let frame = if rows.is_empty() {
         frame.child(dt::empty(
             tr::no_matching_rules(),
@@ -216,7 +223,8 @@ fn row_el(
             }
         }),
     );
-    let mut el = attach_rule_drag(el, row, can_drag, cx);
+    let width = app.rule_screen.table_width.get();
+    let mut el = attach_rule_drag(el, row, can_drag, app.compact, width, cx);
     let state = cells::Ctx {
         hit,
         can_drag,

@@ -21,7 +21,7 @@ use gpui_kit::base::ElementExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::Sizable;
+use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -86,6 +86,66 @@ pub(crate) fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
     })
 }
 
+/// Managed single-line text input: guarantees clicking anywhere inside the
+/// control (including search prefix icons and padding) focuses `InputState`,
+/// and clicking anywhere outside cleanly blurs focus so the highlight ring
+/// never stays stuck on empty-space clicks.
+#[derive(IntoElement)]
+pub(crate) struct ManagedInput {
+    state: Entity<InputState>,
+    label: SharedString,
+    search: bool,
+}
+
+impl RenderOnce for ManagedInput {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scope = window
+            .use_keyed_state(
+                ("managed-input-scope", self.state.entity_id()),
+                cx,
+                |_, cx| cx.focus_handle().tab_stop(false),
+            )
+            .read(cx)
+            .clone();
+        let mut field = Input::new(&self.state)
+            .text_size(BODY)
+            .pt(INPUT_PAD - INPUT_LIFT)
+            .pb(INPUT_PAD + INPUT_LIFT)
+            .aria_label(self.label);
+        if self.search {
+            field = field.cleanable(true).prefix(
+                div()
+                    .pt(INPUT_PREFIX_NUDGE)
+                    .child(Icon::new(IconName::Search)),
+            );
+        }
+        let click_state = self.state.clone();
+        let blur_scope = scope.clone();
+        let blur_state = self.state.clone();
+        div()
+            .w_full()
+            .min_w_0()
+            .track_focus(&scope)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                // Clicking prefix icon or frame padding focuses the text editor
+                // rather than stranding focus on InputBase's outer frame.
+                if !click_state.read(cx).focus_handle(cx).is_focused(window) {
+                    click_state.update(cx, |state, cx| {
+                        state.focus(window, cx);
+                    });
+                }
+            })
+            .on_mouse_down_out(move |_, window, cx| {
+                if blur_scope.contains_focused(window, cx)
+                    || blur_state.read(cx).focus_handle(cx).is_focused(window)
+                {
+                    window.blur(cx);
+                }
+            })
+            .child(field)
+    }
+}
+
 /// Every single-line text field: the kit's medium field is `CONTROL_H`
 /// high; only the text drops to body size. (`Input::h` sizes multi-line
 /// editors only, so it can't be used here.)
@@ -95,19 +155,32 @@ pub(crate) fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
 /// below it (the line takes the CJK font's ascent). One pixel more padding
 /// below than above meets both within half a pixel. A prefix icon is moved
 /// back down with [`INPUT_PREFIX_NUDGE`].
-pub(crate) fn input(state: &Entity<InputState>, label: impl Into<SharedString>) -> Input {
-    Input::new(state)
-        .text_size(BODY)
-        .pt(INPUT_PAD - INPUT_LIFT)
-        .pb(INPUT_PAD + INPUT_LIFT)
-        .aria_label(label)
+pub(crate) fn input(state: &Entity<InputState>, label: impl Into<SharedString>) -> ManagedInput {
+    ManagedInput {
+        state: state.clone(),
+        label: label.into(),
+        search: false,
+    }
+}
+
+/// Search box variant of [`input`]: leading magnifier, clear button when
+/// non-empty, and the same outside-click blur & height discipline.
+pub(crate) fn search_input(
+    state: &Entity<InputState>,
+    label: impl Into<SharedString>,
+) -> ManagedInput {
+    ManagedInput {
+        state: state.clone(),
+        label: label.into(),
+        search: true,
+    }
 }
 
 /// The kit's medium vertical padding, and how far text is lifted out of it.
 const INPUT_PAD: Pixels = px(8.);
 const INPUT_LIFT: Pixels = px(1.);
 /// Top padding that keeps a prefix icon on the field's middle after the lift.
-pub(crate) const INPUT_PREFIX_NUDGE: Pixels = px(2.);
+const INPUT_PREFIX_NUDGE: Pixels = px(2.);
 
 #[cfg(test)]
 mod tests {

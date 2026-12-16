@@ -61,8 +61,6 @@
   "any_host_fields": "任一匹配需要同时填写域名与地址。",
   "extended_export": "请使用 TOML 或 JSON 保留网卡、分协议动作及扩展地址条件。",
   "network": "CIDR 无效",
-  "pac_address": "PAC 需要有效的本机监听地址和端口",
-  "pac_loopback": "PAC 仅支持本机回环地址和非零端口",
   "toml_export": "配置无法导出为 TOML",
   "json_export": "配置无法导出为 JSON",
   "profile_size": "配置超过 8 MiB",

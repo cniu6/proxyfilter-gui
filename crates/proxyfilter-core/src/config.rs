@@ -14,8 +14,8 @@ pub(crate) use storage::atomic_write;
 pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 
 /// Engine a fresh profile starts with. TUN takes over traffic for every app
-/// without opening a local port or serving PAC, so a new install never
-/// listens on anything. The loopback port and PAC are opt-in alternatives.
+/// without opening a local port, so a new install never listens on anything.
+/// The loopback port (with optional Clash-style OS system proxy) is opt-in.
 pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 
 /// Current configuration schema version for non-breaking forward migrations.
@@ -36,9 +36,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub schema_version: u32,
     pub active_engine: EngineMode,
-    /// Explicit operator opt-in. Legacy PAC engine preferences must not open a URL.
-    #[serde(default)]
-    pub manual_pac_enabled: bool,
     /// Auto-start the local proxy listener when opening the desktop UI.
     /// Defaults to `false` so desktop startup never opens ports unexpectedly.
     #[serde(default)]
@@ -78,7 +75,6 @@ impl Default for AppConfig {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             active_engine: DEFAULT_ENGINE,
-            manual_pac_enabled: false,
             auto_start_listener: false,
             mixed_listen_addr: "127.0.0.1:17890".to_string(),
             tun_name: "ProxyFilter-TUN".to_string(),

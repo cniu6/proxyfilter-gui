@@ -471,7 +471,12 @@ fn elevation_modal(
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            if !window.default_prevented() {
+                window.blur(cx);
+            }
+            cx.stop_propagation();
+        })
         .child(header)
         .child(
             v_flex()
@@ -627,7 +632,12 @@ fn modal_frame(
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            if !window.default_prevented() {
+                window.blur(cx);
+            }
+            cx.stop_propagation();
+        })
         .child(header)
         .child(
             v_flex()

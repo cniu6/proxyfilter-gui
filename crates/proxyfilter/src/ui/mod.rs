@@ -110,18 +110,14 @@ pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
     prefs::UiPrefs::load(&core.data_dir)
 }
 
-/// Modes that listen on the loopback address, so apps must be pointed at it.
-/// The default modes (including zero-port DirectNIC) open no port and show no address.
+/// Modes that listen on the loopback address, so apps (or OS system proxy) connect to it.
+/// Transparent modes (TUN, WinDivert, WFP, DirectNIC) open no local proxy port.
 pub(crate) fn opens_port(mode: EngineMode) -> bool {
-    matches!(mode, EngineMode::MixedInbound | EngineMode::SystemProxyPac)
+    matches!(mode, EngineMode::MixedInbound)
 }
 
 fn mode_label(mode: EngineMode) -> &'static str {
-    if mode == EngineMode::SystemProxyPac {
-        common::manual_pac()
-    } else {
-        mode.short_name()
-    }
+    mode.short_name()
 }
 
 /// Distance from the click to the farthest viewport corner.
@@ -189,8 +185,9 @@ pub struct ProxyFilterApp {
     listener: Field,
     listener_failure: Option<Problem>,
     confirm: Option<Confirm>,
-    status_banner: SharedString,
-    failed: bool,
+    toasts: Vec<shell::ToastItem>,
+    toast_seq: u64,
+    toast_clock_running: bool,
     preferences_pending: bool,
     clear_pending: bool,
     profiles_pending: bool,
@@ -400,8 +397,9 @@ impl ProxyFilterApp {
             listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
             confirm: None,
-            status_banner: SharedString::default(),
-            failed: false,
+            toasts: Vec::new(),
+            toast_seq: 0,
+            toast_clock_running: false,
             preferences_pending: false,
             clear_pending: false,
             profiles_pending: false,
@@ -573,19 +571,24 @@ impl ProxyFilterApp {
             self.profile_form = None;
             self.profile_modal = None;
             self.proc_modal = None;
-            self.status_banner = SharedString::default();
-            self.failed = false;
         }
     }
 
     fn message(&mut self, text: impl Into<SharedString>) {
-        self.status_banner = text.into();
-        self.failed = false;
+        self.push_toast(shell::ToastKind::Info, text);
+    }
+
+    fn success(&mut self, text: impl Into<SharedString>) {
+        self.push_toast(shell::ToastKind::Success, text);
+    }
+
+    fn warn(&mut self, text: impl Into<SharedString>) {
+        self.push_toast(shell::ToastKind::Warning, text);
     }
 
     fn error(&mut self, text: impl Into<SharedString>) {
-        self.status_banner = crate::i18n::shell::operation_failed(text.into()).into();
-        self.failed = true;
+        let msg = crate::i18n::shell::operation_failed(text.into());
+        self.push_toast(shell::ToastKind::Error, msg);
     }
 
     fn problem(&mut self, err: &anyhow::Error) {
@@ -617,6 +620,8 @@ impl ProxyFilterApp {
         self.listener.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);
+        self.conn_search.refresh(window, cx);
+        self.rule_screen.refresh_language(window, cx);
         self.sync_tray_labels();
         cx.refresh_windows();
     }
@@ -638,7 +643,7 @@ impl ProxyFilterApp {
             self.custom_locale = Some(tag.to_owned());
             self.save_ui_prefs();
             self.refresh_localized_widgets(window, cx);
-            self.message(crate::i18n::settings::saved());
+            self.success(crate::i18n::settings::saved());
             cx.notify();
         }
     }
@@ -709,7 +714,7 @@ impl ProxyFilterApp {
         cx.spawn(async move |weak, cx| {
             if save_task.await.is_err() {
                 let _ = weak.update(cx, |app, cx| {
-                    app.message(common::theme_not_saved());
+                    app.warn(common::theme_not_saved());
                     cx.notify();
                 });
             }
@@ -756,7 +761,7 @@ impl ProxyFilterApp {
 
     fn save_ui_prefs(&mut self) {
         if self.current_prefs().save(&self.core.data_dir).is_err() {
-            self.message(common::theme_not_saved());
+            self.warn(common::theme_not_saved());
         }
     }
 
@@ -766,7 +771,7 @@ impl ProxyFilterApp {
         if crate::system::set_autostart(enabled, &self.core.data_dir).is_err() {
             self.problem(&Problem::new(crate::i18n::settings::autostart_failed, "PF5301").into());
         } else {
-            self.message(crate::i18n::settings::saved());
+            self.success(crate::i18n::settings::saved());
         }
         self.autostart = crate::system::autostart_enabled();
     }
@@ -800,10 +805,8 @@ impl ProxyFilterApp {
                 app.clear_pending = false;
                 match result {
                     Ok(()) => {
-                        app.status_banner = SharedString::default();
-                        app.failed = false;
                         app.crash_log_count = 0;
-                        app.message(crate::i18n::settings::cleared());
+                        app.success(crate::i18n::settings::cleared());
                     }
                     Err(err) => app.problem(&err),
                 }
@@ -845,10 +848,8 @@ impl ProxyFilterApp {
                 app.preferences_pending = false;
                 match result {
                     Ok(()) => {
-                        app.status_banner = SharedString::default();
-                        app.failed = false;
                         app.activate_language(preferences.language, window, cx);
-                        app.message(crate::i18n::settings::saved());
+                        app.success(crate::i18n::settings::saved());
                     }
                     Err(err) => app.problem(&err),
                 }
@@ -863,7 +864,7 @@ impl ProxyFilterApp {
     fn report(&mut self, result: anyhow::Result<()>, success: &str) -> bool {
         match result {
             Ok(()) => {
-                self.message(success.to_owned());
+                self.success(success.to_owned());
                 true
             }
             Err(err) => {
@@ -1084,7 +1085,7 @@ impl ProxyFilterApp {
                 let ok = delivery.result.is_ok();
                 on_done(app, ok, window, cx);
                 match delivery.result {
-                    Ok(()) if delivery.same_visit => app.message(success),
+                    Ok(()) if delivery.same_visit => app.success(success),
                     Err(error) if delivery.same_visit => app.problem(&error),
                     Err(error) => {
                         let problem = Problem::from_error(&error);

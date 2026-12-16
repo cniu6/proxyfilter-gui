@@ -7,9 +7,11 @@ mod scroll;
 mod sidebar;
 mod statusbar;
 mod titlebar;
+pub(super) mod toast;
 
 pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
+pub(super) use toast::{ToastItem, ToastKind};
 
 use super::components::hint;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
@@ -104,15 +106,16 @@ impl ProxyFilterApp {
             (action_label(effective_default), scope)
         };
         let diagnostic = self.core.diagnostic();
-        let has_notice = diagnostic.is_some() || !self.status_banner.is_empty();
+        let has_notice = diagnostic.is_some();
 
         v_flex()
             .flex_shrink_0()
             .px(inset)
             .pt_3()
             .pb_1()
-            // A notice gets the same breathing room under the title as the
-            // page content gets under the notice.
+            // A persistent system diagnostic gets the same breathing room under
+            // the title as the page content gets under it. Transient feedback
+            // renders as floating top-center toasts so pages never jump.
             .when(has_notice, |header| header.gap_2p5().pb_0())
             .when(!has_notice, |header| header.gap_1p5())
             .child(
@@ -144,7 +147,7 @@ impl ProxyFilterApp {
                             ),
                     ),
             )
-            .when(has_notice, |header| {
+            .when_some(diagnostic, |header, message| {
                 header.child(
                     v_flex()
                         .max_h(tokens::NOTICE_LIMIT)
@@ -156,12 +159,7 @@ impl ProxyFilterApp {
                         .border_1()
                         .border_color(cx.theme().border)
                         .gap_1()
-                        .when_some(diagnostic, |row, message| {
-                            row.child(notice(message.into(), true, cx))
-                        })
-                        .when(!self.status_banner.is_empty(), |row| {
-                            row.child(notice(self.status_banner.clone(), self.failed, cx))
-                        }),
+                        .child(notice(message.into(), true, cx)),
                 )
             })
     }
@@ -189,6 +187,7 @@ impl Render for ProxyFilterApp {
         self.compact = window.viewport_size().width < tokens::COMPACT_BELOW;
         self.wide = window.viewport_size().width >= tokens::WIDE_FROM;
         self.track_window_geometry(window);
+        self.tick_toasts(window, cx);
         let inset = if self.compact {
             tokens::COMPACT_INSET
         } else {
@@ -259,6 +258,12 @@ impl Render for ProxyFilterApp {
             .text_size(tokens::BODY)
             .bg(palette::window_base(cx))
             .text_color(cx.theme().foreground)
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                // Clicking empty canvas clears focus rings on any input, button or switch.
+                if !window.default_prevented() {
+                    window.blur(cx);
+                }
+            })
             .child(self.titlebar(window, cx))
             .child(
                 h_flex()
@@ -269,7 +274,7 @@ impl Render for ProxyFilterApp {
                     .child(pane),
             )
             .child(self.statusbar(cx));
-        // Keep `welcome` at a stable child slot before the transient ripple overlay
+        // Keep `welcome` at a stable child slot before the transient overlays
         // so toggling theme inside Welcome never resets its enter transition.
         if !self.onboarded {
             root = root.child(self.welcome(cx));
@@ -279,6 +284,9 @@ impl Render for ProxyFilterApp {
         }
         if let Some(modal) = views::confirm_modal::render(self, cx) {
             root = root.child(modal);
+        }
+        if let Some(toasts) = toast::layer(self, cx) {
+            root = root.child(toasts);
         }
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple::ripple_view(ripple));

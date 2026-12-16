@@ -2,8 +2,8 @@
 //! and the alternatives that are planned but not built yet.
 //!
 //! The page shows only modes that can work on the running system. TUN comes
-//! first because it covers every app without opening a port; the local port and
-//! PAC are opt-in extras for a single app that has its own proxy setting.
+//! first because it covers every app without opening a port; the local port
+//! (with optional 1-click OS system proxy) is an opt-in alternative.
 use crate::i18n::engines as tr;
 use proxyfilter_core::{EngineMode, DEFAULT_ENGINE};
 
@@ -39,11 +39,10 @@ impl HostOs {
 }
 
 /// Whether the page offers `mode` as an active switchable engine on `os`.
-/// Unimplemented stubs (`WfpCalloutRedirect`, `WinsockHook`) are listed under
-/// `planned()` in the architecture guide below instead of rendering dead switches.
+/// Unimplemented stubs (`WfpCalloutRedirect`, `WinsockHook`) are never shown as active switches.
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
-        EngineMode::MixedInbound | EngineMode::SystemProxyPac => true,
+        EngineMode::MixedInbound => true,
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
         EngineMode::WinDivert | EngineMode::WfpFirewall => os == HostOs::Windows,
         EngineMode::WfpCalloutRedirect | EngineMode::WinsockHook => false,
@@ -51,7 +50,7 @@ pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
 }
 
 /// Recommended first, then the other modes that open no port, then the opt-in
-/// port modes, then ideas that are reserved.
+/// port mode, then ideas that are reserved.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
         EngineMode::Tun => 0,
@@ -59,9 +58,8 @@ pub(super) fn display_rank(mode: EngineMode) -> u8 {
         EngineMode::WfpFirewall => 2,
         EngineMode::DirectNic => 3,
         EngineMode::MixedInbound => 4,
-        EngineMode::SystemProxyPac => 5,
-        EngineMode::WfpCalloutRedirect => 6,
-        EngineMode::WinsockHook => 7,
+        EngineMode::WfpCalloutRedirect => 5,
+        EngineMode::WinsockHook => 6,
     }
 }
 
@@ -81,7 +79,6 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::DirectNic => tr::nic_use(),
         EngineMode::WinsockHook => tr::hook_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
-        EngineMode::SystemProxyPac => tr::pac_use(),
     }
 }
 
@@ -122,7 +119,7 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 8] = [
+    const ALL: [EngineMode; 7] = [
         EngineMode::WfpCalloutRedirect,
         EngineMode::Tun,
         EngineMode::WinDivert,
@@ -130,7 +127,6 @@ mod tests {
         EngineMode::DirectNic,
         EngineMode::WinsockHook,
         EngineMode::MixedInbound,
-        EngineMode::SystemProxyPac,
     ];
 
     fn listed(os: HostOs) -> Vec<EngineMode> {
@@ -144,28 +140,21 @@ mod tests {
         use EngineMode::*;
         assert_eq!(
             listed(HostOs::Windows),
-            [
-                Tun,
-                WinDivert,
-                WfpFirewall,
-                DirectNic,
-                MixedInbound,
-                SystemProxyPac,
-            ]
+            [Tun, WinDivert, WfpFirewall, DirectNic, MixedInbound]
         );
         for os in [HostOs::Linux, HostOs::MacOs] {
-            assert_eq!(listed(os), [Tun, DirectNic, MixedInbound, SystemProxyPac]);
+            assert_eq!(listed(os), [Tun, DirectNic, MixedInbound]);
         }
-        assert_eq!(listed(HostOs::Other), [MixedInbound, SystemProxyPac]);
+        assert_eq!(listed(HostOs::Other), [MixedInbound]);
         assert!(recommended(Tun) && !recommended(MixedInbound));
-        // The recommended default and zero-port DirectNIC never open a port; the opt-in modes do.
+        // The recommended default and zero-port DirectNIC never open a port; only Mixed does.
         assert!(
             !opens_port(Tun)
                 && !opens_port(WinDivert)
                 && !opens_port(WfpFirewall)
                 && !opens_port(DirectNic)
         );
-        assert!(opens_port(MixedInbound) && opens_port(SystemProxyPac));
+        assert!(opens_port(MixedInbound));
     }
 
     #[test]

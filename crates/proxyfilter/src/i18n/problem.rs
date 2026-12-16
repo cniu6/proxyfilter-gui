@@ -63,8 +63,6 @@ crate::i18n::catalog! {
     any_host_fields;
     extended_export;
     network;
-    pac_address;
-    pac_loopback;
     toml_export;
     json_export;
     profile_size;

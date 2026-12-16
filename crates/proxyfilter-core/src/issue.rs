@@ -114,10 +114,6 @@ pub enum Issue {
     UdpActionProtocol,
     #[error("任一匹配需同时填写域名与地址")]
     AnyHostFields,
-    #[error("PAC 需要有效的本机监听地址和端口")]
-    PacAddress,
-    #[error("PAC 仅支持本机回环地址和非零端口")]
-    PacLoopback,
     #[error("配置无法导出为 TOML")]
     TomlExport,
     #[error("配置无法导出为 JSON")]

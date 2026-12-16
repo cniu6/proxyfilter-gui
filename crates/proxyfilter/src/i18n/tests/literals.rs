@@ -30,7 +30,6 @@ impl Audit {
                     | "UDP"
                     | "QUIC"
                     | "DNS"
-                    | "PAC"
                     | "IP"
                     | "PID"
                     | "HTTP"

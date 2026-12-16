@@ -4,7 +4,6 @@ pub mod exchange;
 pub mod issue;
 pub mod mem_log;
 pub mod model;
-pub mod pac;
 pub mod profiles;
 pub mod protection;
 pub mod rules;

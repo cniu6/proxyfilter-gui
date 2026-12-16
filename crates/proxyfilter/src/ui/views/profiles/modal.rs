@@ -12,6 +12,7 @@ use crate::ui::components::hint;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -28,7 +29,9 @@ use proxyfilter_core::{
     decode_profile_toml, encode_profile_toml, import_profile_from_str,
     profiles::toml_error_location, ExportFormat, ProfileInfo, RoutingProfile,
 };
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ui) enum ModalTarget {
@@ -53,6 +56,7 @@ pub(in crate::ui) struct ProfileModalState {
     pub dirty: bool,
     pub busy: bool,
     pub check: TomlCheck,
+    card_width: Rc<Cell<Pixels>>,
     _sub: Subscription,
 }
 
@@ -104,6 +108,7 @@ impl ProfileModalState {
             dirty: false,
             busy: false,
             check,
+            card_width: Rc::new(Cell::new(px(236.))),
             _sub: sub,
         });
         ops::refresh(app, cx);
@@ -261,7 +266,12 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            if !window.default_prevented() {
+                window.blur(cx);
+            }
+            cx.stop_propagation();
+        })
         .child(header)
         .child(
             h_flex()
@@ -422,6 +432,10 @@ fn render_left_pane(
                 .min_h_0()
                 .overflow_y_scrollbar()
                 .gap_1p5()
+                .on_prepaint({
+                    let width = modal.card_width.clone();
+                    move |bounds, _, _| width.set(bounds.size.width)
+                })
                 .children(
                     rows.iter()
                         .enumerate()
@@ -434,25 +448,59 @@ fn render_left_pane(
 struct DragProfile {
     id: String,
     title: String,
+    summary: Option<String>,
+    active: bool,
+    width: Pixels,
 }
 
-struct DraggedProfileView(String);
+struct DraggedProfileView(DragProfile);
 
 impl Render for DraggedProfileView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div()
-            .px_3()
-            .py_1p5()
+        let width = if self.0.width > px(120.) {
+            self.0.width
+        } else {
+            px(236.)
+        };
+        v_flex()
+            .w(width)
+            .p_2()
             .rounded(tokens::ROW_RADIUS)
-            .bg(theme.popover)
+            .bg(theme.popover.opacity(0.96))
             .border_1()
             .border_color(theme.primary)
-            .shadow_md()
-            .text_size(tokens::CAPTION)
-            .font_medium()
-            .text_color(theme.foreground)
-            .child(self.0.clone())
+            .shadow_lg()
+            .gap_0p5()
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .child(
+                        Icon::new(AssetIcon::ArrowUpDown)
+                            .with_size(px(12.))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(tokens::BODY)
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .child(self.0.title.clone()),
+                    )
+                    .when(self.0.active, |r| {
+                        r.child(badge_pill(
+                            tr::current_badge(),
+                            theme.success,
+                            theme.is_dark(),
+                        ))
+                    }),
+            )
+            .when_some(self.0.summary.clone(), |col, s| col.child(hint(s, cx)))
     }
 }
 
@@ -509,6 +557,9 @@ fn profile_list_row(
     let drag_payload = DragProfile {
         id: id.clone(),
         title: title.clone(),
+        summary: row.summary.clone(),
+        active: row.is_active,
+        width: modal.card_width.get(),
     };
     let drop_target_id = id.clone();
 
@@ -529,7 +580,7 @@ fn profile_list_row(
         })
         .gap_1()
         .on_drag(drag_payload, |drag, _, _, cx| {
-            cx.new(|_| DraggedProfileView(drag.title.clone()))
+            cx.new(|_| DraggedProfileView(drag.clone()))
         })
         .drag_over::<DragProfile>(|style, _, _, cx| {
             style
@@ -912,6 +963,14 @@ fn render_right_pane(
                 .flex_1()
                 .min_h(px(260.))
                 .w_full()
+                .on_mouse_down_out({
+                    let ed = modal.editor.clone();
+                    move |_, window, cx| {
+                        if ed.read(cx).focus_handle(cx).is_focused(window) {
+                            window.blur(cx);
+                        }
+                    }
+                })
                 .child(Editor::new(&modal.editor).h(relative(1.)).w_full().small()),
         )
         .child(

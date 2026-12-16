@@ -60,7 +60,6 @@ fn known(word: &str) -> bool {
             | "json"
             | "yaml"
             | "ppx"
-            | "pac"
             | "no"
             | "resolve"
             | "enabled"

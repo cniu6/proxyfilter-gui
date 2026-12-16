@@ -18,7 +18,7 @@ impl UnifiedCore {
         })
     }
 
-    /// An explicit manual PAC selection grants consent. Leaving that mode revokes it.
+    /// Switch the active traffic interception / routing engine mode.
     pub fn switch_engine(&self, mode: EngineMode) -> Result<()> {
         self.sync(CommandState::Switching, |state, session| {
             state.switch(session, mode)
@@ -52,14 +52,10 @@ impl UnifiedCore {
             "Listener must be running before applying OS system proxy"
         );
         let cfg = self.config.read().clone();
-        let target = if cfg.active_engine == EngineMode::SystemProxyPac && cfg.manual_pac_enabled {
-            let url = proxyfilter_core::pac::local_pac_url(&cfg.mixed_listen_addr)?;
-            proxyfilter_engine::SystemProxyTarget::Pac { url }
-        } else {
-            proxyfilter_engine::SystemProxyTarget::Manual {
-                server: cfg.mixed_listen_addr.clone(),
-                bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
-            }
+        // Clash-style direct manual system proxy pointing to our local Mixed listener — never uses PAC.
+        let target = proxyfilter_engine::SystemProxyTarget::Manual {
+            server: cfg.mixed_listen_addr.clone(),
+            bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
         };
         self.system_proxy.apply(target)
     }
@@ -121,7 +117,6 @@ impl Lifecycle {
     pub(super) fn switch(&self, session: &Session, mode: EngineMode) -> Result<()> {
         let mut cfg = self.config.read().clone();
         cfg.active_engine = mode;
-        cfg.manual_pac_enabled = mode == EngineMode::SystemProxyPac;
         self.commit(session, cfg)?;
         Ok(())
     }
@@ -129,7 +124,6 @@ impl Lifecycle {
     pub(super) fn commit(&self, session: &Session, mut cfg: AppConfig) -> Result<u64> {
         cfg.validate()
             .map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
-        cfg.manual_pac_enabled &= cfg.active_engine == EngineMode::SystemProxyPac;
         let old = self.config.read().clone();
         let active = Arc::clone(&self.active_engine.read());
         let running = active.status() == EngineStatus::Running;
@@ -213,10 +207,8 @@ impl Lifecycle {
             .clone()
             .map(|id| (id.clone(), cfg.routing_profile(&id)));
         let old_mode = old.active_engine;
-        let old_pac = old.manual_pac_enabled;
         let old_addr = old.mixed_listen_addr.clone();
         let new_mode = cfg.active_engine;
-        let new_pac = cfg.manual_pac_enabled;
         let new_addr = cfg.mixed_listen_addr.clone();
         let mut committed = self.config.0.write();
         self.probes.retain(&unchanged);
@@ -228,29 +220,18 @@ impl Lifecycle {
         self.revision.fetch_add(1, Ordering::Release);
         drop(committed);
         // Keep an active OS system proxy override aligned with the committed engine:
-        // restore automatically if leaving port modes, or refresh target if mode/port changed.
+        // restore automatically if leaving local port mode, or refresh server if address changed.
         if self.system_proxy.is_applied() {
-            let port_mode = matches!(
-                new_mode,
-                EngineMode::MixedInbound | EngineMode::SystemProxyPac | EngineMode::DirectNic
-            );
+            let port_mode = matches!(new_mode, EngineMode::MixedInbound);
             let is_running = self.active_engine.read().status() == EngineStatus::Running;
             if !port_mode || !is_running {
                 let _ = self.system_proxy.restore();
-            } else if old_mode != new_mode || old_pac != new_pac || old_addr != new_addr {
-                let target = if new_mode == EngineMode::SystemProxyPac && new_pac {
-                    proxyfilter_core::pac::local_pac_url(&new_addr)
-                        .ok()
-                        .map(|url| proxyfilter_engine::SystemProxyTarget::Pac { url })
-                } else {
-                    Some(proxyfilter_engine::SystemProxyTarget::Manual {
-                        server: new_addr,
-                        bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
-                    })
+            } else if old_mode != new_mode || old_addr != new_addr {
+                let target = proxyfilter_engine::SystemProxyTarget::Manual {
+                    server: new_addr,
+                    bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
                 };
-                if let Some(target) = target {
-                    let _ = self.system_proxy.apply(target);
-                }
+                let _ = self.system_proxy.apply(target);
             }
         }
         // Mirror the committed routing into the active profile file only after
@@ -302,11 +283,6 @@ impl Lifecycle {
 
 fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
     ensure!(engine.mode() == cfg.active_engine, notices::ENGINE_UNKNOWN);
-    if cfg.active_engine == EngineMode::SystemProxyPac {
-        ensure!(cfg.manual_pac_enabled, notices::NO_PAC);
-        // Use the same address validation as the PAC responder and clipboard action.
-        proxyfilter_core::pac::local_pac(&cfg.mixed_listen_addr).context(notices::PAC_INVALID)?;
-    }
     ensure!(
         engine.stage() == ImplementationStage::Real,
         notices::UNSUPPORTED

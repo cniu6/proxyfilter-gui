@@ -61,8 +61,6 @@
   "any_host_fields": "Enter both a domain and an address for Match either.",
   "extended_export": "Use TOML or JSON to preserve interface, protocol and extended address conditions.",
   "network": "Enter a valid CIDR, such as 192.0.2.0/24.",
-  "pac_address": "PAC requires a valid local listener address and port.",
-  "pac_loopback": "PAC requires a loopback address and a nonzero port.",
   "toml_export": "Could not export the profile as TOML.",
   "json_export": "Could not export the profile as JSON.",
   "profile_size": "The profile exceeds the 8 MiB limit.",

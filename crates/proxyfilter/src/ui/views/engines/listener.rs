@@ -150,12 +150,7 @@ pub(super) fn render(
         );
 
     let sys_proxy_on = app.core.is_os_system_proxy_applied();
-    let pac_active = view.mode == proxyfilter_core::EngineMode::SystemProxyPac && view.granted;
-    let sys_proxy_label = if pac_active {
-        tr::sys_proxy_pac_title()
-    } else {
-        tr::sys_proxy_title()
-    };
+    let sys_proxy_label = tr::sys_proxy_title();
     let sys_proxy_row =
         h_flex()
             .items_center()
@@ -196,18 +191,21 @@ pub(super) fn render(
                     .checked(sys_proxy_on)
                     .on_change(cx.listener(|this, next: &bool, _, cx| {
                         let enable = *next;
+                        // Clash-style 1-click OS system proxy: auto-start local port if stopped.
                         if enable && this.core.engine_status() != EngineStatus::Running {
-                            this.message(tr::sys_proxy_need_running());
-                            cx.notify();
-                            return;
+                            if let Err(err) = this.core.start_engine() {
+                                this.problem(&err);
+                                cx.notify();
+                                return;
+                            }
                         }
                         match this.core.set_os_system_proxy(enable) {
                             Ok(()) => {
-                                this.message(if enable {
-                                    tr::sys_proxy_enabled()
+                                if enable {
+                                    this.success(tr::sys_proxy_enabled());
                                 } else {
-                                    tr::sys_proxy_restored()
-                                });
+                                    this.message(tr::sys_proxy_restored());
+                                }
                             }
                             Err(err) => this.problem(&err),
                         }

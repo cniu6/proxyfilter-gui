@@ -7,6 +7,8 @@ use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// The visible surface can change without dropping any draft or field entities.
 pub(in crate::ui) struct Screen {
@@ -18,6 +20,8 @@ pub(in crate::ui) struct Screen {
     /// Scroll position of the virtual rules table; a saved or moved rule is
     /// scrolled into view instead of turning to its page.
     pub(super) scroll: UniformListScrollHandle,
+    /// Measured outer width of the rules table so drag previews match the full row.
+    pub(super) table_width: Rc<Cell<Pixels>>,
     pub(super) selected: Option<String>,
     pub(super) proto: TransportProtocol,
     pub(super) search: Field,
@@ -42,6 +46,7 @@ impl Screen {
             connections: pickers::connections::ConnPicker::new(window, cx),
             preview: false,
             scroll: UniformListScrollHandle::new(),
+            table_width: Rc::new(Cell::new(px(0.))),
             selected: None,
             proto: TransportProtocol::Any,
             search,
@@ -74,6 +79,10 @@ impl Screen {
     /// Back to the first rule, e.g. after a filter change or a new profile.
     pub(in crate::ui) fn scroll_to_top(&self) {
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
+        self.search.refresh(window, cx);
     }
 
     pub(in crate::ui) fn reset_after_profile_switch(&mut self) {

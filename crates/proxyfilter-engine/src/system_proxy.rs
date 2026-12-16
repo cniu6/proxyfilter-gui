@@ -1,4 +1,4 @@
-//! Cross-platform opt-in OS system proxy & PAC manager with snapshot/restore
+//! Cross-platform opt-in OS manual system proxy manager with snapshot/restore
 //! semantics and RAII rollback on Drop.
 //!
 //! Supported platforms:
@@ -17,13 +17,11 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_WINDOWS_BYPASS: &str =
     "<local>;localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.2?.*;172.30.*;172.31.*;192.168.*;[::1]";
 
-/// Desired OS system proxy target (strictly opt-in).
+/// Desired OS system proxy target (Clash-style direct manual proxy, strictly opt-in).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SystemProxyTarget {
     /// Manual HTTP/SOCKS server (e.g. `127.0.0.1:17890`) plus bypass list.
     Manual { server: String, bypass: String },
-    /// Auto-configuration PAC script URL (e.g. `http://127.0.0.1:17890/proxy.pac`).
-    Pac { url: String },
 }
 
 /// Live OS proxy configuration observed from the system.
@@ -68,18 +66,6 @@ pub fn validate_target(target: &SystemProxyTarget) -> Result<()> {
             ensure!(
                 !bypass.chars().any(|c| c.is_control()),
                 "系统代理绕过列表包含非法控制字符"
-            );
-            Ok(())
-        }
-        SystemProxyTarget::Pac { url } => {
-            let trimmed = url.trim();
-            ensure!(
-                trimmed.starts_with("http://") || trimmed.starts_with("https://"),
-                "PAC 地址必须以 http:// 或 https:// 开头"
-            );
-            ensure!(
-                !trimmed.chars().any(|c| c.is_control() || c.is_whitespace()),
-                "PAC 地址包含非法空白或控制字符"
             );
             Ok(())
         }
@@ -148,7 +134,7 @@ impl SystemProxyManager {
         platform_read_status()
     }
 
-    /// Apply a manual proxy or PAC URL to the host OS, saving a one-time backup snapshot first.
+    /// Apply a manual proxy server to the host OS, saving a one-time backup snapshot first.
     pub fn apply(&self, target: SystemProxyTarget) -> Result<()> {
         validate_target(&target)?;
         let mut guard = self.state.lock();
@@ -374,10 +360,6 @@ mod win {
                 }
                 delete_value(key.0, "AutoConfigURL")?;
             }
-            SystemProxyTarget::Pac { url } => {
-                set_dword(key.0, "ProxyEnable", 0)?;
-                set_string(key.0, "AutoConfigURL", url.trim())?;
-            }
         }
         notify_wininet();
         Ok(())
@@ -518,12 +500,6 @@ mod macos {
                     run(&["-setsecurewebproxy", svc, &host, &port_str])?;
                     run(&["-setwebproxystate", svc, "on"])?;
                     run(&["-setsecurewebproxystate", svc, "on"])?;
-                }
-                SystemProxyTarget::Pac { url } => {
-                    let _ = run(&["-setwebproxystate", svc, "off"]);
-                    let _ = run(&["-setsecurewebproxystate", svc, "off"]);
-                    run(&["-setautoproxyurl", svc, url.trim()])?;
-                    run(&["-setautoproxystate", svc, "on"])?;
                 }
             }
         }
@@ -740,19 +716,8 @@ mod linux {
                 }
                 set("org.gnome.system.proxy", "mode", "'manual'")?;
             }
-            SystemProxyTarget::Pac { url } => {
-                set(
-                    "org.gnome.system.proxy",
-                    "autoconfig-url",
-                    &format!("'{}'", url.trim()),
-                )?;
-                set("org.gnome.system.proxy", "mode", "'auto'")?;
-            }
         }
-        let want = match target {
-            SystemProxyTarget::Manual { .. } => "manual",
-            SystemProxyTarget::Pac { .. } => "auto",
-        };
+        let want = "manual";
         let mode = get("org.gnome.system.proxy", "mode")?;
         ensure!(
             mode == want,
@@ -1000,11 +965,6 @@ mod linux {
                     write("ProxyType", Some("1"))?;
                     "1"
                 }
-                SystemProxyTarget::Pac { url } => {
-                    write("Proxy Config Script", Some(url.trim()))?;
-                    write("ProxyType", Some("2"))?;
-                    "2"
-                }
             };
             notify();
             let got = read("ProxyType")?.unwrap_or_default();
@@ -1111,7 +1071,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_manual_and_pac_targets_strictly() {
+    fn validates_manual_targets_strictly() {
         assert!(validate_target(&SystemProxyTarget::Manual {
             server: "127.0.0.1:17890".into(),
             bypass: DEFAULT_WINDOWS_BYPASS.into(),
@@ -1120,10 +1080,6 @@ mod tests {
         assert!(validate_target(&SystemProxyTarget::Manual {
             server: "[::1]:17890".into(),
             bypass: "<local>".into(),
-        })
-        .is_ok());
-        assert!(validate_target(&SystemProxyTarget::Pac {
-            url: "http://127.0.0.1:17890/proxy.pac".into(),
         })
         .is_ok());
 
@@ -1139,12 +1095,6 @@ mod tests {
             SystemProxyTarget::Manual {
                 server: "127.0.0.1:8080\r\nInjected".into(),
                 bypass: String::new(),
-            },
-            SystemProxyTarget::Pac {
-                url: "file:///etc/passwd".into(),
-            },
-            SystemProxyTarget::Pac {
-                url: "http://127.0.0.1:8080/pac bad".into(),
             },
         ] {
             assert!(validate_target(&bad).is_err(), "should reject {bad:?}");

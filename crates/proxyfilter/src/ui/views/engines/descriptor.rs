@@ -6,7 +6,6 @@ use proxyfilter_engine::EngineDescriptor;
 pub(super) fn title(mode: EngineMode) -> &'static str {
     match mode {
         EngineMode::MixedInbound => tr::mixed_name(),
-        EngineMode::SystemProxyPac => tr::pac_name(),
         EngineMode::WinDivert => tr::divert_name(),
         EngineMode::Tun => tr::tun_name(),
         EngineMode::WfpCalloutRedirect => tr::callout_name(),
@@ -18,14 +17,10 @@ pub(super) fn title(mode: EngineMode) -> &'static str {
 
 pub(super) fn description(desc: &EngineDescriptor) -> String {
     match desc.mode {
-        EngineMode::MixedInbound | EngineMode::SystemProxyPac => {
+        EngineMode::MixedInbound => {
             let caps = &desc.capabilities;
             if desc.stage != ImplementationStage::Real || !caps.tcp || !caps.udp {
                 return tr::unavailable().to_owned();
-            }
-            // The PAC layer runs on the Mixed port, so it only adds what it serves.
-            if desc.mode == EngineMode::SystemProxyPac {
-                return tr::pac_detail().to_owned();
             }
             let mut parts = vec![tr::local_detail()];
             if caps.process_attribution {
@@ -51,7 +46,7 @@ mod tests {
     #[test]
     fn engine_list_uses_localized_metadata_not_raw_diagnostics() {
         let engines = EngineRegistry::with_defaults().descriptors();
-        assert_eq!(engines.len(), 8);
+        assert_eq!(engines.len(), 7);
         for mut desc in engines {
             desc.name = "DO_NOT_DISPLAY";
             desc.capabilities.notes = desc.name.to_owned();
@@ -61,10 +56,10 @@ mod tests {
             assert_ne!(en, zh);
             assert!(!en.contains("DO_NOT_DISPLAY") && !zh.contains("DO_NOT_DISPLAY"));
             assert!(en.is_ascii(), "{en}");
-            if desc.mode == EngineMode::SystemProxyPac {
-                assert!(en.contains("/proxy.pac") && zh.contains("/proxy.pac"));
+            if desc.mode == EngineMode::MixedInbound {
+                assert!(en.contains("SOCKS5") && zh.contains("SOCKS5"));
                 desc.stage = ImplementationStage::PreRegisteredStub;
-                assert!(!with_locale(Locale::En, || description(&desc)).contains("/proxy.pac"));
+                assert!(!with_locale(Locale::En, || description(&desc)).contains("SOCKS5"));
             }
         }
     }
