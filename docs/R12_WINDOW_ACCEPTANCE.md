@@ -43,6 +43,16 @@
 | [zh-to-en-live.png](acceptance/zh-to-en-live.png) | 运行中从中文切到 English 后的设置页 |
 | [en-protection-live.png](acceptance/en-protection-live.png) | 切换后直接进入高级防护页，仍为英文 |
 
+macOS 托盘适配（PR #2，隔离目录 `/tmp/pf-edge`、回环端口，裁剪后仅含本程序区域）：
+
+| 文件 | 内容 |
+| --- | --- |
+| [macos-tray/overview-light.png](acceptance/macos-tray/overview-light.png) | 浅色主题 macOS 流量总览整窗（侧边栏品牌头） |
+| [macos-tray/overview-dark.png](acceptance/macos-tray/overview-dark.png) | 深色主题 macOS 流量总览整窗（跟随系统外观） |
+| [macos-tray/tray-menu.png](acceptance/macos-tray/tray-menu.png) | 菜单栏托盘三项菜单（打开 / 隐藏到托盘 / 退出） |
+| [macos-tray/icon-light-menubar.png](acceptance/macos-tray/icon-light-menubar.png) | 浅色菜单栏下的深色图标 |
+| [macos-tray/icon-dark-menubar.png](acceptance/macos-tray/icon-dark-menubar.png) | 深色菜单栏下的浅色自适应图标 |
+
 ## 仍未覆盖
 
 - 真实键盘与输入法组合输入、高 DPI、多屏拖动、切换系统显示语言后重启。

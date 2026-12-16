@@ -1,10 +1,12 @@
 //! Frosted translucent sidebar with a smoothly gliding Windows 11 selection pill.
 use super::{NavTab, ProxyFilterApp};
+use crate::format::{format_bps, format_bytes};
 use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented;
-use crate::ui::{components::hint, palette, tokens};
+use crate::ui::widgets::sparkline::sparkline;
+use crate::ui::{assets, components::hint, palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::motion::{transition_with_status, MotionStatus, Transition};
@@ -14,7 +16,7 @@ use gpui_kit::component::{
     h_flex,
     scroll::ScrollableElement,
     theme::ActiveTheme,
-    v_flex, Icon, Selectable, Sizable, StyledExt,
+    v_flex, Icon, IconName, Selectable, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -77,12 +79,48 @@ impl ProxyFilterApp {
             .w(width)
             .h_full()
             .flex_shrink_0()
-            .py_2()
+            .pt_3()
+            .pb_2()
             .gap_2()
             .on_prepaint(move |bounds, _, _| {
                 nav_bounds.borrow_mut().origin_y = bounds.top();
             })
             .child(
+                // Brand header, Clash Verge proportions: a large logo tile
+                // beside a big bold wordmark own the top of the sidebar.
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_2()
+                    .pb_1()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        // Tile-less brand mark like the Clash header: the glyph
+                        // sits directly on the chrome and flips with the theme.
+                        img(if theme.is_dark() {
+                            assets::MARK_NIGHT_PNG_PATH
+                        } else {
+                            assets::MARK_DAY_PNG_PATH
+                        })
+                        .size(px(if self.compact { 16. } else { 20. }))
+                        .object_fit(ObjectFit::Contain)
+                        .flex_shrink_0(),
+                    )
+                    .child(
+                        // The wordmark never truncates: compact width shrinks
+                        // the logo and type a step instead of clipping it.
+                        div()
+                            .text_size(px(if self.compact { 12. } else { 13. }))
+                            .font_semibold()
+                            .text_color(theme.foreground)
+                            .truncate()
+                            .child("ProxyFilterGUI"),
+                    ),
+            )
+            .child(
+                // Grouped navigation with small section captions; rows keep
+                // the roomier CC Switch styling inside each group.
                 v_flex()
                     .flex_1()
                     .min_h_0()
@@ -93,6 +131,7 @@ impl ProxyFilterApp {
                     .id("navigation")
                     .children(groups),
             )
+            .child(self.traffic_footer(cx))
             .child(
                 h_flex()
                     .w_full()
@@ -177,6 +216,69 @@ impl ProxyFilterApp {
                 nav_bounds.borrow_mut().tabs[idx] = bounds;
             })
             .child(button)
+    }
+
+    /// Clash-style compact traffic readout pinned above the footer: a mini
+    /// sparkline of combined throughput plus up/down rates and the session total.
+    fn traffic_footer(&self, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let mc = palette::metric_colors(cx);
+        let snap = &self.snapshot;
+        let series: Vec<f64> = snap
+            .history
+            .iter()
+            .map(|p| (p.up_kbps + p.down_kbps).max(0.0))
+            .collect();
+        let total = format_bytes(snap.total_up_bytes + snap.total_down_bytes);
+
+        let metric = |icon: IconName, color: Hsla, formatted: String| {
+            // Clash-style readout: icon on the left, value centered, unit on
+            // the right — one row per metric so any length stays in width.
+            let (value, unit) = match formatted.rsplit_once(' ') {
+                Some((v, u)) => (v.to_owned(), u.to_owned()),
+                None => (formatted.clone(), String::new()),
+            };
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_1()
+                .child(Icon::new(icon).with_size(px(11.)).text_color(color))
+                .child(
+                    h_flex().flex_1().justify_center().child(
+                        div()
+                            .text_size(tokens::CAPTION)
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .child(value),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_size(tokens::CAPTION)
+                        .text_color(theme.muted_foreground)
+                        .w(px(30.))
+                        .child(unit),
+                )
+        };
+
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .px_2p5()
+            .pb_1()
+            .gap_1()
+            .child(sparkline(series, theme.primary, px(26.), cx))
+            .child(metric(
+                IconName::ArrowUp,
+                mc.up,
+                format_bps(snap.current_up_bps),
+            ))
+            .child(metric(
+                IconName::ArrowDown,
+                mc.down,
+                format_bps(snap.current_down_bps),
+            ))
+            .child(metric(IconName::Globe, theme.muted_foreground, total))
     }
 
     fn settings_footer_button(&self, cx: &Context<Self>) -> Div {

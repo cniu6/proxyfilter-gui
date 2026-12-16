@@ -350,6 +350,11 @@ fn desktop(
                     window.set_window_title(title);
                     if minimized {
                         window.minimize_window();
+                    } else {
+                        // Foreground the freshly opened window; `--minimized`
+                        // stays in the background on purpose.
+                        #[cfg(all(feature = "desktop", target_os = "macos"))]
+                        crate::system::activate_app();
                     }
                     cx.new(|cx| ProxyFilterApp::new(core, auto_activate, window, cx))
                 })

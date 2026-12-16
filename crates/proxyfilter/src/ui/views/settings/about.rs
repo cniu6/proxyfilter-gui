@@ -257,10 +257,14 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let fg = cx.theme().foreground;
     let border = cx.theme().border;
     let track = palette::track(cx);
+    // The service-install hint only means something on Windows, where the SCM
+    // background service exists.
     let privilege = if app.elevated {
         tr::privilege_admin()
-    } else {
+    } else if cfg!(windows) {
         tr::privilege_standard()
+    } else {
+        tr::privilege_standard_user()
     };
 
     let version_pill = semantic_badge(

@@ -349,7 +349,9 @@ fn extract_exe_icon(_path: &str) -> Option<Arc<RenderImage>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve, store, warm_name_index};
+    #[cfg(windows)]
+    use super::resolve;
+    use super::{store, warm_name_index};
 
     #[test]
     fn name_index_normalizes_and_resolves_windows_paths() {
