@@ -86,5 +86,11 @@
   "table_summary": "代理组 {groups} · 节点 {nodes}（在线 {online}）· 本次流量 {total}",
   "table_hint": "双击行或点笔图标编辑；手动组可在目标列直接切换成员",
   "page_summary": "{total} 项 · 第 {page} / {pages} 页",
-  "col_traffic": "本次流量"
+  "col_traffic": "本次流量",
+  "discard_node_title": "放弃未保存的节点修改？",
+  "discard_group_title": "放弃未保存的代理组修改？",
+  "discard_warning": "关闭后将丢失当前未保存的修改内容。",
+  "delete_node_title": "删除此代理节点？",
+  "delete_group_title": "删除此代理组？",
+  "confirm_delete_named": "确认删除「{name}」？删除后无法恢复。"
 }

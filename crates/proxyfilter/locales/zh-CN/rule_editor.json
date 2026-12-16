@@ -57,5 +57,6 @@
   "latency_placeholder": "ms",
   "draft_name_seed": "草稿规则",
   "reason_insert": "插入位置无效，规则未保存。",
-  "reason_priority": "请输入整数优先级权重（如 500、100、0、-100）。"
+  "reason_priority": "请输入整数优先级权重（如 500、100、0、-100）。",
+  "discard_title": "放弃未保存的规则修改？"
 }

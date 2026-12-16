@@ -272,9 +272,6 @@ impl Render for ProxyFilterApp {
         if let Some(modal) = views::profiles::modal::render(self, cx) {
             root = root.child(modal);
         }
-        if let Some(modal) = views::rules::proc_modal::render(self, cx) {
-            root = root.child(modal);
-        }
         if let Some(modal) = views::confirm_modal::render(self, cx) {
             root = root.child(modal);
         }

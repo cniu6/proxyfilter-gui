@@ -1,14 +1,16 @@
 //! Chips previews and per-field error annotation shared by the condition
 //! sections. An invalid token is danger-colored AND gets a text reason —
 //! color alone never carries the error.
-use crate::i18n::rules::editor as tr;
+use crate::i18n::rules::{self as rules_tr, editor as tr};
+use crate::ui::app_icons;
 use crate::ui::tokens::CAPTION;
 use crate::ui::{
     components::hint,
     fields::Field,
     rule_draft::{split_terms, term_issue, RuleDraft, Slot, TermKind},
+    ProxyFilterApp,
 };
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -87,6 +89,83 @@ fn chip_view(chip: &Chip, cx: &App) -> Div {
             })
             .child(chip.text.clone()),
     )
+}
+
+/// Application chips with real extracted `.exe` icons and a one-click `×`
+/// button to remove each selected app directly from `draft.apps`.
+pub(super) fn app_chip_row(chips: &[Chip], limit: usize, cx: &Context<ProxyFilterApp>) -> Div {
+    let theme = cx.theme().clone();
+    let mut row = h_flex().gap_1p5().flex_wrap().items_center();
+    for (idx, chip) in chips.iter().take(limit).enumerate() {
+        let invalid = chip.invalid.is_some();
+        let icon = if chip.text.contains('*') || chip.text.contains('?') {
+            app_icons::app_icon("", "", 14., cx)
+        } else {
+            app_icons::app_icon(&chip.text, &chip.text, 14., cx)
+        };
+        let target = chip.text.clone();
+        row = row.child(
+            h_flex()
+                .h(px(24.))
+                .items_center()
+                .gap_1p5()
+                .pl_1p5()
+                .pr_1()
+                .rounded(px(6.))
+                .bg(theme.secondary.opacity(0.75))
+                .border_1()
+                .border_color(if invalid { theme.danger } else { theme.border })
+                .flex_shrink_0()
+                .child(icon)
+                .child(
+                    div()
+                        .text_size(CAPTION)
+                        .text_color(if invalid {
+                            theme.danger
+                        } else {
+                            theme.foreground
+                        })
+                        .child(chip.text.clone()),
+                )
+                .child(
+                    div()
+                        .id(("app-chip-rm", idx))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .rounded(px(4.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.muted))
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(rules_tr::proc_remove_chip())
+                                .build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(draft) = &this.rule {
+                                draft.apps.remove_term(&target, window, cx);
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            Icon::new(IconName::Close)
+                                .with_size(px(10.))
+                                .text_color(theme.muted_foreground),
+                        ),
+                ),
+        );
+    }
+    let hidden = chips.len().saturating_sub(limit);
+    if hidden > 0 {
+        row = row.child(
+            div()
+                .text_size(CAPTION)
+                .text_color(theme.muted_foreground)
+                .child(format!("+{hidden}")),
+        );
+    }
+    row
 }
 
 /// Up to `limit` chips plus a muted "+N" fold, matching `widgets::chips`.

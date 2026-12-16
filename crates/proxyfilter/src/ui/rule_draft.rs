@@ -17,7 +17,7 @@ use proxyfilter_core::{RoutingRule, RuleAction};
 #[cfg(test)]
 pub(super) use seed::rule_from_seed;
 pub(super) use seed::RuleSeed;
-pub(super) use terms::{append_terms, join_terms, split_terms};
+pub(super) use terms::{append_terms, join_terms, remove_term, split_terms};
 pub(super) use validation::{term_issue, Slot, TermKind};
 
 impl ProxyFilterApp {

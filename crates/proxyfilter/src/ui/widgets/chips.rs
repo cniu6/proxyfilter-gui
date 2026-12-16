@@ -4,7 +4,6 @@ use crate::ui::app_icons;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION};
 use crate::ui::views::rules::{HostItem, HostKind};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// One-character marker shown before the pattern so domains, ranges and
@@ -75,12 +74,13 @@ pub fn text_chip(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(text.into()))
 }
 
-/// Single bordered app chip that embeds the real Windows `.exe` icon when cached.
+/// Single bordered app chip that embeds the real native `.exe` icon when
+/// resolved, or a crisp themed fallback badge for wildcards/uninstalled apps.
 pub fn app_chip(app: &str, cx: &App) -> Div {
     let icon = if app.contains('*') || app.contains('?') {
-        None
+        app_icons::app_icon("", "", 13., cx)
     } else {
-        app_icons::resolve(app, app)
+        app_icons::app_icon(app, app, 13., cx)
     };
     h_flex()
         .h(px(21.))
@@ -93,15 +93,7 @@ pub fn app_chip(app: &str, cx: &App) -> Div {
         .max_w_full()
         .min_w_0()
         .overflow_hidden()
-        .when_some(icon, |chip, image| {
-            chip.child(
-                img(image)
-                    .w(px(13.))
-                    .h(px(13.))
-                    .rounded(px(2.))
-                    .flex_shrink_0(),
-            )
-        })
+        .child(icon)
         .child(
             div()
                 .min_w_0()

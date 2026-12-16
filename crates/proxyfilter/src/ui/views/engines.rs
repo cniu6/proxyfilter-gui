@@ -33,7 +33,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
-use proxyfilter_engine::{assess_engine, probe_host, ReadinessLevel};
+use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
 pub(in crate::ui) use state::Review;
 
 fn readiness_badge(level: &ReadinessLevel, cx: &App) -> Div {
@@ -235,6 +235,43 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
         } else {
             (None, None)
         };
+        let pac_sys_proxy_btn = if desc.mode == EngineMode::SystemProxyPac
+            && view.mode == EngineMode::SystemProxyPac
+            && view.granted
+            && view.status == EngineStatus::Running
+        {
+            let applied = app.core.is_os_system_proxy_applied();
+            let btn = Button::new("pac-row-sys-proxy")
+                .dense()
+                .icon(IconName::Globe)
+                .text_label(if applied {
+                    tr::sys_proxy_applied_badge()
+                } else {
+                    tr::sys_proxy_apply_pac()
+                })
+                .tooltip(tr::sys_proxy_summary())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let enable = !this.core.is_os_system_proxy_applied();
+                    match this.core.set_os_system_proxy(enable) {
+                        Ok(()) => {
+                            this.message(if enable {
+                                tr::sys_proxy_enabled()
+                            } else {
+                                tr::sys_proxy_restored()
+                            });
+                        }
+                        Err(err) => this.problem(&err),
+                    }
+                    cx.notify();
+                }));
+            Some(if applied {
+                btn.primary().into_any_element()
+            } else {
+                btn.into_any_element()
+            })
+        } else {
+            None
+        };
         let title = descriptor::title(desc.mode);
         let control = Switch::new(("layer", i))
             .accessibility_label(title)
@@ -304,6 +341,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                         )
                     }),
             )
+            .children(pac_sys_proxy_btn)
             .children(copy)
             .child(div().flex_shrink_0().child(control))
     });

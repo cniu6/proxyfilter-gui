@@ -1,14 +1,17 @@
-//! One-shot frozen process snapshot modal with rate-first ordering,
-//! continuous smooth scrolling, checkbox + Shift-click range multi-select,
-//! captured active ports, and bound NIC details.
-use crate::format::{format_bps, format_bytes};
-use crate::i18n::{rule_editor, rules as tr, rules::pickers as ptr};
+//! Compact, Argus-dense inline process snapshot table with instant search,
+//! quick filter chips (All / Traffic / Active ports), single-line 28 px rows,
+//! native `.exe` icons, checkbox + Shift-click multi-select, and one-click apply.
+//! Embedded directly inline in the Rule Editor (`DraftApps`) and under the
+//! Rules toolbar (`QuickCreate`) without blocking the page with a modal.
+use crate::format::format_bps;
+use crate::i18n::{common, rule_editor, rules as tr, rules::pickers as ptr};
 use crate::ui::app_icons;
 use crate::ui::components::{hint, search_input};
 use crate::ui::fields::fresh_id;
 use crate::ui::rule_draft::{split_terms, PlaceChoice, RuleSeed};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
+use crate::ui::widgets::segmented::segmented;
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -27,14 +30,23 @@ use std::collections::{BTreeSet, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum ProcModalTarget {
-    /// Opened from the Rules list toolbar to quick-create a rule or pre-filled draft.
+    /// Embedded inline under the Rules toolbar to quick-create a rule or draft.
     QuickCreate,
-    /// Opened from the Rule Editor Apps section to append selected process names.
+    /// Embedded inline inside Rule Editor section ② (Apps) to append selected apps.
     DraftApps,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::ui) enum ProcQuickFilter {
+    #[default]
+    All,
+    Traffic,
+    ActivePorts,
 }
 
 pub(in crate::ui) struct ProcModalState {
     pub target: ProcModalTarget,
+    pub filter: ProcQuickFilter,
     pub loading: bool,
     pub captured_at: String,
     pub generation: u64,
@@ -66,6 +78,7 @@ impl ProcModalState {
             .unwrap_or(1);
         app.proc_modal = Some(Self {
             target,
+            filter: ProcQuickFilter::All,
             loading: true,
             captured_at: String::new(),
             generation,
@@ -87,7 +100,7 @@ impl ProcModalState {
 
     fn visible_keys(&self, cx: &App) -> Vec<String> {
         let query = self.search.read(cx).value().to_string();
-        filtered_items(&self.items, &query)
+        filtered_items(&self.items, &query, self.filter)
             .into_iter()
             .map(row_key)
             .collect()
@@ -177,10 +190,19 @@ fn row_key(item: &AppProcessSnapshot) -> String {
     }
 }
 
-fn filtered_items<'a>(items: &'a [AppProcessSnapshot], query: &str) -> Vec<&'a AppProcessSnapshot> {
+fn filtered_items<'a>(
+    items: &'a [AppProcessSnapshot],
+    query: &str,
+    filter: ProcQuickFilter,
+) -> Vec<&'a AppProcessSnapshot> {
     let q = query.trim().to_ascii_lowercase();
     items
         .iter()
+        .filter(|item| match filter {
+            ProcQuickFilter::All => true,
+            ProcQuickFilter::Traffic => item.total_bps() > 0 || item.total_bytes() > 0,
+            ProcQuickFilter::ActivePorts => !item.ports.is_empty() || item.socket_count > 0,
+        })
         .filter(|item| {
             if q.is_empty() {
                 return true;
@@ -200,9 +222,9 @@ fn filtered_items<'a>(items: &'a [AppProcessSnapshot], query: &str) -> Vec<&'a A
         .collect()
 }
 
-fn format_ports(ports: &[AppPortEntry]) -> (String, String) {
+fn format_ports(ports: &[AppPortEntry]) -> String {
     if ports.is_empty() {
-        return ("—".to_owned(), String::new());
+        return "—".to_owned();
     }
     let fmt_one = |entry: &AppPortEntry| -> String {
         let proto = match entry.protocol {
@@ -219,12 +241,10 @@ fn format_ports(ports: &[AppPortEntry]) -> (String, String) {
         }
     };
     let all: Vec<String> = ports.iter().map(fmt_one).collect();
-    let full = all.join(", ");
-    if all.len() <= 3 {
-        (full.clone(), full)
+    if all.len() <= 2 {
+        all.join(", ")
     } else {
-        let summary = format!("{} (+{})", all[..3].join(", "), all.len() - 3);
-        (summary, full)
+        format!("{} (+{})", all[..2].join(", "), all.len() - 2)
     }
 }
 
@@ -288,97 +308,73 @@ fn default_proxy_target(app: &ProxyFilterApp) -> Option<String> {
         .or_else(|| cfg.proxies.first().map(|n| n.id.clone()))
 }
 
-pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
-    let modal = app.proc_modal.as_ref()?;
+/// Compact inline dense process picker table embedded directly inside the Rule
+/// Editor (`DraftApps`) or under the Rules toolbar (`QuickCreate`).
+pub(super) fn inline_panel(
+    app: &ProxyFilterApp,
+    target: ProcModalTarget,
+    cx: &Context<ProxyFilterApp>,
+) -> Option<Div> {
+    let modal = app.proc_modal.as_ref().filter(|m| m.target == target)?;
     let theme = cx.theme().clone();
     let query = modal.search.read(cx).value().to_string();
-    let filtered = filtered_items(&modal.items, &query);
+    let filtered = filtered_items(&modal.items, &query, modal.filter);
     let selected_count = modal.selected_keys.len();
+    let hide_nic = app.compact || target == ProcModalTarget::DraftApps;
+    let hide_pid = app.compact;
+    let rate_w = if hide_nic { px(96.) } else { px(120.) };
+    let ports_w = if hide_nic { px(112.) } else { px(136.) };
+    let pid_w = px(58.);
 
-    let subtitle = if modal.loading {
-        tr::proc_snapshot_wait().to_owned()
-    } else {
-        tr::proc_modal_hint(&modal.captured_at)
-    };
-
-    let header = h_flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(tokens::BODY)
-                        .font_semibold()
-                        .child(tr::proc_modal_title()),
-                )
-                .child(hint(subtitle, cx)),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap_1p5()
-                .child(
-                    Button::new("proc-modal-refresh")
-                        .icon(IconName::RefreshCw)
-                        .text_label(if modal.loading {
-                            tr::reading()
-                        } else {
-                            tr::reread()
-                        })
-                        .disabled(modal.loading)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(m) = &mut this.proc_modal {
-                                if !m.loading {
-                                    let gen = m.generation.wrapping_add(1);
-                                    m.generation = gen;
-                                    m.loading = true;
-                                    capture_snapshot(this, gen, cx);
-                                    cx.notify();
-                                }
-                            }
-                        })),
-                )
-                .child(
-                    Button::new("proc-modal-close")
-                        .ghost()
-                        .icon(IconName::Close)
-                        .text_label(tr::close_processes())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.proc_modal = None;
-                            cx.notify();
-                        })),
-                ),
-        );
+    let filter_chips = segmented(
+        "proc-inline-filter",
+        &[
+            (ProcQuickFilter::All, tr::proc_filter_all()),
+            (ProcQuickFilter::Traffic, tr::proc_filter_traffic()),
+            (ProcQuickFilter::ActivePorts, tr::proc_filter_active()),
+        ],
+        modal.filter,
+        |this, next, _, _| {
+            if let Some(m) = &mut this.proc_modal {
+                m.filter = next;
+            }
+        },
+        cx,
+    );
 
     let toolbar = h_flex()
         .items_center()
         .justify_between()
-        .gap_2()
-        .px_4()
-        .py_2()
+        .gap_1p5()
+        .flex_wrap()
+        .px_2p5()
+        .py_1p5()
         .border_b_1()
         .border_color(theme.border)
+        .bg(theme.secondary.opacity(0.55))
         .child(
-            div()
+            h_flex()
                 .flex_1()
                 .min_w(px(220.))
-                .child(search_input(&modal.search, tr::search_process())),
+                .items_center()
+                .gap_1p5()
+                .flex_wrap()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(150.))
+                        .child(search_input(&modal.search, tr::search_process())),
+                )
+                .child(filter_chips),
         )
         .child(
             h_flex()
                 .items_center()
-                .gap_1p5()
+                .gap_1()
+                .flex_shrink_0()
                 .child(
-                    Button::new("proc-modal-select-all")
+                    Button::new("proc-inline-select-all")
+                        .dense()
                         .text_label(tr::proc_select_all(filtered.len()))
                         .disabled(filtered.is_empty() || modal.loading)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -396,7 +392,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                         })),
                 )
                 .child(
-                    Button::new("proc-modal-clear-sel")
+                    Button::new("proc-inline-clear-sel")
+                        .dense()
                         .ghost()
                         .text_label(tr::proc_clear_sel())
                         .disabled(selected_count == 0)
@@ -407,22 +404,53 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                             }
                             cx.notify();
                         })),
+                )
+                .child(
+                    Button::new("proc-inline-refresh")
+                        .dense()
+                        .ghost()
+                        .icon(IconName::RefreshCw)
+                        .tooltip(tr::reread())
+                        .disabled(modal.loading)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(m) = &mut this.proc_modal {
+                                if !m.loading {
+                                    let gen = m.generation.wrapping_add(1);
+                                    m.generation = gen;
+                                    m.loading = true;
+                                    capture_snapshot(this, gen, cx);
+                                    cx.notify();
+                                }
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("proc-inline-close")
+                        .dense()
+                        .ghost()
+                        .icon(IconName::Close)
+                        .accessibility_label(common::close())
+                        .tooltip(common::close())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.proc_modal = None;
+                            cx.notify();
+                        })),
                 ),
         );
 
     let col_header = h_flex()
+        .h(px(26.))
         .items_center()
         .gap_2()
-        .px_4()
-        .py_1p5()
+        .px_2p5()
         .bg(theme.muted.opacity(0.45))
         .border_b_1()
         .border_color(theme.border)
-        .child(div().w(px(22.)).flex_shrink_0())
+        .child(div().w(px(18.)).flex_shrink_0())
         .child(
             div()
                 .flex_1()
-                .min_w(px(200.))
+                .min_w(px(130.))
                 .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.muted_foreground)
@@ -430,7 +458,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         )
         .child(
             div()
-                .w(px(164.))
+                .w(rate_w)
                 .flex_shrink_0()
                 .text_size(tokens::CAPTION)
                 .font_semibold()
@@ -439,105 +467,85 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         )
         .child(
             div()
-                .w(px(190.))
+                .w(ports_w)
                 .flex_shrink_0()
                 .text_size(tokens::CAPTION)
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(tr::proc_col_ports()),
         )
-        .child(
-            div()
-                .w(px(130.))
-                .flex_shrink_0()
-                .text_size(tokens::CAPTION)
-                .font_semibold()
-                .text_color(theme.muted_foreground)
-                .child(tr::proc_col_nic()),
-        )
-        .child(
-            div()
-                .w(px(88.))
-                .flex_shrink_0()
-                .text_right()
-                .text_size(tokens::CAPTION)
-                .font_semibold()
-                .text_color(theme.muted_foreground)
-                .child(tr::proc_col_pid()),
-        );
+        .when(!hide_nic, |row| {
+            row.child(
+                div()
+                    .w(px(96.))
+                    .flex_shrink_0()
+                    .text_size(tokens::CAPTION)
+                    .font_semibold()
+                    .text_color(theme.muted_foreground)
+                    .child(tr::proc_col_nic()),
+            )
+        })
+        .when(!hide_pid, |row| {
+            row.child(
+                div()
+                    .w(pid_w)
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_size(tokens::CAPTION)
+                    .font_semibold()
+                    .text_color(theme.muted_foreground)
+                    .child(tr::proc_col_pid()),
+            )
+        });
 
     let list_body = v_flex()
-        .id("proc-modal-scroll")
-        .flex_1()
-        .min_h_0()
+        .id("proc-inline-scroll")
+        .h(px(236.))
         .w_full()
         .overflow_y_scrollbar()
         .when(modal.loading && modal.items.is_empty(), |col| {
-            col.child(div().p_4().child(hint(tr::proc_snapshot_wait(), cx)))
+            col.child(div().p_3().child(hint(tr::proc_snapshot_wait(), cx)))
         })
         .when(!modal.loading && modal.items.is_empty(), |col| {
-            col.child(div().p_4().child(hint(tr::no_processes(), cx)))
+            col.child(div().p_3().child(hint(tr::no_processes(), cx)))
         })
         .when(
             !modal.loading && !modal.items.is_empty() && filtered.is_empty(),
-            |col| col.child(div().p_4().child(hint(tr::no_matching_process(), cx))),
+            |col| col.child(div().p_3().child(hint(tr::no_matching_process(), cx))),
         )
-        .children(
-            filtered
-                .iter()
-                .enumerate()
-                .map(|(idx, item)| proc_row(modal, item, idx, cx)),
-        );
+        .children(filtered.iter().enumerate().map(|(idx, item)| {
+            proc_row(
+                modal, item, idx, hide_nic, hide_pid, rate_w, ports_w, pid_w, cx,
+            )
+        }));
 
-    let footer = render_footer(app, modal, selected_count, cx);
-
-    let dialog = v_flex()
-        .id("proc-snapshot-dialog")
-        .w(px(1020.))
-        .max_w_full()
-        .h(px(660.))
-        .max_h_full()
-        .rounded(tokens::CARD_RADIUS)
-        .bg(theme.popover)
-        .border_1()
-        .border_color(theme.border)
-        .shadow_lg()
-        .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(header)
-        .child(toolbar)
-        .child(col_header)
-        .child(list_body)
-        .child(footer);
+    let footer = render_footer(app, modal, filtered.len(), selected_count, cx);
 
     Some(
-        div()
-            .id("proc-snapshot-backdrop")
-            .occlude()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .p_6()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(hsla(0., 0., 0., 0.52))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.proc_modal = None;
-                    cx.notify();
-                }),
-            )
-            .child(dialog),
+        v_flex()
+            .w_full()
+            .rounded(tokens::SUBCARD_RADIUS)
+            .bg(theme.background.opacity(0.68))
+            .border_1()
+            .border_color(theme.border)
+            .overflow_hidden()
+            .child(toolbar)
+            .child(col_header)
+            .child(list_body)
+            .child(footer),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn proc_row(
     modal: &ProcModalState,
     item: &AppProcessSnapshot,
     index: usize,
+    hide_nic: bool,
+    hide_pid: bool,
+    rate_w: Pixels,
+    ports_w: Pixels,
+    pid_w: Pixels,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     let theme = cx.theme().clone();
@@ -546,9 +554,9 @@ fn proc_row(
     let click_key = key.clone();
 
     let checkbox_box = div()
-        .w(px(16.))
-        .h(px(16.))
-        .rounded(px(4.))
+        .w(px(14.))
+        .h(px(14.))
+        .rounded(px(3.))
         .border_1()
         .border_color(if selected {
             theme.primary
@@ -562,83 +570,64 @@ fn proc_row(
         .when(selected, |b| {
             b.bg(theme.primary).child(
                 Icon::new(IconName::Check)
-                    .with_size(px(11.))
+                    .with_size(px(10.))
                     .text_color(theme.primary_foreground),
             )
         });
 
     let app_cell = h_flex()
         .flex_1()
-        .min_w(px(200.))
+        .min_w(px(130.))
         .items_center()
-        .gap_2()
-        .child(app_icons::app_icon(&item.path, &item.name, 18., cx))
+        .gap_1p5()
+        .overflow_hidden()
+        .child(app_icons::app_icon(&item.path, &item.name, 15., cx))
         .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_1p5()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(tokens::BODY)
-                                .font_semibold()
-                                .truncate()
-                                .child(item.name.clone()),
-                        )
-                        .when(item.proxy_core, |row| {
-                            row.child(tag_pill("CORE", TagTone::Warning, cx))
-                        }),
-                )
-                .when(!item.path.is_empty(), |col| {
-                    col.child(
-                        div()
-                            .text_size(tokens::CAPTION)
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(item.path.clone()),
-                    )
-                }),
-        );
-
-    let rate_cell = v_flex()
-        .w(px(164.))
-        .flex_shrink_0()
-        .gap_0p5()
-        .child(if item.total_bps() > 0 {
             div()
                 .text_size(tokens::CAPTION)
                 .font_semibold()
-                .text_color(theme.primary)
-                .truncate()
-                .child(format!(
-                    "↓ {}  ↑ {}",
-                    format_bps(item.down_bps),
-                    format_bps(item.up_bps)
-                ))
-        } else {
-            div()
-                .text_size(tokens::CAPTION)
-                .text_color(theme.muted_foreground)
-                .child(tr::proc_idle())
+                .flex_shrink_0()
+                .child(item.name.clone()),
+        )
+        .when(item.proxy_core, |row| {
+            row.child(tag_pill("CORE", TagTone::Warning, cx))
         })
-        .when(item.total_bytes() > 0, |col| {
-            col.child(
+        .when(!item.path.is_empty(), |row| {
+            row.child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .text_size(tokens::CAPTION)
                     .text_color(theme.muted_foreground)
                     .truncate()
-                    .child(tr::proc_total_bytes(format_bytes(item.total_bytes()))),
+                    .child(item.path.clone()),
             )
         });
 
-    let (ports_summary, _ports_full) = format_ports(&item.ports);
+    let rate_cell = if item.total_bps() > 0 {
+        div()
+            .w(rate_w)
+            .flex_shrink_0()
+            .text_size(tokens::CAPTION)
+            .font_semibold()
+            .text_color(theme.primary)
+            .truncate()
+            .child(format!(
+                "↓{} ↑{}",
+                format_bps(item.down_bps),
+                format_bps(item.up_bps)
+            ))
+    } else {
+        div()
+            .w(rate_w)
+            .flex_shrink_0()
+            .text_size(tokens::CAPTION)
+            .text_color(theme.muted_foreground)
+            .child(tr::proc_idle())
+    };
+
     let ports_cell = div()
-        .w(px(190.))
+        .w(ports_w)
         .flex_shrink_0()
         .text_size(tokens::CAPTION)
         .text_color(if item.ports.is_empty() {
@@ -647,7 +636,7 @@ fn proc_row(
             theme.foreground
         })
         .truncate()
-        .child(ports_summary);
+        .child(format_ports(&item.ports));
 
     let nic_text = if item.interfaces.is_empty() {
         "—".to_owned()
@@ -655,7 +644,7 @@ fn proc_row(
         item.interfaces.join(", ")
     };
     let nic_cell = div()
-        .w(px(130.))
+        .w(px(96.))
         .flex_shrink_0()
         .text_size(tokens::CAPTION)
         .text_color(if item.interfaces.is_empty() {
@@ -674,7 +663,7 @@ fn proc_row(
         "—".to_owned()
     };
     let pid_cell = div()
-        .w(px(88.))
+        .w(pid_w)
         .flex_shrink_0()
         .text_right()
         .text_size(tokens::CAPTION)
@@ -685,12 +674,12 @@ fn proc_row(
     h_flex()
         .id(("proc-snap-row", index))
         .w_full()
+        .h(px(28.))
         .items_center()
         .gap_2()
-        .px_4()
-        .py_2()
+        .px_2p5()
         .border_b_1()
-        .border_color(theme.border.opacity(0.45))
+        .border_color(theme.border.opacity(0.4))
         .cursor_pointer()
         .when(index % 2 == 1 && !selected, |row| {
             row.bg(theme.muted.opacity(0.22))
@@ -698,7 +687,7 @@ fn proc_row(
         .when(!selected, |row| {
             row.hover(|s| s.bg(theme.muted.opacity(0.55)))
         })
-        .when(selected, |row| row.bg(theme.primary.opacity(0.11)))
+        .when(selected, |row| row.bg(theme.primary.opacity(0.12)))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -715,7 +704,7 @@ fn proc_row(
         )
         .child(
             div()
-                .w(px(22.))
+                .w(px(18.))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -724,13 +713,14 @@ fn proc_row(
         .child(app_cell)
         .child(rate_cell)
         .child(ports_cell)
-        .child(nic_cell)
-        .child(pid_cell)
+        .when(!hide_nic, |row| row.child(nic_cell))
+        .when(!hide_pid, |row| row.child(pid_cell))
 }
 
 fn render_footer(
     app: &ProxyFilterApp,
     modal: &ProcModalState,
+    visible_total: usize,
     selected_count: usize,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
@@ -738,25 +728,37 @@ fn render_footer(
     let has_selection = selected_count > 0;
     let default_proxy = default_proxy_target(app);
 
-    let left: AnyElement = match modal.target {
-        ProcModalTarget::DraftApps => hint(ptr::added_apps(selected_count), cx).into_any_element(),
-        ProcModalTarget::QuickCreate => Checkbox::new("proc-modal-include-ports")
-            .checked(modal.include_ports)
-            .label(tr::proc_include_ports())
-            .on_click(cx.listener(|this, next: &bool, _, cx| {
-                if let Some(m) = &mut this.proc_modal {
-                    m.include_ports = *next;
-                }
-                cx.notify();
-            }))
-            .into_any_element(),
+    let summary = if modal.loading {
+        tr::proc_snapshot_wait().to_owned()
+    } else {
+        tr::proc_summary(&modal.captured_at, visible_total, selected_count)
+    };
+    let left = match modal.target {
+        ProcModalTarget::DraftApps => hint(summary, cx),
+        ProcModalTarget::QuickCreate => h_flex()
+            .items_center()
+            .gap_3()
+            .flex_wrap()
+            .child(hint(summary, cx))
+            .child(
+                Checkbox::new("proc-inline-include-ports")
+                    .checked(modal.include_ports)
+                    .label(tr::proc_include_ports())
+                    .on_click(cx.listener(|this, next: &bool, _, cx| {
+                        if let Some(m) = &mut this.proc_modal {
+                            m.include_ports = *next;
+                        }
+                        cx.notify();
+                    })),
+            ),
     };
 
-    let mut right = h_flex().items_center().gap_2().flex_wrap();
+    let mut right = h_flex().items_center().gap_1p5().flex_wrap();
     match modal.target {
         ProcModalTarget::DraftApps => {
             right = right.child(
-                Button::new("proc-modal-apply-apps")
+                Button::new("proc-inline-apply-apps")
+                    .dense()
                     .primary()
                     .text_label(ptr::added_apps(selected_count))
                     .disabled(!has_selection)
@@ -788,7 +790,7 @@ fn render_footer(
             let quick_btn =
                 |id: &'static str, label: &'static str, action_kind: Option<RuleAction>| {
                     let enabled = has_selection && action_kind.is_some();
-                    let mut btn = Button::new(id);
+                    let mut btn = Button::new(id).dense();
                     if matches!(action_kind, Some(RuleAction::Proxy(_))) {
                         btn = btn.primary();
                     }
@@ -805,22 +807,23 @@ fn render_footer(
                 };
             right = right
                 .child(quick_btn(
-                    "proc-modal-quick-proxy",
+                    "proc-inline-quick-proxy",
                     tr::proc_create_proxy(),
                     default_proxy.map(RuleAction::Proxy),
                 ))
                 .child(quick_btn(
-                    "proc-modal-quick-direct",
+                    "proc-inline-quick-direct",
                     tr::proc_create_direct(),
                     Some(RuleAction::Direct),
                 ))
                 .child(quick_btn(
-                    "proc-modal-quick-block",
+                    "proc-inline-quick-block",
                     tr::proc_create_block(),
                     Some(RuleAction::Block),
                 ))
                 .child(
-                    Button::new("proc-modal-open-draft")
+                    Button::new("proc-inline-open-draft")
+                        .dense()
                         .text_label(tr::proc_open_draft(selected_count))
                         .disabled(!has_selection)
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -833,13 +836,13 @@ fn render_footer(
     h_flex()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_2()
         .flex_wrap()
-        .px_4()
-        .py_3()
+        .px_2p5()
+        .py_1p5()
         .border_t_1()
         .border_color(theme.border)
-        .bg(theme.muted.opacity(0.35))
+        .bg(theme.muted.opacity(0.3))
         .child(left)
         .child(right)
 }
@@ -988,6 +991,44 @@ mod tests {
         apply_selection_click(&mut selected, &mut anchor, "d", false, &keys);
         apply_selection_click(&mut selected, &mut anchor, "a", true, &keys);
         assert_eq!(selected.len(), 4);
+    }
+
+    #[::core::prelude::v1::test]
+    fn quick_filters_narrow_to_traffic_and_active_ports() {
+        let items = vec![
+            snap(
+                "chrome.exe",
+                1200,
+                vec![AppPortEntry {
+                    protocol: TransportProtocol::Tcp,
+                    port: 443,
+                    is_listen: false,
+                }],
+            ),
+            snap(
+                "server.exe",
+                0,
+                vec![AppPortEntry {
+                    protocol: TransportProtocol::Tcp,
+                    port: 8080,
+                    is_listen: true,
+                }],
+            ),
+            snap("idle.exe", 0, vec![]),
+        ];
+        assert_eq!(filtered_items(&items, "", ProcQuickFilter::All).len(), 3);
+        assert_eq!(
+            filtered_items(&items, "", ProcQuickFilter::Traffic).len(),
+            1
+        );
+        assert_eq!(
+            filtered_items(&items, "", ProcQuickFilter::ActivePorts).len(),
+            2
+        );
+        assert_eq!(
+            filtered_items(&items, "8080", ProcQuickFilter::ActivePorts).len(),
+            1
+        );
     }
 
     #[::core::prelude::v1::test]

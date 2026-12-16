@@ -57,13 +57,23 @@ pub(crate) fn warm_name_index(process_name: &str, process_path: &str) {
 /// Resolve (and cache) the executable icon for a process path or fallback name.
 pub(crate) fn resolve(process_path: &str, process_name: &str) -> Option<Arc<RenderImage>> {
     let mut candidate = process_path.trim().to_owned();
-    if !candidate.is_empty() && (candidate.contains('\\') || candidate.contains('/')) {
+    let has_sep = candidate.contains('\\') || candidate.contains('/');
+    if !candidate.is_empty() && has_sep {
         warm_name_index(process_name, &candidate);
-    } else if !process_name.trim().is_empty() {
-        let name_key = normalize_key(extract_basename(process_name));
-        if let Ok(guard) = store().lock() {
-            if let Some(known) = guard.name_to_path.get(&name_key) {
-                candidate = known.clone();
+    } else {
+        candidate.clear();
+        if !process_name.trim().is_empty() {
+            let name_key = normalize_key(extract_basename(process_name));
+            if let Ok(guard) = store().lock() {
+                if let Some(known) = guard.name_to_path.get(&name_key) {
+                    candidate = known.clone();
+                }
+            }
+            if candidate.is_empty() {
+                if let Some(found) = lookup_executable_on_path(&name_key) {
+                    warm_name_index(process_name, &found);
+                    candidate = found;
+                }
             }
         }
     }
@@ -122,6 +132,29 @@ pub(crate) fn app_icon(
                 .text_color(theme.muted_foreground),
         )
         .into_any_element()
+}
+
+#[cfg(windows)]
+fn lookup_executable_on_path(bare_name: &str) -> Option<String> {
+    if bare_name.is_empty()
+        || bare_name.contains(['\\', '/', '*', '?', ':'])
+        || !bare_name.ends_with(".exe")
+    {
+        return None;
+    }
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let full = dir.join(bare_name);
+        if full.is_file() {
+            return full.to_str().map(str::to_owned);
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn lookup_executable_on_path(_bare_name: &str) -> Option<String> {
+    None
 }
 
 #[cfg(windows)]
@@ -337,5 +370,11 @@ mod tests {
             let icon = resolve(&exe, "cmd.exe");
             assert!(icon.is_some(), "expected Win32 icon from {exe}");
         }
+        // Bare executable name on PATH resolves its full path and extracts a real icon.
+        let ps = resolve("powershell.exe", "powershell.exe");
+        assert!(
+            ps.is_some(),
+            "expected Win32 icon for bare powershell.exe via PATH"
+        );
     }
 }

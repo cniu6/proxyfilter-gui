@@ -10,12 +10,12 @@ mod ports;
 
 use self::plan::Section;
 use super::model::Page;
-use crate::i18n::rule_editor as tr;
+use crate::i18n::{common, rule_editor as tr};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, hint},
     rule_draft::{PlaceChoice, RuleDraft},
-    Confirm, ProxyFilterApp,
+    ProxyFilterApp,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -67,77 +67,64 @@ fn save_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
         }))
 }
 
-fn discard_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
+fn cancel_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
     Button::new(id)
-        .text_label(tr::discard())
+        .text_label(common::cancel())
         .on_click(cx.listener(|this, _, _, cx| {
-            this.confirm = Some(Confirm::DiscardRule);
-            cx.notify();
+            this.request_close_rule_editor(cx);
         }))
 }
 
-fn top_bar(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
-    let back_label: SharedString = if app.compact {
-        tr::back_list_compact().into()
-    } else {
-        tr::back_list().into()
-    };
+fn close_icon_button(cx: &Context<ProxyFilterApp>) -> Button {
+    Button::new("close-rule-editor")
+        .dense()
+        .ghost()
+        .icon(IconName::Close)
+        .accessibility_label(common::close())
+        .tooltip(common::close())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.request_close_rule_editor(cx);
+        }))
+}
+
+fn top_bar(_app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     h_flex()
         .items_center()
         .justify_between()
-        .flex_wrap()
         .gap_2()
-        .child(
-            v_flex()
-                .min_w_0()
-                .child(div().font_semibold().truncate().child(title(draft, cx)))
-                .child(hint(subtitle(draft), cx)),
-        )
         .child(
             h_flex()
                 .items_center()
                 .gap_2()
-                .flex_wrap()
+                .min_w_0()
+                .flex_1()
                 .child(
                     Button::new("pause-rule")
+                        .dense()
+                        .ghost()
                         .icon(IconName::ArrowLeft)
-                        .text_label(back_label)
+                        .accessibility_label(tr::back_list())
                         .tooltip(tr::keep_draft())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_rule_editor(false);
                             cx.notify();
                         })),
                 )
-                .child(discard_button("cancel-rule", cx))
-                .child(save_button("save-rule", cx)),
-        )
-}
-
-fn confirm_discard(cx: &Context<ProxyFilterApp>) -> Div {
-    h_flex()
-        .gap_2()
-        .items_center()
-        .flex_wrap()
-        .child(hint(tr::discard_warning(), cx))
-        .child(
-            Button::new("keep-rule")
-                .text_label(tr::continue_edit())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = None;
-                    cx.notify();
-                })),
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .child(div().font_semibold().truncate().child(title(draft, cx)))
+                        .child(hint(subtitle(draft), cx)),
+                ),
         )
         .child(
-            Button::new("discard-rule")
-                .danger()
-                .text_label(tr::confirm_discard())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.confirm == Some(Confirm::DiscardRule) {
-                        this.close_rule_editor();
-                        this.message(tr::discarded());
-                        cx.notify();
-                    }
-                })),
+            h_flex()
+                .items_center()
+                .gap_1p5()
+                .flex_shrink_0()
+                .child(save_button("save-rule", cx))
+                .child(close_icon_button(cx)),
         )
 }
 
@@ -173,9 +160,6 @@ pub(super) fn render(
             cx,
         ));
     }
-    if app.confirm == Some(Confirm::DiscardRule) {
-        panel = panel.child(confirm_discard(cx));
-    }
     for section in plan::sections(draft.is_default) {
         panel = panel
             .child(divider(cx))
@@ -187,7 +171,7 @@ pub(super) fn render(
             .items_center()
             .justify_end()
             .gap_2()
-            .child(discard_button("cancel-rule-bottom", cx))
+            .child(cancel_button("cancel-rule-bottom", cx))
             .child(save_button("save-rule-bottom", cx)),
     )
 }

@@ -123,6 +123,10 @@ crate::i18n::catalog! {
     rename_inline;
     default_config;
     drag_reorder_hint;
+    discard_title;
+    discard_warning;
+    delete_title;
+    confirm_delete_named(name);
 }
 
 /// Keep each format paired with the same button index in both locales.

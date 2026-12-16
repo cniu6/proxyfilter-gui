@@ -100,6 +100,18 @@ impl Field {
         }
     }
 
+    /// Remove one term from a `;`-separated field; returns false if unparseable.
+    pub(super) fn remove_term(&self, target: &str, window: &mut Window, cx: &mut App) -> bool {
+        match crate::ui::rule_draft::remove_term(&self.text(cx), target) {
+            Ok(text) => {
+                self.entity()
+                    .update(cx, |state, cx| state.set_value(text, window, cx));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Replace the input value while keeping focus/cursor management in InputState.
     pub(super) fn set_text(
         &self,

@@ -86,5 +86,11 @@
   "table_summary": "{groups} groups · {nodes} nodes ({online} online) · {total} this session",
   "table_hint": "Double-click a row or use the pen to edit; manual groups switch members in the Target column",
   "page_summary": "Total: {total} · Page {page} of {pages}",
-  "col_traffic": "This session"
+  "col_traffic": "This session",
+  "discard_node_title": "Discard unsaved node?",
+  "discard_group_title": "Discard unsaved proxy group?",
+  "discard_warning": "Unsaved edits will be lost after closing.",
+  "delete_node_title": "Delete proxy node?",
+  "delete_group_title": "Delete proxy group?",
+  "confirm_delete_named": "Delete \"{name}\"? This cannot be undone."
 }

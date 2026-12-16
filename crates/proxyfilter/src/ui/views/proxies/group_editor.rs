@@ -1,5 +1,5 @@
 //! Editor for a logical `ProxyGroup`: strategy, member order, latency bounds and NIC.
-use crate::i18n::nodes as tr;
+use crate::i18n::{common, nodes as tr};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
@@ -244,11 +244,20 @@ pub(super) fn render(
         );
     }
 
+    let close_btn = Button::new("close-group-editor")
+        .dense()
+        .ghost()
+        .icon(IconName::Close)
+        .accessibility_label(common::close())
+        .tooltip(common::close())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.request_close_group_editor(cx);
+        }));
     card(cx)
         .child(section_header(
             tr::group_editor(),
             tr::group_hint(),
-            None,
+            Some(close_btn.into_any_element()),
             cx,
         ))
         .child(
@@ -350,9 +359,19 @@ pub(super) fn render(
                         }),
                 ),
         )
+        .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()
+                .items_center()
+                .justify_end()
                 .gap_2()
+                .child(
+                    Button::new("cancel-group")
+                        .text_label(common::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.request_close_group_editor(cx);
+                        })),
+                )
                 .child(
                     Button::new("save-group")
                         .primary()
@@ -360,14 +379,6 @@ pub(super) fn render(
                         .text_label(tr::save_group())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.save_group(window, cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("cancel-group")
-                        .text_label(tr::discard())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.group = None;
                             cx.notify();
                         })),
                 ),

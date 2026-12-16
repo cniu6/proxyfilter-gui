@@ -87,6 +87,7 @@ pub(crate) fn request_show() {
 
 /// Ask the live instance to exit through the tray drain loop so preferences
 /// save first. Returns false when no tray drain is registered.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn request_exit() -> bool {
     if let Some(sender) = SHOW_SIGNAL.get() {
         sender.send(TrayEvent::Exit).is_ok()

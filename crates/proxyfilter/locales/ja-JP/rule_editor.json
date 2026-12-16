@@ -57,5 +57,6 @@
   "latency_placeholder": "ms",
   "draft_name_seed": "下書きルール",
   "reason_insert": "挿入位置が無効なため、ルールは保存されませんでした。",
-  "reason_priority": "優先度には整数（例: 500、100、0、-100）を入力してください。"
+  "reason_priority": "優先度には整数（例: 500、100、0、-100）を入力してください。",
+  "discard_title": "未保存のルール変更を破棄しますか？"
 }

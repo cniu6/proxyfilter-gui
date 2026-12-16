@@ -125,4 +125,6 @@ crate::i18n::catalog! {
     about_data_logs_title;
     about_data_logs_summary;
     about_open_url_failed;
+    clear_logs_warning;
+    confirm_clear_logs;
 }

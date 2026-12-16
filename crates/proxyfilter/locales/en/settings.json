@@ -122,5 +122,7 @@
   "about_data_logs_summary": "Stored locally only. No traffic content or credentials are logged. Review paths for usernames before sharing logs publicly.",
   "about_open_url_failed": "Could not open the link in your browser.",
   "welcome_engine": "Nothing runs until you press Start on the Engines page. The default mode is TUN, which covers every app and opens no port. Then add routing rules.",
-  "close_to_tray_unsupported": "This desktop has no system tray, so closing the window quits the app."
+  "close_to_tray_unsupported": "This desktop has no system tray, so closing the window quits the app.",
+  "clear_logs_warning": "This deletes local diagnostic and crash log files in the data directory. Routing rules and profiles are untouched.",
+  "confirm_clear_logs": "Clear logs"
 }

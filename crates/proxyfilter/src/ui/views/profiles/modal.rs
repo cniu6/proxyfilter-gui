@@ -109,7 +109,13 @@ impl ProfileModalState {
         ops::refresh(app, cx);
     }
 
-    fn load_text(&mut self, target: ModalTarget, raw: String, window: &mut Window, cx: &mut App) {
+    pub(in crate::ui) fn load_text(
+        &mut self,
+        target: ModalTarget,
+        raw: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         self.target = target;
         self.dirty = false;
         self.check = check_toml(&raw);
@@ -230,14 +236,13 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         )
         .child(
             Button::new("profile-modal-close")
+                .dense()
                 .ghost()
                 .icon(IconName::Close)
-                .text_label(tr::close_modal())
+                .accessibility_label(common::close())
+                .tooltip(common::close())
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.profile_modal = None;
-                    this.profile_form = None;
-                    this.confirm = None;
-                    cx.notify();
+                    this.request_close_profile_modal(cx);
                 })),
         );
 
@@ -283,10 +288,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.profile_modal = None;
-                    this.profile_form = None;
-                    this.confirm = None;
-                    cx.notify();
+                    this.request_close_profile_modal(cx);
                 }),
             )
             .child(dialog),
@@ -499,10 +501,6 @@ fn profile_list_row(
     let corrupt = row.kind == RowKind::Corrupt;
     let id = row.id.clone();
     let title = row.title.clone();
-    let confirming = matches!(
-        &app.confirm,
-        Some(Confirm::DeleteProfile(target)) if target == &row.id
-    );
     let editing_name = matches!(
         app.profile_form.as_ref().map(|f| &f.kind),
         Some(FormKind::Rename(target) | FormKind::Copy(target)) if target == &row.id
@@ -677,40 +675,7 @@ fn profile_list_row(
                     }))
             });
     }
-    if confirming {
-        let id = id.clone();
-        ops_row = ops_row
-            .child(
-                Button::new(("modal-del-yes", index))
-                    .dense()
-                    .danger()
-                    .text_label(tr::confirm_delete())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let clear_target = matches!(
-                            this.profile_modal.as_ref().map(|m| &m.target),
-                            Some(ModalTarget::SavedProfile { id: cur, .. }) if cur == &id
-                        );
-                        ops::delete_profile(this, &id, window, cx);
-                        if clear_target {
-                            if let Ok(raw) = this.core.read_profile_toml(None) {
-                                if let Some(m) = &mut this.profile_modal {
-                                    m.load_text(ModalTarget::LiveRouting, raw, window, cx);
-                                }
-                            }
-                        }
-                    })),
-            )
-            .child(
-                Button::new(("modal-del-no", index))
-                    .dense()
-                    .ghost()
-                    .text_label(common::cancel())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm = None;
-                        cx.notify();
-                    })),
-            );
-    } else if !row.is_active {
+    if !row.is_active {
         let id = id.clone();
         ops_row = ops_row.child(
             Button::new(("modal-del", index))

@@ -20,7 +20,7 @@
   "waiting_read": "Waiting for the previous read…",
   "reread": "Read again",
   "read_processes": "Read processes",
-  "close_processes": "Collapse and clear",
+  "close_processes": "Hide processes",
   "pid": "{name} · PID {pid}",
   "process_multi": "{name} ×{count}",
   "search_process": "Search process names",
@@ -64,5 +64,10 @@
   "empty_hero_clear_filter": "Reset filters",
   "drag_order_hint": "Drag ⋮⋮ on the left to reorder priority (top matches first)",
   "filter_summary": "List filter · {label} · {count}",
-  "original_not_in_filter": "Original rule is hidden by this filter"
+  "original_not_in_filter": "Original rule is hidden by this filter",
+  "proc_filter_all": "All",
+  "proc_filter_traffic": "Traffic",
+  "proc_filter_active": "Active ports",
+  "proc_summary": "Snapshot {time} · {total} items · {selected} selected",
+  "proc_remove_chip": "Remove"
 }

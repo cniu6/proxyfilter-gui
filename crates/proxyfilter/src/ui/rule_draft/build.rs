@@ -125,6 +125,20 @@ impl RuleDraft {
                 )
             }
         };
+        let initial = validation::Values {
+            name: name_f.text(cx),
+            priority: priority_f.text(cx),
+            enabled,
+            apps: apps_f.text(cx),
+            hosts: hosts_f.text(cx),
+            ports: ports_f.text(cx),
+            protocol,
+            action: action_draft.spec(cx),
+            udp: udp_draft.as_ref().map(|form| form.spec(cx)),
+            nic_any,
+            nic_id: nic_id.clone(),
+            legacy_and_accepted: false,
+        };
         let mut draft = Self {
             original,
             issue: None,
@@ -145,6 +159,7 @@ impl RuleDraft {
             legacy_and_pending: pending,
             legacy_and_accepted: false,
             action_touched: false,
+            initial,
             _subs: Vec::new(),
         };
         let mut subs = Vec::new();

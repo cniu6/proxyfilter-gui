@@ -30,7 +30,7 @@
   "invalid_action": "This action is not available in the current listener state.",
   "unavailable": "This engine is unavailable.",
   "mixed_name": "Local proxy port (HTTP / SOCKS5)",
-  "pac_name": "PAC script on the local port",
+  "pac_name": "System proxy / PAC script",
   "divert_name": "WinDivert packet interception",
   "tun_name": "TUN virtual adapter (whole system)",
   "callout_name": "WFP kernel redirect",
@@ -114,7 +114,7 @@
   "nic_use": "Use it when you have several connections, such as Wi-Fi plus Ethernet or a phone hotspot, and want some apps on a particular one. Opens a loopback port. Needs root on Linux.",
   "hook_use": "Windows only and reserved on purpose. TUN and WinDivert do the same job without touching other apps.",
   "mixed_use": "Optional and off by default because it opens a port. Use it for a single app that has its own proxy setting, such as a browser or a download tool. Needs no administrator rights.",
-  "pac_use": "Optional and off by default. It runs on the local proxy port, so it opens the same port.",
+  "pac_use": "Optional and off by default. Stacks on the local proxy port and requires no administrator rights.",
   "matrix_planned": "Not built yet, researched for {os}",
   "plan_nft_title": "Per-app redirect with nftables",
   "plan_nft_desc": "Puts the chosen apps in their own control group and redirects only their connections to ProxyFilter, as cproxy and sing-box auto_redirect do. No virtual adapter and no injection. Needs root.",
@@ -123,5 +123,8 @@
   "plan_ne_title": "Network Extension transparent proxy",
   "plan_ne_desc": "Apple's supported way to take over each app's connections, used by ProxyBridge and Proxifier on the Mac. No injection. It has to ship as a system extension signed with an Apple developer certificate, and you allow it once in System Settings.",
   "plan_pf_title": "pf redirect",
-  "plan_pf_desc": "The macOS packet filter can send chosen traffic to ProxyFilter without a virtual adapter. It cannot tell apps apart by itself, so it suits rules by address or for the whole device. Needs administrator rights."
+  "plan_pf_desc": "The macOS packet filter can send chosen traffic to ProxyFilter without a virtual adapter. It cannot tell apps apart by itself, so it suits rules by address or for the whole device. Needs administrator rights.",
+  "sys_proxy_pac_title": "Apply PAC to OS System Proxy (Auto-restores on exit)",
+  "sys_proxy_apply_pac": "Apply to system proxy",
+  "sys_proxy_applied_badge": "System proxy active"
 }

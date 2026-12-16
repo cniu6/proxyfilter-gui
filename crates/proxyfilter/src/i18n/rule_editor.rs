@@ -60,4 +60,5 @@ crate::i18n::catalog! {
     draft_name_seed;
     reason_insert;
     reason_priority;
+    discard_title;
 }

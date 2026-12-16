@@ -122,5 +122,7 @@
   "about_data_logs_summary": "設定與脫敏日誌僅保存在本機，不記錄認證資訊或流量內容。公開附上日誌前，請檢查路徑中的使用者名稱。",
   "about_open_url_failed": "無法在瀏覽器中開啟該連結。",
   "welcome_engine": "在引擎頁按下啟動之前，什麼都不會執行。預設模式是 TUN，能接管所有應用，不開連接埠。之後再新增分流規則。",
-  "close_to_tray_unsupported": "目前系統沒有托盤區域，關閉視窗會直接結束應用程式。"
+  "close_to_tray_unsupported": "目前系統沒有托盤區域，關閉視窗會直接結束應用程式。",
+  "clear_logs_warning": "將清空資料目錄中的本機診斷日誌與當機日誌，不會影響分流規則和設定檔案。",
+  "confirm_clear_logs": "確認清空"
 }

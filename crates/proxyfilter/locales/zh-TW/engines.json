@@ -30,7 +30,7 @@
   "invalid_action": "當前監聽狀態不允許此操作。",
   "unavailable": "當前引擎不可用。",
   "mixed_name": "本機代理連接埠（HTTP / SOCKS5）",
-  "pac_name": "本機連接埠上的 PAC 腳本",
+  "pac_name": "系統代理 / PAC 自動腳本",
   "divert_name": "WinDivert 封包攔截",
   "tun_name": "TUN 虛擬網路卡（全域接管）",
   "callout_name": "WFP 核心重新導向",
@@ -114,7 +114,7 @@
   "nic_use": "適合有多條網路的情況，例如 Wi-Fi 加有線，或手機熱點，想讓某些應用固定走其中一條。會開回環連接埠。Linux 上需要 root。",
   "hook_use": "僅限 Windows，刻意保留不做。TUN 和 WinDivert 不碰其他應用也能做到同樣的事。",
   "mixed_use": "可選，預設關閉，因為它會開連接埠。適合給某一個自帶代理設定的應用使用，例如瀏覽器或下載工具。不需要系統管理員權限。",
-  "pac_use": "可選，預設關閉。它執行在本機代理連接埠上，所以會開同一個連接埠。",
+  "pac_use": "可選，預設關閉。疊加在本機代理連接埠上執行，無需管理員權限。",
   "matrix_planned": "已調研、尚未實作（{os}）",
   "plan_nft_title": "nftables 依應用重新導向",
   "plan_nft_desc": "把選中的應用放進獨立的控制群組（cgroup），只把它們的連線重新導向到 ProxyFilter，做法和 cproxy、sing-box 的 auto_redirect 一樣。不建立虛擬網路卡，也不注入。需要 root。",
@@ -123,5 +123,8 @@
   "plan_ne_title": "Network Extension 透明代理",
   "plan_ne_desc": "蘋果官方支援的依應用接管連線的方式，Mac 版 ProxyBridge 和 Proxifier 都用它。不注入。它必須做成系統延伸功能，用蘋果開發者憑證簽章，並且要你在系統設定裡允許一次。",
   "plan_pf_title": "pf 重新導向",
-  "plan_pf_desc": "macOS 內建的封包過濾器（pf）可以不建立虛擬網路卡，把指定流量轉給 ProxyFilter。它本身分不清是哪個應用，所以適合依位址或整機的規則。需要系統管理員權限。"
+  "plan_pf_desc": "macOS 內建的封包過濾器（pf）可以不建立虛擬網路卡，把指定流量轉給 ProxyFilter。它本身分不清是哪個應用，所以適合依位址或整機的規則。需要系統管理員權限。",
+  "sys_proxy_pac_title": "套用 PAC 到系統代理（自動腳本 · 退出自動還原）",
+  "sys_proxy_apply_pac": "套用到系統代理",
+  "sys_proxy_applied_badge": "已套用到系統代理"
 }

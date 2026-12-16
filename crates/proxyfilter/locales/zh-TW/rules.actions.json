@@ -5,5 +5,6 @@
   "confirm_delete": "確認刪除",
   "confirm_delete_rule": "確認刪除規則「{name}」？",
   "edit_rule": "編輯規則 {name}",
-  "deleted": "規則已刪除"
+  "deleted": "規則已刪除",
+  "delete_title": "刪除此規則？"
 }

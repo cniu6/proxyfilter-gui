@@ -26,5 +26,6 @@
   "chip_wildcard": "*",
   "listener_placeholder": "ループバックアドレス:ポート",
   "manual_pac": "手動 PAC",
-  "any_protocol": "任意"
+  "any_protocol": "任意",
+  "close": "閉じる"
 }

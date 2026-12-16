@@ -151,12 +151,8 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
                 )),
         );
 
-    let mut panel = card(cx)
+    card(cx)
         .gap_2()
         .child(first_line)
-        .child(filters::row(app, cx));
-    if let Some(strip) = actions::delete_confirm_strip(app, cx) {
-        panel = panel.child(strip);
-    }
-    panel
+        .child(filters::row(app, cx))
 }

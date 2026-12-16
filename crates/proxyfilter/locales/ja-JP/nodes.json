@@ -86,5 +86,11 @@
   "table_summary": "グループ {groups} · ノード {nodes}（オンライン {online}）· 今回の通信 {total}",
   "table_hint": "行をダブルクリックかペンで編集。手動グループは対象列でメンバーを切り替え",
   "page_summary": "合計: {total} 件 · {page} / {pages} ページ",
-  "col_traffic": "今回の通信"
+  "col_traffic": "今回の通信",
+  "discard_node_title": "未保存のノード変更を破棄しますか？",
+  "discard_group_title": "未保存のグループ変更を破棄しますか？",
+  "discard_warning": "閉じると保存していない編集内容が失われます。",
+  "delete_node_title": "このプロキシノードを削除しますか？",
+  "delete_group_title": "このプロキシグループを削除しますか？",
+  "confirm_delete_named": "「{name}」を削除しますか？この操作は元に戻せません。"
 }
