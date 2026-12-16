@@ -42,6 +42,7 @@ fn rule(id: &str, action: RuleAction) -> RoutingRule {
         action,
         anti_cheat_safe: false,
         via_nic: None,
+        nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
         notes: String::new(),

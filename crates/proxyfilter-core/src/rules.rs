@@ -12,7 +12,8 @@ mod policy;
 mod tests;
 
 use crate::model::{
-    EngineMode, ProxyGroup, ProxyNode, RoutingRule, RuleAction, RuleSource, TransportProtocol,
+    EngineMode, NicMissingPolicy, ProxyGroup, ProxyNode, RoutingRule, RuleAction, RuleSource,
+    TransportProtocol,
 };
 use anyhow::Result;
 use arc_swap::ArcSwap;
@@ -51,6 +52,8 @@ pub struct MatchOutcome {
     pub action: RuleAction,
     /// Egress override for a proxied hop. Direct actions carry their own interface instead.
     pub via_nic: Option<String>,
+    /// Fallback vs block policy when the selected egress NIC is unavailable.
+    pub nic_missing_policy: NicMissingPolicy,
     pub preferred_engine: Option<EngineMode>,
     pub eval_ns: u64,
 }
@@ -223,7 +226,9 @@ impl CompiledRuleSnapshot {
                 .default_policy
                 .priority
                 .is_some_and(|dp| winner.is_none_or(|rule| dp > rule.priority));
-        let (id, name, rule_source, stored, preferred_engine, via_nic) = if self.invalid {
+        let (id, name, rule_source, stored, preferred_engine, via_nic, nic_missing_policy) = if self
+            .invalid
+        {
             (
                 "invalid",
                 "规则配置无效，已阻断",
@@ -231,6 +236,7 @@ impl CompiledRuleSnapshot {
                 &self.default_action,
                 None,
                 None,
+                NicMissingPolicy::Block,
             )
         } else if default_outranks_winner {
             if count {
@@ -245,6 +251,7 @@ impl CompiledRuleSnapshot {
                 &self.default_action,
                 None,
                 None,
+                NicMissingPolicy::Block,
             )
         } else if let Some(rule) = winner {
             if count {
@@ -267,6 +274,7 @@ impl CompiledRuleSnapshot {
                 stored,
                 rule.preferred_engine,
                 rule.via_nic.as_deref(),
+                rule.nic_missing_policy,
             )
         } else if self.default_policy.enabled {
             if count {
@@ -281,6 +289,7 @@ impl CompiledRuleSnapshot {
                 &self.default_action,
                 None,
                 None,
+                NicMissingPolicy::Block,
             )
         } else {
             // Default rule is disabled and no user rule matched: safe direct passthrough.
@@ -291,6 +300,7 @@ impl CompiledRuleSnapshot {
                 &RuleAction::Direct,
                 None,
                 None,
+                NicMissingPolicy::Block,
             )
         };
         let resolved = policy::resolve_with_groups(
@@ -325,6 +335,7 @@ impl CompiledRuleSnapshot {
             rule_source,
             action,
             via_nic: nic,
+            nic_missing_policy,
             preferred_engine,
             eval_ns: start.elapsed().as_nanos() as u64,
         }

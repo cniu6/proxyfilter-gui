@@ -270,6 +270,20 @@ impl RuleAction {
     }
 }
 
+/// Policy when a rule's bound egress NIC (`DirectNic` or `via_nic`) is missing or offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum NicMissingPolicy {
+    /// Fail-closed: block the connection so traffic never leaks onto another NIC.
+    #[default]
+    Block,
+    /// Automatically fall back to the OS default egress (direct without NIC binding).
+    FallbackDirect,
+}
+
+fn is_default_nic_missing_policy(policy: &NicMissingPolicy) -> bool {
+    *policy == NicMissingPolicy::Block
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoutingRule {
     pub id: String,
@@ -294,6 +308,9 @@ pub struct RoutingRule {
     /// Egress adapter for the proxy hop selected by Proxy/AdaptiveGroup (including an adaptive direct fallback).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via_nic: Option<String>,
+    /// What happens when the bound NIC (`DirectNic` or `via_nic`) disappears or goes offline.
+    #[serde(default, skip_serializing_if = "is_default_nic_missing_policy")]
+    pub nic_missing_policy: NicMissingPolicy,
     /// Action for UDP/QUIC flows. TCP keeps using `action`. Only valid with `protocol == Any`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub udp_action: Option<RuleAction>,
@@ -327,6 +344,7 @@ impl Default for RoutingRule {
             action: RuleAction::Direct,
             anti_cheat_safe: false,
             via_nic: None,
+            nic_missing_policy: NicMissingPolicy::Block,
             udp_action: None,
             match_any_host: false,
             notes: String::new(),

@@ -134,6 +134,13 @@ Section "$(SEC_CORE)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${EXE_PATH}"
+!ifdef DRIVERS_DIR
+  SetOutPath "$INSTDIR\drivers\amd64"
+  File /nonfatal "${DRIVERS_DIR}\wintun.dll"
+  File /nonfatal "${DRIVERS_DIR}\WinDivert.dll"
+  File /nonfatal "${DRIVERS_DIR}\WinDivert64.sys"
+  SetOutPath "$INSTDIR"
+!endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -169,6 +176,11 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\drivers\amd64\wintun.dll"
+  Delete "$INSTDIR\drivers\amd64\WinDivert.dll"
+  Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
+  RMDir "$INSTDIR\drivers\amd64"
+  RMDir "$INSTDIR\drivers"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"

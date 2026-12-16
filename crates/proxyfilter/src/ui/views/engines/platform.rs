@@ -85,20 +85,33 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
     }
 }
 
-/// Researched or reserved alternatives for each system that are not active switches.
-pub(super) fn planned(os: HostOs) -> Vec<(&'static str, &'static str)> {
+/// Researched or intentionally omitted alternatives for each system that are not active switches.
+/// Returns `(title, description, status_badge)`.
+pub(super) fn planned(os: HostOs) -> Vec<(&'static str, &'static str, &'static str)> {
     match os {
         HostOs::Windows => vec![
-            (tr::callout_name(), tr::callout_detail()),
-            (tr::hook_name(), tr::hook_detail()),
+            (
+                tr::callout_name(),
+                tr::callout_detail(),
+                tr::covered_badge(),
+            ),
+            (tr::hook_name(), tr::hook_detail(), tr::not_adopted_badge()),
         ],
         HostOs::Linux => vec![
-            (tr::plan_nft_title(), tr::plan_nft_desc()),
-            (tr::plan_ebpf_title(), tr::plan_ebpf_desc()),
+            (
+                tr::plan_nft_title(),
+                tr::plan_nft_desc(),
+                tr::planned_badge(),
+            ),
+            (
+                tr::plan_ebpf_title(),
+                tr::plan_ebpf_desc(),
+                tr::planned_badge(),
+            ),
         ],
         HostOs::MacOs => vec![
-            (tr::plan_ne_title(), tr::plan_ne_desc()),
-            (tr::plan_pf_title(), tr::plan_pf_desc()),
+            (tr::plan_ne_title(), tr::plan_ne_desc(), tr::planned_badge()),
+            (tr::plan_pf_title(), tr::plan_pf_desc(), tr::planned_badge()),
         ],
         HostOs::Other => Vec::new(),
     }
@@ -145,8 +158,13 @@ mod tests {
         }
         assert_eq!(listed(HostOs::Other), [MixedInbound, SystemProxyPac]);
         assert!(recommended(Tun) && !recommended(MixedInbound));
-        // The recommended default never opens a port; the opt-in modes do.
-        assert!(!opens_port(Tun) && !opens_port(WinDivert) && !opens_port(WfpFirewall));
+        // The recommended default and zero-port DirectNIC never open a port; the opt-in modes do.
+        assert!(
+            !opens_port(Tun)
+                && !opens_port(WinDivert)
+                && !opens_port(WfpFirewall)
+                && !opens_port(DirectNic)
+        );
         assert!(opens_port(MixedInbound) && opens_port(SystemProxyPac));
     }
 
@@ -157,7 +175,9 @@ mod tests {
             for locale in [Locale::En, Locale::Zh] {
                 let rows = with_locale(locale, || planned(os));
                 assert_eq!(rows.len(), 2);
-                assert!(rows.iter().all(|(t, d)| !t.is_empty() && d.len() > 40));
+                assert!(rows
+                    .iter()
+                    .all(|(t, d, b)| !t.is_empty() && d.len() > 40 && !b.is_empty()));
             }
             let en = with_locale(Locale::En, || planned(os));
             let zh = with_locale(Locale::Zh, || planned(os));

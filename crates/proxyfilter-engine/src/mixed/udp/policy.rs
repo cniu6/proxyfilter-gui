@@ -240,6 +240,7 @@ impl Route {
                 rule_source: RuleSource::LoopGuard,
                 action: RuleAction::Direct,
                 via_nic: None,
+                nic_missing_policy: Default::default(),
                 preferred_engine: None,
                 eval_ns: 0,
             }

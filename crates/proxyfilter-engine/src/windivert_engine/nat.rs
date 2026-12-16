@@ -84,6 +84,7 @@ pub struct DivertedFlow {
     pub rule_name: String,
     pub action: RuleAction,
     pub via_nic: Option<String>,
+    pub nic_missing_policy: proxyfilter_core::NicMissingPolicy,
     pub created_at: Instant,
 }
 

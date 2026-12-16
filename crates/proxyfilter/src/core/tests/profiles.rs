@@ -42,6 +42,7 @@ fn proxied_rule(id: &str, node: &str) -> RoutingRule {
         action: RuleAction::Proxy(node.to_string()),
         anti_cheat_safe: false,
         via_nic: None,
+        nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
         notes: String::new(),

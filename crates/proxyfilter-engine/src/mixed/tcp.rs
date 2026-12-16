@@ -60,6 +60,7 @@ impl Session {
                 rule_source: RuleSource::LoopGuard,
                 action: RuleAction::Direct,
                 via_nic: None,
+                nic_missing_policy: Default::default(),
                 preferred_engine: None,
                 eval_ns: 0,
             }
@@ -143,6 +144,7 @@ impl Session {
             query: &query,
             action: &outcome.action,
             via_nic: outcome.via_nic.as_deref(),
+            nic_missing_policy: outcome.nic_missing_policy,
             rules: &self.rules,
             listener: self.listener,
             guard: &self.loop_guard,

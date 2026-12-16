@@ -103,6 +103,7 @@ enum Confirm {
     ClearLogs,
     Stop,
     Engine(views::engines::Review),
+    Elevate(crate::elevation::ElevationModal),
 }
 
 pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
@@ -110,12 +111,9 @@ pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
 }
 
 /// Modes that listen on the loopback address, so apps must be pointed at it.
-/// The default modes open no port and show no address.
+/// The default modes (including zero-port DirectNIC) open no port and show no address.
 pub(crate) fn opens_port(mode: EngineMode) -> bool {
-    matches!(
-        mode,
-        EngineMode::MixedInbound | EngineMode::SystemProxyPac | EngineMode::DirectNic
-    )
+    matches!(mode, EngineMode::MixedInbound | EngineMode::SystemProxyPac)
 }
 
 fn mode_label(mode: EngineMode) -> &'static str {
@@ -221,6 +219,8 @@ pub struct ProxyFilterApp {
     service_state: crate::service::ServiceState,
     service_pending: bool,
     elevated: bool,
+    drivers_downloading: bool,
+    elevation_epoch: u64,
     hidden_in_tray: bool,
     exiting: bool,
     custom_locale: Option<String>,
@@ -240,7 +240,12 @@ pub struct ProxyFilterApp {
 
 impl ProxyFilterApp {
     /// Build the persistent input entities on the window's foreground thread.
-    pub fn new(core: Arc<UnifiedCore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        core: Arc<UnifiedCore>,
+        auto_activate: Option<crate::elevation::ElevationTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         palette::apply(cx);
         crate::i18n::reload_external(Some(&core.data_dir));
         let ui_prefs = prefs::UiPrefs::load(&core.data_dir);
@@ -420,6 +425,8 @@ impl ProxyFilterApp {
             service_state: crate::service::query_status(),
             service_pending: false,
             elevated: crate::system::is_elevated(),
+            drivers_downloading: false,
+            elevation_epoch: 0,
             hidden_in_tray: false,
             exiting: false,
             custom_locale,
@@ -439,6 +446,9 @@ impl ProxyFilterApp {
         app.sync_tray_status();
         app.refresh_crash_logs(cx);
         app.warm_running_app_icons(cx);
+        if let Some(target) = auto_activate {
+            app.run_post_elevation_target(target, window, cx);
+        }
         app
     }
 

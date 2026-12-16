@@ -2,15 +2,16 @@
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
 #[cfg(windows)]
 use super::views::settings::ServiceOp;
-use super::{appearance, prefs::BackdropChoice, ProxyFilterApp};
-use crate::i18n::{settings as settings_tr, shell as shell_tr};
+use super::{appearance, prefs::BackdropChoice, Confirm, NavTab, ProxyFilterApp};
+use crate::elevation::{self, ElevationModal, ElevationPhase, ElevationTarget, UacLaunchOutcome};
+use crate::i18n::{engines as eng_tr, settings as settings_tr, shell as shell_tr};
 #[cfg(windows)]
 use crate::problem::Problem;
 #[cfg(windows)]
 use crate::service::ServiceError;
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
-use proxyfilter_engine::EngineStatus;
+use proxyfilter_engine::{probe_host, EngineStatus};
 use std::time::Duration;
 
 impl ProxyFilterApp {
@@ -229,6 +230,16 @@ impl ProxyFilterApp {
         if self.service_pending {
             return;
         }
+        if !self.elevated {
+            let tag = match op {
+                ServiceOp::Install => crate::elevation::ServiceActionTag::Install,
+                ServiceOp::Start => crate::elevation::ServiceActionTag::Start,
+                ServiceOp::Stop => crate::elevation::ServiceActionTag::Stop,
+                ServiceOp::Uninstall => crate::elevation::ServiceActionTag::Uninstall,
+            };
+            self.open_elevation_modal(crate::elevation::ElevationTarget::Service(tag), cx);
+            return;
+        }
         self.service_pending = true;
         let data_dir = self.core.data_dir.clone();
         let task = cx.background_executor().spawn(async move {
@@ -265,5 +276,272 @@ impl ProxyFilterApp {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Open the centered pre-UAC administrator elevation & secondary verification modal.
+    pub(in crate::ui) fn open_elevation_modal(
+        &mut self,
+        target: ElevationTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.elevation_epoch = self.elevation_epoch.wrapping_add(1);
+        self.gate.invalidate();
+        self.confirm = Some(Confirm::Elevate(ElevationModal::new(
+            target,
+            self.elevation_epoch,
+        )));
+        cx.notify();
+    }
+
+    /// Run Windows UAC (`runas`) -> wait for elevated child to verify its OS admin token ->
+    /// close standard-user window cleanly so the verified elevated window auto-activates `target`.
+    pub(in crate::ui) fn start_elevation_flow(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Confirm::Elevate(modal)) = &mut self.confirm else {
+            return;
+        };
+        if matches!(
+            modal.phase,
+            ElevationPhase::WaitingUac | ElevationPhase::Verifying | ElevationPhase::Verified
+        ) {
+            return;
+        }
+        let target = modal.target;
+        self.elevation_epoch = self.elevation_epoch.wrapping_add(1);
+        let gen = self.elevation_epoch;
+        modal.generation = gen;
+        modal.phase = ElevationPhase::WaitingUac;
+        let data_dir = self.core.data_dir.clone();
+        cx.notify();
+
+        let nonce = elevation::fresh_nonce();
+        if let Err(err) = elevation::init_verify_file(&data_dir, &nonce) {
+            if let Some(Confirm::Elevate(m)) = &mut self.confirm {
+                m.phase = ElevationPhase::Failed(err.to_string());
+            }
+            cx.notify();
+            return;
+        }
+
+        let launch_dir = data_dir.clone();
+        let launch_nonce = nonce.clone();
+        let launch_task = cx.background_executor().spawn(async move {
+            elevation::launch_elevated_uac(&launch_dir, &launch_nonce, target)
+        });
+
+        cx.spawn_in(window, async move |weak, cx| {
+            let outcome = launch_task.await;
+            let child = match outcome {
+                UacLaunchOutcome::Spawned(child) => child,
+                UacLaunchOutcome::Cancelled => {
+                    elevation::cleanup_verify_file(&data_dir, &nonce);
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Cancelled;
+                            }
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
+                UacLaunchOutcome::Failed(reason) => {
+                    elevation::cleanup_verify_file(&data_dir, &nonce);
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Failed(reason);
+                            }
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+
+            let _ = weak.update(cx, |app, cx| {
+                if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                    if m.generation == gen {
+                        m.phase = ElevationPhase::Verifying;
+                    }
+                }
+                cx.notify();
+            });
+
+            // Secondary verification: poll the elevated child's OS-token verification result.
+            let poll_dir = data_dir.clone();
+            let poll_nonce = nonce.clone();
+            let verify_result = cx
+                .background_executor()
+                .spawn(async move {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(12);
+                    loop {
+                        if let Some(is_admin) =
+                            elevation::read_verified_result(&poll_dir, &poll_nonce)
+                        {
+                            return if is_admin {
+                                Ok(())
+                            } else {
+                                Err(eng_tr::elevate_err_no_token as fn() -> &'static str)
+                            };
+                        }
+                        if child.has_exited() {
+                            return Err(eng_tr::elevate_err_exited as fn() -> &'static str);
+                        }
+                        if std::time::Instant::now() >= deadline {
+                            return Err(eng_tr::elevate_err_timeout as fn() -> &'static str);
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                })
+                .await;
+
+            match verify_result {
+                Ok(()) => {
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Verified;
+                            }
+                        }
+                        cx.notify();
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(450))
+                        .await;
+                    let _ = weak.update(cx, |app, cx| {
+                        app.confirm = None;
+                        app.exiting = true;
+                        cx.quit();
+                    });
+                }
+                Err(reason_fn) => {
+                    elevation::cleanup_verify_file(&data_dir, &nonce);
+                    let _ = weak.update(cx, |app, cx| {
+                        if let Some(Confirm::Elevate(m)) = &mut app.confirm {
+                            if m.generation == gen {
+                                m.phase = ElevationPhase::Failed(reason_fn().to_owned());
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Download and SHA-256-verify official Wintun + WinDivert into `<data_dir>/drivers/<arch>/`.
+    pub(in crate::ui) fn download_drivers_now(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drivers_downloading {
+            return;
+        }
+        self.drivers_downloading = true;
+        self.message(eng_tr::drivers_downloading());
+        let data_dir = self.core.data_dir.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { elevation::download_verified_drivers(&data_dir) });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                app.drivers_downloading = false;
+                app.host_env = probe_host(Some(&app.core.data_dir));
+                app.elevated = app.host_env.is_elevated;
+                match result {
+                    Ok(()) => app.message(eng_tr::drivers_download_ok()),
+                    Err(err) => app.error(eng_tr::drivers_download_fail(err.to_string())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Executed once on startup when launched via verified UAC elevation handoff.
+    pub(in crate::ui) fn run_post_elevation_target(
+        &mut self,
+        target: ElevationTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.host_env = probe_host(Some(&self.core.data_dir));
+        self.elevated = self.host_env.is_elevated;
+        if !self.elevated {
+            return;
+        }
+        match target {
+            ElevationTarget::ElevateOnly => {
+                self.active_tab = NavTab::Engines;
+                self.message(eng_tr::elevate_auto_activated(target.display_name()));
+                cx.notify();
+            }
+            ElevationTarget::Service(tag) => {
+                self.active_tab = NavTab::Settings;
+                #[cfg(windows)]
+                {
+                    let op = match tag {
+                        elevation::ServiceActionTag::Install => ServiceOp::Install,
+                        elevation::ServiceActionTag::Start => ServiceOp::Start,
+                        elevation::ServiceActionTag::Stop => ServiceOp::Stop,
+                        elevation::ServiceActionTag::Uninstall => ServiceOp::Uninstall,
+                    };
+                    self.service_action(op, window, cx);
+                }
+                #[cfg(not(windows))]
+                let _ = tag;
+            }
+            ElevationTarget::Engine(mode) => {
+                self.active_tab = NavTab::Engines;
+                let core = std::sync::Arc::clone(&self.core);
+                let label = target.display_name();
+                let task = cx.background_executor().spawn(async move {
+                    core.switch_engine(mode)?;
+                    if core.engine_status() != EngineStatus::Running {
+                        core.start_engine()?;
+                    }
+                    Ok::<(), anyhow::Error>(())
+                });
+                cx.spawn_in(window, async move |weak, cx| {
+                    let result = task.await;
+                    let _ = weak.update(cx, |app, cx| {
+                        app.host_env = probe_host(Some(&app.core.data_dir));
+                        match result {
+                            Ok(()) => app.message(eng_tr::elevate_auto_activated(label)),
+                            Err(err) => app.problem(&err),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            ElevationTarget::StartActiveEngine => {
+                self.active_tab = NavTab::Engines;
+                let core = std::sync::Arc::clone(&self.core);
+                let label = target.display_name();
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { core.start_engine() });
+                cx.spawn_in(window, async move |weak, cx| {
+                    let result = task.await;
+                    let _ = weak.update(cx, |app, cx| {
+                        match result {
+                            Ok(()) => app.message(eng_tr::elevate_auto_activated(label)),
+                            Err(err) => app.problem(&err),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
     }
 }

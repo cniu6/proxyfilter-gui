@@ -3,11 +3,11 @@
 use super::device::OutboundGuard;
 use super::stack::build_udp_packet;
 use crate::mixed::{socks, udp::wire};
-use crate::nic::{bind_tcp_interface, bind_udp_interface};
+use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
-use proxyfilter_core::{ProxyNode, ProxyProtocol, RuleAction, TransportProtocol};
+use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,6 +23,7 @@ pub(super) struct UpstreamTarget {
     pub action: RuleAction,
     pub node: Option<ProxyNode>,
     pub nic: Option<String>,
+    pub nic_missing_policy: NicMissingPolicy,
     pub guard: OutboundGuard,
     pub flow: FlowGuard,
 }
@@ -106,14 +107,22 @@ pub(super) async fn run_tcp(
 async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
     match &req.action {
         RuleAction::Direct | RuleAction::DirectNic(_) => {
-            dial_raw(&req.ctx, dst, req.nic.as_deref(), req.guard).await
+            dial_raw(
+                &req.ctx,
+                dst,
+                req.nic.as_deref(),
+                req.nic_missing_policy,
+                req.guard,
+            )
+            .await
         }
         RuleAction::Proxy(_) => {
             let proxy = req.node.as_ref().context("缺少代理节点")?;
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
-            let mut stream = dial_raw(&req.ctx, hop, nic, req.guard).await?;
+            let mut stream =
+                dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
             match proxy.protocol {
                 ProxyProtocol::Http => http_connect(stream, dst).await,
                 ProxyProtocol::Socks5 => {
@@ -168,6 +177,7 @@ async fn dial_raw(
     ctx: &EngineContext,
     target: SocketAddr,
     nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
     guard: OutboundGuard,
 ) -> Result<TcpStream> {
     let target = canonical(target);
@@ -176,10 +186,12 @@ async fn dial_raw(
     } else {
         TcpSocket::new_v6()?
     };
-    if let Some(id) = nic {
-        bind_tcp_interface(&sock, target, id).await?;
-    }
-    if should_apply_guard(guard, nic.is_some()) {
+    let bound_to_nic = if let Some(id) = nic {
+        bind_tcp_interface_or_fallback(&sock, target, id, nic_missing_policy).await?
+    } else {
+        false
+    };
+    if should_apply_guard(guard, bound_to_nic) {
         guard.protect(&sock, target).context("TUN 出站防回环失败")?;
     }
     let stream = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(target)).await??;
@@ -196,13 +208,14 @@ async fn bind_udp(
     target: SocketAddr,
     fallback: IpAddr,
     nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
     guard: OutboundGuard,
 ) -> Result<UdpSocket> {
-    let sock = match nic {
-        Some(id) => bind_udp_interface(target, id).await?,
-        None => UdpSocket::bind((fallback, 0)).await?,
+    let (sock, bound_to_nic) = match nic {
+        Some(id) => bind_udp_interface_or_fallback(target, id, nic_missing_policy).await?,
+        None => (UdpSocket::bind((fallback, 0)).await?, false),
     };
-    if should_apply_guard(guard, nic.is_some()) {
+    if should_apply_guard(guard, bound_to_nic) {
         guard.protect(&sock, target).context("TUN UDP 防回环失败")?;
     }
     Ok(sock)
@@ -227,7 +240,14 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             } else {
                 Ipv6Addr::UNSPECIFIED.into()
             };
-            let sock = bind_udp(dst, any, req.nic.as_deref(), req.guard).await?;
+            let sock = bind_udp(
+                dst,
+                any,
+                req.nic.as_deref(),
+                req.nic_missing_policy,
+                req.guard,
+            )
+            .await?;
             sock.connect(dst).await?;
             (sock, None, dst)
         }
@@ -240,8 +260,15 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
-            let mut ctl = dial_raw(&req.ctx, hop, nic, req.guard).await?;
-            let sock = bind_udp(hop, ctl.local_addr()?.ip().to_canonical(), nic, req.guard).await?;
+            let mut ctl = dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
+            let sock = bind_udp(
+                hop,
+                ctl.local_addr()?.ip().to_canonical(),
+                nic,
+                req.nic_missing_policy,
+                req.guard,
+            )
+            .await?;
             let local = canonical(sock.local_addr()?);
             let local_ip = local.ip().to_string();
             let assoc = socks::upstream(&mut ctl, 3, &local_ip, local.port());

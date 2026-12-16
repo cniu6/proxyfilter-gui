@@ -11,7 +11,7 @@ use crate::ui::{
 use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::NetworkInterfaceInfo;
+use proxyfilter_core::{NetworkInterfaceInfo, NicMissingPolicy};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NicPick {
@@ -170,7 +170,36 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<Proxy
                         )
                     })
                     .collect::<Vec<_>>(),
-            );
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .child(hint(tr::nic_missing_label(), cx))
+                    .child(segmented(
+                        "rule-nic-missing-policy",
+                        &[
+                            (NicMissingPolicy::FallbackDirect, tr::nic_missing_fallback()),
+                            (NicMissingPolicy::Block, tr::nic_missing_block()),
+                        ],
+                        draft.nic_missing_policy,
+                        |this, policy, _, _| {
+                            if let Some(draft) = this.rule.as_mut() {
+                                draft.nic_missing_policy = policy;
+                                draft.touch_action();
+                            }
+                        },
+                        cx,
+                    )),
+            )
+            .child(hint(
+                match draft.nic_missing_policy {
+                    NicMissingPolicy::FallbackDirect => tr::nic_fallback_hint(),
+                    NicMissingPolicy::Block => tr::nic_fail_hint(),
+                },
+                cx,
+            ));
     }
-    body.child(hint(tr::nic_fail_hint(), cx))
+    body
 }

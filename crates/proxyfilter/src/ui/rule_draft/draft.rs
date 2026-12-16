@@ -6,7 +6,7 @@ use crate::i18n::rule_editor as tr;
 use crate::ui::fields::Field;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
-use proxyfilter_core::{Place, RoutingRule, RuleAction, TransportProtocol};
+use proxyfilter_core::{NicMissingPolicy, Place, RoutingRule, RuleAction, TransportProtocol};
 
 /// Where a new or cloned rule lands in the evaluation order. Editing an
 /// existing rule always keeps its position and never consults this.
@@ -130,6 +130,7 @@ pub struct RuleDraft {
     pub udp: Option<ActionDraft>,
     pub nic_any: bool,
     pub nic_id: Option<String>,
+    pub nic_missing_policy: NicMissingPolicy,
     /// Saved rule had both host lists with legacy AND semantics.
     pub legacy_and_pending: bool,
     /// User clicked 【改为任一匹配】 on such a rule.
@@ -235,6 +236,7 @@ impl RuleDraft {
             udp: self.udp.as_ref().map(|form| form.spec(cx)),
             nic_any: self.nic_any,
             nic_id: self.nic_id.clone(),
+            nic_missing_policy: self.nic_missing_policy,
             legacy_and_accepted: self.legacy_and_accepted,
         }
     }

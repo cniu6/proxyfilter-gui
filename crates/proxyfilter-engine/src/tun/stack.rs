@@ -535,6 +535,7 @@ impl TunStack {
                 action: outcome.action,
                 node,
                 nic,
+                nic_missing_policy: outcome.nic_missing_policy,
                 guard: self.guard,
                 flow,
             };
@@ -799,6 +800,7 @@ impl TunStack {
             action: outcome.action,
             node,
             nic,
+            nic_missing_policy: outcome.nic_missing_policy,
             guard: self.guard,
             flow,
         };
@@ -867,6 +869,7 @@ fn evaluate_flow(
             rule_source: RuleSource::LoopGuard,
             action: RuleAction::Direct,
             via_nic: None,
+            nic_missing_policy: Default::default(),
             preferred_engine: None,
             eval_ns: 0,
         };
@@ -1928,6 +1931,7 @@ mod tests {
             action: RuleAction::Direct,
             node: None,
             nic: None,
+            nic_missing_policy: Default::default(),
             guard: OutboundGuard::None,
             flow,
         };
