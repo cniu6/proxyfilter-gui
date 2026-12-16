@@ -10,11 +10,21 @@ async fn missing_adapter_never_returns_a_socket() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 #[test]
 fn unavailable_is_distinct_from_success() {
     assert!(try_list_system_interfaces().is_err());
     assert!(list_system_interfaces().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_lists_real_adapters_including_loopback() {
+    let adapters = try_list_system_interfaces().unwrap();
+    assert!(adapters
+        .iter()
+        .any(|adapter| adapter.ipv4.iter().any(|ip| ip == "127.0.0.1")));
+    assert_eq!(list_system_interfaces().len(), adapters.len());
 }
 
 #[cfg(windows)]

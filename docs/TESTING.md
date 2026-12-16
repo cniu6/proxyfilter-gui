@@ -127,6 +127,8 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 - 单元测试 `our_buttons_follow_who_draws_the_frame` 覆盖按钮显示规则。
 - 未覆盖：GNOME / KDE 的 Wayland 会话、右键窗口菜单，以及 Windows 实机回归（Windows 路径代码未改）。
 
+**合入 L1–L8 引擎提交后的 Linux 修复。** 新引擎代码在 Linux / macOS 上编译不过：`wfp.rs` 非 Windows 分支用了 `bail!` 却只导入了 `ensure`。已按平台拆开导入，`windivert_engine.rs` 和 `wfp.rs` 里只在 Windows 用到的导入一并加上 `cfg(windows)`。`nic::tests::unavailable_is_distinct_from_success` 断言非 Windows 无法列网卡，而 `unix_nic` 已能列出，改为只在非 Windows 非 Unix 平台运行，另加 Unix 用例确认能列出带 `127.0.0.1` 的回环网卡。修完后默认工作区（应用 281、核心 100、引擎 57/21/9/4）、`--no-default-features`（应用 73，其余同上）与引擎全特性均通过；新引擎页在 Linux 自绘边框下深浅各截一张，未点系统代理开关。
+
 ## 手动运行 GitHub Actions
 
 [工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。

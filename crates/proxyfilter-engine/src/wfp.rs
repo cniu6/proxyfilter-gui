@@ -7,9 +7,15 @@ mod windows_wfp;
 
 use crate::os_compat::{assess_engine, probe_host};
 use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
-use anyhow::{ensure, Result};
+#[cfg(not(windows))]
+use anyhow::bail;
+#[cfg(windows)]
+use anyhow::ensure;
+use anyhow::Result;
 use parking_lot::Mutex;
-use proxyfilter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
+use proxyfilter_core::{EngineMode, ImplementationStage};
+#[cfg(windows)]
+use proxyfilter_core::{MemLogCategory, MemLogLevel};
 use std::sync::Arc;
 
 #[cfg(windows)]
