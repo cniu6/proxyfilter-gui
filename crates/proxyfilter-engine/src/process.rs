@@ -87,7 +87,11 @@ pub fn lookup_tcp_peer(peer: SocketAddr, listener: SocketAddr) -> Option<Running
     {
         linux_procfs::tcp_owner(std::path::Path::new("/proc"), peer, listener)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_libproc::tcp_owner(peer, listener)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         None
     }
