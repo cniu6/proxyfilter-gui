@@ -103,7 +103,7 @@ impl ProxyFilterApp {
                         } else {
                             assets::MARK_DAY_PNG_PATH
                         })
-                        .size(px(if self.compact { 20. } else { 28. }))
+                        .size(px(if self.compact { 16. } else { 20. }))
                         .object_fit(ObjectFit::Contain)
                         .flex_shrink_0(),
                     )
@@ -111,7 +111,7 @@ impl ProxyFilterApp {
                         // The wordmark never truncates: compact width shrinks
                         // the logo and type a step instead of clipping it.
                         div()
-                            .text_size(px(if self.compact { 12. } else { 16. }))
+                            .text_size(px(if self.compact { 12. } else { 13. }))
                             .font_semibold()
                             .text_color(theme.foreground)
                             .truncate()
