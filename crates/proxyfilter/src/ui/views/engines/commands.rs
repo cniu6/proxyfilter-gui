@@ -158,7 +158,6 @@ fn run(
     }
     let mode = match action {
         Action::Mixed => proxyfilter_core::EngineMode::MixedInbound,
-        Action::Pac => proxyfilter_core::EngineMode::SystemProxyPac,
         Action::Switch(target) => target,
         Action::Start | Action::Stop => {
             ensure!(

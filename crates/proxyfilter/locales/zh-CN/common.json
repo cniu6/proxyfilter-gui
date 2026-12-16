@@ -25,7 +25,6 @@
   "chip_range": "围",
   "chip_wildcard": "配",
   "listener_placeholder": "回环地址:端口",
-  "manual_pac": "手动 PAC",
   "any_protocol": "任意",
   "close": "关闭"
 }

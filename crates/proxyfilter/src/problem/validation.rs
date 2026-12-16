@@ -52,8 +52,6 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::AnyHostFields => Problem::new(tr::any_host_fields, "PF3074"),
         Issue::ExtendedExport => Problem::new(tr::extended_export, "PF6070"),
         Issue::Network => Problem::new(tr::network, "PF3048"),
-        Issue::PacAddress => Problem::new(tr::pac_address, "PF3050"),
-        Issue::PacLoopback => Problem::new(tr::pac_loopback, "PF3051"),
         Issue::TomlExport => Problem::new(tr::toml_export, "PF6001"),
         Issue::JsonExport => Problem::new(tr::json_export, "PF6002"),
         Issue::ProfileSize => Problem::new(tr::profile_size, "PF6003"),

@@ -147,13 +147,7 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
         EngineMode::MixedInbound => EngineReadiness {
             mode,
             level: ReadinessLevel::Ready,
-            reason: "Loopback HTTP/SOCKS5 mixed listener ready".to_owned(),
-            search_hint: None,
-        },
-        EngineMode::SystemProxyPac => EngineReadiness {
-            mode,
-            level: ReadinessLevel::Ready,
-            reason: "Local PAC server and OS system proxy helper ready".to_owned(),
+            reason: "Loopback HTTP/SOCKS5 mixed listener and OS system proxy ready".to_owned(),
             search_hint: None,
         },
         EngineMode::DirectNic => {

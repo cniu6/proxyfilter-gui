@@ -57,7 +57,7 @@ fn missing_even_mixed_and_mismatched_factories_never_fallback() {
 #[test]
 fn reserved_modes_neither_claim_support_nor_hold_context() {
     let registry = EngineRegistry::with_defaults();
-    assert_eq!(registry.descriptors().len(), 8);
+    assert_eq!(registry.descriptors().len(), 7);
     for mode in [EngineMode::WfpCalloutRedirect, EngineMode::WinsockHook] {
         assert_inert(mode, registry.try_create(mode).unwrap());
     }
@@ -96,9 +96,9 @@ fn reserved_modes_neither_claim_support_nor_hold_context() {
 fn switches_across_modes_require_explicit_support() {
     let engine = EngineRegistry::empty().create(EngineMode::MixedInbound);
     assert!(engine.can_switch_in_place(EngineMode::MixedInbound));
-    assert!(!engine.can_switch_in_place(EngineMode::SystemProxyPac));
+    assert!(!engine.can_switch_in_place(EngineMode::Tun));
     assert!(engine
-        .replace_mode_context(EngineMode::SystemProxyPac, context())
+        .replace_mode_context(EngineMode::Tun, context())
         .is_err());
     assert_eq!(engine.mode(), EngineMode::MixedInbound);
     assert_eq!(engine.status(), EngineStatus::Stopped);

@@ -2,7 +2,7 @@
 //!
 //! A profile carries only the routing subset of a configuration: proxy nodes,
 //! ordered rules and the default action. Local settings (listener address,
-//! engine, protection, PAC, ... ) never travel with it. Files are written
+//! engine, protection, ... ) never travel with it. Files are written
 //! atomically with a single-generation `.bak`, and every decode path rejects
 //! unknown fields and newer versions rather than guessing.
 

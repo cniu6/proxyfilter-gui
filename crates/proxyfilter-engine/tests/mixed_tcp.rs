@@ -5,7 +5,7 @@ use proxyfilter_core::{
     AdvancedProtectionConfig, ConnectionState, DnsAndLeakConfig, ProxyNode, ProxyProtocol,
     RuleAction, RuleEngine, TelemetryStore,
 };
-use proxyfilter_engine::mixed::{serve_listener, MixedInboundEngine, SystemProxyPacEngine};
+use proxyfilter_engine::mixed::{serve_listener, MixedInboundEngine};
 use proxyfilter_engine::{EngineContext, EngineStatus, LoopGuard, TrafficEngine};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,8 +15,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
-#[path = "mixed_tcp/manual_pac.rs"]
-mod manual_pac;
 #[path = "mixed_tcp/plain_http.rs"]
 mod plain_http;
 #[path = "mixed_tcp/policy.rs"]
@@ -209,6 +207,6 @@ fn lifecycle_reserves_loopback_and_reports_bind_failure_even_without_a_runtime()
         assert!(MixedInboundEngine::new()
             .prepare(Arc::clone(&invalid))
             .is_err());
-        assert!(SystemProxyPacEngine::new().start(invalid).is_err());
+        assert!(MixedInboundEngine::new().start(invalid).is_err());
     }
 }

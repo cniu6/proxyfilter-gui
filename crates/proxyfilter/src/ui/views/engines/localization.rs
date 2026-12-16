@@ -22,27 +22,12 @@ fn pending_action_and_consent_are_translated_at_display_time() {
     for warning in [en, zh] {
         assert!(warning.contains("[::1]:42345"));
     }
-    for action in [
-        Action::Start,
-        Action::Stop,
-        Action::Pac,
-        Action::Mixed,
-        action,
-    ] {
+    for action in [Action::Start, Action::Stop, Action::Mixed, action] {
         let en = with_locale(Locale::En, || action.success());
         let zh = with_locale(Locale::Zh, || action.success());
         assert_ne!(en, zh);
         assert!(en.is_ascii());
     }
-    with_locale(Locale::En, || {
-        assert!(Action::Pac
-            .success()
-            .contains("when the listener is running"));
-        assert!(Action::Pac
-            .warning()
-            .unwrap()
-            .contains("System proxy settings stay unchanged"));
-    });
 }
 
 #[test]

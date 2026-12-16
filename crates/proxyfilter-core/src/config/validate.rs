@@ -1,7 +1,6 @@
 use super::{AppConfig, CURRENT_SCHEMA_VERSION};
 use crate::issue::{Issue, Position};
 use crate::rules::validate_routing;
-use crate::EngineMode;
 use anyhow::{ensure, Context, Result};
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -30,16 +29,10 @@ fn valid_host(value: &str) -> bool {
 impl AppConfig {
     /// Summarize structure without exposing endpoint details, paths, or credentials.
     pub fn profile_summary(&self) -> String {
-        let pac_notice = match (self.active_engine, self.manual_pac_enabled) {
-            (EngineMode::SystemProxyPac, true) => " · 将开放本机 PAC 地址（不改系统代理）",
-            (EngineMode::SystemProxyPac, false) => " · 尚未确认，不会启动 PAC",
-            _ => "",
-        };
         format!(
-            "配置 v{} · {}{} · {} 个节点 · {} 个代理组 · {} 条规则（启用 {}） · {} 项网卡绑定",
+            "配置 v{} · {} · {} 个节点 · {} 个代理组 · {} 条规则（启用 {}） · {} 项网卡绑定",
             self.schema_version,
             self.active_engine.short_name(),
-            pac_notice,
             self.proxies.len(),
             self.proxy_groups.len(),
             self.rules.len(),

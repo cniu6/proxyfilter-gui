@@ -174,15 +174,11 @@ impl UnifiedCore {
         }
         // Keep the directory lock until startup errors have reached the writer.
         let load = || -> Result<_> {
-            let (mut cfg, config_warning) = persistence
+            let (cfg, config_warning) = persistence
                 .load_config_with_warning()
                 .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
             cfg.validate()
                 .map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
-            // A backup might predate a user revoking PAC. Preserve it on disk, but
-            // require explicit confirmation before opening the URL on recovery.
-            cfg.manual_pac_enabled &= config_warning.is_none()
-                && cfg.active_engine == proxyfilter_core::EngineMode::SystemProxyPac;
             let (ledger, usage_warning) = if opts.session_only {
                 (None, None)
             } else {

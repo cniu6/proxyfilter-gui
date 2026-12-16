@@ -1,24 +1,20 @@
-//! Listener settings, confirmation prompts and manual PAC instructions.
+//! Listener settings, confirmation prompts and engine guidance.
 
 crate::i18n::catalog! {
     namespace = "engines";
     use_mixed;
-    enable_pac;
     stop;
     start;
     listener(mode, address);
-    needs_consent;
     manual_setup;
     endpoint;
     discard;
     confirm_action;
     stop_warning;
-    pac_warning;
     rebind_warning(address);
     started;
     stopped;
     switched;
-    pac_granted;
     saved;
     restored;
     cancelled;
@@ -33,7 +29,6 @@ crate::i18n::catalog! {
     invalid_action;
     unavailable;
     mixed_name;
-    pac_name;
     divert_name;
     tun_name;
     callout_name;
@@ -42,22 +37,12 @@ crate::i18n::catalog! {
     hook_name;
     local_detail;
     attribution;
-    pac_detail;
     divert_detail;
     tun_detail;
     callout_detail;
     firewall_detail;
     nic_detail;
     hook_detail;
-    pac_stale;
-    copied_script;
-    copied_url;
-    url_usage;
-    copy_url;
-    url_unavailable;
-    check_address;
-    script_usage;
-    copy_script;
     auto_start_title;
     auto_start_summary;
     matrix_title(os);
@@ -81,7 +66,6 @@ crate::i18n::catalog! {
     exit_refused;
     exit_timeout;
     exit_bad_reply;
-    base_layer;
     reserved_layer;
     layers_title;
     switch_engine;
@@ -118,7 +102,6 @@ crate::i18n::catalog! {
     nic_use;
     hook_use;
     mixed_use;
-    pac_use;
     plan_nft_title;
     plan_nft_desc;
     plan_ebpf_title;
@@ -127,8 +110,6 @@ crate::i18n::catalog! {
     plan_ne_desc;
     plan_pf_title;
     plan_pf_desc;
-    sys_proxy_pac_title;
-    sys_proxy_apply_pac;
     sys_proxy_applied_badge;
     covered_badge;
     not_adopted_badge;

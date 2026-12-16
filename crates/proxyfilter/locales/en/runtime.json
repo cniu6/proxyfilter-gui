@@ -20,8 +20,6 @@
   "cleanup": "Cannot release the pending listener. Check the port before retrying.",
   "start": "Cannot start the listener. Check the address and whether the port is in use.",
   "stop": "Cannot stop the listener completely. Check its status and retry.",
-  "no_pac": "Manual PAC is not confirmed. Enable it here or set manual_pac_enabled = true in the profile.",
-  "pac_invalid": "Manual PAC requires a valid loopback address and port.",
   "unsupported": "This engine is not implemented and cannot be enabled.",
   "ledger_write": "Cannot save usage totals. Check write access and try again.",
   "ledger_job": "The usage writer stopped unexpectedly.",

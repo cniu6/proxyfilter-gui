@@ -23,8 +23,6 @@ crate::i18n::catalog! {
     cleanup;
     start;
     stop;
-    no_pac;
-    pac_invalid;
     unsupported;
     ledger_write;
     ledger_job;

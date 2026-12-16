@@ -11,7 +11,6 @@ use proxyfilter_engine::EngineStatus;
 pub(super) struct View {
     pub frame: Frame,
     pub mode: EngineMode,
-    pub granted: bool,
     pub status: EngineStatus,
 }
 
@@ -20,7 +19,6 @@ pub(super) enum Action {
     Start,
     Stop,
     Mixed,
-    Pac,
     Switch(EngineMode),
     Rebind(Edit),
 }
@@ -32,14 +30,7 @@ pub(in crate::ui) struct Review {
 }
 
 impl View {
-    pub(super) fn needs_consent(self) -> bool {
-        self.mode == EngineMode::SystemProxyPac && !self.granted
-    }
-
     pub(super) fn control(self) -> Option<Action> {
-        if self.needs_consent() {
-            return None;
-        }
         match self.status {
             EngineStatus::Running => Some(Action::Stop),
             EngineStatus::Stopped | EngineStatus::Degraded => Some(Action::Start),
@@ -68,7 +59,6 @@ impl Action {
         matches!(
             self,
             Self::Stop
-                | Self::Pac
                 | Self::Rebind(_)
                 | Self::Switch(EngineMode::Tun | EngineMode::WfpFirewall | EngineMode::WinDivert)
         )
@@ -77,7 +67,6 @@ impl Action {
     pub(super) fn warning(&self) -> Option<String> {
         match self {
             Self::Stop => Some(tr::stop_warning().into()),
-            Self::Pac => Some(tr::pac_warning().into()),
             Self::Rebind(edit) => Some(tr::rebind_warning(edit.raw.trim())),
             Self::Switch(EngineMode::Tun | EngineMode::WfpFirewall | EngineMode::WinDivert) => {
                 Some(tr::switch_elevated_warning().into())
@@ -91,7 +80,6 @@ impl Action {
             Self::Start => tr::started(),
             Self::Stop => tr::stopped(),
             Self::Mixed => tr::switched(),
-            Self::Pac => tr::pac_granted(),
             Self::Switch(_) => tr::switched_engine(),
             Self::Rebind(_) => tr::saved(),
         }
@@ -106,7 +94,6 @@ impl Action {
             Self::Start => AppCommand::Start,
             Self::Stop => AppCommand::Stop,
             Self::Mixed => AppCommand::Switch(EngineMode::MixedInbound),
-            Self::Pac => AppCommand::Switch(EngineMode::SystemProxyPac),
             Self::Switch(mode) => AppCommand::Switch(*mode),
             Self::Rebind(edit) => {
                 let (current, mut cfg) = snapshot();
@@ -131,70 +118,54 @@ mod tests {
             frame: Gate::default().frame(3),
             status: EngineStatus::Running,
             mode: EngineMode::MixedInbound,
-            granted: false,
         }
     }
 
     #[test]
-    fn stop_and_pac_confirmations_expire_before_a_same_version_replay() {
+    fn stop_confirmation_expires_before_a_same_version_replay() {
         let source = view();
         assert!(matches!(source.control(), Some(Action::Stop)));
         let mut gate = Gate::default();
         gate.invalidate();
-        for action in [Action::Stop, Action::Pac] {
-            let check = Review { source, action };
-            assert!(check.action.requires_confirmation() && check.action.warning().is_some());
-            assert!(check.matches(source, None));
-            assert!(!check.matches(
-                View {
-                    frame: gate.frame(3),
-                    ..source
-                },
-                None
-            ));
-            assert!(!check.matches(
-                View {
-                    status: EngineStatus::Stopped,
-                    ..source
-                },
-                None
-            ));
-            assert!(!check.matches(
-                View {
-                    frame: Gate::default().frame(4),
-                    ..source
-                },
-                None
-            ));
-        }
+        let check = Review {
+            source,
+            action: Action::Stop,
+        };
+        assert!(check.action.requires_confirmation() && check.action.warning().is_some());
+        assert!(check.matches(source, None));
+        assert!(!check.matches(
+            View {
+                frame: gate.frame(3),
+                ..source
+            },
+            None
+        ));
+        assert!(!check.matches(
+            View {
+                status: EngineStatus::Stopped,
+                ..source
+            },
+            None
+        ));
+        assert!(!check.matches(
+            View {
+                frame: Gate::default().frame(4),
+                ..source
+            },
+            None
+        ));
     }
 
     #[test]
-    fn stopping_and_then_authorizing_pac_is_not_a_request_to_start() {
+    fn control_reflects_engine_status_and_switch_commands() {
         let stopped = View {
             status: EngineStatus::Stopped,
             ..view()
         };
-        let consent = View {
-            mode: EngineMode::SystemProxyPac,
-            ..stopped
-        };
-        assert!(consent.control().is_none());
-        assert!(matches!(
-            Action::Pac.command(3, || panic!()).unwrap(),
-            AppCommand::Switch(EngineMode::SystemProxyPac)
-        ));
-        crate::i18n::with_locale(crate::i18n::Locale::Zh, || {
-            assert!(Action::Pac.success().contains("监听运行时"));
-        });
-        let authorized = View {
-            granted: true,
-            ..consent
-        };
-        assert!(matches!(authorized.control(), Some(Action::Start)));
+        assert!(matches!(stopped.control(), Some(Action::Start)));
         assert!(View {
             status: EngineStatus::StubReady,
-            ..authorized
+            ..stopped
         }
         .control()
         .is_none());

@@ -45,7 +45,7 @@
 - **代理节点与代理组**：支持无认证 `SOCKS5` 与 `HTTP CONNECT` 上游节点（含 IPv4 / IPv6），支持代理组（手动选择、故障转移、负载均衡）与 TCP 连通探测。
 
 ### 转发、防环与诊断
-- **并发 Mixed 端口与本机 PAC**：支持 `HTTP CONNECT`、`SOCKS5 TCP` 及 `SOCKS5 UDP ASSOCIATE`（按规则对 UDP 分流或单独控制），可与本机 `/proxy.pac` 地址并发开启。
+- **Mixed 端口与一键系统代理**：支持 `HTTP CONNECT`、`SOCKS5 TCP` 及 `SOCKS5 UDP ASSOCIATE`（按规则对 UDP 分流或单独控制），并可像 Clash 一样一键直连写入 OS 系统代理（停止或退出自动还原）。
 - **代理防环与 DNS 保护**：内置自循环与主流代理核心（Clash / FlClash / Mihomo / v2rayN / sing-box / Xray 及其内置 DNS）识别绕过机制，防止回环死循环。
 - **可视化总览与纯内存日志**：首页按 TCP / UDP 分别统计活跃连接并展示会话内累计流量与分流路径；设置页提供 **10 MiB 纯内存实时日志流**（满额自动清空、永不落盘，支持分类过滤与关键词搜索）及「关于」页一键复制脱敏诊断信息。
 
@@ -57,8 +57,7 @@ ProxyFilterGUI 在「代理分流引擎」页清晰划分上层应用代理到�
 
 | 层级 | 引擎模式 | 当前状态 | 适用场景与系统兼容边界 |
 | :--- | :--- | :--- | :--- |
-| **L1** | **Mixed 端口分流代理** (明文 `HTTP` / `HTTP CONNECT` / `SOCKS5` + UDP) | 已实装可用 | 仅监听回环地址（IPv4 / IPv6 / `localhost`），免管理员，跨 Windows 7–11 / Linux / macOS |
-| **L2** | **本机 PAC + 可选系统代理** (`/proxy.pac` + `SystemProxyManager`) | 已实装可用 | 同端口并发提供 `/proxy.pac`，并支持可选一键写入 OS 系统代理（WinINet / macOS / Linux），停止或退出自动还原 |
+| **L1** | **Mixed 端口分流代理 + 一键系统代理** (明文 `HTTP` / `HTTP CONNECT` / `SOCKS5` + UDP) | 已实装可用 | 仅监听回环地址（IPv4 / IPv6 / `localhost`），免管理员，可选一键直连写入 OS 系统代理（WinINet / macOS / Linux），停止或退出自动还原 |
 | **L3** | **Winsock Hook 进程注入** | 诚实预留 | Winsock LSP 已弃用且现代 PPL/ACG 沙箱与反作弊拦截注入；绝不注入第三方进程 |
 | **L4** | **套接字级直连网卡绑定** (`DirectNIC`) | 已实装可用 | Windows (`IP_UNICAST_IF`)、Linux (`SO_BINDTODEVICE`)、macOS (`IP_BOUND_IF`) 套接字级物理出口锁定，不改系统路由 |
 | **L5** | **TUN 虚拟网卡** (`wintun.dll` / `/dev/net/tun` / `utun` + `smoltcp 0.14`) | 已实装可用 | 内置 `smoltcp` 双栈 TCP/UDP 协议栈与上游绕过路由；Windows 需管理员权限与签名 `wintun.dll`（兼容 Secure Boot & HVCI） |
@@ -90,7 +89,7 @@ powershell -File installer\build.ps1
 
 ### 2. 基本使用流程
 
-1. **启动监听**：进入 **代理分流引擎**，核对回环地址（默认 `127.0.0.1:17890`，支持 `[::1]:port` 或 `localhost:port`），点击 **启动监听**；按需开启「启动软件时自动开启监听端口」或并发的 **手动 PAC**。
+1. **启动监听**：进入 **代理分流引擎**，核对回环地址（默认 `127.0.0.1:17890`，支持 `[::1]:port` 或 `localhost:port`），点击 **启动监听**；按需开启「打开软件时自动启动」或一键 **系统代理**（自动拉起本地端口并直连写入系统代理，停止或退出时自动还原）。
 2. **添加上游节点或代理组**：进入 **代理节点**，新增无认证 `SOCKS5` 或 `HTTP CONNECT` 上游节点（可选组合为代理组），并可点击 **探测** 检查 TCP 可达性；仅使用直连 / 网卡绑定 / 阻断规则时可不配置上游。
 3. **配置分流规则**：进入 **分流规则**，可点击 **+ 添加**、**读取进程**（多选当前运行程序）或 **配置与文件**（切换档案 / 导入 TOML、JSON、Clash YAML、PPX）；拖拽左侧手柄调整顺序，通过 **规则试算** 验证命中结果。
 4. **客户端接入与观测**：在目标应用中配置代理为本机监听地址（SOCKS5 或 HTTP CONNECT），随后在 **连接记录**、**流量总览** 与 **设置 → 实时内存日志** 中查看实时命中与流量去向。
@@ -138,7 +137,7 @@ cargo run --locked -p proxyfilter-core --example rule_preview
 ```text
 ├── crates/
 │   ├── proxyfilter-core/    # 配置模型、分流规则引擎、多格式交换、遥测与纯内存日志
-│   ├── proxyfilter-engine/  # Mixed HTTP/SOCKS5/UDP 转发、本机 PAC、防环、进程与网卡接口
+│   ├── proxyfilter-engine/  # Mixed HTTP/SOCKS5/UDP 转发、系统代理、TUN/WinDivert/WFP/DirectNIC、防环与网卡接口
 │   └── proxyfilter/         # GPUI Kit 桌面壳、托盘/Windows 服务集成、4 语言 JSON 包与诊断
 ├── installer/               # NSIS 安装脚本 (ProxyFilterGUI.nsi) 与构建脚本 (build.ps1)
 ├── docs/                    # 架构设计、UI 规范、主题材质、测试基线与路线图文档

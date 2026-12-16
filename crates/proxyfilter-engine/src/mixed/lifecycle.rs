@@ -82,27 +82,16 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
     })
 }
 
-/// Local listener shared by two registration modes. The const parameter sets
-/// the initial mode only, while live changes atomically replace the full policy.
-pub struct LocalEngine<const PAC: bool> {
+/// Explicit loopback HTTP CONNECT and SOCKS5 proxy listener.
+pub struct MixedInboundEngine {
     state: Mutex<State>,
 }
 
-/// Explicit HTTP CONNECT and SOCKS5, with no PAC endpoint by default.
-pub type MixedInboundEngine = LocalEngine<false>;
-/// The same proxy with a manual loopback PAC URL. Never writes system settings.
-pub type SystemProxyPacEngine = LocalEngine<true>;
-
-impl<const PAC: bool> Default for LocalEngine<PAC> {
+impl Default for MixedInboundEngine {
     fn default() -> Self {
-        let mode = if PAC {
-            EngineMode::SystemProxyPac
-        } else {
-            EngineMode::MixedInbound
-        };
         Self {
             state: Mutex::new(State {
-                mode,
+                mode: EngineMode::MixedInbound,
                 reservation: None,
                 worker: None,
             }),
@@ -110,7 +99,7 @@ impl<const PAC: bool> Default for LocalEngine<PAC> {
     }
 }
 
-impl<const PAC: bool> LocalEngine<PAC> {
+impl MixedInboundEngine {
     /// Construct a stopped local engine without acquiring any sockets.
     pub fn new() -> Self {
         Self::default()
@@ -128,43 +117,29 @@ impl<const PAC: bool> LocalEngine<PAC> {
             "新监听地址须先独立绑定"
         );
         worker.context.store(Arc::new(Published { mode, ctx }));
-        if state.mode == EngineMode::SystemProxyPac && mode != state.mode {
-            // A false update cancels any outstanding PAC exchanges, not the
-            // listener or accepted TCP tunnels. True is reserved for stop().
-            worker.shutdown.send_replace(false);
-        }
         state.mode = mode;
         Ok(())
     }
 }
 
-impl<const PAC: bool> Drop for LocalEngine<PAC> {
+impl Drop for MixedInboundEngine {
     fn drop(&mut self) {
         let _ = self.stop();
     }
 }
 
-impl<const PAC: bool> TrafficEngine for LocalEngine<PAC> {
+impl TrafficEngine for MixedInboundEngine {
     fn mode(&self) -> EngineMode {
         self.state.lock().mode
     }
     fn name(&self) -> &'static str {
-        if self.mode() == EngineMode::SystemProxyPac {
-            "本机代理 + 手动 PAC 地址"
-        } else {
-            "本地 Mixed 入站代理 (HTTP CONNECT / SOCKS5)"
-        }
+        "本地 Mixed 入站代理 (HTTP CONNECT / SOCKS5)"
     }
     fn stage(&self) -> ImplementationStage {
         ImplementationStage::Real
     }
     fn capabilities(&self) -> EngineCapabilities {
-        let mut notes = String::from("仅限回环地址、客户端显式配置；支持明文 HTTP、HTTP CONNECT / SOCKS5 TCP、SOCKS5 UDP ASSOCIATE。上游仅支持无认证 HTTP CONNECT（TCP）和 SOCKS5。Windows 与 Linux 按 TCP 对端尽力识别应用。");
-        if self.mode() == EngineMode::SystemProxyPac {
-            notes.push_str(
-                "请在支持 SOCKS5 PAC 的客户端手动填写本机 /proxy.pac 地址，不会修改系统代理。",
-            );
-        }
+        let notes = String::from("仅限回环地址、客户端显式配置或一键系统代理；支持明文 HTTP、HTTP CONNECT / SOCKS5 TCP、SOCKS5 UDP ASSOCIATE。上游仅支持无认证 HTTP CONNECT（TCP）和 SOCKS5。Windows 与 Linux 按 TCP 对端尽力识别应用。");
         EngineCapabilities {
             tcp: true,
             udp: true,
@@ -222,7 +197,7 @@ impl<const PAC: bool> TrafficEngine for LocalEngine<PAC> {
         self.publish(None, ctx)
     }
     fn can_switch_in_place(&self, mode: EngineMode) -> bool {
-        matches!(mode, EngineMode::MixedInbound | EngineMode::SystemProxyPac)
+        mode == EngineMode::MixedInbound
     }
     fn replace_mode_context(&self, mode: EngineMode, ctx: Arc<EngineContext>) -> Result<()> {
         self.publish(Some(mode), ctx)

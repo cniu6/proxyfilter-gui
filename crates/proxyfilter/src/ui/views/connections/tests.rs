@@ -166,7 +166,7 @@ fn switching_locale_relabels_existing_records_but_never_user_content() {
     item.process_name = "默认兜底策略".to_owned();
     item.rule_name = "DNS 重复查询".to_owned();
     item.action_label = RuleAction::DirectNic("QA-NIC-ONLY".into()).summary();
-    item.engine_used = EngineMode::SystemProxyPac;
+    item.engine_used = EngineMode::WinDivert;
     let source = item.clone();
     with_locale(Locale::En, || {
         assert_eq!(display::elapsed(1_025), "1.02 s");
@@ -181,7 +181,7 @@ fn switching_locale_relabels_existing_records_but_never_user_content() {
         assert!(!line.contains("private/"));
         assert!(display::details(&item)
             .iter()
-            .any(|(_, v)| v == "UDP · Manual PAC"));
+            .any(|(_, v)| v == "UDP · WinDivert"));
         item.rule_source = RuleSource::DnsQuestionLoop;
         assert_eq!(display::rule(&item), "Repeated DNS query");
         item.rule_source = RuleSource::Default;

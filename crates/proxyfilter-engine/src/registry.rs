@@ -44,14 +44,11 @@ impl EngineRegistry {
         }
     }
 
-    /// Registers all 8 built-in routing/interception engines in canonical display order.
+    /// Registers all 7 built-in routing/interception engines in canonical display order.
     pub fn with_defaults() -> Self {
         let mut reg = Self::empty();
         reg.register(EngineMode::MixedInbound, || {
             Arc::new(mixed::MixedInboundEngine::new())
-        });
-        reg.register(EngineMode::SystemProxyPac, || {
-            Arc::new(mixed::SystemProxyPacEngine::new())
         });
         reg.register(EngineMode::WinDivert, || {
             Arc::new(windivert_engine::WinDivertEngine::new())

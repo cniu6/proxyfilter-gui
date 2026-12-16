@@ -267,27 +267,6 @@ fn ledger_preserves_legacy_totals_and_recovers_without_downgrading() {
 }
 
 #[test]
-fn pac_requires_explicit_consent_and_external_routes_retain_it() {
-    for header in ["", "schema_version = 2\n", "schema_version = 3\n"] {
-        let cfg = decode_toml(&format!("{header}active_engine = 'SystemProxyPac'")).unwrap();
-        assert_eq!(cfg.active_engine, EngineMode::SystemProxyPac);
-        assert!(!cfg.manual_pac_enabled);
-        assert!(cfg.profile_summary().contains("尚未确认"));
-    }
-    let cfg =
-        decode_json(r#"{"active_engine":"SystemProxyPac","manual_pac_enabled":true}"#).unwrap();
-    assert!(cfg.profile_summary().contains("将开放本机 PAC"));
-    let raw = export_config_string(&cfg, ExportFormat::Toml).unwrap();
-    assert!(decode_toml(&raw).unwrap().manual_pac_enabled);
-    for format in [ExportFormat::ClashYaml, ExportFormat::ProxifierPpx] {
-        let routing = export_config_string(&AppConfig::default(), format).unwrap();
-        let imported = crate::exchange::import_routing_into(&cfg, &routing, format).unwrap();
-        assert_eq!(imported.active_engine, EngineMode::SystemProxyPac);
-        assert!(imported.manual_pac_enabled);
-    }
-}
-
-#[test]
 fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
     let dir = tempdir().unwrap();
     let store = PersistenceStore::new(dir.path());
@@ -323,12 +302,12 @@ fn duplicate_ledger_ids_do_not_silently_discard_prior_bytes() {
 
 #[test]
 fn a_fresh_profile_opens_no_port_and_saved_choices_are_kept() {
-    // New installs start with TUN, which listens on nothing and serves no PAC,
+    // New installs start with TUN, which listens on nothing,
     // and nothing starts until the user presses Start.
     let fresh = AppConfig::default();
     assert_eq!(fresh.active_engine, DEFAULT_ENGINE);
     assert_eq!(DEFAULT_ENGINE, EngineMode::Tun);
-    assert!(!fresh.manual_pac_enabled && !fresh.auto_start_listener);
+    assert!(!fresh.auto_start_listener);
     // A profile that does not name a mode gets the same default.
     let unnamed = decode_json(r#"{"default_action":"Block"}"#).unwrap();
     assert_eq!(unnamed.active_engine, EngineMode::Tun);

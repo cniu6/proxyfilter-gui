@@ -3,13 +3,12 @@
 mod dial;
 mod http;
 mod lifecycle;
-mod pac;
 mod protocol;
 pub(crate) mod socks;
 mod tcp;
 pub(crate) mod udp;
 
-pub use lifecycle::{MixedInboundEngine, SystemProxyPacEngine};
+pub use lifecycle::MixedInboundEngine;
 
 use crate::{EngineContext, LoopGuard};
 use anyhow::{ensure, Context, Result};
@@ -110,30 +109,8 @@ impl Session {
         }
     }
 
-    async fn serve(
-        self,
-        stream: TcpStream,
-        context: Arc<ArcSwap<Published>>,
-        mut signal: watch::Receiver<bool>,
-    ) -> Result<()> {
+    async fn serve(self, stream: TcpStream, context: Arc<ArcSwap<Published>>) -> Result<()> {
         let deadline = tokio::time::Instant::now() + CLIENT_HANDSHAKE;
-        if self.mode == EngineMode::SystemProxyPac {
-            let mut prefix = [0u8; 6];
-            let peeked = tokio::time::timeout_at(deadline, stream.peek(&mut prefix)).await??;
-            let looks_like_absolute_get = peeked >= 5
-                && prefix[..4].eq_ignore_ascii_case(b"GET ")
-                && prefix[4].eq_ignore_ascii_case(&b'h');
-            if peeked >= 1 && prefix[0] == b'G' && !looks_like_absolute_get {
-                // A pending connection must not open a new PAC request after opt-out.
-                ensure!(context.load().mode == self.mode, "PAC 已关闭");
-                return tokio::select! {
-                    biased;
-                    // Cancel even a partially received GET when the user disables PAC.
-                    _ = signal.changed() => Ok(()),
-                    result = pac::serve(stream) => result,
-                };
-            }
-        }
         let mut client = BufReader::new(stream);
         let request = tokio::time::timeout_at(deadline, protocol::negotiate(&mut client))
             .await
@@ -198,10 +175,9 @@ async fn serve(
                     // HTTP/SOCKS handshakes must consume bounded memory and sockets.
                     if sessions.len() >= MAX_SESSIONS || !peer.ip().is_loopback() { continue; }
                     let context = Arc::clone(&context);
-                    let signal = rx.clone();
                     let session = Session::new(&context.load(), local, peer);
                     sessions.spawn(async move {
-                        if let Err(err) = session.serve(stream, context, signal).await {
+                        if let Err(err) = session.serve(stream, context).await {
                             tracing::debug!(%err, "Mixed client closed");
                         }
                     });

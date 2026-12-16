@@ -47,7 +47,7 @@ fn double_click_and_replayed_callbacks_do_not_submit_or_consume_new_work() {
 
 #[test]
 fn only_a_current_revision_and_origin_can_receive_a_success_notice() {
-    use proxyfilter_core::EngineMode::SystemProxyPac;
+    use proxyfilter_core::EngineMode::MixedInbound;
     let mut gate = Gate::default();
     for (current, returned, valid) in [(8, 8, true), (9, 8, false), (7, 7, false), (9, 9, false)] {
         let (id, ()) = gate
@@ -55,7 +55,7 @@ fn only_a_current_revision_and_origin_can_receive_a_success_notice() {
                 gate.frame(7),
                 Idle,
                 7,
-                AppCommand::Switch(SystemProxyPac),
+                AppCommand::Switch(MixedInbound),
                 |_, _| Ok(()),
             )
             .unwrap()

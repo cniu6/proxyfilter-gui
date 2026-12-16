@@ -9,7 +9,7 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-/// A whole profile or an explicit lifecycle action. PAC selection requires user consent.
+/// A whole profile or an explicit lifecycle action.
 pub enum AppCommand {
     Apply(Box<AppConfig>),
     Switch(EngineMode),

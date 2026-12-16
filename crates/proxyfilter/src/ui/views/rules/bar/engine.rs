@@ -100,10 +100,7 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                         .disabled(mode == active)
                         .on_click(move |_, _, cx| {
                             let _ = app.update(cx, |this, cx| {
-                                if mode == EngineMode::SystemProxyPac {
-                                    // PAC consent lives on the engines page.
-                                    this.navigate(NavTab::Engines);
-                                } else if cfg!(windows)
+                                if cfg!(windows)
                                     && proxyfilter_engine::assess_engine(mode, &this.host_env).level
                                         == proxyfilter_engine::ReadinessLevel::NeedsElevation
                                 {

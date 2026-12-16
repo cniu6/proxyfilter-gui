@@ -5,7 +5,7 @@
   "dns_type": "DNS 类型受限",
   "dns_malformed": "DNS 格式错误",
   "diagnostics_title": "Mixed 防护 · 本次运行拦截次数",
-  "diagnostics_summary": "仅处理接入本机监听的 HTTP CONNECT 和 SOCKS5 流量，手动 PAC 模式也适用。",
+  "diagnostics_summary": "仅处理接入本机监听的 HTTP CONNECT 和 SOCKS5 流量。",
   "detection_title": "连接与 DNS 循环检测",
   "detection_summary": "即使关闭频次检测，仍会阻止连接回到自身监听端口或所选上游。",
   "repeat_tcp": "限制重复 TCP 连接",

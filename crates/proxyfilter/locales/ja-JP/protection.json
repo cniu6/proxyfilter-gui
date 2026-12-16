@@ -5,7 +5,7 @@
   "dns_type": "DNS タイプ制限",
   "dns_malformed": "不正な DNS 形式",
   "diagnostics_title": "Mixed 保護 · 今回のセッションのブロック数",
-  "diagnostics_summary": "ローカルリスナーの HTTP CONNECT および SOCKS5 トラフィックのみが対象です（手動 PAC を含む）。",
+  "diagnostics_summary": "ローカルリスナーの HTTP CONNECT および SOCKS5 トラフィックのみが対象です。",
   "detection_title": "接続および DNS ループ検出",
   "detection_summary": "頻度制限を無効にしても、自身のリスナーや選択したアップストリームへのループは引き続きブロックされます。",
   "repeat_tcp": "重複する TCP 接続を制限",

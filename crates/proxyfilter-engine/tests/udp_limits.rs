@@ -174,7 +174,7 @@ async fn udp_mode_change_rechecks_the_same_cached_destination_and_updates_teleme
         run.exchange(&remote).await;
         let denied = context(run.addr, RuleAction::Block);
         run.engine
-            .replace_mode_context(EngineMode::SystemProxyPac, denied.clone())
+            .replace_mode_context(EngineMode::MixedInbound, denied.clone())
             .unwrap();
         run.send(&remote, b"blocked").await;
         assert!(
@@ -186,7 +186,7 @@ async fn udp_mode_change_rechecks_the_same_cached_destination_and_updates_teleme
         assert_eq!(snapshot.blocked_connections, 1);
         assert_eq!(
             snapshot.recent_connections[0].engine_used,
-            EngineMode::SystemProxyPac
+            EngineMode::MixedInbound
         );
         assert_eq!(run.ctx.telemetry.snapshot(1).active_connections, 0);
         run.engine

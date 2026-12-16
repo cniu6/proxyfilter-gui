@@ -11,7 +11,9 @@ use crate::ui::widgets::dense_table as dt;
 use crate::ui::widgets::pill::{action_pill, position_badge, tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{h_flex, Disableable, IconName, StyledExt};
+use gpui_kit::component::{
+    h_flex, theme::ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{Move, TransportProtocol};
@@ -58,6 +60,82 @@ pub(super) fn cell(row: &RuleRow, field: Field, ctx: Ctx, cx: &Context<ProxyFilt
     }
 }
 
+/// Non-interactive cell replica rendered inside the full-width `DraggedRuleView`
+/// so dragging a rule lifts the entire aligned row instead of a tiny pill.
+pub(in crate::ui::views::rules::list) fn preview_cell(
+    row: &RuleRow,
+    field: Field,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    match field {
+        Field::Position => h_flex()
+            .items_center()
+            .gap_1()
+            .child(drag_grip(cx))
+            .child(position_badge(row.position, cx)),
+        Field::Name => name(row, false, cx),
+        Field::Apps if row.apps.is_empty() => any(cx),
+        Field::Apps => app_chip_single_line(format!("drag-apps-{}", row.id), &row.apps, cx),
+        Field::Hosts => hosts_for(format!("drag-hosts-{}", row.id), row, cx),
+        Field::Ports if row.ports.is_empty() => any(cx),
+        Field::Ports => div()
+            .min_w_0()
+            .truncate()
+            .text_ellipsis_middle()
+            .child(row.ports.join("; ")),
+        Field::Proto => proto(row.protocol, cx),
+        Field::Action => action(row, cx),
+        Field::Hits => h_flex()
+            .w_full()
+            .items_center()
+            .justify_end()
+            .gap_1p5()
+            .when(row.hit_count > 0, |c| {
+                c.child(div().w(px(24.)).child(hit_bar(row.hit_ratio, cx)))
+            })
+            .child(dt::muted(tr::count_times(row.hit_count), cx)),
+        Field::Edit => {
+            let slot = |icon: Icon| {
+                h_flex()
+                    .w(crate::ui::tokens::CONTROL_DENSE_H)
+                    .h(crate::ui::tokens::CONTROL_DENSE_H)
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .child(icon.with_size(px(14.)).text_color(theme.muted_foreground))
+            };
+            h_flex()
+                .items_center()
+                .gap_0p5()
+                .opacity(0.45)
+                .child(slot(Icon::new(AssetIcon::SquarePen)))
+                .child(slot(Icon::new(IconName::ArrowUp)))
+                .child(slot(Icon::new(IconName::ArrowDown)))
+        }
+        Field::Enable => h_flex()
+            .w(px(28.))
+            .h(px(16.))
+            .px(px(2.))
+            .rounded_full()
+            .items_center()
+            .justify_end()
+            .when(!row.enabled, |track| track.justify_start())
+            .bg(if row.enabled {
+                theme.primary
+            } else {
+                theme.switch
+            })
+            .child(
+                div()
+                    .w(px(12.))
+                    .h(px(12.))
+                    .rounded_full()
+                    .bg(theme.switch_thumb),
+            ),
+    }
+}
+
 fn any(cx: &App) -> Div {
     dt::muted(tr::any(), cx)
 }
@@ -99,6 +177,10 @@ fn name(row: &RuleRow, hit: bool, cx: &App) -> Div {
 }
 
 fn hosts(row: &RuleRow, cx: &App) -> Div {
+    hosts_for(format!("rule-hosts-{}", row.id), row, cx)
+}
+
+fn hosts_for(id: String, row: &RuleRow, cx: &App) -> Div {
     let mut chips = h_flex().items_center().gap_1().min_w_0().overflow_hidden();
     match row.host_logic {
         HostLogic::None => return any(cx),
@@ -106,11 +188,7 @@ fn hosts(row: &RuleRow, cx: &App) -> Div {
         HostLogic::And => chips = chips.child(tag_pill(tr::all_of(), TagTone::Warning, cx)),
         HostLogic::Single => {}
     }
-    chips.child(host_chip_single_line(
-        format!("rule-hosts-{}", row.id),
-        &row.hosts,
-        cx,
-    ))
+    chips.child(host_chip_single_line(id, &row.hosts, cx))
 }
 
 fn action(row: &RuleRow, cx: &App) -> Div {

@@ -289,7 +289,6 @@ fn directory_and_symlink_at_profile_path_are_rejected() {
 fn with_routing_replaces_only_the_three_routing_fields() {
     let mut cfg = AppConfig {
         active_engine: EngineMode::Tun,
-        manual_pac_enabled: true,
         mixed_listen_addr: "127.0.0.1:19001".to_string(),
         tun_mtu: 1400,
         dns_hijack: false,
@@ -303,7 +302,6 @@ fn with_routing_replaces_only_the_three_routing_fields() {
     p.rules[0].hit_count = 42;
     let merged = cfg.with_routing(&p);
     assert_eq!(merged.active_engine, EngineMode::Tun);
-    assert!(merged.manual_pac_enabled);
     assert_eq!(merged.mixed_listen_addr, "127.0.0.1:19001");
     assert_eq!(merged.tun_mtu, 1400);
     assert!(!merged.dns_hijack);

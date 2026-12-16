@@ -1,12 +1,12 @@
 //! The rules list: one dense, virtual table (`table.rs`) plus the shared
 //! drag grip, drag payload, enable switch and the editor's side panel.
 use crate::i18n::rules::list as tr;
-use crate::ui::tokens::CAPTION;
 mod table;
 
 pub(super) use table::{render, visible};
 
 use super::{model, rows::RuleRow};
+use crate::ui::widgets::dense_table as dt;
 use crate::ui::{
     components::{card, hint},
     tokens::{self, ROW_RADIUS},
@@ -42,37 +42,56 @@ pub(super) fn drag_grip(cx: &App) -> Div {
 #[derive(Clone)]
 pub(super) struct DragRule {
     pub id: String,
-    pub label: String,
+    pub row: RuleRow,
+    pub compact: bool,
+    pub width: Pixels,
 }
 
-struct DraggedRuleView(String);
+struct DraggedRuleView {
+    row: RuleRow,
+    compact: bool,
+    width: Pixels,
+}
 
 impl Render for DraggedRuleView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        h_flex()
+        let inner_width = if self.width > px(160.) {
+            self.width
+        } else {
+            px(860.)
+        };
+        let mut inner = h_flex()
+            .w(inner_width)
+            .h(tokens::TABLE_ROW_H)
             .items_center()
-            .gap_2()
-            .px_3()
-            .py_1p5()
+            .text_size(tokens::TABLE_TEXT)
+            .text_color(if self.row.enabled {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            })
+            .child(dt::rail(true, theme.primary));
+        for (field, col) in table::columns(self.compact) {
+            inner = inner.child(dt::cell(*col).child(table::preview_cell(&self.row, *field, cx)));
+        }
+        div()
             .rounded(ROW_RADIUS)
-            .bg(theme.popover)
+            .bg(theme.popover.opacity(0.96))
             .border_1()
             .border_color(theme.primary)
-            .shadow_md()
-            .text_size(CAPTION)
-            .font_semibold()
-            .text_color(theme.foreground)
-            .child(drag_grip(cx))
-            .child(self.0.clone())
+            .shadow_lg()
+            .child(inner)
     }
 }
 
-/// Attach intuitive drag-and-drop priority reordering to any rule row/card when unfiltered.
+/// Attach intuitive drag-and-drop priority reordering to any rule row when unfiltered.
 pub(super) fn attach_rule_drag(
     el: Stateful<Div>,
     row: &RuleRow,
     reorder_ok: bool,
+    compact: bool,
+    width: Pixels,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     if !reorder_ok {
@@ -80,11 +99,17 @@ pub(super) fn attach_rule_drag(
     }
     let payload = DragRule {
         id: row.id.clone(),
-        label: format!("#{} · {}", row.position, row.name),
+        row: row.clone(),
+        compact,
+        width,
     };
     let drop_target_id = row.id.clone();
     el.on_drag(payload, |drag, _, _, cx| {
-        cx.new(|_| DraggedRuleView(drag.label.clone()))
+        cx.new(|_| DraggedRuleView {
+            row: drag.row.clone(),
+            compact: drag.compact,
+            width: drag.width,
+        })
     })
     .drag_over::<DragRule>(|style, _, _, cx| {
         style

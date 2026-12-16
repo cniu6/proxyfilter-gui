@@ -71,7 +71,7 @@ impl UnifiedCore {
     }
 
     /// Replace the routing subset with a saved snapshot inside one commit.
-    /// Local settings (listener, engine, protection, PAC, ...) are preserved.
+    /// Local settings (listener, engine, protection, ...) are preserved.
     pub fn switch_profile(&self, id: &str) -> Result<SwitchReport> {
         self.sync(CommandState::Applying, |state, session| {
             state.switch_profile(session, id)
