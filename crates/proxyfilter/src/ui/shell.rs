@@ -13,13 +13,12 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
-use super::components::hint;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::{common, shell as tr};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::component::{
-    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName, StyledExt,
+    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -88,65 +87,16 @@ impl ProxyFilterApp {
         }
     }
 
-    /// Lightweight translucent page heading replacing the old opaque top slab.
+    /// Translucent notice strip; the page title and routing note live in the
+    /// sidebar header now, so without diagnostics this collapses to nothing.
     fn page_header(&self, inset: Pixels, cx: &Context<Self>) -> Div {
-        let (action, scope) = {
-            let cfg = self.core.config.read();
-            // Port modes only see apps pointed at the port; the others see every app.
-            let scope = if super::opens_port(cfg.active_engine) {
-                tr::scope()
-            } else {
-                tr::scope_system()
-            };
-            let effective_default = if cfg.default_rule_enabled {
-                &cfg.default_action
-            } else {
-                &RuleAction::Direct
-            };
-            (action_label(effective_default), scope)
-        };
         let diagnostic = self.core.diagnostic();
         let has_notice = diagnostic.is_some();
 
         v_flex()
             .flex_shrink_0()
             .px(inset)
-            .pt_3()
-            .pb_1()
-            // A persistent system diagnostic gets the same breathing room under
-            // the title as the page content gets under it. Transient feedback
-            // renders as floating top-center toasts so pages never jump.
-            .when(has_notice, |header| header.gap_2p5().pb_0())
-            .when(!has_notice, |header| header.gap_1p5())
-            .child(
-                h_flex()
-                    .items_baseline()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_family(typography::display_family())
-                            .text_size(tokens::PAGE_TITLE)
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(self.active_tab.label().0),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(hint(scope, cx))
-                            .child(hint("·", cx))
-                            .child(
-                                div()
-                                    .text_size(tokens::CAPTION)
-                                    .font_medium()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(tr::fallback(action)),
-                            ),
-                    ),
-            )
+            .when(has_notice, |header| header.pt_3().gap_2p5())
             .when_some(diagnostic, |header, message| {
                 header.child(
                     v_flex()
