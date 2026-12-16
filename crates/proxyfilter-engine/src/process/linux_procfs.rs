@@ -220,6 +220,73 @@ pub(crate) fn tcp_owner(
     process(root, pid)
 }
 
+/// Partition matching UDP rows into exact `(ip, port)` matches and same-family
+/// wildcard (`0.0.0.0` / `::`) matches on the same port, dropping orphaned inodes.
+fn select_udp_candidates(rows: Vec<ProcRow>, local: SocketAddr) -> Vec<ProcRow> {
+    let local = canonical(local);
+    let mut exact = Vec::new();
+    let mut wildcard = Vec::new();
+    for row in rows {
+        if row.inode == 0 {
+            continue;
+        }
+        let row_local = canonical(row.local);
+        if row_local.port() != local.port() {
+            continue;
+        }
+        if row_local.ip() == local.ip() {
+            exact.push(row);
+        } else if row_local.ip().is_unspecified() && row_local.is_ipv4() == local.is_ipv4() {
+            wildcard.push(row);
+        }
+    }
+    if exact.is_empty() {
+        wildcard
+    } else {
+        exact
+    }
+}
+
+fn resolve_unique_pid(root: &Path, candidates: &[ProcRow]) -> Option<u32> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let wanted: HashSet<u64> = candidates.iter().map(|r| r.inode).collect();
+    let single_uid = candidates
+        .first()
+        .map(|first| first.uid)
+        .filter(|&uid| candidates.iter().all(|r| r.uid == uid));
+    let mut owners = match single_uid {
+        Some(uid) => inode_owners(root, Some(&wanted), Some(uid)),
+        None => inode_owners(root, Some(&wanted), None),
+    };
+    if single_uid.is_some() && wanted.iter().any(|inode| !owners.contains_key(inode)) {
+        owners = inode_owners(root, Some(&wanted), None);
+    }
+    // Every candidate inode must map to the same non-zero PID.
+    let mut unique_pid: Option<u32> = None;
+    for inode in &wanted {
+        let &pid = owners.get(inode)?;
+        if pid == 0 {
+            return None;
+        }
+        match unique_pid {
+            None => unique_pid = Some(pid),
+            Some(existing) if existing == pid => {}
+            Some(_) => return None,
+        }
+    }
+    unique_pid
+}
+
+/// Find the process owning a local UDP socket, preferring an exact `(ip, port)`
+/// match and falling back to an unambiguous same-family wildcard bind.
+pub(crate) fn udp_owner(root: &Path, local: SocketAddr) -> Option<RunningProcessInfo> {
+    let candidates = select_udp_candidates(udp_rows(root), local);
+    let pid = resolve_unique_pid(root, &candidates)?;
+    process(root, pid)
+}
+
 /// Every readable process with a resolvable executable, one entry per path.
 pub(crate) fn running_processes(root: &Path) -> Vec<RunningProcessInfo> {
     let mut by_path: HashMap<String, RunningProcessInfo> = HashMap::new();
@@ -299,5 +366,59 @@ mod tests {
         assert!(running_processes(root)
             .iter()
             .any(|p| p.path == exe.to_string_lossy()));
+    }
+
+    #[test]
+    fn udp_owner_prefers_exact_and_rejects_ambiguous_wildcards() {
+        use std::os::unix::fs::symlink;
+
+        struct TempDir(std::path::PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("proxyfilter-procfs-udp-{}", std::process::id())),
+        );
+        let root = &dir.0;
+        let _ = fs::remove_dir_all(root);
+        fs::create_dir_all(root.join("net")).unwrap();
+        let uid = unsafe { libc::geteuid() };
+
+        // 198.18.0.1 = 010012C6; ports: 5300 = 14B4, 5301 = 14B5, 5302 = 14B6
+        let udp_table = format!(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+               0: 00000000:14B4 00000000:0000 07 00000000:00000000 00:00000000 00000000 {uid} 0 60001 2 0000000000000000 0\n\
+               1: 010012C6:14B4 00000000:0000 07 00000000:00000000 00:00000000 00000000 {uid} 0 60002 2 0000000000000000 0\n\
+               2: 00000000:14B5 00000000:0000 07 00000000:00000000 00:00000000 00000000 {uid} 0 60003 2 0000000000000000 0\n\
+               3: 00000000:14B6 00000000:0000 07 00000000:00000000 00:00000000 00000000 {uid} 0 60004 2 0000000000000000 0\n\
+               4: 00000000:14B6 00000000:0000 07 00000000:00000000 00:00000000 00000000 {uid} 0 60005 2 0000000000000000 0\n"
+        );
+        fs::write(root.join("net/udp"), udp_table).unwrap();
+
+        for (pid, name, inode) in [
+            (101u32, "wild-a", 60001u64),
+            (102, "exact-a", 60002),
+            (103, "wild-only", 60003),
+            (104, "dup-a", 60004),
+            (105, "dup-b", 60005),
+        ] {
+            let pdir = root.join(pid.to_string());
+            fs::create_dir_all(pdir.join("fd")).unwrap();
+            fs::write(pdir.join("comm"), format!("{name}\n")).unwrap();
+            symlink(format!("socket:[{inode}]"), pdir.join("fd/3")).unwrap();
+        }
+
+        let exact = udp_owner(root, "198.18.0.1:5300".parse().unwrap()).unwrap();
+        assert_eq!(exact.pid, 102);
+        assert_eq!(exact.name, "exact-a");
+
+        let wild = udp_owner(root, "198.18.0.1:5301".parse().unwrap()).unwrap();
+        assert_eq!(wild.pid, 103);
+        assert_eq!(wild.name, "wild-only");
+
+        assert!(udp_owner(root, "198.18.0.1:5302".parse().unwrap()).is_none());
     }
 }
