@@ -263,6 +263,8 @@ fn desktop(
 
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
+    #[cfg(target_os = "linux")]
+    crate::system::prepare_x11_scale_factor();
     let application = gpui_kit::application().with_assets(ui::assets::ProductAssets);
     // Dock icon / relaunch with no visible windows brings the window back from
     // the tray instead of doing nothing; the ping rides the tray event channel.
@@ -325,9 +327,9 @@ fn desktop(
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             window_min_size: Some(size(px(760.), px(540.))),
             window_background: ui::appearance::window_background(prefs.backdrop),
-            // Linux defaults to server-side decorations, which stacks the
-            // desktop's title bar on top of ours. Ask to draw the frame
-            // ourselves; GPUI falls back when the desktop cannot allow it.
+            // Keep the Linux frame application-drawn on both composited and
+            // plain X11. Without a compositor the shadow reserve is clipped by
+            // the X shape extension instead of falling back to a native frame.
             #[cfg(target_os = "linux")]
             window_decorations: Some(WindowDecorations::Client),
             ..TitleBar::window_options()
