@@ -38,8 +38,13 @@ fn blend(dst: [f32; 4], src: [f32; 4], coverage: f32) -> [f32; 4] {
 }
 
 /// Supersampled RGBA8 bitmap, `size` × `size`, row-major. Callers clamp the
-/// size themselves when the platform imposes one.
+/// size themselves when the platform imposes one. `light_tile` renders the
+/// pale variant for dark menu bars so the tray glyph keeps contrast.
 pub(crate) fn render(size: usize, status: TrayStatus) -> Vec<u8> {
+    render_tone(size, status, false)
+}
+
+pub(crate) fn render_tone(size: usize, status: TrayStatus, light_tile: bool) -> Vec<u8> {
     let ss: usize = 3;
     let aa = 1.1 / (size as f32);
     let mut rgba = vec![0u8; size * size * 4];
@@ -63,15 +68,28 @@ pub(crate) fn render(size: usize, status: TrayStatus) -> Vec<u8> {
                     let sd_tile = rounded_box_sdf(u, v, 0.45, 0.11);
                     let tile_cov = ((aa * 0.5 - sd_tile) / aa).clamp(0.0, 1.0);
                     let grad = v.clamp(0.0, 1.0);
-                    let mut col = [
-                        (44.0 * (1.0 - grad) + 21.0 * grad) / 255.0,
-                        (50.0 * (1.0 - grad) + 24.0 * grad) / 255.0,
-                        (59.0 * (1.0 - grad) + 30.0 * grad) / 255.0,
-                        1.0,
-                    ];
+                    let mut col = if light_tile {
+                        [
+                            (232.0 * (1.0 - grad) + 209.0 * grad) / 255.0,
+                            (235.0 * (1.0 - grad) + 213.0 * grad) / 255.0,
+                            (240.0 * (1.0 - grad) + 220.0 * grad) / 255.0,
+                            1.0,
+                        ]
+                    } else {
+                        [
+                            (44.0 * (1.0 - grad) + 21.0 * grad) / 255.0,
+                            (50.0 * (1.0 - grad) + 24.0 * grad) / 255.0,
+                            (59.0 * (1.0 - grad) + 30.0 * grad) / 255.0,
+                            1.0,
+                        ]
+                    };
                     // Crisp inner rim highlight
                     let rim_band = 1.0 - ((sd_tile + 0.025).abs() / (aa * 1.1)).clamp(0.0, 1.0);
-                    col = blend(col, [1.0, 1.0, 1.0, 0.24], rim_band);
+                    if light_tile {
+                        col = blend(col, [0.0, 0.0, 0.0, 0.14], rim_band);
+                    } else {
+                        col = blend(col, [1.0, 1.0, 1.0, 0.24], rim_band);
+                    }
                     let mut px_col = [col[0], col[1], col[2], tile_cov];
 
                     // Routing branches: upper proxy cyan (#4cc2ff), lower direct teal (#45c8b4), stem (#f1f2f6)
@@ -96,11 +114,12 @@ pub(crate) fn render(size: usize, status: TrayStatus) -> Vec<u8> {
 
                     let d_stem = dist_to_segment(u, v, 0.24, 0.50, 0.44, 0.50);
                     let cov_s = ((r_line + aa * 0.5 - d_stem) / aa).clamp(0.0, 1.0);
-                    px_col = blend(
-                        px_col,
-                        [241. / 255., 242. / 255., 246. / 255., 1.0],
-                        cov_s * tile_cov,
-                    );
+                    let stem_rgb = if light_tile {
+                        [60. / 255., 66. / 255., 80. / 255., 1.0]
+                    } else {
+                        [241. / 255., 242. / 255., 246. / 255., 1.0]
+                    };
+                    px_col = blend(px_col, stem_rgb, cov_s * tile_cov);
 
                     // Endpoint dots
                     let d_end_p = (u - 0.78).hypot(v - 0.30) - 0.085;
@@ -116,10 +135,15 @@ pub(crate) fn render(size: usize, status: TrayStatus) -> Vec<u8> {
                         ((aa * 0.5 - d_hub) / aa).clamp(0.0, 1.0) * tile_cov,
                     );
 
-                    // Bottom-right live status indicator dot with dark halo cutout
+                    // Bottom-right live status indicator dot with halo cutout
                     let d_badge = (u - 0.80).hypot(v - 0.80);
                     let halo_cov = ((0.18 + aa * 0.5 - d_badge) / aa).clamp(0.0, 1.0);
-                    px_col = blend(px_col, [21. / 255., 24. / 255., 30. / 255., 1.0], halo_cov);
+                    let halo_rgb = if light_tile {
+                        [247. / 255., 248. / 255., 250. / 255., 1.0]
+                    } else {
+                        [21. / 255., 24. / 255., 30. / 255., 1.0]
+                    };
+                    px_col = blend(px_col, halo_rgb, halo_cov);
                     let dot_cov = ((0.125 + aa * 0.5 - d_badge) / aa).clamp(0.0, 1.0);
                     px_col = blend(px_col, status_color, dot_cov);
 

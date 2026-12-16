@@ -258,6 +258,14 @@ impl ProxyFilterApp {
             let weak = cx.entity().downgrade();
             Some(window.observe_window_appearance(move |window, cx| {
                 let _ = weak.update(cx, |app, cx| {
+                    // The menu bar inverts with the system appearance: rebuild
+                    // the tray glyph so its tile tone keeps contrast even when
+                    // the app theme is forced instead of following the system.
+                    if let Some(status) = app.last_tray_status {
+                        if let Some(tray) = &app.tray {
+                            tray.update_status(status);
+                        }
+                    }
                     if app.theme != prefs::ThemeChoice::System {
                         return;
                     }

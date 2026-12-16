@@ -10,7 +10,8 @@ use objc2::{
     define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSApplication, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSData, NSObject, NSString};
 use std::cell::Cell;
@@ -79,9 +80,16 @@ fn png_bytes(rgba: Vec<u8>, size: usize) -> Option<Vec<u8>> {
         .map(|_| buf.into_inner())
 }
 
-fn status_icon(status: TrayStatus) -> Option<Retained<NSImage>> {
+fn status_icon(status: TrayStatus, mtm: MainThreadMarker) -> Option<Retained<NSImage>> {
+    // The menu bar inverts with the system appearance; pick the tile tone
+    // that keeps contrast instead of trusting the app theme.
+    let dark_bar = NSApplication::sharedApplication(mtm)
+        .effectiveAppearance()
+        .name()
+        .to_string()
+        .contains("Dark");
     // Render at 3x so the menu bar stays crisp on Retina displays.
-    let rgba = glyph::render(ICON_POINTS * 3, status);
+    let rgba = glyph::render_tone(ICON_POINTS * 3, status, dark_bar);
     let png = png_bytes(rgba, ICON_POINTS * 3)?;
     let data = NSData::from_vec(png);
     let image = NSImage::initWithData(NSImage::alloc(), &data)?;
@@ -206,7 +214,7 @@ impl TrayHandle {
         let bar = NSStatusBar::systemStatusBar();
         let item = bar.statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
-            if let Some(icon) = status_icon(TrayStatus::Idle) {
+            if let Some(icon) = status_icon(TrayStatus::Idle, mtm) {
                 button.setImage(Some(&icon));
             }
             button.setToolTip(Some(&NSString::from_str(initial.tip)));
@@ -244,7 +252,7 @@ impl TrayHandle {
         }
         self.status.set(status);
         if let Some(button) = self.item.button(self.mtm) {
-            if let Some(icon) = status_icon(status) {
+            if let Some(icon) = status_icon(status, self.mtm) {
                 button.setImage(Some(&icon));
             }
         }
