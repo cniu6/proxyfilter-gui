@@ -3,7 +3,7 @@ use crate::{export_config_string, import_config_from_str, ExportFormat, ProxyPro
 use std::fs;
 use tempfile::tempdir;
 
-fn legacy() -> &'static str {
+fn sample() -> &'static str {
     r#"active_engine = "MixedInbound"
 mixed_listen_addr = "localhost:23456"
 default_action = { Proxy = "mine" }
@@ -14,8 +14,6 @@ protocol = "Socks5"
 host = "127.0.0.1"
 port = 1080
 supports_udp = false
-healthy = true
-latency_ms = 25
 tx_bytes = 123
 [[rules]]
 id = "test"
@@ -28,16 +26,15 @@ cidrs = []
 ports = ["443"]
 protocol = "Tcp"
 action = "Block"
-hit_count = 900
 [advanced_protection]
 handle_direct_connections = false
 "#
 }
 
 #[test]
-fn missing_version_and_v1_v2_migrate_once_without_inventing_state() {
-    for header in ["", "schema_version = 1\n", "schema_version = 2\n"] {
-        let text = format!("{header}{}", legacy());
+fn v1_and_minimal_profiles_decode_and_roundtrip_without_inventing_state() {
+    for header in ["", "schema_version = 1\n"] {
+        let text = format!("{header}{}", sample());
         let cfg = decode_toml(&text).unwrap();
         assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(cfg.default_action, RuleAction::Proxy("mine".into()));
@@ -55,8 +52,7 @@ fn missing_version_and_v1_v2_migrate_once_without_inventing_state() {
         assert_eq!(cfg.rules[0].hit_count, 0);
         for format in [ExportFormat::Toml, ExportFormat::Json] {
             let text = export_config_string(&cfg, format).unwrap();
-            let mut again = import_config_from_str(&text, format).unwrap();
-            assert!(!again.migrate_if_needed());
+            let again = import_config_from_str(&text, format).unwrap();
             assert_eq!(
                 serde_json::to_value(&cfg).unwrap(),
                 serde_json::to_value(&again).unwrap()
@@ -69,19 +65,19 @@ fn missing_version_and_v1_v2_migrate_once_without_inventing_state() {
 }
 
 #[test]
-fn migration_retains_original_until_valid_save_then_backs_it_up_verbatim() {
+fn save_retains_original_until_valid_write_then_backs_it_up_verbatim() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let store = PersistenceStore::new(dir.path());
     assert!(store.load_or_default().unwrap().rules.is_empty());
     assert!(!path.exists());
-    fs::write(&path, legacy()).unwrap();
+    fs::write(&path, sample()).unwrap();
     let cfg = store.load_or_default().unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), legacy());
+    assert_eq!(fs::read_to_string(&path).unwrap(), sample());
     store.save_config(&cfg).unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("config.toml.bak")).unwrap(),
-        legacy()
+        sample()
     );
     assert!(fs::read_to_string(path)
         .unwrap()
@@ -89,9 +85,9 @@ fn migration_retains_original_until_valid_save_then_backs_it_up_verbatim() {
 }
 
 #[test]
-fn v3_config_and_proxy_groups_roundtrip_into_v4() {
+fn proxy_groups_and_rule_metadata_roundtrip_cleanly() {
     let raw = format!(
-        "schema_version = 3\n{}{}",
+        "schema_version = {CURRENT_SCHEMA_VERSION}\n{}{}",
         "default_action = { Proxy = \"grp-main\" }\n",
         r#"[[proxies]]
 id = "n1"
@@ -143,7 +139,7 @@ fn unknown_and_future_profiles_cannot_fall_back_or_be_overwritten() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let store = PersistenceStore::new(dir.path());
-    fs::write(dir.path().join("config.toml.bak"), legacy()).unwrap();
+    fs::write(dir.path().join("config.toml.bak"), sample()).unwrap();
     for source in [
         "schema_version = 999\nactive_engine='new'",
         "[autostart]\nunknown=true",
@@ -166,12 +162,10 @@ fn unknown_and_future_profiles_cannot_fall_back_or_be_overwritten() {
     ] {
         assert!(decode_json(text).is_err());
     }
-    let mut future = AppConfig {
+    let future = AppConfig {
         schema_version: 888,
         ..AppConfig::default()
     };
-    assert!(!future.migrate_if_needed());
-    assert_eq!(future.schema_version, 888);
     assert!(export_config_string(&future, ExportFormat::Json).is_err());
 }
 
@@ -181,7 +175,7 @@ fn recovered_or_rolled_back_profiles_preserve_last_known_good_backup() {
     let path = dir.path().join("config.toml");
     let backup = dir.path().join("config.toml.bak");
     let store = PersistenceStore::new(dir.path());
-    let previous = decode_toml(legacy()).unwrap();
+    let previous = decode_toml(sample()).unwrap();
     let candidate = AppConfig::default();
     store.save_config(&previous).unwrap();
     store.save_config(&candidate).unwrap();
@@ -208,7 +202,7 @@ fn recovered_or_rolled_back_profiles_preserve_last_known_good_backup() {
 fn validation_rejects_bad_listeners_references_and_secrets_before_writing() {
     let dir = tempdir().unwrap();
     let store = PersistenceStore::new(dir.path());
-    let mut cfg = decode_toml(legacy()).unwrap();
+    let mut cfg = decode_toml(sample()).unwrap();
     for value in [
         "0.0.0.0:80",
         "[::]:8080",
@@ -276,7 +270,7 @@ fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
     store.save_config(&AppConfig::default()).unwrap();
     let previous = fs::read(&path).unwrap();
     fs::create_dir(dir.path().join("config.toml.bak")).unwrap();
-    assert!(store.save_config(&decode_toml(legacy()).unwrap()).is_err());
+    assert!(store.save_config(&decode_toml(sample()).unwrap()).is_err());
     assert_eq!(fs::read(&path).unwrap(), previous);
     assert_eq!(fs::read_to_string(staging).unwrap(), "unrelated");
     #[cfg(unix)]
@@ -312,86 +306,37 @@ fn a_fresh_profile_opens_no_port_and_saved_choices_are_kept() {
     let unnamed = decode_json(r#"{"default_action":"Block"}"#).unwrap();
     assert_eq!(unnamed.active_engine, EngineMode::Tun);
     // A mode the user saved is never replaced by the new default.
-    let saved = decode_toml(legacy()).unwrap();
+    let saved = decode_toml(sample()).unwrap();
     assert_eq!(saved.active_engine, EngineMode::MixedInbound);
 }
 
 #[test]
-fn v4_pac_fields_migrate_to_v5_drop_on_save_and_still_reject_unknowns() {
+fn strict_v1_rejects_removed_pac_fields_counters_and_future_versions() {
     use crate::issue::Issue;
 
-    let v4_mixed = r#"schema_version = 4
-active_engine = "MixedInbound"
-manual_pac_enabled = false
-mixed_listen_addr = "127.0.0.1:17890"
-default_action = "Direct"
-"#;
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    let backup = dir.path().join("config.toml.bak");
-    let store = PersistenceStore::new(dir.path());
-    fs::write(&path, v4_mixed).unwrap();
-    fs::write(&backup, v4_mixed).unwrap();
+    for unknown_toml in [
+        "schema_version = 1\nmanual_pac_enabled = false\n",
+        "schema_version = 1\nunexpected_flag = true\n",
+        "schema_version = 1\n[[rules]]\nid='r1'\nname='R'\nenabled=true\npriority=1\nprocesses=[]\ndomains=[]\ncidrs=[]\nports=[]\nprotocol='Any'\naction='Direct'\nhit_count=5\n",
+    ] {
+        let err = decode_toml(unknown_toml).unwrap_err();
+        assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::UnknownFields));
+    }
 
-    // Load succeeds without modifying the on-disk file yet.
-    let cfg = store.load_or_default().unwrap();
-    assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(cfg.active_engine, EngineMode::MixedInbound);
-    assert_eq!(fs::read_to_string(&path).unwrap(), v4_mixed);
-
-    // Saving backs up the original v4 file verbatim and writes clean v5 without manual_pac_enabled.
-    store.save_config(&cfg).unwrap();
-    assert_eq!(fs::read_to_string(&backup).unwrap(), v4_mixed);
-    let saved_toml = fs::read_to_string(&path).unwrap();
-    assert!(saved_toml.contains(&format!("schema_version = {CURRENT_SCHEMA_VERSION}")));
-    assert!(!saved_toml.contains("manual_pac_enabled"));
-    assert!(!saved_toml.contains("SystemProxyPac"));
+    let pac_engine_err =
+        decode_toml("schema_version = 1\nactive_engine = \"SystemProxyPac\"\n").unwrap_err();
     assert_eq!(
-        store.load_or_default().unwrap().active_engine,
-        EngineMode::MixedInbound
+        pac_engine_err.downcast_ref::<Issue>(),
+        Some(&Issue::InvalidFields)
     );
 
-    // Legacy v4 config with SystemProxyPac + manual_pac_enabled = true maps cleanly to MixedInbound.
-    let v4_pac_toml = r#"schema_version = 4
-active_engine = "SystemProxyPac"
-manual_pac_enabled = true
-mixed_listen_addr = "127.0.0.1:17890"
-default_action = "Direct"
-"#;
-    let migrated_toml = decode_toml(v4_pac_toml).unwrap();
-    assert_eq!(migrated_toml.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(migrated_toml.active_engine, EngineMode::MixedInbound);
-
-    let v4_pac_json = r#"{"schema_version":4,"active_engine":"SystemProxyPac","manual_pac_enabled":true,"default_action":"Direct"}"#;
-    let migrated_json = decode_json(v4_pac_json).unwrap();
-    assert_eq!(migrated_json.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(migrated_json.active_engine, EngineMode::MixedInbound);
-
-    // Unknown fields alongside retired PAC fields are still rejected (PF3003).
-    let v4_with_unknown = format!("{v4_mixed}unexpected_future_key = true\n");
-    let err = decode_toml(&v4_with_unknown).unwrap_err();
-    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::UnknownFields));
-
-    // Fresh v5 files must reject retired PAC fields/variants rather than carrying them forward.
-    let v5_with_pac_field = format!(
-        "schema_version = {CURRENT_SCHEMA_VERSION}\nactive_engine = \"MixedInbound\"\nmanual_pac_enabled = false\n"
+    let future_err = decode_toml(&format!(
+        "schema_version = {}\n",
+        CURRENT_SCHEMA_VERSION + 1
+    ))
+    .unwrap_err();
+    assert_eq!(
+        future_err.downcast_ref::<Issue>(),
+        Some(&Issue::FutureVersion)
     );
-    let err = decode_toml(&v5_with_pac_field).unwrap_err();
-    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::UnknownFields));
-
-    let v5_with_pac_engine =
-        format!("schema_version = {CURRENT_SCHEMA_VERSION}\nactive_engine = \"SystemProxyPac\"\n");
-    let err = decode_toml(&v5_with_pac_engine).unwrap_err();
-    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::InvalidFields));
-
-    let v5_json_pac_engine = format!(
-        r#"{{"schema_version":{CURRENT_SCHEMA_VERSION},"active_engine":"SystemProxyPac"}}"#
-    );
-    let err = decode_json(&v5_json_pac_engine).unwrap_err();
-    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::InvalidFields));
-
-    // Future schema versions remain rejected (PF3001).
-    let future = format!("schema_version = {}\n", CURRENT_SCHEMA_VERSION + 1);
-    let err = decode_toml(&future).unwrap_err();
-    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::FutureVersion));
 }

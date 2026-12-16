@@ -85,9 +85,9 @@ fn profiles_without_new_fields_serialize_identically_to_before() {
             assert!(!text.contains(key), "{format:?} leaked {key}");
         }
     }
-    // A schema_version 3 profile written before the fields existed parses with
-    // defaults and round-trips without gaining the new keys.
-    let legacy = r#"schema_version = 3
+    // A minimal v1 profile without optional fields parses with defaults and
+    // round-trips without gaining the omitted keys.
+    let minimal = r#"schema_version = 1
 [[rules]]
 id = "old"
 name = "Old"
@@ -100,7 +100,7 @@ ports = []
 protocol = "Any"
 action = "Block"
 "#;
-    let cfg = import_config_from_str(legacy, Toml).unwrap();
+    let cfg = import_config_from_str(minimal, Toml).unwrap();
     let rule = &cfg.rules[0];
     assert!(rule.via_nic.is_none() && rule.udp_action.is_none() && !rule.match_any_host);
     let text = export_config_string(&cfg, Toml).unwrap();
