@@ -13,7 +13,6 @@ crate::i18n::catalog! {
     port_hint;
     protocol_hint;
     default_action_hint;
-    proxy_core;
     rule_name;
     enabled_switch;
     disabled_hint;
@@ -77,10 +76,6 @@ crate::i18n::catalog! {
     priority_low;
     shadow_warning(pos);
     group_kind_tag(strategy);
-    udp_strategy_title;
-    udp_strategy_desc;
-    udp_same_mode;
-    udp_split_mode;
     udp_preset_block_quic;
     udp_preset_direct;
     udp_no_cap_warn;

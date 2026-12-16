@@ -1,8 +1,8 @@
 mod preferences;
 pub use preferences::{Language, Preferences};
 
-use super::native::{decode_ledger, decode_toml, Corrupt};
-use super::{AppConfig, UsageLedger, CURRENT_SCHEMA_VERSION};
+use super::native::{decode_toml, Corrupt};
+use super::AppConfig;
 use anyhow::{anyhow, ensure, Context, Result};
 use parking_lot::Mutex;
 use std::fs::{self, File};
@@ -11,15 +11,13 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 pub const MAX_PROFILE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_LEDGER_BYTES: usize = 32 * 1024 * 1024;
 
 /// Serialize read/rotate/replace across handles in this single-process application.
 static ACCESS: Mutex<()> = Mutex::new(());
 
-/// Low-frequency profile and usage persistence under one application data directory.
+/// Low-frequency profile persistence under one application data directory.
 pub struct PersistenceStore {
     config_path: PathBuf,
-    ledger_path: PathBuf,
 }
 
 fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
@@ -129,10 +127,8 @@ impl<T: Default> Document<T> {
 impl PersistenceStore {
     /// Construct a store without creating files or directories.
     pub fn new(base_dir: impl AsRef<Path>) -> Self {
-        let dir = base_dir.as_ref();
         Self {
-            config_path: dir.join("config.toml"),
-            ledger_path: dir.join("usage_ledger.json"),
+            config_path: base_dir.as_ref().join("config.toml"),
         }
     }
 
@@ -144,15 +140,7 @@ impl PersistenceStore {
         }
     }
 
-    fn ledger(&self) -> Document<UsageLedger> {
-        Document {
-            path: self.ledger_path.clone(),
-            limit: MAX_LEDGER_BYTES,
-            decode: decode_ledger,
-        }
-    }
-
-    /// Migrate in memory. Preserve the original bytes until a validated edit is saved.
+    /// Read validated settings, preserving the original bytes until a validated edit is saved.
     pub fn load_config_with_warning(&self) -> Result<(AppConfig, Option<String>)> {
         let _guard = ACCESS.lock();
         self.config().load()
@@ -179,29 +167,5 @@ impl PersistenceStore {
     /// The rejected candidate must never be promoted to the recovery backup.
     pub fn rollback_config(&self, previous: &AppConfig) -> Result<()> {
         self.write_config(previous, false)
-    }
-
-    /// Read cumulative counters and report recovery. Old versions are preserved
-    /// so telemetry can explicitly account for bytes with no route attribution.
-    pub fn load_ledger_with_warning(&self) -> Result<(UsageLedger, Option<String>)> {
-        let _guard = ACCESS.lock();
-        self.ledger().load()
-    }
-
-    /// Load totals, returning an empty ledger only on a fresh installation.
-    pub fn load_ledger(&self) -> Result<UsageLedger> {
-        self.load_ledger_with_warning().map(|(ledger, _)| ledger)
-    }
-
-    /// Persist cumulative totals without overwriting an incompatible ledger.
-    pub fn save_ledger(&self, ledger: &UsageLedger) -> Result<()> {
-        ensure!(
-            ledger.schema_version <= CURRENT_SCHEMA_VERSION,
-            "账本版本不兼容"
-        );
-        let text =
-            serde_json::to_string_pretty(ledger).map_err(|_| anyhow!("无法序列化用量账本"))?;
-        let _guard = ACCESS.lock();
-        self.ledger().replace(&text, true)
     }
 }

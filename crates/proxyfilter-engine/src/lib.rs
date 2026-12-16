@@ -1,6 +1,5 @@
 pub mod connections;
 pub mod direct_nic;
-pub mod hook;
 pub mod loop_guard;
 pub mod mixed;
 pub mod nic;
@@ -25,7 +24,7 @@ use std::sync::Arc;
 pub use connections::{
     list_system_connections, ConnectionTable, SocketState, SystemConnection, MAX_CONNECTIONS,
 };
-pub use loop_guard::{LoopCheckDecision, LoopGuard, OutboundFiveTuple};
+pub use loop_guard::{LoopGuard, OutboundFiveTuple};
 pub use nic::{
     bind_tcp_interface, bind_udp_interface, list_system_interfaces, try_list_system_interfaces,
 };
@@ -33,7 +32,7 @@ pub use os_compat::{
     assess_engine, driver_arch_dir, locate_runtime_binary, probe_host, EngineReadiness,
     HostEnvironment, ReadinessLevel,
 };
-pub use platform::{current_platform, PlatformCapabilities, PlatformHooks, PlatformState};
+pub use platform::is_process_elevated;
 pub use process::{
     build_app_snapshot, capture_app_snapshot, current_process_rss_kb, known_proxy_cores,
     list_running_processes, lookup_tcp_owner, lookup_tcp_peer, lookup_udp_owner, AppPortEntry,
@@ -44,17 +43,14 @@ pub use system_proxy::{
     SystemProxyManager, SystemProxySnapshot, SystemProxyStatus, SystemProxyTarget,
 };
 
-/// Capabilities of this build; reserved engines do not advertise future features.
+/// Capabilities of this build for each registered routing engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineCapabilities {
     pub tcp: bool,
     pub udp: bool,
     pub process_attribution: bool,
-    pub anti_cheat_safe: bool,
-    pub zero_drop_on_exit: bool,
     pub requires_admin: bool,
     pub requires_driver: bool,
-    pub notes: String,
 }
 
 /// Runtime state. `StubReady` is a placeholder and never a running data plane.
@@ -115,14 +111,4 @@ pub trait TrafficEngine: Send + Sync {
     fn on_rules_reloaded(&self, _rule_version: u64) -> Result<()> {
         Ok(())
     }
-}
-
-/// Create the selected mode from the default registry without substitution.
-pub fn create_engine(mode: EngineMode) -> Arc<dyn TrafficEngine> {
-    EngineRegistry::with_defaults().create(mode)
-}
-
-/// Describe all default registry entries in display order.
-pub fn all_engine_descriptors() -> Vec<EngineDescriptor> {
-    EngineRegistry::with_defaults().descriptors()
 }

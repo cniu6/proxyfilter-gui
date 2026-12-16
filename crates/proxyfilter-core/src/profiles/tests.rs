@@ -22,8 +22,6 @@ fn node(id: &str) -> ProxyNode {
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 
@@ -38,15 +36,11 @@ fn rule(id: &str, action: RuleAction) -> RoutingRule {
         cidrs: vec![],
         ports: vec![],
         protocol: TransportProtocol::Any,
-        preferred_engine: None,
         action,
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     }
 }
@@ -55,15 +49,12 @@ fn profile(name: &str) -> RoutingProfile {
     RoutingProfile {
         profile_version: 1,
         name: name.to_string(),
-        description: String::new(),
-        tags: Vec::new(),
         proxies: vec![node("n1"), node("n2")],
         proxy_groups: Vec::new(),
         rules: vec![rule("r1", RuleAction::Proxy("n1".into()))],
         default_action: RuleAction::Direct,
         default_rule_enabled: true,
         default_rule_priority: None,
-        extensions: std::collections::BTreeMap::new(),
     }
 }
 
@@ -291,7 +282,6 @@ fn with_routing_replaces_only_the_three_routing_fields() {
         active_engine: EngineMode::Tun,
         mixed_listen_addr: "127.0.0.1:19001".to_string(),
         tun_mtu: 1400,
-        dns_hijack: false,
         default_action: RuleAction::Block,
         ..AppConfig::default()
     };
@@ -304,7 +294,6 @@ fn with_routing_replaces_only_the_three_routing_fields() {
     assert_eq!(merged.active_engine, EngineMode::Tun);
     assert_eq!(merged.mixed_listen_addr, "127.0.0.1:19001");
     assert_eq!(merged.tun_mtu, 1400);
-    assert!(!merged.dns_hijack);
     assert_eq!(
         merged.active_profile.as_deref(),
         Some("p-00000000000000000000000000000009")

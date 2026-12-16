@@ -57,11 +57,9 @@ mod imp {
         SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
     };
 
-    const DELETE_ACCESS: u32 = 0x0001_0000;
+    use crate::wide;
 
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
+    const DELETE_ACCESS: u32 = 0x0001_0000;
 
     struct Handle(SC_HANDLE);
 

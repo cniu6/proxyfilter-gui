@@ -84,5 +84,4 @@ async fn direct_nic_engine_runs_zero_port_without_opening_loopback_listener() {
     let caps = engine.capabilities();
     assert!(caps.tcp && caps.udp);
     assert!(!caps.requires_driver);
-    assert!(caps.zero_drop_on_exit);
 }

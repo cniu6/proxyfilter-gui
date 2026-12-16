@@ -1,6 +1,6 @@
 use crate::dns::DnsAndLeakConfig;
-use crate::model::{EngineMode, NicBindingPolicy, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
-use crate::protection::{AdvancedProtectionConfig, AutostartConfig};
+use crate::model::{EngineMode, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
+use crate::protection::AdvancedProtectionConfig;
 mod native;
 mod storage;
 #[cfg(test)]
@@ -9,7 +9,6 @@ mod validate;
 
 pub(crate) use native::{decode_json, decode_toml};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
 pub(crate) use storage::atomic_write;
 pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 
@@ -42,10 +41,8 @@ pub struct AppConfig {
     pub mixed_listen_addr: String,
     pub tun_name: String,
     pub tun_mtu: u16,
-    pub dns_hijack: bool,
     pub dns_and_leak: DnsAndLeakConfig,
     pub advanced_protection: AdvancedProtectionConfig,
-    pub autostart: AutostartConfig,
     pub default_action: RuleAction,
     /// Whether the built-in Default fallback rule is active during evaluation.
     /// Defaults to `true`; can be toggled on/off but never deleted.
@@ -59,10 +56,6 @@ pub struct AppConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_groups: Vec<ProxyGroup>,
     pub rules: Vec<RoutingRule>,
-    pub nic_bindings: Vec<NicBindingPolicy>,
-    /// Reserved forward-compatible metadata/extension entries for future schema additions.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extensions: BTreeMap<String, String>,
     /// Saved profile this configuration belongs to, if any. Local machine
     /// state: it is stripped from shared exports and never travels with them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,18 +71,14 @@ impl Default for AppConfig {
             mixed_listen_addr: "127.0.0.1:17890".to_string(),
             tun_name: "ProxyFilter-TUN".to_string(),
             tun_mtu: 1500,
-            dns_hijack: true,
             dns_and_leak: DnsAndLeakConfig::default(),
             advanced_protection: AdvancedProtectionConfig::default(),
-            autostart: AutostartConfig::default(),
             default_action: RuleAction::Direct,
             default_rule_enabled: true,
             default_rule_priority: None,
             proxies: Vec::new(),
             proxy_groups: Vec::new(),
             rules: Vec::new(),
-            nic_bindings: Vec::new(),
-            extensions: BTreeMap::new(),
             active_profile: None,
         }
     }
@@ -101,22 +90,4 @@ impl std::fmt::Debug for AppConfig {
     }
 }
 
-/// Cumulative counters. Legacy ledgers have no split by route and start those fields at zero.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct UsageLedger {
-    pub schema_version: u32,
-    #[serde(deserialize_with = "native::unique_counters")]
-    pub per_app_up_bytes: HashMap<String, u64>,
-    #[serde(deserialize_with = "native::unique_counters")]
-    pub per_app_down_bytes: HashMap<String, u64>,
-    #[serde(deserialize_with = "native::unique_counters")]
-    pub per_proxy_bytes: HashMap<String, u64>,
-    pub direct_up_bytes: u64,
-    pub direct_down_bytes: u64,
-    pub proxy_up_bytes: u64,
-    pub proxy_down_bytes: u64,
-    pub unclassified_up_bytes: u64,
-    pub unclassified_down_bytes: u64,
-}
 pub use native::Corrupt;

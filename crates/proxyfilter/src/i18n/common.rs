@@ -15,10 +15,8 @@ crate::i18n::catalog! {
     direct_nic;
     unknown_process;
     default_rule;
-    no_data;
     port_error;
     hostname;
-    protocol;
     port;
     profile_placeholder;
     theme_not_saved;

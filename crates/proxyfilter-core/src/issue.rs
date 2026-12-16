@@ -11,8 +11,6 @@ pub enum Position {
     Group(usize),
     #[error("第 {0} 条规则")]
     Rule(usize),
-    #[error("第 {0} 项网卡绑定")]
-    Binding(usize),
     #[error("默认动作无效")]
     Default,
 }
@@ -28,8 +26,6 @@ pub enum Issue {
     UnknownFields,
     #[error("文件版本号无效，请填写非负整数")]
     InvalidVersion,
-    #[error("账本字段不兼容，无法读取或覆盖")]
-    LedgerFields,
     #[error("本地监听端口无效")]
     ListenerPort,
     #[error("本地监听地址需要包含回环 IP 和端口")]
@@ -44,10 +40,6 @@ pub enum Issue {
     LoopThreshold,
     #[error("UDP 会话超时需要在 1 至 86400 秒内")]
     DatagramTimeout,
-    #[error("当前版本不支持加密配置，已拒绝明文读写")]
-    EncryptedProfile,
-    #[error("DNS 地址不得含登录信息、查询参数或控制字符")]
-    ResolverAddress,
     #[error("当前版本不支持安全存储或导出代理凭据")]
     Credentials,
     #[error("代理节点的名称、地址或端口无效")]
@@ -58,8 +50,6 @@ pub enum Issue {
     ProxyInterface,
     #[error("代理节点指向本地监听端口，请更换地址或端口")]
     ProxyLoop,
-    #[error("网卡绑定无效或 ID 重复")]
-    Binding,
     #[error("网卡 ID 无效")]
     InterfaceId,
     #[error("引用的代理节点不存在，请检查规则和默认动作")]

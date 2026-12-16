@@ -4,8 +4,9 @@
 //! Kept OS-independent so all NAT packet rewrites, checksum calculations,
 //! peer verification, and lock-free port caching are verified headlessly.
 
-use dashmap::DashMap;
+use parking_lot::RwLock;
 use proxyfilter_core::RuleAction;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
@@ -97,7 +98,7 @@ pub struct FlowKey {
 
 /// Concurrent NAT flow map connecting packet-level WinDivert rewrites to local relay sockets.
 pub struct DivertedFlowTable {
-    entries: DashMap<FlowKey, DivertedFlow>,
+    entries: RwLock<HashMap<FlowKey, DivertedFlow>>,
 }
 
 impl Default for DivertedFlowTable {
@@ -109,32 +110,33 @@ impl Default for DivertedFlowTable {
 impl DivertedFlowTable {
     pub fn new() -> Self {
         Self {
-            entries: DashMap::new(),
+            entries: RwLock::new(HashMap::new()),
         }
     }
 
     pub fn insert(&self, key: FlowKey, flow: DivertedFlow) {
-        self.entries.insert(key, flow);
+        self.entries.write().insert(key, flow);
     }
 
     pub fn get(&self, key: &FlowKey) -> Option<DivertedFlow> {
-        self.entries.get(key).map(|e| e.value().clone())
+        self.entries.read().get(key).cloned()
     }
 
     pub fn remove(&self, key: &FlowKey) -> Option<DivertedFlow> {
-        self.entries.remove(key).map(|(_, v)| v)
+        self.entries.write().remove(key)
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.read().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.read().is_empty()
     }
 
     pub fn prune_older_than(&self, max_age: std::time::Duration) {
         self.entries
+            .write()
             .retain(|_, flow| flow.created_at.elapsed() < max_age);
     }
 }

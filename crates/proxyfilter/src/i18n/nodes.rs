@@ -21,7 +21,6 @@ crate::i18n::catalog! {
     udp_hint;
     system_route;
     save_node;
-    discard;
     saved;
     name_error;
     host_error;
@@ -39,22 +38,14 @@ crate::i18n::catalog! {
     bound_hidden(clear);
     bound_visible(name, clear);
     bound_missing(clear);
-    refresh_adapters;
-    adapter_title;
-    adapter_hint;
-    adapter_scope;
-    legacy(count);
-    adapter_privacy;
     online;
     unavailable;
-    new_direct_rule;
     add_group;
     probe_all;
     probe_all_started(count);
     filter_all;
     filter_groups;
     filter_nodes;
-    traffic_line(tx, rx);
     group_editor;
     group_hint;
     group_name;
@@ -81,7 +72,6 @@ crate::i18n::catalog! {
     resolved_direct;
     resolved_none;
     probe_group;
-    used_in_groups(names);
     no_groups_or_nodes;
     col_name;
     col_type;

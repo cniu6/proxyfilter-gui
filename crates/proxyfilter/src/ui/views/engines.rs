@@ -19,8 +19,8 @@ use crate::i18n::{common, engines as tr};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, hint, stage_tag},
-    tokens,
-    widgets::{data_table, pill::semantic_badge},
+    palette, tokens,
+    widgets::pill::semantic_badge,
     ProxyFilterApp,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -279,8 +279,15 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
             .px_3()
             .py_2()
             .when(i > 0, |r| r.border_t_1().border_color(theme.border))
-            .when(i % 2 == 1, |r| r.bg(data_table::zebra_bg(cx)))
-            .child(data_table::row_rail(on, theme.primary))
+            .when(i % 2 == 1, |r| r.bg(theme.muted.opacity(0.24)))
+            .child(
+                div()
+                    .w(px(3.))
+                    .h_full()
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .when(on, |rail| rail.bg(theme.primary)),
+            )
             .child(
                 v_flex()
                     .gap_0p5()
@@ -314,9 +321,40 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
             )
             .child(div().flex_shrink_0().child(control))
     });
-    data_table::table_card(cx)
+    v_flex()
+        .relative()
+        .overflow_hidden()
+        .min_w_0()
+        .w_full()
+        .rounded(tokens::CARD_RADIUS)
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .gap_0()
         .child(
-            data_table::table_header(cx)
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .bg(palette::card_top_sheen(cx)),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .h(tokens::TABLE_HEADER_H)
+                .items_center()
+                .gap_2()
+                .px_3()
+                .bg(theme.muted.opacity(0.32))
+                .border_b_1()
+                .border_color(theme.border)
+                .text_size(tokens::CAPTION)
+                .font_semibold()
+                .text_color(theme.muted_foreground)
+                .child(div().w(px(3.)).flex_shrink_0())
                 .child(div().flex_1().min_w_0().child(tr::layers_title()))
                 .child(
                     div()
@@ -429,7 +467,7 @@ mod tests {
             }
         );
         // A mode that is not implemented never offers a working switch.
-        for mode in [tun, EngineMode::WfpCalloutRedirect] {
+        for mode in [tun, EngineMode::WinDivert] {
             assert_eq!(
                 sw(mode, PreRegisteredStub, view(tun)),
                 LayerSwitch::Reserved

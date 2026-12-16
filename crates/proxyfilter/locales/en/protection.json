@@ -48,12 +48,6 @@
   "auto_exempt_detail": "Route Clash, FlClash, v2rayN, Xray, sing-box, etc. directly to avoid recursive loops.",
   "dnscache_loop": "Prevent Windows Dnscache DNS loops",
   "dnscache_loop_detail": "Bypass svchost.exe port-53 lookups directly so built-in proxy DNS cannot loop back.",
-  "reserved_title": "System integration and reserved features",
-  "reserved_summary": "This version does not write startup entries, system proxy settings or route tables.",
-  "autostart": "Start at login (preference only)",
-  "autostart_detail": "This switch changes app configuration only; it does not register or start a system task.",
-  "reserved_one": "Not enabled: tray, system service, cross-user takeover, strict TUN routing, config encryption and HTTP compatibility.",
-  "reserved_two": "FakeIP pool allocation and system interception drivers remain reserved; proxy-core and Dnscache bypasses are active.",
   "saved": "Advanced settings saved",
   "updated": "Mixed policy updated"
 }

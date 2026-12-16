@@ -114,8 +114,6 @@ pub(super) fn adapters() -> Result<Vec<NetworkInterfaceInfo>> {
                         is_physical: !is_loopback
                             && !name.starts_with("utun")
                             && !name.starts_with("tun"),
-                        tx_bps: 0,
-                        rx_bps: 0,
                     });
                 entry.is_up = entry.is_up || is_up;
 

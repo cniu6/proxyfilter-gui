@@ -7,12 +7,12 @@ mod window;
 
 use parking_lot::Mutex;
 use proxyfilter_core::{
-    is_allowed_dns_qtype_over_proxy, AdvancedProtectionConfig, DnsAndLeakConfig, DnsResolutionMode,
-    FakeIpPool, LoopDetectionConfig, TransportProtocol,
+    is_allowed_dns_qtype_over_proxy, AdvancedProtectionConfig, LoopDetectionConfig,
+    TransportProtocol,
 };
 use question::Question;
 use std::hash::{BuildHasher, RandomState};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use window::Window;
@@ -24,20 +24,6 @@ pub struct OutboundFiveTuple {
     pub proto: TransportProtocol,
     pub local: SocketAddr,
     pub remote: SocketAddr,
-}
-
-/// Advisory classification for future interception backends. No variant is a
-/// reason to skip Mixed routing rules or silently use a direct connection.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoopCheckDecision {
-    AllowNormalEvaluation,
-    BypassSelfOrProxyCore {
-        reason: &'static str,
-    },
-    BypassLanMulticast,
-    PassThroughUpstreamFakeIp,
-    /// Retained for callers of older classifiers. No automatic bootstrap fallback.
-    UseBootstrapDnsDirect,
 }
 
 /// Process-local rejection counts. Type filtering and malformed messages are
@@ -54,7 +40,6 @@ pub struct LoopDiagnostics {
 /// Independent, bounded TCP destination and DNS question windows shared by the
 /// Mixed listener. Only keyed hashes are retained for names and questions.
 pub struct LoopGuard {
-    self_pid: u32,
     hashes: RandomState,
     connections: Mutex<Window<u64>>,
     questions: Mutex<Window<u64>>,
@@ -76,7 +61,6 @@ impl LoopGuard {
     /// Start with empty windows and a new in-memory hash seed.
     pub fn new() -> Self {
         Self {
-            self_pid: std::process::id(),
             hashes: RandomState::new(),
             connections: Mutex::new(Window::new()),
             questions: Mutex::new(Window::new()),
@@ -87,11 +71,6 @@ impl LoopGuard {
             dns_type_blocks: AtomicU64::default(),
             malformed_dns: AtomicU64::default(),
         }
-    }
-
-    /// PID of this instance, never a process name supplied by a client.
-    pub fn self_pid(&self) -> u32 {
-        self.self_pid
     }
 
     fn repeated(window: &Mutex<Window<u64>>, key: u64, cfg: &LoopDetectionConfig) -> bool {
@@ -145,35 +124,6 @@ impl LoopGuard {
         allowed
     }
 
-    /// Classify metadata from a trusted capture backend. A process basename
-    /// (including xray, mihomo and svchost) cannot establish a socket's owner.
-    pub fn inspect_flow(
-        &self,
-        pid: u32,
-        _process_name: &str,
-        dst_ip: Option<IpAddr>,
-        _dst_port: u16,
-        _proto: TransportProtocol,
-        cfg: &DnsAndLeakConfig,
-    ) -> LoopCheckDecision {
-        if pid == self.self_pid {
-            return LoopCheckDecision::BypassSelfOrProxyCore {
-                reason: "self-pid-exempt",
-            };
-        }
-        if let Some(ip) = dst_ip {
-            if cfg.bypass_lan_multicast && FakeIpPool::is_multicast_or_link_local(ip) {
-                return LoopCheckDecision::BypassLanMulticast;
-            }
-            if cfg.dns_mode == DnsResolutionMode::CoexistWithUpstreamCore
-                && FakeIpPool::is_fake_ip(ip)
-            {
-                return LoopCheckDecision::PassThroughUpstreamFakeIp;
-            }
-        }
-        LoopCheckDecision::AllowNormalEvaluation
-    }
-
     /// Snapshot of rejection counts without names, packets or address history.
     pub fn diagnostics(&self) -> LoopDiagnostics {
         LoopDiagnostics {
@@ -183,22 +133,6 @@ impl LoopGuard {
             dns_type_blocks: self.dns_type_blocks.load(Ordering::Relaxed),
             malformed_dns: self.malformed_dns.load(Ordering::Relaxed),
         }
-    }
-
-    /// Number of suspected loop attempts rejected by this guard.
-    pub fn prevented_loops(&self) -> u64 {
-        let stats = self.diagnostics();
-        stats
-            .self_loops
-            .saturating_add(stats.connection_bursts)
-            .saturating_add(stats.dns_loops)
-    }
-
-    /// Legacy sample filter text for the reserved driver backend. No install.
-    pub fn windivert_safe_filter(listen_port: u16) -> String {
-        format!(
-            "(outbound and not loopback) and (tcp.DstPort != {listen_port} and udp.DstPort != {listen_port})"
-        )
     }
 }
 

@@ -111,11 +111,8 @@ impl TrafficEngine for WinDivertEngine {
             tcp: supported,
             udp: supported,
             process_attribution: supported,
-            anti_cheat_safe: false,
-            zero_drop_on_exit: false,
             requires_admin: true,
             requires_driver: true,
-            notes: "内核级透明拦截（无需修改系统路由或 DLL 注入）：动态加载 WinDivert.dll + WinDivert64.sys，内置 8KB 无锁 65536 端口直连位图与 NAT 本地透明中继。仅支持 Windows x64/x86；ARM64 与部分开启 HVCI 的 Win11 24H2 主机建议改用 L5 TUN。".to_owned(),
         }
     }
 
@@ -297,11 +294,12 @@ mod win_worker {
     use crate::{EngineContext, OutboundFiveTuple};
     use anyhow::{bail, ensure, Context, Result};
     use arc_swap::ArcSwap;
-    use dashmap::DashMap;
+    use parking_lot::RwLock;
     use proxyfilter_core::{
         AutoBypassReason, ConnectionRecord, ConnectionState, EngineMode, FlowQuery, MatchOutcome,
         NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, RuleSource, TransportProtocol,
     };
+    use std::collections::HashMap;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Arc;
@@ -437,7 +435,6 @@ mod win_worker {
                     action: RuleAction::Direct,
                     via_nic: None,
                     nic_missing_policy: Default::default(),
-                    preferred_engine: None,
                     eval_ns: 0,
                 }
             } else {
@@ -559,8 +556,8 @@ mod win_worker {
                 return;
             };
             let udp_sock = tokio::net::UdpSocket::from_std(udp_std).ok().map(Arc::new);
-            let udp_sessions: Arc<DashMap<FlowKey, mpsc::Sender<Vec<u8>>>> =
-                Arc::new(DashMap::new());
+            let udp_sessions: Arc<RwLock<HashMap<FlowKey, mpsc::Sender<Vec<u8>>>>> =
+                Arc::new(RwLock::new(HashMap::new()));
             let mut udp_buf = vec![0u8; 65_535];
             let mut prune_tick = tokio::time::interval(Duration::from_secs(30));
 
@@ -607,14 +604,14 @@ mod win_worker {
                             continue;
                         }
                         let payload = udp_buf[..n].to_vec();
-                        if let Some(existing) = udp_sessions.get(&key).map(|e| e.value().clone()) {
+                        if let Some(existing) = udp_sessions.read().get(&key).cloned() {
                             if existing.try_send(payload.clone()).is_ok() {
                                 continue;
                             }
                         }
                         let (tx, rx_pkt) = mpsc::channel::<Vec<u8>>(32);
                         let _ = tx.try_send(payload);
-                        udp_sessions.insert(key, tx);
+                        udp_sessions.write().insert(key, tx);
                         let ctx = ctx_swap.load_full();
                         let sessions_c = Arc::clone(&udp_sessions);
                         let flows_c = Arc::clone(&flows);
@@ -627,7 +624,7 @@ mod win_worker {
                                 rx_pkt,
                             )
                             .await;
-                            sessions_c.remove(&key);
+                            sessions_c.write().remove(&key);
                             let _ = flows_c.remove(&key);
                         });
                     }

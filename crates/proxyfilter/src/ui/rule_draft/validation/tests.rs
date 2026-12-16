@@ -2,7 +2,7 @@ use super::invariant_tests::assert_same_rule;
 use super::{action_at, blank, term_issue, values_from_rule, Cause, Slot, TermKind};
 use crate::i18n::{problem, rule_editor as tr, with_locale, Locale};
 use crate::ui::rule_draft::action::nic_conflict;
-use proxyfilter_core::{EngineMode, RuleAction, TransportProtocol};
+use proxyfilter_core::{RuleAction, TransportProtocol};
 
 fn input() -> super::Values {
     let rule = blank("new".into());
@@ -13,8 +13,6 @@ fn input() -> super::Values {
 fn untouched_fields_survive_exactly_including_legacy_paths() {
     let mut rule = blank("existing".into());
     rule.processes = vec![r" D:\private;a\b.exe".into(), "other.exe ".into()];
-    rule.preferred_engine = Some(EngineMode::MixedInbound);
-    rule.anti_cheat_safe = true;
     rule.enabled = false;
     rule.hit_count = 7;
     let saved = values_from_rule(&rule)

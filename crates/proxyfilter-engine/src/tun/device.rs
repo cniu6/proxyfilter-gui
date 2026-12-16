@@ -2,7 +2,9 @@
 //! `MockTunDevice` for headless packet-stack verification.
 
 use anyhow::Result;
+#[cfg(test)]
 use parking_lot::{Condvar, Mutex};
+#[cfg(test)]
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -223,6 +225,7 @@ pub trait TunDevice: Send + Sync {
 }
 
 /// Thread-safe in-memory TUN device used for deterministic headless packet tests.
+#[cfg(test)]
 pub struct MockTunDevice {
     name: String,
     mtu: usize,
@@ -231,6 +234,7 @@ pub struct MockTunDevice {
     outbound: Mutex<VecDeque<Vec<u8>>>,
 }
 
+#[cfg(test)]
 impl MockTunDevice {
     pub fn new(mtu: usize) -> Self {
         Self {
@@ -254,6 +258,7 @@ impl MockTunDevice {
     }
 }
 
+#[cfg(test)]
 impl TunDevice for MockTunDevice {
     fn name(&self) -> &str {
         &self.name

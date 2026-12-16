@@ -6,10 +6,10 @@
 use crate::format::format_bps;
 use crate::i18n::{common, rule_editor, rules as tr, rules::pickers as ptr};
 use crate::ui::app_icons;
-use crate::ui::components::{hint, search_input};
+use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
 use crate::ui::rule_draft::{split_terms, PlaceChoice, RuleSeed};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::widgets::segmented::segmented;
 use crate::ui::{tokens, ProxyFilterApp};
@@ -926,15 +926,11 @@ fn apply_quick_rule_from_modal(
         cidrs: Vec::new(),
         ports,
         protocol: TransportProtocol::Any,
-        preferred_engine: None,
         action,
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     };
     cfg.rules.insert(0, rule);

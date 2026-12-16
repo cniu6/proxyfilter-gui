@@ -7,7 +7,7 @@ use crate::ui::tokens::{BADGE_TEXT, PAGE_TITLE};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     assets,
-    components::{card, hint, setting_icon_row},
+    components::{card, hint, horizontal_rule, setting_icon_row},
     palette,
     tokens::{BODY, CAPTION, SUBCARD_RADIUS},
     widgets::pill::semantic_badge,
@@ -36,7 +36,7 @@ const THIRD_PARTY: &[(&str, &str)] = &[
     ("toml", "MIT/Apache-2.0"),
     ("chrono", "MIT/Apache-2.0"),
     ("image", "MIT/Apache-2.0"),
-    ("tray-icon", "MIT/Apache-2.0"),
+    ("smoltcp", "0BSD"),
     ("tracing", "MIT"),
 ];
 
@@ -91,7 +91,6 @@ fn quick_link_card(
     let hover_bg = cx.theme().secondary_hover;
     let fg = cx.theme().foreground;
     let muted_fg = cx.theme().muted_foreground;
-    let border = cx.theme().border;
     let top_row = h_flex()
         .id(id)
         .w_full()
@@ -143,7 +142,7 @@ fn quick_link_card(
         .min_w(px(260.))
         .gap_2p5()
         .child(top_row)
-        .child(div().h(px(1.)).bg(border))
+        .child(horizontal_rule(cx))
         .child(
             h_flex()
                 .flex_wrap()
@@ -546,19 +545,19 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let support_card = card(cx)
         .gap_2()
         .child(diag_row)
-        .child(div().h(px(1.)).bg(border))
+        .child(horizontal_rule(cx))
         .child(welcome_row)
-        .child(div().h(px(1.)).bg(border))
+        .child(horizontal_rule(cx))
         .child(license_row)
         .when(license_open, |c| {
             c.child(notice_panel(AboutNotice::License, cx))
         })
-        .child(div().h(px(1.)).bg(border))
+        .child(horizontal_rule(cx))
         .child(third_party_row)
         .when(third_party_open, |c| {
             c.child(notice_panel(AboutNotice::ThirdParty, cx))
         })
-        .child(div().h(px(1.)).bg(border))
+        .child(horizontal_rule(cx))
         .child(folder_row);
 
     let support_section = v_flex()

@@ -42,21 +42,18 @@ fn full_live_and_event_tables_preserve_all_route_and_app_bytes() {
         count as u64 * 2
     );
     assert_eq!(end.per_proxy_bytes.values().sum::<u64>(), count as u64 * 3);
-    let saved = store.usage_ledger();
-    let next = TelemetryStore::new();
-    next.restore_ledger(&saved);
-    let restored = next.usage_ledger();
-    assert_eq!(restored.per_app_up_bytes, saved.per_app_up_bytes);
-    assert_eq!(restored.per_proxy_bytes, saved.per_proxy_bytes);
     for i in 0..RING_CAPACITY + 2 {
-        store.record_connection(
-            ConnectionRecord {
-                id: i as u64,
-                state: ConnectionState::Blocked,
-                ..row()
-            },
-            0,
-        );
+        store
+            .begin_flow(
+                ConnectionRecord {
+                    id: i as u64,
+                    ..row()
+                },
+                0,
+                &RuleAction::Block,
+                true,
+            )
+            .block();
     }
     let recent = store.snapshot(usize::MAX).recent_connections;
     assert_eq!(recent.len(), RING_CAPACITY);
@@ -92,11 +89,21 @@ fn chart_log_payloads_and_numeric_counters_are_bounded() {
     assert_eq!(snap.direct_down_bytes, u64::MAX);
     assert!(log.dst_host.len() <= 512);
     assert!(log.process_path.len() <= 1024);
-    assert_eq!(format_proxifier_log_line(log).lines().count(), 1);
+    let line = format_connection_log(
+        log,
+        ConnectionLogLabels {
+            process: &log.process_name,
+            protocol: log.protocol.label(),
+            state: "Closed",
+            action: &log.action_label,
+            rule: &log.rule_name,
+            milliseconds: "ms",
+        },
+    );
+    assert_eq!(line.lines().count(), 1);
     assert_eq!(snap.history.len(), CHART_POINTS);
     assert!(snap.history[0].tick_label.starts_with("2:"));
     assert!(snap.history.iter().all(|p| p.tick_label.len() <= 64));
-    assert_eq!(store.usage_ledger().per_app_up_bytes["<其他>"], u64::MAX);
 }
 
 #[test]
@@ -115,11 +122,6 @@ fn simultaneous_upload_download_and_checkpoint_do_not_lose_or_replay_writes() {
             }
         });
         for _ in 0..100 {
-            let ledger = store.usage_ledger();
-            assert_eq!(
-                ledger.proxy_up_bytes + ledger.proxy_down_bytes,
-                ledger.per_proxy_bytes.values().sum::<u64>()
-            );
             let snapshot = store.snapshot(1);
             assert_eq!(snapshot.total_up_bytes, snapshot.app_summaries[0].up_bytes);
             assert_eq!(
@@ -134,25 +136,6 @@ fn simultaneous_upload_download_and_checkpoint_do_not_lose_or_replay_writes() {
     assert_eq!((end.proxy_up_bytes, end.proxy_down_bytes), (20_000, 60_000));
     assert_eq!(end.per_proxy_bytes["node"], 80_000);
     assert_eq!(end.closed_connections, 1);
-}
-
-#[test]
-fn restoring_the_other_bucket_first_preserves_the_last_application_and_node() {
-    let mut ledger = crate::UsageLedger::default();
-    // Restoration reads the upload map first. The reserved key is already
-    // present when the final (511th) download-only identity arrives.
-    ledger.per_app_up_bytes.insert("<其他>".to_owned(), 1);
-    ledger.per_proxy_bytes.insert("<其他>".to_owned(), 1);
-    for index in 1..MAX_KEYS {
-        ledger.per_app_down_bytes.insert(format!("app{index}"), 1);
-        ledger.per_proxy_bytes.insert(format!("node{index}"), 1);
-    }
-    let store = TelemetryStore::new();
-    store.restore_ledger(&ledger);
-    let saved = store.usage_ledger();
-    assert_eq!(saved.per_app_down_bytes.len(), MAX_KEYS);
-    assert_eq!(saved.per_app_down_bytes["<其他>"], 0);
-    assert_eq!(saved.per_proxy_bytes, ledger.per_proxy_bytes);
 }
 
 #[test]
@@ -172,7 +155,17 @@ fn public_log_output_is_one_line_and_distinguishes_ipv6_ports() {
         (ConnectionState::Error, "失败"),
     ] {
         event.state = state;
-        let line = format_proxifier_log_line(&event);
+        let line = format_connection_log(
+            &event,
+            ConnectionLogLabels {
+                process: &event.process_name,
+                protocol: event.protocol.label(),
+                state: expected,
+                action: &event.action_label,
+                rule: &event.rule_name,
+                milliseconds: "毫秒",
+            },
+        );
         assert_eq!(line.lines().count(), 1);
         assert!(line.contains("[::1]:443"));
         assert!(line.contains("UDP"));

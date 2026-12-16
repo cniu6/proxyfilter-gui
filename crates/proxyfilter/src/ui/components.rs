@@ -7,20 +7,16 @@ use crate::ui::{
     ProxyFilterApp,
 };
 use gpui_kit::component::{
-    h_flex, input::InputState, menu::PopupMenuItem, switch::Switch, theme::ActiveTheme, v_flex,
-    Icon, IconName, IconNamed, Sizable, StyledExt,
+    h_flex, menu::PopupMenuItem, switch::Switch, theme::ActiveTheme, v_flex, Icon, IconName,
+    IconNamed, Sizable, StyledExt,
 };
 use gpui_kit::*;
 use proxyfilter_core::{ImplementationStage, Language, Preferences};
 use proxyfilter_engine::EngineStatus;
 
-/// Every search box in the app: a leading magnifier, clear button, outside-click
-/// blur, and the same height as the segmented filters that sit beside it.
-pub(crate) fn search_input(
-    state: &Entity<InputState>,
-    label: impl Into<SharedString>,
-) -> control::ManagedInput {
-    control::search_input(state, label)
+/// Standard 1 px horizontal divider styled with the active theme border color.
+pub(crate) fn horizontal_rule(cx: &App) -> Div {
+    div().h(px(1.)).bg(cx.theme().border)
 }
 
 /// Standard rounded frosted card container used across all pages.

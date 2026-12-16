@@ -5,6 +5,5 @@
   "confirm_delete": "Confirm delete",
   "confirm_delete_rule": "Delete rule \"{name}\"?",
   "edit_rule": "Edit rule {name}",
-  "deleted": "Rule deleted",
   "delete_title": "Delete rule?"
 }

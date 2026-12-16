@@ -16,22 +16,13 @@ use crate::windivert_engine::WinDivertEngine;
 use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
 use anyhow::{ensure, Context, Result};
 use ipnet::IpNet;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::Mutex;
 use proxyfilter_core::{
     CompiledRuleSnapshot, EngineMode, ImplementationStage, MemLogCategory, MemLogLevel,
-    NetworkInterfaceInfo, NicBindingPolicy, RuleAction,
+    NetworkInterfaceInfo, RuleAction,
 };
-use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
-
-/// Socket/route NIC binding strategy used by `DirectNicEngine`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DirectNicStrategy {
-    KernelRoute,
-    SocketBindNoRelay,
-    WfpInterfacePin,
-}
 
 /// One compiled zero-port kernel route entry for a CIDR-based `DirectNic` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,7 +163,6 @@ impl Drop for ActiveDirectNic {
 /// Real zero-port Direct NIC Pinning engine (L4).
 pub struct DirectNicEngine {
     state: Mutex<Option<ActiveDirectNic>>,
-    bindings: RwLock<HashMap<String, NicBindingPolicy>>,
 }
 
 impl Default for DirectNicEngine {
@@ -185,49 +175,7 @@ impl DirectNicEngine {
     pub fn new() -> Self {
         Self {
             state: Mutex::new(None),
-            bindings: RwLock::new(HashMap::new()),
         }
-    }
-
-    /// Validate that the requested target NIC currently exists and is UP on this host,
-    /// then register the NIC pinning policy. Never silently accepts missing adapters.
-    pub fn apply_binding(&self, policy: NicBindingPolicy) -> Result<DirectNicStrategy> {
-        ensure!(!policy.id.trim().is_empty(), "网卡绑定策略 ID 不能为空");
-        ensure!(
-            !policy.target_nic_id.trim().is_empty(),
-            "目标网卡 ID 不能为空"
-        );
-        let adapters = try_list_system_interfaces().context("无法枚举系统网络接口")?;
-        let matched = adapters
-            .iter()
-            .find(|nic| {
-                nic.id.eq_ignore_ascii_case(&policy.target_nic_id)
-                    || nic.name.eq_ignore_ascii_case(&policy.target_nic_id)
-            })
-            .with_context(|| format!("找不到目标网卡：{}", policy.target_nic_id))?;
-        ensure!(
-            matched.is_up,
-            "目标网卡 {} 当前处于离线状态",
-            matched.friendly_name
-        );
-        ensure!(
-            !matched.ipv4.is_empty() || !matched.ipv6.is_empty(),
-            "目标网卡 {} 尚未分配可用的 IPv4/IPv6 地址",
-            matched.friendly_name
-        );
-
-        let mut map = self.bindings.write();
-        if policy.enabled {
-            map.insert(policy.id.clone(), policy);
-        } else {
-            map.remove(&policy.id);
-        }
-        Ok(DirectNicStrategy::KernelRoute)
-    }
-
-    /// Return all validated active NIC binding policies.
-    pub fn active_bindings(&self) -> Vec<NicBindingPolicy> {
-        self.bindings.read().values().cloned().collect()
     }
 
     fn verify_prerequisites() -> Result<Vec<NetworkInterfaceInfo>> {
@@ -296,11 +244,8 @@ impl TrafficEngine for DirectNicEngine {
             tcp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             udp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             process_attribution: cfg!(any(windows, target_os = "linux", target_os = "macos")),
-            anti_cheat_safe: true,
-            zero_drop_on_exit: true,
             requires_admin: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             requires_driver: false,
-            notes: "零本地端口模式：对按 IP/网段指定的网卡规则直接通过系统临时路由表锁定出站物理网卡（免驱、零中继开销）；若规则包含按应用指定网卡且本机已就绪 Wintun 或 WinDivert，则自动协同透明接管。停止或退出时自动清除全部临时路由。".to_owned(),
         }
     }
 
@@ -546,48 +491,6 @@ mod tests {
     use proxyfilter_core::{RoutingRule, RuleEngine};
 
     #[test]
-    fn rejects_missing_adapter_honestly() {
-        let engine = DirectNicEngine::new();
-        let err = engine.apply_binding(NicBindingPolicy {
-            id: "missing-test".into(),
-            process_pattern: "curl.exe".into(),
-            target_nic_id: "__nonexistent_adapter_guid__".into(),
-            target_nic_name: String::new(),
-            zero_drop_on_exit: false,
-            active_pid_count: 0,
-            enabled: true,
-        });
-        assert!(err.is_err());
-    }
-
-    #[test]
-    fn accepts_live_up_adapter_with_address() {
-        let Ok(adapters) = try_list_system_interfaces() else {
-            return;
-        };
-        let Some(live) = adapters
-            .into_iter()
-            .find(|a| a.is_up && (!a.ipv4.is_empty() || !a.ipv6.is_empty()))
-        else {
-            return;
-        };
-        let engine = DirectNicEngine::new();
-        let strategy = engine
-            .apply_binding(NicBindingPolicy {
-                id: "live-test".into(),
-                process_pattern: "test.exe".into(),
-                target_nic_id: live.id,
-                target_nic_name: live.friendly_name,
-                zero_drop_on_exit: false,
-                active_pid_count: 0,
-                enabled: true,
-            })
-            .unwrap();
-        assert_eq!(strategy, DirectNicStrategy::KernelRoute);
-        assert_eq!(engine.active_bindings().len(), 1);
-    }
-
-    #[test]
     fn compiles_cidr_routes_for_up_adapters_without_opening_ports() {
         let adapters = vec![NetworkInterfaceInfo {
             id: "nic-wan2".into(),
@@ -602,8 +505,6 @@ mod tests {
             speed_mbps: 1000,
             is_up: true,
             is_physical: true,
-            tx_bps: 0,
-            rx_bps: 0,
         }];
         let mut rule = RoutingRule {
             id: "corp-subnet".into(),

@@ -89,8 +89,6 @@ impl NodeDraft {
             bind_nic_id: None,
             latency_ms: None,
             healthy: false,
-            tx_bytes: 0,
-            rx_bytes: 0,
         });
         node.name = name;
         node.host = bare_host(&host).to_owned();

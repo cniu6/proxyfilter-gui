@@ -14,7 +14,6 @@ protocol = "Socks5"
 host = "127.0.0.1"
 port = 1080
 supports_udp = false
-tx_bytes = 123
 [[rules]]
 id = "test"
 name = "Editor"
@@ -46,7 +45,6 @@ fn v1_and_minimal_profiles_decode_and_roundtrip_without_inventing_state() {
         );
         assert!(!cfg.advanced_protection.handle_direct_connections);
         assert_eq!(cfg.proxies[0].protocol, ProxyProtocol::Socks5);
-        assert_eq!(cfg.proxies[0].tx_bytes, 123);
         assert_eq!(cfg.proxies[0].latency_ms, None);
         assert!(!cfg.proxies[0].healthy);
         assert_eq!(cfg.rules[0].hit_count, 0);
@@ -61,7 +59,7 @@ fn v1_and_minimal_profiles_decode_and_roundtrip_without_inventing_state() {
     }
     let cfg = decode_json(r#"{"default_action":"Block"}"#).unwrap();
     assert_eq!(cfg.default_action, RuleAction::Block);
-    assert!(cfg.rules.is_empty() && cfg.proxies.is_empty() && cfg.nic_bindings.is_empty());
+    assert!(cfg.rules.is_empty() && cfg.proxies.is_empty());
 }
 
 #[test]
@@ -117,8 +115,6 @@ cidrs = []
 ports = []
 protocol = "Any"
 action = { Proxy = "grp-main" }
-notes = "browser traffic"
-tags = ["web", "fast"]
 "#
     );
     let cfg = decode_toml(&raw).unwrap();
@@ -126,12 +122,9 @@ tags = ["web", "fast"]
     assert_eq!(cfg.proxy_groups.len(), 1);
     assert_eq!(cfg.proxy_groups[0].name, "主力选线");
     assert_eq!(cfg.rules[0].priority, 250);
-    assert_eq!(cfg.rules[0].notes, "browser traffic");
-    assert_eq!(cfg.rules[0].tags, vec!["web", "fast"]);
     let toml_out = export_config_string(&cfg, ExportFormat::Toml).unwrap();
     let again = import_config_from_str(&toml_out, ExportFormat::Toml).unwrap();
     assert_eq!(again.proxy_groups, cfg.proxy_groups);
-    assert_eq!(again.rules[0].notes, "browser traffic");
 }
 
 #[test]
@@ -238,29 +231,6 @@ fn validation_rejects_bad_listeners_references_and_secrets_before_writing() {
 }
 
 #[test]
-fn ledger_preserves_legacy_totals_and_recovers_without_downgrading() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("usage_ledger.json");
-    let store = PersistenceStore::new(dir.path());
-    fs::write(&path, r#"{"per_app_up_bytes":{"app":123}}"#).unwrap();
-    let mut ledger = store.load_ledger().unwrap();
-    assert_eq!(ledger.schema_version, 0);
-    assert_eq!(ledger.per_app_up_bytes["app"], 123);
-    ledger.schema_version = CURRENT_SCHEMA_VERSION;
-    ledger.unclassified_up_bytes = 123;
-    ledger.proxy_down_bytes = u64::MAX;
-    store.save_ledger(&ledger).unwrap();
-    assert_eq!(store.load_ledger().unwrap().proxy_down_bytes, u64::MAX);
-    fs::write(&path, b"{").unwrap();
-    let (recovered, warning) = store.load_ledger_with_warning().unwrap();
-    assert!(warning.is_some());
-    assert_eq!(recovered.per_app_up_bytes["app"], 123);
-    fs::write(&path, r#"{"schema_version":4000}"#).unwrap();
-    assert!(store.load_ledger().is_err());
-    assert!(store.save_ledger(&ledger).is_err());
-}
-
-#[test]
 fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
     let dir = tempdir().unwrap();
     let store = PersistenceStore::new(dir.path());
@@ -277,20 +247,6 @@ fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
     {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
-    }
-}
-
-#[test]
-fn duplicate_ledger_ids_do_not_silently_discard_prior_bytes() {
-    let dir = tempdir().unwrap();
-    let store = PersistenceStore::new(dir.path());
-    let path = dir.path().join("usage_ledger.json");
-    for map in ["per_app_up_bytes", "per_app_down_bytes", "per_proxy_bytes"] {
-        let raw = format!(r#"{{"{map}":{{"app":80,"app":1}}}}"#);
-        fs::write(&path, &raw).unwrap();
-        assert!(store.load_ledger().is_err());
-        assert!(store.save_ledger(&UsageLedger::default()).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
     }
 }
 

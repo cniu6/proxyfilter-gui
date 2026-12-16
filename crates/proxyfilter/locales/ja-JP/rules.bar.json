@@ -10,17 +10,13 @@
   "listen_started": "リスナーを開始しました",
   "listen_stopped": "リスナーを停止しました",
   "confirm_action": "確定",
-  "cancel": "キャンセル",
   "manage_profiles": "プロファイル＆ファイル管理…",
   "config_manager": "設定・ファイル",
   "save_as_profile": "現在の設定を新規プロファイルとして保存…",
   "profile_switch_hint": "プロファイルを切り替えるか TOML ファイルエディターを開きます",
   "profile_save_hint": "プロファイルを保存する前に、現在の編集を保存または破棄してください",
-  "unarchived": "未アーカイブの設定",
-  "never_saved": "まだプロファイルとして保存されていません",
   "profile_list_long": "プロファイルが多すぎます。「設定・ファイル」モーダルで管理してください。",
   "profile_list_long_short": "（一覧が長すぎます）",
   "no_profiles": "プロファイルがありません。「設定・ファイル」から作成・インポートできます。",
-  "profile_reason": "{name} · {reason}",
-  "unmatched_arrow": "未一致 →"
+  "profile_reason": "{name} · {reason}"
 }

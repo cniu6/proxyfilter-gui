@@ -95,7 +95,6 @@ impl fmt::Display for Problem {
             Some(Position::Node(n)) => f.write_str(&tr::node(n, reason)),
             Some(Position::Group(n)) => f.write_str(&tr::group(n, reason)),
             Some(Position::Rule(n)) => f.write_str(&tr::rule(n, reason)),
-            Some(Position::Binding(n)) => f.write_str(&tr::binding(n, reason)),
             Some(Position::Default) => f.write_str(&tr::default_action(reason)),
             None => f.write_str(reason),
         }

@@ -10,8 +10,8 @@ use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot, ConnectionRecord,
-    ConnectionState, DnsAndLeakConfig, EngineMode, FakeIpPool, FlowQuery, MatchOutcome,
+    is_multicast_or_link_local, AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot,
+    ConnectionRecord, ConnectionState, DnsAndLeakConfig, EngineMode, FlowQuery, MatchOutcome,
     MemLogCategory, MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
     TransportProtocol, UdpPolicy,
 };
@@ -695,7 +695,7 @@ impl TunStack {
         if dst.port() == 443 && dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp {
             return;
         }
-        if dns.bypass_lan_multicast && FakeIpPool::is_multicast_or_link_local(dst.ip()) {
+        if dns.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
             return;
         }
 
@@ -870,7 +870,6 @@ fn evaluate_flow(
             action: RuleAction::Direct,
             via_nic: None,
             nic_missing_policy: Default::default(),
-            preferred_engine: None,
             eval_ns: 0,
         };
     }
@@ -1001,8 +1000,6 @@ mod tests {
             bind_nic_id: None,
             latency_ms: None,
             healthy: true,
-            tx_bytes: 0,
-            rx_bytes: 0,
         }
     }
 

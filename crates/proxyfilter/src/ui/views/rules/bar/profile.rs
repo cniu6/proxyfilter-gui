@@ -158,7 +158,6 @@ mod tests {
             id: id.to_owned(),
             name: name.to_owned(),
             summary: None,
-            modified_ms: None,
             error: error.map(str::to_owned),
         }
     }

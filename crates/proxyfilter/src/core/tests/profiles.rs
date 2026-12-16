@@ -22,8 +22,6 @@ fn node(id: &str) -> ProxyNode {
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 
@@ -38,15 +36,11 @@ fn proxied_rule(id: &str, node: &str) -> RoutingRule {
         cidrs: vec![],
         ports: vec![],
         protocol: TransportProtocol::Any,
-        preferred_engine: None,
         action: RuleAction::Proxy(node.to_string()),
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     }
 }
@@ -65,7 +59,7 @@ fn switch_replaces_routing_keeps_local_and_stages_previous_profile() {
     let mut cfg = core.config.read().clone();
     routing_cfg(&mut cfg);
     cfg.tun_mtu = 1400;
-    cfg.dns_hijack = false;
+    cfg.auto_start_listener = true;
     core.apply_config(cfg).unwrap();
     let first = core.save_profile_as("first").unwrap();
     assert_eq!(core.active_profile().as_deref(), Some(first.as_str()));
@@ -91,7 +85,7 @@ fn switch_replaces_routing_keeps_local_and_stages_previous_profile() {
     // Local settings survive the switch untouched.
     assert_eq!(live.mixed_listen_addr, addr.to_string());
     assert_eq!(live.tun_mtu, 1400);
-    assert!(!live.dns_hijack);
+    assert!(live.auto_start_listener);
     assert_eq!(
         live.active_engine,
         proxyfilter_core::EngineMode::MixedInbound

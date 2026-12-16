@@ -45,10 +45,6 @@ impl Default for WinDivertAddress {
 }
 
 impl WinDivertAddress {
-    pub fn is_outbound(&self) -> bool {
-        (self.flags & (1 << 17)) != 0
-    }
-
     pub fn set_outbound(&mut self, outbound: bool) {
         if outbound {
             self.flags |= 1 << 17;

@@ -6,8 +6,8 @@ use super::wire::{Datagram, Target};
 use super::Session;
 use crate::EngineContext;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot, ConnectionRecord,
-    ConnectionState, DnsAndLeakConfig, FakeIpPool, FlowQuery, Ipv6LeakPolicy, MatchOutcome,
+    is_multicast_or_link_local, AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot,
+    ConnectionRecord, ConnectionState, DnsAndLeakConfig, FlowQuery, Ipv6LeakPolicy, MatchOutcome,
     MemLogCategory, MemLogLevel, ProxyNode, ProxyProtocol, QuicFallbackPolicy, RuleAction,
     RuleSource, TransportProtocol, UdpPolicy,
 };
@@ -143,7 +143,7 @@ impl Policy {
         ip.is_unspecified()
             || ip.is_multicast()
             || ip == Ipv4Addr::BROADCAST
-            || (self.dns.bypass_lan_multicast && FakeIpPool::is_multicast_or_link_local(ip))
+            || (self.dns.bypass_lan_multicast && is_multicast_or_link_local(ip))
     }
 
     pub fn permits_resolved(
@@ -241,7 +241,6 @@ impl Route {
                 action: RuleAction::Direct,
                 via_nic: None,
                 nic_missing_policy: Default::default(),
-                preferred_engine: None,
                 eval_ns: 0,
             }
         } else {

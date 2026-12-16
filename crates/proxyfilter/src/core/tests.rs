@@ -54,9 +54,6 @@ fn rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file() {
     let engine = Arc::clone(&core.lifecycle.active_engine.read());
     let version = core.rule_engine.version();
     let revision = core.config_revision();
-    // A stub on every platform; TUN would really start (and change routes) when
-    // the tests run as root on Linux.
-    assert!(core.switch_engine(EngineMode::WfpCalloutRedirect).is_err());
     for listen in [
         "0.0.0.0:8080".to_owned(),
         occupied.local_addr().unwrap().to_string(),
@@ -150,91 +147,29 @@ fn startup_failure_is_visible_repairable_and_never_falls_back() {
 
 #[test]
 fn corrupt_storage_is_preserved_and_never_silently_defaulted() {
-    for name in ["config.toml", "usage_ledger.json"] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(name);
-        fs::write(&path, b"{broken").unwrap();
-        assert!(UnifiedCore::boot(dir.path().to_owned()).is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"{broken");
-    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, b"{broken").unwrap();
+    assert!(UnifiedCore::boot(dir.path().to_owned()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"{broken");
 }
 
 #[test]
-fn dropping_last_owner_flushes_usage_unlocks_storage_and_stops_engine() {
+fn dropping_last_owner_unlocks_storage_and_stops_engine() {
     let (dir, core, addr) = fixture();
     assert!(UnifiedCore::boot(dir.path().to_owned()).is_err());
-    core.telemetry.add_live_bytes(31, 73);
     let weak = Arc::downgrade(&core);
     drop(core);
     assert!(weak.upgrade().is_none());
     assert!(TcpListener::bind(addr).is_ok());
     let next = UnifiedCore::boot(dir.path().to_owned()).unwrap();
-    next.telemetry.add_live_bytes(7, 9);
     next.shutdown().unwrap();
-    let usage = PersistenceStore::new(dir.path()).load_ledger().unwrap();
-    assert_eq!(usage.unclassified_up_bytes, 38);
-    assert_eq!(usage.unclassified_down_bytes, 82);
 }
 
 #[test]
-fn failed_start_and_idle_shutdown_leave_legacy_ledger_and_backup_untouched() {
-    let socket = reserve();
-    let dir = profile(socket.local_addr().unwrap());
-    let path = dir.path().join("usage_ledger.json");
-    let backup = dir.path().join("usage_ledger.json.bak");
-    let primary = br#"{"per_app_up_bytes":{"first":7}}"#;
-    let earlier = br#"{"per_app_up_bytes":{"earlier":2}}"#;
-    fs::write(&path, primary).unwrap();
-    fs::write(&backup, earlier).unwrap();
-    let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
-    assert_eq!(core.engine_status(), EngineStatus::Stopped);
-    core.flush_ledger().unwrap();
-    core.shutdown().unwrap();
-    assert_eq!(fs::read(&path).unwrap(), primary);
-    assert_eq!(fs::read(&backup).unwrap(), earlier);
-    drop(socket);
-    let core = UnifiedCore::boot(dir.path().to_owned()).unwrap();
-    assert_eq!(core.engine_status(), EngineStatus::Running);
-    assert_eq!(core.telemetry.snapshot(0).total_up_bytes, 7);
-    core.shutdown().unwrap();
-    assert_eq!(fs::read(&path).unwrap(), primary);
-    assert_eq!(fs::read(&backup).unwrap(), earlier);
-}
-
-#[test]
-fn failed_final_write_is_visible_and_can_be_retried_exclusively() {
-    let (dir, core, addr) = fixture();
-    let ledger = dir.path().join("usage_ledger.json");
-    fs::create_dir(&ledger).unwrap();
-    core.telemetry.add_live_bytes(4, 8);
-    assert!(core.shutdown().is_err());
-    assert!(core.diagnostic().unwrap().contains("用量保存失败"));
-    assert_eq!(core.command_state(), CommandState::Closing);
-    assert!(core
-        .try_submit(AppCommand::Start, core.config_revision())
-        .is_err());
-    assert!(core.start_engine().is_err());
-    assert!(TcpListener::bind(addr).is_ok());
-    fs::remove_dir(&ledger).unwrap();
-    assert!(UnifiedCore::boot(dir.path().to_owned()).is_err());
-    core.shutdown().unwrap();
-    assert!(core.diagnostic().is_none());
-    assert_eq!(
-        core.lifecycle
-            .persistence
-            .load_ledger()
-            .unwrap()
-            .unclassified_up_bytes,
-        4
-    );
-}
-
-#[test]
-fn desktop_boot_leaves_listener_stopped_by_default_and_skips_ledger_persistence() {
+fn desktop_boot_leaves_listener_stopped_by_default() {
     let addr = free_addr();
     let dir = profile(addr);
-    let ledger = dir.path().join("usage_ledger.json");
-    fs::write(&ledger, br#"{"per_app_up_bytes":{"prior":99}}"#).unwrap();
 
     let core = UnifiedCore::boot_desktop(dir.path().to_owned()).unwrap();
     assert_eq!(core.engine_status(), EngineStatus::Stopped);
@@ -242,9 +177,7 @@ fn desktop_boot_leaves_listener_stopped_by_default_and_skips_ledger_persistence(
     // Startup leaves an in-memory log entry confirming listener stays stopped.
     let startup_logs = core.telemetry.mem_logs().snapshot("startup", None, 10);
     assert!(!startup_logs.entries.is_empty());
-    // Desktop sessions start clean at zero instead of carrying over previous runs.
     assert_eq!(core.telemetry.snapshot(10).total_up_bytes, 0);
-    core.telemetry.add_live_bytes(11, 22);
 
     // Updating rules/config while stopped keeps the listener off until explicit Start.
     let mut cfg = core.config.read().clone();
@@ -253,9 +186,4 @@ fn desktop_boot_leaves_listener_stopped_by_default_and_skips_ledger_persistence(
     assert_eq!(core.engine_status(), EngineStatus::Stopped);
 
     core.shutdown().unwrap();
-    // Session-only desktop shutdown leaves disk usage_ledger.json untouched.
-    assert_eq!(
-        fs::read_to_string(&ledger).unwrap(),
-        r#"{"per_app_up_bytes":{"prior":99}}"#
-    );
 }

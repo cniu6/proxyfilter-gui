@@ -12,17 +12,13 @@ crate::i18n::catalog! {
     listen_started;
     listen_stopped;
     confirm_action;
-    cancel;
     manage_profiles;
     config_manager;
     save_as_profile;
     profile_switch_hint;
     profile_save_hint;
-    unarchived;
-    never_saved;
     profile_list_long;
     profile_list_long_short;
     no_profiles;
     profile_reason(name, reason);
-    unmatched_arrow;
 }

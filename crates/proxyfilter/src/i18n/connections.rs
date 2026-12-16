@@ -17,16 +17,11 @@ crate::i18n::catalog! {
     hidden;
     empty;
     back;
-    selected(label);
-    filter(label);
     app;
     target;
     action_rule;
     traffic;
     duration;
-    view;
-    details;
-    fields;
     active;
     closed;
     blocked;
@@ -66,7 +61,6 @@ crate::i18n::catalog! {
     paused_badge;
     search_placeholder;
     status_all;
-    sort_label(mode);
     summary_footer(active, down_rate, up_rate, down_total, up_total);
     col_protocol;
     col_state;

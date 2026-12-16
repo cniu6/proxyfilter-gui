@@ -50,12 +50,6 @@ crate::i18n::catalog! {
     auto_exempt_detail;
     dnscache_loop;
     dnscache_loop_detail;
-    reserved_title;
-    reserved_summary;
-    autostart;
-    autostart_detail;
-    reserved_one;
-    reserved_two;
     saved;
     updated;
 }

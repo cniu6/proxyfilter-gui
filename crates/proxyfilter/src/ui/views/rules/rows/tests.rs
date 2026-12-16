@@ -16,14 +16,10 @@ fn rule(id: &str, priority: i32, action: RuleAction) -> RoutingRule {
         ports: vec![],
         protocol: TransportProtocol::Any,
         action,
-        preferred_engine: None,
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     }
 }
@@ -41,8 +37,6 @@ fn nodes() -> Vec<ProxyNode> {
         bind_nic_id: None,
         latency_ms: None,
         healthy: true,
-        tx_bytes: 0,
-        rx_bytes: 0,
     }]
 }
 
@@ -228,8 +222,6 @@ fn nic_names_keeps_only_up_interfaces_with_friendly_fallback() {
         speed_mbps: 0,
         is_up: up,
         is_physical: true,
-        tx_bps: 0,
-        rx_bps: 0,
     };
     let list = vec![
         info("a", "以太网", true),
@@ -299,22 +291,23 @@ fn clone_spec_preserves_fields_with_fresh_identity() {
 #[test]
 fn clone_insert_and_reorder_keep_evaluation_order_and_validate() {
     use proxyfilter_core::rules::validate_rules;
-    use proxyfilter_core::{evaluation_order, insert_rule, move_rule, Move, Place};
+    use proxyfilter_core::{evaluation_order, insert_rule_with_default, move_entry, Move, Place};
     let mut rules = vec![
         rule("a", 30, RuleAction::Direct),
         rule("b", 20, RuleAction::Block),
         rule("c", 10, RuleAction::DirectNic("nic".into())),
     ];
+    let mut default_prio = None;
     // Clone lands immediately after its source in evaluation order.
     let clone = clone_spec(&rules[1], "clone-b".into());
-    insert_rule(&mut rules, clone, Place::After("b")).unwrap();
+    insert_rule_with_default(&mut rules, &mut default_prio, clone, Place::After("b")).unwrap();
     let ids: Vec<String> = evaluation_order(&rules)
         .iter()
         .map(|&i| rules[i].id.clone())
         .collect();
     assert_eq!(ids, ["a", "b", "clone-b", "c"]);
     // Reorder through the same API the toolbar uses, then re-validate.
-    assert!(move_rule(&mut rules, "c", Move::Top).unwrap());
+    assert!(move_entry(&mut rules, &mut default_prio, "c", Move::Top).unwrap());
     let ids: Vec<String> = evaluation_order(&rules)
         .iter()
         .map(|&i| rules[i].id.clone())
@@ -322,6 +315,6 @@ fn clone_insert_and_reorder_keep_evaluation_order_and_validate() {
     assert_eq!(ids, ["c", "a", "b", "clone-b"]);
     validate_rules(&rules, &[], &RuleAction::Direct).unwrap();
     // Boundary moves report no-change instead of erroring.
-    assert!(!move_rule(&mut rules, "c", Move::Top).unwrap());
-    assert!(move_rule(&mut rules, "missing", Move::Up).is_err());
+    assert!(!move_entry(&mut rules, &mut default_prio, "c", Move::Top).unwrap());
+    assert!(move_entry(&mut rules, &mut default_prio, "missing", Move::Up).is_err());
 }

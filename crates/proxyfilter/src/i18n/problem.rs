@@ -4,7 +4,6 @@ crate::i18n::catalog! {
     node(n, reason);
     group(n, reason);
     rule(n, reason);
-    binding(n, reason);
     default_action(reason);
     unclassified;
     permission;
@@ -19,7 +18,6 @@ crate::i18n::catalog! {
     invalid_fields;
     unknown_fields;
     invalid_version;
-    ledger_fields;
     listener_port;
     listener_address;
     loopback_only;
@@ -27,14 +25,11 @@ crate::i18n::catalog! {
     invalid_tun;
     loop_threshold;
     datagram_timeout;
-    encrypted_profile;
-    resolver_address;
     credentials;
     proxy_endpoint;
     proxy_udp;
     proxy_interface;
     proxy_loop;
-    binding_issue;
     interface_id;
     missing_proxy;
     no_candidates;

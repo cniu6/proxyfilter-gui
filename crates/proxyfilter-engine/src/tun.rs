@@ -131,11 +131,8 @@ impl TrafficEngine for TunEngine {
             tcp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             udp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             process_attribution: cfg!(any(windows, target_os = "linux", target_os = "macos")),
-            anti_cheat_safe: true,
-            zero_drop_on_exit: false,
             requires_admin: true,
             requires_driver: cfg!(windows),
-            notes: "Layer-3 透明分流引擎：Windows 动态加载微软 WHQL 签名 wintun.dll（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI）并配置分裂默认路由与代理上游 /32 绕过路由；Linux 使用 /dev/net/tun，macOS 使用原生 utun；内置 smoltcp 0.14 双栈 TCP/UDP 协议栈。".to_owned(),
         }
     }
 

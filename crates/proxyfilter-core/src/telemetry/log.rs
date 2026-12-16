@@ -1,4 +1,4 @@
-use crate::model::{ConnectionRecord, ConnectionState};
+use crate::model::ConnectionRecord;
 use std::borrow::Cow;
 
 fn breaks_line(ch: char) -> bool {
@@ -53,31 +53,6 @@ pub struct ConnectionLogLabels<'a> {
     pub action: &'a str,
     pub rule: &'a str,
     pub milliseconds: &'a str,
-}
-
-/// Formats one connection as a single UTC log line using the original labels.
-pub fn format_proxifier_log_line(c: &ConnectionRecord) -> String {
-    let process = match (c.pid, c.process_name.as_str()) {
-        (0, "mixed-client") | (_, "") => "未识别进程",
-        (_, name) => name,
-    };
-    let state = match c.state {
-        ConnectionState::Active => "活跃",
-        ConnectionState::Closed => "已关闭",
-        ConnectionState::Blocked => "已阻断",
-        ConnectionState::Error => "失败",
-    };
-    format_connection_log(
-        c,
-        ConnectionLogLabels {
-            process,
-            protocol: c.protocol.label(),
-            state,
-            action: &c.action_label,
-            rule: &c.rule_name,
-            milliseconds: "毫秒",
-        },
-    )
 }
 
 /// Emits a single bounded UTC line. Never includes a process path, local source

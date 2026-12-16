@@ -13,7 +13,6 @@ mod probes;
 mod profiles;
 #[cfg(test)]
 mod tests;
-mod usage;
 
 use crate::{journal::Journal, problem::Problem};
 use anyhow::{Context, Result};
@@ -26,17 +25,18 @@ use policy::LiveRules;
 use preferences::LocalSettings;
 use probes::Probes;
 pub use profiles::SwitchReport;
-use proxyfilter_core::{AppConfig, FakeIpPool, PersistenceStore, ProfileLibrary, TelemetryStore};
+use proxyfilter_core::{AppConfig, PersistenceStore, ProfileLibrary, TelemetryStore};
 use proxyfilter_engine::{
-    current_platform, current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus,
-    LoopGuard, PlatformHooks, SystemProxyManager, TrafficEngine,
+    current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus, LoopGuard,
+    SystemProxyManager, TrafficEngine,
 };
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
-use usage::Usage;
+use tokio::time::{interval_at, MissedTickBehavior};
 
 const MAX_BLOCKING_THREADS: usize = 16;
 
@@ -90,14 +90,11 @@ pub struct UnifiedCore {
     pub rule_engine: LiveRules,
     pub telemetry: Arc<TelemetryStore>,
     pub loop_guard: Arc<LoopGuard>,
-    pub fake_ip_pool: Arc<FakeIpPool>,
-    pub platform: Arc<dyn PlatformHooks>,
     pub system_proxy: Arc<SystemProxyManager>,
     lifecycle: Arc<Lifecycle>,
     commands: Arc<Commands>,
     recovery: Vec<Problem>,
     settings: LocalSettings,
-    usage: Arc<Usage>,
     sampler: tokio::task::JoinHandle<()>,
     runtime: Option<Runtime>,
 }
@@ -105,43 +102,41 @@ pub struct UnifiedCore {
 #[derive(Clone, Copy)]
 struct BootOptions {
     process: bool,
-    session_only: bool,
     respect_auto_start: bool,
 }
 
 impl UnifiedCore {
-    /// Fail on corrupt storage. A valid but unavailable listener stays editable in the UI.
-    pub fn boot(data_dir: PathBuf) -> Result<Arc<Self>> {
+    /// Test helper: fail on corrupt storage; keep valid unavailable listeners editable.
+    #[cfg(test)]
+    pub(crate) fn boot(data_dir: PathBuf) -> Result<Arc<Self>> {
         Self::boot_with(data_dir, EngineRegistry::with_defaults())
     }
 
+    #[cfg(test)]
     fn boot_with(data_dir: PathBuf, registry: EngineRegistry) -> Result<Arc<Self>> {
         Self::initialize(
             data_dir,
             registry,
             BootOptions {
                 process: false,
-                session_only: false,
                 respect_auto_start: false,
             },
         )
     }
 
-    /// Headless/service runtime: loads persisted ledger and starts the listener immediately.
+    /// Headless/service runtime: starts the listener immediately.
     pub(crate) fn boot_process(data_dir: PathBuf) -> Result<Arc<Self>> {
         Self::initialize(
             data_dir,
             EngineRegistry::with_defaults(),
             BootOptions {
                 process: true,
-                session_only: false,
                 respect_auto_start: false,
             },
         )
     }
 
-    /// Desktop runtime: uses session-only counters (zero on launch) and keeps
-    /// the listener off on launch unless `auto_start_listener` is explicitly enabled.
+    /// Desktop runtime: keeps the listener off on launch unless `auto_start_listener` is enabled.
     #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) fn boot_desktop(data_dir: PathBuf) -> Result<Arc<Self>> {
         Self::initialize(
@@ -149,7 +144,6 @@ impl UnifiedCore {
             EngineRegistry::with_defaults(),
             BootOptions {
                 process: true,
-                session_only: true,
                 respect_auto_start: true,
             },
         )
@@ -179,14 +173,6 @@ impl UnifiedCore {
                 .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
             cfg.validate()
                 .map_err(|e| notices::classify(e, notices::CONFIG_INVALID))?;
-            let (ledger, usage_warning) = if opts.session_only {
-                (None, None)
-            } else {
-                let (loaded, warn) = persistence
-                    .load_ledger_with_warning()
-                    .context(notices::LEDGER_READ)?;
-                (Some(loaded), warn)
-            };
             if config_warning.is_none()
                 && !data_dir
                     .join("config.toml")
@@ -200,7 +186,6 @@ impl UnifiedCore {
             let recovery: Vec<_> = config_warning
                 .map(|_| notices::CONFIG_RESTORED)
                 .into_iter()
-                .chain(usage_warning.map(|_| notices::LEDGER_RESTORED))
                 .collect();
             for warning in &recovery {
                 journal.record(warning.code());
@@ -215,27 +200,18 @@ impl UnifiedCore {
                 .enable_all()
                 .build()
                 .context(notices::RUNTIME_START)?;
-            Ok((cfg, ledger, recovery, engine, runtime))
+            Ok((cfg, recovery, engine, runtime))
         };
-        let (cfg, ledger, recovery, engine, runtime) = load().inspect_err(|error| {
+        let (cfg, recovery, engine, runtime) = load().inspect_err(|error| {
             notices::record(&journal, error);
             journal.close();
         })?;
         let telemetry = Arc::new(TelemetryStore::new());
-        if let Some(ledger) = &ledger {
-            telemetry.restore_ledger(ledger);
-        }
         telemetry.set_process_rss_kb(current_process_rss_kb());
         let start_now = !opts.respect_auto_start || cfg.auto_start_listener;
         let loop_guard = Arc::new(LoopGuard::new());
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
-        let usage = Arc::new(Usage::new(
-            Arc::clone(&persistence),
-            Arc::clone(&telemetry),
-            Arc::clone(&journal),
-            !opts.session_only,
-        ));
-        let sampler = usage.start(&runtime);
+        let sampler = start_sampler(Arc::clone(&telemetry), &runtime);
         let system_proxy = Arc::new(SystemProxyManager::new());
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
@@ -266,14 +242,11 @@ impl UnifiedCore {
             rule_engine: lifecycle.rule_engine.clone(),
             telemetry,
             loop_guard,
-            fake_ip_pool: Arc::new(FakeIpPool::new()),
-            platform: current_platform(),
             system_proxy,
             lifecycle,
             commands: Arc::new(Commands::default()),
             recovery,
             settings,
-            usage,
             sampler,
             runtime: Some(runtime),
         });
@@ -315,6 +288,24 @@ impl UnifiedCore {
     pub fn engine_status(&self) -> EngineStatus {
         self.lifecycle.active_engine.read().status()
     }
+}
+
+fn start_sampler(telemetry: Arc<TelemetryStore>, runtime: &Runtime) -> tokio::task::JoinHandle<()> {
+    let start = Instant::now();
+    let sample = Duration::from_secs(1);
+    runtime.spawn(async move {
+        let mut previous = start;
+        let mut interval = interval_at((start + sample).into(), sample);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let now = Instant::now();
+            let label = format!("{}s", now.duration_since(start).as_secs());
+            telemetry.sample(label, now.duration_since(previous));
+            previous = now;
+            telemetry.set_process_rss_kb(current_process_rss_kb());
+        }
+    })
 }
 
 fn lock_directory(dir: &Path) -> Result<File> {

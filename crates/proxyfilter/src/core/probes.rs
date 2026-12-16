@@ -184,12 +184,18 @@ impl UnifiedCore {
                 let nodes = cfg.proxies.clone();
                 let groups = cfg.proxy_groups.clone();
                 let default = cfg.default_action.clone();
+                let default_policy = proxyfilter_core::DefaultRulePolicy {
+                    enabled: cfg.default_rule_enabled,
+                    priority: cfg.default_rule_priority,
+                };
                 drop(cfg);
-                policy
-                    .0
-                    .load()
-                    .rules
-                    .hot_reload_with_groups(rules, nodes, groups, default);
+                policy.0.load().rules.hot_reload_with_policy(
+                    rules,
+                    nodes,
+                    groups,
+                    default,
+                    default_policy,
+                );
             }
         });
         states.insert(id.to_owned(), Status::Running(task.abort_handle()));

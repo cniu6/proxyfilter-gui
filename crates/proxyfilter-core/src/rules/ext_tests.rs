@@ -26,15 +26,11 @@ fn rule(id: &str) -> RoutingRule {
         cidrs: vec![],
         ports: vec![],
         protocol: TransportProtocol::Any,
-        preferred_engine: None,
         action: RuleAction::Block,
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     }
 }
@@ -52,8 +48,6 @@ fn node(id: &str, latency_ms: Option<u32>) -> ProxyNode {
         bind_nic_id: None,
         latency_ms,
         healthy: latency_ms.is_some(),
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 

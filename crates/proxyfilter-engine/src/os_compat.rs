@@ -207,8 +207,9 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                     EngineReadiness {
                         mode,
                         level: ReadinessLevel::NeedsElevation,
-                        reason: "Requires Administrator privileges to create Wintun adapter and routes"
-                            .to_owned(),
+                        reason:
+                            "Requires Administrator privileges to create Wintun adapter and routes"
+                                .to_owned(),
                         search_hint: Some(format!("drivers/{arch_dir}/wintun.dll")),
                     }
                 } else if env.wintun_dll.is_none() {
@@ -330,26 +331,6 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                 search_hint: None,
             }
         }
-        EngineMode::WfpCalloutRedirect => EngineReadiness {
-            mode,
-            level: if env.os_family == "windows" {
-                ReadinessLevel::BlockedByPolicy
-            } else {
-                ReadinessLevel::UnsupportedOs
-            },
-            reason: "Requires an EV/HLK-signed kernel callout .sys driver; use L5 TUN, L7 WFP Firewall, or L8 WinDivert instead".to_owned(),
-            search_hint: None,
-        },
-        EngineMode::WinsockHook => EngineReadiness {
-            mode,
-            level: if env.os_family == "windows" {
-                ReadinessLevel::BlockedByPolicy
-            } else {
-                ReadinessLevel::UnsupportedOs
-            },
-            reason: "Legacy LSP/DLL injection is deprecated on Windows 8+/10/11 and incompatible with UWP, PPL, ACG and anti-cheat; use L5 TUN or L8 WinDivert".to_owned(),
-            search_hint: None,
-        },
     }
 }
 
@@ -371,7 +352,7 @@ pub fn format_windows_version(major: u32, minor: u32, build: u32) -> String {
 #[cfg(windows)]
 mod windows_probe {
     use super::*;
-    use crate::platform::{current_platform, PlatformState};
+    use crate::platform::is_process_elevated;
     use std::mem::size_of;
     use windows::core::{s, w};
     use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -438,7 +419,7 @@ mod windows_probe {
 
     pub(super) fn probe(extra_data_dir: Option<&Path>) -> HostEnvironment {
         let (major, minor, build) = real_version();
-        let is_elevated = current_platform().elevation_state() == PlatformState::Enabled;
+        let is_elevated = is_process_elevated();
         let secure_boot = read_hklm_dword(
             w!("SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State"),
             w!("UEFISecureBootEnabled"),

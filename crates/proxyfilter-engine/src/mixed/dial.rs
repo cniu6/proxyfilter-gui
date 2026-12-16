@@ -4,8 +4,9 @@ use super::{http, socks, Blocked, Endpoint};
 use crate::{nic::bind_tcp_interface_or_fallback, LoopGuard, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::{
-    AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, FakeIpPool, FlowQuery,
-    Ipv6LeakPolicy, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol,
+    is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig,
+    FlowQuery, Ipv6LeakPolicy, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction,
+    TransportProtocol,
 };
 use std::net::{IpAddr, SocketAddr};
 use tokio::io::BufReader;
@@ -34,9 +35,7 @@ impl Dial<'_> {
             &self.protection.loop_detection,
         ))?;
         let target_ip = target.host.parse::<IpAddr>().ok();
-        if self.dns.bypass_lan_multicast
-            && target_ip.is_some_and(FakeIpPool::is_multicast_or_link_local)
-        {
+        if self.dns.bypass_lan_multicast && target_ip.is_some_and(is_multicast_or_link_local) {
             return Err(Blocked("not a unicast destination").into());
         }
         match self.action {
@@ -128,7 +127,7 @@ impl Dial<'_> {
                 }
             }
             if ip.is_unspecified()
-                || (self.dns.bypass_lan_multicast && FakeIpPool::is_multicast_or_link_local(ip))
+                || (self.dns.bypass_lan_multicast && is_multicast_or_link_local(ip))
             {
                 return Err(Blocked("not a unicast hop").into());
             }

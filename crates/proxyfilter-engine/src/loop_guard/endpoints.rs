@@ -63,7 +63,8 @@ impl LoopGuard {
 
     /// Check a recent outbound tuple in the original direction. Never authorizes
     /// bypassing routing rules. The process may have closed the socket since.
-    pub fn is_outbound_socket(&self, tuple: OutboundFiveTuple) -> bool {
+    #[cfg(test)]
+    pub(super) fn is_outbound_socket(&self, tuple: OutboundFiveTuple) -> bool {
         self.outbound
             .lock()
             .contains(tuple.canonical(), Instant::now(), SOCKET_TTL)

@@ -2,7 +2,6 @@
 //! the same snapshot; every mutation invalidates it and the next tick (or an
 //! explicit `refresh`) refetches on the background executor.
 use crate::core::UnifiedCore;
-use crate::problem::Problem;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::*;
 use proxyfilter_core::profiles::ProfileInfo;
@@ -10,13 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Directory reads run at most once every few seconds; `gen` drops stale
-/// results that finish out of order. A failed read keeps the last good list
-/// and reports `read_error` so the page can offer 【重试】.
+/// results that finish out of order. A failed read keeps the last good list.
 #[derive(Default)]
 pub(in crate::ui) struct ProfilesCache {
     profiles: Option<Vec<ProfileInfo>>,
     active: Option<String>,
-    read_error: Option<String>,
     at: Option<Instant>,
     gen: u64,
 }
@@ -35,12 +32,6 @@ impl ProfilesCache {
     /// ID of the profile the committed configuration belongs to, if any.
     pub(in crate::ui) fn active(&self) -> Option<&str> {
         self.active.as_deref()
-    }
-
-    /// Failure text of the most recent read, if it failed.
-    #[allow(dead_code)]
-    pub(in crate::ui) fn error(&self) -> Option<&str> {
-        self.read_error.as_deref()
     }
 
     /// Same throttled background fetch the quick bar used to own; now shared
@@ -66,16 +57,7 @@ impl ProfilesCache {
         cx.spawn(async move |this, cx| {
             let (active, result) = task.await;
             let _ = this.update(cx, |app, cx| {
-                // Convert failures to a safe, re-translatable notice with an
-                // event code. Never keep an anyhow chain in the cache.
-                app.profiles_cache.finish(
-                    generation,
-                    active,
-                    result.map_err(|err| {
-                        let problem = Problem::from_error(&err);
-                        format!("{} · {}", problem, problem.code())
-                    }),
-                );
+                app.profiles_cache.finish(generation, active, result.ok());
                 cx.notify();
             });
         })
@@ -84,22 +66,13 @@ impl ProfilesCache {
 
     /// Apply one background read; stale generations are dropped so a slow
     /// earlier fetch cannot overwrite a newer mutation's refresh.
-    fn finish(
-        &mut self,
-        generation: u64,
-        active: Option<String>,
-        result: Result<Vec<ProfileInfo>, String>,
-    ) {
+    fn finish(&mut self, generation: u64, active: Option<String>, list: Option<Vec<ProfileInfo>>) {
         if self.gen != generation {
             return;
         }
         self.active = active;
-        match result {
-            Ok(list) => {
-                self.profiles = Some(list);
-                self.read_error = None;
-            }
-            Err(err) => self.read_error = Some(err),
+        if let Some(list) = list {
+            self.profiles = Some(list);
         }
     }
 }
@@ -119,23 +92,20 @@ mod tests {
             id: "p".into(),
             name: "档案".into(),
             summary: None,
-            modified_ms: None,
             error: None,
         };
-        cache.finish(1, Some("old".into()), Ok(vec![entry.clone()]));
+        cache.finish(1, Some("old".into()), Some(vec![entry.clone()]));
         assert!(cache.list().is_none());
         assert!(cache.active().is_none());
-        cache.finish(2, Some("p".into()), Ok(vec![entry]));
+        cache.finish(2, Some("p".into()), Some(vec![entry]));
         assert_eq!(cache.list().unwrap().len(), 1);
         assert_eq!(cache.active(), Some("p"));
-        // A failed read keeps the last good list and exposes the error.
+        // A failed read keeps the last good list.
         cache.gen = 3;
-        cache.finish(3, None, Err("读取失败".into()));
+        cache.finish(3, None, None);
         assert_eq!(cache.list().unwrap().len(), 1);
-        assert_eq!(cache.error(), Some("读取失败"));
         cache.gen = 4;
-        cache.finish(4, None, Ok(vec![]));
+        cache.finish(4, None, Some(vec![]));
         assert!(cache.list().unwrap().is_empty());
-        assert_eq!(cache.error(), None);
     }
 }

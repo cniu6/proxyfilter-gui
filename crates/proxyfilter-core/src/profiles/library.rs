@@ -135,17 +135,11 @@ impl ProfileLibrary {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let modified_ms = meta
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis() as u64);
             if !valid_profile_id(&id) {
                 infos.push(ProfileInfo {
                     id,
                     name: String::new(),
                     summary: None,
-                    modified_ms,
                     error: Some("档案 ID 无效".to_string()),
                 });
                 continue;
@@ -157,7 +151,6 @@ impl ProfileLibrary {
                     id,
                     name: profile.name.clone(),
                     summary: Some(profile.summary()),
-                    modified_ms,
                     error: None,
                 }),
                 Ok(None) => {}
@@ -165,7 +158,6 @@ impl ProfileLibrary {
                     id,
                     name: String::new(),
                     summary: None,
-                    modified_ms,
                     error: Some(format!("{error:#}")),
                 }),
             }
@@ -175,7 +167,6 @@ impl ProfileLibrary {
                 id: String::new(),
                 name: String::new(),
                 summary: None,
-                modified_ms: None,
                 error: Some(format!("档案数量超出显示上限 {}", MAX_PROFILES * 2)),
             });
         }

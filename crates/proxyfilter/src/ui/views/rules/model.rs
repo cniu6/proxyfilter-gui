@@ -107,15 +107,11 @@ mod tests {
             cidrs: vec![],
             ports: vec!["443".into()],
             protocol: TransportProtocol::Tcp,
-            preferred_engine: None,
             action: RuleAction::Block,
-            anti_cheat_safe: false,
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
-            notes: String::new(),
-            tags: Vec::new(),
             hit_count: 0,
         }
     }

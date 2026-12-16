@@ -8,7 +8,6 @@ mod filter;
 mod list;
 mod model;
 mod nav_state;
-mod picker;
 mod pickers;
 mod preview;
 pub(in crate::ui) mod proc_modal;

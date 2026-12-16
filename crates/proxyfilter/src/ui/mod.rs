@@ -167,8 +167,7 @@ pub struct ProxyFilterApp {
     conn_paused: bool,
     conn_frozen: Option<TelemetrySnapshot>,
     conn_search: Field,
-    #[allow(dead_code)]
-    conn_search_sub: Subscription,
+    _conn_search_sub: Subscription,
     proxy_filter: ProxyKindFilter,
     rule_filter: RuleFilter,
     rule_screen: views::rules::Screen,
@@ -227,8 +226,7 @@ pub struct ProxyFilterApp {
     settings_tab: SettingsTab,
     about_notice: Option<views::settings::AboutNotice>,
     mem_log_search: Field,
-    #[allow(dead_code)]
-    mem_log_search_sub: Subscription,
+    _mem_log_search_sub: Subscription,
     mem_log_category: Option<MemLogCategory>,
     last_tray_status: Option<crate::tray::TrayStatus>,
     tray: Option<crate::tray::TrayHandle>,
@@ -341,7 +339,7 @@ impl ProxyFilterApp {
         sync_animations(ui_prefs.animations);
         let mem_log_search = Field::new("", settings_tr::live_logs_search_placeholder, window, cx);
         let mem_log_search_entity = mem_log_search.entity();
-        let mem_log_search_sub =
+        let _mem_log_search_sub =
             cx.subscribe(&mem_log_search_entity, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -349,7 +347,7 @@ impl ProxyFilterApp {
             });
         let conn_search = Field::new("", conn_tr::search_placeholder, window, cx);
         let conn_search_entity = conn_search.entity();
-        let conn_search_sub = cx.subscribe(&conn_search_entity, |_, _, event: &InputEvent, cx| {
+        let _conn_search_sub = cx.subscribe(&conn_search_entity, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
@@ -380,7 +378,7 @@ impl ProxyFilterApp {
             conn_paused: false,
             conn_frozen: None,
             conn_search,
-            conn_search_sub,
+            _conn_search_sub,
             proxy_filter: ProxyKindFilter::All,
             rule_filter: RuleFilter::All,
             rule_screen: views::rules::Screen::new(window, cx),
@@ -434,7 +432,7 @@ impl ProxyFilterApp {
             settings_tab: SettingsTab::default(),
             about_notice: None,
             mem_log_search,
-            mem_log_search_sub,
+            _mem_log_search_sub,
             mem_log_category: None,
             last_tray_status: None,
             tray: None,

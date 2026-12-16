@@ -5,10 +5,8 @@ crate::i18n::catalog! {
     data_lock;
     config_read;
     config_invalid;
-    ledger_read;
     config_create;
     config_restored;
-    ledger_restored;
     engine_unknown;
     runtime_start;
     stopping;
@@ -24,8 +22,6 @@ crate::i18n::catalog! {
     start;
     stop;
     unsupported;
-    ledger_write;
-    ledger_job;
     listener_stopped;
     signal_error;
     profile_sync;

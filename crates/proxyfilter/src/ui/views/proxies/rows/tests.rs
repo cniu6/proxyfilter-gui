@@ -14,8 +14,6 @@ fn node(id: &str, healthy: bool, latency: Option<u32>) -> ProxyNode {
         bind_nic_id: None,
         latency_ms: latency,
         healthy,
-        tx_bytes: 10,
-        rx_bytes: 100,
     }
 }
 

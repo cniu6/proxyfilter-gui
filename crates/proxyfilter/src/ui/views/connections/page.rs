@@ -4,10 +4,10 @@ use super::{display, live_selection, shown_snapshot, table, tr, visible, ConnSta
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::{common, overview};
 use crate::ui::app_icons;
-use crate::ui::components::{card, hint, mono_box, search_input, section_header};
+use crate::ui::components::{card, hint, mono_box, section_header};
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, SECTION_TITLE};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::{dense_table, segmented};
 use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;

@@ -234,8 +234,6 @@ unsafe fn describe(nic: &IP_ADAPTER_ADDRESSES_LH) -> Option<Adapter> {
             speed_mbps,
             is_up: nic.OperStatus == IfOperStatusUp,
             is_physical,
-            tx_bps: 0,
-            rx_bps: 0,
         },
         v6_index: nic.Ipv6IfIndex,
     })

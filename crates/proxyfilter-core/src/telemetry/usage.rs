@@ -58,14 +58,12 @@ impl Bytes {
 pub(super) struct Traffic {
     pub direct: Bytes,
     pub proxy: Bytes,
-    pub unclassified: Bytes,
 }
 
 impl Traffic {
     pub fn total(self) -> Bytes {
         let mut total = self.direct;
         total.add(self.proxy);
-        total.add(self.unclassified);
         total
     }
 }
@@ -73,7 +71,6 @@ impl Traffic {
 pub(super) enum Route {
     Direct,
     Proxy(String),
-    Unclassified,
     Denied,
 }
 
@@ -216,7 +213,6 @@ impl Usage {
                     *value = value.saturating_add(bytes.combined());
                 }
             }
-            Route::Unclassified => self.traffic.unclassified.add(bytes),
             Route::Denied => return,
         }
         if let Some(app) = name.and_then(|name| self.apps.get_mut(name)) {

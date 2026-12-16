@@ -16,7 +16,6 @@ use crate::config::AppConfig;
 use crate::model::{ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// Maximum number of profile files kept under `profiles/`.
 pub const MAX_PROFILES: usize = 64;
@@ -46,12 +45,6 @@ pub struct RoutingProfile {
     pub profile_version: u32,
     /// Display name shown in profile pickers; unique per library, case-insensitive.
     pub name: String,
-    /// Optional human description for this routing profile.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub description: String,
-    /// Optional profile tags for grouping and future organization features.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
     /// Proxy nodes referenced by rules, proxy groups and actions.
     pub proxies: Vec<ProxyNode>,
     /// Logical proxy groups referenced like first-class nodes.
@@ -67,9 +60,6 @@ pub struct RoutingProfile {
     /// Optional explicit evaluation priority for the built-in Default rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_rule_priority: Option<i32>,
-    /// Reserved forward-compatible metadata entries for additive profile upgrades.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extensions: BTreeMap<String, String>,
 }
 
 /// Counts-only view of a profile for list UIs; never includes node data.
@@ -96,8 +86,6 @@ pub struct ProfileInfo {
     pub name: String,
     /// Counts and neutral labels when the file decoded; `None` on error.
     pub summary: Option<ProfileSummary>,
-    /// File modification time in milliseconds since the Unix epoch.
-    pub modified_ms: Option<u64>,
     /// Decode or validation failure; corrupt profiles stay listed and deletable.
     pub error: Option<String>,
 }
@@ -192,15 +180,12 @@ impl AppConfig {
         RoutingProfile {
             profile_version: PROFILE_VERSION,
             name: name.to_string(),
-            description: String::new(),
-            tags: Vec::new(),
             proxies: self.proxies.clone(),
             proxy_groups: self.proxy_groups.clone(),
             rules: self.rules.clone(),
             default_action: self.default_action.clone(),
             default_rule_enabled: self.default_rule_enabled,
             default_rule_priority: self.default_rule_priority,
-            extensions: self.extensions.clone(),
         }
     }
 
@@ -214,7 +199,6 @@ impl AppConfig {
         cfg.default_action = profile.default_action.clone();
         cfg.default_rule_enabled = profile.default_rule_enabled;
         cfg.default_rule_priority = profile.default_rule_priority;
-        cfg.extensions = profile.extensions.clone();
         for node in &mut cfg.proxies {
             node.latency_ms = None;
             node.healthy = false;

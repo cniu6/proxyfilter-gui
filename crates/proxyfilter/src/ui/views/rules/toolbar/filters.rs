@@ -2,7 +2,7 @@
 use super::super::FILTERS;
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
-use crate::ui::components::search_input;
+use crate::ui::widgets::control::search_input;
 use crate::ui::{widgets::segmented, ProxyFilterApp};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;

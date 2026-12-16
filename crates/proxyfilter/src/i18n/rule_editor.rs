@@ -5,7 +5,6 @@ crate::i18n::catalog! {
     default_title;
     back_list;
     keep_draft;
-    discard;
     save_apply;
     draft_back(summary);
     discard_warning;
@@ -47,7 +46,6 @@ crate::i18n::catalog! {
     edit_subtitle;
     clone_subtitle;
     default_subtitle;
-    back_list_compact;
     hosts_label;
     ports_label;
     reason_missing_proxy;

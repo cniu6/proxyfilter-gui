@@ -34,8 +34,6 @@ pub struct RuleRow {
     pub enabled: bool,
     /// 1-based position in evaluation order (highest priority first).
     pub position: usize,
-    #[allow(dead_code)]
-    pub priority: i32,
     pub shadowed_by: Option<usize>,
     pub action: ActionView,
     pub host_logic: HostLogic,
@@ -111,7 +109,7 @@ pub fn rows_at_with_groups(
         .map(|r| hits.get(&r.id).copied().unwrap_or(r.hit_count))
         .max()
         .unwrap_or(0);
-    let shadows = proxyfilter_core::shadowed_by(rules);
+    let shadows = proxyfilter_core::shadowed_by_with_default(rules, false, None);
     picks
         .iter()
         .filter_map(|&(pos, i)| {
@@ -159,7 +157,6 @@ pub(super) fn row_of(
         },
         enabled: rule.enabled,
         position,
-        priority: rule.priority,
         shadowed_by,
         action: action_of(rule, nodes, groups, nics),
         host_logic,
@@ -201,7 +198,6 @@ pub(super) fn default_row_view(
         name: crate::i18n::rules::list::default_rule_title().to_owned(),
         enabled: cfg.default_rule_enabled,
         position,
-        priority: cfg.default_rule_priority.unwrap_or(i32::MIN),
         shadowed_by: None,
         action: ActionView {
             kind,

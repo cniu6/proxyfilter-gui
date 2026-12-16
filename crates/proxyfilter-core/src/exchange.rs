@@ -5,14 +5,13 @@ mod ppx;
 #[cfg(test)]
 mod tests;
 
-use crate::config::{atomic_write, decode_json, decode_toml, AppConfig, MAX_PROFILE_BYTES};
+use crate::config::{decode_json, decode_toml, AppConfig, MAX_PROFILE_BYTES};
 use crate::issue::Issue;
 use crate::model::{ProxyNode, ProxyProtocol, RoutingRule, RuleAction, TransportProtocol};
 use crate::profiles::RoutingProfile;
 use anyhow::{anyhow, ensure, Result};
 use ipnet::IpNet;
 use std::cmp::Reverse;
-use std::path::{Path, PathBuf};
 
 /// External formats transfer nodes, ordered rules and the default action only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,18 +74,6 @@ pub fn export_config_string(cfg: &AppConfig, format: ExportFormat) -> Result<Str
     };
     ensure!(text.len() <= MAX_PROFILE_BYTES, Issue::ProfileSize);
     Ok(text)
-}
-
-/// Validate before creating any directories or replacing an existing export.
-pub fn export_config_to_dir(
-    cfg: &AppConfig,
-    export_dir: impl AsRef<Path>,
-    format: ExportFormat,
-) -> Result<PathBuf> {
-    let path = export_dir.as_ref().join(format.default_filename());
-    let content = export_config_string(cfg, format)?;
-    atomic_write(&path, content.as_bytes())?;
-    Ok(path)
 }
 
 /// Parse an untrusted profile without writing a file or changing the live policy.
@@ -161,8 +148,7 @@ pub fn import_profile_from_str(
 
 fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
     ensure!(
-        !cfg.nic_bindings.iter().any(|p| p.enabled)
-            && cfg.proxies.iter().all(|n| n.bind_nic_id.is_none()),
+        cfg.proxies.iter().all(|n| n.bind_nic_id.is_none()),
         Issue::InterfaceExport
     );
     // Foreign formats only carry strict CIDRs, plain domains and Direct/Block/Proxy
@@ -203,8 +189,6 @@ fn node(
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 
@@ -220,15 +204,11 @@ fn rule(origin: &str, index: usize, action: RuleAction) -> RoutingRule {
         cidrs: vec![],
         ports: vec![],
         protocol: TransportProtocol::Any,
-        preferred_engine: None,
         action,
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     }
 }

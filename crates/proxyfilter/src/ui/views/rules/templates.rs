@@ -24,7 +24,7 @@ fn detected_cores(app: &ProxyFilterApp) -> Vec<String> {
             modal
                 .items
                 .iter()
-                .filter(|item| item.proxy_core && super::picker::usable_name(&item.name))
+                .filter(|item| item.proxy_core && super::pickers::usable_name(&item.name))
                 .map(|item| item.name.clone())
                 .collect()
         })

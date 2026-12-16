@@ -117,9 +117,6 @@ pub fn position_badge(position: usize, cx: &App) -> Div {
 pub enum TagTone {
     Neutral,
     Warning,
-    /// Reserved for destructive state markers; no caller yet.
-    #[allow(dead_code)]
-    Danger,
     Accent,
 }
 
@@ -127,7 +124,6 @@ fn tag_tone(tone: TagTone) -> Tone {
     match tone {
         TagTone::Neutral => Tone::Muted,
         TagTone::Warning => Tone::Warning,
-        TagTone::Danger => Tone::Danger,
         TagTone::Accent => Tone::Link,
     }
 }
@@ -154,7 +150,6 @@ mod tests {
         assert_eq!(action_tone(ActionKind::Adaptive), Tone::Warning);
         assert_eq!(tag_tone(TagTone::Neutral), Tone::Muted);
         assert_eq!(tag_tone(TagTone::Warning), Tone::Warning);
-        assert_eq!(tag_tone(TagTone::Danger), Tone::Danger);
         assert_eq!(tag_tone(TagTone::Accent), Tone::Link);
     }
 }

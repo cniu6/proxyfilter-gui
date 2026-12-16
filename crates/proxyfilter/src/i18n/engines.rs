@@ -5,7 +5,6 @@ crate::i18n::catalog! {
     use_mixed;
     stop;
     start;
-    listener(mode, address);
     manual_setup;
     endpoint;
     discard;
@@ -98,9 +97,7 @@ crate::i18n::catalog! {
     tun_use;
     divert_use;
     firewall_use;
-    callout_use;
     nic_use;
-    hook_use;
     mixed_use;
     plan_nft_title;
     plan_nft_desc;

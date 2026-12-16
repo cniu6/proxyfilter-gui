@@ -255,8 +255,6 @@ mod tests {
             speed_mbps: 1000,
             is_up: true,
             is_physical: true,
-            tx_bps: 0,
-            rx_bps: 0,
         }
     }
 

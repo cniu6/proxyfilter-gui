@@ -4,7 +4,10 @@ use crate::i18n::{settings as tr, shell as shell_tr};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     appearance, assets,
-    components::{choice_group, hint, language_picker, setting_icon_row, setting_icon_switch_row},
+    components::{
+        choice_group, hint, horizontal_rule, language_picker, setting_icon_row,
+        setting_icon_switch_row,
+    },
     prefs::ThemeChoice,
     tokens, ProxyFilterApp,
 };
@@ -101,15 +104,14 @@ impl ProxyFilterApp {
             .py_2()
             .gap_2()
             .child(language)
-            .child(div().h(px(1.)).bg(theme.border))
+            .child(horizontal_rule(cx))
             .child(appearance_row)
-            .child(div().h(px(1.)).bg(theme.border))
+            .child(horizontal_rule(cx))
             .child(backdrop_row)
-            .child(div().h(px(1.)).bg(theme.border))
+            .child(horizontal_rule(cx))
             .child(autostart)
             .when(tray_supported, |card| {
-                card.child(div().h(px(1.)).bg(theme.border))
-                    .child(close_tray)
+                card.child(horizontal_rule(cx)).child(close_tray)
             });
 
         let intro = {
