@@ -32,7 +32,7 @@
   "no_matching_rules": "没有符合当前筛选的规则。",
   "no_rules_yet": "还没有规则。新建规则后，它会按评估顺序排在最前。",
   "default_rule_title": "默认保底规则",
-  "default_immutable": "内置默认保底规则不可克隆、移动或删除",
+  "default_immutable": "内置默认保底规则可开关和调整优先级，不可删除或克隆",
   "enabled_of_total": "已启用 {enabled} / 共 {total} 项",
   "order_hint": "从上到下依次匹配，未命中走默认保底规则",
   "col_enabled": "启用",

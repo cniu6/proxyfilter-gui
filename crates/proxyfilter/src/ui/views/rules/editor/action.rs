@@ -13,7 +13,7 @@ use crate::i18n::rules::editor as tr;
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
-    components::{hint, section_header},
+    components::{hint, section_header, setting_switch_row},
     fields::choice,
     rule_draft::{default_udp_kind, udp_node_ok, ActionDraft, ActionPick, RuleDraft},
     widgets::segmented::segmented,
@@ -334,8 +334,24 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<Proxy
             body = body.child(udp_block(app, draft, cx));
         }
     }
-    v_flex()
-        .gap_2()
-        .child(section_header(title, subtitle, None, cx))
+    let mut root = v_flex().gap_2();
+    if draft.is_default {
+        root = root
+            .child(setting_switch_row(
+                "default-rule-enabled-draft",
+                tr::enabled_switch(),
+                tr::disabled_hint(),
+                draft.enabled,
+                cx.listener(|this, next: &bool, _, cx| {
+                    if let Some(d) = &mut this.rule {
+                        d.enabled = *next;
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(div().border_t_1().border_color(cx.theme().border).my_1());
+    }
+    root.child(section_header(title, subtitle, None, cx))
         .child(body)
 }

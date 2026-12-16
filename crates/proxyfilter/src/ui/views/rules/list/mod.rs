@@ -1,7 +1,7 @@
 //! The rules list: one dense, virtual table (`table.rs`) plus the shared
 //! drag grip, drag payload, enable switch and the editor's side panel.
 use crate::i18n::rules::list as tr;
-use crate::ui::tokens::{BODY, CAPTION};
+use crate::ui::tokens::CAPTION;
 mod table;
 
 pub(super) use table::{render, visible};
@@ -100,24 +100,39 @@ pub(super) fn attach_rule_drag(
 /// Read-only saved-rules panel shown beside the editor on wide windows.
 pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div {
     let selected = app.rule.as_ref().and_then(|draft| draft.original_id());
-    // Evaluation positions come from the core ordering, not raw priority.
-    // Keys are owned so the config guard drops before the panel is built.
-    let (positions, nodes, groups, default_action) = {
+    let editing_default = app.rule.as_ref().is_some_and(|draft| draft.is_default);
+    // Unified evaluation order places Default at its true rank alongside user rules.
+    let (entries, nodes, groups, default_action, default_enabled) = {
         let cfg = app.core.config.read();
-        let pos: std::collections::HashMap<String, usize> =
-            proxyfilter_core::evaluation_order(&cfg.rules)
-                .iter()
-                .enumerate()
-                .map(|(pos, &i)| (cfg.rules[i].id.clone(), pos + 1))
-                .collect();
+        let order =
+            proxyfilter_core::evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority);
+        let filtered_ids: std::collections::HashSet<&str> =
+            page.rules.iter().map(|r| r.id.as_str()).collect();
+        let mut items: Vec<(usize, Option<proxyfilter_core::RoutingRule>)> = Vec::new();
+        for (pos, entry) in order.into_iter().enumerate() {
+            match entry {
+                proxyfilter_core::OrderEntry::Rule(i) => {
+                    if let Some(r) = cfg.rules.get(i) {
+                        if filtered_ids.contains(r.id.as_str()) {
+                            items.push((pos + 1, Some(r.clone())));
+                        }
+                    }
+                }
+                proxyfilter_core::OrderEntry::Default => {
+                    items.push((pos + 1, None));
+                }
+            }
+        }
         (
-            pos,
+            items,
             cfg.proxies.clone(),
             cfg.proxy_groups.clone(),
             cfg.default_action.clone(),
+            cfg.default_rule_enabled,
         )
     };
     let default_action_text = model::action_with_groups(&default_action, &nodes, &groups);
+    let shown_total = entries.len();
     card(cx)
         .gap_1()
         .child(
@@ -125,69 +140,96 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
                 .font_semibold()
                 .child(crate::i18n::rules::saved_rules()),
         )
-        .child(hint(page.summary(app.rule_filter, selected), cx).mb_1())
-        .children(page.rules.iter().map(|rule| {
-            let active = selected == Some(rule.id.as_str());
-            let action = model::action_with_groups(&rule.action, &nodes, &groups);
-            h_flex()
-                .h(tokens::TABLE_ROW_H)
-                .rounded(ROW_RADIUS)
-                .px_2()
-                .gap_2()
-                .items_center()
-                .text_size(tokens::TABLE_TEXT)
-                .when(!rule.enabled, |row| row.opacity(0.55))
-                .when(active, |row| {
-                    row.bg(cx.theme().primary.opacity(0.12))
-                        .text_color(cx.theme().foreground)
-                })
-                .child(
-                    div()
-                        .w(px(26.))
-                        .flex_shrink_0()
-                        .text_size(tokens::CAPTION)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(
-                            positions
-                                .get(rule.id.as_str())
-                                .map_or_else(String::new, |p| p.to_string()),
-                        ),
-                )
-                .child(div().flex_1().min_w_0().truncate().child(rule.name.clone()))
-                .child(
-                    div()
-                        .max_w(px(120.))
-                        .flex_shrink_0()
-                        .truncate()
-                        .text_size(tokens::CAPTION)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(if rule.enabled {
-                            action
-                        } else {
-                            tr::disabled().to_string()
-                        }),
-                )
-        }))
         .child(
-            v_flex()
-                .mt_1()
-                .pt_2()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .rounded(ROW_RADIUS)
-                .px_2()
-                .py_1()
-                .gap_0p5()
-                .bg(cx.theme().muted.opacity(0.28))
-                .child(
-                    div()
-                        .text_size(BODY)
-                        .font_medium()
-                        .truncate()
-                        .child(format!("{} · {}", tr::default(), tr::default_rule_title())),
-                )
-                .child(hint(default_action_text, cx).truncate()),
+            hint(
+                page.summary_with_total(app.rule_filter, selected, shown_total),
+                cx,
+            )
+            .mb_1(),
         )
+        .children(entries.into_iter().map(|(pos, maybe_rule)| {
+            if let Some(rule) = maybe_rule {
+                let active = selected == Some(rule.id.as_str());
+                let action = model::action_with_groups(&rule.action, &nodes, &groups);
+                h_flex()
+                    .h(tokens::TABLE_ROW_H)
+                    .rounded(ROW_RADIUS)
+                    .px_2()
+                    .gap_2()
+                    .items_center()
+                    .text_size(tokens::TABLE_TEXT)
+                    .when(!rule.enabled, |row| row.opacity(0.55))
+                    .when(active, |row| {
+                        row.bg(cx.theme().primary.opacity(0.12))
+                            .text_color(cx.theme().foreground)
+                    })
+                    .child(
+                        div()
+                            .w(px(26.))
+                            .flex_shrink_0()
+                            .text_size(tokens::CAPTION)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(pos.to_string()),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(rule.name))
+                    .child(
+                        div()
+                            .max_w(px(120.))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_size(tokens::CAPTION)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if rule.enabled {
+                                action
+                            } else {
+                                tr::disabled().to_string()
+                            }),
+                    )
+            } else {
+                h_flex()
+                    .h(tokens::TABLE_ROW_H)
+                    .rounded(ROW_RADIUS)
+                    .px_2()
+                    .gap_2()
+                    .items_center()
+                    .text_size(tokens::TABLE_TEXT)
+                    .bg(if editing_default {
+                        cx.theme().primary.opacity(0.12)
+                    } else {
+                        cx.theme().muted.opacity(0.28)
+                    })
+                    .when(!default_enabled, |row| row.opacity(0.55))
+                    .child(
+                        div()
+                            .w(px(26.))
+                            .flex_shrink_0()
+                            .text_size(tokens::CAPTION)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(pos.to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_medium()
+                            .truncate()
+                            .child(format!("{} · {}", tr::default(), tr::default_rule_title())),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(120.))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_size(tokens::CAPTION)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if default_enabled {
+                                default_action_text.clone()
+                            } else {
+                                tr::disabled().to_string()
+                            }),
+                    )
+            }
+        }))
 }
 
 /// Presses on a control must not reach a row's mouse-down select handler.
@@ -207,6 +249,7 @@ pub(super) fn enable_control_small(row: &RuleRow, cx: &Context<ProxyFilterApp>) 
 
 fn enable_switch(row: &RuleRow, small: bool, cx: &Context<ProxyFilterApp>) -> Div {
     let id = row.id.clone();
+    let is_default = row.is_default;
     let toggle = Switch::new(format!("rule-enabled-{id}"))
         .checked(row.enabled)
         .accessibility_label(crate::i18n::rules::enable_rule(&row.name))
@@ -222,7 +265,9 @@ fn enable_switch(row: &RuleRow, small: bool, cx: &Context<ProxyFilterApp>) -> Di
                 window,
                 cx,
                 move |cfg| {
-                    if let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rid) {
+                    if is_default {
+                        cfg.default_rule_enabled = enabled;
+                    } else if let Some(target) = cfg.rules.iter_mut().find(|r| r.id == rid) {
                         target.enabled = enabled;
                     }
                 },

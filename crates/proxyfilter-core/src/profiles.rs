@@ -27,6 +27,14 @@ pub const MAX_PROFILE_NAME_CHARS: usize = 48;
 pub const CURRENT_PROFILE_VERSION: u32 = 2;
 const PROFILE_VERSION: u32 = CURRENT_PROFILE_VERSION;
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 pub use library::{decode_profile_toml, encode_profile_toml, toml_error_location};
 /// A saved routing snapshot: nodes, proxy groups, ordered rules and default action.
 ///
@@ -53,6 +61,12 @@ pub struct RoutingProfile {
     pub rules: Vec<RoutingRule>,
     /// Fallback action when no rule matches.
     pub default_action: RuleAction,
+    /// Whether the built-in Default fallback rule is enabled.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub default_rule_enabled: bool,
+    /// Optional explicit evaluation priority for the built-in Default rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_rule_priority: Option<i32>,
     /// Reserved forward-compatible metadata entries for additive profile upgrades.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, String>,
@@ -184,6 +198,8 @@ impl AppConfig {
             proxy_groups: self.proxy_groups.clone(),
             rules: self.rules.clone(),
             default_action: self.default_action.clone(),
+            default_rule_enabled: self.default_rule_enabled,
+            default_rule_priority: self.default_rule_priority,
             extensions: self.extensions.clone(),
         }
     }
@@ -196,6 +212,8 @@ impl AppConfig {
         cfg.proxy_groups = profile.proxy_groups.clone();
         cfg.rules = profile.rules.clone();
         cfg.default_action = profile.default_action.clone();
+        cfg.default_rule_enabled = profile.default_rule_enabled;
+        cfg.default_rule_priority = profile.default_rule_priority;
         cfg.extensions = profile.extensions.clone();
         for node in &mut cfg.proxies {
             node.latency_ms = None;

@@ -32,7 +32,7 @@
   "no_matching_rules": "No rules match the current filter.",
   "no_rules_yet": "No rules yet. A new rule is placed first in evaluation order.",
   "default_rule_title": "Default (Fallback)",
-  "default_immutable": "Built-in default rule cannot be cloned, moved or removed",
+  "default_immutable": "Built-in default rule can be toggled and reordered, but cannot be cloned or deleted",
   "enabled_of_total": "{enabled} of {total} enabled",
   "order_hint": "Rules match top to bottom; anything unmatched uses Default",
   "col_enabled": "On",

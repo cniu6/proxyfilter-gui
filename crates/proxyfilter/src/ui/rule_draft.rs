@@ -81,6 +81,8 @@ impl ProxyFilterApp {
             if ok {
                 if let Some(id) = saved {
                     app.reveal_saved_rule(&id);
+                } else {
+                    app.reveal_saved_rule(proxyfilter_core::DEFAULT_RULE_ID);
                 }
                 app.close_rule_editor();
             } else if let Some(draft) = &mut app.rule {
