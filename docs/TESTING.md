@@ -2,6 +2,30 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Agent 指南、读屏与软件更新（2026-12-17）
+
+基于 `366f8da`。应用和引擎提交 `1622451`，Linux 软件包依赖提交 `a0be89a`。测试集有重叠，各行单独统计。
+
+| 环境 | 范围与结果 |
+| --- | --- |
+| Windows 11 Pro 10.0.26300 x64，Rust / Cargo 1.99.0 MSVC | `cargo fmt --all -- --check`、`cargo check --locked --workspace --all-targets`、默认全目标和无窗口严格 Clippy、`git diff --check`、`actionlint` 通过。手动工作流保持 `workflow_dispatch`、`test` / `build` 和只读权限 |
+| Windows 测试 | `cargo test --locked --workspace` 522 通过，无窗口 `--no-default-features` 297 通过。引擎无默认特性和全目标全特性 `check` 通过，`cargo test --locked -p proxyfilter-engine --all-features` 135 通过。另用已校验驱动目录设置 `PROXYFILTER_EMBED_DRIVERS`，引擎库 103 通过，工作区全目标严格 Clippy 通过 |
+| Linux x64，WSL2 6.18.58.1、Kali rolling、Rust / Cargo 1.97.1 | 工作区桌面 533 通过，无窗口 304 通过，每组各有 2 项特权网络测试保持忽略。引擎全目标全特性 `check` 通过。临时目录提供本机运行库的链接名与 pkg-config 元数据。Linux 仍有既有未使用导入和平台代码警告，未做该平台严格 Clippy 验收 |
+| 发布检查与下载 | 实查公开仓库无正式版，回环代理验证 HTTPS CONNECT 和拒绝响应。合成数据覆盖正式版比较、错误架构、摘要缺失、来源不符、超长、截断、下载后篡改、取消与旧响应失效。可见界面和模拟下载见[实窗记录](R12_WINDOW_ACCEPTANCE.md#Windows-更新与读屏接口2026-12-17) |
+| Windows 发行 | 用 NSIS 3.13 构建向导。复核 ZIP 含主程序、Agent 指南及三份许可。主程序与原始更新文件逐字节相同，内含三个固定哈希对应的驱动文件。另查向导内容、进程等待与欢迎首屏。实际调用四语 `--help`、未知参数 PF1105、临时回环端口下 Mixed 默认阻断且 `--run-for 2` 正常退出 |
+| Unix 发行 | `bash installer/unix/smoke-test.sh` 9 项通过，覆盖四种系统与架构的合成输入、错误架构拒绝和真实 `dpkg-deb` 结构。Linux 优化构建用 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8`。真实 x64 `.deb`、便携压缩包与更新文件内的二进制一致，解压实测帮助和两秒回环运行。该机器构建的包需要 glibc 2.43 或以上 |
+
+| 本机构建的 0.1.0 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 便携 EXE | 17,974,784 | `b8d35addb28d33838dc7cbd1f7835665fd80908a3c36cfad9359890799cfb0e9` |
+| Windows x64 ZIP | 8,356,053 | `b7f6dac792f587bb34a512239b7e285b555e09a8f4105aec95ed9abf359b00ee` |
+| Windows x64 安装向导 | 5,913,583 | `4fe5d43709c72688f436e1b05e02cae43672baada0e18a5101a2ad7359bcb101` |
+| Linux x64 便携程序 | 36,730,336 | `6861ee4bdb76c99b1566e785a70fc0ee0eb9732610caac43446a6eade60a710e` |
+| Linux x64 tar.gz | 13,399,742 | `afee9ac7e7b049873469ca7c0194387161d396879ed09dd41bfc3b923917becb` |
+| Linux x64 deb | 9,372,192 | `9213484a7a16db410a353b3bbd16d7a6ce6ba7034330e2f334c26f468ca79277` |
+
+**未覆盖** 真实新版 Release 的下载与安装、系统级安装与卸载、管理员加载驱动、实体读屏器及盲文设备、Linux 桌面实窗、ARM64 和 macOS 实机编译、签名公证及远程 Actions。测试不改动系统代理、网络路由、DNS、服务和启动项。未发布 Release。
+
 ## 已验基线 `8bb9fda`
 
 Windows 11 Pro 26300 x64，i5-12450H，Rust 1.99.0 MSVC。本地格式、编译、严格 Clippy、`actionlint` 及工作流触发与制品断言通过。默认工作区 140/140、无窗口 133/133、引擎全特性 65/65，测试集有重叠。另验 13 个存储与 PAC 进程场景，包括端口冲突保留原件、旧配置和备份授权。Windows Release 单文件为 15,056,896 字节。
@@ -171,7 +195,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | 模式 | 检查 | 下载内容 |
 | --- | --- | --- |
 | `test`（默认） | Ubuntu、macOS、Windows 的无窗口测试和引擎特性检查。Windows 桌面格式、Clippy、工作区测试 | 不打包，无制品 |
-| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，解压后只有 `proxyfilter.exe` |
+| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，含内嵌驱动的便携 EXE、便携 ZIP、安装向导、Agent 指南和许可。ZIP 解压后指南与 `proxyfilter.exe` 同目录，发布命名见[更新说明](UPDATES_AND_ACCESSIBILITY.md) |
 
 仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
 
