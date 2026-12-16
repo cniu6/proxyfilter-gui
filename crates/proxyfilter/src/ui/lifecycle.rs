@@ -79,6 +79,11 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // One drain batch can hold events queued after Exit was chosen; the
+        // window is already gone by then.
+        if self.exiting {
+            return;
+        }
         match event {
             TrayEvent::Show => self.restore_from_tray(window, cx),
             TrayEvent::Hide => self.enter_tray(window, cx),
