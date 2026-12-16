@@ -5,9 +5,9 @@ mod http;
 mod lifecycle;
 mod pac;
 mod protocol;
-mod socks;
+pub(crate) mod socks;
 mod tcp;
-mod udp;
+pub(crate) mod udp;
 
 pub(crate) use lifecycle::LoopbackRunner;
 pub use lifecycle::{MixedInboundEngine, SystemProxyPacEngine};

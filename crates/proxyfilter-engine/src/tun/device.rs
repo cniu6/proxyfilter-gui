@@ -4,7 +4,7 @@
 use anyhow::Result;
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 /// Configuration for bringing up a Layer-3 virtual TUN interface.
@@ -24,41 +24,68 @@ pub struct TunConfig {
     pub outbound_guard: OutboundGuard,
 }
 
-/// Marks the engine's own upstream sockets so the OS routes them through the
-/// physical network instead of back into the TUN adapter.
+/// Marks or pins the engine's own upstream sockets so the OS routes them
+/// through the physical network instead of back into the TUN adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutboundGuard {
-    /// No marking (tests and mock devices).
+    /// No marking or pinning (tests, or when no TUN split routes are active).
     #[default]
     None,
     /// Linux `SO_MARK`; the TUN policy rule skips packets with this mark.
     FwMark(u32),
-    /// Pin to the physical interface index: macOS `IP_BOUND_IF` /
-    /// `IPV6_BOUND_IF`, Windows `IP_UNICAST_IF` (IPv4 only, because the
-    /// Windows adapter only captures IPv4 routes).
+    /// macOS `IP_BOUND_IF` / `IPV6_BOUND_IF` to the physical interface index.
     BoundInterface(u32),
+    /// Windows `IP_UNICAST_IF` / `IPV6_UNICAST_IF` pinned to the physical
+    /// default interface indices discovered before installing TUN split routes.
+    WindowsUnicastIf { v4: u32, v6: Option<u32> },
 }
 
 impl OutboundGuard {
+    /// Whether this guard must still be applied when a rule or node already
+    /// binds the socket to an explicit `DirectNic` / `via_nic` interface.
+    ///
+    /// Linux `SO_MARK` is orthogonal to `SO_BINDTODEVICE` and still needed to
+    /// skip the TUN policy routing table; Windows/macOS interface pinning would
+    /// overwrite the caller's explicit NIC binding.
+    pub fn applies_with_explicit_nic(&self) -> bool {
+        matches!(self, Self::FwMark(_))
+    }
+
     /// Apply the guard to a socket before it connects or sends.
     #[cfg(unix)]
-    pub fn protect(&self, socket: &impl std::os::fd::AsRawFd, ipv6: bool) -> std::io::Result<()> {
-        let fd = socket.as_raw_fd();
+    pub fn protect(
+        &self,
+        socket: &impl std::os::fd::AsRawFd,
+        target: SocketAddr,
+    ) -> std::io::Result<()> {
+        let ip = target.ip().to_canonical();
+        if matches!(
+            self,
+            Self::BoundInterface(_) | Self::WindowsUnicastIf { .. }
+        ) && ip.is_loopback()
+        {
+            return Ok(());
+        }
         let (level, name, value) = match *self {
             Self::None => return Ok(()),
             #[cfg(target_os = "linux")]
             Self::FwMark(mark) => (libc::SOL_SOCKET, libc::SO_MARK, mark),
             #[cfg(target_os = "macos")]
             Self::BoundInterface(index) => {
+                if index == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "无效的物理网卡接口索引",
+                    ));
+                }
                 const IP_BOUND_IF: libc::c_int = 25;
                 const IPV6_BOUND_IF: libc::c_int = 125;
-                if ipv6 {
+                if ip.is_ipv6() {
                     (libc::IPPROTO_IPV6, IPV6_BOUND_IF, index)
                 } else {
                     (libc::IPPROTO_IP, IP_BOUND_IF, index)
                 }
             }
-            #[allow(unreachable_patterns)]
             _ => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Unsupported,
@@ -66,7 +93,7 @@ impl OutboundGuard {
                 ))
             }
         };
-        let _ = ipv6;
+        let fd = socket.as_raw_fd();
         // SAFETY: `value` outlives the call and the length matches its type.
         let rc = unsafe {
             libc::setsockopt(
@@ -84,37 +111,70 @@ impl OutboundGuard {
         }
     }
 
-    /// Windows pins IPv4 sockets to the physical interface so the split
-    /// default routes on the Wintun adapter cannot capture them again.
+    /// Apply the guard to a WinSock socket before it connects or sends.
     #[cfg(windows)]
     pub fn protect(
         &self,
         socket: &impl std::os::windows::io::AsRawSocket,
-        ipv6: bool,
+        target: SocketAddr,
     ) -> std::io::Result<()> {
         use windows::Win32::Networking::WinSock::{
-            setsockopt, WSAGetLastError, IPPROTO_IP, IP_UNICAST_IF, SOCKET, SOCKET_ERROR,
+            setsockopt, WSAGetLastError, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF,
+            SOCKET, SOCKET_ERROR,
         };
-        let Self::BoundInterface(index) = *self else {
-            return Ok(());
-        };
-        if ipv6 {
-            return Ok(());
-        }
-        // Winsock's IPv4 option takes the index as a DWORD in network byte order.
-        let value = index.to_be_bytes();
-        let handle = SOCKET(socket.as_raw_socket() as usize);
-        // SAFETY: `value` outlives the call; Winsock copies the four bytes.
-        if unsafe { setsockopt(handle, IPPROTO_IP.0, IP_UNICAST_IF, Some(&value)) } == SOCKET_ERROR
+
+        let ip = target.ip().to_canonical();
+        if matches!(
+            self,
+            Self::BoundInterface(_) | Self::WindowsUnicastIf { .. }
+        ) && ip.is_loopback()
         {
-            let code = unsafe { WSAGetLastError().0 };
-            return Err(std::io::Error::from_raw_os_error(code));
+            return Ok(());
         }
-        Ok(())
+        match *self {
+            Self::None => Ok(()),
+            Self::WindowsUnicastIf { v4, v6 } => {
+                // Winsock's IPv4 IP_UNICAST_IF expects a DWORD in network byte order;
+                // IPV6_UNICAST_IF expects host byte order (matching `nic/windows_nic.rs`).
+                let (level, option, bytes) = match ip {
+                    IpAddr::V4(_) => {
+                        if v4 == 0 {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidInput,
+                                "无效的 IPv4 物理网卡接口索引",
+                            ));
+                        }
+                        (IPPROTO_IP.0, IP_UNICAST_IF, v4.to_be_bytes())
+                    }
+                    IpAddr::V6(_) => match v6 {
+                        Some(0) => {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidInput,
+                                "无效的 IPv6 物理网卡接口索引",
+                            ));
+                        }
+                        Some(v6_if) => (IPPROTO_IPV6.0, IPV6_UNICAST_IF, v6_if.to_ne_bytes()),
+                        None => return Ok(()),
+                    },
+                };
+                let handle = SOCKET(socket.as_raw_socket() as usize);
+                // SAFETY: `handle` is borrowed from a live WinSock socket and `bytes` is a 4-byte DWORD.
+                if unsafe { setsockopt(handle, level, option, Some(&bytes)) } == SOCKET_ERROR {
+                    let code = unsafe { WSAGetLastError().0 };
+                    return Err(std::io::Error::from_raw_os_error(code));
+                }
+                Ok(())
+            }
+            Self::FwMark(_) | Self::BoundInterface(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "当前平台不支持该出站防回环方式",
+            )),
+        }
     }
 
+    /// Fallback no-op on targets that are neither Unix nor Windows.
     #[cfg(not(any(unix, windows)))]
-    pub fn protect<T>(&self, _socket: &T, _ipv6: bool) -> std::io::Result<()> {
+    pub fn protect<T>(&self, _socket: &T, _target: SocketAddr) -> std::io::Result<()> {
         Ok(())
     }
 }
@@ -217,5 +277,129 @@ impl TunDevice for MockTunDevice {
     fn send(&self, packet: &[u8]) -> Result<()> {
         self.outbound.lock().push_back(packet.to_vec());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OutboundGuard;
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    #[test]
+    fn applies_with_explicit_nic_is_true_only_for_fwmark() {
+        assert!(!OutboundGuard::None.applies_with_explicit_nic());
+        assert!(OutboundGuard::FwMark(0x1898).applies_with_explicit_nic());
+        assert!(!OutboundGuard::BoundInterface(7).applies_with_explicit_nic());
+        assert!(!OutboundGuard::WindowsUnicastIf { v4: 7, v6: Some(7) }.applies_with_explicit_nic());
+    }
+
+    #[test]
+    fn protect_skips_loopback_targets_for_interface_guards() {
+        let sock = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let guards = [
+            OutboundGuard::None,
+            OutboundGuard::BoundInterface(999_999),
+            OutboundGuard::WindowsUnicastIf {
+                v4: 999_999,
+                v6: Some(999_999),
+            },
+        ];
+        let loopback_targets = [
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 7897)),
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 7897)),
+            SocketAddr::from((Ipv4Addr::LOCALHOST.to_ipv6_mapped(), 7897)),
+        ];
+        for guard in guards {
+            for target in loopback_targets {
+                guard
+                    .protect(&sock, target)
+                    .expect("loopback target must bypass interface pinning");
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bound_interface_rejects_zero_index_on_macos() {
+        let sock = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        assert_eq!(
+            OutboundGuard::BoundInterface(0)
+                .protect(&sock, SocketAddr::from(([1, 1, 1, 1], 443)))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_unicast_if_pins_ephemeral_tcp_and_udp_sockets() {
+        let Ok(adapters) = crate::nic::try_list_system_interfaces() else {
+            return;
+        };
+        let Some(live) = adapters.into_iter().find(|nic| {
+            nic.is_up
+                && nic.if_index != 0
+                && nic.ipv4.iter().any(|ip| {
+                    ip.parse::<Ipv4Addr>()
+                        .is_ok_and(|addr| !addr.is_loopback() && !addr.is_unspecified())
+                })
+        }) else {
+            return;
+        };
+
+        let guard = OutboundGuard::WindowsUnicastIf {
+            v4: live.if_index,
+            v6: None,
+        };
+        let tcp = tokio::net::TcpSocket::new_v4().unwrap();
+        guard
+            .protect(&tcp, SocketAddr::from(([1, 1, 1, 1], 443)))
+            .expect("IP_UNICAST_IF must succeed on live UP IPv4 adapter for TcpSocket");
+
+        let udp = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .await
+            .unwrap();
+        guard
+            .protect(&udp, SocketAddr::from(([1, 1, 1, 1], 53)))
+            .expect("IP_UNICAST_IF must succeed on live UP IPv4 adapter for UdpSocket");
+
+        // `v6: None` is a clean no-op for IPv6 targets on IPv4-only hosts.
+        guard
+            .protect(
+                &udp,
+                SocketAddr::from((
+                    Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888),
+                    53,
+                )),
+            )
+            .expect("v6: None must be a no-op");
+
+        // Zero interface indices must be rejected instead of silently unpinning.
+        let invalid_v4 = OutboundGuard::WindowsUnicastIf { v4: 0, v6: None };
+        assert_eq!(
+            invalid_v4
+                .protect(&tcp, SocketAddr::from(([1, 1, 1, 1], 443)))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        let invalid_v6 = OutboundGuard::WindowsUnicastIf {
+            v4: live.if_index,
+            v6: Some(0),
+        };
+        assert_eq!(
+            invalid_v6
+                .protect(
+                    &udp,
+                    SocketAddr::from((
+                        Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888),
+                        53
+                    )),
+                )
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 }

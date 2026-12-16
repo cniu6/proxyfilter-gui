@@ -396,13 +396,15 @@ mod win_worker {
             }
 
             let ctx = ctx_swap.load();
-            let (pid, proc_name, proc_path) = if meta.proto == 6 {
-                crate::process::lookup_tcp_peer(meta.src, meta.dst)
-                    .map(|p| (p.pid, p.name, p.path))
-                    .unwrap_or((0, String::new(), String::new()))
+            let owner = if meta.proto == 6 {
+                crate::process::lookup_tcp_owner(meta.src, meta.dst)
             } else {
-                (0, String::new(), String::new())
+                crate::process::lookup_udp_owner(meta.src, meta.dst)
             };
+            let (pid, proc_name, proc_path) =
+                owner
+                    .map(|p| (p.pid, p.name, p.path))
+                    .unwrap_or((0, String::new(), String::new()));
 
             // Self-process exemption: never loop ProxyFilterGUI's own outbound sockets!
             if pid == self_pid {

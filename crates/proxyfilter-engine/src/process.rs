@@ -9,6 +9,8 @@ pub(crate) mod macos_libproc;
 pub mod snapshot;
 #[cfg(windows)]
 mod windows_peer;
+#[cfg(windows)]
+mod windows_udp;
 
 pub use snapshot::{build_app_snapshot, capture_app_snapshot, AppPortEntry, AppProcessSnapshot};
 
@@ -77,23 +79,37 @@ pub fn lookup_tcp_peer(peer: SocketAddr, listener: SocketAddr) -> Option<Running
     {
         return None;
     }
-    lookup_tcp_owner(peer, listener)
+    #[cfg(windows)]
+    {
+        windows_peer::lookup(peer, listener)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_procfs::tcp_owner(std::path::Path::new("/proc"), peer, listener)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
 }
 
 /// Identify the process owning the TCP socket `local` → `remote`, such as an
-/// application connection captured on a TUN adapter. Takes a synchronous
-/// kernel snapshot. Unknown owners must never be treated as trusted.
+/// application connection captured on a TUN adapter or WinDivert hook. Takes a
+/// synchronous kernel snapshot. Unknown owners must never be treated as trusted.
 pub fn lookup_tcp_owner(local: SocketAddr, remote: SocketAddr) -> Option<RunningProcessInfo> {
+    let local = SocketAddr::new(local.ip().to_canonical(), local.port());
+    let remote = SocketAddr::new(remote.ip().to_canonical(), remote.port());
     if local.port() == 0
         || remote.port() == 0
         || local.ip().is_unspecified()
         || remote.ip().is_unspecified()
+        || local.is_ipv4() != remote.is_ipv4()
     {
         return None;
     }
     #[cfg(windows)]
     {
-        windows_peer::lookup(local, remote)
+        windows_peer::lookup_owner(local, remote)
     }
     #[cfg(target_os = "linux")]
     {
@@ -104,21 +120,27 @@ pub fn lookup_tcp_owner(local: SocketAddr, remote: SocketAddr) -> Option<Running
         macos_libproc::tcp_owner(local, remote)
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    None
+    {
+        None
+    }
 }
 
 /// Identify the process that sent a UDP datagram from `local` to `remote`,
-/// such as one captured on a TUN adapter. Prefers a connected socket with the
-/// exact tuple, then an unconnected one on `local`, then a wildcard bind on
-/// the same port. Unknown owners must never be treated as trusted.
+/// such as one captured on a TUN adapter or WinDivert hook. Prefers a
+/// connected socket with that exact tuple where the system reports one (Linux,
+/// macOS), then an exact `(ip, port)` bind, then a wildcard bind on the port.
+/// Unknown or ambiguous owners must never be guessed.
 pub fn lookup_udp_owner(local: SocketAddr, remote: SocketAddr) -> Option<RunningProcessInfo> {
-    if local.port() == 0 || local.ip().is_unspecified() {
+    let local = SocketAddr::new(local.ip().to_canonical(), local.port());
+    let remote = SocketAddr::new(remote.ip().to_canonical(), remote.port());
+    if local.port() == 0 {
         return None;
     }
     #[cfg(windows)]
     {
+        // The Windows UDP table has no remote address to match.
         let _ = remote;
-        windows_peer::lookup_udp(local)
+        windows_udp::lookup_udp_owner(local)
     }
     #[cfg(target_os = "linux")]
     {
@@ -232,5 +254,30 @@ mod tests {
                 .unwrap()
                 .is_proxy_core
         );
+    }
+
+    #[test]
+    fn owner_lookups_reject_zero_ports_unspecified_and_mismatched_families() {
+        let v4 = "198.18.0.1:50000".parse().unwrap();
+        let v6 = "[2001:db8::1]:443".parse().unwrap();
+        assert!(lookup_tcp_owner(v4, v6).is_none());
+        assert!(lookup_tcp_owner("0.0.0.0:50000".parse().unwrap(), v4).is_none());
+        assert!(lookup_tcp_owner(v4, "198.18.0.2:0".parse().unwrap()).is_none());
+        assert!(lookup_udp_owner("127.0.0.1:0".parse().unwrap(), v4).is_none());
+        assert!(lookup_udp_owner("[::1]:0".parse().unwrap(), v6).is_none());
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn live_udp_owner_identifies_ephemeral_loopback_socket() {
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let local = sock.local_addr().unwrap();
+        let peer: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let owner = lookup_udp_owner(local, peer).unwrap();
+        assert_eq!(owner.pid, std::process::id());
+        if let SocketAddr::V4(v4) = local {
+            let mapped = SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port());
+            assert_eq!(lookup_udp_owner(mapped, peer).unwrap().pid, owner.pid);
+        }
     }
 }
