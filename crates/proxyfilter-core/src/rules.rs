@@ -240,6 +240,21 @@ impl CompiledRuleSnapshot {
         }
     }
 
+    /// Return the compiled rule list in priority order (read-only).
+    pub fn rules(&self) -> &[RoutingRule] {
+        &self.rules
+    }
+
+    /// Return all configured upstream proxy nodes in this snapshot.
+    pub fn proxies(&self) -> Vec<ProxyNode> {
+        self.proxies.values().cloned().collect()
+    }
+
+    /// Return the snapshot's fallback default action.
+    pub fn default_action(&self) -> &RuleAction {
+        &self.default_action
+    }
+
     /// Look up the upstream in the exact policy version that selected its ID.
     pub fn lookup_proxy(&self, id: &str) -> Option<ProxyNode> {
         self.proxies.get(id).cloned()
