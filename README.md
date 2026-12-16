@@ -11,7 +11,7 @@
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![UI](https://img.shields.io/badge/UI-GPUI%20Kit%200.8-6f42c1)](https://gpui-kit.com/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078d4?logo=windows)](https://github.com/cniu6/proxyfilter-gui)
-[![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue)](Cargo.toml)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 [快速开始](#快速开始) · [核心特性](#核心特性) · [引擎层级](#引擎能力与层级定位) · [构建与测试](#从源码构建与测试) · [文档索引](#文档与架构)
 
@@ -155,4 +155,4 @@ cargo run --locked -p proxyfilter-core --example rule_preview
 
 ## 许可证
 
-本项目采用 [MIT](Cargo.toml) 与 [Apache-2.0](Cargo.toml) 双重开源许可证发布，您可任选其一遵守。
+本项目采用 [MIT](LICENSE) 开源许可证发布。

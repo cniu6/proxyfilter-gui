@@ -10,7 +10,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 authors = ["ProxyFilterGUI Contributors"]
-license = "MIT OR Apache-2.0"
+license = "MIT"
 repository = "https://github.com/cniu6/proxyfilter-gui"
 
 [workspace.dependencies]
