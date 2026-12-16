@@ -422,7 +422,10 @@ mod imp {
         db.get_value::<f32>("Xft.dpi", "Xft.dpi")
             .ok()
             .flatten()
-            .is_some()
+            .is_some_and(|dpi| {
+                let scale = dpi / 96.0;
+                scale.is_sign_positive() && scale.is_normal()
+            })
     }
 
     /// X11 virtual displays often report useful root-screen millimetres while
@@ -1058,6 +1061,10 @@ mod tests {
 
         let with_dpi = x11rb::resource_manager::Database::new_from_data(b"Xft.dpi: 144\n");
         assert!(imp::xft_dpi_configured(&with_dpi));
+        let zero_dpi = x11rb::resource_manager::Database::new_from_data(b"Xft.dpi: 0\n");
+        assert!(!imp::xft_dpi_configured(&zero_dpi));
+        let negative_dpi = x11rb::resource_manager::Database::new_from_data(b"Xft.dpi: -96\n");
+        assert!(!imp::xft_dpi_configured(&negative_dpi));
         let without_dpi = x11rb::resource_manager::Database::new_from_data(b"Xcursor.size: 24\n");
         assert!(!imp::xft_dpi_configured(&without_dpi));
     }
