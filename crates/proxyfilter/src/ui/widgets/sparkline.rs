@@ -65,20 +65,12 @@ pub(in crate::ui) fn sparkline(values: Vec<f64>, color: Hsla, height: Pixels, cx
                     let usable_h = (h - top_pad - bot_pad).max(2.0);
                     let base_y = bounds.top() + px(h - bot_pad);
 
-                    // Faint top ceiling hairline
-                    let mut rule = PathBuilder::stroke(px(1.0));
-                    rule.move_to(point(bounds.left(), bounds.top() + px(top_pad)));
-                    rule.line_to(point(bounds.right(), bounds.top() + px(top_pad)));
-                    if let Ok(path) = rule.build() {
-                        window.paint_path(path, color.opacity(0.16));
-                    }
-
                     // Faint bottom baseline
                     let mut base = PathBuilder::stroke(px(1.0));
                     base.move_to(point(bounds.left(), base_y));
                     base.line_to(point(bounds.right(), base_y));
                     if let Ok(path) = base.build() {
-                        window.paint_path(path, color.opacity(0.22));
+                        window.paint_path(path, color.opacity(0.28));
                     }
 
                     if points.len() < 2 || peak <= 0.0 {

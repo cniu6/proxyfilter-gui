@@ -23,7 +23,7 @@ pub const MAX_PROFILES: usize = 64;
 pub const MAX_PROFILE_NAME_CHARS: usize = 48;
 
 /// Current saved profile schema version.
-pub const CURRENT_PROFILE_VERSION: u32 = 1;
+pub const CURRENT_PROFILE_VERSION: u32 = 2;
 const PROFILE_VERSION: u32 = CURRENT_PROFILE_VERSION;
 
 fn default_true() -> bool {

@@ -135,7 +135,7 @@ fn unknown_and_future_profiles_cannot_fall_back_or_be_overwritten() {
     fs::write(dir.path().join("config.toml.bak"), sample()).unwrap();
     for source in [
         "schema_version = 999\nactive_engine='new'",
-        "[autostart]\nunknown=true",
+        "[dns_and_leak]\nunknown=true",
         "rules_extra = []",
         "mixed_listen_addr = '0.0.0.0:7890'",
         "default_action = { Proxy = 'missing' }",
@@ -267,11 +267,25 @@ fn a_fresh_profile_opens_no_port_and_saved_choices_are_kept() {
 }
 
 #[test]
-fn strict_v1_rejects_removed_pac_fields_counters_and_future_versions() {
+fn strict_schema_allows_removed_dev_fields_and_rejects_unknown_or_future_versions() {
     use crate::issue::Issue;
 
+    // Earlier v0.1.0 pre-release configs on existing machines load cleanly without PF3001/PF3003.
+    let dev_cfg = decode_toml(
+        "schema_version = 4\nmanual_pac_enabled = false\ndns_hijack = true\nnic_bindings = []\n\
+         [dns_and_leak]\ndns_mode = \"CoexistWithUpstreamCore\"\nbootstrap_dns = \"223.5.5.5:53\"\n\
+         remote_dns = \"https://1.1.1.1/dns-query\"\nstrict_route_anti_dns_leak = true\n\
+         cig_sandbox_auto_fallback = true\n\
+         [advanced_protection.loop_detection]\nauto_exempt_core_instead_of_disable = true\n\
+         [advanced_protection.profile_encryption]\nenabled = false\nkdf_algorithm = \"argon2id-v1\"\n\
+         [advanced_protection.service_scope]\nhandle_system_services = false\nservice_name = \"ProxyFiterService\"\n\
+         [advanced_protection.http_proxy_compat]\nenable_connect_keep_alive = true\ncustom_proxy_agent = \"ProxyFiterGUI/0.1\"\n\
+         [autostart]\nlaunch_on_login = false\n",
+    )
+    .unwrap();
+    assert_eq!(dev_cfg.schema_version, CURRENT_SCHEMA_VERSION);
+
     for unknown_toml in [
-        "schema_version = 1\nmanual_pac_enabled = false\n",
         "schema_version = 1\nunexpected_flag = true\n",
         "schema_version = 1\n[[rules]]\nid='r1'\nname='R'\nenabled=true\npriority=1\nprocesses=[]\ndomains=[]\ncidrs=[]\nports=[]\nprotocol='Any'\naction='Direct'\nhit_count=5\n",
     ] {

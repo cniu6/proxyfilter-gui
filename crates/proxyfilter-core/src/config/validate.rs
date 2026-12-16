@@ -64,7 +64,7 @@ impl AppConfig {
     /// Validate a migrated profile before saving, publishing or starting a listener.
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            self.schema_version == CURRENT_SCHEMA_VERSION,
+            (1..=CURRENT_SCHEMA_VERSION).contains(&self.schema_version),
             Issue::IncompatibleProfile
         );
         let listener = self.listener()?;
