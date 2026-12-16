@@ -96,11 +96,16 @@ impl ProxyFilterApp {
                     .gap_2()
                     .items_center()
                     .child(
-                        img(assets::LOGO_PNG_PATH)
-                            .size(px(if self.compact { 22. } else { 30. }))
-                            .rounded(px(7.))
-                            .object_fit(ObjectFit::Contain)
-                            .flex_shrink_0(),
+                        // Tile-less brand mark like the Clash header: the glyph
+                        // sits directly on the chrome and flips with the theme.
+                        img(if theme.is_dark() {
+                            assets::MARK_NIGHT_PNG_PATH
+                        } else {
+                            assets::MARK_DAY_PNG_PATH
+                        })
+                        .size(px(if self.compact { 24. } else { 28. }))
+                        .object_fit(ObjectFit::Contain)
+                        .flex_shrink_0(),
                     )
                     .child(
                         // The wordmark never truncates: compact width shrinks

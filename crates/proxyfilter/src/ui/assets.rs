@@ -6,8 +6,17 @@ use std::borrow::Cow;
 
 pub(crate) const LOGO_PATH: &str = "proxyfilter/logo.svg";
 pub(crate) const LOGO_PNG_PATH: &str = "proxyfilter/logo.png";
+/// Light-tile logo used when the interface renders in dark mode.
+pub(crate) const LOGO_LIGHT_PNG_PATH: &str = "proxyfilter/logo-light.png";
+/// Tile-less brand mark: dark glyph for light chrome.
+pub(crate) const MARK_DAY_PNG_PATH: &str = "proxyfilter/mark-day.png";
+/// Tile-less brand mark: light glyph for dark chrome.
+pub(crate) const MARK_NIGHT_PNG_PATH: &str = "proxyfilter/mark-night.png";
 const LOGO_SVG: &[u8] = include_bytes!("../../resources/logo.svg");
 const LOGO_PNG: &[u8] = include_bytes!("../../resources/icons/logo-128.png");
+const LOGO_LIGHT_PNG: &[u8] = include_bytes!("../../resources/icons/logo-light-128.png");
+const MARK_DAY_PNG: &[u8] = include_bytes!("../../resources/icons/mark-day-128.png");
+const MARK_NIGHT_PNG: &[u8] = include_bytes!("../../resources/icons/mark-night-128.png");
 const STROKE_WIDTH: &str = "1.8";
 
 gpui_kit::assets::icon_assets!(
@@ -104,6 +113,15 @@ impl AssetSource for ProductAssets {
         if path == LOGO_PNG_PATH {
             return Ok(Some(Cow::Borrowed(LOGO_PNG)));
         }
+        if path == LOGO_LIGHT_PNG_PATH {
+            return Ok(Some(Cow::Borrowed(LOGO_LIGHT_PNG)));
+        }
+        if path == MARK_DAY_PNG_PATH {
+            return Ok(Some(Cow::Borrowed(MARK_DAY_PNG)));
+        }
+        if path == MARK_NIGHT_PNG_PATH {
+            return Ok(Some(Cow::Borrowed(MARK_NIGHT_PNG)));
+        }
         if let Some(bytes) = ProductIcons.load(path)? {
             return Ok(Some(restyle(&bytes)));
         }
@@ -122,6 +140,15 @@ impl AssetSource for ProductAssets {
         if LOGO_PNG_PATH.starts_with(path) {
             paths.push(LOGO_PNG_PATH.into());
         }
+        if LOGO_LIGHT_PNG_PATH.starts_with(path) {
+            paths.push(LOGO_LIGHT_PNG_PATH.into());
+        }
+        if MARK_DAY_PNG_PATH.starts_with(path) {
+            paths.push(MARK_DAY_PNG_PATH.into());
+        }
+        if MARK_NIGHT_PNG_PATH.starts_with(path) {
+            paths.push(MARK_NIGHT_PNG_PATH.into());
+        }
         paths.sort();
         paths.dedup();
         Ok(paths)
@@ -130,7 +157,10 @@ impl AssetSource for ProductAssets {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProductAssets, LOGO_PATH, LOGO_PNG_PATH, STROKE_WIDTH};
+    use super::{
+        ProductAssets, LOGO_LIGHT_PNG_PATH, LOGO_PATH, LOGO_PNG_PATH, MARK_DAY_PNG_PATH,
+        MARK_NIGHT_PNG_PATH, STROKE_WIDTH,
+    };
     #[cfg_attr(not(test), allow(unused_imports))]
     use gpui_kit::assets::IconName;
     use gpui_kit::AssetSource;
@@ -146,6 +176,15 @@ mod tests {
             .unwrap()
             .expect("logo png");
         assert!(logo_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let logo_light = ProductAssets
+            .load(LOGO_LIGHT_PNG_PATH)
+            .unwrap()
+            .expect("logo light png");
+        assert!(logo_light.starts_with(b"\x89PNG\r\n\x1a\n"));
+        for path in [MARK_DAY_PNG_PATH, MARK_NIGHT_PNG_PATH] {
+            let mark = ProductAssets.load(path).unwrap().expect("brand mark png");
+            assert!(mark.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
 
         for icon in [
             IconName::LayoutDashboard,
