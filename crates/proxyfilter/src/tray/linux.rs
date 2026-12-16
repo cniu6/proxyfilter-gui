@@ -4,6 +4,7 @@
 use super::{glyph, TrayEvent, TrayLabels, TrayStatus};
 use ksni::blocking::TrayMethods;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -16,9 +17,42 @@ fn wake_addr(tag: &str) -> std::io::Result<std::os::unix::net::SocketAddr> {
     std::os::unix::net::SocketAddr::from_abstract_name(format!("proxyfilter-{tag}"))
 }
 
+fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
+    // SAFETY: all-zero is a valid representation for libc::ucred's integer fields.
+    let mut cred = unsafe { std::mem::zeroed::<libc::ucred>() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` and `len` point at writable memory of the exact size
+    // required by SO_PEERCRED, and the socket fd stays owned by `stream`.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &raw mut len,
+        )
+    };
+    if rc == 0 {
+        Ok(cred.uid)
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+fn same_user(stream: &UnixStream) -> bool {
+    // SAFETY: geteuid has no failure mode or memory safety requirement.
+    peer_uid(stream).is_ok_and(|uid| uid == unsafe { libc::geteuid() })
+}
+
 fn wake_socket(tag: &str) -> std::io::Result<()> {
     let addr = wake_addr(tag)?;
     let mut stream = UnixStream::connect_addr(&addr)?;
+    if !same_user(&stream) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "wake endpoint belongs to another user",
+        ));
+    }
     stream.write_all(&[1])
 }
 
@@ -35,6 +69,9 @@ fn spawn_wake_listener(
             while !stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        if !same_user(&stream) {
+                            continue;
+                        }
                         // A client that connects but never writes must not starve
                         // later wake requests or block tray shutdown forever.
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
@@ -273,6 +310,15 @@ mod tests {
         let _ = super::wake_socket(&tag);
         let _ = thread.join();
         assert!(woke, "a silent client starved the wake listener");
+    }
+
+    #[test]
+    fn unix_peer_credentials_identify_the_current_user() {
+        let (stream, _peer) = super::UnixStream::pair().unwrap();
+        // SAFETY: geteuid has no failure mode or memory safety requirement.
+        let expected = unsafe { libc::geteuid() };
+        assert_eq!(super::peer_uid(&stream).unwrap(), expected);
+        assert!(super::same_user(&stream));
     }
 
     #[test]
