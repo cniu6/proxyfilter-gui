@@ -12,6 +12,7 @@ pub mod telemetry;
 
 pub use config::{
     AppConfig, Language, PersistenceStore, Preferences, UsageLedger, CURRENT_SCHEMA_VERSION,
+    DEFAULT_ENGINE,
 };
 pub use dns::{
     same_program, AutoBypassReason, DnsAndLeakConfig, DnsResolutionMode, FakeIpPool,

@@ -100,6 +100,19 @@ fn known(word: &str) -> bool {
             | "Boot"
             | "ProxyBridge"
             | "drivers"
+            | "root"
+            | "cgroup"
+            | "nftables"
+            | "cproxy"
+            | "auto"
+            | "redirect"
+            | "eBPF"
+            | "Network"
+            | "Extension"
+            | "Mac"
+            | "Wi"
+            | "Fi"
+            | "pf"
     )
 }
 

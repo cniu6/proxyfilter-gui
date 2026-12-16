@@ -42,6 +42,7 @@ crate::i18n::catalog! {
     welcome_title;
     welcome_body;
     welcome_listener(address);
+    welcome_engine;
     welcome_start;
     backdrop;
     backdrop_summary;

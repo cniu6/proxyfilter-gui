@@ -29,9 +29,9 @@
   "degraded": "Degraded",
   "stopped": "Stopped",
   "applying": "Applying configuration…",
-  "switching": "Switching listeners…",
-  "starting": "Starting listener…",
-  "stopping": "Stopping listener…",
+  "switching": "Switching mode…",
+  "starting": "Starting…",
+  "stopping": "Stopping…",
   "closing": "Closing application…",
   "updating": "Updating status…",
   "close_note": "Waiting for accepted changes to finish and saving usage data.",
@@ -47,5 +47,7 @@
   "statusbar_conns": "{count} active",
   "statusbar_mem": "WS {size}",
   "statusbar_eval": "Eval {time}",
-  "statusbar_refresh": "1s live"
+  "statusbar_refresh": "1s live",
+  "engine_tip": "Engine settings",
+  "scope_system": "All apps on this device"
 }

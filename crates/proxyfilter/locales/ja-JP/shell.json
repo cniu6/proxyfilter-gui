@@ -29,9 +29,9 @@
   "degraded": "異常",
   "stopped": "停止済み",
   "applying": "設定を適用中…",
-  "switching": "リスナーを切り替え中…",
-  "starting": "リスナーを起動中…",
-  "stopping": "リスナーを停止中…",
+  "switching": "モードを切り替え中…",
+  "starting": "開始中…",
+  "stopping": "停止中…",
   "closing": "アプリケーションを終了中…",
   "updating": "ステータスを更新中…",
   "close_note": "受付済みの変更の完了を待機し、通信量データを保存しています。",
@@ -47,5 +47,7 @@
   "statusbar_conns": "{count} 接続中",
   "statusbar_mem": "メモリ {size}",
   "statusbar_eval": "判定 {time}",
-  "statusbar_refresh": "1秒更新"
+  "statusbar_refresh": "1秒更新",
+  "engine_tip": "エンジン設定",
+  "scope_system": "この端末のすべてのアプリ"
 }

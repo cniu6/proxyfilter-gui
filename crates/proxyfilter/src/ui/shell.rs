@@ -88,7 +88,16 @@ impl ProxyFilterApp {
 
     /// Lightweight translucent page heading replacing the old opaque top slab.
     fn page_header(&self, inset: Pixels, cx: &Context<Self>) -> Div {
-        let action = action_label(&self.core.config.read().default_action);
+        let (action, scope) = {
+            let cfg = self.core.config.read();
+            // Port modes only see apps pointed at the port; the others see every app.
+            let scope = if super::opens_port(cfg.active_engine) {
+                tr::scope()
+            } else {
+                tr::scope_system()
+            };
+            (action_label(&cfg.default_action), scope)
+        };
         let diagnostic = self.core.diagnostic();
         let has_notice = diagnostic.is_some() || !self.status_banner.is_empty();
 
@@ -119,7 +128,7 @@ impl ProxyFilterApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(hint(tr::scope(), cx))
+                            .child(hint(scope, cx))
                             .child(hint("·", cx))
                             .child(
                                 div()

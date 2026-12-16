@@ -120,5 +120,6 @@
   "about_view_third_party": "View notices",
   "about_data_logs_title": "Data & logs",
   "about_data_logs_summary": "Stored locally only. No traffic content or credentials are logged. Review paths for usernames before sharing logs publicly.",
-  "about_open_url_failed": "Could not open the link in your browser."
+  "about_open_url_failed": "Could not open the link in your browser.",
+  "welcome_engine": "Nothing runs until you press Start on the Engines page. The default mode is TUN, which covers every app and opens no port. Then add routing rules."
 }

@@ -13,6 +13,11 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) use storage::atomic_write;
 pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 
+/// Engine a fresh profile starts with. TUN takes over traffic for every app
+/// without opening a local port or serving PAC, so a new install never
+/// listens on anything. The loopback port and PAC are opt-in alternatives.
+pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
+
 /// Current configuration schema version for non-breaking forward migrations.
 pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
@@ -56,7 +61,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
-            active_engine: EngineMode::MixedInbound,
+            active_engine: DEFAULT_ENGINE,
             manual_pac_enabled: false,
             auto_start_listener: false,
             mixed_listen_addr: "127.0.0.1:17890".to_string(),

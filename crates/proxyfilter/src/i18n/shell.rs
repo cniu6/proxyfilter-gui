@@ -21,8 +21,10 @@ crate::i18n::catalog! {
     adaptive_direct;
     adaptive_only;
     scope;
+    scope_system;
     fallback(action);
     listener_tip(address);
+    engine_tip;
     available;
     experimental;
     reserved;

@@ -21,7 +21,10 @@ fn free_addr() -> SocketAddr {
 
 fn profile(addr: SocketAddr) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
+    // These tests drive the loopback listener, which is opt-in; a fresh
+    // profile starts with TUN and opens no port.
     let cfg = AppConfig {
+        active_engine: EngineMode::MixedInbound,
         mixed_listen_addr: addr.to_string(),
         default_action: RuleAction::Block,
         ..Default::default()

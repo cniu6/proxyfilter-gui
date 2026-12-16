@@ -29,9 +29,9 @@
   "degraded": "异常",
   "stopped": "已停止",
   "applying": "正在应用配置…",
-  "switching": "正在切换监听引擎…",
-  "starting": "正在启动监听…",
-  "stopping": "正在停止监听…",
+  "switching": "正在切换模式…",
+  "starting": "正在启动…",
+  "stopping": "正在停止…",
   "closing": "正在关闭应用…",
   "updating": "正在更新操作结果…",
   "close_note": "正在等待已受理的操作结束并保存用量。",
@@ -47,5 +47,7 @@
   "statusbar_conns": "{count} 活跃",
   "statusbar_mem": "驻留 {size}",
   "statusbar_eval": "匹配 {time}",
-  "statusbar_refresh": "1秒刷新"
+  "statusbar_refresh": "1秒刷新",
+  "engine_tip": "查看引擎设置",
+  "scope_system": "接管本机所有应用"
 }

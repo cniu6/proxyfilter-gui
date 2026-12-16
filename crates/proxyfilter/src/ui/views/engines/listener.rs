@@ -1,8 +1,10 @@
-//! The listening port in one compact card: status and start/stop, the
-//! address with Save and Test, the exit address the test found, and the
-//! auto-start switch. Every control is the shared 32 px family.
+//! The current mode in one compact card: status and start/stop and the
+//! auto-start switch. Only modes that open a loopback port add the address
+//! with Save and Test, the exit address the test found, and the opt-in system
+//! proxy. Every control is the shared 32 px family.
 use super::commands::{click, Event};
 use super::state::{Action, View};
+use super::{descriptor, platform};
 use crate::core::ExitCheck;
 use crate::i18n::engines as tr;
 use crate::ui::components::{card, engine_status_tag, hint};
@@ -33,6 +35,14 @@ pub(super) fn render(
     let dirty = app.listener.text(cx) != address.trim();
     let frame = app.frame();
 
+    // The default modes open nothing, so the port controls only appear for
+    // the opt-in modes that listen on the loopback address.
+    let port = platform::opens_port(view.mode);
+    let heading = if port {
+        tr::port_title().to_owned()
+    } else {
+        format!("{} · {}", tr::engine_title(), descriptor::title(view.mode))
+    };
     let title = h_flex()
         .flex_1()
         .min_w_0()
@@ -44,10 +54,12 @@ pub(super) fn render(
                 .text_size(tokens::SECTION_TITLE)
                 .font_semibold()
                 .text_color(theme.foreground)
-                .child(tr::port_title()),
+                .child(heading),
         )
         .child(engine_status_tag(view.status, cx))
-        .child(hint(tr::manual_setup(), cx).min_w_0().truncate());
+        .when(port, |row| {
+            row.child(hint(tr::manual_setup(), cx).min_w_0().truncate())
+        });
 
     let address_row = h_flex()
         .when(app.compact, |row| row.flex_wrap())
@@ -94,7 +106,13 @@ pub(super) fn render(
         .items_center()
         .justify_between()
         .gap_3()
-        .child(exit_line(app, running, cx))
+        .map(|row| {
+            if port {
+                row.child(exit_line(app, running, cx))
+            } else {
+                row.child(hint(tr::no_port_note(), cx).flex_1().min_w_0())
+            }
+        })
         .child(
             h_flex()
                 .flex_shrink_0()
@@ -190,15 +208,18 @@ pub(super) fn render(
                 .child(title)
                 .children(status_button(app, view, cx)),
         )
-        .child(address_row)
+        .when(port, |panel| panel.child(address_row))
         .when_some(app.listener_failure, |panel, reason| {
             let label = tr::previous_failure(reason.text(), reason.code());
             panel.child(hint(label, cx).text_color(cx.theme().danger))
         })
         .child(div().h(px(1.)).bg(theme.border))
         .child(footer)
-        .child(div().h(px(1.)).bg(theme.border))
-        .child(sys_proxy_row)
+        .when(port, |panel| {
+            panel
+                .child(div().h(px(1.)).bg(theme.border))
+                .child(sys_proxy_row)
+        })
 }
 
 /// Start or stop the listener. Hidden while the saved mode cannot run.

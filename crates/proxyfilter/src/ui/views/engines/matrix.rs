@@ -1,15 +1,19 @@
-//! The layer map under the engine list: what each layer is, what it needs,
-//! and which ones stack.
+//! The guide under the mode list: the modes this system offers, best first,
+//! with what each needs, then the no-injection alternatives researched for
+//! this system that are not built yet.
+use super::{descriptor, platform};
 use crate::i18n::engines as tr;
 use crate::ui::components::hint;
 use crate::ui::palette;
 use crate::ui::tokens::{self, BADGE_TEXT, CAPTION};
+use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use proxyfilter_core::ImplementationStage;
 
-pub(super) fn render(cx: &App) -> Div {
+pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     let theme = cx.theme().clone();
     let dark = theme.is_dark();
     let info_accent = theme.info;
@@ -37,65 +41,76 @@ pub(super) fn render(cx: &App) -> Div {
     };
 
     struct LayerTier {
-        code: &'static str,
+        code: String,
         title: &'static str,
-        desc: &'static str,
+        desc: Option<&'static str>,
         tone: Hsla,
         badges: Vec<(&'static str, Hsla)>,
     }
 
-    let tiers = [
-        LayerTier {
-            code: "L1",
-            title: tr::matrix_row_l7(),
-            desc: tr::matrix_desc_l7(),
-            tone: theme.success,
-            badges: vec![
-                (tr::matrix_badge_no_admin(), theme.success),
-                (tr::matrix_badge_stackable(), theme.info),
-            ],
-        },
-        LayerTier {
-            code: "L2",
-            title: tr::matrix_row_pac(),
-            desc: tr::matrix_desc_pac(),
-            tone: theme.success,
-            badges: vec![
-                (tr::matrix_badge_no_admin(), theme.success),
-                (tr::matrix_badge_stackable(), theme.info),
-            ],
-        },
-        LayerTier {
-            code: "L3–L4",
-            title: tr::matrix_row_hook(),
-            desc: tr::matrix_desc_hook(),
-            tone: theme.info,
-            badges: vec![
-                (tr::matrix_badge_usermode(), theme.info),
-                (tr::matrix_badge_no_admin(), theme.success),
-            ],
-        },
-        LayerTier {
-            code: "L5",
-            title: tr::matrix_row_tun(),
-            desc: tr::matrix_desc_tun(),
-            tone: theme.chart_1,
-            badges: vec![
-                (tr::matrix_badge_admin(), theme.warning),
-                (tr::matrix_badge_usermode(), theme.info),
-            ],
-        },
-        LayerTier {
-            code: "L6–L8",
-            title: tr::matrix_row_kernel(),
-            desc: tr::matrix_desc_kernel(),
-            tone: theme.warning,
-            badges: vec![
-                (tr::matrix_badge_admin(), theme.warning),
-                (tr::matrix_badge_kernel(), theme.warning),
-            ],
-        },
-    ];
+    let os = platform::HostOs::current();
+    let mut offered: Vec<_> = app
+        .descriptors
+        .iter()
+        .filter(|desc| platform::offered(desc.mode, os))
+        .collect();
+    offered.sort_by_key(|desc| platform::display_rank(desc.mode));
+    let mut tiers: Vec<LayerTier> = offered
+        .into_iter()
+        .enumerate()
+        .map(|(i, desc)| {
+            let real = desc.stage == ImplementationStage::Real;
+            let mut badges = Vec::new();
+            if real && platform::recommended(desc.mode) {
+                badges.push((tr::recommended_badge(), theme.success));
+            }
+            badges.push(if platform::opens_port(desc.mode) {
+                (tr::port_badge(), theme.warning)
+            } else {
+                (tr::no_port_badge(), theme.info)
+            });
+            if !real {
+                badges.push((tr::matrix_badge_reserved(), theme.muted_foreground));
+            } else if desc.capabilities.requires_admin {
+                badges.push((tr::matrix_badge_admin(), theme.warning));
+            } else {
+                badges.push((tr::matrix_badge_no_admin(), theme.success));
+            }
+            let tone = if !real {
+                theme.muted_foreground
+            } else if platform::recommended(desc.mode) {
+                theme.success
+            } else if platform::opens_port(desc.mode) {
+                theme.warning
+            } else {
+                theme.info
+            };
+            LayerTier {
+                code: if real {
+                    format!("{}", i + 1)
+                } else {
+                    "—".into()
+                },
+                title: descriptor::title(desc.mode),
+                desc: None,
+                tone,
+                badges,
+            }
+        })
+        .collect();
+    // Researched alternatives that need no injection, not built yet.
+    let planned = platform::planned(os);
+    let planned_from = tiers.len();
+    tiers.extend(planned.into_iter().map(|(title, desc)| LayerTier {
+        code: "+".into(),
+        title,
+        desc: Some(desc),
+        tone: theme.muted_foreground,
+        badges: vec![
+            (tr::planned_badge(), theme.muted_foreground),
+            (tr::no_port_badge(), theme.info),
+        ],
+    }));
 
     let header = h_flex()
         .items_center()
@@ -136,7 +151,7 @@ pub(super) fn render(cx: &App) -> Div {
                                 .text_size(tokens::SECTION_TITLE)
                                 .font_semibold()
                                 .text_color(theme.foreground)
-                                .child(tr::matrix_title()),
+                                .child(tr::matrix_title(os.name())),
                         )
                         .child(hint(tr::matrix_subtitle(), cx)),
                 ),
@@ -154,6 +169,17 @@ pub(super) fn render(cx: &App) -> Div {
             badges,
         } = tier;
         let is_last = idx + 1 == total;
+        if idx == planned_from {
+            stack = stack.child(
+                div()
+                    .pl(px(62.))
+                    .pb_1()
+                    .text_size(CAPTION)
+                    .font_semibold()
+                    .text_color(theme.muted_foreground)
+                    .child(tr::matrix_planned(os.name())),
+            );
+        }
         let node_col = v_flex()
             .w(px(52.))
             .flex_shrink_0()
@@ -220,7 +246,7 @@ pub(super) fn render(cx: &App) -> Div {
                                     ),
                                 ),
                         )
-                        .child(hint(desc, cx)),
+                        .when_some(desc, |col, desc| col.child(hint(desc, cx))),
                 );
 
         stack = stack.child(

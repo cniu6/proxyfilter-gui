@@ -108,7 +108,14 @@ impl ProxyFilterApp {
             .child(div().h(px(1.)).bg(theme.border))
             .child(close_tray);
 
-        let address = self.core.config.read().mixed_listen_addr.clone();
+        let intro = {
+            let cfg = self.core.config.read();
+            if super::opens_port(cfg.active_engine) {
+                tr::welcome_listener(cfg.mixed_listen_addr.clone())
+            } else {
+                tr::welcome_engine().to_owned()
+            }
+        };
         let start = Button::new("welcome-start")
             .primary()
             .text_label(tr::welcome_start())
@@ -152,7 +159,7 @@ impl ProxyFilterApp {
                     ),
             )
             .child(options_card)
-            .child(hint(tr::welcome_listener(address), cx))
+            .child(hint(intro, cx))
             .child(h_flex().justify_end().child(start));
 
         let dialog: AnyElement = if self.animations && !cx.reduce_motion() {

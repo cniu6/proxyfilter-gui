@@ -320,3 +320,19 @@ fn duplicate_ledger_ids_do_not_silently_discard_prior_bytes() {
         assert_eq!(fs::read_to_string(&path).unwrap(), raw);
     }
 }
+
+#[test]
+fn a_fresh_profile_opens_no_port_and_saved_choices_are_kept() {
+    // New installs start with TUN, which listens on nothing and serves no PAC,
+    // and nothing starts until the user presses Start.
+    let fresh = AppConfig::default();
+    assert_eq!(fresh.active_engine, DEFAULT_ENGINE);
+    assert_eq!(DEFAULT_ENGINE, EngineMode::Tun);
+    assert!(!fresh.manual_pac_enabled && !fresh.auto_start_listener);
+    // A profile that does not name a mode gets the same default.
+    let unnamed = decode_json(r#"{"default_action":"Block"}"#).unwrap();
+    assert_eq!(unnamed.active_engine, EngineMode::Tun);
+    // A mode the user saved is never replaced by the new default.
+    let saved = decode_toml(legacy()).unwrap();
+    assert_eq!(saved.active_engine, EngineMode::MixedInbound);
+}

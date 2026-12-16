@@ -105,6 +105,15 @@ pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
     prefs::UiPrefs::load(&core.data_dir)
 }
 
+/// Modes that listen on the loopback address, so apps must be pointed at it.
+/// The default modes open no port and show no address.
+pub(crate) fn opens_port(mode: EngineMode) -> bool {
+    matches!(
+        mode,
+        EngineMode::MixedInbound | EngineMode::SystemProxyPac | EngineMode::DirectNic
+    )
+}
+
 fn mode_label(mode: EngineMode) -> &'static str {
     if mode == EngineMode::SystemProxyPac {
         common::manual_pac()

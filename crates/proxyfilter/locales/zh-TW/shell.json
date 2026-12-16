@@ -29,9 +29,9 @@
   "degraded": "異常",
   "stopped": "已停止",
   "applying": "正在應用設定…",
-  "switching": "正在切換監聽引擎…",
-  "starting": "正在啟動監聽…",
-  "stopping": "正在停止監聽…",
+  "switching": "正在切換模式…",
+  "starting": "正在啟動…",
+  "stopping": "正在停止…",
   "closing": "正在關閉應用…",
   "updating": "正在更新操作結果…",
   "close_note": "正在等待已受理的操作結束並保存用量。",
@@ -47,5 +47,7 @@
   "statusbar_conns": "{count} 使用中",
   "statusbar_mem": "記憶體 {size}",
   "statusbar_eval": "比對 {time}",
-  "statusbar_refresh": "每秒更新"
+  "statusbar_refresh": "每秒更新",
+  "engine_tip": "查看引擎設定",
+  "scope_system": "接管本機所有應用"
 }

@@ -17,11 +17,12 @@ use proxyfilter_engine::EngineStatus;
 impl ProxyFilterApp {
     pub(super) fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
+        // Only the opt-in port modes have an address to show.
         let (mode, addr) = {
             let cfg = self.core.config.read();
             (
                 super::super::mode_label(cfg.active_engine),
-                cfg.mixed_listen_addr.clone(),
+                super::super::opens_port(cfg.active_engine).then(|| cfg.mixed_listen_addr.clone()),
             )
         };
         let status = self.core.engine_status();
@@ -61,7 +62,10 @@ impl ProxyFilterApp {
                     .child("ProxyFilterGUI"),
             );
 
-        let tip_text: SharedString = tr::listener_tip(&addr).into();
+        let tip_text: SharedString = match &addr {
+            Some(addr) => tr::listener_tip(addr).into(),
+            None => tr::engine_tip().into(),
+        };
         let mc = palette::metric_colors(cx);
         let live_rates =
             (status == EngineStatus::Running && !self.compact && !self.snapshot.history.is_empty())
@@ -92,8 +96,9 @@ impl ProxyFilterApp {
             }))
             .child(div().size(px(6.)).rounded_full().bg(dot_color))
             .child(div().font_medium().text_color(theme.foreground).child(mode))
-            .child(div().child("·"))
-            .child(div().child(addr))
+            .when_some(addr, |pill, addr| {
+                pill.child(div().child("·")).child(div().child(addr))
+            })
             .when_some(live_rates, |pill, (down, up)| {
                 pill.child(div().text_color(theme.border).child("|"))
                     .child(div().text_color(mc.down).child(down))

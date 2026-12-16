@@ -1,12 +1,14 @@
-//! The engine page: host compatibility strip, compact listening-port card
-//! (with exit IP check and opt-in OS system proxy), routing layers with live
-//! readiness badges & switches, and the hierarchy guide matrix.
+//! The engine page: host compatibility strip, the current mode card (with the
+//! loopback port, exit IP check and opt-in system proxy only for modes that
+//! open a port), the modes this system offers with live readiness badges and
+//! switches, and a guide to which mode to use here.
 mod commands;
 mod descriptor;
 mod listener;
 #[cfg(test)]
 mod localization;
 mod matrix;
+mod platform;
 mod state;
 
 use self::{
@@ -30,36 +32,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{EngineMode, ImplementationStage};
+use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
 use proxyfilter_engine::{assess_engine, probe_host, ReadinessLevel};
 pub(in crate::ui) use state::Review;
-
-/// Application layer (top) -> system hook / virtual NIC -> lowest kernel driver (bottom).
-fn layer_rank(mode: EngineMode) -> u8 {
-    match mode {
-        EngineMode::MixedInbound => 1,
-        EngineMode::SystemProxyPac => 2,
-        EngineMode::WinsockHook => 3,
-        EngineMode::DirectNic => 4,
-        EngineMode::Tun => 5,
-        EngineMode::WfpCalloutRedirect => 6,
-        EngineMode::WfpFirewall => 7,
-        EngineMode::WinDivert => 8,
-    }
-}
-
-fn layer_label(mode: EngineMode) -> &'static str {
-    match mode {
-        EngineMode::MixedInbound => tr::layer_l7(),
-        EngineMode::SystemProxyPac => tr::layer_pac(),
-        EngineMode::WinsockHook => tr::layer_hook(),
-        EngineMode::DirectNic => tr::layer_nic(),
-        EngineMode::Tun => tr::layer_tun(),
-        EngineMode::WfpCalloutRedirect => tr::layer_wfp_redirect(),
-        EngineMode::WfpFirewall => tr::layer_wfp_fw(),
-        EngineMode::WinDivert => tr::layer_kernel(),
-    }
-}
 
 fn readiness_badge(level: &ReadinessLevel, cx: &App) -> Div {
     let theme = cx.theme();
@@ -171,64 +146,88 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(host_compat_strip(app, cx))
         .child(listener::render(app, view, &address, auto_start, cx))
         .child(layers(app, view, cx))
-        .child(matrix::render(cx))
+        .child(matrix::render(app, cx))
 }
 
-/// Whether a layer's switch is on, and whether the user can flip it.
+/// Whether a mode's switch is on, and whether the user can flip it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LayerSwitch {
-    /// Mixed: the base every stacking layer runs on when Mixed/PAC is selected.
+    /// The local port while PAC runs on it: on, and PAC has to go first.
     Base,
-    /// Manual PAC: an opt-in layer on top of the running Mixed port.
+    /// Manual PAC: an opt-in addition to the local port.
     Optional { on: bool },
-    /// Standalone implemented engine (DirectNIC, TUN, WFP, WinDivert) that switches exclusively.
+    /// A mode that runs on its own. Turning it off returns to the fallback.
     Exclusive { mode: EngineMode, on: bool },
+    /// The fallback mode while it is selected: there is nothing to turn back to.
+    Default,
     /// Not implemented yet: off, and cannot be turned on.
     Reserved,
 }
 
-fn layer_switch(mode: EngineMode, stage: ImplementationStage, view: View) -> LayerSwitch {
-    match (mode, stage) {
-        (EngineMode::MixedInbound, ImplementationStage::Real) => {
-            if matches!(
-                view.mode,
-                EngineMode::MixedInbound | EngineMode::SystemProxyPac
-            ) {
-                LayerSwitch::Base
-            } else {
-                LayerSwitch::Exclusive {
-                    mode: EngineMode::MixedInbound,
-                    on: false,
-                }
-            }
-        }
-        (EngineMode::SystemProxyPac, ImplementationStage::Real) => LayerSwitch::Optional {
+/// The mode a switch returns to when the user turns the current one off:
+/// the default when it is built here, otherwise the always-available local port.
+fn fallback(app: &ProxyFilterApp) -> EngineMode {
+    let built = app
+        .descriptors
+        .iter()
+        .any(|d| d.mode == DEFAULT_ENGINE && d.stage == ImplementationStage::Real);
+    if built && platform::offered(DEFAULT_ENGINE, platform::HostOs::current()) {
+        DEFAULT_ENGINE
+    } else {
+        EngineMode::MixedInbound
+    }
+}
+
+fn layer_switch(
+    mode: EngineMode,
+    stage: ImplementationStage,
+    view: View,
+    fallback: EngineMode,
+) -> LayerSwitch {
+    if stage != ImplementationStage::Real {
+        return LayerSwitch::Reserved;
+    }
+    match mode {
+        EngineMode::MixedInbound if view.mode == EngineMode::SystemProxyPac => LayerSwitch::Base,
+        EngineMode::SystemProxyPac => LayerSwitch::Optional {
             on: view.mode == EngineMode::SystemProxyPac && view.granted,
         },
-        (other, ImplementationStage::Real) => LayerSwitch::Exclusive {
+        other if other == fallback && view.mode == other => LayerSwitch::Default,
+        other => LayerSwitch::Exclusive {
             mode: other,
             on: view.mode == other,
         },
-        _ => LayerSwitch::Reserved,
+    }
+}
+
+fn switch_action(mode: EngineMode) -> Action {
+    if mode == EngineMode::MixedInbound {
+        Action::Mixed
+    } else {
+        Action::Switch(mode)
     }
 }
 
 fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let mut ordered: Vec<_> = app.descriptors.iter().collect();
-    ordered.sort_by_key(|desc| layer_rank(desc.mode));
+    let os = platform::HostOs::current();
+    let back = fallback(app);
+    let mut ordered: Vec<_> = app
+        .descriptors
+        .iter()
+        // A profile imported from another system keeps its mode visible.
+        .filter(|desc| platform::offered(desc.mode, os) || desc.mode == view.mode)
+        .collect();
+    ordered.sort_by_key(|desc| platform::display_rank(desc.mode));
     let theme = cx.theme().clone();
     let rows = ordered.into_iter().enumerate().map(|(i, desc)| {
-        let switch = layer_switch(desc.mode, desc.stage, view);
+        let switch = layer_switch(desc.mode, desc.stage, view, back);
         let readiness = assess_engine(desc.mode, &app.host_env);
         let on = matches!(
             switch,
             LayerSwitch::Base
+                | LayerSwitch::Default
                 | LayerSwitch::Optional { on: true }
                 | LayerSwitch::Exclusive { on: true, .. }
-        );
-        let stackable = matches!(
-            desc.mode,
-            EngineMode::MixedInbound | EngineMode::SystemProxyPac
         );
         let implemented = desc.stage == ImplementationStage::Real;
         let (url, copy) = if desc.mode == EngineMode::SystemProxyPac {
@@ -242,19 +241,20 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
             .checked(on)
             .map(|s| match switch {
                 LayerSwitch::Base => s.disabled(true).tooltip(tr::base_layer()),
+                LayerSwitch::Default => s.disabled(true).tooltip(tr::default_layer()),
                 LayerSwitch::Optional { .. } => {
                     s.on_change(toggle(view, Action::Pac, Action::Mixed, cx))
                 }
                 LayerSwitch::Exclusive { mode, .. } => {
-                    let on_action = if mode == EngineMode::MixedInbound {
-                        Action::Mixed
-                    } else {
-                        Action::Switch(mode)
-                    };
-                    s.on_change(toggle(view, on_action, Action::Mixed, cx))
+                    s.on_change(toggle(view, switch_action(mode), switch_action(back), cx))
                 }
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
             });
+        let port_badge = if platform::opens_port(desc.mode) {
+            semantic_badge(tr::port_badge(), theme.warning, cx)
+        } else {
+            semantic_badge(tr::no_port_badge(), theme.info, cx)
+        };
         h_flex()
             .w_full()
             .min_w_0()
@@ -286,18 +286,15 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                                     })
                                     .child(title),
                             )
-                            .child(semantic_badge(
-                                layer_label(desc.mode),
-                                theme.muted_foreground,
-                                cx,
-                            ))
-                            .when(stackable, |r| {
-                                r.child(semantic_badge(tr::concurrent_badge(), theme.info, cx))
+                            .when(platform::recommended(desc.mode) && implemented, |r| {
+                                r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
                             })
+                            .child(port_badge)
                             .child(stage_tag(desc.stage, cx))
                             .child(readiness_badge(&readiness.level, cx)),
                     )
                     .child(hint(descriptor::description(desc), cx))
+                    .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground))
                     .when_some(url, |col, url| {
                         col.child(
                             div()
@@ -388,51 +385,72 @@ mod tests {
     use proxyfilter_core::{EngineMode, ImplementationStage::*};
     use proxyfilter_engine::EngineStatus;
 
-    #[test]
-    fn mixed_is_the_base_pac_stacks_on_it_and_reserved_layers_stay_off() {
-        let view = |mode, granted| View {
+    fn view(mode: EngineMode, granted: bool) -> View {
+        View {
             frame: Gate::default().frame(1),
             mode,
             granted,
             status: EngineStatus::Running,
-        };
-        let mixed = view(EngineMode::MixedInbound, false);
-        let pac = view(EngineMode::SystemProxyPac, true);
-        let unconfirmed = view(EngineMode::SystemProxyPac, false);
-        for v in [mixed, pac, unconfirmed] {
-            assert_eq!(
-                layer_switch(EngineMode::MixedInbound, Real, v),
-                LayerSwitch::Base
-            );
-            assert_eq!(
-                layer_switch(EngineMode::Tun, PreRegisteredStub, v),
-                LayerSwitch::Reserved
-            );
         }
-        let pac_on = |v| layer_switch(EngineMode::SystemProxyPac, Real, v);
-        assert_eq!(pac_on(mixed), LayerSwitch::Optional { on: false });
-        assert_eq!(pac_on(pac), LayerSwitch::Optional { on: true });
-        // A PAC selection nobody confirmed is shown off until confirmed here.
-        assert_eq!(pac_on(unconfirmed), LayerSwitch::Optional { on: false });
-        // A layer that is not implemented never offers a working switch.
+    }
+
+    #[test]
+    fn tun_is_the_default_the_port_is_opt_in_and_pac_stacks_on_it() {
+        let tun = EngineMode::Tun;
+        let mixed = EngineMode::MixedInbound;
+        let pac = EngineMode::SystemProxyPac;
+        let sw = |mode, stage, v| layer_switch(mode, stage, v, tun);
+        // The default mode cannot be switched off: there is nothing to return to.
+        assert_eq!(sw(tun, Real, view(tun, false)), LayerSwitch::Default);
+        // The local port is off by default and switches on like any other mode.
         assert_eq!(
-            layer_switch(EngineMode::SystemProxyPac, PreRegisteredStub, pac),
-            LayerSwitch::Reserved
-        );
-        // Real standalone engines offer an exclusive switch.
-        assert_eq!(
-            layer_switch(EngineMode::Tun, Real, mixed),
+            sw(mixed, Real, view(tun, false)),
             LayerSwitch::Exclusive {
-                mode: EngineMode::Tun,
+                mode: mixed,
                 on: false
             }
         );
         assert_eq!(
-            layer_switch(EngineMode::Tun, Real, view(EngineMode::Tun, false)),
+            sw(mixed, Real, view(mixed, false)),
             LayerSwitch::Exclusive {
-                mode: EngineMode::Tun,
+                mode: mixed,
                 on: true
             }
+        );
+        assert_eq!(
+            sw(tun, Real, view(mixed, false)),
+            LayerSwitch::Exclusive {
+                mode: tun,
+                on: false
+            }
+        );
+        // PAC runs on the port, so the port stays on under it.
+        assert_eq!(sw(mixed, Real, view(pac, true)), LayerSwitch::Base);
+        assert_eq!(sw(mixed, Real, view(pac, false)), LayerSwitch::Base);
+        assert_eq!(
+            sw(pac, Real, view(tun, false)),
+            LayerSwitch::Optional { on: false }
+        );
+        assert_eq!(
+            sw(pac, Real, view(pac, true)),
+            LayerSwitch::Optional { on: true }
+        );
+        // A PAC selection nobody confirmed is shown off until confirmed here.
+        assert_eq!(
+            sw(pac, Real, view(pac, false)),
+            LayerSwitch::Optional { on: false }
+        );
+        // A mode that is not implemented never offers a working switch.
+        for mode in [tun, pac, EngineMode::WfpCalloutRedirect] {
+            assert_eq!(
+                sw(mode, PreRegisteredStub, view(tun, false)),
+                LayerSwitch::Reserved
+            );
+        }
+        // Where TUN is not built, the local port is the fallback and stays on.
+        assert_eq!(
+            layer_switch(mixed, Real, view(mixed, false), mixed),
+            LayerSwitch::Default
         );
     }
 }
