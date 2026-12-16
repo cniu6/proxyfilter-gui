@@ -91,6 +91,15 @@ fn known(word: &str) -> bool {
             | "Rust"
             | "Apache"
             | "License"
+            | "WinINet"
+            | "smoltcp"
+            | "wintun"
+            | "dll"
+            | "sys"
+            | "Secure"
+            | "Boot"
+            | "ProxyBridge"
+            | "drivers"
     )
 }
 

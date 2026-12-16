@@ -4,22 +4,22 @@
 
 ## 八种模式的边界
 
-[注册表](../crates/proxyfilter-engine/src/registry.rs)列出两种可用的本机接入模式和六个预留后端。两种模式共用一个回环监听器、同一套规则和转发逻辑。选择未实现或缺少工厂的模式会被拒绝。所有中继连接都依赖本进程存活。
+[注册表](../crates/proxyfilter-engine/src/registry.rs)统一注册了从应用层到内核层的 8 种流量引擎，并通过 [`os_compat`](../crates/proxyfilter-engine/src/os_compat.rs) 在运行时检测本机 OS 版本、CPU 架构、管理员权限、Secure Boot / HVCI 与外部签名驱动。详见 [多系统引擎兼容性与实现指南](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md)。
 
-| 模式 | 当前能力 | 使用限制 |
-| --- | --- | --- |
-| `MixedInbound` | 仅回环地址，HTTP CONNECT、SOCKS5 CONNECT 和 UDP ASSOCIATE | 客户端须显式配置，停止服务会结束中继会话 |
-| `SystemProxyPac` | 用户明确选择后，在同一 Mixed 端口额外提供本机 PAC URL | 供支持 SOCKS5 PAC 的本机客户端手动使用，不写系统代理 |
-| `DirectNic` | 独立引擎预留 | Windows 下 Mixed 内的同名规则动作可为本程序的出站套接字选接口 |
-| `WinDivert` | 预留 | 不装载驱动或透明改写流量 |
-| `Tun` | 预留 | 不创建虚拟网卡，不接管路由或 DNS |
-| `WfpCalloutRedirect` | 预留 | 无内核重定向驱动 |
-| `WfpFirewall` | 预留 | 不修改系统防火墙规则 |
-| `WinsockHook` | 预留 | 不向应用注入模块 |
+| 层级 | 模式 | 状态 | 当前能力与系统兼容边界 |
+| --- | --- | --- | --- |
+| L1 | `MixedInbound` | 已实装 | 仅回环地址，支持明文 HTTP（RFC 9110）、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE；支持 Windows 7–11 / Linux / macOS |
+| L2 | `SystemProxyPac` | 已实装 | 同端口并发提供 `/proxy.pac`；同时提供默认关闭的跨平台可选 OS 系统代理开关（Windows WinINet / macOS `networksetup` / Linux `gsettings`），停止或退出自动还原 |
+| L3 | `WinsockHook` | 诚实预留 | Winsock LSP 自 Windows 8 起弃用，且现代沙箱/PPL/反作弊拦截 DLL 注入；绝不注入第三方进程 |
+| L4 | `DirectNic` | 已实装 | 跨平台套接字级网卡绑定（Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF`、Linux `SO_BINDTODEVICE`、macOS `IP_BOUND_IF`/`IPV6_BOUND_IF`），校验活动网卡且不改系统路由 |
+| L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈 + 分裂默认路由与上游 `/32` 绕过；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
+| L6 | `WfpCalloutRedirect` | 诚实预留 | 内核 ALE 重定向需要 EV 证书 + WHQL/HLK 签名的独立 `.sys` 驱动；不加载未签名内核驱动 |
+| L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理 |
+| L8 | `WinDivert` | 已实装 | 参考 ProxyBridge 架构：动态加载签名 `WinDivert.dll` + `WinDivert64.sys`/`WinDivert32.sys`，内置 8 KB 无锁 65536 端口直连位图与回环 NAT 中继；仅支持 Windows x64/x86 管理员环境 |
 
 ## 客户端怎样接入
 
-- **TCP** 客户端可用无认证 SOCKS5 CONNECT，或以 HTTP/1.0、HTTP/1.1 发送 `CONNECT host:port`。IPv6 地址带方括号。CONNECT 隧道可承载 HTTPS 访问。这里不提供普通 HTTP `GET` 转发，也不提供到代理服务器本身的 TLS 传输。
+- **TCP** 客户端可用无认证 SOCKS5 CONNECT、HTTP/1.0 / HTTP/1.1 `CONNECT host:port`，或明文绝对 URI HTTP 代理请求（`GET`/`POST`/`PUT`/`DELETE`/`HEAD`/`PATCH`/`OPTIONS http://host[:port]/path`）。IPv6 地址带方括号。明文代理自动重写为源形式、剥离 `Proxy-*` 跳段头并强制 `Connection: close`。
 - **UDP** 客户端先通过 SOCKS5 TCP 控制连接建立 UDP ASSOCIATE，再向响应中的本机中继端口发送封装报文。仅允许控制连接对端的地址和指定 UDP 源端口。端口为零时锁定首个合法报文的源端口。忽略分片及畸形报文。关闭控制连接、停止或空闲到期后释放资源。
 - 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 代理只接受无认证的 HTTP CONNECT 或 SOCKS5 上游。UDP 代理只接受显式启用 UDP 且无认证的 SOCKS5 上游。返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、认证要求、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。
 

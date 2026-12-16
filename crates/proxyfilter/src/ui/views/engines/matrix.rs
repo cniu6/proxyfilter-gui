@@ -72,7 +72,7 @@ pub(super) fn render(cx: &App) -> Div {
             tone: theme.info,
             badges: vec![
                 (tr::matrix_badge_usermode(), theme.info),
-                (tr::matrix_badge_reserved(), theme.muted_foreground),
+                (tr::matrix_badge_no_admin(), theme.success),
             ],
         },
         LayerTier {
@@ -82,7 +82,7 @@ pub(super) fn render(cx: &App) -> Div {
             tone: theme.chart_1,
             badges: vec![
                 (tr::matrix_badge_admin(), theme.warning),
-                (tr::matrix_badge_reserved(), theme.muted_foreground),
+                (tr::matrix_badge_usermode(), theme.info),
             ],
         },
         LayerTier {
@@ -91,8 +91,8 @@ pub(super) fn render(cx: &App) -> Div {
             desc: tr::matrix_desc_kernel(),
             tone: theme.warning,
             badges: vec![
+                (tr::matrix_badge_admin(), theme.warning),
                 (tr::matrix_badge_kernel(), theme.warning),
-                (tr::matrix_badge_reserved(), theme.muted_foreground),
             ],
         },
     ];

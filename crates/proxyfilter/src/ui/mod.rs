@@ -35,7 +35,7 @@ use node_draft::{GroupDraft, NodeDraft};
 use proxyfilter_core::{
     AppConfig, EngineMode, MemLogCategory, MemLogLevel, NetworkInterfaceInfo, TelemetrySnapshot,
 };
-use proxyfilter_engine::EngineDescriptor;
+use proxyfilter_engine::{probe_host, EngineDescriptor, HostEnvironment};
 use rule_draft::RuleDraft;
 use shell::NavTab;
 use std::{
@@ -148,6 +148,7 @@ pub struct ProxyFilterApp {
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
     descriptors: Vec<EngineDescriptor>,
+    host_env: HostEnvironment,
     proto_filter: ProtoFilter,
     conn_selected: Option<u64>,
     conn_logs: bool,
@@ -330,9 +331,11 @@ impl ProxyFilterApp {
             }
         });
         let profile_order = views::profiles::model::load_order(&core.data_dir);
+        let host_env = probe_host(Some(&core.data_dir));
         let mut app = Self {
             snapshot: core.telemetry.snapshot(64),
             descriptors: core.engine_descriptors(),
+            host_env,
             core,
             gate: Gate::default(),
             active_tab: NavTab::Overview,

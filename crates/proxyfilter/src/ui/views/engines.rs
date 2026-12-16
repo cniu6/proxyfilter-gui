@@ -1,7 +1,6 @@
-//! The engine page: one compact listening-port card, then the layers. Layers
-//! that stack (Mixed and the manual PAC on top of it) each have a switch;
-//! reserved layers show a switch that cannot be turned on.
-//! Stop, PAC consent and rebind still take a second step.
+//! The engine page: host compatibility strip, compact listening-port card
+//! (with exit IP check and opt-in OS system proxy), routing layers with live
+//! readiness badges & switches, and the hierarchy guide matrix.
 mod commands;
 mod descriptor;
 mod listener;
@@ -17,7 +16,7 @@ use self::{
 use crate::i18n::{common, engines as tr};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
-    components::{hint, stage_tag},
+    components::{card, hint, stage_tag},
     tokens,
     widgets::{data_table, pill::semantic_badge},
     ProxyFilterApp,
@@ -27,11 +26,12 @@ use gpui_kit::component::{
     h_flex,
     switch::Switch,
     theme::ActiveTheme,
-    v_flex, Disableable, StyledExt,
+    v_flex, Disableable, IconName, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage};
+use proxyfilter_engine::{assess_engine, probe_host, ReadinessLevel};
 pub(in crate::ui) use state::Review;
 
 /// Application layer (top) -> system hook / virtual NIC -> lowest kernel driver (bottom).
@@ -61,6 +61,93 @@ fn layer_label(mode: EngineMode) -> &'static str {
     }
 }
 
+fn readiness_badge(level: &ReadinessLevel, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (label, color) = match level {
+        ReadinessLevel::Ready => (tr::ready_ready(), theme.success),
+        ReadinessLevel::NeedsElevation => (tr::ready_admin(), theme.warning),
+        ReadinessLevel::MissingDriver => (tr::ready_driver(), theme.warning),
+        ReadinessLevel::BlockedByPolicy => (tr::ready_policy(), theme.danger),
+        ReadinessLevel::UnsupportedOs => (tr::ready_unsupported(), theme.muted_foreground),
+    };
+    semantic_badge(label, color, cx)
+}
+
+fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
+    let theme = cx.theme().clone();
+    let env = &app.host_env;
+    let priv_badge = if env.is_elevated {
+        semantic_badge(tr::host_elevated_yes(), theme.success, cx)
+    } else {
+        semantic_badge(tr::host_elevated_no(), theme.warning, cx)
+    };
+    let mut badges = h_flex()
+        .items_center()
+        .gap_1p5()
+        .flex_wrap()
+        .child(semantic_badge(
+            format!("{} · {}", env.os_version, env.arch),
+            theme.info,
+            cx,
+        ))
+        .child(priv_badge);
+    if cfg!(windows) {
+        let wintun = if env.wintun_dll.is_some() {
+            semantic_badge(tr::host_driver_ready("wintun.dll"), theme.success, cx)
+        } else {
+            semantic_badge(
+                tr::host_driver_missing("wintun.dll"),
+                theme.muted_foreground,
+                cx,
+            )
+        };
+        let divert = if env.windivert_dll.is_some() && env.windivert_sys.is_some() {
+            semantic_badge(tr::host_driver_ready("WinDivert"), theme.success, cx)
+        } else {
+            semantic_badge(
+                tr::host_driver_missing("WinDivert"),
+                theme.muted_foreground,
+                cx,
+            )
+        };
+        badges = badges.child(wintun).child(divert);
+    }
+
+    card(cx).child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(tokens::CAPTION)
+                            .font_semibold()
+                            .text_color(theme.foreground)
+                            .child(tr::host_compat_title()),
+                    )
+                    .child(badges),
+            )
+            .child(
+                Button::new("refresh-host-compat")
+                    .dense()
+                    .icon(IconName::Undo2)
+                    .text_label(tr::host_compat_refresh())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.host_env = probe_host(Some(&this.core.data_dir));
+                        cx.notify();
+                    })),
+            ),
+    )
+}
+
 /// Every control observes one committed selection and the current live status.
 pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let (frame, mode, granted, address, auto_start) = {
@@ -81,6 +168,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     };
     v_flex()
         .gap_2p5()
+        .child(host_compat_strip(app, cx))
         .child(listener::render(app, view, &address, auto_start, cx))
         .child(layers(app, view, cx))
         .child(matrix::render(cx))
@@ -89,20 +177,37 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
 /// Whether a layer's switch is on, and whether the user can flip it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LayerSwitch {
-    /// Mixed: the base every stacking layer runs on. Always on; the listener
-    /// card starts and stops it.
+    /// Mixed: the base every stacking layer runs on when Mixed/PAC is selected.
     Base,
     /// Manual PAC: an opt-in layer on top of the running Mixed port.
     Optional { on: bool },
+    /// Standalone implemented engine (DirectNIC, TUN, WFP, WinDivert) that switches exclusively.
+    Exclusive { mode: EngineMode, on: bool },
     /// Not implemented yet: off, and cannot be turned on.
     Reserved,
 }
 
 fn layer_switch(mode: EngineMode, stage: ImplementationStage, view: View) -> LayerSwitch {
     match (mode, stage) {
-        (EngineMode::MixedInbound, ImplementationStage::Real) => LayerSwitch::Base,
+        (EngineMode::MixedInbound, ImplementationStage::Real) => {
+            if matches!(
+                view.mode,
+                EngineMode::MixedInbound | EngineMode::SystemProxyPac
+            ) {
+                LayerSwitch::Base
+            } else {
+                LayerSwitch::Exclusive {
+                    mode: EngineMode::MixedInbound,
+                    on: false,
+                }
+            }
+        }
         (EngineMode::SystemProxyPac, ImplementationStage::Real) => LayerSwitch::Optional {
             on: view.mode == EngineMode::SystemProxyPac && view.granted,
+        },
+        (other, ImplementationStage::Real) => LayerSwitch::Exclusive {
+            mode: other,
+            on: view.mode == other,
         },
         _ => LayerSwitch::Reserved,
     }
@@ -114,11 +219,18 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
     let theme = cx.theme().clone();
     let rows = ordered.into_iter().enumerate().map(|(i, desc)| {
         let switch = layer_switch(desc.mode, desc.stage, view);
+        let readiness = assess_engine(desc.mode, &app.host_env);
         let on = matches!(
             switch,
-            LayerSwitch::Base | LayerSwitch::Optional { on: true }
+            LayerSwitch::Base
+                | LayerSwitch::Optional { on: true }
+                | LayerSwitch::Exclusive { on: true, .. }
         );
-        let stackable = !matches!(switch, LayerSwitch::Reserved);
+        let stackable = matches!(
+            desc.mode,
+            EngineMode::MixedInbound | EngineMode::SystemProxyPac
+        );
+        let implemented = desc.stage == ImplementationStage::Real;
         let (url, copy) = if desc.mode == EngineMode::SystemProxyPac {
             super::pac::layer_extras(app, cx)
         } else {
@@ -132,6 +244,14 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 LayerSwitch::Base => s.disabled(true).tooltip(tr::base_layer()),
                 LayerSwitch::Optional { .. } => {
                     s.on_change(toggle(view, Action::Pac, Action::Mixed, cx))
+                }
+                LayerSwitch::Exclusive { mode, .. } => {
+                    let on_action = if mode == EngineMode::MixedInbound {
+                        Action::Mixed
+                    } else {
+                        Action::Switch(mode)
+                    };
+                    s.on_change(toggle(view, on_action, Action::Mixed, cx))
                 }
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
             });
@@ -159,7 +279,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                                 div()
                                     .text_size(tokens::TABLE_TEXT)
                                     .font_semibold()
-                                    .text_color(if stackable {
+                                    .text_color(if implemented {
                                         theme.foreground
                                     } else {
                                         theme.muted_foreground
@@ -174,7 +294,8 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                             .when(stackable, |r| {
                                 r.child(semantic_badge(tr::concurrent_badge(), theme.info, cx))
                             })
-                            .child(stage_tag(desc.stage, cx)),
+                            .child(stage_tag(desc.stage, cx))
+                            .child(readiness_badge(&readiness.level, cx)),
                     )
                     .child(hint(descriptor::description(desc), cx))
                     .when_some(url, |col, url| {
@@ -236,6 +357,7 @@ pub(super) fn confirm_modal_actions(
         Action::Rebind(_) => (tr::save(), false),
         Action::Start => (tr::start(), false),
         Action::Mixed => (tr::use_mixed(), false),
+        Action::Switch(_) => (tr::switch_engine(), false),
     };
     let buttons = h_flex()
         .justify_end()
@@ -296,6 +418,21 @@ mod tests {
         assert_eq!(
             layer_switch(EngineMode::SystemProxyPac, PreRegisteredStub, pac),
             LayerSwitch::Reserved
+        );
+        // Real standalone engines offer an exclusive switch.
+        assert_eq!(
+            layer_switch(EngineMode::Tun, Real, mixed),
+            LayerSwitch::Exclusive {
+                mode: EngineMode::Tun,
+                on: false
+            }
+        );
+        assert_eq!(
+            layer_switch(EngineMode::Tun, Real, view(EngineMode::Tun, false)),
+            LayerSwitch::Exclusive {
+                mode: EngineMode::Tun,
+                on: true
+            }
         );
     }
 }
