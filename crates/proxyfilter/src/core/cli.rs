@@ -126,13 +126,35 @@ impl Options {
     }
 }
 
-/// `%LOCALAPPDATA%\\ProxyFilterGUI` on Windows, `~/ProxyFilterGUI` elsewhere.
+/// `%LOCALAPPDATA%\ProxyFilterGUI` on Windows; Linux follows the XDG base
+/// directory specification instead of creating a capitalized folder in `$HOME`.
 pub(crate) fn default_data_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ProxyFilterGUI")
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(base) = std::env::var_os("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+        {
+            return base.join("proxyfiltergui");
+        }
+        return std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".local/share/proxyfiltergui");
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("ProxyFilterGUI")
+    }
+}
+
+    }
 }
 
 #[cfg(test)]

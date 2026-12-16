@@ -11,6 +11,10 @@ impl TrayHandle {
     pub(crate) fn spawn(_: TrayLabels, _: String, _: mpsc::Sender<TrayEvent>) -> Option<Self> {
         None
     }
+    pub(crate) fn visual(&self) -> bool {
+        false
+    }
+
     pub(crate) fn update_labels(&self, _: TrayLabels) {}
     pub(crate) fn update_status(&self, _: TrayStatus) {}
     pub(crate) fn repaint(&self) {}

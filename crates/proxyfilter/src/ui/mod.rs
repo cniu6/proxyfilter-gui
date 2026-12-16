@@ -232,6 +232,8 @@ pub struct ProxyFilterApp {
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
     _activation_observer: Option<Subscription>,
+    #[cfg(target_os = "linux")]
+    _bounds_observer: Option<Subscription>,
 }
 
 impl ProxyFilterApp {
@@ -276,6 +278,10 @@ impl ProxyFilterApp {
         let addr = core.config.read().mixed_listen_addr.clone();
         // Reclaim working-set memory shortly after losing focus, and wake stats
         // immediately when returning from background or minimization.
+        #[cfg(target_os = "linux")]
+        let bounds_observer = Some(cx.observe_window_bounds(window, |_, window, _| {
+            crate::system::clip_uncomposited_client_shadow(window);
+        }));
         let activation_observer = Some(cx.observe_window_activation(window, |app, window, cx| {
             if window.is_window_active() {
                 app.hidden_in_tray = false;
@@ -292,16 +298,7 @@ impl ProxyFilterApp {
             let Some(entity) = app_entity.upgrade() else {
                 return true;
             };
-            entity.update(cx, |app, cx| {
-                if app.close_to_tray && !app.exiting && app.tray.is_some() {
-                    app.enter_tray(window, cx);
-                    false
-                } else {
-                    app.save_ui_prefs();
-                    app.tray = None;
-                    true
-                }
-            })
+            entity.update(cx, |app, cx| app.close_window_or_tray(window, cx))
         });
         // Startup touches many one-off pages; settle, then release them.
         let first_trim = ui_prefs.trim_memory;
@@ -444,6 +441,8 @@ impl ProxyFilterApp {
             tray: None,
             _appearance_observer: appearance_observer,
             _activation_observer: activation_observer,
+            #[cfg(target_os = "linux")]
+            _bounds_observer: bounds_observer,
         };
         app.spawn_tray(window, cx);
         app.sync_tray_status();
