@@ -43,6 +43,16 @@
 | [zh-to-en-live.png](acceptance/zh-to-en-live.png) | 运行中从中文切到 English 后的设置页 |
 | [en-protection-live.png](acceptance/en-protection-live.png) | 切换后直接进入高级防护页，仍为英文 |
 
+## Linux/KDE 托盘补充验收（2026-12-16）
+
+| 文件 | 内容 |
+| --- | --- |
+| [linux-kde-overview.png](acceptance/linux-kde-overview.png) | KDE X11 中文流量总览，自绘 Linux 窗口边框与回环监听 |
+| [linux-kde-settings.png](acceptance/linux-kde-settings.png) | Linux 设置页，Windows 专属材质/内存/服务项已隐藏，托盘开关可用 |
+| [linux-kde-tray.png](acceptance/linux-kde-tray.png) | KDE StatusNotifier 托盘图标 |
+
+实测自绘关闭按钮隐藏到托盘、D-Bus 激活恢复、同数据目录二次启动唤醒并静默退出；恢复后 `SKIP_TASKBAR` 清除。详细命令与未覆盖项见 [TESTING.md](TESTING.md#linuxkde-桌面托盘与单实例唤醒验收2026-12-16)。
+
 ## 仍未覆盖
 
 - 真实键盘与输入法组合输入、高 DPI、多屏拖动、切换系统显示语言后重启。

@@ -199,7 +199,11 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
 
     // Desktops without a tray say so instead of offering a dead switch: there
     // closing the window always quits.
-    let tray_supported = crate::tray::tray_supported();
+    let tray_supported = crate::tray::tray_supported()
+        && app
+            .tray
+            .as_ref()
+            .is_some_and(crate::tray::TrayHandle::visual);
     let tray_row = setting_icon_row(
         AssetIcon::Minimize2,
         tr::close_to_tray(),
@@ -316,14 +320,17 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
+    let mut general_rows = vec![language, theme_row];
+    if appearance::materials_configurable() {
+        general_rows.push(backdrop_row);
+    }
+    general_rows.push(animations_row);
+    general_rows.push(scale_row);
+
     let page = v_flex()
         .gap_4()
         .child(header_tabs)
-        .child(group(
-            tr::general(),
-            vec![language, theme_row, backdrop_row, animations_row, scale_row],
-            cx,
-        ))
+        .child(group(tr::general(), general_rows, cx))
         .child(group(
             tr::startup(),
             // Working-set trimming is a Win32 heap API; hide the dead switch elsewhere.

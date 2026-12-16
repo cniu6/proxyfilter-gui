@@ -376,6 +376,10 @@ impl TrayHandle {
         })
     }
 
+    pub(crate) fn visual(&self) -> bool {
+        true
+    }
+
     pub(crate) fn update_labels(&self, labels: TrayLabels) {
         if let Ok(mut slot) = self.labels.lock() {
             *slot = labels;

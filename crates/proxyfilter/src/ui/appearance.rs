@@ -90,6 +90,11 @@ pub(crate) fn resolve_backdrop(choice: BackdropChoice) -> BackdropChoice {
     }
 }
 
+/// Whether this platform exposes any non-solid system window material choice.
+pub(crate) fn materials_configurable() -> bool {
+    supports_system_backdrop() || supports_acrylic_blur()
+}
+
 /// Capability-filtered backdrop material options shared by Welcome and Settings.
 pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &'static str)> {
     use crate::i18n::{settings as tr, shell};
@@ -251,7 +256,14 @@ pub(crate) fn always_on_top(window: &Window, on: bool) {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub(crate) fn always_on_top(window: &Window, on: bool) {
+    if let Some(hwnd) = crate::system::hwnd_of(window) {
+        crate::system::set_window_above(hwnd, on);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn always_on_top(_: &Window, _: bool) {}
 
 /// Match the native DWM titlebar caption polarity and ask for Windows 11 rounded corners.

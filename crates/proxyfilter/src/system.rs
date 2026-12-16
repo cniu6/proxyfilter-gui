@@ -276,6 +276,8 @@ mod imp {
 mod imp {
     use std::io;
     use std::path::{Path, PathBuf};
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    use x11rb::connection::Connection;
 
     /// Per-user sign-in entry: an XDG autostart file on Linux, a LaunchAgent
     /// on macOS. Nothing system-wide is touched.
@@ -334,6 +336,126 @@ mod imp {
     }
 
     pub(crate) fn trim_working_set() {}
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    fn x11_window_id(window: &gpui_kit::Window) -> Option<u32> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+            _ => None,
+        }
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    fn x11_connection() -> Option<(x11rb::rust_connection::RustConnection, usize)> {
+        x11rb::connect(None).ok()
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    fn intern_atom(
+        conn: &x11rb::rust_connection::RustConnection,
+        name: &[u8],
+    ) -> Option<x11rb::protocol::xproto::Atom> {
+        use x11rb::protocol::xproto::ConnectionExt;
+        conn.intern_atom(false, name)
+            .ok()?
+            .reply()
+            .ok()
+            .map(|reply| reply.atom)
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    fn root_window(conn: &x11rb::rust_connection::RustConnection, screen: usize) -> Option<u32> {
+        conn.setup().roots.get(screen).map(|root| root.root)
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
+        x11_window_id(window).map(|id| id as isize)
+    }
+
+    /// Map and activate an X11 window. Source indication 2 is the user-directed
+    /// activation form used by panels and tray menus; KWin often ignores
+    /// source 1 when the target is minimized in the background.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn show_hwnd(hwnd: isize) {
+        use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask, Time};
+        let Some((conn, screen)) = x11_connection() else {
+            return;
+        };
+        let window = hwnd as u32;
+        let _ = conn.map_window(window);
+        let Some(root) = root_window(&conn, screen) else {
+            return;
+        };
+        let Some(active) = intern_atom(&conn, b"_NET_ACTIVE_WINDOW") else {
+            let _ = conn.flush();
+            return;
+        };
+        let message =
+            ClientMessageEvent::new(32, window, active, [2, Time::CURRENT_TIME.into(), 0, 0, 0]);
+        let _ = conn.send_event(
+            false,
+            root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            message,
+        );
+        // Round-trip so the short-lived connection cannot close before the
+        // server has processed the event.
+        if let Ok(cookie) = conn.get_input_focus() {
+            let _ = cookie.reply();
+        }
+        let _ = conn.flush();
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    fn set_wm_state_atom(hwnd: isize, atom_name: &[u8], enabled: bool) {
+        use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
+        let Some((conn, screen)) = x11_connection() else {
+            return;
+        };
+        let Some(root) = root_window(&conn, screen) else {
+            return;
+        };
+        let (Some(state), Some(target)) = (
+            intern_atom(&conn, b"_NET_WM_STATE"),
+            intern_atom(&conn, atom_name),
+        ) else {
+            return;
+        };
+        let action = if enabled { 1 } else { 0 };
+        let message = ClientMessageEvent::new(32, hwnd as u32, state, [action, target, 0, 0, 0]);
+        let _ = conn.send_event(
+            false,
+            root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            message,
+        );
+        // Round-trip so the short-lived connection cannot close before the
+        // server has processed the event.
+        if let Ok(cookie) = conn.get_input_focus() {
+            let _ = cookie.reply();
+        }
+        let _ = conn.flush();
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn set_window_above(hwnd: isize, above: bool) {
+        set_wm_state_atom(hwnd, b"_NET_WM_STATE_ABOVE", above);
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn set_window_skip_taskbar(hwnd: isize, skip: bool) {
+        set_wm_state_atom(hwnd, b"_NET_WM_STATE_SKIP_TASKBAR", skip);
+    }
+
+    /// X11 has no safe cross-toolkit hide for a reparented client window.
+    /// Tray residence therefore uses minimization plus `SKIP_TASKBAR`; restore
+    /// maps and activates the same window instead of recreating it.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
+        !window.is_visible()
+    }
 
     /// Live `NSWindow` behind a GPUI window, resolved through its content view.
     #[cfg(all(feature = "desktop", target_os = "macos"))]
@@ -422,18 +544,30 @@ mod imp {
             .unwrap_or(false)
     }
 
-    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
+    #[cfg(all(
+        feature = "desktop",
+        not(any(target_os = "macos", target_os = "linux"))
+    ))]
     pub(crate) fn hwnd_of(_: &gpui_kit::Window) -> Option<isize> {
         None
     }
 
-    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
+    #[cfg(all(
+        feature = "desktop",
+        not(any(target_os = "macos", target_os = "linux"))
+    ))]
     pub(crate) fn hide_hwnd(_: isize) {}
 
-    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
+    #[cfg(all(
+        feature = "desktop",
+        not(any(target_os = "macos", target_os = "linux"))
+    ))]
     pub(crate) fn show_hwnd(_: isize) {}
 
-    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
+    #[cfg(all(
+        feature = "desktop",
+        not(any(target_os = "macos", target_os = "linux"))
+    ))]
     pub(crate) fn is_window_hidden_or_minimized(_: &gpui_kit::Window) -> bool {
         false
     }
@@ -467,7 +601,7 @@ pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
     imp::hwnd_of(window)
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "desktop", not(target_os = "linux")))]
 pub(crate) fn hide_hwnd(hwnd: isize) {
     imp::hide_hwnd(hwnd)
 }
@@ -475,6 +609,16 @@ pub(crate) fn hide_hwnd(hwnd: isize) {
 #[cfg(feature = "desktop")]
 pub(crate) fn show_hwnd(hwnd: isize) {
     imp::show_hwnd(hwnd)
+}
+
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+pub(crate) fn set_window_above(hwnd: isize, above: bool) {
+    imp::set_window_above(hwnd, above)
+}
+
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+pub(crate) fn set_window_skip_taskbar(hwnd: isize, skip: bool) {
+    imp::set_window_skip_taskbar(hwnd, skip)
 }
 
 #[cfg(feature = "desktop")]

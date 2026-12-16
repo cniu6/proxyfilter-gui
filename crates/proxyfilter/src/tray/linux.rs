@@ -1,0 +1,249 @@
+//! Linux StatusNotifier tray plus a per-profile abstract-socket wake endpoint.
+//! The socket never creates a filesystem node, so stale or replaced files cannot
+//! hijack single-instance activation.
+use super::{glyph, TrayEvent, TrayLabels, TrayStatus};
+use ksni::blocking::TrayMethods;
+use std::io::{Read, Write};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+fn wake_addr(tag: &str) -> std::io::Result<std::os::unix::net::SocketAddr> {
+    std::os::unix::net::SocketAddr::from_abstract_name(format!("proxyfilter-{tag}"))
+}
+
+fn wake_socket(tag: &str) -> std::io::Result<()> {
+    let addr = wake_addr(tag)?;
+    let mut stream = UnixStream::connect_addr(&addr)?;
+    stream.write_all(&[1])
+}
+
+fn spawn_wake_listener(
+    tag: String,
+    events: mpsc::Sender<TrayEvent>,
+    stop: Arc<AtomicBool>,
+) -> std::io::Result<JoinHandle<()>> {
+    let listener = UnixListener::bind_addr(&wake_addr(&tag)?)?;
+    listener.set_nonblocking(true)?;
+    thread::Builder::new()
+        .name("proxyfilter-wake".into())
+        .spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut byte = [0u8; 1];
+                        let _ = stream.read(&mut byte);
+                        if events.send(TrayEvent::Show).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(30));
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(100)),
+                }
+            }
+        })
+}
+
+fn ksni_icon(status: TrayStatus) -> Vec<ksni::Icon> {
+    const SIZE: usize = 32;
+    let rgba = glyph::render(SIZE, status);
+    let mut data = Vec::with_capacity(rgba.len());
+    for pixel in rgba.chunks_exact(4) {
+        // StatusNotifierIcon uses ARGB32 in network byte order; the shared
+        // glyph is row-major RGBA.
+        data.extend_from_slice(&[pixel[3], pixel[0], pixel[1], pixel[2]]);
+    }
+    vec![ksni::Icon {
+        width: SIZE as i32,
+        height: SIZE as i32,
+        data,
+    }]
+}
+
+struct LinuxTray {
+    events: mpsc::Sender<TrayEvent>,
+    labels: Arc<Mutex<TrayLabels>>,
+    status: Arc<Mutex<TrayStatus>>,
+}
+
+impl LinuxTray {
+    fn current_labels(&self) -> TrayLabels {
+        self.labels
+            .lock()
+            .map(|labels| labels.clone())
+            .unwrap_or_else(|_| TrayLabels {
+                tip: "ProxyFilterGUI",
+                open: "Open",
+                hide: "Hide to tray",
+                exit: "Exit",
+            })
+    }
+
+    fn current_status(&self) -> TrayStatus {
+        self.status.lock().map(|status| *status).unwrap_or_default()
+    }
+}
+
+impl ksni::Tray for LinuxTray {
+    fn id(&self) -> String {
+        "proxyfiltergui".into()
+    }
+
+    fn title(&self) -> String {
+        self.current_labels().tip.to_owned()
+    }
+
+    fn tool_tip(&self) -> ksni::ToolTip {
+        let title = self.current_labels().tip.to_owned();
+        ksni::ToolTip {
+            title: title.clone(),
+            description: title,
+            ..Default::default()
+        }
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        ksni_icon(self.current_status())
+    }
+
+    fn activate(&mut self, _x: i32, _y: i32) {
+        let _ = self.events.send(TrayEvent::Show);
+    }
+
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        use ksni::menu::StandardItem;
+        let labels = self.current_labels();
+        vec![
+            StandardItem {
+                label: labels.open.to_owned(),
+                icon_name: "window-new".into(),
+                activate: Box::new(|tray: &mut LinuxTray| {
+                    let _ = tray.events.send(TrayEvent::Show);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: labels.hide.to_owned(),
+                icon_name: "window-minimize".into(),
+                activate: Box::new(|tray: &mut LinuxTray| {
+                    let _ = tray.events.send(TrayEvent::Hide);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            ksni::MenuItem::Separator,
+            StandardItem {
+                label: labels.exit.to_owned(),
+                icon_name: "application-exit".into(),
+                activate: Box::new(|tray: &mut LinuxTray| {
+                    let _ = tray.events.send(TrayEvent::Exit);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        ]
+    }
+}
+
+pub(crate) struct TrayHandle {
+    labels: Arc<Mutex<TrayLabels>>,
+    status: Arc<Mutex<TrayStatus>>,
+    service: Option<ksni::blocking::Handle<LinuxTray>>,
+    stop: Arc<AtomicBool>,
+    wake_tag: String,
+    wake_thread: Option<JoinHandle<()>>,
+}
+
+impl TrayHandle {
+    pub(crate) fn spawn(
+        initial: TrayLabels,
+        tag: String,
+        events: mpsc::Sender<TrayEvent>,
+    ) -> Option<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let wake_thread = spawn_wake_listener(tag.clone(), events.clone(), Arc::clone(&stop)).ok();
+        let labels = Arc::new(Mutex::new(initial));
+        let status = Arc::new(Mutex::new(TrayStatus::Idle));
+        let tray = LinuxTray {
+            events,
+            labels: Arc::clone(&labels),
+            status: Arc::clone(&status),
+        };
+        // A missing StatusNotifierWatcher is not fatal: the handle still owns
+        // the single-instance wake endpoint, while `visual()` lets the shell
+        // fall back to normal minimization instead of hiding the only window.
+        let service = tray.assume_sni_available(false).spawn().ok();
+        if service.is_none() && wake_thread.is_none() {
+            return None;
+        }
+        Some(Self {
+            labels,
+            status,
+            service,
+            stop,
+            wake_tag: tag,
+            wake_thread,
+        })
+    }
+
+    pub(crate) fn visual(&self) -> bool {
+        self.service
+            .as_ref()
+            .is_some_and(|service| !service.is_closed())
+    }
+
+    pub(crate) fn update_labels(&self, labels: TrayLabels) {
+        if let Ok(mut slot) = self.labels.lock() {
+            *slot = labels;
+        }
+        if let Some(service) = &self.service {
+            let _ = service.update(|_| {});
+        }
+    }
+
+    pub(crate) fn update_status(&self, next: TrayStatus) {
+        if let Ok(mut status) = self.status.lock() {
+            *status = next;
+        }
+        if let Some(service) = &self.service {
+            let _ = service.update(|_| {});
+        }
+    }
+}
+
+impl Drop for TrayHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = wake_socket(&self.wake_tag);
+        if let Some(thread) = self.wake_thread.take() {
+            let _ = thread.join();
+        }
+        if let Some(service) = &self.service {
+            service.shutdown().wait();
+        }
+    }
+}
+
+pub(crate) fn wake_existing(data_dir: &Path) -> bool {
+    wake_socket(&super::instance_tag(data_dir)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn notifier_icon_is_argb_network_order() {
+        let icons = super::ksni_icon(crate::tray::TrayStatus::Running);
+        assert_eq!(icons.len(), 1);
+        let icon = &icons[0];
+        assert_eq!((icon.width, icon.height), (32, 32));
+        assert_eq!(icon.data.len(), 32 * 32 * 4);
+        assert!(icon.data.chunks_exact(4).any(|px| px[0] != 0));
+    }
+}
