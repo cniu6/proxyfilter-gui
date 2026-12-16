@@ -15,7 +15,7 @@ ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_file() { [ -f "$1" ] || fail "missing file: $1"; }
 
-for tool in bash tar sed grep cmp file python3 dpkg-deb; do
+for tool in bash tar sed grep cmp file python3 dpkg-deb readelf; do
   command -v "$tool" >/dev/null 2>&1 || fail "missing tool: $tool"
 done
 
@@ -93,6 +93,7 @@ deb="$linux_out/ProxyFilterGUI-$version-linux-x64.deb"
 assert_file "$deb"
 dpkg-deb -I "$deb" > "$tmp/deb-info"
 grep -q '^ Architecture: amd64$' "$tmp/deb-info" || fail "wrong .deb architecture"
+grep -q '^ Depends: libc6' "$tmp/deb-info" || fail "missing runtime dependency"
 dpkg-deb -c "$deb" > "$tmp/deb-list"
 grep -q './opt/proxyfiltergui/proxyfilter$' "$tmp/deb-list" || fail "missing installed binary"
 grep -q './opt/proxyfiltergui/agent-readme.md$' "$tmp/deb-list" || fail "missing agent guide"
