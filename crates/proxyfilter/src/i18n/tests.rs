@@ -112,6 +112,7 @@ fn known(word: &str) -> bool {
             | "Wi"
             | "Fi"
             | "pf"
+            | "nft"
     )
 }
 

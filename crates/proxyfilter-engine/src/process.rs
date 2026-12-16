@@ -163,6 +163,31 @@ pub fn lookup_udp_owner(local: SocketAddr, remote: SocketAddr) -> Option<Running
     }
 }
 
+/// Executable metadata for a PID reported by a kernel hook or system extension
+/// (eBPF, Network Extension, WFP redirect). A non-empty `path` from the hook
+/// is used as is; otherwise the OS is asked.
+pub(crate) fn process_by_pid(pid: u32, path: &str) -> Option<RunningProcessInfo> {
+    if !path.is_empty() {
+        return process_info(pid, path.to_owned());
+    }
+    #[cfg(windows)]
+    {
+        windows_peer::query_pid(pid)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_procfs::process(std::path::Path::new("/proc"), pid)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_libproc::process(pid)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
 fn process_info(pid: u32, path: String) -> Option<RunningProcessInfo> {
     let name = path.rsplit(['\\', '/']).next()?.to_owned();
     if name.is_empty() || pid == 0 {

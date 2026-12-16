@@ -232,6 +232,3 @@ impl Render for ProxyFilterApp {
         root
     }
 }
-
-#[cfg(test)]
-mod tests;

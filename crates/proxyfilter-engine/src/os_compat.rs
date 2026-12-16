@@ -2,7 +2,10 @@
 //! HVCI / TestSigning) and external signed driver (`wintun.dll`, `WinDivert.dll`)
 //! discovery across Windows 7–11 (x64/ARM64/x86), Linux, and macOS.
 
+mod redirect;
+
 use proxyfilter_core::EngineMode;
+pub use redirect::{bundled_system_extension, cgroup2_root, find_in_path, WFP_REDIRECT_DRIVER};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -142,6 +145,9 @@ pub fn probe_host(extra_data_dir: Option<&Path>) -> HostEnvironment {
 
 /// Evaluate exact runtime readiness for a single engine mode on the probed host.
 pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness {
+    if let Some(readiness) = redirect::assess(mode, env) {
+        return readiness;
+    }
     let arch_dir = driver_arch_dir();
     match mode {
         EngineMode::MixedInbound => EngineReadiness {
@@ -331,6 +337,11 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                 search_hint: None,
             }
         }
+        EngineMode::NftRedirect
+        | EngineMode::EbpfRedirect
+        | EngineMode::PfRedirect
+        | EngineMode::NetworkExtension
+        | EngineMode::WfpCalloutRedirect => unreachable!("handled by redirect::assess"),
     }
 }
 

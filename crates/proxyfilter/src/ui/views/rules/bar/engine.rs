@@ -9,7 +9,7 @@ use crate::ui::{components::engine_status_tag, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, Disableable, IconName};
 use gpui_kit::*;
-use proxyfilter_core::{EngineMode, ImplementationStage};
+use proxyfilter_core::EngineMode;
 use proxyfilter_engine::{EngineDescriptor, EngineStatus};
 
 pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
@@ -20,8 +20,7 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         app.descriptors
             .iter()
             .find(|d| d.mode == cfg.active_engine)
-            .map(|d| d.stage)
-            == Some(ImplementationStage::Real)
+            .is_some_and(|d| d.stage.runnable())
     };
     let control = Button::new("bar-engine-control")
         .text_label(if running {
@@ -66,13 +65,13 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .child(control)
 }
 
-/// Only `Real` engines are selectable — the same gate the engines page uses.
+/// Only runnable (real or experimental) engines are selectable — the same gate the engines page uses.
 /// Everything else lands in the disabled 「预留（不可用）」 group.
 fn mode_groups(descriptors: &[EngineDescriptor]) -> (Vec<EngineMode>, Vec<EngineMode>) {
     let mut real = Vec::new();
     let mut reserved = Vec::new();
     for desc in descriptors {
-        if desc.stage == ImplementationStage::Real {
+        if desc.stage.runnable() {
             real.push(desc.mode);
         } else {
             reserved.push(desc.mode);
@@ -165,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn only_real_engines_are_selectable() {
+    fn only_runnable_engines_are_selectable() {
         let list = vec![
             desc(EngineMode::MixedInbound, ImplementationStage::Real),
             desc(EngineMode::Tun, ImplementationStage::Experimental),
@@ -175,8 +174,8 @@ mod tests {
             ),
         ];
         let (real, reserved) = mode_groups(&list);
-        assert_eq!(real, [EngineMode::MixedInbound]);
-        assert_eq!(reserved, [EngineMode::Tun, EngineMode::WinDivert]);
+        assert_eq!(real, [EngineMode::MixedInbound, EngineMode::Tun]);
+        assert_eq!(reserved, [EngineMode::WinDivert]);
         let (real, reserved) = mode_groups(&[]);
         assert!(real.is_empty() && reserved.is_empty());
     }

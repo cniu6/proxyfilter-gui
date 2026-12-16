@@ -1,0 +1,44 @@
+"""One app-side probe for tests/redirect_netns.rs: echo over TCP or UDP.
+
+usage: <interpreter> redirect_probe.py tcp|udp|sockname HOST PORT
+Exit 0 on a correct echo, 3 on a wrong reply, 1 on any error. `sockname`
+prints the local address a connected UDP socket was given.
+"""
+import socket
+import sys
+
+kind, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+family = socket.AF_INET6 if ":" in host else socket.AF_INET
+try:
+    if kind == "tcp":
+        s = socket.create_connection((host, port), 3)
+        s.settimeout(3)
+        s.sendall(b"ping")
+        got = b""
+        while len(got) < 4:
+            chunk = s.recv(4 - len(got))
+            if not chunk:
+                break
+            got += chunk
+        sys.exit(0 if got == b"ping" else 3)
+    if kind == "udp":
+        s = socket.socket(family, socket.SOCK_DGRAM)
+        s.settimeout(1)
+        for _ in range(3):
+            s.sendto(b"dgram", (host, port))
+            try:
+                data, peer = s.recvfrom(64)
+            except socket.timeout:
+                continue
+            # The reply must appear to come from the address the app sent to.
+            ok = data == b"dgram" and peer[0] == host and peer[1] == port
+            sys.exit(0 if ok else 3)
+        sys.exit(1)
+    if kind == "sockname":
+        s = socket.socket(family, socket.SOCK_DGRAM)
+        s.connect((host, port))
+        print(s.getsockname()[0])
+        sys.exit(0)
+except OSError:
+    sys.exit(1)
+sys.exit(2)

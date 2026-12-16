@@ -1,9 +1,9 @@
-//! Which modes this operating system offers, in the order the page lists them,
-//! and the alternatives that are planned but not built yet.
+//! Which modes this operating system offers, in the order the page lists them.
 //!
 //! The page shows only modes that can work on the running system. TUN comes
-//! first because it covers every app without opening a port; the local port
-//! (with optional 1-click OS system proxy) is an opt-in alternative.
+//! first because it covers every app without opening a port. Next come the
+//! per-app redirects that need no injection and no virtual adapter; the local
+//! port is an opt-in extra for apps with their own proxy setting or 1-click OS proxy.
 use crate::i18n::engines as tr;
 use proxyfilter_core::{EngineMode, DEFAULT_ENGINE};
 
@@ -38,23 +38,30 @@ impl HostOs {
     }
 }
 
-/// Whether the page offers `mode` as an active switchable engine on `os`.
+/// Whether the page offers `mode` as a switchable engine on `os`. Each system
+/// lists its own per-app redirects.
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
         EngineMode::MixedInbound => true,
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
-        EngineMode::WinDivert | EngineMode::WfpFirewall => os == HostOs::Windows,
+        EngineMode::NftRedirect | EngineMode::EbpfRedirect => os == HostOs::Linux,
+        EngineMode::PfRedirect | EngineMode::NetworkExtension => os == HostOs::MacOs,
+        EngineMode::WinDivert | EngineMode::WfpFirewall | EngineMode::WfpCalloutRedirect => {
+            os == HostOs::Windows
+        }
     }
 }
 
-/// Recommended first, then the other modes that open no port, then the opt-in port mode.
+/// Recommended first, then the per-app redirects and other modes that open no
+/// port, then the opt-in port mode. Modes that share a rank never appear on the same system.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
         EngineMode::Tun => 0,
-        EngineMode::WinDivert => 1,
-        EngineMode::WfpFirewall => 2,
-        EngineMode::DirectNic => 3,
-        EngineMode::MixedInbound => 4,
+        EngineMode::WinDivert | EngineMode::NftRedirect | EngineMode::NetworkExtension => 1,
+        EngineMode::WfpCalloutRedirect | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 2,
+        EngineMode::WfpFirewall => 3,
+        EngineMode::DirectNic => 4,
+        EngineMode::MixedInbound => 5,
     }
 }
 
@@ -70,40 +77,13 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::Tun => tr::tun_use(),
         EngineMode::WinDivert => tr::divert_use(),
         EngineMode::WfpFirewall => tr::firewall_use(),
+        EngineMode::WfpCalloutRedirect => tr::callout_use(),
+        EngineMode::NftRedirect => tr::nft_use(),
+        EngineMode::EbpfRedirect => tr::ebpf_use(),
+        EngineMode::PfRedirect => tr::pf_use(),
+        EngineMode::NetworkExtension => tr::ne_use(),
         EngineMode::DirectNic => tr::nic_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
-    }
-}
-
-/// Researched or intentionally omitted alternatives for each system that are not active switches.
-/// Returns `(title, description, status_badge)`.
-pub(super) fn planned(os: HostOs) -> Vec<(&'static str, &'static str, &'static str)> {
-    match os {
-        HostOs::Windows => vec![
-            (
-                tr::callout_name(),
-                tr::callout_detail(),
-                tr::covered_badge(),
-            ),
-            (tr::hook_name(), tr::hook_detail(), tr::not_adopted_badge()),
-        ],
-        HostOs::Linux => vec![
-            (
-                tr::plan_nft_title(),
-                tr::plan_nft_desc(),
-                tr::planned_badge(),
-            ),
-            (
-                tr::plan_ebpf_title(),
-                tr::plan_ebpf_desc(),
-                tr::planned_badge(),
-            ),
-        ],
-        HostOs::MacOs => vec![
-            (tr::plan_ne_title(), tr::plan_ne_desc(), tr::planned_badge()),
-            (tr::plan_pf_title(), tr::plan_pf_desc(), tr::planned_badge()),
-        ],
-        HostOs::Other => Vec::new(),
     }
 }
 
@@ -112,7 +92,12 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 5] = [
+    const ALL: [EngineMode; 10] = [
+        EngineMode::NetworkExtension,
+        EngineMode::PfRedirect,
+        EngineMode::EbpfRedirect,
+        EngineMode::NftRedirect,
+        EngineMode::WfpCalloutRedirect,
         EngineMode::Tun,
         EngineMode::WinDivert,
         EngineMode::WfpFirewall,
@@ -131,38 +116,40 @@ mod tests {
         use EngineMode::*;
         assert_eq!(
             listed(HostOs::Windows),
-            [Tun, WinDivert, WfpFirewall, DirectNic, MixedInbound]
+            [
+                Tun,
+                WinDivert,
+                WfpCalloutRedirect,
+                WfpFirewall,
+                DirectNic,
+                MixedInbound,
+            ]
         );
-        for os in [HostOs::Linux, HostOs::MacOs] {
-            assert_eq!(listed(os), [Tun, DirectNic, MixedInbound]);
-        }
+        assert_eq!(
+            listed(HostOs::Linux),
+            [Tun, NftRedirect, EbpfRedirect, DirectNic, MixedInbound]
+        );
+        assert_eq!(
+            listed(HostOs::MacOs),
+            [Tun, NetworkExtension, PfRedirect, DirectNic, MixedInbound]
+        );
         assert_eq!(listed(HostOs::Other), [MixedInbound]);
         assert!(recommended(Tun) && !recommended(MixedInbound));
-        // The recommended default and zero-port DirectNIC never open a port; only Mixed does.
-        assert!(
-            !opens_port(Tun)
-                && !opens_port(WinDivert)
-                && !opens_port(WfpFirewall)
-                && !opens_port(DirectNic)
-        );
+        assert!(!opens_port(Tun) && !opens_port(WinDivert) && !opens_port(WfpFirewall));
+        for mode in [
+            NftRedirect,
+            EbpfRedirect,
+            PfRedirect,
+            NetworkExtension,
+            WfpCalloutRedirect,
+        ] {
+            assert!(!opens_port(mode));
+        }
         assert!(opens_port(MixedInbound));
     }
 
     #[test]
-    fn planned_alternatives_are_explained_in_every_language() {
-        assert!(planned(HostOs::Other).is_empty());
-        for os in [HostOs::Windows, HostOs::Linux, HostOs::MacOs] {
-            for locale in [Locale::En, Locale::Zh] {
-                let rows = with_locale(locale, || planned(os));
-                assert_eq!(rows.len(), 2);
-                assert!(rows
-                    .iter()
-                    .all(|(t, d, b)| !t.is_empty() && d.len() > 40 && !b.is_empty()));
-            }
-            let en = with_locale(Locale::En, || planned(os));
-            let zh = with_locale(Locale::Zh, || planned(os));
-            assert_ne!(en, zh);
-        }
+    fn every_mode_explains_when_to_use_it() {
         for mode in ALL {
             let en = with_locale(Locale::En, || usage(mode));
             assert!(en.is_ascii() && en.len() > 40, "{en}");

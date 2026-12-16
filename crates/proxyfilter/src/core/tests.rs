@@ -58,6 +58,14 @@ fn rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file() {
     let engine = Arc::clone(&core.lifecycle.active_engine.read());
     let version = core.rule_engine.version();
     let revision = core.config_revision();
+    // An inert stub on non-macOS / non-Linux platforms; switching to an unavailable
+    // platform redirect engine must be rejected without modifying the active listener.
+    let unavailable = if cfg!(target_os = "macos") {
+        EngineMode::NftRedirect
+    } else {
+        EngineMode::PfRedirect
+    };
+    assert!(core.switch_engine(unavailable).is_err());
     for listen in [
         "0.0.0.0:8080".to_owned(),
         occupied.local_addr().unwrap().to_string(),

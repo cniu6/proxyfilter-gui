@@ -436,6 +436,12 @@ pub(crate) fn process_name(pid: u32) -> Option<String> {
     super::process_info(pid, path).map(|p| p.name)
 }
 
+/// Executable metadata for a PID, if its path is readable.
+#[cfg(target_os = "macos")]
+pub(crate) fn process(pid: u32) -> Option<super::RunningProcessInfo> {
+    super::process_info(pid, sys::path(pid as i32)?)
+}
+
 /// Every process whose executable path is readable, one entry per path.
 #[cfg(target_os = "macos")]
 pub(crate) fn running_processes() -> Vec<super::RunningProcessInfo> {

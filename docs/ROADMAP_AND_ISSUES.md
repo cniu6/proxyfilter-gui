@@ -19,7 +19,7 @@
 
 ## P0 · 对外提供构建前复核
 
-新配置默认改为 TUN，不开本地端口、不提供 PAC；本地端口（Mixed）与 PAC 改为可选，已保存的配置保留原模式（见[默认模式](ENGINES_AND_ROUTING.md#默认模式不开端口)）。经完整实窗与回环验收最充分的仍是 [Mixed 与手动 PAC](ENGINES_AND_ROUTING.md) 共用的回环监听，TUN 已在 Linux 网络命名空间实测。代码层现已实装 L1 明文 HTTP、L2 可选 OS 系统代理、L4 独立 `DirectNic`、L5 TUN（`smoltcp 0.14` + Windows `OutboundGuard::WindowsUnicastIf` 防回环 + 跨平台 TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed 代理 + TCP 背压）、L7 零驱动 WFP 动态会话防火墙与 L8 WinDivert（TCP NAT 中继与 `self_pid` 豁免，UDP 中继待补）；L3 `WinsockHook` 与 L6 `WfpCalloutRedirect` 保持诚实预留并拒绝启动。除 Linux 命名空间 TUN 实测外，Windows 管理员实机下的 `wintun.dll`、WFP BFE 与 `WinDivert.dll` 抓包尚未现场验收。
+新配置默认改为 TUN，不开本地端口、不提供 PAC；本地端口（Mixed）与 PAC 改为可选，已保存的配置保留原模式（见[默认模式](ENGINES_AND_ROUTING.md#默认模式不开端口)）。经完整实窗与回环验收最充分的仍是 [Mixed 与手动 PAC](ENGINES_AND_ROUTING.md) 共用的回环监听，TUN 已在 Linux 网络命名空间实测。代码层现已实装 L1 明文 HTTP、L2 可选 OS 系统代理、L4 独立 `DirectNic`、L5 TUN（`smoltcp 0.14` + Windows `OutboundGuard::WindowsUnicastIf` 防回环 + 跨平台 TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed 代理 + TCP 背压）、L7 零驱动 WFP 动态会话防火墙与 L8 WinDivert（TCP NAT 中继与 `self_pid` 豁免，UDP 中继待补），以及四种不注入、不建虚拟网卡的按程序重定向：Linux nftables 与 eBPF（已在隔离网络命名空间实测），macOS pf、macOS Network Extension 和 L6 Windows `WfpCalloutRedirect` 内核驱动（代码完成、标为实验，未上真机）；L3 `WinsockHook` 保持诚实预留并拒绝启动。除 Linux 命名空间 TUN 实测外，Windows 管理员实机下的 `wintun.dll`、WFP BFE 与 `WinDivert.dll` 抓包尚未现场验收。
 
 - [x] **语言切换（R12，桌面与运行时）**。已完成 `en`、`zh-CN`、`zh-TW`、`ja-JP` 外部化 JSON 包与外部目录扩展包支持（含 `zh-TW` 全量繁简校对与 `_meta`/`meta` 显示名称），并于 Release 构建复核 4 语种及外部 `fr-EXT` 包的实时渲染。仍未做输入法组合输入与切换 Windows 系统显示语言后重启。
 - [ ] **错误与日志（R13，运行时与配置验证）**。分别核对屏显、标准错误和本机文件。检查错误码、并发与轮转、调整留存和清理确认、目录不可用及隔离子进程 panic。确认清理不影响账本、配置或无关文件。
@@ -44,9 +44,10 @@
 - [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [tray.rs](../crates/proxyfilter/src/tray.rs)、[lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfilter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
 - [ ] **系统集成（R1、R11，平台）**。登录自启、服务及系统代理写入分别审批。依赖明确授权和变更前状态记录。验收取消、权限拒绝、异常终止、卸载及还原，不覆盖用户后续修改。保存偏好和手动 PAC 均不算系统接管。
 - [ ] **TUN 与 DNS（R3、R4，网络后端）**。TUN 数据面（Linux 策略路由 + `SO_MARK`、macOS `IP_BOUND_IF`、Windows `OutboundGuard::WindowsUnicastIf` + TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed + TCP 背压）已在代码与模拟/回环单测落地，但仍缺 Windows 管理员 `wintun.dll` 与 macOS `utun` 实机抓包、TUN IPv6、休眠恢复、异常退出路由还原及 FakeIP/内置 DNS 应答（现有地址池不提供 DNS 应答）。
-- [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。零驱动 L7 WFP 动态会话与 L8 WinDivert TCP NAT（含 `self_pid` 豁免）已在代码层落地，仍缺 L8 WinDivert UDP 中继与 IPv6 中继监听，以及隔离测试机上的管理员实机权限、签名/HVCI 冲突、启动失败与退出清理验收。L6 `WfpCalloutRedirect` 与 L3 `WinsockHook` 保持预留不可启动。
-- [ ] **Linux 按应用重定向（R5，Linux 引擎）**。已调研：cgroup + nftables/iptables `REDIRECT`/`TPROXY`（参考 cproxy、sing-box `auto_redirect`），以及 eBPF cgroup `connect4/connect6`/`sendmsg` 钩子（ProxyBridge Linux 路线）。不建虚拟网卡、只接管指定程序，适合和 VPN 共存。需 root，启动前要记录并在退出时完整还原规则。建议先做 nftables 版本。
-- [ ] **macOS 按应用接管（R5，macOS 引擎）**。已调研：Network Extension `NETransparentProxyProvider`（macOS 11+，需系统扩展和 Apple 开发者签名与公证），以及 pf `rdr`（不需签名，但分不出应用）。立项前先确定签名与分发方式。
+- [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。零驱动 L7 WFP 动态会话与 L8 WinDivert TCP NAT（含 `self_pid` 豁免）已在代码层落地，仍缺 L8 WinDivert UDP 中继与 IPv6 中继监听，以及隔离测试机上的管理员实机权限、签名/HVCI 冲突、启动失败与退出清理验收。L3 `WinsockHook` 保持预留不可启动；L6 `WfpCalloutRedirect` 见下一条。
+- [x] **Linux 按程序重定向（R5，Linux 引擎）**。`NftRedirect`（TCP `redirect` + UDP `TPROXY`）和 `EbpfRedirect`（cgroup `connect`/`sendmsg`/`recvmsg` 钩子）已实装，并用 [redirect-test.sh](../scripts/netns/redirect-test.sh) 在隔离网络命名空间验证了 TCP、UDP 回包来源、按程序拦截、热替换规则、停止后完全还原和二次启动。仍缺真机的 IPv6（测试内核未开 IPv6）、Docker 等改写防火墙的软件共存和长时间运行。
+- [ ] **macOS 按程序接管（R5，macOS 引擎）**。`PfRedirect`（只管 TCP，`DIOCNATLOOK` 取原目的地）与 `NetworkExtension`（TCP + UDP，回环桥接带令牌和进程号）的 Rust 部分已完成并通过两种芯片的交叉编译和桥接单测；[Swift 系统扩展、启动器与打包签名公证脚本](../macos/NetworkExtension/README.md)已写好但本环境没有 Xcode，未编译。需要：Apple Developer Program 账号、Developer ID 证书、Network Extension 与 System Extension 权限的描述文件、公证；然后在 macOS 11+ 真机上验证首次允许、TCP/UDP、按程序拦截、停止与卸载。
+- [ ] **Windows WFP 内核重定向（R5，Windows 引擎）**。[驱动源码、INF、WDK 工程与打包脚本](../windows/wfp-redirect/README.md)和用户态对接已完成，Rust 部分通过 Windows 交叉编译；驱动本身本环境无 WDK，未编译。需要：在 Windows 测试机开测试签名编译加载、Driver Verifier 与内存完整性下运行；正式分发需 EV 代码签名证书和 Partner Center 认证签名。只管 TCP。
 - [ ] **独立网卡路径（R5，平台与路由）**。L4 独立 `DirectNic` 引擎已按套接字级绑定实装，但仍经本进程转发；若需连接不依赖本进程中继，须另行设计并在双网卡受控长连接上验证程序退出前后连接存活、出口保持及网卡失效结果。
 
 ## 已知风险与排查

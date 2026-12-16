@@ -14,11 +14,6 @@
   "theme_light": "Light theme",
   "theme_dark": "Dark theme",
   "current_page": "Current page: {name}",
-  "via_proxy": "Selected proxy",
-  "adaptive_direct": "Adaptive (can fall back to direct)",
-  "adaptive_only": "Adaptive (no direct fallback)",
-  "scope": "Proxy clients only",
-  "fallback": "No match → {action}",
   "listener_tip": "Listener settings: {address}",
   "available": "Implemented",
   "experimental": "Experimental",
@@ -46,6 +41,5 @@
   "statusbar_mem": "WS {size}",
   "statusbar_eval": "Eval {time}",
   "statusbar_refresh": "1s live",
-  "engine_tip": "Engine settings",
-  "scope_system": "All apps on this device"
+  "engine_tip": "Engine settings"
 }

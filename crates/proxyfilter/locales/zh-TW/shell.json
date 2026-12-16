@@ -14,11 +14,6 @@
   "theme_light": "淺色主題",
   "theme_dark": "深色主題",
   "current_page": "當前頁面：{name}",
-  "via_proxy": "指定代理",
-  "adaptive_direct": "自適應代理（可退回直連）",
-  "adaptive_only": "自適應代理（不退回直連）",
-  "scope": "僅處理接入代理的流量",
-  "fallback": "未命中 → {action}",
   "listener_tip": "查看監聽設定：{address}",
   "available": "已實裝可用",
   "experimental": "實驗階段",
@@ -46,6 +41,5 @@
   "statusbar_mem": "記憶體 {size}",
   "statusbar_eval": "比對 {time}",
   "statusbar_refresh": "每秒更新",
-  "engine_tip": "查看引擎設定",
-  "scope_system": "接管本機所有應用"
+  "engine_tip": "查看引擎設定"
 }

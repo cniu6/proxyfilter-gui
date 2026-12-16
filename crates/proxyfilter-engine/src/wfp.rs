@@ -1,4 +1,5 @@
 //! L7: Zero-driver Windows Filtering Platform (WFP) native firewall engine.
+//! The kernel callout redirect lives in `redirect::wfp_redirect`.
 
 pub mod compiler;
 #[cfg(windows)]
