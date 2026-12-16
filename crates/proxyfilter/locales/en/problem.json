@@ -12,6 +12,7 @@
   "space": "There is not enough free space to complete the write.",
   "read_only": "The destination is read-only. Choose a writable folder.",
   "timeout": "The operation timed out. Try again later.",
+  "unsupported": "This feature is not supported on this system.",
   "corrupt": "This file is empty, damaged or in the wrong format. Check the file and its backup.",
   "future_version": "This file was saved by a newer version. It cannot be downgraded or overwritten.",
   "invalid_fields": "Check the field types, names and required values in the profile.",
