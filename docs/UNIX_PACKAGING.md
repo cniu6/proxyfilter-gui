@@ -24,7 +24,7 @@ cp target/release/proxyfilter bin/linux-x64/
 # 仅便携资产（任意 Unix，需 tar、file）：
 installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist --build-only
 
-# Debian/Ubuntu 本机生成 .deb（需 dpkg-deb，不需安装）：
+# Debian/Ubuntu 本机生成 .deb（需 dpkg-deb 和 binutils 的 readelf）
 installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist
 
 # macOS 本机生成 .pkg（需 Xcode 命令行工具 pkgbuild）：
@@ -42,6 +42,8 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 - Linux 另有 `ProxyFilterGUI-<version>-linux-<x64|arm64>.deb`；macOS 另有 `ProxyFilterGUI-<version>-macos-<x64|arm64>.pkg`。
 
 解压后的目录名不带 `-portable` 后缀，可以和单文件更新资产存放在同一目录。
+
+Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要求。便携程序也使用系统动态库。面向多个发行版时，建议在要支持的最旧发行版上构建，并在目标系统验证依赖。
 
 ## 安装位置与边界
 

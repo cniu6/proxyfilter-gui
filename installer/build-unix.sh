@@ -84,7 +84,7 @@ check_binary() { # file target triple
   esac
 }
 
-fill() { sed -e "s/__VERSION__/$version/g" "$1" > "$2"; }
+fill() { sed -e "s/__VERSION__/$version/g" "$1"; }
 
 for t in $targets; do
   info=$(target_info "$t") || die "unsupported --target: $t"
@@ -120,9 +120,14 @@ for t in $targets; do
     mkdir -p -- "$pkg/DEBIAN" "$pkg/opt/proxyfiltergui" \
       "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/128x128/apps" \
       "$pkg/usr/share/doc/proxyfiltergui"
-    fill "$here/unix/debian/control" "$pkg/DEBIAN/control.tmp"
-    sed "s/__DEB_ARCH__/$deb_arch/" "$pkg/DEBIAN/control.tmp" > "$pkg/DEBIAN/control"
-    rm -f -- "$pkg/DEBIAN/control.tmp"
+    # The builder may be newer than the distribution receiving this package.
+    command -v readelf >/dev/null 2>&1 || die "readelf (binutils) required for .deb metadata"
+    versions=$(LC_ALL=C readelf --version-info "$bin") || die "cannot read ELF version requirements"
+    glibc=$(printf '%s\n' "$versions" | grep -Eo 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
+    minimum=
+    if [ -n "$glibc" ]; then minimum=" (>= ${glibc#GLIBC_})"; fi
+    fill "$here/unix/debian/control" | sed -e "s/__DEB_ARCH__/$deb_arch/" \
+      -e "s/__GLIBC__/$minimum/" > "$pkg/DEBIAN/control"
     cp -- "$bin" "$pkg/opt/proxyfiltergui/proxyfilter"
     cp -- "$guide" "$pkg/opt/proxyfiltergui/agent-readme.md"
     cp -- "$license" "$pkg/opt/proxyfiltergui/LICENSE"
@@ -141,7 +146,7 @@ for t in $targets; do
     cp -- "$guide" "$appbundle/Contents/MacOS/agent-readme.md"
     cp -- "$license" "$appbundle/Contents/MacOS/LICENSE"
     cp -- "$root/crates/proxyfilter/resources/icons/logo-128.png" "$appbundle/Contents/Resources/ProxyFilterGUI.png"
-    fill "$here/unix/macos/Info.plist" "$appbundle/Contents/Info.plist"
+    fill "$here/unix/macos/Info.plist" > "$appbundle/Contents/Info.plist"
     find "$appbundle" -type f -exec chmod 0644 {} +
     chmod 0755 -- "$appbundle/Contents/MacOS/proxyfilter"
     pkgbuild --root "$work/Applications" --identifier com.proxyfiltergui.desktop \
