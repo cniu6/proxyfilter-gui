@@ -195,9 +195,9 @@ impl ProxyFilterApp {
                     .items_center()
                     .gap_2p5()
                     .pl_1()
-                    .text_size(px(14.))
+                    .text_size(tokens::BODY)
                     .when(active, |row| row.font_semibold())
-                    .child(Icon::new(icon).with_size(px(18.)).text_color(if active {
+                    .child(Icon::new(icon).with_size(px(15.)).text_color(if active {
                         theme.primary
                     } else {
                         theme.muted_foreground
