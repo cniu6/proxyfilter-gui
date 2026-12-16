@@ -87,6 +87,83 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// Opening frame for the desktop window: the saved frame when it still fits a
+/// connected display, otherwise a default-size window centered on the primary
+/// display. Sizes never exceed the target screen, so small laptops and scaled
+/// displays always get a fully reachable window.
+#[cfg(feature = "desktop")]
+fn initial_window_bounds(
+    prefs: &ui::prefs::UiPrefs,
+    cx: &gpui_kit::App,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    use gpui_kit::{point, px, size, Bounds, Pixels};
+    const DEFAULT_W: f32 = 1200.;
+    const DEFAULT_H: f32 = 780.;
+    const MIN_W: f32 = 760.;
+    const MIN_H: f32 = 540.;
+
+    let displays = cx.displays();
+    let primary = cx.primary_display().or_else(|| displays.first().cloned());
+    let fit_size = |w: f32, h: f32, sw: f32, sh: f32| -> (f32, f32) {
+        let max_w = (sw - 48.).max(320.);
+        let max_h = (sh - 64.).max(240.);
+        (
+            w.min(max_w).max(MIN_W.min(max_w)),
+            h.min(max_h).max(MIN_H.min(max_h)),
+        )
+    };
+    let default_frame = || -> Bounds<Pixels> {
+        let (sw, sh) = primary
+            .as_ref()
+            .map(|d| {
+                let b = d.bounds();
+                (f32::from(b.size.width), f32::from(b.size.height))
+            })
+            .unwrap_or((1920., 1080.));
+        let (w, h) = fit_size(DEFAULT_W, DEFAULT_H, sw, sh);
+        Bounds::centered(None, size(px(w), px(h)), cx)
+    };
+
+    let Some(geo) = prefs.window_geometry else {
+        return default_frame();
+    };
+    // Largest-intersection display decides where the saved frame lands.
+    let mut best: Option<(f32, Bounds<Pixels>)> = None;
+    for display in &displays {
+        let db = display.bounds();
+        let dx = f32::from(db.origin.x);
+        let dy = f32::from(db.origin.y);
+        let dw = f32::from(db.size.width);
+        let dh = f32::from(db.size.height);
+        let ix = (f32::min(geo.x as f32 + geo.width as f32, dx + dw) - f32::max(geo.x as f32, dx))
+            .max(0.);
+        let iy = (f32::min(geo.y as f32 + geo.height as f32, dy + dh) - f32::max(geo.y as f32, dy))
+            .max(0.);
+        let area = ix * iy;
+        if area > best.as_ref().map(|b| b.0).unwrap_or(0.) {
+            best = Some((area, db));
+        }
+    }
+    let Some((area, db)) = best else {
+        return default_frame();
+    };
+    // At least a usable corner must remain visible on today's displays.
+    if area < 320. * 240. {
+        return default_frame();
+    }
+    let dx = f32::from(db.origin.x);
+    let dy = f32::from(db.origin.y);
+    let dw = f32::from(db.size.width);
+    let dh = f32::from(db.size.height);
+    let (w, h) = fit_size(geo.width as f32, geo.height as f32, dw, dh);
+    let x = (geo.x as f32).clamp(dx, (dx + dw - w).max(dx));
+    let y = (geo.y as f32).clamp(dy, (dy + dh - h).max(dy));
+    Bounds {
+        origin: point(px(x), px(y)),
+        size: size(px(w), px(h)),
+    }
+}
+
 #[cfg(feature = "desktop")]
 fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -> Result<()> {
     use gpui_kit::component::{theme::ActiveTheme, TitleBar};
@@ -115,89 +192,93 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -
 
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
-    gpui_kit::application()
-        .with_assets(ui::assets::ProductAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            ui::appearance::install_surface(cx);
-            gpui_kit::component::set_locale(crate::i18n::current().tag());
-            let prefs = boot
-                .as_ref()
-                .ok()
-                .map(|core| ui::initial_prefs(core))
-                .unwrap_or_else(|| ui::prefs::UiPrefs {
-                    backdrop: ui::prefs::BackdropChoice::Solid,
-                    ..Default::default()
-                });
-            ui::appearance::apply(prefs.theme, None, cx);
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
+    let application = gpui_kit::application().with_assets(ui::assets::ProductAssets);
+    // Dock icon / relaunch with no visible windows brings the window back from
+    // the tray instead of doing nothing; the ping rides the tray event channel.
+    application.on_reopen(|_| crate::tray::request_show());
+    application.run(move |cx| {
+        gpui_kit::init(cx);
+        ui::appearance::install_surface(cx);
+        gpui_kit::component::set_locale(crate::i18n::current().tag());
+        let prefs = boot
+            .as_ref()
+            .ok()
+            .map(|core| ui::initial_prefs(core))
+            .unwrap_or_else(|| ui::prefs::UiPrefs {
+                backdrop: ui::prefs::BackdropChoice::Solid,
+                ..Default::default()
+            });
+        ui::appearance::apply(prefs.theme, None, cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
 
-            let title = "ProxyFilterGUI";
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1200.), px(780.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(760.), px(540.))),
-                window_background: ui::appearance::window_background(prefs.backdrop),
-                // Linux defaults to server-side decorations, which stacks the
-                // desktop's title bar on top of ours. Ask to draw the frame
-                // ourselves; GPUI falls back when the desktop cannot allow it.
-                #[cfg(target_os = "linux")]
-                window_decorations: Some(WindowDecorations::Client),
-                ..TitleBar::window_options()
-            };
-            let owner = boot.as_ref().ok().cloned();
-            let opened = match boot {
-                Ok(core) => {
-                    let on_quit = std::sync::Arc::clone(&core);
-                    cx.on_app_quit(move |_| {
-                        // Shutdown records failures under the directory lock. The owner
-                        // retries after the event loop and reports a safe diagnostic.
-                        let _ = on_quit.shutdown();
-                        std::future::ready(())
-                    })
-                    .detach();
-                    gpui_kit::open_window(options, cx, move |window, cx| {
-                        let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
-                        ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
-                        ui::appearance::frame(window, dark);
-                        ui::appearance::apply_window_icon(window);
-                        ui::appearance::always_on_top(window, prefs.always_on_top);
-                        ui::appearance::apply_scale(prefs.ui_scale, window, cx);
-                        window.set_window_title(title);
-                        if minimized {
-                            window.minimize_window();
-                        }
-                        cx.new(|cx| ProxyFilterApp::new(core, window, cx))
-                    })
-                    .map(|_| ())
-                }
-                Err(message) => gpui_kit::open_window(options, cx, move |window, cx| {
+        let title = "ProxyFilterGUI";
+        let mut options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(initial_window_bounds(&prefs, cx))),
+            window_min_size: Some(size(px(760.), px(540.))),
+            window_background: ui::appearance::window_background(prefs.backdrop),
+            // Linux defaults to server-side decorations, which stacks the
+            // desktop's title bar on top of ours. Ask to draw the frame
+            // ourselves; GPUI falls back when the desktop cannot allow it.
+            #[cfg(target_os = "linux")]
+            window_decorations: Some(WindowDecorations::Client),
+            ..TitleBar::window_options()
+        };
+        // Vertically center the native traffic lights inside our 36px
+        // titlebar; the kit default assumes a shorter bar.
+        #[cfg(target_os = "macos")]
+        if let Some(bar) = options.titlebar.as_mut() {
+            bar.traffic_light_position = Some(point(px(9.), px(11.)));
+        }
+        let owner = boot.as_ref().ok().cloned();
+        let opened = match boot {
+            Ok(core) => {
+                let on_quit = std::sync::Arc::clone(&core);
+                cx.on_app_quit(move |_| {
+                    // Shutdown records failures under the directory lock. The owner
+                    // retries after the event loop and reports a safe diagnostic.
+                    let _ = on_quit.shutdown();
+                    std::future::ready(())
+                })
+                .detach();
+                gpui_kit::open_window(options, cx, move |window, cx| {
                     let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                     ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                     ui::appearance::frame(window, dark);
                     ui::appearance::apply_window_icon(window);
+                    ui::appearance::always_on_top(window, prefs.always_on_top);
+                    ui::appearance::apply_scale(prefs.ui_scale, window, cx);
                     window.set_window_title(title);
-                    cx.new(|_| StartupError(message))
+                    if minimized {
+                        window.minimize_window();
+                    }
+                    cx.new(|cx| ProxyFilterApp::new(core, window, cx))
                 })
-                .map(|_| ()),
-            };
-            if opened.is_err() {
-                let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
-                if let Some(core) = owner {
-                    core.journal().record(problem.code());
-                }
-                *failure.borrow_mut() = Some(anyhow::Error::new(problem));
-                cx.quit();
+                .map(|_| ())
             }
-        });
+            Err(message) => gpui_kit::open_window(options, cx, move |window, cx| {
+                let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+                ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
+                ui::appearance::frame(window, dark);
+                ui::appearance::apply_window_icon(window);
+                window.set_window_title(title);
+                cx.new(|_| StartupError(message))
+            })
+            .map(|_| ()),
+        };
+        if opened.is_err() {
+            let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+            if let Some(core) = owner {
+                core.journal().record(problem.code());
+            }
+            *failure.borrow_mut() = Some(anyhow::Error::new(problem));
+            cx.quit();
+        }
+    });
     if let Some(error) = launch_error.take() {
         return Err(error);
     }

@@ -8,6 +8,9 @@ pub const WIDE_FROM: Pixels = px(1280.);
 pub const SIDEBAR_WIDTH: Pixels = px(180.);
 pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(144.);
 pub const TITLEBAR_HEIGHT: Pixels = px(36.);
+/// macOS native traffic lights sit at the window's top-left; titlebar content
+/// starts right of them.
+pub const TRAFFIC_LIGHT_INSET: Pixels = px(76.);
 pub const STATUSBAR_HEIGHT: Pixels = px(25.);
 pub const CAPTION_WIDTH: Pixels = px(44.);
 pub const CAPTION_HEIGHT: Pixels = px(34.);

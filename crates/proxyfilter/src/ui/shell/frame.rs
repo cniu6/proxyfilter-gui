@@ -29,10 +29,15 @@ impl Captions {
         close: false,
     };
 
-    /// On Linux, draw our buttons only when we draw the frame. Under
-    /// server-side decorations (X11 without a compositor, or a compositor
-    /// that insists) the window manager already shows its own set.
+    /// Which caption set the platform already provides natively decides what we
+    /// draw. macOS always has its traffic lights (our custom buttons would be
+    /// dead duplicates: `WindowControlArea` hit testing only exists in the
+    /// Windows backend). On Linux, draw our buttons only when we draw the frame:
+    /// under server-side decorations the window manager already shows its own set.
     pub(super) fn for_window(window: &Window) -> Self {
+        if cfg!(target_os = "macos") {
+            return Self::NONE;
+        }
         if cfg!(target_os = "linux") {
             let controls = window.window_controls();
             Self::pick(
@@ -61,33 +66,43 @@ impl Captions {
 /// system move on the first motion so a double click can still zoom, and
 /// offer the window menu on right click. Interactive children stop
 /// propagation on mouse down, so presses on them never reach this row.
-#[cfg(target_os = "linux")]
+///
+/// macOS needs the same manual wiring: the frame asks AppKit to leave the
+/// drag to the app (`app_owns_titlebar_drag` in `main.rs`), and double click
+/// follows the system preference (zoom or minimize).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn drag_row(row: Stateful<Div>, cx: &mut Context<ProxyFilterApp>) -> Stateful<Div> {
     use gpui_kit::component::InteractiveElementExt as _;
-    row.on_mouse_down(
-        MouseButton::Left,
-        cx.listener(|this, _, _, _| this.title_drag = true),
-    )
-    .on_mouse_up(
-        MouseButton::Left,
-        cx.listener(|this, _, _, _| this.title_drag = false),
-    )
-    .on_mouse_down_out(cx.listener(|this, _, _, _| this.title_drag = false))
-    .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
-        if this.title_drag {
-            this.title_drag = false;
-            window.start_window_move();
-        }
-    }))
-    .on_double_click(|_, window, _| window.zoom_window())
-    .on_mouse_down(MouseButton::Right, |event, window, _| {
-        if matches!(window.window_decorations(), Decorations::Client { .. }) {
-            window.show_window_menu(event.position);
-        }
-    })
+    let row = row
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.title_drag = true),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.title_drag = false),
+        )
+        .on_mouse_down_out(cx.listener(|this, _, _, _| this.title_drag = false))
+        .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
+            if this.title_drag {
+                this.title_drag = false;
+                window.start_window_move();
+            }
+        }));
+    #[cfg(target_os = "linux")]
+    let row = row
+        .on_double_click(|_, window, _| window.zoom_window())
+        .on_mouse_down(MouseButton::Right, |event, window, _| {
+            if matches!(window.window_decorations(), Decorations::Client { .. }) {
+                window.show_window_menu(event.position);
+            }
+        });
+    #[cfg(target_os = "macos")]
+    let row = row.on_double_click(|_, window, _| window.titlebar_double_click());
+    row
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) fn drag_row(row: Stateful<Div>, _: &mut Context<ProxyFilterApp>) -> Stateful<Div> {
     row
 }

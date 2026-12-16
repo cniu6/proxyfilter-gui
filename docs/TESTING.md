@@ -377,3 +377,8 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
   - 验证移除「配置管理」侧栏（保留 8 个导航项）、经典/卡片/紧凑/流程四套规则列表（含权重徽章、遮蔽标签与单一 `UDP:` 前缀）、**配置与文件** `.toml` 编辑校验弹窗与已存 v2 档案加载、**一次性进程快照**弹窗（72 进程静态采集、5 列布局、速率优先与全选/带入端口按钮）、规则编辑器权重预设 + **UDP / QUIC 独立分流策略**卡片、代理组面板（含 `±60 ms · ≤1200 ms` 容差徽章与分组编辑器成员排序），以及 Dark/Light Acrylic 主题和 `zh-CN` / `en` / `zh-TW` / `ja-JP` 四语种；
   - 本轮由 QA 检出的经典/紧凑表窄列遮蔽重叠、双 `UDP: UDP:` 前缀、`配置与文件` 缺失图标、选中节点行低对比度与默认行英文/日文折行问题均已代码修复并在复拍中复核消除；`en`/`ja-JP` 个别长规则名、长动作胶囊及日文表头 `アプリケーシ...` 存在预期内的省略号截断，功能及文本均清晰可辨。
 - **未覆盖项**：`Shift + 点击` 跨行连选与原生 Win32 打开/保存文件对话框未在脚本模拟真实鼠标键盘组合触发（连选逻辑已在 `proc_modal::tests` 单元测试覆盖）；默认 `target\release\proxyfilter.exe` 因进程锁未原地重写；本地改动尚未推送或触发远程打包。
+
+**macOS 桌面适配（本次提交）。** 在 macOS 26.6.2 aarch64 本机实测（rustup stable-aarch64-apple-darwin 工具链，debug 构建），隔离数据目录 + 仅回环端口，未触碰系统路由/代理/启动项。`cargo fmt --all -- --check`、`cargo check --locked --workspace --all-targets`、`cargo check --locked -p proxyfilter-engine --no-default-features` 与 `--all-targets --all-features`、`cargo test --locked --workspace`（487 项全过）与 `--no-default-features` 均通过；`cargo clippy --locked --workspace --all-targets` 仅有 macOS 上既有的 Windows 分支死代码警告（`service.rs`、`system.rs`、`app_icons.rs` 测试导入等），本次未新增，严格模式 `-D warnings` 需在 Windows 复核。
+
+- 新增用例：[托盘 macOS 侧](../crates/proxyfilter/src/tray/mac.rs)的图标 PNG 编码与唤醒套接字路径，[界面偏好](../crates/proxyfilter/src/ui/prefs.rs) `window_geometry` 的解析回环与损坏值拒绝。
+- 实窗验证（截图见会话记录，未归档）：菜单栏托盘图标与中文/英文菜单、菜单「隐藏到系统托盘」与「打开」互逆且页面状态保留、红绿灯关闭在 `close_to_tray` 开启时隐藏到托盘而非退出、同数据目录二次启动唤醒已有实例并静默退出、托盘「退出」完全结束进程、标题栏拖动与双击缩放、`window_geometry` 跨重启精确恢复、760×540 窄窗全部六个页面适配（分段控件换行不挤压）、浅色/深色与简体中文渲染。未覆盖项：Windows 实窗与高 DPI 复核、macOS 多显示器几何夹取的实机遍历、Dock 图标点击唤醒（`on_reopen` 已接线但未以 .app 包形式实机触发，CLI 启动无 Dock 图标）。

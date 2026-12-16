@@ -16,6 +16,7 @@ use gpui_kit::component::{
     theme::ActiveTheme,
     v_flex, StyledExt,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -90,6 +91,7 @@ impl ProxyFilterApp {
             cx,
         );
 
+        let tray_supported = crate::tray::tray_supported();
         let options_card = v_flex()
             .rounded(tokens::SUBCARD_RADIUS)
             .bg(theme.secondary)
@@ -105,8 +107,10 @@ impl ProxyFilterApp {
             .child(backdrop_row)
             .child(div().h(px(1.)).bg(theme.border))
             .child(autostart)
-            .child(div().h(px(1.)).bg(theme.border))
-            .child(close_tray);
+            .when(tray_supported, |card| {
+                card.child(div().h(px(1.)).bg(theme.border))
+                    .child(close_tray)
+            });
 
         let address = self.core.config.read().mixed_listen_addr.clone();
         let start = Button::new("welcome-start")
