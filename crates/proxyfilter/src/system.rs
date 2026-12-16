@@ -94,6 +94,7 @@ pub(crate) fn launch_agent_plist(label: &str, args: &[String]) -> String {
 #[cfg(windows)]
 mod imp {
     use super::{autostart_command, custom_data_dir, AUTOSTART_VALUE};
+    use crate::wide;
     use std::io;
     use std::path::Path;
     use windows_sys::Win32::Foundation::{
@@ -115,10 +116,6 @@ mod imp {
     };
 
     const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
 
     struct Key(HKEY);
 

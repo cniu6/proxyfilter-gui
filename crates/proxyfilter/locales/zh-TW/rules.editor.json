@@ -11,7 +11,6 @@
   "port_hint": "連接埠或範圍如 8000-9000，; 分隔；留空匹配任意連接埠。",
   "protocol_hint": "選擇匹配的傳輸協議與流量去向；可按 TCP/UDP 分別處理。",
   "default_action_hint": "沒有規則命中時執行此動作。預設動作的代理出口請在節點裡設定。",
-  "proxy_core": "代理核心",
   "rule_name": "規則名稱",
   "enabled_switch": "啟用此規則",
   "disabled_hint": "關閉後規則保留在列表中但不參與匹配。",
@@ -75,10 +74,6 @@
   "priority_low": "兜底 (-100)",
   "shadow_warning": "目前已被更高優先級的第 {pos} 條規則完全遮蔽，需調高權重或調整條件才會命中。",
   "group_kind_tag": "組 · {strategy}",
-  "udp_strategy_title": "UDP / QUIC 獨立分流策略",
-  "udp_strategy_desc": "為 UDP 與 QUIC 流量指定不同於 TCP 的出口；常見用法：TCP 走代理，同時封鎖 UDP:443 (QUIC) 或讓遊戲直連。",
-  "udp_same_mode": "與 TCP 相同",
-  "udp_split_mode": "單獨指定 UDP",
   "udp_preset_block_quic": "一鍵封鎖 UDP (防 QUIC)",
   "udp_preset_direct": "一鍵 UDP 直連",
   "udp_no_cap_warn": "目前所選代理不支援 UDP，建議開啟「單獨指定 UDP」以封鎖或直連 UDP。"

@@ -12,7 +12,6 @@ use std::rc::Rc;
 
 /// The visible surface can change without dropping any draft or field entities.
 pub(in crate::ui) struct Screen {
-    expanded: Option<String>,
     pub(super) editor: Option<model::Page>,
     pub(super) alternate: ScrollHandle,
     pub(super) connections: pickers::connections::ConnPicker,
@@ -25,22 +24,19 @@ pub(in crate::ui) struct Screen {
     pub(super) selected: Option<String>,
     pub(super) proto: TransportProtocol,
     pub(super) search: Field,
-    // Held only for its Drop side effect: it keeps the search subscription alive.
-    #[allow(dead_code)]
-    search_sub: Subscription,
+    _search_sub: Subscription,
 }
 
 impl Screen {
     pub(in crate::ui) fn new(window: &mut Window, cx: &mut Context<ProxyFilterApp>) -> Self {
         let search = Field::new("", tr::search_all, window, cx);
         let entity = search.entity();
-        let search_sub = cx.subscribe(&entity, |_, _, event: &InputEvent, cx| {
+        let _search_sub = cx.subscribe(&entity, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
         });
         Self {
-            expanded: None,
             editor: None,
             alternate: ScrollHandle::new(),
             connections: pickers::connections::ConnPicker::new(window, cx),
@@ -50,7 +46,7 @@ impl Screen {
             selected: None,
             proto: TransportProtocol::Any,
             search,
-            search_sub,
+            _search_sub,
         }
     }
 
@@ -66,9 +62,6 @@ impl Screen {
     }
 
     pub(in crate::ui) fn forget(&mut self, id: &str) {
-        if self.expanded.as_deref() == Some(id) {
-            self.expanded = None;
-        }
         if self.selected.as_deref() == Some(id) {
             self.selected = None;
         }
@@ -87,7 +80,6 @@ impl Screen {
 
     pub(in crate::ui) fn reset_after_profile_switch(&mut self) {
         self.selected = None;
-        self.expanded = None;
         self.preview = false;
         self.connections.dismiss();
     }

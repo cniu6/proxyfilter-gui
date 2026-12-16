@@ -6,5 +6,12 @@ pub(in crate::ui) mod conn_data;
 pub(in crate::ui) mod conn_rows;
 pub(in crate::ui) mod conn_view;
 pub(in crate::ui) mod connections;
-#[cfg(test)]
-pub(in crate::ui) mod proc_rows;
+
+/// Literal basenames only: no separators, wildcards, control characters or
+/// untrimmed edges, so a picked name round-trips through the `;` codec.
+pub(super) fn usable_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.trim() == name
+        && !name.contains([';', '*', '?', '/', '\\', '\u{fffd}'])
+        && !name.chars().any(char::is_control)
+}

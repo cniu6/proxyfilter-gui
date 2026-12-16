@@ -1,11 +1,7 @@
-use crate::{
-    direct_nic, hook, mixed, tun, wfp, windivert_engine, EngineCapabilities, TrafficEngine,
-};
+use crate::{direct_nic, mixed, tun, wfp, windivert_engine, EngineCapabilities, TrafficEngine};
 use proxyfilter_core::{EngineMode, ImplementationStage};
 use std::collections::HashMap;
 use std::sync::Arc;
-
-pub(crate) mod reserved;
 
 #[cfg(test)]
 mod tests;
@@ -44,7 +40,7 @@ impl EngineRegistry {
         }
     }
 
-    /// Registers all 7 built-in routing/interception engines in canonical display order.
+    /// Registers all 5 built-in routing/interception engines in canonical display order.
     pub fn with_defaults() -> Self {
         let mut reg = Self::empty();
         reg.register(EngineMode::MixedInbound, || {
@@ -54,17 +50,11 @@ impl EngineRegistry {
             Arc::new(windivert_engine::WinDivertEngine::new())
         });
         reg.register(EngineMode::Tun, || Arc::new(tun::TunEngine::new()));
-        reg.register(EngineMode::WfpCalloutRedirect, || {
-            Arc::new(wfp::WfpCalloutRedirectEngine::new())
-        });
         reg.register(EngineMode::WfpFirewall, || {
             Arc::new(wfp::WfpFirewallEngine::new())
         });
         reg.register(EngineMode::DirectNic, || {
             Arc::new(direct_nic::DirectNicEngine::new())
-        });
-        reg.register(EngineMode::WinsockHook, || {
-            Arc::new(hook::WinsockHookEngine::new())
         });
         reg
     }
@@ -95,26 +85,16 @@ impl EngineRegistry {
         Ok(engine)
     }
 
-    /// Compatibility constructor. Missing and mismatched factories produce an
-    /// inert descriptor that refuses activation, never a different data plane.
-    pub fn create(&self, mode: EngineMode) -> Arc<dyn TrafficEngine> {
-        self.try_create(mode).unwrap_or_else(|err| {
-            Arc::new(reserved::Slot::new(mode, "引擎不可用", err.to_string()))
-        })
-    }
-
-    /// Describe registered modes in stable order, including unavailable slots.
+    /// Describe registered modes in stable order.
     pub fn descriptors(&self) -> Vec<EngineDescriptor> {
         self.order
             .iter()
-            .map(|mode| {
-                let engine = self.create(*mode);
-                EngineDescriptor {
-                    mode: engine.mode(),
-                    name: engine.name(),
-                    stage: engine.stage(),
-                    capabilities: engine.capabilities(),
-                }
+            .filter_map(|mode| self.try_create(*mode).ok())
+            .map(|engine| EngineDescriptor {
+                mode: engine.mode(),
+                name: engine.name(),
+                stage: engine.stage(),
+                capabilities: engine.capabilities(),
             })
             .collect()
     }

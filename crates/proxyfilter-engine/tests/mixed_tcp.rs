@@ -56,8 +56,6 @@ fn node(proxy: &TcpListener, protocol: ProxyProtocol) -> ProxyNode {
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 

@@ -48,12 +48,6 @@
   "auto_exempt_detail": "直连放行 Clash / FlClash / v2rayN / Xray / sing-box 等下游核心，防止代理套娃回环。",
   "dnscache_loop": "防止系统 DNS 客户端回环查询",
   "dnscache_loop_detail": "自动直连放行 svchost.exe 访问 53 端口的查询，避免与代理内置 DNS 形成死循环。",
-  "reserved_title": "系统集成与预留功能",
-  "reserved_summary": "此版本不写入系统启动项、系统代理或路由表。",
-  "autostart": "登录时启动（仅保存偏好）",
-  "autostart_detail": "此开关只修改应用配置，不代表系统已注册或会自动启动。",
-  "reserved_one": "尚未启用：托盘、系统服务、跨用户接管、TUN 严格路由、配置加密及 HTTP 兼容选项。",
-  "reserved_two": "FakeIP 地址池与内核接管驱动仍为预留项；代理内核与 DNS 客户端防环路直连已在本地生效。",
   "saved": "已保存高级设置",
   "updated": "已更新 Mixed 策略"
 }

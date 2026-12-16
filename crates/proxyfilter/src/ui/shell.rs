@@ -159,26 +159,21 @@ impl ProxyFilterApp {
                         .border_1()
                         .border_color(cx.theme().border)
                         .gap_1()
-                        .child(notice(message.into(), true, cx)),
+                        .child(notice(message.into(), cx)),
                 )
             })
     }
 }
 
-fn notice(message: SharedString, failed: bool, cx: &App) -> Div {
+fn notice(message: SharedString, cx: &App) -> Div {
     let theme = cx.theme();
-    let (icon, color) = if failed {
-        (IconName::CircleAlert, theme.danger)
-    } else {
-        (IconName::Info, theme.link)
-    };
     h_flex()
         .items_start()
         .flex_shrink_0()
         .gap_2()
         .text_size(tokens::CAPTION)
-        .text_color(color)
-        .child(icon)
+        .text_color(theme.danger)
+        .child(IconName::CircleAlert)
         .child(div().flex_1().min_w_0().child(message))
 }
 

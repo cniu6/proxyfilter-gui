@@ -10,8 +10,7 @@ impl State {
         let old = std::mem::replace(&mut self.previous, now);
         let direct = now.direct.since(old.direct);
         let proxy = now.proxy.since(old.proxy);
-        let mut delta = now.unclassified.since(old.unclassified);
-        delta.add(direct);
+        let mut delta = direct;
         delta.add(proxy);
         let kib = |n: u64| n as f64 / elapsed.as_secs_f64() / 1024.0;
         ThroughputPoint {
@@ -46,38 +45,5 @@ impl TelemetryStore {
         let mut state = self.state.lock();
         let point = state.sample(tick_label, elapsed);
         state.push(point);
-    }
-
-    /// Legacy one-second KiB/s sampler. New callers should use `sample` instead.
-    pub fn drain_live_window_kbps(&self) -> (f64, f64) {
-        let point = self
-            .state
-            .lock()
-            .sample(String::new(), Duration::from_secs(1));
-        (point.up_kbps, point.down_kbps)
-    }
-
-    /// Legacy chart input for precomputed KiB/s. No cumulative bytes are added.
-    pub fn push_throughput_tick(
-        &self,
-        tick_label: String,
-        up_kbps: f64,
-        down_kbps: f64,
-        direct_kbps: f64,
-        proxy_kbps: f64,
-    ) {
-        if [up_kbps, down_kbps, direct_kbps, proxy_kbps]
-            .iter()
-            .all(|n| n.is_finite() && *n >= 0.0)
-        {
-            self.state.lock().push(ThroughputPoint {
-                tick_label,
-                up_kbps,
-                down_kbps,
-                direct_kbps,
-                proxy_kbps,
-                active_connections: 0,
-            });
-        }
     }
 }

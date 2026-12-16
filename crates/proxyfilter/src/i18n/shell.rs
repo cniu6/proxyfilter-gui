@@ -10,7 +10,6 @@ crate::i18n::catalog! {
     proxies;
     engines;
     protection;
-    profiles;
     settings;
     theme;
     theme_auto;
@@ -47,7 +46,6 @@ crate::i18n::catalog! {
     tray_open;
     tray_hide;
     tray_exit;
-    statusbar_ready;
     statusbar_conns(count);
     statusbar_mem(size);
     statusbar_eval(time);

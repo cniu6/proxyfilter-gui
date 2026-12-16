@@ -19,7 +19,6 @@ crate::i18n::catalog! {
     size_limit;
     privacy;
     clear_logs;
-    clear_logs_again;
     saved;
     cleared;
     general;
@@ -30,10 +29,6 @@ crate::i18n::catalog! {
     autostart_failed;
     memory;
     memory_summary;
-    about;
-    version(number);
-    data_folder;
-    data_folder_summary;
     open_folder;
     open_folder_failed;
     welcome_guide;

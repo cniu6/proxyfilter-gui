@@ -35,9 +35,5 @@
   "no_connection_matches": "No matching connection records.",
   "windows_only": "System connections can be listed on Windows, Linux and macOS only.",
   "table_truncated": "The system connection table was truncated; the list may be incomplete.",
-  "read_failed": "Could not read system connections. Check access and try again. ({code})",
-  "add_from_processes": "Add from processes",
-  "reading_processes": "Reading processes…",
-  "no_processes_available": "No processes available.",
-  "no_matching_processes": "No matching process names."
+  "read_failed": "Could not read system connections. Check access and try again. ({code})"
 }

@@ -35,9 +35,5 @@
   "no_connection_matches": "一致する接続記録はありません。",
   "windows_only": "システム接続の列挙は Windows・Linux・macOS のみ対応しています。",
   "table_truncated": "システム接続テーブルが切り詰められたため、一覧が不完全な場合があります。",
-  "read_failed": "システム接続を読み取れませんでした。アクセス権を確認して再試行してください。（{code}）",
-  "add_from_processes": "プロセスから追加",
-  "reading_processes": "プロセスを読み込み中…",
-  "no_processes_available": "選択可能なプロセスがありません。",
-  "no_matching_processes": "一致するプロセス名はありません。"
+  "read_failed": "システム接続を読み取れませんでした。アクセス権を確認して再試行してください。（{code}）"
 }

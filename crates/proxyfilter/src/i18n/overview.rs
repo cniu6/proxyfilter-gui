@@ -8,7 +8,6 @@ crate::i18n::catalog! {
     total_up(bytes);
     active;
     active_tcp_udp(tcp, udp, count);
-    session_total(count);
     awaiting_data;
     one_sample;
     idle;
@@ -16,9 +15,6 @@ crate::i18n::catalog! {
     period(count);
     listener_help;
     listener_settings;
-    unavailable;
-    memory(bytes);
-    rule_time(duration);
     traffic;
     traffic_help;
     unclassified;

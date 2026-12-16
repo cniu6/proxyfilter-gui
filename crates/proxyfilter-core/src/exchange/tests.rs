@@ -170,18 +170,6 @@ fn no_lossy_export_of_cross_field_rules_routes_or_unsupported_proxies() {
 }
 
 #[test]
-fn failed_exports_preserve_existing_file_and_do_not_leave_plaintext() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut cfg = profile();
-    let path = export_config_to_dir(&cfg, dir.path(), ExportFormat::Toml).unwrap();
-    let original = std::fs::read(&path).unwrap();
-    cfg.proxies[0].password = Some("private-value".into());
-    assert!(export_config_to_dir(&cfg, dir.path(), ExportFormat::Toml).is_err());
-    assert_eq!(std::fs::read(path).unwrap(), original);
-    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
-}
-
-#[test]
 fn clash_rejects_multiplicative_target_expansion_before_rendering() {
     let mut cfg = profile();
     cfg.proxies[1].name = "x".repeat(8192);

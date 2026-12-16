@@ -217,15 +217,11 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
                 cidrs: vec![],
                 ports: vec![addr.port().to_string()],
                 protocol: TransportProtocol::Udp,
-                preferred_engine: None,
                 action: RuleAction::Block,
-                anti_cheat_safe: false,
                 via_nic: None,
                 nic_missing_policy: Default::default(),
                 udp_action: None,
                 match_any_host: false,
-                notes: String::new(),
-                tags: Vec::new(),
                 hit_count: 0,
             }],
             vec![],
@@ -239,7 +235,7 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
         }
         no_datagram(&echo).await;
         assert_eq!(server.ctx.telemetry.snapshot(10).blocked_connections, 3);
-        assert_eq!(server.ctx.loop_guard.prevented_loops(), 2);
+        assert_eq!(server.ctx.loop_guard.diagnostics().self_loops, 2);
         server
             .ctx
             .rules
@@ -276,8 +272,6 @@ fn node(upstream: &TcpListener) -> ProxyNode {
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 
@@ -458,15 +452,11 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
             cidrs: vec!["127.0.0.0/8".into(), "::1/128".into()],
             ports: vec![port.to_string()],
             protocol: TransportProtocol::Udp,
-            preferred_engine: None,
             action: RuleAction::Block,
-            anti_cheat_safe: false,
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
-            notes: String::new(),
-            tags: Vec::new(),
             hit_count: 0,
         };
         let by_name = RoutingRule {
@@ -550,15 +540,11 @@ fn extended_rule(id: &str, action: RuleAction, udp_action: Option<RuleAction>) -
         cidrs: vec![],
         ports: vec![],
         protocol: TransportProtocol::Any,
-        preferred_engine: None,
         action,
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     }
 }

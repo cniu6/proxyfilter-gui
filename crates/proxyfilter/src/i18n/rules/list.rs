@@ -4,7 +4,6 @@ crate::i18n::catalog! {
     name;
     any;
     all;
-    unmatched;
     enabled;
     port;
     application;
@@ -32,7 +31,6 @@ crate::i18n::catalog! {
     need_draft;
     clear_filter;
     no_matching_rules;
-    no_rules_yet;
     default_rule_title;
     default_immutable;
     enabled_of_total(enabled, total);

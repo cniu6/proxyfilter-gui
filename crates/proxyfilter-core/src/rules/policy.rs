@@ -71,10 +71,6 @@ fn validate_extensions(
         !rule.match_any_host || (!rule.domains.is_empty() && !rule.cidrs.is_empty()),
         Issue::AnyHostFields
     );
-    ensure!(valid_note(&rule.notes), Issue::InvalidFields);
-    for tag in &rule.tags {
-        ensure!(valid_id(tag), Issue::InvalidFields);
-    }
     Ok(())
 }
 

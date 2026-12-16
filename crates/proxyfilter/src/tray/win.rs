@@ -44,9 +44,7 @@ thread_local! {
     static CTX: RefCell<Option<Context>> = const { RefCell::new(None) };
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::wide;
 
 fn fill_tip(buf: &mut [u16; 128], text: &str) {
     buf.fill(0);

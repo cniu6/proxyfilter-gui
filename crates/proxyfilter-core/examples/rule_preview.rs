@@ -21,15 +21,11 @@ fn fixture() -> RuleEngine {
         cidrs: Vec::new(),
         ports: vec!["443".into()],
         protocol: TransportProtocol::Tcp,
-        preferred_engine: None,
         action: RuleAction::Block,
-        anti_cheat_safe: false,
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: Vec::new(),
         hit_count: 0,
     };
     RuleEngine::new(vec![rule], vec![], RuleAction::Direct)
@@ -51,11 +47,15 @@ fn load(path: &str) -> Result<RuleEngine> {
         &cfg.proxy_groups,
         &cfg.default_action,
     )?;
-    Ok(RuleEngine::new_with_groups(
+    Ok(RuleEngine::new_with_policy(
         cfg.rules,
         cfg.proxies,
         cfg.proxy_groups,
         cfg.default_action,
+        proxyfilter_core::DefaultRulePolicy {
+            enabled: cfg.default_rule_enabled,
+            priority: cfg.default_rule_priority,
+        },
     ))
 }
 

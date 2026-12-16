@@ -39,18 +39,15 @@ impl HostOs {
 }
 
 /// Whether the page offers `mode` as an active switchable engine on `os`.
-/// Unimplemented stubs (`WfpCalloutRedirect`, `WinsockHook`) are never shown as active switches.
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
         EngineMode::MixedInbound => true,
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
         EngineMode::WinDivert | EngineMode::WfpFirewall => os == HostOs::Windows,
-        EngineMode::WfpCalloutRedirect | EngineMode::WinsockHook => false,
     }
 }
 
-/// Recommended first, then the other modes that open no port, then the opt-in
-/// port mode, then ideas that are reserved.
+/// Recommended first, then the other modes that open no port, then the opt-in port mode.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
         EngineMode::Tun => 0,
@@ -58,8 +55,6 @@ pub(super) fn display_rank(mode: EngineMode) -> u8 {
         EngineMode::WfpFirewall => 2,
         EngineMode::DirectNic => 3,
         EngineMode::MixedInbound => 4,
-        EngineMode::WfpCalloutRedirect => 5,
-        EngineMode::WinsockHook => 6,
     }
 }
 
@@ -75,9 +70,7 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::Tun => tr::tun_use(),
         EngineMode::WinDivert => tr::divert_use(),
         EngineMode::WfpFirewall => tr::firewall_use(),
-        EngineMode::WfpCalloutRedirect => tr::callout_use(),
         EngineMode::DirectNic => tr::nic_use(),
-        EngineMode::WinsockHook => tr::hook_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
     }
 }
@@ -119,13 +112,11 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 7] = [
-        EngineMode::WfpCalloutRedirect,
+    const ALL: [EngineMode; 5] = [
         EngineMode::Tun,
         EngineMode::WinDivert,
         EngineMode::WfpFirewall,
         EngineMode::DirectNic,
-        EngineMode::WinsockHook,
         EngineMode::MixedInbound,
     ];
 

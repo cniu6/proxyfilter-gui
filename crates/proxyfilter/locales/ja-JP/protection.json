@@ -48,12 +48,6 @@
   "auto_exempt_detail": "Clash / FlClash / v2rayN / Xray / sing-box などの通信を直接通過させて循環を防ぎます。",
   "dnscache_loop": "Windows Dnscache ループを防止",
   "dnscache_loop_detail": "svchost.exe からのポート 53 クエリを直接バイパスし、内蔵 DNS の無限ループを防ぎます。",
-  "reserved_title": "システム統合と予約済み機能",
-  "reserved_summary": "このバージョンでは、スタートアップ項目、システムプロキシ設定、ルーティングテーブルへの書き込みは行いません。",
-  "autostart": "ログイン時に起動（設定の保存のみ）",
-  "autostart_detail": "このスイッチはアプリ設定を変更するだけで、システムタスクの登録や自動起動は行いません。",
-  "reserved_one": "未有効化：トレイ、システムサービス、ユーザー間引き継ぎ、厳格な TUN ルーティング、設定暗号化、HTTP 互換オプション。",
-  "reserved_two": "FakeIP プールとドライバー制御は予約済みですが、プロキシコアおよび DNS ループ回避はローカルで有効です。",
   "saved": "詳細設定を保存しました",
   "updated": "Mixed ポリシーを更新しました"
 }

@@ -184,43 +184,4 @@ impl TelemetryStore {
             terminal: ConnectionState::Error,
         }
     }
-
-    /// Records a standalone terminal event, e.g. a block before a relay starts.
-    /// Never pair this with a guard. Live events require `begin_flow` instead.
-    pub fn record_connection(&self, mut record: ConnectionRecord, eval_ns: u64) {
-        if record.state == ConnectionState::Active {
-            return;
-        }
-        if record.state == ConnectionState::Blocked {
-            record.up_bytes = 0;
-            record.down_bytes = 0;
-        }
-        super::log::bound_record(&mut record);
-        let mut state = self.state.lock();
-        state.counts.open(eval_ns, record.protocol);
-        state.counts.finish(record.state, record.protocol);
-        let name = state.usage.open(&record);
-        state.usage.add(
-            &Route::Unclassified,
-            Some(&name),
-            None,
-            Bytes {
-                up: record.up_bytes,
-                down: record.down_bytes,
-            },
-        );
-        state.usage.close(&name);
-        state.remember(record);
-    }
-
-    /// Compatibility for payloads with neither a known route nor a flow event.
-    /// These bytes must not also be supplied to `record_connection` or a guard.
-    pub fn add_live_bytes(&self, up: u64, down: u64) {
-        self.state
-            .lock()
-            .usage
-            .traffic
-            .unclassified
-            .add(Bytes { up, down });
-    }
 }

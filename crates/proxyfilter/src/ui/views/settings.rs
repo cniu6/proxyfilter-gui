@@ -14,7 +14,10 @@ use crate::i18n::{self, settings as tr, shell as shell_tr};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     appearance,
-    components::{card, choice_group, language_picker, setting_icon_row, setting_icon_switch_row},
+    components::{
+        card, choice_group, horizontal_rule, language_picker, setting_icon_row,
+        setting_icon_switch_row,
+    },
     prefs::{ThemeChoice, UI_SCALES},
     tokens::BODY,
     widgets::segmented::segmented,
@@ -43,7 +46,7 @@ fn group(title: &str, rows: Vec<Div>, cx: &App) -> Div {
     for (index, row) in rows.into_iter().enumerate() {
         body = body.child(row);
         if index + 1 < count {
-            body = body.child(div().h(px(1.)).bg(theme.border));
+            body = body.child(horizontal_rule(cx));
         }
     }
     v_flex()

@@ -143,15 +143,11 @@ async fn direct_resolution_cannot_override_cidr_policies_or_duplicate_hits() {
             cidrs: vec!["127.0.0.0/8".into(), "::1/128".into()],
             ports: vec![],
             protocol: TransportProtocol::Tcp,
-            preferred_engine: None,
             action: RuleAction::Block,
-            anti_cheat_safe: false,
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
-            notes: String::new(),
-            tags: Vec::new(),
             hit_count: 0,
         };
         let fallback = RoutingRule {
@@ -238,15 +234,11 @@ async fn rule_level_via_nic_failure_never_reaches_the_upstream() {
             cidrs: vec![],
             ports: vec![],
             protocol: TransportProtocol::Any,
-            preferred_engine: None,
             action: RuleAction::Proxy("fixture".into()),
-            anti_cheat_safe: false,
             via_nic: Some("missing-nic".into()),
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
-            notes: String::new(),
-            tags: Vec::new(),
             hit_count: 0,
         };
         mixed
@@ -288,15 +280,11 @@ async fn attributed_client_can_match_a_process_block_rule() {
             cidrs: vec![],
             ports: vec![],
             protocol: TransportProtocol::Tcp,
-            preferred_engine: None,
             action: RuleAction::Block,
-            anti_cheat_safe: false,
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
-            notes: String::new(),
-            tags: Vec::new(),
             hit_count: 0,
         };
         mixed
@@ -342,8 +330,6 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
             bind_nic_id: None,
             latency_ms: Some(1),
             healthy: true,
-            tx_bytes: 0,
-            rx_bytes: 0,
         };
         let socks_node = ProxyNode {
             id: "v6-socks".into(),
@@ -357,8 +343,6 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
             bind_nic_id: None,
             latency_ms: Some(1),
             healthy: true,
-            tx_bytes: 0,
-            rx_bytes: 0,
         };
 
         let ctx = context(
@@ -400,8 +384,6 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
                 bind_nic_id: None,
                 latency_ms: Some(1),
                 healthy: true,
-                tx_bytes: 0,
-                rx_bytes: 0,
             }],
             RuleAction::Proxy("v6-socks".into()),
         );
@@ -437,7 +419,9 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
 
 #[tokio::test]
 async fn proxy_group_routes_tcp_streams_across_load_balanced_nodes() {
-    use proxyfilter_core::{ProxyGroup, ProxyGroupStrategy, RoutingRule, TransportProtocol};
+    use proxyfilter_core::{
+        DefaultRulePolicy, ProxyGroup, ProxyGroupStrategy, RoutingRule, TransportProtocol,
+    };
     timeout(LIMIT, async {
         let up_a = local().await;
         let up_b = local().await;
@@ -465,11 +449,12 @@ async fn proxy_group_routes_tcp_streams_across_load_balanced_nodes() {
             action: RuleAction::Proxy("grp-lb".into()),
             ..Default::default()
         };
-        mixed.ctx.rules.hot_reload_with_groups(
+        mixed.ctx.rules.hot_reload_with_policy(
             vec![rule],
             vec![na, nb],
             vec![grp],
             RuleAction::Direct,
+            DefaultRulePolicy::default(),
         );
 
         let mut c1 = mixed.client().await;

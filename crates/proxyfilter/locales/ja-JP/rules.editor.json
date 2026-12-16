@@ -11,7 +11,6 @@
   "port_hint": "ポート番号または範囲（例：8000-9000）をセミコロン（;）区切りで入力します。空欄の場合はすべてのポートに一致します。",
   "protocol_hint": "一致させるトランスポートプロトコルと処理方法を選択します。TCP と UDP に別々の動作を設定できます。",
   "default_action_hint": "いずれのルールにも一致しない場合にこの動作が実行されます。プロキシの出力先は「プロキシ」ページで設定してください。",
-  "proxy_core": "プロキシコア",
   "rule_name": "ルール名",
   "enabled_switch": "このルールを有効にする",
   "disabled_hint": "無効にするとルールは一覧に残りますが、マッチングの対象外になります。",
@@ -75,10 +74,6 @@
   "priority_low": "予備 (-100)",
   "shadow_warning": "上位ルール #{pos} に完全にシャドウされているため、このままでは一致しません。",
   "group_kind_tag": "グループ · {strategy}",
-  "udp_strategy_title": "UDP / QUIC 個別ポリシー",
-  "udp_strategy_desc": "TCP と異なるルートを UDP / QUIC に割り当てます（例：TCP はプロキシ、QUIC UDP:443 をブロックまたはゲーム UDP を直接接続）。",
-  "udp_same_mode": "TCP と同じ",
-  "udp_split_mode": "UDP を個別設定",
   "udp_preset_block_quic": "UDP をブロック (QUIC 対策)",
   "udp_preset_direct": "UDP を直接接続",
   "udp_no_cap_warn": "選択中のプロキシは UDP 非対応です。下の個別設定でブロックまたは直接接続を選択できます。"

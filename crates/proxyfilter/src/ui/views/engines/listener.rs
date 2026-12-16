@@ -7,7 +7,7 @@ use super::state::{Action, View};
 use super::{descriptor, platform};
 use crate::core::ExitCheck;
 use crate::i18n::engines as tr;
-use crate::ui::components::{card, engine_status_tag, hint};
+use crate::ui::components::{card, engine_status_tag, hint, horizontal_rule};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::{tokens, ProxyFilterApp};
@@ -228,12 +228,10 @@ pub(super) fn render(
             let label = tr::previous_failure(reason.text(), reason.code());
             panel.child(hint(label, cx).text_color(cx.theme().danger))
         })
-        .child(div().h(px(1.)).bg(theme.border))
+        .child(horizontal_rule(cx))
         .child(footer)
         .when(port, |panel| {
-            panel
-                .child(div().h(px(1.)).bg(theme.border))
-                .child(sys_proxy_row)
+            panel.child(horizontal_rule(cx)).child(sys_proxy_row)
         })
 }
 

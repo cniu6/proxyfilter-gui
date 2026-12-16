@@ -111,7 +111,6 @@ fn shutdown_drains_running_save_even_when_callback_is_dropped() {
     let finished = start_shutdown(&core);
     assert!(UnifiedCore::boot(dir.path().to_owned()).is_err());
     assert!(TcpListener::bind(local).is_err());
-    core.telemetry.add_live_bytes(3, 7);
     barrier.resume.send(()).unwrap();
     finished.recv_timeout(DEADLINE).unwrap().unwrap();
     assert_eq!(core.config_revision(), 2);
@@ -120,8 +119,6 @@ fn shutdown_drains_running_save_even_when_callback_is_dropped() {
     assert!(TcpListener::bind(local).is_ok());
     let reopened = UnifiedCore::boot(dir.path().to_owned()).unwrap();
     assert_eq!(reopened.config.read().default_action, RuleAction::Direct);
-    assert_eq!(reopened.telemetry.snapshot(0).total_up_bytes, 3);
-    assert_eq!(reopened.telemetry.snapshot(0).total_down_bytes, 7);
 }
 
 #[test]

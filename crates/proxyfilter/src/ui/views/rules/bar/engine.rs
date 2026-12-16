@@ -158,11 +158,8 @@ mod tests {
                 tcp: true,
                 udp: true,
                 process_attribution: false,
-                anti_cheat_safe: false,
-                zero_drop_on_exit: false,
                 requires_admin: false,
                 requires_driver: false,
-                notes: String::new(),
             },
         }
     }

@@ -377,14 +377,14 @@ macro_rules! catalog {
     };
     (@entry $ns:literal, $(#[$meta:meta])* $key:ident) => {
         $(#[$meta])*
-        #[allow(dead_code)]
+        #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
         pub(crate) fn $key() -> &'static str {
             $crate::i18n::lookup(concat!($ns, ".", stringify!($key)))
         }
     };
     (@entry $ns:literal, $(#[$meta:meta])* $key:ident($($arg:ident),+)) => {
         $(#[$meta])*
-        #[allow(dead_code)]
+        #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
         pub(crate) fn $key($($arg: impl ::std::fmt::Display),+) -> String {
             $crate::i18n::format_lookup(
                 concat!($ns, ".", stringify!($key)),

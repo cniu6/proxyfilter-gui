@@ -8,10 +8,8 @@ pub(super) fn title(mode: EngineMode) -> &'static str {
         EngineMode::MixedInbound => tr::mixed_name(),
         EngineMode::WinDivert => tr::divert_name(),
         EngineMode::Tun => tr::tun_name(),
-        EngineMode::WfpCalloutRedirect => tr::callout_name(),
         EngineMode::WfpFirewall => tr::firewall_name(),
         EngineMode::DirectNic => tr::nic_name(),
-        EngineMode::WinsockHook => tr::hook_name(),
     }
 }
 
@@ -30,10 +28,8 @@ pub(super) fn description(desc: &EngineDescriptor) -> String {
         }
         EngineMode::WinDivert => tr::divert_detail().to_owned(),
         EngineMode::Tun => tr::tun_detail().to_owned(),
-        EngineMode::WfpCalloutRedirect => tr::callout_detail().to_owned(),
         EngineMode::WfpFirewall => tr::firewall_detail().to_owned(),
         EngineMode::DirectNic => tr::nic_detail().to_owned(),
-        EngineMode::WinsockHook => tr::hook_detail().to_owned(),
     }
 }
 
@@ -46,10 +42,9 @@ mod tests {
     #[test]
     fn engine_list_uses_localized_metadata_not_raw_diagnostics() {
         let engines = EngineRegistry::with_defaults().descriptors();
-        assert_eq!(engines.len(), 7);
+        assert_eq!(engines.len(), 5);
         for mut desc in engines {
             desc.name = "DO_NOT_DISPLAY";
-            desc.capabilities.notes = desc.name.to_owned();
             let render = || format!("{}: {}", title(desc.mode), description(&desc));
             let en = with_locale(Locale::En, render);
             let zh = with_locale(Locale::Zh, render);

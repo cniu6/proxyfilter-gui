@@ -3,8 +3,7 @@
 use super::connections::ConnTab;
 use super::{conn_bar, conn_rows};
 use crate::i18n::rules::pickers as tr;
-use crate::ui::components::search_input;
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},

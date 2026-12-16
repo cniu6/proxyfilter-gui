@@ -11,7 +11,6 @@
   "port_hint": "Ports or ranges such as 8000-9000, separated by semicolons; leave blank for any port.",
   "protocol_hint": "Choose the transport protocol and traffic direction; TCP and UDP can use separate actions.",
   "default_action_hint": "This action runs when no rule matches. Configure the proxy egress on the Proxies page.",
-  "proxy_core": "Proxy core",
   "rule_name": "Rule name",
   "enabled_switch": "Enable this rule",
   "disabled_hint": "Disabling keeps the rule in the list but excludes it from matching.",
@@ -75,10 +74,6 @@
   "priority_low": "Fallback (-100)",
   "shadow_warning": "Shadowed by higher-priority rule #{pos}; adjust priority or selectors so it can match.",
   "group_kind_tag": "Group · {strategy}",
-  "udp_strategy_title": "Per-protocol UDP policy",
-  "udp_strategy_desc": "Assign a dedicated route for UDP/QUIC traffic (common setup: proxy TCP while blocking UDP:443 QUIC or sending game UDP Direct).",
-  "udp_same_mode": "Same as TCP",
-  "udp_split_mode": "Separate UDP action",
   "udp_preset_block_quic": "Block UDP (Stop QUIC leak)",
   "udp_preset_direct": "Direct UDP (Low latency)",
   "udp_no_cap_warn": "Selected TCP upstream does not support UDP; enable Separate UDP to block or send UDP Direct."

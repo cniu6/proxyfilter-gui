@@ -1,6 +1,6 @@
 use super::{blank, values_from_rule};
 use crate::ui::rule_draft::action::nic_conflict;
-use proxyfilter_core::{EngineMode, RuleAction, TransportProtocol};
+use proxyfilter_core::{RuleAction, TransportProtocol};
 
 pub(super) fn assert_same_rule(
     saved: &proxyfilter_core::RoutingRule,
@@ -15,9 +15,7 @@ pub(super) fn assert_same_rule(
     assert_eq!(saved.cidrs, original.cidrs);
     assert_eq!(saved.ports, original.ports);
     assert_eq!(saved.protocol, original.protocol);
-    assert_eq!(saved.preferred_engine, original.preferred_engine);
     assert_eq!(saved.action, original.action);
-    assert_eq!(saved.anti_cheat_safe, original.anti_cheat_safe);
     assert_eq!(saved.via_nic, original.via_nic);
     assert_eq!(saved.udp_action, original.udp_action);
     assert_eq!(saved.match_any_host, original.match_any_host);
@@ -127,8 +125,6 @@ fn open_and_save_unchanged_reproduces_every_rule_shape() {
     messy.match_any_host = true;
     messy.ports = vec!["53".into(), "8000-9000".into()];
     messy.protocol = TransportProtocol::Any;
-    messy.preferred_engine = Some(EngineMode::Tun);
-    messy.anti_cheat_safe = true;
     messy.hit_count = 42;
     messy.action = RuleAction::Direct;
     push(messy);

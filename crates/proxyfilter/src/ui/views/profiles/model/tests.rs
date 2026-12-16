@@ -7,7 +7,6 @@ fn info(id: &str, name: &str, error: Option<&str>) -> ProfileInfo {
         id: id.to_owned(),
         name: name.to_owned(),
         summary: None,
-        modified_ms: None,
         error: error.map(str::to_owned),
     }
 }
@@ -47,7 +46,7 @@ fn rows_classify_corrupt_and_overflow_and_sort_by_title() {
 }
 
 #[test]
-fn row_summary_and_modified_text_follow_the_language() {
+fn row_summary_follows_the_language() {
     let mut entry = info("p", "档案", None);
     entry.summary = Some(ProfileSummary {
         nodes: 2,
@@ -56,8 +55,6 @@ fn row_summary_and_modified_text_follow_the_language() {
         enabled_rules: 3,
         default_action: "Direct".to_owned(),
     });
-    entry.modified_ms = chrono::DateTime::from_timestamp_millis(1_700_000_000_000)
-        .map(|t| t.timestamp_millis() as u64);
     with_locale(Locale::En, || {
         let rows = rows(&[entry.clone()], None);
         assert_eq!(
@@ -72,8 +69,6 @@ fn row_summary_and_modified_text_follow_the_language() {
             Some("2 个节点 · 5 条规则（启用 3）· 默认：Direct")
         );
     });
-    assert!(modified_label(None).is_none());
-    assert!(modified_label(Some(u64::MAX)).is_none());
 }
 
 #[test]

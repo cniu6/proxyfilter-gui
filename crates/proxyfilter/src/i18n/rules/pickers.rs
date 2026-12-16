@@ -38,8 +38,4 @@ crate::i18n::catalog! {
     windows_only;
     table_truncated;
     read_failed(code);
-    add_from_processes;
-    reading_processes;
-    no_processes_available;
-    no_matching_processes;
 }

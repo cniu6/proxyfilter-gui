@@ -141,8 +141,6 @@ pub struct RuleDraft {
     /// Snapshot captured when the draft opened so closing can skip confirmation
     /// if nothing changed.
     pub(super) initial: Values,
-    // Held only for their Drop side effect: they keep the field subscriptions alive.
-    #[allow(dead_code)]
     pub(super) _subs: Vec<Subscription>,
 }
 

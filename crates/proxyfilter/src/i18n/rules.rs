@@ -9,7 +9,6 @@ pub(crate) mod templates;
 crate::i18n::catalog! {
     namespace = "rules";
     saved_rules;
-    no_rules_title;
     all;
     direct;
     proxy;
@@ -21,9 +20,6 @@ crate::i18n::catalog! {
     disabled;
     enable_rule(name);
     updated;
-    from_process;
-    process_hint;
-    omitted(count, max);
     no_processes;
     reading;
     waiting_read;
@@ -31,7 +27,6 @@ crate::i18n::catalog! {
     read_processes;
     close_processes;
     pid(name, pid);
-    process_multi(name, count);
     search_process;
     no_matching_process;
     no_matches_hint;
@@ -46,10 +41,7 @@ crate::i18n::catalog! {
     search_all;
     move_top;
     move_bottom;
-    priority_badge(priority);
     shadowed_badge(pos);
-    proc_modal_title;
-    proc_modal_hint(time);
     proc_select_all(count);
     proc_clear_sel;
     proc_col_app;
@@ -63,13 +55,7 @@ crate::i18n::catalog! {
     proc_create_block;
     proc_open_draft(count);
     proc_idle;
-    proc_total_bytes(size);
     proc_snapshot_wait;
-    empty_hero_title;
-    empty_hero_subtitle;
-    empty_hero_fallback(action);
-    empty_hero_new;
-    empty_hero_import;
     empty_hero_clear_filter;
     drag_order_hint;
     filter_summary(label, count);

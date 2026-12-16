@@ -3,45 +3,26 @@ use std::net::IpAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EngineMode {
-    /// Reserved WFP callout engine
-    WfpCalloutRedirect,
     /// Virtual TUN adapter (wintun / utun) + userspace TCP/IP stack (smoltcp)
     Tun,
     /// Kernel packet/socket interception without DLL injection (WinDivert / ProxyBridge style)
     WinDivert,
     /// Native Windows Filtering Platform (user-mode firewall permit/block/NIC pin)
     WfpFirewall,
-    /// Reserved interface-routing backend, distinct from per-socket binding
+    /// Per-socket egress interface binding (zero-port DirectNIC)
     DirectNic,
-    /// Reserved Winsock engine
-    WinsockHook,
     /// Local HTTP CONNECT and SOCKS5 inbound proxy server
     MixedInbound,
 }
 
 impl EngineMode {
-    /// Localized display name for this value.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::WfpCalloutRedirect => "WFP Callout 内核重定向",
-            Self::Tun => "TUN 虚拟网卡",
-            Self::WinDivert => "WinDivert",
-            Self::WfpFirewall => "Windows WFP 原生防火墙与接口隔离",
-            Self::DirectNic => "指定网卡直连",
-            Self::WinsockHook => "Winsock Hook",
-            Self::MixedInbound => "本地 Mixed 入站 (HTTP CONNECT / SOCKS5)",
-        }
-    }
-
     /// Compact display name for tables.
     pub fn short_name(&self) -> &'static str {
         match self {
-            Self::WfpCalloutRedirect => "WFP-Redirect",
             Self::Tun => "TUN",
             Self::WinDivert => "WinDivert",
             Self::WfpFirewall => "WFP-FW",
             Self::DirectNic => "DirectNIC",
-            Self::WinsockHook => "DLL-Hook",
             Self::MixedInbound => "Mixed",
         }
     }
@@ -124,10 +105,6 @@ pub struct ProxyNode {
     /// Probe outcome for this session. Ignore stale data in saved or imported profiles.
     #[serde(skip)]
     pub healthy: bool,
-    #[serde(default)]
-    pub tx_bytes: u64,
-    #[serde(default)]
-    pub rx_bytes: u64,
 }
 
 impl std::fmt::Debug for ProxyNode {
@@ -229,8 +206,6 @@ pub struct NetworkInterfaceInfo {
     pub speed_mbps: u64,
     pub is_up: bool,
     pub is_physical: bool,
-    pub tx_bps: u64,
-    pub rx_bps: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,12 +270,7 @@ pub struct RoutingRule {
     /// Port specs: "443", "8000-9000"
     pub ports: Vec<String>,
     pub protocol: TransportProtocol,
-    /// Stored preference only. A match does not switch the active engine.
-    pub preferred_engine: Option<EngineMode>,
     pub action: RuleAction,
-    /// Legacy annotation, not a verified compatibility guarantee.
-    #[serde(default)]
-    pub anti_cheat_safe: bool,
     /// Egress adapter for the proxy hop selected by Proxy/AdaptiveGroup (including an adaptive direct fallback).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via_nic: Option<String>,
@@ -310,15 +280,9 @@ pub struct RoutingRule {
     /// Action for UDP/QUIC flows. TCP keeps using `action`. Only valid with `protocol == Any`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub udp_action: Option<RuleAction>,
-    /// With both `domains` and `cidrs` set: true = domain OR address match, false (legacy) = both required.
+    /// With both `domains` and `cidrs` set: true = domain OR address match, false = both required.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub match_any_host: bool,
-    /// Operator annotation / rationale for this rule.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub notes: String,
-    /// Optional rule labels for grouping, filtering and forward extensions.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
     /// Initial in-memory count. Profile imports must not manufacture live hits.
     #[serde(skip)]
     pub hit_count: u64,
@@ -336,15 +300,11 @@ impl Default for RoutingRule {
             cidrs: Vec::new(),
             ports: Vec::new(),
             protocol: TransportProtocol::Any,
-            preferred_engine: None,
             action: RuleAction::Direct,
-            anti_cheat_safe: false,
             via_nic: None,
             nic_missing_policy: NicMissingPolicy::Block,
             udp_action: None,
             match_any_host: false,
-            notes: String::new(),
-            tags: Vec::new(),
             hit_count: 0,
         }
     }
@@ -366,17 +326,6 @@ pub enum ImplementationStage {
     Experimental,
     /// Pre-registered extension slot awaiting driver/kernel implementation
     PreRegisteredStub,
-}
-
-impl ImplementationStage {
-    /// Localized display name for this value.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Real => "已实装可用",
-            Self::Experimental => "实验阶段",
-            Self::PreRegisteredStub => "已预留接口 (待实装)",
-        }
-    }
 }
 
 /// Origin of a rule label. Older records keep their literal text: a user can
@@ -455,17 +404,4 @@ pub struct RouteFlowSummary {
     pub total_conns: u64,
     pub up_bytes: u64,
     pub down_bytes: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NicBindingPolicy {
-    pub id: String,
-    pub process_pattern: String,
-    pub target_nic_id: String,
-    pub target_nic_name: String,
-    /// Legacy preference only. Socket lifetime depends on the selected backend.
-    pub zero_drop_on_exit: bool,
-    #[serde(skip)]
-    pub active_pid_count: u32,
-    pub enabled: bool,
 }

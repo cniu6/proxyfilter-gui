@@ -94,7 +94,6 @@ impl UnifiedCore {
         current.want_running = false;
         state.probes.cancel_all();
         self.sampler.abort();
-        self.usage.flush(true)?;
         self.journal().close();
         session.take();
         Ok(())

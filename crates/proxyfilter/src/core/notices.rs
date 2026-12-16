@@ -2,16 +2,13 @@
 
 use crate::{i18n::runtime as tr, journal::Journal, problem::Problem};
 use std::sync::{Arc, Weak};
-use tracing::{Event, Level, Metadata, Subscriber};
-use tracing_subscriber::{layer::Context, prelude::*, Layer};
+use tracing::{span, Event, Level, Metadata, Subscriber};
 
 pub(super) const DATA_LOCK: Problem = Problem::new(tr::data_lock, "PF1001");
 pub(super) const CONFIG_READ: Problem = Problem::new(tr::config_read, "PF1002");
 pub(super) const CONFIG_INVALID: Problem = Problem::new(tr::config_invalid, "PF1003");
-pub(super) const LEDGER_READ: Problem = Problem::new(tr::ledger_read, "PF1004");
 pub(super) const CONFIG_CREATE: Problem = Problem::new(tr::config_create, "PF1005");
 pub(super) const CONFIG_RESTORED: Problem = Problem::new(tr::config_restored, "PF1006");
-pub(super) const LEDGER_RESTORED: Problem = Problem::new(tr::ledger_restored, "PF1007");
 pub(super) const ENGINE_UNKNOWN: Problem = Problem::new(tr::engine_unknown, "PF1010");
 pub(super) const RUNTIME_START: Problem = Problem::new(tr::runtime_start, "PF1011");
 pub(super) const CLOSING: Problem = Problem::new(tr::stopping, "PF1012");
@@ -27,8 +24,6 @@ pub(super) const CLEANUP: Problem = Problem::new(tr::cleanup, "PF1021");
 pub(super) const START: Problem = Problem::new(tr::start, "PF1022");
 pub(super) const STOP: Problem = Problem::new(tr::stop, "PF1023");
 pub(super) const UNSUPPORTED: Problem = Problem::new(tr::unsupported, "PF1026");
-pub(super) const LEDGER_WRITE: Problem = Problem::new(tr::ledger_write, "PF1027");
-pub(super) const LEDGER_JOB: Problem = Problem::new(tr::ledger_job, "PF1028");
 pub(super) const LISTENER_STOPPED: Problem = Problem::new(tr::listener_stopped, "PF1029");
 pub(super) const SIGNAL: Problem = Problem::new(tr::signal_error, "PF1030");
 pub(super) const PROFILE_SYNC: Problem = Problem::new(tr::profile_sync, "PF1031");
@@ -53,7 +48,6 @@ impl super::UnifiedCore {
             .copied()
             .chain(*self.lifecycle.engine_error.read())
             .chain(*self.lifecycle.profile_sync_error.read())
-            .chain(self.usage.error())
             .chain(self.settings.warning())
             .chain(unavailable.then_some(LOGS_UNAVAILABLE))
             .map(|problem| format!("{problem} · {}", problem.code()))
@@ -76,12 +70,23 @@ pub(super) fn record(journal: &Journal, error: &anyhow::Error) {
 // formatting subscriber. Filter even when embedded crates emit unrelated events.
 struct EngineEvents(Weak<Journal>);
 
-impl<S: Subscriber> Layer<S> for EngineEvents {
-    fn enabled(&self, meta: &Metadata<'_>, _: Context<'_, S>) -> bool {
+impl Subscriber for EngineEvents {
+    fn enabled(&self, meta: &Metadata<'_>) -> bool {
         meta.target().starts_with("proxyfilter_engine::") && *meta.level() <= Level::WARN
     }
 
-    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+    fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &span::Id, _values: &span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &span::Id, _follows: &span::Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        if !self.enabled(event.metadata()) {
+            return;
+        }
         if let Some(journal) = self.0.upgrade() {
             journal.record(if *event.metadata().level() == Level::ERROR {
                 "PF1009"
@@ -90,11 +95,14 @@ impl<S: Subscriber> Layer<S> for EngineEvents {
             });
         }
     }
+
+    fn enter(&self, _span: &span::Id) {}
+
+    fn exit(&self, _span: &span::Id) {}
 }
 
 /// Process-wide hooks are explicitly installed by the application, never test fixtures.
 pub(super) fn install(journal: &Arc<Journal>) {
     journal.install_panic_hook();
-    let subscriber = tracing_subscriber::registry().with(EngineEvents(Arc::downgrade(journal)));
-    let _ = tracing::subscriber::set_global_default(subscriber);
+    let _ = tracing::subscriber::set_global_default(EngineEvents(Arc::downgrade(journal)));
 }

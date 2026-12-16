@@ -207,8 +207,6 @@ fn udp_candidates_require_socks5_with_udp() {
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,
-        tx_bytes: 0,
-        rx_bytes: 0,
     };
     assert!(udp_node_ok(&node(ProxyProtocol::Socks5, true)));
     assert!(!udp_node_ok(&node(ProxyProtocol::Socks5, false)));

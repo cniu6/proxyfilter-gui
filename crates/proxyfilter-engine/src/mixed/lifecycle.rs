@@ -139,16 +139,12 @@ impl TrafficEngine for MixedInboundEngine {
         ImplementationStage::Real
     }
     fn capabilities(&self) -> EngineCapabilities {
-        let notes = String::from("仅限回环地址、客户端显式配置或一键系统代理；支持明文 HTTP、HTTP CONNECT / SOCKS5 TCP、SOCKS5 UDP ASSOCIATE。上游仅支持无认证 HTTP CONNECT（TCP）和 SOCKS5。Windows 与 Linux 按 TCP 对端尽力识别应用。");
         EngineCapabilities {
             tcp: true,
             udp: true,
             process_attribution: cfg!(any(windows, target_os = "linux", target_os = "macos")),
-            anti_cheat_safe: false,
-            zero_drop_on_exit: false,
             requires_admin: false,
             requires_driver: false,
-            notes,
         }
     }
     fn status(&self) -> EngineStatus {

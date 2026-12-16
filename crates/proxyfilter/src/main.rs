@@ -23,6 +23,11 @@ use crate::problem::Problem;
 use anyhow::Result;
 use std::process::ExitCode;
 
+#[cfg(windows)]
+pub(crate) fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,

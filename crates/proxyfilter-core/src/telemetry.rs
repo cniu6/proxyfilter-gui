@@ -1,6 +1,5 @@
-//! In-memory flow accounting. Only the runtime reads and writes the usage ledger.
+//! In-memory flow accounting for the active session.
 mod flow;
-mod ledger;
 mod log;
 mod sampling;
 #[cfg(test)]
@@ -8,7 +7,7 @@ mod tests;
 mod usage;
 
 pub use flow::FlowGuard;
-pub use log::{format_connection_log, format_proxifier_log_line, ConnectionLogLabels};
+pub use log::{format_connection_log, ConnectionLogLabels};
 
 use crate::mem_log::MemoryLogRing;
 use crate::model::{
@@ -173,16 +172,6 @@ impl TelemetryStore {
     /// Publishes the process working set in KiB, or zero if unavailable.
     pub fn set_process_rss_kb(&self, rss_kb: u64) {
         self.daemon_rss_kb.store(rss_kb, Ordering::Relaxed);
-    }
-
-    /// Compatibility for older demo buttons. Production stores never accept samples.
-    pub fn seed_demo_data(&self) {}
-
-    /// Discards terminal connection history and chart points without resetting usage.
-    pub fn clear_history(&self) {
-        let mut state = self.state.lock();
-        state.recent.clear();
-        state.chart.clear();
     }
 
     /// Clears usage and samples. Existing guards remain active and count future writes.

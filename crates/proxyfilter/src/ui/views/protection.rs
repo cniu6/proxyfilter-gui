@@ -3,7 +3,7 @@ mod controls;
 
 use self::controls::{choices, dropdown, toggle};
 use crate::i18n::protection as tr;
-use crate::ui::components::{card, hint, section_header, stage_tag};
+use crate::ui::components::{card, hint, horizontal_rule, section_header};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex};
@@ -16,12 +16,11 @@ use proxyfilter_core::{
 pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl IntoElement {
     // Build from one profile without cloning potentially large imported lists. No
     // listener borrows this guard; release it before querying the running core.
-    let (left, right, login) = {
+    let (left, right) = {
         let cfg = app.core.config.read();
         (
             detection(&cfg.advanced_protection, &cfg.dns_and_leak, cx),
             routing(&cfg.advanced_protection, &cfg.dns_and_leak, cx),
-            cfg.autostart.launch_on_login,
         )
     };
     let settings = if app.compact {
@@ -33,11 +32,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
             .child(left.flex_1().min_w_0())
             .child(right.flex_1().min_w_0())
     };
-    v_flex()
-        .gap_3()
-        .child(diagnostics(app, cx))
-        .child(settings)
-        .child(reserved(app, login, cx))
+    v_flex().gap_3().child(diagnostics(app, cx)).child(settings)
 }
 
 fn diagnostics(app: &ProxyFilterApp, cx: &App) -> Div {
@@ -80,7 +75,7 @@ fn detection(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let limits = &adv.loop_detection;
-    let sep = || div().h(px(1.)).bg(cx.theme().border);
+    let sep = || horizontal_rule(cx);
     card(cx)
         .gap_2()
         .child(section_header(
@@ -178,7 +173,7 @@ fn routing(
 ) -> Div {
     let ipv6_guard =
         adv.dns_ip_leak_protection && dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
-    let sep = || div().h(px(1.)).bg(cx.theme().border);
+    let sep = || horizontal_rule(cx);
     card(cx)
         .gap_2()
         .child(section_header(tr::udp_title(), tr::udp_summary(), None, cx))
@@ -247,24 +242,4 @@ fn routing(
             |cfg, on| cfg.advanced_protection.handle_direct_connections = on,
             cx,
         ))
-}
-
-fn reserved(app: &ProxyFilterApp, login: bool, cx: &Context<ProxyFilterApp>) -> Div {
-    card(cx)
-        .child(section_header(
-            tr::reserved_title(),
-            tr::reserved_summary(),
-            Some(stage_tag(app.core.platform.stage(), cx).into_any_element()),
-            cx,
-        ))
-        .child(toggle(
-            "sw-autostart-login",
-            tr::autostart(),
-            tr::autostart_detail(),
-            login,
-            |cfg, on| cfg.autostart.launch_on_login = on,
-            cx,
-        ))
-        .child(hint(tr::reserved_one(), cx))
-        .child(hint(tr::reserved_two(), cx))
 }

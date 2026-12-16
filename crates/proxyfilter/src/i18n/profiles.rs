@@ -1,72 +1,26 @@
 //! Localized saved-profile library, import review and inline forms.
 //! Keep raw configurations, user names and paths out of previews; render only
 //! counts, neutral action labels and catalog text in either language.
-#[cfg(test)]
-use proxyfilter_core::{AppConfig, ExportFormat};
 
-pub(crate) mod diff;
 pub(crate) mod form;
-mod library;
 pub(crate) mod ops;
 
 crate::i18n::catalog! {
     namespace = "profiles";
-    current_profile;
-    formats;
-    selected(format);
-    preview;
-    import_profile;
-    preview_hint;
-    routing_hint;
-    replace_hint;
-    replace_routes;
-    replace_profile;
-    cancel_import;
-    canceled;
-    export_profile;
-    export_hint;
-    export_file(extension);
-    saved(folder, file);
-    copy_profile;
     copied;
-    unsaved;
     empty_clipboard;
     ready;
-    imported;
-    details(version, engine, nodes, rules, enabled, bindings);
-    routing(address, action);
-    fixed_proxy;
-    fixed_nic;
-    adaptive_direct;
-    adaptive_strict;
-    library_title;
-    library_hint;
-    unarchived;
     save_as;
     new_blank;
     refresh;
-    retry;
-    read_error(reason);
-    reading;
-    empty_library;
     current_badge;
-    modified(time);
     switch;
     copy;
     rename;
-    export;
-    collapse_export;
-    export_tip;
-    store_file;
-    collapse;
-    delete_active_tip;
     corrupt_fallback;
-    active_label(name);
-    unarchived_name;
     row_summary(nodes, rules, enabled, action);
     fallback_title;
     name_form_label;
-    import_name_label;
     form_ok;
     form_cancel;
     name_empty;
@@ -80,25 +34,11 @@ crate::i18n::catalog! {
     deleted;
     draft_blocks_save;
     exported_file(path);
-    import_as;
-    import_as_tip;
     imported_as(name);
-    native_hint;
-    external_hint;
-    import_as_hint;
-    diff_nodes(before, after);
-    diff_rules(before, after, enabled_before, enabled_after);
-    diff_action(before, after);
-    diff_rich_fields;
-    diff_unchanged;
     switch_blocked;
     switched;
     switched_with_backup(name);
     modal_title;
-    modal_subtitle;
-    live_config;
-    live_hint;
-    schema_badge;
     open_file;
     save_file;
     paste_clipboard;
@@ -116,113 +56,10 @@ crate::i18n::catalog! {
     confirm_delete;
     unsaved_changes;
     ext_convert_hint;
-    close_modal;
-    rename_inline;
     default_config;
     drag_reorder_hint;
     discard_title;
     discard_warning;
     delete_title;
     confirm_delete_named(name);
-}
-
-/// Keep each format paired with the same button index in both locales.
-#[cfg(test)]
-pub(crate) fn choices() -> [(ExportFormat, &'static str); 4] {
-    use ExportFormat::*;
-    [
-        (Toml, "TOML"),
-        (Json, "JSON"),
-        (ProxifierPpx, "Proxifier PPX"),
-        (ClashYaml, "Clash YAML"),
-    ]
-}
-
-/// External routing imports replace only routes; full native imports replace the profile.
-#[cfg(test)]
-pub(crate) fn confirmation(external: bool) -> &'static str {
-    if external {
-        replace_routes()
-    } else {
-        replace_profile()
-    }
-}
-
-/// Rebuild text at render time so a reviewed profile is not localized in storage.
-#[cfg(test)]
-pub(crate) fn summary(cfg: &AppConfig, engine: &str) -> Vec<String> {
-    let action = library::action_text(&cfg.default_action);
-    vec![
-        details(
-            cfg.schema_version,
-            engine,
-            cfg.proxies.len(),
-            cfg.rules.len(),
-            cfg.rules.iter().filter(|r| r.enabled).count(),
-            cfg.nic_bindings.len(),
-        ),
-        routing(&cfg.mixed_listen_addr, action),
-    ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{choices, confirmation, summary};
-    use crate::i18n::{with_locale, Locale};
-    use proxyfilter_core::{AppConfig, ExportFormat, RuleAction};
-
-    #[test]
-    fn same_review_can_switch_language_without_exposing_identifiers() {
-        let profile = AppConfig {
-            mixed_listen_addr: "[::1]:8181".into(),
-            default_action: RuleAction::Proxy("private-node-name".into()),
-            ..Default::default()
-        };
-        for (locale, title, action) in [
-            (Locale::En, "Profile v", "Selected proxy"),
-            (Locale::Zh, "配置 v", "指定代理"),
-        ] {
-            with_locale(locale, || {
-                let text = summary(&profile, "Mixed").join("\n");
-                assert!(
-                    text.contains(title) && text.contains(action) && text.contains("[::1]:8181")
-                );
-                assert!(!text.contains("private-node-name"));
-                assert_ne!(confirmation(true), confirmation(false));
-                assert_eq!(
-                    choices().map(|(format, _)| format),
-                    [
-                        ExportFormat::Toml,
-                        ExportFormat::Json,
-                        ExportFormat::ProxifierPpx,
-                        ExportFormat::ClashYaml
-                    ]
-                );
-            });
-        }
-    }
-
-    #[test]
-    fn both_languages_distinguish_adaptive_fallback_without_printing_candidate_ids() {
-        for (locale, allowed, strict) in [
-            (Locale::En, "direct fallback allowed", "no direct fallback"),
-            (Locale::Zh, "允许回退直连", "不回退直连"),
-        ] {
-            with_locale(locale, || {
-                for (fallback_direct, expected) in [(true, allowed), (false, strict)] {
-                    let profile = AppConfig {
-                        default_action: RuleAction::AdaptiveGroup {
-                            candidates: vec!["private-candidate".into()],
-                            fallback_direct,
-                            max_latency_ms: 80,
-                        },
-                        ..Default::default()
-                    };
-                    let text = summary(&profile, "Mixed").join("\n");
-                    assert!(text.contains(expected));
-                    assert!(!text.contains("private-candidate"));
-                }
-            });
-        }
-    }
 }

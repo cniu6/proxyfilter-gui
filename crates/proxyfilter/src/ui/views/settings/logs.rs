@@ -1,10 +1,10 @@
 //! Pure in-memory live diagnostic log stream sub-tab inside Settings (~10 MiB cap, never on disk).
 use crate::format::format_bytes;
 use crate::i18n::settings as tr;
-use crate::ui::components::{card, hint, search_input, section_header};
+use crate::ui::components::{card, hint, section_header};
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION, SUBCARD_RADIUS};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::segmented::segmented;
 use crate::ui::ProxyFilterApp;
 use chrono::Local;

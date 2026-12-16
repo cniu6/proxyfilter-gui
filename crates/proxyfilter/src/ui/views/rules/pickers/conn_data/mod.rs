@@ -10,7 +10,7 @@ mod tests;
 pub(in crate::ui::views::rules) use recent::{recent_rows, RecentRow};
 pub(in crate::ui::views::rules) use system::{sys_view, SysRow, SYS_ROW_LIMIT};
 
-use super::super::picker::usable_name;
+use super::usable_name;
 use crate::ui::rule_draft::{PlaceChoice, RuleSeed};
 use proxyfilter_core::{RuleAction, TransportProtocol};
 use std::net::IpAddr;

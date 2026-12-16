@@ -18,8 +18,6 @@ pub(in crate::ui::views::rules) struct ConnPicker {
     pub open: bool,
     pub tab: ConnTab,
     search: Field,
-    // Held only for its Drop side effect: it keeps the search subscription alive.
-    #[allow(dead_code)]
     _sub: Subscription,
     generation: u64,
     worker: Option<u64>,

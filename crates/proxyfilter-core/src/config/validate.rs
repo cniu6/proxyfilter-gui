@@ -2,7 +2,6 @@ use super::{AppConfig, CURRENT_SCHEMA_VERSION};
 use crate::issue::{Issue, Position};
 use crate::rules::validate_routing;
 use anyhow::{ensure, Context, Result};
-use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 fn valid_text(value: &str) -> bool {
@@ -30,14 +29,13 @@ impl AppConfig {
     /// Summarize structure without exposing endpoint details, paths, or credentials.
     pub fn profile_summary(&self) -> String {
         format!(
-            "配置 v{} · {} · {} 个节点 · {} 个代理组 · {} 条规则（启用 {}） · {} 项网卡绑定",
+            "配置 v{} · {} · {} 个节点 · {} 个代理组 · {} 条规则（启用 {}）",
             self.schema_version,
             self.active_engine.short_name(),
             self.proxies.len(),
             self.proxy_groups.len(),
             self.rules.len(),
             self.rules.iter().filter(|r| r.enabled).count(),
-            self.nic_bindings.len()
         )
     }
 
@@ -84,22 +82,6 @@ impl AppConfig {
             (1..=86400).contains(&self.dns_and_leak.udp_session_timeout_secs),
             Issue::DatagramTimeout
         );
-        let encryption = &self.advanced_protection.profile_encryption;
-        ensure!(
-            !encryption.enabled
-                && encryption.verifier_hash.is_none()
-                && encryption.salt_hex.is_none(),
-            Issue::EncryptedProfile
-        );
-        for endpoint in [
-            &self.dns_and_leak.bootstrap_dns,
-            &self.dns_and_leak.remote_dns,
-        ] {
-            ensure!(
-                !endpoint.contains(['@', '?', '#']) && !endpoint.chars().any(char::is_control),
-                Issue::ResolverAddress
-            );
-        }
         for (i, node) in self.proxies.iter().enumerate() {
             ensure!(
                 node.username.is_none() && node.password.is_none(),
@@ -132,22 +114,6 @@ impl AppConfig {
         }
         if let Some(id) = &self.active_profile {
             ensure!(crate::profiles::valid_profile_id(id), "活动档案 ID 无效");
-        }
-        let mut ids = HashSet::new();
-        for (i, binding) in self.nic_bindings.iter().enumerate() {
-            ensure!(
-                valid_text(&binding.id)
-                    && ids.insert(&binding.id)
-                    && valid_text(&binding.process_pattern)
-                    && valid_text(&binding.target_nic_id),
-                Issue::Binding.at(Position::Binding(i + 1))
-            );
-        }
-        for (k, v) in &self.extensions {
-            ensure!(
-                valid_text(k) && !v.chars().any(char::is_control),
-                Issue::InvalidFields
-            );
         }
         validate_routing(
             &self.rules,

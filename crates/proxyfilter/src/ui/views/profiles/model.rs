@@ -34,9 +34,6 @@ pub(in crate::ui) struct ProfileRow {
     pub is_active: bool,
     /// Localized "N nodes · M rules · default" summary, when decodable.
     pub summary: Option<String>,
-    /// Local time formatted to the minute, `None` when unreadable.
-    #[allow(dead_code)]
-    pub modified: Option<String>,
     /// Decode hint for corrupt rows.
     pub error: Option<String>,
 }
@@ -60,7 +57,6 @@ pub(in crate::ui) fn rows(infos: &[ProfileInfo], active: Option<&str>) -> Vec<Pr
                 kind,
                 is_active: !info.id.is_empty() && active == Some(info.id.as_str()),
                 summary: info.summary.as_ref().map(summary_text),
-                modified: modified_label(info.modified_ms),
                 error: info.error.clone(),
             }
         })
@@ -156,18 +152,6 @@ pub(in crate::ui) fn live_summary(cfg: &proxyfilter_core::AppConfig) -> String {
     summary_text(&cfg.routing_profile("").summary())
 }
 
-/// `modified_ms` is epoch milliseconds; render local time to the minute.
-/// Anything outside the representable range simply hides the label.
-pub(in crate::ui) fn modified_label(modified_ms: Option<u64>) -> Option<String> {
-    let ms = i64::try_from(modified_ms?).ok()?;
-    let time = chrono::DateTime::from_timestamp_millis(ms)?;
-    Some(
-        time.with_timezone(&chrono::Local)
-            .format("%Y-%m-%d %H:%M")
-            .to_string(),
-    )
-}
-
 /// Inline form state for rename/copy/new/save-as; at most one is open.
 #[derive(Debug)]
 pub(in crate::ui) struct ProfileForm {
@@ -186,14 +170,6 @@ pub(in crate::ui) enum FormKind {
     Rename(String),
     /// Row duplicate; default name is 「<name> copy」.
     Copy(String),
-}
-
-#[cfg(test)]
-#[allow(dead_code)]
-#[derive(Debug)]
-pub(in crate::ui) struct ProfileExport {
-    pub id: String,
-    pub format: proxyfilter_core::ExportFormat,
 }
 
 /// Display names of real profiles plus the real-profile count, for the

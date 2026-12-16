@@ -12,17 +12,15 @@ mod policy;
 mod tests;
 
 use crate::model::{
-    EngineMode, NicMissingPolicy, ProxyGroup, ProxyNode, RoutingRule, RuleAction, RuleSource,
-    TransportProtocol,
+    NicMissingPolicy, ProxyGroup, ProxyNode, RoutingRule, RuleAction, RuleSource, TransportProtocol,
 };
 use anyhow::Result;
 use arc_swap::ArcSwap;
 use index::RuleIndex;
 pub use order::{
-    evaluation_order, evaluation_order_with_default, insert_rule, insert_rule_with_default,
-    move_entry, move_entry_to, move_rule, move_rule_to, move_rule_to_index, normalize_priorities,
-    set_rule_priority, shadowed_by, shadowed_by_with_default, sort_preserving_priorities, Move,
-    OrderEntry, Place, DEFAULT_RULE_ID,
+    evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
+    move_entry_to, shadowed_by_with_default, sort_preserving_priorities, Move, OrderEntry, Place,
+    DEFAULT_RULE_ID,
 };
 use parking_lot::Mutex;
 pub use policy::{preview_group_resolution, validate_routing, validate_rules, GroupResolution};
@@ -54,7 +52,6 @@ pub struct MatchOutcome {
     pub via_nic: Option<String>,
     /// Fallback vs block policy when the selected egress NIC is unavailable.
     pub nic_missing_policy: NicMissingPolicy,
-    pub preferred_engine: Option<EngineMode>,
     pub eval_ns: u64,
 }
 
@@ -226,15 +223,12 @@ impl CompiledRuleSnapshot {
                 .default_policy
                 .priority
                 .is_some_and(|dp| winner.is_none_or(|rule| dp > rule.priority));
-        let (id, name, rule_source, stored, preferred_engine, via_nic, nic_missing_policy) = if self
-            .invalid
-        {
+        let (id, name, rule_source, stored, via_nic, nic_missing_policy) = if self.invalid {
             (
                 "invalid",
                 "规则配置无效，已阻断",
                 RuleSource::Invalid,
                 &self.default_action,
-                None,
                 None,
                 NicMissingPolicy::Block,
             )
@@ -249,7 +243,6 @@ impl CompiledRuleSnapshot {
                 "默认兜底策略",
                 RuleSource::Default,
                 &self.default_action,
-                None,
                 None,
                 NicMissingPolicy::Block,
             )
@@ -272,7 +265,6 @@ impl CompiledRuleSnapshot {
                 rule.name.as_str(),
                 RuleSource::User,
                 stored,
-                rule.preferred_engine,
                 rule.via_nic.as_deref(),
                 rule.nic_missing_policy,
             )
@@ -288,7 +280,6 @@ impl CompiledRuleSnapshot {
                 RuleSource::Default,
                 &self.default_action,
                 None,
-                None,
                 NicMissingPolicy::Block,
             )
         } else {
@@ -298,7 +289,6 @@ impl CompiledRuleSnapshot {
                 "直连放行",
                 RuleSource::Default,
                 &RuleAction::Direct,
-                None,
                 None,
                 NicMissingPolicy::Block,
             )
@@ -336,7 +326,6 @@ impl CompiledRuleSnapshot {
             action,
             via_nic: nic,
             nic_missing_policy,
-            preferred_engine,
             eval_ns: start.elapsed().as_nanos() as u64,
         }
     }
@@ -393,20 +382,10 @@ impl RuleEngine {
         proxies: Vec<ProxyNode>,
         default_action: RuleAction,
     ) -> Self {
-        Self::new_with_groups(rules, proxies, Vec::new(), default_action)
-    }
-
-    /// Start at version one with logical proxy groups. Invalid input yields a blocking snapshot.
-    pub fn new_with_groups(
-        rules: Vec<RoutingRule>,
-        proxies: Vec<ProxyNode>,
-        groups: Vec<ProxyGroup>,
-        default_action: RuleAction,
-    ) -> Self {
         Self::new_with_policy(
             rules,
             proxies,
-            groups,
+            Vec::new(),
             default_action,
             DefaultRulePolicy::default(),
         )
@@ -465,21 +444,10 @@ impl RuleEngine {
         proxies: Vec<ProxyNode>,
         default_action: RuleAction,
     ) -> u64 {
-        self.hot_reload_with_groups(rules, proxies, Vec::new(), default_action)
-    }
-
-    /// Publish the next policy including logical proxy groups atomically.
-    pub fn hot_reload_with_groups(
-        &self,
-        rules: Vec<RoutingRule>,
-        proxies: Vec<ProxyNode>,
-        groups: Vec<ProxyGroup>,
-        default_action: RuleAction,
-    ) -> u64 {
         self.hot_reload_with_policy(
             rules,
             proxies,
-            groups,
+            Vec::new(),
             default_action,
             DefaultRulePolicy::default(),
         )
@@ -531,14 +499,4 @@ impl RuleEngine {
     pub fn lookup_proxy(&self, id: &str) -> Option<ProxyNode> {
         self.snapshot.load().lookup_proxy(id)
     }
-}
-
-/// Compatibility helper. A new profile contains no example upstreams.
-pub fn default_sample_proxies() -> Vec<ProxyNode> {
-    Vec::new()
-}
-
-/// Compatibility helper. A new profile contains no sample actions or hit counts.
-pub fn default_sample_rules() -> Vec<RoutingRule> {
-    Vec::new()
 }

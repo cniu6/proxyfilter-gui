@@ -35,7 +35,6 @@ fn same_question_ignores_id_case_route_and_edns_but_keeps_type_and_class() {
     *different_class.last_mut().unwrap() = 3;
     assert_eq!(guard.check_dns_query(&different_class, true, &cfg), None);
     assert_eq!(guard.diagnostics().dns_loops, 1);
-    assert_eq!(guard.prevented_loops(), 1);
     cfg.loop_detection.infinite_dns_loop_detection = false;
     assert_eq!(guard.check_dns_query(&query(7, name, 1), true, &cfg), None);
 }
@@ -65,7 +64,7 @@ fn type_filter_is_proxy_only_and_independent_of_recursion() {
         None
     );
     assert_eq!(guard.diagnostics().dns_type_blocks, 5);
-    assert_eq!(guard.prevented_loops(), 0);
+    assert_eq!(guard.diagnostics().dns_loops, 0);
 }
 
 #[test]
@@ -107,7 +106,7 @@ fn reject_malformed_or_ambiguous_questions_before_forwarding() {
         None
     );
     assert_eq!(guard.diagnostics().malformed_dns, packet.len() as u64 + 10);
-    assert_eq!(guard.prevented_loops(), 0);
+    assert_eq!(guard.diagnostics().dns_loops, 0);
 }
 
 #[test]
@@ -171,29 +170,6 @@ fn connection_window_distinguishes_ports_and_is_independent_of_dns() {
     assert_eq!(check("example.net", 443), None);
     assert_eq!(check("other.net", 80), None);
     assert_eq!(guard.diagnostics().connection_bursts, 1);
-}
-
-#[test]
-fn names_cannot_grant_a_direct_route() {
-    let guard = LoopGuard::new();
-    let cfg = DnsAndLeakConfig::default();
-    for name in ["xray.exe", "MIHOMO.EXE", "svchost.exe", "sing-box.exe"] {
-        assert_eq!(
-            guard.inspect_flow(0, name, None, 53, TransportProtocol::Udp, &cfg),
-            LoopCheckDecision::AllowNormalEvaluation
-        );
-    }
-    assert_eq!(
-        guard.inspect_flow(
-            0,
-            "xray.exe",
-            Some("198.18.0.12".parse().unwrap()),
-            443,
-            TransportProtocol::Tcp,
-            &cfg
-        ),
-        LoopCheckDecision::PassThroughUpstreamFakeIp
-    );
 }
 
 #[test]

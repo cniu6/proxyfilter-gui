@@ -125,10 +125,6 @@ impl SystemProxyManager {
         self.state.lock().active.is_some()
     }
 
-    pub fn applied_target(&self) -> Option<SystemProxyTarget> {
-        self.state.lock().active.clone()
-    }
-
     /// Read live system proxy state from the host OS without modifying anything.
     pub fn read_status() -> Result<SystemProxyStatus> {
         platform_read_status()

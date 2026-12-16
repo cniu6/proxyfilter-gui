@@ -19,19 +19,7 @@ pub(super) fn pager(
     set: fn(&mut ProxyFilterApp, usize),
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    pager_sized(label, total, index, PAGE_SIZE, set, cx)
-}
-
-/// Same pager with a caller-chosen page size (the profile library uses 8).
-pub(super) fn pager_sized(
-    label: &'static str,
-    total: usize,
-    index: usize,
-    page_size: usize,
-    set: fn(&mut ProxyFilterApp, usize),
-    cx: &Context<ProxyFilterApp>,
-) -> Div {
-    let pages = total.div_ceil(page_size.max(1)).max(1);
+    let pages = total.div_ceil(PAGE_SIZE).max(1);
     let index = index.min(pages - 1);
     h_flex()
         .items_center()

@@ -25,8 +25,6 @@ fn node(id: &str, latency_ms: Option<u32>, udp: bool) -> ProxyNode {
         bind_nic_id: None,
         latency_ms,
         healthy: latency_ms.is_some(),
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 
@@ -98,7 +96,13 @@ fn proxy_group_strategies_resolve_expected_nodes() {
     let proxies = vec![n1, n2, n_down];
     let groups = vec![manual, auto, failover, lb];
     validate_routing(&rules, &proxies, &groups, &RuleAction::Direct).unwrap();
-    let engine = RuleEngine::new_with_groups(rules, proxies, groups, RuleAction::Direct);
+    let engine = RuleEngine::new_with_policy(
+        rules,
+        proxies,
+        groups,
+        RuleAction::Direct,
+        DefaultRulePolicy::default(),
+    );
 
     assert_eq!(
         engine
@@ -195,12 +199,7 @@ fn explicit_priority_sort_and_shadow_detection() {
         rules.iter().map(|r| r.priority).collect::<Vec<_>>(),
         vec![500, 120, 50]
     );
-    let shadows = shadowed_by(&rules);
+    let shadows = shadowed_by_with_default(&rules, false, None);
     assert_eq!(shadows.get("low-s").copied(), Some(1));
     assert!(!shadows.contains_key("other"));
-
-    set_rule_priority(&mut rules, "other", 999).unwrap();
-    assert_eq!(rules[0].id, "other");
-    assert_eq!(rules[0].priority, 999);
-    assert_eq!(rules[1].priority, 500);
 }

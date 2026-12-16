@@ -10,17 +10,13 @@
   "listen_started": "已啟動監聽",
   "listen_stopped": "已停止監聽",
   "confirm_action": "確認執行",
-  "cancel": "取消",
   "manage_profiles": "管理設定檔與文本…",
   "config_manager": "設定與檔案",
   "save_as_profile": "保存當前為新檔案…",
   "profile_switch_hint": "切換設定檔或開啟設定與文本編輯器",
   "profile_save_hint": "請先保存或放棄當前編輯，再保存設定檔",
-  "unarchived": "未歸檔設定",
-  "never_saved": "尚未保存為檔案",
   "profile_list_long": "列表過長，請開啟「設定與檔案」視窗管理",
   "profile_list_long_short": "（列表過長）",
   "no_profiles": "暫無設定檔，請點擊「設定與檔案」建立或導入",
-  "profile_reason": "{name} · {reason}",
-  "unmatched_arrow": "未命中 →"
+  "profile_reason": "{name} · {reason}"
 }

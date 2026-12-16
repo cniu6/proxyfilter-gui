@@ -15,8 +15,6 @@ fn proxy(addr: SocketAddr) -> ProxyNode {
         bind_nic_id: None,
         latency_ms: Some(7),
         healthy: true,
-        tx_bytes: 0,
-        rx_bytes: 0,
     }
 }
 

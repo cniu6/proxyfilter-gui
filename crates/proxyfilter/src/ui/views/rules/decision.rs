@@ -103,14 +103,10 @@ mod tests {
                 ports: vec!["443".into()],
                 protocol: TransportProtocol::Tcp,
                 action: RuleAction::DirectNic("private-adapter".into()),
-                preferred_engine: None,
-                anti_cheat_safe: false,
                 via_nic: None,
                 nic_missing_policy: Default::default(),
                 udp_action: None,
                 match_any_host: false,
-                notes: String::new(),
-                tags: Vec::new(),
                 hit_count: 7,
             }],
             vec![],
@@ -156,7 +152,6 @@ mod tests {
                 action: RuleAction::DirectNic(id),
                 via_nic: None,
                 nic_missing_policy: Default::default(),
-                preferred_engine: None,
                 eval_ns: 0,
             })
             .unwrap();
@@ -175,8 +170,6 @@ mod tests {
             bind_nic_id: Some("private-adapter".into()),
             latency_ms: None,
             healthy: false,
-            tx_bytes: 0,
-            rx_bytes: 0,
         };
         let action = RuleAction::Proxy(proxy.id.clone());
         let engine = RuleEngine::new(vec![], vec![proxy], action.clone());
