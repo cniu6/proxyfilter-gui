@@ -62,7 +62,7 @@ struct ClientProcess {
 }
 
 async fn client_process(peer: SocketAddr, listener: SocketAddr) -> ClientProcess {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "linux")) {
         return ClientProcess::default();
     }
     let lookup =

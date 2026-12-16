@@ -267,9 +267,9 @@ async fn rule_level_via_nic_failure_never_reaches_the_upstream() {
     .unwrap();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
-async fn attributed_windows_client_can_match_a_process_block_rule() {
+async fn attributed_client_can_match_a_process_block_rule() {
     use proxyfilter_core::{RoutingRule, TransportProtocol};
     timeout(LIMIT, async {
         let target = local().await;

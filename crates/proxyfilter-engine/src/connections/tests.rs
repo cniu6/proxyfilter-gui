@@ -351,7 +351,41 @@ mod kernel {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_live_rows_carry_pid_and_basename_only() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let client = std::net::TcpStream::connect(addr).unwrap();
+    let (_accepted, _) = listener.accept().unwrap();
+    let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp_addr = udp.local_addr().unwrap();
+    let snapshot = list_system_connections().unwrap();
+    let pid = std::process::id();
+    let exe = std::env::current_exe().unwrap();
+    let name = exe.file_name().unwrap().to_str().unwrap();
+    let mine = |c: &&SystemConnection| c.pid == pid && c.process == name;
+    assert!(snapshot.items.iter().filter(mine).any(|c| {
+        c.state == Some(SocketState::Established)
+            && c.local == client.local_addr().unwrap()
+            && c.remote == Some(addr)
+    }));
+    assert!(snapshot.items.iter().filter(mine).any(|c| {
+        c.state == Some(SocketState::Listen) && c.local == addr && c.remote.is_none()
+    }));
+    assert!(snapshot.items.iter().filter(mine).any(|c| {
+        c.protocol == TransportProtocol::Udp
+            && c.local == udp_addr
+            && c.remote.is_none()
+            && c.state.is_none()
+    }));
+    assert!(snapshot
+        .items
+        .iter()
+        .all(|c| !c.process.contains(['\\', '/'])));
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 #[test]
 fn unsupported_platform_reports_chinese_error() {
     let error = list_system_connections().unwrap_err();

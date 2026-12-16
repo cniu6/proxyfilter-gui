@@ -73,7 +73,7 @@ pub(super) fn system_body(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) ->
                 cx,
             )),
     );
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "linux")) {
         return body.child(hint(tr::windows_only(), cx));
     }
     let Some(table) = conn.batch.as_ref() else {

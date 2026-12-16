@@ -695,15 +695,19 @@ impl TunStack {
     }
 }
 
+/// The captured flow's source is the application's own socket, so its local
+/// endpoint is `src` and its peer is `dst`.
 fn lookup_process_best_effort(src: SocketAddr, dst: SocketAddr) -> (u32, String, String) {
-    #[cfg(windows)]
-    {
-        if let Some(p) = crate::process::lookup_tcp_peer(src, dst) {
-            return (p.pid, p.name, p.path);
-        }
+    // Windows' owner table only lists established rows, so a SYN cannot be
+    // attributed there yet; keep the previous loopback-only lookup on Windows.
+    #[cfg(target_os = "linux")]
+    let found = crate::process::lookup_tcp_owner(src, dst);
+    #[cfg(not(target_os = "linux"))]
+    let found = crate::process::lookup_tcp_peer(src, dst);
+    match found {
+        Some(p) => (p.pid, p.name, p.path),
+        None => (0, String::new(), String::new()),
     }
-    let _ = (src, dst);
-    (0, String::new(), String::new())
 }
 
 fn evaluate_flow(

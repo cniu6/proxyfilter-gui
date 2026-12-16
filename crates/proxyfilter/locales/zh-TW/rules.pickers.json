@@ -33,7 +33,7 @@
   "reading_system": "正在讀取系統連線…",
   "no_system_matches": "沒有匹配的系統連線。",
   "no_connection_matches": "沒有匹配的連線記錄。",
-  "windows_only": "系統連線枚舉僅支援 Windows 系統。",
+  "windows_only": "系統連線枚舉僅支援 Windows 與 Linux。",
   "table_truncated": "系統連線表已被系統截斷，列表可能不完整。",
   "read_failed": "無法讀取系統連線，請檢查權限後重試。（{code}）",
   "add_from_processes": "從進程加入應用程式",

@@ -569,6 +569,64 @@ mod linux {
         pub https_host: String,
         pub https_port: String,
         pub autoconfig_url: String,
+        pub socks_host: String,
+        pub socks_port: String,
+        /// GVariant list text, e.g. `['localhost', '127.0.0.0/8']`.
+        pub ignore_hosts: String,
+    }
+
+    /// gsettings warnings that mean the write never reached dconf.
+    pub(super) fn setting_not_saved(stderr: &str) -> bool {
+        stderr.contains("failed to commit changes to dconf")
+            || stderr.contains("'memory' GSettings backend")
+    }
+
+    /// Convert the Windows-style bypass list into GNOME `ignore-hosts`.
+    pub(super) fn gnome_ignore_hosts(bypass: &str) -> String {
+        let mut hosts: Vec<String> = Vec::new();
+        let mut push = |h: String| {
+            if !h.is_empty() && !hosts.contains(&h) {
+                hosts.push(h);
+            }
+        };
+        for item in bypass.split([';', ',']).map(str::trim) {
+            match item {
+                "" | "<local>" => {}
+                "172.2?.*" => (20..=29).for_each(|n| push(format!("172.{n}.0.0/16"))),
+                _ => {
+                    let item = item.trim_start_matches('[').trim_end_matches(']');
+                    push(wildcard_to_cidr(item).unwrap_or_else(|| item.to_owned()));
+                }
+            }
+        }
+        let quoted: Vec<String> = hosts
+            .iter()
+            .map(|h| format!("'{}'", h.replace(['\\', '\''], "")))
+            .collect();
+        format!("[{}]", quoted.join(", "))
+    }
+
+    /// `10.*` → `10.0.0.0/8`, `192.168.*` → `192.168.0.0/16`.
+    fn wildcard_to_cidr(item: &str) -> Option<String> {
+        let prefix = item.strip_suffix(".*")?;
+        let octets: Vec<u8> = prefix
+            .split('.')
+            .map(str::parse)
+            .collect::<std::result::Result<_, _>>()
+            .ok()?;
+        if octets.is_empty() || octets.len() > 3 {
+            return None;
+        }
+        let mut full = octets.clone();
+        full.resize(4, 0);
+        Some(format!(
+            "{}.{}.{}.{}/{}",
+            full[0],
+            full[1],
+            full[2],
+            full[3],
+            octets.len() * 8
+        ))
     }
 
     fn get(schema: &str, key: &str) -> Result<String> {
@@ -576,11 +634,24 @@ mod linux {
             .args(["get", schema, key])
             .output()
             .context("无法执行 gsettings（仅支持 GNOME 桌面环境）")?;
-        ensure!(out.status.success(), "gsettings get {schema} {key} 失败");
+        ensure!(
+            out.status.success(),
+            "gsettings get {schema} {key} 失败: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
         Ok(String::from_utf8_lossy(&out.stdout)
             .trim()
             .trim_matches('\'')
             .to_owned())
+    }
+
+    /// Raw GVariant text, kept as-is so lists restore exactly.
+    fn get_raw(schema: &str, key: &str) -> Result<String> {
+        let out = Command::new("gsettings")
+            .args(["get", schema, key])
+            .output()?;
+        ensure!(out.status.success(), "gsettings get {schema} {key} 失败");
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
     fn set(schema: &str, key: &str, val: &str) -> Result<()> {
@@ -588,7 +659,19 @@ mod linux {
             .args(["set", schema, key, val])
             .output()
             .context("无法执行 gsettings set")?;
-        ensure!(out.status.success(), "gsettings set {schema} {key} 失败");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        ensure!(
+            out.status.success(),
+            "gsettings set {schema} {key} 失败: {}",
+            stderr.trim()
+        );
+        // gsettings exits 0 even when nothing was saved (no session bus, or
+        // the in-memory backend), so a "success" there would be a lie.
+        ensure!(
+            !setting_not_saved(&stderr),
+            "gsettings 没有保存设置（找不到桌面会话的 D-Bus，常见于 sudo/root 或无桌面环境）: {}",
+            stderr.trim()
+        );
         Ok(())
     }
 
@@ -614,6 +697,9 @@ mod linux {
             https_host: get("org.gnome.system.proxy.https", "host").unwrap_or_default(),
             https_port: get("org.gnome.system.proxy.https", "port").unwrap_or_else(|_| "0".into()),
             autoconfig_url: get("org.gnome.system.proxy", "autoconfig-url").unwrap_or_default(),
+            socks_host: get("org.gnome.system.proxy.socks", "host").unwrap_or_default(),
+            socks_port: get("org.gnome.system.proxy.socks", "port").unwrap_or_else(|_| "0".into()),
+            ignore_hosts: get_raw("org.gnome.system.proxy", "ignore-hosts").unwrap_or_default(),
         };
         Ok(SystemProxySnapshot {
             linux_gnome: Some(gnome),
@@ -623,13 +709,25 @@ mod linux {
 
     pub fn apply(target: &SystemProxyTarget) -> Result<()> {
         match target {
-            SystemProxyTarget::Manual { server, .. } => {
+            SystemProxyTarget::Manual { server, bypass } => {
                 let (host, port) = split_host_port(server)?;
                 let port_str = port.to_string();
-                set("org.gnome.system.proxy.http", "host", &format!("'{host}'"))?;
-                set("org.gnome.system.proxy.http", "port", &port_str)?;
-                set("org.gnome.system.proxy.https", "host", &format!("'{host}'"))?;
-                set("org.gnome.system.proxy.https", "port", &port_str)?;
+                // The mixed port speaks HTTP, CONNECT and SOCKS5, so point all three at it.
+                for schema in [
+                    "org.gnome.system.proxy.http",
+                    "org.gnome.system.proxy.https",
+                    "org.gnome.system.proxy.socks",
+                ] {
+                    set(schema, "host", &format!("'{host}'"))?;
+                    set(schema, "port", &port_str)?;
+                }
+                if !bypass.trim().is_empty() {
+                    set(
+                        "org.gnome.system.proxy",
+                        "ignore-hosts",
+                        &gnome_ignore_hosts(bypass),
+                    )?;
+                }
                 set("org.gnome.system.proxy", "mode", "'manual'")?;
             }
             SystemProxyTarget::Pac { url } => {
@@ -641,6 +739,15 @@ mod linux {
                 set("org.gnome.system.proxy", "mode", "'auto'")?;
             }
         }
+        let want = match target {
+            SystemProxyTarget::Manual { .. } => "manual",
+            SystemProxyTarget::Pac { .. } => "auto",
+        };
+        let mode = get("org.gnome.system.proxy", "mode")?;
+        ensure!(
+            mode == want,
+            "写入后读回的 GNOME 代理模式是 {mode}，不是 {want}，设置没有生效"
+        );
         Ok(())
     }
 
@@ -660,6 +767,15 @@ mod linux {
             &format!("'{}'", g.https_host),
         );
         let _ = set("org.gnome.system.proxy.https", "port", &g.https_port);
+        let _ = set(
+            "org.gnome.system.proxy.socks",
+            "host",
+            &format!("'{}'", g.socks_host),
+        );
+        let _ = set("org.gnome.system.proxy.socks", "port", &g.socks_port);
+        if !g.ignore_hosts.is_empty() {
+            let _ = set("org.gnome.system.proxy", "ignore-hosts", &g.ignore_hosts);
+        }
         let _ = set(
             "org.gnome.system.proxy",
             "autoconfig-url",
@@ -813,5 +929,30 @@ mod tests {
             let status = SystemProxyManager::read_status().unwrap();
             assert!(status.platform_note.contains("WinINet"));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gnome_ignore_hosts_converts_windows_bypass_list() {
+        let list = super::linux::gnome_ignore_hosts(DEFAULT_WINDOWS_BYPASS);
+        assert!(list.starts_with("['localhost', '127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/16'"));
+        assert!(list.contains("'172.25.0.0/16'"));
+        assert!(list.contains("'192.168.0.0/16'"));
+        assert!(list.ends_with("'::1']"));
+        assert!(!list.contains("<local>"));
+        assert_eq!(
+            super::linux::gnome_ignore_hosts("*.corp.example;'x"),
+            "['*.corp.example', 'x']"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gsettings_warnings_that_mean_nothing_was_saved_are_detected() {
+        let no_bus = "(process:1): dconf-WARNING **: failed to commit changes to dconf: Cannot autolaunch D-Bus without X11 $DISPLAY";
+        let memory = "GLib-GIO-Message: Using the 'memory' GSettings backend.  Your settings will not be saved or shared with other applications.";
+        assert!(super::linux::setting_not_saved(no_bus));
+        assert!(super::linux::setting_not_saved(memory));
+        assert!(!super::linux::setting_not_saved(""));
     }
 }

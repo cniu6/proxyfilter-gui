@@ -178,7 +178,7 @@ impl ProxyFilterApp {
             if !conn.open
                 || conn.tab != ConnTab::System
                 || conn.busy()
-                || !cfg!(windows)
+                || !cfg!(any(windows, target_os = "linux"))
                 || (!force && (conn.batch.is_some() || conn.read_error.is_some()))
             {
                 return;

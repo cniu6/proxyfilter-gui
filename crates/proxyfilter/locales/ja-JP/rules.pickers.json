@@ -33,7 +33,7 @@
   "reading_system": "システム接続を読み込み中…",
   "no_system_matches": "一致するシステム接続はありません。",
   "no_connection_matches": "一致する接続記録はありません。",
-  "windows_only": "システム接続の列挙は Windows のみ対応しています。",
+  "windows_only": "システム接続の列挙は Windows と Linux のみ対応しています。",
   "table_truncated": "システム接続テーブルが切り詰められたため、一覧が不完全な場合があります。",
   "read_failed": "システム接続を読み取れませんでした。アクセス権を確認して再試行してください。（{code}）",
   "add_from_processes": "プロセスから追加",
