@@ -352,6 +352,19 @@ mod imp {
         view.window()
     }
 
+    /// Bring the application to the foreground once at launch: a CLI-spawned
+    /// process opens its window unfocused (grey traffic lights, buried under
+    /// the active app) unless the application itself is activated.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub(crate) fn activate_app() {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSApplication;
+        if let Some(mtm) = MainThreadMarker::new() {
+            #[allow(deprecated)]
+            NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+        }
+    }
+
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -469,6 +482,11 @@ pub(crate) fn is_elevated() -> bool {
 
 pub(crate) fn trim_working_set() {
     imp::trim_working_set()
+}
+
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+pub(crate) fn activate_app() {
+    imp::activate_app()
 }
 
 #[cfg(feature = "desktop")]
