@@ -126,11 +126,36 @@ pub(crate) fn original_dst(fd: RawFd, v6: bool) -> io::Result<SocketAddr> {
             &mut len,
         )
     })?;
+    let dst = from_sockaddr(
+        (&storage as *const libc::sockaddr_storage).cast(),
+        len as usize,
+    )
+    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "original destination"))?;
+    // With conntrack loaded (Docker, other firewalls) the kernel answers even
+    // for a connection nobody redirected, naming this socket's own address.
+    // Relaying that would dial ourselves, so it counts as not redirected.
+    if Some(dst) == local_addr(fd) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "not redirected"));
+    }
+    Ok(dst)
+}
+
+fn local_addr(fd: RawFd) -> Option<SocketAddr> {
+    // SAFETY: as above; getsockname writes at most `len` bytes.
+    let mut storage: libc::sockaddr_storage = unsafe { zeroed() };
+    let mut len = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+    check(unsafe {
+        libc::getsockname(
+            fd,
+            (&mut storage as *mut libc::sockaddr_storage).cast(),
+            &mut len,
+        )
+    })
+    .ok()?;
     from_sockaddr(
         (&storage as *const libc::sockaddr_storage).cast(),
         len as usize,
     )
-    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "original destination"))
 }
 
 fn new_udp(family: libc::c_int) -> io::Result<OwnedFd> {

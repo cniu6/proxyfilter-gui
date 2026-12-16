@@ -1,7 +1,7 @@
 use super::bridge;
 use super::wire::{self, Endpoint, Header, KIND_TCP, KIND_UDP, TOKEN_LEN};
 use super::RELAY;
-use crate::transparent::tests::{ctx, echo_server};
+use crate::transparent::tests::{ctx, echo_server, echo_server_on};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use proxyfilter_core::RuleAction;
@@ -72,7 +72,13 @@ async fn tcp_flow_is_relayed_and_attributed_to_the_extension_pid() {
 async fn host_name_destinations_are_resolved() {
     let ctx = ctx(RuleAction::Direct);
     let (bridge, _stop) = bridge_for(ctx).await;
-    let echo = echo_server().await;
+    // Listen where "localhost" resolves first here: ::1 on some hosts.
+    let first = tokio::net::lookup_host(("localhost", 0))
+        .await
+        .unwrap()
+        .next()
+        .unwrap();
+    let echo = echo_server_on(first).await;
     let mut flow = open_flow(
         bridge,
         TOKEN,
