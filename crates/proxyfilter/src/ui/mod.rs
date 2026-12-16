@@ -19,6 +19,7 @@ pub(crate) mod startup_error;
 mod theme_tokens;
 mod tokens;
 mod typography;
+mod updates;
 mod views;
 mod welcome;
 mod widgets;
@@ -212,6 +213,9 @@ pub struct ProxyFilterApp {
     ripple_epoch: u64,
     ripple: Option<Ripple>,
     onboarded: bool,
+    overlay_focus: FocusHandle,
+    overlay_return: Option<FocusHandle>,
+    overlay_open: bool,
     trim_memory: bool,
     /// Last read of the sign-in entry and Windows service; refreshed when Settings opens.
     autostart: bool,
@@ -227,6 +231,8 @@ pub struct ProxyFilterApp {
     pending_crash_scan: bool,
     settings_tab: SettingsTab,
     about_notice: Option<views::settings::AboutNotice>,
+    updates: updates::Updates,
+    update_proxy: Field,
     mem_log_search: Field,
     _mem_log_search_sub: Subscription,
     mem_log_category: Option<MemLogCategory>,
@@ -424,6 +430,9 @@ impl ProxyFilterApp {
             ripple_epoch: 0,
             ripple: None,
             onboarded: ui_prefs.onboarded,
+            overlay_focus: cx.focus_handle().tab_stop(false),
+            overlay_return: None,
+            overlay_open: false,
             trim_memory: ui_prefs.trim_memory,
             autostart: crate::system::autostart_enabled(),
             service_state: crate::service::query_status(),
@@ -438,6 +447,8 @@ impl ProxyFilterApp {
             pending_crash_scan: false,
             settings_tab: SettingsTab::default(),
             about_notice: None,
+            updates: updates::Updates::default(),
+            update_proxy: Field::new("", crate::i18n::update::proxy_placeholder, window, cx),
             mem_log_search,
             _mem_log_search_sub,
             mem_log_category: None,
@@ -626,6 +637,7 @@ impl ProxyFilterApp {
             modal.refresh_language(window, cx);
         }
         self.listener.refresh(window, cx);
+        self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);
         self.conn_search.refresh(window, cx);

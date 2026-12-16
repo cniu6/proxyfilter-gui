@@ -98,7 +98,7 @@
   "port_badge": "会开本地端口",
   "os_other": "当前系统",
   "tun_use": "Windows、Linux、macOS 上的首选。需要管理员权限（Linux 和 macOS 上需要 root）。Windows 上还需要 wintun.dll，它带有签名，开着安全启动和内存完整性也能用。只有在游戏反作弊或公司策略不允许虚拟网卡时，才需要换别的模式。",
-  "divert_use": "仅限 Windows。需要管理员权限，并且 WinDivert 文件要放在 ProxyFilter 旁边。适合虚拟网卡和 VPN 客户端冲突的情况。有些反作弊软件在 WinDivert 加载时会拒绝运行。",
+  "divert_use": "仅限 Windows，需要管理员权限。内嵌版按需释放 WinDivert，其他版本需将配套的 DLL 和 SYS 放在同一目录。适合虚拟网卡和 VPN 客户端冲突的情况。有些反作弊软件在 WinDivert 加载时会拒绝运行。",
   "firewall_use": "仅限 Windows。需要管理员权限，但不需要额外驱动。用来拦截应用或堵泄漏，不能用来走代理。",
   "nic_use": "适合有多条网络（如 Wi-Fi 加有线或手机热点）的场景。无需开代理端口：按网段规则直接通过临时系统路由出站，按应用规则自动协同 TUN/WinDivert 或在其他模式下同样生效。需要管理员权限。",
   "mixed_use": "免管理员权限。适合给浏览器等应用手动配置代理，或配合上方「系统代理」开关一键接管系统 HTTP / HTTPS 流量。",

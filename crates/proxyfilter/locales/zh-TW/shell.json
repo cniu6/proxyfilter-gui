@@ -14,6 +14,8 @@
   "theme_light": "淺色主題",
   "theme_dark": "深色主題",
   "current_page": "當前頁面：{name}",
+  "segment_selected": "{name}，已選中",
+  "segment_unselected": "{name}，未選中",
   "listener_tip": "查看監聽設定：{address}",
   "available": "已實裝可用",
   "experimental": "實驗階段",
@@ -41,5 +43,11 @@
   "statusbar_mem": "記憶體 {size}",
   "statusbar_eval": "比對 {time}",
   "statusbar_refresh": "每秒更新",
-  "engine_tip": "查看引擎設定"
+  "engine_tip": "查看引擎設定",
+  "open_language_settings": "開啟語言設定",
+  "open_about": "開啟關於頁面（版本 {version}）",
+  "caption_minimize": "最小化視窗",
+  "caption_maximize": "最大化或還原視窗",
+  "caption_close": "關閉視窗",
+  "navigation": "主導覽"
 }

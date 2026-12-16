@@ -191,6 +191,14 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
 
         let pill = h_flex()
             .id(("toast-pill", id))
+            .role(
+                if matches!(item.kind, ToastKind::Error | ToastKind::Warning) {
+                    Role::Alert
+                } else {
+                    Role::Status
+                },
+            )
+            .aria_label(item.text.clone())
             .occlude()
             .relative()
             .overflow_hidden()

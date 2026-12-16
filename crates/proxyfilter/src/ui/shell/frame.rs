@@ -131,16 +131,29 @@ fn caption_action_impl(
     area: WindowControlArea,
     app: Option<Entity<ProxyFilterApp>>,
 ) -> Stateful<Div> {
-    let button = button.window_control_area(area);
-    if !cfg!(target_os = "linux") {
-        return button;
-    }
+    let label = match area {
+        WindowControlArea::Min => crate::i18n::shell::caption_minimize(),
+        WindowControlArea::Max => crate::i18n::shell::caption_maximize(),
+        WindowControlArea::Close => crate::i18n::shell::caption_close(),
+        WindowControlArea::Drag => return button.window_control_area(area),
+    };
     button
+        .window_control_area(area)
+        .tab_index(0)
+        .role(Role::Button)
+        .aria_label(label)
+        .focus_visible(|s| s.border_2())
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            if !cfg!(target_os = "linux") {
+                return;
+            }
             window.prevent_default();
             cx.stop_propagation();
         })
-        .on_click(move |_, window, cx| {
+        .on_click(move |event, window, cx| {
+            if !cfg!(target_os = "linux") && !event.is_keyboard() {
+                return;
+            }
             cx.stop_propagation();
             match area {
                 WindowControlArea::Min => window.minimize_window(),

@@ -17,6 +17,7 @@ use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
+use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::{
     h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
 };
@@ -119,6 +120,7 @@ impl Render for ProxyFilterApp {
         self.wide = window.viewport_size().width >= tokens::WIDE_FROM;
         self.track_window_geometry(window);
         self.tick_toasts(window, cx);
+        self.check_on_about(window, cx);
         let inset = if self.compact {
             tokens::COMPACT_INSET
         } else {
@@ -212,16 +214,47 @@ impl Render for ProxyFilterApp {
                     .child(pane),
             )
             .child(self.statusbar(cx));
-        // Keep `welcome` at a stable child slot before the transient overlays
-        // so toggling theme inside Welcome never resets its enter transition.
+        // Only the top dialog owns the tab cycle. Restore the original opener when
+        // the last layer closes, including keyboard navigation from first launch.
+        let confirm = views::confirm_modal::render(self, cx);
+        let profile = views::profiles::modal::render(self, cx);
+        let open = !self.onboarded || confirm.is_some() || profile.is_some();
+        if open && !self.overlay_open {
+            self.overlay_return = window.focused(cx);
+            self.overlay_focus.focus(window, cx);
+        } else if !open && self.overlay_open {
+            if let Some(handle) = self.overlay_return.take() {
+                handle.focus(window, cx);
+            } else {
+                window.blur(cx);
+            }
+        }
+        self.overlay_open = open;
         if !self.onboarded {
-            root = root.child(self.welcome(cx));
+            let welcome = self.welcome(cx);
+            root = root.child(
+                welcome
+                    .track_focus(&self.overlay_focus)
+                    .focus_trap("welcome-trap", &self.overlay_focus),
+            );
         }
-        if let Some(modal) = views::profiles::modal::render(self, cx) {
-            root = root.child(modal);
+        if let Some(modal) = profile {
+            root = if confirm.is_some() {
+                root.child(modal)
+            } else {
+                root.child(
+                    modal
+                        .track_focus(&self.overlay_focus)
+                        .focus_trap("profile-trap", &self.overlay_focus),
+                )
+            };
         }
-        if let Some(modal) = views::confirm_modal::render(self, cx) {
-            root = root.child(modal);
+        if let Some(modal) = confirm {
+            root = root.child(
+                modal
+                    .track_focus(&self.overlay_focus)
+                    .focus_trap("confirm-trap", &self.overlay_focus),
+            );
         }
         if let Some(toasts) = toast::layer(self, cx) {
             root = root.child(toasts);

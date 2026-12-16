@@ -24,12 +24,13 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfilter/locales/) | 分命名空间外部化 JSON 语言包（每语种 20 个 `.json` 文件）；英文为全量兜底基准 |
+| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfilter/locales/) | 按功能划分 JSON 语言包，包含更新检查和无障碍标签。英文为全量兜底基准 |
 | [i18n/mod.rs](../crates/proxyfilter/src/i18n/mod.rs) | 懒加载 `OnceLock` 多语种 JSON 目录、BCP-47 标签匹配、安全占位符渲染与逐键 `en` 保底 |
 | [i18n/external.rs](../crates/proxyfilter/src/i18n/external.rs) | 运行时扫描 `<exe_dir>/locales` 与 `<data_dir>/locales`；支持目录型或单文件扩展包及 `_meta.name`/`meta.name`，限 256 KiB 且拒绝符号链接 |
 | [i18n/](../crates/proxyfilter/src/i18n/) 各模块 | 按功能定义精简 `catalog!` 键与具名占位符列表，由编译/单测校验键完整度 |
 | [problem/validation.rs](../crates/proxyfilter/src/problem/validation.rs) | 每个结构化错误对应一个说明和稳定事件码 |
 | [core/notices.rs](../crates/proxyfilter/src/core/notices.rs) | 运行期提示（保存、回滚、日志、监听）的事件码 |
+| [更新错误](../crates/proxyfilter/src/core/update.rs) | 更新检查、代理、下载与安装只保存 `PF5401` 到 `PF5408` 事件码。文案和进度按当前语言渲染，见[处理方法](UPDATES_AND_ACCESSIBILITY.md#验证与错误码) |
 
 规则：
 

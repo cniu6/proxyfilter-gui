@@ -673,6 +673,15 @@ fn proc_row(
 
     h_flex()
         .id(("proc-snap-row", index))
+        .tab_index(0)
+        .role(Role::CheckBox)
+        .aria_label(item.name.clone())
+        .aria_toggled(if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .focus_visible(|s| s.border_1().border_color(theme.primary))
         .w_full()
         .h(px(28.))
         .items_center()
@@ -688,20 +697,17 @@ fn proc_row(
             row.hover(|s| s.bg(theme.muted.opacity(0.55)))
         })
         .when(selected, |row| row.bg(theme.primary.opacity(0.12)))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                let keys = this
-                    .proc_modal
-                    .as_ref()
-                    .map(|m| m.visible_keys(cx))
-                    .unwrap_or_default();
-                if let Some(m) = &mut this.proc_modal {
-                    m.apply_row_click(&click_key, event.modifiers.shift, &keys);
-                }
-                cx.notify();
-            }),
-        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            let keys = this
+                .proc_modal
+                .as_ref()
+                .map(|m| m.visible_keys(cx))
+                .unwrap_or_default();
+            if let Some(m) = &mut this.proc_modal {
+                m.apply_row_click(&click_key, event.modifiers().shift, &keys);
+            }
+            cx.notify();
+        }))
         .child(
             div()
                 .w(px(18.))

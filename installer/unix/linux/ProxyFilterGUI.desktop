@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=ProxyFilterGUI
+GenericName=Proxy rule manager
+GenericName[zh_CN]=代理规则管理器
+Comment=Route each application by rules and inspect why a connection took its path
+Comment[zh_CN]=按规则为应用分流并查看连接选择该路径的原因
+Exec=/opt/proxyfiltergui/proxyfilter
+Icon=proxyfiltergui
+Terminal=false
+Categories=Network;System;
+StartupNotify=true

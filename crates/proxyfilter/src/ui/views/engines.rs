@@ -68,7 +68,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         ))
         .child(priv_badge);
     if cfg!(windows) {
-        let wintun = if env.wintun_dll.is_some() {
+        let wintun = if env.has_wintun() {
             semantic_badge(tr::host_driver_ready("wintun.dll"), theme.success, cx)
         } else {
             semantic_badge(
@@ -77,7 +77,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 cx,
             )
         };
-        let divert = if env.windivert_dll.is_some() && env.windivert_sys.is_some() {
+        let divert = if env.has_windivert() {
             semantic_badge(tr::host_driver_ready("WinDivert"), theme.success, cx)
         } else {
             semantic_badge(
@@ -89,10 +89,8 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         badges = badges.child(wintun).child(divert);
     }
 
-    let missing_drivers = cfg!(windows)
-        && (env.wintun_dll.is_none()
-            || (env.arch != "aarch64"
-                && (env.windivert_dll.is_none() || env.windivert_sys.is_none())));
+    let missing_drivers =
+        cfg!(windows) && (!env.has_wintun() || (env.arch != "aarch64" && !env.has_windivert()));
     let mut actions = h_flex().items_center().gap_1p5().flex_wrap();
     if cfg!(windows) && !env.is_elevated {
         actions = actions.child(

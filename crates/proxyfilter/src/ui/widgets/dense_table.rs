@@ -151,8 +151,13 @@ pub(crate) fn sort_label(
 ) -> AnyElement {
     let theme = cx.theme();
     let hover = theme.foreground;
+    let text = text.into();
     h_flex()
         .id(id.into())
+        .tab_index(0)
+        .role(Role::Button)
+        .aria_label(text.clone())
+        .focus_visible(|s| s.border_1().border_color(theme.primary))
         .min_w_0()
         .items_center()
         .gap_1()
@@ -160,7 +165,7 @@ pub(crate) fn sort_label(
         .when(active, |d| d.text_color(theme.foreground).font_medium())
         .hover(move |s| s.text_color(hover))
         .on_click(on_click)
-        .child(div().min_w_0().truncate().child(text.into()))
+        .child(div().min_w_0().truncate().child(text))
         .when(active, |d| {
             d.child(
                 Icon::new(if desc {

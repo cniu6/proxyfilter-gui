@@ -194,6 +194,13 @@ fn row_el(
         !row.enabled,
         cx,
     )
+    .role(Role::Group)
+    .aria_label(format!(
+        "{} · {} · {}",
+        row.position, row.name, row.action.label
+    ))
+    .aria_description(tr::count_times(row.hit_count))
+    .aria_selected(selected)
     .cursor_pointer()
     .when(is_default && !selected && !hit, |r| r.bg(default_tint))
     .when(hit && !selected, |r| r.bg(success.opacity(0.12)))

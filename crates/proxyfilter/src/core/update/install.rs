@@ -1,0 +1,175 @@
+//! Hand installed builds to the platform installer. Only portable builds replace a binary.
+use super::{Download, Fault, Kind, Target};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    io::{self, Read},
+    path::Path,
+    process::Command,
+};
+
+pub(super) fn target() -> Result<Target, Fault> {
+    let exe = env::current_exe().map_err(|_| Fault::Storage)?;
+    let installed = installed_path(&exe);
+    Ok(Target {
+        os: env::consts::OS,
+        arch: env::consts::ARCH,
+        kind: if installed {
+            Kind::Installer
+        } else {
+            Kind::Portable
+        },
+    })
+}
+
+fn installed_path(exe: &Path) -> bool {
+    if cfg!(windows) {
+        return exe.ends_with("proxyfilter.exe") && exe.with_file_name("Uninstall.exe").is_file();
+    }
+    if cfg!(target_os = "macos") {
+        return exe.ends_with("Contents/MacOS/proxyfilter");
+    }
+    exe == Path::new("/opt/proxyfiltergui/proxyfilter")
+}
+
+impl Download {
+    /// Re-read the staged file after the user confirms. A stale result from the
+    /// download worker cannot vouch for bytes that changed during the prompt.
+    pub(super) fn verify(&self) -> Result<(), Fault> {
+        verify(&self.path(), &self.asset)
+    }
+
+    pub(super) fn install(self) -> Result<(), Fault> {
+        if proxyfilter_engine::probe_host(None).is_elevated {
+            return Err(Fault::Elevated);
+        }
+        if target()?.kind != self.asset.kind {
+            return Err(Fault::Install);
+        }
+        self.verify()?;
+        match self.asset.kind {
+            Kind::Portable => self.replace(&env::current_exe().map_err(|_| Fault::Storage)?),
+            Kind::Installer => {
+                let path = self.path();
+                #[cfg(windows)]
+                let mut command = {
+                    let mut cmd = Command::new(&path);
+                    cmd.arg(format!("/WAITPID={}", std::process::id()));
+                    cmd
+                };
+                #[cfg(not(windows))]
+                let mut command = {
+                    let mut cmd = Command::new(if cfg!(target_os = "macos") {
+                        "/usr/bin/open"
+                    } else {
+                        "/usr/bin/xdg-open"
+                    });
+                    cmd.arg(&path);
+                    cmd
+                };
+                let child = command
+                    .current_dir(self.dir.path())
+                    .spawn()
+                    .map_err(|_| Fault::Install)?;
+                #[cfg(windows)]
+                drop(child);
+                // A Unix file opener may start successfully and then report no
+                // application association. Preserve the running session on failure.
+                #[cfg(not(windows))]
+                {
+                    let mut child = child;
+                    let start = std::time::Instant::now();
+                    loop {
+                        if let Some(status) = child.try_wait().map_err(|_| Fault::Install)? {
+                            if !status.success() {
+                                return Err(Fault::Install);
+                            }
+                            break;
+                        }
+                        if start.elapsed() >= std::time::Duration::from_secs(2) {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
+                // The system installer can outlive this process and still need the file.
+                let _ = self.dir.keep();
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn replace(&self, exe: &Path) -> Result<(), Fault> {
+        let parent = exe.parent().ok_or(Fault::Storage)?;
+        if !fs::symlink_metadata(exe).is_ok_and(|m| m.is_file()) {
+            return Err(Fault::Storage);
+        }
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".proxyfilter-backup-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let stage = builder.tempdir_in(parent).map_err(|_| Fault::Storage)?;
+        let original_name = exe.file_name().ok_or(Fault::Storage)?;
+        let previous = stage.path().join(original_name);
+        let new = stage
+            .path()
+            .join(if original_name.eq_ignore_ascii_case("candidate") {
+                "incoming"
+            } else {
+                "candidate"
+            });
+        let mut input = fs::File::open(self.path())
+            .map_err(|_| Fault::Storage)?
+            .take(self.asset.size + 1);
+        let mut output = fs::File::create_new(&new).map_err(|_| Fault::Storage)?;
+        io::copy(&mut input, &mut output)
+            .and_then(|_| output.sync_all())
+            .map_err(|_| Fault::Storage)?;
+        drop(output);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(exe)
+                .map_err(|_| Fault::Storage)?
+                .permissions()
+                .mode()
+                & 0o777;
+            fs::set_permissions(&new, fs::Permissions::from_mode(mode))
+                .map_err(|_| Fault::Storage)?;
+        }
+        verify(&new, &self.asset)?;
+        // Commit only after a same-volume copy was checked. Never allow the
+        // temporary-directory destructor to remove the only surviving original.
+        #[cfg(windows)]
+        fs::rename(exe, &previous).map_err(|_| Fault::Storage)?;
+        #[cfg(not(windows))]
+        fs::hard_link(exe, &previous).map_err(|_| Fault::Storage)?;
+        if fs::rename(&new, exe).is_err() {
+            #[cfg(windows)]
+            if fs::rename(&previous, exe).is_err() {
+                let _ = stage.keep();
+            }
+            return Err(Fault::Storage);
+        }
+        let _ = stage.keep();
+        Ok(())
+    }
+}
+
+fn verify(path: &Path, asset: &super::Asset) -> Result<(), Fault> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| Fault::Storage)?;
+    if !metadata.is_file() || metadata.len() != asset.size {
+        return Err(Fault::InvalidAsset);
+    }
+    let file = fs::File::open(path).map_err(|_| Fault::Storage)?;
+    let mut hash = Sha256::new();
+    let size = io::copy(&mut file.take(asset.size + 1), &mut hash).map_err(|_| Fault::Storage)?;
+    if size == asset.size && format!("{:x}", hash.finalize()) == asset.digest {
+        Ok(())
+    } else {
+        Err(Fault::InvalidAsset)
+    }
+}

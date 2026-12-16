@@ -1,0 +1,247 @@
+//! Window-local update state. Closing a prompt never authorizes a later action.
+mod dialog;
+mod view;
+pub(super) use view::panel;
+
+use super::{NavTab, ProxyFilterApp, SettingsTab};
+use crate::core::update::{Check, Download, Fault, Kind, Release};
+use gpui_kit::*;
+use std::{
+    sync::{atomic::AtomicU64, Arc},
+    time::Duration,
+};
+use tokio::task::AbortHandle;
+
+#[derive(Default)]
+enum Phase {
+    #[default]
+    Idle,
+    Checking,
+    Unpublished,
+    Current(String),
+    Available,
+    Downloading(Arc<AtomicU64>),
+    Ready(Download),
+    Installing,
+    Replaced,
+    Failed(Fault),
+}
+
+#[derive(Default)]
+pub(super) struct Updates {
+    phase: Phase,
+    release: Option<Release>,
+    proxy_visible: bool,
+    request: u64,
+    cancel: Option<AbortHandle>,
+}
+
+impl Updates {
+    fn cancel_download(&mut self) {
+        if let Some(job) = self.cancel.take() {
+            self.request = self.request.wrapping_add(1);
+            job.abort();
+            self.phase = Phase::Available;
+        }
+    }
+
+    fn can_check(&self) -> bool {
+        !matches!(
+            self.phase,
+            Phase::Checking | Phase::Installing | Phase::Downloading(_) | Phase::Replaced
+        )
+    }
+}
+
+impl Drop for Updates {
+    fn drop(&mut self) {
+        self.cancel_download();
+    }
+}
+
+impl ProxyFilterApp {
+    fn viewing_updates(&self) -> bool {
+        self.active_tab == NavTab::Settings
+            && self.settings_tab == SettingsTab::About
+            && self.onboarded
+            && !self.hidden_in_tray
+            && !self.exiting
+            && self.busy().is_none()
+            && self.confirm.is_none()
+            && self.profile_modal.is_none()
+            && self.proc_modal.is_none()
+    }
+
+    /// The first visible visit checks once. No startup, timer or headless network probes.
+    pub(super) fn check_on_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.updates.phase, Phase::Idle) && self.viewing_updates() {
+            self.check_updates(window, cx);
+        }
+    }
+
+    fn update_failed(&mut self, fault: Fault) {
+        self.core.journal().record(fault.code());
+        self.updates.phase = Phase::Failed(fault);
+        if matches!(fault, Fault::Network | Fault::Proxy) {
+            self.updates.proxy_visible = true;
+        }
+    }
+
+    fn update_proxy_url(&self, cx: &App) -> String {
+        if self.updates.proxy_visible {
+            self.update_proxy.text(cx)
+        } else {
+            String::new()
+        }
+    }
+
+    fn check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.viewing_updates() || !self.updates.can_check() {
+            return;
+        }
+        self.updates.request = self.updates.request.wrapping_add(1);
+        self.updates.phase = Phase::Checking;
+        self.updates.release = None;
+        let task = self.core.check_release(self.update_proxy_url(cx));
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await.unwrap_or(Err(Fault::Network));
+            let _ = weak.update_in(cx, |app, window, cx| {
+                if app.exiting {
+                    return;
+                }
+                match result {
+                    Ok(Check::Unpublished) => app.updates.phase = Phase::Unpublished,
+                    Ok(Check::Current(version)) => app.updates.phase = Phase::Current(version),
+                    Ok(Check::Available(release)) => {
+                        app.updates.release = Some(release);
+                        app.updates.phase = Phase::Available;
+                        app.review_update(window, cx);
+                    }
+                    Err(fault) => app.update_failed(fault),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn download_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.viewing_updates() || !matches!(self.updates.phase, Phase::Available) {
+            return;
+        }
+        let Some(asset) = self.updates.release.as_ref().and_then(|r| r.asset.clone()) else {
+            return;
+        };
+        let count = Arc::new(AtomicU64::new(0));
+        let task = self
+            .core
+            .download_release(self.update_proxy_url(cx), asset, count.clone());
+        self.updates.phase = Phase::Downloading(count);
+        self.updates.cancel = Some(task.abort_handle());
+        let request = self.updates.request;
+        cx.spawn_in(window, async move |weak, cx| {
+            while !task.is_finished() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let active = weak.update(cx, |app, cx| {
+                    if request != app.updates.request || app.exiting {
+                        return false;
+                    }
+                    if app.viewing_updates() {
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(active, Ok(true)) {
+                    task.abort();
+                    return;
+                }
+            }
+            let result = task.await.unwrap_or(Err(Fault::Network));
+            let _ = weak.update_in(cx, |app, window, cx| {
+                if request != app.updates.request || app.exiting {
+                    return;
+                }
+                app.updates.cancel = None;
+                match result {
+                    Ok(download) => {
+                        app.updates.phase = Phase::Ready(download);
+                        app.review_update(window, cx);
+                    }
+                    Err(fault) => app.update_failed(fault),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn install_blocked(&self, cx: &App) -> bool {
+        self.busy().is_some()
+            || self.service_pending
+            || self.drivers_downloading
+            || self.rule.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.node.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.group.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.listener.text(cx) != self.core.config.read().mixed_listen_addr
+    }
+
+    fn apply_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.viewing_updates()
+            || self.install_blocked(cx)
+            || !matches!(self.updates.phase, Phase::Ready(_))
+        {
+            return;
+        }
+        let Some(kind) = self
+            .updates
+            .release
+            .as_ref()
+            .and_then(|r| r.asset.as_ref())
+            .map(|a| a.kind)
+        else {
+            return;
+        };
+        let Phase::Ready(download) = std::mem::replace(&mut self.updates.phase, Phase::Installing)
+        else {
+            return;
+        };
+        let task = self.core.install_release(download);
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await.unwrap_or(Err(Fault::Install));
+            let _ = weak.update_in(cx, |app, window, cx| {
+                match result {
+                    Ok(()) if kind == Kind::Installer => app.exit_application(window, cx),
+                    Ok(()) => app.updates.phase = Phase::Replaced,
+                    Err(fault) => app.update_failed(fault),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancellation_invalidates_late_delivery_and_keeps_the_offer() {
+        let job = tokio::spawn(std::future::pending::<()>());
+        let mut state = Updates::default();
+        state.phase = Phase::Downloading(Arc::default());
+        state.cancel = Some(job.abort_handle());
+        assert!(!state.can_check());
+        let previous = state.request;
+        state.cancel_download();
+        assert_ne!(state.request, previous);
+        assert!(matches!(state.phase, Phase::Available));
+        assert!(state.can_check());
+        assert!(job.await.unwrap_err().is_cancelled());
+    }
+}

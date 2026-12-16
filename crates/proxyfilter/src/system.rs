@@ -889,7 +889,9 @@ pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
 pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     let opener = "explorer";
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(not(any(windows, target_os = "macos")))]
     let opener = "xdg-open";
     std::process::Command::new(opener)
         .arg(path)
@@ -924,7 +926,9 @@ pub(crate) fn open_url(url: &str) -> io::Result<()> {
         validate_https_url(url).map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
     #[cfg(windows)]
     let opener = "explorer";
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(not(any(windows, target_os = "macos")))]
     let opener = "xdg-open";
     std::process::Command::new(opener)
         .arg(safe)

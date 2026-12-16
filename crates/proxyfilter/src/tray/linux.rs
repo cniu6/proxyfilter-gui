@@ -262,15 +262,18 @@ impl TrayHandle {
         if let Ok(mut slot) = self.labels.lock() {
             *slot = labels;
         }
-        if let Some(service) = &self.service {
-            let _ = service.update(|_| {});
-        }
+        self.repaint();
     }
 
     pub(crate) fn update_status(&self, next: TrayStatus) {
         if let Ok(mut status) = self.status.lock() {
             *status = next;
         }
+        self.repaint();
+    }
+
+    /// Refresh the published icon after a desktop appearance change.
+    pub(crate) fn repaint(&self) {
         if let Some(service) = &self.service {
             let _ = service.update(|_| {});
         }

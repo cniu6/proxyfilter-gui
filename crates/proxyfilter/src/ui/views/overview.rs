@@ -50,6 +50,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
 }
 
 struct VitalSpec {
+    id: &'static str,
     title: &'static str,
     value: String,
     sub: String,
@@ -130,6 +131,7 @@ fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
 
     let specs = [
         VitalSpec {
+            id: "overview-download",
             title: tr::download(),
             value: rate(snap.current_down_bps),
             sub: tr::total_down(format_bytes(snap.total_down_bytes)),
@@ -138,6 +140,7 @@ fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
             series: down_series,
         },
         VitalSpec {
+            id: "overview-upload",
             title: tr::upload(),
             value: rate(snap.current_up_bps),
             sub: tr::total_up(format_bytes(snap.total_up_bytes)),
@@ -146,6 +149,7 @@ fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
             series: up_series,
         },
         VitalSpec {
+            id: "overview-active",
             title: tr::active(),
             value: snap.active_connections.to_string(),
             sub: tr::active_tcp_udp(
@@ -162,6 +166,7 @@ fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
             series: active_series,
         },
         VitalSpec {
+            id: "overview-share",
             title: eval_title,
             value: eval_value,
             sub: eval_sub,
@@ -175,7 +180,7 @@ fn vitals(snap: &TelemetrySnapshot, compact: bool, cx: &App) -> Div {
         },
     ];
 
-    let [c0, c1, c2, c3] = specs.map(|s| vital_card(s, compact, cx));
+    let [c0, c1, c2, c3] = specs.map(|spec| vital_card(spec, compact, cx));
     if compact {
         v_flex()
             .gap_2p5()
@@ -220,6 +225,10 @@ fn vital_card(spec: VitalSpec, compact: bool, cx: &App) -> Div {
         )
         .child(
             v_flex()
+                .id(spec.id)
+                .role(Role::Label)
+                // AccessKit exposes static text through Value, including the UIA name.
+                .aria_value(format!("{} · {} · {}", spec.title, spec.value, spec.sub))
                 .px_3()
                 .pt_2p5()
                 .pb_1()

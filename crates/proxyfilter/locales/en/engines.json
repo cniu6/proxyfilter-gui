@@ -98,7 +98,7 @@
   "port_badge": "Opens a local port",
   "os_other": "this system",
   "tun_use": "Best choice on Windows, Linux and macOS. Needs administrator rights (root on Linux and macOS). On Windows it also needs wintun.dll, which is signed and works with Secure Boot and memory integrity. Pick another mode only if a game's anti-cheat or a company policy refuses virtual adapters.",
-  "divert_use": "Windows only. Needs administrator rights and the WinDivert files next to ProxyFilter. Good when a virtual adapter clashes with a VPN client. Some anti-cheat software refuses to run while WinDivert is loaded.",
+  "divert_use": "Windows only. Requires administrator rights. Bundled builds extract WinDivert on demand. Other builds need the matching DLL and SYS together. Good when a virtual adapter clashes with a VPN client. Some anti-cheat software refuses to run while WinDivert is loaded.",
   "firewall_use": "Windows only. Needs administrator rights but no extra driver. Use it to block apps or close leaks, not to proxy them.",
   "nic_use": "Great for multi-homed setups such as Wi-Fi plus Ethernet or a hotspot. Opens no local port: pins CIDR rules via temporary OS routes and uses TUN or WinDivert for per-app NIC binding. Needs administrator rights.",
   "mixed_use": "No administrator rights needed. Use it for apps with their own proxy setting, or flip the System Proxy toggle above for one-click OS HTTP and HTTPS routing.",

@@ -63,6 +63,9 @@ impl ProxyFilterApp {
                     .child(div().size(px(6.)).rounded_full().bg(dot_color))
                     .child(
                         div()
+                            .id("statusbar-engine-status")
+                            .role(Role::Status)
+                            .aria_label(status_text)
                             .font_medium()
                             .text_color(theme.foreground)
                             .child(status_text),
@@ -104,13 +107,18 @@ impl ProxyFilterApp {
             .child(
                 div()
                     .id("statusbar-lang")
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .focus_visible(|s| s.border_1().border_color(theme.primary))
                     .px_1p5()
                     .py_0p5()
                     .rounded(px(4.))
                     .cursor_pointer()
+                    .aria_label(tr::open_language_settings())
                     .text_color(theme.muted_foreground)
                     .hover(move |s| s.bg(theme.secondary_hover).text_color(theme.foreground))
                     .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings_tab = super::super::SettingsTab::General;
                         this.navigate(NavTab::Settings);
                         cx.notify();
                     }))
@@ -127,10 +135,14 @@ impl ProxyFilterApp {
             .child(
                 div()
                     .id("statusbar-version")
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .focus_visible(|s| s.border_1().border_color(theme.primary))
                     .px_1p5()
                     .py_0p5()
                     .rounded(px(4.))
                     .cursor_pointer()
+                    .aria_label(tr::open_about(env!("CARGO_PKG_VERSION")))
                     .text_color(theme.muted_foreground)
                     .hover(move |s| s.bg(theme.secondary_hover).text_color(theme.foreground))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -153,5 +165,24 @@ impl ProxyFilterApp {
             .text_size(tokens::CAPTION)
             .child(left)
             .child(right)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn statusbar_links_have_localized_names_in_every_language() {
+        use crate::i18n::{shell as tr, with_locale, Locale};
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                let lang = tr::open_language_settings();
+                let about = tr::open_about("0.1.0");
+                assert!(!lang.is_empty());
+                assert!(
+                    about.contains("0.1.0"),
+                    "version must stay verbatim: {about}"
+                );
+            });
+        }
     }
 }
