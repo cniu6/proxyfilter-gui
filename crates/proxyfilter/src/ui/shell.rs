@@ -13,12 +13,13 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
+use super::components::hint;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::{common, shell as tr};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::component::{
-    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
+    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -87,8 +88,9 @@ impl ProxyFilterApp {
         }
     }
 
-    /// Translucent notice strip; the page title and routing note live in the
-    /// sidebar header now, so without diagnostics this collapses to nothing.
+    /// Translucent notice strip; the page title lives in the top band aligned
+    /// with the sidebar brand row, so without diagnostics this collapses to
+    /// nothing. Transient feedback renders as floating top-center toasts.
     fn page_header(&self, inset: Pixels, cx: &Context<Self>) -> Div {
         let diagnostic = self.core.diagnostic();
         let has_notice = diagnostic.is_some();

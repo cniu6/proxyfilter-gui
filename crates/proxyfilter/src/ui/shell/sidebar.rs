@@ -65,18 +65,6 @@ impl ProxyFilterApp {
         };
         let theme = cx.theme();
 
-        // Page identity moves into the sidebar: the content pane starts
-        // directly with its cards, so the heading and routing note sit here.
-        let (action, scope) = {
-            let cfg = self.core.config.read();
-            let scope = if crate::ui::opens_port(cfg.active_engine) {
-                tr::scope()
-            } else {
-                tr::scope_system()
-            };
-            (super::action_label(&cfg.default_action), scope)
-        };
-
         let groups = GROUPS.iter().map(|&(name, tabs)| {
             v_flex()
                 .flex_shrink_0()
@@ -91,7 +79,8 @@ impl ProxyFilterApp {
             .w(width)
             .h_full()
             .flex_shrink_0()
-            .py_2()
+            .pt_3()
+            .pb_2()
             .gap_2()
             .on_prepaint(move |bounds, _, _| {
                 nav_bounds.borrow_mut().origin_y = bounds.top();
@@ -120,28 +109,6 @@ impl ProxyFilterApp {
                             .text_color(theme.foreground)
                             .truncate()
                             .child("ProxyFilterGUI"),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .flex_shrink_0()
-                    .px_2p5()
-                    .pb_1()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(tokens::PAGE_TITLE)
-                            .font_semibold()
-                            .text_color(theme.foreground)
-                            .truncate()
-                            .child(self.active_tab.label().0),
-                    )
-                    .child(
-                        div()
-                            .text_size(tokens::CAPTION)
-                            .text_color(theme.muted_foreground)
-                            .child(format!("{} · {}", scope, tr::fallback(action))),
                     ),
             )
             .child(
