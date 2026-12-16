@@ -376,7 +376,13 @@ mod imp {
 
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     pub(crate) fn show_hwnd(hwnd: isize) {
-        use objc2_app_kit::NSView;
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSView};
+        // makeKeyAndOrderFront cannot raise us above another active app; the
+        // application itself must be activated first.
+        if let Some(mtm) = MainThreadMarker::new() {
+            NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+        }
         // SAFETY: `hwnd` carries the live NSView obtained synchronously above.
         let view: &NSView = unsafe { &*(hwnd as *const NSView) };
         if let Some(window) = view.window() {
