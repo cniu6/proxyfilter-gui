@@ -1,5 +1,7 @@
-//! Frameless integrated Windows 11 glass titlebar (brand, live listener pill,
-//! always-on-top pin and native Win32 caption controls for Snap Layouts).
+//! Frameless integrated glass titlebar (brand, live listener pill, always-on-top
+//! pin and caption controls). Windows keeps native Win32 hit testing for Snap
+//! Layouts; Linux moves and zooms the window itself through [`frame`].
+use super::frame::{self, Captions};
 use super::{NavTab, ProxyFilterApp};
 use crate::format::format_bps;
 use crate::i18n::shell as tr;
@@ -98,7 +100,7 @@ impl ProxyFilterApp {
                     .child(div().text_color(mc.up).child(up))
             });
 
-        h_flex()
+        let row = h_flex()
             .id("window-titlebar")
             .w_full()
             .h(tokens::TITLEBAR_HEIGHT)
@@ -132,7 +134,8 @@ impl ProxyFilterApp {
                             .window_control_area(WindowControlArea::Drag),
                     ),
             )
-            .child(self.caption_controls(window, cx))
+            .child(self.caption_controls(window, cx));
+        frame::drag_row(row, cx)
     }
 
     fn caption_controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -148,7 +151,7 @@ impl ProxyFilterApp {
                 } else {
                     (hover_plain, active_plain, fg)
                 };
-                div()
+                let button = div()
                     .id(id)
                     .w(tokens::CAPTION_WIDTH)
                     .h_full()
@@ -158,9 +161,10 @@ impl ProxyFilterApp {
                     .text_color(fg)
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .active(move |s| s.bg(press_bg).text_color(hover_fg))
-                    .window_control_area(area)
-                    .child(Icon::new(icon).small())
+                    .child(Icon::new(icon).small());
+                frame::caption_action(button, area)
             };
+        let captions = Captions::for_window(window);
 
         let pinned = self.always_on_top;
         let pin_tip = if pinned {
@@ -202,24 +206,30 @@ impl ProxyFilterApp {
             h_flex()
                 .h(tokens::CAPTION_HEIGHT)
                 .when(!self.compact, |row| row.child(pin_btn))
-                .child(native_btn(
-                    "caption-min",
-                    WindowControlArea::Min,
-                    IconName::WindowMinimize,
-                    false,
-                ))
-                .child(native_btn(
-                    "caption-max",
-                    WindowControlArea::Max,
-                    max_icon,
-                    false,
-                ))
-                .child(native_btn(
-                    "caption-close",
-                    WindowControlArea::Close,
-                    IconName::WindowClose,
-                    true,
-                )),
+                .when(captions.min, |row| {
+                    row.child(native_btn(
+                        "caption-min",
+                        WindowControlArea::Min,
+                        IconName::WindowMinimize,
+                        false,
+                    ))
+                })
+                .when(captions.max, |row| {
+                    row.child(native_btn(
+                        "caption-max",
+                        WindowControlArea::Max,
+                        max_icon,
+                        false,
+                    ))
+                })
+                .when(captions.close, |row| {
+                    row.child(native_btn(
+                        "caption-close",
+                        WindowControlArea::Close,
+                        IconName::WindowClose,
+                        true,
+                    ))
+                }),
         )
     }
 }
