@@ -129,6 +129,23 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 **合入 L1–L8 引擎提交后的 Linux 修复。** 新引擎代码在 Linux / macOS 上编译不过：`wfp.rs` 非 Windows 分支用了 `bail!` 却只导入了 `ensure`。已按平台拆开导入，`windivert_engine.rs` 和 `wfp.rs` 里只在 Windows 用到的导入一并加上 `cfg(windows)`。`nic::tests::unavailable_is_distinct_from_success` 断言非 Windows 无法列网卡，而 `unix_nic` 已能列出，改为只在非 Windows 非 Unix 平台运行，另加 Unix 用例确认能列出带 `127.0.0.1` 的回环网卡。修完后默认工作区（应用 281、核心 100、引擎 57/21/9/4）、`--no-default-features`（应用 73，其余同上）与引擎全特性均通过；新引擎页在 Linux 自绘边框下深浅各截一张，未点系统代理开关。
 
+**Linux 引擎实测与修复（本次提交）。** 基于 031f386，在 Ubuntu 24.04 x86_64 容器（内核 6.18，rustc / cargo 1.97.0，root）里验证，不是 Windows 或 macOS 实测。
+
+- **TUN 在所有平台都不转发流量（已修）。** 协议栈线程建的是单线程 tokio 运行时，而这个线程一直在跑阻塞的 smoltcp 循环、从不驱动运行时，所以 `rt.spawn` 出去的上游 TCP/UDP 任务永远不会执行：握手能完成，请求发进去就没有下文。改为两个工作线程的多线程运行时。
+- **Linux / macOS TUN 自环（已修）。** 原先在主表加 `0.0.0.0/1`、`128.0.0.0/1`，协议栈自己的上游连接也被路由回 TUN。Linux 改为独立路由表加 `ip rule` 和 `SO_MARK`，macOS 改为 `IP_BOUND_IF` 钉物理网卡，细节见[引擎兼容性](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) L5。
+- **Linux 按进程规则不生效（已修）。** Mixed 只在 Windows 查客户端进程，TUN 和直连网卡也只声明 Windows 支持。新增 `/proc` 查询（`process/linux_procfs.rs`），进程名比较同时接受带 `.exe` 和不带 `.exe` 的写法，系统连接枚举和规则页的系统连接页签在 Linux 上一并打开。
+- **Linux 系统代理假成功（已修）。** 无桌面会话 D-Bus 时 `gsettings set` 返回 0 但没保存；现在识别后报错，写完再读回核对。另补 SOCKS 与 `ignore-hosts` 的写入和还原。
+- **测试会真启动 TUN（已修）。** `rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file` 原本用 `Tun` 当“必定失败”的引擎，在有 `/dev/net/tun` 的 root Linux 上会真的建网卡、改路由。改用各平台都是占位的 `WfpCalloutRedirect`。
+
+验证：
+
+- `cargo fmt --all -- --check`、`cargo test --locked --workspace`（应用 281、核心 101、引擎 65/22/9/4）和 `--no-default-features`（应用 73，其余同上）通过；跑完后宿主 `ip rule` / `ip route` 与跑前一致。`cargo clippy --locked --workspace --all-targets` 没有新增警告（原有的非 Windows 未使用代码警告不变）。`cargo check -p proxyfilter-engine -p proxyfilter-core --target x86_64-pc-windows-msvc` 无警告；`--target x86_64-apple-darwin` 能过，只有原有的 `connections.rs` 未使用函数警告。
+- Mixed 实测（回环、本机假上游、清空 `NO_PROXY`）：HTTP、CONNECT、SOCKS5 都通；按端口阻断生效；规则写进程 `curl` 时 curl 被拦（403）、wget 放行，改前 curl 也放行。
+- TUN 实测在两个独立网络命名空间里做（veth 相连，对端 `203.0.113.5` 跑 HTTP 和 UDP 回显）：运行中 `ip rule` 出现 1898 / 1899 两条、1898 表只有 `default dev ProxyFilter-TUN`；`ip route get 203.0.113.5` 走 TUN，加 `mark 0x1898` 走 veth。curl 拿到 200、UDP 收到回显；加“进程 curl 阻断”规则后 curl 超时、Python 照常拿到页面。停止后两条规则、1898 表和网卡都没有残留。修运行时之前同一场景 curl 超时、UDP 无回显。
+- 系统代理用临时 `dbus-run-session` 的 dconf 测，没碰宿主或用户设置：有会话时写入 manual、SOCKS、`ignore-hosts`，还原后回到 `none`；无会话时如实报错。
+- 自绘边框：Xvfb + xfwm4（开合成器）下是我们自己的标题栏和最小化、最大化、关闭三个按钮，没有系统标题栏；openbox + picom 下 GPUI 退回系统边框，我们的按钮隐藏（openbox 不支持 `_GTK_FRAME_EXTENTS`）。引擎页深浅各截一张，确认改过的说明文字。
+- 未覆盖：Windows 与 macOS 实机、Wayland 会话、TUN 的 IPv6、KDE 系统代理。另发现 Windows TUN 只为代理节点加 `/32` 绕过，规则判为直连的流量仍会回到 Wintun，需在 Windows 上补。Linux 欢迎页和设置里的“随 Windows 启动”等文字仍写 Windows，Linux 开机自启也未实现。
+
 ## 手动运行 GitHub Actions
 
 [工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
