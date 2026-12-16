@@ -76,35 +76,3 @@ impl<T: Reserved> TrafficEngine for T {
         Ok(())
     }
 }
-
-// Keep the concrete public types and constructors without six subtly different
-// copies of the same no-I/O lifecycle. New working engines implement TrafficEngine directly.
-macro_rules! reserved_engine {
-    ($ty:ident, $mode:ident, $name:literal, $note:literal $(,)?) => {
-        #[doc = $note]
-        pub struct $ty($crate::registry::reserved::Slot);
-
-        impl $ty {
-            /// Construct an inactive descriptor; this does not start a data plane.
-            pub fn new() -> Self {
-                Self($crate::registry::reserved::Slot::new(
-                    proxyfilter_core::EngineMode::$mode,
-                    $name,
-                    $note,
-                ))
-            }
-        }
-        impl Default for $ty {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-        impl $crate::registry::reserved::Reserved for $ty {
-            fn slot(&self) -> &$crate::registry::reserved::Slot {
-                &self.0
-            }
-        }
-    };
-}
-
-pub(crate) use reserved_engine;

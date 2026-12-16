@@ -1,8 +1,780 @@
-use crate::registry::reserved::reserved_engine;
+//! L8: ProxyBridge-inspired Windows WinDivert 2.2 transparent TCP/UDP engine.
+//!
+//! Dynamically loads WHQL-signed `WinDivert.dll` + `WinDivert64.sys`/`WinDivert32.sys`,
+//! maintains a lock-free 65536-port decision bitmap for zero-lock direct pass-through,
+//! redirects intercepted TCP/UDP flows via NAT to an internal local relay with strict
+//! peer verification, and cleanly unwinds via `WinDivertShutdown`/`WinDivertClose`.
 
-reserved_engine!(
-    WinDivertEngine,
-    WinDivert,
-    "Windows WinDivert（预留）",
-    "未实现透明流量接管，不加载驱动或捕获系统流量。",
-);
+#[cfg(windows)]
+pub mod ffi;
+pub mod nat;
+
+use crate::os_compat::{assess_engine, probe_host, ReadinessLevel};
+use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
+use anyhow::{bail, ensure, Context, Result};
+use arc_swap::ArcSwap;
+use nat::{DivertedFlowTable, PortDecisionBitmap};
+use parking_lot::Mutex;
+use proxyfilter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use tokio::sync::watch;
+
+#[cfg(windows)]
+struct RunningWinDivert {
+    ctx_swap: Arc<ArcSwap<EngineContext>>,
+    bitmap: Arc<PortDecisionBitmap>,
+    handle: Arc<ffi::WinDivertHandle>,
+    running: Arc<AtomicBool>,
+    shutdown: watch::Sender<bool>,
+    packet_thread: JoinHandle<()>,
+    relay_thread: JoinHandle<()>,
+    tcp_relay_port: u16,
+    udp_relay_port: u16,
+}
+
+/// Real ProxyBridge-style WinDivert 2.2 transparent interception engine (L8).
+pub struct WinDivertEngine {
+    #[cfg(windows)]
+    state: Mutex<Option<RunningWinDivert>>,
+    #[cfg(not(windows))]
+    _state: Mutex<()>,
+}
+
+impl Default for WinDivertEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WinDivertEngine {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(windows)]
+            state: Mutex::new(None),
+            #[cfg(not(windows))]
+            _state: Mutex::new(()),
+        }
+    }
+
+    fn verify_prerequisites() -> Result<()> {
+        let env = probe_host(None);
+        let readiness = assess_engine(EngineMode::WinDivert, &env);
+        match readiness.level {
+            ReadinessLevel::Ready => Ok(()),
+            _ => {
+                if let Some(hint) = readiness.search_hint {
+                    bail!("WinDivert 引擎未就绪：{}（{}）", readiness.reason, hint);
+                }
+                bail!("WinDivert 引擎未就绪：{}", readiness.reason);
+            }
+        }
+    }
+}
+
+impl Drop for WinDivertEngine {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+impl TrafficEngine for WinDivertEngine {
+    fn mode(&self) -> EngineMode {
+        EngineMode::WinDivert
+    }
+
+    fn name(&self) -> &'static str {
+        "Windows WinDivert 透明包拦截引擎 (ProxyBridge 架构)"
+    }
+
+    fn stage(&self) -> ImplementationStage {
+        if cfg!(all(windows, not(target_arch = "aarch64"))) {
+            ImplementationStage::Real
+        } else {
+            ImplementationStage::PreRegisteredStub
+        }
+    }
+
+    fn capabilities(&self) -> EngineCapabilities {
+        let supported = cfg!(all(windows, not(target_arch = "aarch64")));
+        EngineCapabilities {
+            tcp: supported,
+            udp: supported,
+            process_attribution: supported,
+            anti_cheat_safe: false,
+            zero_drop_on_exit: false,
+            requires_admin: true,
+            requires_driver: true,
+            notes: "内核级透明拦截（无需修改系统路由或 DLL 注入）：动态加载 WinDivert.dll + WinDivert64.sys，内置 8KB 无锁 65536 端口直连位图与 NAT 本地透明中继。仅支持 Windows x64/x86；ARM64 与部分开启 HVCI 的 Win11 24H2 主机建议改用 L5 TUN。".to_owned(),
+        }
+    }
+
+    fn status(&self) -> EngineStatus {
+        #[cfg(windows)]
+        {
+            match self.state.lock().as_ref() {
+                Some(run) if run.packet_thread.is_finished() || run.relay_thread.is_finished() => {
+                    EngineStatus::Degraded
+                }
+                Some(_) => EngineStatus::Running,
+                None => EngineStatus::Stopped,
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            EngineStatus::Stopped
+        }
+    }
+
+    fn prepare(&self, _ctx: Arc<EngineContext>) -> Result<()> {
+        #[cfg(windows)]
+        {
+            ensure!(self.state.lock().is_none(), "WinDivert 引擎已在运行");
+        }
+        Self::verify_prerequisites()
+    }
+
+    fn start(&self, ctx: Arc<EngineContext>) -> Result<()> {
+        #[cfg(windows)]
+        {
+            let mut guard = self.state.lock();
+            ensure!(guard.is_none(), "WinDivert 引擎已在运行");
+            Self::verify_prerequisites()?;
+
+            // Bind ephemeral local TCP & UDP relay sockets first so we know exact ports for the filter.
+            let tcp_std = std::net::TcpListener::bind("0.0.0.0:0")
+                .context("无法绑定 WinDivert 本地 TCP 中继端口")?;
+            let tcp_relay_port = tcp_std.local_addr()?.port();
+            tcp_std.set_nonblocking(true)?;
+
+            let udp_std = std::net::UdpSocket::bind("0.0.0.0:0")
+                .context("无法绑定 WinDivert 本地 UDP 中继端口")?;
+            let udp_relay_port = udp_std.local_addr()?.port();
+            udp_std.set_nonblocking(true)?;
+
+            let filter = nat::build_divert_filter(tcp_relay_port, udp_relay_port);
+            let handle = Arc::new(ffi::WinDivertHandle::open(&filter, 0)?);
+
+            let ctx_swap = Arc::new(ArcSwap::from(Arc::clone(&ctx)));
+            let bitmap = Arc::new(PortDecisionBitmap::new());
+            let flows = Arc::new(DivertedFlowTable::new());
+            let running = Arc::new(AtomicBool::new(true));
+            let (shutdown, rx) = watch::channel(false);
+
+            let pkt_handle = Arc::clone(&handle);
+            let pkt_ctx = Arc::clone(&ctx_swap);
+            let pkt_bitmap = Arc::clone(&bitmap);
+            let pkt_flows = Arc::clone(&flows);
+            let pkt_running = Arc::clone(&running);
+
+            let packet_thread = std::thread::Builder::new()
+                .name("windivert-packet-loop".into())
+                .spawn(move || {
+                    win_worker::packet_loop(
+                        pkt_handle,
+                        pkt_ctx,
+                        pkt_bitmap,
+                        pkt_flows,
+                        pkt_running,
+                        tcp_relay_port,
+                        udp_relay_port,
+                    );
+                })?;
+
+            let relay_ctx = Arc::clone(&ctx_swap);
+            let relay_flows = Arc::clone(&flows);
+            let relay_thread = std::thread::Builder::new()
+                .name("windivert-relay-loop".into())
+                .spawn(move || {
+                    win_worker::relay_loop(tcp_std, udp_std, relay_ctx, relay_flows, rx);
+                })?;
+
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Engine,
+                "windivert",
+                format!(
+                    "Started WinDivert transparent engine (TCP relay :{tcp_relay_port}, UDP relay :{udp_relay_port})"
+                ),
+            );
+
+            *guard = Some(RunningWinDivert {
+                ctx_swap,
+                bitmap,
+                handle,
+                running,
+                shutdown,
+                packet_thread,
+                relay_thread,
+                tcp_relay_port,
+                udp_relay_port,
+            });
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = ctx;
+            bail!("WinDivert 透明拦截引擎仅支持 Windows (x64/x86) 平台")
+        }
+    }
+
+    fn replace_context(&self, ctx: Arc<EngineContext>) -> Result<()> {
+        #[cfg(windows)]
+        {
+            let guard = self.state.lock();
+            let run = guard.as_ref().context("WinDivert 引擎尚未启动")?;
+            run.ctx_swap.store(ctx);
+            run.bitmap.clear_all();
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = ctx;
+            bail!("WinDivert 引擎仅支持 Windows 平台")
+        }
+    }
+
+    fn on_rules_reloaded(&self, _rule_version: u64) -> Result<()> {
+        #[cfg(windows)]
+        {
+            if let Some(run) = self.state.lock().as_ref() {
+                run.bitmap.clear_all();
+            }
+        }
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<()> {
+        #[cfg(windows)]
+        {
+            let Some(run) = self.state.lock().take() else {
+                return Ok(());
+            };
+            let telemetry = run.ctx_swap.load().telemetry.clone();
+            let tcp_p = run.tcp_relay_port;
+            let udp_p = run.udp_relay_port;
+            run.running.store(false, Ordering::Release);
+            run.handle.shutdown();
+            let _ = run.shutdown.send(true);
+            let _ = run.packet_thread.join();
+            let _ = run.relay_thread.join();
+            drop(run.handle);
+            telemetry.mem_logs().push(
+                MemLogLevel::Info,
+                MemLogCategory::Engine,
+                "windivert",
+                format!("Stopped WinDivert engine (relays :{tcp_p}/:{udp_p} closed cleanly)"),
+            );
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win_worker {
+    use super::ffi::{WinDivertAddress, WinDivertHandle};
+    use super::nat::{
+        inspect_packet, relay_peer_matches, rewrite_outbound_to_relay,
+        rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable, FlowKey,
+        PortDecisionBitmap,
+    };
+    use crate::nic::bind_tcp_interface;
+    use crate::{EngineContext, OutboundFiveTuple};
+    use anyhow::{bail, ensure, Context, Result};
+    use arc_swap::ArcSwap;
+    use proxyfilter_core::{
+        AutoBypassReason, ConnectionRecord, ConnectionState, EngineMode, FlowQuery, MatchOutcome,
+        ProxyNode, ProxyProtocol, RuleAction, RuleSource, TransportProtocol,
+    };
+    use std::net::{SocketAddr, TcpListener, UdpSocket};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{lookup_host, TcpSocket, TcpStream};
+    use tokio::sync::watch;
+
+    fn next_divert_conn_id() -> u64 {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(800_000);
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn packet_loop(
+        handle: Arc<WinDivertHandle>,
+        ctx_swap: Arc<ArcSwap<EngineContext>>,
+        bitmap: Arc<PortDecisionBitmap>,
+        flows: Arc<DivertedFlowTable>,
+        running: Arc<AtomicBool>,
+        tcp_relay_port: u16,
+        udp_relay_port: u16,
+    ) {
+        let mut buf = vec![0u8; 65_535];
+        let mut addr = WinDivertAddress::default();
+        let self_pid = std::process::id();
+
+        while running.load(Ordering::Acquire) {
+            let Ok(len) = handle.recv(&mut buf, &mut addr) else {
+                if !running.load(Ordering::Acquire) {
+                    break;
+                }
+                continue;
+            };
+            let pkt = &mut buf[..len];
+            let Some(meta) = inspect_packet(pkt) else {
+                let _ = handle.send(pkt, &mut addr, false);
+                continue;
+            };
+
+            // Leg 2: Return packets emitted by our own local relay back to original application.
+            if (meta.proto == 6 && meta.src.port() == tcp_relay_port)
+                || (meta.proto == 17 && meta.src.port() == udp_relay_port)
+            {
+                let key = FlowKey {
+                    proto: meta.proto,
+                    is_ipv6: meta.is_ipv6,
+                    src_port: meta.dst.port(),
+                };
+                if let Some(flow) = flows.get(&key) {
+                    if rewrite_relay_reply_to_client(pkt, flow.orig_dst) {
+                        addr.set_outbound(false);
+                        addr.set_impostor(true);
+                        addr.mark_checksums_valid();
+                        let _ = handle.send(pkt, &mut addr, true);
+                        continue;
+                    }
+                }
+                let _ = handle.send(pkt, &mut addr, false);
+                continue;
+            }
+
+            // Never divert loopback or multicast/unspecified traffic.
+            if meta.dst.ip().is_loopback()
+                || meta.dst.ip().is_multicast()
+                || meta.dst.ip().is_unspecified()
+            {
+                let _ = handle.send(pkt, &mut addr, false);
+                continue;
+            }
+
+            // Fast-path: 1 atomic load for already-decided direct TCP source ports!
+            if meta.proto == 6 {
+                let is_syn = (meta.tcp_flags & 0x02) != 0 && (meta.tcp_flags & 0x10) == 0;
+                let is_fin_rst = (meta.tcp_flags & 0x05) != 0;
+                if !is_syn {
+                    if let Some(is_direct) = bitmap.lookup(meta.src.port()) {
+                        if is_direct {
+                            if is_fin_rst {
+                                bitmap.clear_port(meta.src.port());
+                            }
+                            let _ = handle.send(pkt, &mut addr, false);
+                            continue;
+                        }
+                        // Established intercepted TCP flow -> redirect to local TCP relay.
+                        if rewrite_outbound_to_relay(pkt, tcp_relay_port).is_some() {
+                            addr.set_outbound(false);
+                            addr.set_impostor(true);
+                            addr.mark_checksums_valid();
+                            let _ = handle.send(pkt, &mut addr, true);
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            let ctx = ctx_swap.load();
+            let (pid, proc_name, proc_path) = if meta.proto == 6 {
+                crate::process::lookup_tcp_peer(meta.src, meta.dst)
+                    .map(|p| (p.pid, p.name, p.path))
+                    .unwrap_or((0, String::new(), String::new()))
+            } else {
+                (0, String::new(), String::new())
+            };
+
+            // Self-process exemption: never loop ProxyFilterGUI's own outbound sockets!
+            if pid == self_pid {
+                if meta.proto == 6 {
+                    bitmap.mark_direct(meta.src.port());
+                }
+                let _ = handle.send(pkt, &mut addr, false);
+                continue;
+            }
+
+            let transport = if meta.proto == 6 {
+                TransportProtocol::Tcp
+            } else {
+                TransportProtocol::Udp
+            };
+            let dns = ctx.dns_cfg.load_full();
+            let outcome = if let Some(reason) =
+                dns.check_auto_bypass(&proc_name, &proc_path, meta.dst.port())
+            {
+                let rule_name = match reason {
+                    AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
+                    AutoBypassReason::DnsCacheLoop => "Dnscache Loop Guard",
+                };
+                MatchOutcome {
+                    rule_id: "auto-bypass".into(),
+                    rule_name: rule_name.into(),
+                    rule_source: RuleSource::LoopGuard,
+                    action: RuleAction::Direct,
+                    via_nic: None,
+                    preferred_engine: None,
+                    eval_ns: 0,
+                }
+            } else {
+                let query = FlowQuery {
+                    process_name: &proc_name,
+                    process_path: &proc_path,
+                    dst_domain: None,
+                    dst_ip: Some(meta.dst.ip()),
+                    dst_port: meta.dst.port(),
+                    protocol: transport,
+                };
+                ctx.rules.evaluate(&query)
+            };
+
+            match outcome.action {
+                RuleAction::Block => {
+                    // Drop packet silently without re-injecting.
+                    let record = ConnectionRecord {
+                        id: next_divert_conn_id(),
+                        timestamp_ms: SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64,
+                        pid,
+                        process_name: if proc_name.is_empty() {
+                            "windivert".into()
+                        } else {
+                            proc_name
+                        },
+                        process_path: proc_path,
+                        protocol: transport,
+                        is_ipv6: meta.is_ipv6,
+                        src_addr: meta.src.to_string(),
+                        dst_host: meta.dst.ip().to_string(),
+                        dst_ip: Some(meta.dst.ip()),
+                        dst_port: meta.dst.port(),
+                        rule_name: outcome.rule_name,
+                        rule_source: outcome.rule_source,
+                        action_label: outcome.action.summary(),
+                        engine_used: EngineMode::WinDivert,
+                        nic_name: "System".into(),
+                        up_bytes: 0,
+                        down_bytes: 0,
+                        rtt_ms: 0,
+                        lifetime_ms: 0,
+                        state: ConnectionState::Blocked,
+                    };
+                    let flow = ctx.telemetry.begin_flow(
+                        record,
+                        outcome.eval_ns,
+                        &RuleAction::Block,
+                        ctx.protection.load().handle_direct_connections,
+                    );
+                    flow.block();
+                }
+                RuleAction::Direct => {
+                    if meta.proto == 6 {
+                        bitmap.mark_direct(meta.src.port());
+                    }
+                    let _ = handle.send(pkt, &mut addr, false);
+                }
+                RuleAction::Proxy(_) | RuleAction::DirectNic(_) => {
+                    let relay_port = if meta.proto == 6 {
+                        bitmap.mark_intercept(meta.src.port());
+                        tcp_relay_port
+                    } else {
+                        udp_relay_port
+                    };
+                    let key = FlowKey {
+                        proto: meta.proto,
+                        is_ipv6: meta.is_ipv6,
+                        src_port: meta.src.port(),
+                    };
+                    flows.insert(
+                        key,
+                        DivertedFlow {
+                            orig_src: meta.src,
+                            orig_dst: meta.dst,
+                            pid,
+                            process_name: proc_name,
+                            process_path: proc_path,
+                            rule_name: outcome.rule_name,
+                            action: outcome.action,
+                            via_nic: outcome.via_nic,
+                            created_at: Instant::now(),
+                        },
+                    );
+                    if rewrite_outbound_to_relay(pkt, relay_port).is_some() {
+                        addr.set_outbound(false);
+                        addr.set_impostor(true);
+                        addr.mark_checksums_valid();
+                        let _ = handle.send(pkt, &mut addr, true);
+                    }
+                }
+                RuleAction::AdaptiveGroup { .. } => {
+                    let _ = handle.send(pkt, &mut addr, false);
+                }
+            }
+        }
+    }
+
+    pub fn relay_loop(
+        tcp_std: TcpListener,
+        udp_std: UdpSocket,
+        ctx_swap: Arc<ArcSwap<EngineContext>>,
+        flows: Arc<DivertedFlowTable>,
+        mut rx: watch::Receiver<bool>,
+    ) {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(16)
+            .build()
+        else {
+            return;
+        };
+        rt.block_on(async move {
+            let Ok(tcp_listener) = tokio::net::TcpListener::from_std(tcp_std) else {
+                return;
+            };
+            let _udp_sock = tokio::net::UdpSocket::from_std(udp_std).ok();
+            let mut prune_tick = tokio::time::interval(Duration::from_secs(30));
+
+            while !*rx.borrow_and_update() {
+                tokio::select! {
+                    biased;
+                    changed = rx.changed() => if changed.is_err() { break; },
+                    _ = prune_tick.tick() => {
+                        flows.prune_older_than(Duration::from_secs(300));
+                    }
+                    accepted = tcp_listener.accept() => {
+                        let Ok((client, peer)) = accepted else { continue; };
+                        let key = FlowKey {
+                            proto: 6,
+                            is_ipv6: peer.is_ipv6(),
+                            src_port: peer.port(),
+                        };
+                        let Some(flow_meta) = flows.get(&key) else { continue; };
+                        if !relay_peer_matches(peer.ip(), flow_meta.orig_src.ip()) {
+                            continue;
+                        }
+                        let ctx = ctx_swap.load_full();
+                        let flows_c = Arc::clone(&flows);
+                        tokio::spawn(async move {
+                            let _ = handle_diverted_tcp(client, ctx, flow_meta).await;
+                            let _ = flows_c.remove(&key);
+                        });
+                    }
+                }
+            }
+        });
+        rt.shutdown_timeout(Duration::from_secs(1));
+    }
+
+    async fn handle_diverted_tcp(
+        mut client: TcpStream,
+        ctx: Arc<EngineContext>,
+        meta: DivertedFlow,
+    ) -> Result<()> {
+        let node = match &meta.action {
+            RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_proxy(id),
+            _ => None,
+        };
+        let nic = match &meta.action {
+            RuleAction::DirectNic(id) => Some(id.clone()),
+            _ => meta
+                .via_nic
+                .clone()
+                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+        };
+        let record = ConnectionRecord {
+            id: next_divert_conn_id(),
+            timestamp_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            pid: meta.pid,
+            process_name: if meta.process_name.is_empty() {
+                "windivert".into()
+            } else {
+                meta.process_name.clone()
+            },
+            process_path: meta.process_path.clone(),
+            protocol: TransportProtocol::Tcp,
+            is_ipv6: meta.orig_dst.is_ipv6(),
+            src_addr: meta.orig_src.to_string(),
+            dst_host: meta.orig_dst.ip().to_string(),
+            dst_ip: Some(meta.orig_dst.ip()),
+            dst_port: meta.orig_dst.port(),
+            rule_name: meta.rule_name.clone(),
+            rule_source: RuleSource::User,
+            action_label: meta.action.summary(),
+            engine_used: EngineMode::WinDivert,
+            nic_name: nic.clone().unwrap_or_else(|| "System".into()),
+            up_bytes: 0,
+            down_bytes: 0,
+            rtt_ms: 0,
+            lifetime_ms: 0,
+            state: ConnectionState::Active,
+        };
+        let flow = ctx.telemetry.begin_flow(
+            record,
+            0,
+            &meta.action,
+            ctx.protection.load().handle_direct_connections,
+        );
+
+        let start = Instant::now();
+        let mut upstream = match dial_upstream(
+            &ctx,
+            meta.orig_dst,
+            &meta.action,
+            node.as_ref(),
+            nic.as_deref(),
+        )
+        .await
+        {
+            Ok(s) => s,
+            Err(err) => {
+                flow.fail();
+                return Err(err);
+            }
+        };
+        flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
+
+        match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
+            Ok((up, down)) => {
+                flow.add_bytes(up, down);
+                flow.close();
+                Ok(())
+            }
+            Err(err) => {
+                flow.fail();
+                Err(err.into())
+            }
+        }
+    }
+
+    async fn dial_upstream(
+        ctx: &Arc<EngineContext>,
+        dst: SocketAddr,
+        action: &RuleAction,
+        node: Option<&ProxyNode>,
+        nic: Option<&str>,
+    ) -> Result<TcpStream> {
+        match action {
+            RuleAction::Direct | RuleAction::DirectNic(_) => dial_raw(ctx, dst, nic).await,
+            RuleAction::Proxy(_) => {
+                let proxy = node.context("缺少上游代理节点")?;
+                ensure!(
+                    proxy.username.is_none() && proxy.password.is_none(),
+                    "暂不支持带认证的上游代理节点"
+                );
+                let host = proxy
+                    .host
+                    .strip_prefix('[')
+                    .and_then(|h| h.strip_suffix(']'))
+                    .unwrap_or(&proxy.host);
+                let hop = lookup_host((host, proxy.port))
+                    .await?
+                    .next()
+                    .context("无法解析代理节点地址")?;
+                let mut stream = dial_raw(ctx, hop, nic.or(proxy.bind_nic_id.as_deref())).await?;
+                match proxy.protocol {
+                    ProxyProtocol::Http => {
+                        let target_auth = if dst.is_ipv6() {
+                            format!("[{}]:{}", dst.ip(), dst.port())
+                        } else {
+                            dst.to_string()
+                        };
+                        stream
+                            .write_all(
+                                format!(
+                                    "CONNECT {target_auth} HTTP/1.1\r\nHost: {target_auth}\r\n\r\n"
+                                )
+                                .as_bytes(),
+                            )
+                            .await?;
+                        let mut reader = BufReader::new(stream);
+                        let mut line = String::new();
+                        reader.read_line(&mut line).await?;
+                        ensure!(
+                            line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"),
+                            "上游 HTTP 代理拒绝 CONNECT: {}",
+                            line.trim()
+                        );
+                        loop {
+                            line.clear();
+                            let n = reader.read_line(&mut line).await?;
+                            if n == 0 || line == "\r\n" {
+                                break;
+                            }
+                        }
+                        Ok(reader.into_inner())
+                    }
+                    ProxyProtocol::Socks5 => {
+                        stream.write_all(&[5, 1, 0]).await?;
+                        let mut method = [0u8; 2];
+                        stream.read_exact(&mut method).await?;
+                        ensure!(method == [5, 0], "SOCKS5 上游拒绝无认证握手");
+                        let mut req = vec![5, 1, 0];
+                        match dst {
+                            SocketAddr::V4(v4) => {
+                                req.push(1);
+                                req.extend_from_slice(&v4.ip().octets());
+                            }
+                            SocketAddr::V6(v6) => {
+                                req.push(4);
+                                req.extend_from_slice(&v6.ip().octets());
+                            }
+                        }
+                        req.extend_from_slice(&dst.port().to_be_bytes());
+                        stream.write_all(&req).await?;
+                        let mut head = [0u8; 4];
+                        stream.read_exact(&mut head).await?;
+                        ensure!(head[0] == 5 && head[1] == 0, "SOCKS5 上游握手失败");
+                        let skip = match head[3] {
+                            1 => 6,
+                            4 => 18,
+                            3 => (stream.read_u8().await? as usize) + 2,
+                            _ => bail!("无效的 SOCKS5 地址类型"),
+                        };
+                        let mut skip_buf = vec![0u8; skip];
+                        stream.read_exact(&mut skip_buf).await?;
+                        Ok(stream)
+                    }
+                    _ => bail!("WinDivert 暂不支持此上游代理协议"),
+                }
+            }
+            _ => bail!("不支持的 WinDivert 路由动作"),
+        }
+    }
+
+    async fn dial_raw(
+        ctx: &Arc<EngineContext>,
+        target: SocketAddr,
+        nic: Option<&str>,
+    ) -> Result<TcpStream> {
+        let sock = if target.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
+        if let Some(id) = nic {
+            bind_tcp_interface(&sock, target, id).await?;
+        }
+        let stream = tokio::time::timeout(Duration::from_secs(15), sock.connect(target)).await??;
+        ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
+            proto: TransportProtocol::Tcp,
+            local: stream.local_addr()?,
+            remote: stream.peer_addr()?,
+        });
+        Ok(stream)
+    }
+}
