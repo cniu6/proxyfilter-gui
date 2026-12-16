@@ -43,14 +43,8 @@ pub(crate) trait ControlExt: Sized {
 impl ControlExt for Button {
     fn text_label(self, label: impl Into<SharedString>) -> Self {
         let label: SharedString = label.into();
-        self.accessibility_label(label.clone()).child(
-            div()
-                .min_w_0()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(BODY)
-                .child(label),
-        )
+        self.accessibility_label(label.clone())
+            .child(super::label::label(label).text_size(BODY))
     }
 
     fn dense(self) -> Self {
@@ -88,19 +82,32 @@ pub(crate) fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
             .flex()
             .items_center()
             .min_w_0()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_size(BODY)
-            .child(label.clone())
+            .child(super::label::label(label.clone()).text_size(BODY))
     })
 }
 
 /// Every single-line text field: the kit's medium field is `CONTROL_H`
 /// high; only the text drops to body size. (`Input::h` sizes multi-line
 /// editors only, so it can't be used here.)
+///
+/// The kit's editor can't take [`super::label`]'s optical shift, and its
+/// Chinese text sits 1.5 px below the middle while Latin text sits 0.5 px
+/// below it (the line takes the CJK font's ascent). One pixel more padding
+/// below than above meets both within half a pixel. A prefix icon is moved
+/// back down with [`INPUT_PREFIX_NUDGE`].
 pub(crate) fn input(state: &Entity<InputState>, label: impl Into<SharedString>) -> Input {
-    Input::new(state).text_size(BODY).aria_label(label)
+    Input::new(state)
+        .text_size(BODY)
+        .pt(INPUT_PAD - INPUT_LIFT)
+        .pb(INPUT_PAD + INPUT_LIFT)
+        .aria_label(label)
 }
+
+/// The kit's medium vertical padding, and how far text is lifted out of it.
+const INPUT_PAD: Pixels = px(8.);
+const INPUT_LIFT: Pixels = px(1.);
+/// Top padding that keeps a prefix icon on the field's middle after the lift.
+pub(crate) const INPUT_PREFIX_NUDGE: Pixels = px(2.);
 
 #[cfg(test)]
 mod tests {
