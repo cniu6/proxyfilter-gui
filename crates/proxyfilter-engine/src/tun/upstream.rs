@@ -1,0 +1,336 @@
+//! Outbound TCP and UDP relay workers for the Layer-3 TUN stack.
+
+use super::device::OutboundGuard;
+use super::stack::build_udp_packet;
+use crate::mixed::{socks, udp::wire};
+use crate::nic::{bind_tcp_interface, bind_udp_interface};
+use crate::{EngineContext, OutboundFiveTuple};
+use anyhow::{bail, ensure, Context, Result};
+use proxyfilter_core::telemetry::FlowGuard;
+use proxyfilter_core::{ProxyNode, ProxyProtocol, RuleAction, TransportProtocol};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
+use tokio::sync::mpsc;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub(super) struct UpstreamTarget {
+    pub ctx: Arc<EngineContext>,
+    pub dst: SocketAddr,
+    pub action: RuleAction,
+    pub node: Option<ProxyNode>,
+    pub nic: Option<String>,
+    pub guard: OutboundGuard,
+    pub flow: FlowGuard,
+}
+
+fn canonical(addr: SocketAddr) -> SocketAddr {
+    SocketAddr::new(addr.ip().to_canonical(), addr.port())
+}
+
+fn strip_brackets(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+/// Apply `OutboundGuard` unless an explicit NIC already pins this platform's interface option.
+pub(super) fn should_apply_guard(guard: OutboundGuard, has_explicit_nic: bool) -> bool {
+    !has_explicit_nic || guard.applies_with_explicit_nic()
+}
+
+pub(super) fn ensure_no_upstream_loop(
+    ctx: &EngineContext,
+    dst: SocketAddr,
+    hop: SocketAddr,
+) -> Result<()> {
+    let dst_ip = dst.ip().to_string();
+    let hop_ip = hop.ip().to_string();
+    ensure!(
+        ctx.loop_guard
+            .check_upstream_loop(&dst_ip, dst.port(), &hop_ip, hop.port())
+            .is_none(),
+        "TUN 上游代理地址回环"
+    );
+    Ok(())
+}
+
+pub(super) async fn run_tcp(
+    req: UpstreamTarget,
+    mut to_upstream: mpsc::Receiver<Vec<u8>>,
+    from_upstream: mpsc::Sender<Vec<u8>>,
+) {
+    let start = Instant::now();
+    let Ok(upstream) = connect_tcp(&req, canonical(req.dst)).await else {
+        req.flow.fail();
+        return;
+    };
+    req.flow
+        .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
+    let (mut reader, mut writer) = tokio::io::split(upstream);
+    let flow = &req.flow;
+    let up = async {
+        while let Some(chunk) = to_upstream.recv().await {
+            if writer.write_all(&chunk).await.is_err() {
+                break;
+            }
+            flow.add_bytes(chunk.len() as u64, 0);
+        }
+        let _ = writer.shutdown().await;
+    };
+    let down = async {
+        let mut buf = vec![0u8; 16_384];
+        loop {
+            let n = tokio::select! {
+                biased;
+                _ = from_upstream.closed() => break,
+                res = reader.read(&mut buf) => match res {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                },
+            };
+            if from_upstream.send(buf[..n].to_vec()).await.is_err() {
+                break;
+            }
+            flow.add_bytes(0, n as u64);
+        }
+        drop(from_upstream);
+    };
+    let _ = tokio::join!(up, down);
+    req.flow.close();
+}
+
+async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
+    match &req.action {
+        RuleAction::Direct | RuleAction::DirectNic(_) => {
+            dial_raw(&req.ctx, dst, req.nic.as_deref(), req.guard).await
+        }
+        RuleAction::Proxy(_) => {
+            let proxy = req.node.as_ref().context("缺少代理节点")?;
+            let hop = resolve_proxy_hop(proxy).await?;
+            ensure_no_upstream_loop(&req.ctx, dst, hop)?;
+            let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
+            let mut stream = dial_raw(&req.ctx, hop, nic, req.guard).await?;
+            match proxy.protocol {
+                ProxyProtocol::Http => http_connect(stream, dst).await,
+                ProxyProtocol::Socks5 => {
+                    let dst_ip = dst.ip().to_string();
+                    let hs = socks::upstream(&mut stream, 1, &dst_ip, dst.port());
+                    tokio::time::timeout(CONNECT_TIMEOUT, hs).await??;
+                    Ok(stream)
+                }
+                _ => bail!("TUN 引擎暂不支持该上游代理协议"),
+            }
+        }
+        _ => bail!("不支持的 TUN 路由动作"),
+    }
+}
+
+async fn http_connect(mut stream: TcpStream, dst: SocketAddr) -> Result<TcpStream> {
+    let head = format!("CONNECT {dst} HTTP/1.1\r\nHost: {dst}\r\n\r\n");
+    tokio::time::timeout(CONNECT_TIMEOUT, async {
+        stream.write_all(head.as_bytes()).await?;
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).await?;
+        ensure!(
+            line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"),
+            "HTTP 上游拒绝 TUN CONNECT: {}",
+            line.trim()
+        );
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).await? == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        Ok(reader.into_inner())
+    })
+    .await?
+}
+
+async fn resolve_proxy_hop(proxy: &ProxyNode) -> Result<SocketAddr> {
+    ensure!(
+        proxy.username.is_none() && proxy.password.is_none(),
+        "上游节点暂不支持认证"
+    );
+    let addr = lookup_host((strip_brackets(&proxy.host), proxy.port))
+        .await?
+        .next()
+        .context("无法解析代理节点地址")?;
+    Ok(canonical(addr))
+}
+
+async fn dial_raw(
+    ctx: &EngineContext,
+    target: SocketAddr,
+    nic: Option<&str>,
+    guard: OutboundGuard,
+) -> Result<TcpStream> {
+    let target = canonical(target);
+    let sock = if target.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    if let Some(id) = nic {
+        bind_tcp_interface(&sock, target, id).await?;
+    }
+    if should_apply_guard(guard, nic.is_some()) {
+        guard.protect(&sock, target).context("TUN 出站防回环失败")?;
+    }
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(target)).await??;
+    let tuple = OutboundFiveTuple {
+        proto: TransportProtocol::Tcp,
+        local: stream.local_addr()?,
+        remote: stream.peer_addr()?,
+    };
+    ctx.loop_guard.register_outbound_socket(tuple);
+    Ok(stream)
+}
+
+async fn bind_udp(
+    target: SocketAddr,
+    fallback: IpAddr,
+    nic: Option<&str>,
+    guard: OutboundGuard,
+) -> Result<UdpSocket> {
+    let sock = match nic {
+        Some(id) => bind_udp_interface(target, id).await?,
+        None => UdpSocket::bind((fallback, 0)).await?,
+    };
+    if should_apply_guard(guard, nic.is_some()) {
+        guard.protect(&sock, target).context("TUN UDP 防回环失败")?;
+    }
+    Ok(sock)
+}
+
+pub(super) fn validate_socks5_relay_host(bnd: &str, node: &str, hop: IpAddr) -> Result<IpAddr> {
+    let hop = hop.to_canonical();
+    if bnd.eq_ignore_ascii_case(strip_brackets(node)) {
+        return Ok(hop);
+    }
+    let ip = bnd.parse::<IpAddr>().context("SOCKS5 UDP 中继主机无效")?;
+    let ip = ip.to_canonical();
+    ensure!(ip.is_unspecified() || ip == hop, "SOCKS5 UDP 中继不匹配");
+    Ok(hop)
+}
+
+async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, Option<TcpStream>)> {
+    let (sock, control, remote) = match &req.action {
+        RuleAction::Direct | RuleAction::DirectNic(_) => {
+            let any: IpAddr = if dst.is_ipv4() {
+                Ipv4Addr::UNSPECIFIED.into()
+            } else {
+                Ipv6Addr::UNSPECIFIED.into()
+            };
+            let sock = bind_udp(dst, any, req.nic.as_deref(), req.guard).await?;
+            sock.connect(dst).await?;
+            (sock, None, dst)
+        }
+        RuleAction::Proxy(_) => {
+            let proxy = req.node.as_ref().context("缺少代理节点")?;
+            ensure!(
+                proxy.protocol == ProxyProtocol::Socks5 && proxy.supports_udp,
+                "仅支持 SOCKS5 UDP"
+            );
+            let hop = resolve_proxy_hop(proxy).await?;
+            ensure_no_upstream_loop(&req.ctx, dst, hop)?;
+            let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
+            let mut ctl = dial_raw(&req.ctx, hop, nic, req.guard).await?;
+            let sock = bind_udp(hop, ctl.local_addr()?.ip().to_canonical(), nic, req.guard).await?;
+            let local = canonical(sock.local_addr()?);
+            let local_ip = local.ip().to_string();
+            let assoc = socks::upstream(&mut ctl, 3, &local_ip, local.port());
+            let (host, port) = tokio::time::timeout(CONNECT_TIMEOUT, assoc).await??;
+            ensure!(port != 0, "SOCKS5 UDP 中继端口无效");
+            let relay = SocketAddr::new(
+                validate_socks5_relay_host(&host, &proxy.host, hop.ip())?,
+                port,
+            );
+            ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
+            ensure_no_upstream_loop(&req.ctx, dst, relay)?;
+            sock.connect(relay).await?;
+            (sock, Some(ctl), relay)
+        }
+        _ => bail!("不支持的 TUN UDP 路由动作"),
+    };
+    let tuple = OutboundFiveTuple {
+        proto: TransportProtocol::Udp,
+        local: sock.local_addr()?,
+        remote,
+    };
+    req.ctx.loop_guard.register_outbound_socket(tuple);
+    Ok((sock, control))
+}
+
+pub(super) async fn run_udp(
+    req: UpstreamTarget,
+    src: SocketAddr,
+    idle: Duration,
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    reply_tx: mpsc::Sender<Vec<u8>>,
+) {
+    let start = Instant::now();
+    let dst = canonical(req.dst);
+    let Ok((sock, mut control)) = open_udp(&req, dst).await else {
+        req.flow.fail();
+        return;
+    };
+    req.flow
+        .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
+    let hdr = control.is_some().then(|| wire::header(dst));
+    let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
+    let deadline = tokio::time::sleep(idle);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            biased;
+            res = async {
+                match control.as_mut() {
+                    Some(ctl) => ctl.read(&mut ctl_buf).await,
+                    None => std::future::pending().await,
+                }
+            } => { failed = !matches!(res, Ok(0)); break; }
+            _ = &mut deadline => break,
+            maybe = rx.recv() => {
+                let Some(data) = maybe else { break; };
+                let sent = match &hdr {
+                    Some(h) => sock.send(&[h.as_slice(), &data].concat()).await,
+                    None => sock.send(&data).await,
+                };
+                if sent.is_err() { failed = true; break; }
+                req.flow.add_bytes(data.len() as u64, 0);
+                deadline.as_mut().reset(tokio::time::Instant::now() + idle);
+            }
+            recv = sock.recv(&mut rbuf) => match recv {
+                Ok(n) if n > 0 => {
+                    let payload = if hdr.is_some() {
+                        let Some(f) = wire::Datagram::parse(&rbuf[..n]) else { continue; };
+                        if f.target.ip() != Some(dst.ip()) || f.target.port != dst.port() { continue; }
+                        f.payload
+                    } else { &rbuf[..n] };
+                    let payload_len = payload.len() as u64;
+                    let Some(pkt) = build_udp_packet(req.dst, src, payload) else {
+                        continue;
+                    };
+                    if reply_tx.send(pkt).await.is_err() {
+                        break;
+                    }
+                    req.flow.add_bytes(0, payload_len);
+                    deadline.as_mut().reset(tokio::time::Instant::now() + idle);
+                }
+                Ok(_) => continue,
+                Err(_) => { failed = true; break; }
+            }
+        }
+    }
+    if failed {
+        req.flow.fail();
+    } else {
+        req.flow.close();
+    }
+}

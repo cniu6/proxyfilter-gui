@@ -2,7 +2,7 @@
 //! sockets and all upstream controls, so cancellation cannot leave a UDP task.
 mod outbound;
 mod policy;
-mod wire;
+pub(crate) mod wire;
 
 use super::{socks, ClientProcess, Published};
 use anyhow::{ensure, Result};

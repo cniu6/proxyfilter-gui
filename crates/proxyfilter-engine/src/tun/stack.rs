@@ -6,14 +6,14 @@
 //! pinned NICs, or HTTP/SOCKS5 upstreams, and accounts telemetry live.
 
 use super::device::{OutboundGuard, TunConfig, TunDevice};
-use crate::nic::{bind_tcp_interface, bind_udp_interface};
-use crate::{EngineContext, OutboundFiveTuple};
-use anyhow::{bail, ensure, Context, Result};
+use super::upstream::{self, UpstreamTarget};
+use crate::EngineContext;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    AutoBypassReason, ConnectionRecord, ConnectionState, EngineMode, FakeIpPool, FlowQuery,
-    MatchOutcome, MemLogCategory, MemLogLevel, ProxyNode, ProxyProtocol, QuicFallbackPolicy,
-    RuleAction, RuleSource, TransportProtocol,
+    AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot, ConnectionRecord,
+    ConnectionState, DnsAndLeakConfig, EngineMode, FakeIpPool, FlowQuery, MatchOutcome,
+    MemLogCategory, MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
+    TransportProtocol, UdpPolicy,
 };
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -27,14 +27,12 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
 const MAX_TCP_SESSIONS: usize = 512;
 const MAX_UDP_SESSIONS: usize = 512;
 const TCP_BUF_SIZE: usize = 65_536;
-const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_RX_CHUNKS_PER_STEP: usize = 4;
 
 fn next_tun_conn_id() -> u64 {
     static NEXT_ID: AtomicU64 = AtomicU64::new(500_000);
@@ -297,7 +295,8 @@ impl Device for QueuePhy {
 
 struct TcpBridge {
     handle: SocketHandle,
-    to_upstream: mpsc::Sender<Vec<u8>>,
+    to_upstream: Option<mpsc::Sender<Vec<u8>>>,
+    pending_rx: Option<Vec<u8>>,
     from_upstream: mpsc::Receiver<Vec<u8>>,
     pending_tx: VecDeque<u8>,
     upstream_closed: bool,
@@ -306,6 +305,7 @@ struct TcpBridge {
 struct UdpSessionEntry {
     tx: mpsc::Sender<Vec<u8>>,
     last_active: Instant,
+    idle_timeout: Duration,
 }
 
 /// Complete user-space TCP/UDP TUN packet processor backed by `smoltcp 0.14`.
@@ -397,9 +397,9 @@ impl TunStack {
             let _ = device.send(&pkt);
         }
 
-        // 6. Reap idle UDP sessions periodically.
+        // 6. Reap closed or idle UDP sessions periodically.
         self.udp_sessions
-            .retain(|_, s| s.last_active.elapsed() < UDP_IDLE_TIMEOUT);
+            .retain(|_, s| !s.tx.is_closed() && s.last_active.elapsed() < s.idle_timeout);
 
         processed
     }
@@ -442,10 +442,19 @@ impl TunStack {
             if self.tcp_sessions.len() >= MAX_TCP_SESSIONS {
                 return;
             }
-            let (proc_pid, proc_name, proc_path) = lookup_process_best_effort(src, dst);
-            let outcome = evaluate_flow(ctx, &proc_name, &proc_path, dst, TransportProtocol::Tcp);
+            let (proc_pid, proc_name, proc_path) = lookup_tcp_process(src, dst);
+            let dns = ctx.dns_cfg.load_full();
+            let snapshot = ctx.rules.snapshot();
+            let outcome = evaluate_flow(
+                &dns,
+                &snapshot,
+                &proc_name,
+                &proc_path,
+                dst,
+                TransportProtocol::Tcp,
+            );
             let node = match &outcome.action {
-                RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_proxy(id),
+                RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
                 _ => None,
             };
             let nic = match &outcome.action {
@@ -474,7 +483,12 @@ impl TunStack {
                 protection.handle_direct_connections,
             );
 
-            if matches!(outcome.action, RuleAction::Block) {
+            let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
+            if matches!(
+                outcome.action,
+                RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+            ) || missing_proxy
+            {
                 flow.block();
                 ctx.telemetry.mem_logs().push(
                     MemLogLevel::Warn,
@@ -507,21 +521,25 @@ impl TunStack {
                 key,
                 TcpBridge {
                     handle,
-                    to_upstream: to_up_tx,
+                    to_upstream: Some(to_up_tx),
+                    pending_rx: None,
                     from_upstream: from_up_rx,
                     pending_tx: VecDeque::new(),
                     upstream_closed: false,
                 },
             );
 
-            let ctx_clone = Arc::clone(ctx);
-            let action = outcome.action.clone();
-            let guard = self.guard;
+            let req = UpstreamTarget {
+                ctx: Arc::clone(ctx),
+                dst,
+                action: outcome.action,
+                node,
+                nic,
+                guard: self.guard,
+                flow,
+            };
             rt.spawn(async move {
-                run_tcp_upstream(
-                    ctx_clone, dst, action, node, nic, guard, flow, to_up_rx, from_up_tx,
-                )
-                .await;
+                upstream::run_tcp(req, to_up_rx, from_up_tx).await;
             });
         }
 
@@ -535,20 +553,74 @@ impl TunStack {
         for (&key, bridge) in &mut self.tcp_sessions {
             let sock = self.sockets.get_mut::<SmolTcpSocket>(bridge.handle);
 
-            // smoltcp RX -> upstream channel
-            if sock.can_recv() {
-                let mut buf = vec![0u8; 16_384];
-                if let Ok(n) = sock.recv_slice(&mut buf) {
-                    if n > 0 {
-                        buf.truncate(n);
-                        if bridge.to_upstream.try_send(buf).is_err() {
-                            // Backpressure or closed upstream
-                        }
+            // 1. Flush any backpressured RX chunk first; while full, stop reading from
+            //    smoltcp so its TCP receive window shrinks and applies real backpressure.
+            if let Some(chunk) = bridge.pending_rx.take() {
+                match bridge.to_upstream.as_ref().map(|tx| tx.try_send(chunk)) {
+                    Some(Ok(())) => {}
+                    Some(Err(mpsc::error::TrySendError::Full(chunk))) => {
+                        bridge.pending_rx = Some(chunk);
+                    }
+                    Some(Err(mpsc::error::TrySendError::Closed(_))) | None => {
+                        bridge.to_upstream = None;
+                        bridge.upstream_closed = true;
                     }
                 }
             }
 
-            // upstream channel -> smoltcp TX
+            // 2. Drain smoltcp RX into upstream channel only when capacity is available.
+            if bridge.pending_rx.is_none() {
+                let mut closed = false;
+                if let Some(tx) = bridge.to_upstream.as_ref() {
+                    for _ in 0..MAX_RX_CHUNKS_PER_STEP {
+                        if tx.is_closed() {
+                            closed = true;
+                            break;
+                        }
+                        if !sock.can_recv() || tx.capacity() == 0 {
+                            break;
+                        }
+                        let mut buf = vec![0u8; 16_384];
+                        let Ok(n) = sock.recv_slice(&mut buf) else {
+                            break;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.truncate(n);
+                        match tx.try_send(buf) {
+                            Ok(()) => {}
+                            Err(mpsc::error::TrySendError::Full(chunk)) => {
+                                bridge.pending_rx = Some(chunk);
+                                break;
+                            }
+                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                                closed = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if closed {
+                    bridge.to_upstream = None;
+                    bridge.upstream_closed = true;
+                }
+            }
+
+            // 3. Propagate client FIN (half-close) once smoltcp RX and pending_rx are drained.
+            let client_fin = matches!(
+                sock.state(),
+                TcpState::CloseWait
+                    | TcpState::Closing
+                    | TcpState::LastAck
+                    | TcpState::TimeWait
+                    | TcpState::Closed
+            );
+            if client_fin && bridge.pending_rx.is_none() && !sock.can_recv() {
+                bridge.to_upstream = None;
+            }
+
+            // 4. Upstream channel -> smoltcp TX
             while bridge.pending_tx.len() < TCP_BUF_SIZE {
                 match bridge.from_upstream.try_recv() {
                     Ok(chunk) => bridge.pending_tx.extend(chunk),
@@ -565,11 +637,23 @@ impl TunStack {
                     bridge.pending_tx.drain(..sent);
                 }
             }
-            if bridge.upstream_closed && bridge.pending_tx.is_empty() && sock.is_open() {
+            if bridge.upstream_closed
+                && bridge.pending_tx.is_empty()
+                && bridge.from_upstream.is_empty()
+                && sock.is_open()
+            {
                 sock.close();
             }
 
-            if sock.state() == TcpState::Closed || (bridge.upstream_closed && !sock.is_active()) {
+            let rx_draining = bridge
+                .to_upstream
+                .as_ref()
+                .is_some_and(|tx| !tx.is_closed())
+                && (bridge.pending_rx.is_some() || sock.can_recv());
+            if !rx_draining
+                && (sock.state() == TcpState::Closed
+                    || (bridge.upstream_closed && !sock.is_active()))
+            {
                 dead.push(key);
             }
         }
@@ -590,11 +674,18 @@ impl TunStack {
         rt: &tokio::runtime::Handle,
     ) {
         let key = (src, dst);
-        if let Some(existing) = self.udp_sessions.get_mut(&key) {
+        let payload = if let Some(existing) = self.udp_sessions.get_mut(&key) {
             existing.last_active = Instant::now();
-            let _ = existing.tx.try_send(payload);
-            return;
-        }
+            match existing.tx.try_send(payload) {
+                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => return,
+                Err(mpsc::error::TrySendError::Closed(pkt)) => {
+                    self.udp_sessions.remove(&key);
+                    pkt
+                }
+            }
+        } else {
+            payload
+        };
         if self.udp_sessions.len() >= MAX_UDP_SESSIONS {
             return;
         }
@@ -607,16 +698,32 @@ impl TunStack {
             return;
         }
 
-        let outcome = evaluate_flow(ctx, "", "", dst, TransportProtocol::Udp);
+        let (proc_pid, proc_name, proc_path) = lookup_udp_process(src);
+        let snapshot = ctx.rules.snapshot();
+        let outcome = evaluate_flow(
+            &dns,
+            &snapshot,
+            &proc_name,
+            &proc_path,
+            dst,
+            TransportProtocol::Udp,
+        );
+        let node = match &outcome.action {
+            RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
+            _ => None,
+        };
         let protection = ctx.protection.load_full();
         let nic = match &outcome.action {
             RuleAction::DirectNic(id) => Some(id.clone()),
-            _ => outcome.via_nic.clone(),
+            _ => outcome
+                .via_nic
+                .clone()
+                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
         };
         let record = build_record(
-            0,
-            "",
-            "",
+            proc_pid,
+            &proc_name,
+            &proc_path,
             TransportProtocol::Udp,
             src,
             dst,
@@ -629,103 +736,125 @@ impl TunStack {
             &outcome.action,
             protection.handle_direct_connections,
         );
+        let log_proc = if proc_name.is_empty() {
+            "tun"
+        } else {
+            &proc_name
+        };
 
-        if matches!(outcome.action, RuleAction::Block) {
+        if matches!(
+            outcome.action,
+            RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+        ) {
             flow.block();
             return;
         }
+        if matches!(outcome.action, RuleAction::Proxy(_)) {
+            let ok_socks5_udp = node.as_ref().is_some_and(|n| {
+                n.protocol == ProxyProtocol::Socks5
+                    && n.supports_udp
+                    && n.username.is_none()
+                    && n.password.is_none()
+            });
+            if !ok_socks5_udp {
+                flow.block();
+                ctx.telemetry.mem_logs().push(
+                    MemLogLevel::Warn,
+                    MemLogCategory::Bypass,
+                    log_proc,
+                    format!("TUN UDP proxy rejected -> {dst} (requires authless SOCKS5 UDP)"),
+                );
+                return;
+            }
+        }
+        if outcome.rule_source != RuleSource::LoopGuard
+            && udp_policy_rejects(&protection, &dns, dst.port(), node.is_some())
+        {
+            flow.block();
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Bypass,
+                log_proc,
+                format!("TUN UDP blocked by policy -> {dst}"),
+            );
+            return;
+        }
 
-        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(32);
+        let idle_timeout = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
         let _ = tx.try_send(payload);
         self.udp_sessions.insert(
             key,
             UdpSessionEntry {
                 tx,
                 last_active: Instant::now(),
+                idle_timeout,
             },
         );
 
         let reply_tx = self.udp_reply_tx.clone();
-        let action = outcome.action.clone();
-        let guard = self.guard;
+        let req = UpstreamTarget {
+            ctx: Arc::clone(ctx),
+            dst,
+            action: outcome.action,
+            node,
+            nic,
+            guard: self.guard,
+            flow,
+        };
         rt.spawn(async move {
-            let bind_res = match &action {
-                RuleAction::DirectNic(id) => bind_udp_interface(dst, id).await,
-                _ => {
-                    let any = if dst.is_ipv4() {
-                        SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))
-                    } else {
-                        SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))
-                    };
-                    UdpSocket::bind(any).await.map_err(Into::into)
-                }
-            };
-            let Ok(sock) = bind_res else {
-                flow.fail();
-                return;
-            };
-            if guard.protect(&sock, dst.is_ipv6()).is_err() {
-                flow.fail();
-                return;
-            }
-            if sock.connect(dst).await.is_err() {
-                flow.fail();
-                return;
-            }
-            let mut rbuf = vec![0u8; 65_535];
-            loop {
-                tokio::select! {
-                    maybe_data = rx.recv() => {
-                        let Some(data) = maybe_data else { break; };
-                        if let Ok(n) = sock.send(&data).await {
-                            flow.add_bytes(n as u64, 0);
-                        } else {
-                            break;
-                        }
-                    }
-                    recv = tokio::time::timeout(UDP_IDLE_TIMEOUT, sock.recv(&mut rbuf)) => {
-                        match recv {
-                            Ok(Ok(n)) if n > 0 => {
-                                flow.add_bytes(0, n as u64);
-                                if let Some(pkt) = build_udp_packet(dst, src, &rbuf[..n]) {
-                                    if reply_tx.send(pkt).await.is_err() {
-                                        break;
-                                    }
-                                }
-                            }
-                            _ => break,
-                        }
-                    }
-                }
-            }
-            flow.close();
+            upstream::run_udp(req, src, idle_timeout, rx, reply_tx).await;
         });
     }
 }
 
+fn udp_policy_rejects(
+    protection: &AdvancedProtectionConfig,
+    dns: &DnsAndLeakConfig,
+    port: u16,
+    proxied: bool,
+) -> bool {
+    let udp_blocked = match protection.udp_policy {
+        UdpPolicy::FollowRules => false,
+        UdpPolicy::BlockAllUdpOnRuleMatch => true,
+        UdpPolicy::BlockQuic443OnRuleMatch => port == 443,
+        UdpPolicy::BypassUdp => proxied,
+        UdpPolicy::ProxyUdpViaSocks5 => !proxied,
+    };
+    udp_blocked
+        || (port == 443
+            && match dns.quic_policy {
+                QuicFallbackPolicy::FollowRules => false,
+                QuicFallbackPolicy::DropUdp443ToForceTcp => true,
+                QuicFallbackPolicy::ProxyOverSocks5Udp => !proxied,
+                QuicFallbackPolicy::DirectUdp => proxied,
+            })
+}
+
 /// The captured flow's source is the application's own socket, so its local
 /// endpoint is `src` and its peer is `dst`.
-fn lookup_process_best_effort(src: SocketAddr, dst: SocketAddr) -> (u32, String, String) {
-    // Windows' owner table only lists established rows, so a SYN cannot be
-    // attributed there yet; keep the previous loopback-only lookup on Windows.
-    #[cfg(target_os = "linux")]
-    let found = crate::process::lookup_tcp_owner(src, dst);
-    #[cfg(not(target_os = "linux"))]
-    let found = crate::process::lookup_tcp_peer(src, dst);
-    match found {
+fn lookup_tcp_process(src: SocketAddr, dst: SocketAddr) -> (u32, String, String) {
+    match crate::process::lookup_tcp_owner(src, dst) {
+        Some(p) => (p.pid, p.name, p.path),
+        None => (0, String::new(), String::new()),
+    }
+}
+
+fn lookup_udp_process(src: SocketAddr) -> (u32, String, String) {
+    match crate::process::lookup_udp_owner(src) {
         Some(p) => (p.pid, p.name, p.path),
         None => (0, String::new(), String::new()),
     }
 }
 
 fn evaluate_flow(
-    ctx: &Arc<EngineContext>,
+    dns: &DnsAndLeakConfig,
+    snapshot: &CompiledRuleSnapshot,
     proc_name: &str,
     proc_path: &str,
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
-    let dns = ctx.dns_cfg.load_full();
     if let Some(reason) = dns.check_auto_bypass(proc_name, proc_path, dst.port()) {
         let rule_name = match reason {
             AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
@@ -745,11 +874,11 @@ fn evaluate_flow(
         process_name: proc_name,
         process_path: proc_path,
         dst_domain: None,
-        dst_ip: Some(dst.ip()),
+        dst_ip: Some(dst.ip().to_canonical()),
         dst_port: dst.port(),
         protocol: proto,
     };
-    ctx.rules.evaluate(&query)
+    snapshot.evaluate(&query)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -795,186 +924,6 @@ fn build_record(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_tcp_upstream(
-    ctx: Arc<EngineContext>,
-    dst: SocketAddr,
-    action: RuleAction,
-    node: Option<ProxyNode>,
-    nic: Option<String>,
-    guard: OutboundGuard,
-    flow: proxyfilter_core::telemetry::FlowGuard,
-    mut to_upstream: mpsc::Receiver<Vec<u8>>,
-    from_upstream: mpsc::Sender<Vec<u8>>,
-) {
-    let start = Instant::now();
-    let stream_res =
-        connect_upstream(&ctx, dst, &action, node.as_ref(), nic.as_deref(), guard).await;
-    let Ok(upstream) = stream_res else {
-        flow.fail();
-        return;
-    };
-    flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-
-    let (mut reader, mut writer) = tokio::io::split(upstream);
-    let flow_up = &flow;
-    let up = async {
-        while let Some(chunk) = to_upstream.recv().await {
-            if writer.write_all(&chunk).await.is_err() {
-                break;
-            }
-            flow_up.add_bytes(chunk.len() as u64, 0);
-        }
-        let _ = writer.shutdown().await;
-    };
-    let down = async {
-        let mut buf = vec![0u8; 16_384];
-        loop {
-            match reader.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    flow_up.add_bytes(0, n as u64);
-                    if from_upstream.send(buf[..n].to_vec()).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    };
-    let _ = tokio::join!(up, down);
-    flow.close();
-}
-
-async fn connect_upstream(
-    ctx: &Arc<EngineContext>,
-    dst: SocketAddr,
-    action: &RuleAction,
-    node: Option<&ProxyNode>,
-    nic: Option<&str>,
-    guard: OutboundGuard,
-) -> Result<TcpStream> {
-    match action {
-        RuleAction::Direct | RuleAction::DirectNic(_) => dial_raw(ctx, dst, nic, guard).await,
-        RuleAction::Proxy(_) => {
-            let proxy = node.context("缺少代理节点")?;
-            ensure!(
-                proxy.username.is_none() && proxy.password.is_none(),
-                "上游节点暂不支持认证"
-            );
-            let host = proxy
-                .host
-                .strip_prefix('[')
-                .and_then(|h| h.strip_suffix(']'))
-                .unwrap_or(&proxy.host);
-            let hop_addr = lookup_host((host, proxy.port))
-                .await?
-                .next()
-                .context("无法解析代理节点地址")?;
-            let nic = nic.or(proxy.bind_nic_id.as_deref());
-            let mut stream = dial_raw(ctx, hop_addr, nic, guard).await?;
-            match proxy.protocol {
-                ProxyProtocol::Http => {
-                    let target_auth = if dst.is_ipv6() {
-                        format!("[{}]:{}", dst.ip(), dst.port())
-                    } else {
-                        dst.to_string()
-                    };
-                    let req =
-                        format!("CONNECT {target_auth} HTTP/1.1\r\nHost: {target_auth}\r\n\r\n");
-                    stream.write_all(req.as_bytes()).await?;
-                    let mut reader = BufReader::new(stream);
-                    let mut line = String::new();
-                    reader.read_line(&mut line).await?;
-                    ensure!(
-                        line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"),
-                        "HTTP 上游拒绝 TUN CONNECT: {}",
-                        line.trim()
-                    );
-                    loop {
-                        line.clear();
-                        let n = reader.read_line(&mut line).await?;
-                        if n == 0 || line == "\r\n" {
-                            break;
-                        }
-                    }
-                    Ok(reader.into_inner())
-                }
-                ProxyProtocol::Socks5 => {
-                    socks5_handshake(&mut stream, dst).await?;
-                    Ok(stream)
-                }
-                _ => bail!("TUN 引擎暂不支持该上游代理协议"),
-            }
-        }
-        _ => bail!("不支持的 TUN 路由动作"),
-    }
-}
-
-async fn dial_raw(
-    ctx: &Arc<EngineContext>,
-    target: SocketAddr,
-    nic: Option<&str>,
-    guard: OutboundGuard,
-) -> Result<TcpStream> {
-    let sock = if target.is_ipv4() {
-        TcpSocket::new_v4()?
-    } else {
-        TcpSocket::new_v6()?
-    };
-    // Without the guard this socket would be routed back into the TUN adapter.
-    guard
-        .protect(&sock, target.is_ipv6())
-        .context("无法为 TUN 出站连接设置防回环标记")?;
-    if let Some(id) = nic {
-        bind_tcp_interface(&sock, target, id).await?;
-    }
-    let stream = tokio::time::timeout(Duration::from_secs(15), sock.connect(target)).await??;
-    ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
-        proto: TransportProtocol::Tcp,
-        local: stream.local_addr()?,
-        remote: stream.peer_addr()?,
-    });
-    Ok(stream)
-}
-
-async fn socks5_handshake(stream: &mut TcpStream, dst: SocketAddr) -> Result<()> {
-    stream.write_all(&[5, 1, 0]).await?;
-    let mut method = [0u8; 2];
-    stream.read_exact(&mut method).await?;
-    ensure!(method == [5, 0], "SOCKS5 上游拒绝无认证握手");
-
-    let mut req = vec![5, 1, 0];
-    match dst {
-        SocketAddr::V4(v4) => {
-            req.push(1);
-            req.extend_from_slice(&v4.ip().octets());
-        }
-        SocketAddr::V6(v6) => {
-            req.push(4);
-            req.extend_from_slice(&v6.ip().octets());
-        }
-    }
-    req.extend_from_slice(&dst.port().to_be_bytes());
-    stream.write_all(&req).await?;
-
-    let mut head = [0u8; 4];
-    stream.read_exact(&mut head).await?;
-    ensure!(
-        head[0] == 5 && head[1] == 0,
-        "SOCKS5 上游连接失败 ({})",
-        head[1]
-    );
-    let skip = match head[3] {
-        1 => 4 + 2,
-        4 => 16 + 2,
-        3 => (stream.read_u8().await? as usize) + 2,
-        _ => bail!("无效的 SOCKS5 响应地址类型"),
-    };
-    let mut discard = vec![0u8; skip];
-    stream.read_exact(&mut discard).await?;
-    Ok(())
-}
-
 /// Drive `TunStack` in a dedicated loop until `shutdown` becomes `true`.
 pub fn run_stack_loop(
     device: Arc<dyn TunDevice>,
@@ -996,24 +945,73 @@ pub fn run_stack_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mixed::udp::wire;
     use crate::tun::device::MockTunDevice;
     use crate::LoopGuard;
-    use arc_swap::ArcSwap;
-    use proxyfilter_core::{
-        AdvancedProtectionConfig, DnsAndLeakConfig, RuleEngine, TelemetryStore,
-    };
+    use proxyfilter_core::{ProxyNode, RuleEngine, TelemetryStore};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, UdpSocket};
 
-    fn make_ctx(default_action: RuleAction, dns_cfg: DnsAndLeakConfig) -> Arc<EngineContext> {
+    fn make_ctx_with(
+        proxies: Vec<ProxyNode>,
+        default_action: RuleAction,
+        dns_cfg: DnsAndLeakConfig,
+        protection: AdvancedProtectionConfig,
+    ) -> Arc<EngineContext> {
         Arc::new(EngineContext {
-            rules: Arc::new(RuleEngine::new(vec![], vec![], default_action)),
+            rules: Arc::new(RuleEngine::new(vec![], proxies, default_action)),
             telemetry: Arc::new(TelemetryStore::new()),
             loop_guard: Arc::new(LoopGuard::new()),
             dns_cfg: Arc::new(ArcSwap::from_pointee(dns_cfg)),
-            protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig::default())),
+            protection: Arc::new(ArcSwap::from_pointee(protection)),
             mixed_listen_addr: "127.0.0.1:0".into(),
             tun_name: "mock-tun0".into(),
             tun_mtu: 1500,
         })
+    }
+
+    fn make_ctx(default_action: RuleAction, dns_cfg: DnsAndLeakConfig) -> Arc<EngineContext> {
+        make_ctx_with(
+            vec![],
+            default_action,
+            dns_cfg,
+            AdvancedProtectionConfig::default(),
+        )
+    }
+
+    fn proxy_node(
+        id: &str,
+        protocol: ProxyProtocol,
+        addr: SocketAddr,
+        supports_udp: bool,
+    ) -> ProxyNode {
+        ProxyNode {
+            id: id.into(),
+            name: id.into(),
+            protocol,
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            username: None,
+            password: None,
+            supports_udp,
+            bind_nic_id: None,
+            latency_ms: None,
+            healthy: true,
+            tx_bytes: 0,
+            rx_bytes: 0,
+        }
+    }
+
+    fn new_client_iface(ip: Ipv4Addr, gw: Ipv4Addr) -> (QueuePhy, Interface) {
+        let mut phy = QueuePhy::new(1500);
+        let mut cfg = IfaceConfig::new(HardwareAddress::Ip);
+        cfg.random_seed = 0x1234_5678_9abc_def0;
+        let mut iface = Interface::new(cfg, &mut phy, SmolInstant::from_millis(0));
+        iface.update_ip_addrs(|addrs| {
+            let _ = addrs.push(IpCidr::new(IpAddress::Ipv4(ip), 16));
+        });
+        let _ = iface.routes_mut().add_default_ipv4_route(gw);
+        (phy, iface)
     }
 
     fn craft_ipv4_tcp_syn(src: Ipv4Addr, sport: u16, dst: Ipv4Addr, dport: u16) -> Vec<u8> {
@@ -1155,5 +1153,804 @@ mod tests {
         mock.inject_from_host(pkt);
         stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
         assert_eq!(ctx.telemetry.snapshot(5).total_connections, 0);
+    }
+
+    #[tokio::test]
+    async fn udp_proxy_rule_routes_via_socks5_udp_associate_and_never_leaks_direct() {
+        let canary = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let canary_addr = canary.local_addr().unwrap();
+
+        let socks_tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socks_addr = socks_tcp.local_addr().unwrap();
+        let socks_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relay_port = socks_udp.local_addr().unwrap().port();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let socks_task = tokio::spawn(async move {
+            let (mut ctl, _) = socks_tcp.accept().await.unwrap();
+            let mut greet = [0u8; 3];
+            ctl.read_exact(&mut greet).await.unwrap();
+            assert_eq!(greet, [5, 1, 0]);
+            ctl.write_all(&[5, 0]).await.unwrap();
+
+            let mut assoc = [0u8; 10];
+            ctl.read_exact(&mut assoc).await.unwrap();
+            assert_eq!(&assoc[..4], &[5, 3, 0, 1]);
+            // Return unspecified 0.0.0.0 so the client must substitute the SOCKS5 hop IP.
+            let mut rep = vec![5, 0, 0, 1, 0, 0, 0, 0];
+            rep.extend_from_slice(&relay_port.to_be_bytes());
+            ctl.write_all(&rep).await.unwrap();
+
+            let mut buf = [0u8; 2048];
+            let (n, peer) = socks_udp.recv_from(&mut buf).await.unwrap();
+            let frame = wire::Datagram::parse(&buf[..n]).expect("valid SOCKS5 UDP frame");
+            assert_eq!(frame.target.ip(), Some(canary_addr.ip()));
+            assert_eq!(frame.target.port, canary_addr.port());
+            assert_eq!(frame.payload, b"via-socks5-udp");
+
+            let mut out = wire::header(canary_addr);
+            out.extend_from_slice(b"socks5-udp-reply");
+            socks_udp.send_to(&out, peer).await.unwrap();
+            let _ = done_rx.await;
+        });
+
+        let node = proxy_node("socks-udp", ProxyProtocol::Socks5, socks_addr, true);
+        let ctx = make_ctx_with(
+            vec![node],
+            RuleAction::Proxy("socks-udp".into()),
+            DnsAndLeakConfig::default(),
+            AdvancedProtectionConfig::default(),
+        );
+        let cfg = TunConfig::default();
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&cfg);
+
+        let src = SocketAddr::from(([198, 18, 0, 2], 41000));
+        let pkt = build_udp_packet(src, canary_addr, b"via-socks5-udp").unwrap();
+        mock.inject_from_host(pkt);
+
+        let handle = tokio::runtime::Handle::current();
+        let mut reply = None;
+        for _ in 0..80 {
+            stack.step(&mock, &ctx, &handle);
+            if let Some(p) = mock.take_to_host() {
+                reply = Some(p);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = done_tx.send(());
+        socks_task.await.unwrap();
+
+        let reply_pkt = reply.expect("expected UDP reply via SOCKS5 UDP ASSOCIATE");
+        let parsed = parse_ip_packet(&reply_pkt).unwrap();
+        assert_eq!(parsed.proto, 17);
+        assert_eq!(parsed.src, canary_addr);
+        assert_eq!(parsed.dst, src);
+        assert_eq!(parsed.payload, b"socks5-udp-reply");
+
+        let mut cbuf = [0u8; 64];
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), canary.recv(&mut cbuf))
+                .await
+                .is_err(),
+            "proxied UDP traffic must never leak directly to destination"
+        );
+    }
+
+    #[tokio::test]
+    async fn udp_proxy_rule_fails_closed_for_http_non_udp_and_missing_proxy() {
+        let canary = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let canary_addr = canary.local_addr().unwrap();
+        let dummy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dummy_addr = dummy.local_addr().unwrap();
+
+        let cases = [
+            (
+                vec![proxy_node(
+                    "http-up",
+                    ProxyProtocol::Http,
+                    dummy_addr,
+                    false,
+                )],
+                RuleAction::Proxy("http-up".into()),
+                AdvancedProtectionConfig::default(),
+            ),
+            (
+                vec![proxy_node(
+                    "socks-no-udp",
+                    ProxyProtocol::Socks5,
+                    dummy_addr,
+                    false,
+                )],
+                RuleAction::Proxy("socks-no-udp".into()),
+                AdvancedProtectionConfig::default(),
+            ),
+            (
+                vec![],
+                RuleAction::Proxy("missing-node".into()),
+                AdvancedProtectionConfig::default(),
+            ),
+            (
+                vec![proxy_node(
+                    "socks-udp",
+                    ProxyProtocol::Socks5,
+                    dummy_addr,
+                    true,
+                )],
+                RuleAction::Proxy("socks-udp".into()),
+                AdvancedProtectionConfig {
+                    udp_policy: UdpPolicy::BypassUdp,
+                    ..Default::default()
+                },
+            ),
+        ];
+
+        let handle = tokio::runtime::Handle::current();
+        for (idx, (proxies, action, protection)) in cases.into_iter().enumerate() {
+            let ctx = make_ctx_with(proxies, action, DnsAndLeakConfig::default(), protection);
+            let cfg = TunConfig::default();
+            let mock = MockTunDevice::new(1500);
+            let mut stack = TunStack::new(&cfg);
+
+            let src = SocketAddr::from(([198, 18, 0, 2], 42000 + idx as u16));
+            let pkt = build_udp_packet(src, canary_addr, b"must-not-leak").unwrap();
+            mock.inject_from_host(pkt);
+            stack.step(&mock, &ctx, &handle);
+            tokio::task::yield_now().await;
+
+            assert!(mock.take_to_host().is_none(), "case {idx} must not reply");
+            assert_eq!(
+                ctx.telemetry.snapshot(5).blocked_connections,
+                1,
+                "case {idx} must record blocked connection"
+            );
+        }
+
+        let mut cbuf = [0u8; 64];
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), canary.recv(&mut cbuf))
+                .await
+                .is_err(),
+            "fail-closed UDP proxy cases must never send directly"
+        );
+    }
+
+    #[tokio::test]
+    async fn tcp_backpressure_delivers_all_bytes_and_fin_without_drops() {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let server_addr = server.local_addr().unwrap();
+            let release = Arc::new(tokio::sync::Notify::new());
+            let srv_release = Arc::clone(&release);
+            let server_task = tokio::spawn(async move {
+                let (mut stream, _) = server.accept().await.unwrap();
+                srv_release.notified().await;
+                let mut got = Vec::new();
+                stream.read_to_end(&mut got).await.unwrap();
+                got
+            });
+
+            let total_bytes: usize = 1_200_000;
+            let expected: Vec<u8> = (0..total_bytes)
+                .map(|i| ((i.wrapping_mul(31).wrapping_add(17)) & 0xFF) as u8)
+                .collect();
+
+            let cfg = TunConfig::default();
+            let mock = MockTunDevice::new(1500);
+            let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+            let mut stack = TunStack::new(&cfg);
+
+            let client_ip = Ipv4Addr::new(198, 18, 0, 2);
+            let (mut c_phy, mut c_iface) = new_client_iface(client_ip, cfg.ipv4_addr);
+            let mut c_sockets = SocketSet::new(vec![]);
+            let mut c_sock = SmolTcpSocket::new(
+                SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+                SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+            );
+            c_sock
+                .connect(
+                    c_iface.context(),
+                    IpEndpoint::new(server_addr.ip().into(), server_addr.port()),
+                    (IpAddress::Ipv4(client_ip), 54321u16),
+                )
+                .unwrap();
+            let c_handle = c_sockets.add(c_sock);
+
+            let handle = tokio::runtime::Handle::current();
+            let started = Instant::now();
+            let mut sent = 0usize;
+            let mut fin_sent = false;
+            let mut released = false;
+            let mut paused_ticks = 0usize;
+
+            while !server_task.is_finished() {
+                let now = SmolInstant::from_millis(
+                    started.elapsed().as_millis().min(i64::MAX as u128) as i64,
+                );
+                let mut moved = false;
+
+                c_iface.poll(now, &mut c_phy, &mut c_sockets);
+                while let Some(pkt) = c_phy.tx_queue.pop_front() {
+                    mock.inject_from_host(pkt);
+                    moved = true;
+                }
+
+                if stack.step(&mock, &ctx, &handle) > 0 {
+                    moved = true;
+                }
+
+                while let Some(pkt) = mock.take_to_host() {
+                    c_phy.rx_queue.push_back(pkt);
+                    moved = true;
+                }
+
+                c_iface.poll(now, &mut c_phy, &mut c_sockets);
+                let sock = c_sockets.get_mut::<SmolTcpSocket>(c_handle);
+                if sent < expected.len() && sock.can_send() {
+                    let end = (sent + 16_384).min(expected.len());
+                    if let Ok(n) = sock.send_slice(&expected[sent..end]) {
+                        if n > 0 {
+                            sent += n;
+                            moved = true;
+                        }
+                    }
+                }
+                if sent == expected.len() && !fin_sent {
+                    sock.close();
+                    fin_sent = true;
+                    moved = true;
+                }
+
+                if !released && sent > 0 {
+                    paused_ticks += 1;
+                    let saturated = stack.tcp_sessions.values().any(|b| {
+                        b.pending_rx.is_some()
+                            || b.to_upstream.as_ref().is_some_and(|tx| tx.capacity() == 0)
+                    });
+                    if saturated || paused_ticks >= 80 {
+                        release.notify_one();
+                        released = true;
+                    }
+                }
+
+                if moved {
+                    tokio::task::yield_now().await;
+                } else {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+
+            let got = server_task.await.unwrap();
+            assert_eq!(got.len(), expected.len(), "no TCP bytes may be dropped");
+            assert_eq!(got, expected);
+        })
+        .await
+        .expect("TCP backpressure relay timed out");
+    }
+
+    #[tokio::test]
+    async fn pump_tcp_bridges_retains_pending_rx_when_upstream_channel_full() {
+        let cfg = TunConfig::default();
+        let mock = MockTunDevice::new(1500);
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mut stack = TunStack::new(&cfg);
+
+        let client_ip = Ipv4Addr::new(198, 18, 0, 2);
+        let src = SocketAddr::from((client_ip, 54322));
+        let dst = SocketAddr::from(([198, 18, 0, 99], 8443));
+
+        // Pre-install a bridge backed by a 1-slot channel so backpressure is deterministic.
+        let mut srv_sock = SmolTcpSocket::new(
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+        );
+        srv_sock
+            .listen(IpEndpoint::new(dst.ip().into(), dst.port()))
+            .unwrap();
+        let srv_handle = stack.sockets.add(srv_sock);
+        let (to_up_tx, mut to_up_rx) = mpsc::channel::<Vec<u8>>(1);
+        let (_from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(1);
+        stack.tcp_sessions.insert(
+            (src, dst),
+            TcpBridge {
+                handle: srv_handle,
+                to_upstream: Some(to_up_tx),
+                pending_rx: None,
+                from_upstream: from_up_rx,
+                pending_tx: VecDeque::new(),
+                upstream_closed: false,
+            },
+        );
+
+        let (mut c_phy, mut c_iface) = new_client_iface(client_ip, cfg.ipv4_addr);
+        let mut c_sockets = SocketSet::new(vec![]);
+        let mut c_sock = SmolTcpSocket::new(
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+        );
+        c_sock
+            .connect(
+                c_iface.context(),
+                IpEndpoint::new(dst.ip().into(), dst.port()),
+                (IpAddress::Ipv4(client_ip), src.port()),
+            )
+            .unwrap();
+        let c_handle = c_sockets.add(c_sock);
+
+        let expected: Vec<u8> = (0..200_000usize).map(|i| (i % 251) as u8).collect();
+        let handle = tokio::runtime::Handle::current();
+        let started = Instant::now();
+        let mut sent = 0usize;
+
+        // Phase 1: push while upstream receiver is paused; channel fills without dropping data.
+        for _ in 0..80 {
+            let now = SmolInstant::from_millis(
+                started.elapsed().as_millis().min(i64::MAX as u128) as i64
+            );
+            c_iface.poll(now, &mut c_phy, &mut c_sockets);
+            while let Some(pkt) = c_phy.tx_queue.pop_front() {
+                mock.inject_from_host(pkt);
+            }
+            stack.step(&mock, &ctx, &handle);
+            while let Some(pkt) = mock.take_to_host() {
+                c_phy.rx_queue.push_back(pkt);
+            }
+            c_iface.poll(now, &mut c_phy, &mut c_sockets);
+            let sock = c_sockets.get_mut::<SmolTcpSocket>(c_handle);
+            if sent < expected.len() && sock.can_send() {
+                let end = (sent + 16_384).min(expected.len());
+                if let Ok(n) = sock.send_slice(&expected[sent..end]) {
+                    sent += n;
+                }
+            }
+        }
+        assert_eq!(
+            stack
+                .tcp_sessions
+                .get(&(src, dst))
+                .and_then(|b| b.to_upstream.as_ref())
+                .map(mpsc::Sender::capacity),
+            Some(0),
+            "1-slot upstream channel must be saturated"
+        );
+        assert!(
+            sent < expected.len(),
+            "TCP receive window backpressure must throttle client while upstream is paused"
+        );
+
+        // Phase 2: drain receiver and finish sending + FIN; verify 100% byte fidelity + EOF.
+        let mut got = Vec::with_capacity(expected.len());
+        let mut fin_sent = false;
+        let mut upstream_eof = false;
+        for _ in 0..2_000 {
+            while let Ok(chunk) = to_up_rx.try_recv() {
+                got.extend_from_slice(&chunk);
+            }
+            let now = SmolInstant::from_millis(
+                started.elapsed().as_millis().min(i64::MAX as u128) as i64
+            );
+            c_iface.poll(now, &mut c_phy, &mut c_sockets);
+            while let Some(pkt) = c_phy.tx_queue.pop_front() {
+                mock.inject_from_host(pkt);
+            }
+            stack.step(&mock, &ctx, &handle);
+            while let Some(pkt) = mock.take_to_host() {
+                c_phy.rx_queue.push_back(pkt);
+            }
+            c_iface.poll(now, &mut c_phy, &mut c_sockets);
+            let sock = c_sockets.get_mut::<SmolTcpSocket>(c_handle);
+            if sent < expected.len() && sock.can_send() {
+                let end = (sent + 16_384).min(expected.len());
+                if let Ok(n) = sock.send_slice(&expected[sent..end]) {
+                    sent += n;
+                }
+            }
+            if sent == expected.len() && !fin_sent {
+                sock.close();
+                fin_sent = true;
+            }
+            if fin_sent && got.len() == expected.len() {
+                match to_up_rx.try_recv() {
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        upstream_eof = true;
+                        break;
+                    }
+                    Ok(chunk) => got.extend_from_slice(&chunk),
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(upstream_eof, "client FIN must close to_upstream sender");
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn guard_policy_and_socks5_relay_host_validation() {
+        assert!(upstream::should_apply_guard(OutboundGuard::None, false));
+        assert!(!upstream::should_apply_guard(OutboundGuard::None, true));
+        assert!(upstream::should_apply_guard(
+            OutboundGuard::FwMark(0x1898),
+            true
+        ));
+        assert!(!upstream::should_apply_guard(
+            OutboundGuard::BoundInterface(4),
+            true
+        ));
+        assert!(upstream::should_apply_guard(
+            OutboundGuard::BoundInterface(4),
+            false
+        ));
+        let win = OutboundGuard::WindowsUnicastIf { v4: 4, v6: Some(7) };
+        assert!(upstream::should_apply_guard(win, false));
+        assert!(!upstream::should_apply_guard(win, true));
+
+        let hop_v4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        assert_eq!(
+            upstream::validate_socks5_relay_host("127.0.0.1", "127.0.0.1", hop_v4).unwrap(),
+            hop_v4
+        );
+        assert_eq!(
+            upstream::validate_socks5_relay_host("0.0.0.0", "127.0.0.1", hop_v4).unwrap(),
+            hop_v4
+        );
+        assert_eq!(
+            upstream::validate_socks5_relay_host("::", "127.0.0.1", hop_v4).unwrap(),
+            hop_v4
+        );
+        assert_eq!(
+            upstream::validate_socks5_relay_host("proxy.local", "proxy.local", hop_v4).unwrap(),
+            hop_v4
+        );
+        assert!(upstream::validate_socks5_relay_host("198.51.100.9", "127.0.0.1", hop_v4).is_err());
+
+        let bypass = AdvancedProtectionConfig {
+            udp_policy: UdpPolicy::BypassUdp,
+            ..Default::default()
+        };
+        let proxy_only = AdvancedProtectionConfig {
+            udp_policy: UdpPolicy::ProxyUdpViaSocks5,
+            ..Default::default()
+        };
+        let dns = DnsAndLeakConfig::default();
+        assert!(udp_policy_rejects(&bypass, &dns, 53, true));
+        assert!(!udp_policy_rejects(&bypass, &dns, 53, false));
+        assert!(udp_policy_rejects(&proxy_only, &dns, 53, false));
+        assert!(!udp_policy_rejects(&proxy_only, &dns, 53, true));
+
+        let loop_ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        assert!(upstream::ensure_no_upstream_loop(
+            &loop_ctx,
+            SocketAddr::from(([127, 0, 0, 1], 1080)),
+            SocketAddr::from(([127, 0, 0, 1], 1080)),
+        )
+        .is_err());
+        assert!(upstream::ensure_no_upstream_loop(
+            &loop_ctx,
+            SocketAddr::from(([127, 0, 0, 1], 1080)),
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 1080)),
+        )
+        .is_err());
+        assert!(upstream::ensure_no_upstream_loop(
+            &loop_ctx,
+            SocketAddr::from(([127, 0, 0, 1], 8080)),
+            SocketAddr::from(([127, 0, 0, 1], 1080)),
+        )
+        .is_ok());
+    }
+
+    #[tokio::test]
+    async fn dead_udp_sessions_are_reaped_immediately_on_next_step() {
+        let cfg = TunConfig::default();
+        let mock = MockTunDevice::new(1500);
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mut stack = TunStack::new(&cfg);
+
+        let dead_key = (
+            SocketAddr::from(([198, 18, 0, 2], 42001)),
+            SocketAddr::from(([1, 1, 1, 1], 53)),
+        );
+        let live_key = (
+            SocketAddr::from(([198, 18, 0, 2], 42002)),
+            SocketAddr::from(([8, 8, 8, 8], 53)),
+        );
+
+        let (dead_tx, dead_rx) = mpsc::channel::<Vec<u8>>(4);
+        drop(dead_rx);
+        let (live_tx, _live_rx) = mpsc::channel::<Vec<u8>>(4);
+
+        stack.udp_sessions.insert(
+            dead_key,
+            UdpSessionEntry {
+                tx: dead_tx,
+                last_active: Instant::now(),
+                idle_timeout: Duration::from_secs(3600),
+            },
+        );
+        stack.udp_sessions.insert(
+            live_key,
+            UdpSessionEntry {
+                tx: live_tx,
+                last_active: Instant::now(),
+                idle_timeout: Duration::from_secs(3600),
+            },
+        );
+
+        stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
+        assert!(
+            !stack.udp_sessions.contains_key(&dead_key),
+            "exited UDP session must be reaped immediately without waiting for idle_timeout"
+        );
+        assert!(
+            stack.udp_sessions.contains_key(&live_key),
+            "active UDP session must remain tracked"
+        );
+    }
+
+    #[tokio::test]
+    async fn simultaneous_close_drains_pending_rx_and_rx_buffer_before_reap() {
+        let cfg = TunConfig::default();
+        let mock = MockTunDevice::new(1500);
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mut stack = TunStack::new(&cfg);
+
+        let client_ip = Ipv4Addr::new(198, 18, 0, 2);
+        let src = SocketAddr::from((client_ip, 54323));
+        let dst = SocketAddr::from(([198, 18, 0, 99], 8444));
+
+        let mut srv_sock = SmolTcpSocket::new(
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+        );
+        srv_sock
+            .listen(IpEndpoint::new(dst.ip().into(), dst.port()))
+            .unwrap();
+        let srv_handle = stack.sockets.add(srv_sock);
+
+        let chunk0 = b"chunk-0-in-channel-".to_vec();
+        let chunk1 = b"chunk-1-in-pending-rx-".to_vec();
+        let chunk2: Vec<u8> = (0..24_576usize).map(|i| (i % 251) as u8).collect();
+        let mut expected = Vec::with_capacity(chunk0.len() + chunk1.len() + chunk2.len());
+        expected.extend_from_slice(&chunk0);
+        expected.extend_from_slice(&chunk1);
+        expected.extend_from_slice(&chunk2);
+
+        let (to_up_tx, mut to_up_rx) = mpsc::channel::<Vec<u8>>(1);
+        to_up_tx.try_send(chunk0).unwrap();
+        let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(1);
+        let mut from_up_tx = Some(from_up_tx);
+
+        stack.tcp_sessions.insert(
+            (src, dst),
+            TcpBridge {
+                handle: srv_handle,
+                to_upstream: Some(to_up_tx),
+                pending_rx: Some(chunk1),
+                from_upstream: from_up_rx,
+                pending_tx: VecDeque::new(),
+                upstream_closed: false,
+            },
+        );
+
+        let (mut c_phy, mut c_iface) = new_client_iface(client_ip, cfg.ipv4_addr);
+        let mut c_sockets = SocketSet::new(vec![]);
+        let mut c_sock = SmolTcpSocket::new(
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+        );
+        c_sock
+            .connect(
+                c_iface.context(),
+                IpEndpoint::new(dst.ip().into(), dst.port()),
+                (IpAddress::Ipv4(client_ip), src.port()),
+            )
+            .unwrap();
+        let c_handle = c_sockets.add(c_sock);
+
+        let handle = tokio::runtime::Handle::current();
+        let started = Instant::now();
+        let mut sent = 0usize;
+        let mut fin_sent = false;
+        let mut inactive = false;
+
+        // Phase 1: send all bytes + simultaneous client/server FIN while to_upstream is full.
+        for _ in 0..400 {
+            let mut moved = false;
+            let now = SmolInstant::from_millis(
+                started.elapsed().as_millis().min(i64::MAX as u128) as i64
+            );
+            c_iface.poll(now, &mut c_phy, &mut c_sockets);
+            while let Some(pkt) = c_phy.tx_queue.pop_front() {
+                mock.inject_from_host(pkt);
+                moved = true;
+            }
+            if stack.step(&mock, &ctx, &handle) > 0 {
+                moved = true;
+            }
+            while let Some(pkt) = mock.take_to_host() {
+                c_phy.rx_queue.push_back(pkt);
+                moved = true;
+            }
+            c_iface.poll(now, &mut c_phy, &mut c_sockets);
+
+            let sock = c_sockets.get_mut::<SmolTcpSocket>(c_handle);
+            if sent < chunk2.len() && sock.can_send() {
+                if let Ok(n) = sock.send_slice(&chunk2[sent..]) {
+                    if n > 0 {
+                        sent += n;
+                        moved = true;
+                    }
+                }
+            }
+            if sent == chunk2.len() && !fin_sent {
+                sock.close();
+                from_up_tx.take();
+                fin_sent = true;
+                moved = true;
+            }
+
+            assert!(
+                stack.tcp_sessions.contains_key(&(src, dst)),
+                "session must not be reaped while pending_rx or smoltcp RX buffer still needs draining"
+            );
+            let srv = stack.sockets.get::<SmolTcpSocket>(srv_handle);
+            if fin_sent && !srv.is_active() {
+                inactive = true;
+                break;
+            }
+            if !moved {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        assert!(
+            inactive,
+            "simultaneous close must reach an inactive TCP state while RX data is queued"
+        );
+        let bridge = stack
+            .tcp_sessions
+            .get(&(src, dst))
+            .expect("session must stay alive until buffered RX drains");
+        assert!(bridge.upstream_closed);
+        assert!(bridge.pending_rx.is_some());
+        assert!(stack.sockets.get::<SmolTcpSocket>(srv_handle).can_recv());
+
+        // Phase 2: drain upstream receiver and verify byte-exact delivery followed by clean reap.
+        let mut got = Vec::with_capacity(expected.len());
+        let mut upstream_eof = false;
+        for _ in 0..200 {
+            loop {
+                match to_up_rx.try_recv() {
+                    Ok(chunk) => got.extend_from_slice(&chunk),
+                    Err(mpsc::error::TryRecvError::Empty) => break,
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        upstream_eof = true;
+                        break;
+                    }
+                }
+            }
+            if upstream_eof {
+                break;
+            }
+            stack.step(&mock, &ctx, &handle);
+        }
+        assert!(upstream_eof, "to_upstream must close after RX drains");
+        assert_eq!(got, expected);
+        assert!(
+            !stack.tcp_sessions.contains_key(&(src, dst)),
+            "session must be reaped once buffered RX and pending_rx finish draining"
+        );
+    }
+
+    #[tokio::test]
+    async fn closed_full_upstream_channel_reaps_without_stalling() {
+        let cfg = TunConfig::default();
+        let mock = MockTunDevice::new(1500);
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let mut stack = TunStack::new(&cfg);
+
+        let src = SocketAddr::from(([198, 18, 0, 2], 54324));
+        let dst = SocketAddr::from(([198, 18, 0, 99], 8445));
+        let mut srv_sock = SmolTcpSocket::new(
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+            SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+        );
+        srv_sock
+            .listen(IpEndpoint::new(dst.ip().into(), dst.port()))
+            .unwrap();
+        let srv_handle = stack.sockets.add(srv_sock);
+
+        let (to_up_tx, mut to_up_rx) = mpsc::channel::<Vec<u8>>(1);
+        to_up_tx.try_send(b"full".to_vec()).unwrap();
+        // Close receiver without draining so tx.capacity() == 0 && tx.is_closed().
+        to_up_rx.close();
+        assert_eq!(to_up_tx.capacity(), 0);
+        assert!(to_up_tx.is_closed());
+        let (_from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(1);
+
+        stack.tcp_sessions.insert(
+            (src, dst),
+            TcpBridge {
+                handle: srv_handle,
+                to_upstream: Some(to_up_tx),
+                pending_rx: None,
+                from_upstream: from_up_rx,
+                pending_tx: VecDeque::new(),
+                upstream_closed: false,
+            },
+        );
+
+        stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
+        assert!(
+            !stack.tcp_sessions.contains_key(&(src, dst)),
+            "bridge whose full to_upstream channel closed must not stall reaping"
+        );
+        drop(to_up_rx);
+    }
+
+    #[tokio::test]
+    async fn run_tcp_exits_promptly_when_bridge_drops_against_silent_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let peer_addr = listener.local_addr().unwrap();
+        let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel::<()>();
+        let (hold_tx, hold_rx) = tokio::sync::oneshot::channel::<()>();
+        let peer_task = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            let _ = accepted_tx.send(());
+            let _ = hold_rx.await;
+        });
+
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let src = SocketAddr::from(([198, 18, 0, 2], 54325));
+        let dns = ctx.dns_cfg.load_full();
+        let snapshot = ctx.rules.snapshot();
+        let outcome = evaluate_flow(&dns, &snapshot, "", "", peer_addr, TransportProtocol::Tcp);
+        let record = build_record(
+            0,
+            "",
+            "",
+            TransportProtocol::Tcp,
+            src,
+            peer_addr,
+            &outcome,
+            None,
+        );
+        let flow = ctx
+            .telemetry
+            .begin_flow(record, outcome.eval_ns, &outcome.action, true);
+        let (to_up_tx, to_up_rx) = mpsc::channel::<Vec<u8>>(4);
+        let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(4);
+
+        let req = UpstreamTarget {
+            ctx: Arc::clone(&ctx),
+            dst: peer_addr,
+            action: RuleAction::Direct,
+            node: None,
+            nic: None,
+            guard: OutboundGuard::None,
+            flow,
+        };
+        let run_task = tokio::spawn(async move {
+            upstream::run_tcp(req, to_up_rx, from_up_tx).await;
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), accepted_rx)
+            .await
+            .expect("peer accept timed out")
+            .unwrap();
+        // Drop both bridge handles while the remote peer stays completely silent.
+        drop(to_up_tx);
+        drop(from_up_rx);
+
+        tokio::time::timeout(Duration::from_secs(2), run_task)
+            .await
+            .expect("run_tcp must exit promptly instead of leaking against a silent peer")
+            .unwrap();
+        let snap = ctx.telemetry.snapshot(5);
+        assert_eq!(snap.active_connections, 0);
+        assert_eq!(snap.closed_connections, 1);
+
+        let _ = hold_tx.send(());
+        peer_task.await.unwrap();
     }
 }

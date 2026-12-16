@@ -91,7 +91,7 @@ pub(super) async fn reply(
 }
 
 /// Exchange a complete CONNECT or UDP ASSOCIATE with a no-auth SOCKS5 upstream.
-pub(super) async fn upstream(
+pub(crate) async fn upstream(
     stream: &mut TcpStream,
     cmd: u8,
     host: &str,

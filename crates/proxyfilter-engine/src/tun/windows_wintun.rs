@@ -2,11 +2,11 @@
 //! supporting Windows 7 SP1+, 8.1, 10, and 11 (x64, ARM64, x86) with Secure Boot
 //! and HVCI enabled.
 
-use super::device::{TunConfig, TunDevice};
+use super::device::{OutboundGuard, TunConfig, TunDevice};
 use crate::os_compat::{driver_arch_dir, locate_runtime_binary};
 use anyhow::{ensure, Context, Result};
 use std::ffi::{c_void, OsStr};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
@@ -15,13 +15,14 @@ use windows::Win32::Foundation::{
     FreeLibrary, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
-    CreateIpForwardEntry2, CreateUnicastIpAddressEntry, DeleteIpForwardEntry2, GetBestRoute2,
-    InitializeIpForwardEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2,
-    MIB_UNICASTIPADDRESS_ROW,
+    ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
+    DeleteIpForwardEntry2, GetBestRoute2, InitializeIpForwardEntry,
+    InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2, MIB_UNICASTIPADDRESS_ROW,
 };
 use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows::Win32::Networking::WinSock::{
-    AF_INET, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_INET,
+    AF_INET, AF_INET6, IN6_ADDR, IN6_ADDR_0, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_IN6,
+    SOCKADDR_IN6_0, SOCKADDR_INET,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::WaitForSingleObject;
@@ -135,6 +136,57 @@ fn sockaddr_v4(ip: Ipv4Addr) -> SOCKADDR_INET {
     inet
 }
 
+fn sockaddr_v6(ip: Ipv6Addr) -> SOCKADDR_INET {
+    let mut inet = SOCKADDR_INET::default();
+    inet.Ipv6 = SOCKADDR_IN6 {
+        sin6_family: AF_INET6,
+        sin6_port: 0,
+        sin6_flowinfo: 0,
+        sin6_addr: IN6_ADDR {
+            u: IN6_ADDR_0 { Byte: ip.octets() },
+        },
+        Anonymous: SOCKADDR_IN6_0 { sin6_scope_id: 0 },
+    };
+    inet
+}
+
+#[derive(Clone, Copy)]
+struct PhysicalRoute {
+    luid: NET_LUID_LH,
+    if_index: u32,
+    next_hop: SOCKADDR_INET,
+}
+
+/// Validate that a `GetBestRoute2` row identifies a non-loopback physical
+/// interface distinct from our own Wintun adapter, returning its non-zero index.
+fn accept_physical_route(
+    is_loopback: bool,
+    route_luid: u64,
+    adapter_luid: u64,
+    if_index: u32,
+) -> Option<u32> {
+    if is_loopback || route_luid == 0 || route_luid == adapter_luid || if_index == 0 {
+        return None;
+    }
+    Some(if_index)
+}
+
+fn resolve_route_index(route: &MIB_IPFORWARD_ROW2, adapter_luid: u64) -> Option<u32> {
+    let raw_luid = unsafe { route.InterfaceLuid.Value };
+    let if_index = if route.InterfaceIndex != 0 {
+        route.InterfaceIndex
+    } else {
+        let mut converted = 0u32;
+        let rc = unsafe { ConvertInterfaceLuidToIndex(&route.InterfaceLuid, &mut converted) };
+        if rc == ERROR_SUCCESS {
+            converted
+        } else {
+            0
+        }
+    };
+    accept_physical_route(route.Loopback, raw_luid, adapter_luid, if_index)
+}
+
 struct RouteGuard {
     installed: Vec<MIB_IPFORWARD_ROW2>,
 }
@@ -143,13 +195,17 @@ unsafe impl Send for RouteGuard {}
 unsafe impl Sync for RouteGuard {}
 
 impl RouteGuard {
-    fn configure(adapter_luid: u64, cfg: &TunConfig) -> Result<Self> {
+    fn configure(adapter_luid: u64, cfg: &TunConfig) -> Result<(Self, OutboundGuard)> {
         let luid = NET_LUID_LH {
             Value: adapter_luid,
         };
 
-        // 1. Discover the current physical default IPv4 route BEFORE installing TUN split routes.
-        let physical_default = discover_physical_default_v4();
+        // 1. Discover the physical default IPv4 (required) and IPv6 (optional)
+        // interfaces BEFORE installing TUN split routes so outbound sockets can
+        // bypass Wintun via `IP_UNICAST_IF` / `IPV6_UNICAST_IF` without looping.
+        let physical_v4 = discover_physical_default_v4(adapter_luid)
+            .context("找不到物理默认 IPv4 出口网卡，无法避免 TUN 回环")?;
+        let physical_v6 = discover_physical_default_v6(adapter_luid);
 
         // 2. Assign unicast IPv4 address on the Wintun adapter.
         let mut ip_row = MIB_UNICASTIPADDRESS_ROW::default();
@@ -169,24 +225,23 @@ impl RouteGuard {
             installed: Vec::new(),
         };
 
-        // 3. Pin upstream proxy IPs to the physical gateway (/32 bypass) to guarantee zero routing loop.
-        if let Some((phys_luid, phys_nexthop)) = physical_default {
-            for &ip in &cfg.bypass_ips {
-                if let IpAddr::V4(v4) = ip {
-                    if v4.is_loopback() || v4.is_unspecified() {
-                        continue;
-                    }
-                    let mut row = MIB_IPFORWARD_ROW2::default();
-                    unsafe { InitializeIpForwardEntry(&mut row) };
-                    row.InterfaceLuid = phys_luid;
-                    row.DestinationPrefix.Prefix = sockaddr_v4(v4);
-                    row.DestinationPrefix.PrefixLength = 32;
-                    row.NextHop = phys_nexthop;
-                    row.Metric = 1;
-                    let rc = unsafe { CreateIpForwardEntry2(&row) };
-                    if rc == ERROR_SUCCESS {
-                        guard.installed.push(row);
-                    }
+        // 3. Pin upstream proxy IPs to the physical gateway (/32 bypass) in addition
+        // to socket-level `IP_UNICAST_IF` pinning.
+        for &ip in &cfg.bypass_ips {
+            if let IpAddr::V4(v4) = ip {
+                if v4.is_loopback() || v4.is_unspecified() {
+                    continue;
+                }
+                let mut row = MIB_IPFORWARD_ROW2::default();
+                unsafe { InitializeIpForwardEntry(&mut row) };
+                row.InterfaceLuid = physical_v4.luid;
+                row.DestinationPrefix.Prefix = sockaddr_v4(v4);
+                row.DestinationPrefix.PrefixLength = 32;
+                row.NextHop = physical_v4.next_hop;
+                row.Metric = 1;
+                let rc = unsafe { CreateIpForwardEntry2(&row) };
+                if rc == ERROR_SUCCESS {
+                    guard.installed.push(row);
                 }
             }
         }
@@ -211,7 +266,11 @@ impl RouteGuard {
             }
         }
 
-        Ok(guard)
+        let outbound_guard = OutboundGuard::WindowsUnicastIf {
+            v4: physical_v4.if_index,
+            v6: physical_v6,
+        };
+        Ok((guard, outbound_guard))
     }
 }
 
@@ -225,12 +284,31 @@ impl Drop for RouteGuard {
     }
 }
 
-fn discover_physical_default_v4() -> Option<(NET_LUID_LH, SOCKADDR_INET)> {
+fn discover_physical_default_v4(adapter_luid: u64) -> Option<PhysicalRoute> {
     let dest = sockaddr_v4(Ipv4Addr::new(8, 8, 8, 8));
     let mut best_route = MIB_IPFORWARD_ROW2::default();
     let mut best_src = SOCKADDR_INET::default();
     let rc = unsafe { GetBestRoute2(None, 0, None, &dest, 0, &mut best_route, &mut best_src) };
-    (rc == ERROR_SUCCESS).then_some((best_route.InterfaceLuid, best_route.NextHop))
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    let if_index = resolve_route_index(&best_route, adapter_luid)?;
+    Some(PhysicalRoute {
+        luid: best_route.InterfaceLuid,
+        if_index,
+        next_hop: best_route.NextHop,
+    })
+}
+
+fn discover_physical_default_v6(adapter_luid: u64) -> Option<u32> {
+    let dest = sockaddr_v6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
+    let mut best_route = MIB_IPFORWARD_ROW2::default();
+    let mut best_src = SOCKADDR_INET::default();
+    let rc = unsafe { GetBestRoute2(None, 0, None, &dest, 0, &mut best_route, &mut best_src) };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    resolve_route_index(&best_route, adapter_luid)
 }
 
 /// Real Windows Wintun Layer-3 TUN adapter with automatic route & session cleanup.
@@ -241,6 +319,7 @@ pub struct WintunDevice {
     adapter: *mut c_void,
     session: *mut c_void,
     read_event: HANDLE,
+    guard: OutboundGuard,
     _routes: RouteGuard,
 }
 
@@ -270,8 +349,8 @@ impl WintunDevice {
         let mut luid = 0u64;
         unsafe { (api.get_adapter_luid)(adapter, &mut luid) };
 
-        let routes = match RouteGuard::configure(luid, cfg) {
-            Ok(r) => r,
+        let (routes, guard) = match RouteGuard::configure(luid, cfg) {
+            Ok(configured) => configured,
             Err(err) => {
                 unsafe { (api.close_adapter)(adapter) };
                 return Err(err);
@@ -293,6 +372,7 @@ impl WintunDevice {
             adapter,
             session,
             read_event,
+            guard,
             _routes: routes,
         })
     }
@@ -318,6 +398,10 @@ impl TunDevice for WintunDevice {
 
     fn mtu(&self) -> usize {
         self.mtu
+    }
+
+    fn outbound_guard(&self) -> OutboundGuard {
+        self.guard
     }
 
     fn try_recv(&self) -> Result<Option<Vec<u8>>> {
@@ -347,5 +431,64 @@ impl TunDevice for WintunDevice {
             (self.api.send_packet)(self.session, dst);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{accept_physical_route, resolve_route_index};
+    use windows::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2;
+    use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
+
+    #[test]
+    fn physical_route_predicate_rejects_loopback_self_luid_and_zero_index() {
+        const ADAPTER_LUID: u64 = 0x1111_2222_3333_4444;
+        const PHYS_LUID: u64 = 0x5555_6666_7777_8888;
+
+        assert_eq!(
+            accept_physical_route(true, PHYS_LUID, ADAPTER_LUID, 7),
+            None
+        );
+        assert_eq!(accept_physical_route(false, 0, ADAPTER_LUID, 7), None);
+        assert_eq!(
+            accept_physical_route(false, ADAPTER_LUID, ADAPTER_LUID, 7),
+            None
+        );
+        assert_eq!(
+            accept_physical_route(false, PHYS_LUID, ADAPTER_LUID, 0),
+            None
+        );
+        assert_eq!(
+            accept_physical_route(false, PHYS_LUID, ADAPTER_LUID, 7),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn resolve_route_index_rejects_invalid_rows_without_mutating_host() {
+        const ADAPTER_LUID: u64 = 0xAAAA_BBBB_CCCC_DDDD;
+
+        let mut row = MIB_IPFORWARD_ROW2 {
+            InterfaceLuid: NET_LUID_LH { Value: 0x1234_5678 },
+            InterfaceIndex: 12,
+            Loopback: false,
+            ..Default::default()
+        };
+        assert_eq!(resolve_route_index(&row, ADAPTER_LUID), Some(12));
+
+        row.Loopback = true;
+        assert_eq!(resolve_route_index(&row, ADAPTER_LUID), None);
+
+        row.Loopback = false;
+        row.InterfaceLuid = NET_LUID_LH {
+            Value: ADAPTER_LUID,
+        };
+        assert_eq!(resolve_route_index(&row, ADAPTER_LUID), None);
+
+        row.InterfaceLuid = NET_LUID_LH { Value: 0 };
+        assert_eq!(resolve_route_index(&row, ADAPTER_LUID), None);
+
+        row.InterfaceIndex = 0;
+        assert_eq!(resolve_route_index(&row, ADAPTER_LUID), None);
     }
 }
