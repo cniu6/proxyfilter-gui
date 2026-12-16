@@ -3,6 +3,8 @@ use std::net::IpAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EngineMode {
+    /// Windows WFP connect-redirect callout driver (needs a Microsoft-signed driver)
+    WfpCalloutRedirect,
     /// Virtual TUN adapter (wintun / utun) + userspace TCP/IP stack (smoltcp)
     Tun,
     /// Kernel packet/socket interception without DLL injection (WinDivert / ProxyBridge style)
@@ -13,17 +15,32 @@ pub enum EngineMode {
     DirectNic,
     /// Local HTTP CONNECT and SOCKS5 inbound proxy server
     MixedInbound,
+    /// Linux nftables: TCP `redirect` and UDP `tproxy` to a loopback relay; per-app decisions
+    /// come from the socket owner.
+    NftRedirect,
+    /// Linux eBPF cgroup socket hooks rewrite `connect`/`sendmsg` to a loopback relay
+    /// and record the original destination and process id.
+    EbpfRedirect,
+    /// macOS pf `route-to lo0` plus `rdr` to a loopback relay (no signing needed).
+    PfRedirect,
+    /// macOS Network Extension transparent proxy (needs an Apple-signed system extension).
+    NetworkExtension,
 }
 
 impl EngineMode {
     /// Compact display name for tables.
     pub fn short_name(&self) -> &'static str {
         match self {
+            Self::WfpCalloutRedirect => "WFP-Callout",
             Self::Tun => "TUN",
             Self::WinDivert => "WinDivert",
             Self::WfpFirewall => "WFP-FW",
             Self::DirectNic => "DirectNIC",
             Self::MixedInbound => "Mixed",
+            Self::NftRedirect => "nftables",
+            Self::EbpfRedirect => "eBPF",
+            Self::PfRedirect => "pf",
+            Self::NetworkExtension => "NE",
         }
     }
 }
@@ -328,6 +345,13 @@ pub enum ImplementationStage {
     PreRegisteredStub,
 }
 
+impl ImplementationStage {
+    /// Whether the engine has a data plane that may be started. Experimental
+    /// engines run but have not been verified on every target machine.
+    pub fn runnable(&self) -> bool {
+        !matches!(self, Self::PreRegisteredStub)
+    }
+}
 /// Origin of a rule label. Older records keep their literal text: a user can
 /// legitimately choose the same name or ID as a built-in routing decision.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

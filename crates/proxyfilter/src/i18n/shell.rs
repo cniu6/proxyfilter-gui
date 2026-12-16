@@ -16,12 +16,6 @@ crate::i18n::catalog! {
     theme_light;
     theme_dark;
     current_page(name);
-    via_proxy;
-    adaptive_direct;
-    adaptive_only;
-    scope;
-    scope_system;
-    fallback(action);
     listener_tip(address);
     engine_tip;
     available;

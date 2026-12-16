@@ -62,7 +62,6 @@ macOS 托盘适配（PR #2，隔离目录 `/tmp/pf-edge`、回环端口，裁剪
 | [linux-kde-tray.png](acceptance/linux-kde-tray.png) | KDE StatusNotifier 托盘图标 |
 
 实测自绘关闭按钮隐藏到托盘、D-Bus 激活恢复、同数据目录二次启动唤醒并静默退出；恢复后 `SKIP_TASKBAR` 清除。详细命令与未覆盖项见 [TESTING.md](TESTING.md#linuxkde-桌面托盘与单实例唤醒验收2026-12-16)。
->>>>>>> origin/linux-tray-adaptation
 
 ## 仍未覆盖
 

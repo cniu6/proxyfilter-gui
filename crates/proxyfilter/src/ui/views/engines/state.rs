@@ -60,7 +60,16 @@ impl Action {
             self,
             Self::Stop
                 | Self::Rebind(_)
-                | Self::Switch(EngineMode::Tun | EngineMode::WfpFirewall | EngineMode::WinDivert)
+                | Self::Switch(
+                    EngineMode::Tun
+                        | EngineMode::WfpFirewall
+                        | EngineMode::WinDivert
+                        | EngineMode::NftRedirect
+                        | EngineMode::EbpfRedirect
+                        | EngineMode::PfRedirect
+                        | EngineMode::NetworkExtension
+                        | EngineMode::WfpCalloutRedirect
+                )
         )
     }
 
@@ -68,9 +77,19 @@ impl Action {
         match self {
             Self::Stop => Some(tr::stop_warning().into()),
             Self::Rebind(edit) => Some(tr::rebind_warning(edit.raw.trim())),
-            Self::Switch(EngineMode::Tun | EngineMode::WfpFirewall | EngineMode::WinDivert) => {
-                Some(tr::switch_elevated_warning().into())
-            }
+            Self::Switch(
+                EngineMode::Tun
+                | EngineMode::WfpFirewall
+                | EngineMode::WinDivert
+                | EngineMode::NftRedirect
+                | EngineMode::EbpfRedirect,
+            ) => Some(tr::switch_elevated_warning().into()),
+            // Built and unit-tested, but not yet run on a real machine of that system.
+            Self::Switch(
+                EngineMode::PfRedirect
+                | EngineMode::NetworkExtension
+                | EngineMode::WfpCalloutRedirect,
+            ) => Some(tr::switch_experimental_warning().into()),
             _ => None,
         }
     }

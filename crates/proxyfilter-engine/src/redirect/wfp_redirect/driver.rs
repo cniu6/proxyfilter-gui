@@ -1,0 +1,212 @@
+//! Loading `proxyfilter_redirect.sys` and talking to its device.
+
+use super::abi;
+use crate::os_compat::{locate_runtime_binary, WFP_REDIRECT_DRIVER};
+use anyhow::{bail, Context as _, Result};
+use std::io;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_EXISTS, GENERIC_READ,
+    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::Networking::WinSock::{
+    WSAGetLastError, WSAIoctl, SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT, SOCKET, SOCKET_ERROR,
+};
+use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
+use windows_sys::Win32::System::Services::{
+    ChangeServiceConfigW, CloseServiceHandle, CreateServiceW, OpenSCManagerW, OpenServiceW,
+    StartServiceW, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SERVICE_CHANGE_CONFIG,
+    SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, SERVICE_KERNEL_DRIVER, SERVICE_NO_CHANGE,
+    SERVICE_QUERY_STATUS, SERVICE_START,
+};
+use windows_sys::Win32::System::IO::DeviceIoControl;
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+struct Sc(SC_HANDLE);
+
+impl Drop for Sc {
+    fn drop(&mut self) {
+        // SAFETY: opened by OpenSCManagerW / OpenServiceW / CreateServiceW.
+        unsafe { CloseServiceHandle(self.0) };
+    }
+}
+
+fn last_error() -> io::Error {
+    io::Error::last_os_error()
+}
+
+/// Register the driver as a demand-start kernel service pointing at the
+/// signed `.sys` next to the app, then start it. Idempotent.
+pub(super) fn ensure_service() -> Result<()> {
+    let Some(sys) = locate_runtime_binary(WFP_REDIRECT_DRIVER, None) else {
+        bail!("找不到 {WFP_REDIRECT_DRIVER}，请把签名后的驱动放在程序目录的 drivers 文件夹里");
+    };
+    let path = wide(&sys.to_string_lossy());
+    let name = wide(abi::SERVICE_NAME);
+    let display = wide("ProxyFilter Connect Redirect");
+    // SAFETY: null strings open the local SCM database.
+    let scm = unsafe {
+        OpenSCManagerW(
+            std::ptr::null(),
+            std::ptr::null(),
+            SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE,
+        )
+    };
+    if scm.is_null() {
+        return Err(last_error()).context("无法打开服务管理器（需要管理员权限）");
+    }
+    let scm = Sc(scm);
+    let access = SERVICE_START | SERVICE_QUERY_STATUS | SERVICE_CHANGE_CONFIG;
+    // SAFETY: NUL-terminated UTF-16 strings and an open SCM handle.
+    let mut svc = unsafe {
+        CreateServiceW(
+            scm.0,
+            name.as_ptr(),
+            display.as_ptr(),
+            access,
+            SERVICE_KERNEL_DRIVER,
+            SERVICE_DEMAND_START,
+            SERVICE_ERROR_NORMAL,
+            path.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if svc.is_null() {
+        // SAFETY: reads this thread's last error.
+        if unsafe { GetLastError() } != ERROR_SERVICE_EXISTS {
+            return Err(last_error()).context("无法注册驱动服务");
+        }
+        // SAFETY: as above.
+        svc = unsafe { OpenServiceW(scm.0, name.as_ptr(), access) };
+        if svc.is_null() {
+            return Err(last_error()).context("无法打开驱动服务");
+        }
+        // Point an existing registration at this copy of the driver.
+        // SAFETY: open service handle; null pointers leave other settings alone.
+        unsafe {
+            ChangeServiceConfigW(
+                svc,
+                SERVICE_NO_CHANGE,
+                SERVICE_NO_CHANGE,
+                SERVICE_NO_CHANGE,
+                path.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+    }
+    let svc = Sc(svc);
+    // SAFETY: open service handle, no arguments.
+    if unsafe { StartServiceW(svc.0, 0, std::ptr::null()) } == 0 {
+        // SAFETY: reads this thread's last error.
+        let code = unsafe { GetLastError() };
+        if code != ERROR_SERVICE_ALREADY_RUNNING {
+            return Err(io::Error::from_raw_os_error(code as i32)).context(
+                "驱动加载失败。常见原因是驱动没有经过微软签名，或开启了内存完整性而驱动不兼容",
+            );
+        }
+    }
+    Ok(())
+}
+
+/// An open handle to the driver. Closing it stops redirection in the kernel.
+pub(super) struct Device(HANDLE);
+
+// SAFETY: a device handle may be used and closed from any thread.
+unsafe impl Send for Device {}
+
+impl Device {
+    pub(super) fn open() -> Result<Self> {
+        let path = wide(abi::DEVICE_PATH);
+        // SAFETY: NUL-terminated path; no security attributes or template.
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err(last_error().into());
+        }
+        Ok(Self(handle))
+    }
+
+    fn control(&self, code: u32, input: &[u8]) -> io::Result<()> {
+        let mut returned = 0u32;
+        // SAFETY: `input` outlives the synchronous call; no output buffer.
+        let ok = unsafe {
+            DeviceIoControl(
+                self.0,
+                code,
+                input.as_ptr().cast(),
+                input.len() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            Err(last_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn start(&self, port4: u16, port6: u16) -> Result<()> {
+        Ok(self.control(abi::IOCTL_START, &abi::start_request(port4, port6))?)
+    }
+
+    pub(super) fn stop(&self) {
+        let _ = self.control(abi::IOCTL_STOP, &[]);
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        // SAFETY: handle from CreateFileW, closed once.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// The driver's `PFR_CONTEXT` for an accepted connection, or `None` for a
+/// connection the driver did not redirect.
+pub(super) fn redirect_context(socket: u64) -> Option<[u8; abi::CONTEXT_LEN]> {
+    let mut buf = [0u8; abi::CONTEXT_LEN];
+    let mut returned = 0u32;
+    // SAFETY: valid socket from an accepted stream; `buf` is writable for its length.
+    let rc = unsafe {
+        WSAIoctl(
+            socket as SOCKET,
+            SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT,
+            std::ptr::null(),
+            0,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+            None,
+        )
+    };
+    if rc == SOCKET_ERROR {
+        // SAFETY: reads this thread's WinSock error.
+        let _ = unsafe { WSAGetLastError() };
+        return None;
+    }
+    (returned as usize >= abi::CONTEXT_LEN).then_some(buf)
+}

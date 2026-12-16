@@ -14,11 +14,6 @@
   "theme_light": "ライトテーマ",
   "theme_dark": "ダークテーマ",
   "current_page": "現在のページ: {name}",
-  "via_proxy": "指定プロキシ",
-  "adaptive_direct": "適応型（直接接続へのフォールバック可）",
-  "adaptive_only": "適応型（直接接続へのフォールバックなし）",
-  "scope": "プロキシクライアントのみ",
-  "fallback": "不一致時 → {action}",
   "listener_tip": "リスナー設定: {address}",
   "available": "実装済み",
   "experimental": "実験的",
@@ -46,6 +41,5 @@
   "statusbar_mem": "メモリ {size}",
   "statusbar_eval": "判定 {time}",
   "statusbar_refresh": "1秒更新",
-  "engine_tip": "エンジン設定",
-  "scope_system": "この端末のすべてのアプリ"
+  "engine_tip": "エンジン設定"
 }

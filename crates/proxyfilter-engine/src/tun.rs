@@ -6,7 +6,7 @@ pub mod device;
 pub mod stack;
 #[cfg(unix)]
 mod unix_tun;
-mod upstream;
+pub(crate) mod upstream;
 #[cfg(windows)]
 mod windows_wintun;
 

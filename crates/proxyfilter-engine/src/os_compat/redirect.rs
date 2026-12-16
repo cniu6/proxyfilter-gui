@@ -1,0 +1,169 @@
+//! Readiness of the per-app redirect engines (no injection into apps).
+
+use super::{EngineReadiness, HostEnvironment, ReadinessLevel};
+use proxyfilter_core::EngineMode;
+use std::path::{Path, PathBuf};
+
+/// File name of the WFP connect-redirect callout driver.
+pub const WFP_REDIRECT_DRIVER: &str = "proxyfilter_redirect.sys";
+
+fn result(
+    mode: EngineMode,
+    level: ReadinessLevel,
+    reason: &str,
+    hint: Option<&str>,
+) -> EngineReadiness {
+    EngineReadiness {
+        mode,
+        level,
+        reason: reason.to_owned(),
+        search_hint: hint.map(ToOwned::to_owned),
+    }
+}
+
+/// `Some` when `mode` is one of the redirect engines.
+pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineReadiness> {
+    let (os, name) = match mode {
+        EngineMode::NftRedirect => ("linux", "nftables redirect"),
+        EngineMode::EbpfRedirect => ("linux", "eBPF connect hooks"),
+        EngineMode::PfRedirect => ("macos", "pf redirect"),
+        EngineMode::NetworkExtension => ("macos", "Network Extension"),
+        EngineMode::WfpCalloutRedirect => ("windows", "WFP connect redirect"),
+        _ => return None,
+    };
+    if env.os_family != os {
+        let reason = format!("{name} is only available on {os}");
+        return Some(result(mode, ReadinessLevel::UnsupportedOs, &reason, None));
+    }
+    // The Network Extension runs as root itself; the app only needs the user's approval.
+    if mode != EngineMode::NetworkExtension && !env.is_elevated {
+        let reason = format!("{name} needs administrator or root privileges");
+        return Some(result(mode, ReadinessLevel::NeedsElevation, &reason, None));
+    }
+    Some(match mode {
+        EngineMode::NftRedirect if find_in_path("nft").is_none() => result(
+            mode,
+            ReadinessLevel::MissingDriver,
+            "The nft command is missing; install the nftables package",
+            Some("nft"),
+        ),
+        EngineMode::EbpfRedirect if cgroup2_root().is_none() => result(
+            mode,
+            ReadinessLevel::MissingDriver,
+            "No cgroup v2 mount found; eBPF connect hooks attach to cgroup v2",
+            Some("/sys/fs/cgroup"),
+        ),
+        EngineMode::PfRedirect if !Path::new("/sbin/pfctl").is_file() => result(
+            mode,
+            ReadinessLevel::MissingDriver,
+            "/sbin/pfctl is missing",
+            Some("/sbin/pfctl"),
+        ),
+        EngineMode::NetworkExtension if bundled_system_extension().is_none() => result(
+            mode,
+            ReadinessLevel::MissingDriver,
+            "The signed ProxyFilter system extension is not in the app bundle; see macos/NetworkExtension/README.md",
+            Some("Contents/Library/SystemExtensions"),
+        ),
+        EngineMode::WfpCalloutRedirect
+            if super::locate_runtime_binary(WFP_REDIRECT_DRIVER, None).is_none() =>
+        {
+            let hint = format!("drivers/{}/{WFP_REDIRECT_DRIVER}", super::driver_arch_dir());
+            result(
+                mode,
+                ReadinessLevel::MissingDriver,
+                "Place the signed proxyfilter_redirect.sys and its .inf/.cat next to the app; see windows/wfp-redirect/README.md",
+                Some(&hint),
+            )
+        }
+        _ => result(mode, ReadinessLevel::Ready, &format!("{name} ready"), None),
+    })
+}
+
+/// First match of `bin` on `PATH`, plus the sbin directories root shells use.
+pub fn find_in_path(bin: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/usr/sbin", "/sbin", "/usr/bin"].map(PathBuf::from))
+        .map(|dir| dir.join(bin))
+        .find(|p| p.is_file())
+}
+
+/// Where the cgroup v2 hierarchy is mounted (unified or hybrid layout).
+pub fn cgroup2_root() -> Option<PathBuf> {
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    mounts
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let point = fields.nth(1)?;
+            (fields.next()? == "cgroup2").then(|| PathBuf::from(point.replace("\\040", " ")))
+        })
+        .chain(["/sys/fs/cgroup", "/sys/fs/cgroup/unified"].map(PathBuf::from))
+        .find(|p| p.join("cgroup.procs").is_file())
+}
+
+/// The `.systemextension` bundle inside the running `.app`, if any.
+pub fn bundled_system_extension() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe
+        .parent()?
+        .parent()?
+        .join("Library")
+        .join("SystemExtensions");
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "systemextension"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(os: &'static str, elevated: bool) -> HostEnvironment {
+        HostEnvironment {
+            os_family: os,
+            arch: "x86_64",
+            os_version: String::new(),
+            windows_build: None,
+            is_elevated: elevated,
+            secure_boot: None,
+            hvci_enabled: None,
+            test_signing: None,
+            wintun_dll: None,
+            windivert_dll: None,
+            windivert_sys: None,
+            linux_tun_device: false,
+            linux_btf: false,
+        }
+    }
+
+    #[test]
+    fn each_redirect_engine_is_scoped_to_its_os_and_needs_privilege() {
+        for (mode, os) in [
+            (EngineMode::NftRedirect, "linux"),
+            (EngineMode::EbpfRedirect, "linux"),
+            (EngineMode::PfRedirect, "macos"),
+            (EngineMode::WfpCalloutRedirect, "windows"),
+        ] {
+            let other = if os == "linux" { "windows" } else { "linux" };
+            assert_eq!(
+                assess(mode, &env(other, true)).unwrap().level,
+                ReadinessLevel::UnsupportedOs
+            );
+            assert_eq!(
+                assess(mode, &env(os, false)).unwrap().level,
+                ReadinessLevel::NeedsElevation
+            );
+        }
+        assert!(assess(EngineMode::Tun, &env("linux", true)).is_none());
+    }
+
+    #[test]
+    fn network_extension_needs_the_signed_bundle_not_root() {
+        let got = assess(EngineMode::NetworkExtension, &env("macos", false)).unwrap();
+        assert_eq!(got.level, ReadinessLevel::MissingDriver);
+    }
+}

@@ -201,7 +201,7 @@ fn fallback(app: &ProxyFilterApp) -> EngineMode {
     let built = app
         .descriptors
         .iter()
-        .any(|d| d.mode == DEFAULT_ENGINE && d.stage == ImplementationStage::Real);
+        .any(|d| d.mode == DEFAULT_ENGINE && d.stage.runnable());
     if built && platform::offered(DEFAULT_ENGINE, platform::HostOs::current()) {
         DEFAULT_ENGINE
     } else {
@@ -215,7 +215,7 @@ fn layer_switch(
     view: View,
     fallback: EngineMode,
 ) -> LayerSwitch {
-    if stage != ImplementationStage::Real {
+    if !stage.runnable() {
         return LayerSwitch::Reserved;
     }
     if mode == fallback && view.mode == mode {
@@ -254,7 +254,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
             switch,
             LayerSwitch::Default | LayerSwitch::Exclusive { on: true, .. }
         );
-        let implemented = desc.stage == ImplementationStage::Real;
+        let implemented = desc.stage.runnable();
         let title = descriptor::title(desc.mode);
         let control = Switch::new(("layer", i))
             .accessibility_label(title)
@@ -473,6 +473,14 @@ mod tests {
                 LayerSwitch::Reserved
             );
         }
+        // An experimental engine can be switched on like a real one.
+        assert_eq!(
+            sw(EngineMode::PfRedirect, Experimental, view(tun)),
+            LayerSwitch::Exclusive {
+                mode: EngineMode::PfRedirect,
+                on: false
+            }
+        );
         // Where TUN is not built, the local port is the fallback and stays on.
         assert_eq!(
             layer_switch(mixed, Real, view(mixed), mixed),

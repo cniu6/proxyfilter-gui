@@ -1,0 +1,205 @@
+//! Linux nftables per-app redirect: no TUN device, no routes for other
+//! traffic, and nothing loaded into the apps. See [`ruleset`] for the rules.
+
+pub(crate) mod ruleset;
+
+use super::Active;
+use crate::transparent::linux_sock;
+use crate::transparent::runner::{self, Runner};
+use crate::transparent::serve::tcp_accept_loop;
+use crate::transparent::udp::{ReturnPath, ReturnSink, UdpHub};
+use crate::transparent::{Intercepted, Relay};
+use crate::tun::device::OutboundGuard;
+use crate::EngineContext;
+use anyhow::{Context, Result};
+use arc_swap::ArcSwap;
+use proxyfilter_core::EngineMode;
+use ruleset::{Ports, BYPASS_MARK};
+use std::io;
+use std::net::{SocketAddr, TcpListener, UdpSocket};
+use std::os::fd::AsRawFd;
+use std::sync::Arc;
+use tokio::io::Interest;
+use tokio::sync::watch;
+
+const RELAY: Relay = Relay {
+    mode: EngineMode::NftRedirect,
+    unknown_name: "nft-client",
+    guard: OutboundGuard::FwMark(BYPASS_MARK),
+};
+
+struct Sockets {
+    tcp4: TcpListener,
+    tcp6: Option<TcpListener>,
+    udp4: UdpSocket,
+    udp6: Option<UdpSocket>,
+}
+
+impl Sockets {
+    /// Bind all loopback sockets. IPv6 is skipped when the host has it disabled.
+    fn bind() -> Result<Self> {
+        let tcp4 = TcpListener::bind("127.0.0.1:0").context("无法监听 127.0.0.1")?;
+        let udp4 = linux_sock::tproxy_listener("127.0.0.1:0".parse()?)
+            .context("无法创建 TPROXY 套接字（需要 root 或 CAP_NET_ADMIN）")?;
+        let tcp6 = TcpListener::bind("[::1]:0").ok();
+        let udp6 = match tcp6 {
+            Some(_) => linux_sock::tproxy_listener("[::1]:0".parse()?).ok(),
+            None => None,
+        };
+        for sock in [Some(&tcp4), tcp6.as_ref()].into_iter().flatten() {
+            sock.set_nonblocking(true)?;
+        }
+        for sock in [Some(&udp4), udp6.as_ref()].into_iter().flatten() {
+            sock.set_nonblocking(true)?;
+        }
+        Ok(Self {
+            tcp4,
+            tcp6,
+            udp4,
+            udp6,
+        })
+    }
+
+    fn ports(&self) -> Result<Ports> {
+        let port = |a: io::Result<SocketAddr>| a.map(|a| a.port());
+        Ok(Ports {
+            tcp4: port(self.tcp4.local_addr())?,
+            tcp6: self
+                .tcp6
+                .as_ref()
+                .map(|s| port(s.local_addr()))
+                .transpose()?,
+            udp4: port(self.udp4.local_addr())?,
+            // TPROXY for IPv6 UDP needs the matching TCP side too.
+            udp6: self
+                .udp6
+                .as_ref()
+                .map(|s| port(s.local_addr()))
+                .transpose()?,
+        })
+    }
+}
+
+struct Running {
+    runner: Runner,
+}
+
+/// Bind, start the loops, then point the OS at them.
+pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
+    let sockets = Sockets::bind()?;
+    let ports = sockets.ports()?;
+    let runner = Runner::spawn("nft-redirect", ctx, move |ctx, stop, ready| async move {
+        let result = serve(sockets, ctx, stop.clone());
+        let ok = result.is_ok();
+        let _ = ready.send(result);
+        if ok {
+            let mut stop = stop;
+            runner::stopped(&mut stop).await;
+        }
+    })?;
+    if let Err(err) = ruleset::install(ports) {
+        let _ = runner.stop();
+        return Err(err.context("安装 nftables 重定向规则失败"));
+    }
+    Ok(Box::new(Running { runner }))
+}
+
+/// Spawn the accept and receive loops on the current runtime.
+fn serve(
+    sockets: Sockets,
+    ctx: Arc<ArcSwap<EngineContext>>,
+    stop: watch::Receiver<bool>,
+) -> Result<()> {
+    let tcp = [(sockets.tcp4, false)]
+        .into_iter()
+        .chain(sockets.tcp6.map(|s| (s, true)));
+    for (listener, v6) in tcp {
+        let listener = tokio::net::TcpListener::from_std(listener)?;
+        tokio::spawn(tcp_accept_loop(
+            listener,
+            Arc::clone(&ctx),
+            RELAY,
+            stop.clone(),
+            move |sock, peer| {
+                let dst = linux_sock::original_dst(sock.as_raw_fd(), v6).ok()?;
+                Some(Intercepted {
+                    src: peer,
+                    dst,
+                    owner: None,
+                    local: None,
+                })
+            },
+        ));
+    }
+    for udp in [Some(sockets.udp4), sockets.udp6].into_iter().flatten() {
+        let sock = tokio::net::UdpSocket::from_std(udp)?;
+        tokio::spawn(udp_loop(sock, Arc::clone(&ctx), stop.clone()));
+    }
+    Ok(())
+}
+
+async fn udp_loop(
+    sock: tokio::net::UdpSocket,
+    ctx: Arc<ArcSwap<EngineContext>>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut hub = UdpHub::new(RELAY, Arc::new(Spoofed));
+    let rt = tokio::runtime::Handle::current();
+    let mut buf = vec![0u8; 65_535];
+    loop {
+        tokio::select! {
+            _ = runner::stopped(&mut stop) => return,
+            ready = sock.readable() => if ready.is_err() { return },
+        }
+        let fd = sock.as_raw_fd();
+        while let Ok(got) = sock.try_io(Interest::READABLE, || linux_sock::recv(fd, &mut buf)) {
+            let Some(dst) = got.orig_dst else { continue };
+            let flow = Intercepted {
+                src: got.src,
+                dst,
+                owner: None,
+                local: None,
+            };
+            hub.dispatch(&ctx.load_full(), flow, buf[..got.len].to_vec(), &rt);
+        }
+    }
+}
+
+/// Replies leave from the app's original destination. The socket stays
+/// unconnected: TPROXY hands a connected socket with a matching four-tuple the
+/// app's next datagrams, which would bypass our listener.
+struct Spoofed;
+
+struct SpoofedSink {
+    sock: UdpSocket,
+    to: SocketAddr,
+}
+
+impl ReturnPath for Spoofed {
+    fn open(&self, flow: &Intercepted) -> io::Result<Box<dyn ReturnSink>> {
+        let sock = linux_sock::spoofed_sender(flow.dst, BYPASS_MARK)?;
+        sock.set_nonblocking(true)?;
+        Ok(Box::new(SpoofedSink { sock, to: flow.src }))
+    }
+}
+
+impl ReturnSink for SpoofedSink {
+    fn send(&mut self, payload: &[u8]) -> io::Result<()> {
+        self.sock.send_to(payload, self.to).map(|_| ())
+    }
+}
+
+impl Active for Running {
+    fn replace(&self, ctx: Arc<EngineContext>) {
+        self.runner.ctx.store(ctx);
+    }
+
+    fn healthy(&self) -> bool {
+        !self.runner.is_finished()
+    }
+
+    fn stop(self: Box<Self>) -> Result<()> {
+        ruleset::remove();
+        self.runner.stop()
+    }
+}
