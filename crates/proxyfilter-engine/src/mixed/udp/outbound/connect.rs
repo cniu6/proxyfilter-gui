@@ -2,9 +2,9 @@
 //! SOCKS5 datagram, including when the target is a remote DNS name.
 use super::{Policy, Session, Target};
 use crate::mixed::{socks, Blocked, Endpoint};
-use crate::nic::{bind_tcp_interface, bind_udp_interface};
+use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
 use anyhow::{ensure, Context, Result};
-use proxyfilter_core::{ProxyNode, RuleAction};
+use proxyfilter_core::{NicMissingPolicy, ProxyNode, RuleAction};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
 
@@ -15,6 +15,7 @@ pub(super) async fn open(
     action: &RuleAction,
     node: Option<&ProxyNode>,
     via_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
 ) -> Result<(UdpSocket, Option<TcpStream>)> {
     if let Some(node) = node {
         let host = node
@@ -28,14 +29,18 @@ pub(super) async fn open(
         })
         .await?;
         check_proxy_target(session, target, upstream)?;
-        return via_socks(session, target, node, upstream, via_nic).await;
+        return via_socks(session, target, node, upstream, via_nic, nic_missing_policy).await;
     }
     let direct = resolve(session, policy, &target.host, target.port, |ip| {
         policy.permits_resolved(session, target, ip, action)
     })
     .await?;
     let socket = match action {
-        RuleAction::DirectNic(id) => bind_udp_interface(direct, id).await?,
+        RuleAction::DirectNic(id) => {
+            bind_udp_interface_or_fallback(direct, id, nic_missing_policy)
+                .await?
+                .0
+        }
         RuleAction::Direct => {
             let local = match direct {
                 SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
@@ -87,6 +92,7 @@ async fn via_socks(
     node: &ProxyNode,
     upstream: SocketAddr,
     via_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
 ) -> Result<(UdpSocket, Option<TcpStream>)> {
     // A rule-level egress override wins over the node's own binding.
     let nic = via_nic.or(node.bind_nic_id.as_deref());
@@ -96,11 +102,13 @@ async fn via_socks(
         TcpSocket::new_v6()?
     };
     if let Some(id) = nic {
-        bind_tcp_interface(&tcp, upstream, id).await?;
+        let _ = bind_tcp_interface_or_fallback(&tcp, upstream, id, nic_missing_policy).await?;
     }
     let mut control = tcp.connect(upstream).await?;
     let socket = if let Some(id) = nic {
-        bind_udp_interface(upstream, id).await?
+        bind_udp_interface_or_fallback(upstream, id, nic_missing_policy)
+            .await?
+            .0
     } else {
         UdpSocket::bind((control.local_addr()?.ip(), 0)).await?
     };

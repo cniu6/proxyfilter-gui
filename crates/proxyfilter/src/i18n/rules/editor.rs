@@ -58,6 +58,10 @@ crate::i18n::catalog! {
     online;
     unavailable;
     nic_read_hint;
+    nic_missing_label;
+    nic_missing_fallback;
+    nic_missing_block;
+    nic_fallback_hint;
     nic_fail_hint;
     block_nic_hint;
     nic_state(name, state);

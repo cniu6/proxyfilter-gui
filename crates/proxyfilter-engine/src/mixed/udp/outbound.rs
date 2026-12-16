@@ -47,6 +47,7 @@ impl Flow {
             &route.outcome.action,
             route.node.as_ref(),
             route.outcome.via_nic.as_deref(),
+            route.outcome.nic_missing_policy,
         )
         .await;
         let (socket, control) = match result {

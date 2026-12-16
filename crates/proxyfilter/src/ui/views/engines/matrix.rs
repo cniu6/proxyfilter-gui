@@ -98,16 +98,16 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
             }
         })
         .collect();
-    // Researched alternatives that need no injection, not built yet.
+    // Researched / covered / omitted alternatives for this OS.
     let planned = platform::planned(os);
     let planned_from = tiers.len();
-    tiers.extend(planned.into_iter().map(|(title, desc)| LayerTier {
+    tiers.extend(planned.into_iter().map(|(title, desc, badge)| LayerTier {
         code: "+".into(),
         title,
         desc: Some(desc),
         tone: theme.muted_foreground,
         badges: vec![
-            (tr::planned_badge(), theme.muted_foreground),
+            (badge, theme.muted_foreground),
             (tr::no_port_badge(), theme.info),
         ],
     }));

@@ -23,6 +23,7 @@ use crate::ui::{
     widgets::{data_table, pill::semantic_badge},
     ProxyFilterApp,
 };
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -88,6 +89,51 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         badges = badges.child(wintun).child(divert);
     }
 
+    let missing_drivers = cfg!(windows)
+        && (env.wintun_dll.is_none()
+            || (env.arch != "aarch64"
+                && (env.windivert_dll.is_none() || env.windivert_sys.is_none())));
+    let mut actions = h_flex().items_center().gap_1p5().flex_wrap();
+    if cfg!(windows) && !env.is_elevated {
+        actions = actions.child(
+            Button::new("request-elevation-btn")
+                .dense()
+                .primary()
+                .icon(AssetIcon::ShieldAlert)
+                .text_label(tr::elevate_btn())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_elevation_modal(crate::elevation::ElevationTarget::ElevateOnly, cx);
+                })),
+        );
+    }
+    if missing_drivers {
+        actions = actions.child(
+            Button::new("download-drivers-btn")
+                .dense()
+                .icon(AssetIcon::Download)
+                .text_label(if app.drivers_downloading {
+                    tr::drivers_downloading()
+                } else {
+                    tr::drivers_download_btn()
+                })
+                .disabled(app.drivers_downloading)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.download_drivers_now(window, cx);
+                })),
+        );
+    }
+    actions = actions.child(
+        Button::new("refresh-host-compat")
+            .dense()
+            .icon(IconName::Undo2)
+            .text_label(tr::host_compat_refresh())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.host_env = probe_host(Some(&this.core.data_dir));
+                this.elevated = this.host_env.is_elevated;
+                cx.notify();
+            })),
+    );
+
     card(cx).child(
         h_flex()
             .w_full()
@@ -110,16 +156,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                     )
                     .child(badges),
             )
-            .child(
-                Button::new("refresh-host-compat")
-                    .dense()
-                    .icon(IconName::Undo2)
-                    .text_label(tr::host_compat_refresh())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.host_env = probe_host(Some(&this.core.data_dir));
-                        cx.notify();
-                    })),
-            ),
+            .child(actions),
     )
 }
 

@@ -14,7 +14,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, Icon, IconName, Sizable, StyledExt,
+    v_flex, Disableable, Icon, IconName, Sizable, StyledExt,
 };
 use gpui_kit::*;
 
@@ -308,8 +308,213 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
+        Some(Confirm::Elevate(modal)) => Some(elevation_modal(modal, cx)),
         None => None,
     }
+}
+
+fn elevation_modal(
+    modal: &crate::elevation::ElevationModal,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
+    use crate::elevation::ElevationPhase;
+
+    let theme = cx.theme().clone();
+    let dark = theme.is_dark();
+    let busy = matches!(
+        modal.phase,
+        ElevationPhase::WaitingUac | ElevationPhase::Verifying | ElevationPhase::Verified
+    );
+
+    let step_row = |label: &'static str, state: &'static str| -> Div {
+        let (dot_color, text_color) = match state {
+            "done" => (theme.success, theme.foreground),
+            "active" => (theme.primary, theme.foreground),
+            "error" => (theme.danger, theme.danger),
+            _ => (theme.muted_foreground.opacity(0.45), theme.muted_foreground),
+        };
+        h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(dot_color),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(tokens::CAPTION)
+                    .text_color(text_color)
+                    .child(label),
+            )
+    };
+
+    let (s1, s2, s3) = match &modal.phase {
+        ElevationPhase::Ready => ("idle", "idle", "idle"),
+        ElevationPhase::WaitingUac => ("active", "idle", "idle"),
+        ElevationPhase::Verifying => ("done", "active", "idle"),
+        ElevationPhase::Verified => ("done", "done", "done"),
+        ElevationPhase::Cancelled => ("error", "idle", "idle"),
+        ElevationPhase::Failed(_) => ("done", "error", "idle"),
+    };
+
+    let (status_text, status_color) = match &modal.phase {
+        ElevationPhase::Ready => (
+            eng_tr::elevate_state_idle().to_owned(),
+            theme.muted_foreground,
+        ),
+        ElevationPhase::WaitingUac => (eng_tr::elevate_state_uac().to_owned(), theme.info),
+        ElevationPhase::Verifying => (eng_tr::elevate_state_verifying().to_owned(), theme.info),
+        ElevationPhase::Verified => (eng_tr::elevate_state_verified().to_owned(), theme.success),
+        ElevationPhase::Cancelled => (eng_tr::elevate_state_cancelled().to_owned(), theme.warning),
+        ElevationPhase::Failed(reason) => (eng_tr::elevate_state_failed(reason), theme.danger),
+    };
+
+    let action_label = match &modal.phase {
+        ElevationPhase::Cancelled | ElevationPhase::Failed(_) => eng_tr::elevate_retry_btn(),
+        _ => eng_tr::elevate_confirm_btn(),
+    };
+
+    let header = h_flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .size_7()
+                        .rounded_full()
+                        .bg(palette::status_tint(theme.warning, dark))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(AssetIcon::ShieldAlert)
+                                .with_size(px(15.))
+                                .text_color(theme.warning),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(tokens::BODY)
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(eng_tr::elevate_modal_title()),
+                ),
+        )
+        .child(
+            Button::new("elevate-modal-close")
+                .dense()
+                .ghost()
+                .icon(IconName::Close)
+                .disabled(busy)
+                .accessibility_label(common::close())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = None;
+                    cx.notify();
+                })),
+        );
+
+    let steps_box = v_flex()
+        .gap_1p5()
+        .p_3()
+        .rounded(tokens::ROW_RADIUS)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary.opacity(0.45))
+        .child(step_row(eng_tr::elevate_step_uac(), s1))
+        .child(step_row(eng_tr::elevate_step_verify(), s2))
+        .child(step_row(eng_tr::elevate_step_apply(), s3));
+
+    let actions = h_flex()
+        .justify_end()
+        .gap_2()
+        .child(
+            Button::new("elevate-modal-cancel")
+                .text_label(common::cancel())
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = None;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("elevate-modal-go")
+                .primary()
+                .icon(AssetIcon::ShieldAlert)
+                .text_label(action_label)
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.start_elevation_flow(window, cx);
+                })),
+        );
+
+    let dialog = v_flex()
+        .id("confirm-elevate-modal")
+        .w(px(480.))
+        .max_w_full()
+        .rounded(tokens::CARD_RADIUS)
+        .bg(theme.popover)
+        .border_1()
+        .border_color(theme.border)
+        .shadow_lg()
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header)
+        .child(
+            v_flex()
+                .p_4()
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(tokens::BODY)
+                        .text_color(theme.muted_foreground)
+                        .child(eng_tr::elevate_modal_desc(modal.target.display_name())),
+                )
+                .child(steps_box)
+                .child(
+                    div()
+                        .text_size(tokens::CAPTION)
+                        .text_color(status_color)
+                        .child(status_text),
+                )
+                .child(actions),
+        );
+
+    let weak = cx.weak_entity();
+    div()
+        .id("confirm-modal-backdrop")
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .p_6()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(hsla(0., 0., 0., 0.52))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            if !busy {
+                let _ = weak.update(cx, |this, cx| {
+                    this.confirm = None;
+                    cx.notify();
+                });
+            }
+        })
+        .child(dialog)
 }
 
 fn delete_modal(

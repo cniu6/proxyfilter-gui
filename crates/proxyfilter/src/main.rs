@@ -4,6 +4,7 @@
 )]
 
 pub mod core;
+mod elevation;
 #[cfg(feature = "desktop")]
 mod format;
 mod i18n;
@@ -58,6 +59,53 @@ fn run() -> Result<()> {
     if options.service {
         return crate::service::run_dispatcher(options.data_dir);
     }
+    if let Some(nonce) = options.elevated_verify.as_deref() {
+        let is_admin = proxyfilter_engine::probe_host(Some(&options.data_dir)).is_elevated;
+        let _ = crate::elevation::write_verified_result(&options.data_dir, nonce, is_admin);
+        if !is_admin {
+            #[cfg(feature = "desktop")]
+            return Err(Problem::new(crate::i18n::engines::elevate_err_no_token, "PF4009").into());
+            #[cfg(not(feature = "desktop"))]
+            return Err(Problem::new(crate::i18n::cli::unknown_option, "PF4009").into());
+        }
+        // Wait for the standard-user window to observe verification and release the data_dir lock.
+        let mut waited_boot: Option<Result<std::sync::Arc<UnifiedCore>>> = None;
+        for _ in 0..80 {
+            match UnifiedCore::boot_desktop(options.data_dir.clone()) {
+                Ok(core) => {
+                    waited_boot = Some(Ok(core));
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            }
+        }
+        crate::elevation::cleanup_verify_file(&options.data_dir, nonce);
+        #[cfg(feature = "desktop")]
+        {
+            let boot =
+                waited_boot.unwrap_or_else(|| UnifiedCore::boot_desktop(options.data_dir.clone()));
+            match boot {
+                Ok(core) => {
+                    desktop(
+                        Ok(std::sync::Arc::clone(&core)),
+                        options.minimized,
+                        options.auto_activate,
+                    )?;
+                    core.shutdown()?;
+                }
+                Err(error) => {
+                    let problem = Problem::from_error(&error);
+                    desktop(Err(format!("{problem} · {}", problem.code())), false, None)?;
+                }
+            }
+            return Ok(());
+        }
+        #[cfg(not(feature = "desktop"))]
+        {
+            let _ = waited_boot;
+            return Ok(());
+        }
+    }
     #[cfg(feature = "desktop")]
     if !options.headless && crate::tray::wake_existing(&options.data_dir) {
         return Ok(());
@@ -76,12 +124,16 @@ fn run() -> Result<()> {
     #[cfg(feature = "desktop")]
     match boot {
         Ok(core) => {
-            desktop(Ok(std::sync::Arc::clone(&core)), options.minimized)?;
+            desktop(
+                Ok(std::sync::Arc::clone(&core)),
+                options.minimized,
+                options.auto_activate,
+            )?;
             core.shutdown()?;
         }
         Err(error) => {
             let problem = Problem::from_error(&error);
-            desktop(Err(format!("{problem} · {}", problem.code())), false)?;
+            desktop(Err(format!("{problem} · {}", problem.code())), false, None)?;
         }
     }
     Ok(())
@@ -165,7 +217,11 @@ fn initial_window_bounds(
 }
 
 #[cfg(feature = "desktop")]
-fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -> Result<()> {
+fn desktop(
+    boot: Result<std::sync::Arc<UnifiedCore>, String>,
+    minimized: bool,
+    auto_activate: Option<crate::elevation::ElevationTarget>,
+) -> Result<()> {
     use gpui_kit::component::{theme::ActiveTheme, TitleBar};
     use gpui_kit::*;
     use std::cell::RefCell;
@@ -273,7 +329,7 @@ fn desktop(boot: Result<std::sync::Arc<UnifiedCore>, String>, minimized: bool) -
                     if minimized {
                         window.minimize_window();
                     }
-                    cx.new(|cx| ProxyFilterApp::new(core, window, cx))
+                    cx.new(|cx| ProxyFilterApp::new(core, auto_activate, window, cx))
                 })
                 .map(|_| ())
             }

@@ -10,7 +10,7 @@ use self::nodes::{form_ref, Side};
 use super::chips::annotate;
 use super::plan;
 use crate::i18n::rules::editor as tr;
-use crate::ui::tokens::{BODY, CAPTION};
+use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{hint, section_header, setting_switch_row},
@@ -23,7 +23,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, Icon, IconName, Sizable, StyledExt,
+    v_flex, Icon, IconName, Sizable,
 };
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
@@ -187,104 +187,35 @@ fn tcp_lacks_udp_capability(app: &ProxyFilterApp, draft: &RuleDraft) -> bool {
     }
 }
 
-/// Rich Per-Protocol UDP policy card with mode segmented switch, scenario copy,
-/// 1-click QUIC/Direct presets, and UDP capability warning on TCP upstream.
+/// Optional per-protocol UDP override: collapsed to a quiet switch by default
+/// (UDP follows the main TCP action), expanding presets + picker only when toggled on.
 fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme().clone();
     let split = draft.udp.is_some();
-    let block_quic_active = draft
-        .udp
-        .as_ref()
-        .is_some_and(|u| u.kind == ActionPick::Block);
-    let direct_udp_active = draft
-        .udp
-        .as_ref()
-        .is_some_and(|u| u.kind == ActionPick::Direct);
 
-    let mode_switch = segmented(
-        "udp-split-mode",
-        &[(false, tr::udp_same_mode()), (true, tr::udp_split_mode())],
+    let mut container = v_flex().gap_2().child(setting_switch_row(
+        "udp-split-toggle",
+        tr::udp_separate(),
+        tr::udp_only_hint(),
         split,
-        |this, want_split, window, _cx| {
+        cx.listener(|this, want_split: &bool, window, cx| {
             if let Some(d) = &mut this.rule {
-                if want_split && d.udp.is_none() {
+                if *want_split && d.udp.is_none() {
                     let kind = default_udp_kind(d.action.kind);
-                    d.udp = Some(ActionDraft::new(kind, window, _cx));
+                    d.udp = Some(ActionDraft::new(kind, window, cx));
                     d.touch_action();
-                } else if !want_split && d.udp.is_some() {
+                } else if !*want_split && d.udp.is_some() {
                     d.udp = None;
                     d.touch_action();
                 }
             }
-        },
+            cx.notify();
+        }),
         cx,
-    );
-
-    let header = h_flex()
-        .items_start()
-        .justify_between()
-        .gap_3()
-        .flex_wrap()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w(px(220.))
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(BODY)
-                        .font_semibold()
-                        .child(tr::udp_strategy_title()),
-                )
-                .child(hint(tr::udp_strategy_desc(), cx)),
-        )
-        .child(mode_switch);
-
-    let preset_btn =
-        |id: &'static str, label: &'static str, kind: ActionPick, active: bool| -> Button {
-            let mut btn = Button::new(id);
-            if active {
-                btn = btn.primary();
-            }
-            btn.text_label(label)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(d) = &mut this.rule {
-                        d.udp = Some(ActionDraft::new(kind, window, cx));
-                        d.touch_action();
-                    }
-                    cx.notify();
-                }))
-        };
-
-    let presets = h_flex()
-        .items_center()
-        .gap_2()
-        .flex_wrap()
-        .child(preset_btn(
-            "udp-preset-block-quic",
-            tr::udp_preset_block_quic(),
-            ActionPick::Block,
-            block_quic_active,
-        ))
-        .child(preset_btn(
-            "udp-preset-direct",
-            tr::udp_preset_direct(),
-            ActionPick::Direct,
-            direct_udp_active,
-        ));
-
-    let mut block = v_flex()
-        .gap_2p5()
-        .p_3()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary.opacity(0.45))
-        .child(header)
-        .child(presets);
+    ));
 
     if !split && tcp_lacks_udp_capability(app, draft) {
-        block = block.child(
+        container = container.child(
             h_flex()
                 .items_center()
                 .gap_1p5()
@@ -309,13 +240,57 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
         );
     }
 
-    if draft.udp.is_some() {
-        block = block
-            .child(div().h(px(1.)).w_full().bg(theme.border.opacity(0.7)))
-            .child(hint(tr::udp_action(), cx))
-            .child(action_block(app, draft, Side::Udp, cx));
+    if let Some(udp) = &draft.udp {
+        let block_quic_active = udp.kind == ActionPick::Block;
+        let direct_udp_active = udp.kind == ActionPick::Direct;
+        let preset_btn =
+            |id: &'static str, label: &'static str, kind: ActionPick, active: bool| -> Button {
+                let mut btn = Button::new(id);
+                if active {
+                    btn = btn.primary();
+                }
+                btn.text_label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(d) = &mut this.rule {
+                            d.udp = Some(ActionDraft::new(kind, window, cx));
+                            d.touch_action();
+                        }
+                        cx.notify();
+                    }))
+            };
+        let presets = h_flex()
+            .items_center()
+            .gap_2()
+            .flex_wrap()
+            .child(preset_btn(
+                "udp-preset-block-quic",
+                tr::udp_preset_block_quic(),
+                ActionPick::Block,
+                block_quic_active,
+            ))
+            .child(preset_btn(
+                "udp-preset-direct",
+                tr::udp_preset_direct(),
+                ActionPick::Direct,
+                direct_udp_active,
+            ));
+
+        container = container.child(
+            v_flex()
+                .gap_2p5()
+                .p_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary.opacity(0.45))
+                .child(presets)
+                .child(div().h(px(1.)).w_full().bg(theme.border.opacity(0.7)))
+                .child(hint(tr::udp_action(), cx))
+                .child(action_block(app, draft, Side::Udp, cx)),
+        );
     }
-    block
+
+    container
 }
 
 pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {

@@ -38,6 +38,11 @@ pub(crate) struct Options {
     pub(crate) minimized: bool,
     /// Run as a Windows Service Control Manager process.
     pub(crate) service: bool,
+    /// Nonce written back after an elevated UAC launch verifies its admin token.
+    pub(crate) elevated_verify: Option<String>,
+    /// Target engine or service action to automatically activate after elevation.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) auto_activate: Option<crate::elevation::ElevationTarget>,
     pub(crate) run_for: Option<Duration>,
 }
 
@@ -49,6 +54,8 @@ impl Options {
         let mut headless = !cfg!(feature = "desktop");
         let mut minimized = false;
         let mut service = false;
+        let mut elevated_verify = None;
+        let mut auto_activate = None;
         let mut run_for = None;
         while let Some(flag) = args.next() {
             match flag.to_str() {
@@ -58,6 +65,22 @@ impl Options {
                 Some("--service") => {
                     headless = true;
                     service = true;
+                }
+                Some("--elevated-verify") => {
+                    let nonce = args
+                        .next()
+                        .and_then(|s| s.into_string().ok())
+                        .filter(|s| crate::elevation::is_valid_nonce(s))
+                        .context(Problem::new(tr::unknown_option, "PF1105"))?;
+                    elevated_verify = Some(nonce);
+                }
+                Some("--auto-activate") => {
+                    let target = args
+                        .next()
+                        .and_then(|s| s.into_string().ok())
+                        .and_then(|s| crate::elevation::ElevationTarget::from_token(&s))
+                        .context(Problem::new(tr::unknown_option, "PF1105"))?;
+                    auto_activate = Some(target);
                 }
                 Some("--data-dir") => {
                     ensure!(
@@ -101,6 +124,8 @@ impl Options {
             headless,
             minimized,
             service,
+            elevated_verify,
+            auto_activate,
             run_for,
         }))
     }

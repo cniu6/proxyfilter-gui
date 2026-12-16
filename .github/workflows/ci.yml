@@ -65,15 +65,22 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable build --locked --release -p proxyfilter --bin proxyfilter
+      - name: Fetch verified Windows drivers (Wintun + WinDivert)
+        shell: pwsh
+        run: |
+          ./installer/fetch_drivers.ps1 -OutDir dist/drivers -Arch amd64
+          New-Item -ItemType Directory -Force -Path target/release/drivers/amd64 | Out-Null
+          Copy-Item -Force dist/drivers/amd64/* target/release/drivers/amd64/
       - name: Build installer
         shell: pwsh
         run: |
           choco install nsis -y --no-progress
-          ./installer/build.ps1 -SkipBuild
+          ./installer/build.ps1 -SkipBuild -SkipDrivers
       - uses: actions/upload-artifact@v6
         with:
           name: proxyfilter-windows-x64-release
           path: |
             target/release/proxyfilter.exe
+            target/release/drivers/amd64/*
             dist/ProxyFilterGUI-Setup-*.exe
           if-no-files-found: error

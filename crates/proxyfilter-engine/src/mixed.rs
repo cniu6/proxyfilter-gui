@@ -9,7 +9,6 @@ pub(crate) mod socks;
 mod tcp;
 pub(crate) mod udp;
 
-pub(crate) use lifecycle::LoopbackRunner;
 pub use lifecycle::{MixedInboundEngine, SystemProxyPacEngine};
 
 use crate::{EngineContext, LoopGuard};

@@ -1,7 +1,7 @@
 //! Source and outbound-interface selection for sockets owned by this process.
 use anyhow::Result;
-use proxyfilter_core::NetworkInterfaceInfo;
-use std::net::SocketAddr;
+use proxyfilter_core::{NetworkInterfaceInfo, NicMissingPolicy};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tokio::net::{TcpSocket, UdpSocket};
 
 #[cfg(unix)]
@@ -85,6 +85,41 @@ pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocke
     {
         let _ = (target, id);
         Err(unavailable())
+    }
+}
+
+/// Bind a new TCP socket to `id`, honoring `policy` if the adapter is missing or offline.
+/// Returns `Ok(true)` when pinned to `id`, or `Ok(false)` when falling back to system default egress.
+pub async fn bind_tcp_interface_or_fallback(
+    socket: &TcpSocket,
+    target: SocketAddr,
+    id: &str,
+    policy: NicMissingPolicy,
+) -> Result<bool> {
+    match bind_tcp_interface(socket, target, id).await {
+        Ok(()) => Ok(true),
+        Err(_) if policy == NicMissingPolicy::FallbackDirect => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// Create a UDP socket bound to `id`, honoring `policy` if the adapter is missing or offline.
+/// Returns `(socket, true)` when pinned to `id`, or `(default_socket, false)` on default fallback.
+pub async fn bind_udp_interface_or_fallback(
+    target: SocketAddr,
+    id: &str,
+    policy: NicMissingPolicy,
+) -> Result<(UdpSocket, bool)> {
+    match bind_udp_interface(target, id).await {
+        Ok(sock) => Ok((sock, true)),
+        Err(_) if policy == NicMissingPolicy::FallbackDirect => {
+            let local = match target {
+                SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            };
+            Ok((UdpSocket::bind((local, 0)).await?, false))
+        }
+        Err(err) => Err(err),
     }
 }
 

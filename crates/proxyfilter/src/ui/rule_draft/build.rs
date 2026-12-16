@@ -8,7 +8,7 @@ use crate::ui::fields::{fresh_id, Field};
 use gpui_kit::*;
 use proxyfilter_core::{
     insert_rule_with_default, shadowed_by_with_default, sort_preserving_priorities, AppConfig,
-    RoutingRule, RuleAction, TransportProtocol, DEFAULT_RULE_ID,
+    NicMissingPolicy, RoutingRule, RuleAction, TransportProtocol, DEFAULT_RULE_ID,
 };
 
 impl RuleDraft {
@@ -87,44 +87,49 @@ impl RuleDraft {
             )
         };
         let rule = original.as_ref();
-        let (action_draft, udp_draft, nic_any, nic_id, pending, place) = match rule {
-            Some(saved) => {
-                let nic = action::draft_nic(saved);
-                (
-                    ActionDraft::from_action(&saved.action, window, cx),
-                    saved
-                        .udp_action
-                        .as_ref()
-                        .map(|udp| ActionDraft::from_action(udp, window, cx)),
-                    matches!(nic, NicSel::Any),
-                    match nic {
-                        NicSel::Id(id) => Some(id),
-                        NicSel::Any => None,
-                    },
-                    !saved.domains.is_empty() && !saved.cidrs.is_empty() && !saved.match_any_host,
-                    PlaceChoice::Top,
-                )
-            }
-            None => {
-                // The `action` parameter carries `DirectNic` ids from the
-                // per-adapter 「新建直连规则」 entry point.
-                let nic = match &action {
-                    RuleAction::DirectNic(id) => NicSel::Id(id.clone()),
-                    _ => NicSel::Any,
-                };
-                (
-                    ActionDraft::from_action(&action, window, cx),
-                    None,
-                    matches!(nic, NicSel::Any),
-                    match nic {
-                        NicSel::Id(id) => Some(id),
-                        NicSel::Any => None,
-                    },
-                    false,
-                    place,
-                )
-            }
-        };
+        let (action_draft, udp_draft, nic_any, nic_id, nic_missing_policy, pending, place) =
+            match rule {
+                Some(saved) => {
+                    let nic = action::draft_nic(saved);
+                    (
+                        ActionDraft::from_action(&saved.action, window, cx),
+                        saved
+                            .udp_action
+                            .as_ref()
+                            .map(|udp| ActionDraft::from_action(udp, window, cx)),
+                        matches!(nic, NicSel::Any),
+                        match nic {
+                            NicSel::Id(id) => Some(id),
+                            NicSel::Any => None,
+                        },
+                        saved.nic_missing_policy,
+                        !saved.domains.is_empty()
+                            && !saved.cidrs.is_empty()
+                            && !saved.match_any_host,
+                        PlaceChoice::Top,
+                    )
+                }
+                None => {
+                    // The `action` parameter carries `DirectNic` ids from the
+                    // per-adapter 「新建直连规则」 entry point.
+                    let nic = match &action {
+                        RuleAction::DirectNic(id) => NicSel::Id(id.clone()),
+                        _ => NicSel::Any,
+                    };
+                    (
+                        ActionDraft::from_action(&action, window, cx),
+                        None,
+                        matches!(nic, NicSel::Any),
+                        match nic {
+                            NicSel::Id(id) => Some(id),
+                            NicSel::Any => None,
+                        },
+                        NicMissingPolicy::FallbackDirect,
+                        false,
+                        place,
+                    )
+                }
+            };
         let initial = validation::Values {
             name: name_f.text(cx),
             priority: priority_f.text(cx),
@@ -137,6 +142,7 @@ impl RuleDraft {
             udp: udp_draft.as_ref().map(|form| form.spec(cx)),
             nic_any,
             nic_id: nic_id.clone(),
+            nic_missing_policy,
             legacy_and_accepted: false,
         };
         let mut draft = Self {
@@ -156,6 +162,7 @@ impl RuleDraft {
             udp: udp_draft,
             nic_any,
             nic_id,
+            nic_missing_policy,
             legacy_and_pending: pending,
             legacy_and_accepted: false,
             action_touched: false,

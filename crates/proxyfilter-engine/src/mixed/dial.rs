@@ -1,11 +1,11 @@
 //! Resolve only the selected network hop. Never retry a failed route as Direct.
 
 use super::{http, socks, Blocked, Endpoint};
-use crate::{nic::bind_tcp_interface, LoopGuard, OutboundFiveTuple};
+use crate::{nic::bind_tcp_interface_or_fallback, LoopGuard, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::{
     AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, FakeIpPool, FlowQuery,
-    Ipv6LeakPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol,
+    Ipv6LeakPolicy, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol,
 };
 use std::net::{IpAddr, SocketAddr};
 use tokio::io::BufReader;
@@ -16,6 +16,7 @@ pub(super) struct Dial<'a> {
     pub query: &'a FlowQuery<'a>,
     pub action: &'a RuleAction,
     pub via_nic: Option<&'a str>,
+    pub nic_missing_policy: NicMissingPolicy,
     pub rules: &'a CompiledRuleSnapshot,
     pub listener: SocketAddr,
     pub guard: &'a LoopGuard,
@@ -137,7 +138,9 @@ impl Dial<'_> {
                 TcpSocket::new_v6()?
             };
             if let Some(id) = nic {
-                bind_tcp_interface(&socket, address, id).await?;
+                let _ =
+                    bind_tcp_interface_or_fallback(&socket, address, id, self.nic_missing_policy)
+                        .await?;
             }
             match socket.connect(address).await {
                 Ok(stream) => {

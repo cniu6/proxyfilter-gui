@@ -157,18 +157,26 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
             search_hint: None,
         },
         EngineMode::DirectNic => {
-            if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
+            if !cfg!(any(windows, target_os = "linux", target_os = "macos")) {
                 EngineReadiness {
                     mode,
-                    level: ReadinessLevel::Ready,
-                    reason: "Socket-level outbound NIC pinning ready".to_owned(),
+                    level: ReadinessLevel::UnsupportedOs,
+                    reason: "Zero-port DirectNIC route pinning is unsupported on this OS"
+                        .to_owned(),
+                    search_hint: None,
+                }
+            } else if !env.is_elevated {
+                EngineReadiness {
+                    mode,
+                    level: ReadinessLevel::NeedsElevation,
+                    reason: "Requires Administrator privileges to install temporary OS interface routes without opening a local port".to_owned(),
                     search_hint: None,
                 }
             } else {
                 EngineReadiness {
                     mode,
-                    level: ReadinessLevel::UnsupportedOs,
-                    reason: "Outbound NIC pinning is unsupported on this OS".to_owned(),
+                    level: ReadinessLevel::Ready,
+                    reason: "Zero-port OS route & outbound NIC pinning ready".to_owned(),
                     search_hint: None,
                 }
             }

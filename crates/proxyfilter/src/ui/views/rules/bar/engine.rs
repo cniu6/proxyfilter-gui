@@ -43,6 +43,17 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             if running {
                 this.confirm = Some(Confirm::Stop);
             } else {
+                let active = this.core.config.read().active_engine;
+                let readiness = proxyfilter_engine::assess_engine(active, &this.host_env);
+                if cfg!(windows)
+                    && readiness.level == proxyfilter_engine::ReadinessLevel::NeedsElevation
+                {
+                    this.open_elevation_modal(
+                        crate::elevation::ElevationTarget::StartActiveEngine,
+                        cx,
+                    );
+                    return;
+                }
                 this.report(this.core.start_engine(), tr::listen_started());
             }
             cx.notify();
@@ -92,6 +103,14 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                                 if mode == EngineMode::SystemProxyPac {
                                     // PAC consent lives on the engines page.
                                     this.navigate(NavTab::Engines);
+                                } else if cfg!(windows)
+                                    && proxyfilter_engine::assess_engine(mode, &this.host_env).level
+                                        == proxyfilter_engine::ReadinessLevel::NeedsElevation
+                                {
+                                    this.open_elevation_modal(
+                                        crate::elevation::ElevationTarget::Engine(mode),
+                                        cx,
+                                    );
                                 } else {
                                     this.report(
                                         this.core.switch_engine(mode),

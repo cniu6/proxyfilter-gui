@@ -6,7 +6,7 @@ use super::super::hosts::merge_hosts;
 use super::super::terms::join_terms;
 use super::{apply_hosts, update_field, Issue, Slot};
 use crate::i18n::rule_editor as tr;
-use proxyfilter_core::{RoutingRule, TransportProtocol};
+use proxyfilter_core::{NicMissingPolicy, RoutingRule, TransportProtocol};
 
 /// A trimmed snapshot of the form collected only when the user submits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +22,7 @@ pub(in crate::ui) struct Values {
     pub udp: Option<ActionSpec>,
     pub nic_any: bool,
     pub nic_id: Option<String>,
+    pub nic_missing_policy: NicMissingPolicy,
     /// User clicked 【改为任一匹配】 on a legacy AND rule.
     pub legacy_and_accepted: bool,
 }
@@ -46,6 +47,7 @@ pub(in crate::ui) fn values_from_rule(rule: &RoutingRule) -> Values {
             NicSel::Id(id) => Some(id),
             NicSel::Any => None,
         },
+        nic_missing_policy: rule.nic_missing_policy,
         legacy_and_accepted: false,
     }
 }
@@ -106,6 +108,11 @@ impl Values {
             rule.action = action;
             rule.udp_action = udp_action;
             rule.via_nic = via_nic;
+            rule.nic_missing_policy = if self.nic_any {
+                NicMissingPolicy::Block
+            } else {
+                self.nic_missing_policy
+            };
         }
         Ok(rule)
     }

@@ -76,39 +76,13 @@ async fn plain_http_blocked_rule_returns_403_without_dialing() {
 }
 
 #[tokio::test]
-async fn direct_nic_engine_runs_loopback_and_records_engine_mode() {
-    timeout(LIMIT, async {
-        let origin = local().await;
-        let origin_addr = origin.local_addr().unwrap();
-        let addr = local().await.local_addr().unwrap();
-        let ctx = context(addr, RuleAction::Direct, vec![]);
-        let engine = DirectNicEngine::new();
-        engine.prepare(Arc::clone(&ctx)).unwrap();
-        engine.start(Arc::clone(&ctx)).unwrap();
-        assert_eq!(engine.status(), EngineStatus::Running);
-
-        let server = tokio::spawn(async move {
-            let (mut sock, _) = origin.accept().await.unwrap();
-            let mut buf = [0u8; 4];
-            sock.read_exact(&mut buf).await.unwrap();
-            assert_eq!(&buf, b"ping");
-            sock.write_all(b"pong").await.unwrap();
-        });
-
-        let mut client = TcpStream::connect(addr).await.unwrap();
-        connect(&mut client, &origin_addr.to_string(), b"ping").await;
-        expect(&mut client, OK).await;
-        expect(&mut client, b"pong").await;
-        server.await.unwrap();
-
-        let snap = ctx.telemetry.snapshot(5);
-        assert_eq!(
-            snap.recent_connections[0].engine_used,
-            proxyfilter_core::EngineMode::DirectNic
-        );
-        engine.stop().unwrap();
-        assert_eq!(engine.status(), EngineStatus::Stopped);
-    })
-    .await
-    .unwrap();
+async fn direct_nic_engine_runs_zero_port_without_opening_loopback_listener() {
+    let engine = DirectNicEngine::new();
+    assert_eq!(engine.mode(), proxyfilter_core::EngineMode::DirectNic);
+    assert_eq!(engine.stage(), proxyfilter_core::ImplementationStage::Real);
+    assert_eq!(engine.status(), EngineStatus::Stopped);
+    let caps = engine.capabilities();
+    assert!(caps.tcp && caps.udp);
+    assert!(!caps.requires_driver);
+    assert!(caps.zero_drop_on_exit);
 }

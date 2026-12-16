@@ -130,4 +130,28 @@ crate::i18n::catalog! {
     sys_proxy_pac_title;
     sys_proxy_apply_pac;
     sys_proxy_applied_badge;
+    covered_badge;
+    not_adopted_badge;
+    elevate_btn;
+    elevate_modal_title;
+    elevate_modal_desc(action);
+    elevate_step_uac;
+    elevate_step_verify;
+    elevate_step_apply;
+    elevate_state_idle;
+    elevate_state_uac;
+    elevate_state_verifying;
+    elevate_state_verified;
+    elevate_state_cancelled;
+    elevate_state_failed(reason);
+    elevate_confirm_btn;
+    elevate_retry_btn;
+    drivers_download_btn;
+    drivers_downloading;
+    drivers_download_ok;
+    drivers_download_fail(reason);
+    elevate_auto_activated(target);
+    elevate_err_no_token;
+    elevate_err_exited;
+    elevate_err_timeout;
 }

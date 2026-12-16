@@ -10,6 +10,40 @@ async fn missing_adapter_never_returns_a_socket() {
     }
 }
 
+#[tokio::test]
+async fn missing_adapter_respects_block_vs_fallback_direct_policy() {
+    let target = "127.0.0.1:9".parse().unwrap();
+    let tcp_block = TcpSocket::new_v4().unwrap();
+    assert!(bind_tcp_interface_or_fallback(
+        &tcp_block,
+        target,
+        "missing-nic",
+        NicMissingPolicy::Block
+    )
+    .await
+    .is_err());
+    assert!(
+        bind_udp_interface_or_fallback(target, "missing-nic", NicMissingPolicy::Block)
+            .await
+            .is_err()
+    );
+
+    let tcp_fallback = TcpSocket::new_v4().unwrap();
+    assert!(!bind_tcp_interface_or_fallback(
+        &tcp_fallback,
+        target,
+        "missing-nic",
+        NicMissingPolicy::FallbackDirect
+    )
+    .await
+    .unwrap());
+    let (_udp_sock, bound) =
+        bind_udp_interface_or_fallback(target, "missing-nic", NicMissingPolicy::FallbackDirect)
+            .await
+            .unwrap();
+    assert!(!bound);
+}
+
 #[cfg(not(any(windows, unix)))]
 #[test]
 fn unavailable_is_distinct_from_success() {

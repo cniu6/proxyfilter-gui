@@ -125,6 +125,27 @@ fn run(
         }
         Event::Cancel | Event::Revert => unreachable!(),
     };
+    if matches!(event, Event::Select(_)) {
+        let maybe_elevate = match &action {
+            Action::Switch(target) => {
+                Some((*target, crate::elevation::ElevationTarget::Engine(*target)))
+            }
+            Action::Start => Some((
+                view.mode,
+                crate::elevation::ElevationTarget::StartActiveEngine,
+            )),
+            _ => None,
+        };
+        if let Some((check_mode, elevate_target)) = maybe_elevate {
+            let readiness = proxyfilter_engine::assess_engine(check_mode, &app.host_env);
+            if cfg!(windows)
+                && readiness.level == proxyfilter_engine::ReadinessLevel::NeedsElevation
+            {
+                app.open_elevation_modal(elevate_target, cx);
+                return Ok(());
+            }
+        }
+    }
     if !matches!(event, Event::Confirm(_)) && action.requires_confirmation() {
         // Allocate a fresh epoch even if the same confirmation is opened twice.
         app.gate.invalidate();
