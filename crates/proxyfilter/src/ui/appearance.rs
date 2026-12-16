@@ -9,6 +9,7 @@ use gpui_kit::{
     StyleRefinement, Styled, Window, WindowAppearance, WindowBackgroundAppearance,
 };
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+#[cfg(windows)]
 use std::sync::OnceLock;
 
 /// Shared flags checked by `palette` and `ProductSurface::style` so translucent
@@ -233,7 +234,20 @@ pub(crate) fn always_on_top(window: &Window, on: bool) {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS floats the window above normal level while pinned.
+#[cfg(target_os = "macos")]
+pub(crate) fn always_on_top(window: &Window, on: bool) {
+    use objc2_app_kit::{NSFloatingWindowLevel, NSNormalWindowLevel};
+    if let Some(ns) = crate::system::ns_window_of(window) {
+        ns.setLevel(if on {
+            NSFloatingWindowLevel
+        } else {
+            NSNormalWindowLevel
+        });
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn always_on_top(_: &Window, _: bool) {}
 
 /// Match the native DWM titlebar caption polarity and ask for Windows 11 rounded corners.

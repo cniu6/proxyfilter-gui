@@ -26,6 +26,15 @@ sys-locale = "0.3.2"
 proxyfilter-core = { path = "../proxyfilter-core" }
 proxyfilter-engine = { path = "../proxyfilter-engine" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Menu-bar tray, window hide/level and relaunch wake through AppKit. These
+# exact versions already ship inside gpui-fast-macos, so the lockfile adds no
+# new compiled crates.
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+raw-window-handle = "0.6"
+
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 windows = { version = "0.61", features = ["UI_ViewManagement"] }

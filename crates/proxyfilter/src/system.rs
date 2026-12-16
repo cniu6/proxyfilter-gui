@@ -335,21 +335,84 @@ mod imp {
 
     pub(crate) fn trim_working_set() {}
 
-    #[cfg(feature = "desktop")]
+    /// Live `NSWindow` behind a GPUI window, resolved through its content view.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub(crate) fn ns_window_of(
+        window: &gpui_kit::Window,
+    ) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+        use objc2_app_kit::NSView;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::AppKit(kit) = handle.as_raw() else {
+            return None;
+        };
+        // SAFETY: GPUI keeps the NSView alive for the window's lifetime and all
+        // callers run on the AppKit main thread; the borrow is synchronous only.
+        let view: &NSView = unsafe { &*(kit.ns_view.as_ptr().cast::<NSView>()) };
+        view.window()
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::AppKit(kit) = handle.as_raw() else {
+            return None;
+        };
+        Some(kit.ns_view.as_ptr() as isize)
+    }
+
+    /// Hide without minimizing: the window leaves the screen and the Dock keeps
+    /// no tile for it, matching Windows "retreat to tray".
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub(crate) fn hide_hwnd(hwnd: isize) {
+        use objc2_app_kit::NSView;
+        // SAFETY: `hwnd` carries the live NSView obtained synchronously above.
+        let view: &NSView = unsafe { &*(hwnd as *const NSView) };
+        if let Some(window) = view.window() {
+            window.orderOut(None);
+        }
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub(crate) fn show_hwnd(hwnd: isize) {
+        use objc2_app_kit::NSView;
+        // SAFETY: `hwnd` carries the live NSView obtained synchronously above.
+        let view: &NSView = unsafe { &*(hwnd as *const NSView) };
+        if let Some(window) = view.window() {
+            window.orderFront(None);
+        }
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
+        ns_window_of(window)
+            .map(|ns| !ns.isVisible() || ns.isMiniaturized())
+            .unwrap_or(false)
+    }
+
+    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
     pub(crate) fn hwnd_of(_: &gpui_kit::Window) -> Option<isize> {
         None
     }
 
-    #[cfg(feature = "desktop")]
+    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
     pub(crate) fn hide_hwnd(_: isize) {}
 
-    #[cfg(feature = "desktop")]
+    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
     pub(crate) fn show_hwnd(_: isize) {}
 
-    #[cfg(feature = "desktop")]
+    #[cfg(all(feature = "desktop", not(target_os = "macos")))]
     pub(crate) fn is_window_hidden_or_minimized(_: &gpui_kit::Window) -> bool {
         false
     }
+}
+
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+pub(crate) fn ns_window_of(
+    window: &gpui_kit::Window,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    imp::ns_window_of(window)
 }
 
 pub(crate) fn autostart_enabled() -> bool {
