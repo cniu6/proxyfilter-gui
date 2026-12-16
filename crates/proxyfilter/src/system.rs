@@ -352,6 +352,29 @@ mod imp {
     }
 
     #[cfg(all(feature = "desktop", target_os = "linux"))]
+    thread_local! {
+        static CLIP_X11_CONNECTION: std::cell::RefCell<
+            Option<(x11rb::rust_connection::RustConnection, usize)>,
+        > = const { std::cell::RefCell::new(None) };
+        static CLIP_X11_COMPOSITED: std::cell::Cell<Option<bool>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    fn with_clip_x11_connection<R>(
+        f: impl FnOnce(&x11rb::rust_connection::RustConnection, usize) -> R,
+    ) -> Option<R> {
+        CLIP_X11_CONNECTION.with(|slot| {
+            if slot.borrow().is_none() {
+                *slot.borrow_mut() = x11_connection();
+            }
+            slot.borrow()
+                .as_ref()
+                .map(|(conn, screen)| f(conn, *screen))
+        })
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
     fn intern_atom(
         conn: &x11rb::rust_connection::RustConnection,
         name: &[u8],
@@ -451,12 +474,8 @@ mod imp {
         }
     }
 
-    /// Whether client-side decorations can be composited correctly on Linux.
-    /// X11 transparent shadow padding turns opaque/black without a compositor;
-    /// Wayland always has one. `_NET_SUPPORTING_WM_CHECK` only proves a window
-    /// manager exists, so the compositor selection owner is checked instead.
     #[cfg(all(feature = "desktop", target_os = "linux"))]
-    pub(crate) fn linux_compositor_available() -> bool {
+    fn detect_linux_compositor() -> bool {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
             return true;
         }
@@ -464,17 +483,35 @@ mod imp {
             return false;
         }
         use x11rb::protocol::xproto::ConnectionExt;
-        let Some((conn, screen)) = x11_connection() else {
-            return false;
-        };
-        let atom_name = format!("_NET_WM_CM_S{screen}");
-        let Some(atom) = intern_atom(&conn, atom_name.as_bytes()) else {
-            return false;
-        };
-        conn.get_selection_owner(atom)
-            .ok()
-            .and_then(|cookie| cookie.reply().ok())
-            .is_some_and(|reply| reply.owner != x11rb::NONE)
+        with_clip_x11_connection(|conn, screen| {
+            let atom_name = format!("_NET_WM_CM_S{screen}");
+            let Some(atom) = intern_atom(conn, atom_name.as_bytes()) else {
+                return false;
+            };
+            conn.get_selection_owner(atom)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .is_some_and(|reply| reply.owner != x11rb::NONE)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Whether client-side decorations can be composited correctly on Linux.
+    /// X11 transparent shadow padding turns opaque/black without a compositor;
+    /// Wayland always has one. `_NET_SUPPORTING_WM_CHECK` only proves a window
+    /// manager exists, so the compositor selection owner is checked instead.
+    /// The result is cached for the window lifetime: checking ownership on
+    /// every resize event would block remote X11 input and drawing.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn linux_compositor_available() -> bool {
+        CLIP_X11_COMPOSITED.with(|cached| {
+            if let Some(value) = cached.get() {
+                return value;
+            }
+            let value = detect_linux_compositor();
+            cached.set(Some(value));
+            value
+        })
     }
 
     #[cfg(all(feature = "desktop", target_os = "linux"))]
@@ -519,9 +556,6 @@ mod imp {
         let Some(xid) = x11_window_id(window) else {
             return;
         };
-        let Some((conn, _screen)) = x11_connection() else {
-            return;
-        };
         let inset = f32::from(window.client_inset().unwrap_or(gpui_kit::px(20.)));
         let scale = window.scale_factor();
         let logical_bounds = window.window_bounds().get_bounds();
@@ -544,16 +578,22 @@ mod imp {
             width: rect_width.min(u16::MAX as i32) as u16,
             height: rect_height.min(u16::MAX as i32) as u16,
         };
-        for kind in [SK::BOUNDING, SK::INPUT] {
-            let _ =
-                conn.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, xid, 0, 0, &[rect]);
-        }
-        // The connection is short-lived; round-trip before dropping it so the
-        // shape request cannot be lost while the window is being resized.
-        if let Ok(cookie) = conn.get_input_focus() {
-            let _ = cookie.reply();
-        }
-        let _ = conn.flush();
+        let _ = with_clip_x11_connection(|conn, _screen| {
+            for kind in [SK::BOUNDING, SK::INPUT] {
+                let _ = conn.shape_rectangles(
+                    SO::SET,
+                    kind,
+                    ClipOrdering::UNSORTED,
+                    xid,
+                    0,
+                    0,
+                    &[rect],
+                );
+            }
+            // These are void requests: flushing puts them on the X connection
+            // without waiting for a server round-trip on the UI thread.
+            let _ = conn.flush();
+        });
     }
 
     /// Map and activate an X11 window. Source indication 2 is the user-directed
