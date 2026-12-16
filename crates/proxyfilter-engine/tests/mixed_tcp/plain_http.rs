@@ -10,9 +10,18 @@ async fn plain_http_get_and_post_forward_end_to_end_and_account_bytes() {
 
         let server = tokio::spawn(async move {
             let (mut sock, _) = origin.accept().await.unwrap();
-            let mut req = vec![0u8; 512];
-            let n = sock.read(&mut req).await.unwrap();
-            let text = String::from_utf8_lossy(&req[..n]);
+            // Headers and body are separate TCP segments under load: read
+            // until the payload tail arrives instead of trusting one read.
+            let mut req = Vec::new();
+            let mut chunk = [0u8; 512];
+            while !req.ends_with(b"hello") {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&chunk[..n]);
+            }
+            let text = String::from_utf8_lossy(&req);
             assert!(text.starts_with("POST /echo?x=1 HTTP/1.1\r\n"));
             assert!(!text.contains("Proxy-Connection"));
             assert!(text.ends_with("hello"));
