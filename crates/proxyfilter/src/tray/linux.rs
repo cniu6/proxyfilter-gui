@@ -110,6 +110,7 @@ struct LinuxTray {
     events: mpsc::Sender<TrayEvent>,
     labels: Arc<Mutex<TrayLabels>>,
     status: Arc<Mutex<TrayStatus>>,
+    watcher_available: Arc<AtomicBool>,
 }
 
 impl LinuxTray {
@@ -156,6 +157,18 @@ impl ksni::Tray for LinuxTray {
         let _ = self.events.send(TrayEvent::Show);
     }
 
+    fn watcher_online(&self) {
+        self.watcher_available.store(true, Ordering::Relaxed);
+    }
+
+    fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+        // Keep the service alive so it can register again when the desktop's
+        // tray host returns, but do not treat the tray as a visible restore
+        // path while no host owns the watcher name.
+        self.watcher_available.store(false, Ordering::Relaxed);
+        true
+    }
+
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
         let labels = self.current_labels();
@@ -195,6 +208,7 @@ impl ksni::Tray for LinuxTray {
 pub(crate) struct TrayHandle {
     labels: Arc<Mutex<TrayLabels>>,
     status: Arc<Mutex<TrayStatus>>,
+    watcher_available: Arc<AtomicBool>,
     service: Option<ksni::blocking::Handle<LinuxTray>>,
     stop: Arc<AtomicBool>,
     wake_tag: String,
@@ -211,10 +225,12 @@ impl TrayHandle {
         let wake_thread = spawn_wake_listener(tag.clone(), events.clone(), Arc::clone(&stop)).ok();
         let labels = Arc::new(Mutex::new(initial));
         let status = Arc::new(Mutex::new(TrayStatus::Idle));
+        let watcher_available = Arc::new(AtomicBool::new(true));
         let tray = LinuxTray {
             events,
             labels: Arc::clone(&labels),
             status: Arc::clone(&status),
+            watcher_available: Arc::clone(&watcher_available),
         };
         // A missing StatusNotifierWatcher is not fatal: the handle still owns
         // the single-instance wake endpoint, while `visual()` lets the shell
@@ -226,6 +242,7 @@ impl TrayHandle {
         Some(Self {
             labels,
             status,
+            watcher_available,
             service,
             stop,
             wake_tag: tag,
@@ -234,9 +251,11 @@ impl TrayHandle {
     }
 
     pub(crate) fn visual(&self) -> bool {
-        self.service
-            .as_ref()
-            .is_some_and(|service| !service.is_closed())
+        self.watcher_available.load(Ordering::Relaxed)
+            && self
+                .service
+                .as_ref()
+                .is_some_and(|service| !service.is_closed())
     }
 
     pub(crate) fn update_labels(&self, labels: TrayLabels) {
@@ -319,6 +338,28 @@ mod tests {
         let expected = unsafe { libc::geteuid() };
         assert_eq!(super::peer_uid(&stream).unwrap(), expected);
         assert!(super::same_user(&stream));
+    }
+
+    #[test]
+    fn watcher_state_controls_whether_tray_is_a_visual_restore_path() {
+        let (events, _rx) = std::sync::mpsc::channel();
+        let available = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let tray = super::LinuxTray {
+            events,
+            labels: std::sync::Arc::new(std::sync::Mutex::new(crate::tray::TrayLabels {
+                tip: "tip",
+                open: "open",
+                hide: "hide",
+                exit: "exit",
+            })),
+            status: std::sync::Arc::new(std::sync::Mutex::new(crate::tray::TrayStatus::Idle)),
+            watcher_available: available.clone(),
+        };
+        assert!(available.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(ksni::Tray::watcher_offline(&tray, ksni::OfflineReason::No));
+        assert!(!available.load(std::sync::atomic::Ordering::Relaxed));
+        ksni::Tray::watcher_online(&tray);
+        assert!(available.load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[test]
