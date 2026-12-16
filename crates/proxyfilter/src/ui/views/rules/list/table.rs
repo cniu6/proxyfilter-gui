@@ -3,8 +3,8 @@
 //! pinned fallback row, drag-to-reorder, and a summary footer.
 mod cells;
 
+use super::super::actions::open_default_editor;
 use super::super::filter;
-use super::super::nav_state::DEFAULT_RULE_ID;
 use super::super::rows::{self, RuleRow};
 use super::attach_rule_drag;
 use crate::i18n::rules::list as tr;
@@ -31,13 +31,13 @@ pub(super) enum Field {
 
 const WIDE: [(Field, Col); 10] = [
     (Field::Position, Col::fixed(58.)),
-    (Field::Name, Col::grow_by(132., 1.45)),
-    (Field::Apps, Col::grow_by(152., 1.65)),
-    (Field::Hosts, Col::grow_by(112., 1.25)),
-    (Field::Ports, Col::grow_by(56., 0.5)),
-    (Field::Proto, Col::fixed(60.)),
-    (Field::Action, Col::grow_by(118., 1.3)),
-    (Field::Hits, Col::fixed(92.).end()),
+    (Field::Name, Col::grow_by(186., 2.2)),
+    (Field::Apps, Col::grow_by(126., 1.3)),
+    (Field::Hosts, Col::grow_by(98., 1.05)),
+    (Field::Ports, Col::grow_by(48., 0.45)),
+    (Field::Proto, Col::fixed(68.)),
+    (Field::Action, Col::grow_by(108., 1.15)),
+    (Field::Hits, Col::fixed(78.).end()),
     (Field::Edit, Col::fixed(88.).end()),
     (Field::Enable, Col::fixed(50.).end()),
 ];
@@ -59,25 +59,25 @@ pub(super) fn columns(compact: bool) -> &'static [(Field, Col)] {
     }
 }
 
-/// The rows the table shows: every rule after the status, protocol and
-/// search filters, in evaluation order.
+/// The rows the table shows: every user rule plus the built-in Default rule
+/// at its actual evaluation position, after status/protocol/search filtering.
 pub(in crate::ui::views::rules) fn visible(app: &ProxyFilterApp, cx: &App) -> Vec<RuleRow> {
     let cfg = app.core.config.read();
     let hits = app.core.rule_engine.hit_snapshot();
+    let default_hits = app.core.rule_engine.default_hit_count();
     let search = app.rule_screen.search.text(cx);
     let nics = app
         .interfaces
         .as_deref()
         .map(rows::nic_names)
         .unwrap_or_default();
-    filter::visible_rows_with_groups(
-        &cfg.rules,
-        &cfg.proxies,
-        &cfg.proxy_groups,
+    filter::visible_rows_with_default(
+        &cfg,
         app.rule_filter,
         app.rule_screen.proto,
         &search,
         &hits,
+        default_hits,
         &nics,
     )
 }
@@ -91,8 +91,8 @@ pub(in crate::ui::views::rules) fn render(
     let (total, enabled) = {
         let cfg = app.core.config.read();
         (
-            cfg.rules.len(),
-            cfg.rules.iter().filter(|r| r.enabled).count(),
+            cfg.rules.len() + 1,
+            cfg.rules.iter().filter(|r| r.enabled).count() + usize::from(cfg.default_rule_enabled),
         )
     };
     let labels = cols
@@ -101,17 +101,10 @@ pub(in crate::ui::views::rules) fn render(
         .collect();
     let widths: Vec<Col> = cols.iter().map(|(_, col)| *col).collect();
     let frame = dt::frame(cx).child(dt::header(&widths, labels, cx));
-    let frame = if rows.is_empty() && total > 0 {
+    let frame = if rows.is_empty() {
         frame.child(dt::empty(
             tr::no_matching_rules(),
             crate::i18n::rules::no_matches_hint(),
-            None,
-            cx,
-        ))
-    } else if rows.is_empty() {
-        frame.child(dt::empty(
-            crate::i18n::rules::empty_hero_title(),
-            crate::i18n::rules::empty_hero_subtitle(),
             None,
             cx,
         ))
@@ -133,22 +126,15 @@ pub(in crate::ui::views::rules) fn render(
     let search = app.rule_screen.search.text(cx);
     let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search)
         && app.rule.is_none();
-    frame
-        .child(cells::default_row(
-            app,
-            cols,
-            hit_id(app) == Some("default"),
-            cx,
-        ))
-        .child(dt::footer(
-            tr::enabled_of_total(enabled, total),
-            if reorder_ok && total > 1 {
-                crate::i18n::rules::drag_order_hint()
-            } else {
-                tr::order_hint()
-            },
-            cx,
-        ))
+    frame.child(dt::footer(
+        tr::enabled_of_total(enabled, total),
+        if reorder_ok && total > 1 {
+            crate::i18n::rules::drag_order_hint()
+        } else {
+            tr::order_hint()
+        },
+        cx,
+    ))
 }
 
 fn header(field: Field) -> &'static str {
@@ -182,12 +168,19 @@ fn row_el(
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     let selected = app.rule_screen.selected.as_deref() == Some(row.id.as_str());
-    let hit = hit_id(app) == Some(row.id.as_str());
+    let hit = if row.is_default {
+        hit_id(app) == Some("default")
+    } else {
+        hit_id(app) == Some(row.id.as_str())
+    };
     let search = app.rule_screen.search.text(cx);
     let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search);
     let can_drag = reorder_ok && app.rule.is_none();
     let id = row.id.clone();
-    let success = cx.theme().success;
+    let is_default = row.is_default;
+    let theme = cx.theme();
+    let success = theme.success;
+    let default_tint = theme.muted.opacity(0.22);
     let el = dt::row(
         SharedString::from(format!("rule-row-{}", row.id)),
         selected,
@@ -195,21 +188,26 @@ fn row_el(
         cx,
     )
     .cursor_pointer()
+    .when(is_default && !selected && !hit, |r| r.bg(default_tint))
     .when(hit && !selected, |r| r.bg(success.opacity(0.12)))
     .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
             if event.click_count == 2 {
-                let rule = this
-                    .core
-                    .config
-                    .read()
-                    .rules
-                    .iter()
-                    .find(|r| r.id == id)
-                    .cloned();
-                if let Some(rule) = rule {
-                    this.edit_rule(rule, window, cx);
+                if is_default {
+                    open_default_editor(this, window, cx);
+                } else {
+                    let rule = this
+                        .core
+                        .config
+                        .read()
+                        .rules
+                        .iter()
+                        .find(|r| r.id == id)
+                        .cloned();
+                    if let Some(rule) = rule {
+                        this.edit_rule(rule, window, cx);
+                    }
                 }
             } else {
                 this.rule_screen.selected = Some(id.clone());
@@ -230,9 +228,4 @@ fn row_el(
         el = el.child(dt::cell(*col).child(cells::cell(row, *field, state, cx)));
     }
     el
-}
-
-/// Whether the fallback row is the selected one.
-pub(super) fn default_selected(app: &ProxyFilterApp) -> bool {
-    app.rule_screen.selected.as_deref() == Some(DEFAULT_RULE_ID)
 }

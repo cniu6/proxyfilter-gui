@@ -912,6 +912,7 @@ fn apply_quick_rule_from_modal(
         .rules
         .iter()
         .map(|r| r.priority)
+        .chain(cfg.default_rule_priority)
         .max()
         .map(|max_p| max_p.saturating_add(10))
         .unwrap_or(10);

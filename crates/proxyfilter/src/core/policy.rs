@@ -3,7 +3,8 @@
 
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    AppConfig, FlowQuery, MatchOutcome, ProxyGroup, ProxyNode, RuleEngine, TelemetryStore,
+    AppConfig, DefaultRulePolicy, FlowQuery, MatchOutcome, ProxyGroup, ProxyNode, RuleEngine,
+    TelemetryStore,
 };
 use proxyfilter_engine::{EngineContext, LoopGuard};
 use std::collections::HashMap;
@@ -19,11 +20,16 @@ impl LiveRules {
         telemetry: Arc<TelemetryStore>,
         guard: Arc<LoopGuard>,
     ) -> Self {
-        let rules = RuleEngine::new_with_groups(
+        let policy = DefaultRulePolicy {
+            enabled: cfg.default_rule_enabled,
+            priority: cfg.default_rule_priority,
+        };
+        let rules = RuleEngine::new_with_policy(
             cfg.rules.clone(),
             cfg.proxies.clone(),
             cfg.proxy_groups.clone(),
             cfg.default_action.clone(),
+            policy,
         );
         Self(Arc::new(ArcSwap::from_pointee(context(
             cfg, rules, telemetry, guard,
@@ -33,11 +39,16 @@ impl LiveRules {
     pub(super) fn candidate(&self, cfg: &AppConfig) -> Arc<EngineContext> {
         let current = self.0.load();
         let rules = current.rules.fork();
-        rules.hot_reload_with_groups(
+        let policy = DefaultRulePolicy {
+            enabled: cfg.default_rule_enabled,
+            priority: cfg.default_rule_priority,
+        };
+        rules.hot_reload_with_policy(
             cfg.rules.clone(),
             cfg.proxies.clone(),
             cfg.proxy_groups.clone(),
             cfg.default_action.clone(),
+            policy,
         );
         Arc::new(context(
             cfg,
@@ -60,6 +71,12 @@ impl LiveRules {
     /// Counter snapshots are shared for rule IDs retained across listener changes.
     pub fn hit_snapshot(&self) -> HashMap<String, u64> {
         self.0.load().rules.hit_snapshot()
+    }
+
+    /// Live hit count for the built-in Default rule.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub fn default_hit_count(&self) -> u64 {
+        self.0.load().rules.default_hit_count()
     }
 
     /// Return a configured node and transient probe results for the current session.

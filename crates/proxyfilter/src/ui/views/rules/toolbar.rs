@@ -31,7 +31,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
     let state = ActionState::for_selection(
         app,
         selected.map(|r| r.position.saturating_sub(1)),
-        app.core.config.read().rules.len(),
+        app.core.config.read().rules.len() + 1,
         &search,
     );
     let sel_id = selected.map(|r| r.id.clone());
