@@ -1,9 +1,12 @@
 //! Desktop lifecycle: Windows tray icon integration, minimize-to-tray memory
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
+#[cfg(windows)]
 use super::views::settings::ServiceOp;
 use super::{appearance, prefs::BackdropChoice, ProxyFilterApp};
 use crate::i18n::{settings as settings_tr, shell as shell_tr};
+#[cfg(windows)]
 use crate::problem::Problem;
+#[cfg(windows)]
 use crate::service::ServiceError;
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
@@ -216,6 +219,7 @@ impl ProxyFilterApp {
         self.service_state = crate::service::query_status();
     }
 
+    #[cfg(windows)]
     pub(in crate::ui) fn service_action(
         &mut self,
         op: ServiceOp,

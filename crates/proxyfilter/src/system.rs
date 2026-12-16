@@ -384,6 +384,33 @@ mod imp {
             if window.isMiniaturized() {
                 window.deminiaturize(None);
             }
+            // macOS "click wallpaper to reveal desktop" shoves the frame off
+            // the screen; without a Dock tile there is no user path back, so
+            // clamp the frame back into the visible area before showing.
+            if let Some(screen) = window.screen() {
+                let frame = window.frame();
+                let visible = screen.visibleFrame();
+                let ix = (frame.origin.x + frame.size.width)
+                    .min(visible.origin.x + visible.size.width)
+                    - frame.origin.x.max(visible.origin.x);
+                let iy = (frame.origin.y + frame.size.height)
+                    .min(visible.origin.y + visible.size.height)
+                    - frame.origin.y.max(visible.origin.y);
+                if ix < 160.0 || iy < 120.0 {
+                    let mut fixed = frame;
+                    fixed.size.width = fixed.size.width.min(visible.size.width);
+                    fixed.size.height = fixed.size.height.min(visible.size.height);
+                    fixed.origin.x = frame.origin.x.clamp(
+                        visible.origin.x,
+                        visible.origin.x + visible.size.width - fixed.size.width,
+                    );
+                    fixed.origin.y = frame.origin.y.clamp(
+                        visible.origin.y,
+                        visible.origin.y + visible.size.height - fixed.size.height,
+                    );
+                    window.setFrame_display(fixed, true);
+                }
+            }
             window.orderFront(None);
         }
     }

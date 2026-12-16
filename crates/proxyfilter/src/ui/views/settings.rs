@@ -3,9 +3,11 @@
 //! diagnostics/panic logs, and app metadata.
 mod about;
 mod logs;
+#[cfg(windows)]
 mod service;
 
 pub(in crate::ui) use about::AboutNotice;
+#[cfg(windows)]
 pub(crate) use service::ServiceOp;
 
 use crate::i18n::{self, settings as tr, shell as shell_tr};
@@ -231,18 +233,20 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
-    let memory_row = setting_icon_switch_row(
-        "settings-trim-memory",
-        AssetIcon::Gauge,
-        tr::memory(),
-        tr::memory_summary(),
-        app.trim_memory,
-        cx.listener(|app, next: &bool, _, cx| {
-            app.set_trim_memory(*next);
-            cx.notify();
-        }),
-        cx,
-    );
+    let memory_row = cfg!(windows).then(|| {
+        setting_icon_switch_row(
+            "settings-trim-memory",
+            AssetIcon::Gauge,
+            tr::memory(),
+            tr::memory_summary(),
+            app.trim_memory,
+            cx.listener(|app, next: &bool, _, cx| {
+                app.set_trim_memory(*next);
+                cx.notify();
+            }),
+            cx,
+        )
+    });
 
     let retention_options = RETENTION_CHOICES.map(|days| (days, tr::days(days)));
     let retention_row = setting_icon_row(
@@ -320,7 +324,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
-    v_flex()
+    let page = v_flex()
         .gap_4()
         .child(header_tabs)
         .child(group(
@@ -330,17 +334,23 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         ))
         .child(group(
             tr::startup(),
-            vec![startup_row, tray_row, memory_row],
+            // Working-set trimming is a Win32 heap API; hide the dead switch elsewhere.
+            vec![Some(startup_row), Some(tray_row), memory_row]
+                .into_iter()
+                .flatten()
+                .collect(),
             cx,
-        ))
-        .child(group(
-            tr::service_section(),
-            vec![service::row(app, cx)],
-            cx,
-        ))
-        .child(group(
-            tr::diagnostics(),
-            vec![diagnostics_row, retention_row],
-            cx,
-        ))
+        ));
+    // The SCM background service exists only on Windows.
+    #[cfg(windows)]
+    let page = page.child(group(
+        tr::service_section(),
+        vec![service::row(app, cx)],
+        cx,
+    ));
+    page.child(group(
+        tr::diagnostics(),
+        vec![diagnostics_row, retention_row],
+        cx,
+    ))
 }
