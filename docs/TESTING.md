@@ -443,3 +443,12 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **Linux 网络命名空间实测**（两个独立 netns 加 veth，服务端 `203.0.113.5`，不碰宿主机路由）：TUN 直连 HTTP 与 UDP 回显正常；按进程 TCP 规则生效；按进程 UDP 规则拦住 `python3.13`、放行复制改名的解释器；停止后 `ip rule` 恢复到三条默认规则，表 1898 与 TUN 网卡均已删除。
 - **界面**：Xvfb 下截图核对英文与简体中文引擎页：顶部“当前模式 · TUN”不显示端口；TUN 排第一并带“推荐”“不开端口”；底部指南列出 Linux 已调研的 nftables 与 eBPF 方案并推荐 TUN；打开“本地代理端口”后切到 Mixed，卡片出现地址、测试与系统代理行，标题栏显示 `Mixed · 127.0.0.1:17890`。
 - **未覆盖**：Windows 管理员实机加载 `wintun.dll` / WinDivert 与 macOS `utun` 的端到端抓包；TUN 走 SOCKS5 上游的 UDP 中继只跑了 PR 自带的模拟设备测试，未在 netns 中接真实 SOCKS5 上游。
+## macOS 适配与托盘完善验证（2026-12-16，PR #2）
+
+本轮修复：macOS 回环进程归属回归（合并漏掉 macOS 分支）、托盘召回前置激活应用本体、About 页权限文案分平台、托盘图标按系统外观自适应明暗（含 Devin Review 发现的「外观翻转不重绘」——外观回调改走 `repaint()` 强制重绘）与 `--service` 在非 Windows 报 PF0008 专属错误。
+
+- **环境**：macOS 26.6.2（aarch64），`rustc 1.99.0 (b940084d7 2026-09-28) stable-aarch64-apple-darwin`；隔离目录 `/tmp/pf-edge`，回环端口。
+- `cargo fmt --all -- --check` 通过；`cargo test --locked --workspace` 全绿（含新增 `tile_tone_flips_bitmap_at_fixed_status` 回归测试）；`mixed_tcp` 偶发并发负载 flaky 为既有问题，隔离运行必过。
+- 归属回归复现与修复：HEAD 上 5/5 必失败、修复后 3/3 通过；`rank()` 反向四元组不匹配由既有单测 `decodes_tcp_and_udp_records` 断言（服务端已 accept 套接字不会被当客户端）。
+- 实窗验证：托盘召回压过 Chrome 到最前（菜单栏切换为 proxyfilter）；浅色/深色菜单栏双向切换托盘图标即时重绘且无需引擎状态变化；非法配置键被拒绝并显示 PF3003 启动失败页（非崩溃）。
+- **未覆盖**：Windows 实窗复核（托盘改动在共享模块）；严格 `clippy -D warnings` 需 Windows 复核。
