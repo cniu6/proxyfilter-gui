@@ -23,8 +23,8 @@ pub const MAX_PROFILES: usize = 64;
 /// Display-name limit measured in characters after trimming.
 pub const MAX_PROFILE_NAME_CHARS: usize = 48;
 
-/// Current saved profile schema version (backward-compatible with v1).
-pub const CURRENT_PROFILE_VERSION: u32 = 2;
+/// Current saved profile schema version.
+pub const CURRENT_PROFILE_VERSION: u32 = 1;
 const PROFILE_VERSION: u32 = CURRENT_PROFILE_VERSION;
 
 fn default_true() -> bool {
@@ -42,7 +42,7 @@ pub use library::{decode_profile_toml, encode_profile_toml, toml_error_location}
 /// refused instead of silently losing fields.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RoutingProfile {
-    /// Snapshot format version; currently v2 (reads v1 seamlessly).
+    /// Snapshot format version.
     pub profile_version: u32,
     /// Display name shown in profile pickers; unique per library, case-insensitive.
     pub name: String,

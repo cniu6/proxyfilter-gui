@@ -18,9 +18,8 @@ pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 /// The loopback port (with optional Clash-style OS system proxy) is opt-in.
 pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 
-/// Current configuration schema version for non-breaking forward migrations.
-/// v5 retires PAC mode (`manual_pac_enabled` and `EngineMode::SystemProxyPac`).
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+/// Current configuration schema version.
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 fn default_true() -> bool {
     true
@@ -30,13 +29,11 @@ fn is_true(v: &bool) -> bool {
     *v
 }
 
-/// Local settings and routing profile. Missing version means a legacy profile.
+/// Local settings and routing profile.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    #[serde(default)]
     pub schema_version: u32,
-    #[serde(deserialize_with = "native::deserialize_engine_mode")]
     pub active_engine: EngineMode,
     /// Auto-start the local proxy listener when opening the desktop UI.
     /// Defaults to `false` so desktop startup never opens ports unexpectedly.
@@ -95,17 +92,6 @@ impl Default for AppConfig {
             extensions: BTreeMap::new(),
             active_profile: None,
         }
-    }
-}
-
-impl AppConfig {
-    /// Non-breaking in-place migration from older schema versions to `CURRENT_SCHEMA_VERSION`.
-    pub fn migrate_if_needed(&mut self) -> bool {
-        if self.schema_version >= CURRENT_SCHEMA_VERSION {
-            return false;
-        }
-        self.schema_version = CURRENT_SCHEMA_VERSION;
-        true
     }
 }
 

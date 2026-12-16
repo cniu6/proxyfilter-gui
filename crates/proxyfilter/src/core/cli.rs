@@ -4,10 +4,8 @@ use crate::{i18n::cli as tr, problem::Problem};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::{Language, PersistenceStore};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
-
-const LEGACY_DATA_DIR_NAME: &str = "ProxyFiterGUI";
 
 const NEED_DIR: Problem = Problem::new(tr::missing_dir, "PF1102");
 
@@ -31,7 +29,6 @@ pub(crate) fn explicit_language(args: &[OsString]) -> Option<Language> {
 /// Parsed options; a build without desktop support always runs headlessly.
 pub(crate) struct Options {
     pub(crate) data_dir: PathBuf,
-    pub(crate) is_default_dir: bool,
     pub(crate) headless: bool,
     /// Start the window minimized (used by sign-in autostart).
     #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
@@ -117,10 +114,8 @@ impl Options {
             !service || run_for.is_none(),
             Problem::new(tr::service_no_duration, "PF1108")
         );
-        let is_default_dir = data_dir.is_none();
         Ok(Some(Self {
             data_dir: data_dir.unwrap_or_else(default_data_dir),
-            is_default_dir,
             headless,
             minimized,
             service,
@@ -138,59 +133,6 @@ pub(crate) fn default_data_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
         .join("ProxyFilterGUI")
-}
-
-/// One-time non-destructive migration from the pre-rename default data directory
-/// (`ProxyFiterGUI`) into `ProxyFilterGUI`. Runs only when `target` does not yet
-/// contain `config.toml`; never deletes legacy files or copies `.lock` handles.
-pub(crate) fn migrate_legacy_data_dir_if_needed(target: &Path) {
-    let Some(parent) = target.parent() else {
-        return;
-    };
-    let legacy = parent.join(LEGACY_DATA_DIR_NAME);
-    migrate_legacy_between(&legacy, target);
-}
-
-fn migrate_legacy_between(legacy: &Path, target: &Path) {
-    if !legacy.is_dir() || target.join("config.toml").exists() {
-        return;
-    }
-    if std::fs::create_dir_all(target).is_err() {
-        return;
-    }
-    for name in [
-        "config.toml",
-        "config.toml.bak",
-        "preferences.toml",
-        "preferences.toml.bak",
-        "ui_prefs.toml",
-        "profile_order.json",
-    ] {
-        let src = legacy.join(name);
-        let dst = target.join(name);
-        if src.is_file() && !dst.exists() {
-            let _ = std::fs::copy(&src, &dst);
-        }
-    }
-    let src_profiles = legacy.join("profiles");
-    if src_profiles.is_dir() {
-        let dst_profiles = target.join("profiles");
-        if std::fs::create_dir_all(&dst_profiles).is_ok() {
-            if let Ok(entries) = std::fs::read_dir(&src_profiles) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_file() {
-                        if let Some(file_name) = path.file_name() {
-                            let dst = dst_profiles.join(file_name);
-                            if !dst.exists() {
-                                let _ = std::fs::copy(&path, &dst);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -270,41 +212,5 @@ mod tests {
         }
         #[cfg(feature = "desktop")]
         assert!(parse(&["--run-for", "1"]).is_err());
-    }
-
-    #[test]
-    fn legacy_data_dir_migrates_once_without_overwriting_existing_target() {
-        let root = tempfile::tempdir().unwrap();
-        let legacy = root.path().join("ProxyFiterGUI");
-        let target = root.path().join("ProxyFilterGUI");
-        std::fs::create_dir_all(legacy.join("profiles")).unwrap();
-        std::fs::write(legacy.join("config.toml"), "default_action = \"Direct\"\n").unwrap();
-        std::fs::write(legacy.join("ui_prefs.toml"), "theme = \"dark\"\n").unwrap();
-        std::fs::write(legacy.join(".proxyfiter.lock"), "").unwrap();
-        std::fs::write(
-            legacy.join("profiles").join("work.toml"),
-            "name = \"Work\"\n",
-        )
-        .unwrap();
-
-        migrate_legacy_between(&legacy, &target);
-        assert_eq!(
-            std::fs::read_to_string(target.join("config.toml")).unwrap(),
-            "default_action = \"Direct\"\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(target.join("ui_prefs.toml")).unwrap(),
-            "theme = \"dark\"\n"
-        );
-        assert!(target.join("profiles").join("work.toml").is_file());
-        assert!(!target.join(".proxyfiter.lock").exists());
-
-        // Subsequent calls must never overwrite an existing target config.
-        std::fs::write(target.join("config.toml"), "default_action = \"Block\"\n").unwrap();
-        migrate_legacy_between(&legacy, &target);
-        assert_eq!(
-            std::fs::read_to_string(target.join("config.toml")).unwrap(),
-            "default_action = \"Block\"\n"
-        );
     }
 }
