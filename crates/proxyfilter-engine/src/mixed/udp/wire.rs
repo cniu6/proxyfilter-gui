@@ -2,7 +2,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(super) struct Target {
+pub(crate) struct Target {
     pub host: String,
     pub port: u16,
 }
@@ -19,7 +19,7 @@ impl Target {
     }
 }
 
-pub(super) struct Datagram<'a> {
+pub(crate) struct Datagram<'a> {
     pub target: Target,
     pub payload: &'a [u8],
 }
@@ -56,7 +56,7 @@ impl<'a> Datagram<'a> {
 }
 
 /// Encode the actual UDP response source, never the client's requested address.
-pub(super) fn header(addr: SocketAddr) -> Vec<u8> {
+pub(crate) fn header(addr: SocketAddr) -> Vec<u8> {
     let mut buf = Vec::with_capacity(22);
     buf.extend_from_slice(&[0; 3]);
     match addr.ip().to_canonical() {
