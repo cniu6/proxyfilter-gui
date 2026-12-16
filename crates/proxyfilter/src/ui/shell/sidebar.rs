@@ -86,25 +86,25 @@ impl ProxyFilterApp {
                 nav_bounds.borrow_mut().origin_y = bounds.top();
             })
             .child(
-                // Brand header: the titlebar is a pure drag strip, so the logo
-                // and wordmark introduce the app at the top of the sidebar.
+                // Brand header, CC Switch style: a confident logo mark with a
+                // bold wordmark introduce the app above the navigation.
                 h_flex()
                     .w_full()
                     .flex_shrink_0()
                     .px_2p5()
-                    .when(!self.compact, |row| row.pb_1())
-                    .gap_2()
+                    .pb_1()
+                    .gap_2p5()
                     .items_center()
                     .child(
                         img(assets::LOGO_PNG_PATH)
-                            .size(px(20.))
-                            .rounded(px(5.))
+                            .size(px(24.))
+                            .rounded(px(6.))
                             .object_fit(ObjectFit::Contain)
                             .flex_shrink_0(),
                     )
                     .child(
                         div()
-                            .text_size(tokens::BODY)
+                            .text_size(px(14.))
                             .font_semibold()
                             .text_color(theme.foreground)
                             .truncate()
@@ -112,6 +112,8 @@ impl ProxyFilterApp {
                     ),
             )
             .child(
+                // Grouped navigation with small section captions; rows keep
+                // the roomier CC Switch styling inside each group.
                 v_flex()
                     .flex_1()
                     .min_h_0()
@@ -186,9 +188,9 @@ impl ProxyFilterApp {
                     .items_center()
                     .gap_2p5()
                     .pl_1()
-                    .text_size(tokens::BODY)
+                    .text_size(px(14.))
                     .when(active, |row| row.font_semibold())
-                    .child(Icon::new(icon).with_size(px(15.)).text_color(if active {
+                    .child(Icon::new(icon).with_size(px(18.)).text_color(if active {
                         theme.primary
                     } else {
                         theme.muted_foreground
