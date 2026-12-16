@@ -281,7 +281,7 @@ impl<const PAC: bool> TrafficEngine for LocalEngine<PAC> {
         EngineCapabilities {
             tcp: true,
             udp: true,
-            process_attribution: cfg!(any(windows, target_os = "linux")),
+            process_attribution: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             anti_cheat_safe: false,
             zero_drop_on_exit: false,
             requires_admin: false,

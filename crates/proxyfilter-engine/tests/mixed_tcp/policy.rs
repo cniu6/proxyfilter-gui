@@ -267,7 +267,7 @@ async fn rule_level_via_nic_failure_never_reaches_the_upstream() {
     .unwrap();
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn attributed_client_can_match_a_process_block_rule() {
     use proxyfilter_core::{RoutingRule, TransportProtocol};

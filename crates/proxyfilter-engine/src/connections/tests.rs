@@ -1,5 +1,7 @@
 //! Synthetic buffers cover parsing; the live check only uses loopback sockets.
-use super::{finish, list_system_connections, SocketState, SystemConnection, MAX_CONNECTIONS};
+use super::{
+    finish, list_system_connections, macos_state, SocketState, SystemConnection, MAX_CONNECTIONS,
+};
 use proxyfilter_core::TransportProtocol;
 use std::net::SocketAddr;
 
@@ -351,9 +353,9 @@ mod kernel {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn linux_live_rows_carry_pid_and_basename_only() {
+fn unix_live_rows_carry_pid_and_basename_only() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
     let client = std::net::TcpStream::connect(addr).unwrap();
@@ -385,7 +387,16 @@ fn linux_live_rows_carry_pid_and_basename_only() {
         .all(|c| !c.process.contains(['\\', '/'])));
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[test]
+fn macos_tcp_states_collapse_like_other_platforms() {
+    assert_eq!(macos_state(1), SocketState::Listen);
+    assert_eq!(macos_state(2), SocketState::Connecting);
+    assert_eq!(macos_state(4), SocketState::Established);
+    assert_eq!(macos_state(10), SocketState::Closing);
+    assert_eq!(macos_state(0), SocketState::Other);
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[test]
 fn unsupported_platform_reports_chinese_error() {
     let error = list_system_connections().unwrap_err();

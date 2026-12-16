@@ -60,10 +60,65 @@ pub fn list_system_connections() -> anyhow::Result<ConnectionTable> {
     {
         Ok(linux_list(std::path::Path::new("/proc")))
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        Ok(macos_list())
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         Err(unavailable())
     }
+}
+
+/// XNU `TSI_S_*` TCP states collapsed like the other platforms.
+#[cfg(any(target_os = "macos", test))]
+fn macos_state(state: i32) -> SocketState {
+    match state {
+        1 => SocketState::Listen,
+        2 | 3 => SocketState::Connecting,
+        4 => SocketState::Established,
+        5..=10 => SocketState::Closing,
+        _ => SocketState::Other,
+    }
+}
+
+/// macOS rows from `libproc`. A socket shared by several processes is listed
+/// once, under the first owner found.
+#[cfg(target_os = "macos")]
+fn macos_list() -> ConnectionTable {
+    use crate::process::macos_libproc::{self, SockProto};
+    let mut names: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    for (pid, sock) in macos_libproc::sockets() {
+        let protocol = match sock.proto {
+            SockProto::Tcp => TransportProtocol::Tcp,
+            SockProto::Udp => TransportProtocol::Udp,
+        };
+        if !seen.insert((protocol, sock.local, sock.remote)) {
+            continue;
+        }
+        let state = sock.tcp_state.map(macos_state);
+        let remote = match (protocol, state) {
+            (TransportProtocol::Tcp, Some(SocketState::Listen)) | (TransportProtocol::Udp, _) => {
+                None
+            }
+            _ => Some(sock.remote),
+        };
+        let process = names
+            .entry(pid)
+            .or_insert_with(|| macos_libproc::process_name(pid).unwrap_or_default())
+            .clone();
+        items.push(SystemConnection {
+            protocol,
+            local: sock.local,
+            remote,
+            state,
+            pid,
+            process,
+        });
+    }
+    finish(items)
 }
 
 /// Linux rows from procfs. Sockets of processes this user cannot inspect keep
@@ -110,7 +165,7 @@ fn linux_list(root: &std::path::Path) -> ConnectionTable {
     finish(items)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn unavailable() -> anyhow::Error {
     std::io::Error::new(
         std::io::ErrorKind::Unsupported,

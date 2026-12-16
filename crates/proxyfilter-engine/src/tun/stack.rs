@@ -607,16 +607,17 @@ impl TunStack {
             return;
         }
 
-        let outcome = evaluate_flow(ctx, "", "", dst, TransportProtocol::Udp);
+        let (proc_pid, proc_name, proc_path) = lookup_udp_process_best_effort(src, dst);
+        let outcome = evaluate_flow(ctx, &proc_name, &proc_path, dst, TransportProtocol::Udp);
         let protection = ctx.protection.load_full();
         let nic = match &outcome.action {
             RuleAction::DirectNic(id) => Some(id.clone()),
             _ => outcome.via_nic.clone(),
         };
         let record = build_record(
-            0,
-            "",
-            "",
+            proc_pid,
+            &proc_name,
+            &proc_path,
             TransportProtocol::Udp,
             src,
             dst,
@@ -704,14 +705,18 @@ impl TunStack {
 }
 
 /// The captured flow's source is the application's own socket, so its local
-/// endpoint is `src` and its peer is `dst`.
+/// endpoint is `src` and its peer is `dst`. Windows reports the row while it
+/// is still `SYN_SENT`, Linux reads `/proc`, macOS reads `libproc`.
 fn lookup_process_best_effort(src: SocketAddr, dst: SocketAddr) -> (u32, String, String) {
-    // Windows' owner table only lists established rows, so a SYN cannot be
-    // attributed there yet; keep the previous loopback-only lookup on Windows.
-    #[cfg(target_os = "linux")]
-    let found = crate::process::lookup_tcp_owner(src, dst);
-    #[cfg(not(target_os = "linux"))]
-    let found = crate::process::lookup_tcp_peer(src, dst);
+    split(crate::process::lookup_tcp_owner(src, dst))
+}
+
+/// Same for a UDP datagram leaving the application at `src` for `dst`.
+fn lookup_udp_process_best_effort(src: SocketAddr, dst: SocketAddr) -> (u32, String, String) {
+    split(crate::process::lookup_udp_owner(src, dst))
+}
+
+fn split(found: Option<crate::process::RunningProcessInfo>) -> (u32, String, String) {
     match found {
         Some(p) => (p.pid, p.name, p.path),
         None => (0, String::new(), String::new()),

@@ -7,8 +7,10 @@ use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use windows::core::{Owned, PWSTR};
 use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_ESTAB, TCP_TABLE_OWNER_PID_CONNECTIONS,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+    MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_SYN_SENT,
+    MIB_UDP6ROW_OWNER_PID, MIB_UDP6TABLE_OWNER_PID, MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID,
+    TCP_TABLE_OWNER_PID_CONNECTIONS, UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows::Win32::System::ProcessStatus::EnumProcesses;
@@ -72,9 +74,19 @@ const MAX_RETAINED_TABLE_WORDS: usize = 256 * 1024;
 static TCP_TABLE_BUF: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static PATH_SCRATCH: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
+#[derive(Clone, Copy)]
+enum Table {
+    Tcp,
+    Udp,
+}
+
 /// Reuses a bounded scratch buffer (ProxyBridge g_pidtbl_buf style) so normal
-/// lookups hit a single Win32 GetExtendedTcpTable call with zero heap churn.
-fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Option<R> {
+/// lookups hit a single Win32 owner-table call with zero heap churn.
+fn with_table<R>(
+    table: Table,
+    family: u32,
+    inspect: impl FnOnce(&[u32]) -> Option<R>,
+) -> Option<R> {
     let mut words = std::mem::take(&mut *TCP_TABLE_BUF.lock());
     let mut result_val = None;
     for _ in 0..4 {
@@ -82,14 +94,19 @@ fn with_table<R>(family: u32, inspect: impl FnOnce(&[u32]) -> Option<R>) -> Opti
         let buf = (!words.is_empty()).then_some(words.as_mut_ptr().cast());
         // SAFETY: `words` lives across the call and `bytes` matches its byte length.
         let result = unsafe {
-            GetExtendedTcpTable(
-                buf,
-                &mut bytes,
-                false,
-                family,
-                TCP_TABLE_OWNER_PID_CONNECTIONS,
-                0,
-            )
+            match table {
+                Table::Tcp => GetExtendedTcpTable(
+                    buf,
+                    &mut bytes,
+                    false,
+                    family,
+                    TCP_TABLE_OWNER_PID_CONNECTIONS,
+                    0,
+                ),
+                Table::Udp => {
+                    GetExtendedUdpTable(buf, &mut bytes, false, family, UDP_TABLE_OWNER_PID, 0)
+                }
+            }
         };
         if result == 0 {
             result_val = inspect(&words);
@@ -124,10 +141,16 @@ unsafe fn rows<T>(words: &[u32], offset: usize) -> Option<&[T]> {
     Some(unsafe { std::slice::from_raw_parts(start, len) })
 }
 
+/// A client socket is attributable while connecting or connected. TUN sees
+/// the SYN while the application's row is still `SYN_SENT`.
+fn live_client_state(state: u32) -> bool {
+    state == MIB_TCP_STATE_ESTAB.0 as u32 || state == MIB_TCP_STATE_SYN_SENT.0 as u32
+}
+
 fn matches_v4(row: &MIB_TCPROW_OWNER_PID, peer: SocketAddrV4, listener: SocketAddrV4) -> bool {
     // The peer is the TCP client's LOCAL endpoint in the owner table. Address
     // bytes and the low 16 bits of each port are stored in network order.
-    row.dwState == MIB_TCP_STATE_ESTAB.0 as u32
+    live_client_state(row.dwState)
         && row.dwLocalAddr.to_ne_bytes() == peer.ip().octets()
         && row.dwRemoteAddr.to_ne_bytes() == listener.ip().octets()
         && u16::from_be(row.dwLocalPort as u16) == peer.port()
@@ -135,7 +158,7 @@ fn matches_v4(row: &MIB_TCPROW_OWNER_PID, peer: SocketAddrV4, listener: SocketAd
 }
 
 fn matches_v6(row: &MIB_TCP6ROW_OWNER_PID, peer: SocketAddrV6, listener: SocketAddrV6) -> bool {
-    row.dwState == MIB_TCP_STATE_ESTAB.0 as u32
+    live_client_state(row.dwState)
         && row.ucLocalAddr == peer.ip().octets()
         && row.ucRemoteAddr == listener.ip().octets()
         && u16::from_be(row.dwLocalPort as u16) == peer.port()
@@ -144,16 +167,18 @@ fn matches_v6(row: &MIB_TCP6ROW_OWNER_PID, peer: SocketAddrV6, listener: SocketA
 
 pub(super) fn lookup(peer: SocketAddr, listener: SocketAddr) -> Option<RunningProcessInfo> {
     let pid = match (peer, listener) {
-        (SocketAddr::V4(client), SocketAddr::V4(server)) => with_table(AF_INET.0.into(), |data| {
-            let rows = unsafe {
-                rows::<MIB_TCPROW_OWNER_PID>(data, offset_of!(MIB_TCPTABLE_OWNER_PID, table))?
-            };
-            rows.iter()
-                .find(|row| matches_v4(row, client, server))
-                .map(|row| row.dwOwningPid)
-        })?,
+        (SocketAddr::V4(client), SocketAddr::V4(server)) => {
+            with_table(Table::Tcp, AF_INET.0.into(), |data| {
+                let rows = unsafe {
+                    rows::<MIB_TCPROW_OWNER_PID>(data, offset_of!(MIB_TCPTABLE_OWNER_PID, table))?
+                };
+                rows.iter()
+                    .find(|row| matches_v4(row, client, server))
+                    .map(|row| row.dwOwningPid)
+            })?
+        }
         (SocketAddr::V6(client), SocketAddr::V6(server)) => {
-            with_table(AF_INET6.0.into(), |data| {
+            with_table(Table::Tcp, AF_INET6.0.into(), |data| {
                 let rows = unsafe {
                     rows::<MIB_TCP6ROW_OWNER_PID>(data, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))?
                 };
@@ -164,6 +189,65 @@ pub(super) fn lookup(peer: SocketAddr, listener: SocketAddr) -> Option<RunningPr
         }
         _ => return None,
     };
+    query_pid(pid)
+}
+
+/// Exact local match wins over a wildcard bind on the same port.
+fn udp_rank(row_addr: &[u8], row_port: u32, local_ip: &[u8], port: u16) -> Option<u8> {
+    if u16::from_be(row_port as u16) != port {
+        return None;
+    }
+    if row_addr == local_ip {
+        Some(0)
+    } else if row_addr.iter().all(|b| *b == 0) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Owner of the UDP socket bound to `local` (or to the wildcard on its port).
+pub(super) fn lookup_udp(local: SocketAddr) -> Option<RunningProcessInfo> {
+    let pid = match local {
+        SocketAddr::V4(addr) => with_table(Table::Udp, AF_INET.0.into(), |data| {
+            let rows = unsafe {
+                rows::<MIB_UDPROW_OWNER_PID>(data, offset_of!(MIB_UDPTABLE_OWNER_PID, table))?
+            };
+            rows.iter()
+                .filter_map(|row| {
+                    udp_rank(
+                        &row.dwLocalAddr.to_ne_bytes(),
+                        row.dwLocalPort,
+                        &addr.ip().octets(),
+                        addr.port(),
+                    )
+                    .map(|rank| (rank, row.dwOwningPid))
+                })
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, pid)| pid)
+        })?,
+        SocketAddr::V6(addr) => with_table(Table::Udp, AF_INET6.0.into(), |data| {
+            let rows = unsafe {
+                rows::<MIB_UDP6ROW_OWNER_PID>(data, offset_of!(MIB_UDP6TABLE_OWNER_PID, table))?
+            };
+            rows.iter()
+                .filter_map(|row| {
+                    udp_rank(
+                        &row.ucLocalAddr,
+                        row.dwLocalPort,
+                        &addr.ip().octets(),
+                        addr.port(),
+                    )
+                    .map(|rank| (rank, row.dwOwningPid))
+                })
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, pid)| pid)
+        })?,
+    };
+    query_pid(pid)
+}
+
+fn query_pid(pid: u32) -> Option<RunningProcessInfo> {
     let mut scratch = std::mem::take(&mut *PATH_SCRATCH.lock());
     if scratch.len() < 4096 {
         scratch.resize(4096, 0);
@@ -208,6 +292,26 @@ mod tests {
         assert!(!matches_v4(&row, peer, "127.0.0.2:2189".parse().unwrap()));
         row.dwState = 0;
         assert!(!matches_v4(&row, peer, server));
+        // TUN captures the SYN before the application's row is established.
+        row.dwState = MIB_TCP_STATE_SYN_SENT.0 as u32;
+        assert!(matches_v4(&row, peer, server));
+    }
+
+    #[test]
+    fn udp_rank_prefers_exact_bind_over_wildcard() {
+        let local = [198, 18, 0, 1];
+        let port = u32::from(5353u16.to_be());
+        assert_eq!(udp_rank(&local, port, &local, 5353), Some(0));
+        assert_eq!(udp_rank(&[0; 4], port, &local, 5353), Some(1));
+        assert_eq!(udp_rank(&[10, 0, 0, 1], port, &local, 5353), None);
+        assert_eq!(udp_rank(&local, port, &local, 53), None);
+    }
+
+    #[test]
+    fn real_udp_socket_owner_v4() {
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let found = lookup_udp(sock.local_addr().unwrap()).unwrap();
+        assert_eq!(found.pid, std::process::id());
     }
 
     #[test]

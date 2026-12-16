@@ -33,7 +33,7 @@
   "reading_system": "正在读取系统连接…",
   "no_system_matches": "没有匹配的系统连接。",
   "no_connection_matches": "没有匹配的连接记录。",
-  "windows_only": "系统连接枚举仅支持 Windows 与 Linux。",
+  "windows_only": "系统连接枚举仅支持 Windows、Linux 与 macOS。",
   "table_truncated": "系统连接表已被系统截断，列表可能不完整。",
   "read_failed": "无法读取系统连接，请检查权限后重试。（{code}）",
   "add_from_processes": "从进程加入应用程序",

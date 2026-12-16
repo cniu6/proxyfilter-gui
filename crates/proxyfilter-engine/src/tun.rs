@@ -129,7 +129,7 @@ impl TrafficEngine for TunEngine {
         EngineCapabilities {
             tcp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             udp: cfg!(any(windows, target_os = "linux", target_os = "macos")),
-            process_attribution: cfg!(any(windows, target_os = "linux")),
+            process_attribution: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             anti_cheat_safe: true,
             zero_drop_on_exit: false,
             requires_admin: true,

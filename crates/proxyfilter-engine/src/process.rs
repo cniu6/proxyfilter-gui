@@ -4,6 +4,8 @@ use std::net::SocketAddr;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_procfs;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod macos_libproc;
 pub mod snapshot;
 #[cfg(windows)]
 mod windows_peer;
@@ -97,8 +99,40 @@ pub fn lookup_tcp_owner(local: SocketAddr, remote: SocketAddr) -> Option<Running
     {
         linux_procfs::tcp_owner(std::path::Path::new("/proc"), local, remote)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_libproc::tcp_owner(local, remote)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     None
+}
+
+/// Identify the process that sent a UDP datagram from `local` to `remote`,
+/// such as one captured on a TUN adapter. Prefers a connected socket with the
+/// exact tuple, then an unconnected one on `local`, then a wildcard bind on
+/// the same port. Unknown owners must never be treated as trusted.
+pub fn lookup_udp_owner(local: SocketAddr, remote: SocketAddr) -> Option<RunningProcessInfo> {
+    if local.port() == 0 || local.ip().is_unspecified() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        let _ = remote;
+        windows_peer::lookup_udp(local)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_procfs::udp_owner(std::path::Path::new("/proc"), local, remote)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_libproc::udp_owner(local, remote)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = remote;
+        None
+    }
 }
 
 fn process_info(pid: u32, path: String) -> Option<RunningProcessInfo> {
@@ -122,9 +156,12 @@ pub fn list_running_processes() -> Vec<RunningProcessInfo> {
     if let Some(processes) = windows_peer::list() {
         return processes;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
+        #[cfg(target_os = "linux")]
         let mut processes = linux_procfs::running_processes(std::path::Path::new("/proc"));
+        #[cfg(target_os = "macos")]
+        let mut processes = macos_libproc::running_processes();
         if !processes.is_empty() {
             processes.sort_by_cached_key(|p| {
                 (

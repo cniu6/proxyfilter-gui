@@ -1,0 +1,532 @@
+//! Read-only macOS process and socket ownership through `libproc`.
+//!
+//! `libproc` exposes each process's open sockets with their local and remote
+//! endpoints (`PROC_PIDFDSOCKETINFO`), which is what `lsof -i` reads. The
+//! socket structures are not in the `libc` crate, so the parts needed here are
+//! declared from XNU's `sys/proc_info.h`. Parsing is kept platform-neutral so
+//! it is unit tested everywhere; only the system calls are macOS-only.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+/// `SOCKINFO_IN` and `SOCKINFO_TCP` in `socket_info.soi_kind`.
+const SOCKINFO_IN: i32 = 1;
+const SOCKINFO_TCP: i32 = 2;
+/// `insi_vflag` bits.
+const INI_IPV4: u8 = 0x1;
+const INI_IPV6: u8 = 0x2;
+/// `tcpsi_state` value for a listening socket (`TSI_S_LISTEN`).
+const TSI_S_LISTEN: i32 = 1;
+
+// FFI layout from XNU; several fields exist only to keep offsets right.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ProcFileInfo {
+    fi_openflags: u32,
+    fi_status: u32,
+    fi_offset: i64,
+    fi_type: i32,
+    fi_guardflags: u32,
+}
+
+// FFI layout from XNU; several fields exist only to keep offsets right.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VinfoStat {
+    vst_dev: u32,
+    vst_mode: u16,
+    vst_nlink: u16,
+    vst_ino: u64,
+    vst_uid: u32,
+    vst_gid: u32,
+    vst_times: [i64; 8],
+    vst_size: i64,
+    vst_blocks: i64,
+    vst_blksize: i32,
+    vst_flags: u32,
+    vst_gen: u32,
+    vst_rdev: u32,
+    vst_qspare: [i64; 2],
+}
+
+// FFI layout from XNU; several fields exist only to keep offsets right.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SockbufInfo {
+    sbi_cc: u32,
+    sbi_hiwat: u32,
+    sbi_mbcnt: u32,
+    sbi_mbmax: u32,
+    sbi_lowat: u32,
+    sbi_flags: i16,
+    sbi_timeo: i16,
+}
+
+/// `in_sockinfo`: both address unions are 16 bytes; an IPv4 address sits in
+/// the last four bytes (`in4in6_addr`).
+// FFI layout from XNU; several fields exist only to keep offsets right.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct InSockinfo {
+    insi_fport: i32,
+    insi_lport: i32,
+    insi_gencnt: u64,
+    insi_flags: u32,
+    insi_flow: u32,
+    insi_vflag: u8,
+    insi_ip_ttl: u8,
+    rfu_1: u32,
+    insi_faddr: [u8; 16],
+    insi_laddr: [u8; 16],
+    insi_v4_tos: u8,
+    insi_v6: [u32; 3],
+}
+
+// FFI layout from XNU; several fields exist only to keep offsets right.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TcpSockinfo {
+    tcpsi_ini: InSockinfo,
+    tcpsi_state: i32,
+    tcpsi_timer: [i32; 4],
+    tcpsi_mss: i32,
+    tcpsi_flags: u32,
+    rfu_1: u32,
+    tcpsi_tp: u64,
+}
+
+// FFI layout from XNU; several fields exist only to keep offsets right.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SocketInfo {
+    soi_stat: VinfoStat,
+    soi_so: u64,
+    soi_pcb: u64,
+    soi_type: i32,
+    soi_protocol: i32,
+    soi_family: i32,
+    soi_options: i16,
+    soi_linger: i16,
+    soi_state: i16,
+    soi_qlen: i16,
+    soi_incqlen: i16,
+    soi_qlimit: i16,
+    soi_timeo: i16,
+    soi_error: u16,
+    soi_oobmark: u32,
+    soi_rcv: SockbufInfo,
+    soi_snd: SockbufInfo,
+    soi_kind: i32,
+    rfu_1: u32,
+    /// Union of the per-kind records; the largest (`un_sockinfo`) is 520
+    /// bytes. Extra room is harmless because the kernel only checks a minimum.
+    soi_proto: [u64; 66],
+}
+
+// FFI layout from XNU; several fields exist only to keep offsets right.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct SocketFdinfo {
+    pfi: ProcFileInfo,
+    psi: SocketInfo,
+}
+
+impl SocketFdinfo {
+    #[cfg(any(target_os = "macos", test))]
+    fn zeroed() -> Self {
+        // SAFETY: every field is an integer or an integer array.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SockProto {
+    Tcp,
+    Udp,
+}
+
+/// The parts of one inet socket that matter for ownership lookups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InetSocket {
+    pub proto: SockProto,
+    pub local: SocketAddr,
+    pub remote: SocketAddr,
+    pub listening: bool,
+    /// XNU `tcpsi_state` (`TSI_S_*`) for TCP, `None` for UDP.
+    pub tcp_state: Option<i32>,
+}
+
+fn address(vflag: u8, raw: [u8; 16]) -> Option<IpAddr> {
+    if vflag & INI_IPV4 != 0 {
+        Some(IpAddr::V4(Ipv4Addr::new(
+            raw[12], raw[13], raw[14], raw[15],
+        )))
+    } else if vflag & INI_IPV6 != 0 {
+        Some(IpAddr::V6(Ipv6Addr::from(raw)).to_canonical())
+    } else {
+        None
+    }
+}
+
+/// `insi_lport` / `insi_fport` hold the port in network byte order.
+fn port(raw: i32) -> u16 {
+    u16::from_be(raw as u16)
+}
+
+/// Decode an inet socket record, or `None` for anything else.
+pub(crate) fn decode(info: &SocketFdinfo) -> Option<InetSocket> {
+    let psi = &info.psi;
+    let proto = match psi.soi_protocol {
+        6 => SockProto::Tcp,
+        17 => SockProto::Udp,
+        _ => return None,
+    };
+    let base = psi.soi_proto.as_ptr().cast::<u8>();
+    // SAFETY: the union buffer is larger than both records and aligned to 8;
+    // the records only contain integers, so any bit pattern is valid.
+    let (ini, tcp_state) = match psi.soi_kind {
+        SOCKINFO_TCP => {
+            let tcp = unsafe { base.cast::<TcpSockinfo>().read_unaligned() };
+            (tcp.tcpsi_ini, Some(tcp.tcpsi_state))
+        }
+        SOCKINFO_IN => (unsafe { base.cast::<InSockinfo>().read_unaligned() }, None),
+        _ => return None,
+    };
+    let listening = tcp_state == Some(TSI_S_LISTEN);
+    let local = SocketAddr::new(
+        address(ini.insi_vflag, ini.insi_laddr)?,
+        port(ini.insi_lport),
+    );
+    let remote = SocketAddr::new(
+        address(ini.insi_vflag, ini.insi_faddr)?,
+        port(ini.insi_fport),
+    );
+    Some(InetSocket {
+        proto,
+        local,
+        remote,
+        listening,
+        tcp_state: if proto == SockProto::Tcp {
+            tcp_state
+        } else {
+            None
+        },
+    })
+}
+
+fn canonical(addr: SocketAddr) -> SocketAddr {
+    SocketAddr::new(addr.ip().to_canonical(), addr.port())
+}
+
+/// Rank how well `sock` answers for a flow from `local` to `remote`; lower is
+/// better. TCP needs the exact tuple. UDP prefers a connected socket, then an
+/// unconnected one on `local`, then a wildcard bind on the same port.
+pub(crate) fn rank(
+    sock: &InetSocket,
+    proto: SockProto,
+    local: SocketAddr,
+    remote: SocketAddr,
+) -> Option<u8> {
+    if sock.proto != proto || sock.listening {
+        return None;
+    }
+    let (local, remote) = (canonical(local), canonical(remote));
+    if sock.local.port() != local.port() {
+        return None;
+    }
+    if proto == SockProto::Tcp {
+        return (sock.local == local && sock.remote == remote).then_some(0);
+    }
+    let remote_rank = if sock.remote.port() == 0 && sock.remote.ip().is_unspecified() {
+        1
+    } else if sock.remote == remote {
+        0
+    } else {
+        return None;
+    };
+    if sock.local.ip() == local.ip() {
+        Some(remote_rank)
+    } else if sock.local.ip().is_unspecified() {
+        Some(2 + remote_rank)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod sys {
+    use super::{decode, rank, InetSocket, SockProto, SocketFdinfo};
+    use crate::process::{process_info, RunningProcessInfo};
+    use std::collections::HashMap;
+    use std::mem::size_of;
+    use std::net::SocketAddr;
+
+    const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
+
+    fn all_pids() -> Vec<i32> {
+        // SAFETY: a null buffer asks only for the current count.
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if count <= 0 {
+            return Vec::new();
+        }
+        let mut pids = vec![0i32; count as usize + 64];
+        let bytes = (pids.len() * size_of::<i32>()) as libc::c_int;
+        // SAFETY: `pids` holds `bytes` bytes for the whole call.
+        let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        pids.truncate((n as usize).min(pids.len()));
+        pids.retain(|pid| *pid > 0);
+        pids
+    }
+
+    pub(super) fn path(pid: i32) -> Option<String> {
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: `buf` is PROC_PIDPATHINFO_MAXSIZE bytes long.
+        let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+        if n <= 0 {
+            return None;
+        }
+        buf.truncate(n as usize);
+        String::from_utf8(buf).ok()
+    }
+
+    fn fds(pid: i32) -> Vec<libc::proc_fdinfo> {
+        // SAFETY: a null buffer asks only for the needed size.
+        let need =
+            unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if need <= 0 {
+            return Vec::new();
+        }
+        let room = need as usize / size_of::<libc::proc_fdinfo>() + 32;
+        let mut list = vec![
+            libc::proc_fdinfo {
+                proc_fd: 0,
+                proc_fdtype: 0
+            };
+            room
+        ];
+        let bytes = (room * size_of::<libc::proc_fdinfo>()) as libc::c_int;
+        // SAFETY: `list` holds `bytes` bytes for the whole call.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDLISTFDS,
+                0,
+                list.as_mut_ptr().cast(),
+                bytes,
+            )
+        };
+        if got <= 0 {
+            return Vec::new();
+        }
+        list.truncate(got as usize / size_of::<libc::proc_fdinfo>());
+        list
+    }
+
+    fn socket(pid: i32, fd: i32) -> Option<InetSocket> {
+        let mut info = SocketFdinfo::zeroed();
+        let size = size_of::<SocketFdinfo>() as libc::c_int;
+        // SAFETY: `info` is a plain integer struct of `size` bytes.
+        let n = unsafe {
+            libc::proc_pidfdinfo(
+                pid,
+                fd,
+                PROC_PIDFDSOCKETINFO,
+                (&mut info as *mut SocketFdinfo).cast(),
+                size,
+            )
+        };
+        if n <= 0 {
+            return None;
+        }
+        decode(&info)
+    }
+
+    pub(super) fn owner(
+        proto: SockProto,
+        local: SocketAddr,
+        remote: SocketAddr,
+    ) -> Option<RunningProcessInfo> {
+        let mut best: Option<(u8, i32)> = None;
+        for pid in all_pids() {
+            for fd in fds(pid) {
+                if fd.proc_fdtype != libc::PROX_FDTYPE_SOCKET as u32 {
+                    continue;
+                }
+                let Some(sock) = socket(pid, fd.proc_fd) else {
+                    continue;
+                };
+                let Some(score) = rank(&sock, proto, local, remote) else {
+                    continue;
+                };
+                if score == 0 {
+                    return process_info(pid as u32, path(pid)?);
+                }
+                if best.is_none_or(|(b, _)| score < b) {
+                    best = Some((score, pid));
+                }
+            }
+        }
+        let (_, pid) = best?;
+        process_info(pid as u32, path(pid)?)
+    }
+
+    /// Every inet socket of every inspectable process, with its owner's PID.
+    pub(super) fn sockets() -> Vec<(u32, InetSocket)> {
+        let mut out = Vec::new();
+        for pid in all_pids() {
+            for fd in fds(pid) {
+                if fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32 {
+                    if let Some(sock) = socket(pid, fd.proc_fd) {
+                        out.push((pid as u32, sock));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn running() -> Vec<RunningProcessInfo> {
+        let mut by_path: HashMap<String, RunningProcessInfo> = HashMap::new();
+        for pid in all_pids() {
+            if let Some(info) = path(pid).and_then(|p| process_info(pid as u32, p)) {
+                by_path.entry(info.path.clone()).or_insert(info);
+            }
+        }
+        by_path.into_values().collect()
+    }
+}
+
+/// Owner of the TCP socket with exactly this local and remote endpoint.
+#[cfg(target_os = "macos")]
+pub(crate) fn tcp_owner(
+    local: SocketAddr,
+    remote: SocketAddr,
+) -> Option<super::RunningProcessInfo> {
+    sys::owner(SockProto::Tcp, local, remote)
+}
+
+/// Owner of the UDP socket that sent a datagram from `local` to `remote`.
+#[cfg(target_os = "macos")]
+pub(crate) fn udp_owner(
+    local: SocketAddr,
+    remote: SocketAddr,
+) -> Option<super::RunningProcessInfo> {
+    sys::owner(SockProto::Udp, local, remote)
+}
+
+/// Every inet socket with the PID that holds it (duplicates for shared fds).
+#[cfg(target_os = "macos")]
+pub(crate) fn sockets() -> Vec<(u32, InetSocket)> {
+    sys::sockets()
+}
+
+/// Executable basename for a PID, if readable.
+#[cfg(target_os = "macos")]
+pub(crate) fn process_name(pid: u32) -> Option<String> {
+    let path = sys::path(pid as i32)?;
+    super::process_info(pid, path).map(|p| p.name)
+}
+
+/// Every process whose executable path is readable, one entry per path.
+#[cfg(target_os = "macos")]
+pub(crate) fn running_processes() -> Vec<super::RunningProcessInfo> {
+    sys::running()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    #[test]
+    fn layout_matches_xnu_proc_info_h() {
+        assert_eq!(size_of::<ProcFileInfo>(), 24);
+        assert_eq!(size_of::<VinfoStat>(), 136);
+        assert_eq!(size_of::<SockbufInfo>(), 24);
+        assert_eq!(size_of::<InSockinfo>(), 80);
+        assert_eq!(offset_of!(InSockinfo, insi_faddr), 32);
+        assert_eq!(offset_of!(InSockinfo, insi_laddr), 48);
+        assert_eq!(offset_of!(TcpSockinfo, tcpsi_state), 80);
+        assert_eq!(offset_of!(SocketInfo, soi_kind), 232);
+        assert_eq!(offset_of!(SocketInfo, soi_proto), 240);
+        assert_eq!(offset_of!(SocketFdinfo, psi), 24);
+    }
+
+    fn record(kind: i32, protocol: i32, v6: bool, l: SocketAddr, r: SocketAddr) -> SocketFdinfo {
+        let mut info = SocketFdinfo::zeroed();
+        info.psi.soi_kind = kind;
+        info.psi.soi_protocol = protocol;
+        let mut ini: InSockinfo = unsafe { std::mem::zeroed() };
+        ini.insi_vflag = if v6 { INI_IPV6 } else { INI_IPV4 };
+        ini.insi_lport = i32::from(l.port().to_be());
+        ini.insi_fport = i32::from(r.port().to_be());
+        for (slot, ip) in [(&mut ini.insi_laddr, l.ip()), (&mut ini.insi_faddr, r.ip())] {
+            match ip {
+                IpAddr::V4(v4) => slot[12..].copy_from_slice(&v4.octets()),
+                IpAddr::V6(v6) => *slot = v6.octets(),
+            }
+        }
+        let base = info.psi.soi_proto.as_mut_ptr().cast::<u8>();
+        if kind == SOCKINFO_TCP {
+            let tcp = TcpSockinfo {
+                tcpsi_ini: ini,
+                tcpsi_state: 2,
+                tcpsi_timer: [0; 4],
+                tcpsi_mss: 0,
+                tcpsi_flags: 0,
+                rfu_1: 0,
+                tcpsi_tp: 0,
+            };
+            unsafe { base.cast::<TcpSockinfo>().write_unaligned(tcp) };
+        } else {
+            unsafe { base.cast::<InSockinfo>().write_unaligned(ini) };
+        }
+        info
+    }
+
+    #[test]
+    fn decodes_tcp_and_udp_records() {
+        let l: SocketAddr = "198.18.0.1:50000".parse().unwrap();
+        let r: SocketAddr = "93.184.216.34:443".parse().unwrap();
+        let tcp = decode(&record(SOCKINFO_TCP, 6, false, l, r)).unwrap();
+        assert_eq!((tcp.proto, tcp.local, tcp.remote), (SockProto::Tcp, l, r));
+        assert!(!tcp.listening);
+        assert_eq!(tcp.tcp_state, Some(2));
+        assert_eq!(rank(&tcp, SockProto::Tcp, l, r), Some(0));
+        assert_eq!(rank(&tcp, SockProto::Udp, l, r), None);
+        assert_eq!(rank(&tcp, SockProto::Tcp, r, l), None);
+
+        let any: SocketAddr = "[::]:0".parse().unwrap();
+        let wild: SocketAddr = "[::]:50000".parse().unwrap();
+        let udp = decode(&record(SOCKINFO_IN, 17, true, wild, any)).unwrap();
+        assert_eq!(udp.proto, SockProto::Udp);
+        assert_eq!(udp.tcp_state, None);
+        assert_eq!(rank(&udp, SockProto::Udp, l, r), Some(3));
+        assert!(decode(&record(SOCKINFO_IN, 1, false, l, r)).is_none());
+    }
+
+    #[test]
+    fn mapped_ipv6_compares_as_ipv4() {
+        let l: SocketAddr = "[::ffff:198.18.0.1]:5000".parse().unwrap();
+        let r: SocketAddr = "[::ffff:1.1.1.1]:53".parse().unwrap();
+        let udp = decode(&record(SOCKINFO_IN, 17, true, l, r)).unwrap();
+        assert_eq!(
+            rank(
+                &udp,
+                SockProto::Udp,
+                "198.18.0.1:5000".parse().unwrap(),
+                "1.1.1.1:53".parse().unwrap()
+            ),
+            Some(0)
+        );
+    }
+}

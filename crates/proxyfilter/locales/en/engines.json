@@ -38,7 +38,7 @@
   "nic_name": "System-wide adapter binding",
   "hook_name": "Windows Winsock hook",
   "local_detail": "Configure apps individually on loopback. Supports plain HTTP, HTTP CONNECT, SOCKS5 TCP and UDP ASSOCIATE. Upstreams: HTTP CONNECT (TCP) or SOCKS5 without authentication.",
-  "attribution": "On Windows and Linux, the TCP connection can help identify the app.",
+  "attribution": "On Windows, Linux and macOS, the connection (TCP, and UDP in TUN mode) can help identify the app.",
   "pac_detail": "Runs on top of the Mixed port and serves /proxy.pac, or opt into OS system proxy above with automatic restore on exit.",
   "divert_detail": "Transparent packet interception modeled on ProxyBridge: dynamically loads WinDivert.dll and WinDivert64.sys with lock-free port cache and NAT relay (Windows x64/x86, admin required).",
   "tun_detail": "Layer-3 virtual adapter with built-in smoltcp dual-stack TCP/UDP. It takes over default routing while keeping its own upstream connections off the adapter. Loads signed wintun.dll on Windows (Secure Boot and HVCI safe) or native TUN on Linux/macOS.",

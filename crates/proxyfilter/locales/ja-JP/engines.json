@@ -38,7 +38,7 @@
   "nic_name": "システム全体のアダプターバインド",
   "hook_name": "Windows Winsock フック",
   "local_detail": "ループバックアドレス上でアプリごとに手動設定します。平文 HTTP、HTTP CONNECT、SOCKS5 TCP、UDP ASSOCIATE に対応。アップストリームは認証なしの HTTP CONNECT (TCP) または SOCKS5 に対応しています。",
-  "attribution": "Windows と Linux では、TCP 接続からアプリを識別できる場合があります。",
+  "attribution": "Windows・Linux・macOS では、接続（TCP、TUN モードでは UDP も）からアプリを識別できる場合があります。",
   "pac_detail": "Mixed ポートに重ねて /proxy.pac アドレスを提供します。対応クライアントへ入力するか、上部から終了時自動復元付きの OS システムプロキシを有効化できます。",
   "divert_detail": "ProxyBridge 方式の透過パケット制御：WinDivert.dll と WinDivert64.sys を動的ロードし、ロックフリーポート判定と NAT リレーを実行（Windows x64/x86・管理者権限必要）。",
   "tun_detail": "L3 仮想アダプター：内蔵 smoltcp デュアルスタックで既定ルートを引き受け、自身の上流接続はアダプターを通しません。Windows は署名済み wintun.dll（Secure Boot/HVCI 対応）、Linux/macOS は標準 TUN を使用。",

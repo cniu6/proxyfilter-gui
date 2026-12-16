@@ -28,12 +28,14 @@ pub struct TunConfig {
 /// physical network instead of back into the TUN adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutboundGuard {
-    /// No marking (tests, Windows which pins proxy hops with /32 routes).
+    /// No marking (tests and mock devices).
     #[default]
     None,
     /// Linux `SO_MARK`; the TUN policy rule skips packets with this mark.
     FwMark(u32),
-    /// macOS `IP_BOUND_IF` / `IPV6_BOUND_IF` to the physical interface index.
+    /// Pin to the physical interface index: macOS `IP_BOUND_IF` /
+    /// `IPV6_BOUND_IF`, Windows `IP_UNICAST_IF` (IPv4 only, because the
+    /// Windows adapter only captures IPv4 routes).
     BoundInterface(u32),
 }
 
@@ -82,8 +84,36 @@ impl OutboundGuard {
         }
     }
 
-    /// Windows keeps its existing route-based bypass, so this is a no-op there.
-    #[cfg(not(unix))]
+    /// Windows pins IPv4 sockets to the physical interface so the split
+    /// default routes on the Wintun adapter cannot capture them again.
+    #[cfg(windows)]
+    pub fn protect(
+        &self,
+        socket: &impl std::os::windows::io::AsRawSocket,
+        ipv6: bool,
+    ) -> std::io::Result<()> {
+        use windows::Win32::Networking::WinSock::{
+            setsockopt, WSAGetLastError, IPPROTO_IP, IP_UNICAST_IF, SOCKET, SOCKET_ERROR,
+        };
+        let Self::BoundInterface(index) = *self else {
+            return Ok(());
+        };
+        if ipv6 {
+            return Ok(());
+        }
+        // Winsock's IPv4 option takes the index as a DWORD in network byte order.
+        let value = index.to_be_bytes();
+        let handle = SOCKET(socket.as_raw_socket() as usize);
+        // SAFETY: `value` outlives the call; Winsock copies the four bytes.
+        if unsafe { setsockopt(handle, IPPROTO_IP.0, IP_UNICAST_IF, Some(&value)) } == SOCKET_ERROR
+        {
+            let code = unsafe { WSAGetLastError().0 };
+            return Err(std::io::Error::from_raw_os_error(code));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub fn protect<T>(&self, _socket: &T, _ipv6: bool) -> std::io::Result<()> {
         Ok(())
     }

@@ -2,7 +2,7 @@
 //! supporting Windows 7 SP1+, 8.1, 10, and 11 (x64, ARM64, x86) with Secure Boot
 //! and HVCI enabled.
 
-use super::device::{TunConfig, TunDevice};
+use super::device::{OutboundGuard, TunConfig, TunDevice};
 use crate::os_compat::{driver_arch_dir, locate_runtime_binary};
 use anyhow::{ensure, Context, Result};
 use std::ffi::{c_void, OsStr};
@@ -137,6 +137,9 @@ fn sockaddr_v4(ip: Ipv4Addr) -> SOCKADDR_INET {
 
 struct RouteGuard {
     installed: Vec<MIB_IPFORWARD_ROW2>,
+    /// Interface index of the physical default route found before the TUN
+    /// routes went in; the stack pins its own sockets to it.
+    physical_index: Option<u32>,
 }
 
 unsafe impl Send for RouteGuard {}
@@ -167,10 +170,11 @@ impl RouteGuard {
 
         let mut guard = Self {
             installed: Vec::new(),
+            physical_index: physical_default.as_ref().map(|(_, _, index)| *index),
         };
 
         // 3. Pin upstream proxy IPs to the physical gateway (/32 bypass) to guarantee zero routing loop.
-        if let Some((phys_luid, phys_nexthop)) = physical_default {
+        if let Some((phys_luid, phys_nexthop, _)) = physical_default {
             for &ip in &cfg.bypass_ips {
                 if let IpAddr::V4(v4) = ip {
                     if v4.is_loopback() || v4.is_unspecified() {
@@ -225,12 +229,16 @@ impl Drop for RouteGuard {
     }
 }
 
-fn discover_physical_default_v4() -> Option<(NET_LUID_LH, SOCKADDR_INET)> {
+fn discover_physical_default_v4() -> Option<(NET_LUID_LH, SOCKADDR_INET, u32)> {
     let dest = sockaddr_v4(Ipv4Addr::new(8, 8, 8, 8));
     let mut best_route = MIB_IPFORWARD_ROW2::default();
     let mut best_src = SOCKADDR_INET::default();
     let rc = unsafe { GetBestRoute2(None, 0, None, &dest, 0, &mut best_route, &mut best_src) };
-    (rc == ERROR_SUCCESS).then_some((best_route.InterfaceLuid, best_route.NextHop))
+    (rc == ERROR_SUCCESS).then_some((
+        best_route.InterfaceLuid,
+        best_route.NextHop,
+        best_route.InterfaceIndex,
+    ))
 }
 
 /// Real Windows Wintun Layer-3 TUN adapter with automatic route & session cleanup.
@@ -318,6 +326,14 @@ impl TunDevice for WintunDevice {
 
     fn mtu(&self) -> usize {
         self.mtu
+    }
+
+    fn outbound_guard(&self) -> OutboundGuard {
+        // Without a pinned interface, direct flows from the stack would follow
+        // the 0/1 and 128/1 routes straight back into this adapter.
+        self._routes
+            .physical_index
+            .map_or(OutboundGuard::None, OutboundGuard::BoundInterface)
     }
 
     fn try_recv(&self) -> Result<Option<Vec<u8>>> {

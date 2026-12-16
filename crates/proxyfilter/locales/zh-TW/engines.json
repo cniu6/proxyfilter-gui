@@ -38,7 +38,7 @@
   "nic_name": "系統級網路卡綁定",
   "hook_name": "Windows Winsock 鉤子",
   "local_detail": "僅限回環地址，需逐個設定應用。支援明文 HTTP、HTTP CONNECT、SOCKS5 TCP 和 UDP ASSOCIATE。上游僅支援無認證 HTTP CONNECT（TCP）和 SOCKS5。",
-  "attribution": "Windows 與 Linux 可嘗試透過 TCP 對端識別應用。",
+  "attribution": "Windows、Linux 與 macOS 可嘗試透過連線（TCP，TUN 模式下也含 UDP）識別應用。",
   "pac_detail": "疊加在 Mixed 連接埠上，額外提供 /proxy.pac 位址；用戶端填寫後自動分流到本機連接埠，或按需在上方開啟系統代理（退出自動還原）。",
   "divert_detail": "透明封包攔截引擎（參考 ProxyBridge）：動態載入 WinDivert.dll 與 WinDivert64.sys，內建無鎖連接埠點陣圖與 NAT 中繼，需管理員權限（僅 Windows x64/x86）。",
   "tun_detail": "L3 虛擬網路卡引擎：內建 smoltcp 雙棧協定棧，接管預設路由，自身的上游連線不再繞回網路卡。Windows 動態載入簽章 wintun.dll（相容 Secure Boot 與 HVCI），Linux/macOS 使用原生 TUN。",

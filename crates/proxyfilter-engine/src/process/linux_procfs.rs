@@ -220,6 +220,56 @@ pub(crate) fn tcp_owner(
     process(root, pid)
 }
 
+/// How well a UDP row answers for a datagram from `local` to `remote`: a
+/// connected socket with the exact tuple beats an unconnected one on the same
+/// address, which beats a wildcard bind on the same port.
+pub(crate) fn udp_rank(
+    row_local: SocketAddr,
+    row_remote: SocketAddr,
+    local: SocketAddr,
+    remote: SocketAddr,
+) -> Option<u8> {
+    let (row_local, row_remote) = (canonical(row_local), canonical(row_remote));
+    if row_local.port() != local.port() {
+        return None;
+    }
+    let remote_rank = if row_remote.port() == 0 && row_remote.ip().is_unspecified() {
+        1
+    } else if row_remote == remote {
+        0
+    } else {
+        return None;
+    };
+    if row_local.ip() == local.ip() {
+        Some(remote_rank)
+    } else if row_local.ip().is_unspecified() {
+        Some(2 + remote_rank)
+    } else {
+        None
+    }
+}
+
+/// Find the process whose UDP socket sent a datagram from `local` to `remote`.
+pub(crate) fn udp_owner(
+    root: &Path,
+    local: SocketAddr,
+    remote: SocketAddr,
+) -> Option<RunningProcessInfo> {
+    let (local, remote) = (canonical(local), canonical(remote));
+    let row = udp_rows(root)
+        .into_iter()
+        .filter(|row| row.inode != 0)
+        .filter_map(|row| udp_rank(row.local, row.remote, local, remote).map(|rank| (rank, row)))
+        .min_by_key(|(rank, _)| *rank)?
+        .1;
+    let wanted = HashSet::from([row.inode]);
+    let pid = match inode_owners(root, Some(&wanted), Some(row.uid)).get(&row.inode) {
+        Some(pid) => *pid,
+        None => *inode_owners(root, Some(&wanted), None).get(&row.inode)?,
+    };
+    process(root, pid)
+}
+
 /// Every readable process with a resolvable executable, one entry per path.
 pub(crate) fn running_processes(root: &Path) -> Vec<RunningProcessInfo> {
     let mut by_path: HashMap<String, RunningProcessInfo> = HashMap::new();
@@ -299,5 +349,47 @@ mod tests {
         assert!(running_processes(root)
             .iter()
             .any(|p| p.path == exe.to_string_lossy()));
+    }
+
+    #[test]
+    fn udp_rank_prefers_connected_then_exact_then_wildcard() {
+        let local: SocketAddr = "198.18.0.1:5000".parse().unwrap();
+        let remote: SocketAddr = "1.1.1.1:53".parse().unwrap();
+        let any: SocketAddr = "0.0.0.0:0".parse().unwrap();
+        assert_eq!(udp_rank(local, remote, local, remote), Some(0));
+        assert_eq!(udp_rank(local, any, local, remote), Some(1));
+        assert_eq!(
+            udp_rank("0.0.0.0:5000".parse().unwrap(), any, local, remote),
+            Some(3)
+        );
+        assert_eq!(
+            udp_rank(
+                "[::]:5000".parse().unwrap(),
+                "[::]:0".parse().unwrap(),
+                local,
+                remote
+            ),
+            Some(3)
+        );
+        assert_eq!(
+            udp_rank(local, "8.8.8.8:53".parse().unwrap(), local, remote),
+            None
+        );
+        assert_eq!(
+            udp_rank("10.0.0.1:5000".parse().unwrap(), any, local, remote),
+            None
+        );
+        assert_eq!(
+            udp_rank(local, any, "198.18.0.1:5001".parse().unwrap(), remote),
+            None
+        );
+    }
+
+    #[test]
+    fn live_udp_owner_is_this_test() {
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let local = sock.local_addr().unwrap();
+        let me = udp_owner(Path::new("/proc"), local, "127.0.0.1:9".parse().unwrap()).unwrap();
+        assert_eq!(me.pid, std::process::id());
     }
 }
