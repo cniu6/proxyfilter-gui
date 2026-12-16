@@ -135,7 +135,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 - **Linux / macOS TUN 自环（已修）。** 原先在主表加 `0.0.0.0/1`、`128.0.0.0/1`，协议栈自己的上游连接也被路由回 TUN。Linux 改为独立路由表加 `ip rule` 和 `SO_MARK`，macOS 改为 `IP_BOUND_IF` 钉物理网卡，细节见[引擎兼容性](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) L5。
 - **Linux 按进程规则不生效（已修）。** Mixed 只在 Windows 查客户端进程，TUN 和直连网卡也只声明 Windows 支持。新增 `/proc` 查询（`process/linux_procfs.rs`），进程名比较同时接受带 `.exe` 和不带 `.exe` 的写法，系统连接枚举和规则页的系统连接页签在 Linux 上一并打开。
 - **Linux 系统代理假成功（已修）。** 无桌面会话 D-Bus 时 `gsettings set` 返回 0 但没保存；现在识别后报错，写完再读回核对。另补 SOCKS 与 `ignore-hosts` 的写入和还原。
-- **测试会真启动 TUN（已修）。** `rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file` 原本用 `Tun` 当“必定失败”的引擎，在有 `/dev/net/tun` 的 root Linux 上会真的建网卡、改路由。改用各平台都是占位的 `WfpCalloutRedirect`。
+- **测试会真启动 TUN（已修）。** `rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file` 原本用 `Tun` 当“必定失败”的引擎，在有 `/dev/net/tun` 的 root Linux 上会真的建网卡、改路由。改用各平台都是占位的 `WinsockHook`（`WfpCalloutRedirect` 现在在 Windows 上会真的装驱动服务，不能再拿来当占位）。
 
 验证：
 
@@ -443,3 +443,14 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **Linux 网络命名空间实测**（两个独立 netns 加 veth，服务端 `203.0.113.5`，不碰宿主机路由）：TUN 直连 HTTP 与 UDP 回显正常；按进程 TCP 规则生效；按进程 UDP 规则拦住 `python3.13`、放行复制改名的解释器；停止后 `ip rule` 恢复到三条默认规则，表 1898 与 TUN 网卡均已删除。
 - **界面**：Xvfb 下截图核对英文与简体中文引擎页：顶部“当前模式 · TUN”不显示端口；TUN 排第一并带“推荐”“不开端口”；底部指南列出 Linux 已调研的 nftables 与 eBPF 方案并推荐 TUN；打开“本地代理端口”后切到 Mixed，卡片出现地址、测试与系统代理行，标题栏显示 `Mixed · 127.0.0.1:17890`。
 - **未覆盖**：Windows 管理员实机加载 `wintun.dll` / WinDivert 与 macOS `utun` 的端到端抓包；TUN 走 SOCKS5 上游的 UDP 中继只跑了 PR 自带的模拟设备测试，未在 netns 中接真实 SOCKS5 上游。
+
+## 三端不注入按程序重定向验证（2026-12-16）
+
+在 Linux x86_64 容器里验证，不是 Windows 或 macOS 真机。
+
+- `cargo fmt --all -- --check`、`cargo test --locked --workspace`（应用 288、核心 102、引擎 117/22/9/4，`redirect_netns` 2 项默认忽略）和 `--no-default-features`（应用 73，其余同上）通过。`cargo clippy --locked --workspace --all-targets` 没有新增警告。
+- 交叉检查：`cargo clippy -p proxyfilter-engine -p proxyfilter-core --tests --target x86_64-pc-windows-msvc` 无警告；`x86_64-apple-darwin` 和 `aarch64-apple-darwin` 只剩原有的 `unix_nic.rs`、`wfp.rs` 两条未使用警告；`cargo check -p proxyfilter --tests --target x86_64-pc-windows-msvc` 只有原有的 `main.rs` 一条。
+- **Linux 隔离网络命名空间实测**：先 `cargo test -p proxyfilter-engine --test redirect_netns --no-run`，再用 root 运行 `scripts/netns/redirect-test.sh <生成的 redirect_netns 测试程序>`。脚本建两个临时网络命名空间，用 veth 相连，对端 `203.0.113.5` 跑 TCP/UDP 回显（`scripts/netns/echo_server.py`），测试进程用 `nsenter` 进入应用侧命名空间，所以能看到 cgroup v2。`nft_redirect_end_to_end` 与 `ebpf_redirect_end_to_end` 各自验证：直连 TCP 回显、UDP 回显且回包来源是原服务器地址、按程序拦截（Python 被拦、改名复制的解释器放行）、运行中热替换规则、停止后 `inet proxyfilter` 表、策略路由 1897 和 bpf link 全部消失、再次启动正常。两项通过，跑完后宿主 `ip rule`、`ip route` 和 `nft list tables` 与跑前一致。测试内核没开 IPv6，v6 路径未覆盖。
+- **macOS pf / Network Extension**：Rust 部分有单元测试（`DIOCNATLOOK` 请求与应答布局、pf 规则文本与令牌解析、NE 回环桥接的 TCP/UDP、主机名解析、错误令牌拒绝），Swift 扩展与启动器本环境没有 Xcode，未编译。
+- **Windows WFP 内核重定向**：用户态与驱动共用的 IOCTL 和上下文格式有单元测试；驱动 C 源码本环境没有 WDK，未编译。
+- **未覆盖**：macOS 真机上的系统扩展激活与 pf 锚点、Windows 测试签名加载驱动和 Driver Verifier、三端 IPv6，以及和 Docker、其他 VPN 等改防火墙软件的共存。

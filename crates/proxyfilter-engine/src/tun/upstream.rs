@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub(super) struct UpstreamTarget {
+pub(crate) struct UpstreamTarget {
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
     pub action: RuleAction,
@@ -103,7 +103,7 @@ pub(super) async fn run_tcp(
     req.flow.close();
 }
 
-async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
+pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
     match &req.action {
         RuleAction::Direct | RuleAction::DirectNic(_) => {
             dial_raw(&req.ctx, dst, req.nic.as_deref(), req.guard).await
@@ -267,12 +267,21 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
     Ok((sock, control))
 }
 
-pub(super) async fn run_udp(
+/// Where the replies of one UDP session go.
+pub(crate) enum UdpReply {
+    /// Complete IP packets from the destination back to the app, for the TUN device.
+    IpPacket(mpsc::Sender<Vec<u8>>),
+    /// Bare payloads; a redirect engine's return path supplies the addressing.
+    #[cfg_attr(windows, allow(dead_code))]
+    Payload(mpsc::Sender<Vec<u8>>),
+}
+
+pub(crate) async fn run_udp(
     req: UpstreamTarget,
     src: SocketAddr,
     idle: Duration,
     mut rx: mpsc::Receiver<Vec<u8>>,
-    reply_tx: mpsc::Sender<Vec<u8>>,
+    reply: UdpReply,
 ) {
     let start = Instant::now();
     let dst = canonical(req.dst);
@@ -314,10 +323,16 @@ pub(super) async fn run_udp(
                         f.payload
                     } else { &rbuf[..n] };
                     let payload_len = payload.len() as u64;
-                    let Some(pkt) = build_udp_packet(req.dst, src, payload) else {
-                        continue;
+                    let delivered = match &reply {
+                        UdpReply::IpPacket(tx) => {
+                            let Some(pkt) = build_udp_packet(req.dst, src, payload) else {
+                                continue;
+                            };
+                            tx.send(pkt).await
+                        }
+                        UdpReply::Payload(tx) => tx.send(payload.to_vec()).await,
                     };
-                    if reply_tx.send(pkt).await.is_err() {
+                    if delivered.is_err() {
                         break;
                     }
                     req.flow.add_bytes(0, payload_len);

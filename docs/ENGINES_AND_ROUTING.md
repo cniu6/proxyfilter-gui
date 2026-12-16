@@ -2,9 +2,9 @@
 
 [文档索引](INDEX.md) · [防护边界](ADVANCED_PROTECTION.md) · [产品对照与协议依据](REFERENCES.md)
 
-## 八种模式的边界
+## 十二种模式的边界
 
-[注册表](../crates/proxyfilter-engine/src/registry.rs)统一注册了从应用层到内核层的 8 种流量引擎，并通过 [`os_compat`](../crates/proxyfilter-engine/src/os_compat.rs) 在运行时检测本机 OS 版本、CPU 架构、管理员权限、Secure Boot / HVCI 与外部签名驱动。详见 [多系统引擎兼容性与实现指南](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md)。
+[注册表](../crates/proxyfilter-engine/src/registry.rs)统一注册了从应用层到内核层的 12 种流量引擎，并通过 [`os_compat`](../crates/proxyfilter-engine/src/os_compat.rs) 在运行时检测本机 OS 版本、CPU 架构、管理员权限、Secure Boot / HVCI 与外部签名驱动。详见 [多系统引擎兼容性与实现指南](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md)。
 
 | 层级 | 模式 | 状态 | 当前能力与系统兼容边界 |
 | --- | --- | --- | --- |
@@ -13,8 +13,12 @@
 | L3 | `WinsockHook` | 诚实预留 | Winsock LSP 自 Windows 8 起弃用，且现代沙箱/PPL/反作弊拦截 DLL 注入；绝不注入第三方进程 |
 | L4 | `DirectNic` | 已实装 | 跨平台套接字级网卡绑定（Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF`、Linux `SO_BINDTODEVICE`、macOS `IP_BOUND_IF`/`IPV6_BOUND_IF`），校验活动网卡且不改系统路由 |
 | L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`；macOS 用分裂路由加 `IP_BOUND_IF`；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
-| L6 | `WfpCalloutRedirect` | 诚实预留 | 内核 ALE 重定向需要 EV 证书 + WHQL/HLK 签名的独立 `.sys` 驱动；不加载未签名内核驱动 |
+| L6 | `WfpCalloutRedirect` | 实验 | 内核驱动 [`proxyfilter_redirect.sys`](../windows/wfp-redirect/README.md) 在 `ALE_CONNECT_REDIRECT_V4/V6` 层把 TCP 连接改送本机回环监听，附上原目的地和发起进程号；用户态见 [wfp_redirect](../crates/proxyfilter-engine/src/redirect/wfp_redirect.rs)。需要管理员和微软签名的驱动，只管 TCP，尚未实机运行 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
+| — | `NftRedirect` | 已实装 | Linux nftables：TCP 走 `redirect`、UDP 走 `TPROXY`，按 `/proc` 找所属程序；只动 `inet proxyfilter` 表和表号 1897 的策略路由，停止时整体删除 |
+| — | `EbpfRedirect` | 已实装 | Linux cgroup v2 `connect4/6`、`sendmsg4/6`、`recvmsg4/6` 钩子改写目的地址并记下进程号，用 bpf link 持有，进程退出时内核自动摘除；需要 Linux 5.14+ |
+| — | `PfRedirect` | 实验 | macOS pf：只在 `com.apple/proxyfilter` 锚点里放 `rdr` 和 `route-to`，用 `DIOCNATLOOK` 取原目的地；只管 TCP，不接管 root 进程；停止时清空锚点并释放自己的启用令牌 |
+| — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名 |
 | L8 | `WinDivert` | 已实装 | 参考 ProxyBridge 架构：动态加载签名 `WinDivert.dll` + `WinDivert64.sys`/`WinDivert32.sys`，内置 8 KB 无锁 65536 端口直连位图、`lookup_tcp_owner`/`lookup_udp_owner` 进程归属与 `self_pid` 豁免、IPv4 TCP 回环 NAT 中继；WinDivert UDP 中继与 IPv6 中继监听尚未实现，仅支持 Windows x64/x86 管理员环境（待实机验收） |
 
 ## 客户端怎样接入
@@ -39,9 +43,9 @@
 
 Clash、v2rayN 这类客户端已经把“本地开一个代理端口”做得很完整。ProxyFilter 的定位是端口之外的接管方式，所以**新配置默认使用 TUN**（[`DEFAULT_ENGINE`](../crates/proxyfilter-core/src/config.rs)），不开本地端口、不提供 PAC，也不在启动软件时自动接管（`auto_start_listener = false`）。本地端口（Mixed）和 PAC 改为可选项，要用时在引擎页手动打开。已经保存过的配置保留原来选的模式，不做迁移；配置文件缺少 `active_engine` 时按默认 TUN 读取。
 
-## 各系统还有哪些不注入的方案
+## 各系统的不注入方案
 
-“不注入”指不往别的程序里塞 DLL 或改它的代码，只在网络层面接管。按系统整理如下，“已实装”的会出现在引擎页，“已调研”的只在页面底部的说明里列出，尚未实现：
+“不注入”指不往别的程序里塞 DLL 或改它的代码，只在网络层面接管。按系统整理如下，全部都会出现在引擎页。“实验”表示代码已完成并有单元测试，但还没在该系统的真机上跑过，切换时会多一句提醒：
 
 | 系统 | 方案 | 状态 | 说明 |
 | --- | --- | --- | --- |
@@ -50,23 +54,24 @@ Clash、v2rayN 这类客户端已经把“本地开一个代理端口”做得�
 | 三端 | 本地代理端口 / PAC | 已实装，可选 | 只对设置了代理的应用生效，会开回环端口 |
 | Windows | WinDivert 数据包拦截 | 已实装 | 用户态改包，不建虚拟网卡；需要管理员和签名驱动文件；参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 实现 |
 | Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发 |
-| Windows | WFP 内核重定向 | 预留 | 需要微软签名的内核驱动 |
-| Linux | nftables / iptables 按 cgroup 重定向 | 已调研 | 把指定程序放进 cgroup，再用 `REDIRECT`/`TPROXY` 把它的连接转到本地中转；参考 [cproxy](https://github.com/NOBLES5E/cproxy) 与 sing-box 的 `auto_redirect` |
-| Linux | eBPF cgroup 连接钩子 | 已调研 | 在 `connect4/connect6`、`sendmsg` 钩子里改目标地址（`BPF_PROG_TYPE_CGROUP_SOCK_ADDR`，见 [docs.ebpf.io](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_CGROUP_SOCK_ADDR/)）；ProxyBridge 的 Linux 版即此路线 |
-| macOS | Network Extension 透明代理 | 已调研 | `NETransparentProxyProvider`（macOS 11+），按应用接管，系统原生；需要系统扩展和 Apple 开发者签名 |
-| macOS | pf 重定向 | 已调研 | 系统自带包过滤做 `rdr`，不需要签名，但分不出是哪个应用 |
+| Windows | WFP 内核重定向 | 实验 | 按程序重定向 TCP，需要微软签名的内核驱动（编译与签名见 [windows/wfp-redirect](../windows/wfp-redirect/README.md)） |
+| Linux | nftables 按程序重定向 | 已实装 | 本机发出的 TCP 用 `redirect`、UDP 用 `TPROXY` 转到本地中转，再按连接所属程序执行规则；自己的上游连接打 `0x1898` 标记绕开；思路参考 [cproxy](https://github.com/NOBLES5E/cproxy) 与 sing-box 的 `auto_redirect`。已在隔离网络命名空间实测 |
+| Linux | eBPF cgroup 连接钩子 | 已实装 | 在 `connect4/6`、`sendmsg4/6` 钩子里把目标改成 `127.a.b.c` 槽位并记下进程号，`recvmsg4/6` 还原回包来源（`BPF_PROG_TYPE_CGROUP_SOCK_ADDR`，见 [docs.ebpf.io](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_CGROUP_SOCK_ADDR/)）；字节码手写、无需 clang。已在隔离网络命名空间实测 |
+| macOS | Network Extension 透明代理 | 实验 | `NETransparentProxyProvider`（macOS 11+），TCP 与 UDP 按程序接管；需要打包成 `.app`、Apple 开发者签名、Network Extension 权限和公证 |
+| macOS | pf 重定向 | 实验 | 系统自带包过滤做 `rdr`，不需要签名；按 libproc 反查程序，只管 TCP |
 
 ## 引擎页怎样排布
 
 **当前模式**卡在最上面：显示模式名、运行状态和 **启动 / 停止**。TUN、WinDivert、WFP 这类不开端口的模式只显示一句“不开本地端口，也不提供 PAC”；只有本地端口、PAC、DirectNIC 这三种会开回环端口的模式才显示地址输入框、**保存**（改了地址才可点，另有 **放弃编辑**，保存仍要二次确认）、**测试** 和系统代理开关。下方是「打开软件时自动启动」开关，默认关闭。
 
-**本系统可用的模式**只列出当前系统能用的模式（[platform.rs](../crates/proxyfilter/src/ui/views/engines/platform.rs)）：Windows 列出全部 8 种，Linux 和 macOS 列出 TUN、DirectNIC、本地端口和 PAC。导入自其他系统、本机不支持的已选模式也会保留显示。排序固定 TUN 第一，带「推荐」和「不开端口」徽章；其余行标明「不开端口」或「会开本地端口」、实现阶段与就绪情况，并附一段“什么时候用、需要什么权限”的说明。
+**本系统可用的模式**只列出当前系统能用的模式（[platform.rs](../crates/proxyfilter/src/ui/views/engines/platform.rs)）：Windows 列出 TUN、WinDivert、WFP 内核重定向、WFP 防火墙、DirectNIC、本地端口、PAC 和 Winsock 钩子；Linux 列出 TUN、nftables、eBPF、DirectNIC、本地端口和 PAC；macOS 列出 TUN、Network Extension、pf、DirectNIC、本地端口和 PAC。导入自其他系统、本机不支持的已选模式也会保留显示。排序固定 TUN 第一，带「推荐」和「不开端口」徽章；其余行标明「不开端口」或「会开本地端口」、实现阶段与就绪情况，并附一段“什么时候用、需要什么权限”的说明。
 
 - 同一时间只运行一种模式。打开某一行即切换过去；关掉当前模式会回到默认的 TUN（本机未构建 TUN 时回到本地端口）。当前就是默认模式时，这一行的开关保持打开。
 - PAC 运行在本地端口上：PAC 打开时，本地端口一行保持打开；关掉 PAC 回到只开本地端口。
-- WinsockHook 与 WFP 内核重定向为预留项，开关置灰。
+- 「实验」阶段的引擎（pf、Network Extension、WFP 内核重定向）可以切换，切换前的确认框会说明它还没在真机上完整测过；WinsockHook 是唯一的预留项，开关置灰。
+- 切到任何系统级引擎（TUN、WinDivert、WFP、nftables、eBPF、pf、Network Extension）都要先确认。
 
-页面底部的**选择指南**按当前系统逐条说明每种模式适合什么场景、是否需要管理员、是否开端口，再列出上表中“已调研”的方案，最后提示推荐 TUN。顶部标题栏和总览页只在开端口的模式下显示地址；不开端口时总览显示“本机所有应用”。
+页面底部的**选择指南**按当前系统逐条说明每种模式适合什么场景、是否需要管理员、是否开端口，实验阶段的引擎另带「实验」徽章。顶部标题栏和总览页只在开端口的模式下显示地址；不开端口时总览显示“本机所有应用”。
 
 **测试**只在开端口的模式运行时可用。[出口检测](../crates/proxyfilter/src/core/exit_ip.rs)像普通客户端一样连本机 Mixed 端口，用 HTTP CONNECT 打开到 `api.ipify.org:80` 的隧道，再发一个不带 Cookie 和认证的 `GET /`，读回一个 IP 地址并显示耗时。请求走当前规则（未命中即直连），因此显示的是这类流量实际的出口地址。这次连接也会出现在连接记录里。时限 8 秒，回复上限 8 KiB。改了监听地址后，旧结果不再显示。
 

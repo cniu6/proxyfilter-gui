@@ -803,12 +803,19 @@ impl TunStack {
             flow,
         };
         rt.spawn(async move {
-            upstream::run_udp(req, src, idle_timeout, rx, reply_tx).await;
+            upstream::run_udp(
+                req,
+                src,
+                idle_timeout,
+                rx,
+                upstream::UdpReply::IpPacket(reply_tx),
+            )
+            .await;
         });
     }
 }
 
-fn udp_policy_rejects(
+pub(crate) fn udp_policy_rejects(
     protection: &AdvancedProtectionConfig,
     dns: &DnsAndLeakConfig,
     port: u16,
@@ -848,7 +855,7 @@ fn lookup_udp_process(src: SocketAddr, dst: SocketAddr) -> (u32, String, String)
     }
 }
 
-fn evaluate_flow(
+pub(crate) fn evaluate_flow(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
     proc_name: &str,
@@ -893,6 +900,34 @@ fn build_record(
     outcome: &MatchOutcome,
     nic: Option<&str>,
 ) -> ConnectionRecord {
+    build_record_for(
+        EngineMode::Tun,
+        "tun-client",
+        pid,
+        proc_name,
+        proc_path,
+        protocol,
+        src,
+        dst,
+        outcome,
+        nic,
+    )
+}
+
+/// One connection record for any engine that sees the app's own endpoints.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_record_for(
+    mode: EngineMode,
+    unknown_name: &str,
+    pid: u32,
+    proc_name: &str,
+    proc_path: &str,
+    protocol: TransportProtocol,
+    src: SocketAddr,
+    dst: SocketAddr,
+    outcome: &MatchOutcome,
+    nic: Option<&str>,
+) -> ConnectionRecord {
     ConnectionRecord {
         id: next_tun_conn_id(),
         timestamp_ms: SystemTime::now()
@@ -901,7 +936,7 @@ fn build_record(
             .as_millis() as u64,
         pid,
         process_name: if proc_name.is_empty() {
-            "tun-client".into()
+            unknown_name.to_owned()
         } else {
             proc_name.to_owned()
         },
@@ -915,7 +950,7 @@ fn build_record(
         rule_name: outcome.rule_name.clone(),
         rule_source: outcome.rule_source,
         action_label: outcome.action.summary(),
-        engine_used: EngineMode::Tun,
+        engine_used: mode,
         nic_name: nic.unwrap_or("System").to_owned(),
         up_bytes: 0,
         down_bytes: 0,

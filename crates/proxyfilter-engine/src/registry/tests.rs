@@ -57,9 +57,25 @@ fn missing_even_mixed_and_mismatched_factories_never_fallback() {
 #[test]
 fn reserved_modes_neither_claim_support_nor_hold_context() {
     let registry = EngineRegistry::with_defaults();
-    assert_eq!(registry.descriptors().len(), 8);
-    for mode in [EngineMode::WfpCalloutRedirect, EngineMode::WinsockHook] {
-        assert_inert(mode, registry.try_create(mode).unwrap());
+    assert_eq!(registry.descriptors().len(), 12);
+    assert_inert(
+        EngineMode::WinsockHook,
+        registry.try_create(EngineMode::WinsockHook).unwrap(),
+    );
+    // Redirect engines report a real stage only on the OS that has their hook.
+    for (mode, here) in [
+        (EngineMode::NftRedirect, cfg!(target_os = "linux")),
+        (EngineMode::EbpfRedirect, cfg!(target_os = "linux")),
+        (EngineMode::PfRedirect, cfg!(target_os = "macos")),
+        (EngineMode::NetworkExtension, cfg!(target_os = "macos")),
+        (EngineMode::WfpCalloutRedirect, cfg!(windows)),
+    ] {
+        let engine = registry.try_create(mode).unwrap();
+        assert_eq!(engine.mode(), mode);
+        let stub = engine.stage() == ImplementationStage::PreRegisteredStub;
+        assert_eq!(stub, !here, "{mode:?}");
+        assert_eq!(engine.capabilities().tcp, here, "{mode:?}");
+        assert!(!engine.capabilities().notes.is_empty());
     }
     let direct_nic = registry.try_create(EngineMode::DirectNic).unwrap();
     assert_eq!(direct_nic.mode(), EngineMode::DirectNic);

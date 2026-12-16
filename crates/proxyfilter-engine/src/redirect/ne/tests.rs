@@ -1,0 +1,130 @@
+use super::bridge;
+use super::wire::{self, Endpoint, Header, KIND_TCP, KIND_UDP, TOKEN_LEN};
+use super::RELAY;
+use crate::transparent::tests::{ctx, echo_server};
+use crate::EngineContext;
+use arc_swap::ArcSwap;
+use proxyfilter_core::RuleAction;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::watch;
+
+const TOKEN: [u8; TOKEN_LEN] = [0x5a; TOKEN_LEN];
+
+/// Start a bridge; returns its port and the shutdown sender.
+async fn bridge_for(ctx: Arc<EngineContext>) -> (SocketAddr, watch::Sender<bool>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let ctx = Arc::new(ArcSwap::new(ctx));
+    tokio::spawn(bridge::serve(listener, TOKEN, ctx, RELAY, stop_rx));
+    (addr, stop_tx)
+}
+
+/// Pretend to be the extension handing over one flow of this test process.
+async fn open_flow(
+    bridge: SocketAddr,
+    token: [u8; TOKEN_LEN],
+    kind: u8,
+    dst: Endpoint,
+) -> TcpStream {
+    let mut sock = TcpStream::connect(bridge).await.unwrap();
+    let header = Header {
+        token,
+        kind,
+        pid: std::process::id(),
+        path: String::new(),
+        src: Endpoint::Addr("192.0.2.7:50123".parse().unwrap()),
+        dst,
+    };
+    sock.write_all(&header.encode()).await.unwrap();
+    sock
+}
+
+async fn closed_without_data(mut sock: TcpStream) -> bool {
+    let mut buf = [0u8; 8];
+    matches!(
+        tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf)).await,
+        Ok(Ok(0) | Err(_))
+    )
+}
+
+#[tokio::test]
+async fn tcp_flow_is_relayed_and_attributed_to_the_extension_pid() {
+    let ctx = ctx(RuleAction::Direct);
+    let (bridge, _stop) = bridge_for(ctx.clone()).await;
+    let echo = echo_server().await;
+    let mut flow = open_flow(bridge, TOKEN, KIND_TCP, Endpoint::Addr(echo)).await;
+    flow.write_all(b"through the extension").await.unwrap();
+    let mut buf = [0u8; 21];
+    flow.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"through the extension");
+    let snapshot = ctx.telemetry.snapshot(10);
+    let row = snapshot.recent_connections.first().expect("flow recorded");
+    assert_eq!(row.pid, std::process::id());
+    assert!(!row.process_name.is_empty() && row.process_name != "ne-client");
+}
+
+#[tokio::test]
+async fn host_name_destinations_are_resolved() {
+    let ctx = ctx(RuleAction::Direct);
+    let (bridge, _stop) = bridge_for(ctx).await;
+    let echo = echo_server().await;
+    let mut flow = open_flow(
+        bridge,
+        TOKEN,
+        KIND_TCP,
+        Endpoint::Host("localhost".into(), echo.port()),
+    )
+    .await;
+    flow.write_all(b"by name").await.unwrap();
+    let mut buf = [0u8; 7];
+    flow.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"by name");
+}
+
+#[tokio::test]
+async fn wrong_token_and_blocked_flows_are_closed_without_dialing() {
+    let echo = echo_server().await;
+    let (bridge, _stop) = bridge_for(ctx(RuleAction::Direct)).await;
+    let forged = open_flow(bridge, [1; TOKEN_LEN], KIND_TCP, Endpoint::Addr(echo)).await;
+    assert!(closed_without_data(forged).await);
+
+    let blocking = ctx(RuleAction::Block);
+    let (bridge, _stop2) = bridge_for(blocking.clone()).await;
+    let flow = open_flow(bridge, TOKEN, KIND_TCP, Endpoint::Addr(echo)).await;
+    assert!(closed_without_data(flow).await);
+    assert_eq!(blocking.telemetry.snapshot(10).blocked_connections, 1);
+}
+
+#[tokio::test]
+async fn udp_datagrams_come_back_from_their_destination() {
+    let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let echo_addr = echo.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 1500];
+        while let Ok((n, from)) = echo.recv_from(&mut buf).await {
+            let _ = echo.send_to(&buf[..n], from).await;
+        }
+    });
+    let (bridge, _stop) = bridge_for(ctx(RuleAction::Direct)).await;
+    let mut flow = open_flow(bridge, TOKEN, KIND_UDP, Endpoint::None).await;
+    let dst = Endpoint::Addr(echo_addr);
+    flow.write_all(&wire::frame(&dst, b"datagram one"))
+        .await
+        .unwrap();
+    let (from, payload) = tokio::time::timeout(Duration::from_secs(5), wire::read_frame(&mut flow))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(from, dst);
+    assert_eq!(payload, b"datagram one");
+}
+
+#[test]
+fn tokens_are_random() {
+    assert_ne!(super::new_token().unwrap(), super::new_token().unwrap());
+}

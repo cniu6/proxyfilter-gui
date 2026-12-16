@@ -21,7 +21,6 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::ImplementationStage;
 use proxyfilter_engine::EngineStatus;
 
 pub(super) fn render(
@@ -248,7 +247,7 @@ fn status_button(
     let real = app
         .descriptors
         .iter()
-        .any(|d| d.mode == view.mode && d.stage == ImplementationStage::Real);
+        .any(|d| d.mode == view.mode && d.stage.runnable());
     let action = view.control().filter(|_| real)?;
     let stop = action == Action::Stop;
     let button = Button::new("engine-control")

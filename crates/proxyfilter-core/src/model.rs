@@ -3,7 +3,7 @@ use std::net::IpAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EngineMode {
-    /// Reserved WFP callout engine
+    /// Windows WFP connect-redirect callout driver (needs a Microsoft-signed driver)
     WfpCalloutRedirect,
     /// Virtual TUN adapter (wintun / utun) + userspace TCP/IP stack (smoltcp)
     Tun,
@@ -19,6 +19,16 @@ pub enum EngineMode {
     MixedInbound,
     /// Manual PAC endpoint on the Mixed listener. Leaves system proxy settings untouched.
     SystemProxyPac,
+    /// Linux nftables: TCP `redirect` and UDP `tproxy` to a loopback relay; per-app decisions
+    /// come from the socket owner.
+    NftRedirect,
+    /// Linux eBPF cgroup socket hooks rewrite `connect`/`sendmsg` to a loopback relay
+    /// and record the original destination and process id.
+    EbpfRedirect,
+    /// macOS pf `route-to lo0` plus `rdr` to a loopback relay (no signing needed).
+    PfRedirect,
+    /// macOS Network Extension transparent proxy (needs an Apple-signed system extension).
+    NetworkExtension,
 }
 
 impl EngineMode {
@@ -33,6 +43,10 @@ impl EngineMode {
             Self::WinsockHook => "Winsock Hook",
             Self::MixedInbound => "本地 Mixed 入站 (HTTP CONNECT / SOCKS5)",
             Self::SystemProxyPac => "本机手动 PAC (不修改系统代理)",
+            Self::NftRedirect => "nftables 按程序重定向",
+            Self::EbpfRedirect => "eBPF 连接钩子",
+            Self::PfRedirect => "pf 重定向",
+            Self::NetworkExtension => "Network Extension 透明代理",
         }
     }
 
@@ -47,6 +61,10 @@ impl EngineMode {
             Self::WinsockHook => "DLL-Hook",
             Self::MixedInbound => "Mixed",
             Self::SystemProxyPac => "手动 PAC",
+            Self::NftRedirect => "nftables",
+            Self::EbpfRedirect => "eBPF",
+            Self::PfRedirect => "pf",
+            Self::NetworkExtension => "NE",
         }
     }
 }
@@ -355,6 +373,12 @@ pub enum ImplementationStage {
 }
 
 impl ImplementationStage {
+    /// Whether the engine has a data plane that may be started. Experimental
+    /// engines run but have not been verified on every target machine.
+    pub fn runnable(&self) -> bool {
+        !matches!(self, Self::PreRegisteredStub)
+    }
+
     /// Localized display name for this value.
     pub fn label(&self) -> &'static str {
         match self {

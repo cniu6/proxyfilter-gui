@@ -1,0 +1,90 @@
+//! macOS Network Extension per-app proxy. A signed system extension
+//! (`macos/NetworkExtension`) receives every app flow from the OS together
+//! with the app's identity and forwards it to our loopback bridge; we apply
+//! the rules exactly as for the other redirect engines. Nothing is injected
+//! into the apps, and no firewall, route or proxy setting is changed.
+
+pub(crate) mod bridge;
+#[cfg(target_os = "macos")]
+mod control;
+#[cfg(test)]
+mod tests;
+pub(crate) mod wire;
+
+use crate::transparent::Relay;
+use crate::tun::device::OutboundGuard;
+use proxyfilter_core::EngineMode;
+
+/// The extension skips flows from our own process, so upstream connections
+/// need no marking.
+pub(crate) const RELAY: Relay = Relay {
+    mode: EngineMode::NetworkExtension,
+    unknown_name: "ne-client",
+    guard: OutboundGuard::None,
+};
+
+/// A fresh bridge token from the kernel's random source.
+pub(crate) fn new_token() -> std::io::Result<[u8; wire::TOKEN_LEN]> {
+    use std::io::Read;
+    let mut token = [0u8; wire::TOKEN_LEN];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut token)?;
+    Ok(token)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) use running::start;
+
+#[cfg(target_os = "macos")]
+mod running {
+    use super::{bridge, control, new_token, RELAY};
+    use crate::redirect::Active;
+    use crate::transparent::runner::{self, Runner};
+    use crate::EngineContext;
+    use anyhow::{Context, Result};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    struct Running {
+        runner: Runner,
+    }
+
+    pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
+        let listener = TcpListener::bind("127.0.0.1:0").context("无法监听 127.0.0.1")?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let token = new_token().context("无法生成桥接口令")?;
+        let runner = Runner::spawn("ne-bridge", ctx, move |ctx, stop, ready| async move {
+            let listener = match tokio::net::TcpListener::from_std(listener) {
+                Ok(l) => l,
+                Err(err) => {
+                    let _ = ready.send(Err(err.into()));
+                    return;
+                }
+            };
+            let _ = ready.send(Ok(()));
+            bridge::serve(listener, token, ctx, RELAY, stop.clone()).await;
+            let mut stop = stop;
+            runner::stopped(&mut stop).await;
+        })?;
+        if let Err(err) = control::start(port, &token, std::process::id()) {
+            let _ = runner.stop();
+            return Err(err);
+        }
+        Ok(Box::new(Running { runner }))
+    }
+
+    impl Active for Running {
+        fn replace(&self, ctx: Arc<EngineContext>) {
+            self.runner.ctx.store(ctx);
+        }
+
+        fn healthy(&self) -> bool {
+            !self.runner.is_finished() && control::connected()
+        }
+
+        fn stop(self: Box<Self>) -> Result<()> {
+            control::stop();
+            self.runner.stop()
+        }
+    }
+}
