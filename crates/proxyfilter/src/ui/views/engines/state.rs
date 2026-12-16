@@ -21,6 +21,7 @@ pub(super) enum Action {
     Stop,
     Mixed,
     Pac,
+    Switch(EngineMode),
     Rebind(Edit),
 }
 
@@ -64,7 +65,13 @@ impl Action {
     }
 
     pub(super) fn requires_confirmation(&self) -> bool {
-        matches!(self, Self::Stop | Self::Pac | Self::Rebind(_))
+        matches!(
+            self,
+            Self::Stop
+                | Self::Pac
+                | Self::Rebind(_)
+                | Self::Switch(EngineMode::Tun | EngineMode::WfpFirewall | EngineMode::WinDivert)
+        )
     }
 
     pub(super) fn warning(&self) -> Option<String> {
@@ -72,6 +79,9 @@ impl Action {
             Self::Stop => Some(tr::stop_warning().into()),
             Self::Pac => Some(tr::pac_warning().into()),
             Self::Rebind(edit) => Some(tr::rebind_warning(edit.raw.trim())),
+            Self::Switch(EngineMode::Tun | EngineMode::WfpFirewall | EngineMode::WinDivert) => {
+                Some(tr::switch_elevated_warning().into())
+            }
             _ => None,
         }
     }
@@ -82,6 +92,7 @@ impl Action {
             Self::Stop => tr::stopped(),
             Self::Mixed => tr::switched(),
             Self::Pac => tr::pac_granted(),
+            Self::Switch(_) => tr::switched_engine(),
             Self::Rebind(_) => tr::saved(),
         }
     }
@@ -96,6 +107,7 @@ impl Action {
             Self::Stop => AppCommand::Stop,
             Self::Mixed => AppCommand::Switch(EngineMode::MixedInbound),
             Self::Pac => AppCommand::Switch(EngineMode::SystemProxyPac),
+            Self::Switch(mode) => AppCommand::Switch(*mode),
             Self::Rebind(edit) => {
                 let (current, mut cfg) = snapshot();
                 ensure!(

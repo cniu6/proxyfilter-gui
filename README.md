@@ -55,11 +55,18 @@
 
 ProxyFilterGUI 在「代理分流引擎」页清晰划分上层应用代理到下层内核拦截的能力边界，当前状态严格区分「已实装可用」与「预留接口」：
 
-| 层级 | 引擎模式 | 当前状态 | 适用场景与边界 |
+| 层级 | 引擎模式 | 当前状态 | 适用场景与系统兼容边界 |
 | :--- | :--- | :--- | :--- |
-| **L1** | **Mixed 端口分流代理** (`HTTP CONNECT` / `SOCKS5` + UDP) | 已实装可用 | 仅监听回环地址（IPv4 / IPv6 / `localhost`），需在应用中手动指向监听地址，不改动系统代理 |
-| **L2** | **本机手动 PAC 地址** (`/proxy.pac`) | 已实装可用 | 与 Mixed 并发提供本机 PAC 脚本地址，由支持 PAC 的客户端手动填入，不写入系统注册表 |
-| **L3–L8** | 系统代理 / Winsock Hook / TUN / WFP / WinDivert | 预留接口 | 保留配置与架构扩展位，当前版本不加载驱动、不修改系统路由或系统代理 |
+| **L1** | **Mixed 端口分流代理** (明文 `HTTP` / `HTTP CONNECT` / `SOCKS5` + UDP) | 已实装可用 | 仅监听回环地址（IPv4 / IPv6 / `localhost`），免管理员，跨 Windows 7–11 / Linux / macOS |
+| **L2** | **本机 PAC + 可选系统代理** (`/proxy.pac` + `SystemProxyManager`) | 已实装可用 | 同端口并发提供 `/proxy.pac`，并支持可选一键写入 OS 系统代理（WinINet / macOS / Linux），停止或退出自动还原 |
+| **L3** | **Winsock Hook 进程注入** | 诚实预留 | Winsock LSP 已弃用且现代 PPL/ACG 沙箱与反作弊拦截注入；绝不注入第三方进程 |
+| **L4** | **套接字级直连网卡绑定** (`DirectNIC`) | 已实装可用 | Windows (`IP_UNICAST_IF`)、Linux (`SO_BINDTODEVICE`)、macOS (`IP_BOUND_IF`) 套接字级物理出口锁定，不改系统路由 |
+| **L5** | **TUN 虚拟网卡** (`wintun.dll` / `/dev/net/tun` / `utun` + `smoltcp 0.14`) | 已实装可用 | 内置 `smoltcp` 双栈 TCP/UDP 协议栈与上游绕过路由；Windows 需管理员权限与签名 `wintun.dll`（兼容 Secure Boot & HVCI） |
+| **L6** | **WFP Callout 内核重定向** | 诚实预留 | 需独立 EV/WHQL 签名 `.sys` 驱动；不加载未签名内核驱动 |
+| **L7** | **Windows WFP 原生无驱动防火墙** (`BFE Dynamic Session`) | 已实装可用 | 零驱动内核态应用/CIDR/端口阻断与 QUIC/IPv6 防泄漏，兼容 Win7–11 (x64/ARM64) 与 HVCI，退出/崩溃自动清除 |
+| **L8** | **Windows WinDivert 透明拦截** (ProxyBridge 架构) | 已实装可用 | 动态加载签名 `WinDivert.dll` + `WinDivert64.sys`，8 KB 无锁端口位图 + NAT 本地透明中继（Windows x64/x86，需管理员） |
+
+> 完整的多系统版本兼容矩阵、Secure Boot / HVCI 约束及签名驱动放置路径详见 [docs/ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md](docs/ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md)。
 
 ---
 

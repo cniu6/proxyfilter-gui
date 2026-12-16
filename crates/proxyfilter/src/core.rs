@@ -29,7 +29,7 @@ pub use profiles::SwitchReport;
 use proxyfilter_core::{AppConfig, FakeIpPool, PersistenceStore, ProfileLibrary, TelemetryStore};
 use proxyfilter_engine::{
     current_platform, current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus,
-    LoopGuard, PlatformHooks, TrafficEngine,
+    LoopGuard, PlatformHooks, SystemProxyManager, TrafficEngine,
 };
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -77,6 +77,7 @@ struct Lifecycle {
     probes: Arc<Probes>,
     #[cfg(feature = "desktop")]
     exit_ip: Arc<exit_ip::ExitIp>,
+    system_proxy: Arc<SystemProxyManager>,
     #[cfg(test)]
     before_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
@@ -91,6 +92,7 @@ pub struct UnifiedCore {
     pub loop_guard: Arc<LoopGuard>,
     pub fake_ip_pool: Arc<FakeIpPool>,
     pub platform: Arc<dyn PlatformHooks>,
+    pub system_proxy: Arc<SystemProxyManager>,
     lifecycle: Arc<Lifecycle>,
     commands: Arc<Commands>,
     recovery: Vec<Problem>,
@@ -238,6 +240,7 @@ impl UnifiedCore {
             !opts.session_only,
         ));
         let sampler = usage.start(&runtime);
+        let system_proxy = Arc::new(SystemProxyManager::new());
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
             revision: AtomicU64::new(1),
@@ -257,6 +260,7 @@ impl UnifiedCore {
             probes: Arc::new(Probes::default()),
             #[cfg(feature = "desktop")]
             exit_ip: Arc::default(),
+            system_proxy: Arc::clone(&system_proxy),
             #[cfg(test)]
             before_save: Mutex::new(None),
         });
@@ -268,6 +272,7 @@ impl UnifiedCore {
             loop_guard,
             fake_ip_pool: Arc::new(FakeIpPool::new()),
             platform: current_platform(),
+            system_proxy,
             lifecycle,
             commands: Arc::new(Commands::default()),
             recovery,

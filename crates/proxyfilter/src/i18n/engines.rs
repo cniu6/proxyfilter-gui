@@ -105,4 +105,23 @@ crate::i18n::catalog! {
     base_layer;
     reserved_layer;
     layers_title;
+    switch_engine;
+    switched_engine;
+    switch_elevated_warning;
+    host_compat_title;
+    host_compat_refresh;
+    host_elevated_yes;
+    host_elevated_no;
+    host_driver_ready(name);
+    host_driver_missing(name);
+    ready_ready;
+    ready_admin;
+    ready_driver;
+    ready_policy;
+    ready_unsupported;
+    sys_proxy_title;
+    sys_proxy_summary;
+    sys_proxy_enabled;
+    sys_proxy_restored;
+    sys_proxy_need_running;
 }

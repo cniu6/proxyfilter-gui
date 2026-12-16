@@ -35,6 +35,35 @@ impl UnifiedCore {
         self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }
 
+    /// Opt-in OS system proxy toggle. Strictly off by default; auto-restores on stop or shutdown.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub fn set_os_system_proxy(&self, enable: bool) -> Result<()> {
+        if !enable {
+            return self.system_proxy.restore();
+        }
+        ensure!(
+            self.engine_status() == EngineStatus::Running,
+            "请先启动监听后再开启系统代理"
+        );
+        let cfg = self.config.read().clone();
+        let target = if cfg.active_engine == EngineMode::SystemProxyPac && cfg.manual_pac_enabled {
+            let url = proxyfilter_core::pac::local_pac_url(&cfg.mixed_listen_addr)?;
+            proxyfilter_engine::SystemProxyTarget::Pac { url }
+        } else {
+            proxyfilter_engine::SystemProxyTarget::Manual {
+                server: cfg.mixed_listen_addr.clone(),
+                bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
+            }
+        };
+        self.system_proxy.apply(target)
+    }
+
+    /// Whether ProxyFilterGUI currently holds an active OS system proxy override.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub fn is_os_system_proxy_applied(&self) -> bool {
+        self.system_proxy.is_applied()
+    }
+
     pub(super) fn sync<T>(
         &self,
         state: CommandState,
@@ -56,6 +85,7 @@ impl UnifiedCore {
             return Ok(());
         };
         let _entered = self.runtime().enter();
+        let _ = self.system_proxy.restore();
         stop(&**state.active_engine.read())
             .inspect_err(|error| notices::record(self.journal(), error))?;
         current.closing = true;
@@ -224,6 +254,7 @@ impl Lifecycle {
     }
 
     pub(super) fn stop_engine(&self, session: &mut Session) -> Result<()> {
+        let _ = self.system_proxy.restore();
         stop(&**self.active_engine.read())?;
         session.want_running = false;
         *self.engine_error.write() = None;
