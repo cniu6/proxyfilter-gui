@@ -285,12 +285,20 @@ fn strict_schema_allows_removed_dev_fields_and_rejects_unknown_or_future_version
     .unwrap();
     assert_eq!(dev_cfg.schema_version, CURRENT_SCHEMA_VERSION);
 
-    for unknown_toml in [
-        "schema_version = 1\nunexpected_flag = true\n",
-        "schema_version = 1\n[[rules]]\nid='r1'\nname='R'\nenabled=true\npriority=1\nprocesses=[]\ndomains=[]\ncidrs=[]\nports=[]\nprotocol='Any'\naction='Direct'\nhit_count=5\n",
+    for (unknown_toml, expected_key) in [
+        ("schema_version = 1\nunexpected_flag = true\n", "unexpected_flag"),
+        (
+            "schema_version = 1\n[[rules]]\nid='r1'\nname='R'\nenabled=true\npriority=1\nprocesses=[]\ndomains=[]\ncidrs=[]\nports=[]\nprotocol='Any'\naction='Direct'\nhit_count=5\n",
+            "rules.0.hit_count",
+        ),
     ] {
         let err = decode_toml(unknown_toml).unwrap_err();
         assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::UnknownFields));
+        let diag = err
+            .chain()
+            .find_map(|e| e.downcast_ref::<crate::issue::ConfigDiagnostic>())
+            .expect("unknown fields must carry ConfigDiagnostic");
+        assert!(diag.0.contains(expected_key), "diag was: {}", diag.0);
     }
 
     let pac_engine_err =
@@ -298,6 +306,15 @@ fn strict_schema_allows_removed_dev_fields_and_rejects_unknown_or_future_version
     assert_eq!(
         pac_engine_err.downcast_ref::<Issue>(),
         Some(&Issue::InvalidFields)
+    );
+    let pac_diag = pac_engine_err
+        .chain()
+        .find_map(|e| e.downcast_ref::<crate::issue::ConfigDiagnostic>())
+        .expect("invalid fields must carry ConfigDiagnostic");
+    assert!(
+        pac_diag.0.contains("field: active_engine") && !pac_diag.0.contains("SystemProxyPac"),
+        "diag was: {}",
+        pac_diag.0
     );
 
     let future_err = decode_toml(&format!(
@@ -308,5 +325,14 @@ fn strict_schema_allows_removed_dev_fields_and_rejects_unknown_or_future_version
     assert_eq!(
         future_err.downcast_ref::<Issue>(),
         Some(&Issue::FutureVersion)
+    );
+    let future_diag = future_err
+        .chain()
+        .find_map(|e| e.downcast_ref::<crate::issue::ConfigDiagnostic>())
+        .expect("future version must carry ConfigDiagnostic");
+    assert!(
+        future_diag.0.contains("schema_version"),
+        "diag was: {}",
+        future_diag.0
     );
 }

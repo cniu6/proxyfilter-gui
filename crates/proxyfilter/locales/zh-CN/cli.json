@@ -10,6 +10,7 @@
   "startup_title": "无法启动 ProxyFilterGUI",
   "startup_advice": "请检查数据目录、配置与用量账本，确认没有其他实例占用后再重试。",
   "startup_error_label": "错误原因",
+  "startup_detail_label": "字段与诊断详情",
   "startup_code_label": "错误码",
   "startup_advice_label": "建议排查步骤",
   "startup_safety_note": "为保护现有配置与数据，ProxyFilterGUI 不会静默重置或覆盖原文件。",

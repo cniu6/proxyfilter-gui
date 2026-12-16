@@ -17,6 +17,8 @@ crate::i18n::catalog! {
     #[cfg(feature = "desktop")]
     startup_error_label;
     #[cfg(feature = "desktop")]
+    startup_detail_label;
+    #[cfg(feature = "desktop")]
     startup_code_label;
     #[cfg(feature = "desktop")]
     startup_advice_label;

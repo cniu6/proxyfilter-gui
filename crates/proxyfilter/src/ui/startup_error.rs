@@ -25,6 +25,7 @@ use std::path::PathBuf;
 /// or anyhow chains into user-facing notices.
 pub(crate) struct StartupFailure {
     pub problem: Problem,
+    pub detail: Option<String>,
     pub data_dir: PathBuf,
 }
 
@@ -217,14 +218,26 @@ fn bilingual(f: fn() -> &'static str) -> String {
 
 /// Safe clipboard summary: version, event code and typed bilingual reason only.
 /// Never includes filesystem paths, user config content or raw anyhow chains.
+#[cfg(test)]
 pub(crate) fn safe_diagnostic_summary(problem: Problem) -> String {
-    format!(
+    safe_diagnostic_summary_with_detail(problem, None)
+}
+
+pub(crate) fn safe_diagnostic_summary_with_detail(
+    problem: Problem,
+    detail: Option<&str>,
+) -> String {
+    let base = format!(
         "ProxyFilterGUI v{} | {} | {} | {}",
         env!("CARGO_PKG_VERSION"),
         problem.code(),
         problem.display_in(Locale::Zh),
         problem.display_in(Locale::En),
-    )
+    );
+    match detail.filter(|d| !d.trim().is_empty()) {
+        Some(d) => format!("{base} | {d}"),
+        None => base,
+    }
 }
 
 impl Render for StartupErrorView {
@@ -349,7 +362,34 @@ impl Render for StartupErrorView {
                             .text_size(tokens::BODY)
                             .text_color(theme.muted_foreground)
                             .child(en_reason),
-                    ),
+                    )
+                    .when_some(self.failure.detail.clone(), |col, detail| {
+                        col.child(
+                            v_flex()
+                                .w_full()
+                                .mt_1()
+                                .px_2p5()
+                                .py_2()
+                                .rounded(px(6.))
+                                .bg(theme.background.opacity(0.65))
+                                .border_1()
+                                .border_color(theme.danger.opacity(0.24))
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(tokens::CAPTION)
+                                        .font_medium()
+                                        .text_color(theme.danger)
+                                        .child(bilingual(tr::startup_detail_label)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(tokens::CAPTION)
+                                        .text_color(theme.foreground)
+                                        .child(detail),
+                                ),
+                        )
+                    }),
             );
 
         let advice_box = v_flex()
@@ -476,7 +516,10 @@ impl Render for StartupErrorView {
                             .icon(AssetIcon::Copy)
                             .text_label(bilingual(tr::startup_copy_diag))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let text = safe_diagnostic_summary(this.failure.problem);
+                                let text = safe_diagnostic_summary_with_detail(
+                                    this.failure.problem,
+                                    this.failure.detail.as_deref(),
+                                );
                                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                                 this.feedback = Some(Feedback::Copied);
                                 cx.notify();

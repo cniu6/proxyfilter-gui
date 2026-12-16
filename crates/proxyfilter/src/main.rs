@@ -97,9 +97,14 @@ fn run() -> Result<()> {
                     core.shutdown()?;
                 }
                 Err(error) => {
+                    let detail = error
+                        .chain()
+                        .find_map(|e| e.downcast_ref::<proxyfilter_core::issue::ConfigDiagnostic>())
+                        .map(|d| d.0.clone());
                     desktop(
                         Err(ui::startup_error::StartupFailure {
                             problem: Problem::from_error(&error),
+                            detail,
                             data_dir,
                         }),
                         false,
@@ -147,9 +152,14 @@ fn run() -> Result<()> {
             core.shutdown()?;
         }
         Err(error) => {
+            let detail = error
+                .chain()
+                .find_map(|e| e.downcast_ref::<proxyfilter_core::issue::ConfigDiagnostic>())
+                .map(|d| d.0.clone());
             desktop(
                 Err(ui::startup_error::StartupFailure {
                     problem: Problem::from_error(&error),
+                    detail,
                     data_dir: boot_data_dir,
                 }),
                 false,
