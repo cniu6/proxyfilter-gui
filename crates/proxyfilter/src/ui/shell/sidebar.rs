@@ -86,25 +86,27 @@ impl ProxyFilterApp {
                 nav_bounds.borrow_mut().origin_y = bounds.top();
             })
             .child(
-                // Brand header, CC Switch style: a confident logo mark with a
-                // bold wordmark introduce the app above the navigation.
+                // Brand header, Clash Verge proportions: a large logo tile
+                // beside a big bold wordmark own the top of the sidebar.
                 h_flex()
                     .w_full()
                     .flex_shrink_0()
-                    .px_2p5()
+                    .px_2()
                     .pb_1()
-                    .gap_2p5()
+                    .gap_2()
                     .items_center()
                     .child(
                         img(assets::LOGO_PNG_PATH)
-                            .size(px(24.))
-                            .rounded(px(6.))
+                            .size(px(if self.compact { 22. } else { 30. }))
+                            .rounded(px(7.))
                             .object_fit(ObjectFit::Contain)
                             .flex_shrink_0(),
                     )
                     .child(
+                        // The wordmark never truncates: compact width shrinks
+                        // the logo and type a step instead of clipping it.
                         div()
-                            .text_size(px(14.))
+                            .text_size(px(if self.compact { 13. } else { 16. }))
                             .font_semibold()
                             .text_color(theme.foreground)
                             .truncate()
@@ -224,21 +226,33 @@ impl ProxyFilterApp {
             .collect();
         let total = format_bytes(snap.total_up_bytes + snap.total_down_bytes);
 
-        let metric = |icon: IconName, color: Hsla, value: String| {
-            // Clash-style centered rows, one per line: values of any length
-            // can never crowd a neighbour out or overflow the sidebar width.
+        let metric = |icon: IconName, color: Hsla, formatted: String| {
+            // Clash-style readout: icon on the left, value centered, unit on
+            // the right — one row per metric so any length stays in width.
+            let (value, unit) = match formatted.rsplit_once(' ') {
+                Some((v, u)) => (v.to_owned(), u.to_owned()),
+                None => (formatted.clone(), String::new()),
+            };
             h_flex()
                 .w_full()
                 .items_center()
-                .justify_center()
                 .gap_1()
                 .child(Icon::new(icon).with_size(px(11.)).text_color(color))
                 .child(
+                    h_flex().flex_1().justify_center().child(
+                        div()
+                            .text_size(tokens::CAPTION)
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .child(value),
+                    ),
+                )
+                .child(
                     div()
                         .text_size(tokens::CAPTION)
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .child(value),
+                        .text_color(theme.muted_foreground)
+                        .w(px(30.))
+                        .child(unit),
                 )
         };
 
