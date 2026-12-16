@@ -1,0 +1,87 @@
+// ProxyFilter's transparent proxy: every outbound TCP and UDP flow of other
+// apps goes to the ProxyFilter app's loopback bridge, tagged with the app that
+// opened it. Flows of the ProxyFilter app itself, and loopback traffic, are
+// left to the system so nothing loops.
+
+import Foundation
+import NetworkExtension
+import Security
+import os.log
+
+private let log = OSLog(subsystem: "proxyfilter.ne", category: "provider")
+
+/// Registered under this plain name in Info.plist's NEProviderClasses.
+@objc(TransparentProxyProvider)
+final class TransparentProxyProvider: NETransparentProxyProvider {
+    private var bridge: BridgeConfig?
+
+    override func startProxy(options: [String: Any]?, completionHandler: @escaping (Error?) -> Void) {
+        guard let config = BridgeConfig(options: options) else {
+            os_log("missing bridge options", log: log, type: .error)
+            return completionHandler(NSError(domain: "proxyfilter.ne", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "ProxyFilter 没有给出桥接端口和口令",
+            ]))
+        }
+        bridge = config
+        let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+        settings.includedNetworkRules = [
+            NENetworkRule(remoteNetwork: nil, remotePrefix: 0, localNetwork: nil, localPrefix: 0,
+                          protocol: .TCP, direction: .outbound),
+            NENetworkRule(remoteNetwork: nil, remotePrefix: 0, localNetwork: nil, localPrefix: 0,
+                          protocol: .UDP, direction: .outbound),
+        ]
+        settings.excludedNetworkRules = [
+            NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "127.0.0.0", port: "0"),
+                          prefix: 8, protocol: .any),
+            NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "::1", port: "0"),
+                          prefix: 128, protocol: .any),
+        ]
+        setTunnelNetworkSettings(settings) { error in completionHandler(error) }
+    }
+
+    override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        bridge = nil
+        completionHandler()
+    }
+
+    override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
+        guard let bridge, let app = identity(of: flow) else { return false }
+        // The ProxyFilter app's own upstream connections go straight out.
+        if app.pid == bridge.ownerPid { return false }
+        if let tcp = flow as? NEAppProxyTCPFlow {
+            TCPRelay(flow: tcp, bridge: bridge, app: app).start()
+            return true
+        }
+        if let udp = flow as? NEAppProxyUDPFlow {
+            UDPRelay(flow: udp, bridge: bridge, app: app).start()
+            return true
+        }
+        return false
+    }
+
+    /// PID and executable path from the flow's audit token.
+    private func identity(of flow: NEAppProxyFlow) -> AppIdentity? {
+        guard let token = flow.metaData.sourceAppAuditToken,
+              token.count == MemoryLayout<audit_token_t>.size else { return nil }
+        let words = token.withUnsafeBytes { Array($0.bindMemory(to: UInt32.self)) }
+        let pid = words[5]
+        var code: SecCode?
+        let attrs = [kSecGuestAttributeAudit: token] as CFDictionary
+        var path = ""
+        if SecCodeCopyGuestWithAttributes(nil, attrs, [], &code) == errSecSuccess, let code {
+            var staticCode: SecStaticCode?
+            var url: CFURL?
+            if SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+               SecCodeCopyPath(staticCode, [], &url) == errSecSuccess, let url {
+                path = executablePath(of: url as URL)
+            }
+        }
+        return AppIdentity(pid: pid, path: path)
+    }
+
+    /// For a bundle, the main executable inside it; otherwise the file itself.
+    private func executablePath(of url: URL) -> String {
+        if let bundle = Bundle(url: url), let exe = bundle.executableURL { return exe.path }
+        return url.path
+    }
+}

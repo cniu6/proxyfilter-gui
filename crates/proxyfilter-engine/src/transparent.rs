@@ -1,0 +1,271 @@
+//! Shared data plane for redirect engines (nftables, eBPF, pf, Network
+//! Extension, WFP connect redirect).
+//!
+//! The operating system hands these engines an accepted socket or datagram
+//! together with the destination the app originally asked for. From there the
+//! policy is identical to the TUN stack: find the owning app, evaluate the
+//! rules once, then block, relay directly or relay through the chosen node.
+//! A failure on a proxied or blocked route never falls back to direct.
+
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_sock;
+pub(crate) mod runner;
+pub(crate) mod serve;
+// Windows redirects TCP only, so the UDP return path is unused there.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) mod udp;
+
+use crate::process::RunningProcessInfo;
+use crate::tun::device::OutboundGuard;
+use crate::tun::stack::{build_record_for, evaluate_flow};
+use crate::tun::upstream::{self, UpstreamTarget};
+use crate::EngineContext;
+use proxyfilter_core::telemetry::FlowGuard;
+use proxyfilter_core::{
+    EngineMode, FakeIpPool, MemLogCategory, MemLogLevel, RuleAction, TransportProtocol,
+};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+/// Most redirected TCP connections relayed at once per engine.
+pub(crate) const MAX_TCP_FLOWS: usize = 4096;
+
+/// One connection or datagram flow the OS redirected to us.
+#[derive(Debug, Clone)]
+pub(crate) struct Intercepted {
+    /// The app's own socket address.
+    pub src: SocketAddr,
+    /// The destination the app asked for before the redirect.
+    pub dst: SocketAddr,
+    /// The owner when the hook already knows it (eBPF, Network Extension, WFP).
+    /// `None` means look it up from the system socket table.
+    pub owner: Option<RunningProcessInfo>,
+    /// Where the OS delivered the flow to us, when replies must leave from there.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub local: Option<SocketAddr>,
+}
+
+/// The engine-specific parts of a redirect data plane.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Relay {
+    pub mode: EngineMode,
+    /// Name shown for flows whose app cannot be identified.
+    pub unknown_name: &'static str,
+    /// Keeps our own upstream sockets out of the redirect.
+    pub guard: OutboundGuard,
+}
+
+/// Rule decision for one intercepted flow, plus its accounting guard.
+pub(crate) struct Decision {
+    pub target: UpstreamTarget,
+    pub label: String,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub source: proxyfilter_core::RuleSource,
+}
+
+impl Relay {
+    /// Identify the app, evaluate the rules and open the accounting record.
+    /// Returns `None` after recording a block.
+    pub(crate) fn decide(
+        &self,
+        ctx: &Arc<EngineContext>,
+        flow: &Intercepted,
+        protocol: TransportProtocol,
+    ) -> Option<Decision> {
+        let owner = flow.owner.clone().or_else(|| match protocol {
+            TransportProtocol::Udp => crate::process::lookup_udp_owner(flow.src, flow.dst),
+            _ => crate::process::lookup_tcp_owner(flow.src, flow.dst),
+        });
+        let (pid, name, path) = owner.map(|p| (p.pid, p.name, p.path)).unwrap_or_default();
+        let dns = ctx.dns_cfg.load_full();
+        let snapshot = ctx.rules.snapshot();
+        let outcome = evaluate_flow(&dns, &snapshot, &name, &path, flow.dst, protocol);
+        let node = match &outcome.action {
+            RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
+            _ => None,
+        };
+        let nic = match &outcome.action {
+            RuleAction::DirectNic(id) => Some(id.clone()),
+            _ => outcome
+                .via_nic
+                .clone()
+                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+        };
+        let record = build_record_for(
+            self.mode,
+            self.unknown_name,
+            pid,
+            &name,
+            &path,
+            protocol,
+            flow.src,
+            flow.dst,
+            &outcome,
+            nic.as_deref(),
+        );
+        let protection = ctx.protection.load_full();
+        let guard: FlowGuard = ctx.telemetry.begin_flow(
+            record,
+            outcome.eval_ns,
+            &outcome.action,
+            protection.handle_direct_connections,
+        );
+        let label = if name.is_empty() {
+            self.unknown_name.to_owned()
+        } else {
+            name
+        };
+        let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
+        let not_unicast =
+            dns.bypass_lan_multicast && FakeIpPool::is_multicast_or_link_local(flow.dst.ip());
+        if missing_proxy
+            || not_unicast
+            || matches!(
+                outcome.action,
+                RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+            )
+        {
+            guard.block();
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Bypass,
+                &label,
+                format!(
+                    "{} {protocol:?} blocked -> {} [{}]",
+                    self.mode.short_name(),
+                    flow.dst,
+                    outcome.rule_name
+                ),
+            );
+            return None;
+        }
+        let source = outcome.rule_source;
+        Some(Decision {
+            source,
+            target: UpstreamTarget {
+                ctx: Arc::clone(ctx),
+                dst: flow.dst,
+                action: outcome.action,
+                node,
+                nic,
+                guard: self.guard,
+                flow: guard,
+            },
+            label,
+        })
+    }
+
+    /// Decide and relay one redirected TCP connection until either side closes.
+    pub(crate) async fn tcp(&self, ctx: Arc<EngineContext>, client: TcpStream, flow: Intercepted) {
+        let Some(decision) = self.decide(&ctx, &flow, TransportProtocol::Tcp) else {
+            reset(&client);
+            return;
+        };
+        let req = decision.target;
+        let start = Instant::now();
+        let upstream = match upstream::connect_tcp(&req, req.dst).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                req.flow.fail();
+                ctx.telemetry.mem_logs().push(
+                    MemLogLevel::Error,
+                    MemLogCategory::Error,
+                    &decision.label,
+                    format!(
+                        "{} TCP dial failed -> {}: {err}",
+                        self.mode.short_name(),
+                        req.dst
+                    ),
+                );
+                reset(&client);
+                return;
+            }
+        };
+        req.flow
+            .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
+        let (client_in, client_out) = tokio::io::split(client);
+        let (up_in, up_out) = tokio::io::split(upstream);
+        let result = tokio::try_join!(
+            pump(client_in, up_out, &req.flow, true),
+            pump(up_in, client_out, &req.flow, false),
+        );
+        match result {
+            Ok(_) => req.flow.close(),
+            Err(_) => req.flow.fail(),
+        }
+    }
+}
+
+/// Make the coming close a reset, so the app fails fast as on a firewall reject.
+/// A zero linger never blocks the dropping thread.
+#[allow(deprecated)]
+pub(crate) fn reset(stream: &TcpStream) {
+    let _ = stream.set_linger(Some(std::time::Duration::ZERO));
+}
+
+/// Copy one direction, accounting each written chunk, then half-close.
+pub(crate) async fn pump(
+    mut input: impl AsyncRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    flow: &FlowGuard,
+    upload: bool,
+) -> std::io::Result<()> {
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        let n = input.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n]).await?;
+        if upload {
+            flow.add_bytes(n as u64, 0);
+        } else {
+            flow.add_bytes(0, n as u64);
+        }
+    }
+    output.shutdown().await
+}
+
+/// Count of live relays, released when the guard drops.
+pub(crate) struct Slots(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Slots {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicUsize::new(0)))
+    }
+
+    /// Take one slot unless `limit` are already in use.
+    pub(crate) fn try_take(&self, limit: usize) -> Option<SlotGuard> {
+        use std::sync::atomic::Ordering;
+        let mut current = self.0.load(Ordering::Relaxed);
+        loop {
+            if current >= limit {
+                return None;
+            }
+            match self.0.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(SlotGuard(Arc::clone(&self.0))),
+                Err(seen) => current = seen,
+            }
+        }
+    }
+}
+
+/// One occupied relay slot.
+pub(crate) struct SlotGuard(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

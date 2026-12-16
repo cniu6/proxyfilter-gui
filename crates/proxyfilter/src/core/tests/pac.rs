@@ -61,7 +61,7 @@ fn opt_in_and_revoke_pac_on_same_socket_without_downtime_or_sticky_permission() 
     assert_eq!(active.mode(), EngineMode::SystemProxyPac);
     assert_eq!(core.config_revision(), revision + 1);
     assert!(request(addr).contains(&format!("SOCKS5 {addr}")));
-    assert!(core.switch_engine(EngineMode::WfpCalloutRedirect).is_err());
+    assert!(core.switch_engine(EngineMode::WinsockHook).is_err());
     assert_eq!(active.mode(), EngineMode::SystemProxyPac);
     core.switch_engine(EngineMode::MixedInbound).unwrap();
     assert!(Arc::ptr_eq(&active, &core.lifecycle.active_engine.read()));

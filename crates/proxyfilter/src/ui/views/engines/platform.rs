@@ -1,9 +1,9 @@
-//! Which modes this operating system offers, in the order the page lists them,
-//! and the alternatives that are planned but not built yet.
+//! Which modes this operating system offers, in the order the page lists them.
 //!
 //! The page shows only modes that can work on the running system. TUN comes
-//! first because it covers every app without opening a port; the local port and
-//! PAC are opt-in extras for a single app that has its own proxy setting.
+//! first because it covers every app without opening a port. Next come the
+//! per-app redirects that need no injection and no virtual adapter; the local
+//! port and PAC are opt-in extras for a single app that has its own proxy setting.
 use crate::i18n::engines as tr;
 use proxyfilter_core::{EngineMode, DEFAULT_ENGINE};
 
@@ -38,29 +38,35 @@ impl HostOs {
     }
 }
 
-/// Whether the page offers `mode` as an active switchable engine on `os`.
-/// Unimplemented stubs (`WfpCalloutRedirect`, `WinsockHook`) are listed under
-/// `planned()` in the architecture guide below instead of rendering dead switches.
+/// Whether the page offers `mode` as a switchable engine on `os`. Each system
+/// lists its own per-app redirects; the reserved hook never shows a dead switch.
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
         EngineMode::MixedInbound | EngineMode::SystemProxyPac => true,
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
-        EngineMode::WinDivert | EngineMode::WfpFirewall => os == HostOs::Windows,
-        EngineMode::WfpCalloutRedirect | EngineMode::WinsockHook => false,
+        EngineMode::NftRedirect | EngineMode::EbpfRedirect => os == HostOs::Linux,
+        EngineMode::PfRedirect | EngineMode::NetworkExtension => os == HostOs::MacOs,
+        EngineMode::WinDivert | EngineMode::WfpFirewall | EngineMode::WfpCalloutRedirect => {
+            os == HostOs::Windows
+        }
+        // Reserved on purpose: injecting into other apps is the approach the
+        // redirect engines exist to avoid, so it never shows a dead switch.
+        EngineMode::WinsockHook => false,
     }
 }
 
-/// Recommended first, then the other modes that open no port, then the opt-in
-/// port modes, then ideas that are reserved.
+/// Recommended first, then the per-app redirects and other modes that open no
+/// port, then the opt-in port modes, then ideas that are reserved. Modes that
+/// share a rank never appear on the same system.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
         EngineMode::Tun => 0,
-        EngineMode::WinDivert => 1,
-        EngineMode::WfpFirewall => 2,
-        EngineMode::DirectNic => 3,
-        EngineMode::MixedInbound => 4,
-        EngineMode::SystemProxyPac => 5,
-        EngineMode::WfpCalloutRedirect => 6,
+        EngineMode::WinDivert | EngineMode::NftRedirect | EngineMode::NetworkExtension => 1,
+        EngineMode::WfpCalloutRedirect | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 2,
+        EngineMode::WfpFirewall => 3,
+        EngineMode::DirectNic => 4,
+        EngineMode::MixedInbound => 5,
+        EngineMode::SystemProxyPac => 6,
         EngineMode::WinsockHook => 7,
     }
 }
@@ -78,29 +84,14 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
         EngineMode::WinDivert => tr::divert_use(),
         EngineMode::WfpFirewall => tr::firewall_use(),
         EngineMode::WfpCalloutRedirect => tr::callout_use(),
+        EngineMode::NftRedirect => tr::nft_use(),
+        EngineMode::EbpfRedirect => tr::ebpf_use(),
+        EngineMode::PfRedirect => tr::pf_use(),
+        EngineMode::NetworkExtension => tr::ne_use(),
         EngineMode::DirectNic => tr::nic_use(),
         EngineMode::WinsockHook => tr::hook_use(),
         EngineMode::MixedInbound => tr::mixed_use(),
         EngineMode::SystemProxyPac => tr::pac_use(),
-    }
-}
-
-/// Researched or reserved alternatives for each system that are not active switches.
-pub(super) fn planned(os: HostOs) -> Vec<(&'static str, &'static str)> {
-    match os {
-        HostOs::Windows => vec![
-            (tr::callout_name(), tr::callout_detail()),
-            (tr::hook_name(), tr::hook_detail()),
-        ],
-        HostOs::Linux => vec![
-            (tr::plan_nft_title(), tr::plan_nft_desc()),
-            (tr::plan_ebpf_title(), tr::plan_ebpf_desc()),
-        ],
-        HostOs::MacOs => vec![
-            (tr::plan_ne_title(), tr::plan_ne_desc()),
-            (tr::plan_pf_title(), tr::plan_pf_desc()),
-        ],
-        HostOs::Other => Vec::new(),
     }
 }
 
@@ -109,7 +100,11 @@ mod tests {
     use super::*;
     use crate::i18n::{with_locale, Locale};
 
-    const ALL: [EngineMode; 8] = [
+    const ALL: [EngineMode; 12] = [
+        EngineMode::NetworkExtension,
+        EngineMode::PfRedirect,
+        EngineMode::EbpfRedirect,
+        EngineMode::NftRedirect,
         EngineMode::WfpCalloutRedirect,
         EngineMode::Tun,
         EngineMode::WinDivert,
@@ -134,35 +129,54 @@ mod tests {
             [
                 Tun,
                 WinDivert,
+                WfpCalloutRedirect,
                 WfpFirewall,
                 DirectNic,
                 MixedInbound,
                 SystemProxyPac,
             ]
         );
-        for os in [HostOs::Linux, HostOs::MacOs] {
-            assert_eq!(listed(os), [Tun, DirectNic, MixedInbound, SystemProxyPac]);
-        }
+        assert_eq!(
+            listed(HostOs::Linux),
+            [
+                Tun,
+                NftRedirect,
+                EbpfRedirect,
+                DirectNic,
+                MixedInbound,
+                SystemProxyPac
+            ]
+        );
+        assert_eq!(
+            listed(HostOs::MacOs),
+            [
+                Tun,
+                NetworkExtension,
+                PfRedirect,
+                DirectNic,
+                MixedInbound,
+                SystemProxyPac
+            ]
+        );
         assert_eq!(listed(HostOs::Other), [MixedInbound, SystemProxyPac]);
         assert!(recommended(Tun) && !recommended(MixedInbound));
         // The recommended default never opens a port; the opt-in modes do.
         assert!(!opens_port(Tun) && !opens_port(WinDivert) && !opens_port(WfpFirewall));
+        // The redirects listen on loopback only for the traffic they take over.
+        for mode in [
+            NftRedirect,
+            EbpfRedirect,
+            PfRedirect,
+            NetworkExtension,
+            WfpCalloutRedirect,
+        ] {
+            assert!(!opens_port(mode));
+        }
         assert!(opens_port(MixedInbound) && opens_port(SystemProxyPac));
     }
 
     #[test]
-    fn planned_alternatives_are_explained_in_every_language() {
-        assert!(planned(HostOs::Other).is_empty());
-        for os in [HostOs::Windows, HostOs::Linux, HostOs::MacOs] {
-            for locale in [Locale::En, Locale::Zh] {
-                let rows = with_locale(locale, || planned(os));
-                assert_eq!(rows.len(), 2);
-                assert!(rows.iter().all(|(t, d)| !t.is_empty() && d.len() > 40));
-            }
-            let en = with_locale(Locale::En, || planned(os));
-            let zh = with_locale(Locale::Zh, || planned(os));
-            assert_ne!(en, zh);
-        }
+    fn every_mode_explains_when_to_use_it() {
         for mode in ALL {
             let en = with_locale(Locale::En, || usage(mode));
             assert!(en.is_ascii() && en.len() > 40, "{en}");

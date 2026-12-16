@@ -1,0 +1,67 @@
+;
+; proxyfilter_redirect.inf: ProxyFilter WFP connect-redirect callout driver.
+; A primitive (non-PnP) driver. ProxyFilter itself installs the service with
+; the Service Control Manager; this INF exists for driver signing (attestation
+; or HLK submission) and for manual installation:
+;   pnputil /add-driver proxyfilter_redirect.inf /install
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = WFPCALLOUTS
+ClassGuid   = {57465043-616C-6C6F-7574-5F636C617373}
+Provider    = %ProviderName%
+CatalogFile = proxyfilter_redirect.cat
+DriverVer   = 12/16/2026,0.1.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+proxyfilter_redirect.sys = 1,,
+
+[DefaultInstall.NTamd64]
+CopyFiles = Driver.Copy
+
+[DefaultInstall.NTamd64.Services]
+AddService = %ServiceName%,,Driver.Service
+
+[DefaultUninstall.NTamd64]
+LegacyUninstall = 1
+
+[DefaultUninstall.NTamd64.Services]
+DelService = %ServiceName%,0x200
+
+[DefaultInstall.NTarm64]
+CopyFiles = Driver.Copy
+
+[DefaultInstall.NTarm64.Services]
+AddService = %ServiceName%,,Driver.Service
+
+[DefaultUninstall.NTarm64]
+LegacyUninstall = 1
+
+[DefaultUninstall.NTarm64.Services]
+DelService = %ServiceName%,0x200
+
+[Driver.Copy]
+proxyfilter_redirect.sys,,,0x00004000
+
+[Driver.Service]
+DisplayName   = %ServiceDisplay%
+Description   = %ServiceDescription%
+ServiceBinary = %13%\proxyfilter_redirect.sys
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+
+[Strings]
+ProviderName       = "ProxyFilter"
+DiskName           = "ProxyFilter Redirect Driver Disk"
+ServiceName        = "ProxyFilterRedirect"
+ServiceDisplay     = "ProxyFilter Connect Redirect"
+ServiceDescription = "Sends app TCP connections to ProxyFilter by its rules, without injecting into apps."

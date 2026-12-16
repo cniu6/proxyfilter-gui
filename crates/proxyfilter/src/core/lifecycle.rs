@@ -3,7 +3,7 @@
 use super::{notices, CommandState, Lifecycle, Session, UnifiedCore};
 use crate::problem::Problem;
 use anyhow::{ensure, Context, Result};
-use proxyfilter_core::{AppConfig, EngineMode, ImplementationStage};
+use proxyfilter_core::{AppConfig, EngineMode};
 use proxyfilter_engine::{EngineContext, EngineStatus, TrafficEngine};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -307,10 +307,7 @@ fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
         // Use the same address validation as the PAC responder and clipboard action.
         proxyfilter_core::pac::local_pac(&cfg.mixed_listen_addr).context(notices::PAC_INVALID)?;
     }
-    ensure!(
-        engine.stage() == ImplementationStage::Real,
-        notices::UNSUPPORTED
-    );
+    ensure!(engine.stage().runnable(), notices::UNSUPPORTED);
     Ok(())
 }
 

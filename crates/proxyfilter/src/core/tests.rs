@@ -57,7 +57,7 @@ fn rejects_bad_profile_stub_and_bind_without_replacing_engine_or_file() {
     let revision = core.config_revision();
     // A stub on every platform; TUN would really start (and change routes) when
     // the tests run as root on Linux.
-    assert!(core.switch_engine(EngineMode::WfpCalloutRedirect).is_err());
+    assert!(core.switch_engine(EngineMode::WinsockHook).is_err());
     for listen in [
         "0.0.0.0:8080".to_owned(),
         occupied.local_addr().unwrap().to_string(),

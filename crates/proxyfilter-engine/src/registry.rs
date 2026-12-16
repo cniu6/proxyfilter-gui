@@ -1,3 +1,4 @@
+use crate::redirect::{specs, RedirectEngine};
 use crate::{
     direct_nic, hook, mixed, tun, wfp, windivert_engine, EngineCapabilities, TrafficEngine,
 };
@@ -44,7 +45,7 @@ impl EngineRegistry {
         }
     }
 
-    /// Registers all 8 built-in routing/interception engines in canonical display order.
+    /// Registers all 12 built-in routing/interception engines in canonical display order.
     pub fn with_defaults() -> Self {
         let mut reg = Self::empty();
         reg.register(EngineMode::MixedInbound, || {
@@ -57,8 +58,20 @@ impl EngineRegistry {
             Arc::new(windivert_engine::WinDivertEngine::new())
         });
         reg.register(EngineMode::Tun, || Arc::new(tun::TunEngine::new()));
+        reg.register(EngineMode::NftRedirect, || {
+            Arc::new(RedirectEngine::new(&specs::NFT))
+        });
+        reg.register(EngineMode::EbpfRedirect, || {
+            Arc::new(RedirectEngine::new(&specs::EBPF))
+        });
+        reg.register(EngineMode::PfRedirect, || {
+            Arc::new(RedirectEngine::new(&specs::PF))
+        });
+        reg.register(EngineMode::NetworkExtension, || {
+            Arc::new(RedirectEngine::new(&specs::NE))
+        });
         reg.register(EngineMode::WfpCalloutRedirect, || {
-            Arc::new(wfp::WfpCalloutRedirectEngine::new())
+            Arc::new(RedirectEngine::new(&specs::WFP))
         });
         reg.register(EngineMode::WfpFirewall, || {
             Arc::new(wfp::WfpFirewallEngine::new())

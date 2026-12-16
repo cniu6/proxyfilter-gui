@@ -1,11 +1,12 @@
-//! L7: Zero-driver Windows Filtering Platform (WFP) native firewall engine, and
-//! L6: Honest `PreRegisteredStub` for kernel WFP Callout redirection.
+//! L7: Zero-driver Windows Filtering Platform (WFP) native firewall engine.
+//! The kernel callout redirect lives in `redirect::wfp_redirect`.
 
 pub mod compiler;
 #[cfg(windows)]
 mod windows_wfp;
 
-use crate::os_compat::{assess_engine, probe_host};
+#[cfg(windows)]
+use crate::os_compat::probe_host;
 use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
 #[cfg(not(windows))]
 use anyhow::bail;
@@ -261,84 +262,5 @@ impl TrafficEngine for WfpFirewallEngine {
         {
             Ok(())
         }
-    }
-}
-
-/// L6: Honest `PreRegisteredStub` for EV/WHQL-signed kernel WFP Callout redirection.
-///
-/// Never loads unsigned `.sys` kernel drivers or simulates redirection.
-pub struct WfpCalloutRedirectEngine {
-    status: Mutex<EngineStatus>,
-}
-
-impl Default for WfpCalloutRedirectEngine {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl WfpCalloutRedirectEngine {
-    pub fn new() -> Self {
-        Self {
-            status: Mutex::new(EngineStatus::Stopped),
-        }
-    }
-
-    fn diagnostic_error(&self) -> anyhow::Error {
-        let env = probe_host(None);
-        let readiness = assess_engine(EngineMode::WfpCalloutRedirect, &env);
-        std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            format!(
-                "WFP Callout 内核重定向需要经过 EV 证书签名与微软 WHQL/HLK 认证的 .sys 驱动 ({} · {})。{}。请优先使用 L5 TUN 虚拟网卡、L7 WFP 无驱动防火墙或 L8 WinDivert。",
-                env.os_version, env.arch, readiness.reason
-            ),
-        )
-        .into()
-    }
-}
-
-impl TrafficEngine for WfpCalloutRedirectEngine {
-    fn mode(&self) -> EngineMode {
-        EngineMode::WfpCalloutRedirect
-    }
-
-    fn name(&self) -> &'static str {
-        "Windows WFP Callout 内核重定向（需 EV/WHQL 签名驱动）"
-    }
-
-    fn stage(&self) -> ImplementationStage {
-        ImplementationStage::PreRegisteredStub
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            tcp: false,
-            udp: false,
-            process_attribution: false,
-            anti_cheat_safe: false,
-            zero_drop_on_exit: false,
-            requires_admin: true,
-            requires_driver: true,
-            notes: "内核态 ALE_CONNECT_REDIRECT Callout 需要独立 C/WDK .sys 驱动并通过微软 Partner Center Attestation/WHQL 签名（Windows 10/11 Secure Boot + HVCI 硬性要求）。本版本保持诚实预留，透明分流请使用 L5 TUN 或 L8 WinDivert，内核阻断请使用 L7 WFP 无驱动防火墙。".to_owned(),
-        }
-    }
-
-    fn status(&self) -> EngineStatus {
-        *self.status.lock()
-    }
-
-    fn prepare(&self, _ctx: Arc<EngineContext>) -> Result<()> {
-        Err(self.diagnostic_error())
-    }
-
-    fn start(&self, _ctx: Arc<EngineContext>) -> Result<()> {
-        *self.status.lock() = EngineStatus::StubReady;
-        Err(self.diagnostic_error())
-    }
-
-    fn stop(&self) -> Result<()> {
-        *self.status.lock() = EngineStatus::Stopped;
-        Ok(())
     }
 }

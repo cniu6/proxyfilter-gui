@@ -5,7 +5,6 @@ use crate::problem::Problem;
 use crate::ui::{fields::Field, Confirm, NavTab, ProxyFilterApp};
 use anyhow::{ensure, Context as _};
 use gpui_kit::*;
-use proxyfilter_core::ImplementationStage;
 
 pub(super) enum Event {
     Select(Action),
@@ -151,7 +150,7 @@ fn run(
     ensure!(
         app.descriptors
             .iter()
-            .any(|d| d.mode == mode && d.stage == ImplementationStage::Real),
+            .any(|d| d.mode == mode && d.stage.runnable()),
         Problem::new(tr::unavailable, "PF4006")
     );
     submit(app, view, action, window, cx)

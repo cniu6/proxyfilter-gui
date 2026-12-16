@@ -1,6 +1,5 @@
 //! The guide under the mode list: the modes this system offers, best first,
-//! with what each needs, then the no-injection alternatives researched for
-//! this system that are not built yet.
+//! with what each needs.
 use super::{descriptor, platform};
 use crate::i18n::engines as tr;
 use crate::ui::components::hint;
@@ -43,7 +42,6 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     struct LayerTier {
         code: String,
         title: &'static str,
-        desc: Option<&'static str>,
         tone: Hsla,
         badges: Vec<(&'static str, Hsla)>,
     }
@@ -55,11 +53,12 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
         .filter(|desc| platform::offered(desc.mode, os))
         .collect();
     offered.sort_by_key(|desc| platform::display_rank(desc.mode));
-    let mut tiers: Vec<LayerTier> = offered
+    let tiers: Vec<LayerTier> = offered
         .into_iter()
         .enumerate()
         .map(|(i, desc)| {
-            let real = desc.stage == ImplementationStage::Real;
+            let real = desc.stage.runnable();
+            let trial = desc.stage == ImplementationStage::Experimental;
             let mut badges = Vec::new();
             if real && platform::recommended(desc.mode) {
                 badges.push((tr::recommended_badge(), theme.success));
@@ -69,6 +68,9 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
             } else {
                 (tr::no_port_badge(), theme.info)
             });
+            if trial {
+                badges.push((tr::matrix_badge_experimental(), theme.info));
+            }
             if !real {
                 badges.push((tr::matrix_badge_reserved(), theme.muted_foreground));
             } else if desc.capabilities.requires_admin {
@@ -92,26 +94,11 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
                     "—".into()
                 },
                 title: descriptor::title(desc.mode),
-                desc: None,
                 tone,
                 badges,
             }
         })
         .collect();
-    // Researched alternatives that need no injection, not built yet.
-    let planned = platform::planned(os);
-    let planned_from = tiers.len();
-    tiers.extend(planned.into_iter().map(|(title, desc)| LayerTier {
-        code: "+".into(),
-        title,
-        desc: Some(desc),
-        tone: theme.muted_foreground,
-        badges: vec![
-            (tr::planned_badge(), theme.muted_foreground),
-            (tr::no_port_badge(), theme.info),
-        ],
-    }));
-
     let header = h_flex()
         .items_center()
         .justify_between()
@@ -164,22 +151,10 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
         let LayerTier {
             code: tier_code,
             title,
-            desc,
             tone,
             badges,
         } = tier;
         let is_last = idx + 1 == total;
-        if idx == planned_from {
-            stack = stack.child(
-                div()
-                    .pl(px(62.))
-                    .pb_1()
-                    .text_size(CAPTION)
-                    .font_semibold()
-                    .text_color(theme.muted_foreground)
-                    .child(tr::matrix_planned(os.name())),
-            );
-        }
         let node_col = v_flex()
             .w(px(52.))
             .flex_shrink_0()
@@ -209,45 +184,39 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
                     )
             });
 
-        let detail_box =
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .rounded(tokens::ROW_RADIUS)
-                .bg(step_bg)
-                .border_1()
-                .border_color(tone.opacity(0.28))
-                .overflow_hidden()
-                .mb(if is_last { px(0.) } else { px(8.) })
-                .child(div().w(px(3.)).flex_shrink_0().bg(tone))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .px_3()
-                        .py_2()
-                        .gap_1()
+        let detail_box = h_flex()
+            .flex_1()
+            .min_w_0()
+            .rounded(tokens::ROW_RADIUS)
+            .bg(step_bg)
+            .border_1()
+            .border_color(tone.opacity(0.28))
+            .overflow_hidden()
+            .mb(if is_last { px(0.) } else { px(8.) })
+            .child(div().w(px(3.)).flex_shrink_0().bg(tone))
+            .child(
+                v_flex().flex_1().min_w_0().px_3().py_2().gap_1().child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_size(CAPTION)
+                                .font_semibold()
+                                .text_color(theme.foreground)
+                                .child(title),
+                        )
                         .child(
                             h_flex()
                                 .items_center()
-                                .justify_between()
+                                .gap_1()
                                 .flex_wrap()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .text_size(CAPTION)
-                                        .font_semibold()
-                                        .text_color(theme.foreground)
-                                        .child(title),
-                                )
-                                .child(
-                                    h_flex().items_center().gap_1().flex_wrap().children(
-                                        badges.into_iter().map(|(lbl, c)| mini_tag(lbl, c)),
-                                    ),
-                                ),
-                        )
-                        .when_some(desc, |col, desc| col.child(hint(desc, cx))),
-                );
+                                .children(badges.into_iter().map(|(lbl, c)| mini_tag(lbl, c))),
+                        ),
+                ),
+            );
 
         stack = stack.child(
             h_flex()
