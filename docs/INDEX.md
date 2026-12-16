@@ -12,7 +12,7 @@
 | 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
-| 已验基线、如何复测、手动打包并下载 Windows 制品 | [构建与验收](TESTING.md) |
+| 已验基线、如何复测、手动打包并下载 Windows 制品、PR 检查与分支保护 | [构建与验收](TESTING.md) |
 | 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
 | 磨砂材质、三态主题、玻璃标题栏、动效与控件体系 | [外观与主题](APPEARANCE_AND_THEME.md) |
 | 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](STYLE_STUDY_AND_REMAINING_WORK.md) |
