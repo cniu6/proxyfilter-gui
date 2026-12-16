@@ -40,11 +40,20 @@ impl Page {
     }
 
     pub(super) fn summary(&self, filter: RuleFilter, original: Option<&str>) -> String {
+        self.summary_with_total(filter, original, self.count)
+    }
+
+    pub(super) fn summary_with_total(
+        &self,
+        filter: RuleFilter,
+        original: Option<&str>,
+        total: usize,
+    ) -> String {
         let label = FILTERS
             .iter()
             .find(|(item, _)| *item == filter)
             .map_or(tr::all(), |(_, title)| title());
-        let mut text = tr::filter_summary(label, self.count);
+        let mut text = tr::filter_summary(label, total);
         if original.is_some_and(|id| !self.rules.iter().any(|r| r.id == id)) {
             text.push('\n');
             text.push_str(tr::original_not_in_filter());

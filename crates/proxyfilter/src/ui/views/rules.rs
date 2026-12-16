@@ -29,7 +29,9 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{evaluation_order, TransportProtocol};
+use proxyfilter_core::{
+    evaluation_order_with_default, OrderEntry, TransportProtocol, DEFAULT_RULE_ID,
+};
 
 pub(super) type FilterLabel = fn() -> &'static str;
 
@@ -108,9 +110,12 @@ impl ProxyFilterApp {
         self.rule_screen.selected = Some(id.to_owned());
         let position = {
             let cfg = self.core.config.read();
-            evaluation_order(&cfg.rules)
+            evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority)
                 .iter()
-                .position(|&i| cfg.rules[i].id == id)
+                .position(|entry| match entry {
+                    OrderEntry::Default => id == DEFAULT_RULE_ID,
+                    OrderEntry::Rule(i) => cfg.rules[*i].id == id,
+                })
         };
         if let Some(position) = position {
             self.rule_screen
@@ -119,7 +124,8 @@ impl ProxyFilterApp {
         }
     }
 
-    /// Move a rule inside the evaluation order, then normalize priorities.
+    /// Move a rule (including the built-in Default rule) inside the unified
+    /// evaluation order, then normalize priorities.
     pub(in crate::ui) fn reorder_rule(
         &mut self,
         id: &str,
@@ -133,10 +139,16 @@ impl ProxyFilterApp {
             tr::reorder_message(),
             window,
             cx,
-            move |cfg| proxyfilter_core::move_rule(&mut cfg.rules, &rule_id, how).map(|_| ()),
+            move |cfg| {
+                proxyfilter_core::move_entry(
+                    &mut cfg.rules,
+                    &mut cfg.default_rule_priority,
+                    &rule_id,
+                    how,
+                )
+                .map(|_| ())
+            },
             move |app, ok, _, _| {
-                // Reorder only runs on the unfiltered order, so the moved rule's
-                // evaluation index is its row in the table.
                 if ok {
                     app.reveal_saved_rule(&target_id);
                 }
@@ -145,7 +157,8 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    /// Drag-and-drop move a rule directly onto another rule's priority slot.
+    /// Drag-and-drop move any rule (including Default) directly onto another
+    /// rule's priority slot.
     pub(in crate::ui) fn reorder_rule_to(
         &mut self,
         from_id: &str,
@@ -164,7 +177,13 @@ impl ProxyFilterApp {
             window,
             cx,
             move |cfg| {
-                proxyfilter_core::move_rule_to(&mut cfg.rules, &source_id, &target_id).map(|_| ())
+                proxyfilter_core::move_entry_to(
+                    &mut cfg.rules,
+                    &mut cfg.default_rule_priority,
+                    &source_id,
+                    &target_id,
+                )
+                .map(|_| ())
             },
             move |app, ok, _, _| {
                 if ok {
@@ -190,7 +209,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         };
     }
     let all = list::visible(app, cx);
-    let total_rules = app.core.config.read().rules.len();
     let mut view = v_flex()
         .flex_1()
         .min_h_0()
@@ -214,7 +232,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         table.flex_none().h(px(420.))
     };
     view = view.child(table);
-    if total_rules > 0 && all.is_empty() {
+    if all.is_empty() {
         let reset = Button::new("reset-rule-filters")
             .icon(AssetIcon::RefreshCw)
             .text_label(tr::empty_hero_clear_filter())

@@ -16,9 +16,20 @@ use proxyfilter_core::TransportProtocol;
 
 pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
     if app.rule_screen.selected.as_deref() == Some(DEFAULT_RULE_ID) {
-        let (kind, label) = {
+        let row_pos = rows
+            .iter()
+            .find(|r| r.is_default)
+            .map(|r| r.position)
+            .unwrap_or_else(|| app.core.config.read().rules.len() + 1);
+        let default_hits = app.core.rule_engine.default_hit_count();
+        let (kind, label, enabled) = {
             let cfg = app.core.config.read();
-            rows::describe_action_with_groups(&cfg.default_action, &cfg.proxies, &cfg.proxy_groups)
+            let (k, l) = rows::describe_action_with_groups(
+                &cfg.default_action,
+                &cfg.proxies,
+                &cfg.proxy_groups,
+            );
+            (k, l, cfg.default_rule_enabled)
         };
         let cond_line = |label: &'static str| {
             h_flex()
@@ -26,8 +37,9 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                 .gap_2()
                 .child(
                     div()
-                        .w(px(40.))
+                        .w(px(74.))
                         .flex_shrink_0()
+                        .whitespace_nowrap()
                         .text_size(CAPTION)
                         .text_color(cx.theme().muted_foreground)
                         .child(label),
@@ -51,15 +63,26 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                                     .items_center()
                                     .gap_1p5()
                                     .child(tag_pill(tr::default(), TagTone::Neutral, cx))
-                                    .child(
-                                        div()
-                                            .text_size(BODY)
-                                            .font_semibold()
-                                            .truncate()
-                                            .child(tr::default_rule_title()),
-                                    ),
+                                    .child(div().text_size(BODY).font_semibold().truncate().child(
+                                        tr::rule_position(row_pos, tr::default_rule_title()),
+                                    )),
                             )
-                            .child(hint(tr::default_immutable(), cx)),
+                            .child(hint(
+                                format!(
+                                    "{} · {}",
+                                    tr::rule_state_summary(
+                                        tr::all_protocols(),
+                                        if enabled {
+                                            tr::enabled()
+                                        } else {
+                                            tr::disabled()
+                                        },
+                                        default_hits,
+                                    ),
+                                    tr::default_immutable()
+                                ),
+                                cx,
+                            )),
                     )
                     .child(actions::edit_default_action(cx)),
             )
@@ -88,7 +111,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
     let state = ActionState::for_selection(
         app,
         Some(row.position.saturating_sub(1)),
-        app.core.config.read().rules.len(),
+        app.core.config.read().rules.len() + 1,
         &search,
     );
     let mut panel = card(cx).gap_2();
@@ -152,8 +175,9 @@ fn chips(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
             .gap_2()
             .child(
                 div()
-                    .w(px(40.))
+                    .w(px(74.))
                     .flex_shrink_0()
+                    .whitespace_nowrap()
                     .text_size(CAPTION)
                     .text_color(cx.theme().muted_foreground)
                     .child(label),

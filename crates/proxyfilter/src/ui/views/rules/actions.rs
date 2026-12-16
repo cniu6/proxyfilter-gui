@@ -19,10 +19,13 @@ pub(super) fn open_default_editor(
     if app.rule.is_some() {
         return;
     }
-    let action = app.core.config.read().default_action.clone();
+    let (action, enabled) = {
+        let cfg = app.core.config.read();
+        (cfg.default_action.clone(), cfg.default_rule_enabled)
+    };
     app.begin_rule(None, String::new(), action, window, cx);
     if let Some(draft) = &mut app.rule {
-        draft.is_default = true;
+        draft.configure_default(enabled);
     }
 }
 

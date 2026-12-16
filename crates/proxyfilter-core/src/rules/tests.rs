@@ -553,3 +553,67 @@ fn debug_output_omits_node_secrets() {
         assert!(!text.contains("example-password"));
     }
 }
+
+#[test]
+fn default_rule_respects_priority_ordering_and_enable_toggle() {
+    let mut high = rule("high");
+    high.priority = 30;
+    high.domains = vec!["high.example".into()];
+    high.action = RuleAction::Direct;
+
+    let mut low = rule("low");
+    low.priority = 10;
+    low.domains = vec!["low.example".into()];
+    low.action = RuleAction::Direct;
+
+    // Default rule (Block) sits at priority 20: between high (30) and low (10).
+    let engine = RuleEngine::new_with_policy(
+        vec![high.clone(), low.clone()],
+        vec![],
+        vec![],
+        RuleAction::Block,
+        DefaultRulePolicy {
+            enabled: true,
+            priority: Some(20),
+        },
+    );
+    let ask = |domain: &str| {
+        engine.evaluate(&FlowQuery {
+            process_name: "app.exe",
+            process_path: "",
+            dst_domain: Some(domain),
+            dst_ip: None,
+            dst_port: 443,
+            protocol: TransportProtocol::Tcp,
+        })
+    };
+    // High rule above Default wins.
+    let out_high = ask("high.example");
+    assert_eq!(out_high.rule_id, "high");
+    assert_eq!(out_high.action, RuleAction::Direct);
+    // Low rule below enabled Default is intercepted by Default (Block).
+    let out_low = ask("low.example");
+    assert_eq!(out_low.rule_id, "default");
+    assert_eq!(out_low.action, RuleAction::Block);
+    assert_eq!(engine.default_hit_count(), 1);
+    // User hit_snapshot does not pollute with synthetic default keys.
+    assert!(!engine.hit_snapshot().contains_key("default"));
+
+    // Turning Default OFF lets low rule match and passes unmatched flows through Direct.
+    engine.hot_reload_with_policy(
+        vec![high, low],
+        vec![],
+        vec![],
+        RuleAction::Block,
+        DefaultRulePolicy {
+            enabled: false,
+            priority: Some(20),
+        },
+    );
+    let out_low_after = ask("low.example");
+    assert_eq!(out_low_after.rule_id, "low");
+    assert_eq!(out_low_after.action, RuleAction::Direct);
+    let out_miss = ask("other.example");
+    assert_eq!(out_miss.rule_id, "passthrough");
+    assert_eq!(out_miss.action, RuleAction::Direct);
+}

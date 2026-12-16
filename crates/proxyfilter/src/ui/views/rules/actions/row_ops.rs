@@ -21,6 +21,10 @@ pub(in crate::ui::views::rules) fn edit_rule_button(
     Button::new(format!("{prefix}-edit-{rid}"))
         .text_label(tr::edit())
         .on_click(cx.listener(move |this, _, w, cx| {
+            if rid == proxyfilter_core::DEFAULT_RULE_ID {
+                super::open_default_editor(this, w, cx);
+                return;
+            }
             let rule = this
                 .core
                 .config
@@ -75,6 +79,10 @@ pub(in crate::ui::views::rules) fn edit_rule_icon(
         .accessibility_label(tr::edit_rule(name))
         .tooltip(tr::edit())
         .on_click(cx.listener(move |this, _, w, cx| {
+            if rid == proxyfilter_core::DEFAULT_RULE_ID {
+                super::open_default_editor(this, w, cx);
+                return;
+            }
             let rule = this
                 .core
                 .config

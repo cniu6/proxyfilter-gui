@@ -96,7 +96,12 @@ impl ProxyFilterApp {
             } else {
                 tr::scope_system()
             };
-            (action_label(&cfg.default_action), scope)
+            let effective_default = if cfg.default_rule_enabled {
+                &cfg.default_action
+            } else {
+                &RuleAction::Direct
+            };
+            (action_label(effective_default), scope)
         };
         let diagnostic = self.core.diagnostic();
         let has_notice = diagnostic.is_some() || !self.status_banner.is_empty();
