@@ -190,6 +190,10 @@ fn migrate_legacy_between(legacy: &Path, target: &Path) {
     if std::fs::create_dir_all(target).is_err() {
         return;
     }
+    // A surviving backup in the target is newer local data than the legacy
+    // store. Recovery must use it instead of letting the migration recreate
+    // a stale primary config that shadows the backup.
+    let preserve_target_config_backup = target.join("config.toml.bak").is_file();
     for name in [
         "config.toml",
         "config.toml.bak",
@@ -200,6 +204,9 @@ fn migrate_legacy_between(legacy: &Path, target: &Path) {
         "usage_ledger.json",
         "usage_ledger.json.bak",
     ] {
+        if preserve_target_config_backup && matches!(name, "config.toml" | "config.toml.bak") {
+            continue;
+        }
         let src = legacy.join(name);
         let dst = target.join(name);
         if src.is_file() && !dst.exists() {
@@ -339,6 +346,25 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(target.join("config.toml")).unwrap(),
             "default_action = \"Block\"\n"
+        );
+    }
+
+    #[test]
+    fn legacy_config_does_not_shadow_a_target_backup() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("legacy");
+        let target = root.path().join("target");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(legacy.join("config.toml"), "default_action = \"Direct\"\n").unwrap();
+        std::fs::write(legacy.join("config.toml.bak"), "stale backup").unwrap();
+        std::fs::write(target.join("config.toml.bak"), "newer backup").unwrap();
+
+        migrate_legacy_between(&legacy, &target);
+        assert!(!target.join("config.toml").exists());
+        assert_eq!(
+            std::fs::read_to_string(target.join("config.toml.bak")).unwrap(),
+            "newer backup"
         );
     }
 }
