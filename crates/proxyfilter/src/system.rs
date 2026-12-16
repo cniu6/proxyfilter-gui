@@ -417,8 +417,9 @@ mod imp {
             return;
         };
         if scale > 1.0 {
-            // SAFETY: this runs before GPUI or Tokio create worker threads, so
-            // no other thread can concurrently read or write the environment.
+            // SAFETY: startup calls this before the Tokio runtime or GPUI create
+            // worker threads, so no other thread can concurrently read or write
+            // the environment.
             unsafe {
                 std::env::set_var("GPUI_X11_SCALE_FACTOR", scale.to_string());
             }
