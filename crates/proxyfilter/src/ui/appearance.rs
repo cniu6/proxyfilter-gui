@@ -92,7 +92,7 @@ pub(crate) fn resolve_backdrop(choice: BackdropChoice) -> BackdropChoice {
 
 /// Capability-filtered backdrop material options shared by Welcome and Settings.
 pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &'static str)> {
-    use crate::i18n::settings as tr;
+    use crate::i18n::{settings as tr, shell};
     let mut out = vec![(BackdropChoice::Auto, tr::backdrop_auto())];
     if supports_system_backdrop() {
         out.push((BackdropChoice::Mica, tr::backdrop_mica()));
@@ -102,6 +102,10 @@ pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &
         out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
     } else if supports_acrylic_blur() {
         out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
+    } else {
+        // Without DWM materials "Auto" is just the opaque default; naming Mica
+        // would describe a Windows-only effect.
+        out[0].1 = shell::theme_auto();
     }
     out.push((BackdropChoice::Solid, tr::backdrop_solid()));
     out
