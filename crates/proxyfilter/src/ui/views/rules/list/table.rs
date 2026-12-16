@@ -31,12 +31,12 @@ pub(super) enum Field {
 
 const WIDE: [(Field, Col); 10] = [
     (Field::Position, Col::fixed(58.)),
-    (Field::Name, Col::grow_by(140., 1.6)),
-    (Field::Apps, Col::grow_by(110., 1.3)),
-    (Field::Hosts, Col::grow_by(120., 1.5)),
+    (Field::Name, Col::grow_by(132., 1.45)),
+    (Field::Apps, Col::grow_by(152., 1.65)),
+    (Field::Hosts, Col::grow_by(112., 1.25)),
     (Field::Ports, Col::grow_by(56., 0.5)),
     (Field::Proto, Col::fixed(60.)),
-    (Field::Action, Col::grow_by(120., 1.4)),
+    (Field::Action, Col::grow_by(118., 1.3)),
     (Field::Hits, Col::fixed(92.).end()),
     (Field::Edit, Col::fixed(88.).end()),
     (Field::Enable, Col::fixed(50.).end()),

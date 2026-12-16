@@ -9,6 +9,7 @@ use crate::i18n::rule_editor as tr;
 use proxyfilter_core::{RoutingRule, TransportProtocol};
 
 /// A trimmed snapshot of the form collected only when the user submits.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ui) struct Values {
     pub name: String,
     pub priority: String,

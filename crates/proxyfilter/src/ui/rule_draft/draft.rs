@@ -137,6 +137,9 @@ pub struct RuleDraft {
     /// Any action/nic/protocol edit; conflicted rules only re-derive actions
     /// after this is set.
     pub action_touched: bool,
+    /// Snapshot captured when the draft opened so closing can skip confirmation
+    /// if nothing changed.
+    pub(super) initial: Values,
     // Held only for their Drop side effect: they keep the field subscriptions alive.
     #[allow(dead_code)]
     pub(super) _subs: Vec<Subscription>,
@@ -159,6 +162,15 @@ pub(super) fn watch(
 impl RuleDraft {
     pub fn original_id(&self) -> Option<&str> {
         self.original.as_ref().map(|rule| rule.id.as_str())
+    }
+
+    /// Whether any editable field differs from when the draft was opened.
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        if self.is_default {
+            self.action.spec(cx) != self.initial.action
+        } else {
+            self.values(cx) != self.initial
+        }
     }
 
     /// Repaint the placeholders that carry copy; values, IME and undo state

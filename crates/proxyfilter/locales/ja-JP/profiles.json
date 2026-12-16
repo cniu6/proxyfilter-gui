@@ -110,5 +110,9 @@
   "close_modal": "閉じる",
   "rename_inline": "編集",
   "default_config": "デフォルト設定",
-  "drag_reorder_hint": "ドラッグで表示順を並べ替え可能（ルーティング優先度には影響しません）"
+  "drag_reorder_hint": "ドラッグで表示順を並べ替え可能（ルーティング優先度には影響しません）",
+  "discard_title": "未保存のプロファイル変更を破棄しますか？",
+  "discard_warning": "閉じると TOML エディターの未適用変更が失われます。",
+  "delete_title": "このプロファイルを削除しますか？",
+  "confirm_delete_named": "プロファイル「{name}」を削除しますか？この操作は元に戻せません。"
 }

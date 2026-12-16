@@ -90,6 +90,12 @@ crate::i18n::catalog! {
     table_hint;
     page_summary(total, page, pages);
     col_traffic;
+    discard_node_title;
+    discard_group_title;
+    discard_warning;
+    delete_node_title;
+    delete_group_title;
+    confirm_delete_named(name);
 }
 
 #[cfg(test)]

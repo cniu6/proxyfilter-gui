@@ -127,4 +127,7 @@ crate::i18n::catalog! {
     plan_ne_desc;
     plan_pf_title;
     plan_pf_desc;
+    sys_proxy_pac_title;
+    sys_proxy_apply_pac;
+    sys_proxy_applied_badge;
 }

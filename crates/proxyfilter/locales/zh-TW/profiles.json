@@ -110,5 +110,9 @@
   "close_modal": "關閉",
   "rename_inline": "編輯",
   "default_config": "預設設定",
-  "drag_reorder_hint": "拖動可調整清單顯示順序（不影響規則優先順序）"
+  "drag_reorder_hint": "拖動可調整清單顯示順序（不影響規則優先順序）",
+  "discard_title": "放棄未儲存的設定修改？",
+  "discard_warning": "關閉後將遺失 TOML 編輯器中尚未儲存或套用的內容。",
+  "delete_title": "刪除此設定檔案？",
+  "confirm_delete_named": "確認刪除設定檔案「{name}」？刪除後無法恢復。"
 }

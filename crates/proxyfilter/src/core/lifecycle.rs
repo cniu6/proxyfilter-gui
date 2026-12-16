@@ -41,9 +41,15 @@ impl UnifiedCore {
         if !enable {
             return self.system_proxy.restore();
         }
+        #[cfg(feature = "desktop")]
         ensure!(
             self.engine_status() == EngineStatus::Running,
-            "请先启动监听后再开启系统代理"
+            Problem::new(crate::i18n::engines::sys_proxy_need_running, "PF4008")
+        );
+        #[cfg(not(feature = "desktop"))]
+        ensure!(
+            self.engine_status() == EngineStatus::Running,
+            "Listener must be running before applying OS system proxy"
         );
         let cfg = self.config.read().clone();
         let target = if cfg.active_engine == EngineMode::SystemProxyPac && cfg.manual_pac_enabled {
@@ -206,6 +212,12 @@ impl Lifecycle {
             .active_profile
             .clone()
             .map(|id| (id.clone(), cfg.routing_profile(&id)));
+        let old_mode = old.active_engine;
+        let old_pac = old.manual_pac_enabled;
+        let old_addr = old.mixed_listen_addr.clone();
+        let new_mode = cfg.active_engine;
+        let new_pac = cfg.manual_pac_enabled;
+        let new_addr = cfg.mixed_listen_addr.clone();
         let mut committed = self.config.0.write();
         self.probes.retain(&unchanged);
         self.rule_engine.0.store(candidate);
@@ -215,6 +227,32 @@ impl Lifecycle {
         // Readers pair this revision with the profile under the same write guard.
         self.revision.fetch_add(1, Ordering::Release);
         drop(committed);
+        // Keep an active OS system proxy override aligned with the committed engine:
+        // restore automatically if leaving port modes, or refresh target if mode/port changed.
+        if self.system_proxy.is_applied() {
+            let port_mode = matches!(
+                new_mode,
+                EngineMode::MixedInbound | EngineMode::SystemProxyPac | EngineMode::DirectNic
+            );
+            let is_running = self.active_engine.read().status() == EngineStatus::Running;
+            if !port_mode || !is_running {
+                let _ = self.system_proxy.restore();
+            } else if old_mode != new_mode || old_pac != new_pac || old_addr != new_addr {
+                let target = if new_mode == EngineMode::SystemProxyPac && new_pac {
+                    proxyfilter_core::pac::local_pac_url(&new_addr)
+                        .ok()
+                        .map(|url| proxyfilter_engine::SystemProxyTarget::Pac { url })
+                } else {
+                    Some(proxyfilter_engine::SystemProxyTarget::Manual {
+                        server: new_addr,
+                        bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
+                    })
+                };
+                if let Some(target) = target {
+                    let _ = self.system_proxy.apply(target);
+                }
+            }
+        }
         // Mirror the committed routing into the active profile file only after
         // the config lock is released. A sync failure must not rewrite a
         // commit that already succeeded; it surfaces via `diagnostic` instead.

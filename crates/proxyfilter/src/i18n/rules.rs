@@ -74,4 +74,9 @@ crate::i18n::catalog! {
     drag_order_hint;
     filter_summary(label, count);
     original_not_in_filter;
+    proc_filter_all;
+    proc_filter_traffic;
+    proc_filter_active;
+    proc_summary(time, total, selected);
+    proc_remove_chip;
 }

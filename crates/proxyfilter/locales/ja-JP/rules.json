@@ -20,7 +20,7 @@
   "waiting_read": "前回の読み込み完了を待機中…",
   "reread": "再読み込み",
   "read_processes": "プロセスを読み込む",
-  "close_processes": "折りたたんでクリア",
+  "close_processes": "プロセスを閉じる",
   "pid": "{name} · PID {pid}",
   "process_multi": "{name} ×{count}",
   "search_process": "プロセス名を検索",
@@ -64,5 +64,10 @@
   "empty_hero_clear_filter": "フィルターをリセット",
   "drag_order_hint": "左端の ⋮⋮ をドラッグして優先順を並び替え（上ほど優先）",
   "filter_summary": "一覧フィルター · {label} · {count} 件",
-  "original_not_in_filter": "元のルールは現在のフィルターで非表示です"
+  "original_not_in_filter": "元のルールは現在のフィルターで非表示です",
+  "proc_filter_all": "すべて",
+  "proc_filter_traffic": "通信あり",
+  "proc_filter_active": "接続あり",
+  "proc_summary": "スナップショット {time} · {total} 件 · {selected} 件選択",
+  "proc_remove_chip": "削除"
 }

@@ -20,7 +20,7 @@
   "waiting_read": "等待上次讀取結束…",
   "reread": "重新讀取",
   "read_processes": "讀取進程",
-  "close_processes": "收起並清空",
+  "close_processes": "收起進程",
   "pid": "{name} · PID {pid}",
   "process_multi": "{name} ×{count}",
   "search_process": "搜索進程名",
@@ -64,5 +64,10 @@
   "empty_hero_clear_filter": "清空篩選",
   "drag_order_hint": "按住左側 ⋮⋮ 拖曳即可調整順序，越靠上優先權越高",
   "filter_summary": "列表篩選 · {label} · {count} 條",
-  "original_not_in_filter": "原規則不在目前篩選中"
+  "original_not_in_filter": "原規則不在目前篩選中",
+  "proc_filter_all": "全部",
+  "proc_filter_traffic": "有流量",
+  "proc_filter_active": "有連線",
+  "proc_summary": "快照 {time} · 共 {total} 項 · 已選 {selected} 項",
+  "proc_remove_chip": "移除"
 }

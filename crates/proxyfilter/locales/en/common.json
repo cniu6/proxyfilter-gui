@@ -26,5 +26,6 @@
   "chip_wildcard": "W",
   "listener_placeholder": "Loopback address:port",
   "manual_pac": "Manual PAC",
-  "any_protocol": "Any"
+  "any_protocol": "Any",
+  "close": "Close"
 }

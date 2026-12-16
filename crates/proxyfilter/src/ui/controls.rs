@@ -5,10 +5,7 @@ use crate::i18n::{common, nodes as tr};
 use crate::problem::Problem;
 use crate::ui::widgets::control::ControlExt;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex, IconName,
-};
+use gpui_kit::component::{button::Button, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -63,55 +60,29 @@ pub(super) fn pager_sized(
         })
 }
 
-/// The same two-step delete for dense table rows: a trash icon first, then
-/// an inline red confirm and a cancel cross in the same 30 px row.
+/// Dense table delete trigger: opens the centered confirmation modal rather
+/// than cramming inline red confirm buttons into a 30 px row.
 pub(super) fn deletion_icon(
-    app: &ProxyFilterApp,
+    _app: &ProxyFilterApp,
     item: Confirm,
     key: impl Into<SharedString>,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let key: SharedString = key.into();
-    if app.confirm.as_ref() != Some(&item) {
-        return h_flex().child(
-            icon_action(
-                format!("ask-delete-{key}"),
-                AssetIcon::Trash,
-                common::delete(),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.confirm = Some(item.clone());
-                cx.notify();
-            })),
-        );
-    }
-    h_flex()
-        .gap_0p5()
-        .items_center()
-        .child(
-            Button::new(format!("confirm-delete-{key}"))
-                .dense()
-                .danger()
-                .text_label(tr::confirm_delete())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    perform_delete(this, &item, window, cx);
-                    cx.notify();
-                })),
+    h_flex().child(
+        icon_action(
+            format!("ask-delete-{key}"),
+            AssetIcon::Trash,
+            common::delete(),
         )
-        .child(
-            icon_action(
-                format!("cancel-delete-{key}"),
-                IconName::Close,
-                common::cancel(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.confirm = None;
-                cx.notify();
-            })),
-        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.confirm = Some(item.clone());
+            cx.notify();
+        })),
+    )
 }
 
-fn perform_delete(
+pub(super) fn perform_delete(
     this: &mut ProxyFilterApp,
     item: &Confirm,
     window: &mut Window,
@@ -154,7 +125,24 @@ fn perform_delete(
             );
         }
         Confirm::DeleteProfile(id) => {
+            let clear_target = matches!(
+                this.profile_modal.as_ref().map(|m| &m.target),
+                Some(crate::ui::views::profiles::modal::ModalTarget::SavedProfile { id: cur, .. })
+                    if cur == id
+            );
             crate::ui::views::profiles::ops::delete_profile(this, id, window, cx);
+            if clear_target {
+                if let Ok(raw) = this.core.read_profile_toml(None) {
+                    if let Some(m) = &mut this.profile_modal {
+                        m.load_text(
+                            crate::ui::views::profiles::modal::ModalTarget::LiveRouting,
+                            raw,
+                            window,
+                            cx,
+                        );
+                    }
+                }
+            }
         }
         _ => {}
     }

@@ -20,7 +20,7 @@
   "waiting_read": "等待上次读取结束…",
   "reread": "重新读取",
   "read_processes": "读取进程",
-  "close_processes": "收起并清空",
+  "close_processes": "收起进程",
   "pid": "{name} · PID {pid}",
   "process_multi": "{name} ×{count}",
   "search_process": "搜索进程名",
@@ -64,5 +64,10 @@
   "empty_hero_clear_filter": "清空筛选",
   "drag_order_hint": "按住左侧 ⋮⋮ 拖动即可调整顺序，越靠上优先级越高",
   "filter_summary": "列表筛选 · {label} · {count} 条",
-  "original_not_in_filter": "原规则不在当前筛选中"
+  "original_not_in_filter": "原规则不在当前筛选中",
+  "proc_filter_all": "全部",
+  "proc_filter_traffic": "有流量",
+  "proc_filter_active": "有连接",
+  "proc_summary": "快照 {time} · 共 {total} 项 · 已选 {selected} 项",
+  "proc_remove_chip": "移除"
 }

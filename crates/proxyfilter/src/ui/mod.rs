@@ -97,6 +97,10 @@ enum Confirm {
     DeleteRule(String),
     DeleteProfile(String),
     DiscardRule,
+    DiscardNode,
+    DiscardGroup,
+    DiscardProfile,
+    ClearLogs,
     Stop,
     Engine(views::engines::Review),
 }
@@ -194,7 +198,6 @@ pub struct ProxyFilterApp {
     profiles_pending: bool,
     interfaces_pending: bool,
     interfaces_epoch: u64,
-    clear_logs_confirmed: bool,
     theme: prefs::ThemeChoice,
     backdrop: prefs::BackdropChoice,
     animations: bool,
@@ -399,7 +402,6 @@ impl ProxyFilterApp {
             profiles_pending: false,
             interfaces_pending: false,
             interfaces_epoch: 0,
-            clear_logs_confirmed: false,
             theme: ui_prefs.theme,
             backdrop: ui_prefs.backdrop,
             animations: ui_prefs.animations,
@@ -436,7 +438,26 @@ impl ProxyFilterApp {
         app.spawn_tray(window, cx);
         app.sync_tray_status();
         app.refresh_crash_logs(cx);
+        app.warm_running_app_icons(cx);
         app
+    }
+
+    /// Pre-index running process paths off the UI thread so rule chips and
+    /// connection rows show native executable icons immediately on startup.
+    fn warm_running_app_icons(&self, cx: &mut Context<Self>) {
+        let task = cx
+            .background_executor()
+            .spawn(async move { proxyfilter_engine::list_running_processes() });
+        cx.spawn(async move |weak, cx| {
+            let processes = task.await;
+            for proc_info in &processes {
+                app_icons::warm_name_index(&proc_info.name, &proc_info.path);
+            }
+            if !processes.is_empty() {
+                let _ = weak.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
     }
 
     /// Trim only if the window is still in the background after `delay`.
@@ -533,7 +554,6 @@ impl ProxyFilterApp {
             self.interfaces_pending = false;
             self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
             self.confirm = None;
-            self.clear_logs_confirmed = false;
             if next == NavTab::Settings {
                 self.autostart = crate::system::autostart_enabled();
                 self.refresh_service_state();
@@ -759,7 +779,6 @@ impl ProxyFilterApp {
             return;
         }
         self.clear_pending = true;
-        self.clear_logs_confirmed = false;
         self.gate.invalidate();
         let core = Arc::clone(&self.core);
         let task = cx
@@ -805,7 +824,6 @@ impl ProxyFilterApp {
             return;
         }
         self.preferences_pending = true;
-        self.clear_logs_confirmed = false;
         self.gate.invalidate();
         let core = Arc::clone(&self.core);
         let task = cx
@@ -931,7 +949,60 @@ impl ProxyFilterApp {
         cx: &mut Context<Self>,
     ) {
         self.confirm = None;
+        if self
+            .proc_modal
+            .as_ref()
+            .is_some_and(|m| m.target == target && !m.loading)
+        {
+            self.proc_modal = None;
+            cx.notify();
+            return;
+        }
         views::rules::proc_modal::ProcModalState::open(self, target, window, cx);
+    }
+
+    pub(in crate::ui) fn request_close_rule_editor(&mut self, cx: &mut Context<Self>) {
+        let dirty = self.rule.as_ref().is_some_and(|d| d.is_dirty(cx));
+        if dirty {
+            self.confirm = Some(Confirm::DiscardRule);
+        } else {
+            self.close_rule_editor();
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn request_close_node_editor(&mut self, cx: &mut Context<Self>) {
+        let dirty = self.node.as_ref().is_some_and(|d| d.is_dirty(cx));
+        if dirty {
+            self.confirm = Some(Confirm::DiscardNode);
+        } else {
+            self.node = None;
+            self.interfaces = None;
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn request_close_group_editor(&mut self, cx: &mut Context<Self>) {
+        let dirty = self.group.as_ref().is_some_and(|d| d.is_dirty(cx));
+        if dirty {
+            self.confirm = Some(Confirm::DiscardGroup);
+        } else {
+            self.group = None;
+            self.interfaces = None;
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn request_close_profile_modal(&mut self, cx: &mut Context<Self>) {
+        let dirty = self.profile_modal.as_ref().is_some_and(|m| m.dirty);
+        if dirty {
+            self.confirm = Some(Confirm::DiscardProfile);
+        } else {
+            self.profile_modal = None;
+            self.profile_form = None;
+            self.confirm = None;
+        }
+        cx.notify();
     }
 
     /// Persist the rules-page style preference; failures only surface as a

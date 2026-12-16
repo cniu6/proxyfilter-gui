@@ -110,5 +110,9 @@
   "close_modal": "Close",
   "rename_inline": "Edit",
   "default_config": "Default Config",
-  "drag_reorder_hint": "Drag to reorder display (does not affect routing priority)"
+  "drag_reorder_hint": "Drag to reorder display (does not affect routing priority)",
+  "discard_title": "Discard unsaved profile changes?",
+  "discard_warning": "Closing now discards unapplied changes in the TOML editor.",
+  "delete_title": "Delete profile?",
+  "confirm_delete_named": "Delete profile \"{name}\"? This cannot be undone."
 }

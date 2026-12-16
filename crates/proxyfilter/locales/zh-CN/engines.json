@@ -30,7 +30,7 @@
   "invalid_action": "当前监听状态不允许此操作。",
   "unavailable": "当前引擎不可用。",
   "mixed_name": "本地代理端口（HTTP / SOCKS5）",
-  "pac_name": "本地端口上的 PAC 脚本",
+  "pac_name": "系统代理 / PAC 自动脚本",
   "divert_name": "WinDivert 数据包拦截",
   "tun_name": "TUN 虚拟网卡（全局接管）",
   "callout_name": "WFP 内核重定向",
@@ -114,7 +114,7 @@
   "nic_use": "适合有多条网络的情况，比如 Wi-Fi 加有线，或手机热点，想让某些应用固定走其中一条。会开回环端口。Linux 上需要 root。",
   "hook_use": "仅限 Windows，有意保留不做。TUN 和 WinDivert 不碰其他应用也能做到同样的事。",
   "mixed_use": "可选，默认关闭，因为它会开端口。适合给某一个自带代理设置的应用用，比如浏览器或下载工具。不需要管理员权限。",
-  "pac_use": "可选，默认关闭。它运行在本地代理端口上，所以会开同一个端口。",
+  "pac_use": "可选，默认关闭。叠加在本地代理端口上运行，无需管理员权限。",
   "matrix_planned": "已调研、尚未实现（{os}）",
   "plan_nft_title": "nftables 按应用重定向",
   "plan_nft_desc": "把选中的应用放进单独的控制组（cgroup），只把它们的连接重定向到 ProxyFilter，做法和 cproxy、sing-box 的 auto_redirect 一样。不建虚拟网卡，也不注入。需要 root。",
@@ -123,5 +123,8 @@
   "plan_ne_title": "Network Extension 透明代理",
   "plan_ne_desc": "苹果官方支持的按应用接管连接的方式，Mac 版 ProxyBridge 和 Proxifier 都用它。不注入。它必须做成系统扩展，用苹果开发者证书签名，并且要你在系统设置里允许一次。",
   "plan_pf_title": "pf 重定向",
-  "plan_pf_desc": "macOS 自带的包过滤器（pf）可以不建虚拟网卡，把指定流量转给 ProxyFilter。它本身分不清是哪个应用，所以适合按地址或整机的规则。需要管理员权限。"
+  "plan_pf_desc": "macOS 自带的包过滤器（pf）可以不建虚拟网卡，把指定流量转给 ProxyFilter。它本身分不清是哪个应用，所以适合按地址或整机的规则。需要管理员权限。",
+  "sys_proxy_pac_title": "应用 PAC 到系统代理（自动脚本 · 退出自动还原）",
+  "sys_proxy_apply_pac": "应用到系统代理",
+  "sys_proxy_applied_badge": "已应用到系统代理"
 }

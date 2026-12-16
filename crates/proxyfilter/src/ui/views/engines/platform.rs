@@ -38,16 +38,15 @@ impl HostOs {
     }
 }
 
-/// Whether the page offers `mode` on `os`. Windows-only engines and the
-/// reserved Windows ideas stay off the list elsewhere.
+/// Whether the page offers `mode` as an active switchable engine on `os`.
+/// Unimplemented stubs (`WfpCalloutRedirect`, `WinsockHook`) are listed under
+/// `planned()` in the architecture guide below instead of rendering dead switches.
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
         EngineMode::MixedInbound | EngineMode::SystemProxyPac => true,
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
-        EngineMode::WinDivert
-        | EngineMode::WfpFirewall
-        | EngineMode::WfpCalloutRedirect
-        | EngineMode::WinsockHook => os == HostOs::Windows,
+        EngineMode::WinDivert | EngineMode::WfpFirewall => os == HostOs::Windows,
+        EngineMode::WfpCalloutRedirect | EngineMode::WinsockHook => false,
     }
 }
 
@@ -86,9 +85,13 @@ pub(super) fn usage(mode: EngineMode) -> &'static str {
     }
 }
 
-/// No-injection alternatives researched for each system that are not built yet.
+/// Researched or reserved alternatives for each system that are not active switches.
 pub(super) fn planned(os: HostOs) -> Vec<(&'static str, &'static str)> {
     match os {
+        HostOs::Windows => vec![
+            (tr::callout_name(), tr::callout_detail()),
+            (tr::hook_name(), tr::hook_detail()),
+        ],
         HostOs::Linux => vec![
             (tr::plan_nft_title(), tr::plan_nft_desc()),
             (tr::plan_ebpf_title(), tr::plan_ebpf_desc()),
@@ -97,7 +100,7 @@ pub(super) fn planned(os: HostOs) -> Vec<(&'static str, &'static str)> {
             (tr::plan_ne_title(), tr::plan_ne_desc()),
             (tr::plan_pf_title(), tr::plan_pf_desc()),
         ],
-        HostOs::Windows | HostOs::Other => Vec::new(),
+        HostOs::Other => Vec::new(),
     }
 }
 
@@ -135,8 +138,6 @@ mod tests {
                 DirectNic,
                 MixedInbound,
                 SystemProxyPac,
-                WfpCalloutRedirect,
-                WinsockHook
             ]
         );
         for os in [HostOs::Linux, HostOs::MacOs] {
@@ -151,8 +152,8 @@ mod tests {
 
     #[test]
     fn planned_alternatives_are_explained_in_every_language() {
-        assert!(planned(HostOs::Windows).is_empty());
-        for os in [HostOs::Linux, HostOs::MacOs] {
+        assert!(planned(HostOs::Other).is_empty());
+        for os in [HostOs::Windows, HostOs::Linux, HostOs::MacOs] {
             for locale in [Locale::En, Locale::Zh] {
                 let rows = with_locale(locale, || planned(os));
                 assert_eq!(rows.len(), 2);

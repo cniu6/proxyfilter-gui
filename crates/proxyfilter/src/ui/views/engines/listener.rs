@@ -9,6 +9,7 @@ use crate::core::ExitCheck;
 use crate::i18n::engines as tr;
 use crate::ui::components::{card, engine_status_tag, hint};
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -149,54 +150,70 @@ pub(super) fn render(
         );
 
     let sys_proxy_on = app.core.is_os_system_proxy_applied();
-    let sys_proxy_row = h_flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap_2()
-                .child(
-                    Icon::new(AssetIcon::Globe)
-                        .with_size(px(14.))
-                        .text_color(theme.muted_foreground),
-                )
-                .child(
-                    div()
-                        .text_size(tokens::BODY)
-                        .text_color(theme.foreground)
-                        .truncate()
-                        .child(tr::sys_proxy_title()),
-                ),
-        )
-        .child(
-            Switch::new("os-system-proxy-toggle")
-                .accessibility_label(tr::sys_proxy_title())
-                .tooltip(tr::sys_proxy_summary())
-                .checked(sys_proxy_on)
-                .on_change(cx.listener(|this, next: &bool, _, cx| {
-                    let enable = *next;
-                    if enable && this.core.engine_status() != EngineStatus::Running {
-                        this.message(tr::sys_proxy_need_running());
-                        cx.notify();
-                        return;
-                    }
-                    match this.core.set_os_system_proxy(enable) {
-                        Ok(()) => {
-                            this.message(if enable {
-                                tr::sys_proxy_enabled()
-                            } else {
-                                tr::sys_proxy_restored()
-                            });
+    let pac_active = view.mode == proxyfilter_core::EngineMode::SystemProxyPac && view.granted;
+    let sys_proxy_label = if pac_active {
+        tr::sys_proxy_pac_title()
+    } else {
+        tr::sys_proxy_title()
+    };
+    let sys_proxy_row =
+        h_flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(Icon::new(AssetIcon::Globe).with_size(px(14.)).text_color(
+                        if sys_proxy_on {
+                            theme.success
+                        } else {
+                            theme.muted_foreground
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(tokens::BODY)
+                            .text_color(theme.foreground)
+                            .truncate()
+                            .child(sys_proxy_label),
+                    )
+                    .when(sys_proxy_on, |row| {
+                        row.child(semantic_badge(
+                            tr::sys_proxy_applied_badge(),
+                            theme.success,
+                            cx,
+                        ))
+                    }),
+            )
+            .child(
+                Switch::new("os-system-proxy-toggle")
+                    .accessibility_label(sys_proxy_label)
+                    .tooltip(tr::sys_proxy_summary())
+                    .checked(sys_proxy_on)
+                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                        let enable = *next;
+                        if enable && this.core.engine_status() != EngineStatus::Running {
+                            this.message(tr::sys_proxy_need_running());
+                            cx.notify();
+                            return;
                         }
-                        Err(err) => this.problem(&err),
-                    }
-                    cx.notify();
-                })),
-        );
+                        match this.core.set_os_system_proxy(enable) {
+                            Ok(()) => {
+                                this.message(if enable {
+                                    tr::sys_proxy_enabled()
+                                } else {
+                                    tr::sys_proxy_restored()
+                                });
+                            }
+                            Err(err) => this.problem(&err),
+                        }
+                        cx.notify();
+                    })),
+            );
 
     card(cx)
         .gap_2()

@@ -18,7 +18,7 @@ use crate::ui::{
     prefs::{ThemeChoice, UI_SCALES},
     tokens::BODY,
     widgets::segmented::segmented,
-    ProxyFilterApp, SettingsTab,
+    Confirm, ProxyFilterApp, SettingsTab,
 };
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -291,18 +291,10 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let clear = Button::new("clear-diagnostic-logs")
         .danger()
         .icon(AssetIcon::Trash)
-        .text_label(if app.clear_logs_confirmed {
-            tr::clear_logs_again()
-        } else {
-            tr::clear_logs()
-        })
-        .on_click(cx.listener(|this, _, window, cx| {
-            if this.clear_logs_confirmed {
-                this.clear_logs(window, cx);
-            } else {
-                this.clear_logs_confirmed = true;
-                cx.notify();
-            }
+        .text_label(tr::clear_logs())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.confirm = Some(Confirm::ClearLogs);
+            cx.notify();
         }));
     let crash_status = if app.crash_log_count > 0 {
         tr::diagnostic_crash_present(app.crash_log_count)

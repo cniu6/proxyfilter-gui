@@ -11,6 +11,8 @@ use crate::ui::{
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
+    theme::ActiveTheme,
+    IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -20,8 +22,22 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
         (ProxyProtocol::Socks5, "SOCKS5"),
         (ProxyProtocol::Http, "HTTP CONNECT"),
     ];
+    let close_btn = Button::new("close-node-editor")
+        .dense()
+        .ghost()
+        .icon(IconName::Close)
+        .accessibility_label(common::close())
+        .tooltip(common::close())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.request_close_node_editor(cx);
+        }));
     card(cx)
-        .child(section_header(tr::editor(), tr::trust_hint(), None, cx))
+        .child(section_header(
+            tr::editor(),
+            tr::trust_hint(),
+            Some(close_btn.into_any_element()),
+            cx,
+        ))
         .child(crate::ui::widgets::segmented::segmented(
             "node-protocol",
             &protocols,
@@ -102,23 +118,25 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
             let label = app.interface_label(id, tr::system_route());
             page.child(hint(label, cx))
         })
+        .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()
+                .items_center()
+                .justify_end()
                 .gap_2()
+                .child(
+                    Button::new("cancel-node")
+                        .text_label(common::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.request_close_node_editor(cx);
+                        })),
+                )
                 .child(
                     Button::new("save-node")
                         .primary()
                         .text_label(tr::save_node())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.save_node(window, cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("cancel-node")
-                        .text_label(tr::discard())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.node = None;
                             cx.notify();
                         })),
                 ),

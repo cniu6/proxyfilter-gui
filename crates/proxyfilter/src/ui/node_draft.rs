@@ -52,6 +52,27 @@ impl NodeDraft {
         }
     }
 
+    pub(in crate::ui) fn is_dirty(&self, cx: &App) -> bool {
+        match &self.original {
+            Some(node) => {
+                self.name.text(cx) != node.name.trim()
+                    || self.host.text(cx) != node.host.trim()
+                    || self.port.text(cx) != node.port.to_string()
+                    || self.protocol != node.protocol
+                    || self.udp != node.supports_udp
+                    || self.interface != node.bind_nic_id
+            }
+            None => {
+                !self.name.text(cx).is_empty()
+                    || !self.host.text(cx).is_empty()
+                    || !self.port.text(cx).is_empty()
+                    || self.protocol != ProxyProtocol::Socks5
+                    || self.udp
+                    || self.interface.is_some()
+            }
+        }
+    }
+
     fn read(&self, cx: &App) -> anyhow::Result<ProxyNode> {
         let name = self.name.text(cx);
         let host = self.host.text(cx);
@@ -230,6 +251,33 @@ impl GroupDraft {
     pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
         for field in [&self.name, &self.max_latency, &self.tolerance, &self.notes] {
             field.refresh(window, cx);
+        }
+    }
+
+    pub(in crate::ui) fn is_dirty(&self, cx: &App) -> bool {
+        match &self.original {
+            Some(grp) => {
+                self.name.text(cx) != grp.name.trim()
+                    || self.strategy != grp.strategy
+                    || self.members != grp.members
+                    || self.selected_member != grp.selected_member
+                    || self.max_latency.text(cx) != grp.max_latency_ms.to_string()
+                    || self.tolerance.text(cx) != grp.tolerance_ms.to_string()
+                    || self.fallback_direct != grp.fallback_direct
+                    || self.interface != grp.bind_nic_id
+                    || self.notes.text(cx) != grp.notes.trim()
+            }
+            None => {
+                !self.name.text(cx).is_empty()
+                    || self.strategy != ProxyGroupStrategy::Manual
+                    || !self.members.is_empty()
+                    || self.selected_member.is_some()
+                    || self.max_latency.text(cx) != "2500"
+                    || self.tolerance.text(cx) != "30"
+                    || self.fallback_direct
+                    || self.interface.is_some()
+                    || !self.notes.text(cx).is_empty()
+            }
         }
     }
 

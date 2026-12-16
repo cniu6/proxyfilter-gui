@@ -56,6 +56,7 @@ impl ProxyFilterApp {
             // Collapsing or closing the editor clears every picker too.
             if !edit {
                 self.rule_screen.clear_pickers();
+                self.proc_modal = None;
             }
             // The filtered saved rules stay beside the form as read-only context.
             self.rule_screen.editor =
@@ -196,6 +197,11 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .gap_2p5()
         .child(bar::render(app, cx))
         .child(toolbar::render(app, &all, cx));
+    if let Some(picker) =
+        proc_modal::inline_panel(app, proc_modal::ProcModalTarget::QuickCreate, cx)
+    {
+        view = view.child(picker);
+    }
     if app.rule_screen.preview {
         view = view.child(preview::render(app, cx));
     }
@@ -233,5 +239,6 @@ impl ProxyFilterApp {
         self.rule_screen.editor.is_none()
             && !self.rule_screen.preview
             && !self.rule_screen.connections.open
+            && self.proc_modal.is_none()
     }
 }

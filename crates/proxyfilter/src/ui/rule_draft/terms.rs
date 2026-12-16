@@ -100,6 +100,20 @@ pub fn append_terms(raw: &str, additions: &[String]) -> Result<String, TermError
     Ok(join_terms(&terms))
 }
 
+/// Remove the first matching term (case-insensitive for app names, exact fallback)
+/// from a `;`-separated field while preserving remaining terms and quoting.
+pub fn remove_term(raw: &str, target: &str) -> Result<String, TermError> {
+    let mut terms = split_terms(raw)?;
+    let needle = target.trim();
+    if let Some(pos) = terms
+        .iter()
+        .position(|existing| existing == needle || existing.eq_ignore_ascii_case(needle))
+    {
+        terms.remove(pos);
+    }
+    Ok(join_terms(&terms))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{join_terms, split_terms};
@@ -171,6 +185,19 @@ mod tests {
         assert_eq!(
             split_terms(&text).unwrap(),
             [" D:\\private;a\\b.exe", "other.exe"]
+        );
+    }
+
+    #[test]
+    fn remove_term_drops_single_entry_and_preserves_rest() {
+        assert_eq!(
+            super::remove_term("xray.exe; chrome.exe; pwsh.exe", "chrome.exe").unwrap(),
+            "xray.exe; pwsh.exe"
+        );
+        assert_eq!(super::remove_term("xray.exe", "XRAY.EXE").unwrap(), "");
+        assert_eq!(
+            super::remove_term("a.exe; b.exe", "missing.exe").unwrap(),
+            "a.exe; b.exe"
         );
     }
 }

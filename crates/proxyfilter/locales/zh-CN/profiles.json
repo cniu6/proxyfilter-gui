@@ -110,5 +110,9 @@
   "close_modal": "关闭",
   "rename_inline": "编辑",
   "default_config": "默认配置",
-  "drag_reorder_hint": "拖动可调整列表显示顺序（不影响规则优先级）"
+  "drag_reorder_hint": "拖动可调整列表显示顺序（不影响规则优先级）",
+  "discard_title": "放弃未保存的配置修改？",
+  "discard_warning": "关闭后将丢失 TOML 编辑器中尚未保存或应用的内容。",
+  "delete_title": "删除此配置档案？",
+  "confirm_delete_named": "确认删除配置档案「{name}」？删除后无法恢复。"
 }

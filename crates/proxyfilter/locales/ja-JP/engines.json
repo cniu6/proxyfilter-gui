@@ -30,7 +30,7 @@
   "invalid_action": "現在のリスナーの状態ではこの操作を実行できません。",
   "unavailable": "このエンジンは利用できません。",
   "mixed_name": "ローカルプロキシポート（HTTP / SOCKS5）",
-  "pac_name": "ローカルポート上の PAC スクリプト",
+  "pac_name": "システムプロキシ / PAC スクリプト",
   "divert_name": "WinDivert パケット捕捉",
   "tun_name": "TUN 仮想アダプター（システム全体）",
   "callout_name": "WFP カーネルリダイレクト",
@@ -114,7 +114,7 @@
   "nic_use": "Wi-Fi と有線、スマートフォンのテザリングなど、複数の回線があって一部のアプリを特定の回線に固定したいときに使います。ループバックポートを開きます。Linux では root が必要です。",
   "hook_use": "Windows のみで、あえて実装していません。TUN と WinDivert ならほかのアプリに触れずに同じことができます。",
   "mixed_use": "任意で、ポートを開くため初期状態ではオフです。ブラウザーやダウンロードツールなど、独自のプロキシ設定を持つアプリ 1 つに使います。管理者権限は不要です。",
-  "pac_use": "任意で、初期状態ではオフです。ローカルプロキシポート上で動くため、同じポートを開きます。",
+  "pac_use": "任意で初期状態ではオフです。ローカルプロキシポート上で動作し、管理者権限不要で OS システムプロキシへ適用できます。",
   "matrix_planned": "調査済み・未実装（{os}）",
   "plan_nft_title": "nftables によるアプリ別リダイレクト",
   "plan_nft_desc": "選んだアプリを専用のコントロールグループ（cgroup）に入れ、その接続だけを ProxyFilter へリダイレクトします。cproxy や sing-box の auto_redirect と同じ方式です。仮想アダプターも注入もありません。root が必要です。",
@@ -123,5 +123,8 @@
   "plan_ne_title": "Network Extension 透過プロキシ",
   "plan_ne_desc": "Apple が公式に用意しているアプリ別に接続を引き受ける仕組みで、Mac 版の ProxyBridge や Proxifier が使っています。注入はありません。Apple の開発者証明書で署名したシステム機能拡張として配布する必要があり、システム設定で一度許可してもらいます。",
   "plan_pf_title": "pf リダイレクト",
-  "plan_pf_desc": "macOS 標準のパケットフィルター（pf）で、仮想アダプターなしに指定した通信を ProxyFilter へ送れます。pf 自体はアプリを区別できないため、アドレス単位や端末全体のルールに向いています。管理者権限が必要です。"
+  "plan_pf_desc": "macOS 標準のパケットフィルター（pf）で、仮想アダプターなしに指定した通信を ProxyFilter へ送れます。pf 自体はアプリを区別できないため、アドレス単位や端末全体のルールに向いています。管理者権限が必要です。",
+  "sys_proxy_pac_title": "PAC を OS システムプロキシに適用（終了時自動復元）",
+  "sys_proxy_apply_pac": "システムプロキシへ適用",
+  "sys_proxy_applied_badge": "システムプロキシ適用中"
 }
