@@ -172,6 +172,25 @@ mod tests {
     use super::{render, TrayStatus};
 
     #[test]
+    fn tile_tone_flips_bitmap_at_fixed_status() {
+        let size = 24usize;
+        for status in [TrayStatus::Running, TrayStatus::Idle, TrayStatus::Degraded] {
+            let dark = super::render_tone(size, status, false);
+            let light = super::render_tone(size, status, true);
+            assert_ne!(dark, light, "tone flip must redraw the bitmap");
+            // The status dot survives both tones: a pixel inside the badge
+            // keeps the status color (bottom-right area).
+            let dot = |rgba: &Vec<u8>| {
+                let x = (size as f32 * 0.80) as usize;
+                let y = (size as f32 * 0.80) as usize;
+                let i = (y * size + x) * 4;
+                (rgba[i], rgba[i + 1], rgba[i + 2])
+            };
+            assert_eq!(dot(&dark), dot(&light), "status color is tone-invariant");
+        }
+    }
+
+    #[test]
     fn glyph_is_opaque_inside_and_clear_outside() {
         for status in [TrayStatus::Running, TrayStatus::Idle, TrayStatus::Degraded] {
             let size = 24usize;
