@@ -58,15 +58,37 @@ fn missing_even_mixed_and_mismatched_factories_never_fallback() {
 fn reserved_modes_neither_claim_support_nor_hold_context() {
     let registry = EngineRegistry::with_defaults();
     assert_eq!(registry.descriptors().len(), 8);
-    for mode in [
-        EngineMode::Tun,
-        EngineMode::WinDivert,
-        EngineMode::WfpFirewall,
-        EngineMode::WfpCalloutRedirect,
-        EngineMode::DirectNic,
-        EngineMode::WinsockHook,
-    ] {
+    for mode in [EngineMode::WfpCalloutRedirect, EngineMode::WinsockHook] {
         assert_inert(mode, registry.try_create(mode).unwrap());
+    }
+    let direct_nic = registry.try_create(EngineMode::DirectNic).unwrap();
+    assert_eq!(direct_nic.mode(), EngineMode::DirectNic);
+    assert_eq!(direct_nic.stage(), ImplementationStage::Real);
+    assert!(direct_nic.capabilities().tcp && direct_nic.capabilities().udp);
+
+    let tun = registry.try_create(EngineMode::Tun).unwrap();
+    assert_eq!(tun.mode(), EngineMode::Tun);
+    assert_eq!(tun.stage(), ImplementationStage::Real);
+    assert!(tun.capabilities().tcp && tun.capabilities().udp);
+    assert!(tun.capabilities().requires_admin);
+
+    let windivert = registry.try_create(EngineMode::WinDivert).unwrap();
+    assert_eq!(windivert.mode(), EngineMode::WinDivert);
+    #[cfg(all(windows, not(target_arch = "aarch64")))]
+    {
+        assert_eq!(windivert.stage(), ImplementationStage::Real);
+        assert!(
+            windivert.capabilities().requires_admin && windivert.capabilities().requires_driver
+        );
+    }
+
+    let wfp = registry.try_create(EngineMode::WfpFirewall).unwrap();
+    assert_eq!(wfp.mode(), EngineMode::WfpFirewall);
+    #[cfg(windows)]
+    {
+        assert_eq!(wfp.stage(), ImplementationStage::Real);
+        assert!(wfp.capabilities().requires_admin && !wfp.capabilities().requires_driver);
+        assert!(wfp.capabilities().zero_drop_on_exit);
     }
 }
 

@@ -4,9 +4,11 @@ pub mod hook;
 pub mod loop_guard;
 pub mod mixed;
 pub mod nic;
+pub mod os_compat;
 pub mod platform;
 pub mod process;
 pub mod registry;
+pub mod system_proxy;
 pub mod tun;
 pub mod wfp;
 pub mod windivert_engine;
@@ -27,12 +29,19 @@ pub use loop_guard::{LoopCheckDecision, LoopGuard, OutboundFiveTuple};
 pub use nic::{
     bind_tcp_interface, bind_udp_interface, list_system_interfaces, try_list_system_interfaces,
 };
+pub use os_compat::{
+    assess_engine, driver_arch_dir, locate_runtime_binary, probe_host, EngineReadiness,
+    HostEnvironment, ReadinessLevel,
+};
 pub use platform::{current_platform, PlatformCapabilities, PlatformHooks, PlatformState};
 pub use process::{
     build_app_snapshot, capture_app_snapshot, current_process_rss_kb, known_proxy_cores,
     list_running_processes, lookup_tcp_peer, AppPortEntry, AppProcessSnapshot, RunningProcessInfo,
 };
 pub use registry::{EngineDescriptor, EngineRegistry};
+pub use system_proxy::{
+    SystemProxyManager, SystemProxySnapshot, SystemProxyStatus, SystemProxyTarget,
+};
 
 /// Capabilities of this build; reserved engines do not advertise future features.
 #[derive(Debug, Clone, Serialize, Deserialize)]

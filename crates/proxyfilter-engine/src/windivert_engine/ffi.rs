@@ -1,0 +1,290 @@
+//! Dynamic `WinDivert.dll` 2.2 FFI loader with exact 64-byte `WINDIVERT_ADDRESS`
+//! ABI layout, sibling `.sys` verification, and Win32 error code translation.
+
+use crate::os_compat::{driver_arch_dir, locate_runtime_binary};
+use anyhow::{bail, ensure, Context, Result};
+use std::ffi::{c_char, c_void, CString, OsStr};
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use windows::core::{PCSTR, PCWSTR};
+use windows::Win32::Foundation::{
+    FreeLibrary, GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE,
+};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+pub const WINDIVERT_LAYER_NETWORK: u32 = 0;
+pub const WINDIVERT_SHUTDOWN_BOTH: u32 = 3;
+pub const WINDIVERT_PARAM_QUEUE_LENGTH: u32 = 0;
+pub const WINDIVERT_PARAM_QUEUE_TIME: u32 = 1;
+pub const WINDIVERT_PARAM_QUEUE_SIZE: u32 = 2;
+
+/// Exact WinDivert 2.2 `WINDIVERT_ADDRESS` structure (64 bytes).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WinDivertAddress {
+    pub timestamp: i64,
+    /// Bitfield layout in WinDivert 2.2 (little-endian):
+    /// bits 0..8: Layer, 8..16: Event, 16: Sniffed, 17: Outbound,
+    /// 18: Loopback, 19: Impostor, 20: IPv6, 21: IPChecksum, 22: TCPChecksum, 23: UDPChecksum.
+    pub flags: u32,
+    pub reserved2: u32,
+    pub data: [u8; 48],
+}
+
+const _: () = assert!(std::mem::size_of::<WinDivertAddress>() == 64);
+
+impl Default for WinDivertAddress {
+    fn default() -> Self {
+        Self {
+            timestamp: 0,
+            flags: 0,
+            reserved2: 0,
+            data: [0; 48],
+        }
+    }
+}
+
+impl WinDivertAddress {
+    pub fn is_outbound(&self) -> bool {
+        (self.flags & (1 << 17)) != 0
+    }
+
+    pub fn set_outbound(&mut self, outbound: bool) {
+        if outbound {
+            self.flags |= 1 << 17;
+        } else {
+            self.flags &= !(1 << 17);
+        }
+    }
+
+    pub fn set_impostor(&mut self, impostor: bool) {
+        if impostor {
+            self.flags |= 1 << 19;
+        } else {
+            self.flags &= !(1 << 19);
+        }
+    }
+
+    pub fn mark_checksums_valid(&mut self) {
+        self.flags |= (1 << 21) | (1 << 22) | (1 << 23);
+    }
+}
+
+type WinDivertOpenFn =
+    unsafe extern "C" fn(filter: *const c_char, layer: u32, priority: i16, flags: u64) -> HANDLE;
+type WinDivertRecvFn = unsafe extern "C" fn(
+    handle: HANDLE,
+    packet: *mut c_void,
+    packet_len: u32,
+    recv_len: *mut u32,
+    addr: *mut WinDivertAddress,
+) -> i32;
+type WinDivertSendFn = unsafe extern "C" fn(
+    handle: HANDLE,
+    packet: *const c_void,
+    packet_len: u32,
+    send_len: *mut u32,
+    addr: *const WinDivertAddress,
+) -> i32;
+type WinDivertShutdownFn = unsafe extern "C" fn(handle: HANDLE, how: u32) -> i32;
+type WinDivertCloseFn = unsafe extern "C" fn(handle: HANDLE) -> i32;
+type WinDivertSetParamFn = unsafe extern "C" fn(handle: HANDLE, param: u32, value: u64) -> i32;
+type WinDivertHelperCalcChecksumsFn = unsafe extern "C" fn(
+    packet: *mut c_void,
+    packet_len: u32,
+    addr: *mut WinDivertAddress,
+    flags: u64,
+) -> i32;
+
+struct WinDivertApi {
+    module: HMODULE,
+    open: WinDivertOpenFn,
+    recv: WinDivertRecvFn,
+    send: WinDivertSendFn,
+    shutdown: WinDivertShutdownFn,
+    close: WinDivertCloseFn,
+    set_param: WinDivertSetParamFn,
+    calc_checksums: WinDivertHelperCalcChecksumsFn,
+}
+
+unsafe impl Send for WinDivertApi {}
+unsafe impl Sync for WinDivertApi {}
+
+impl Drop for WinDivertApi {
+    fn drop(&mut self) {
+        if !self.module.is_invalid() {
+            unsafe {
+                let _ = FreeLibrary(self.module);
+            }
+        }
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+unsafe fn load_sym<T>(module: HMODULE, name: &[u8]) -> Result<T> {
+    let ptr = GetProcAddress(module, PCSTR(name.as_ptr())).with_context(|| {
+        format!(
+            "WinDivert.dll 缺少导出符号 {}",
+            String::from_utf8_lossy(name).trim_end_matches('\0')
+        )
+    })?;
+    Ok(std::mem::transmute_copy(&ptr))
+}
+
+impl WinDivertApi {
+    fn load(dll_path: &Path) -> Result<Self> {
+        let wpath = wide(&dll_path.to_string_lossy());
+        let module = unsafe { LoadLibraryW(PCWSTR(wpath.as_ptr())) }.with_context(|| {
+            format!(
+                "加载 {} 失败（请确认架构与本机 {} 一致）",
+                dll_path.display(),
+                driver_arch_dir()
+            )
+        })?;
+        unsafe {
+            Ok(Self {
+                module,
+                open: load_sym(module, b"WinDivertOpen\0")?,
+                recv: load_sym(module, b"WinDivertRecv\0")?,
+                send: load_sym(module, b"WinDivertSend\0")?,
+                shutdown: load_sym(module, b"WinDivertShutdown\0")?,
+                close: load_sym(module, b"WinDivertClose\0")?,
+                set_param: load_sym(module, b"WinDivertSetParam\0")?,
+                calc_checksums: load_sym(module, b"WinDivertHelperCalcChecksums\0")?,
+            })
+        }
+    }
+}
+
+/// Map raw Win32 `WinDivertOpen` error codes into concrete Chinese operator explanations.
+pub fn describe_open_error(code: u32) -> String {
+    match code {
+        2 => "找不到内核驱动文件 WinDivert64.sys / WinDivert32.sys，请确认其与 WinDivert.dll 位于同一目录".into(),
+        5 => "拒绝访问 (ERROR_ACCESS_DENIED)：需要以管理员权限运行才能打开 WinDivert 驱动".into(),
+        577 => "驱动签名校验被拒 (ERROR_INVALID_IMAGE_HASH)：可能受 Secure Boot / 驱动签名强制或 Windows 11 24H2 HVCI 策略拦截，建议改用 L5 TUN (wintun.dll)".into(),
+        1058 => "WinDivert 内核服务已被系统禁用 (ERROR_SERVICE_DISABLED)".into(),
+        1275 => "驱动加载被内核安全策略阻止 (ERROR_DRIVER_BLOCKED / HVCI 内存完整性)，建议改用 L5 TUN 或 L7 WFP 无驱动防火墙".into(),
+        other => format!("WinDivertOpen 失败 (Win32 error {other})"),
+    }
+}
+
+/// Live WinDivert 2.2 capture handle with safe `shutdown()` wake-up and RAII `WinDivertClose`.
+pub struct WinDivertHandle {
+    api: WinDivertApi,
+    handle: HANDLE,
+}
+
+unsafe impl Send for WinDivertHandle {}
+unsafe impl Sync for WinDivertHandle {}
+
+impl WinDivertHandle {
+    pub fn open(filter: &str, priority: i16) -> Result<Self> {
+        let dll = locate_runtime_binary("WinDivert.dll", None).with_context(|| {
+            format!(
+                "未找到 WinDivert.dll，请将 WinDivert.dll 与 WinDivert64.sys 放入 drivers/{}/",
+                driver_arch_dir()
+            )
+        })?;
+        let sys_name = if cfg!(target_arch = "x86") {
+            "WinDivert32.sys"
+        } else {
+            "WinDivert64.sys"
+        };
+        let sibling_sys = dll.parent().map(|d| d.join(sys_name));
+        ensure!(
+            sibling_sys.as_ref().is_some_and(|p| p.is_file()),
+            "在 {} 同级目录未找到对应的内核驱动 {}",
+            dll.display(),
+            sys_name
+        );
+
+        let api = WinDivertApi::load(&dll)?;
+        let c_filter = CString::new(filter).context("WinDivert 过滤表达式包含非法空字节")?;
+        let handle = unsafe { (api.open)(c_filter.as_ptr(), WINDIVERT_LAYER_NETWORK, priority, 0) };
+        if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
+            let err = unsafe { GetLastError().0 };
+            bail!("{}", describe_open_error(err));
+        }
+
+        // Tune capture ring queue to avoid packet drops under burst load.
+        unsafe {
+            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_TIME, 2000);
+            let _ = (api.set_param)(handle, WINDIVERT_PARAM_QUEUE_SIZE, 4 * 1024 * 1024);
+        }
+
+        Ok(Self { api, handle })
+    }
+
+    pub fn recv(&self, buf: &mut [u8], addr: &mut WinDivertAddress) -> Result<usize> {
+        let mut recv_len = 0u32;
+        let ok = unsafe {
+            (self.api.recv)(
+                self.handle,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut recv_len,
+                addr,
+            )
+        };
+        if ok == 0 {
+            let code = unsafe { GetLastError().0 };
+            return Err(std::io::Error::from_raw_os_error(code as i32).into());
+        }
+        Ok(recv_len as usize)
+    }
+
+    pub fn send(&self, packet: &mut [u8], addr: &mut WinDivertAddress, recalc: bool) -> Result<()> {
+        if recalc {
+            unsafe {
+                let _ = (self.api.calc_checksums)(
+                    packet.as_mut_ptr().cast(),
+                    packet.len() as u32,
+                    addr,
+                    0,
+                );
+            }
+        }
+        let mut sent = 0u32;
+        let ok = unsafe {
+            (self.api.send)(
+                self.handle,
+                packet.as_ptr().cast(),
+                packet.len() as u32,
+                &mut sent,
+                addr,
+            )
+        };
+        if ok == 0 {
+            let code = unsafe { GetLastError().0 };
+            return Err(std::io::Error::from_raw_os_error(code as i32).into());
+        }
+        Ok(())
+    }
+
+    pub fn shutdown(&self) {
+        if !self.handle.is_invalid() && self.handle != INVALID_HANDLE_VALUE {
+            unsafe {
+                let _ = (self.api.shutdown)(self.handle, WINDIVERT_SHUTDOWN_BOTH);
+            }
+        }
+    }
+}
+
+impl Drop for WinDivertHandle {
+    fn drop(&mut self) {
+        if !self.handle.is_invalid() && self.handle != INVALID_HANDLE_VALUE {
+            unsafe {
+                let _ = (self.api.shutdown)(self.handle, WINDIVERT_SHUTDOWN_BOTH);
+                let _ = (self.api.close)(self.handle);
+            }
+            self.handle = INVALID_HANDLE_VALUE;
+        }
+    }
+}
