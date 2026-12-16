@@ -3,7 +3,7 @@ use crate::ui::palette;
 use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SECTION_TITLE};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{
-    widgets::{pill::semantic_badge, segmented::segmented},
+    widgets::{pill::semantic_badge, segmented::segmented_wrap},
     ProxyFilterApp,
 };
 use gpui_kit::component::{
@@ -362,7 +362,9 @@ where
     if let Some(label) = label {
         column = column.child(div().text_size(CAPTION).font_semibold().child(label));
     }
-    column.child(segmented(id, options, selected, on_select, cx))
+    // Wrapping only engages when the control cannot fit, so wide windows render
+    // exactly the single row as before while narrow ones fold instead of crush.
+    column.child(segmented_wrap(id, options, selected, on_select, cx))
 }
 
 /// Quiet secondary text for empty states, descriptions and supporting values.

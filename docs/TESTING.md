@@ -378,6 +378,11 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
   - 本轮由 QA 检出的经典/紧凑表窄列遮蔽重叠、双 `UDP: UDP:` 前缀、`配置与文件` 缺失图标、选中节点行低对比度与默认行英文/日文折行问题均已代码修复并在复拍中复核消除；`en`/`ja-JP` 个别长规则名、长动作胶囊及日文表头 `アプリケーシ...` 存在预期内的省略号截断，功能及文本均清晰可辨。
 - **未覆盖项**：`Shift + 点击` 跨行连选与原生 Win32 打开/保存文件对话框未在脚本模拟真实鼠标键盘组合触发（连选逻辑已在 `proc_modal::tests` 单元测试覆盖）；默认 `target\release\proxyfilter.exe` 因进程锁未原地重写；本地改动尚未推送或触发远程打包。
 
+**macOS 桌面适配（本次提交）。** 在 macOS 26.6.2 aarch64 本机实测（rustup stable-aarch64-apple-darwin 工具链，debug 构建），隔离数据目录 + 仅回环端口，未触碰系统路由/代理/启动项。`cargo fmt --all -- --check`、`cargo check --locked --workspace --all-targets`、`cargo check --locked -p proxyfilter-engine --no-default-features` 与 `--all-targets --all-features`、`cargo test --locked --workspace`（487 项全过）与 `--no-default-features` 均通过；`cargo clippy --locked --workspace --all-targets` 仅有 macOS 上既有的 Windows 分支死代码警告（`service.rs`、`system.rs`、`app_icons.rs` 测试导入等），本次未新增，严格模式 `-D warnings` 需在 Windows 复核。
+
+- 新增用例：[托盘 macOS 侧](../crates/proxyfilter/src/tray/mac.rs)的图标 PNG 编码与唤醒套接字路径，[界面偏好](../crates/proxyfilter/src/ui/prefs.rs) `window_geometry` 的解析回环与损坏值拒绝。
+- 实窗验证（截图见会话记录，未归档）：菜单栏托盘图标与中文/英文菜单、菜单「隐藏到系统托盘」与「打开」互逆且页面状态保留、红绿灯关闭在 `close_to_tray` 开启时隐藏到托盘而非退出、同数据目录二次启动唤醒已有实例并静默退出、托盘「退出」完全结束进程、标题栏拖动与双击缩放、`window_geometry` 跨重启精确恢复、760×540 窄窗全部六个页面适配（分段控件换行不挤压）、浅色/深色与简体中文渲染。未覆盖项：Windows 实窗与高 DPI 复核、macOS 多显示器几何夹取的实机遍历、Dock 图标点击唤醒（`on_reopen` 已接线但未以 .app 包形式实机触发，CLI 启动无 Dock 图标）。
+
 ## Windows TUN 出站防回环、进程归属与协议栈验证（2026-12-16）
 
 基于主线 `f9a0b61` 完成三组引擎修复与文档同步：Windows TUN 出站物理网卡钉选（`OutboundGuard::WindowsUnicastIf { v4, v6 }`，安装分裂路由前通过 `GetBestRoute2`/`ConvertInterfaceLuidToIndex` 发现物理默认出口并拒绝回环、零/自身 LUID 或零索引，非回环出站按 `IP_UNICAST_IF` 网络字节序 / `IPV6_UNICAST_IF` 主机字节序绑定，跳过回环目标与显式 `DirectNic`/`via_nic` 覆盖，并补 macOS `BoundInterface(0)` 拒绝）；Windows 非回环 `SYN_SENT | ESTABLISHED` TCP 与 `GetExtendedUdpTable` UDP 进程归属（保持 `lookup_tcp_peer` 严格回环 `ESTABLISHED`，新增 Linux `/proc` `udp_owner`，并修复 WinDivert `self_pid` 豁免与进程规则归属）；TUN 协议栈拆出 `tun/upstream.rs`，补齐无认证 SOCKS5 `UDP ASSOCIATE` 中继（含中继主机校验、上游防环、HTTP/无 UDP/缺失节点严格 fail-closed 阻断与失效/空闲会话回收）及 TCP `pending_rx`/通道余量背压、半关闭排空与客户端 RST 退出。

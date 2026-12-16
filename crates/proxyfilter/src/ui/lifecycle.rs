@@ -21,10 +21,17 @@ impl ProxyFilterApp {
     }
 
     pub(super) fn spawn_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::tray::tray_supported() {
+            return;
+        }
         let tag = crate::tray::instance_tag(&self.core.data_dir);
-        let Some((handle, rx)) = TrayHandle::spawn(Self::tray_labels(), tag) else {
+        let (event_tx, rx) = std::sync::mpsc::channel();
+        let Some(handle) = TrayHandle::spawn(Self::tray_labels(), tag, event_tx.clone()) else {
             return;
         };
+        // Dock-icon and relaunch reopen pings surface the window through the
+        // same drain loop as tray clicks.
+        crate::tray::register_show_signal(event_tx);
         self.tray = Some(handle);
 
         // Drain the mpsc channel gently without waking GPUI while idle in tray.
@@ -113,7 +120,7 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    pub(super) fn restore_from_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn restore_from_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hidden_in_tray = false;
         if let Some(hwnd) = crate::system::hwnd_of(window) {
             crate::system::show_hwnd(hwnd);
@@ -131,6 +138,7 @@ impl ProxyFilterApp {
 
     pub(in crate::ui) fn exit_application(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.exiting = true;
+        self.save_ui_prefs();
         self.tray = None;
         window.remove_window();
         cx.quit();
