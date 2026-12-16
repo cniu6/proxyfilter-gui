@@ -11,14 +11,23 @@ pub mod nat;
 
 use crate::os_compat::{assess_engine, probe_host, ReadinessLevel};
 use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, Result};
+#[cfg(windows)]
+use anyhow::{ensure, Context};
+#[cfg(windows)]
 use arc_swap::ArcSwap;
+#[cfg(windows)]
 use nat::{DivertedFlowTable, PortDecisionBitmap};
 use parking_lot::Mutex;
-use proxyfilter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
+use proxyfilter_core::{EngineMode, ImplementationStage};
+#[cfg(windows)]
+use proxyfilter_core::{MemLogCategory, MemLogLevel};
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(windows)]
 use std::thread::JoinHandle;
+#[cfg(windows)]
 use tokio::sync::watch;
 
 #[cfg(windows)]
