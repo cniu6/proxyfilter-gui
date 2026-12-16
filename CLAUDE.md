@@ -36,4 +36,4 @@
 
 - 只提交职责范围内的变更。并行工作先约定接口与失败语义，统一更新锁文件。测试使用独立目录、回环地址和临时端口，不更改机器路由、DNS、系统代理、启动项或驱动。
 - 提交前运行[本地检查](docs/TESTING.md)，记录提交号、系统、工具链、通过与未执行项。改动公开行为时同步更新[索引](docs/INDEX.md)和相关说明。性能数据需标明测量范围、样本和环境。
-- [GitHub Actions](.github/workflows/ci.yml) 仅允许手动 `workflow_dispatch`，必选 `mode` 为 `test`（默认）或 `build`。推送、PR 和标签不触发。仅 `build` 在全部检查通过后上传 Windows 单文件制品，不自动发布。未经明确授权不推送、不启动远程工作流。
+- [GitHub Actions](.github/workflows/ci.yml) 仅允许手动 `workflow_dispatch`，必选 `mode` 为 `test`（默认）或 `build`。推送、PR 和标签不触发。仅 `build` 在全部检查通过后上传 Windows 单文件制品，不自动发布。未经明确授权不推送、不启动远程工作流。另有 [PR 检查工作流](.github/workflows/pr-check.yml)在向 `main` 提出或更新 PR 时自动运行只读检查，不打包、不发布；`main` 已启用分支保护（规则集 `Protect main`，见[构建与验收](docs/TESTING.md#分支保护与-pr-检查)）：禁止直接推送、强推和删除，需经 PR、1 个批准、4 项检查全部通过且分支基于最新 `main` 才能合并，仓库管理员可绕过。

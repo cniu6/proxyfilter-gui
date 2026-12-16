@@ -166,7 +166,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 ## 手动运行 GitHub Actions
 
-[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
+[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发这个工作流。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
 
 | 模式 | 检查 | 下载内容 |
 | --- | --- | --- |
@@ -174,6 +174,34 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，解压后只有 `proxyfilter.exe` |
 
 仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
+
+## 分支保护与 PR 检查
+
+`main` 由 GitHub 规则集 [Protect main](https://github.com/cniu6/proxyfilter-gui/rules/29672156)（`enforcement: active`）保护，对网页、`git push`、API 与 PR 合并一律生效。规则如下：
+
+| 规则 | 效果 |
+| --- | --- |
+| 禁止删除、禁止强推（`deletion`、`non_fast_forward`） | `main` 不能被删除，历史不能被强制改写 |
+| 必须经 PR（`pull_request`） | 所有人（含管理员以外协作者）只能通过 PR 修改 `main`；合并前需 1 个批准，合并方式允许 merge、squash、rebase |
+| 必需状态检查（`required_status_checks`） | 以下 4 项检查必须全部通过：`PR Headless (ubuntu-latest)`、`PR Headless (macos-latest)`、`PR Headless (windows-latest)`、`PR Windows desktop` |
+| 分支必须最新（`strict_required_status_checks_policy`） | PR 分支必须先与最新 `main` 同步（无冲突、基于最新提交检查通过）才能合并，避免合并后才发现冲突 |
+| 绕过（`bypass_actors`） | 仓库管理员（RepositoryRole 5，`bypass_mode: always`）可绕过全部规则，用于紧急直推或自行合并 |
+
+检查由 [PR 检查工作流](../.github/workflows/pr-check.yml)提供，在 PR 向 `main` 打开、同步提交、重新打开或从草稿转为就绪时自动触发，只读（`contents: read`），不构建 release、不上传制品、不发布。同一 PR 的新推送会取消旧运行（`concurrency`）。
+
+| 检查名 | 运行环境 | 内容 |
+| --- | --- | --- |
+| `PR Headless (ubuntu-latest)` | Ubuntu | `cargo test --locked --workspace --no-default-features`，引擎特性检查 |
+| `PR Headless (macos-latest)` | macOS | 同上 |
+| `PR Headless (windows-latest)` | Windows | 同上 |
+| `PR Windows desktop` | Windows | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` |
+
+维护提示：
+
+- 修改 `pr-check.yml` 的任务名或矩阵时，必须同步更新规则集里的必需状态检查 `context`，否则 PR 会因找不到检查而无法合并。
+- 当前 `main` 上若存在 `require_extra_approval_for_unattributed_changes: true`（GitHub 默认），Copilot 无人工协作者开的 PR 会额外要求一个批准。
+- 仓库管理员自己开的 PR（例如 PR #2、PR #3）可被管理员自行合并（绕过），但 CI 检查失败或分支落后的状态仍会显示在 PR 页面上作为合并前参考。
+- 修改规则集用 `gh api repos/cniu6/proxyfilter-gui/rulesets/29672156` 或仓库 **Settings → Rules → Rulesets** 页面。
 
 ## 本地命令
 
