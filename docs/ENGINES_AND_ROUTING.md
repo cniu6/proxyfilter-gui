@@ -12,10 +12,10 @@
 | L2 | `SystemProxyPac` | 已实装 | 同端口并发提供 `/proxy.pac`；同时提供默认关闭的跨平台可选 OS 系统代理开关（Windows WinINet / macOS `networksetup` / Linux `gsettings`），停止或退出自动还原 |
 | L3 | `WinsockHook` | 诚实预留 | Winsock LSP 自 Windows 8 起弃用，且现代沙箱/PPL/反作弊拦截 DLL 注入；绝不注入第三方进程 |
 | L4 | `DirectNic` | 已实装 | 跨平台套接字级网卡绑定（Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF`、Linux `SO_BINDTODEVICE`、macOS `IP_BOUND_IF`/`IPV6_BOUND_IF`），校验活动网卡且不改系统路由 |
-| L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈；Windows 用分裂默认路由加上游 `/32` 绕过，Linux 用独立路由表 1898 加 `ip rule`，自身上游套接字打 `SO_MARK 0x1898` 走原默认路由，macOS 用分裂路由加 `IP_BOUND_IF` 把上游钉在物理网卡；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
+| L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`；macOS 用分裂路由加 `IP_BOUND_IF`；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
 | L6 | `WfpCalloutRedirect` | 诚实预留 | 内核 ALE 重定向需要 EV 证书 + WHQL/HLK 签名的独立 `.sys` 驱动；不加载未签名内核驱动 |
-| L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理 |
-| L8 | `WinDivert` | 已实装 | 参考 ProxyBridge 架构：动态加载签名 `WinDivert.dll` + `WinDivert64.sys`/`WinDivert32.sys`，内置 8 KB 无锁 65536 端口直连位图与回环 NAT 中继；仅支持 Windows x64/x86 管理员环境 |
+| L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
+| L8 | `WinDivert` | 已实装 | 参考 ProxyBridge 架构：动态加载签名 `WinDivert.dll` + `WinDivert64.sys`/`WinDivert32.sys`，内置 8 KB 无锁 65536 端口直连位图、`lookup_tcp_owner`/`lookup_udp_owner` 进程归属与 `self_pid` 豁免、IPv4 TCP 回环 NAT 中继；WinDivert UDP 中继与 IPv6 中继监听尚未实现，仅支持 Windows x64/x86 管理员环境（待实机验收） |
 
 ## 客户端怎样接入
 
@@ -39,11 +39,11 @@
 
 **监听端口**卡把一个端口的所有操作放在一处：运行状态和 **启动 / 停止监听**、回环地址输入框、**保存**（改了地址才可点，改动时另有 **放弃编辑**，保存仍要二次确认）、**测试**，以及「启动软件时自动开启监听端口」开关。
 
-**分流层**列出全部 8 层，从应用层到内核排序，每行右侧一个开关：
+**宿主机兼容条与分流层**在顶部显示当前系统版本、架构、权限和可选驱动状态，下方按 L1 → L8 列出全部 8 层及其就绪徽章，每行右侧一个开关：
 
-- **Mixed 端口分流代理**是底座，开关常亮且不能单独关，随上方的启动和停止监听一起生效。
-- **本机代理 + 手动 PAC 地址**叠加在同一个 Mixed 端口上，开关可随时打开或关闭，打开要确认。两层标「可并行叠加」，可以同时开启。
-- 其余 6 层尚未实装，开关置灰，不能打开。
+- **Mixed 端口分流代理（L1）** 与 **本机代理 + 手动 PAC 地址（L2）** 共用回环监听端口、标「可并行叠加」：处于 Mixed/PAC 模式时，Mixed 底座开关常亮随监听启停，PAC 开关确认后随时叠加或关闭。
+- **DirectNIC（L4）、TUN（L5）、WFP 防火墙（L7）与 WinDivert（L8）** 为已实装的独立互斥引擎，可按当前宿主环境权限与签名驱动就绪情况互斥切换（切换回 Mixed 时再回到回环模式）。
+- **WinsockHook（L3）** 与 **WFP Callout 重定向（L6）** 为诚实预留项，开关置灰，不能打开。
 
 **测试**只在监听运行时可用。[出口检测](../crates/proxyfilter/src/core/exit_ip.rs)像普通客户端一样连本机 Mixed 端口，用 HTTP CONNECT 打开到 `api.ipify.org:80` 的隧道，再发一个不带 Cookie 和认证的 `GET /`，读回一个 IP 地址并显示耗时。请求走当前规则（未命中即直连），因此显示的是这类流量实际的出口地址。这次连接也会出现在连接记录里。时限 8 秒，回复上限 8 KiB。改了监听地址后，旧结果不再显示。
 
@@ -72,6 +72,6 @@
 
 ## Windows 与 Linux 的进程与接口
 
-[进程查询](../crates/proxyfilter-engine/src/process.rs)按回环 TCP 连接双方地址和端口查找客户端及可执行文件路径。Windows 查 `GetExtendedTcpTable`；Linux 读 `/proc/net/tcp`、`tcp6` 找到套接字 inode，再扫 `/proc/<pid>/fd` 找到进程，路径取 `/proc/<pid>/exe`，读不到时退回进程名。TUN 收到 SYN 时 Linux 也能按源端口查到发起进程（Windows 的连接表只含已建立连接，SYN 阶段查不到）。macOS 暂不识别进程。UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
+[进程查询](../crates/proxyfilter-engine/src/process.rs)区分回环入站与非回环透明捕获两条路径：Mixed 回环入站通过 `lookup_tcp_peer` 仅查回环 `ESTABLISHED` TCP 连接；TUN 与 WinDivert 通过 `lookup_tcp_owner` 与 `lookup_udp_owner` 反查发起进程及可执行文件路径。Windows 查 `GetExtendedTcpTable`（`lookup_tcp_owner` 接受非回环 `SYN_SENT | ESTABLISHED`，兼容 IPv4/IPv6 与映射地址规范化）与 `GetExtendedUdpTable`（精确 `(ip, port)` 优先，无精确项时仅在唯一 PID 匹配时回退同族通配绑定，多 PID 歧义返回未知）；Linux 读 `/proc/net/tcp{,6}`、`/proc/net/udp{,6}` 找到套接字 inode，再扫 `/proc/<pid>/fd` 找到进程（路径取 `/proc/<pid>/exe`，读不到时退回进程名），UDP 采用与 Windows 一致的精确/唯一通配规则。macOS 暂不识别进程。Mixed 下的 SOCKS5 UDP 沿用控制连接归属。通过中间代理接入时只能看到直接相连的进程。权限、竞态或超时可能使归属未知。
 
-[接口选择](../crates/proxyfilter-engine/src/nic.rs)使用 Windows `AdapterName` 标识。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。非 Windows 平台不提供该绑定，实际双网卡出口须另行验收。
+[接口选择](../crates/proxyfilter-engine/src/nic.rs)在 Windows 上使用 `AdapterName` 标识并通过 `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 绑定套接字，Linux 通过 `/sys/class/net` 与 `SO_BINDTODEVICE`，macOS 通过 `if_nametoindex` 与 `IP_BOUND_IF`/`IPV6_BOUND_IF`。在节点或规则编辑页点击 **选择网卡** 展开接口列表。旧 `if-<序号>`、演示 ID 或失效接口需要重新选择。`DirectNic(id)` 作用于直连，节点 `bind_nic_id` 作用于到上游的连接。绑定只针对本进程的套接字，不修改系统路由或其他应用，也不指定系统解析器的出口。实际双网卡出口仍须实机验收。

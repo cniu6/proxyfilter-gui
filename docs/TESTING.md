@@ -144,7 +144,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 - TUN 实测在两个独立网络命名空间里做（veth 相连，对端 `203.0.113.5` 跑 HTTP 和 UDP 回显）：运行中 `ip rule` 出现 1898 / 1899 两条、1898 表只有 `default dev ProxyFilter-TUN`；`ip route get 203.0.113.5` 走 TUN，加 `mark 0x1898` 走 veth。curl 拿到 200、UDP 收到回显；加“进程 curl 阻断”规则后 curl 超时、Python 照常拿到页面。停止后两条规则、1898 表和网卡都没有残留。修运行时之前同一场景 curl 超时、UDP 无回显。
 - 系统代理用临时 `dbus-run-session` 的 dconf 测，没碰宿主或用户设置：有会话时写入 manual、SOCKS、`ignore-hosts`，还原后回到 `none`；无会话时如实报错。
 - 自绘边框：Xvfb + xfwm4（开合成器）下是我们自己的标题栏和最小化、最大化、关闭三个按钮，没有系统标题栏；openbox + picom 下 GPUI 退回系统边框，我们的按钮隐藏（openbox 不支持 `_GTK_FRAME_EXTENTS`）。引擎页深浅各截一张，确认改过的说明文字。
-- 未覆盖：Windows 与 macOS 实机、Wayland 会话、TUN 的 IPv6、KDE 系统代理。另发现 Windows TUN 只为代理节点加 `/32` 绕过，规则判为直连的流量仍会回到 Wintun，需在 Windows 上补。Linux 欢迎页和设置里的“随 Windows 启动”等文字仍写 Windows，Linux 开机自启也未实现。
+- 未覆盖：Windows 与 macOS 实机、Wayland 会话、TUN 的 IPv6、KDE 系统代理。原记录中 Windows TUN 缺出站防回环绑定的问题，已在后续 Windows 提交中通过 `OutboundGuard::WindowsUnicastIf` 完成代码实现与单元测试（见文末验证记录），但仍待管理员实机加载 `wintun.dll` 现场复核。Linux 欢迎页和设置里的“随 Windows 启动”等文字仍写 Windows，Linux 开机自启也未实现。
 
 ## 手动运行 GitHub Actions
 
@@ -359,3 +359,22 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
   - 验证移除「配置管理」侧栏（保留 8 个导航项）、经典/卡片/紧凑/流程四套规则列表（含权重徽章、遮蔽标签与单一 `UDP:` 前缀）、**配置与文件** `.toml` 编辑校验弹窗与已存 v2 档案加载、**一次性进程快照**弹窗（72 进程静态采集、5 列布局、速率优先与全选/带入端口按钮）、规则编辑器权重预设 + **UDP / QUIC 独立分流策略**卡片、代理组面板（含 `±60 ms · ≤1200 ms` 容差徽章与分组编辑器成员排序），以及 Dark/Light Acrylic 主题和 `zh-CN` / `en` / `zh-TW` / `ja-JP` 四语种；
   - 本轮由 QA 检出的经典/紧凑表窄列遮蔽重叠、双 `UDP: UDP:` 前缀、`配置与文件` 缺失图标、选中节点行低对比度与默认行英文/日文折行问题均已代码修复并在复拍中复核消除；`en`/`ja-JP` 个别长规则名、长动作胶囊及日文表头 `アプリケーシ...` 存在预期内的省略号截断，功能及文本均清晰可辨。
 - **未覆盖项**：`Shift + 点击` 跨行连选与原生 Win32 打开/保存文件对话框未在脚本模拟真实鼠标键盘组合触发（连选逻辑已在 `proc_modal::tests` 单元测试覆盖）；默认 `target\release\proxyfilter.exe` 因进程锁未原地重写；本地改动尚未推送或触发远程打包。
+
+## Windows TUN 出站防回环、进程归属与协议栈验证（2026-12-16）
+
+基于主线 `f9a0b61` 完成三组引擎修复与文档同步：Windows TUN 出站物理网卡钉选（`OutboundGuard::WindowsUnicastIf { v4, v6 }`，安装分裂路由前通过 `GetBestRoute2`/`ConvertInterfaceLuidToIndex` 发现物理默认出口并拒绝回环、零/自身 LUID 或零索引，非回环出站按 `IP_UNICAST_IF` 网络字节序 / `IPV6_UNICAST_IF` 主机字节序绑定，跳过回环目标与显式 `DirectNic`/`via_nic` 覆盖，并补 macOS `BoundInterface(0)` 拒绝）；Windows 非回环 `SYN_SENT | ESTABLISHED` TCP 与 `GetExtendedUdpTable` UDP 进程归属（保持 `lookup_tcp_peer` 严格回环 `ESTABLISHED`，新增 Linux `/proc` `udp_owner`，并修复 WinDivert `self_pid` 豁免与进程规则归属）；TUN 协议栈拆出 `tun/upstream.rs`，补齐无认证 SOCKS5 `UDP ASSOCIATE` 中继（含中继主机校验、上游防环、HTTP/无 UDP/缺失节点严格 fail-closed 阻断与失效/空闲会话回收）及 TCP `pending_rx`/通道余量背压、半关闭排空与客户端 RST 退出。
+
+- **验证环境**：Windows 11 26H2（`10.0.26300.10253`，x86_64）；`rustc 1.98.0 (88d9e12ae 2026-08-18)`、`cargo 1.98.0 (797e8a9bc 2026-08-05)`、`stable-x86_64-pc-windows-msvc`；VS 2022 Build Tools `17.14.37614.0`（MSVC `14.44.35207`）、Windows SDK `10.0.26100.0`。
+- **全量检查与测试（全部代码与文档定稿后执行，零改动 `Cargo.toml`/`Cargo.lock`）**：
+  - `git diff --check` 与 LF 行尾检查通过（全部变更文件 0 处 CRLF）；
+  - `cargo fmt --all -- --check` 通过；
+  - `cargo clippy --locked --workspace --all-targets -- -D warnings` 零警告通过；
+  - `cargo check --locked -p proxyfilter-engine --no-default-features` 通过；
+  - `cargo check --locked -p proxyfilter-engine --all-targets --all-features` 通过；
+  - `cargo test --locked --workspace --no-default-features`：**298** 通过 / 0 失败（`proxyfilter` 72、`proxyfilter-core` 101、`proxyfilter-engine` 90、`mixed_tcp` 22、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --locked --workspace`：**509** 通过 / 0 失败（`proxyfilter` 283、`proxyfilter-core` 101、`proxyfilter-engine` 90、`mixed_tcp` 22、`udp_associate` 9、`udp_limits` 4）；
+  - **新增引擎专项测试**：共 22 项，其中 Windows 可运行的 **20/20** 全部通过（WS1 5 项 + WS2 6 项 + WS3 9 项，涵盖 `IP_UNICAST_IF` 实测绑定、路由谓词、`SYN_SENT`/UDP 精确与歧义归属、`MockTunDevice` SOCKS5 `UDP ASSOCIATE` 中继与 fail-closed、1.2 MiB TCP 背压与同时关闭排空、失效 UDP 会话回收、客户端 RST 退出与上游防环）；另 2 项条件编译测试分别为 macOS `bound_interface_rejects_zero_index_on_macos` 与 Linux `udp_owner_prefers_exact_and_rejects_ambiguous_wildcards`。
+- **未覆盖项**：
+  - 管理员提权下加载真实签名 `wintun.dll` 与 `WinDivert.dll`/`WinDivert64.sys` 的实机抓包端到端验收（所有本地单测均使用隔离回环或 `MockTunDevice`，未修改宿主机路由表、系统代理或加载驱动）；
+  - Linux 与 macOS 真实宿主机及 GitHub Actions 远程 `workflow_dispatch` 运行（本次新增的 1 项 Linux 与 1 项 macOS 平台专项测试未在对应系统实跑）；
+  - L8 WinDivert 的独立 UDP 中继与 IPv6 中继监听尚未实现；TUN IPv6、FakeIP DNS 应答与真实双物理网卡出口未覆盖。
