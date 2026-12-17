@@ -30,7 +30,8 @@ impl UnifiedCore {
         self.sync(CommandState::Starting, Lifecycle::start_engine)
     }
 
-    /// Stop accepting and drain the listener without changing the saved selection.
+    /// Synchronous stop for tests. Both desktop entry points submit AppCommand::Stop.
+    #[cfg(test)]
     pub fn stop_engine(&self) -> Result<()> {
         self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }

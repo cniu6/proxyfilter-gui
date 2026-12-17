@@ -52,10 +52,17 @@ ProxyFilter.app/Contents/
 
 ## 构建
 
-需要 macOS、Xcode 命令行工具、Rust 的 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 目标。
+完整构建需要 macOS、带 macOS SDK 和 Metal 工具链的 Xcode、Rust 的 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 目标。产品版本 `0.01` 与构建号 `0.0.1` 默认来自工作区。启动器和扩展都需要 `com.apple.developer.networking.networkextension`，值包含 `app-proxy-provider-systemextension`。普通桌面包不包含该扩展。
+
+在仓库根目录运行 `bash scripts/check-macos-ne.sh` 可以离线核对权限、版本、协议常量和超时预算。Mac 上另运行 `bash macos/NetworkExtension/build.sh --check`，用两个架构分别检查启动器、扩展的 Swift 类型，并在临时目录编译运行当前架构的协议测试。两条命令都不生成应用包，不激活系统扩展。`--check` 不能与签名或公证参数合用。
+
+控制端启动上限为 210 秒，状态查询上限 4 秒，停止上限 15 秒。桥接线程约每 5 秒检查一次状态，短暂查询失败时显示降级并保留回环桥，后续探测成功可以恢复。帧长度、端点、程序路径按原始字节校验，越界时拒绝，避免截短后指向其他目标。
 
 ```bash
-# 只检查包结构，不签名（扩展不能加载）
+# 仅验证两种目标和本机协议样本，不生成应用包
+bash macos/NetworkExtension/build.sh --check
+
+# 显式构建未签名的应用包，扩展不能加载
 macos/NetworkExtension/build.sh
 
 # 签名

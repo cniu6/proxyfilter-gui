@@ -1,33 +1,90 @@
-//! Lightweight native Windows file open/save dialog helper via comdlg32.dll.
+//! Cross-platform native open/save file dialogs: Windows uses `comdlg32.dll`
+//! with format filters; Linux (XDG Desktop Portal) and macOS (`NSOpenPanel` /
+//! `NSSavePanel`) use GPUI's native platform prompts.
+use gpui_kit::{App, Task};
 use std::path::PathBuf;
 
-/// Run a synchronous OS open-file dialog on a background thread.
-pub(super) fn pick_open_file() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        let filter = format!(
-            "TOML (*.toml)\0*.toml\0JSON (*.json)\0*.json\0{} (*.yaml;*.yml)\0*.yaml;*.yml\0{} (*.ppx)\0*.ppx\0*.*\0*.*\0\0",
-            "Clash YAML", "Proxifier PPX"
-        );
-        win32::open_dialog(&filter, "toml")
-    }
-    #[cfg(not(windows))]
-    {
-        None
+/// Outcome of an OS file picker request.
+pub(super) enum DialogOutcome {
+    Selected(PathBuf),
+    Cancelled,
+    Unavailable,
+}
+
+impl DialogOutcome {
+    /// Cancellation never writes a file. A missing native picker must not
+    /// silently replace an earlier export at a guessed destination.
+    pub(super) fn into_path(self) -> anyhow::Result<Option<PathBuf>> {
+        match self {
+            Self::Selected(path) => Ok(Some(path)),
+            Self::Cancelled => Ok(None),
+            Self::Unavailable => Err(crate::problem::Problem::new(
+                crate::i18n::profiles::file_dialog_unavailable,
+                "PF5305",
+            )
+            .into()),
+        }
     }
 }
 
-/// Run a synchronous OS save-file dialog on a background thread for canonical TOML.
-pub(super) fn pick_save_toml_file(default_name: &str) -> Option<PathBuf> {
+/// Prompt the user to choose a profile file to import.
+pub(super) fn prompt_open_file(prompt: &'static str, cx: &App) -> Task<DialogOutcome> {
     #[cfg(windows)]
     {
-        let filter = "TOML (*.toml)\0*.toml\0*.*\0*.*\0\0";
-        win32::save_dialog(filter, "toml", default_name)
+        let _ = prompt;
+        cx.background_executor().spawn(async {
+            let filter = format!(
+                "TOML (*.toml)\0*.toml\0JSON (*.json)\0*.json\0{} (*.yaml;*.yml)\0*.yaml;*.yml\0{} (*.ppx)\0*.ppx\0*.*\0*.*\0\0",
+                "Clash YAML", "Proxifier PPX"
+            );
+            win32::open_dialog(&filter, "toml")
+        })
     }
     #[cfg(not(windows))]
     {
-        let _ = default_name;
-        None
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.background_executor().spawn(async move {
+            match rx.await {
+                Ok(Ok(Some(paths))) => match <[PathBuf; 1]>::try_from(paths) {
+                    Ok([path]) => DialogOutcome::Selected(path),
+                    Err(_) => DialogOutcome::Unavailable,
+                },
+                Ok(Ok(None)) => DialogOutcome::Cancelled,
+                Ok(Err(_)) | Err(_) => DialogOutcome::Unavailable,
+            }
+        })
+    }
+}
+
+/// Prompt the user for a destination path when exporting canonical TOML.
+pub(super) fn prompt_save_toml_file(
+    initial_dir: PathBuf,
+    default_name: String,
+    cx: &App,
+) -> Task<DialogOutcome> {
+    #[cfg(windows)]
+    {
+        let _ = initial_dir;
+        cx.background_executor().spawn(async move {
+            let filter = "TOML (*.toml)\0*.toml\0*.*\0*.*\0\0";
+            win32::save_dialog(filter, "toml", &default_name)
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let rx = cx.prompt_for_new_path(&initial_dir, Some(&default_name));
+        cx.background_executor().spawn(async move {
+            match rx.await {
+                Ok(Ok(Some(path))) => DialogOutcome::Selected(path),
+                Ok(Ok(None)) => DialogOutcome::Cancelled,
+                Ok(Err(_)) | Err(_) => DialogOutcome::Unavailable,
+            }
+        })
     }
 }
 
@@ -97,26 +154,40 @@ mod win32 {
         }
     }
 
-    pub(super) fn open_dialog(filter: &str, def_ext: &str) -> Option<PathBuf> {
-        let proc = load_proc(b"GetOpenFileNameW\0")?;
-        run_dialog(
+    pub(super) fn open_dialog(filter: &str, def_ext: &str) -> super::DialogOutcome {
+        let Some(proc) = load_proc(b"GetOpenFileNameW\0") else {
+            return super::DialogOutcome::Unavailable;
+        };
+        match run_dialog(
             proc,
             filter,
             def_ext,
             "",
             OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
-        )
+        ) {
+            Some(path) => super::DialogOutcome::Selected(path),
+            None => super::DialogOutcome::Cancelled,
+        }
     }
 
-    pub(super) fn save_dialog(filter: &str, def_ext: &str, default_name: &str) -> Option<PathBuf> {
-        let proc = load_proc(b"GetSaveFileNameW\0")?;
-        run_dialog(
+    pub(super) fn save_dialog(
+        filter: &str,
+        def_ext: &str,
+        default_name: &str,
+    ) -> super::DialogOutcome {
+        let Some(proc) = load_proc(b"GetSaveFileNameW\0") else {
+            return super::DialogOutcome::Unavailable;
+        };
+        match run_dialog(
             proc,
             filter,
             def_ext,
             default_name,
             OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR,
-        )
+        ) {
+            Some(path) => super::DialogOutcome::Selected(path),
+            None => super::DialogOutcome::Cancelled,
+        }
     }
 
     fn run_dialog(
@@ -168,5 +239,23 @@ mod win32 {
             return None;
         }
         Some(PathBuf::from(OsString::from_wide(&file_buf[..nul])))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DialogOutcome;
+    use crate::problem::Problem;
+
+    #[test]
+    fn only_a_user_selection_can_provide_a_path() {
+        let choice = std::path::PathBuf::from("chosen.toml");
+        assert_eq!(
+            DialogOutcome::Selected(choice.clone()).into_path().unwrap(),
+            Some(choice)
+        );
+        assert!(DialogOutcome::Cancelled.into_path().unwrap().is_none());
+        let error = DialogOutcome::Unavailable.into_path().unwrap_err();
+        assert_eq!(Problem::from_error(&error).code(), "PF5305");
     }
 }

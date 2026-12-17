@@ -6,12 +6,8 @@ crate::i18n::catalog! {
     stop_warning;
     switch_engine;
     manage_engines;
-    engine_switched;
     engine_not_implemented;
     engine_reserved;
-    listen_started;
-    listen_stopped;
-    confirm_action;
     manage_profiles;
     config_manager;
     save_as_profile;

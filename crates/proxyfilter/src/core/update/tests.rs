@@ -59,6 +59,54 @@ fn official_versions_use_semantic_order_and_untrusted_notes_are_plain_bounded_te
 }
 
 #[test]
+fn short_project_tags_compare_numerically_and_keep_the_published_filename() {
+    for (tag, current, newer) in [
+        ("v0.01", "0.0.1", false),
+        ("0.0.1", "0.01", false),
+        ("v0.02", "0.01", true),
+        ("0.10", "0.09", true),
+        ("v0.09", "0.10", false),
+        ("v0.1.0", "0.01", true),
+        ("v1.10.0", "0.01", true),
+    ] {
+        let mut data = fixture();
+        let version = tag.trim_start_matches('v');
+        let file = WIN.filename(version).unwrap();
+        data["tag_name"] = json!(tag);
+        data["assets"][0]["name"] = json!(file);
+        data["assets"][0]["browser_download_url"] =
+            json!(format!("{REPO}/releases/download/{tag}/{file}"));
+        match release::parse(&serde_json::to_vec(&data).unwrap(), current, WIN).unwrap() {
+            Check::Available(release) => {
+                assert!(newer);
+                assert_eq!(release.asset.unwrap().name, file);
+            }
+            Check::Current(shown) => {
+                assert!(!newer);
+                let same_release = version == current
+                    || version
+                        .strip_prefix("0.")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .map(|n| current == format!("0.0.{n}"))
+                        .unwrap_or(false)
+                    || current
+                        .strip_prefix("0.")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .map(|n| version == format!("0.0.{n}"))
+                        .unwrap_or(false);
+                assert_eq!(shown, if same_release { current } else { version });
+            }
+            _ => panic!("unexpected result"),
+        }
+    }
+    for tag in ["0.1", "0.001", "0.+1", "0.0a", "0.01-beta", "v0.01/../"] {
+        let mut data = fixture();
+        data["tag_name"] = json!(tag);
+        assert!(matches!(parse(data), Err(Fault::Metadata)));
+    }
+}
+
+#[test]
 fn exact_package_and_architecture_are_required() {
     for (os, arch, portable, installer) in [
         (

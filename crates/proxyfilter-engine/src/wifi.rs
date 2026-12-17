@@ -18,7 +18,7 @@ mod backend;
 mod cmd;
 #[cfg(target_os = "linux")]
 mod linux_nmcli;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 mod macos_networksetup;
 mod model;
 #[cfg(windows)]

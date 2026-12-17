@@ -6,10 +6,12 @@ use std::path::Path;
 
 /// Name of the per-user `Run` value. The installer writes the same name, so
 /// the installer and the Settings switch always describe one entry.
+#[cfg(windows)]
 pub(crate) const AUTOSTART_VALUE: &str = "ProxyFilterGUI";
 
 /// The command Windows runs at sign-in. `--minimized` keeps the window out of
 /// the way; `--data-dir` is repeated only when this run uses a custom folder.
+#[cfg(windows)]
 pub(crate) fn autostart_command(exe: &Path, data_dir: Option<&Path>) -> String {
     let mut line = format!("\"{}\" --minimized", exe.display());
     if let Some(dir) = data_dir {
@@ -213,6 +215,10 @@ mod imp {
         ok != 0 && elevation.TokenIsElevated != 0
     }
 
+    pub(crate) fn supports_memory_trim() -> bool {
+        true
+    }
+
     /// Ask Windows to coalesce free heap blocks and page out unused pages.
     pub(crate) fn trim_working_set() {
         // SAFETY: process pseudo handle and default heap handle are valid for the caller.
@@ -329,10 +335,38 @@ mod imp {
     }
 
     pub(crate) fn is_elevated() -> bool {
-        false
+        proxyfilter_engine::platform::is_process_elevated()
     }
 
-    pub(crate) fn trim_working_set() {}
+    pub(crate) fn supports_memory_trim() -> bool {
+        cfg!(any(
+            all(target_os = "linux", target_env = "gnu"),
+            target_os = "macos"
+        ))
+    }
+
+    pub(crate) fn trim_working_set() {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            unsafe extern "C" {
+                fn malloc_trim(pad: usize) -> core::ffi::c_int;
+            }
+            // SAFETY: `malloc_trim(0)` asks glibc to return free heap pages to the OS.
+            unsafe {
+                let _ = malloc_trim(0);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn malloc_zone_pressure_relief(zone: *mut core::ffi::c_void, goal: usize) -> usize;
+            }
+            // SAFETY: a NULL zone asks libmalloc to purge unused pages across all zones.
+            unsafe {
+                let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+            }
+        }
+    }
 
     #[cfg(all(feature = "desktop", target_os = "linux"))]
     fn x11_window_id(window: &gpui_kit::Window) -> Option<u32> {
@@ -547,7 +581,7 @@ mod imp {
     pub(crate) fn clip_uncomposited_client_shadow(window: &gpui_kit::Window) {
         use gpui_kit::Decorations;
         use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
-        use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as _, Rectangle};
+        use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
 
         let composited = linux_compositor_available();
         let Decorations::Client { tiling } = window.window_decorations() else {
@@ -836,6 +870,10 @@ pub(crate) fn is_elevated() -> bool {
     imp::is_elevated()
 }
 
+pub(crate) fn supports_memory_trim() -> bool {
+    imp::supports_memory_trim()
+}
+
 pub(crate) fn trim_working_set() {
     imp::trim_working_set()
 }
@@ -950,13 +988,19 @@ pub(crate) struct DiagnosticReport<'a> {
     pub rules_count: usize,
     pub nodes_count: usize,
     pub groups_count: usize,
+    pub ports_count: usize,
+    pub active_ports: usize,
     pub rss_mib: Option<f64>,
     pub crash_log_count: usize,
 }
 
 pub(crate) fn format_diagnostics(r: &DiagnosticReport<'_>) -> String {
     let privilege = if r.elevated {
-        "Administrator"
+        if cfg!(windows) {
+            "Administrator"
+        } else {
+            "Root"
+        }
     } else {
         "Standard user"
     };
@@ -971,6 +1015,7 @@ pub(crate) fn format_diagnostics(r: &DiagnosticReport<'_>) -> String {
          Locale: {locale}\n\
          Appearance: {theme} / {backdrop} / {scale}%\n\
          Engine: {mode} ({status})\n\
+         Proxy ports: {active_ports}/{ports} active\n\
          Profile: {rules} rules, {nodes} nodes, {groups} groups\n\
          Memory RSS: {rss}\n\
          Crash logs: {crashes}",
@@ -983,6 +1028,8 @@ pub(crate) fn format_diagnostics(r: &DiagnosticReport<'_>) -> String {
         scale = r.ui_scale,
         mode = r.engine_mode,
         status = r.engine_status,
+        active_ports = r.active_ports,
+        ports = r.ports_count,
         rules = r.rules_count,
         nodes = r.nodes_count,
         groups = r.groups_count,
@@ -995,6 +1042,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    #[cfg(windows)]
     #[test]
     fn autostart_command_quotes_paths_and_starts_minimized() {
         let exe = PathBuf::from(r"C:\Program Files\ProxyFilterGUI\proxyfilter.exe");
@@ -1117,7 +1165,7 @@ mod tests {
     #[test]
     fn diagnostics_report_includes_runtime_metadata_without_paths() {
         let report = format_diagnostics(&DiagnosticReport {
-            version: "0.1.0",
+            version: crate::VERSION,
             elevated: false,
             locale: "zh-CN",
             theme: "System",
@@ -1128,11 +1176,14 @@ mod tests {
             rules_count: 3,
             nodes_count: 2,
             groups_count: 1,
+            ports_count: 2,
+            active_ports: 1,
             rss_mib: Some(42.5),
             crash_log_count: 0,
         });
-        assert!(report.contains("ProxyFilterGUI v0.1.0"));
+        assert!(report.contains(&format!("ProxyFilterGUI v{}", crate::VERSION)));
         assert!(report.contains("Privilege: Standard user"));
+        assert!(report.contains("Proxy ports: 1/2 active"));
         assert!(report.contains("Profile: 3 rules, 2 nodes, 1 groups"));
         assert!(report.contains("Memory RSS: 42.5 MiB"));
         assert!(!report.contains("C:\\"));

@@ -177,7 +177,7 @@ fn build_diagnostics(app: &ProxyFilterApp) -> String {
     let rss_mib =
         (app.snapshot.daemon_rss_kb > 0).then(|| app.snapshot.daemon_rss_kb as f64 / 1024.0);
     format_diagnostics(&DiagnosticReport {
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::VERSION,
         elevated: app.elevated,
         locale,
         theme: &theme,
@@ -188,6 +188,8 @@ fn build_diagnostics(app: &ProxyFilterApp) -> String {
         rules_count: cfg.rules.len(),
         nodes_count: cfg.proxies.len(),
         groups_count: cfg.proxy_groups.len(),
+        ports_count: cfg.proxy_ports.len(),
+        active_ports: app.core.running_ports(),
         rss_mib,
         crash_log_count: app.crash_log_count,
     })
@@ -280,7 +282,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     };
 
     let version_pill = semantic_badge(
-        format!("v{} · {}", env!("CARGO_PKG_VERSION"), tr::about_edition()),
+        format!("v{} · {}", crate::VERSION, tr::about_edition()),
         primary,
         cx,
     );

@@ -16,25 +16,27 @@
 
 #[cfg(target_os = "macos")]
 use super::backend::bounded_adapter;
-use super::backend::{BackendCapabilities, WifiBackend};
-use super::model::{
-    ActionOutcome, SavedNetwork, SignalQuality, UnavailableReason, WifiSnapshot, MAX_TEXT_CHARS,
-};
 #[cfg(target_os = "macos")]
-use super::model::{AdapterSnapshot, AdapterState};
+use super::backend::{BackendCapabilities, WifiBackend};
+#[cfg(target_os = "macos")]
+use super::model::{ActionOutcome, AdapterSnapshot, AdapterState, WifiSnapshot};
+use super::model::{SavedNetwork, SignalQuality, UnavailableReason};
 use std::collections::HashSet;
 
 #[cfg(target_os = "macos")]
 mod ffi;
 
-/// CoreWLAN NSError codes are negative; no error text is ever read.
-const CW_NOT_PERMITTED: isize = -9;
-const CW_NOT_AVAILABLE: isize = -10;
-const CW_NO_POWER: isize = -13;
-const CW_TIMEOUT: isize = -5;
-const CW_NOT_FOUND: isize = -16;
-const CW_NO_NETWORK: isize = -33;
-const CW_NO_ASSOCIATION: isize = -25;
+#[cfg(all(test, target_os = "macos"))]
+mod ffi_tests;
+
+/// `CWErr` raw values from the public CoreWLAN SDK header. No error text is read.
+const CW_NOT_PERMITTED: isize = -3930;
+const CW_NOT_AVAILABLE: isize = -3903;
+const CW_NO_POWER: isize = -3931;
+const CW_TIMEOUT: isize = -3905;
+const CW_NOT_FOUND: isize = -3924;
+const CW_NO_NETWORK: isize = -3928;
+const CW_NO_ASSOCIATION: isize = -3908;
 
 /// Map a CoreWLAN error to a stable reason without reading its description.
 fn map_corewlan_error(code: isize, domain_is_corewlan: bool) -> UnavailableReason {
@@ -55,6 +57,13 @@ fn rssi_quality(rssi: isize) -> SignalQuality {
     SignalQuality::from_rssi(rssi)
 }
 
+/// The whole IEEE 802.11 identity must fit, even for non-UTF-8 names.
+const MAX_SSID_BYTES: usize = 32;
+
+fn valid_ssid_data_len(len: usize) -> Option<usize> {
+    (1..=MAX_SSID_BYTES).contains(&len).then_some(len)
+}
+
 /// Decode one SSID as UTF-8 lossy, bounded and without control characters.
 /// ssidData is authoritative; a missing value falls back to the textual ssid.
 fn ssid_from_bytes(bytes: Option<&[u8]>, fallback: Option<&str>) -> Option<String> {
@@ -62,9 +71,9 @@ fn ssid_from_bytes(bytes: Option<&[u8]>, fallback: Option<&str>) -> Option<Strin
         Some(b) if !b.is_empty() => b,
         _ => fallback?.as_bytes(),
     };
+    valid_ssid_data_len(raw.len())?;
     let text: String = String::from_utf8_lossy(raw)
         .chars()
-        .take(MAX_TEXT_CHARS)
         .filter(|c| !c.is_control())
         .collect();
     (!text.is_empty()).then_some(text)
@@ -79,13 +88,16 @@ fn intersect_saved_with_visible(
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (id, ssid_bytes) in saved {
+        let Some(ssid) = ssid_from_bytes(Some(ssid_bytes), None) else {
+            continue;
+        };
         if !seen.insert(id.clone()) {
             continue;
         }
         if let Some((_, rssi)) = visible.iter().find(|(bytes, _)| bytes == ssid_bytes) {
             out.push(SavedNetwork {
                 id: id.clone(),
-                ssid: ssid_from_bytes(Some(ssid_bytes), None).unwrap_or_default(),
+                ssid,
                 signal: rssi_quality(*rssi),
                 visible: true,
             });
@@ -101,40 +113,9 @@ fn location_authorized(status: isize) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn snapshot_platform() -> Result<WifiSnapshot, UnavailableReason> {
-    if !location_authorized(ffi::location_authorization_status()) {
-        return Err(UnavailableReason::AccessDenied);
-    }
-    ffi::snapshot()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn snapshot_platform() -> Result<WifiSnapshot, UnavailableReason> {
-    Err(UnavailableReason::UnsupportedPlatform)
-}
-
-#[cfg(target_os = "macos")]
-fn connect_platform(adapter_id: &str, network_id: &str) -> ActionOutcome {
-    ffi::connect_saved(adapter_id, network_id)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn connect_platform(_adapter_id: &str, _network_id: &str) -> ActionOutcome {
-    ActionOutcome::Failed(UnavailableReason::UnsupportedPlatform)
-}
-
-#[cfg(target_os = "macos")]
-fn disconnect_platform(adapter_id: &str) -> ActionOutcome {
-    ffi::disconnect(adapter_id)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn disconnect_platform(_adapter_id: &str) -> ActionOutcome {
-    ActionOutcome::Failed(UnavailableReason::UnsupportedPlatform)
-}
-
 pub(crate) struct MacosBackend;
 
+#[cfg(target_os = "macos")]
 impl WifiBackend for MacosBackend {
     fn capabilities(&self) -> BackendCapabilities {
         BackendCapabilities {
@@ -146,15 +127,15 @@ impl WifiBackend for MacosBackend {
     }
 
     fn snapshot(&self) -> Result<WifiSnapshot, UnavailableReason> {
-        snapshot_platform()
+        ffi::snapshot()
     }
 
     fn connect_saved(&self, adapter_id: &str, network_id: &str) -> ActionOutcome {
-        connect_platform(adapter_id, network_id)
+        ffi::connect_saved(adapter_id, network_id)
     }
 
     fn disconnect(&self, adapter_id: &str) -> ActionOutcome {
-        disconnect_platform(adapter_id)
+        ffi::disconnect(adapter_id)
     }
 }
 
@@ -162,7 +143,7 @@ impl WifiBackend for MacosBackend {
 mod tests {
     use super::{
         intersect_saved_with_visible, location_authorized, map_corewlan_error, rssi_quality,
-        ssid_from_bytes, SignalQuality, UnavailableReason, CW_NOT_PERMITTED,
+        ssid_from_bytes, SignalQuality, UnavailableReason,
     };
 
     #[test]
@@ -179,6 +160,16 @@ mod tests {
         assert_eq!(nets[0].signal, SignalQuality::new(83));
         assert_eq!(nets[1].id, "Cafe:24");
         assert!(nets.iter().all(|n| n.visible));
+    }
+
+    #[test]
+    fn oversized_ssid_is_never_a_saved_network_or_a_truncated_identity() {
+        let bytes = vec![b'a'; 33];
+        assert!(ssid_from_bytes(Some(&bytes), Some("Home")).is_none());
+        assert!(
+            intersect_saved_with_visible(&[("bad".into(), bytes.clone())], &[(bytes, -50)])
+                .is_empty()
+        );
     }
 
     #[test]
@@ -210,12 +201,14 @@ mod tests {
 
     #[test]
     fn errors_are_stable_and_never_carry_text() {
+        // CWErr values from the public CoreWLAN SDK header.
+        assert_eq!(map_corewlan_error(-3905, true), UnavailableReason::Timeout);
         assert_eq!(
-            map_corewlan_error(CW_NOT_PERMITTED, true),
+            map_corewlan_error(-3930, true),
             UnavailableReason::AccessDenied
         );
         assert_eq!(
-            map_corewlan_error(-9, false),
+            map_corewlan_error(-3905, false),
             UnavailableReason::InvalidOutput
         );
         assert_eq!(

@@ -41,10 +41,12 @@ crate::i18n::catalog! {
     welcome_start;
     backdrop;
     backdrop_summary;
+    backdrop_summary_macos;
     backdrop_auto;
     backdrop_mica;
     backdrop_mica_alt;
     backdrop_acrylic;
+    backdrop_blur;
     backdrop_solid;
     animations;
     animations_summary;
@@ -54,20 +56,31 @@ crate::i18n::catalog! {
     close_to_tray_summary;
     close_to_tray_unsupported;
     crash_log_note;
+    #[cfg(windows)]
     service_section;
+    #[cfg(windows)]
     service_title;
+    #[cfg(windows)]
     service_summary;
+    #[cfg(windows)]
     service_not_installed;
+    #[cfg(windows)]
     service_stopped;
+    #[cfg(windows)]
     service_running;
+    #[cfg(windows)]
     service_pending;
+    #[cfg(windows)]
     service_unknown;
     service_install;
     service_uninstall;
     service_start;
     service_stop;
+    #[cfg(windows)]
     service_refresh;
+    #[cfg(windows)]
     service_admin_required;
+    #[cfg(windows)]
     service_failed;
     privilege_admin;
     privilege_standard;

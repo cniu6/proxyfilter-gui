@@ -2,7 +2,7 @@
 //! text log), so the toolbar stays put and only the rows scroll.
 use super::{display, live_selection, shown_snapshot, table, tr, visible, ConnStateFilter};
 use crate::format::{format_bps, format_bytes};
-use crate::i18n::{common, overview};
+use crate::i18n::common;
 use crate::ui::app_icons;
 use crate::ui::components::{card, hint, mono_box, section_header};
 use crate::ui::palette;
@@ -65,7 +65,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         } else if !direct_details {
             (tr::no_details(), tr::hidden())
         } else {
-            (tr::empty(), overview::listener_help())
+            (tr::empty(), crate::ui::views::overview::idle_hint(app).1)
         };
         dense_table::frame(cx)
             .child(dense_table::empty(title, detail, None, cx))

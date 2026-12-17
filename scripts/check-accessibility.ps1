@@ -89,6 +89,8 @@ try {
         if (-not $item.Current.IsKeyboardFocusable) { throw "Unreachable page $page" }
     }
     $null = Wait-Control '^Download .+' Text
+    $null = Wait-Control '^Memory [0-9]+(?:\.[0-9]+)? [KMG]iB$' Text
+    $null = Wait-Control '^0 active$' Text
     if ($CheckPorts) {
         $null = Wait-Control '^Running$' StatusBar
         Invoke-Control (Wait-Control '^Proxy ports$' Button)

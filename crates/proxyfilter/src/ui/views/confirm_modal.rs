@@ -3,8 +3,7 @@
 //! clearing logs, stopping the live listener, or switching elevated engines.
 use crate::i18n::{
     common, engines as eng_tr, nodes as nodes_tr, profiles as prof_tr, rule_editor as re_tr,
-    rules::{actions as r_act_tr, bar as bar_tr},
-    settings as set_tr,
+    rules::actions as r_act_tr, settings as set_tr,
 };
 use crate::ui::controls::perform_delete;
 use crate::ui::widgets::control::ControlExt;
@@ -259,35 +258,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm = None;
                             this.clear_logs(window, cx);
-                            cx.notify();
-                        })),
-                ),
-            dismiss_backdrop(cx),
-            cx,
-        )),
-        Some(Confirm::Stop) => Some(modal_frame(
-            "confirm-stop-modal",
-            Tone::Warning,
-            bar_tr::stop_listening(),
-            bar_tr::stop_warning(),
-            h_flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    Button::new("confirm-modal-cancel")
-                        .text_label(common::cancel())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("confirm-modal-stop")
-                        .danger()
-                        .text_label(bar_tr::confirm_action())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm = None;
-                            this.report(this.core.stop_engine(), bar_tr::listen_stopped());
                             cx.notify();
                         })),
                 ),

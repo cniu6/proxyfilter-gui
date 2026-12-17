@@ -22,7 +22,7 @@ pub(super) fn allowed_redirect(url: &Url) -> bool {
 
 pub(super) fn client(proxy: &str) -> Result<Client, Fault> {
     let mut builder = Client::builder()
-        .user_agent(concat!("ProxyFilterGUI/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("ProxyFilterGUI/", env!("PF_DISPLAY_VERSION")))
         .https_only(true)
         .no_proxy()
         .referer(false)
@@ -113,11 +113,7 @@ pub(super) async fn latest(proxy: &str, target: Target) -> Result<Check, Fault> 
         let list = bounded_body(metadata(&client, "?per_page=1").await?).await?;
         return no_latest(&list);
     }
-    release::parse(
-        &bounded_body(response).await?,
-        env!("CARGO_PKG_VERSION"),
-        target,
-    )
+    release::parse(&bounded_body(response).await?, crate::VERSION, target)
 }
 
 pub(super) async fn download(

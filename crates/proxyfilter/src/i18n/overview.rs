@@ -14,6 +14,9 @@ crate::i18n::catalog! {
     by_route;
     period(count);
     listener_help;
+    port_ready;
+    port_stopped;
+    capture_ready;
     listener_settings;
     traffic;
     traffic_help;

@@ -40,7 +40,7 @@ async fn open_flow(
         src: Endpoint::Addr("192.0.2.7:50123".parse().unwrap()),
         dst,
     };
-    sock.write_all(&header.encode()).await.unwrap();
+    sock.write_all(&header.encode().unwrap()).await.unwrap();
     sock
 }
 
@@ -119,7 +119,7 @@ async fn udp_datagrams_come_back_from_their_destination() {
     let (bridge, _stop) = bridge_for(ctx(RuleAction::Direct)).await;
     let mut flow = open_flow(bridge, TOKEN, KIND_UDP, Endpoint::None).await;
     let dst = Endpoint::Addr(echo_addr);
-    flow.write_all(&wire::frame(&dst, b"datagram one"))
+    flow.write_all(&wire::frame(&dst, b"datagram one").unwrap())
         .await
         .unwrap();
     let (from, payload) = tokio::time::timeout(Duration::from_secs(5), wire::read_frame(&mut flow))
@@ -133,4 +133,35 @@ async fn udp_datagrams_come_back_from_their_destination() {
 #[test]
 fn tokens_are_random() {
     assert_ne!(super::new_token().unwrap(), super::new_token().unwrap());
+}
+
+#[tokio::test]
+async fn udp_bridge_adopts_new_policy_for_an_existing_association() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap();
+    let current = Arc::new(ArcSwap::from(ctx(RuleAction::Direct)));
+    let (_stop, rx) = watch::channel(false);
+    tokio::spawn(bridge::serve(listener, TOKEN, current.clone(), RELAY, rx));
+    let sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let dst = Endpoint::Addr(sink.local_addr().unwrap());
+    let mut stream = open_flow(local, TOKEN, KIND_UDP, Endpoint::None).await;
+    let datagram = wire::frame(&dst, b"hello").unwrap();
+    stream.write_all(&datagram).await.unwrap();
+    let mut buf = [0; 16];
+    let n = tokio::time::timeout(Duration::from_secs(3), sink.recv(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..n], b"hello");
+    let blocked = ctx(RuleAction::Block);
+    current.store(blocked.clone());
+    stream.write_all(&datagram).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while blocked.telemetry.snapshot(5).blocked_connections == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(sink.try_recv(&mut buf),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
 }

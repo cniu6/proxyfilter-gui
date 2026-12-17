@@ -19,7 +19,9 @@ for tool in bash tar sed grep cmp file python3 dpkg-deb readelf; do
   command -v "$tool" >/dev/null 2>&1 || fail "missing tool: $tool"
 done
 
-version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$repo/Cargo.toml" | sed -n '1p')
+source "$here/version.sh"
+proxyfilter_versions "$repo/Cargo.toml"
+version=$PF_DISPLAY_VERSION
 case "$version" in ''|v*|*/*|*..*) fail "bad version from Cargo.toml" ;; esac
 
 bin="$tmp/bin"; out="$tmp/out"; mkdir -p -- "$bin" "$out"

@@ -101,6 +101,8 @@ crate::i18n::catalog! {
     port_badge;
     os_other;
     tun_use;
+    tun_linux_use;
+    tun_macos_use;
     divert_use;
     firewall_use;
     callout_use;
@@ -131,6 +133,8 @@ crate::i18n::catalog! {
     drivers_download_fail(reason);
     elevate_auto_activated(target);
     elevate_err_no_token;
+    #[cfg(windows)]
     elevate_err_exited;
+    #[cfg(windows)]
     elevate_err_timeout;
 }

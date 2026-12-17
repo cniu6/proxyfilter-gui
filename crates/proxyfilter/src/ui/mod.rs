@@ -111,7 +111,6 @@ enum Confirm {
     DiscardGroup,
     DiscardProfile,
     ClearLogs,
-    Stop,
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
 }
@@ -925,19 +924,6 @@ impl ProxyFilterApp {
         })
         .detach();
         cx.notify();
-    }
-
-    fn report(&mut self, result: anyhow::Result<()>, success: &str) -> bool {
-        match result {
-            Ok(()) => {
-                self.success(success.to_owned());
-                true
-            }
-            Err(err) => {
-                self.problem(&err);
-                false
-            }
-        }
     }
 
     // Release the read guard before queuing the runtime's background transaction.

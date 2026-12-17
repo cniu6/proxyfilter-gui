@@ -11,7 +11,6 @@ use anyhow::{bail, ensure, Context, Result};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 #[cfg(target_os = "linux")]
 mod linux_policy;
-use std::process::Command;
 use std::time::Duration;
 
 /// Cross-Unix TUN device (Linux `/dev/net/tun` or macOS `utun`).
@@ -286,9 +285,7 @@ impl UnixTunDevice {
 /// Interface of the current IPv4 default route, e.g. `en0`.
 #[cfg(target_os = "macos")]
 fn macos_default_interface() -> Result<String> {
-    let out = Command::new("route")
-        .args(["-n", "get", "default"])
-        .output()
+    let out = crate::unix_command::system_tool("route", ["-n", "get", "default"], &[])
         .context("执行 route -n get default 失败")?;
     ensure!(
         out.status.success(),
@@ -308,9 +305,7 @@ pub(crate) fn macos_default_v6_interface_from(text: &str) -> Option<String> {
 /// Interface of the current IPv6 default route, e.g. `en0`.
 #[cfg(target_os = "macos")]
 fn macos_default_v6_interface() -> Result<String> {
-    let out = Command::new("route")
-        .args(["-n", "get", "-inet6", "default"])
-        .output()
+    let out = crate::unix_command::system_tool("route", ["-n", "get", "-inet6", "default"], &[])
         .context("执行 route -n get -inet6 default 失败")?;
     ensure!(
         out.status.success(),
@@ -383,9 +378,7 @@ pub(crate) fn macos_installed_route_rollback(installed: &[String], name: &str) -
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
-    let out = Command::new(bin)
-        .args(args)
-        .output()
+    let out = crate::unix_command::system_tool(bin, args, &[])
         .with_context(|| format!("执行 {bin} {args:?} 失败"))?;
     ensure!(
         out.status.success(),
@@ -489,16 +482,30 @@ impl TunDevice for UnixTunDevice {
         };
         let written =
             unsafe { libc::write(self.fd.as_raw_fd(), slice.as_ptr().cast(), slice.len()) };
-        if written < 0 {
-            return Err(std::io::Error::last_os_error()).context("写入 TUN 设备失败");
-        }
-        Ok(())
+        checked_write(written, slice.len()).context("写入 TUN 设备失败")
     }
+}
+
+/// Reject a short write rather than silently dropping part of a packet.
+/// `Ok(len)` is only success when the whole framed packet reached the kernel.
+fn checked_write(len: isize, expected: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        len >= 0 && len as usize == expected,
+        "TUN 写入不完整: 期望 {expected} 字节，实际 {len}"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_route_get_interface;
+    use super::{checked_write, parse_route_get_interface};
+
+    #[test]
+    fn partial_tun_write_is_reported() {
+        assert!(checked_write(64, 64).is_ok());
+        assert!(checked_write(63, 64).is_err());
+        assert!(checked_write(-1, 64).is_err());
+    }
 
     #[test]
     fn route_get_output_yields_physical_interface() {

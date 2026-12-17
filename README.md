@@ -28,11 +28,11 @@
 
 ## 简介
 
-**ProxyFilterGUI** 将桌面图形界面与异步网络分流核心集成于单一原生可执行文件中，无需 Electron 或 WebView2 运行时（Windows Release 可执行文件仅 **15.2 MiB**，静态闲置与后台内存极低）。程序坚持克制与透明原则：
+**ProxyFilterGUI 0.01** 用单个原生程序提供桌面窗口和无窗口入口。运行 `proxyfilter --version` 可查看产品版本。版本 `0.01` 是当前源码的标识，当前工作区没有发布对应安装包。
 
-- **默认不开启本地监听端口**，不私自修改系统代理、DNS、路由表或开机启动项；
-- **内置不可删除的「默认保底规则」（默认动作：直连）**，且支持自由开关与拖拽调整优先级，确保未命中规则流量不会意外断网；
-- **纯本地零遥测**，所有命中日志与 10 MiB 诊断日志流仅驻留内存，不向磁盘写入凭据、域名清单或原始通信内容。
+- 新配置首次打开桌面时不监听端口，不改系统代理、DNS、路由或启动项。无窗口启动前先阅读[隔离运行说明](agent-readme.md)。
+- 默认保底规则不可删除，初始动作为直连。要禁止未命中流量，可将默认动作改为阻断。
+- 实时流量日志使用 10 MiB 内存缓冲。独立的本地诊断文件只记录时间、版本、构建类型和事件码，详见[诊断说明](docs/LOCALIZATION_AND_DIAGNOSTICS.md)。
 
 ---
 
@@ -100,11 +100,9 @@
   </tr>
 </table>
 
-### macOS / Linux 端实机截图（待补充）
+### Linux 桌面验证
 
-> 当前仅在 **Windows** 本机完成实机构建与多页面示例流量截图采集；**macOS**（红绿灯拖拽标题栏、菜单栏自适应托盘、Network Extension / pf）与 **Linux**（KDE StatusNotifier 托盘、nftables / eBPF）的实机截图槽位暂空，待对应真机运行后补齐。
->
-> 历史阶段性跨平台验收记录可参考 [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md)。
+在独立 X11 虚拟屏幕录得的 0.01 [端口多选](docs/acceptance/linux-001-ports.png)、[窄窗深色端口页](docs/acceptance/linux-001-ports-compact.png)和[依赖检查](docs/acceptance/linux-001-requirements.png)。使用临时回环端口，未接管宿主网络。macOS 本轮仅做 Rust 交叉检查及元数据验证。[实窗范围与限制](docs/R12_WINDOW_ACCEPTANCE.md#版本-001-实窗)。
 
 ---
 
@@ -140,7 +138,7 @@
 | **TUN 虚拟网卡** (`smoltcp 0.14`) | Windows / Linux / macOS | 管理员 / root；Win 需 WHQL 签名 `wintun.dll` | 按应用分流 TCP/UDP，IPv6 接管需要单独启用。详见平台前置条件和实测边界 |
 | **WinDivert 透明拦截** | Windows | 管理员 + `WinDivert.dll` / `WinDivert64.sys` | 按 IPv4、IPv6 分开的判定位图和 TCP/UDP 中继。实机拦截仍待验证 |
 | **WFP Callout 内核重定向** | Windows | 管理员 + 微软签名驱动 `proxyfilter_redirect.sys` | 内核网络栈直转回环端口并携带进程归属（不建虚拟网卡，驱动工程位于 `windows/wfp-redirect/`） |
-| **nftables 按程序重定向** | Linux | root + `nft` + cgroup v2 | 在独立 `inet proxyfilter` 表中接管 TCP/UDP，停止后自动清理整张表 |
+| **nftables 按程序重定向** | Linux | root + `nft` + `iproute2` | 在独立 `inet proxyfilter` 表中接管 TCP/UDP，已有同名表时拒绝启动，停止时撤销本次添加的条目 |
 | **eBPF 连接钩子** | Linux | root + cgroup v2 + Linux 5.14+ | 内核态挂载 cgroup socket 钩子改写目标地址，进程退出自动卸载，不碰防火墙 |
 | **Network Extension 透明代理** | macOS | 签名应用包（系统扩展目录 `macos/NetworkExtension/`） | 苹果官方支持的按应用 TCP/UDP 透明代理，免 root（首次需在系统设置允许扩展） |
 | **pf 防火墙重定向** | macOS | root | 使用独立 pf 锚点转发普通应用 TCP 连接并结合 `DIOCNATLOOK` 反查进程 |
@@ -173,6 +171,7 @@
 
 | 参数 | 说明 |
 | :--- | :--- |
+| `--version` 或 `-V` | 打印 `ProxyFilterGUI 0.01` 后退出，不创建数据目录 |
 | `--data-dir <PATH>` | 指定隔离数据目录（便于多开测试或便携运行） |
 | `--minimized` | 启动后最小化至系统托盘 |
 | `--headless` | 无窗口纯后台核心模式 |
@@ -181,6 +180,8 @@
 ---
 
 ## 从源码构建与测试
+
+只核验平台元数据用 `python -I scripts/check-build-metadata.py`。Windows 可执行 `pwsh -NoProfile -File installer/build.ps1 -CheckOnly`。在 Linux 或 macOS 上用 `bash scripts/check-unix-desktop.sh` 编译并验证本机桌面程序、双栈回环与版本。依赖、glibc 下限和可选的旧版运行库验证见[Unix 构建指南](docs/UNIX_PACKAGING.md)。这些命令均不打包。
 
 ```powershell
 # 代码格式与双模式静态检查（无桌面与全目标均零警告）

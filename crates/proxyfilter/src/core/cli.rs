@@ -43,9 +43,16 @@ pub(crate) struct Options {
     pub(crate) run_for: Option<Duration>,
 }
 
+/// Read-only commands return before constructing a profile or starting the runtime.
+pub(crate) enum Invocation {
+    Help,
+    Version,
+    Run(Options),
+}
+
 impl Options {
-    /// Return `None` for help and never substitute the user's real profile on malformed input.
-    pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<Self>> {
+    /// Never substitute the user's real profile on malformed input.
+    pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation> {
         let mut args = args.into_iter();
         let mut data_dir = None;
         let mut headless = !cfg!(feature = "desktop");
@@ -56,7 +63,8 @@ impl Options {
         let mut run_for = None;
         while let Some(flag) = args.next() {
             match flag.to_str() {
-                Some("-h" | "--help") => return Ok(None),
+                Some("-h" | "--help") => return Ok(Invocation::Help),
+                Some("-V" | "--version") => return Ok(Invocation::Version),
                 Some("--headless") => headless = true,
                 Some("--minimized") => minimized = true,
                 Some("--service") => {
@@ -114,7 +122,7 @@ impl Options {
             !service || run_for.is_none(),
             Problem::new(tr::service_no_duration, "PF1108")
         );
-        Ok(Some(Self {
+        Ok(Invocation::Run(Self {
             data_dir: data_dir.unwrap_or_else(default_data_dir),
             headless,
             minimized,
@@ -138,11 +146,11 @@ pub(crate) fn default_data_dir() -> PathBuf {
         {
             return base.join("proxyfiltergui");
         }
-        return std::env::var_os("HOME")
+        std::env::var_os("HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join(".local/share/proxyfiltergui");
+            .join(".local/share/proxyfiltergui")
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -159,7 +167,10 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Option<Options>> {
-        Options::parse(args.iter().map(OsString::from))
+        Ok(match Options::parse(args.iter().map(OsString::from))? {
+            Invocation::Run(opts) => Some(opts),
+            Invocation::Help | Invocation::Version => None,
+        })
     }
 
     #[test]
@@ -230,6 +241,7 @@ mod tests {
             );
             for option in [
                 "--data-dir",
+                "--version",
                 "--headless",
                 "--run-for",
                 "--service",

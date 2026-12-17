@@ -25,6 +25,7 @@ impl Audit {
                     | "HTTP CONNECT"
                     | "Clash YAML"
                     | "Proxifier PPX"
+                    | "[Desktop Entry]"
                     | "SOCKS5"
                     | "TCP"
                     | "UDP"

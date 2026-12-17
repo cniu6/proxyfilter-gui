@@ -25,7 +25,7 @@ use proxyfilter_core::{TelemetrySnapshot, ThroughputPoint};
 /// Render the latest snapshot without sampling or changing the active engine.
 pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl IntoElement {
     let snap = &app.snapshot;
-    let chart = throughput(&snap.history, cx);
+    let chart = throughput(app, &snap.history, cx);
     let routes = usage::routes(snap, cx);
     let breakdown = if app.compact {
         card(cx)
@@ -297,7 +297,42 @@ fn waiting_for_data(points: &[ThroughputPoint]) -> Option<&'static str> {
     }
 }
 
-fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFilterApp>) -> Div {
+fn idle_action(
+    ports: usize,
+    legacy: bool,
+    status: proxyfilter_engine::EngineStatus,
+) -> (NavTab, &'static str, &'static str) {
+    use crate::i18n::shell;
+    use proxyfilter_engine::EngineStatus;
+    if ports > 0 || (legacy && status == EngineStatus::Running) {
+        (NavTab::Ports, tr::port_ready(), shell::ports())
+    } else if legacy {
+        (NavTab::Ports, tr::port_stopped(), shell::ports())
+    } else if status == EngineStatus::Running {
+        (
+            NavTab::Connections,
+            tr::capture_ready(),
+            shell::connections(),
+        )
+    } else {
+        (
+            NavTab::Engines,
+            tr::listener_help(),
+            tr::listener_settings(),
+        )
+    }
+}
+
+pub(super) fn idle_hint(app: &ProxyFilterApp) -> (NavTab, &'static str, &'static str) {
+    let legacy = crate::ui::opens_port(app.core.config.read().active_engine);
+    idle_action(app.core.running_ports(), legacy, app.core.engine_status())
+}
+
+fn throughput(
+    app: &ProxyFilterApp,
+    points: &[ThroughputPoint],
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     let theme = cx.theme();
     let legend = h_flex()
         .gap_3()
@@ -310,6 +345,7 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFilterApp>) -> Div {
         cx,
     ));
     if let Some(message) = waiting_for_data(points) {
+        let (destination, help, button) = idle_hint(app);
         return panel.child(
             v_flex()
                 .min_h(CHART_HEIGHT)
@@ -341,13 +377,13 @@ fn throughput(points: &[ThroughputPoint], cx: &Context<ProxyFilterApp>) -> Div {
                         .text_color(theme.foreground)
                         .child(message),
                 )
-                .child(hint(tr::listener_help(), cx))
+                .child(hint(help, cx))
                 .child(
                     Button::new("overview-listener")
                         .icon(AssetIcon::Radio)
-                        .text_label(tr::listener_settings())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.navigate(NavTab::Engines);
+                        .text_label(button)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate(destination);
                             cx.notify();
                         })),
                 ),
@@ -400,6 +436,31 @@ fn chart_rate(kib_per_second: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{chart_rate, waiting_for_data, ThroughputPoint};
+
+    #[test]
+    fn active_ports_do_not_send_idle_clients_to_start_a_capture_engine() {
+        use super::NavTab;
+        use proxyfilter_engine::EngineStatus;
+        for active in [0, 1, 2] {
+            let target = super::idle_action(active, false, EngineStatus::Stopped);
+            assert_eq!(
+                target.0,
+                if active > 0 {
+                    NavTab::Ports
+                } else {
+                    NavTab::Engines
+                }
+            );
+        }
+        assert_eq!(
+            super::idle_action(0, true, EngineStatus::Stopped).0,
+            NavTab::Ports
+        );
+        assert_eq!(
+            super::idle_action(0, false, EngineStatus::Running).0,
+            NavTab::Connections
+        );
+    }
 
     #[test]
     fn a_rate_chart_needs_two_samples_and_measured_traffic() {

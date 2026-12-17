@@ -1009,40 +1009,58 @@ fn open_file_into_editor(
     if m.busy {
         return;
     }
+    let editor = m.editor.entity_id();
+    let target = m.target.clone();
+    let before = m.editor.read(cx).value().to_string();
     m.busy = true;
-    let task = cx.background_executor().spawn(async {
-        let Some(path) = file_dialog::pick_open_file() else {
-            return Ok(None);
-        };
-        let meta = std::fs::metadata(&path)?;
-        if meta.len() as usize > MAX_PROFILE_BYTES {
-            anyhow::bail!("{}", tr::file_too_large());
-        }
-        let raw = std::fs::read_to_string(&path)?;
-        let fmt = detect_import_format(&path, &raw);
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Imported");
-        let canonical = import_any_to_toml(&raw, Some(fmt), stem)?;
-        Ok(Some((path.display().to_string(), canonical)))
-    });
+    let pick = file_dialog::prompt_open_file(tr::open_file(), cx);
     cx.spawn_in(window, async move |weak, cx| {
-        let res = task.await;
-        let _ = weak.update_in(cx, |app, window, cx| {
-            if let Some(m) = &mut app.profile_modal {
-                m.busy = false;
+        let res = match pick.await.into_path() {
+            Ok(Some(path)) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        use std::io::Read;
+                        let file = std::fs::File::open(&path)?;
+                        let mut raw = String::new();
+                        file.take(MAX_PROFILE_BYTES as u64 + 1)
+                            .read_to_string(&mut raw)?;
+                        if raw.len() > MAX_PROFILE_BYTES {
+                            anyhow::bail!(Problem::new(tr::file_too_large, "PF5306"));
+                        }
+                        let fmt = detect_import_format(&path, &raw);
+                        let stem = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("Imported");
+                        let canonical = import_any_to_toml(&raw, Some(fmt), stem)?;
+                        Ok::<_, anyhow::Error>(Some((path, canonical)))
+                    })
+                    .await
             }
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
+        };
+        let _ = weak.update_in(cx, |app, window, cx| {
+            let Some(m) = app
+                .profile_modal
+                .as_mut()
+                .filter(|m| m.editor.entity_id() == editor)
+            else {
+                return;
+            };
+            m.busy = false;
             match res {
-                Ok(Some((path_text, toml_text))) => {
-                    if let Some(m) = &mut app.profile_modal {
-                        m.editor
-                            .update(cx, |ed, cx| ed.replace_all(toml_text.clone(), window, cx));
-                        m.dirty = true;
+                Ok(Some((path, toml_text))) => {
+                    if m.target != target || m.editor.read(cx).value() != before {
+                        app.message(tr::file_dialog_stale());
+                    } else {
                         m.check = check_toml(&toml_text);
+                        m.editor
+                            .update(cx, |ed, cx| ed.replace_all(toml_text, window, cx));
+                        m.dirty = true;
+                        app.message(tr::imported_file(path.display()));
                     }
-                    app.message(tr::imported_file(path_text));
                 }
                 Ok(None) => {}
                 Err(err) => app.problem(&err),
@@ -1074,24 +1092,34 @@ fn save_editor_to_file(
         ModalTarget::LiveRouting => "proxyfilter-routing.toml".to_owned(),
         ModalTarget::SavedProfile { id, .. } => format!("{id}.toml"),
     };
-    let exports_dir = app.core.data_dir.join("exports");
+    let editor = m.editor.entity_id();
     m.busy = true;
-    let task = cx.background_executor().spawn(async move {
-        let path = file_dialog::pick_save_toml_file(&default_name).unwrap_or_else(|| {
-            let _ = std::fs::create_dir_all(&exports_dir);
-            exports_dir.join(&default_name)
-        });
-        std::fs::write(&path, content.as_bytes())?;
-        Ok::<String, anyhow::Error>(path.display().to_string())
-    });
+    let pick = file_dialog::prompt_save_toml_file(app.core.data_dir.clone(), default_name, cx);
     cx.spawn_in(window, async move |weak, cx| {
-        let res = task.await;
-        let _ = weak.update_in(cx, |app, _window, cx| {
-            if let Some(m) = &mut app.profile_modal {
-                m.busy = false;
+        let res = match pick.await.into_path() {
+            Ok(Some(path)) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        std::fs::write(&path, content.as_bytes())?;
+                        Ok::<_, anyhow::Error>(Some(path.display().to_string()))
+                    })
+                    .await
             }
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
+        };
+        let _ = weak.update_in(cx, |app, _window, cx| {
+            let Some(m) = app
+                .profile_modal
+                .as_mut()
+                .filter(|m| m.editor.entity_id() == editor)
+            else {
+                return;
+            };
+            m.busy = false;
             match res {
-                Ok(path) => app.message(tr::exported_file(path)),
+                Ok(Some(path)) => app.message(tr::exported_file(path)),
+                Ok(None) => {}
                 Err(err) => app.problem(&err),
             }
             cx.notify();

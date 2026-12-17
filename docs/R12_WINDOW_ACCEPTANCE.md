@@ -1,6 +1,31 @@
 # R12 / R13 实窗验收记录（2026-12-13）
 
-本页记录 Release 构建的窗口逐页验收，用来补上[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)中此前标注“未执行”的实窗一项。
+本页按批次记录窗口验收。每次使用独立配置，结果和未覆盖项均以当次构建为准。
+
+## 版本 0.01 实窗
+
+2026-12-17，基于 `d0b5c1d` 的本地工作区。Linux x64 在 WSL2 Kali 的独立 Xvfb 会话运行调试版，XTest 发送点击，Vulkan 使用软件渲染。使用同一环境和最终优化版复跑总览跳转、端口多选与取消、引擎页、模式菜单、回环 Mixed 启停与深色窄窗。本节归档图来自优化版。只截取与测试进程 PID 匹配的窗口。配置使用默认阻断、关闭主引擎自启以及随机回环端口。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 英文浅色 1120×710 | 逐一进入总览、连接、规则、节点、端口、引擎、防护、工具与设置。一个独立入口运行而主引擎停止时，[总览](acceptance/linux-001-overview.png)与连接页提示客户端填写代理地址。总览按钮进入端口页 |
+| 选择与取消 | 选择 IPv4 和 IPv6 两行，点击批量删除，核对数量后取消。[两行均保留选中](acceptance/linux-001-ports.png)，退出后配置逐字节未变 |
+| 规则页快捷栏 | 单独用旧 Mixed 配置核实点击启动之前没有监听。启动后测试 CONNECT 返回 403。打开停止确认框、取消、再打开时均能连到端口并得到 403。[确认停止](acceptance/linux-001-stopped.png)后新连接失败。退出时配置未变 |
+| 引擎页 | [Linux 依赖提示](acceptance/linux-001-requirements.png)明确指出缺少 `/dev/net/tun`。规则页的[模式菜单](acceptance/linux-001-modes.png)只列 TUN、nftables、eBPF、DirectNIC。未启动系统级接管 |
+| 英文深色 760×540 | [端口页](acceptance/linux-001-ports-compact.png)的系统代理选项另起一行。[引擎页](acceptance/linux-001-requirements-compact.png)的缺失项换行显示，启停与 IPv6 开关可见 |
+| Windows 11 x64 | UI Automation 校验九个导航入口、总览状态、批量选择与本机端口反查。没有传入联网检查开关 |
+
+**整窗截图核对标题栏归属。** 同一调试版在私有 Xvfb `:171`（1360×900）、bubblewrap 挂载隔离和 Debian 12 解包出的窗口管理器中运行，用 `import -window root` 截取完整桌面并核对只有测试窗口一个客户端。两组的标题栏和按钮都不重叠。
+
+| 窗口管理器 | 实测结果 |
+| --- | --- |
+| Xfwm4 4.18，无合成器（`_NET_WM_CM_S0` 无所有者，`_NET_SUPPORTED` 含 `_GTK_FRAME_EXTENTS`、`_NET_WM_MOVERESIZE`、`_NET_WM_STATE_HIDDEN`） | GPUI 请求自绘边框，窗口根属性 `_NET_FRAME_EXTENTS=0,0,0,0`、`_GTK_FRAME_EXTENTS=20,20,20,20`、`_MOTIF_WM_HINTS=0x2,0x0,0x0,0x0,0x0`。整窗只有一套自绘标题栏和三个按钮（固定、最小化、最大化、关闭），没有系统标题栏。XTest 点击自绘按钮：最大化后窗口 1360×900 并带 `MAXIMIZED_HORZ/VERT`，还原到 1200×780；最小化进入 `_NET_WM_STATE_HIDDEN`，同目录二次启动唤醒恢复 1200×780；点击关闭退出码 0、配置逐字节未变。截图 [CSD 整窗](acceptance/linux-001-csd-xfwm4.png) |
+| Openbox 3.6，无合成器（`_NET_SUPPORTED` 不含 `_GTK_FRAME_EXTENTS`） | GPUI 判定不支持自绘边框，`_MOTIF_WM_HINTS=0x2,0x0,0x1,0x0,0x0`（请求服务端边框），没有 `_GTK_FRAME_EXTENTS`。窗口管理器画一条带最小化、最大化、关闭的标题栏，客户区内只有应用自己的固定按钮，三颗系统按钮不重复。截图 [Openbox 整窗](acceptance/linux-001-openbox-frame.png) |
+| Xfwm4 4.18，启用合成器 | 本机 Xvfb 下 xfwm4 报 `Another compositing manager is running on screen 0` 后退出，未取得可用画面。合成器下的阴影混合仍只有开发期 KDE 记录，本轮未复验 |
+
+**未覆盖** macOS 原生实窗、实体读屏器、原生 Wayland、真实 Wi-Fi 切换、系统代理写入、驱动和路由接管。Xvfb 与桌面合成器的字体和窗口边框可能不同。并行编译时一次固定延时取到黑帧，改成等待可识别的内容后复跑通过。本轮两组整窗截图只核对标题栏、按钮与基本窗口状态，未做多屏、高 DPI 与合成器阴影。
+
+## 2026-12-13 的 Release 记录
 
 ## 方法与边界
 

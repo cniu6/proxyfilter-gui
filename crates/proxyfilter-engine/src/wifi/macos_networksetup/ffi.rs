@@ -9,7 +9,7 @@
 
 use super::{
     bounded_adapter, intersect_saved_with_visible, location_authorized, map_corewlan_error,
-    ActionOutcome, AdapterSnapshot, AdapterState, UnavailableReason, WifiSnapshot, MAX_TEXT_CHARS,
+    ActionOutcome, AdapterSnapshot, AdapterState, UnavailableReason, WifiSnapshot,
 };
 use crate::wifi::MAX_NETWORKS_PER_ADAPTER;
 use std::ffi::{c_char, c_void, CStr};
@@ -32,6 +32,7 @@ extern "C" {}
 extern "C" {}
 
 const MAX_NETWORKS: usize = MAX_NETWORKS_PER_ADAPTER;
+use super::valid_ssid_data_len;
 
 fn class(name: &'static core::ffi::CStr) -> Option<Id> {
     let cls = unsafe { objc_getClass(name.as_ptr()) };
@@ -130,16 +131,16 @@ unsafe fn ns_string(obj: Id) -> Option<String> {
     Some(CStr::from_ptr(bytes).to_string_lossy().into_owned())
 }
 
-unsafe fn ns_data(obj: Id) -> Vec<u8> {
+unsafe fn ns_data(obj: Id) -> Option<Vec<u8>> {
     if obj.is_null() {
-        return Vec::new();
+        return Some(Vec::new());
     }
+    let len = valid_ssid_data_len(send_usize(obj, sel(c"length")))?;
     let bytes = objc_msgSend(obj, sel(c"bytes")) as *const u8;
-    let len = send_usize(obj, sel(c"length")).min(MAX_TEXT_CHARS * 2);
     if bytes.is_null() {
-        return Vec::new();
+        return None;
     }
-    std::slice::from_raw_parts(bytes, len).to_vec()
+    Some(std::slice::from_raw_parts(bytes, len).to_vec())
 }
 
 unsafe fn data_from_bytes(bytes: &[u8]) -> Id {
@@ -156,11 +157,31 @@ unsafe fn data_from_bytes(bytes: &[u8]) -> Id {
     )
 }
 
-unsafe fn collection_objects(collection: Id, set: bool) -> Vec<Id> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CollectionCall {
+    SavedProfiles,
+    ScannedNetworks,
+    Interfaces,
+}
+
+/// Returns the selector used to sample the concrete collection. `allObjects`
+/// means the collection is an NSSet and is converted before indexing.
+pub(crate) fn collection_call_shape(call: CollectionCall) -> &'static str {
+    match call {
+        CollectionCall::SavedProfiles | CollectionCall::Interfaces => "objectAtIndex:",
+        CollectionCall::ScannedNetworks => "allObjects",
+    }
+}
+
+unsafe fn collection_objects(collection: Id, call: CollectionCall) -> Vec<Id> {
     if collection.is_null() {
         return Vec::new();
     }
-    let array = if set {
+    // Sampled concrete classes are represented here: NSOrderedSet for saved
+    // profiles, NSSet for scan results and NSArray for interfaces. An NSSet has
+    // no objectAtIndex:, so allObjects supplies an array to index.
+    let first_selector = collection_call_shape(call);
+    let array = if first_selector == "allObjects" {
         objc_msgSend(collection, sel(c"allObjects"))
     } else {
         collection
@@ -168,7 +189,12 @@ unsafe fn collection_objects(collection: Id, set: bool) -> Vec<Id> {
     if array.is_null() {
         return Vec::new();
     }
-    let count = send_usize(array, sel(c"count")).min(MAX_NETWORKS.max(16));
+    let limit = if call == CollectionCall::Interfaces {
+        crate::wifi::MAX_ADAPTERS
+    } else {
+        MAX_NETWORKS
+    };
+    let count = send_usize(array, sel(c"count")).min(limit);
     (0..count)
         .map(|i| send_id_index(array, sel(c"objectAtIndex:"), i))
         .filter(|id| !id.is_null())
@@ -236,17 +262,20 @@ unsafe fn saved_profiles(interface: Id) -> Result<Vec<(String, Vec<u8>)>, Unavai
     let profiles = objc_msgSend(config, sel(c"networkProfiles"));
     let mut out = Vec::new();
     // CWConfiguration.networkProfiles is an NSOrderedSet with objectAtIndex:.
-    for profile in collection_objects(profiles, false) {
+    for profile in collection_objects(profiles, CollectionCall::SavedProfiles) {
         let text = ns_string(objc_msgSend(profile, sel(c"ssid")));
-        let bytes = ns_data(objc_msgSend(profile, sel(c"ssidData")));
-        let key = if bytes.is_empty() {
-            text.as_ref()
-                .map(|s| s.as_bytes().to_vec())
-                .unwrap_or_default()
-        } else {
-            bytes
+        let Some(bytes) = ns_data(objc_msgSend(profile, sel(c"ssidData"))) else {
+            continue;
         };
-        if !key.is_empty() && key.len() <= 32 {
+        let key = match valid_ssid_data_len(bytes.len()) {
+            Some(_) => bytes,
+            None => text
+                .as_ref()
+                .and_then(|fallback| valid_ssid_data_len(fallback.len()).map(|_| fallback))
+                .map(|fallback| fallback.as_bytes().to_vec())
+                .unwrap_or_default(),
+        };
+        if valid_ssid_data_len(key.len()).is_some() {
             // Display names can collide after lossy UTF-8 conversion. Bind only by the raw bytes.
             let id = key
                 .iter()
@@ -277,9 +306,11 @@ unsafe fn visible_networks(
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    for network in collection_objects(networks, true) {
-        let bytes = ns_data(objc_msgSend(network, sel(c"ssidData")));
-        if bytes.is_empty() {
+    for network in collection_objects(networks, CollectionCall::ScannedNetworks) {
+        let Some(bytes) = ns_data(objc_msgSend(network, sel(c"ssidData"))) else {
+            continue;
+        };
+        if valid_ssid_data_len(bytes.len()).is_none() {
             continue;
         }
         if let Some(wanted) = ssid {
@@ -301,7 +332,7 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
     let client = wifi_client()?;
     let interfaces = unsafe { objc_msgSend(client, sel(c"interfaces")) };
     let mut adapters = Vec::new();
-    for interface in unsafe { collection_objects(interfaces, false) } {
+    for interface in unsafe { collection_objects(interfaces, CollectionCall::Interfaces) } {
         let name = unsafe { ns_string(objc_msgSend(interface, sel(c"interfaceName"))) };
         let Some(name) = name.filter(|s| !s.is_empty()) else {
             continue;
@@ -363,9 +394,11 @@ unsafe fn find_network_object(interface: Id, wanted: &[u8]) -> Result<Id, Unavai
     if networks.is_null() {
         return Err(UnavailableReason::ProfileMissing);
     }
-    for network in collection_objects(networks, true) {
-        let bytes = ns_data(objc_msgSend(network, sel(c"ssidData")));
-        if bytes == wanted {
+    for network in collection_objects(networks, CollectionCall::ScannedNetworks) {
+        let Some(bytes) = ns_data(objc_msgSend(network, sel(c"ssidData"))) else {
+            continue;
+        };
+        if valid_ssid_data_len(bytes.len()) == Some(wanted.len()) && bytes == wanted {
             return Ok(network);
         }
     }

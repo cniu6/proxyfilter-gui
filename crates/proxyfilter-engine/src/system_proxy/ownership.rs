@@ -1,11 +1,12 @@
-//! Keep ownership across listener changes. Tests inject a memory-backed OS.
-use super::{SystemProxySnapshot as Snapshot, SystemProxyTarget as Target};
-use anyhow::Result;
+//! Keep the first backup across listener changes and only undo our own writes.
+use super::SystemProxySnapshot as Snapshot;
+use anyhow::{ensure, Result};
 
 #[derive(Default)]
 pub(super) struct Ownership {
     original: Option<Snapshot>,
     written: Option<Snapshot>,
+    recovery_pending: bool,
 }
 
 impl Ownership {
@@ -13,32 +14,32 @@ impl Ownership {
         self.original.is_some()
     }
 
+    /// The platform writes against the very snapshot we checked and returns
+    /// the verified readback. A later independent read could adopt another app's settings.
     pub(super) fn apply(
         &mut self,
-        target: &Target,
         read: impl Fn() -> Result<Snapshot>,
-        write: impl FnOnce(&Target) -> Result<()>,
+        write: impl FnOnce(&Snapshot) -> Result<Snapshot>,
         restore: impl FnOnce(&Snapshot) -> Result<()>,
     ) -> Result<()> {
+        ensure!(!self.recovery_pending, "系统代理尚未恢复，请先重试恢复");
         let before = read()?;
-        // An unrelated app or a user has taken ownership. Don't overwrite their settings
-        // during an automatic update of our selected listener address.
         if self.written.as_ref().is_some_and(|s| s != &before) {
             *self = Self::default();
             anyhow::bail!("系统代理已在其他程序中更改");
         }
-        let result = write(target).and_then(|()| read());
-        match result {
+        match write(&before) {
             Ok(installed) => {
                 self.original.get_or_insert(before);
                 self.written = Some(installed);
                 Ok(())
             }
             Err(err) => {
-                // A platform can fail halfway through setting a list of services.
+                // A failed retarget must first try to return to the previous listener.
                 if restore(&before).is_err() {
                     self.original.get_or_insert(before);
                     self.written = read().ok();
+                    self.recovery_pending = true;
                 }
                 Err(err)
             }
@@ -50,15 +51,25 @@ impl Ownership {
         read: impl Fn() -> Result<Snapshot>,
         restore: impl FnOnce(&Snapshot) -> Result<()>,
     ) -> Result<()> {
-        let Some(original) = &self.original else {
+        let Some(original) = self.original.as_ref() else {
             return Ok(());
         };
         let current = read()?;
-        if self.written.as_ref().is_none_or(|s| s == &current) && current != *original {
-            if let Err(err) = restore(original) {
-                // Retain the original for retry even if only a subset was restored.
-                self.written = read().ok();
-                return Err(err);
+        if current != *original {
+            // An unreadable partial write is not permission to force a restore.
+            let written = self
+                .written
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("无法确认系统代理归属，请核对系统设置"))?;
+            if current == *written {
+                if let Err(err) = restore(original) {
+                    // A platform may have restored only a subset of the keys.
+                    if let Ok(partial) = read() {
+                        self.written = Some(partial);
+                    }
+                    self.recovery_pending = true;
+                    return Err(err);
+                }
             }
         }
         *self = Self::default();
@@ -79,13 +90,6 @@ mod tests {
         }
     }
 
-    fn target() -> Target {
-        Target::Manual {
-            server: "127.0.0.1:5000".into(),
-            bypass: String::new(),
-        }
-    }
-
     #[test]
     fn switching_ports_keeps_the_first_backup_and_failed_restore_is_retryable() {
         let mut owner = Ownership::default();
@@ -94,17 +98,22 @@ mod tests {
         for name in ["first", "second"] {
             owner
                 .apply(
-                    &target(),
                     read,
-                    |_| {
+                    |before| {
+                        assert_eq!(*before, *system.borrow());
                         system.replace(state(name));
-                        Ok(())
+                        read()
                     },
                     |_| unreachable!(),
                 )
                 .unwrap();
         }
-        assert!(owner.restore(read, |_| anyhow::bail!("denied")).is_err());
+        assert!(owner
+            .restore(read, |_| {
+                system.replace(state("partly restored"));
+                anyhow::bail!("denied")
+            })
+            .is_err());
         assert!(owner.held());
         owner
             .restore(read, |s| {
@@ -124,11 +133,10 @@ mod tests {
             let read = || Ok(system.borrow().clone());
             owner
                 .apply(
-                    &target(),
                     read,
                     |_| {
                         system.replace(state("ours"));
-                        Ok(())
+                        read()
                     },
                     |_| unreachable!(),
                 )
@@ -136,11 +144,12 @@ mod tests {
             system.replace(state("other"));
             if retarget {
                 assert!(owner
-                    .apply(&target(), read, |_| unreachable!(), |_| unreachable!())
+                    .apply(read, |_| unreachable!(), |_| unreachable!())
                     .is_err());
             }
             owner.restore(read, |_| unreachable!()).unwrap();
             assert!(!owner.held());
+            assert_eq!(system.into_inner(), state("other"));
         }
     }
 
@@ -149,7 +158,6 @@ mod tests {
         let mut owner = Ownership::default();
         let system = RefCell::new(state("original"));
         let result = owner.apply(
-            &target(),
             || Ok(system.borrow().clone()),
             |_| {
                 system.replace(state("partial"));
@@ -163,5 +171,67 @@ mod tests {
         assert!(result.is_err());
         assert!(!owner.held());
         assert_eq!(system.into_inner(), state("original"));
+    }
+
+    #[test]
+    fn retry_after_partial_apply_respects_later_external_changes() {
+        for external in [false, true] {
+            let mut owner = Ownership::default();
+            let system = RefCell::new(state("original"));
+            let read = || Ok(system.borrow().clone());
+            assert!(owner
+                .apply(
+                    read,
+                    |_| {
+                        system.replace(state("partial"));
+                        anyhow::bail!("write failed")
+                    },
+                    |_| anyhow::bail!("restore failed")
+                )
+                .is_err());
+            assert!(owner
+                .apply(read, |_| unreachable!(), |_| unreachable!())
+                .is_err());
+            assert!(owner.held(), "retargeting discarded the only backup");
+            if external {
+                system.replace(state("external"));
+            }
+            owner
+                .restore(read, |snapshot| {
+                    assert!(!external, "overwrote a later change");
+                    system.replace(snapshot.clone());
+                    Ok(())
+                })
+                .unwrap();
+            assert!(!owner.held());
+            assert_eq!(
+                system.into_inner(),
+                state(if external { "external" } else { "original" })
+            );
+        }
+    }
+
+    #[test]
+    fn unreadable_failed_recovery_never_forces_a_write() {
+        let mut owner = Ownership::default();
+        let first = std::cell::Cell::new(true);
+        assert!(owner
+            .apply(
+                || {
+                    ensure!(first.replace(false), "unavailable");
+                    Ok(state("original"))
+                },
+                |_| anyhow::bail!("partial"),
+                |_| anyhow::bail!("denied")
+            )
+            .is_err());
+        assert!(owner
+            .restore(|| Ok(state("other")), |_| unreachable!())
+            .is_err());
+        assert!(owner.held());
+        owner
+            .restore(|| Ok(state("original")), |_| unreachable!())
+            .unwrap();
+        assert!(!owner.held());
     }
 }

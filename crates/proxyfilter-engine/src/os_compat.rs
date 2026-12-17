@@ -56,6 +56,8 @@ pub enum ReadinessLevel {
     Ready,
     NeedsElevation,
     MissingDriver,
+    /// A required operating system tool, device, or app extension is missing.
+    MissingComponent,
     BlockedByPolicy,
     UnsupportedOs,
 }
@@ -263,9 +265,16 @@ pub fn assess_engine(mode: EngineMode, env: &HostEnvironment) -> EngineReadiness
                 if !env.linux_tun_device {
                     EngineReadiness {
                         mode,
-                        level: ReadinessLevel::MissingDriver,
+                        level: ReadinessLevel::MissingComponent,
                         reason: "/dev/net/tun is unavailable (load tun kernel module)".to_owned(),
                         search_hint: Some("/dev/net/tun".to_owned()),
+                    }
+                } else if find_in_path("ip").is_none() {
+                    EngineReadiness {
+                        mode,
+                        level: ReadinessLevel::MissingComponent,
+                        reason: "Install iproute2 to use policy routes".to_owned(),
+                        search_hint: Some("iproute2".to_owned()),
                     }
                 } else if !env.is_elevated {
                     EngineReadiness {

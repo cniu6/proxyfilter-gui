@@ -11,7 +11,7 @@
   "idle": "采样期间没有转发流量",
   "by_route": "分流速率",
   "period": "最近 {count} 次采样 · 上下行合计",
-  "listener_help": "到引擎页启动流量接管。TUN 能接管所有应用，不用设置端口。",
+  "listener_help": "可在代理端口页启用入口，或在引擎页启动系统接管。",
   "listener_settings": "引擎设置",
   "traffic": "累计流量",
   "traffic_help": "按实际转发路径统计",
@@ -41,5 +41,8 @@
   "topology_route_nic": "网卡 · {nic}",
   "topology_flows": "{count} 次",
   "topology_other_routes": "其他出口",
-  "topology_summary": "{apps} 个应用 → {routes} 个出口 · 共 {total}"
+  "topology_summary": "{apps} 个应用 → {routes} 个出口 · 共 {total}",
+  "port_ready": "代理端口正在监听。请在客户端填写对应的地址和端口。",
+  "port_stopped": "要使用本地代理，请在代理端口页启动监听。",
+  "capture_ready": "引擎已启动。可在连接记录中检查请求与分流结果。"
 }

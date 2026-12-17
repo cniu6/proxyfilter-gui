@@ -18,7 +18,7 @@ struct AppIdentity {
 final class TCPRelay {
     private let flow: NEAppProxyTCPFlow
     private let conn: NWConnection
-    private let header: Data
+    private let header: Data?
     private var closed = false
     private let lock = NSLock()
 
@@ -31,6 +31,7 @@ final class TCPRelay {
     }
 
     func start() {
+        guard let header else { return close(WireError.badFrame) }
         conn.stateUpdateHandler = { [self] state in
             switch state {
             case .ready:
@@ -82,10 +83,12 @@ final class TCPRelay {
 
     private func close(_ error: Error?) {
         lock.lock()
-        defer { lock.unlock() }
-        guard !closed else { return }
+        let alreadyClosed = closed
         closed = true
-        if let error { os_log("tcp flow closed: %{public}@", log: log, type: .debug, "\(error)") }
+        lock.unlock()
+        guard !alreadyClosed else { return }
+        conn.stateUpdateHandler = nil
+        if error != nil { os_log("TCP flow closed with an error", log: log, type: .debug) }
         flow.closeReadWithError(error)
         flow.closeWriteWithError(error)
         conn.cancel()
@@ -95,7 +98,7 @@ final class TCPRelay {
 final class UDPRelay {
     private let flow: NEAppProxyUDPFlow
     private let conn: NWConnection
-    private let header: Data
+    private let header: Data?
     private var buffer = Data()
     private var closed = false
     private let lock = NSLock()
@@ -108,6 +111,7 @@ final class UDPRelay {
     }
 
     func start() {
+        guard let header else { return close(WireError.badFrame) }
         conn.stateUpdateHandler = { [self] state in
             switch state {
             case .ready:
@@ -135,9 +139,12 @@ final class UDPRelay {
             guard error == nil, let datagrams, let endpoints, !datagrams.isEmpty else {
                 return close(error)
             }
+            guard datagrams.count == endpoints.count else { return close(WireError.badFrame) }
             var batch = Data()
             for (payload, endpoint) in zip(datagrams, endpoints) {
-                batch.append(Wire.frame(endpoint, payload))
+                guard let frame = Wire.frame(endpoint, payload), batch.count + frame.count <= 1_048_576
+                else { return close(WireError.badFrame) }
+                batch.append(frame)
             }
             conn.send(content: batch, completion: .contentProcessed { [self] e in
                 e == nil ? appToBridge() : close(e)
@@ -150,7 +157,7 @@ final class UDPRelay {
             guard let data, !data.isEmpty, error == nil else { return close(error) }
             buffer.append(data)
             var payloads: [Data] = []
-            var sources: [NWEndpoint] = []
+            var sources: [NetworkExtension.NWEndpoint] = []
             do {
                 while let (source, payload) = try Wire.takeFrame(&buffer) {
                     payloads.append(payload)
@@ -169,9 +176,11 @@ final class UDPRelay {
 
     private func close(_ error: Error?) {
         lock.lock()
-        defer { lock.unlock() }
-        guard !closed else { return }
+        let alreadyClosed = closed
         closed = true
+        lock.unlock()
+        guard !alreadyClosed else { return }
+        conn.stateUpdateHandler = nil
         flow.closeReadWithError(error)
         flow.closeWriteWithError(error)
         conn.cancel()

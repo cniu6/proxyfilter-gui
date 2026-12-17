@@ -1,8 +1,6 @@
 //! Running the system tools that install redirect rules (`nft`, `ip`, `pfctl`).
 
 use anyhow::{ensure, Context, Result};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 /// Run `bin args`; return stdout then stderr, or fail with stderr on a non-zero exit.
 pub(crate) fn run(bin: &str, args: &[&str]) -> Result<String> {
@@ -11,17 +9,8 @@ pub(crate) fn run(bin: &str, args: &[&str]) -> Result<String> {
 
 /// Like [`run`], feeding `input` on stdin (for `nft -f -` and `pfctl -f -`).
 pub(crate) fn run_with_input(bin: &str, args: &[&str], input: &str) -> Result<String> {
-    let mut child = Command::new(bin)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let out = crate::unix_command::system_tool(bin, args, input.as_bytes())
         .with_context(|| format!("无法执行 {bin}，请确认已安装"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(input.as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
     ensure!(
         out.status.success(),
         "{bin} {} 失败: {}",

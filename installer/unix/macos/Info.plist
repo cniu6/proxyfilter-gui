@@ -15,11 +15,15 @@
     <key>CFBundleShortVersionString</key>
     <string>__VERSION__</string>
     <key>CFBundleVersion</key>
-    <string>__VERSION__</string>
+    <string>__BUILD__</string>
+    <key>CFBundleIconFile</key>
+    <string>ProxyFilterGUI.icns</string>
     <key>LSMinimumSystemVersion</key>
     <string>11.0</string>
     <key>LSUIElement</key>
     <false/>
+    <key>NSLocationUsageDescription</key>
+    <string>查看附近已保存的 Wi-Fi 网络，按你选择的优先级重新连接。View nearby saved Wi-Fi networks to reconnect in your preferred order.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticTermination</key>
