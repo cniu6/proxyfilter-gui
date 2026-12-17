@@ -37,7 +37,9 @@ const GROUPS: &[Group] = &[
 
 impl ProxyFilterApp {
     pub(super) fn sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let width = if self.compact {
+        let width = if self.nav_icon_only {
+            tokens::ULTRA_COMPACT_SIDEBAR_WIDTH
+        } else if self.compact {
             tokens::COMPACT_SIDEBAR_WIDTH
         } else {
             tokens::SIDEBAR_WIDTH
@@ -76,7 +78,9 @@ impl ProxyFilterApp {
             v_flex()
                 .flex_shrink_0()
                 .gap_1()
-                .child(hint(name(), cx).px_2p5().font_medium())
+                .when(!self.nav_icon_only, |group| {
+                    group.child(hint(name(), cx).px_2p5().font_medium())
+                })
                 .children(tabs.iter().map(|&tab| self.nav_button(tab, cx)))
         });
 
@@ -117,14 +121,16 @@ impl ProxyFilterApp {
                             .object_fit(ObjectFit::Contain)
                             .flex_shrink_0(),
                         )
-                        .child(
-                            div()
-                                .text_size(px(if self.compact { 12. } else { 13. }))
-                                .font_semibold()
-                                .text_color(theme.foreground)
-                                .truncate()
-                                .child("ProxyFilterGUI"),
-                        ),
+                        .when(!self.nav_icon_only, |brand| {
+                            brand.child(
+                                div()
+                                    .text_size(px(if self.compact { 12. } else { 13. }))
+                                    .font_semibold()
+                                    .text_color(theme.foreground)
+                                    .truncate()
+                                    .child("ProxyFilterGUI"),
+                            )
+                        }),
                 )
             })
             .child(
@@ -138,7 +144,7 @@ impl ProxyFilterApp {
                     .id("navigation")
                     .children(groups),
             )
-            .child(traffic_footer)
+            .when(!self.nav_icon_only, |sidebar| sidebar.child(traffic_footer))
             .child(
                 h_flex()
                     .w_full()
@@ -148,7 +154,9 @@ impl ProxyFilterApp {
                     .pt_1()
                     .pb_1()
                     .gap_1p5()
-                    .child(self.theme_switch(cx))
+                    .when(!self.nav_icon_only, |footer| {
+                        footer.child(self.theme_switch(cx))
+                    })
                     .child(self.settings_footer_button(cx)),
             )
             .when_some(marker_y, |sidebar, top| {
@@ -193,12 +201,13 @@ impl ProxyFilterApp {
             } else {
                 label.to_owned()
             })
+            .when(self.nav_icon_only, |button| button.tooltip(label))
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap_2p5()
-                    .pl_1()
+                    .when(self.nav_icon_only, |row| row.justify_center())
+                    .when(!self.nav_icon_only, |row| row.gap_2p5().pl_1())
                     .text_size(tokens::BODY)
                     .when(active, |row| row.font_semibold())
                     .child(Icon::new(icon).with_size(px(15.)).text_color(if active {
@@ -206,7 +215,7 @@ impl ProxyFilterApp {
                     } else {
                         theme.muted_foreground
                     }))
-                    .child(label),
+                    .when(!self.nav_icon_only, |row| row.child(label)),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.navigate(tab);

@@ -162,6 +162,7 @@ pub struct ProxyFilterApp {
     sparkline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     page_scrolls: shell::PageScrolls,
     compact: bool,
+    nav_icon_only: bool,
     wide: bool,
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
@@ -260,6 +261,64 @@ pub struct ProxyFilterApp {
     _bounds_observer: Option<Subscription>,
 }
 
+/// Keeps the application content alive while its Wayland window is hidden in
+/// the tray. Wayland has no portable unminimize request, so the window is
+/// destroyed and the same content entity is mounted in a fresh window instead.
+#[derive(Default)]
+pub(crate) struct MainWindowState {
+    pub(crate) entity: Option<Entity<ProxyFilterApp>>,
+    pub(crate) hidden_window: bool,
+}
+
+impl Global for MainWindowState {}
+
+/// Reopen the tray-hidden window around the preserved application entity.
+/// This keeps unsaved drafts and scroll state while avoiding xdg-shell's
+/// one-way minimize request.
+pub(crate) fn reopen_main_window(
+    entity: Entity<ProxyFilterApp>,
+    activation_token: Option<String>,
+    cx: &mut App,
+) {
+    let prefs = entity.update(cx, |app, cx| {
+        cx.default_global::<MainWindowState>().hidden_window = false;
+        app.current_prefs()
+    });
+    let options = crate::main_window_options(&prefs, cx);
+    let title = "ProxyFilterGUI";
+    let content = entity.clone();
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        let dark = appearance::apply(prefs.theme, Some(window), cx);
+        appearance::apply_backdrop(window, prefs.backdrop, cx);
+        appearance::frame(window, dark);
+        appearance::apply_window_icon(window);
+        appearance::always_on_top(window, prefs.always_on_top);
+        appearance::apply_scale(prefs.ui_scale, window, cx);
+        window.set_window_title(title);
+        let _ = content.update(cx, |app, cx| {
+            app.attach_window(window, cx);
+            app.hidden_in_tray = false;
+            #[cfg(target_os = "linux")]
+            let activated = activation_token.as_deref().is_some_and(|token| {
+                crate::system::activate_wayland_window_with_token(window, token)
+            });
+            #[cfg(not(target_os = "linux"))]
+            let activated = false;
+            if !activated {
+                window.activate_window();
+            }
+            if app.busy().is_none() {
+                app.snapshot = app.core.telemetry.snapshot(64);
+            }
+            cx.notify();
+        });
+        entity.clone()
+    });
+    if opened.is_err() {
+        cx.default_global::<MainWindowState>().hidden_window = true;
+    }
+}
+
 impl ProxyFilterApp {
     /// Build the persistent input entities on the window's foreground thread.
     pub fn new(
@@ -278,52 +337,7 @@ impl ProxyFilterApp {
         } else {
             None
         };
-        let appearance_observer = {
-            let weak = cx.entity().downgrade();
-            Some(window.observe_window_appearance(move |window, cx| {
-                let _ = weak.update(cx, |app, cx| {
-                    // The menu bar inverts with the system appearance: rebuild
-                    // the tray glyph so its tile tone keeps contrast even when
-                    // the app theme is forced instead of following the system.
-                    if let Some(tray) = &app.tray {
-                        tray.repaint();
-                    }
-                    if app.theme != prefs::ThemeChoice::System {
-                        return;
-                    }
-                    app.ripple_epoch = app.ripple_epoch.wrapping_add(1);
-                    app.end_ripple(window);
-                    let dark = appearance::follow_system(window, cx);
-                    appearance::frame(window, dark);
-                    cx.notify();
-                });
-            }))
-        };
         let addr = core.config.read().mixed_listen_addr.clone();
-        // Reclaim working-set memory shortly after losing focus, and wake stats
-        // immediately when returning from background or minimization.
-        #[cfg(target_os = "linux")]
-        let bounds_observer = Some(cx.observe_window_bounds(window, |_, window, _| {
-            crate::system::clip_uncomposited_client_shadow(window);
-        }));
-        let activation_observer = Some(cx.observe_window_activation(window, |app, window, cx| {
-            if window.is_window_active() {
-                app.hidden_in_tray = false;
-                if app.busy().is_none() {
-                    app.snapshot = app.core.telemetry.snapshot(64);
-                }
-                cx.notify();
-            } else {
-                app.schedule_trim(Duration::from_secs(4), cx);
-            }
-        }));
-        let app_entity = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            let Some(entity) = app_entity.upgrade() else {
-                return true;
-            };
-            entity.update(cx, |app, cx| app.close_window_or_tray(window, cx))
-        });
         // Startup touches many one-off pages; settle, then release them.
         let first_trim = ui_prefs.trim_memory;
         if first_trim {
@@ -337,39 +351,6 @@ impl ProxyFilterApp {
             })
             .detach();
         }
-        cx.spawn_in(window, async move |weak, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            if weak
-                .update_in(cx, |app, window, cx| {
-                    app.tick_wifi(window, cx);
-                    // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
-                    if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
-                        return;
-                    }
-                    // The snapshot itself takes a mutex. Core sampling continues independently.
-                    if app.busy().is_none() {
-                        app.snapshot = app.core.telemetry.snapshot(64);
-                        app.profiles_cache.poll(&app.core, cx);
-                        if app.active_tab == NavTab::Tools && app.tool_tab == ToolTab::Sockets {
-                            app.tick_port_lookup(window, cx);
-                        }
-                        if app.active_tab == NavTab::Connections {
-                            app.retain_connections(cx);
-                        }
-                    }
-                    if app.pending_crash_scan {
-                        app.pending_crash_scan = false;
-                        app.refresh_crash_logs(cx);
-                    }
-                    app.sync_tray_status();
-                    cx.notify();
-                })
-                .is_err()
-            {
-                break;
-            }
-        })
-        .detach();
         sync_animations(ui_prefs.animations);
         let mem_log_search = Field::new("", settings_tr::live_logs_search_placeholder, window, cx);
         let mem_log_search_entity = mem_log_search.entity();
@@ -404,6 +385,7 @@ impl ProxyFilterApp {
             sparkline_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
+            nav_icon_only: false,
             wide: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
@@ -488,11 +470,12 @@ impl ProxyFilterApp {
             mem_log_category: None,
             last_tray_status: None,
             tray: None,
-            _appearance_observer: appearance_observer,
-            _activation_observer: activation_observer,
+            _appearance_observer: None,
+            _activation_observer: None,
             #[cfg(target_os = "linux")]
-            _bounds_observer: bounds_observer,
+            _bounds_observer: None,
         };
+        app.attach_window(window, cx);
         app.spawn_tray(window, cx);
         app.sync_tray_status();
         app.refresh_crash_logs(cx);

@@ -184,7 +184,7 @@ fn run() -> Result<()> {
 /// display. Sizes never exceed the target screen, so small laptops and scaled
 /// displays always get a fully reachable window.
 #[cfg(feature = "desktop")]
-fn initial_window_bounds(
+pub(crate) fn initial_window_bounds(
     prefs: &ui::prefs::UiPrefs,
     cx: &gpui_kit::App,
 ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
@@ -257,6 +257,47 @@ fn initial_window_bounds(
 }
 
 #[cfg(feature = "desktop")]
+pub(crate) fn main_window_options(
+    prefs: &ui::prefs::UiPrefs,
+    cx: &gpui_kit::App,
+) -> gpui_kit::WindowOptions {
+    use gpui_kit::component::TitleBar;
+    use gpui_kit::*;
+
+    let window_bounds = initial_window_bounds(prefs, cx);
+    #[cfg(target_os = "linux")]
+    let window_icon = image::load_from_memory_with_format(
+        include_bytes!("../resources/icons/logo-128.png"),
+        image::ImageFormat::Png,
+    )
+    .ok()
+    .map(|icon| std::sync::Arc::new(icon.into_rgba8()));
+    #[cfg(not(target_os = "linux"))]
+    let window_icon = None;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut options = WindowOptions {
+        app_id: cfg!(target_os = "linux").then(|| "proxyfiltergui".to_owned()),
+        icon: window_icon,
+        window_bounds: Some(WindowBounds::Windowed(window_bounds)),
+        window_min_size: Some(size(px(760.), px(540.))),
+        window_background: ui::appearance::window_background(prefs.backdrop),
+        // Keep the Linux frame application-drawn on both composited and
+        // plain X11. Without a compositor the shadow reserve is clipped by
+        // the X shape extension instead of falling back to a native frame.
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(WindowDecorations::Client),
+        ..TitleBar::window_options()
+    };
+    // Vertically center the native traffic lights inside our 36px
+    // titlebar; the kit default assumes a shorter bar.
+    #[cfg(target_os = "macos")]
+    if let Some(bar) = options.titlebar.as_mut() {
+        bar.traffic_light_position = Some(point(px(9.), px(11.)));
+    }
+    options
+}
+
+#[cfg(feature = "desktop")]
 fn startup_error_window_bounds(cx: &gpui_kit::App) -> gpui_kit::Bounds<gpui_kit::Pixels> {
     use gpui_kit::{px, size, Bounds};
     let primary = cx
@@ -280,7 +321,6 @@ fn desktop(
     minimized: bool,
     auto_activate: Option<crate::elevation::ElevationTarget>,
 ) -> Result<()> {
-    use gpui_kit::component::TitleBar;
     use gpui_kit::*;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -288,7 +328,9 @@ fn desktop(
 
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
-    let application = gpui_kit::application().with_assets(ui::assets::ProductAssets);
+    let application = gpui_kit::application()
+        .with_assets(ui::assets::ProductAssets)
+        .with_quit_mode(gpui_kit::QuitMode::Explicit);
     // Dock icon / relaunch with no visible windows brings the window back from
     // the tray instead of doing nothing; the ping rides the tray event channel.
     application.on_reopen(|_| crate::tray::request_show());
@@ -322,46 +364,19 @@ fn desktop(
             });
         ui::appearance::apply(prefs.theme, None, cx);
         cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+            let hidden_in_tray = cx
+                .try_global::<ui::MainWindowState>()
+                .is_some_and(|state| state.hidden_window);
+            if cx.windows().is_empty() && !hidden_in_tray {
                 cx.quit();
             }
         })
         .detach();
 
         let title = "ProxyFilterGUI";
-        let window_bounds = if boot.is_ok() {
-            initial_window_bounds(&prefs, cx)
-        } else {
-            startup_error_window_bounds(cx)
-        };
-        #[cfg(target_os = "linux")]
-        let window_icon = image::load_from_memory_with_format(
-            include_bytes!("../resources/icons/logo-128.png"),
-            image::ImageFormat::Png,
-        )
-        .ok()
-        .map(|icon| std::sync::Arc::new(icon.into_rgba8()));
-        #[cfg(not(target_os = "linux"))]
-        let window_icon = None;
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-        let mut options = WindowOptions {
-            app_id: cfg!(target_os = "linux").then(|| "proxyfiltergui".to_owned()),
-            icon: window_icon,
-            window_bounds: Some(WindowBounds::Windowed(window_bounds)),
-            window_min_size: Some(size(px(760.), px(540.))),
-            window_background: ui::appearance::window_background(prefs.backdrop),
-            // Keep the Linux frame application-drawn on both composited and
-            // plain X11. Without a compositor the shadow reserve is clipped by
-            // the X shape extension instead of falling back to a native frame.
-            #[cfg(target_os = "linux")]
-            window_decorations: Some(WindowDecorations::Client),
-            ..TitleBar::window_options()
-        };
-        // Vertically center the native traffic lights inside our 36px
-        // titlebar; the kit default assumes a shorter bar.
-        #[cfg(target_os = "macos")]
-        if let Some(bar) = options.titlebar.as_mut() {
-            bar.traffic_light_position = Some(point(px(9.), px(11.)));
+        let mut options = main_window_options(&prefs, cx);
+        if boot.is_err() {
+            options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
         }
         let owner = boot.as_ref().ok().cloned();
         let opened = match boot {
@@ -374,7 +389,7 @@ fn desktop(
                     std::future::ready(())
                 })
                 .detach();
-                gpui_kit::open_window(options, cx, move |window, cx| {
+                let opened_window = gpui_kit::open_window(options, cx, move |window, cx| {
                     let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                     ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                     ui::appearance::frame(window, dark);
@@ -391,8 +406,11 @@ fn desktop(
                         crate::system::activate_app();
                     }
                     cx.new(|cx| ProxyFilterApp::new(core, auto_activate, window, cx))
-                })
-                .map(|_| ())
+                });
+                if let Ok((_, entity)) = &opened_window {
+                    cx.default_global::<ui::MainWindowState>().entity = Some(entity.clone());
+                }
+                opened_window.map(|_| ())
             }
             Err(failure) => gpui_kit::open_window(options, cx, move |window, cx| {
                 let dark = ui::appearance::apply(prefs.theme, Some(window), cx);

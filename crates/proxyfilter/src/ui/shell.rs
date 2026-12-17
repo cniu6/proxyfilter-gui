@@ -122,8 +122,10 @@ fn notice(message: SharedString, cx: &App) -> Div {
 
 impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.compact = window.viewport_size().width < tokens::COMPACT_BELOW;
-        self.wide = window.viewport_size().width >= tokens::WIDE_FROM;
+        let viewport_width = window.viewport_size().width;
+        self.compact = viewport_width < tokens::COMPACT_BELOW;
+        self.nav_icon_only = viewport_width < tokens::ULTRA_COMPACT_BELOW;
+        self.wide = viewport_width >= tokens::WIDE_FROM;
         self.track_window_geometry(window);
         self.tick_toasts(window, cx);
         if self.busy().is_none() {
@@ -281,6 +283,6 @@ impl Render for ProxyFilterApp {
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple::ripple_view(ripple));
         }
-        root
+        root.into_any_element()
     }
 }
