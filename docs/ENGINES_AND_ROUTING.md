@@ -21,7 +21,7 @@
 | — | `NftRedirect` | 已实装 | Linux nftables：TCP 走 `redirect`、UDP 走 `TPROXY`，按 `/proc` 找所属程序；启动前核对 `inet proxyfilter`、规则优先级和策略路由表 1897。已占用时拒绝写入，部分失败或停止时按逆序撤销本次成功添加的条目。异常退出后若有残留，下次启动不会自动清表 |
 | — | `EbpfRedirect` | 已实装 | Linux cgroup v2 `connect4/6`、`sendmsg4/6`、`recvmsg4/6` 钩子改写目的地址并记下进程号，用 bpf link 持有，进程退出时内核自动摘除；需要 Linux 5.14+ |
 | — | `PfRedirect` | 实验 | macOS pf：只在 `com.apple/proxyfilter` 锚点里放 `rdr` 和 `route-to`，用 `DIOCNATLOOK` 取原目的地；只管 TCP，不接管 root 进程；停止时清空锚点并释放自己的启用令牌 |
-| — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名 |
+| — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名；无签名路径已验证：universal（x86_64+arm64）`.app` 组装成功，扩展 `SYSX` 包型、`NEProviderClasses` 映射、`LSMinimumSystemVersion 11.0` 与双语用途说明均校验通过，未签名二进制未出现在 bundle 时引擎如实报缺 |
 | L8 | `WinDivert` | 已实现，驱动实测待验 | Windows 通过 WinDivert 处理 TCP 和 UDP。内部中继分别建立 IPv4、IPv6 套接字，按地址族隔离端口判定。回环与合成报文测试通过，尚未进行驱动拦截测试 |
 
 ## 客户端怎样接入
