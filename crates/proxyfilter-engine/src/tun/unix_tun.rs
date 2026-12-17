@@ -22,6 +22,13 @@ pub struct UnixTunDevice {
     has_af_header: bool,
     #[cfg(target_os = "macos")]
     routes_installed: Vec<String>,
+    /// macOS `-ifscope` companions of the split routes, needed so upstream
+    /// sockets pinned with `IP_BOUND_IF` still resolve on macOS 26+.
+    #[cfg(target_os = "macos")]
+    scoped_installed: Vec<String>,
+    /// Physical interface the scoped routes belong to (for rollback).
+    #[cfg(target_os = "macos")]
+    scoped_iface: String,
     guard: OutboundGuard,
     #[cfg(target_os = "linux")]
     policy: linux_policy::Policy,
@@ -248,14 +255,28 @@ impl UnixTunDevice {
             fd: owned,
             has_af_header: true,
             routes_installed: Vec::new(),
+            scoped_installed: Vec::new(),
+            scoped_iface: physical.clone(),
             guard: OutboundGuard::BoundInterface(physical_index),
         };
+        // macOS 26 (Tahoe) validates `IP_BOUND_IF` connects against the
+        // longest-prefix route match: once the split routes cover both halves
+        // through the utun, a pinned upstream socket is judged unreachable
+        // (ENETUNREACH) and every relayed flow dies. Installing the same
+        // halves scoped to the physical interface keeps pinned traffic legal
+        // while unpinned traffic still flows into the utun.
+        let gateway = macos_default_gateway()?;
         for net in ["0.0.0.0/1", "128.0.0.0/1"] {
             run_cmd(
                 "route",
                 &["-n", "add", "-net", net, "-interface", &actual_name],
             )?;
             dev.routes_installed.push(net.to_owned());
+            run_cmd(
+                "route",
+                &["-n", "add", "-net", net, &gateway, "-ifscope", &physical],
+            )?;
+            dev.scoped_installed.push(net.to_owned());
         }
 
         if let Some(v6_index) = v6_index {
@@ -296,6 +317,20 @@ fn macos_default_interface() -> Result<String> {
         .context("默认路由没有出口网卡，无法避免 TUN 回环")
 }
 
+/// Gateway of the current IPv4 default route, e.g. `192.168.1.1`.
+#[cfg(target_os = "macos")]
+fn macos_default_gateway() -> Result<String> {
+    let out = crate::unix_command::system_tool("route", ["-n", "get", "default"], &[])
+        .context("执行 route -n get default 失败")?;
+    ensure!(
+        out.status.success(),
+        "读取默认路由失败: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    parse_route_get_gateway(&String::from_utf8_lossy(&out.stdout))
+        .context("默认路由没有网关地址，无法安装物理网卡作用域路由")
+}
+
 /// Parse and validate the physical IPv6 default interface from `route -n get`.
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_default_v6_interface_from(text: &str) -> Option<String> {
@@ -323,6 +358,15 @@ pub(crate) fn parse_route_get_interface(text: &str) -> Option<String> {
         let value = line.trim().strip_prefix("interface:")?.trim();
         (!value.is_empty() && value != "lo0" && !value.starts_with("utun"))
             .then(|| value.to_owned())
+    })
+}
+
+/// Pull the `gateway:` line out of `route -n get` output.
+#[cfg(target_os = "macos")]
+fn parse_route_get_gateway(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("gateway:")?.trim();
+        (!value.is_empty()).then(|| value.to_owned())
     })
 }
 
@@ -376,6 +420,26 @@ pub(crate) fn macos_installed_route_rollback(installed: &[String], name: &str) -
         .collect()
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_scoped_route_rollback(installed: &[String], iface: &str) -> Vec<Vec<String>> {
+    installed
+        .iter()
+        .rev()
+        .map(|net| {
+            vec![
+                "route".into(),
+                "-n".into(),
+                "delete".into(),
+                "-inet".into(),
+                "-net".into(),
+                net.clone(),
+                "-ifscope".into(),
+                iface.into(),
+            ]
+        })
+        .collect()
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
     let out = crate::unix_command::system_tool(bin, args, &[])
@@ -400,6 +464,11 @@ impl Drop for UnixTunDevice {
         self.policy.rollback(run_ip);
         #[cfg(target_os = "macos")]
         for cmd in macos_installed_route_rollback(&self.routes_installed, &self.name) {
+            let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+            let _ = run_cmd(&cmd[0], &args);
+        }
+        #[cfg(target_os = "macos")]
+        for cmd in macos_scoped_route_rollback(&self.scoped_installed, &self.scoped_iface) {
             let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
             let _ = run_cmd(&cmd[0], &args);
         }
@@ -515,5 +584,24 @@ mod tests {
         assert_eq!(parse_route_get_interface("  interface: utun4\n"), None);
         assert_eq!(parse_route_get_interface("gateway: 10.0.0.1\n"), None);
         assert_eq!(parse_route_get_interface("interface: lo0\n"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn route_get_output_yields_gateway_and_scoped_rollback() {
+        use super::{macos_scoped_route_rollback, parse_route_get_gateway};
+        let text = "   route to: default\ndestination: default\n    gateway: 172.16.255.1\n  interface: en0\n";
+        assert_eq!(
+            parse_route_get_gateway(text).as_deref(),
+            Some("172.16.255.1")
+        );
+        assert_eq!(parse_route_get_gateway("  interface: en0\n"), None);
+        let rollback =
+            macos_scoped_route_rollback(&["0.0.0.0/1".to_owned(), "128.0.0.0/1".to_owned()], "en0");
+        assert_eq!(rollback.len(), 2);
+        // Reverse order, always scoped to the physical interface.
+        assert_eq!(rollback[0][5], "128.0.0.0/1");
+        assert_eq!(rollback[0][6..], ["-ifscope", "en0"]);
+        assert_eq!(rollback[1][5], "0.0.0.0/1");
     }
 }
