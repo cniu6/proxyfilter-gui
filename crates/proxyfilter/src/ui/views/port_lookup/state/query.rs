@@ -1,11 +1,83 @@
 //! Structured filter choices used by the port lookup state. These values are
 //! stable enums: changing a language never changes what a filter means.
+use super::model::{Row, Search, SortColumn};
 use crate::i18n::port_lookup as tr;
-use proxyfilter_engine::connections::{AddressFamilyQuery, StateQuery};
+use proxyfilter_engine::connections::{
+    self, AddressFamilyQuery, EndpointQuery, SocketQuery, StateQuery,
+};
+use proxyfilter_engine::ConnectionTable;
+use std::rc::Rc;
+
+/// The complete set of inputs that can change the visible rows of one snapshot.
+#[derive(PartialEq, Eq)]
+pub(super) struct Filter {
+    pub text: String,
+    pub tcp: bool,
+    pub udp: bool,
+    pub side: Direction,
+    pub family: Family,
+    pub states: StateFilter,
+    pub sort: SortColumn,
+    pub desc: bool,
+}
+
+impl Filter {
+    pub(super) fn apply(&self, table: &ConnectionTable) -> Result<Rc<Vec<Row>>, &'static str> {
+        if !self.tcp && !self.udp {
+            return Err(tr::both_protocols());
+        }
+        let search = Search::parse(&self.text)?;
+        let mut query = SocketQuery {
+            tcp: self.tcp,
+            udp: self.udp,
+            ..Default::default()
+        };
+        let states = self.states.queries();
+        let family = self.family.query();
+        let mut rows = Vec::new();
+        for item in &table.items {
+            let mut matches_side = |remote: bool| {
+                let endpoint = EndpointQuery {
+                    use_remote: remote,
+                    family,
+                    ..Default::default()
+                };
+                query.local = if remote {
+                    EndpointQuery::default()
+                } else {
+                    endpoint
+                };
+                query.remote = if remote {
+                    endpoint
+                } else {
+                    EndpointQuery::default()
+                };
+                let addr = if remote {
+                    item.remote
+                } else {
+                    Some(item.local)
+                };
+                addr.is_some_and(|addr| {
+                    states.iter().any(|state| {
+                        query.state = *state;
+                        connections::matches(item, &query)
+                    }) && search.matches(item, addr)
+                })
+            };
+            if (self.side != Direction::Remote && matches_side(false))
+                || (self.side != Direction::Local && matches_side(true))
+            {
+                rows.push(Row::new(item));
+            }
+        }
+        Ok(Rc::new(super::model::sorted(rows, self.sort, self.desc)))
+    }
+}
 
 /// Which endpoint filter row is being edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum Direction {
+    Both,
     Local,
     Remote,
 }

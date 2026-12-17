@@ -106,7 +106,12 @@ pub(crate) fn app_icon(
     size_px: f32,
     cx: &App,
 ) -> AnyElement {
-    if let Some(image) = resolve(process_path, process_name) {
+    icon_image(resolve(process_path, process_name), size_px, cx)
+}
+
+/// Draw a preloaded image or the standard fallback without doing file I/O.
+pub(crate) fn icon_image(image: Option<Arc<RenderImage>>, size_px: f32, cx: &App) -> AnyElement {
+    if let Some(image) = image {
         return img(image)
             .w(px(size_px))
             .h(px(size_px))

@@ -16,6 +16,11 @@ use gpui_kit::*;
 use proxyfilter_engine::{probe_host, EngineStatus};
 use std::time::Duration;
 
+/// Keep a manual service refresh visible long enough to show the spin even
+/// when the SCM query returns immediately.
+#[cfg(windows)]
+const SERVICE_REFRESH_MIN_MS: Duration = Duration::from_millis(450);
+
 impl ProxyFilterApp {
     pub(super) fn tray_labels() -> TrayLabels {
         TrayLabels {
@@ -265,6 +270,42 @@ impl ProxyFilterApp {
     pub(in crate::ui) fn refresh_service_state(&mut self) {
         self.elevated = crate::system::is_elevated();
         self.service_state = crate::service::query_status();
+    }
+
+    /// Re-read service state in the background, holding the refresh icon in a
+    /// visible busy state for at least [`SERVICE_REFRESH_MIN_MS`]. The synchronous
+    /// [`Self::refresh_service_state`] stays for startup, where a spinner would
+    /// never be seen. Repeated clicks while busy are ignored.
+    #[cfg(windows)]
+    pub(in crate::ui) fn refresh_service_state_async(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.service_pending {
+            return;
+        }
+        self.service_pending = true;
+        let started = std::time::Instant::now();
+        let executor = cx.background_executor().clone();
+        let task = executor.clone().spawn(async move {
+            let elapsed = started.elapsed();
+            if elapsed < SERVICE_REFRESH_MIN_MS {
+                executor.timer(SERVICE_REFRESH_MIN_MS - elapsed).await;
+            }
+            (crate::service::query_status(), crate::system::is_elevated())
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let (state, elevated) = task.await;
+            let _ = weak.update_in(cx, |app, _window, cx| {
+                app.service_pending = false;
+                app.service_state = state;
+                app.elevated = elevated;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     #[cfg(windows)]

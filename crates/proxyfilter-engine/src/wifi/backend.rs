@@ -61,5 +61,8 @@ pub(crate) fn bounded_adapter(mut adapter: AdapterSnapshot) -> AdapterSnapshot {
     if adapter.networks.len() > MAX_NETWORKS_PER_ADAPTER {
         adapter.networks.truncate(MAX_NETWORKS_PER_ADAPTER);
     }
+    if adapter.visible_networks.len() > MAX_NETWORKS_PER_ADAPTER {
+        adapter.visible_networks.truncate(MAX_NETWORKS_PER_ADAPTER);
+    }
     adapter
 }

@@ -11,7 +11,6 @@ use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 const COLS: [dt::Col; 6] = [
@@ -40,12 +39,11 @@ fn columns(compact: bool) -> &'static [dt::Col] {
 }
 
 pub(in crate::ui) fn section(
-    rows: Vec<model::Row>,
+    rows: std::rc::Rc<Vec<model::Row>>,
     height: Pixels,
     app: &ProxyFilterApp,
     cx: &mut Context<ProxyFilterApp>,
 ) -> Div {
-    let rows = std::rc::Rc::new(rows);
     let selected = app.port_lookup.detail.borrow();
     let detail = selected
         .as_ref()
@@ -92,10 +90,11 @@ pub(in crate::ui) fn section(
             - px(2.)));
     }
     let mut view = v_flex().w_full().min_w_0().flex_shrink_0().gap_2p5();
+    view = view.child(frame.child(footer));
     if let Some(row) = detail {
-        view = view.child(detail_card(row, cx));
+        view = view.child(detail_card(row, app, cx));
     }
-    view.child(frame.child(footer))
+    view
 }
 
 fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
@@ -163,11 +162,10 @@ fn record(
         .into_any_element(),
         h_flex()
             .min_w_0()
-            .gap_1()
+            .items_center()
+            .gap_1p5()
+            .child(process_icon(row, app, cx))
             .child(clipped(&process))
-            .when(row.unknown_owner, |cell| {
-                cell.child(dt::muted(tr::unknown_owner(), cx).flex_shrink_0())
-            })
             .into_any_element(),
         clipped(&row.id.pid.to_string()).into_any_element(),
         semantic_badge(row.protocol().label(), theme.link, cx).into_any_element(),
@@ -225,7 +223,17 @@ fn clipped(text: &str) -> Div {
     div().min_w_0().truncate().child(text.to_owned())
 }
 
-fn detail_card(row: &model::Row, cx: &Context<ProxyFilterApp>) -> Div {
+fn process_icon(row: &model::Row, app: &ProxyFilterApp, cx: &App) -> AnyElement {
+    let image = app
+        .port_lookup
+        .icons
+        .get(&row.id.process)
+        .cloned()
+        .flatten();
+    crate::ui::app_icons::icon_image(image, 16., cx)
+}
+
+fn detail_card(row: &model::Row, app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme();
     let fields = [
         (tr::col_local(), row.local.clone()),
@@ -237,14 +245,31 @@ fn detail_card(row: &model::Row, cx: &Context<ProxyFilterApp>) -> Div {
                 row.remote.clone()
             },
         ),
-        (tr::col_process(), row.process_label().to_owned()),
         (tr::col_pid(), row.id.pid.to_string()),
         (tr::col_protocol(), row.protocol().label().to_owned()),
         (tr::col_state(), model::state_label(row.state())),
     ];
+    let owner = h_flex()
+        .gap_1p5()
+        .items_center()
+        .child(
+            div()
+                .w(px(92.))
+                .flex_shrink_0()
+                .text_size(CAPTION)
+                .text_color(theme.muted_foreground)
+                .child(tr::col_process()),
+        )
+        .child(process_icon(row, app, cx))
+        .child(
+            div()
+                .min_w_0()
+                .text_size(BODY)
+                .child(row.process_label().to_owned()),
+        );
     let list = fields
         .into_iter()
-        .fold(v_flex().gap_1(), |col, (key, value)| {
+        .fold(v_flex().gap_1().child(owner), |col, (key, value)| {
             col.child(
                 h_flex()
                     .min_w_0()

@@ -43,5 +43,8 @@
   "exit_v4_only": "IPv4 のみ",
   "exit_v6_only": "IPv6 のみ",
   "server_ip": "サーバーアドレス · {ip}",
-  "err_queue_full": "キャッシュは 256 ノードまでです。小さい単位で更新してください。"
+  "err_queue_full": "キャッシュは 256 ノードまでです。小さい単位で更新してください。",
+  "state_checked": "確認済み",
+  "result_location": "国 / 地域: {value}",
+  "result_operator": "ISP: {value}"
 }

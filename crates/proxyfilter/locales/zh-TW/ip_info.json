@@ -43,5 +43,8 @@
   "exit_v4_only": "僅 IPv4",
   "exit_v6_only": "僅 IPv6",
   "server_ip": "伺服器位址 · {ip}",
-  "err_queue_full": "最多快取 256 個節點，請分批重新整理。"
+  "err_queue_full": "最多快取 256 個節點，請分批重新整理。",
+  "state_checked": "已檢查",
+  "result_location": "國家 / 地區：{value}",
+  "result_operator": "電信業者：{value}"
 }

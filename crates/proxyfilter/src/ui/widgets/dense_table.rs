@@ -191,21 +191,70 @@ pub(crate) fn rail(active: bool, accent: Hsla) -> Div {
         .when(active, |d| d.bg(accent))
 }
 
-/// One 30 px row. Selection uses a soft accent tint plus the rail; hover a
-/// lighter tint. `dim` greys out disabled entries without hiding them.
+fn tint_alpha(selected: bool, hovered: bool) -> f32 {
+    if selected {
+        0.12
+    } else if hovered {
+        0.045
+    } else {
+        0.
+    }
+}
+
+/// The parent row's stable ID scopes the transition, including in a virtual list.
+#[derive(IntoElement)]
+struct RowTint {
+    selected: bool,
+}
+
+impl RenderOnce for RowTint {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use gpui_kit::base::{transition, Transition};
+        use std::time::Duration;
+        let hover = window.use_keyed_state("row-hover", cx, |_, _| false);
+        let hovered = *hover.read(cx);
+        let tint = if self.selected {
+            cx.theme().primary
+        } else {
+            cx.theme().foreground
+        };
+        let color = transition(
+            "row-tint",
+            tint.opacity(tint_alpha(self.selected, hovered)),
+            Transition::new(Duration::from_millis(if hovered { 90 } else { 150 })),
+            window,
+            cx,
+        );
+        div()
+            .id("row-hover-surface")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(color)
+            .on_hover(move |inside, _, cx| hover.write(cx, *inside))
+    }
+}
+
+/// Selection keeps its accent rail, independently of the pointer highlight.
 pub(crate) fn row(id: impl Into<ElementId>, selected: bool, dim: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
-    let hover_bg = theme.foreground.opacity(0.045);
+    let animate = crate::ui::animations_enabled() && !cx.reduce_motion();
+    let hover_bg = theme.foreground.opacity(tint_alpha(false, true));
     h_flex()
         .id(id.into())
+        .relative()
         .w_full()
         .min_w_0()
         .h(TABLE_ROW_H)
         .items_center()
         .text_size(TABLE_TEXT)
         .text_color(theme.foreground)
-        .when(selected, |r| r.bg(theme.primary.opacity(0.12)))
-        .when(!selected, |r| r.hover(move |s| s.bg(hover_bg)))
+        .when(animate, |row| row.child(RowTint { selected }))
+        .when(!animate && selected, |r| {
+            r.bg(theme.primary.opacity(tint_alpha(true, false)))
+        })
+        .when(!animate && !selected, |r| r.hover(move |s| s.bg(hover_bg)))
         .when(dim, |r| r.text_color(theme.muted_foreground))
         .child(rail(selected, theme.primary))
 }
@@ -322,4 +371,18 @@ pub(crate) fn icon_action(
         .icon(icon)
         .tooltip(tooltip.clone())
         .accessibility_label(tooltip)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn leaving_a_row_removes_the_hover_tint_but_keeps_selection() {
+        assert!(super::tint_alpha(false, true) > 0.);
+        assert_eq!(super::tint_alpha(false, false), 0.);
+        assert_eq!(
+            super::tint_alpha(true, true),
+            super::tint_alpha(true, false)
+        );
+        assert!(super::tint_alpha(true, false) > super::tint_alpha(false, true));
+    }
 }

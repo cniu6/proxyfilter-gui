@@ -20,7 +20,7 @@ use super::backend::bounded_adapter;
 use super::backend::{BackendCapabilities, WifiBackend};
 #[cfg(target_os = "macos")]
 use super::model::{ActionOutcome, AdapterSnapshot, AdapterState, WifiSnapshot};
-use super::model::{SavedNetwork, SignalQuality, UnavailableReason};
+use super::model::{SavedNetwork, SignalQuality, UnavailableReason, VisibleNetwork};
 use std::collections::HashSet;
 
 #[cfg(target_os = "macos")]
@@ -106,6 +106,34 @@ fn intersect_saved_with_visible(
     out
 }
 
+/// Build the read-only in-range list (saved and unsaved) from one scan result.
+/// Raw SSID bytes decide whether a row matches a saved profile; unsaved rows
+/// carry no id and are never reconnect candidates.
+pub(super) fn visible_network_rows(
+    saved: &[(String, Vec<u8>)],
+    visible: &[(Vec<u8>, isize)],
+    connected: Option<&str>,
+) -> Vec<VisibleNetwork> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for (bytes, rssi) in visible {
+        let Some(ssid) = ssid_from_bytes(Some(bytes), None) else {
+            continue;
+        };
+        if !seen.insert(ssid.clone()) || out.len() >= super::MAX_NETWORKS_PER_ADAPTER {
+            continue;
+        }
+        let is_saved = saved.iter().any(|(_, saved_bytes)| saved_bytes == bytes);
+        out.push(VisibleNetwork {
+            connected: connected == Some(ssid.as_str()),
+            saved: is_saved,
+            ssid,
+            signal: rssi_quality(*rssi),
+        });
+    }
+    out
+}
+
 /// True only when Core Location grants Wi-Fi detail access. Status 3/4 are
 /// authorizedAlways/authorizedWhenInUse; unknown future values are denied.
 fn location_authorized(status: isize) -> bool {
@@ -143,7 +171,7 @@ impl WifiBackend for MacosBackend {
 mod tests {
     use super::{
         intersect_saved_with_visible, location_authorized, map_corewlan_error, rssi_quality,
-        ssid_from_bytes, SignalQuality, UnavailableReason,
+        ssid_from_bytes, visible_network_rows, SignalQuality, UnavailableReason,
     };
 
     #[test]
@@ -160,6 +188,18 @@ mod tests {
         assert_eq!(nets[0].signal, SignalQuality::new(83));
         assert_eq!(nets[1].id, "Cafe:24");
         assert!(nets.iter().all(|n| n.visible));
+    }
+
+    #[test]
+    fn visible_rows_include_unsaved_and_mark_saved_and_connected() {
+        let saved = vec![("Home-uuid".into(), b"Home".to_vec())];
+        let visible = vec![(b"Home".to_vec(), -50), (b"Guest".to_vec(), -80)];
+        let rows = visible_network_rows(&saved, &visible, Some("Home"));
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].saved && rows[0].connected);
+        assert!(!rows[1].saved && !rows[1].connected);
+        assert_eq!(rows[1].ssid, "Guest");
+        assert_eq!(rows[1].signal, SignalQuality::from_rssi(-80));
     }
 
     #[test]

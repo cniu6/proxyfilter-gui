@@ -10,12 +10,19 @@ use gpui_kit::*;
 use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
-use proxyfilter_engine::connections::{EndpointQuery, PortRange, SocketQuery, StateQuery};
+use proxyfilter_engine::connections::PortRange;
 use proxyfilter_engine::ConnectionTable;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 mod query;
+
+struct Results {
+    filter: query::Filter,
+    rows: Rc<Vec<model::Row>>,
+    error: Option<&'static str>,
+}
 
 /// Drafts for the independent offline calculators.
 pub(in crate::ui) struct OfflineTools {
@@ -24,7 +31,7 @@ pub(in crate::ui) struct OfflineTools {
     pub(in crate::ui) endpoint_input: Field,
 }
 
-fn port_range(start: &str, end: &str) -> Result<PortRange, &'static str> {
+pub(super) fn port_range(start: &str, end: &str) -> Result<PortRange, &'static str> {
     if start.is_empty() && end.is_empty() {
         return Ok(PortRange::default());
     }
@@ -89,11 +96,9 @@ pub struct State {
     pub(in crate::ui) selected: RefCell<BTreeSet<RowId>>,
     pub(in crate::ui) detail: RefCell<Option<RowId>>,
     pub(in crate::ui) scroll: UniformListScrollHandle,
-    pub(in crate::ui) address: Field,
-    pub(in crate::ui) port: Field,
-    pub(in crate::ui) port_end: Field,
-    pub(in crate::ui) process: Field,
-    pub(in crate::ui) pid: Field,
+    results: RefCell<Option<Results>>,
+    pub(super) icons: HashMap<String, Option<Arc<RenderImage>>>,
+    pub(super) icon_task: Option<Task<()>>,
     pub(in crate::ui) search: Field,
     pub(in crate::ui) offline_tools: OfflineTools,
     _subs: Vec<Subscription>,
@@ -125,18 +130,16 @@ impl State {
             tcp: true,
             udp: true,
             state_filter: StateFilter::default(),
-            direction: Direction::Local,
+            direction: Direction::Both,
             family: Family::Both,
             sort: model::SortColumn::Local,
             sort_desc: false,
             selected: RefCell::default(),
             detail: RefCell::new(None),
             scroll: UniformListScrollHandle::new(),
-            address: make_field(tr::address_placeholder),
-            port: make_field(tr::port_placeholder),
-            port_end: make_field(tr::port_end_placeholder),
-            process: make_field(tr::process_placeholder),
-            pid: make_field(tr::pid_placeholder),
+            results: RefCell::default(),
+            icons: HashMap::new(),
+            icon_task: None,
             search: make_field(tr::search_placeholder),
             offline_tools: OfflineTools {
                 cidr_input: make_field(tr::cidr_placeholder),
@@ -150,70 +153,11 @@ impl State {
     /// Re-run input placeholders after a language change without resetting
     /// any draft, selection, filter or scroll position.
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
-        self.address.refresh(window, cx);
-        self.port.refresh(window, cx);
-        self.port_end.refresh(window, cx);
-        self.process.refresh(window, cx);
-        self.pid.refresh(window, cx);
+        self.results.borrow_mut().take();
         self.search.refresh(window, cx);
         self.offline_tools.cidr_input.refresh(window, cx);
         self.offline_tools.member_input.refresh(window, cx);
         self.offline_tools.endpoint_input.refresh(window, cx);
-    }
-
-    /// Structured query built from the current controls. A blank protocol
-    /// pair deliberately matches nothing; every other blank is "no filter".
-    pub(in crate::ui) fn query(
-        &self,
-        cx: &App,
-        state: StateQuery,
-    ) -> Result<SocketQuery, &'static str> {
-        if !self.tcp && !self.udp {
-            return Err(tr::both_protocols());
-        }
-        let addr = self.address.text(cx);
-        let addr = if addr.is_empty() {
-            None
-        } else {
-            Some(addr.parse().map_err(|_| tr::err_not_address())?)
-        };
-        let range = port_range(&self.port.text(cx), &self.port_end.text(cx))?;
-        let process = self.process.text(cx);
-        let process = (!process.is_empty()).then_some(process);
-        let pid = self.pid.text(cx);
-        let pid = if pid.is_empty() {
-            None
-        } else {
-            Some(pid.parse::<u32>().map_err(|_| tr::invalid_pid())?)
-        };
-        let endpoint = EndpointQuery {
-            addr,
-            port: if range.first == range.last {
-                range.first
-            } else {
-                None
-            },
-            range,
-            family: self.family.query(),
-            use_remote: self.direction == Direction::Remote,
-        };
-        Ok(SocketQuery {
-            tcp: self.tcp,
-            udp: self.udp,
-            local: if self.direction == Direction::Local {
-                endpoint
-            } else {
-                EndpointQuery::default()
-            },
-            remote: if self.direction == Direction::Remote {
-                endpoint
-            } else {
-                EndpointQuery::default()
-            },
-            state,
-            pid,
-            process,
-        })
     }
 
     /// Populate the page once even when periodic refresh is off.
@@ -266,6 +210,7 @@ impl State {
         self.last_refresh = Some(Instant::now());
         match result {
             Ok(table) => {
+                self.results.get_mut().take();
                 self.snapshot = Some(table);
                 self.error = None;
             }
@@ -286,22 +231,46 @@ impl State {
         *self.detail.borrow_mut() = detail;
     }
 
-    pub(in crate::ui) fn visible_rows(&self, cx: &App) -> Vec<model::Row> {
-        let mut rows = Vec::new();
-        if let (Some(table), Ok(mut query)) = (&self.snapshot, self.query(cx, StateQuery::Any)) {
-            let states = self.state_filter.queries();
-            for item in &table.items {
-                if states.iter().any(|state| {
-                    query.state = *state;
-                    proxyfilter_engine::connections::matches(item, &query)
-                }) {
-                    rows.push(model::Row::new(item));
-                }
+    /// Animation frames, selection and clipboard actions share the same filtered rows.
+    pub(super) fn visible_rows(&self, cx: &App) -> Rc<Vec<model::Row>> {
+        let filter = query::Filter {
+            text: self.search.text(cx),
+            tcp: self.tcp,
+            udp: self.udp,
+            side: self.direction,
+            family: self.family,
+            states: self.state_filter,
+            sort: self.sort,
+            desc: self.sort_desc,
+        };
+        let mut cache = self.results.borrow_mut();
+        if let Some(previous) = cache.as_ref() {
+            if previous.filter == filter {
+                return previous.rows.clone();
+            }
+            if previous.filter.text != filter.text {
+                self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             }
         }
-        let rows = model::visible_filtered(rows, &self.search.text(cx), self.sort, self.sort_desc);
+        let (rows, error) = match self.snapshot.as_ref().map(|table| filter.apply(table)) {
+            Some(Ok(rows)) => (rows, None),
+            Some(Err(error)) => (Rc::default(), Some(error)),
+            None => (Rc::default(), None),
+        };
         self.reconcile(&rows);
+        *cache = Some(Results {
+            filter,
+            rows: rows.clone(),
+            error,
+        });
         rows
+    }
+
+    pub(super) fn filter_error(&self) -> Option<&'static str> {
+        self.results
+            .borrow()
+            .as_ref()
+            .and_then(|result| result.error)
     }
 
     pub(in crate::ui) fn toggle_selected(&mut self, id: RowId, extend: bool, rows: &[model::Row]) {
@@ -326,46 +295,26 @@ impl State {
         *anchor = selected.contains(&id).then_some(id);
     }
 
-    pub(in crate::ui) fn clear_filters(&self, window: &mut Window, cx: &mut App) {
-        self.address.set_text("", window, cx);
-        self.port.set_text("", window, cx);
-        self.port_end.set_text("", window, cx);
-        self.process.set_text("", window, cx);
-        self.pid.set_text("", window, cx);
+    pub(super) fn clear_filters_from_listener(&mut self, window: &mut Window, cx: &mut App) {
         self.search.set_text("", window, cx);
-    }
-
-    /// Clear drafts from a GPUI listener without borrowing the app twice.
-    pub(in crate::ui) fn clear_filters_from_listener(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<ProxyFilterApp>,
-    ) {
-        self.clear_filters(window, cx);
-        self.direction = Direction::Local;
+        self.direction = Direction::Both;
         self.family = Family::Both;
         self.tcp = true;
         self.udp = true;
         self.state_filter = StateFilter::default();
-        self.selected.borrow_mut().clear();
-        *self.detail.borrow_mut() = None;
+        self.selected.get_mut().clear();
+        *self.detail.get_mut() = None;
+        self.scroll = UniformListScrollHandle::new();
     }
 
     /// Jump target used from another page: fill the exact local port and
     /// leave protocol/state unrestricted so the caller needs no callback.
     pub(in crate::ui) fn search_port(&mut self, port: u16, window: &mut Window, cx: &mut App) {
-        self.clear_filters(window, cx);
-        self.port.set_text(port.to_string(), window, cx);
+        self.clear_filters_from_listener(window, cx);
+        self.search.set_text(format!(":{port}"), window, cx);
+        self.direction = Direction::Local;
         self.frozen = false;
         self.show_advanced = false;
         self.last_refresh = None;
-        self.scroll = UniformListScrollHandle::new();
-        self.direction = Direction::Local;
-        self.family = Family::Both;
-        self.tcp = true;
-        self.udp = true;
-        self.state_filter = StateFilter::default();
-        self.selected.borrow_mut().clear();
-        *self.detail.borrow_mut() = None;
     }
 }

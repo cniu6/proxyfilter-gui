@@ -1,13 +1,19 @@
 //! Review the release first and ask separately before replacing or opening anything.
-use super::{Kind, Phase, ProxyFilterApp};
+use super::{
+    view::{percentage, update_glow},
+    Kind, Phase, ProxyFilterApp,
+};
 use crate::format::format_bytes;
-use crate::i18n::update as tr;
+use crate::i18n::{common, update as tr};
 use crate::ui::{components::hint, tokens::BODY, widgets::control::ControlExt};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    h_flex, v_flex, Disableable, WindowExt,
+    h_flex,
+    progress::Progress,
+    v_flex, Disableable, WindowExt,
 };
 use gpui_kit::*;
+use std::sync::atomic::Ordering;
 
 impl ProxyFilterApp {
     /// GPUI's dialog handles Tab containment, Escape and restoring the opener's focus.
@@ -107,6 +113,73 @@ impl ProxyFilterApp {
                 .overlay_closable(false)
                 .child(body)
                 .footer(footer)
+        });
+    }
+
+    /// Modal progress mirror for an in-flight download. The counter is read
+    /// on each render; the download task notifies the window about every 150 ms.
+    pub(super) fn show_downloading(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Phase::Downloading(count) = &self.updates.phase else {
+            return;
+        };
+        let count = count.clone();
+        let version = self
+            .updates
+            .release
+            .as_ref()
+            .map_or_else(String::new, |r| r.version.clone());
+        let total = self.updates.size();
+        let title = tr::downloading(&version);
+        let weak = cx.weak_entity();
+        let request = self.updates.request;
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let received = count.load(Ordering::Relaxed);
+            let status = tr::progress(
+                percentage(received, total),
+                format_bytes(received),
+                format_bytes(total),
+            );
+            let content = v_flex()
+                .id("update-downloading")
+                .role(Role::Group)
+                .aria_label(title.clone())
+                .aria_description(status.clone())
+                .w_full()
+                .gap_3()
+                .text_size(BODY)
+                .child(status.clone())
+                .child(
+                    Progress::new("update-download-progress")
+                        .color(crate::ui::palette::progress(cx))
+                        .value(percentage(received, total) as f32)
+                        .accessibility_label(status),
+                );
+            dialog
+                .centered()
+                .w(px(480.))
+                .title(title.clone())
+                .on_ok(|_, _, _| false)
+                .on_cancel(|_, _, _| false)
+                .overlay_closable(false)
+                .close_button(false)
+                .child(update_glow(content, cx))
+                .footer({
+                    // The dialog builder is `Fn`: it may re-run on layer rebuilds,
+                    // so each button gets its own weak handle.
+                    let weak = weak.clone();
+                    h_flex().justify_end().child(
+                        Button::new("update-download-cancel")
+                            .text_label(common::cancel())
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = weak.update(cx, |app, cx| {
+                                    if app.updates.request == request {
+                                        app.cancel_update_download(cx);
+                                    }
+                                });
+                            }),
+                    )
+                })
         });
     }
 }

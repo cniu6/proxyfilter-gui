@@ -11,7 +11,7 @@ use self::model::Pending;
 pub(in crate::ui) use self::model::{Draft, RouteChoice, State};
 use crate::i18n::ports as tr;
 use crate::ui::components::{card, hint};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -71,16 +71,24 @@ fn toolbar(app: &ProxyFilterApp, cfg: &AppConfig, cx: &Context<ProxyFilterApp>) 
     } else {
         tr::refresh_nics()
     };
-    let mut actions = h_flex().items_center().gap_2().flex_wrap().child(
-        Button::new("ports-refresh-nics")
-            .dense()
-            .icon(AssetIcon::RefreshCw)
-            .text_label(nic_label)
-            .disabled(app.ports.refreshing)
-            .on_click(cx.listener(|this, _, window, cx| {
+    let mut actions = h_flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .child(refresh_button(
+            "ports-refresh-nics-spin",
+            Button::new("ports-refresh-nics")
+                .dense()
+                .icon(AssetIcon::RefreshCw)
+                .text_label(nic_label)
+                .disabled(app.ports.refreshing),
+            cx.listener(|this, _, window, cx| {
                 model::spawn_nic_refresh(&mut this.ports, window, cx);
-            })),
-    );
+            }),
+            AssetIcon::RefreshCw,
+            app.ports.refreshing,
+            cx,
+        ));
     if selected > 0 {
         actions = actions
             .child(

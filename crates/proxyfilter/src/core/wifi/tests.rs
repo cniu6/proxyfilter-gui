@@ -33,6 +33,7 @@ fn adapter(id: &str, connected: Option<&str>, ids: &[&str]) -> AdapterSnapshot {
                 visible: true,
             })
             .collect(),
+        visible_networks: Vec::new(),
     }
 }
 

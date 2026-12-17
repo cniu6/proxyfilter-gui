@@ -11,6 +11,7 @@
   "later": "Later",
   "review": "Review update",
   "download": "Download update",
+  "downloading": "Downloading v{version}…",
   "progress": "Downloaded {percent}% · {received} / {total}",
   "verified": "Download complete. File size and SHA-256 verified.",
   "open_setup": "Quit and open installer",

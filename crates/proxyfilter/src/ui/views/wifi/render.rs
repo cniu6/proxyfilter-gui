@@ -5,7 +5,7 @@ use super::{rows, SaveNotice};
 use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, section_header, setting_switch_row};
 use crate::ui::tokens::{BODY, ROW_RADIUS};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{
@@ -25,9 +25,20 @@ pub(in crate::ui) fn reason_text(reason: UnavailableReason) -> &'static str {
         UnavailableReason::ToolMissing => tr::reason_tool_missing(),
         UnavailableReason::Timeout => tr::reason_timeout(),
         UnavailableReason::AccessDenied => tr::reason_access_denied(),
+        UnavailableReason::PermissionDenied => tr::reason_permission_denied(),
+        UnavailableReason::ServiceNotActive => tr::reason_service_not_active(),
         UnavailableReason::ProfileMissing => tr::reason_profile_missing(),
         UnavailableReason::ConnectFailed => tr::reason_connect_failed(),
         UnavailableReason::InvalidOutput => tr::reason_invalid_output(),
+    }
+}
+
+/// 对可自行处理的原因给出明确的操作建议；其余原因不显示，避免误导。
+fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
+    match reason {
+        UnavailableReason::PermissionDenied => Some(tr::permission_hint()),
+        UnavailableReason::ServiceNotActive => Some(tr::service_hint()),
+        _ => None,
     }
 }
 
@@ -88,20 +99,26 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
         cx,
     );
 
-    let refresh = Button::new("wifi-refresh")
-        .icon(IconName::RefreshCw)
-        .text_label(if status.pending {
-            tr::refreshing()
-        } else {
-            tr::refresh()
-        })
-        .disabled(status.pending)
-        .on_click(cx.listener(|app, _, _, cx| {
+    let refresh = refresh_button(
+        "wifi-refresh-spin",
+        Button::new("wifi-refresh")
+            .icon(IconName::RefreshCw)
+            .text_label(if status.pending {
+                tr::refreshing()
+            } else {
+                tr::refresh()
+            })
+            .disabled(status.pending),
+        cx.listener(|app, _, _, cx| {
             if let Some(c) = app.wifi.controller_ref() {
                 c.refresh();
             }
             cx.notify();
-        }));
+        }),
+        IconName::RefreshCw,
+        status.pending,
+        cx,
+    );
 
     let mut settings_card = card(cx)
         .child(toggle)
@@ -135,7 +152,8 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                         .text_color(theme.danger)
                         .child(tr::unavailable_title()),
                 )
-                .child(hint(reason_text(reason), cx)),
+                .child(hint(reason_text(reason), cx))
+                .when_some(action_hint(reason), |card, text| card.child(hint(text, cx))),
         );
     }
 
@@ -154,7 +172,8 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                             .font_semibold()
                             .child(tr::unavailable_title()),
                     )
-                    .child(hint(reason_text(reason), cx)),
+                    .child(hint(reason_text(reason), cx))
+                    .when_some(action_hint(reason), |card, text| card.child(hint(text, cx))),
             ),
         );
     } else {
@@ -252,6 +271,8 @@ mod tests {
             UnavailableReason::ToolMissing,
             UnavailableReason::Timeout,
             UnavailableReason::AccessDenied,
+            UnavailableReason::PermissionDenied,
+            UnavailableReason::ServiceNotActive,
             UnavailableReason::ProfileMissing,
             UnavailableReason::ConnectFailed,
             UnavailableReason::InvalidOutput,

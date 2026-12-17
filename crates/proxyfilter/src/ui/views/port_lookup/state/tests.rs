@@ -21,6 +21,50 @@ fn a_single_port_is_exact_and_invalid_bounds_are_reported() {
 }
 
 #[test]
+fn both_sides_search_and_local_inspection_keep_distinct_semantics() {
+    use super::{model::SortColumn, query::Filter, Direction};
+    use proxyfilter_core::TransportProtocol;
+    use proxyfilter_engine::{ConnectionTable, SocketState, SystemConnection};
+    let item = SystemConnection {
+        local: "127.0.0.1:18443".parse().unwrap(),
+        remote: Some("127.0.0.2:443".parse().unwrap()),
+        protocol: TransportProtocol::Tcp,
+        state: Some(SocketState::Established),
+        pid: 443,
+        process: "Browser.exe".into(),
+    };
+    let table = ConnectionTable {
+        items: vec![item.clone(), item],
+        ..Default::default()
+    };
+    let mut filter = Filter {
+        text: ":443".into(),
+        tcp: true,
+        udp: true,
+        side: Direction::Both,
+        family: Family::Both,
+        states: StateFilter::default(),
+        sort: SortColumn::Local,
+        desc: false,
+    };
+    assert_eq!(filter.apply(&table).unwrap().len(), 1);
+    filter.side = Direction::Local;
+    assert!(filter.apply(&table).unwrap().is_empty());
+    filter.text = "443".into();
+    assert_eq!(filter.apply(&table).unwrap().len(), 1);
+    filter.side = Direction::Both;
+    filter.text = "127.0.0.1 :443".into();
+    assert!(filter.apply(&table).unwrap().is_empty());
+    filter.text = "browser tcp 127.0.0.2 :443".into();
+    assert_eq!(filter.apply(&table).unwrap().len(), 1);
+    filter.states.listen = true;
+    assert!(filter.apply(&table).unwrap().is_empty());
+    filter.tcp = false;
+    filter.udp = false;
+    assert!(filter.apply(&table).is_err());
+}
+
+#[test]
 fn first_snapshot_and_periodic_refresh_respect_freeze_and_in_flight_reads() {
     let now = Instant::now();
     assert!(due(false, false, false, None, now));

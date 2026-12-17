@@ -1,8 +1,9 @@
 //! Port occupancy page: composes the toolbar, filter form, bounded table and
 //! detail panel. All copy comes from the catalog and every control is wired.
 use super::{filters, table, tr};
+use crate::ui::app_icons;
 use crate::ui::components::{card, hint, section_header};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -24,21 +25,26 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         .min_w_0()
         .gap_2p5()
         .child(toolbar(app, rows.is_empty(), cx))
-        .child(filters::form(app, cx))
         .child(table::section(rows, TABLE_H, app, cx))
 }
 
 fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> Div {
     let lookup = &app.port_lookup;
-    let refresh = Button::new("port-refresh")
-        .icon(AssetIcon::RefreshCw)
-        .disabled(lookup.loading() || lookup.frozen)
-        .text_label(if lookup.loading() {
-            tr::waiting()
-        } else {
-            tr::refresh_now()
-        })
-        .on_click(cx.listener(|this, _, _, cx| this.request_port_lookup_refresh(cx)));
+    let refresh = refresh_button(
+        "port-refresh-spin",
+        Button::new("port-refresh")
+            .icon(AssetIcon::RefreshCw)
+            .disabled(lookup.loading() || lookup.frozen)
+            .text_label(if lookup.loading() {
+                tr::waiting()
+            } else {
+                tr::refresh_now()
+            }),
+        cx.listener(|this, _, _, cx| this.request_port_lookup_refresh(cx)),
+        AssetIcon::RefreshCw,
+        lookup.loading(),
+        cx,
+    );
     let freeze = Button::new("port-freeze")
         .icon(if lookup.frozen {
             AssetIcon::Play
@@ -55,14 +61,20 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
             this.port_lookup.frozen = !this.port_lookup.frozen;
             cx.notify();
         }));
-    let auto = Button::new("port-auto-refresh")
-        .icon(AssetIcon::RefreshCcw)
-        .text_label(tr::auto_refresh())
-        .when(lookup.auto_refresh, |b| b.primary())
-        .on_click(cx.listener(|this, _, _, cx| {
+    let auto = refresh_button(
+        "port-auto-spin",
+        Button::new("port-auto-refresh")
+            .icon(AssetIcon::RefreshCcw)
+            .text_label(tr::auto_refresh())
+            .when(lookup.auto_refresh, |b| b.primary()),
+        cx.listener(|this, _, _, cx| {
             this.port_lookup.auto_refresh = !this.port_lookup.auto_refresh;
             cx.notify();
-        }));
+        }),
+        AssetIcon::RefreshCcw,
+        lookup.loading() && lookup.auto_refresh,
+        cx,
+    );
     let theme = cx.theme();
     let mut status = h_flex()
         .flex_wrap()
@@ -71,6 +83,7 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
         .child(refresh)
         .child(freeze)
         .child(auto)
+        .child(filters::selection(app, cx))
         .child(
             Button::new("port-copy-selected")
                 .icon(IconName::Copy)
@@ -107,8 +120,12 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
         .flex_shrink_0()
         .gap_2()
         .child(section_header(tr::title(), tr::subtitle(), None, cx))
+        .child(filters::form(app, cx))
         .child(status)
-        .child(hint(tr::refresh_hint(2), cx))
+        .child(hint(tr::port_hint(), cx))
+        .when(lookup.auto_refresh, |panel| {
+            panel.child(hint(tr::refresh_hint(2), cx))
+        })
         .when_some(lookup.error, |card, err| card.child(hint(err.label(), cx)))
 }
 
@@ -127,17 +144,75 @@ impl ProxyFilterApp {
         let Some(request) = self.port_lookup.begin_read() else {
             return;
         };
+        cx.notify();
         let task = cx.background_executor().spawn(async {
             proxyfilter_engine::list_system_connections().map_err(|_| super::ReadError::Unavailable)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |app, cx| {
+                let accepted = result.is_ok()
+                    && !app.port_lookup.frozen
+                    && app.port_lookup.worker == Some(request);
                 app.port_lookup.finish(request, result);
+                if accepted {
+                    app.load_port_icons(cx);
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Resolve distinct known owners off the render thread. Kernel rows hold
+    /// basenames only, so reuse the running-app path index and never guess a PID.
+    fn load_port_icons(&mut self, cx: &mut Context<Self>) {
+        let lookup = &mut self.port_lookup;
+        let Some(table) = &lookup.snapshot else {
+            return;
+        };
+        if lookup.icon_task.is_some() {
+            return;
+        }
+        let names: std::collections::HashSet<_> = table
+            .items
+            .iter()
+            .filter(|item| proxyfilter_engine::connections::lookup::owner_known(item))
+            .map(|item| item.process.as_str())
+            .collect();
+        lookup.icons.retain(|name, _| names.contains(name.as_str()));
+        let mut missing = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for item in &table.items {
+            if lookup.icons.len() + missing.len() >= 256 {
+                break;
+            }
+            let name = item.process.as_str();
+            if names.contains(name) && !lookup.icons.contains_key(name) && seen.insert(name) {
+                missing.push(name.to_owned());
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let task = cx.background_executor().spawn(async move {
+            missing
+                .into_iter()
+                .map(|name| {
+                    let image = app_icons::resolve("", &name);
+                    (name, image)
+                })
+                .collect::<Vec<_>>()
+        });
+        lookup.icon_task = Some(cx.spawn(async move |weak, cx| {
+            let images = task.await;
+            let _ = weak.update(cx, |app, cx| {
+                app.port_lookup.icon_task = None;
+                app.port_lookup.icons.extend(images);
+                app.load_port_icons(cx);
+                cx.notify();
+            });
+        }));
     }
 
     pub(crate) fn copy_selected_ports(&mut self, cx: &mut Context<Self>) {

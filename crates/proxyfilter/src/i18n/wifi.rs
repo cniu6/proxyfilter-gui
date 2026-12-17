@@ -27,6 +27,14 @@ crate::i18n::catalog! {
     adapter_unavailable;
     saved_networks;
     no_saved_networks_hint;
+    visible_networks_title;
+    visible_networks_hint;
+    no_visible_networks_hint;
+    saved_yes;
+    saved_no;
+    connected_yes;
+    permission_hint;
+    service_hint;
     priority;
     priority_hint;
     move_up;
@@ -51,6 +59,8 @@ crate::i18n::catalog! {
     reason_tool_missing;
     reason_timeout;
     reason_access_denied;
+    reason_permission_denied;
+    reason_service_not_active;
     reason_profile_missing;
     reason_connect_failed;
     reason_invalid_output;

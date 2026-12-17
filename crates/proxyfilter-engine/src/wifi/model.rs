@@ -39,8 +39,12 @@ pub enum UnavailableReason {
     /// The operation exceeded its deadline, or a background worker could not
     /// be started (reported instead of silently dropping the request).
     Timeout,
-    /// The OS denied access or the required location permission is missing.
+    /// The OS denied access (for example macOS location permission).
     AccessDenied,
+    /// Explicit Windows access denial (check Windows location privacy settings).
+    PermissionDenied,
+    /// The required WLAN service (Windows `WLANSvc`) is not running.
+    ServiceNotActive,
     /// The requested profile no longer exists.
     ProfileMissing,
     /// The association attempt failed or roamed away.
@@ -73,6 +77,17 @@ impl SignalQuality {
         }
         Self((((rssi + 100) * 100) / 60) as u8)
     }
+}
+
+/// One network currently reported in range by the OS, whether or not it has a
+/// saved profile. Unsaved entries are informational: they carry no usable id for
+/// reconnect and the view must never offer a connect/priority action for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisibleNetwork {
+    pub ssid: String,
+    pub signal: SignalQuality,
+    pub saved: bool,
+    pub connected: bool,
 }
 
 /// One network that is both saved on the device and currently in range.
@@ -111,6 +126,10 @@ pub struct AdapterSnapshot {
     pub connected_ssid: Option<String>,
     /// At most [`MAX_NETWORKS_PER_ADAPTER`] in-range saved networks.
     pub networks: Vec<SavedNetwork>,
+    /// Read-only list of in-range networks, including unsaved ones. Never used
+    /// for reconnect; saved/connected flags link back to [`Self::networks`].
+    #[serde(default)]
+    pub visible_networks: Vec<VisibleNetwork>,
 }
 
 /// Result of one full poll across all adapters.

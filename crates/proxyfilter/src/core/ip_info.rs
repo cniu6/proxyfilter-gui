@@ -9,7 +9,7 @@ mod providers;
 mod tests;
 
 pub(crate) use model::IpCache;
-pub(crate) use model::{Attribution, Lookup, LookupState, NodeIps, OwnIps};
+pub(crate) use model::{Attribution, CountryCode, Lookup, LookupState, NodeIps, OwnIps};
 // Internal types shared between submodules through `use super::*`.
 use model::{Cached, CachedExit, Endpoint, ManualState, NodeSlot, ProviderState};
 use node::exit_through_node;

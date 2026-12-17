@@ -190,15 +190,22 @@ fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFi
                 })),
         )
         .child(group_picker(app, selected, cx))
-        .child(
+        .child(control::refresh_button(
+            "proxy-refresh-ips-spin",
             Button::new("proxy-refresh-ips")
                 .icon(AssetIcon::RefreshCw)
                 .text_label(tr::refresh_ips_all())
-                .tooltip(tr::exit_ip_hint())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_batch_ip_refresh(revision, window, cx);
-                })),
-        )
+                .tooltip(tr::exit_ip_hint()),
+            cx.listener(move |this, _, window, cx| {
+                this.run_batch_ip_refresh(revision, window, cx);
+            }),
+            AssetIcon::RefreshCw,
+            app.node_batch
+                .selected_ids()
+                .iter()
+                .any(|id| app.core.node_ips(id).running),
+            cx,
+        ))
         .child(
             Button::new("proxy-batch-delete")
                 .danger()

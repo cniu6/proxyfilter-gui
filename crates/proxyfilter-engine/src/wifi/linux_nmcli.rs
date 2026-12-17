@@ -374,12 +374,33 @@ fn adapter_from_outputs(
     } else {
         None
     };
+    // Read-only view of everything in the cached scan, including networks with
+    // no saved profile. Unsaved rows have no UUID and cannot be reconnected.
+    let mut visible_networks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in &visible {
+        if !seen.insert(row.ssid.clone())
+            || visible_networks.len() >= super::MAX_NETWORKS_PER_ADAPTER
+        {
+            continue;
+        }
+        let saved = saved
+            .iter()
+            .any(|profile| profile_ssid(&profile.uuid).as_deref() == Some(row.ssid.as_str()));
+        visible_networks.push(super::VisibleNetwork {
+            ssid: row.ssid.clone(),
+            signal: SignalQuality::new(row.signal),
+            saved,
+            connected: row.active,
+        });
+    }
     AdapterSnapshot {
         id: device.clone(),
         label: device,
         state,
         connected_ssid,
         networks,
+        visible_networks,
     }
 }
 
@@ -458,6 +479,7 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
                 state: AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
                 connected_ssid: None,
                 networks: Vec::new(),
+                visible_networks: Vec::new(),
             });
             continue;
         }
@@ -727,6 +749,20 @@ mod tests {
         assert_eq!(net.ssid, "Home:5G");
         assert_eq!(net.signal, SignalQuality::new(90));
         assert!(net.visible);
+        // Visible list includes the unsaved "Stranger" scan row as read-only.
+        assert_eq!(snap.adapters[0].visible_networks.len(), 2);
+        let home = snap.adapters[0]
+            .visible_networks
+            .iter()
+            .find(|v| v.ssid == "Home:5G")
+            .unwrap();
+        assert!(home.saved && home.connected);
+        let stranger = snap.adapters[0]
+            .visible_networks
+            .iter()
+            .find(|v| v.ssid == "Stranger")
+            .unwrap();
+        assert!(!stranger.saved && !stranger.connected);
         // connected_ssid is the resolved SSID, not the profile name.
         assert_eq!(snap.adapters[0].connected_ssid.as_deref(), Some("Home:5G"));
     }

@@ -1,5 +1,5 @@
 //! Tests for the structured row identity, filtering and stable sorting.
-use super::{live_selection, visible_filtered, RowId, SortColumn};
+use super::{live_selection, sorted, RowId, SortColumn};
 use crate::i18n::{self, Locale};
 use proxyfilter_core::TransportProtocol;
 use proxyfilter_engine::{SocketState, SystemConnection};
@@ -19,6 +19,70 @@ fn item(
         state,
         pid,
         process: process.into(),
+    }
+}
+
+#[test]
+fn one_search_matches_exact_numbers_endpoints_ranges_and_combined_terms() {
+    let socket = item(
+        TransportProtocol::Tcp,
+        "127.0.0.1:1443",
+        Some("[::1]:8080"),
+        Some(SocketState::Established),
+        443,
+        "Web-Browser.exe",
+    );
+    let matches = |text: &str, endpoint| {
+        super::Search::parse(text)
+            .unwrap()
+            .matches(&socket, endpoint)
+    };
+    let local = socket.local;
+    let remote = socket.remote.unwrap();
+    for term in [
+        "",
+        "443",
+        "PID:443",
+        "1443",
+        "1440-1443",
+        "127.0.0.0/8",
+        "127.0.0.1:1443",
+        "tcp browser PID:443",
+        "web-browser.EXE",
+        "established",
+    ] {
+        assert!(matches(term, local), "{term}");
+    }
+    for term in [
+        "44",
+        ":443",
+        "PID:1443",
+        "1444-2000",
+        "udp",
+        "browser listen",
+        "127.0.0.1 :8080",
+        "[::1]:8080",
+    ] {
+        assert!(!matches(term, local), "{term}");
+    }
+    assert!(matches("[::1]:8080", remote));
+    assert!(matches("::1/128 :8080", remote));
+    assert!(!matches("127.0.0.1 :8080", remote));
+}
+
+#[test]
+fn malformed_structured_search_cannot_silently_match_everything() {
+    for term in [
+        "PID:",
+        "pid:x",
+        "4294967296",
+        ":0",
+        ":65536",
+        "80-1",
+        "1-65536",
+        "127.0.0.0/33",
+    ] {
+        assert!(super::Search::parse(term).is_err(), "{term}");
     }
 }
 
@@ -56,15 +120,13 @@ fn a_refresh_that_inserts_a_row_keeps_the_selected_socket() {
         before[0].clone(),
         selected,
     ];
-    let before_rows = visible_filtered(
+    let before_rows = sorted(
         before.iter().map(super::Row::new).collect(),
-        "",
         SortColumn::Local,
         false,
     );
-    let after_rows = visible_filtered(
+    let after_rows = sorted(
         after.iter().map(super::Row::new).collect(),
-        "",
         SortColumn::Local,
         false,
     );
@@ -83,12 +145,12 @@ fn filtering_removes_a_socket_that_is_no_longer_visible() {
         "proxy.exe",
     )];
     let id = RowId::from(&rows[0]);
-    let visible_rows = visible_filtered(
-        rows.iter().map(super::Row::new).collect(),
-        "browser",
-        SortColumn::Local,
-        false,
-    );
+    let search = super::Search::parse("browser").unwrap();
+    let visible_rows: Vec<_> = rows
+        .iter()
+        .filter(|item| search.matches(item, item.local))
+        .map(super::Row::new)
+        .collect();
     assert_eq!(live_selection(Some(&id), &visible_rows), None);
 }
 
@@ -103,9 +165,8 @@ fn process_labels_and_copy_text_stay_privacy_bounded() {
         "",
     )];
     i18n::with_locale(Locale::En, || {
-        let view = visible_filtered(
+        let view = sorted(
             rows.iter().map(super::Row::new).collect(),
-            "",
             SortColumn::Pid,
             false,
         );
@@ -137,16 +198,14 @@ fn sort_orders_by_pid_numerically_not_lexicographically() {
             "b",
         ),
     ];
-    let ascending = visible_filtered(
+    let ascending = sorted(
         rows.iter().map(super::Row::new).collect(),
-        "",
         SortColumn::Pid,
         false,
     );
     assert_eq!(ascending[0].id.pid, 9);
-    let descending = visible_filtered(
+    let descending = sorted(
         rows.iter().map(super::Row::new).collect(),
-        "",
         SortColumn::Pid,
         true,
     );

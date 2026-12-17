@@ -11,6 +11,7 @@
   "later": "後で",
   "review": "更新の詳細",
   "download": "更新をダウンロード",
+  "downloading": "v{version} をダウンロードしています…",
   "progress": "ダウンロード済み {percent}% · {received} / {total}",
   "verified": "ダウンロードが完了し、サイズと SHA-256 を検証しました。",
   "open_setup": "終了してインストーラーを開く",

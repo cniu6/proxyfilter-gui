@@ -55,7 +55,8 @@ pub(in crate::ui) fn render(
                     h_flex()
                         .justify_between()
                         .gap_2()
-                        .child(
+                        .child(control::refresh_button(
+                            "ports-editor-refresh-nics-spin",
                             Button::new("ports-editor-refresh-nics")
                                 .dense()
                                 .icon(AssetIcon::RefreshCw)
@@ -64,11 +65,14 @@ pub(in crate::ui) fn render(
                                 } else {
                                     tr::refresh_nics()
                                 })
-                                .disabled(app.ports.refreshing)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    model::spawn_nic_refresh(&mut this.ports, window, cx);
-                                })),
-                        )
+                                .disabled(app.ports.refreshing),
+                            cx.listener(|this, _, window, cx| {
+                                model::spawn_nic_refresh(&mut this.ports, window, cx);
+                            }),
+                            AssetIcon::RefreshCw,
+                            app.ports.refreshing,
+                            cx,
+                        ))
                         .child(
                             h_flex()
                                 .gap_2()
@@ -121,19 +125,23 @@ pub(in crate::ui) fn render(
                 false,
                 &entity,
             ))
-            .child(
+            .child(crate::ui::widgets::control::refresh_button(
+                "ports-reset-loopback-spin",
                 Button::new("ports-reset-loopback")
                     .dense()
                     .icon(AssetIcon::RefreshCw)
-                    .text_label(tr::reset_loopback())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(draft) = &mut this.ports.draft {
-                            draft.listen_nic_id = None;
-                            draft.set_listen_ip("127.0.0.1", window, cx);
-                        }
-                        cx.notify();
-                    })),
-            ),
+                    .text_label(tr::reset_loopback()),
+                cx.listener(|this, _, window, cx| {
+                    if let Some(draft) = &mut this.ports.draft {
+                        draft.listen_nic_id = None;
+                        draft.set_listen_ip("127.0.0.1", window, cx);
+                    }
+                    cx.notify();
+                }),
+                AssetIcon::RefreshCw,
+                false,
+                cx,
+            )),
     );
 
     if draft.listen_nic_id.is_some() || !draft.clients_field().text(cx).is_empty() {
