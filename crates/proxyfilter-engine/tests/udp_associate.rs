@@ -41,6 +41,8 @@ impl Mixed {
             mixed_listen_addr: addr.to_string(),
             tun_name: String::new(),
             tun_mtu: 1500,
+            tun_ipv6: false,
+            port: None,
         });
         let (tx, rx) = watch::channel(false);
         let task = tokio::spawn(serve_listener(listener, ctx.clone(), rx));

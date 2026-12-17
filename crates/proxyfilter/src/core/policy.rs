@@ -105,5 +105,7 @@ fn context(
         mixed_listen_addr: cfg.mixed_listen_addr.clone(),
         tun_name: cfg.tun_name.clone(),
         tun_mtu: cfg.tun_mtu,
+        tun_ipv6: cfg.tun_ipv6,
+        port: None,
     }
 }

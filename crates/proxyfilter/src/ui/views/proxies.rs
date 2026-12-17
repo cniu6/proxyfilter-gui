@@ -1,15 +1,19 @@
 //! Upstream proxy nodes and logical proxy groups: one toolbar card and one
 //! dense, virtual table (`table.rs`) shaped by `rows.rs`. Node and group
 //! editors replace the table while open.
+pub(super) mod batch;
+mod confirm;
 mod editor;
 pub(in crate::ui) mod group_editor;
 mod rows;
 mod table;
 
+pub(in crate::ui) use batch::BatchState;
+
 use crate::i18n::nodes as tr;
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{
-    components::{card, section_header},
+    components::{card, hint, section_header},
     node_draft::{GroupDraft, NodeDraft},
     ProxyFilterApp, ProxyKindFilter,
 };
@@ -28,6 +32,12 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         return group_editor::render(app, draft, cx);
     }
 
+    if let Some(confirmation) = confirm::banner(app, cx) {
+        return v_flex().w_full().gap_2().child(confirmation);
+    }
+    let rows = table::visible(app);
+    let stale = app.node_batch.revision_mismatch(app.core.config_revision());
+    let selected = if stale { 0 } else { app.node_batch.len() };
     let has_nodes = !app.core.config.read().proxies.is_empty();
     let header_actions = h_flex()
         .items_center()
@@ -85,26 +95,342 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             app.proxy_filter,
             |this, f, _, _| {
                 this.proxy_filter = f;
+                this.node_batch.retain_visible(&this.visible_ids());
                 this.proxy_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 this.confirm = None;
             },
             cx,
         ));
 
-    let rows = table::visible(app);
+    let batch_bar = batch_toolbar(app, selected, cx);
     v_flex()
         .flex_1()
         .min_h_0()
         .gap_2p5()
         .child(
             card(cx)
+                .flex_shrink_0()
                 .child(section_header(
                     tr::upstreams(),
                     tr::upstream_hint(),
                     Some(header_actions.into_any_element()),
                     cx,
                 ))
-                .child(filter_bar),
+                .child(filter_bar)
+                .child(batch_bar)
+                .child(hint(tr::exit_third_party_notice(), cx)),
         )
-        .child(table::render(app, &rows, cx))
+        .child(table::render(app, rows, cx))
+}
+
+fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let has_selection = selected > 0;
+    let revision = app.core.config_revision();
+    let mut bar = h_flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .child(
+            Button::new("proxy-select-all")
+                .text_label(tr::select_all_visible())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let ids = this.visible_ids();
+                    this.node_batch.sync_revision(this.core.config_revision());
+                    this.node_batch
+                        .select_visible(&ids, this.core.config_revision());
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("proxy-clear-selection")
+                .text_label(tr::clear_selection())
+                .disabled(!has_selection)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let ids = this.visible_ids();
+                    this.node_batch.clear_visible(&ids);
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .text_size(crate::ui::tokens::BODY)
+                .child(tr::selected_count(selected)),
+        );
+    if !has_selection {
+        return bar;
+    }
+    bar = bar
+        .child(
+            Button::new("proxy-move-up")
+                .text_label(tr::batch_move_up())
+                .tooltip(tr::priority_hint())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_batch_move(batch::Move::Up, revision, window, cx);
+                })),
+        )
+        .child(
+            Button::new("proxy-move-down")
+                .text_label(tr::batch_move_down())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_batch_move(batch::Move::Down, revision, window, cx);
+                })),
+        )
+        .child(
+            Button::new("proxy-move-top")
+                .text_label(tr::batch_move_top())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_batch_move(batch::Move::Top, revision, window, cx);
+                })),
+        )
+        .child(
+            Button::new("proxy-move-bottom")
+                .text_label(tr::batch_move_bottom())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_batch_move(batch::Move::Bottom, revision, window, cx);
+                })),
+        )
+        .child(group_picker(app, selected, cx))
+        .child(
+            Button::new("proxy-refresh-ips")
+                .icon(AssetIcon::RefreshCw)
+                .text_label(tr::refresh_ips_all())
+                .tooltip(tr::exit_ip_hint())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_batch_ip_refresh(revision, window, cx);
+                })),
+        )
+        .child(
+            Button::new("proxy-batch-delete")
+                .danger()
+                .icon(AssetIcon::Trash)
+                .text_label(tr::batch_delete())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.request_batch_delete(revision, cx);
+                })),
+        );
+    bar
+}
+
+fn group_picker(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let groups: Vec<(String, String)> = {
+        let cfg = app.core.config.read();
+        cfg.proxy_groups
+            .iter()
+            .map(|group| (group.id.clone(), group.name.clone()))
+            .collect()
+    };
+    let disabled = selected == 0 || groups.is_empty();
+    let revision = app.core.config_revision();
+    let entity = cx.entity().downgrade();
+    control::picker("proxy-add-to-group")
+        .text_label(tr::add_to_group())
+        .tooltip(format!(
+            "{} · {}",
+            tr::choose_group(),
+            tr::drag_to_group_hint()
+        ))
+        .disabled(disabled)
+        .picker_menu(move |menu, _, _| {
+            let mut menu = menu;
+            for (id, name) in groups.clone() {
+                let group_id = id.clone();
+                let entity = entity.clone();
+                menu = menu.item(control::menu_item(name).on_click(move |_, window, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        if revision == this.core.config_revision() {
+                            this.run_add_to_group(&group_id, window, cx);
+                        }
+                    });
+                }));
+            }
+            menu
+        })
+}
+
+impl ProxyFilterApp {
+    /// Ids currently shown by the filter, in table order.
+    pub(in crate::ui) fn visible_ids(&self) -> Vec<String> {
+        table::visible(self).into_iter().map(|row| row.id).collect()
+    }
+
+    fn selected_ids_for_action(&mut self, revision: u64) -> Option<Vec<String>> {
+        if revision != self.core.config_revision() || self.node_batch.sync_revision(revision) {
+            self.message(tr::selection_stale());
+            return None;
+        }
+        if self.node_batch.is_empty() {
+            return None;
+        }
+        Some(self.node_batch.selected_ids())
+    }
+
+    fn run_batch_move(
+        &mut self,
+        how: batch::Move,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ids) = self.selected_ids_for_action(revision) else {
+            return;
+        };
+        self.run_move_for(&ids, how, window, cx);
+    }
+
+    /// Reorder one row or an explicit id set without changing the selection.
+    pub(in crate::ui) fn run_move_for(
+        &mut self,
+        ids: &[String],
+        how: batch::Move,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) || self.node_batch.sync_revision(self.core.config_revision()) {
+            return;
+        }
+        let mut candidate = self.core.config.read().clone();
+        let moved = batch::apply_move(&mut candidate, ids, how);
+        if moved == 0 {
+            self.message(tr::batch_moved(0));
+            cx.notify();
+            return;
+        }
+        self.apply_async(
+            frame,
+            candidate,
+            tr::batch_applied(),
+            window,
+            cx,
+            |_, _, _, _| {},
+        );
+    }
+
+    /// Add draggable rows to a group. The same helper serves the toolbar's
+    /// group picker, so drag is never the only way to perform the action.
+    pub(in crate::ui) fn add_ids_to_group(
+        &mut self,
+        ids: &[String],
+        group_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) || self.node_batch.sync_revision(self.core.config_revision()) {
+            return;
+        }
+        let mut candidate = self.core.config.read().clone();
+        let added = batch::apply_add_to_group(&mut candidate, ids, group_id);
+        if added == 0 {
+            self.message(tr::add_to_group_done(0));
+            cx.notify();
+            return;
+        }
+        self.apply_async(
+            frame,
+            candidate,
+            tr::group_members_added(),
+            window,
+            cx,
+            |_, _, _, _| {},
+        );
+    }
+
+    fn run_add_to_group(&mut self, group_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ids) = self.selected_ids_for_action(self.core.config_revision()) else {
+            return;
+        };
+        self.add_ids_to_group(&ids, group_id, window, cx);
+    }
+
+    fn run_batch_ip_refresh(
+        &mut self,
+        revision: u64,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ids) = self.selected_ids_for_action(revision) else {
+            return;
+        };
+        self.refresh_exits_for(&ids, cx);
+    }
+
+    fn refresh_servers_for(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let node_ids = batch::expand_nodes(&self.core.config.read(), ids);
+        if node_ids.is_empty() {
+            self.message(tr::no_nodes());
+        } else {
+            match self.core.probe_all_nodes(&node_ids) {
+                Ok(count) => self.message(tr::probe_all_started(count)),
+                Err(err) => self.problem(&err),
+            }
+        }
+        cx.notify();
+    }
+
+    fn refresh_exits_for(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let node_ids = batch::expand_nodes(&self.core.config.read(), ids);
+        if node_ids.is_empty() {
+            self.message(tr::ip_refresh_failed());
+        } else {
+            match self.core.refresh_node_ips(&node_ids) {
+                Ok(count) => self.message(tr::ip_refresh_started(count)),
+                Err(err) => self.problem(&err),
+            }
+        }
+        cx.notify();
+    }
+
+    fn request_batch_delete(&mut self, revision: u64, cx: &mut Context<Self>) {
+        if self.selected_ids_for_action(revision).is_none() {
+            return;
+        }
+        self.node_batch.request_delete(revision);
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn confirm_batch_delete(
+        &mut self,
+        ids: Vec<String>,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.core.config_revision() != revision
+            || self.node_batch.sync_revision(revision)
+            || self.node_batch.pending_delete() != Some(ids.as_slice())
+            || self.node_batch.selected_ids() != ids
+        {
+            self.node_batch.cancel_delete();
+            cx.notify();
+            return;
+        }
+        let cfg = self.core.config.read().clone();
+        if !batch::delete_blockers(&cfg, &ids).is_empty() {
+            self.node_batch.cancel_delete();
+            cx.notify();
+            return;
+        }
+        self.node_batch.cancel_delete();
+        let deleted_count = ids.len();
+        // The callback reports the actual number deleted, not a reorder notice.
+        self.change_config(
+            "",
+            window,
+            cx,
+            move |cfg| {
+                cfg.proxies
+                    .retain(|node| !ids.iter().any(|id| id == &node.id));
+                cfg.proxy_groups
+                    .retain(|group| !ids.iter().any(|id| id == &group.id));
+            },
+            move |app, ok, _, _| {
+                if ok {
+                    app.node_batch.clear();
+                    app.success(tr::batch_deleted(deleted_count));
+                }
+            },
+        );
+        cx.notify();
+    }
 }

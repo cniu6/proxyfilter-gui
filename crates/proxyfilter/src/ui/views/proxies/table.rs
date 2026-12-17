@@ -1,52 +1,75 @@
 //! The proxies table on `widgets::dense_table`: groups and nodes in one
-//! virtual list with the same row height, icons and actions as the rules and
-//! connections tables. Every row has probe, pen (edit) and delete; a manual
-//! group picks its member from a compact dropdown in the target column.
+//! virtual list with the same row height as the rules and connections tables.
+//! Selection is keyed by stable ids and survives filtering; the leading
+//! checkbox, drag-to-group, up/down and refresh actions all have button and
+//! keyboard equivalents in the toolbar above.
 use super::rows::{self, Health, Kind, ProxyRow, TypeTone};
+use super::{batch, tr};
 use crate::format::format_bytes;
-use crate::i18n::{common, connections as conn_tr, nodes as tr};
+use crate::i18n::{common, connections as conn_tr};
 use crate::ui::controls::deletion_icon;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::semantic_badge;
-use crate::ui::{palette, Confirm, ProxyFilterApp};
+use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, Disableable, Icon, Sizable};
+use gpui_kit::component::{
+    h_flex, theme::ActiveTheme, tooltip::Tooltip, Disableable, Icon, IconName, Sizable,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 enum Field {
+    Check,
     Name,
     Type,
     Target,
+    Server,
+    Exit,
     Status,
     Traffic,
     Actions,
 }
 
-const WIDE: [(Field, Col); 6] = [
-    (Field::Name, Col::grow_by(170., 1.5)),
-    (Field::Type, Col::fixed(170.)),
-    (Field::Target, Col::grow_by(150., 1.3)),
-    (Field::Status, Col::fixed(128.)),
-    (Field::Traffic, Col::fixed(110.).end()),
-    (Field::Actions, Col::fixed(116.).end()),
+const WIDE: [(Field, Col); 9] = [
+    (Field::Check, Col::fixed(32.)),
+    (Field::Name, Col::grow_by(105., 1.5)),
+    (Field::Type, Col::fixed(124.)),
+    (Field::Target, Col::grow_by(105., 1.3)),
+    (Field::Server, Col::grow(136.)),
+    (Field::Exit, Col::grow(136.)),
+    (Field::Status, Col::fixed(102.)),
+    (Field::Traffic, Col::fixed(92.).end()),
+    (Field::Actions, Col::fixed(182.).end()),
+];
+const MIDDLE: [(Field, Col); 7] = [
+    (Field::Check, Col::fixed(32.)),
+    (Field::Name, Col::grow_by(98., 1.1)),
+    (Field::Target, Col::grow(100.)),
+    (Field::Server, Col::grow(121.)),
+    (Field::Exit, Col::grow(115.)),
+    (Field::Status, Col::fixed(98.)),
+    (Field::Actions, Col::fixed(182.).end()),
+];
+const NARROW: [(Field, Col); 6] = [
+    (Field::Check, Col::fixed(32.)),
+    (Field::Name, Col::grow_by(98., 1.3)),
+    (Field::Server, Col::grow(112.)),
+    (Field::Exit, Col::grow(108.)),
+    (Field::Status, Col::fixed(90.)),
+    (Field::Actions, Col::fixed(126.).end()),
 ];
 
-const NARROW: [(Field, Col); 3] = [
-    (Field::Name, Col::grow_by(160., 1.5)),
-    (Field::Status, Col::fixed(128.)),
-    (Field::Actions, Col::fixed(116.).end()),
-];
-
-fn columns(compact: bool) -> &'static [(Field, Col)] {
-    if compact {
+fn columns(app: &ProxyFilterApp) -> &'static [(Field, Col)] {
+    if app.compact {
         &NARROW
-    } else {
+    } else if app.wide {
         &WIDE
+    } else {
+        &MIDDLE
     }
 }
 
@@ -69,25 +92,108 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
                 .collect()
         })
         .unwrap_or_default();
+    let ips = |id: &str| {
+        let info = app.core.node_ips(id);
+        (info.v4, info.v6, info.running, info.failed)
+    };
+    let server_ips = |id: &str| app.core.node_server_ips(id);
     rows::build(
         &cfg.proxies,
         &cfg.proxy_groups,
         app.proxy_filter,
         &nics,
         &app.snapshot.per_proxy_bytes,
-        |id| app.core.probe_status(id),
+        rows::Lookups {
+            probe: |id: &str| app.core.probe_status(id),
+            ips,
+            server_ips,
+        },
     )
 }
 
-pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<ProxyFilterApp>) -> Div {
-    let cols = columns(app.compact);
+/// Payload for dragging a row onto a group row. The mouse gesture is optional;
+/// the same operation is available from the toolbar's group picker.
+#[derive(Clone)]
+struct DragProxy {
+    revision: u64,
+    id: String,
+    name: String,
+}
+
+struct DraggedProxy(DragProxy);
+
+impl Render for DraggedProxy {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .bg(cx.theme().primary.opacity(0.12))
+            .text_size(tokens::BODY)
+            .child(self.0.name.clone())
+    }
+}
+
+pub(super) fn render(
+    app: &ProxyFilterApp,
+    rows: Vec<ProxyRow>,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let cols = columns(app);
     let labels = cols
         .iter()
         .map(|(field, _)| {
+            if matches!(field, Field::Server | Field::Exit) {
+                let exits = matches!(field, Field::Exit);
+                let label = if exits {
+                    tr::col_exit()
+                } else {
+                    tr::col_server()
+                };
+                let tooltip = if exits {
+                    tr::refresh_visible_exits()
+                } else {
+                    tr::refresh_servers()
+                };
+                let revision = app.core.config_revision();
+                return h_flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .child(dt::label(label))
+                    .child(
+                        dt::icon_action(
+                            ("address-refresh", usize::from(exits)),
+                            AssetIcon::RefreshCw,
+                            tooltip,
+                        )
+                        .disabled(rows.is_empty())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.core.config_revision() != revision
+                                || this.active_tab != crate::ui::NavTab::Proxies
+                            {
+                                return;
+                            }
+                            let ids = if this.node_batch.is_empty() {
+                                this.visible_ids()
+                            } else {
+                                this.node_batch.selected_ids()
+                            };
+                            if exits {
+                                this.refresh_exits_for(&ids, cx);
+                            } else {
+                                this.refresh_servers_for(&ids, cx);
+                            }
+                        })),
+                    )
+                    .into_any_element();
+            }
             dt::label(match field {
+                Field::Check => "",
                 Field::Name => tr::col_name(),
                 Field::Type => tr::col_type(),
                 Field::Target => conn_tr::target(),
+                Field::Server | Field::Exit => unreachable!(),
                 Field::Status => conn_tr::col_state(),
                 Field::Traffic => tr::col_traffic(),
                 Field::Actions => "",
@@ -95,7 +201,9 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<Proxy
         })
         .collect();
     let plain: Vec<Col> = cols.iter().map(|(_, c)| *c).collect();
-    let frame = dt::frame(cx).child(dt::header(&plain, labels, cx));
+    let frame = dt::frame(cx)
+        .min_h(px(132.))
+        .child(dt::header(&plain, labels, cx));
     if rows.is_empty() {
         let (title, detail) = if app.core.config.read().proxies.is_empty()
             && app.core.config.read().proxy_groups.is_empty()
@@ -115,14 +223,14 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<Proxy
         .filter(|r| matches!(r.health, Health::Up(_)))
         .count();
     let total = format_bytes(node_rows().map(|r| r.bytes).sum());
+    let rows = std::rc::Rc::new(rows);
     frame
         .child(dt::body(
             "proxy-rows",
             rows.len(),
             &app.proxy_scroll,
             cx,
-            |this, range, _, cx| {
-                let rows = visible(this);
+            move |this, range, _, cx| {
                 range
                     .filter_map(|ix| rows.get(ix))
                     .map(|row| row_el(this, row, cx).into_any_element())
@@ -137,21 +245,87 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<Proxy
 }
 
 fn row_el(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
+    let theme = cx.theme().clone();
     let id = row.id.clone();
+    let dblclick_id = id.clone();
     let kind = row.kind;
-    let mut line = dt::row(("proxy-row", hash(&row.id, kind)), false, false, cx)
-        .role(Role::Group)
-        .aria_label(format!("{} · {}", row.name, row.type_label))
+    let selected = app.node_batch.is_selected(&row.id);
+    let aria = tr::select_row_a11y(
+        row.name.clone(),
+        match kind {
+            Kind::Group => tr::filter_groups(),
+            Kind::Node => tr::filter_nodes(),
+        }
+        .to_owned(),
+        row.status.clone(),
+    );
+    let aria = format!(
+        "{} · {} · {} · {}",
+        aria,
+        row.target,
+        addresses(row, false),
+        addresses(row, true)
+    );
+    let mut line = dt::row(("proxy-row", hash(&row.id, kind)), selected, false, cx)
+        .role(Role::CheckBox)
+        .aria_label(aria.clone())
+        .aria_toggled(Toggled::from(selected))
+        .tab_index(0)
+        .cursor_pointer()
+        .focus_visible(|style| style.border_1().border_color(theme.primary))
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            let ids = this.visible_ids();
+            this.node_batch.toggle(
+                &id,
+                event.modifiers().shift,
+                &ids,
+                this.core.config_revision(),
+            );
+            cx.notify();
+        }))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 if event.click_count >= 2 {
-                    open_editor(this, kind, &id, window, cx);
+                    open_editor(this, kind, &dblclick_id, window, cx);
                 }
             }),
         );
-    for (field, col) in columns(app.compact) {
-        line = line.child(dt::cell(*col).child(cell(row, *field, cx)));
+    if kind == Kind::Node || kind == Kind::Group {
+        let payload = DragProxy {
+            revision: app.core.config_revision(),
+            id: row.id.clone(),
+            name: row.name.clone(),
+        };
+        line = line
+            .on_drag(payload.clone(), move |drag, _, _, cx| {
+                cx.new(|_| DraggedProxy(drag.clone()))
+            })
+            .drag_over::<DragProxy>(move |style, _, _, _| {
+                style.border_t_2().border_color(theme.primary)
+            });
+    }
+    if kind == Kind::Group {
+        let target = row.id.clone();
+        let label = tr::group_drop_a11y(row.name.clone());
+        line = line
+            .aria_label(format!("{aria} · {label}"))
+            .on_drop::<DragProxy>(cx.listener(move |this, dragged: &DragProxy, window, cx| {
+                if dragged.revision != this.core.config_revision()
+                    || this.active_tab != crate::ui::NavTab::Proxies
+                {
+                    return;
+                }
+                let ids = if this.node_batch.is_selected(&dragged.id) {
+                    this.node_batch.selected_ids()
+                } else {
+                    vec![dragged.id.clone()]
+                };
+                this.add_ids_to_group(&ids, &target, window, cx);
+            }));
+    }
+    for (field, col) in columns(app) {
+        line = line.child(dt::cell(*col).child(cell(app, row, *field, cx)));
     }
     line
 }
@@ -186,9 +360,15 @@ fn open_editor(
     cx.notify();
 }
 
-fn cell(row: &ProxyRow, field: Field, cx: &Context<ProxyFilterApp>) -> AnyElement {
+fn cell(
+    app: &ProxyFilterApp,
+    row: &ProxyRow,
+    field: Field,
+    cx: &Context<ProxyFilterApp>,
+) -> AnyElement {
     let theme = cx.theme();
     match field {
+        Field::Check => checkbox(app, row, cx).into_any_element(),
         Field::Name => {
             let (icon, tint) = match row.kind {
                 Kind::Group => (AssetIcon::Layers, theme.primary),
@@ -237,16 +417,123 @@ fn cell(row: &ProxyRow, field: Field, cx: &Context<ProxyFilterApp>) -> AnyElemen
             .truncate()
             .child(row.target.clone())
             .into_any_element(),
+        Field::Server => address_cell(row, false, cx).into_any_element(),
+        Field::Exit => address_cell(row, true, cx).into_any_element(),
         Field::Status => status(row, cx).into_any_element(),
         Field::Traffic => div()
             .when(row.bytes == 0, |d| d.text_color(theme.muted_foreground))
             .child(format_bytes(row.bytes))
             .into_any_element(),
-        Field::Actions => actions(row, cx).into_any_element(),
+        Field::Actions => actions(app.compact, row, cx).into_any_element(),
     }
 }
 
-/// A coloured dot and one word or latency, the way Argus shows a state.
+/// A checkbox drawn inside the leading cell. The whole row has the checkbox
+/// role and aria state, so the icon stays decorative for screen readers.
+fn checkbox(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
+    let theme = cx.theme();
+    let selected = app.node_batch.is_selected(&row.id);
+    div()
+        .w(px(14.))
+        .h(px(14.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(if selected {
+            theme.primary
+        } else {
+            theme.border
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .when(selected, |box_| {
+            box_.bg(theme.primary).child(
+                Icon::new(IconName::Check)
+                    .with_size(px(10.))
+                    .text_color(theme.primary_foreground),
+            )
+        })
+}
+
+fn addresses(row: &ProxyRow, exits: bool) -> String {
+    if exits && row.ip_running {
+        return tr::exit_running().to_owned();
+    }
+    if exits && row.ip_failed {
+        return tr::exit_failed().to_owned();
+    }
+    let (v4, v6) = if exits {
+        (row.v4, row.v6)
+    } else {
+        (row.server_v4, row.server_v6)
+    };
+    let mut parts = Vec::new();
+    if let Some(ip) = v4 {
+        parts.push(if exits {
+            tr::exit_v4(ip)
+        } else {
+            tr::server_v4(ip)
+        });
+    }
+    if let Some(ip) = v6 {
+        parts.push(if exits {
+            tr::exit_v6(ip)
+        } else {
+            tr::server_v6(ip)
+        });
+    }
+    if parts.is_empty() {
+        return if exits {
+            tr::exit_unknown()
+        } else {
+            tr::server_unknown()
+        }
+        .to_owned();
+    }
+    parts.join(" · ")
+}
+
+fn address_cell(row: &ProxyRow, exits: bool, cx: &App) -> Stateful<Div> {
+    let full = addresses(row, exits);
+    let label = if exits {
+        tr::col_exit()
+    } else {
+        tr::col_server()
+    };
+    let tip = format!("{label} · {full}");
+    let (v4, v6) = if exits {
+        (row.v4, row.v6)
+    } else {
+        (row.server_v4, row.server_v6)
+    };
+    let text = if exits && (row.ip_running || row.ip_failed) {
+        full
+    } else {
+        match (v4, v6) {
+            (Some(a), Some(_)) => format!("{a} +1"),
+            (Some(a), None) => a.to_string(),
+            (None, Some(a)) => a.to_string(),
+            _ => full,
+        }
+    };
+    div()
+        .id(SharedString::from(format!(
+            "proxy-address-{exits}-{}",
+            row.id
+        )))
+        .role(Role::Label)
+        .aria_value(tr::server_a11y(row.name.clone(), tip.clone()))
+        .min_w_0()
+        .truncate()
+        .text_ellipsis_middle()
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .when(v4.is_none() && v6.is_none(), |el| {
+            el.text_color(cx.theme().muted_foreground)
+        })
+        .child(text)
+}
+
 fn status(row: &ProxyRow, cx: &App) -> Div {
     let theme = cx.theme();
     let color = match row.health {
@@ -314,18 +601,22 @@ fn member_picker(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> impl IntoEleme
     )
 }
 
-fn actions(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
+fn actions(compact: bool, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
     let key = format!(
         "{}-{}",
         if row.kind == Kind::Group { "g" } else { "n" },
         row.id
     );
-    let ids = row.probe_ids.clone();
+    let probe_id = row.id.clone();
     let probe_tip = match row.kind {
         Kind::Group => tr::probe_group(),
         Kind::Node => tr::probe(),
     };
     let (kind, id) = (row.kind, row.id.clone());
+    let name = row.name.clone();
+    let refresh_id = id.clone();
+    let up_id = id.clone();
+    let down_id = id.clone();
     let confirm = match row.kind {
         Kind::Group => Confirm::DeleteGroup(row.id.clone()),
         Kind::Node => Confirm::DeleteNode(row.id.clone()),
@@ -338,15 +629,50 @@ fn actions(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
         .child(
             dt::icon_action(format!("probe-{key}"), AssetIcon::Activity, probe_tip)
                 .accessibility_label(format!("{probe_tip} · {}", row.name))
-                .disabled(ids.is_empty())
+                .disabled(row.kind == Kind::Node && row.probe_ids.is_empty())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    match this.core.probe_all_nodes(&ids) {
-                        Ok(n) => this.message(tr::probe_all_started(n)),
-                        Err(err) => this.problem(&err),
-                    }
-                    cx.notify();
+                    this.refresh_servers_for(std::slice::from_ref(&probe_id), cx);
                 })),
         )
+        .child(
+            dt::icon_action(
+                format!("refresh-ip-{key}"),
+                AssetIcon::RefreshCw,
+                tr::refresh_ips(),
+            )
+            .accessibility_label(tr::refresh_ips_a11y(name.clone()))
+            .disabled(row.ip_running)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.refresh_exits_for(std::slice::from_ref(&refresh_id), cx);
+            })),
+        )
+        .when(!compact, |actions| {
+            actions
+                .child(
+                    dt::icon_action(
+                        format!("move-up-{key}"),
+                        AssetIcon::ArrowUp,
+                        tr::batch_move_up(),
+                    )
+                    .accessibility_label(tr::move_up_a11y(row.name.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let ids = vec![up_id.clone()];
+                        this.run_move_for(&ids, batch::Move::Up, window, cx);
+                    })),
+                )
+                .child(
+                    dt::icon_action(
+                        format!("move-down-{key}"),
+                        AssetIcon::ArrowDown,
+                        tr::batch_move_down(),
+                    )
+                    .accessibility_label(tr::move_down_a11y(row.name.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let ids = vec![down_id.clone()];
+                        this.run_move_for(&ids, batch::Move::Down, window, cx);
+                    })),
+                )
+        })
         .child(
             dt::icon_action(format!("edit-{key}"), AssetIcon::SquarePen, common::edit())
                 .accessibility_label(format!("{} · {}", common::edit(), row.name))

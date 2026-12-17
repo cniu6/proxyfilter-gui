@@ -51,6 +51,10 @@ pub(super) fn ensure_no_upstream_loop(
     let dst_ip = dst.ip().to_string();
     let hop_ip = hop.ip().to_string();
     ensure!(
+        !ctx.loop_guard.targets_listener(&hop_ip, hop.port()),
+        "TUN 上游指向本地代理端口"
+    );
+    ensure!(
         ctx.loop_guard
             .check_upstream_loop(&dst_ip, dst.port(), &hop_ip, hop.port())
             .is_none(),
@@ -123,16 +127,18 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
             let mut stream =
                 dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
-            match proxy.protocol {
-                ProxyProtocol::Http => http_connect(stream, dst).await,
+            let connected = match proxy.protocol {
+                ProxyProtocol::Http => http_connect(stream, dst).await?,
                 ProxyProtocol::Socks5 => {
                     let dst_ip = dst.ip().to_string();
                     let hs = socks::upstream(&mut stream, 1, &dst_ip, dst.port());
                     tokio::time::timeout(CONNECT_TIMEOUT, hs).await??;
-                    Ok(stream)
+                    stream
                 }
                 _ => bail!("TUN 引擎暂不支持该上游代理协议"),
-            }
+            };
+            req.ctx.loop_guard.record_server(proxy, hop.ip());
+            Ok(connected)
         }
         _ => bail!("不支持的 TUN 路由动作"),
     }
@@ -281,6 +287,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
             ensure_no_upstream_loop(&req.ctx, dst, relay)?;
             sock.connect(relay).await?;
+            req.ctx.loop_guard.record_server(proxy, hop.ip());
             (sock, Some(ctl), relay)
         }
         _ => bail!("不支持的 TUN UDP 路由动作"),

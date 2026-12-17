@@ -51,7 +51,8 @@ fn dispatch(
     let weak = cx.weak_entity();
     move |window, cx| {
         let _ = weak.update(cx, |app, cx| {
-            if app.active_tab != NavTab::Engines || !app.allows(view.frame) {
+            if !matches!(app.active_tab, NavTab::Engines | NavTab::Ports) || !app.allows(view.frame)
+            {
                 return;
             }
             app.listener_failure = None;

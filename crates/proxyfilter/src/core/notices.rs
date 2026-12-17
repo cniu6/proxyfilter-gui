@@ -47,6 +47,12 @@ impl super::UnifiedCore {
             .iter()
             .copied()
             .chain(*self.lifecycle.engine_error.read())
+            .chain(
+                self.lifecycle
+                    .ports
+                    .degraded()
+                    .then_some(Problem::new(crate::i18n::problem::port_startup, "PF3089")),
+            )
             .chain(*self.lifecycle.profile_sync_error.read())
             .chain(self.settings.warning())
             .chain(unavailable.then_some(LOGS_UNAVAILABLE))

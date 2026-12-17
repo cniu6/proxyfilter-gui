@@ -7,10 +7,17 @@
 use proxyfilter_core::TransportProtocol;
 use std::net::SocketAddr;
 
+/// Pure structured queries over one snapshot (no system calls or DNS).
+pub mod lookup;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
 mod windows_table;
+
+pub use lookup::{
+    find, matches, owner_known, role, AddressFamilyQuery, EndpointQuery, PortRange, SocketQuery,
+    SocketRole, StateQuery,
+};
 
 /// TCP states collapsed to what a rule author needs to read a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

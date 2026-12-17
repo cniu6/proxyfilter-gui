@@ -33,12 +33,17 @@ impl Flow {
         target: &Target,
         route: Route,
     ) -> Result<Self> {
-        let guard = session.published.ctx.telemetry.begin_flow(
-            route.record,
-            route.outcome.eval_ns,
-            &route.outcome.action,
-            policy.protection.handle_direct_connections,
-        );
+        let guard = session
+            .published
+            .ctx
+            .telemetry
+            .begin_flow(
+                route.record,
+                route.outcome.eval_ns,
+                &route.outcome.action,
+                policy.protection.handle_direct_connections,
+            )
+            .on_port(session.published.ctx.port.as_ref().map(|p| &p.meter));
         let start = Instant::now();
         let result = connect::open(
             session,

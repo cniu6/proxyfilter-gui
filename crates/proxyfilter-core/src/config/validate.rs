@@ -67,7 +67,13 @@ impl AppConfig {
             (1..=CURRENT_SCHEMA_VERSION).contains(&self.schema_version),
             Issue::IncompatibleProfile
         );
+        ensure!(
+            self.schema_version >= 5 || (!self.tun_ipv6 && self.proxy_ports.is_empty()),
+            Issue::IncompatibleProfile
+        );
         let listener = self.listener()?;
+        self.validate_ports(listener)?;
+        ensure!(!self.tun_ipv6 || self.tun_mtu >= 1280, Issue::Ipv6Mtu);
         ensure!(
             valid_text(&self.tun_name) && self.tun_mtu >= 576,
             Issue::InvalidTun

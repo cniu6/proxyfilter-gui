@@ -55,5 +55,19 @@
   "proc_filter_traffic": "通信あり",
   "proc_filter_active": "接続あり",
   "proc_summary": "スナップショット {time} · {total} 件 · {selected} 件選択",
-  "proc_remove_chip": "削除"
+  "proc_remove_chip": "削除",
+  "batch_select_all": "表示中をすべて選択",
+  "batch_clear_selected": "選択解除",
+  "batch_selected": "{count} 件選択",
+  "batch_enable": "選択項目を有効化",
+  "batch_disable": "選択項目を無効化",
+  "batch_delete": "選択項目を削除",
+  "batch_delete_confirm": "選択した {count} 件のルールを削除しますか？この操作は取り消せません。",
+  "batch_delete_title": "選択したルールを削除",
+  "batch_top": "選択項目を先頭へ",
+  "batch_bottom": "選択項目を末尾へ",
+  "batch_up": "選択項目を上へ",
+  "batch_down": "選択項目を下へ",
+  "batch_move_hint": "並び替えにはフィルターを解除してください",
+  "batch_default_immutable": "既定ルールは削除できません"
 }

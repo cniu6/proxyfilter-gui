@@ -18,6 +18,10 @@ pub struct TunConfig {
     pub ipv4_prefix: u8,
     pub ipv6_addr: Ipv6Addr,
     pub ipv6_prefix: u8,
+    /// Explicit user opt-in to take over IPv6 traffic. The stack always
+    /// understands IPv6 packets; installing host IPv6 routes is a separate,
+    /// revocable action and must never happen for an old (v4-only) config.
+    pub ipv6_enabled: bool,
     /// Upstream proxy server IPs that must be pinned to the physical gateway
     /// with `/32` (or `/128`) bypass routes so outbound proxy hops never loop.
     pub bypass_ips: Vec<IpAddr>,
@@ -37,6 +41,10 @@ pub enum OutboundGuard {
     FwMark(u32),
     /// macOS `IP_BOUND_IF` / `IPV6_BOUND_IF` to the physical interface index.
     BoundInterface(u32),
+    /// macOS per-family physical interface indices, used when the v4 and v6
+    /// default routes leave through different adapters. `None` for v6 means
+    /// "no v6 upstream pinning"; hosts without v6 still run IPv4-only.
+    MacBoundInterfaces { v4: u32, v6: Option<u32> },
     /// Windows `IP_UNICAST_IF` / `IPV6_UNICAST_IF` pinned to the physical
     /// default interface indices discovered before installing TUN split routes.
     WindowsUnicastIf { v4: u32, v6: Option<u32> },
@@ -63,7 +71,9 @@ impl OutboundGuard {
         let ip = target.ip().to_canonical();
         if matches!(
             self,
-            Self::BoundInterface(_) | Self::WindowsUnicastIf { .. }
+            Self::BoundInterface(_)
+                | Self::MacBoundInterfaces { .. }
+                | Self::WindowsUnicastIf { .. }
         ) && ip.is_loopback()
         {
             return Ok(());
@@ -82,6 +92,29 @@ impl OutboundGuard {
                 }
                 const IP_BOUND_IF: libc::c_int = 25;
                 const IPV6_BOUND_IF: libc::c_int = 125;
+                if ip.is_ipv6() {
+                    (libc::IPPROTO_IPV6, IPV6_BOUND_IF, index)
+                } else {
+                    (libc::IPPROTO_IP, IP_BOUND_IF, index)
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Self::MacBoundInterfaces { v4, v6 } => {
+                const IP_BOUND_IF: libc::c_int = 25;
+                const IPV6_BOUND_IF: libc::c_int = 125;
+                let index = if ip.is_ipv6() {
+                    match v6 {
+                        Some(index) if index != 0 => index,
+                        _ => return Ok(()), // no physical v6 gateway; do not pin
+                    }
+                } else if v4 != 0 {
+                    v4
+                } else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "无效的 IPv4 物理网卡接口索引",
+                    ));
+                };
                 if ip.is_ipv6() {
                     (libc::IPPROTO_IPV6, IPV6_BOUND_IF, index)
                 } else {
@@ -128,7 +161,9 @@ impl OutboundGuard {
         let ip = target.ip().to_canonical();
         if matches!(
             self,
-            Self::BoundInterface(_) | Self::WindowsUnicastIf { .. }
+            Self::BoundInterface(_)
+                | Self::MacBoundInterfaces { .. }
+                | Self::WindowsUnicastIf { .. }
         ) && ip.is_loopback()
         {
             return Ok(());
@@ -167,10 +202,12 @@ impl OutboundGuard {
                 }
                 Ok(())
             }
-            Self::FwMark(_) | Self::BoundInterface(_) => Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "当前平台不支持该出站防回环方式",
-            )),
+            Self::FwMark(_) | Self::BoundInterface(_) | Self::MacBoundInterfaces { .. } => {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "当前平台不支持该出站防回环方式",
+                ))
+            }
         }
     }
 
@@ -190,6 +227,7 @@ impl Default for TunConfig {
             ipv4_prefix: 16,
             ipv6_addr: Ipv6Addr::new(0xfd00, 0x0198, 0x0018, 0, 0, 0, 0, 1),
             ipv6_prefix: 64,
+            ipv6_enabled: false,
             bypass_ips: Vec::new(),
             outbound_guard: OutboundGuard::None,
         }
@@ -197,13 +235,17 @@ impl Default for TunConfig {
 }
 
 impl TunConfig {
-    pub fn from_engine_params(name: &str, mtu: u16, bypass_ips: Vec<IpAddr>) -> Self {
+    /// `ipv6` is the explicit opt-in from EngineContext. It defaults to false
+    /// for old configurations and must never be inferred from the stack's
+    /// address pool.
+    pub fn from_engine_params(name: &str, mtu: u16, bypass_ips: Vec<IpAddr>, ipv6: bool) -> Self {
         let mut cfg = Self::default();
         if !name.trim().is_empty() {
             cfg.name = name.trim().to_owned();
         }
         cfg.mtu = mtu.clamp(1280, 9000);
         cfg.bypass_ips = bypass_ips;
+        cfg.ipv6_enabled = ipv6;
         cfg
     }
 }
@@ -295,6 +337,9 @@ mod tests {
         assert!(!OutboundGuard::None.applies_with_explicit_nic());
         assert!(OutboundGuard::FwMark(0x1898).applies_with_explicit_nic());
         assert!(!OutboundGuard::BoundInterface(7).applies_with_explicit_nic());
+        assert!(
+            !OutboundGuard::MacBoundInterfaces { v4: 7, v6: Some(8) }.applies_with_explicit_nic()
+        );
         assert!(!OutboundGuard::WindowsUnicastIf { v4: 7, v6: Some(7) }.applies_with_explicit_nic());
     }
 

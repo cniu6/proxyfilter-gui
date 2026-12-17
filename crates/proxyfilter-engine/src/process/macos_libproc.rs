@@ -521,6 +521,19 @@ mod tests {
     }
 
     #[test]
+    fn native_ipv6_tcp_tuple_ranks_exactly() {
+        let l: SocketAddr = "[2001:db8::2]:54000".parse().unwrap();
+        let r: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let tcp = decode(&record(SOCKINFO_TCP, 6, true, l, r)).unwrap();
+        assert_eq!(tcp.proto, SockProto::Tcp);
+        assert_eq!(rank(&tcp, SockProto::Tcp, l, r), Some(0));
+        let wrong: SocketAddr = "[2001:db8::9]:443".parse().unwrap();
+        assert_eq!(rank(&tcp, SockProto::Tcp, l, wrong), None);
+        let v4: SocketAddr = "1.1.1.1:443".parse().unwrap();
+        assert_eq!(rank(&tcp, SockProto::Tcp, l, v4), None);
+    }
+
+    #[test]
     fn mapped_ipv6_compares_as_ipv4() {
         let l: SocketAddr = "[::ffff:198.18.0.1]:5000".parse().unwrap();
         let r: SocketAddr = "[::ffff:1.1.1.1]:53".parse().unwrap();

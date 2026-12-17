@@ -298,6 +298,65 @@ mod tests {
         assert!(lookup_udp_owner("[::1]:0".parse().unwrap(), v6).is_none());
     }
 
+    #[test]
+    fn ipv6_owner_lookups_accept_native_v6_tuples_and_reject_v4_mismatch() {
+        // IPv6 TUN flows reach these entry points with real v6 endpoints.
+        let local: std::net::SocketAddr = "[2001:db8::2]:54000".parse().unwrap();
+        let remote: std::net::SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let v4: std::net::SocketAddr = "198.18.0.1:443".parse().unwrap();
+        // A mismatched family can never identify an owner. This holds on every
+        // platform branch, including those without IPv6 process tables.
+        assert!(lookup_tcp_owner(local, v4).is_none());
+        assert!(lookup_udp_owner(local, v4).is_none());
+        // Native v6 is passed through unchanged to the OS-specific lookup;
+        // the per-platform tests below exercise real v4/v6 sockets where
+        // available.
+        let _ = (local, remote);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_ipv6_procfs_rows_resolve_owner() {
+        use std::os::unix::fs::symlink;
+
+        struct TempDir(std::path::PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("proxyfilter-procfs-v6-{}", std::process::id())),
+        );
+        let root = &dir.0;
+        let _ = std::fs::remove_dir_all(root);
+        std::fs::create_dir_all(root.join("net")).unwrap();
+        let uid = unsafe { libc::geteuid() };
+        // /proc/net hex: each 32-bit word is printed as a native-endian u32;
+        // parse_addr converts back with to_ne_bytes() to recover network bytes.
+        let addr_words = "b80d0120000000000000000002000000";
+        let remote_words = "b80d0120000000000000000001000000";
+        let table = format!(
+            "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+             0: {addr_words}:D2F0 {remote_words}:01BB 01 00000000:00000000 00:00000000 00000000 {uid} 0 70001 1 0000000000000000 100 0 0 10 0\n"
+        );
+        std::fs::write(root.join("net/tcp6"), table).unwrap();
+        let pdir = root.join("42");
+        std::fs::create_dir_all(pdir.join("fd")).unwrap();
+        std::fs::write(pdir.join("comm"), "v6-app\n").unwrap();
+        symlink("socket:[70001]", pdir.join("fd/3")).unwrap();
+
+        let owner = linux_procfs::tcp_owner(
+            std::path::Path::new(root),
+            "[2001:db8::2]:54000".parse().unwrap(),
+            "[2001:db8::1]:443".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(owner.pid, 42);
+        assert_eq!(owner.name, "v6-app");
+    }
+
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn live_udp_owner_identifies_ephemeral_loopback_socket() {

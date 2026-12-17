@@ -2,12 +2,17 @@
 //! current snapshot (pause freezes it), sortable by clicking a header, with a
 //! detail panel for the selected row and an optional plain-text log view.
 //! Records are never copied by clicking; a live view has nothing to copy.
+mod batch;
+mod batch_bar;
+#[cfg(test)]
+mod batch_tests;
 pub(in crate::ui) mod display;
 mod page;
 pub(in crate::ui) mod table;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::ui) use batch::BatchState;
 pub use page::render;
 
 use crate::i18n::{common, connections as tr};
@@ -201,5 +206,16 @@ pub(in crate::ui) fn shown_snapshot(app: &ProxyFilterApp) -> &TelemetrySnapshot 
         app.conn_frozen.as_ref().unwrap_or(&app.snapshot)
     } else {
         &app.snapshot
+    }
+}
+
+impl ProxyFilterApp {
+    pub(in crate::ui) fn retain_connections(&mut self, cx: &App) {
+        if self.conn_batch.is_empty() && self.conn_selected.is_none() {
+            return;
+        }
+        let ids = batch_bar::visible_ids(self, cx);
+        self.conn_batch.retain_visible(&ids);
+        self.conn_selected = self.conn_selected.filter(|id| ids.contains(id));
     }
 }

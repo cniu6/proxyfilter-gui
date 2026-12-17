@@ -44,8 +44,7 @@ pub(super) async fn associate(
     let listener = control.local_addr()?;
     let peer = control.peer_addr()?.ip().to_canonical();
     let source = source_host.parse::<IpAddr>().map(|ip| ip.to_canonical());
-    if !listener.ip().to_canonical().is_loopback()
-        || !peer.is_loopback()
+    if !super::port::permits(&active.load().ctx, listener, peer)
         || !source.is_ok_and(|ip| ip.is_unspecified() || ip == peer)
     {
         return reject(&mut control, 2).await;

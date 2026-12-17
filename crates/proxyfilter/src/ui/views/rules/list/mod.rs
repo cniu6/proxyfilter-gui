@@ -261,9 +261,13 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
 /// The wrapper is the control's ancestor, so its handler runs first during
 /// bubble dispatch and `stop_propagation` shields the row.
 pub(super) fn shielded(child: impl IntoElement) -> Div {
-    div()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(child)
+    div().child(
+        div()
+            .id("rule-control-shield")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(child),
+    )
 }
 
 /// Enable switch for the dense table rows; wrapped by the caller in

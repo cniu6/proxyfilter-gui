@@ -1,0 +1,167 @@
+//! Port occupancy page: composes the toolbar, filter form, bounded table and
+//! detail panel. All copy comes from the catalog and every control is wired.
+use super::{filters, table, tr};
+use crate::ui::components::{card, hint, section_header};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::pill::semantic_badge;
+use crate::ui::ProxyFilterApp;
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::theme::ActiveTheme;
+use gpui_kit::component::{h_flex, v_flex, Disableable, IconName};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+/// Fixed height for the virtual table inside the parent's vertical scroll page.
+const TABLE_H: Pixels = px(360.);
+
+/// Read-only socket lookup with a fixed table height, so the parent page can
+/// scroll the form without collapsing the virtual list to zero rows.
+pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let rows = app.port_lookup.visible_rows(cx);
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_2p5()
+        .child(toolbar(app, rows.is_empty(), cx))
+        .child(filters::form(app, cx))
+        .child(table::section(rows, TABLE_H, app, cx))
+}
+
+fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> Div {
+    let lookup = &app.port_lookup;
+    let refresh = Button::new("port-refresh")
+        .icon(AssetIcon::RefreshCw)
+        .disabled(lookup.loading() || lookup.frozen)
+        .text_label(if lookup.loading() {
+            tr::waiting()
+        } else {
+            tr::refresh_now()
+        })
+        .on_click(cx.listener(|this, _, _, cx| this.request_port_lookup_refresh(cx)));
+    let freeze = Button::new("port-freeze")
+        .icon(if lookup.frozen {
+            AssetIcon::Play
+        } else {
+            AssetIcon::Pause
+        })
+        .text_label(if lookup.frozen {
+            tr::freeze_off()
+        } else {
+            tr::freeze_on()
+        })
+        .when(lookup.frozen, |b| b.primary())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.port_lookup.frozen = !this.port_lookup.frozen;
+            cx.notify();
+        }));
+    let auto = Button::new("port-auto-refresh")
+        .icon(AssetIcon::RefreshCcw)
+        .text_label(tr::auto_refresh())
+        .when(lookup.auto_refresh, |b| b.primary())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.port_lookup.auto_refresh = !this.port_lookup.auto_refresh;
+            cx.notify();
+        }));
+    let theme = cx.theme();
+    let mut status = h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .child(refresh)
+        .child(freeze)
+        .child(auto)
+        .child(
+            Button::new("port-copy-selected")
+                .icon(IconName::Copy)
+                .text_label(tr::copy_selected())
+                .disabled(lookup.selected.borrow().is_empty())
+                .on_click(cx.listener(|this, _, _, cx| this.copy_selected_ports(cx))),
+        )
+        .child(
+            Button::new("port-copy-all")
+                .icon(IconName::Copy)
+                .text_label(tr::copy_all())
+                .disabled(empty)
+                .on_click(cx.listener(|this, _, _, cx| this.copy_all_ports(cx))),
+        );
+    if lookup.frozen {
+        status = status.child(semantic_badge(tr::frozen(), theme.warning, cx));
+    }
+    if lookup.snapshot.as_ref().is_some_and(|t| t.truncated) {
+        status = status.child(semantic_badge(tr::truncated(), theme.warning, cx));
+    }
+    if let Some(count) = lookup
+        .snapshot
+        .as_ref()
+        .map(|t| t.unknown_owners)
+        .filter(|n| *n > 0)
+    {
+        status = status.child(semantic_badge(
+            tr::unknown_owners(count),
+            theme.muted_foreground,
+            cx,
+        ));
+    }
+    card(cx)
+        .flex_shrink_0()
+        .gap_2()
+        .child(section_header(tr::title(), tr::subtitle(), None, cx))
+        .child(status)
+        .child(hint(tr::refresh_hint(2), cx))
+        .when_some(lookup.error, |card, err| card.child(hint(err.label(), cx)))
+}
+
+impl ProxyFilterApp {
+    /// Called every second while the socket page is visible. The state owns
+    /// throttling, freeze and generation checks, so off-page ticks do nothing.
+    pub(in crate::ui) fn tick_port_lookup(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.port_lookup.tick_due() {
+            ProxyFilterApp::request_port_lookup_refresh(self, cx);
+        }
+    }
+
+    /// Pull one read from a caller-owned tick; results are generation-guarded
+    /// and a frozen snapshot stays readable.
+    pub(crate) fn request_port_lookup_refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.port_lookup.begin_read() else {
+            return;
+        };
+        let task = cx.background_executor().spawn(async {
+            proxyfilter_engine::list_system_connections().map_err(|_| super::ReadError::Unavailable)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                app.port_lookup.finish(request, result);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn copy_selected_ports(&mut self, cx: &mut Context<Self>) {
+        let rows = self.port_lookup.visible_rows(cx);
+        let chosen: Vec<String> = rows
+            .iter()
+            .filter(|row| self.port_lookup.selected.borrow().contains(&row.id))
+            .map(|row| row.copy_text())
+            .collect();
+        self.copy_port_lines(chosen, cx);
+    }
+
+    pub(crate) fn copy_all_ports(&mut self, cx: &mut Context<Self>) {
+        let rows = self.port_lookup.visible_rows(cx);
+        let chosen: Vec<String> = rows.iter().map(|row| row.copy_text()).collect();
+        self.copy_port_lines(chosen, cx);
+    }
+
+    fn copy_port_lines(&mut self, lines: Vec<String>, cx: &mut Context<Self>) {
+        if lines.is_empty() {
+            return;
+        }
+        let count = lines.len();
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        self.message(tr::copied(count));
+    }
+}

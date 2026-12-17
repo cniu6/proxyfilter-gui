@@ -42,7 +42,7 @@ impl HostOs {
 /// lists its own per-app redirects.
 pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     match mode {
-        EngineMode::MixedInbound => true,
+        EngineMode::MixedInbound => false,
         EngineMode::Tun | EngineMode::DirectNic => os != HostOs::Other,
         EngineMode::NftRedirect | EngineMode::EbpfRedirect => os == HostOs::Linux,
         EngineMode::PfRedirect | EngineMode::NetworkExtension => os == HostOs::MacOs,
@@ -112,28 +112,28 @@ mod tests {
     }
 
     #[test]
+    fn independent_ports_never_appear_in_the_capture_engine_selector() {
+        for os in [HostOs::Windows, HostOs::Linux, HostOs::MacOs] {
+            assert!(!offered(EngineMode::MixedInbound, os));
+        }
+    }
+
+    #[test]
     fn each_system_lists_only_its_modes_with_tun_first() {
         use EngineMode::*;
         assert_eq!(
             listed(HostOs::Windows),
-            [
-                Tun,
-                WinDivert,
-                WfpCalloutRedirect,
-                WfpFirewall,
-                DirectNic,
-                MixedInbound,
-            ]
+            [Tun, WinDivert, WfpCalloutRedirect, WfpFirewall, DirectNic,]
         );
         assert_eq!(
             listed(HostOs::Linux),
-            [Tun, NftRedirect, EbpfRedirect, DirectNic, MixedInbound]
+            [Tun, NftRedirect, EbpfRedirect, DirectNic]
         );
         assert_eq!(
             listed(HostOs::MacOs),
-            [Tun, NetworkExtension, PfRedirect, DirectNic, MixedInbound]
+            [Tun, NetworkExtension, PfRedirect, DirectNic]
         );
-        assert_eq!(listed(HostOs::Other), [MixedInbound]);
+        assert!(listed(HostOs::Other).is_empty());
         assert!(recommended(Tun) && !recommended(MixedInbound));
         assert!(!opens_port(Tun) && !opens_port(WinDivert) && !opens_port(WfpFirewall));
         for mode in [

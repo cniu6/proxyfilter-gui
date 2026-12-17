@@ -34,7 +34,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
-use proxyfilter_engine::{assess_engine, probe_host, ReadinessLevel};
+use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
 pub(in crate::ui) use state::Review;
 
 fn readiness_badge(level: &ReadinessLevel, cx: &App) -> Div {
@@ -177,9 +177,72 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     v_flex()
         .gap_2p5()
         .child(host_compat_strip(app, cx))
-        .child(listener::render(app, view, &address, auto_start, cx))
+        .map(|page| {
+            if mode == EngineMode::MixedInbound {
+                page.child(
+                    card(cx)
+                        .child(hint(crate::i18n::shell::legacy_capture(), cx))
+                        .child(
+                            Button::new("manage-legacy-port")
+                                .text_label(crate::i18n::shell::ports())
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.navigate(crate::ui::NavTab::Ports);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            } else {
+                page.child(listener::render(app, view, &address, auto_start, cx))
+            }
+        })
+        .when(mode == EngineMode::Tun, |page| {
+            page.child(ipv6_control(app, view, cx))
+        })
         .child(layers(app, view, cx))
         .child(matrix::render(app, cx))
+}
+
+pub(in crate::ui) fn legacy_port(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let cfg = app.core.config.read();
+    let view = View {
+        mode: cfg.active_engine,
+        frame: app.frame(),
+        status: app.core.engine_status(),
+    };
+    listener::render(
+        app,
+        view,
+        &cfg.mixed_listen_addr,
+        cfg.auto_start_listener,
+        cx,
+    )
+}
+
+fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) -> Div {
+    use crate::i18n::shell as text;
+    let enabled = app.core.config.read().tun_ipv6;
+    card(cx).child(crate::ui::components::setting_icon_row(
+        AssetIcon::Network,
+        text::ipv6_capture(),
+        text::ipv6_note(),
+        Switch::new("capture-ipv6")
+            .checked(enabled)
+            .accessibility_label(text::ipv6_capture())
+            .disabled(view.status != EngineStatus::Stopped)
+            .on_change(cx.listener(move |app, value: &bool, window, cx| {
+                if app.allows(view.frame) && app.core.engine_status() == EngineStatus::Stopped {
+                    let selected = *value;
+                    app.change_config(
+                        tr::saved(),
+                        window,
+                        cx,
+                        move |cfg| cfg.tun_ipv6 = selected,
+                        |_, _, _, _| {},
+                    );
+                }
+            })),
+        cx,
+    ))
 }
 
 /// Whether a mode's switch is on, and whether the user can flip it.
@@ -241,7 +304,10 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
         .descriptors
         .iter()
         // A profile imported from another system keeps its mode visible.
-        .filter(|desc| platform::offered(desc.mode, os) || desc.mode == view.mode)
+        .filter(|desc| {
+            desc.mode != EngineMode::MixedInbound
+                && (platform::offered(desc.mode, os) || desc.mode == view.mode)
+        })
         .collect();
     ordered.sort_by_key(|desc| platform::display_rank(desc.mode));
     let theme = cx.theme().clone();

@@ -14,6 +14,7 @@ pub mod system_proxy;
 pub(crate) mod transparent;
 pub mod tun;
 pub mod wfp;
+pub mod wifi;
 pub mod windivert_engine;
 
 use anyhow::Result;
@@ -67,6 +68,7 @@ pub enum EngineStatus {
 }
 
 /// Shared policy and services used by an engine instance.
+#[derive(Clone)]
 pub struct EngineContext {
     pub rules: Arc<RuleEngine>,
     pub telemetry: Arc<TelemetryStore>,
@@ -76,6 +78,9 @@ pub struct EngineContext {
     pub mixed_listen_addr: String,
     pub tun_name: String,
     pub tun_mtu: u16,
+    pub tun_ipv6: bool,
+    /// Independent Mixed port access, route and meter. Other engines leave it unset.
+    pub port: Option<Arc<mixed::PortBinding>>,
 }
 
 /// Lifecycle contract for pluggable engines and non-routable placeholders.

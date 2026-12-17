@@ -68,6 +68,12 @@ crate::i18n::catalog! {
     col_up;
     col_duration;
     close_detail;
+    batch_select_all;
+    batch_clear_selected;
+    batch_selected(count);
+    batch_copy;
+    batch_copied(count);
+    batch_summary(count);
 }
 
 /// Re-render the decision in the selected language, without consulting current rules.

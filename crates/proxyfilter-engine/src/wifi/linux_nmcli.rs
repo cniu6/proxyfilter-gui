@@ -1,0 +1,746 @@
+//! Linux backend using NetworkManager's `nmcli` with fixed argument vectors.
+//!
+//! Read path (all read-only):
+//! - `nmcli device status` for adapter state and the active connection name.
+//! - `nmcli connection show` for saved Wi-Fi profile UUIDs and names.
+//! - `nmcli -f 802-11-wireless.ssid connection show <name>` for each profile's
+//!   SSID. No password or secret field is ever requested.
+//! - `nmcli device wifi list --rescan no ifname <dev>` for in-range SSIDs.
+//!
+//! A network is emitted only when a saved profile's SSID appears in the scan
+//! of that exact interface. `SavedNetwork::id` is the saved profile UUID,
+//! never a display name, so a duplicate SSID cannot cause a wrong-profile
+//! connection. `connected_ssid` is the real SSID of the active profile,
+//! never the profile name.
+//!
+//! Write path: `nmcli connection up uuid <uuid> ifname <dev>` and
+//! `nmcli device disconnect <dev>`. Every argument goes straight to `exec`;
+//! no shell interprets a name, and neither passwords nor new profiles are
+//! involved.
+//!
+//! `nmcli --terse` escapes `:` as `\:`, backslash as `\\` and non-ASCII bytes
+//! as `\xNN`/`\XNN`; parsing unescapes those sequences before any comparison.
+
+use super::backend::{bounded_adapter, BackendCapabilities, WifiBackend};
+use super::cmd::{run, run_until};
+use super::model::{
+    ActionOutcome, AdapterSnapshot, AdapterState, SavedNetwork, SignalQuality, UnavailableReason,
+    WifiSnapshot, MAX_ADAPTERS, MAX_NETWORKS_PER_ADAPTER, MAX_TEXT_CHARS, QUERY_TIMEOUT,
+};
+
+const NMCLI: &str = "nmcli";
+/// Marker used by nmcli for an absent value.
+const NONE: &str = "--";
+/// Profile type for Wi-Fi connections in NetworkManager.
+const WIFI_TYPE: &str = "802-11-wireless";
+const PROFILE_FIELDS: &str = "802-11-wireless.ssid,connection.interface-name";
+
+fn args(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// Reject control characters and cap text from an untrusted tool. Colons and
+/// backslashes are retained here: terse escapes are decoded by `unescape`.
+fn clean(field: &str) -> String {
+    field
+        .trim()
+        .chars()
+        .take(MAX_TEXT_CHARS)
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// Decode NetworkManager terse escaping, including UTF-8 hex byte sequences.
+/// Validates every hex escape at a character boundary so slicing a UTF-8
+/// string can never panic on malformed output. Both `\xNN` and `\NN` forms are
+/// accepted; unknown escapes keep the escaped character.
+fn unescape(field: &str) -> String {
+    let bytes = field.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+            if next == b':' || next == b'\\' {
+                out.push(next);
+                i += 2;
+            } else if (next == b'x' || next == b'X') && i + 3 < bytes.len() {
+                match parse_hex(field, i + 2) {
+                    Some(byte) => {
+                        out.push(byte);
+                        i += 4;
+                    }
+                    None => {
+                        out.extend_from_slice(&bytes[i..i + 2]);
+                        i += 2;
+                    }
+                }
+            } else if next.is_ascii_hexdigit()
+                && i + 2 < bytes.len()
+                && bytes[i + 2].is_ascii_hexdigit()
+            {
+                match parse_hex(field, i + 1) {
+                    Some(byte) => {
+                        out.push(byte);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(next);
+                        i += 2;
+                    }
+                }
+            } else {
+                out.push(next);
+                i += 2;
+            }
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parse exactly two ASCII hex digits at ASCII byte offsets, which are always
+/// character boundaries in a UTF-8 string (all non-ASCII bytes have the high
+/// bit set). Returns `None` rather than slicing through a multibyte character.
+fn parse_hex(field: &str, start: usize) -> Option<u8> {
+    let bytes = field.as_bytes();
+    if !bytes.get(start)?.is_ascii_hexdigit() || !bytes.get(start + 1)?.is_ascii_hexdigit() {
+        return None;
+    }
+    let hex = &field[start..start + 2];
+    u8::from_str_radix(hex, 16).ok()
+}
+
+fn field(field: &str) -> String {
+    clean(&unescape(field))
+}
+
+/// Split a terse line on unescaped colons. `\:` and `\NN` escapes inside a
+/// field must not be treated as separators, otherwise an SSID or profile name
+/// containing a colon is silently truncated.
+fn split_terse(line: &str) -> Vec<String> {
+    split_terse_n(line, usize::MAX)
+}
+
+/// Split at most `n` fields on unescaped colons; the final field keeps any
+/// remaining unescaped separators. Hex escapes are validated at ASCII byte
+/// offsets so slicing cannot panic on malformed UTF-8 output.
+fn split_terse_n(line: &str, n: usize) -> Vec<String> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let bytes = line.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() && parts.len() + 1 < n {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+            i += match next {
+                b'x' | b'X' if parse_hex(line, i + 2).is_some() => 4,
+                c if c.is_ascii_hexdigit()
+                    && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit) =>
+                {
+                    3
+                }
+                _ => 2,
+            };
+        } else if bytes[i] == b':' {
+            parts.push(field(&line[start..i]));
+            start = i + 1;
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    parts.push(field(&line[start..]));
+    parts
+}
+
+/// No leading dash (nmcli option), no leading/trailing whitespace, no control
+/// characters and bounded length. Whitespace can otherwise be used to smuggle
+/// a leading space into an interface or connection name.
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && !id.starts_with(char::is_whitespace)
+        && !id.ends_with(char::is_whitespace)
+        && id.chars().count() <= MAX_TEXT_CHARS
+        && !id.chars().any(char::is_control)
+}
+
+/// NetworkManager UUIDs are 8-4-4-4-12 hexadecimal digits. UUIDs come from
+/// NetworkManager, never user input; validating the shape keeps `connection up
+/// uuid <id>` free of option injection even if tool output is tampered with.
+fn valid_uuid(id: &str) -> bool {
+    let b = id.as_bytes();
+    if b.len() != 36 {
+        return false;
+    }
+    for (i, &c) in b.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if c != b'-' {
+                return false;
+            }
+        } else if !c.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+/// One saved Wi-Fi profile: UUID for connecting and name for resolving SSID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SavedProfile {
+    uuid: String,
+    name: String,
+}
+
+/// One in-range network from `device wifi list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VisibleNetwork {
+    ssid: String,
+    signal: u32,
+}
+
+/// Parse `nmcli --terse connection show` output. Only Wi-Fi profiles with a
+/// syntactically valid UUID are kept. No secrets are requested or read.
+fn saved_wifi_profiles(text: &str) -> Vec<SavedProfile> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let cols = split_terse_n(line, 3);
+        if cols.len() < 3 || !matches!(cols[1].as_str(), WIFI_TYPE | "wifi") || cols[2] == NONE {
+            continue;
+        }
+        let uuid = &cols[0];
+        if !valid_uuid(uuid) {
+            continue;
+        }
+        out.push(SavedProfile {
+            uuid: uuid.clone(),
+            name: cols[2].clone(),
+        });
+    }
+    out
+}
+
+/// Parse `IN-USE:SIGNAL:SSID` from `device wifi list`. The old code asked for
+/// a `CONNECTION` column that this subcommand does not support; SSIDs are the
+/// only safe join key with saved profiles.
+fn visible_networks(text: &str) -> Vec<VisibleNetwork> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let cols = split_terse_n(line, 3);
+        if cols.len() < 3 || cols[2].is_empty() || cols[2] == NONE {
+            continue;
+        }
+        out.push(VisibleNetwork {
+            ssid: cols[2].clone(),
+            signal: cols[1].trim().parse::<u32>().unwrap_or(0),
+        });
+    }
+    out
+}
+
+struct ProfileSettings {
+    ssid: String,
+    interface: String,
+}
+impl ProfileSettings {
+    fn for_adapter(&self, device: &str) -> Option<String> {
+        (self.interface.is_empty() || self.interface == NONE || self.interface == device)
+            .then(|| self.ssid.clone())
+    }
+}
+
+// `-t -f` on a single connection returns key:value lines. The profile's
+// display name can be duplicated, so look up and activate by UUID only.
+fn parse_settings(text: &str) -> Option<ProfileSettings> {
+    let mut ssid = None;
+    let mut interface = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key {
+            "802-11-wireless.ssid" => ssid = Some(field(value)),
+            "connection.interface-name" => interface = Some(field(value)),
+            _ => {}
+        }
+    }
+    let ssid = ssid.filter(|v| !v.is_empty() && v != NONE)?;
+    Some(ProfileSettings {
+        ssid,
+        interface: interface?,
+    })
+}
+
+fn settings(
+    uuid: &str,
+    deadline: std::time::Instant,
+) -> Result<Option<ProfileSettings>, UnavailableReason> {
+    let result = run_until(
+        NMCLI,
+        &args(&[
+            "--terse",
+            "--fields",
+            PROFILE_FIELDS,
+            "connection",
+            "show",
+            "uuid",
+            uuid,
+        ]),
+        deadline,
+    )?;
+    if !result.success {
+        return Ok(None);
+    }
+    parse_settings(&result.text)
+        .map(Some)
+        .ok_or(UnavailableReason::InvalidOutput)
+}
+
+/// Build one adapter from the bounded command outputs. Every network is the
+/// intersection of a saved Wi-Fi profile and a visible SSID on this interface.
+/// Only UUIDs from a fresh saved-profile query are resolved.
+fn adapter_from_outputs(
+    cols: &[String],
+    wifi: &str,
+    saved: &[SavedProfile],
+    profile_ssid: &dyn Fn(&str) -> Option<String>,
+) -> AdapterSnapshot {
+    let device = cols[0].clone();
+    let state = match cols[2].as_str() {
+        "connected" => AdapterState::Connected,
+        "connecting" | "configuring" | "ip-check" | "ip-config" => AdapterState::Connecting,
+        "disconnected" => AdapterState::Disconnected,
+        _ => AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
+    };
+    let visible = visible_networks(wifi);
+    let mut networks = Vec::new();
+    for profile in saved {
+        let Some(ssid) = profile_ssid(&profile.uuid) else {
+            continue;
+        };
+        if let Some(network) = visible.iter().find(|n| n.ssid == ssid) {
+            networks.push(SavedNetwork {
+                id: profile.uuid.clone(),
+                ssid,
+                signal: SignalQuality::new(network.signal),
+                visible: true,
+            });
+        }
+        if networks.len() >= MAX_NETWORKS_PER_ADAPTER {
+            break;
+        }
+    }
+    // `device status` reports the active *profile name*, not an SSID. The
+    // real SSID comes from the same read-only profile query used above.
+    let connected_ssid = if state == AdapterState::Connected {
+        cols.get(3)
+            .filter(|name| !name.is_empty() && *name != NONE)
+            .and_then(|name| saved.iter().find(|p| p.name == *name))
+            .and_then(|profile| profile_ssid(&profile.uuid))
+            .filter(|ssid| visible.iter().any(|n| &n.ssid == ssid))
+    } else {
+        None
+    };
+    AdapterSnapshot {
+        id: device.clone(),
+        label: device,
+        state,
+        connected_ssid,
+        networks,
+    }
+}
+
+fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
+    // One shared deadline across every command: a single poll never blocks its
+    // worker for more than QUERY_TIMEOUT in total.
+    let deadline = std::time::Instant::now() + QUERY_TIMEOUT;
+    let devices = run_until(
+        NMCLI,
+        &args(&[
+            "--terse",
+            "--fields",
+            "DEVICE,TYPE,STATE,CONNECTION",
+            "device",
+            "status",
+        ]),
+        deadline,
+    )?;
+    let profiles = run_until(
+        NMCLI,
+        &args(&[
+            "--terse",
+            "--fields",
+            "UUID,TYPE,NAME",
+            "connection",
+            "show",
+        ]),
+        deadline,
+    )?;
+    if !profiles.success || !devices.success {
+        return Err(UnavailableReason::InvalidOutput);
+    }
+    let saved = saved_wifi_profiles(&profiles.text);
+    let mut details = std::collections::HashMap::new();
+    for profile in saved.iter().take(MAX_NETWORKS_PER_ADAPTER * 2) {
+        if let Some(setting) = settings(&profile.uuid, deadline)? {
+            details.insert(profile.uuid.as_str(), setting);
+        }
+    }
+    let mut adapters = Vec::new();
+    for line in devices.text.lines() {
+        let cols = split_terse(line);
+        if cols.len() < 4 || cols[1] != "wifi" || cols[0].is_empty() {
+            continue;
+        }
+        if adapters.len() >= MAX_ADAPTERS {
+            break;
+        }
+        let device = cols[0].clone();
+        if !safe_id(&device) {
+            continue;
+        }
+        // One bounded scan per adapter; the output is filtered by ifname so a
+        // multi-NIC device never mixes scan results between interfaces.
+        let scan = run_until(
+            NMCLI,
+            &args(&[
+                "--terse",
+                "--fields",
+                "IN-USE,SIGNAL,SSID",
+                "device",
+                "wifi",
+                "list",
+                "--rescan",
+                "no",
+                "ifname",
+                &device,
+            ]),
+            deadline,
+        );
+        let scan = scan?;
+        if !scan.success {
+            adapters.push(AdapterSnapshot {
+                id: device.clone(),
+                label: device,
+                state: AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
+                connected_ssid: None,
+                networks: Vec::new(),
+            });
+            continue;
+        }
+        let wifi_text = scan.text;
+        let resolver = |uuid: &str| details.get(uuid)?.for_adapter(&device);
+        adapters.push(bounded_adapter(adapter_from_outputs(
+            &cols, &wifi_text, &saved, &resolver,
+        )));
+    }
+    if adapters.is_empty() {
+        return Ok(WifiSnapshot::failed(UnavailableReason::NoAdapter));
+    }
+    Ok(WifiSnapshot {
+        adapters,
+        reason: None,
+    })
+}
+
+/// Pure parser over command outputs used by `snapshot`. Only visible networks
+/// that match a saved profile are emitted. The SSID resolver is supplied by
+/// the test so no subprocess runs and profile names may differ from SSIDs.
+#[cfg(test)]
+fn snapshot_from_outputs_with_ssids(
+    devices: &str,
+    profiles: &str,
+    scans: &[&str],
+    ssids: &[(&str, &str)],
+) -> Result<WifiSnapshot, UnavailableReason> {
+    let saved = saved_wifi_profiles(profiles);
+    let resolve = |uuid: &str| {
+        let name = &saved.iter().find(|p| p.uuid == uuid)?.name;
+        ssids
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, ssid)| (*ssid).to_owned())
+    };
+    let mut adapters = Vec::new();
+    for (idx, line) in devices.lines().enumerate() {
+        let cols = split_terse(line);
+        if cols.len() < 4 || cols[1] != "wifi" || cols[0].is_empty() {
+            continue;
+        }
+        let scan = scans.get(idx).copied().unwrap_or("");
+        adapters.push(bounded_adapter(adapter_from_outputs(
+            &cols, scan, &saved, &resolve,
+        )));
+    }
+    if adapters.is_empty() {
+        return Ok(WifiSnapshot::failed(UnavailableReason::NoAdapter));
+    }
+    Ok(WifiSnapshot {
+        adapters,
+        reason: None,
+    })
+}
+
+#[cfg(test)]
+fn snapshot_from_outputs(
+    devices: &str,
+    profiles: &str,
+    scans: &[&str],
+) -> Result<WifiSnapshot, UnavailableReason> {
+    let parsed = saved_wifi_profiles(profiles);
+    let pairs: Vec<(&str, &str)> = parsed
+        .iter()
+        .map(|p| (p.name.as_str(), p.name.as_str()))
+        .collect();
+    snapshot_from_outputs_with_ssids(devices, profiles, scans, &pairs)
+}
+
+/// Validate a connect request against a fresh, adapter-scoped snapshot before
+/// activating a connection. Both the saved profile UUID and its SSID must be
+/// present in this adapter's scan, so a stale or persisted id can never
+/// connect an unknown or same-named network.
+fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
+    if !safe_id(adapter_id) || !valid_uuid(network_id) {
+        return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
+    }
+    let deadline = std::time::Instant::now() + QUERY_TIMEOUT;
+    let scan = run_until(
+        NMCLI,
+        &args(&[
+            "--terse",
+            "--fields",
+            "IN-USE,SIGNAL,SSID",
+            "device",
+            "wifi",
+            "list",
+            "--rescan",
+            "no",
+            "ifname",
+            adapter_id,
+        ]),
+        deadline,
+    );
+    let Ok(result) = scan else {
+        return ActionOutcome::Failed(UnavailableReason::InvalidOutput);
+    };
+    if !result.success {
+        return ActionOutcome::Failed(UnavailableReason::InvalidOutput);
+    }
+    let visible = visible_networks(&result.text);
+    // A profile with this exact UUID must still exist and be a Wi-Fi profile.
+    let profile = run_until(
+        NMCLI,
+        &args(&[
+            "--terse",
+            "--fields",
+            "UUID,TYPE,NAME",
+            "connection",
+            "show",
+        ]),
+        deadline,
+    );
+    let Ok(profile_result) = profile else {
+        return ActionOutcome::Failed(UnavailableReason::InvalidOutput);
+    };
+    if !profile_result.success {
+        return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
+    }
+    let Some(target) = saved_wifi_profiles(&profile_result.text)
+        .into_iter()
+        .find(|p| p.uuid == network_id)
+    else {
+        return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
+    };
+    let ssid = match settings(&target.uuid, deadline) {
+        Ok(Some(profile)) => profile.for_adapter(adapter_id),
+        Ok(None) => None,
+        Err(reason) => return ActionOutcome::Failed(reason),
+    };
+    let Some(ssid) = ssid else {
+        return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
+    };
+    if !visible.iter().any(|n| n.ssid == ssid) {
+        return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
+    }
+    match run_until(
+        NMCLI,
+        &args(&["connection", "up", "uuid", network_id, "ifname", adapter_id]),
+        deadline,
+    ) {
+        Ok(result) if result.success => ActionOutcome::Accepted,
+        Ok(_) => ActionOutcome::Failed(UnavailableReason::ConnectFailed),
+        Err(reason) => ActionOutcome::Failed(reason),
+    }
+}
+
+fn disconnect(adapter_id: &str) -> ActionOutcome {
+    if !safe_id(adapter_id) {
+        return ActionOutcome::Failed(UnavailableReason::NoAdapter);
+    }
+    match run(NMCLI, &args(&["device", "disconnect", adapter_id])) {
+        Ok(result) if result.success => ActionOutcome::Accepted,
+        Ok(_) => ActionOutcome::Failed(UnavailableReason::ConnectFailed),
+        Err(reason) => ActionOutcome::Failed(reason),
+    }
+}
+
+pub(crate) struct LinuxNmcliBackend;
+
+impl WifiBackend for LinuxNmcliBackend {
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            list: true,
+            connect_saved: true,
+            disconnect: true,
+            backend: "linux-nmcli",
+        }
+    }
+
+    fn snapshot(&self) -> Result<WifiSnapshot, UnavailableReason> {
+        snapshot_inner()
+    }
+
+    fn connect_saved(&self, adapter_id: &str, network_id: &str) -> ActionOutcome {
+        connect_saved(adapter_id, network_id)
+    }
+
+    fn disconnect(&self, adapter_id: &str) -> ActionOutcome {
+        disconnect(adapter_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        field, safe_id, saved_wifi_profiles, snapshot_from_outputs,
+        snapshot_from_outputs_with_ssids, split_terse_n, unescape, valid_uuid, visible_networks,
+        ActionOutcome, AdapterState, SignalQuality, UnavailableReason,
+    };
+
+    const UUID_A: &str = "11111111-2222-3333-4444-555555555555";
+    const UUID_B: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    #[test]
+    fn decodes_terse_escapes_before_cleaning() {
+        assert_eq!(unescape("cafe\\:24"), "cafe:24");
+        assert_eq!(unescape("Cafe\\\\Bar"), "Cafe\\Bar");
+        assert_eq!(unescape("a\\3Ab\\2Ec"), "a:b.c");
+        assert_eq!(unescape("a\\x3Ab\\x2Ec"), "a:b.c");
+        assert_eq!(field("a\\3Ab\n"), "a:b");
+    }
+
+    #[test]
+    fn malformed_utf8_escapes_never_panic() {
+        // A non-ASCII character before a broken escape: slicing at raw byte
+        // offsets used to panic here. Both forms must degrade gracefully.
+        let input = "☕\\xZZ\\Qtail";
+        let _ = unescape(input);
+        let _ = split_terse_n(input, 3);
+        assert_eq!(unescape("é\\3A"), "é:");
+    }
+
+    #[test]
+    fn escaped_colons_are_not_field_separators() {
+        let cols = split_terse_n("*:90:Home\\:5G", 3);
+        assert_eq!(cols, vec!["*", "90", "Home:5G"]);
+    }
+
+    #[test]
+    fn validates_profile_uuids() {
+        assert!(valid_uuid(UUID_A));
+        assert!(!valid_uuid("not-a-uuid"));
+        assert!(!valid_uuid("11111111-2222-3333-4444-55555555555g"));
+    }
+
+    #[test]
+    fn parses_saved_profiles_and_visible_networks() {
+        let profiles =
+            format!("{UUID_A}:802-11-wireless:Home\\:5G\n{UUID_B}:802-11-ethernet:Wired\n");
+        let saved = saved_wifi_profiles(&profiles);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].uuid, UUID_A);
+        assert_eq!(saved[0].name, "Home:5G");
+
+        let visible = visible_networks("*:90:Home\\:5G\n*:50:Guest\n*:30:--\n");
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].ssid, "Home:5G");
+        assert_eq!(visible[0].signal, 90);
+    }
+
+    #[test]
+    fn snapshot_intersects_saved_profiles_with_scanned_ssids() {
+        // In this fixture the profile name differs from the SSID; the test
+        // resolver below maps it to the real SSID, mirroring `connection show`.
+        let devices = "wlan0:wifi:connected:Home-Profile\neth0:ethernet:connected:Wired\n";
+        let profiles =
+            format!("{UUID_A}:802-11-wireless:Home-Profile\n{UUID_B}:802-11-wireless:Office\n");
+        let scan = "*:90:Home\\:5G\n*:50:Stranger\n";
+        let snap = snapshot_from_outputs_with_ssids(
+            devices,
+            &profiles,
+            &[scan],
+            &[("Home-Profile", "Home:5G"), ("Office", "Office")],
+        )
+        .unwrap();
+        assert_eq!(snap.adapters.len(), 1);
+        assert_eq!(snap.adapters[0].state, AdapterState::Connected);
+        assert_eq!(snap.adapters[0].id, "wlan0");
+        // Stranger is visible but has no saved profile and is excluded.
+        assert_eq!(snap.adapters[0].networks.len(), 1);
+        let net = &snap.adapters[0].networks[0];
+        assert_eq!(net.id, UUID_A);
+        assert_eq!(net.ssid, "Home:5G");
+        assert_eq!(net.signal, SignalQuality::new(90));
+        assert!(net.visible);
+        // connected_ssid is the resolved SSID, not the profile name.
+        assert_eq!(snap.adapters[0].connected_ssid.as_deref(), Some("Home:5G"));
+    }
+
+    #[test]
+    fn duplicate_ssid_profiles_stay_distinct_by_uuid() {
+        let devices = "wlan0:wifi:disconnected:--\n";
+        let profiles =
+            format!("{UUID_A}:802-11-wireless:SameName\n{UUID_B}:802-11-wireless:SameName\n");
+        let snap = snapshot_from_outputs(devices, &profiles, &["*:60:SameName\n"]).unwrap();
+        let ids: Vec<_> = snap.adapters[0]
+            .networks
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(ids, vec![UUID_A, UUID_B]);
+    }
+
+    #[test]
+    fn terse_profile_values_are_decoded_and_restricted_to_the_selected_interface() {
+        let profile = super::parse_settings(
+            "802-11-wireless.ssid:Test\\:5G\nconnection.interface-name:wlan1\n",
+        )
+        .unwrap();
+        assert_eq!(profile.for_adapter("wlan1").as_deref(), Some("Test:5G"));
+        assert_eq!(profile.for_adapter("wlan0"), None);
+        assert!(super::parse_settings("802-11-wireless.ssid:NO_INTERFACE_FIELD").is_none());
+        assert_eq!(saved_wifi_profiles(&format!("{UUID_A}:wifi:Work")).len(), 1);
+    }
+
+    #[test]
+    fn rejects_option_injection() {
+        assert!(safe_id("wlan0"));
+        assert!(!safe_id("--delete"));
+        assert!(!safe_id(" bad"));
+        assert!(!safe_id("a\nb"));
+    }
+
+    #[test]
+    fn connect_rejects_non_uuid_network_id() {
+        assert_eq!(
+            super::connect_saved("wlan0", "--delete"),
+            ActionOutcome::Failed(UnavailableReason::ProfileMissing)
+        );
+    }
+}

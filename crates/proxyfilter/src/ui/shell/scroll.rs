@@ -14,6 +14,11 @@ impl PageScrolls {
         self.0.entry(tab).or_default()
     }
 
+    /// Return to the top when opening a new subpage inside the same scroll host.
+    pub(in crate::ui) fn reset(&mut self, tab: NavTab) {
+        self.handle(tab).set_offset(point(px(0.), px(0.)));
+    }
+
     /// Preserve the list position when switching to or from a temporary editor.
     pub(in crate::ui) fn swap_viewport(&mut self, tab: NavTab, alternate: &mut ScrollHandle) {
         std::mem::swap(self.0.entry(tab).or_default(), alternate);

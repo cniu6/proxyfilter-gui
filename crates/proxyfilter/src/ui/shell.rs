@@ -31,9 +31,11 @@ pub(super) enum NavTab {
     Connections = 1,
     Rules = 2,
     Proxies = 3,
-    Engines = 4,
-    Protection = 5,
-    Settings = 6,
+    Ports = 4,
+    Engines = 5,
+    Protection = 6,
+    Tools = 7,
+    Settings = 8,
 }
 
 impl NavTab {
@@ -43,6 +45,8 @@ impl NavTab {
             Self::Connections => (tr::connections(), AssetIcon::Activity),
             Self::Rules => (tr::rules(), AssetIcon::Split),
             Self::Proxies => (tr::proxies(), AssetIcon::Globe),
+            Self::Ports => (tr::ports(), AssetIcon::EthernetPort),
+            Self::Tools => (tr::network_tools(), AssetIcon::SquareTerminal),
             Self::Engines => (tr::engines(), AssetIcon::Radio),
             Self::Protection => (tr::protection(), AssetIcon::ShieldCheck),
             Self::Settings => (tr::settings(), AssetIcon::Settings),
@@ -55,6 +59,8 @@ impl NavTab {
             Self::Connections => views::connections::render(app, cx).into_any_element(),
             Self::Rules => views::rules::render(app, cx).into_any_element(),
             Self::Proxies => views::proxies::render(app, cx).into_any_element(),
+            Self::Ports => views::port_system::render(app, cx).into_any_element(),
+            Self::Tools => views::tools::render(app, cx).into_any_element(),
             Self::Engines => views::engines::render(app, cx).into_any_element(),
             Self::Protection => views::protection::render(app, cx).into_any_element(),
             Self::Settings => views::settings::render(app, cx).into_any_element(),
@@ -120,6 +126,18 @@ impl Render for ProxyFilterApp {
         self.wide = window.viewport_size().width >= tokens::WIDE_FROM;
         self.track_window_geometry(window);
         self.tick_toasts(window, cx);
+        if self.busy().is_none() {
+            match self.active_tab {
+                NavTab::Rules => self.sync_rule_selection(cx),
+                NavTab::Ports if self.ports.nics.is_none() && !self.ports.refreshing => {
+                    views::ports::model::spawn_nic_refresh(&mut self.ports, window, cx)
+                }
+                NavTab::Proxies => {
+                    self.node_batch.sync_revision(self.core.config_revision());
+                }
+                _ => {}
+            }
+        }
         self.check_on_about(window, cx);
         let inset = if self.compact {
             tokens::COMPACT_INSET
@@ -216,7 +234,8 @@ impl Render for ProxyFilterApp {
             .child(self.statusbar(cx));
         // Only the top dialog owns the tab cycle. Restore the original opener when
         // the last layer closes, including keyboard navigation from first launch.
-        let confirm = views::confirm_modal::render(self, cx);
+        let confirm = views::confirm_modal::render(self, cx)
+            .or_else(|| views::ports::render_confirmation(self, cx));
         let profile = views::profiles::modal::render(self, cx);
         let open = !self.onboarded || confirm.is_some() || profile.is_some();
         if open && !self.overlay_open {
