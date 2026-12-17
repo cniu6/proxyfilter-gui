@@ -261,9 +261,11 @@ fn row_el(
     }));
     let key_id = id.clone();
     let el = el.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+        let primary_mod =
+            event.keystroke.modifiers.secondary(cx) || event.keystroke.modifiers.control;
         let intent = super::super::batch::row_key(
             &event.keystroke.key,
-            event.keystroke.modifiers.control,
+            primary_mod,
             event.keystroke.modifiers.shift,
         );
         if intent != super::super::batch::RowKey::None {

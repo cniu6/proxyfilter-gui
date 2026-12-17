@@ -1,7 +1,6 @@
 ; ProxyFilterGUI per-user installer (NSIS 3, Modern UI 2).
 ;
-; Build:  makensis /DVERSION=0.1.0 /DEXE_PATH=..\target\release\proxyfilter.exe ProxyFilterGUI.nsi
-; or:     powershell -File installer\build.ps1
+; Build through installer\build.ps1, which reads both version formats from Cargo.toml.
 ;
 ; The installer asks for no administrator rights: everything goes under the
 ; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Starting
@@ -13,7 +12,10 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !error "Pass VERSION from the workspace manifest"
+!endif
+!ifndef NUMERIC_VERSION
+  !error "Pass NUMERIC_VERSION from the workspace manifest"
 !endif
 !ifndef EXE_PATH
   !define EXE_PATH "..\target\release\proxyfilter.exe"
@@ -35,7 +37,7 @@ InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
 RequestExecutionLevel user
 BrandingText "${APP_NAME} ${VERSION}"
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMERIC_VERSION}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) ProxyFilterGUI Contributors"
 VIAddVersionKey "FileDescription" "${APP_NAME} setup"

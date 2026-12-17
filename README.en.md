@@ -28,11 +28,11 @@
 
 ## Introduction
 
-**ProxyFilterGUI** bundles a desktop GUI and an async network routing core into a single native executable — no Electron, no WebView2 (the Windows release binary is only about **15.2 MiB**, with very low idle memory). It follows a restrained and transparent philosophy:
+**ProxyFilterGUI 0.01** combines a native desktop window and an asynchronous routing engine. Run `proxyfilter --version` to check your copy. The source version does not imply a published release.
 
-- **No local listening port by default**, and it never silently changes system proxy, DNS, routes or startup items;
-- **A built-in, undeletable "Default fallback rule" (action: Direct)** that can be toggled and reordered, so unmatched traffic never goes offline unexpectedly;
-- **Zero telemetry** — hit logs and the 10 MiB diagnostic log live in memory only; credentials, domain lists and raw payloads are never written to disk.
+- The desktop starts with no listener enabled. A fresh headless profile selects TUN. Use the [loopback example](agent-readme.md) for local tests.
+- Unmatched requests use the default rule. Choose Block to prevent direct connections for unmatched traffic.
+- Live traffic records stay in a 10 MiB memory buffer. The local diagnostic file stores only a timestamp, version, build type and event code.
 
 ---
 
@@ -83,7 +83,7 @@
   </tr>
 </table>
 
-> **macOS / Linux screenshots: coming soon.** Real-device captures are pending; earlier cross-platform acceptance notes live in [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md).
+[Linux port selection](docs/acceptance/linux-001-ports.png) and [compact dark mode](docs/acceptance/linux-001-ports-compact.png) were captured on an isolated X11 display. macOS hardware testing for 0.01 is pending. Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
 
 ---
 
@@ -108,7 +108,7 @@ All transparent modes are **injection-free** (no DLL injection, no Winsock LSP):
 | **TUN adapter** (`smoltcp`) | Win / Linux / macOS | admin / root; Win needs signed `wintun.dll` | Recommended: dual-stack TCP/UDP for all apps, built-in upstream bypass |
 | **WinDivert intercept** | Windows | admin + `WinDivert.dll` / `WinDivert64.sys` | ProxyBridge-style lock-free port bitmap + NAT relay |
 | **WFP callout redirect** | Windows | admin + signed driver | Kernel redirect to loopback with process attribution |
-| **nftables per-app redirect** | Linux | root + `nft` + cgroup v2 | Own `inet proxyfilter` table, auto-cleaned on stop |
+| **nftables per-app redirect** | Linux | root + `nft` + `iproute2` | Own `inet proxyfilter` table, auto-cleaned on stop |
 | **eBPF connect hooks** | Linux | root + cgroup v2 + kernel 5.14+ | Rewrites destinations in-kernel, no firewall changes |
 | **Network Extension** | macOS | signed app bundle | Apple-supported per-app transparent proxy, no root |
 | **pf redirect** | macOS | root | Dedicated pf anchor + `DIOCNATLOOK` |

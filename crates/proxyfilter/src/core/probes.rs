@@ -214,7 +214,7 @@ async fn probe_task(
     }
     // A node may have been edited, removed and recreated under the same ID.
     let mut cfg = ctx.config.0.write();
-    let mut states = ctx.probes.states.write();
+    let states = ctx.probes.states.read();
     if !matches!(states.get(&id), Some(Status::Running(handle)) if handle.id() == tokio::task::id())
     {
         return;
@@ -223,8 +223,8 @@ async fn probe_task(
     if !matches!(endpoint_for(&id, &cfg), Ok(ref current) if *current == endpoint) {
         return;
     }
-    // A reachability failure is an expected probe result, not a journal event.
-    states.insert(id.clone(), Status::Finished(message));
+    // Keep the job pending until the cache and the routing policy agree.
+    // Release the map while compiling, with the session still serializing writers.
     drop(states);
     if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == id) {
         if let Observation::Reachable(_, ip) = message {
@@ -249,6 +249,12 @@ async fn probe_task(
             default_policy,
         );
     }
+    // Readers must not see Finished and immediately get Busy on the next
+    // refresh because the previous batch still holds the session lock.
+    let mut states = ctx.probes.states.write();
+    states.insert(id, Status::Finished(message));
+    drop(gate);
+    drop(states);
 }
 
 impl Probes {

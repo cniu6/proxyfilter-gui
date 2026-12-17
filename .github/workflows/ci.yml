@@ -53,10 +53,37 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +stable test --locked --workspace
+      - run: python -I scripts/check-build-metadata.py
+      - run: ./installer/build.ps1 -CheckOnly
+        shell: pwsh
+
+  unix-desktop:
+    name: Native desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            glibc: '2.35'
+          - os: ubuntu-24.04-arm
+            glibc: '2.39'
+          - os: macos-15
+            glibc: ''
+          - os: macos-15-intel
+            glibc: ''
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-unix-desktop
+        env:
+          PF_MAX_GLIBC: ${{ matrix.glibc }}
 
   release:
     name: Package Windows release
-    needs: [portable, desktop]
+    needs: [portable, desktop, unix-desktop]
     if: ${{ success() && inputs.mode == 'build' }}
     runs-on: windows-latest
     steps:

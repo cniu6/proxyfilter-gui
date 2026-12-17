@@ -43,27 +43,57 @@ pub(super) fn toggle(
     }
 }
 
+/// The rules toolbar uses the same review, revision guard and background work
+/// as the engine page. No platform command runs on the window thread.
+pub(in crate::ui) fn quick_action(
+    app: &ProxyFilterApp,
+    cx: &Context<ProxyFilterApp>,
+) -> impl Fn(Option<proxyfilter_core::EngineMode>, &mut Window, &mut App) + Clone + 'static {
+    let view = View {
+        frame: app.frame(),
+        mode: app.core.config.read().active_engine,
+        status: app.core.engine_status(),
+    };
+    let weak = cx.weak_entity();
+    move |mode, window, cx| {
+        if let Some(action) = mode.map(Action::Switch).or_else(|| view.control()) {
+            deliver(&weak, view, &Event::Select(action), window, cx);
+        }
+    }
+}
+
 fn dispatch(
     view: View,
     event: Event,
     cx: &Context<ProxyFilterApp>,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
     let weak = cx.weak_entity();
-    move |window, cx| {
-        let _ = weak.update(cx, |app, cx| {
-            if !matches!(app.active_tab, NavTab::Engines | NavTab::Ports) || !app.allows(view.frame)
-            {
-                return;
-            }
-            app.listener_failure = None;
-            if let Err(error) = run(app, view, &event, window, cx) {
-                app.gate.invalidate();
-                app.confirm = None;
-                app.problem(&error);
-            }
-            cx.notify();
-        });
-    }
+    move |window, cx| deliver(&weak, view, &event, window, cx)
+}
+
+fn deliver(
+    weak: &WeakEntity<ProxyFilterApp>,
+    view: View,
+    event: &Event,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let _ = weak.update(cx, |app, cx| {
+        if !matches!(
+            app.active_tab,
+            NavTab::Engines | NavTab::Ports | NavTab::Rules
+        ) || !app.allows(view.frame)
+        {
+            return;
+        }
+        app.listener_failure = None;
+        if let Err(error) = run(app, view, event, window, cx) {
+            app.gate.invalidate();
+            app.confirm = None;
+            app.problem(&error);
+        }
+        cx.notify();
+    });
 }
 
 fn run(

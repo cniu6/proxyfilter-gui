@@ -55,7 +55,7 @@
   "tray_hide": "Hide to tray",
   "tray_exit": "Exit ProxyFilterGUI",
   "statusbar_conns": "{count} active",
-  "statusbar_mem": "WS {size}",
+  "statusbar_mem": "Memory {size}",
   "statusbar_eval": "Eval {time}",
   "statusbar_refresh": "1s live",
   "engine_tip": "Engine settings",

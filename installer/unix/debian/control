@@ -6,6 +6,8 @@ Architecture: __DEB_ARCH__
 Maintainer: ProxyFilterGUI Contributors <noreply@github.com>
 Homepage: https://github.com/cniu6/proxyfilter-gui
 Depends: libc6__GLIBC__, libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libvulkan1, xdg-utils
+Recommends: network-manager, dbus-user-session, iproute2
+Suggests: nftables, fonts-noto-cjk
 Description: Per-application proxy rules and traffic inspector
  ProxyFilterGUI routes traffic by application, destination and rules, and
  explains why each connection took its path. Installed at

@@ -45,7 +45,7 @@ pub fn known_proxy_cores() -> &'static [&'static str] {
     KNOWN_PROXY_CORES
 }
 
-/// Current Windows working set in KiB, or zero if unavailable.
+/// Current process resident memory (working set / RSS) in KiB, or zero if unavailable.
 pub fn current_process_rss_kb() -> u64 {
     #[cfg(target_os = "windows")]
     {
@@ -58,10 +58,89 @@ pub fn current_process_rss_kb() -> u64 {
         let cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
         let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, cb) };
         if ok.is_ok() {
-            return (counters.WorkingSetSize / 1024) as u64;
+            return bytes_to_rss_kb(counters.WorkingSetSize as u64);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(kb) = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|text| parse_proc_status_rss_kb(&text))
+        {
+            return kb;
+        }
+        // SAFETY: `sysconf(_SC_PAGESIZE)` queries the host kernel page size with no side effects.
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page_size > 0 {
+            if let Some(kb) = std::fs::read_to_string("/proc/self/statm")
+                .ok()
+                .and_then(|text| parse_proc_statm_rss_kb(&text, page_size as u64))
+            {
+                return kb;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: `libc::proc_taskinfo` is plain integer fields; `proc_pidinfo` writes
+        // at most `size` bytes for the current process.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let got = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                std::ptr::addr_of_mut!(info).cast(),
+                size,
+            )
+        };
+        if got >= size {
+            return bytes_to_rss_kb(info.pti_resident_size);
         }
     }
     0
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos", test)), allow(dead_code))]
+fn bytes_to_rss_kb(bytes: u64) -> u64 {
+    if bytes == 0 {
+        0
+    } else {
+        (bytes / 1024).max(1)
+    }
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_proc_status_rss_kb(text: &str) -> Option<u64> {
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("VmRSS:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let value: u64 = parts.next()?.parse().ok()?;
+        if value == 0 {
+            return None;
+        }
+        let kb = match parts.next() {
+            Some(unit) if unit.eq_ignore_ascii_case("b") => (value / 1024).max(1),
+            Some(unit) if unit.eq_ignore_ascii_case("mb") => value.saturating_mul(1024),
+            Some(unit) if unit.eq_ignore_ascii_case("gb") => value.saturating_mul(1024 * 1024),
+            _ => value,
+        };
+        return Some(kb);
+    }
+    None
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_proc_statm_rss_kb(text: &str, page_size: u64) -> Option<u64> {
+    if page_size == 0 {
+        return None;
+    }
+    let resident_pages: u64 = text.split_whitespace().nth(1)?.parse().ok()?;
+    let bytes = resident_pages.checked_mul(page_size)?;
+    (bytes > 0).then(|| (bytes / 1024).max(1))
 }
 
 /// Identify the client side of an accepted loopback TCP connection, if readable.
@@ -355,6 +434,29 @@ mod tests {
         .unwrap();
         assert_eq!(owner.pid, 42);
         assert_eq!(owner.name, "v6-app");
+    }
+
+    #[test]
+    fn proc_rss_parsers_decode_status_statm_and_bytes() {
+        let status = "Name:\tproxyfilter\nVmSize:\t  512000 kB\nVmRSS:\t   92160 kB\nThreads:\t4\n";
+        assert_eq!(parse_proc_status_rss_kb(status), Some(92_160));
+        assert_eq!(parse_proc_status_rss_kb("VmRSS:\t0 kB\n"), None);
+        assert_eq!(parse_proc_status_rss_kb("VmSize:\t100 kB\n"), None);
+        assert_eq!(
+            parse_proc_statm_rss_kb("12000 4096 1024 1 0 3000 0\n", 4096),
+            Some(16_384)
+        );
+        assert_eq!(parse_proc_statm_rss_kb("12000 0 0\n", 4096), None);
+        assert_eq!(parse_proc_statm_rss_kb("12000 100\n", 0), None);
+        assert_eq!(bytes_to_rss_kb(0), 0);
+        assert_eq!(bytes_to_rss_kb(512), 1);
+        assert_eq!(bytes_to_rss_kb(100 * 1024 * 1024), 102_400);
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn current_process_rss_reports_nonzero_memory() {
+        assert!(current_process_rss_kb() > 0);
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

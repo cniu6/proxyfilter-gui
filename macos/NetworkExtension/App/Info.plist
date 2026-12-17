@@ -22,8 +22,14 @@
 	<string>__BUILD__</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
+	<key>CFBundleIconFile</key>
+	<string>ProxyFilterGUI.icns</string>
+	<key>NSLocationUsageDescription</key>
+	<string>查看附近已保存的 Wi-Fi 网络，按你选择的优先级重新连接。View nearby saved Wi-Fi networks to reconnect in your preferred order.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSSystemExtensionUsageDescription</key>
+	<string>使用系统扩展按你的规则为应用分流。Use the system extension to route each app’s connections according to your rules.</string>
 	<key>PFExtensionIdentifier</key>
 	<string>__EXT_ID__</string>
 </dict>

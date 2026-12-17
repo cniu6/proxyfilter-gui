@@ -1,4 +1,4 @@
-//! Accept only final SemVer releases and the exact artifacts produced by our packagers.
+//! Compare stable releases numerically while matching the original tag and asset names exactly.
 use super::{Asset, Check, Fault, Kind, Release, Target, MAX_ASSET, REPO};
 use semver::Version;
 use serde::Deserialize;
@@ -77,6 +77,24 @@ fn select(
     }))
 }
 
+fn short_project_suffix(text: &str) -> Option<&str> {
+    text.strip_prefix("0.")
+        .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
+// 0.01 through 0.99 represent the initial 0.0.x builds. Never use floats
+// for version ordering. Preserve the original spelling for release URLs.
+fn comparable(text: &str) -> Result<Version, Fault> {
+    if let Some(digits) = short_project_suffix(text) {
+        return Ok(Version::new(
+            0,
+            0,
+            digits.parse().map_err(|_| Fault::Metadata)?,
+        ));
+    }
+    Version::parse(text).map_err(|_| Fault::Metadata)
+}
+
 pub(super) fn parse(bytes: &[u8], current: &str, target: Target) -> Result<Check, Fault> {
     let meta: Metadata = serde_json::from_slice(bytes).map_err(|_| Fault::Metadata)?;
     let tag = &meta.tag_name;
@@ -84,13 +102,18 @@ pub(super) fn parse(bytes: &[u8], current: &str, target: Target) -> Result<Check
         return Err(Fault::Metadata);
     }
     let version = tag.strip_prefix('v').unwrap_or(tag);
-    let latest = Version::parse(version).map_err(|_| Fault::Metadata)?;
-    let current = Version::parse(current).map_err(|_| Fault::Metadata)?;
+    let latest = comparable(version)?;
+    let installed = comparable(current)?;
     if !latest.pre.is_empty() {
         return Err(Fault::Metadata);
     }
-    if !latest.cmp_precedence(&current).is_gt() {
-        return Ok(Check::Current(version.to_owned()));
+    if !latest.cmp_precedence(&installed).is_gt() {
+        // Both spellings of the same release compare equal, so keep the
+        // installed one; otherwise surface the published tag.
+        let equal = latest.cmp_precedence(&installed).is_eq();
+        return Ok(Check::Current(
+            if equal { current } else { version }.to_owned(),
+        ));
     }
     // Render release notes as bounded plain text, without executable links or markup.
     let notes = meta

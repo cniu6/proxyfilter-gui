@@ -13,6 +13,8 @@ pub mod registry;
 pub mod system_proxy;
 pub(crate) mod transparent;
 pub mod tun;
+#[cfg(unix)]
+mod unix_command;
 pub mod wfp;
 pub mod wifi;
 pub mod windivert_engine;

@@ -79,15 +79,13 @@ impl StartupErrorView {
                     .object_fit(ObjectFit::Contain)
                     .flex_shrink_0(),
             )
-            .when(!mac, |row| {
-                row.child(
-                    div()
-                        .text_size(tokens::BODY)
-                        .font_semibold()
-                        .text_color(fg)
-                        .child("ProxyFilterGUI"),
-                )
-            });
+            .child(
+                div()
+                    .text_size(tokens::BODY)
+                    .font_semibold()
+                    .text_color(fg)
+                    .child("ProxyFilterGUI"),
+            );
 
         let native_btn =
             move |id: &'static str, area: WindowControlArea, icon: IconName, close: bool| {
@@ -229,7 +227,7 @@ pub(crate) fn safe_diagnostic_summary_with_detail(
 ) -> String {
     let base = format!(
         "ProxyFilterGUI v{} | {} | {} | {}",
-        env!("CARGO_PKG_VERSION"),
+        crate::VERSION,
         problem.code(),
         problem.display_in(Locale::Zh),
         problem.display_in(Locale::En),

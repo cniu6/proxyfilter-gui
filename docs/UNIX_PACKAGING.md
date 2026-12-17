@@ -2,6 +2,28 @@
 
 [`installer/build-unix.sh`](../installer/build-unix.sh) 用**已构建好的** `proxyfilter` 二进制生成 Linux 与 macOS 发行资产。脚本不调用 `cargo`、不启动程序、不安装依赖、不改系统代理/DNS/路由/启动项、不上传。macOS 自带的 bash 3.2 可用（无关联数组、`mapfile`）。
 
+## 只检查，不打包
+
+使用 Rust stable、锁定的依赖和 Python 3。根目录的[桌面验证脚本](../scripts/check-unix-desktop.sh)支持下列入口。需要保留旧构建时，给 `CARGO_TARGET_DIR` 指定独立目录。
+
+| 命令 | 范围 |
+| --- | --- |
+| `bash installer/unix/check.sh` | 脚本语法、版本合法性、四种目标命名、Apple 配置和扩展协议常量。已安装 `desktop-file-validate` 时也检查桌面入口 |
+| `bash installer/build-unix.sh --check --target linux-x64` | 预览目标和版本。加 `--binary-dir` 还会核验输入，不能与 `--out` 或 `--build-only` 同用 |
+| `bash scripts/check-unix-desktop.sh --preflight` | 检查本机工具链和平台依赖。macOS 同时检查 Swift 两个目标和本机协议样本 |
+| `bash scripts/check-unix-desktop.sh` | 工作区测试、引擎特性、桌面调试编译、版本与帮助、架构和双栈回环验证。Linux 另跑严格 Clippy |
+| `bash scripts/check-unix-desktop.sh --release` | 相同验证，最后编译和运行优化版。使用 Cargo 报告的桌面可执行文件路径，防止误拿旧文件或无窗口版本 |
+
+Linux 需要 C/C++ 工具链、`pkg-config`、`binutils`、`file`、Fontconfig、XKB、X11/XCB、Wayland、Vulkan 等开发库。Debian/Ubuntu 的安装清单见[原生检查动作](../.github/actions/check-unix-desktop/action.yml)。桌面启动还要图形会话、字体和可用的 Vulkan 驱动。macOS 使用带 SDK、Swift 和 Metal 工具链的 Xcode。扩展检查不涉及签名、安装或授权。
+
+### Linux 兼容性
+
+`PF_MAX_GLIBC=2.35 bash scripts/check-unix-desktop.sh --release` 将拒绝依赖更高 glibc 的二进制。也可单独执行 `python3 -I scripts/check-elf.py <程序> --maximum 2.35`。脚本按整数比较 ELF 版本符号。仅改变版本声明不会降低程序的实际要求。
+
+优先在支持的最旧发行版上构建。如果宿主系统较新，可以同时设置 `PF_LINUX_SYSROOT` 为同架构、来源可信的 Debian 系布局根目录。脚本在最终链接时使用该目录的启动对象、链接脚本和动态库。`lib/<多架构名>` 需要加载器和 libc，`usr/lib/<多架构名>` 需要 libc 开发文件、libm、libstdc++、libxcb、libxkbcommon 和 libxkbcommon-x11 的链接名。还需提供相应运行库及其间接依赖。当前支持 `x86_64-linux-gnu` 和 `aarch64-linux-gnu`。
+
+设置后会再次用指定目录的加载器核对库来源，在该运行库下复验版本、HTTP CONNECT、SOCKS5 UDP 和端口冲突。不会设置全局 `LD_LIBRARY_PATH`。这种检查不覆盖目标发行版的窗口系统、图形驱动和桌面会话服务。
+
 ## 本机用法
 
 先在目标系统执行 `cargo build --locked --release -p proxyfilter --bin proxyfilter`。以下命令以 Linux x64 为例，macOS 或 arm64 按下表更换目标名。
@@ -31,7 +53,7 @@ installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist
 installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 ```
 
-默认从 `Cargo.toml` 读取版本，`--version` 可覆盖。只接受不带 `v` 前缀的三段数字版本。二进制用 `file -b` 检查架构，不匹配直接失败。`--out` 是输出目录，脚本只写目标文件名；所有中间目录由 `mktemp` 创建并在退出时清理，不对用户目录做递归删除。
+默认从 `Cargo.toml` 读取产品版本 `0.01` 和数字版本 `0.0.1`。`--version` 可显式覆盖，接受不带 `v` 前缀的 `0.NN` 或三段稳定版本。`--build-only` 仍会生成便携压缩档和原始更新文件。只验证时使用 `--check`。脚本先用 `file -b` 核对每个输入的架构与可执行类型，再创建输出目录。重复目标、空目录参数、符号链接输入、普通目标文件及共享库会被拒绝。输入类型检查不保证签名有效或程序可运行。各架构独立暂存，macOS 图标由 `sips` / `iconutil` 生成并用 `plutil` 检查 plist。
 
 ## 输出
 
@@ -43,7 +65,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 
 解压后的目录名不带 `-portable` 后缀，可以和单文件更新资产存放在同一目录。
 
-Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要求。便携程序也使用系统动态库。面向多个发行版时，建议在要支持的最旧发行版上构建，并在目标系统验证依赖。
+Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要求。Debian 包版本使用产品标识 `0.01`。Debian 会按数字比较版本，较早的本地开发包 `0.1.0` 会被视作更高版本。便携程序也使用系统动态库。面向多个发行版时，建议在要支持的最旧发行版上构建，并在目标系统验证依赖。
 
 ## 安装位置与边界
 

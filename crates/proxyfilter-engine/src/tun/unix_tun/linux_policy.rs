@@ -1,7 +1,6 @@
 //! Linux policy ownership. Install the route first and the capture rule last.
 //! Teardown removes the exact rules we added, never an entire priority or table.
 use anyhow::{ensure, Result};
-use std::process::Command;
 
 #[cfg(test)]
 mod tests;
@@ -53,10 +52,11 @@ fn available(rules: &str, routes: &str) -> bool {
 /// all tables also works when our table has never existed on this machine.
 pub(super) fn preflight(family: &str) -> Result<()> {
     let read = |args: &[&str]| -> Result<String> {
-        let out = Command::new("ip")
-            .args(["-N", family])
-            .args(args)
-            .output()?;
+        let out = crate::unix_command::system_tool(
+            "ip",
+            ["-N", family].into_iter().chain(args.iter().copied()),
+            &[],
+        )?;
         ensure!(out.status.success(), "无法核对 TUN 路由策略");
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };

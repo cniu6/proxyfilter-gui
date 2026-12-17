@@ -94,7 +94,78 @@ pub(super) fn system(dark: bool) -> Option<u32> {
     (r | g | b != 0).then_some((r << 16) | (g << 8) | b)
 }
 
-#[cfg(not(windows))]
+/// Convert normalized sRGB floats (0.0..=1.0) into packed `0xRRGGBB`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn srgb_to_rgb24(r: f64, g: f64, b: f64) -> Option<u32> {
+    if !r.is_finite() || !g.is_finite() || !b.is_finite() {
+        return None;
+    }
+    let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let rgb = (ch(r) << 16) | (ch(g) << 8) | ch(b);
+    (rgb != 0).then_some(rgb)
+}
+
+/// Parse KDE Plasma's `kdeglobals` `[General]` `AccentColor=R,G,B` entry.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_kde_accent(text: &str) -> Option<u32> {
+    let mut in_general = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_general = line == "[General]";
+            continue;
+        }
+        if !in_general {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "AccentColor" {
+            continue;
+        }
+        let mut parts = value.split(',').map(|p| p.trim().parse::<u8>().ok());
+        let (r, g, b) = (parts.next()??, parts.next()??, parts.next()??);
+        if parts.next().is_some() {
+            return None;
+        }
+        let rgb = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+        return (rgb != 0).then_some(rgb);
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn system(_dark: bool) -> Option<u32> {
+    use objc2_app_kit::{NSColor, NSColorSpace};
+
+    let accent = NSColor::controlAccentColor();
+    let srgb = accent.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+    srgb_to_rgb24(
+        srgb.redComponent(),
+        srgb.greenComponent(),
+        srgb.blueComponent(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn system(_dark: bool) -> Option<u32> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .map(|home| home.join(".config"))
+        })?;
+    let text = std::fs::read_to_string(config.join("kdeglobals")).ok()?;
+    parse_kde_accent(&text)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub(super) fn system(_dark: bool) -> Option<u32> {
     None
 }
@@ -141,6 +212,23 @@ mod tests {
     #[test]
     fn mix_moves_halfway_between_colours() {
         assert_eq!(mix(0x000000, 0xffffff, 0.5), 0x808080);
+    }
+
+    #[test]
+    fn kde_accent_and_srgb_parsers_extract_valid_rgb() {
+        let kde = "[Colors:Window]\nAccentColor=1,2,3\n[General]\nAccentColor=61, 174, 233\n";
+        assert_eq!(super::parse_kde_accent(kde), Some(0x3daee9));
+        assert_eq!(
+            super::parse_kde_accent("[General]\nAccentColor=0,0,0\n"),
+            None
+        );
+        assert_eq!(
+            super::parse_kde_accent("[General]\nAccentColor=300,0,0\n"),
+            None
+        );
+        assert_eq!(super::srgb_to_rgb24(0.0, 0.48, 1.0), Some(0x007aff));
+        assert_eq!(super::srgb_to_rgb24(0.0, 0.0, 0.0), None);
+        assert_eq!(super::srgb_to_rgb24(f64::NAN, 0.5, 0.5), None);
     }
 
     #[cfg(windows)]

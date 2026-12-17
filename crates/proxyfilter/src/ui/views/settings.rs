@@ -146,7 +146,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let backdrop_row = setting_icon_row(
         AssetIcon::Layers,
         tr::backdrop(),
-        tr::backdrop_summary(),
+        appearance::backdrop_summary(),
         choice_group(
             "settings-backdrop",
             None,
@@ -240,7 +240,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
-    let memory_row = cfg!(windows).then(|| {
+    let memory_row = crate::system::supports_memory_trim().then(|| {
         setting_icon_switch_row(
             "settings-trim-memory",
             AssetIcon::Gauge,
@@ -336,7 +336,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(group(tr::general(), general_rows, cx))
         .child(group(
             tr::startup(),
-            // Working-set trimming is a Win32 heap API; hide the dead switch elsewhere.
+            // Hide background memory trimming only on targets without a heap trim API.
             vec![Some(startup_row), Some(tray_row), memory_row]
                 .into_iter()
                 .flatten()

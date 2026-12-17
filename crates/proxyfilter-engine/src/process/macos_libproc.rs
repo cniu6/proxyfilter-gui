@@ -237,31 +237,63 @@ pub(crate) fn rank(
         return None;
     }
     let (local, remote) = (canonical(local), canonical(remote));
+    let canonical_sock_local = canonical(sock.local);
+    let canonical_sock_remote = canonical(sock.remote);
+    // Only a concrete pair (both endpoints non-wildcard) can say its family.
+    // A wildcard bind stays family-agnostic for dual-stack sockets.
+    let crossed = |local: SocketAddr, remote: SocketAddr| {
+        !local.ip().is_unspecified()
+            && !remote.ip().is_unspecified()
+            && local.ip().to_canonical().is_ipv4() != remote.ip().to_canonical().is_ipv4()
+    };
+    if crossed(canonical_sock_local, canonical_sock_remote) || crossed(local, remote) {
+        return None;
+    }
     if sock.local.port() != local.port() {
         return None;
     }
     if proto == SockProto::Tcp {
-        return (sock.local == local && sock.remote == remote).then_some(0);
+        return (canonical_sock_local == local && canonical_sock_remote == remote).then_some(0);
     }
-    let remote_rank = if sock.remote.port() == 0 && sock.remote.ip().is_unspecified() {
-        1
-    } else if sock.remote == remote {
-        0
-    } else {
-        return None;
-    };
-    if sock.local.ip() == local.ip() {
+    let remote_rank =
+        if canonical_sock_remote.port() == 0 && canonical_sock_remote.ip().is_unspecified() {
+            1
+        } else if canonical_sock_remote == remote {
+            0
+        } else {
+            return None;
+        };
+    if canonical_sock_local.ip() == local.ip() {
         Some(remote_rank)
-    } else if sock.local.ip().is_unspecified() {
+    } else if canonical_sock_local.ip().is_unspecified() {
         Some(2 + remote_rank)
     } else {
         None
     }
 }
 
+/// Collapse all socket matches to the one PID at the best rank. Ties at the
+/// best rank mean several processes could own the flow; guessing would grant
+/// one of them another application's rules, so return `None` instead.
+pub(crate) fn unique_best_pid(matches: impl IntoIterator<Item = (u8, u32)>) -> Option<u32> {
+    let mut best: Option<(u8, Option<u32>)> = None;
+    for (score, pid) in matches {
+        best = match best {
+            None => Some((score, Some(pid))),
+            Some((best_score, _)) if score < best_score => Some((score, Some(pid))),
+            Some((best_score, Some(owner))) if score == best_score && owner == pid => {
+                Some((best_score, Some(owner)))
+            }
+            Some((best_score, _)) if score == best_score => Some((best_score, None)),
+            other => other,
+        };
+    }
+    best?.1
+}
+
 #[cfg(target_os = "macos")]
 mod sys {
-    use super::{decode, rank, InetSocket, SockProto, SocketFdinfo};
+    use super::{decode, rank, unique_best_pid, InetSocket, SockProto, SocketFdinfo};
     use crate::process::{process_info, RunningProcessInfo};
     use std::collections::HashMap;
     use std::mem::size_of;
@@ -355,28 +387,17 @@ mod sys {
         local: SocketAddr,
         remote: SocketAddr,
     ) -> Option<RunningProcessInfo> {
-        let mut best: Option<(u8, i32)> = None;
-        for pid in all_pids() {
-            for fd in fds(pid) {
-                if fd.proc_fdtype != libc::PROX_FDTYPE_SOCKET as u32 {
-                    continue;
-                }
-                let Some(sock) = socket(pid, fd.proc_fd) else {
-                    continue;
-                };
-                let Some(score) = rank(&sock, proto, local, remote) else {
-                    continue;
-                };
-                if score == 0 {
-                    return process_info(pid as u32, path(pid)?);
-                }
-                if best.is_none_or(|(b, _)| score < b) {
-                    best = Some((score, pid));
-                }
-            }
-        }
-        let (_, pid) = best?;
-        process_info(pid as u32, path(pid)?)
+        let best = unique_best_pid(all_pids().into_iter().flat_map(|pid| {
+            fds(pid)
+                .into_iter()
+                .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+                .filter_map(move |fd| {
+                    socket(pid, fd.proc_fd)
+                        .and_then(|sock| rank(&sock, proto, local, remote))
+                        .map(|score| (score, pid as u32))
+                })
+        }))?;
+        process_info(best, path(best as i32)?)
     }
 
     /// Every inet socket of every inspectable process, with its owner's PID.
@@ -497,6 +518,50 @@ mod tests {
             unsafe { base.cast::<InSockinfo>().write_unaligned(ini) };
         }
         info
+    }
+
+    #[test]
+    fn ambiguous_best_rank_never_guesses_an_owner() {
+        // Two processes reporting the exact same tuple are indistinguishable;
+        // attributing the flow to either would apply one app's rules to another.
+        assert_eq!(unique_best_pid([(0, 10), (0, 11)]), None);
+        assert_eq!(unique_best_pid([(0, 10), (0, 10)]), Some(10));
+        // A lower score from one process outranks another's weaker match.
+        assert_eq!(unique_best_pid([(3, 10), (0, 11), (3, 12)]), Some(11));
+        assert_eq!(unique_best_pid([(1, 10), (1, 10), (0, 11), (0, 12)]), None);
+        assert_eq!(unique_best_pid([]), None);
+    }
+
+    #[test]
+    fn crossed_address_families_never_match_a_udp_socket() {
+        // A TUN flow's two endpoints must be the same family. Without this
+        // check a v6 local + v4 remote pair would bind to a wildcard v6 port
+        // and falsely identify the owner.
+        let v6: SocketAddr = "[2001:db8::2]:5000".parse().unwrap();
+        let v4: SocketAddr = "198.18.0.1:53".parse().unwrap();
+        let any_v6: SocketAddr = "[::]:0".parse().unwrap();
+        let wild = decode(&record(
+            SOCKINFO_IN,
+            17,
+            true,
+            "[::]:5000".parse().unwrap(),
+            any_v6,
+        ))
+        .unwrap();
+        // A native v6 socket must not answer a v4 flow. (A v4-mapped v6
+        // socket is canonicalized to v4 and is covered by the mapped test.)
+        assert_eq!(rank(&wild, SockProto::Udp, v6, v4), None);
+        assert_eq!(rank(&wild, SockProto::Udp, v4, v6), None);
+        // Same-family wildcard still ranks as a fallback.
+        assert_eq!(
+            rank(
+                &wild,
+                SockProto::Udp,
+                v6,
+                "[2001:db8::1]:53".parse().unwrap()
+            ),
+            Some(3)
+        );
     }
 
     #[test]

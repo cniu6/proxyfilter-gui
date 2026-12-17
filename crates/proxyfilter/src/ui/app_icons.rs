@@ -1,6 +1,7 @@
 //! Native executable icon extraction and bounded in-memory GPU image cache.
-//! Extracts crisp Windows `.exe` icons via Shell/User32/GDI32 into BGRA `RenderImage`s
-//! with zero GDI leaks and a small bounded cache (~256 entries, <1 MB RAM).
+//! Extracts crisp executable icons into BGRA `RenderImage`s on Windows (Shell/GDI),
+//! Linux (XDG `.desktop` + icon theme PNGs) and macOS (`NSWorkspace`), with a
+//! small bounded cache (~256 entries, <1 MB RAM).
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{theme::ActiveTheme, Icon, Sizable};
 use gpui_kit::*;
@@ -152,7 +153,26 @@ fn lookup_executable_on_path(bare_name: &str) -> Option<String> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn lookup_executable_on_path(bare_name: &str) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if bare_name.is_empty() || bare_name.contains(['\\', '/', '*', '?', ':']) {
+        return None;
+    }
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let full = dir.join(bare_name);
+        if let Ok(meta) = std::fs::metadata(&full) {
+            if meta.is_file() && (meta.permissions().mode() & 0o111 != 0) {
+                return full.to_str().map(str::to_owned);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(any(windows, unix)))]
 fn lookup_executable_on_path(_bare_name: &str) -> Option<String> {
     None
 }
@@ -342,7 +362,274 @@ fn extract_exe_icon(path: &str) -> Option<Arc<RenderImage>> {
     }
 }
 
-#[cfg(not(windows))]
+/// Decode a bounded PNG icon into GPUI's BGRA `RenderImage` format.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn decode_png_icon(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    use image::{imageops::FilterType, Frame, ImageFormat, RgbaImage};
+
+    const MAX_PNG_BYTES: usize = 2 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_PNG_BYTES {
+        return None;
+    }
+    let decoded = image::load_from_memory_with_format(bytes, ImageFormat::Png).ok()?;
+    let (w, h) = (decoded.width(), decoded.height());
+    if w == 0 || h == 0 || w > 1024 || h > 1024 {
+        return None;
+    }
+    let rgba = if w > 48 || h > 48 {
+        decoded
+            .resize_exact(32, 32, FilterType::Triangle)
+            .into_rgba8()
+    } else {
+        decoded.into_rgba8()
+    };
+    let (rw, rh) = rgba.dimensions();
+    let mut pixels = rgba.into_raw();
+    // GPUI uploads RenderImage frame bytes as BGRA; swap R/B and zero RGB on
+    // fully transparent pixels to avoid fringes under GPU filtering.
+    for px_color in pixels.as_chunks_mut::<4>().0 {
+        if px_color[3] == 0 {
+            px_color[0] = 0;
+            px_color[1] = 0;
+            px_color[2] = 0;
+        } else {
+            px_color.swap(0, 2);
+        }
+    }
+    let buffer = RgbaImage::from_raw(rw, rh, pixels)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+}
+
+/// Extract the enclosing `.app` bundle path on macOS when given a binary inside
+/// `Foo.app/Contents/MacOS/Foo`, so `NSWorkspace` returns the bundle's real icon.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn macos_icon_target(path: &str) -> &str {
+    let lower = path.to_ascii_lowercase();
+    if let Some(idx) = lower.find(".app/") {
+        return &path[..idx + 4];
+    }
+    path
+}
+
+/// Parse `[Desktop Entry]` `Exec=` basename and `Icon=` value from a Linux `.desktop` file.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_desktop_entry(text: &str) -> Option<(String, String)> {
+    let mut in_entry = false;
+    let mut exec_bin: Option<String> = None;
+    let mut icon: Option<String> = None;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_entry {
+            continue;
+        }
+        if let Some(val) = line.strip_prefix("Exec=") {
+            exec_bin = parse_desktop_exec_basename(val);
+        } else if let Some(val) = line.strip_prefix("Icon=") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                icon = Some(trimmed.to_owned());
+            }
+        }
+    }
+    Some((exec_bin?, icon?))
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_desktop_exec_basename(exec: &str) -> Option<String> {
+    let mut rest = exec.trim();
+    loop {
+        if rest.is_empty() {
+            return None;
+        }
+        let token = if let Some(after_quote) = rest.strip_prefix('"') {
+            let end = after_quote.find('"')?;
+            let tok = &after_quote[..end];
+            rest = after_quote[end + 1..].trim_start();
+            tok
+        } else {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let tok = &rest[..end];
+            rest = rest[end..].trim_start();
+            tok
+        };
+        let base = extract_basename(token);
+        if base.eq_ignore_ascii_case("env") || token.contains('=') {
+            continue;
+        }
+        let key = normalize_key(base);
+        return (!key.is_empty()).then_some(key);
+    }
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn linux_icon_candidates(
+    icon_name: &str,
+    data_dirs: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    let trimmed = icon_name.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let as_path = PathBuf::from(trimmed);
+    if as_path.is_absolute() {
+        if trimmed.to_ascii_lowercase().ends_with(".png") {
+            return vec![as_path];
+        }
+        return Vec::new();
+    }
+    let stem = trimmed
+        .strip_suffix(".png")
+        .or_else(|| trimmed.strip_suffix(".PNG"))
+        .unwrap_or(trimmed);
+    if stem.contains(['/', '\\']) || stem.contains("..") {
+        return Vec::new();
+    }
+    let filename = format!("{stem}.png");
+    let mut out = Vec::new();
+    for dir in data_dirs {
+        for size in ["48x48", "32x32", "64x64", "128x128"] {
+            out.push(
+                dir.join("icons/hicolor")
+                    .join(size)
+                    .join("apps")
+                    .join(&filename),
+            );
+        }
+        out.push(dir.join("pixmaps").join(&filename));
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn linux_data_dirs() -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    let mut dirs = Vec::new();
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        if xdg.is_absolute() {
+            dirs.push(xdg);
+        }
+    } else if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join(".local/share"));
+    }
+    if let Some(raw) = std::env::var_os("XDG_DATA_DIRS") {
+        for dir in std::env::split_paths(&raw) {
+            if dir.is_absolute() && !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    for fallback in ["/usr/local/share", "/usr/share"] {
+        let p = PathBuf::from(fallback);
+        if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    }
+    dirs
+}
+
+#[cfg(target_os = "linux")]
+fn linux_desktop_icon_index() -> &'static HashMap<String, String> {
+    static INDEX: OnceLock<HashMap<String, String>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        const MAX_FILES: usize = 1024;
+        const MAX_DESKTOP_BYTES: u64 = 64 * 1024;
+        let mut map = HashMap::new();
+        let mut scanned = 0usize;
+        for dir in linux_data_dirs() {
+            let Ok(entries) = std::fs::read_dir(dir.join("applications")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if scanned >= MAX_FILES {
+                    return map;
+                }
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                    continue;
+                }
+                scanned += 1;
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() || meta.len() > MAX_DESKTOP_BYTES {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                if let Some((bin, icon)) = parse_desktop_entry(&text) {
+                    map.entry(bin).or_insert(icon);
+                }
+            }
+        }
+        map
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn extract_exe_icon(path: &str) -> Option<Arc<RenderImage>> {
+    let base = normalize_key(extract_basename(path));
+    if base.is_empty() {
+        return None;
+    }
+    let data_dirs = linux_data_dirs();
+    let icon_name = linux_desktop_icon_index()
+        .get(&base)
+        .map(String::as_str)
+        .unwrap_or(base.as_str());
+    for candidate in linux_icon_candidates(icon_name, &data_dirs) {
+        if let Ok(meta) = std::fs::metadata(&candidate) {
+            if meta.is_file() && meta.len() <= 2 * 1024 * 1024 {
+                if let Ok(bytes) = std::fs::read(&candidate) {
+                    if let Some(img) = decode_png_icon(&bytes) {
+                        return Some(img);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn extract_exe_icon(path: &str) -> Option<Arc<RenderImage>> {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{
+        NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSWorkspace,
+    };
+    use objc2_foundation::{NSDictionary, NSSize, NSString};
+
+    let target = macos_icon_target(path);
+    if !std::path::Path::new(target).exists() {
+        return None;
+    }
+    let workspace = NSWorkspace::sharedWorkspace();
+    let image = workspace.iconForFile(&NSString::from_str(target));
+    image.setSize(NSSize {
+        width: 32.0,
+        height: 32.0,
+    });
+    let tiff = image.TIFFRepresentation()?;
+    let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+    let props: objc2::rc::Retained<NSDictionary<NSBitmapImageRepPropertyKey, AnyObject>> =
+        NSDictionary::new();
+    // SAFETY: `NSBitmapImageFileType::PNG` requires no property entries.
+    let png =
+        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) }?;
+    decode_png_icon(&png.to_vec())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn extract_exe_icon(_path: &str) -> Option<Arc<RenderImage>> {
     None
 }
@@ -361,6 +648,41 @@ mod tests {
             guard.name_to_path.get("testapp.exe").map(String::as_str),
             Some(r"C:\NonExistent\TestApp.exe")
         );
+    }
+
+    #[test]
+    fn desktop_entry_and_macos_bundle_helpers_resolve_cleanly() {
+        let entry = "[Desktop Entry]\nName=Firefox\nExec=env MOZ_ENABLE_WAYLAND=1 /usr/lib/firefox/firefox %u\nIcon=firefox\n[Desktop Action new]\nExec=other\nIcon=wrong\n";
+        assert_eq!(
+            super::parse_desktop_entry(entry),
+            Some(("firefox".to_owned(), "firefox".to_owned()))
+        );
+        let quoted =
+            "[Desktop Entry]\nExec=\"/opt/My App/my-app\" --flag\nIcon=/opt/My App/icon.png\n";
+        assert_eq!(
+            super::parse_desktop_entry(quoted),
+            Some(("my-app".to_owned(), "/opt/My App/icon.png".to_owned()))
+        );
+        let dirs = [std::path::PathBuf::from("/usr/share")];
+        let candidates = super::linux_icon_candidates("firefox", &dirs);
+        assert!(candidates
+            .iter()
+            .any(|p| p.ends_with("icons/hicolor/48x48/apps/firefox.png")));
+        assert!(super::linux_icon_candidates("../escape", &dirs).is_empty());
+        assert_eq!(
+            super::macos_icon_target(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            ),
+            "/Applications/Google Chrome.app"
+        );
+        assert_eq!(
+            super::macos_icon_target("/usr/local/bin/curl"),
+            "/usr/local/bin/curl"
+        );
+        // Embedded app PNG decodes into a valid BGRA GPU image.
+        let logo = include_bytes!("../../resources/icons/logo-128.png");
+        assert!(super::decode_png_icon(logo).is_some());
+        assert!(super::decode_png_icon(&[]).is_none());
     }
 
     #[cfg(windows)]

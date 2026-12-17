@@ -53,5 +53,7 @@
   "discard_title": "放棄未儲存的設定修改？",
   "discard_warning": "關閉後將遺失 TOML 編輯器中尚未儲存或套用的內容。",
   "delete_title": "刪除此設定檔案？",
-  "confirm_delete_named": "確認刪除設定檔案「{name}」？刪除後無法恢復。"
+  "confirm_delete_named": "確認刪除設定檔案「{name}」？刪除後無法恢復。",
+  "file_dialog_unavailable": "無法開啟系統檔案對話方塊，已保留草稿。可改用複製或貼上。",
+  "file_dialog_stale": "選擇檔案期間已修改內容，已保留目前草稿。請重新選擇要匯入的檔案。"
 }

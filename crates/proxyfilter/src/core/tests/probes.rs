@@ -166,6 +166,15 @@ fn batch_probe_queues_every_unique_node_past_the_eight_slot_limit() {
     // A completed job is eligible for a fresh check.
     let ids: Vec<String> = (0..12).map(|i| format!("n{i}")).collect();
     wait_for_probes(&core);
+    // A finished row means both the server address and the rule snapshot
+    // are published. The session must already accept the next batch.
+    for (id, listener) in ids.iter().zip(&held) {
+        assert_eq!(
+            core.node_server_ip(id),
+            Some(listener.local_addr().unwrap().ip())
+        );
+        assert!(core.rule_engine.lookup_proxy(id).unwrap().healthy);
+    }
     assert_eq!(core.probe_all_nodes(&ids).unwrap(), 12);
 
     wait_for_probes(&core);

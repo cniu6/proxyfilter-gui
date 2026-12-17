@@ -3,7 +3,9 @@
 #[cfg(windows)]
 use super::views::settings::ServiceOp;
 use super::{appearance, prefs::BackdropChoice, Confirm, NavTab, ProxyFilterApp};
-use crate::elevation::{self, ElevationModal, ElevationPhase, ElevationTarget, UacLaunchOutcome};
+use crate::elevation::{self, ElevationModal, ElevationTarget};
+#[cfg(windows)]
+use crate::elevation::{ElevationPhase, UacLaunchOutcome};
 use crate::i18n::{engines as eng_tr, settings as settings_tr, shell as shell_tr};
 #[cfg(windows)]
 use crate::problem::Problem;
@@ -340,6 +342,7 @@ impl ProxyFilterApp {
 
     /// Run Windows UAC (`runas`) -> wait for elevated child to verify its OS admin token ->
     /// close standard-user window cleanly so the verified elevated window auto-activates `target`.
+    #[cfg(windows)]
     pub(in crate::ui) fn start_elevation_flow(
         &mut self,
         window: &mut Window,
@@ -477,6 +480,15 @@ impl ProxyFilterApp {
             }
         })
         .detach();
+    }
+
+    /// UAC elevation is Windows-only; the dialog is unreachable on other platforms.
+    #[cfg(not(windows))]
+    pub(in crate::ui) fn start_elevation_flow(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
     }
 
     /// Download and SHA-256-verify official Wintun + WinDivert into `<data_dir>/drivers/<arch>/`.

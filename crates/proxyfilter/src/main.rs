@@ -23,6 +23,9 @@ use crate::problem::Problem;
 use anyhow::Result;
 use std::process::ExitCode;
 
+/// Human-readable version shared by the GUI, CLI, diagnostics and update requests.
+pub(crate) const VERSION: &str = env!("PF_DISPLAY_VERSION");
+
 #[cfg(windows)]
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -43,10 +46,9 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
-    if args
-        .iter()
-        .any(|arg| arg == "--headless" || arg == "--help" || arg == "-h")
-    {
+    if args.iter().any(|arg| {
+        arg == "--headless" || arg == "--help" || arg == "-h" || arg == "--version" || arg == "-V"
+    }) {
         // GUI releases normally have no console. Piped and detached invocations can
         // legitimately lack one, so this is not a prerequisite to starting headless.
         let _ = proxyfilter_engine::platform::attach_parent_console();
@@ -54,9 +56,16 @@ fn run() -> Result<()> {
     // Read only an explicitly named data directory before parsing, so help and
     // malformed arguments never open or lock the user's real profile.
     i18n::activate(cli::explicit_language(&args).unwrap_or(proxyfilter_core::Language::System));
-    let Some(options) = cli::Options::parse(args)? else {
-        println!("{}", i18n::cli::help());
-        return Ok(());
+    let options = match cli::Options::parse(args)? {
+        cli::Invocation::Version => {
+            println!("ProxyFilterGUI {VERSION}");
+            return Ok(());
+        }
+        cli::Invocation::Help => {
+            println!("{}", i18n::cli::help());
+            return Ok(());
+        }
+        cli::Invocation::Run(options) => options,
     };
     if options.service {
         return crate::service::run_dispatcher(options.data_dir);

@@ -55,7 +55,7 @@
   "tray_hide": "隱藏到系統匣",
   "tray_exit": "退出 ProxyFilterGUI",
   "statusbar_conns": "{count} 使用中",
-  "statusbar_mem": "記憶體 {size}",
+  "statusbar_mem": "常駐記憶體 {size}",
   "statusbar_eval": "比對 {time}",
   "statusbar_refresh": "每秒更新",
   "engine_tip": "查看引擎設定",

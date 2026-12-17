@@ -6,12 +6,12 @@ const AGENT_GUIDE: &str = "agent-readme.md";
 /// Zero-argument help used by `--help` and `-h`. The guide pointer is rendered
 /// from a catalog argument so the Latin file name stays out of translations.
 pub(crate) fn help() -> String {
-    help_text(AGENT_GUIDE)
+    help_text(AGENT_GUIDE, crate::VERSION)
 }
 
 crate::i18n::catalog! {
     namespace = "cli";
-    help_text(guide);
+    help_text(guide, version);
     duplicate_dir;
     missing_dir;
     duplicate_duration;

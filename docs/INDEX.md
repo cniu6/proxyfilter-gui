@@ -2,6 +2,7 @@
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
+| 0.01 的修复、实测和待验证项 | [本轮验收](TESTING.md#版本-001-本地验收) · [Linux 实窗](R12_WINDOW_ACCEPTANCE.md#版本-001-实窗) |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
 | 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
 | 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |

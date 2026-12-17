@@ -37,16 +37,36 @@ use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
 use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
 pub(in crate::ui) use state::Review;
 
-fn readiness_badge(level: &ReadinessLevel, cx: &App) -> Div {
+pub(in crate::ui) use commands::quick_action;
+
+pub(in crate::ui) fn offered_here(mode: EngineMode) -> bool {
+    platform::offered(mode, platform::HostOs::current())
+}
+
+fn readiness_badge(readiness: &proxyfilter_engine::EngineReadiness, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let (label, color) = match level {
-        ReadinessLevel::Ready => (tr::ready_ready(), theme.success),
-        ReadinessLevel::NeedsElevation => (tr::ready_admin(), theme.warning),
-        ReadinessLevel::MissingDriver => (tr::ready_driver(), theme.warning),
-        ReadinessLevel::BlockedByPolicy => (tr::ready_policy(), theme.danger),
-        ReadinessLevel::UnsupportedOs => (tr::ready_unsupported(), theme.muted_foreground),
+    let (label, color) = match readiness.level {
+        ReadinessLevel::Ready => (tr::ready_ready().to_owned(), theme.success),
+        ReadinessLevel::NeedsElevation => (tr::ready_admin().to_owned(), theme.warning),
+        ReadinessLevel::MissingDriver => (tr::ready_driver().to_owned(), theme.warning),
+        ReadinessLevel::MissingComponent => (
+            readiness
+                .search_hint
+                .as_deref()
+                .map(tr::host_driver_missing)
+                .unwrap_or_else(|| tr::unavailable().to_owned()),
+            theme.warning,
+        ),
+        ReadinessLevel::BlockedByPolicy => (tr::ready_policy().to_owned(), theme.danger),
+        ReadinessLevel::UnsupportedOs => {
+            (tr::ready_unsupported().to_owned(), theme.muted_foreground)
+        }
     };
+    let description = format!("{} · {label}", descriptor::title(readiness.mode));
     semantic_badge(label, color, cx)
+        .id(("engine-readiness", readiness.mode as usize))
+        .role(Role::Status)
+        .aria_label(description)
 }
 
 fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
@@ -378,7 +398,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                             })
                             .child(port_badge)
                             .child(stage_tag(desc.stage, cx))
-                            .child(readiness_badge(&readiness.level, cx)),
+                            .child(readiness_badge(&readiness, cx)),
                     )
                     .child(hint(descriptor::description(desc), cx))
                     .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground)),

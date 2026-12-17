@@ -54,6 +54,7 @@ impl WfpFirewallEngine {
         }
     }
 
+    #[cfg(windows)]
     fn self_exe_path() -> Option<String> {
         std::env::current_exe()
             .ok()

@@ -2,6 +2,43 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 版本 0.01 本地验收
+
+2026-12-17，基于 `d0b5c1d` 的本地工作区。产品版本 **0.01**，三项 Cargo 工作区版本 **0.0.1**，Windows 数字资源 **0.0.1.0**。桌面和无窗口测试集有重叠，分别列出。所有测试使用合成数据、独立目录或回环通信。仅在 Cargo 构建目录编译，未调用分发打包、签名、上传或远程工作流。
+
+| 环境 | 测试和检查 |
+| --- | --- |
+| Windows 11 Pro 10.0.26300 x64，Rust / Cargo 1.99.0 MSVC | 默认桌面 714 项，无窗口 376 项，引擎全特性 192 项，内嵌驱动引擎库 160 项，均通过。工作区全目标 `cargo check --all-targets` 与默认、无窗口严格 Clippy 通过；引擎默认特性和全特性检查通过。没有加载驱动 |
+| Linux x64，WSL2 Kali，内核 6.18.58.1，Rust / Cargo 1.97.1 | 桌面 761 项，无窗口 420 项，引擎全特性 236 项通过。各套均另有 2 项需要特权的 `redirect_netns` 测试保持忽略。默认与无窗口严格 Clippy 和引擎默认、全特性检查通过 |
+| 交叉目标，Windows 上的 Rust 1.99.0 | `aarch64-apple-darwin`、`x86_64-apple-darwin`、`aarch64-unknown-linux-gnu`、`x86_64-unknown-linux-musl` 四个目标均通过 `cargo check` 及 `cargo clippy` 的 `--locked --offline --workspace --all-targets --no-default-features` 检查，Clippy 另加 `-- -D warnings`。没有链接这些目标的桌面程序 |
+| 版本及模板 | `cargo fmt --all -- --check`、`git diff --check`、`actionlint`、[元数据检查](../scripts/check-build-metadata.py)、Windows `-CheckOnly`、四个 Unix 目标 `--check`、[扩展离线检查](../scripts/check-macos-ne.sh)通过。核对原有分发目录 26 个文件，文件集合、SHA-256 和修改时间均未变化 |
+| 应用操作 | Windows UI Automation 核对九个入口及端口反查。Linux Xvfb 逐页点击，复核多选、取消、启停和窄窗。详见[本轮窗口记录](R12_WINDOW_ACCEPTANCE.md#版本-001-实窗) |
+
+### 两个平台的优化构建
+
+Windows 调用 `cargo build --locked --offline --release -p proxyfilter --bin proxyfilter`，未嵌入驱动。Windows 数值资源为 `0.0.1.0`，产品和文件版本字符串均为 `0.01`。实测四语帮助、`-V`、`--version` 与未知参数 `PF1105`，16 次调用均未改写独立目录里的语言偏好。
+
+Linux 采用 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8`，宿主机通过临时链接名和 pkg-config 文件复用图形运行库。原先在 Kali 上链接的桌面二进制依赖 glibc 2.43，使用 Debian 12 的加载器可复现缺少 `GLIBC_2.39` / `GLIBC_2.43`。用已校验的 Debian 12 同架构开发文件和运行库组成独立的 `PF_LINUX_SYSROOT`，设置 `PF_MAX_GLIBC=2.35`，执行 `bash scripts/check-unix-desktop.sh --release`。最终 ELF 要求为 2.35，调低上限到 2.34 时会拒绝。宿主和 Debian 12 glibc 2.36 加载器均能运行同一程序。仅切换了运行库，未在 Debian 12 图形会话中运行。
+
+| 本地可执行程序 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 18,240,512 | `74beff0b6ef01108c0a2b10110d642fd766de438dfeac16ef434b237aabfe200` |
+| Linux x64 | 37,714,280 | `c199e54db29d1307406a863a7c9e81340635a2cad91a51ca3755dd299cb9582b` |
+
+两端的[双栈回环自检](../scripts/check-proxy-ports.py)核对 IPv4 入口按规则返回 403，IPv6 入口 CONNECT 返回 200 且双向各传输 1024 字节，SOCKS5 IPv6 UDP 双向各 32 字节，重复占用独立端口返回 `PF3089`。均未改写测试配置。`desktop-file-validate` 检出双主分类可能导致重复菜单入口，现保留 `Network` 一项并已复测。
+
+**只读构建输入复测** 对 Linux、macOS 的 x64 / ARM64 分别提供合成的可执行文件、目标文件与动态库头。仅可执行文件头通过类型检查。用 `llvm-lipo-21` 复现 `-verify_arch` 参数顺序错误，将输入文件放到 `-verify_arch` 前面，两个 Mach-O 架构均通过。检查没有运行这些合成文件，也没有调用安装包生成器。
+
+### 本轮问题与复测方式
+
+- **规则与状态**。规则工具栏改用后台命令，切换系统级引擎和停止操作复用确认。总览与连接页能识别独立端口。Linux 与 macOS 提示具体缺少的系统组件。用规则页启动 Mixed，确认停止前后分别通过真实套接字复核。
+- **系统代理**。内存模拟覆盖多次换端口、部分失败、恢复重试、第三方接管、macOS 服务重排和无效输出、GNOME 只读后端及空列表、KDE 键缺失和恢复。使用 `cargo test --locked -p proxyfilter-engine --lib system_proxy` 复验。
+- **无线网络与归属**。测试 Linux 同名配置、带空格 SSID、扫描缓存和输出超限，覆盖 CoreWLAN 数据长度与错误映射。修复跨地址族归属误判，macOS 多个进程并列匹配时返回未知。
+- **Linux 网络配置**。8 项 nftables 纯模拟测试覆盖占用拒绝、IPv4 单栈、逐步失败、逆序撤销及清理失败。Unix 平台命令另测双向大管道、超时与输出限制。Linux TUN 和 macOS utun 都会拒绝短写。
+- **macOS 扩展**。修正权限键、控制命令时限、后台探测和断开恢复。Rust 回环桥实测 TCP、UDP、拒绝错误令牌、策略热更新和越界报文。Swift 同一组协议样本由 Mac 上的 `--check` 运行。本地只能检查元数据、常量和 Rust 路径。
+
+**未覆盖** 当前没有 Apple SDK，未在 Mac 编译或运行 GPUI、Swift 测试、签名公证、扩展加载、CoreWLAN、utun 及 pf。Linux ARM64、原生 Wayland、真实系统代理写入、Wi-Fi 切换、外部节点、管理员驱动接管及真实多物理网卡未验收。没有执行安装、卸载和真实更新，也未运行远程 Actions。下文旧编号和制品校验值是历史记录。
+
 ## 独立端口、网络工具和 IPv6（2026-12-17）
 
 基于 `097007d`，功能提交 `55a3534`。各测试集有重叠，分别统计。
@@ -237,7 +274,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 | 模式 | 检查 | 下载内容 |
 | --- | --- | --- |
-| `test`（默认） | Ubuntu、macOS、Windows 的无窗口测试和引擎特性检查。Windows 桌面格式、Clippy、工作区测试 | 不打包，无制品 |
+| `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证 | 不打包，无制品 |
 | `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，含内嵌驱动的便携 EXE、便携 ZIP、安装向导、Agent 指南和许可。ZIP 解压后指南与 `proxyfilter.exe` 同目录，发布命名见[更新说明](UPDATES_AND_ACCESSIBILITY.md) |
 
 仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
@@ -262,6 +299,8 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | `PR Headless (macos-latest)` | macOS | 同上 |
 | `PR Headless (windows-latest)` | Windows | 同上 |
 | `PR Windows desktop` | Windows | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` |
+
+此外，`PR desktop (ubuntu-22.04)` 和 `PR desktop (macos-15)` 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)检查 Unix 原生桌面构建、版本与双栈回环。两项属于工作流新增检查，仓库现有四项必需检查名称与远端保护规则保持不变。
 
 维护提示：
 

@@ -201,6 +201,7 @@ struct SavedProfile {
 /// One in-range network from `device wifi list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct VisibleNetwork {
+    active: bool,
     ssid: String,
     signal: u32,
 }
@@ -226,22 +227,34 @@ fn saved_wifi_profiles(text: &str) -> Vec<SavedProfile> {
     out
 }
 
-/// Parse `IN-USE:SIGNAL:SSID` from `device wifi list`. The old code asked for
-/// a `CONNECTION` column that this subcommand does not support; SSIDs are the
-/// only safe join key with saved profiles.
+/// Spaces are significant in a wireless network identity. Never collapse a
+/// malformed or overlong name onto a different saved profile.
+fn ssid_field(raw: &str) -> Option<String> {
+    let name = unescape(raw);
+    (!name.is_empty()
+        && name != NONE
+        && name.len() <= 32
+        && !name.contains(char::is_control)
+        && !name.contains(char::REPLACEMENT_CHARACTER))
+    .then_some(name)
+}
+
+/// The first two columns are an active marker and signal percentage. All
+/// escaped punctuation, including colons, belongs to the last SSID field.
 fn visible_networks(text: &str) -> Vec<VisibleNetwork> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let cols = split_terse_n(line, 3);
-        if cols.len() < 3 || cols[2].is_empty() || cols[2] == NONE {
-            continue;
-        }
-        out.push(VisibleNetwork {
-            ssid: cols[2].clone(),
-            signal: cols[1].trim().parse::<u32>().unwrap_or(0),
-        });
-    }
-    out
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, ':');
+            let active = fields.next()? == "*";
+            let signal = fields.next()?.trim().parse().unwrap_or(0);
+            let ssid = ssid_field(fields.next()?)?;
+            Some(VisibleNetwork {
+                active,
+                ssid,
+                signal,
+            })
+        })
+        .collect()
 }
 
 struct ProfileSettings {
@@ -265,14 +278,13 @@ fn parse_settings(text: &str) -> Option<ProfileSettings> {
             continue;
         };
         match key {
-            "802-11-wireless.ssid" => ssid = Some(field(value)),
+            "802-11-wireless.ssid" => ssid = ssid_field(value),
             "connection.interface-name" => interface = Some(field(value)),
             _ => {}
         }
     }
-    let ssid = ssid.filter(|v| !v.is_empty() && v != NONE)?;
     Some(ProfileSettings {
-        ssid,
+        ssid: ssid?,
         interface: interface?,
     })
 }
@@ -324,7 +336,11 @@ fn adapter_from_outputs(
         let Some(ssid) = profile_ssid(&profile.uuid) else {
             continue;
         };
-        if let Some(network) = visible.iter().find(|n| n.ssid == ssid) {
+        if let Some(network) = visible
+            .iter()
+            .filter(|n| n.ssid == ssid)
+            .max_by_key(|n| n.signal)
+        {
             networks.push(SavedNetwork {
                 id: profile.uuid.clone(),
                 ssid,
@@ -336,14 +352,25 @@ fn adapter_from_outputs(
             break;
         }
     }
-    // `device status` reports the active *profile name*, not an SSID. The
-    // real SSID comes from the same read-only profile query used above.
+    // Profile names can be duplicated. Prefer the actual active access point
+    // and fall back to a profile only if its display name is unambiguous.
     let connected_ssid = if state == AdapterState::Connected {
-        cols.get(3)
-            .filter(|name| !name.is_empty() && *name != NONE)
-            .and_then(|name| saved.iter().find(|p| p.name == *name))
-            .and_then(|profile| profile_ssid(&profile.uuid))
-            .filter(|ssid| visible.iter().any(|n| &n.ssid == ssid))
+        visible
+            .iter()
+            .find(|row| row.active)
+            .map(|row| row.ssid.clone())
+            .or_else(|| {
+                let name = cols
+                    .get(3)
+                    .filter(|name| !name.is_empty() && *name != NONE)?;
+                let mut matches = saved.iter().filter(|profile| profile.name == *name);
+                let selected = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                profile_ssid(&selected.uuid)
+                    .filter(|ssid| visible.iter().any(|row| row.ssid == *ssid))
+            })
     } else {
         None
     };
@@ -526,8 +553,9 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         ]),
         deadline,
     );
-    let Ok(result) = scan else {
-        return ActionOutcome::Failed(UnavailableReason::InvalidOutput);
+    let result = match scan {
+        Ok(result) => result,
+        Err(reason) => return ActionOutcome::Failed(reason),
     };
     if !result.success {
         return ActionOutcome::Failed(UnavailableReason::InvalidOutput);
@@ -545,8 +573,9 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         ]),
         deadline,
     );
-    let Ok(profile_result) = profile else {
-        return ActionOutcome::Failed(UnavailableReason::InvalidOutput);
+    let profile_result = match profile {
+        Ok(result) => result,
+        Err(reason) => return ActionOutcome::Failed(reason),
     };
     if !profile_result.success {
         return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
@@ -700,6 +729,25 @@ mod tests {
         assert!(net.visible);
         // connected_ssid is the resolved SSID, not the profile name.
         assert_eq!(snap.adapters[0].connected_ssid.as_deref(), Some("Home:5G"));
+    }
+
+    #[test]
+    fn active_scan_row_beats_a_duplicate_profile_name_and_keeps_ssid_spaces() {
+        let profiles = format!("{UUID_A}:wifi:Same\n{UUID_B}:wifi:Same\n");
+        let saved = saved_wifi_profiles(&profiles);
+        let row = super::adapter_from_outputs(
+            &super::split_terse("wlan0:wifi:connected:Same"),
+            ":30:Home\n*:65: Home \n:90:Home\n",
+            &saved,
+            &|uuid| Some(if uuid == UUID_A { "Home" } else { " Home " }.to_owned()),
+        );
+        assert_eq!(row.connected_ssid.as_deref(), Some(" Home "));
+        assert_eq!(row.networks[0].signal, SignalQuality::new(90));
+        assert_eq!(row.networks[1].signal, SignalQuality::new(65));
+        let setting =
+            super::parse_settings("802-11-wireless.ssid: Home \nconnection.interface-name:\n")
+                .unwrap();
+        assert_eq!(setting.ssid, " Home ");
     }
 
     #[test]

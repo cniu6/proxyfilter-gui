@@ -56,21 +56,7 @@ impl Action {
     }
 
     pub(super) fn requires_confirmation(&self) -> bool {
-        matches!(
-            self,
-            Self::Stop
-                | Self::Rebind(_)
-                | Self::Switch(
-                    EngineMode::Tun
-                        | EngineMode::WfpFirewall
-                        | EngineMode::WinDivert
-                        | EngineMode::NftRedirect
-                        | EngineMode::EbpfRedirect
-                        | EngineMode::PfRedirect
-                        | EngineMode::NetworkExtension
-                        | EngineMode::WfpCalloutRedirect
-                )
-        )
+        self.warning().is_some()
     }
 
     pub(super) fn warning(&self) -> Option<String> {
@@ -79,6 +65,7 @@ impl Action {
             Self::Rebind(edit) => Some(tr::rebind_warning(edit.raw.trim())),
             Self::Switch(
                 EngineMode::Tun
+                | EngineMode::DirectNic
                 | EngineMode::WfpFirewall
                 | EngineMode::WinDivert
                 | EngineMode::NftRedirect
@@ -173,6 +160,27 @@ mod tests {
             },
             None
         ));
+    }
+
+    #[test]
+    fn every_system_engine_switch_has_a_review_and_a_warning() {
+        for mode in [
+            EngineMode::DirectNic,
+            EngineMode::Tun,
+            EngineMode::NftRedirect,
+            EngineMode::EbpfRedirect,
+            EngineMode::PfRedirect,
+            EngineMode::NetworkExtension,
+            EngineMode::WinDivert,
+            EngineMode::WfpFirewall,
+            EngineMode::WfpCalloutRedirect,
+        ] {
+            let action = Action::Switch(mode);
+            assert!(
+                action.requires_confirmation() && action.warning().is_some(),
+                "{mode:?}"
+            );
+        }
     }
 
     #[test]

@@ -71,10 +71,18 @@ pub(super) fn recommended(mode: EngineMode) -> bool {
     mode == DEFAULT_ENGINE
 }
 
+fn tun_usage(os: HostOs) -> &'static str {
+    match os {
+        HostOs::Linux => tr::tun_linux_use(),
+        HostOs::MacOs => tr::tun_macos_use(),
+        _ => tr::tun_use(),
+    }
+}
+
 /// When to pick a mode and what it needs, under the list's how-it-works text.
 pub(super) fn usage(mode: EngineMode) -> &'static str {
     match mode {
-        EngineMode::Tun => tr::tun_use(),
+        EngineMode::Tun => tun_usage(HostOs::current()),
         EngineMode::WinDivert => tr::divert_use(),
         EngineMode::WfpFirewall => tr::firewall_use(),
         EngineMode::WfpCalloutRedirect => tr::callout_use(),
@@ -146,6 +154,20 @@ mod tests {
             assert!(!opens_port(mode));
         }
         assert!(opens_port(MixedInbound));
+    }
+
+    #[test]
+    fn tun_prerequisites_match_the_desktop() {
+        for locale in [Locale::En, Locale::Zh] {
+            with_locale(locale, || {
+                let linux = tun_usage(HostOs::Linux);
+                assert!(linux.contains("/dev/net/tun") && linux.contains("iproute2"));
+                assert!(!linux.contains("wintun.dll"));
+                let mac = tun_usage(HostOs::MacOs);
+                assert!(mac.contains("utun") && !mac.contains("wintun.dll"));
+                assert!(tun_usage(HostOs::Windows).contains("wintun.dll"));
+            });
+        }
     }
 
     #[test]

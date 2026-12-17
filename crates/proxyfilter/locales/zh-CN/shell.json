@@ -55,7 +55,7 @@
   "tray_hide": "隐藏到系统托盘",
   "tray_exit": "退出 ProxyFilterGUI",
   "statusbar_conns": "{count} 活跃",
-  "statusbar_mem": "驻留 {size}",
+  "statusbar_mem": "驻留内存 {size}",
   "statusbar_eval": "匹配 {time}",
   "statusbar_refresh": "1秒刷新",
   "engine_tip": "查看引擎设置",
