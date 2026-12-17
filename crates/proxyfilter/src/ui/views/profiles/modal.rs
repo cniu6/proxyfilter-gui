@@ -9,7 +9,7 @@ use super::{
 use crate::i18n::{common, profiles as tr};
 use crate::problem::Problem;
 use crate::ui::components::hint;
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::ElementExt;
@@ -55,6 +55,8 @@ pub(in crate::ui) struct ProfileModalState {
     pub editor: Entity<EditorState>,
     pub dirty: bool,
     pub busy: bool,
+    /// Short-lived spin state for the profile-list refresh button.
+    pub refreshing: bool,
     pub check: TomlCheck,
     card_width: Rc<Cell<Pixels>>,
     _sub: Subscription,
@@ -107,6 +109,7 @@ impl ProfileModalState {
             editor,
             dirty: false,
             busy: false,
+            refreshing: false,
             check,
             card_width: Rc::new(Cell::new(px(236.))),
             _sub: sub,
@@ -350,17 +353,39 @@ fn render_left_pane(
                     cx.notify();
                 })),
         )
-        .child(
+        .child(refresh_button(
+            "modal-refresh-list-spin",
             Button::new("modal-refresh-list")
                 .ghost()
                 .icon(AssetIcon::RefreshCw)
                 .accessibility_label(tr::refresh())
-                .tooltip(tr::refresh())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    ops::refresh(this, cx);
-                    cx.notify();
-                })),
-        );
+                .tooltip(tr::refresh()),
+            cx.listener(|this, _, window, cx| {
+                if let Some(m) = &mut this.profile_modal {
+                    if m.refreshing {
+                        return;
+                    }
+                    m.refreshing = true;
+                }
+                ops::refresh(this, cx);
+                cx.spawn_in(window, async move |weak, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(450))
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if let Some(m) = &mut this.profile_modal {
+                            m.refreshing = false;
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+                cx.notify();
+            }),
+            AssetIcon::RefreshCw,
+            modal.refreshing,
+            cx,
+        ));
 
     let live_summary = {
         let cfg = app.core.config.read();
@@ -880,30 +905,34 @@ fn render_right_pane(
                                 cx.notify();
                             })),
                     )
-                    .child(
+                    .child(refresh_button(
+                        "modal-reload-toml-spin",
                         Button::new("modal-reload-toml")
                             .ghost()
                             .icon(AssetIcon::RefreshCw)
-                            .text_label(tr::reload_toml())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let target = this.profile_modal.as_ref().map(|m| m.target.clone());
-                                if let Some(t) = target {
-                                    let id_opt = match &t {
-                                        ModalTarget::LiveRouting => None,
-                                        ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
-                                    };
-                                    match this.core.read_profile_toml(id_opt) {
-                                        Ok(raw) => {
-                                            if let Some(m) = &mut this.profile_modal {
-                                                m.load_text(t, raw, window, cx);
-                                            }
+                            .text_label(tr::reload_toml()),
+                        cx.listener(|this, _, window, cx| {
+                            let target = this.profile_modal.as_ref().map(|m| m.target.clone());
+                            if let Some(t) = target {
+                                let id_opt = match &t {
+                                    ModalTarget::LiveRouting => None,
+                                    ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
+                                };
+                                match this.core.read_profile_toml(id_opt) {
+                                    Ok(raw) => {
+                                        if let Some(m) = &mut this.profile_modal {
+                                            m.load_text(t, raw, window, cx);
                                         }
-                                        Err(err) => this.problem(&err),
                                     }
+                                    Err(err) => this.problem(&err),
                                 }
-                                cx.notify();
-                            })),
-                    ),
+                            }
+                            cx.notify();
+                        }),
+                        AssetIcon::RefreshCw,
+                        modal.busy,
+                        cx,
+                    )),
             );
 
     let status_line = match &modal.check {

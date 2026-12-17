@@ -5,7 +5,7 @@ use crate::ui::{
     components::{card, hint, horizontal_rule, section_header},
     fields::Field,
     tokens::BODY,
-    widgets::control::ControlExt,
+    widgets::control::{refresh_button, ControlExt},
     ProxyFilterApp,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -104,6 +104,56 @@ fn line(id: &'static str, label: &str, value: impl Into<String>, cx: &App) -> St
         .child(div().flex_1().min_w(px(155.)).child(value))
 }
 
+fn compact_line(
+    id: &'static str,
+    label: &str,
+    value: impl Into<String>,
+    cx: &App,
+) -> Stateful<Div> {
+    let value = value.into();
+    h_flex()
+        .id(id)
+        .role(Role::Label)
+        .aria_value(format!("{label} · {value}"))
+        .items_start()
+        .gap_2()
+        .flex_wrap()
+        .text_size(BODY)
+        .child(
+            div()
+                .w(px(92.))
+                .text_color(cx.theme().muted_foreground)
+                .child(label.to_owned()),
+        )
+        .child(div().flex_1().min_w(px(140.)).child(value))
+}
+
+fn unknown_or(value: Option<String>) -> String {
+    value.unwrap_or_else(|| tr::result_unknown().into())
+}
+
+fn join_fields(fields: &[Option<String>]) -> String {
+    let joined = fields
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if joined.is_empty() {
+        tr::result_unknown().into()
+    } else {
+        joined
+    }
+}
+
+fn located(value: String) -> String {
+    tr::result_location(value)
+}
+
+fn operated(value: String) -> String {
+    tr::result_operator(value)
+}
+
 fn result(state: LookupState, cx: &App) -> Div {
     let mut body = v_flex()
         .gap_1()
@@ -111,34 +161,38 @@ fn result(state: LookupState, cx: &App) -> Div {
     match state {
         LookupState::Found(result) => {
             let a = result.attribution;
-            body = body.child(line("ip", tr::result_ip(), result.ip.to_string(), cx));
-            for (id, label, field) in [
-                ("country", tr::result_country(), a.country),
-                ("region", tr::result_region(), a.region),
-                ("city", tr::result_city(), a.city),
-                ("isp", tr::result_isp(), a.isp),
-                ("asn", tr::result_asn(), a.asn),
-            ] {
-                body = body.child(line(
-                    id,
-                    label,
-                    field.as_deref().unwrap_or_else(|| tr::result_unknown()),
-                    cx,
-                ));
-            }
-            body.child(line(
-                "provider",
+            let flag = a
+                .country_code
+                .map(|code| code.flag())
+                .unwrap_or_else(|| tr::result_unknown().into());
+            let ip = format!("{} {}", result.ip, flag);
+            let location = join_fields(&[a.country, a.region, a.city]);
+            let operator = join_fields(&[a.isp, a.asn]);
+            let info = format!(
+                "{} · {} · {} · {} · {} · {}",
+                tr::result_country(),
+                located(location),
+                tr::result_isp(),
+                operated(operator),
                 tr::result_source(),
-                tr::provider_tip(a.provider),
-                cx,
-            ))
+                tr::provider_tip(a.provider)
+            );
+            body = body
+                .child(compact_line("ip", tr::result_ip(), ip, cx))
+                .child(compact_line("attribution", tr::result_country(), info, cx));
+            body
         }
         LookupState::Local(ip) => body
-            .child(line("local-ip", tr::result_ip(), ip.to_string(), cx))
-            .child(line(
+            .child(compact_line(
+                "local-ip",
+                tr::result_ip(),
+                format!("{} {}", ip, unknown_or(None)),
+                cx,
+            ))
+            .child(compact_line(
                 "local-status",
-                tr::result_private(),
-                tr::result_private_detail(),
+                tr::result_country(),
+                format!("{} · {}", tr::result_private(), tr::result_private_detail()),
                 cx,
             )),
         LookupState::Failed(p) => body.child(line(
@@ -150,6 +204,43 @@ fn result(state: LookupState, cx: &App) -> Div {
         LookupState::Running => body.child(hint(tr::lookup_busy(), cx)),
         LookupState::Idle => body,
     }
+}
+
+fn own_card(
+    id: &'static str,
+    label: &'static str,
+    value: String,
+    detail: String,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let a11y = format!("{label} · {value} · {detail}");
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(a11y)
+        .relative()
+        .overflow_hidden()
+        .flex_1()
+        .min_w(px(240.))
+        .rounded(px(6.))
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .p_3()
+        .gap_2()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .bg(cx.theme().border),
+        )
+        .child(div().text_size(BODY).font_semibold().child(label))
+        .child(div().text_size(px(18.)).font_semibold().child(value))
+        .child(hint(detail, cx))
 }
 
 fn own(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
@@ -168,28 +259,39 @@ fn own(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             }
             cx.notify();
         }));
-    let mut body = card(cx).gap_2().child(section_header(
+    let body = card(cx).gap_2().child(section_header(
         tr::section_own(),
         tr::own_hint(),
         Some(button.into_any_element()),
         cx,
     ));
-    for (id, label, value, err) in [
-        ("public-v4", "IPv4", ips.v4, ips.failed_v4),
-        ("public-v6", "IPv6", ips.v6, ips.failed_v6),
-    ] {
-        let value = if ips.running {
-            tr::state_running().to_owned()
-        } else if let Some(ip) = value {
-            ip.to_string()
-        } else if let Some(p) = err {
-            tr::status_failed(p.text(), p.code())
-        } else {
-            tr::state_idle().into()
-        };
-        body = body.child(line(id, label, value, cx));
+    let (v4_value, v4_detail) = own_family(ips.v4, ips.failed_v4, ips.running);
+    let (v6_value, v6_detail) = own_family(ips.v6, ips.failed_v6, ips.running);
+    body.child(
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .child(own_card("public-v4", "IPv4", v4_value, v4_detail, cx))
+            .child(own_card("public-v6", "IPv6", v6_value, v6_detail, cx)),
+    )
+}
+
+fn own_family(
+    ip: Option<std::net::IpAddr>,
+    problem: Option<crate::problem::Problem>,
+    running: bool,
+) -> (String, String) {
+    if running {
+        return (tr::state_running().into(), String::new());
     }
-    body
+    match (ip, problem) {
+        (Some(ip), _) => (ip.to_string(), tr::state_checked().into()),
+        (None, Some(p)) => (
+            tr::result_unknown().into(),
+            tr::status_failed(p.text(), p.code()),
+        ),
+        (None, None) => (tr::result_unknown().into(), tr::state_idle().into()),
+    }
 }
 
 fn exit_text(ips: NodeIps) -> String {
@@ -210,21 +312,27 @@ fn exit_text(ips: NodeIps) -> String {
 fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let cfg = app.core.config.read();
     let busy = cfg.proxies.iter().any(|n| app.core.node_ips(&n.id).running);
-    let refresh = Button::new("ip-info-refresh-all")
-        .text_label(tr::refresh_exits())
-        .icon(AssetIcon::RefreshCw)
-        .disabled(busy || cfg.proxies.is_empty())
-        .on_click(cx.listener(|this, _, _, cx| {
+    let refresh = refresh_button(
+        "ip-info-refresh-all-spin",
+        Button::new("ip-info-refresh-all")
+            .text_label(tr::refresh_exits())
+            .icon(AssetIcon::RefreshCw)
+            .disabled(busy || cfg.proxies.is_empty()),
+        cx.listener(|this, _, _, cx| {
             match this.core.refresh_node_ips(&[]) {
                 Ok(count) => this.message(tr::batch_queued(count)),
                 Err(err) => this.problem(&err),
             }
             cx.notify();
-        }));
+        }),
+        AssetIcon::RefreshCw,
+        busy,
+        cx,
+    );
     let body = card(cx).gap_2().child(section_header(
         tr::section_nodes(),
         tr::nodes_hint(),
-        Some(refresh.into_any_element()),
+        Some(refresh),
         cx,
     ));
     if cfg.proxies.is_empty() {
@@ -275,20 +383,23 @@ fn nodes(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
                         .child(div().font_medium().child(label))
                         .child(hint(status, cx)),
                 )
-                .child(
+                .child(refresh_button(
+                    format!("ip-node-{id}-spin"),
                     Button::new(format!("ip-node-{id}"))
                         .icon(AssetIcon::RefreshCw)
                         .text_label(tr::refresh_one())
                         .disabled(ips.running)
-                        .accessibility_label(format!("{} · {}", tr::refresh_one(), node.name))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(err) = this.core.refresh_node_ips(std::slice::from_ref(&id))
-                            {
-                                this.problem(&err);
-                            }
-                            cx.notify();
-                        })),
-                ),
+                        .accessibility_label(format!("{} · {}", tr::refresh_one(), node.name)),
+                    cx.listener(move |this, _, _, cx| {
+                        if let Err(err) = this.core.refresh_node_ips(std::slice::from_ref(&id)) {
+                            this.problem(&err);
+                        }
+                        cx.notify();
+                    }),
+                    AssetIcon::RefreshCw,
+                    ips.running,
+                    cx,
+                )),
         );
     }
     body.child(list)

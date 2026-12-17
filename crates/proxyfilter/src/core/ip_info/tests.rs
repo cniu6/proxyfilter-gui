@@ -181,21 +181,23 @@ fn failed_exit_never_keeps_an_old_or_local_address() {
 
 #[test]
 fn geo_payloads_from_both_fixed_providers_normalize() {
-    let ipapi = r#"{"country_name":"Example","region":"Region","city":"Town","org":"AS1 Example","asn":"AS1"}"#;
+    let ipapi = r#"{"country_code":"JP","country_name":"Example","region":"Region","city":"Town","org":"AS1 Example","asn":"AS1"}"#;
     let payload: GeoPayload = serde_json::from_str(ipapi).unwrap();
     let attribution = payload.attribution("ipapi.co").unwrap();
     assert_eq!(attribution.country.as_deref(), Some("Example"));
+    assert_eq!(attribution.country_code.unwrap().flag(), "🇯🇵");
     assert_eq!(attribution.isp.as_deref(), Some("AS1 Example"));
     assert_eq!(attribution.asn.as_deref(), Some("AS1"));
     let ipwho = r#"{"success":false,"country":"Example"}"#;
     let payload: GeoPayload = serde_json::from_str(ipwho).unwrap();
     assert!(payload.attribution("ipwho.is").is_none());
-    let nested =
-        r#"{"success":true,"country":"Example","connection":{"isp":"Carrier","asn":"AS9"}}"#;
+    let nested = r#"{"success":true,"countryCode":"us","country":"Example","connection":{"isp":"Carrier","asn":"AS9"}}"#;
     let payload: GeoPayload = serde_json::from_str(nested).unwrap();
     let attribution = payload.attribution("ipwho.is").unwrap();
     assert_eq!(attribution.isp.as_deref(), Some("Carrier"));
     assert_eq!(attribution.asn.as_deref(), Some("AS9"));
+    assert_eq!(attribution.country_code.unwrap().flag(), "🇺🇸");
+    assert!(super::CountryCode::parse("United States").is_none());
 }
 
 #[test]

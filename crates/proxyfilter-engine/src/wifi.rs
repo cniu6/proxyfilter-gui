@@ -29,8 +29,8 @@ pub use backend::{BackendCapabilities, WifiBackend};
 #[allow(unused_imports)]
 pub use model::{
     ActionOutcome, AdapterSnapshot, AdapterState, SavedNetwork, SignalQuality, UnavailableReason,
-    WifiSnapshot, DEFAULT_POLL_SECS, MAX_ADAPTERS, MAX_NETWORKS_PER_ADAPTER, MAX_OUTPUT_BYTES,
-    MAX_POLL_SECS, MAX_TEXT_CHARS, MIN_POLL_SECS, QUERY_TIMEOUT,
+    VisibleNetwork, WifiSnapshot, DEFAULT_POLL_SECS, MAX_ADAPTERS, MAX_NETWORKS_PER_ADAPTER,
+    MAX_OUTPUT_BYTES, MAX_POLL_SECS, MAX_TEXT_CHARS, MIN_POLL_SECS, QUERY_TIMEOUT,
 };
 
 #[allow(unused_imports)]

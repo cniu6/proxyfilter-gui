@@ -1,11 +1,7 @@
-//! Structured filter form: protocol multi-select, side, address family,
-//! exact/range port, program, PID and free-text row filter. Every control
-//! writes structured state through a listener, so changing a language never
-//! changes what the filter means.
+//! A single live search with optional protocol, endpoint and state filters.
 use super::{state, tr};
 use crate::i18n::common;
-use crate::ui::components::{card, hint};
-use crate::ui::fields;
+use crate::ui::components::hint;
 use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::segmented::segmented_wrap;
 use crate::ui::ProxyFilterApp;
@@ -39,6 +35,7 @@ pub(in crate::ui) fn form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) ->
             }),
         ));
     let directions = [
+        (state::Direction::Both, tr::direction_both()),
         (state::Direction::Local, tr::direction_local()),
         (state::Direction::Remote, tr::direction_remote()),
     ];
@@ -79,50 +76,21 @@ pub(in crate::ui) fn form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) ->
                     }),
                 ))
             });
-    let error = lookup
-        .query(cx, proxyfilter_engine::connections::StateQuery::Any)
-        .err();
     let advanced = lookup.show_advanced;
-    let refined = lookup.direction != state::Direction::Local
+    let refined = lookup.direction != state::Direction::Both
         || lookup.family != state::Family::Both
         || lookup.state_filter.any()
-        || !lookup.address.text(cx).is_empty()
         || !lookup.tcp
-        || !lookup.udp
-        || !lookup.search.text(cx).is_empty();
-    let mut panel = card(cx).flex_shrink_0().gap_2().child(
+        || !lookup.udp;
+    let mut panel = v_flex().w_full().min_w_0().gap_2().child(
         h_flex()
-            .flex_wrap()
-            .items_end()
+            .items_center()
             .gap_2()
-            .child(field(
-                tr::port_range(),
-                &lookup.port,
-                tr::port_placeholder(),
-                px(100.),
-                cx,
-            ))
-            .child(field(
-                tr::range_end(),
-                &lookup.port_end,
-                tr::port_end_placeholder(),
-                px(120.),
-                cx,
-            ))
-            .child(field(
-                tr::query_process(),
-                &lookup.process,
-                tr::process_placeholder(),
-                px(160.),
-                cx,
-            ))
-            .child(field(
-                tr::query_pid(),
-                &lookup.pid,
-                tr::pid_placeholder(),
-                px(100.),
-                cx,
-            ))
+            .flex_wrap()
+            .child(div().flex_1().min_w(px(220.)).child(search_input(
+                &lookup.search.entity(),
+                tr::search_placeholder(),
+            )))
             .child(
                 Button::new("lookup-expand")
                     .text_label(if advanced {
@@ -135,6 +103,15 @@ pub(in crate::ui) fn form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) ->
                     .selected(advanced)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.port_lookup.show_advanced = !this.port_lookup.show_advanced;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("port-clear-filters")
+                    .text_label(tr::clear_filters())
+                    .disabled(!refined && lookup.search.text(cx).is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.port_lookup.clear_filters_from_listener(window, cx);
                         cx.notify();
                     })),
             ),
@@ -170,77 +147,41 @@ pub(in crate::ui) fn form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) ->
                     ))
                     .child(group(tr::query_states(), state_chips, cx)),
             )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_end()
-                    .gap_2()
-                    .child(field(
-                        tr::query_address(),
-                        &lookup.address,
-                        tr::address_placeholder(),
-                        px(180.),
-                        cx,
-                    ))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(200.))
-                            .gap_1()
-                            .child(hint(tr::search_placeholder(), cx))
-                            .child(search_input(
-                                &lookup.search.entity(),
-                                tr::search_placeholder(),
-                            )),
-                    ),
-            )
             .child(hint(tr::state_note(), cx));
     }
-    panel
-        .child(hint(tr::port_hint(), cx))
-        .when(advanced, |p| {
-            p.child(hint(tr::process_hint(), cx))
-                .child(hint(tr::pid_hint(), cx))
-        })
-        .when_some(error, |view, why| view.child(hint(why, cx)))
+    panel.when_some(lookup.filter_error(), |view, why| view.child(hint(why, cx)))
+}
+
+pub(super) fn selection(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
+    let lookup = &app.port_lookup;
+    h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
         .child(
-            h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    Button::new("port-select-all")
-                        .text_label(tr::select_all())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let rows = this.port_lookup.visible_rows(cx);
-                            *this.port_lookup.selected.borrow_mut() =
-                                rows.into_iter().map(|row| row.id).collect();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("port-clear-selection")
-                        .text_label(tr::clear_selected())
-                        .disabled(lookup.selected.borrow().is_empty())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.port_lookup.selected.borrow_mut().clear();
-                            *this.port_lookup.detail.borrow_mut() = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("port-clear-filters")
-                        .text_label(tr::clear_filters())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.port_lookup.clear_filters_from_listener(window, cx);
-                            cx.notify();
-                        })),
-                )
-                .child(hint(
-                    tr::selected(app.port_lookup.selected.borrow().len()),
-                    cx,
-                )),
+            Button::new("port-select-all")
+                .text_label(tr::select_all())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let rows = this.port_lookup.visible_rows(cx);
+                    *this.port_lookup.selected.borrow_mut() =
+                        rows.iter().map(|row| row.id.clone()).collect();
+                    cx.notify();
+                })),
         )
+        .child(
+            Button::new("port-clear-selection")
+                .text_label(tr::clear_selected())
+                .disabled(lookup.selected.borrow().is_empty())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.port_lookup.selected.borrow_mut().clear();
+                    *this.port_lookup.detail.borrow_mut() = None;
+                    cx.notify();
+                })),
+        )
+        .child(hint(
+            tr::selected(app.port_lookup.selected.borrow().len()),
+            cx,
+        ))
 }
 
 fn group(title: &'static str, body: Div, cx: &Context<ProxyFilterApp>) -> Div {
@@ -262,22 +203,4 @@ fn choice(
         .selected(checked)
         .when(checked, |b| b.primary())
         .on_click(on_click)
-}
-
-fn field(
-    title: &'static str,
-    entity: &fields::Field,
-    placeholder: &'static str,
-    width: Pixels,
-    cx: &Context<ProxyFilterApp>,
-) -> Div {
-    v_flex()
-        .w(width)
-        .min_w_0()
-        .gap_1()
-        .when(!title.is_empty(), |col| col.child(hint(title, cx)))
-        .child(crate::ui::widgets::control::input(
-            &entity.entity(),
-            placeholder,
-        ))
 }

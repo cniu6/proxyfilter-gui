@@ -9,7 +9,8 @@
 
 use super::{
     bounded_adapter, intersect_saved_with_visible, location_authorized, map_corewlan_error,
-    ActionOutcome, AdapterSnapshot, AdapterState, UnavailableReason, WifiSnapshot,
+    visible_network_rows, ActionOutcome, AdapterSnapshot, AdapterState, UnavailableReason,
+    WifiSnapshot,
 };
 use crate::wifi::MAX_NETWORKS_PER_ADAPTER;
 use std::ffi::{c_char, c_void, CStr};
@@ -361,12 +362,18 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
             AdapterState::Disconnected
         };
         let connected_ssid = connected.filter(|s| !s.is_empty());
+        let visible_networks = if powered {
+            visible_network_rows(&saved, &visible, connected_ssid.as_deref())
+        } else {
+            Vec::new()
+        };
         adapters.push(bounded_adapter(AdapterSnapshot {
             id: name.clone(),
             label: name,
             state,
             connected_ssid,
             networks,
+            visible_networks,
         }));
     }
     if adapters.is_empty() {

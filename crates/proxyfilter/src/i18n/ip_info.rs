@@ -24,14 +24,14 @@ crate::i18n::catalog! {
     col_status;
     state_idle;
     state_running;
+    state_checked;
     section_result;
     result_ip;
+    result_location(value);
+    result_operator(value);
     result_source;
     result_country;
-    result_region;
-    result_city;
     result_isp;
-    result_asn;
     result_unknown;
     result_private;
     result_private_detail;

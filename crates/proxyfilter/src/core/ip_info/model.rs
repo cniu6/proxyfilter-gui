@@ -2,9 +2,37 @@
 
 use super::*;
 
+/// A two-letter ISO 3166-1 alpha-2 code, used only to derive a display flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CountryCode([u8; 2]);
+
+impl CountryCode {
+    /// Accept the upper-case code and the common lower-case form; reject names,
+    /// longer strings and non-ASCII text from third-party responses.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let mut bytes = [0u8; 2];
+        let trimmed = raw.trim();
+        if trimmed.len() != 2 || !trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        bytes.copy_from_slice(trimmed.as_bytes());
+        bytes.make_ascii_uppercase();
+        Some(Self(bytes))
+    }
+
+    /// Unicode regional-indicator pair for an ISO alpha-2 code.
+    pub(crate) fn flag(self) -> String {
+        self.0
+            .iter()
+            .map(|b| char::from_u32(0x1F1E6 + u32::from(*b - b'A')).unwrap_or('\u{FFFD}'))
+            .collect()
+    }
+}
+
 /// Attribution fields rendered by the view in the current language.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Attribution {
+    pub(crate) country_code: Option<CountryCode>,
     pub(crate) country: Option<String>,
     pub(crate) region: Option<String>,
     pub(crate) city: Option<String>,

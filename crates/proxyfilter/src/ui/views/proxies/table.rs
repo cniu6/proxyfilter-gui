@@ -161,14 +161,15 @@ pub(super) fn render(
                     .items_center()
                     .gap_1()
                     .child(dt::label(label))
-                    .child(
+                    .child(control::refresh_button(
+                        ("address-refresh-spin", usize::from(exits)),
                         dt::icon_action(
                             ("address-refresh", usize::from(exits)),
                             AssetIcon::RefreshCw,
                             tooltip,
                         )
-                        .disabled(rows.is_empty())
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .disabled(rows.is_empty()),
+                        cx.listener(move |this, _, _, cx| {
                             if this.core.config_revision() != revision
                                 || this.active_tab != crate::ui::NavTab::Proxies
                             {
@@ -184,8 +185,11 @@ pub(super) fn render(
                             } else {
                                 this.refresh_servers_for(&ids, cx);
                             }
-                        })),
-                    )
+                        }),
+                        AssetIcon::RefreshCw,
+                        rows.iter().any(|row| row.ip_running),
+                        cx,
+                    ))
                     .into_any_element();
             }
             dt::label(match field {
@@ -634,18 +638,22 @@ fn actions(compact: bool, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
                     this.refresh_servers_for(std::slice::from_ref(&probe_id), cx);
                 })),
         )
-        .child(
+        .child(control::refresh_button(
+            format!("refresh-ip-{key}-spin"),
             dt::icon_action(
                 format!("refresh-ip-{key}"),
                 AssetIcon::RefreshCw,
                 tr::refresh_ips(),
             )
             .accessibility_label(tr::refresh_ips_a11y(name.clone()))
-            .disabled(row.ip_running)
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .disabled(row.ip_running),
+            cx.listener(move |this, _, _, cx| {
                 this.refresh_exits_for(std::slice::from_ref(&refresh_id), cx);
-            })),
-        )
+            }),
+            AssetIcon::RefreshCw,
+            row.ip_running,
+            cx,
+        ))
         .when(!compact, |actions| {
             actions
                 .child(

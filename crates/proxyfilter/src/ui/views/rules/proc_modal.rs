@@ -9,7 +9,7 @@ use crate::ui::app_icons;
 use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
 use crate::ui::rule_draft::{split_terms, PlaceChoice, RuleSeed};
-use crate::ui::widgets::control::{search_input, ControlExt};
+use crate::ui::widgets::control::{refresh_button, search_input, ControlExt};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::widgets::segmented::segmented;
 use crate::ui::{tokens, ProxyFilterApp};
@@ -405,25 +405,29 @@ pub(super) fn inline_panel(
                             cx.notify();
                         })),
                 )
-                .child(
+                .child(refresh_button(
+                    "proc-inline-refresh-spin",
                     Button::new("proc-inline-refresh")
                         .dense()
                         .ghost()
                         .icon(IconName::RefreshCw)
                         .tooltip(tr::reread())
-                        .disabled(modal.loading)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(m) = &mut this.proc_modal {
-                                if !m.loading {
-                                    let gen = m.generation.wrapping_add(1);
-                                    m.generation = gen;
-                                    m.loading = true;
-                                    capture_snapshot(this, gen, cx);
-                                    cx.notify();
-                                }
+                        .disabled(modal.loading),
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(m) = &mut this.proc_modal {
+                            if !m.loading {
+                                let gen = m.generation.wrapping_add(1);
+                                m.generation = gen;
+                                m.loading = true;
+                                capture_snapshot(this, gen, cx);
+                                cx.notify();
                             }
-                        })),
-                )
+                        }
+                    }),
+                    IconName::RefreshCw,
+                    modal.loading,
+                    cx,
+                ))
                 .child(
                     Button::new("proc-inline-close")
                         .dense()

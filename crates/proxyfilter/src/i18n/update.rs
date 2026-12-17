@@ -12,6 +12,7 @@ crate::i18n::catalog! {
     later;
     review;
     download;
+    downloading(version);
     progress(percent, received, total);
     verified;
     open_setup;

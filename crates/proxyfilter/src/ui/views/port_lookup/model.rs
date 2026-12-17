@@ -179,33 +179,11 @@ pub fn state_label(state: Option<u8>) -> String {
     state_code(state)
 }
 
-fn matches_search(row: &Row, needle: &str) -> bool {
-    needle.is_empty()
-        || row.local.to_lowercase().contains(needle)
-        || row.remote.to_lowercase().contains(needle)
-        || row.process_label().to_lowercase().contains(needle)
-        || row.id.pid.to_string() == needle
-        || row
-            .id
-            .protocol
-            .label()
-            .to_ascii_lowercase()
-            .contains(needle)
-        || row.role().to_lowercase().contains(needle)
-}
+mod search;
+pub(super) use search::Search;
 
-/// Build localized rows from one snapshot and one structured engine query,
-/// then apply free-text filtering and a stable, explicit sort.
-pub(in crate::ui) fn visible_filtered(
-    mut rows: Vec<Row>,
-    search: &str,
-    sort: SortColumn,
-    desc: bool,
-) -> Vec<Row> {
-    let needle = search.trim().to_lowercase();
-    if !needle.is_empty() {
-        rows.retain(|row| matches_search(row, &needle));
-    }
+/// Sort matching rows with a stable socket identity as the tie-breaker.
+pub(super) fn sorted(mut rows: Vec<Row>, sort: SortColumn, desc: bool) -> Vec<Row> {
     rows.sort_by(|a, b| {
         match sort {
             SortColumn::Local => a.id.local.cmp(&b.id.local),

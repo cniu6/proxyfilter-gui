@@ -43,5 +43,8 @@
   "exit_v4_only": "仅 IPv4",
   "exit_v6_only": "仅 IPv6",
   "server_ip": "服务器地址 · {ip}",
-  "err_queue_full": "最多缓存 256 个节点。请分批刷新。"
+  "err_queue_full": "最多缓存 256 个节点。请分批刷新。",
+  "state_checked": "已检查",
+  "result_location": "国家 / 地区：{value}",
+  "result_operator": "运营商：{value}"
 }

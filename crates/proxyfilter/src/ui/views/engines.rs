@@ -15,10 +15,10 @@ use self::{
     commands::{click, toggle, Event},
     state::{Action, View},
 };
-use crate::i18n::{common, engines as tr};
+use crate::i18n::{common, engines as tr, shell};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
-    components::{card, hint, stage_tag},
+    components::{card, hint},
     palette, tokens,
     widgets::pill::semantic_badge,
     ProxyFilterApp,
@@ -350,11 +350,10 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 }
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
             });
-        let port_badge = if platform::opens_port(desc.mode) {
-            semantic_badge(tr::port_badge(), theme.warning, cx)
-        } else {
-            semantic_badge(tr::no_port_badge(), theme.info, cx)
-        };
+        // Only the opt-in port mode advertises its port. "No port" is the
+        // default for every mode here and adds no decision-relevant info.
+        let port_badge = platform::opens_port(desc.mode)
+            .then(|| semantic_badge(tr::port_badge(), theme.warning, cx));
         h_flex()
             .w_full()
             .min_w_0()
@@ -396,8 +395,32 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                             .when(platform::recommended(desc.mode) && implemented, |r| {
                                 r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
                             })
-                            .child(port_badge)
-                            .child(stage_tag(desc.stage, cx))
+                            .when_some(port_badge, |r, badge| r.child(badge))
+                            // Runtime status belongs only to the selected mode.
+                            // Readiness below answers a different question.
+                            .when(desc.mode == view.mode, |r| {
+                                let (label, color) = if view.status == EngineStatus::Running {
+                                    (shell::running(), theme.success)
+                                } else {
+                                    (tr::engine_not_running(), theme.muted_foreground)
+                                };
+                                r.child(
+                                    h_flex()
+                                        .id(("engine-runtime", desc.mode as usize))
+                                        .gap_1()
+                                        .role(Role::Status)
+                                        .aria_label(format!("{} · {label}", title))
+                                        .child(
+                                            div()
+                                                .w(px(6.))
+                                                .h(px(6.))
+                                                .flex_shrink_0()
+                                                .rounded_full()
+                                                .bg(color),
+                                        )
+                                        .child(semantic_badge(label, color, cx)),
+                                )
+                            })
                             .child(readiness_badge(&readiness, cx)),
                     )
                     .child(hint(descriptor::description(desc), cx))
@@ -439,14 +462,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(div().w(px(3.)).flex_shrink_0())
-                .child(div().flex_1().min_w_0().child(tr::layers_title()))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(tokens::CAPTION)
-                        .font_normal()
-                        .child(tr::matrix_axis_badge()),
-                ),
+                .child(div().flex_1().min_w_0().child(tr::layers_title())),
         )
         .children(rows)
 }

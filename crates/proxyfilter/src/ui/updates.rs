@@ -5,6 +5,7 @@ pub(super) use view::panel;
 
 use super::{NavTab, ProxyFilterApp, SettingsTab};
 use crate::core::update::{Check, Download, Fault, Kind, Release};
+use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 use std::{
     sync::{atomic::AtomicU64, Arc},
@@ -79,12 +80,19 @@ impl ProxyFilterApp {
         }
     }
 
-    fn update_failed(&mut self, fault: Fault) {
+    fn update_failed(&mut self, fault: Fault, window: &mut Window, cx: &mut Context<Self>) {
         self.core.journal().record(fault.code());
         self.updates.phase = Phase::Failed(fault);
+        window.close_dialog(cx);
         if matches!(fault, Fault::Network | Fault::Proxy) {
             self.updates.proxy_visible = true;
         }
+    }
+
+    /// Abort the current download and restore the available offer.
+    pub(super) fn cancel_update_download(&mut self, cx: &mut Context<Self>) {
+        self.updates.cancel_download();
+        cx.notify();
     }
 
     fn update_proxy_url(&self, cx: &App) -> String {
@@ -117,7 +125,7 @@ impl ProxyFilterApp {
                         app.updates.phase = Phase::Available;
                         app.review_update(window, cx);
                     }
-                    Err(fault) => app.update_failed(fault),
+                    Err(fault) => app.update_failed(fault, window, cx),
                 }
                 cx.notify();
             });
@@ -139,6 +147,7 @@ impl ProxyFilterApp {
             .download_release(self.update_proxy_url(cx), asset, count.clone());
         self.updates.phase = Phase::Downloading(count);
         self.updates.cancel = Some(task.abort_handle());
+        self.show_downloading(window, cx);
         let request = self.updates.request;
         cx.spawn_in(window, async move |weak, cx| {
             while !task.is_finished() {
@@ -168,9 +177,12 @@ impl ProxyFilterApp {
                 match result {
                     Ok(download) => {
                         app.updates.phase = Phase::Ready(download);
+                        // The progress dialog is still active; dismiss it first
+                        // so the review dialog opens instead of stacking on top.
+                        window.close_dialog(cx);
                         app.review_update(window, cx);
                     }
-                    Err(fault) => app.update_failed(fault),
+                    Err(fault) => app.update_failed(fault, window, cx),
                 }
                 cx.notify();
             });
@@ -218,7 +230,7 @@ impl ProxyFilterApp {
                 match result {
                     Ok(()) if kind == Kind::Installer => app.exit_application(window, cx),
                     Ok(()) => app.updates.phase = Phase::Replaced,
-                    Err(fault) => app.update_failed(fault),
+                    Err(fault) => app.update_failed(fault, window, cx),
                 }
                 cx.notify();
             });

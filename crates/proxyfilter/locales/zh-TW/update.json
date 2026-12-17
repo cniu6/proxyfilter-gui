@@ -11,6 +11,7 @@
   "later": "稍後",
   "review": "查看更新",
   "download": "下載更新",
+  "downloading": "正在下載 v{version}…",
   "progress": "已下載 {percent}% · {received} / {total}",
   "verified": "下載完成，檔案大小及 SHA-256 驗證通過。",
   "open_setup": "結束並開啟安裝程式",

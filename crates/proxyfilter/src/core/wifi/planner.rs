@@ -73,6 +73,7 @@ mod tests {
                     visible: true,
                 })
                 .collect(),
+            visible_networks: Vec::new(),
         }
     }
 

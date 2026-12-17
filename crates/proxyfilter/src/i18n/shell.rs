@@ -36,9 +36,6 @@ crate::i18n::catalog! {
     segment_unselected(name);
     listener_tip(address);
     engine_tip;
-    available;
-    experimental;
-    reserved;
     running;
     unavailable;
     degraded;

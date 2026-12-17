@@ -2,9 +2,10 @@ use super::{Fault, Phase, ProxyFilterApp, Updates};
 use crate::format::format_bytes;
 use crate::i18n::{common, update as tr};
 use crate::ui::{
+    animations_enabled,
     components::{card, hint},
     palette,
-    tokens::BODY,
+    tokens::{BODY, CARD_RADIUS},
     widgets::control::ControlExt,
 };
 use gpui_kit::component::{
@@ -12,11 +13,11 @@ use gpui_kit::component::{
     h_flex,
     progress::Progress,
     theme::ActiveTheme,
-    Disableable, Selectable, StyledExt,
+    Disableable, Selectable, StyledExt, WindowExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Duration};
 
 fn fault_text(fault: Fault) -> String {
     let text = match fault {
@@ -32,7 +33,94 @@ fn fault_text(fault: Fault) -> String {
     format!("{text} · {}", fault.code())
 }
 
-fn percentage(bytes: u64, total: u64) -> u64 {
+/// Chrome-like multi-color rim around an update surface.
+///
+/// The pinned GPUI gradient has only two stops, so four short gradients are
+/// stacked around the perimeter. The caller's own themed surface stays inside;
+/// only the two-pixel edge and a soft colored halo are added.
+pub(in crate::ui) fn update_glow(content: impl IntoElement, cx: &mut App) -> AnyElement {
+    let stroke = px(2.);
+    let blue: Hsla = rgb(0x4285F4).into();
+    let red: Hsla = rgb(0xEA4335).into();
+    let yellow: Hsla = rgb(0xFBBC05).into();
+    let green: Hsla = rgb(0x34A853).into();
+    // Each strip ends on a matching rounded corner. Only the outside shadow
+    // changes intensity, keeping progress text and controls fully opaque.
+    let background = cx.theme().tokens.background;
+    let gradient = |angle, from, to| {
+        linear_gradient(
+            angle,
+            linear_color_stop(from, 0.),
+            linear_color_stop(to, 1.),
+        )
+    };
+    let horizontal = || {
+        div()
+            .absolute()
+            .left(CARD_RADIUS)
+            .right(CARD_RADIUS)
+            .h(stroke)
+    };
+    let vertical = || {
+        div()
+            .absolute()
+            .top(CARD_RADIUS)
+            .bottom(CARD_RADIUS)
+            .w(stroke)
+    };
+    let corner = || div().absolute().size(CARD_RADIUS * 2.).rounded_full();
+    let shell = div()
+        .relative()
+        .p(stroke)
+        .rounded(CARD_RADIUS)
+        .bg(background)
+        .child(corner().top_0().left_0().bg(blue))
+        .child(corner().top_0().right_0().bg(red))
+        .child(corner().bottom_0().right_0().bg(yellow))
+        .child(corner().bottom_0().left_0().bg(green))
+        .child(horizontal().top_0().bg(gradient(90., blue, red)))
+        .child(horizontal().bottom_0().bg(gradient(90., green, yellow)))
+        .child(vertical().left_0().bg(gradient(180., blue, green)))
+        .child(vertical().right_0().bg(gradient(180., red, yellow)))
+        .child(
+            div()
+                .relative()
+                .min_w_0()
+                .rounded(CARD_RADIUS - stroke)
+                .bg(background)
+                .child(content),
+        );
+    let halo = move |strength: f32| {
+        [
+            (blue, -4., -4.),
+            (red, 4., -4.),
+            (yellow, 4., 4.),
+            (green, -4., 4.),
+        ]
+        .into_iter()
+        .map(|(color, x, y)| {
+            BoxShadow::new(px(x), px(y), color.opacity(0.19 * strength))
+                .blur_radius(px(12. * strength))
+        })
+        .collect::<Vec<_>>()
+    };
+    if animations_enabled() && !cx.reduce_motion() {
+        shell
+            .with_animation(
+                "update-glow",
+                Animation::new(Duration::from_secs(2)).repeat(),
+                move |el, delta| {
+                    let breath = 1. - 0.15 * (std::f32::consts::TAU * delta).cos();
+                    el.shadow(halo(breath))
+                },
+            )
+            .into_any_element()
+    } else {
+        shell.shadow(halo(1.)).into_any_element()
+    }
+}
+
+pub(super) fn percentage(bytes: u64, total: u64) -> u64 {
     (bytes.min(total) * 100)
         .checked_div(total)
         .unwrap_or_default()
@@ -67,7 +155,7 @@ impl Updates {
         }
     }
 
-    fn size(&self) -> u64 {
+    pub(super) fn size(&self) -> u64 {
         self.release
             .as_ref()
             .and_then(|r| r.asset.as_ref())
@@ -75,7 +163,7 @@ impl Updates {
     }
 }
 
-pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> AnyElement {
     let state = &app.updates;
     let received = match &state.phase {
         Phase::Downloading(count) => Some(count.load(Ordering::Relaxed)),
@@ -103,9 +191,9 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
             row.child(
                 Button::new("update-cancel")
                     .text_label(common::cancel())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.updates.cancel_download();
-                        cx.notify();
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        window.close_dialog(cx);
+                        this.cancel_update_download(cx);
                     })),
             )
         })
@@ -135,7 +223,7 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
                 )
             },
         );
-    card(cx)
+    let body = card(cx)
         .gap_2()
         .child(
             h_flex()
@@ -168,7 +256,12 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
         .when(state.proxy_visible && state.can_check(), |body| {
             body.child(app.update_proxy.render(tr::proxy(), cx))
                 .child(hint(tr::proxy_hint(), cx))
-        })
+        });
+    if matches!(state.phase, Phase::Downloading(_)) {
+        update_glow(body, cx)
+    } else {
+        body.into_any_element()
+    }
 }
 
 #[cfg(test)]

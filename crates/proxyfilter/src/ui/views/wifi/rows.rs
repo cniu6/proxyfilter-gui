@@ -11,7 +11,7 @@ use gpui_kit::component::{button::Button, Selectable};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Disableable, IconName, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_engine::wifi::{AdapterSnapshot, AdapterState, SavedNetwork};
+use proxyfilter_engine::wifi::{AdapterSnapshot, AdapterState, SavedNetwork, VisibleNetwork};
 
 use crate::core::wifi::{WifiController, WifiStatus};
 
@@ -70,16 +70,6 @@ pub(in crate::ui) fn adapter_card(
         .child(head)
         .child(disconnect)
         .child(horizontal_rule(cx));
-    if adapter.networks.is_empty() {
-        return card_body
-            .child(
-                div()
-                    .text_size(BODY)
-                    .font_semibold()
-                    .child(tr::saved_networks()),
-            )
-            .child(hint(tr::no_saved_networks_hint(), cx));
-    }
     card_body = card_body
         .child(
             div()
@@ -88,29 +78,93 @@ pub(in crate::ui) fn adapter_card(
                 .child(tr::saved_networks()),
         )
         .child(hint(tr::priority_hint(), cx));
-    let priority_order = order(controller, &adapter.id);
-    let mut networks: Vec<_> = adapter.networks.iter().collect();
-    networks.sort_by_key(|net| {
-        priority_order
-            .iter()
-            .position(|id| id == &net.id)
-            .unwrap_or(usize::MAX)
-    });
-    for (index, net) in networks.into_iter().enumerate() {
-        let pos = priority_order.iter().position(|id| id == &net.id);
-        card_body = card_body.child(network_row(
-            adapter,
-            net,
-            pos,
-            priority_order.len(),
-            status,
-            cx,
-        ));
-        if index + 1 < adapter.networks.len() {
-            card_body = card_body.child(horizontal_rule(cx));
+    if adapter.networks.is_empty() {
+        card_body = card_body.child(hint(tr::no_saved_networks_hint(), cx));
+    } else {
+        let priority_order = order(controller, &adapter.id);
+        let mut networks: Vec<_> = adapter.networks.iter().collect();
+        networks.sort_by_key(|net| {
+            priority_order
+                .iter()
+                .position(|id| id == &net.id)
+                .unwrap_or(usize::MAX)
+        });
+        for (index, net) in networks.into_iter().enumerate() {
+            let pos = priority_order.iter().position(|id| id == &net.id);
+            card_body = card_body.child(network_row(
+                adapter,
+                net,
+                pos,
+                priority_order.len(),
+                status,
+                cx,
+            ));
+            if index + 1 < adapter.networks.len() {
+                card_body = card_body.child(horizontal_rule(cx));
+            }
         }
     }
+    // Visible networks are informational: saved rows are duplicated here only
+    // to show signal/saved/connected state; unsaved rows never get a connect
+    // or priority action. This is the read-only OS scan view users expect.
     card_body
+        .child(horizontal_rule(cx))
+        .child(
+            div()
+                .text_size(BODY)
+                .font_semibold()
+                .child(tr::visible_networks_title()),
+        )
+        .child(hint(tr::visible_networks_hint(), cx))
+        .child(visible_table(&adapter.visible_networks, cx))
+}
+
+/// 只读可见网络表：名称、信号、是否保存、是否连接。未保存项没有连接按钮。
+fn visible_table(networks: &[VisibleNetwork], cx: &mut Context<ProxyFilterApp>) -> Div {
+    if networks.is_empty() {
+        return div().child(hint(tr::no_visible_networks_hint(), cx));
+    }
+    let mut rows = v_flex().gap_0p5();
+    for net in networks {
+        let signal = if net.signal.0 > 0 {
+            format!("{}%", net.signal.0)
+        } else {
+            tr::signal_unknown().to_owned()
+        };
+        let flags = [
+            if net.saved {
+                tr::saved_yes()
+            } else {
+                tr::saved_no()
+            },
+            if net.connected {
+                tr::connected_yes()
+            } else {
+                ""
+            },
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        rows = rows.child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .py_0p5()
+                .child(div().text_size(BODY).min_w_0().child(net.ssid.clone()))
+                .child(hint(
+                    if flags.is_empty() {
+                        format!("{} {}", tr::signal(), signal)
+                    } else {
+                        format!("{} {} · {}", tr::signal(), signal, flags)
+                    },
+                    cx,
+                )),
+        );
+    }
+    div().child(rows)
 }
 
 /// 单行已保存网络：优先级、信号、可见性、连接操作。

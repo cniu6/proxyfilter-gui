@@ -62,6 +62,8 @@ pub(super) fn is_local(ip: IpAddr) -> bool {
 pub(super) struct GeoPayload {
     #[serde(default)]
     success: Option<bool>,
+    #[serde(alias = "countryCode")]
+    country_code: Option<String>,
     country: Option<String>,
     country_name: Option<String>,
     region: Option<String>,
@@ -89,7 +91,8 @@ impl GeoPayload {
             isp: None,
             asn: None,
         });
-        if self.country.is_none()
+        if self.country_code.is_none()
+            && self.country.is_none()
             && self.country_name.is_none()
             && self.city.is_none()
             && self.org.is_none()
@@ -101,6 +104,7 @@ impl GeoPayload {
             v.map(|s| s.chars().filter(|c| !c.is_control()).take(160).collect())
         };
         Some(Attribution {
+            country_code: self.country_code.as_deref().and_then(CountryCode::parse),
             country: clean(self.country_name.or(self.country)),
             region: clean(self.region.or(self.region_name)),
             city: clean(self.city),

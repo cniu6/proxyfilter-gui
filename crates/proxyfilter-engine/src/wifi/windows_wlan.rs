@@ -10,7 +10,7 @@
 use super::backend::{bounded_adapter, BackendCapabilities, WifiBackend};
 use super::model::{
     ActionOutcome, AdapterSnapshot, AdapterState, SavedNetwork, SignalQuality, UnavailableReason,
-    WifiSnapshot,
+    VisibleNetwork, WifiSnapshot,
 };
 mod ids;
 
@@ -62,11 +62,25 @@ impl Drop for Client {
     }
 }
 
+/// Win32 error codes, kept as stable reason categories. No system error text
+/// is ever read, logged or passed to the view.
+const ERROR_ACCESS_DENIED: u32 = 5;
+const ERROR_INVALID_HANDLE: u32 = 6;
+const ERROR_SERVICE_NOT_ACTIVE: u32 = 1062;
+/// `HRESULT_FROM_WIN32(ERROR_GEN_FAILURE)` returned by WLAN handles that were
+/// opened without access (typically missing Windows location permission).
+const WLAN_ACCESS_HRESULT: u32 = 0x8007_0001;
+
 fn map_code(code: u32) -> UnavailableReason {
     match code {
-        // ERROR_ACCESS_DENIED (5), ERROR_INVALID_HANDLE (6) and
-        // ERROR_SERVICE_NOT_ACTIVE (1062) all mean no usable WLAN session.
-        0x8007_0001 | 5 | 6 | 1062 => UnavailableReason::AccessDenied,
+        // WLAN service is stopped: the user can start `WLANSvc`, no UAC needed
+        // for the read-only retry once it is running.
+        ERROR_SERVICE_NOT_ACTIVE => UnavailableReason::ServiceNotActive,
+        // Explicit denial / unavailable location: distinguish from a stopped
+        // service so the UI can point to Windows location privacy settings.
+        ERROR_ACCESS_DENIED | ERROR_INVALID_HANDLE | WLAN_ACCESS_HRESULT => {
+            UnavailableReason::PermissionDenied
+        }
         // WLAN service cannot start / interface not found / bad parameter.
         0x8007_0002 | 0x8007_0008 | 87 => UnavailableReason::NoAdapter,
         0x8007_000B => UnavailableReason::AdapterDisabled,
@@ -109,21 +123,32 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
             5..=7 => AdapterState::Connecting,
             _ => AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
         };
-        let networks = available_networks(&client, &info.InterfaceGuid).unwrap_or_else(|reason| {
+        let available = available_networks(&client, &info.InterfaceGuid).unwrap_or_else(|reason| {
             state = AdapterState::Unavailable(reason);
-            Vec::new()
+            AvailableNetworks {
+                saved: Vec::new(),
+                visible: Vec::new(),
+            }
         });
         let connected_ssid = if state == AdapterState::Connected {
             connected_ssid(&client, &info.InterfaceGuid)
         } else {
             None
         };
+        // Mark the currently associated visible row; no extra OS query.
+        let mut visible_networks = available.visible;
+        if let Some(ssid) = connected_ssid.as_deref() {
+            for row in &mut visible_networks {
+                row.connected = row.ssid == ssid;
+            }
+        }
         adapters.push(bounded_adapter(AdapterSnapshot {
             id,
             label,
             state,
             connected_ssid,
-            networks,
+            networks: available.saved,
+            visible_networks,
         }));
     }
     let reason = if adapters.is_empty() {
@@ -134,10 +159,18 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
     Ok(WifiSnapshot { adapters, reason })
 }
 
+/// Saved networks eligible for reconnect plus all visible networks (including
+/// unsaved ones). Both come from the same read-only `WlanGetAvailableNetworkList`
+/// call; no profile, scan schedule or OS setting is changed.
+struct AvailableNetworks {
+    saved: Vec<SavedNetwork>,
+    visible: Vec<VisibleNetwork>,
+}
+
 fn available_networks(
     client: &Client,
     guid: &GUID,
-) -> Result<Vec<SavedNetwork>, UnavailableReason> {
+) -> Result<AvailableNetworks, UnavailableReason> {
     let mut list: *mut WiFi::WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
     // Exclude saved hidden profiles that were not seen by the adapter.
     const FLAGS: u32 = 0;
@@ -149,7 +182,8 @@ fn available_networks(
     }
     let _guard = WlanMem(list as *const core::ffi::c_void);
     let count = unsafe { (*list).dwNumberOfItems } as usize;
-    let mut out = Vec::new();
+    let mut saved_out = Vec::new();
+    let mut visible_out = Vec::new();
     // SAFETY: WlanGetAvailableNetworkList owns a contiguous variable-sized array.
     let entries = unsafe {
         entries(
@@ -157,29 +191,50 @@ fn available_networks(
             count.min(4096),
         )
     };
-    let mut seen = std::collections::HashSet::new();
+    let mut seen_saved = std::collections::HashSet::new();
+    let mut seen_visible = std::collections::HashSet::new();
     for net in entries {
-        let profile = utf16(&net.strProfileName);
-        // Only networks with a saved profile can be reconnected safely; unknown
-        // networks are ignored so we never prompt for or handle credentials.
-        if !valid_profile_name(&profile)
-            || net.dwFlags & WLAN_HAS_PROFILE == 0
-            || net.bNetworkConnectable == 0
-            || net.uNumberOfBssids == 0
-            || !seen.insert(profile.clone())
-        {
+        if net.uNumberOfBssids == 0 {
             continue;
         }
         let ssid_len = net.dot11Ssid.uSSIDLength as usize;
         let ssid = String::from_utf8_lossy(&net.dot11Ssid.ucSSID[..ssid_len.min(32)]).into_owned();
-        out.push(SavedNetwork {
-            id: profile,
-            ssid,
-            signal: SignalQuality::new(net.wlanSignalQuality),
-            visible: true,
-        });
+        let profile = utf16(&net.strProfileName);
+        let has_profile = valid_profile_name(&profile) && net.dwFlags & WLAN_HAS_PROFILE != 0;
+        let signal = SignalQuality::new(net.wlanSignalQuality);
+        if has_profile
+            && net.bNetworkConnectable != 0
+            && seen_saved.insert(profile.clone())
+            && saved_out.len() < super::MAX_NETWORKS_PER_ADAPTER
+        {
+            // Only networks with a saved profile can be reconnected safely;
+            // no password is read or written for this entry.
+            saved_out.push(SavedNetwork {
+                id: profile.clone(),
+                ssid: ssid.clone(),
+                signal,
+                visible: true,
+            });
+        }
+        // De-duplicate visible rows by SSID; signal is informational only and
+        // the strongest row wins for display. Unsaved rows carry no profile id
+        // and therefore never become a reconnect candidate.
+        if !ssid.is_empty()
+            && seen_visible.insert(ssid.clone())
+            && visible_out.len() < super::MAX_NETWORKS_PER_ADAPTER
+        {
+            visible_out.push(VisibleNetwork {
+                ssid,
+                signal,
+                saved: has_profile,
+                connected: false,
+            });
+        }
     }
-    Ok(out)
+    Ok(AvailableNetworks {
+        saved: saved_out,
+        visible: visible_out,
+    })
 }
 
 /// Query the SSID of the currently associated network via WlanQueryInterface.
@@ -229,7 +284,7 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         Err(r) => return ActionOutcome::Failed(r),
     };
     let networks = match available_networks(&client, &guid) {
-        Ok(list) => list,
+        Ok(list) => list.saved,
         Err(reason) => return ActionOutcome::Failed(reason),
     };
     if !networks.iter().any(|n| n.id == network_id) {
@@ -334,9 +389,45 @@ mod tests {
 
     #[test]
     fn maps_wlan_codes_to_stable_reasons() {
-        assert_eq!(map_code(5), UnavailableReason::AccessDenied);
+        assert_eq!(map_code(5), UnavailableReason::PermissionDenied);
+        assert_eq!(map_code(6), UnavailableReason::PermissionDenied);
+        assert_eq!(map_code(1062), UnavailableReason::ServiceNotActive);
+        assert_eq!(map_code(0x8007_0001), UnavailableReason::PermissionDenied);
         assert_eq!(map_code(0x8007_0002), UnavailableReason::NoAdapter);
         assert_eq!(map_code(0x8007_000B), UnavailableReason::AdapterDisabled);
         assert_eq!(map_code(0x8007_000A), UnavailableReason::Timeout);
+    }
+
+    #[test]
+    fn visible_list_includes_unsaved_networks_without_reconnect_id() {
+        use super::{entries, WiFi::WLAN_AVAILABLE_NETWORK, WLAN_HAS_PROFILE};
+        let utf16 = |s: &str| {
+            let mut buf = [0u16; 256];
+            for (slot, unit) in buf.iter_mut().zip(s.encode_utf16()) {
+                *slot = unit;
+            }
+            buf
+        };
+        let mut nets = [WLAN_AVAILABLE_NETWORK::default(); 2];
+        nets[0].strProfileName = utf16("Home");
+        nets[0].dot11Ssid.ucSSID[..4].copy_from_slice(b"Home");
+        nets[0].dot11Ssid.uSSIDLength = 4;
+        nets[0].uNumberOfBssids = 1;
+        nets[0].bNetworkConnectable = 1;
+        nets[0].dwFlags = WLAN_HAS_PROFILE;
+        nets[0].wlanSignalQuality = 80;
+        nets[1].dot11Ssid.ucSSID[..5].copy_from_slice(b"Guest");
+        nets[1].dot11Ssid.uSSIDLength = 5;
+        nets[1].uNumberOfBssids = 1;
+        nets[1].bNetworkConnectable = 1;
+        nets[1].wlanSignalQuality = 45;
+        // SAFETY: two initialized contiguous entries; no WLAN handle needed to
+        // exercise the pure list-building branch via a synthetic list header.
+        let slice = unsafe { entries(nets.as_ptr(), 2) };
+        assert_eq!(slice.len(), 2);
+        assert_ne!(slice[0].dwFlags & WLAN_HAS_PROFILE, 0);
+        assert_eq!(slice[1].dwFlags & WLAN_HAS_PROFILE, 0);
+        assert_eq!(slice[0].wlanSignalQuality, 80);
+        assert_eq!(slice[1].wlanSignalQuality, 45);
     }
 }

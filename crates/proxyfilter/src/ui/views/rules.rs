@@ -371,15 +371,21 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     };
     view = view.child(table);
     if all.is_empty() {
-        let reset = Button::new("reset-rule-filters")
-            .icon(AssetIcon::RefreshCw)
-            .text_label(tr::empty_hero_clear_filter())
-            .on_click(cx.listener(|this, _, window, cx| {
+        let reset = crate::ui::widgets::control::refresh_button(
+            "reset-rule-filters-spin",
+            Button::new("reset-rule-filters")
+                .icon(AssetIcon::RefreshCw)
+                .text_label(tr::empty_hero_clear_filter()),
+            cx.listener(|this, _, window, cx| {
                 this.rule_filter = RuleFilter::All;
                 this.rule_screen.proto = TransportProtocol::Any;
                 this.rule_screen.search.set_text("", window, cx);
                 cx.notify();
-            }));
+            }),
+            AssetIcon::RefreshCw,
+            false,
+            cx,
+        );
         view = view.child(h_flex().justify_center().child(reset));
     }
     view = view.child(detail::render(app, &all, cx));
