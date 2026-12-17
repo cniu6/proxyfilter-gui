@@ -5178,10 +5178,13 @@ dependencies = [
  "tokio-rustls",
  "toml 0.8.23",
  "tracing",
+ "wayland-client",
+ "wayland-protocols",
  "webpki-roots",
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "x11rb",
+ "zbus 5.19.0",
 ]
 
 [[package]]

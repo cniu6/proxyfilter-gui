@@ -8,7 +8,7 @@ repository.workspace = true
 [features]
 default = ["desktop"]
 desktop = [
-    "dep:gpui-kit", "dep:image", "dep:ksni", "dep:libc", "dep:raw-window-handle", "dep:x11rb",
+    "dep:gpui-kit", "dep:image", "dep:ksni", "dep:libc", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
     "dep:reqwest", "dep:semver", "dep:sha2", "dep:tempfile", "tokio/fs",
     "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tokio-rustls", "dep:webpki-roots", "dep:toml",
 ]
@@ -45,6 +45,9 @@ ksni = { version = "0.3.9", features = ["blocking"], optional = true }
 libc = { version = "0.2", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 x11rb = { version = "0.13", default-features = false, features = ["shape", "resource_manager"], optional = true }
+zbus = { version = "5.19", optional = true }
+wayland-client = { version = "0.31.15", features = ["system"], optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Menu-bar tray, window hide/level and relaunch wake through AppKit. These

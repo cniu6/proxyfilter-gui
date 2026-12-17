@@ -117,6 +117,23 @@ macOS 托盘适配（PR #2，隔离目录 `/tmp/pf-edge`、回环端口，裁剪
 
 自动检查脚本 `scripts/check-accessibility.ps1` 覆盖全部九个侧栏入口。加 `-CheckPorts` 可在临时目录复验双选、取消、反查测试进程 PID、工具切换入口和地址表头按钮。脚本不会切换真实 Wi-Fi、改系统代理或启动系统级接管。
 
+## 原生 Wayland 托盘与窄窗验收（2026-12-17）
+
+Ubuntu 22.04.5，KDE Plasma X11 宿主内嵌套运行两个 Wayland 合成器：sway 1.7（wlroots）与 kwin_wayland 5.24.7。被测进程 `DISPLAY` 为空、`WAYLAND_DISPLAY` 已设置，sway 树中 `app_id=proxyfiltergui`，均为原生 Wayland 客户端而非 XWayland。托盘宿主为 Waybar 0.9.9（libappindicator）。使用独立 `--data-dir /tmp/pf-linux-test` 与默认配置，不含真实节点或凭据。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| sway 隐藏→恢复 | 点击自绘关闭按钮隐藏到托盘，窗口销毁、进程驻留；经 StatusNotifier `Activate` 恢复，同一内容实体挂入新窗口，连续两轮通过。恢复前停留在 Rules 页的状态在恢复后仍然是 Rules 页，编辑实体与滚动状态保留 |
+| KWin 隐藏→恢复 | 同样两轮通过。托盘菜单「退出」使进程以退出码 0 结束 |
+| 托盘宿主检测 | Plasma 5.24 的 watcher 在 Waybar 注册后仍报告 `IsStatusNotifierHostRegistered=false`，已改为直接核对 `org.kde.StatusNotifierHost*` / `org.ayatana.StatusNotifierHost*` 总线名；无宿主时不再错误展示关闭到托盘，宿主出现后同一实例即可用 |
+| sway 强制 500×400 | 平铺合成器可无视 `window_min_size` 强制缩小； ultra-compact 模式侧栏收窄为 52px 纯图标（带 tooltip），无水平溢出 |
+| 760×540 英文 | 侧栏 `Proxy Engines` 等标签完整显示，不再截断；状态栏内存为真实值（实测约 254 MiB） |
+| 九页导航、深浅主题、剪贴板（含中文）、KWin `--scale 1.25` 分数缩放 | 全部通过，无崩溃或字体错位 |
+
+实现要点：xdg-shell 只有 `set_minimized` 没有标准恢复请求，且观察到的托盘宿主不提供 xdg-activation token，因此 Wayland 隐藏时销毁窗口但在全局 `MainWindowState` 中保活应用内容实体，托盘激活时用原实体重建窗口；若宿主提供了 token 则走 `xdg_activation_v1` 激活，否则退化为普通激活请求。X11 与 Windows/macOS 路径不变。
+
+**本轮未覆盖**：实体读屏器语音、多显示器热插拔、GNOME 原生会话；Waybar 点击恢复时 compositor 是否额外聚焦提升取决于宿主是否转发 activation token，窗口本身在两种合成器下均能稳定重现。
+
 ## 仍未覆盖
 
 - 讲述人、NVDA、VoiceOver、Orca 的实际语音及盲文操作，所有长表、图形拓扑和编辑流程的全键盘可用性。

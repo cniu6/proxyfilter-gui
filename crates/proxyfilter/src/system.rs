@@ -630,6 +630,93 @@ mod imp {
         });
     }
 
+    /// Activate a Wayland surface with the token supplied by the tray host.
+    /// xdg-shell offers no unminimize request, while xdg-activation is the
+    /// compositor-approved path for a user-directed tray activation. GPUI owns
+    /// the display and surface; this borrows both handles synchronously and
+    /// creates no rendering objects.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    pub(crate) fn activate_wayland_window_with_token(
+        window: &gpui_kit::Window,
+        token: &str,
+    ) -> bool {
+        use raw_window_handle::{
+            HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+        use wayland_client::backend::{Backend, ObjectId};
+        use wayland_client::globals::{registry_queue_init, GlobalListContents};
+        use wayland_client::protocol::{wl_registry, wl_surface};
+        use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+        use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
+
+        if token.is_empty() || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return false;
+        }
+        let raw_window = HasWindowHandle::window_handle(window).ok();
+        let raw_display = HasDisplayHandle::display_handle(window).ok();
+        let (Some(raw_window), Some(raw_display)) = (raw_window, raw_display) else {
+            return false;
+        };
+        let (RawWindowHandle::Wayland(surface), RawDisplayHandle::Wayland(display)) =
+            (raw_window.as_raw(), raw_display.as_raw())
+        else {
+            return false;
+        };
+
+        struct ActivationState;
+        impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for ActivationState {
+            fn event(
+                _: &mut Self,
+                _: &wl_registry::WlRegistry,
+                _: wl_registry::Event,
+                _: &GlobalListContents,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<XdgActivationV1, ()> for ActivationState {
+            fn event(
+                _: &mut Self,
+                _: &XdgActivationV1,
+                _: <XdgActivationV1 as Proxy>::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        // SAFETY: both handles come from GPUI's live Wayland window on the UI
+        // thread. `from_foreign_display` does not take ownership of the display;
+        // the surface ObjectId is only passed as an argument and is never destroyed
+        // or used for events here.
+        let result = unsafe {
+            let backend = Backend::from_foreign_display(display.display.as_ptr().cast());
+            let connection = Connection::from_backend(backend);
+            let surface_id = ObjectId::from_ptr(
+                wl_surface::WlSurface::interface(),
+                surface.surface.as_ptr().cast(),
+            );
+            surface_id.map(|surface_id| (connection, surface_id))
+        };
+        let Ok((connection, surface_id)) = result else {
+            return false;
+        };
+        let Ok(surface) = wl_surface::WlSurface::from_id(&connection, surface_id) else {
+            return false;
+        };
+        let Ok((globals, queue)) = registry_queue_init::<ActivationState>(&connection) else {
+            return false;
+        };
+        let Ok(activation) = globals.bind::<XdgActivationV1, _, _>(&queue.handle(), 1..=1, ())
+        else {
+            return false;
+        };
+        activation.activate(token.to_owned(), &surface);
+        connection.flush().is_ok()
+    }
+
     /// Map and activate an X11 window. Source indication 2 is the user-directed
     /// activation form used by panels and tray menus; KWin often ignores
     /// source 1 when the target is minimized in the background.
@@ -856,6 +943,11 @@ pub(crate) fn ns_window_of(
     window: &gpui_kit::Window,
 ) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
     imp::ns_window_of(window)
+}
+
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+pub(crate) fn activate_wayland_window_with_token(window: &gpui_kit::Window, token: &str) -> bool {
+    imp::activate_wayland_window_with_token(window, token)
 }
 
 pub(crate) fn autostart_enabled() -> bool {
