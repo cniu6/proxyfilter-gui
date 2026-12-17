@@ -27,7 +27,7 @@ final class TCPRelay {
         conn = bridge.connect()
         // A TCP flow reports no local endpoint before it is opened.
         header = Wire.header(token: bridge.token, kind: Wire.kindTCP, pid: app.pid, path: app.path,
-                             src: nil, dst: flow.remoteEndpoint)
+                             src: nil, dst: flow.remoteEndpoint as? NWHostEndpoint)
     }
 
     func start() {
@@ -107,7 +107,7 @@ final class UDPRelay {
         self.flow = flow
         conn = bridge.connect()
         header = Wire.header(token: bridge.token, kind: Wire.kindUDP, pid: app.pid, path: app.path,
-                             src: flow.localEndpoint, dst: nil)
+                             src: flow.localEndpoint as? NWHostEndpoint, dst: nil)
     }
 
     func start() {
@@ -142,7 +142,9 @@ final class UDPRelay {
             guard datagrams.count == endpoints.count else { return close(WireError.badFrame) }
             var batch = Data()
             for (payload, endpoint) in zip(datagrams, endpoints) {
-                guard let frame = Wire.frame(endpoint, payload), batch.count + frame.count <= 1_048_576
+                guard let hostEndpoint = endpoint as? NWHostEndpoint,
+                      let frame = Wire.frame(hostEndpoint, payload),
+                      batch.count + frame.count <= 1_048_576
                 else { return close(WireError.badFrame) }
                 batch.append(frame)
             }
@@ -157,7 +159,7 @@ final class UDPRelay {
             guard let data, !data.isEmpty, error == nil else { return close(error) }
             buffer.append(data)
             var payloads: [Data] = []
-            var sources: [NetworkExtension.NWEndpoint] = []
+            var sources: [NWHostEndpoint] = []
             do {
                 while let (source, payload) = try Wire.takeFrame(&buffer) {
                     payloads.append(payload)
