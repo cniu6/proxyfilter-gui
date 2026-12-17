@@ -51,6 +51,20 @@
 | macOS | Network Extension 透明代理 | 实验 | `NETransparentProxyProvider`（macOS 11+），TCP 与 UDP 按程序接管；需要打包成 `.app`、Apple 开发者签名、Network Extension 权限和公证 |
 | macOS | pf 重定向 | 实验 | 系统自带包过滤做 `rdr`，不需要签名；按 libproc 反查程序，只管 TCP |
 
+### macOS 方案选型（调研对比）
+
+| 方案 | 层级 | 逐程序归属 | 转发能力 | 门槛 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 手工 utun + smoltcp（本程序默认 TUN） | 包 | 连接表反查 | 全 TCP/UDP | 管理员（配路由） | **主路径**：无需 Apple 签名即可全系统接管，与 sing-box/ClashX 同路线 |
+| `NETransparentProxyProvider` | 流 | 系统直接给出 | 逐流可选接管或放行 | 签名 + NE 权限 | **增强路径**：归属最准；`handleNewFlow` 返回 `false` 时系统直连放行而非拒绝（macOS 11+） |
+| pf `rdr`/`route-to` | 包 | libproc 反查 | 仅 TCP | root | 受限辅助：pf 规则只能按 user/group 匹配、不能按 App；DNS 查询经 mDNSResponder 不在控制内；UDP 不接管 |
+| `NEPacketTunnelProvider` | 包 | 按 `NEAppRule` 匹配 | 全 IP 包 | 签名 + NE 权限 | 未采用：与透明代理同为签名扩展却只给到包层，逐流决策需自行重建 TCP 状态；手工 utun 覆盖同等接管且免签名 |
+| `NEFilterDataProvider`（内容过滤） | 流 | 系统直接给出 | 只能放行/丢弃，不能转发或修改流（Little Snitch 同类机制） | 签名 + NE 权限 | 未采用：无法执行代理动作；其归属能力可由 NE 透明代理等价获得 |
+| `NEDNSProxyProvider` / DNS 设置 | DNS | 无（解析器层面） | 仅域名解析 | 签名 + NE 权限 | 未采用：只管域名不接管连接，分流粒度不足 |
+| Mixed/SOCKS5 端口 + 系统代理 | 应用层 | 接入方自带 | TCP/UDP（SOCKS5 `UDP ASSOCIATE`） | 无 | 兜底常开：客户端主动接入即可 |
+
+组合逻辑：无需签名时 TUN 全权接管；打包签名后 NE 透明代理提供更准的逐程序归属与逐流放行；pf 在仅 TCP 且可以 root 运行的场景免签名补充；端口模式始终可用。一次只选一种主引擎，端口可叠加。
+
 ## 引擎页与端口页
 
 - 引擎页和规则页快捷菜单共用[系统支持范围](../crates/proxyfilter/src/ui/views/engines/platform.rs)。Linux 和 macOS 分别提示所需的设备、系统工具或扩展。就绪标签只反映检测到的条件，实际运行以启动结果为准。停止和切换系统级引擎共用二次确认，后台处理启停。一次只能选择一种主引擎。选择 TUN 时可在停止状态调整 IPv6 接管。
