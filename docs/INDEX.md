@@ -5,11 +5,17 @@
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
 | 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
 | 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
+| 多个代理入口、客户端白名单、监听与出口网卡、系统代理 | [独立代理端口](PROXY_PORTS.md) |
+| 哪个程序占用了端口、IPv6 网段和端点计算 | [端口占用与地址工具](PORT_LOOKUP.md) |
+| 多网卡已保存网络、优先级和自动连接 | [无线网络](WIFI.md) |
+| 公网归属、节点服务器地址、双栈出口与缓存 | [IP 信息](IP_INFO.md) |
+| 批量刷新、分组、排序、删除及复制 | [节点操作](NODE_BATCH.md) · [规则与连接](TABLE_BATCH.md) |
+| 系统级 IPv6 分流与路由撤销 | [IPv6 TUN](IPV6_TUN.md) |
 | Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
-| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed/PAC 接入、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | macOS Network Extension 打包、签名、公证与首次允许 | [macOS 系统扩展](../macos/NetworkExtension/README.md) |
 | Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
 | L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |

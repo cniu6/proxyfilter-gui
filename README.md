@@ -123,14 +123,22 @@
 
 ---
 
+## 代理端口与小工具
+
+- **[代理端口](docs/PROXY_PORTS.md)** 可独立运行最多 32 个 HTTP / SOCKS5 入口。每个入口分别选择监听网卡、出口网卡、跟随分流规则、固定直连或固定节点／代理组。列表显示实时速率、累计流量和活动连接。局域网入口需要明确的客户端白名单。
+- **[端口占用与地址工具](docs/PORT_LOOKUP.md)** 支持按端口、范围、程序、PID、协议、状态和 IPv4/IPv6 地址查询，支持冻结、排序和复制。地址工具可离线计算 CIDR 和转换端点。
+- **[无线网络](docs/WIFI.md)** 可为多张无线网卡配置已保存网络及优先级。按需启用，默认每 30 秒检查一次。
+- **[IP 信息](docs/IP_INFO.md)** 支持公网地址归属和双栈出口查询，服务不可用时自动切换。服务器地址和节点实际出口分别缓存。支持[批量管理节点](docs/NODE_BATCH.md)及[规则和连接多选](docs/TABLE_BATCH.md)。
+- **[IPv6](docs/IPV6_TUN.md)** 可用于显式代理、地址规则和应用分流。TUN 的系统级 IPv6 路由默认关闭，停止 TUN 后再调整。
+
 ## 三端引擎能力矩阵
 
 所有透明接管模式均坚持**不注入第三方进程**（不使用 DLL 注入或 Winsock LSP）：
 
 | 引擎模式 | 支持平台 | 权限与前置条件 | 能力说明 |
 | :--- | :--- | :--- | :--- |
-| **TUN 虚拟网卡** (`smoltcp 0.14`) | Windows / Linux / macOS | 管理员 / root；Win 需 WHQL 签名 `wintun.dll` | **默认推荐**：双栈 TCP/UDP 全应用透明接管，内置上游绕过路由，支持安全启动与 HVCI |
-| **WinDivert 透明拦截** | Windows | 管理员 + `WinDivert.dll` / `WinDivert64.sys` | 借鉴 ProxyBridge 架构，8 KB 无锁端口位图 + NAT 中继，适合虚拟网卡与 VPN 冲突场景 |
+| **TUN 虚拟网卡** (`smoltcp 0.14`) | Windows / Linux / macOS | 管理员 / root；Win 需 WHQL 签名 `wintun.dll` | 按应用分流 TCP/UDP，IPv6 接管需要单独启用。详见平台前置条件和实测边界 |
+| **WinDivert 透明拦截** | Windows | 管理员 + `WinDivert.dll` / `WinDivert64.sys` | 按 IPv4、IPv6 分开的判定位图和 TCP/UDP 中继。实机拦截仍待验证 |
 | **WFP Callout 内核重定向** | Windows | 管理员 + 微软签名驱动 `proxyfilter_redirect.sys` | 内核网络栈直转回环端口并携带进程归属（不建虚拟网卡，驱动工程位于 `windows/wfp-redirect/`） |
 | **nftables 按程序重定向** | Linux | root + `nft` + cgroup v2 | 在独立 `inet proxyfilter` 表中接管 TCP/UDP，停止后自动清理整张表 |
 | **eBPF 连接钩子** | Linux | root + cgroup v2 + Linux 5.14+ | 内核态挂载 cgroup socket 钩子改写目标地址，进程退出自动卸载，不碰防火墙 |
@@ -138,7 +146,7 @@
 | **pf 防火墙重定向** | macOS | root | 使用独立 pf 锚点转发普通应用 TCP 连接并结合 `DIOCNATLOOK` 反查进程 |
 | **Windows WFP 原生防火墙** | Windows | 管理员（免额外驱动） | 零驱动 BFE 动态会话，按应用/CIDR/端口执行阻断与防泄漏，退出/崩溃内核自动清除 |
 | **指定网卡出站** (`DirectNIC`) | Windows / Linux / macOS | 管理员 / root | 零端口锁定物理网卡出口（`IP_UNICAST_IF` / `SO_BINDTODEVICE` / `IP_BOUND_IF`），支持缺失网卡自动回退或阻断 |
-| **Mixed 本地端口 + 一键系统代理** | 全平台 | **免管理员权限** | 本机回环 `HTTP` / `HTTP CONNECT` / `SOCKS5 TCP+UDP`，支持 Clash 式一键直连写入系统代理并在停止/退出自动还原 |
+| **独立代理端口** | 全平台 | 普通回环端口无需管理员 | `HTTP` / `HTTP CONNECT` / `SOCKS5 TCP+UDP`。选用某个回环端口作为系统代理须确认，停用或退出时尝试还原 |
 
 ---
 
@@ -159,7 +167,7 @@
 
 用 Tab 和 Shift+Tab 移动焦点，Enter 或空格激活。读屏器可以读取侧栏、分段选项、状态和下载进度。跨平台读屏验收范围见[实窗记录](docs/R12_WINDOW_ACCEPTANCE.md)。
 
-自动化工具先运行 `proxyfilter --help`，再读取随包的 [agent-readme.md](agent-readme.md)。CLI 可直接调用，无需 MCP 服务。无窗口启动会立即运行所选引擎，空目录默认 TUN。指南提供仅回环的隔离样例。
+自动化工具先运行 `proxyfilter --help`，再读取随包的 [agent-readme.md](agent-readme.md)。CLI 可直接调用，无需 MCP 服务。空目录无窗口启动默认运行 TUN。已有独立端口、未启用主引擎自启且未选旧 Mixed 时只运行启用的端口。指南提供仅回环的隔离样例。
 
 默认数据目录在 Windows 为 `%LOCALAPPDATA%\ProxyFilterGUI`，Linux 为 `$XDG_DATA_HOME/proxyfiltergui`（未设置则为 `~/.local/share/proxyfiltergui`），macOS 通常为 `~/ProxyFilterGUI`。
 

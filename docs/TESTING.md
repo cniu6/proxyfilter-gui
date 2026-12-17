@@ -2,6 +2,49 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 独立端口、网络工具和 IPv6（2026-12-17）
+
+基于 `097007d`，功能提交 `55a3534`。各测试集有重叠，分别统计。
+
+| 环境 | 本地验证结果 |
+| --- | --- |
+| Windows 11 Pro 10.0.26300 x64，Rust / Cargo 1.99.0 MSVC | 工作区默认桌面 691 项、无窗口 361 项通过。`cargo fmt --all -- --check`、`cargo check --locked --workspace --all-targets`、两种工作区严格 Clippy、`actionlint` 与 Git 空白检查通过 |
+| Windows 引擎 | 无默认特性和全目标全特性检查通过。引擎全特性 180 项、校验后内嵌驱动的引擎库 148 项通过。内嵌模式工作区严格 Clippy 通过。测试未加载驱动 |
+| Linux x64，WSL2 6.18.58.1，Kali rolling，Rust / Cargo 1.97.1 | 桌面 710 项、无窗口 376 项通过，各保留 2 项需要特权的网络测试为忽略。引擎全目标全特性检查通过。沿用下节的临时运行库链接和 pkg-config 元数据。非 Windows 平台已有代码仍有未使用项警告，未做 Linux 严格 Clippy 验收 |
+| macOS x64 目标 | `cargo check --locked --workspace --all-targets --no-default-features --target x86_64-apple-darwin` 通过。尝试检查桌面版时，`ring 0.17.14` 构建脚本找不到目标 C 编译器 `cc`，当前环境也没有 Apple SDK。未完成 macOS 桌面构建、签名、打包和实机验证 |
+| 窗口与读屏 | Windows UIA 复核全部九个导航按钮、端口多选与取消、IPv6 端口真实启动与停止、进程反查、双栈地址列和批量删除。见[实窗记录](R12_WINDOW_ACCEPTANCE.md) |
+| 模拟与回环 | 两种地址族的监听、HTTP CONNECT、IPv6 SOCKS5 UDP 往返、跨端口防回环、占用 PF3089、写入失败回滚和计量。模拟第三方服务限流、错误响应与切换。无线网络使用合成设备和命令输出，系统代理用内存快照模拟所有权变化与恢复失败。Linux 策略路由逐步注入失败验证撤销，未写宿主路由 |
+
+### 重复验收
+
+用已构建的本机程序运行 [双栈回环自检](../scripts/check-proxy-ports.py)，只需要 Python 3 标准库和可用的 IPv6 回环。脚本分配临时目录和端口。先核对一个入口返回 403、另一个入口双向传输各 1024 字节，再通过 SOCKS5 UDP 双向传输各 32 字节。第二次运行故意占用一个独立入口，检查 PF3089。Windows 另可执行[读屏与端口检查](../scripts/check-accessibility.ps1)。
+
+```powershell
+python -I scripts/check-proxy-ports.py target/release/proxyfilter.exe
+pwsh -NoProfile -File scripts/check-accessibility.ps1 -Exe target/release/proxyfilter.exe -CheckPorts
+```
+
+```bash
+python3 -I scripts/check-proxy-ports.py target/release/proxyfilter
+```
+
+### 本地发行构建与校验
+
+程序版本沿用 0.1.0。Windows 使用内嵌驱动和 NSIS 3.13，核对安装向导、ZIP 内的主程序与单文件逐字节一致，三份驱动文件已嵌入，指南与源码一致。发行 EXE 通过双端口自检、九页读屏检查、`-CheckPorts`、IPv6 回环实际启停、合成节点批量删除和窄窗阻断记录详情检查。未执行系统安装。
+
+Linux 以 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8` 构建。核对 tar.gz、Debian 包中的主程序与便携程序相同，指南与源码一致。解包后实测 HTTP CONNECT、IPv6 SOCKS5 UDP、独立端口占用与退出。Debian 声明 `libc6 (>= 2.43)`。Unix 打包脚本 9 项冒烟检查通过，其中 macOS 输入是合成样本。
+
+| 本地制品 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `ProxyFilterGUI-0.1.0-linux-x64-portable` | 37,773,680 | `8ae920f3d0c38587f3300fed261bded3454cdb303dfd6e9ac5692f5c1e730ed8` |
+| `ProxyFilterGUI-0.1.0-linux-x64-portable.tar.gz` | 13,785,086 | `9a018c7d3275b3af90252a47041954206c9037e503e85c81fd7cb224f6cf4646` |
+| `ProxyFilterGUI-0.1.0-linux-x64.deb` | 9,625,360 | `e44ca1c165ab02ad1871c0d3be2766e50adac91e5afaa1b1bb2f46d66008d869` |
+| `ProxyFilterGUI-0.1.0-windows-x64-portable.exe` | 18,818,048 | `6a8ff9dd8d2feabc35f9db4e4c24e648c804f8d25b3b14607c97a5bafd926467` |
+| `ProxyFilterGUI-0.1.0-windows-x64-portable.zip` | 8,733,192 | `a4eb705c736ed5813fc19df91e11363176ff971f579ece2099c5b745bb5bebca` |
+| `ProxyFilterGUI-Setup-0.1.0.exe` | 6,180,811 | `c0356c7f7932d186cdb2e4ef7bf751b576a997b58ae135763949cfa9fbc84673` |
+
+**未覆盖** 真实多网卡出口、Wi-Fi 切换与漫游、外部节点和第三方 IP 服务、局域网客户端、防火墙与驱动接管、系统代理写入、实体读屏器、Linux 和 macOS 实窗、签名公证及远程 Actions。没有创建 GitHub Release。
+
 ## Agent 指南、读屏与软件更新（2026-12-17）
 
 基于 `366f8da`。应用和引擎提交 `1622451`，Linux 软件包依赖提交 `a0be89a`。测试集有重叠，各行单独统计。
@@ -308,23 +351,13 @@ $app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThr
 | R6、R7 | 核对已知字节数与重启后账本。分别用旧版本、损坏文件、未知字段和冲突端口复测。检查失败启动和空闲退出不改写用量账本或备份。PPX 和 YAML 既测等价往返，也测拒绝不支持的语义 |
 | R8 | 检查窗口、浅深色、小尺寸、表单和错误提示，确认未启多个后台服务。记录系统版本、分辨率、显示缩放、负载和测量时点。工作集不是私有内存 |
 | R10 | 区分本地静态检查与手动远程结果。仅在有授权的 `build` 运行后核对下载内容 |
-| R11 | 在同一回环端口依次测试 Mixed、手动 PAC、Mixed。只有手动 PAC 返回脚本，普通代理转发在两个模式都可用。未授权旧配置和从备份恢复的 PAC 配置均须重新确认 |
+| R11 | 只允许选择运行中的回环端口。验证切换端口时保留最早的备份，退出时若其他应用已接管，则保留其他应用的设置 |
 | R12 | 2026-12-13 已在 Release 构建做九页实窗验收：中英两种语言、深浅主题、1216×819 与 780×579 两种尺寸、语言切换、日志二次确认均通过，见[R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md)。隔离命令行另核对英文、中文与未知选项。未覆盖输入法、高 DPI、多屏、系统显示语言切换后重启、新建节点/规则等写操作 |
 | R13 | 用合成标记触发启动、端口、保存与日志错误，检查用户提示、标准错误和落盘字段。复测目录锁、并发、轮转、过期、留存调整与清理取消。对比无关文件、账本和备份。仅在隔离测试子进程验证 panic 事件，不推断所有崩溃均可留档 |
 
-### 本机 PAC 检查
+### 本机系统代理与独立端口
 
-在以上隔离窗口中，按[手动 PAC 步骤](ENGINES_AND_ROUTING.md)启用，保留示例的回环地址与端口。相关[回环测试](../crates/proxyfilter-engine/tests/mixed_tcp/manual_pac.rs)也覆盖默认模式与手动模式的区别。在同一 PowerShell 7 窗口用以下命令读取该实例的脚本，不修改系统代理。
-
-```powershell
-$pac = Invoke-WebRequest -Uri "http://127.0.0.1:$port/proxy.pac" -TimeoutSec 5 -MaximumRedirection 0
-$pac.StatusCode
-$pac.Headers['Content-Type']
-$pac.Headers['Cache-Control']
-[Text.Encoding]::UTF8.GetString($pac.RawContentStream.ToArray())
-```
-
-期望状态 `200`，类型为 `application/x-ns-proxy-autoconfig`、缓存策略为 `no-store`。脚本只返回当前本机 SOCKS5 地址，不含 `DIRECT` 或上游凭据。切回 Mixed 后重复请求应失败。测试只证明 URL 提供脚本，客户端读取、缓存与实际采用需要另外验证。
+[独立代理端口](PROXY_PORTS.md)的自检只使用回环入口。单独运行 `cargo test --locked -p proxyfilter-engine --lib system_proxy::ownership`，可以用内存中的模拟设置验证端口切换、部分写入失败、恢复失败重试和外部应用接管。实际操作系统的写入与还原需在隔离机另行验收。当前程序不提供旧 PAC URL。
 
 每次记录提交号、系统与工具链、命令或手工场景、预期、实际结果，以及失败或未测原因。测试日志和截图需脱敏。
 
@@ -484,7 +517,7 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 
 - **检查**：`cargo fmt --all -- --check`、`git diff --check`、`cargo check --workspace --all-targets` 与 `cargo check -p proxyfilter --no-default-features` 通过；`cargo test -p proxyfilter --features desktop` **297** 通过 / 0 失败。
 - **隔离实窗验证**：KDE Plasma X11（2560×1920、192 DPI、无 `_NET_WM_CM_S0` 合成器），debug 构建，独立数据目录与回环配置 `127.0.0.1:17890`，未启动监听，未更改路由、DNS、系统代理、启动项或驱动。StatusNotifier 注册为 `org.kde.StatusNotifierItem-<pid>-1`；自绘关闭按钮在 `close_to_tray` 开启时保持进程存活并将同一窗口置于 `_NET_WM_STATE_HIDDEN, _NET_WM_STATE_SKIP_TASKBAR`；二次启动唤醒返回 `0` 并恢复聚焦原窗口，恢复后只剩 `_NET_WM_STATE_FOCUSED`（`SKIP_TASKBAR` 已清除）。无合成器黑边复测中窗口仍使用自绘最小化、最大化、关闭按钮，`_GTK_FRAME_EXTENTS` 为缩放后的 40 px 但 X Shape 已裁掉不可见预留；设置页在动画开关开启时也能完整渲染。
-- **归档截图**：[Linux 主窗口](acceptance/linux-kde-overview.png)、[Linux 设置页](acceptance/linux-kde-settings.png)、[KDE 托盘图标](acceptance/linux-tray-adaptation.png)。设置页在 Linux 不显示 Windows 专属的窗口材质、内存裁剪和 SCM 服务卡片，托盘开关可用。
+- **归档截图**：[Linux 主窗口](acceptance/linux-kde-overview.png)、[Linux 设置页](acceptance/linux-kde-settings.png)、[KDE 托盘图标](acceptance/linux-kde-tray.png)。设置页在 Linux 不显示 Windows 专属的窗口材质、内存裁剪和 SCM 服务卡片，托盘开关可用。
 - **未覆盖**：Wayland 原生会话（无统一隐藏/激活协议，当前只能退化为最小化/尽力激活）、GNOME AppIndicator 宿主、Windows/macOS 回归实窗、高 DPI 多显示器遍历。
 
 ## 三端不注入按程序重定向验证（2026-12-16）
