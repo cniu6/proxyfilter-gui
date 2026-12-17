@@ -21,11 +21,13 @@ enum Wire {
     }
 
     /// Never truncate an identity, host, or payload into a different valid value.
-    static func endpoint(_ ep: NetworkExtension.NWEndpoint?, destination: Bool) -> Data? {
+    /// `NWHostEndpoint` is used throughout: plain `NWEndpoint` is ambiguous once
+    /// both the Network and NetworkExtension modules are imported.
+    static func endpoint(_ ep: NWHostEndpoint?, destination: Bool) -> Data? {
         guard let ep else { return destination ? nil : Data([0]) }
-        guard let host = ep as? NWHostEndpoint, let port = UInt16(host.port),
+        guard let port = UInt16(ep.port),
               !destination || port != 0 else { return nil }
-        let name = host.hostname
+        let name = ep.hostname
         guard !name.isEmpty, name.utf8.count <= 255, !name.contains("%"),
               name.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
               name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
@@ -36,7 +38,7 @@ enum Wire {
     }
 
     static func header(token: Data, kind: UInt8, pid: UInt32, path: String,
-                       src: NetworkExtension.NWEndpoint?, dst: NetworkExtension.NWEndpoint?) -> Data? {
+                       src: NWHostEndpoint?, dst: NWHostEndpoint?) -> Data? {
         guard token.count == 32, kind == kindTCP || kind == kindUDP, path.utf8.count <= 4096,
               let source = endpoint(src, destination: false),
               let target = endpoint(dst, destination: kind == kindTCP) else { return nil }
@@ -53,7 +55,7 @@ enum Wire {
         return out
     }
 
-    static func frame(_ ep: NetworkExtension.NWEndpoint, _ payload: Data) -> Data? {
+    static func frame(_ ep: NWHostEndpoint, _ payload: Data) -> Data? {
         guard let size = UInt16(exactly: payload.count),
               let target = endpoint(ep, destination: true) else { return nil }
         return target + u16(size) + payload

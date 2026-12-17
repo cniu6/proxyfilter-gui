@@ -94,7 +94,8 @@ fn ksni_icon(status: TrayStatus) -> Vec<ksni::Icon> {
     const SIZE: usize = 32;
     let rgba = glyph::render(SIZE, status);
     let mut data = Vec::with_capacity(rgba.len());
-    for pixel in rgba.chunks_exact(4) {
+    // `chunks(4)` equals `chunks_exact` here: the RGBA buffer is size*size*4.
+    for pixel in rgba.chunks(4) {
         // StatusNotifierIcon uses ARGB32 in network byte order; the shared
         // glyph is row-major RGBA.
         data.extend_from_slice(&[pixel[3], pixel[0], pixel[1], pixel[2]]);
@@ -372,6 +373,6 @@ mod tests {
         let icon = &icons[0];
         assert_eq!((icon.width, icon.height), (32, 32));
         assert_eq!(icon.data.len(), 32 * 32 * 4);
-        assert!(icon.data.chunks_exact(4).any(|px| px[0] != 0));
+        assert!(icon.data.chunks(4).any(|px| px[0] != 0));
     }
 }
