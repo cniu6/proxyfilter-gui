@@ -25,7 +25,11 @@ impl ProxyFilterApp {
                 super::super::opens_port(cfg.active_engine).then(|| cfg.mixed_listen_addr.clone()),
             )
         };
-        let status = self.core.engine_status();
+        let active_ports = self.core.running_ports();
+        let status = self.core.display_status();
+        let ports_only = active_ports > 0 && self.core.engine_status() == EngineStatus::Stopped;
+        let mode = if ports_only { tr::ports() } else { mode };
+        let addr = addr.filter(|_| !ports_only);
         let dot_color = match status {
             EngineStatus::Running => theme.success,
             EngineStatus::StubReady => theme.warning,
@@ -74,6 +78,7 @@ impl ProxyFilterApp {
 
         let tip_text: SharedString = match &addr {
             Some(addr) => tr::listener_tip(addr).into(),
+            None if active_ports > 0 => tr::port_count(active_ports).into(),
             None => tr::engine_tip().into(),
         };
         let mc = palette::metric_colors(cx);
@@ -104,12 +109,21 @@ impl ProxyFilterApp {
             .hover(move |s| s.bg(theme.secondary_hover).text_color(theme.foreground))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(move |window, cx| Tooltip::new(tip_text.clone()).build(window, cx))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.navigate(NavTab::Engines);
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let ports = active_ports > 0
+                    || super::super::opens_port(this.core.config.read().active_engine);
+                this.navigate(if ports {
+                    NavTab::Ports
+                } else {
+                    NavTab::Engines
+                });
                 cx.notify();
             }))
             .child(div().size(px(6.)).rounded_full().bg(dot_color))
             .child(div().font_medium().text_color(theme.foreground).child(mode))
+            .when(active_ports > 0, |pill| {
+                pill.child(tr::port_count(active_ports))
+            })
             .when_some(addr, |pill, addr| {
                 pill.child(div().child("·")).child(div().child(addr))
             })

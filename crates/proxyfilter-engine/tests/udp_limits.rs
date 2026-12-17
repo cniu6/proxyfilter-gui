@@ -26,6 +26,8 @@ fn context(addr: SocketAddr, action: RuleAction) -> Arc<EngineContext> {
         mixed_listen_addr: addr.to_string(),
         tun_name: String::new(),
         tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
     })
 }
 

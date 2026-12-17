@@ -1,9 +1,12 @@
 <#
   Optional Windows UI Automation smoke test. Uses only the test process's UIA tree.
   -CheckAbout makes a public GitHub release check. Never downloads a release.
+  -CheckPorts checks one loopback listener in the local kernel snapshot. The
+  test uses a temporary directory and never enables a capture engine or Wi-Fi.
 #>
 param(
     [string]$Exe = 'target\release\proxyfilter.exe',
+    [switch]$CheckPorts,
     [switch]$CheckAbout
 )
 $ErrorActionPreference = 'Stop'
@@ -15,13 +18,34 @@ $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $socket.Start()
 try { $port = $socket.LocalEndpoint.Port } finally { $socket.Stop() }
 $config = Join-Path $root 'config.toml'
-@"
+if ($CheckPorts) {
+    @"
+schema_version = 5
+active_engine = "Tun"
+auto_start_listener = false
+default_action = "Block"
+[[proxy_ports]]
+id = "test-only"
+name = "QA loopback"
+listen_addr = "127.0.0.1:$port"
+enabled = true
+follow_rules = true
+[[proxy_ports]]
+id = "v6"
+name = "QA IPv6"
+listen_addr = "[::1]:$port"
+enabled = false
+follow_rules = false
+"@ | Set-Content -LiteralPath $config -Encoding ascii
+} else {
+    @"
 schema_version = 4
 active_engine = "MixedInbound"
 mixed_listen_addr = "127.0.0.1:$port"
 auto_start_listener = false
 default_action = "Block"
 "@ | Set-Content -LiteralPath $config -Encoding ascii
+}
 $hash = (Get-FileHash $config).Hash
 'language = "en"' | Set-Content -LiteralPath (Join-Path $root 'preferences.toml') -Encoding ascii
 @'
@@ -60,12 +84,34 @@ try {
     }
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     if ($window.Current.ProcessId -ne $app.Id) { throw 'Unexpected window' }
-    foreach ($page in 'Current page: Overview','Connections','Rules','Proxies','Proxy Engines','Protection','Settings') {
+    foreach ($page in 'Current page: Overview','Connections','Rules','Proxies','Proxy ports','Proxy Engines','Protection','Tools','Settings') {
         $item = Wait-Control "^$page$" Button
         if (-not $item.Current.IsKeyboardFocusable) { throw "Unreachable page $page" }
     }
     $null = Wait-Control '^Download .+' Text
-    $null = Wait-Control '^Stopped$' StatusBar
+    if ($CheckPorts) {
+        $null = Wait-Control '^Running$' StatusBar
+        Invoke-Control (Wait-Control '^Proxy ports$' Button)
+        Invoke-Control (Wait-Control '^Select port QA loopback$' Button)
+        $null = Wait-Control '^Delete selected$' Button
+        Invoke-Control (Wait-Control '^Select port QA IPv6$' Button)
+        Invoke-Control (Wait-Control '^Delete selected$' Button)
+        Invoke-Control (Wait-Control '^Cancel$' Button)
+        Invoke-Control (Wait-Control '^Inspect . QA loopback$' Button)
+        $listener = Wait-Control "^127\.0\.0\.1:$port\b" CheckBox
+        if (-not $listener.Current.IsKeyboardFocusable -or $listener.Current.Name -notmatch "PID $($app.Id)\b") {
+            throw 'The loopback listener must be focusable and attributed to the test process'
+        }
+        foreach ($tool in 'Wi-Fi','IP info','IP calculator') {
+            $item = Wait-Control "^$tool, not selected$" RadioButton
+            if (-not $item.Current.IsKeyboardFocusable) { throw "Unreachable tool $tool" }
+        }
+        Invoke-Control (Wait-Control '^Proxies$' Button)
+        $null = Wait-Control '^Probe selected servers' Button
+        $null = Wait-Control '^Check exits through selected nodes' Button
+    } else {
+        $null = Wait-Control '^Stopped$' StatusBar
+    }
     Invoke-Control (Wait-Control '^Settings$' Button)
     $about = Wait-Control '^About, not selected$' RadioButton
     if (-not $about.Current.IsKeyboardFocusable) { throw 'Unreachable About tab' }

@@ -5,9 +5,12 @@ mod commands;
 mod exit;
 #[cfg(feature = "desktop")]
 mod exit_ip;
+#[cfg(feature = "desktop")]
+pub(crate) mod ip_info;
 mod lifecycle;
 mod notices;
 mod policy;
+pub(crate) mod ports;
 mod preferences;
 mod probes;
 mod profiles;
@@ -15,6 +18,8 @@ mod profiles;
 mod tests;
 #[cfg(feature = "desktop")]
 pub(crate) mod update;
+#[cfg(feature = "desktop")]
+pub(crate) mod wifi;
 
 use crate::{journal::Journal, problem::Problem};
 use anyhow::{Context, Result};
@@ -68,6 +73,10 @@ struct Lifecycle {
     rule_engine: LiveRules,
     active_engine: RwLock<Arc<dyn TrafficEngine>>,
     registry: EngineRegistry,
+    ports: Arc<ports::Ports>,
+    system_port: RwLock<Option<String>>,
+    #[cfg(feature = "desktop")]
+    ip_info: Arc<ip_info::IpCache>,
     persistence: Arc<PersistenceStore>,
     session: Arc<Mutex<Option<Session>>>,
     engine_error: RwLock<Option<Problem>>,
@@ -210,10 +219,16 @@ impl UnifiedCore {
         })?;
         let telemetry = Arc::new(TelemetryStore::new());
         telemetry.set_process_rss_kb(current_process_rss_kb());
-        let start_now = !opts.respect_auto_start || cfg.auto_start_listener;
+        // A saved list of independent listeners can operate without starting a
+        // privileged capture engine. Old headless profiles retain their behavior.
+        let standalone = cfg.active_engine != proxyfilter_core::EngineMode::MixedInbound
+            && !cfg.proxy_ports.is_empty();
+        let start_now = cfg.auto_start_listener || (!opts.respect_auto_start && !standalone);
         let loop_guard = Arc::new(LoopGuard::new());
+        loop_guard.sync_servers(&cfg.proxies);
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
-        let sampler = start_sampler(Arc::clone(&telemetry), &runtime);
+        let ports = Arc::new(ports::Ports::default());
+        let sampler = start_sampler(Arc::clone(&telemetry), ports.clone(), &runtime);
         let system_proxy = Arc::new(SystemProxyManager::new());
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
@@ -221,6 +236,10 @@ impl UnifiedCore {
             rule_engine,
             active_engine: RwLock::new(engine),
             registry,
+            ports,
+            system_port: RwLock::new(None),
+            #[cfg(feature = "desktop")]
+            ip_info: Arc::default(),
             persistence,
             session: Arc::new(Mutex::new(Some(Session {
                 _lock: lock,
@@ -252,6 +271,7 @@ impl UnifiedCore {
             sampler,
             runtime: Some(runtime),
         });
+        core.lifecycle.boot_ports();
         if start_now {
             // A recoverable bind error is retained as a localized diagnostic by start_engine.
             let _ = core.start_engine();
@@ -292,7 +312,11 @@ impl UnifiedCore {
     }
 }
 
-fn start_sampler(telemetry: Arc<TelemetryStore>, runtime: &Runtime) -> tokio::task::JoinHandle<()> {
+fn start_sampler(
+    telemetry: Arc<TelemetryStore>,
+    ports: Arc<ports::Ports>,
+    runtime: &Runtime,
+) -> tokio::task::JoinHandle<()> {
     let start = Instant::now();
     let sample = Duration::from_secs(1);
     runtime.spawn(async move {
@@ -303,6 +327,7 @@ fn start_sampler(telemetry: Arc<TelemetryStore>, runtime: &Runtime) -> tokio::ta
             interval.tick().await;
             let now = Instant::now();
             let label = format!("{}s", now.duration_since(start).as_secs());
+            ports.sample(now.duration_since(previous));
             telemetry.sample(label, now.duration_since(previous));
             previous = now;
             telemetry.set_process_rss_kb(current_process_rss_kb());

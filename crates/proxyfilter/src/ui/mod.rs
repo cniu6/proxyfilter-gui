@@ -68,6 +68,14 @@ pub(super) enum SettingsTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolTab {
+    Sockets,
+    Wifi,
+    Ip,
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProtoFilter {
     All,
     Tcp,
@@ -161,6 +169,15 @@ pub struct ProxyFilterApp {
     descriptors: Vec<EngineDescriptor>,
     host_env: HostEnvironment,
     proto_filter: ProtoFilter,
+    tool_tab: ToolTab,
+    port_lookup: views::port_lookup::State,
+    ip_info: views::ip_info::State,
+    wifi: views::wifi::State,
+    ports: views::ports::State,
+    node_batch: views::proxies::BatchState,
+    rule_batch: views::rules::BatchState,
+    conn_batch: views::connections::BatchState,
+    system_port_pending: bool,
     conn_selected: Option<u64>,
     conn_logs: bool,
     conn_scroll: UniformListScrollHandle,
@@ -325,6 +342,7 @@ impl ProxyFilterApp {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if weak
                 .update_in(cx, |app, window, cx| {
+                    app.tick_wifi(window, cx);
                     // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
                     if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
                         return;
@@ -333,6 +351,12 @@ impl ProxyFilterApp {
                     if app.busy().is_none() {
                         app.snapshot = app.core.telemetry.snapshot(64);
                         app.profiles_cache.poll(&app.core, cx);
+                        if app.active_tab == NavTab::Tools && app.tool_tab == ToolTab::Sockets {
+                            app.tick_port_lookup(window, cx);
+                        }
+                        if app.active_tab == NavTab::Connections {
+                            app.retain_connections(cx);
+                        }
                     }
                     if app.pending_crash_scan {
                         app.pending_crash_scan = false;
@@ -358,11 +382,13 @@ impl ProxyFilterApp {
             });
         let conn_search = Field::new("", conn_tr::search_placeholder, window, cx);
         let conn_search_entity = conn_search.entity();
-        let _conn_search_sub = cx.subscribe(&conn_search_entity, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let _conn_search_sub =
+            cx.subscribe(&conn_search_entity, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.retain_connections(cx);
+                    cx.notify();
+                }
+            });
         let profile_order = views::profiles::model::load_order(&core.data_dir);
         let host_env = probe_host(Some(&core.data_dir));
         let mut app = Self {
@@ -382,6 +408,15 @@ impl ProxyFilterApp {
             wide: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
+            tool_tab: ToolTab::Sockets,
+            port_lookup: views::port_lookup::State::new(window, cx),
+            wifi: views::wifi::State::new(window, cx),
+            ip_info: views::ip_info::State::new(window, cx),
+            ports: Default::default(),
+            node_batch: Default::default(),
+            rule_batch: Default::default(),
+            conn_batch: Default::default(),
+            system_port_pending: false,
             conn_selected: None,
             conn_logs: false,
             conn_scroll: UniformListScrollHandle::new(),
@@ -567,6 +602,13 @@ impl ProxyFilterApp {
 
     fn navigate(&mut self, next: NavTab) {
         if self.active_tab != next {
+            match self.active_tab {
+                NavTab::Ports => self.ports.leave(),
+                NavTab::Proxies => self.node_batch.clear(),
+                NavTab::Rules => self.rule_batch.clear(),
+                NavTab::Connections => self.conn_batch.clear(),
+                _ => {}
+            }
             self.gate.navigate();
             self.page_direction = if (next as usize) > (self.active_tab as usize) {
                 1.0
@@ -637,6 +679,10 @@ impl ProxyFilterApp {
             modal.refresh_language(window, cx);
         }
         self.listener.refresh(window, cx);
+        self.ports.refresh(window, cx);
+        self.wifi.refresh(window, cx);
+        self.ip_info.refresh(window, cx);
+        self.port_lookup.refresh(window, cx);
         self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);
@@ -1105,7 +1151,7 @@ impl ProxyFilterApp {
                 let ok = delivery.result.is_ok();
                 on_done(app, ok, window, cx);
                 match delivery.result {
-                    Ok(()) if delivery.same_visit => app.success(success),
+                    Ok(()) if delivery.same_visit && !success.is_empty() => app.success(success),
                     Err(error) if delivery.same_visit => app.problem(&error),
                     Err(error) => {
                         let problem = Problem::from_error(&error);

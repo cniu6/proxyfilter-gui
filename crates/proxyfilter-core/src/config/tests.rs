@@ -3,6 +3,26 @@ use crate::{export_config_string, import_config_from_str, ExportFormat, ProxyPro
 use std::fs;
 use tempfile::tempdir;
 
+#[test]
+fn multi_port_settings_roundtrip_without_granting_imported_access() {
+    let raw = r#"schema_version = 5
+tun_ipv6 = true
+[[proxy_ports]]
+id = 'office'
+name = 'Office'
+listen_addr = '[::1]:9988'
+enabled = true
+follow_rules = true
+"#;
+    let cfg = decode_toml(raw).expect("explicit independent ports and IPv6 must be supported");
+    let saved = toml::to_string(&cfg).unwrap();
+    assert!(saved.contains("office"));
+    let shared = export_config_string(&cfg, ExportFormat::Toml).unwrap();
+    assert!(!shared.contains("office"));
+    let imported = import_config_from_str(raw, ExportFormat::Toml).unwrap();
+    assert!(!toml::to_string(&imported).unwrap().contains("office"));
+}
+
 fn sample() -> &'static str {
     r#"active_engine = "MixedInbound"
 mixed_listen_addr = "localhost:23456"

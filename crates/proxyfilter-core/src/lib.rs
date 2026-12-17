@@ -10,7 +10,8 @@ pub mod rules;
 pub mod telemetry;
 
 pub use config::{
-    AppConfig, Language, PersistenceStore, Preferences, CURRENT_SCHEMA_VERSION, DEFAULT_ENGINE,
+    AppConfig, Language, PersistenceStore, Preferences, ProxyPort, CURRENT_SCHEMA_VERSION,
+    DEFAULT_ENGINE, MAX_PROXY_PORTS,
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, same_program, AutoBypassReason, DnsAndLeakConfig,
@@ -34,8 +35,9 @@ pub use protection::{
 };
 pub use rules::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
-    move_entry_to, preview_group_resolution, shadowed_by_with_default, sort_preserving_priorities,
-    validate_routing, validate_rules, CompiledRuleSnapshot, DefaultRulePolicy, FlowQuery,
-    GroupResolution, MatchOutcome, Move, OrderEntry, Place, RuleEngine, DEFAULT_RULE_ID,
+    move_entry_to, move_selection, preview_group_resolution, shadowed_by_with_default,
+    sort_preserving_priorities, validate_routing, validate_rules, CompiledRuleSnapshot,
+    DefaultRulePolicy, FlowQuery, GroupResolution, MatchOutcome, Move, OrderEntry, Place,
+    RuleEngine, DEFAULT_RULE_ID,
 };
 pub use telemetry::{TelemetrySnapshot, TelemetryStore, ThroughputPoint};

@@ -62,5 +62,11 @@
   "col_down": "下行",
   "col_up": "上行",
   "col_duration": "時長",
-  "close_detail": "關閉詳情"
+  "close_detail": "關閉詳情",
+  "batch_select_all": "全選目前篩選",
+  "batch_clear_selected": "清空已選",
+  "batch_selected": "已選 {count} 條",
+  "batch_copy": "複製去識別化摘要",
+  "batch_copied": "已複製 {count} 條連線的去識別化摘要",
+  "batch_summary": "連線摘要（{count} 條）"
 }

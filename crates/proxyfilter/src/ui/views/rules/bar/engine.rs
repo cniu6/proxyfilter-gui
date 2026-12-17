@@ -71,6 +71,9 @@ fn mode_groups(descriptors: &[EngineDescriptor]) -> (Vec<EngineMode>, Vec<Engine
     let mut real = Vec::new();
     let mut reserved = Vec::new();
     for desc in descriptors {
+        if desc.mode == EngineMode::MixedInbound {
+            continue;
+        }
         if desc.stage.runnable() {
             real.push(desc.mode);
         } else {
@@ -174,7 +177,7 @@ mod tests {
             ),
         ];
         let (real, reserved) = mode_groups(&list);
-        assert_eq!(real, [EngineMode::MixedInbound, EngineMode::Tun]);
+        assert_eq!(real, [EngineMode::Tun]);
         assert_eq!(reserved, [EngineMode::WinDivert]);
         let (real, reserved) = mode_groups(&[]);
         assert!(real.is_empty() && reserved.is_empty());

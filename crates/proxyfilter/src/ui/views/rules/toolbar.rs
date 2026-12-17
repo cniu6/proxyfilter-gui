@@ -152,6 +152,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
         );
 
     card(cx)
+        .flex_shrink_0()
         .gap_2()
         .child(first_line)
         .child(filters::row(app, cx))

@@ -39,6 +39,7 @@ gpui_kit::assets::icon_assets!(
         Copy,
         Cpu,
         Delete,
+        Download,
         EthernetPort,
         FileText,
         FolderOpen,
@@ -62,6 +63,7 @@ gpui_kit::assets::icon_assets!(
         Plus,
         Power,
         Radio,
+        RefreshCcw,
         RefreshCw,
         Rocket,
         Search,
@@ -199,6 +201,8 @@ mod tests {
             IconName::Zap,
             IconName::Trash,
             IconName::RefreshCw,
+            IconName::RefreshCcw,
+            IconName::Download,
         ] {
             let bytes = ProductAssets
                 .load(&icon.path())

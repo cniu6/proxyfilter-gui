@@ -3,7 +3,7 @@
 use super::{notices, CommandState, Lifecycle, Session, UnifiedCore};
 use crate::problem::Problem;
 use anyhow::{ensure, Context, Result};
-use proxyfilter_core::{AppConfig, EngineMode};
+use proxyfilter_core::{issue::Issue, AppConfig, EngineMode};
 use proxyfilter_engine::{EngineContext, EngineStatus, TrafficEngine};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -35,29 +35,45 @@ impl UnifiedCore {
         self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }
 
-    /// Opt-in OS system proxy toggle. Strictly off by default; auto-restores on stop or shutdown.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
-    pub fn set_os_system_proxy(&self, enable: bool) -> Result<()> {
-        if !enable {
-            return self.system_proxy.restore();
-        }
-        #[cfg(feature = "desktop")]
-        ensure!(
-            self.engine_status() == EngineStatus::Running,
-            Problem::new(crate::i18n::engines::sys_proxy_need_running, "PF4008")
-        );
-        #[cfg(not(feature = "desktop"))]
-        ensure!(
-            self.engine_status() == EngineStatus::Running,
-            "Listener must be running before applying OS system proxy"
-        );
-        let cfg = self.config.read().clone();
-        // Clash-style direct manual system proxy pointing to our local Mixed listener — never uses PAC.
-        let target = proxyfilter_engine::SystemProxyTarget::Manual {
-            server: cfg.mixed_listen_addr.clone(),
-            bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
-        };
-        self.system_proxy.apply(target)
+    /// Attach the OS proxy only to an explicitly chosen, currently live loopback listener.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn select_system_proxy(
+        &self,
+        id: Option<String>,
+        enabled: bool,
+        expected: u64,
+    ) -> Result<()> {
+        self.sync(CommandState::Applying, |state, _| {
+            ensure!(self.config_revision() == expected, notices::STALE);
+            if !enabled {
+                state.system_proxy.restore()?;
+                *state.system_port.write() = None;
+                return Ok(());
+            }
+            let address = if let Some(ref id) = id {
+                state.ports.endpoint(id)
+            } else {
+                let cfg = state.config.read();
+                (cfg.active_engine == EngineMode::MixedInbound
+                    && self.engine_status() == EngineStatus::Running)
+                    .then(|| listener(&cfg).ok())
+                    .flatten()
+            }
+            .context(Problem::new(
+                crate::i18n::engines::sys_proxy_need_running,
+                "PF4008",
+            ))?;
+            state
+                .system_proxy
+                .apply(proxy_target(address.to_string()))?;
+            *state.system_port.write() = id;
+            Ok(())
+        })
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn system_port_id(&self) -> Option<String> {
+        self.lifecycle.system_port.read().clone()
     }
 
     /// Whether ProxyFilterGUI currently holds an active OS system proxy override.
@@ -88,6 +104,12 @@ impl UnifiedCore {
         };
         let _entered = self.runtime().enter();
         let _ = self.system_proxy.restore();
+        state
+            .ports
+            .stop()
+            .inspect_err(|error| notices::record(self.journal(), error))?;
+        #[cfg(feature = "desktop")]
+        state.ip_info.cancel_all();
         stop(&**state.active_engine.read())
             .inspect_err(|error| notices::record(self.journal(), error))?;
         current.closing = true;
@@ -126,6 +148,15 @@ impl Lifecycle {
         let old = self.config.read().clone();
         let active = Arc::clone(&self.active_engine.read());
         let running = active.status() == EngineStatus::Running;
+        ensure!(
+            !running
+                || old.active_engine != EngineMode::Tun
+                || cfg.active_engine != EngineMode::Tun
+                || (old.tun_ipv6 == cfg.tun_ipv6
+                    && old.tun_mtu == cfg.tun_mtu
+                    && old.tun_name == cfg.tun_name),
+            Issue::TunStopFirst
+        );
         // Validate the destination factory even when two modes share a socket. Only
         // the registered implementation can opt into an in-place mode transition.
         let target = self
@@ -143,6 +174,7 @@ impl Lifecycle {
         };
         let unchanged = super::Probes::restore_observations(&old, &mut cfg);
         let candidate = self.rule_engine.candidate(&cfg);
+        let ports = self.plan_ports(&cfg, &candidate)?;
         let reserve = !in_place && session.want_running;
         if reserve {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
@@ -163,20 +195,25 @@ impl Lifecycle {
                 error
             });
         }
-        let activation = if in_place {
-            active.replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
-        } else if reserve {
-            start(&*next, Arc::clone(&candidate)).and_then(|()| {
-                if active.status() != EngineStatus::Stopped {
-                    stop(&*active)?;
-                }
+        let activation = ports.replace().and_then(|()| {
+            if in_place {
+                active.replace_mode_context(cfg.active_engine, Arc::clone(&candidate))
+            } else if reserve {
+                start(&*next, Arc::clone(&candidate)).and_then(|()| {
+                    if active.status() != EngineStatus::Stopped {
+                        stop(&*active)?;
+                    }
+                    Ok(())
+                })
+            } else {
                 Ok(())
-            })
-        } else {
-            Ok(())
-        };
+            }
+        });
         if let Err(error) = activation {
-            let error = error.context(notices::ACTIVATE);
+            let mut error = error.context(notices::ACTIVATE);
+            if ports.rollback().is_err() {
+                error = error.context(notices::RESTART);
+            }
             let mut error = if reserve {
                 cleanup(&*next, error)
             } else {
@@ -197,6 +234,10 @@ impl Lifecycle {
             *self.engine_error.write() = Some(Problem::from_error(&error));
             return Err(error);
         }
+        candidate.loop_guard.sync_servers(&cfg.proxies);
+        ports.publish(self);
+        #[cfg(feature = "desktop")]
+        self.ip_info.retain(&cfg);
         let version = candidate.rules.version();
         // Snapshot the write-through payload before `cfg` moves into the guard.
         // The profile file mirrors the committed routing, so it is built from
@@ -218,19 +259,33 @@ impl Lifecycle {
         // Readers pair this revision with the profile under the same write guard.
         self.revision.fetch_add(1, Ordering::Release);
         drop(committed);
-        // Keep an active OS system proxy override aligned with the committed engine:
-        // restore automatically if leaving local port mode, or refresh server if address changed.
         if self.system_proxy.is_applied() {
-            let port_mode = matches!(new_mode, EngineMode::MixedInbound);
-            let is_running = self.active_engine.read().status() == EngineStatus::Running;
-            if !port_mode || !is_running {
-                let _ = self.system_proxy.restore();
-            } else if old_mode != new_mode || old_addr != new_addr {
-                let target = proxyfilter_engine::SystemProxyTarget::Manual {
-                    server: new_addr,
-                    bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
-                };
-                let _ = self.system_proxy.apply(target);
+            let selected = self.system_port.read().clone();
+            let next = if let Some(id) = selected.as_deref() {
+                self.ports.endpoint(id).map(|a| a.to_string())
+            } else if new_mode == EngineMode::MixedInbound
+                && self.active_engine.read().status() == EngineStatus::Running
+            {
+                Some(new_addr)
+            } else {
+                None
+            };
+            let prior = selected
+                .as_ref()
+                .and_then(|id| {
+                    old.proxy_ports
+                        .iter()
+                        .find(|p| &p.id == id)
+                        .map(|p| p.listen_addr.as_str())
+                })
+                .or_else(|| (old_mode == EngineMode::MixedInbound).then_some(old_addr.as_str()));
+            if next.as_deref() != prior || next.is_none() {
+                let ok =
+                    next.is_some_and(|addr| self.system_proxy.apply(proxy_target(addr)).is_ok());
+                if !ok {
+                    let _ = self.system_proxy.restore();
+                    *self.system_port.write() = None;
+                }
             }
         }
         // Mirror the committed routing into the active profile file only after
@@ -272,7 +327,9 @@ impl Lifecycle {
     }
 
     pub(super) fn stop_engine(&self, session: &mut Session) -> Result<()> {
-        let _ = self.system_proxy.restore();
+        if self.system_port.read().is_none() {
+            let _ = self.system_proxy.restore();
+        }
         stop(&**self.active_engine.read())?;
         session.want_running = false;
         *self.engine_error.write() = None;
@@ -313,4 +370,11 @@ pub(super) fn listener(cfg: &AppConfig) -> Result<SocketAddr> {
         .replacen("localhost:", "127.0.0.1:", 1)
         .parse()
         .context(notices::CONFIG_INVALID)
+}
+
+fn proxy_target(server: String) -> proxyfilter_engine::SystemProxyTarget {
+    proxyfilter_engine::SystemProxyTarget::Manual {
+        server,
+        bypass: proxyfilter_engine::SystemProxyManager::default_bypass().to_owned(),
+    }
 }

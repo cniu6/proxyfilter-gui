@@ -19,8 +19,8 @@ use arc_swap::ArcSwap;
 use index::RuleIndex;
 pub use order::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
-    move_entry_to, shadowed_by_with_default, sort_preserving_priorities, Move, OrderEntry, Place,
-    DEFAULT_RULE_ID,
+    move_entry_to, move_selection, shadowed_by_with_default, sort_preserving_priorities, Move,
+    OrderEntry, Place, DEFAULT_RULE_ID,
 };
 use parking_lot::Mutex;
 pub use policy::{preview_group_resolution, validate_routing, validate_rules, GroupResolution};
@@ -328,6 +328,58 @@ impl CompiledRuleSnapshot {
             nic_missing_policy,
             eval_ns: start.elapsed().as_nanos() as u64,
         }
+    }
+
+    /// Resolve an explicitly pinned port on this immutable routing snapshot.
+    /// A group configured for general direct fallback cannot leak a pinned flow.
+    pub fn port_route(
+        &self,
+        port: &crate::ProxyPort,
+        query: &FlowQuery<'_>,
+        count: bool,
+    ) -> MatchOutcome {
+        let mut decision = if port.follow_rules {
+            self.decide(query, count)
+        } else {
+            let start = Instant::now();
+            let (action, via_nic) = if self.invalid {
+                (RuleAction::Block, None)
+            } else if let Some(id) = port.proxy_id.as_ref() {
+                let route = policy::resolve_with_groups(
+                    &RuleAction::Proxy(id.clone()),
+                    query.protocol,
+                    &self.proxies,
+                    &self.groups,
+                    count.then_some(self.rr.as_ref()),
+                );
+                match route.action {
+                    RuleAction::Proxy(_) => (route.action, route.via_nic),
+                    _ => (RuleAction::Block, None),
+                }
+            } else {
+                (RuleAction::Direct, None)
+            };
+            MatchOutcome {
+                rule_id: port.id.clone(),
+                rule_name: port.name.clone(),
+                rule_source: RuleSource::User,
+                action,
+                via_nic,
+                nic_missing_policy: NicMissingPolicy::Block,
+                eval_ns: start.elapsed().as_nanos() as u64,
+            }
+        };
+        if let Some(nic) = port.outbound_nic_id.as_ref() {
+            match decision.action {
+                RuleAction::Direct | RuleAction::DirectNic(_) => {
+                    decision.action = RuleAction::DirectNic(nic.clone())
+                }
+                RuleAction::Proxy(_) => decision.via_nic = Some(nic.clone()),
+                _ => {}
+            }
+            decision.nic_missing_policy = NicMissingPolicy::Block;
+        }
+        decision
     }
 
     /// Return the compiled rule list in priority order (read-only).

@@ -55,5 +55,19 @@
   "proc_filter_traffic": "有流量",
   "proc_filter_active": "有连接",
   "proc_summary": "快照 {time} · 共 {total} 项 · 已选 {selected} 项",
-  "proc_remove_chip": "移除"
+  "proc_remove_chip": "移除",
+  "batch_select_all": "全选当前筛选",
+  "batch_clear_selected": "清空已选",
+  "batch_selected": "已选 {count} 条",
+  "batch_enable": "批量启用",
+  "batch_disable": "批量停用",
+  "batch_delete": "批量删除",
+  "batch_delete_confirm": "确定删除已选的 {count} 条规则？此操作无法撤销。",
+  "batch_delete_title": "批量删除规则",
+  "batch_top": "选中项移到最前",
+  "batch_bottom": "选中项移到最后",
+  "batch_up": "选中项上移",
+  "batch_down": "选中项下移",
+  "batch_move_hint": "请先清除筛选再调序",
+  "batch_default_immutable": "默认规则不可删除"
 }

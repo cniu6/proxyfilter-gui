@@ -1,0 +1,235 @@
+//! Compact list rows: selection, status, route summary and drag reordering.
+use super::Pending;
+use crate::format::{format_bps, format_bytes};
+use crate::i18n::ports as tr;
+use crate::ui::components::{card, hint};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::ProxyFilterApp;
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, Disableable, Selectable, StyledExt,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort, MAX_PROXY_PORTS};
+
+const ROW_H: f32 = 46.;
+
+mod order;
+#[cfg(test)]
+use order::move_id;
+use order::{attach_drag, reorder_by, MoveDir};
+pub(in crate::ui) fn render(
+    app: &ProxyFilterApp,
+    cfg: &AppConfig,
+    nics: &[NetworkInterfaceInfo],
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let mut rows = v_flex().gap_1p5();
+    let total = cfg.proxy_ports.len();
+    for (index, port) in cfg.proxy_ports.iter().enumerate() {
+        let id = port.id.clone();
+        let selected = app.ports.selected.contains(&id);
+        let stats = app.core.port_stats(&id);
+        let mut row = h_flex()
+            .id(("port-row", index))
+            .w_full()
+            .min_h(px(ROW_H))
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded(crate::ui::tokens::ROW_RADIUS)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary)
+            .when(selected, |r| r.border_color(cx.theme().primary))
+            .child(
+                Button::new(("port-select", index))
+                    .dense()
+                    .ghost()
+                    .icon(if selected {
+                        AssetIcon::Check
+                    } else {
+                        AssetIcon::Square
+                    })
+                    .selected(selected)
+                    .accessibility_label(tr::choose_port(&port.name))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.ports.selected.remove(&id) {
+                            this.ports.selected.insert(id.clone());
+                        }
+                        cx.notify();
+                    })),
+            );
+        row = body(row, port, index, route_label(port, nics, cfg), &stats, cx);
+        row = actions(row, port, index, total, port.enabled, cx);
+        row = attach_drag(row, port, app.core.config_revision(), cx);
+        rows = rows.child(row);
+    }
+    card(cx).child(rows).child(hint(tr::drag_reorder(), cx))
+}
+
+fn body(
+    row: Stateful<Div>,
+    port: &ProxyPort,
+    index: usize,
+    route: String,
+    stats: &crate::core::ports::PortStats,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let status = if stats.running {
+        tr::status_running()
+    } else {
+        tr::status_not_running()
+    };
+    let error = if port.enabled && !stats.running {
+        Some(tr::status_error())
+    } else {
+        None
+    };
+    let mut detail = h_flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .child(
+            div()
+                .text_size(crate::ui::tokens::CAPTION)
+                .text_color(theme.muted_foreground)
+                .child(port.listen_addr.clone()),
+        )
+        .child(
+            div()
+                .text_size(crate::ui::tokens::CAPTION)
+                .text_color(theme.muted_foreground)
+                .child(route),
+        );
+    if let Some(err) = error {
+        detail = detail.child(
+            div()
+                .text_size(crate::ui::tokens::CAPTION)
+                .text_color(theme.danger)
+                .child(err),
+        );
+    }
+    row.child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(
+                h_flex()
+                    .id(("port-summary", index))
+                    .role(Role::Label)
+                    .aria_value(format!(
+                        "{} · {} · {} · {} · {} · {}",
+                        port.name,
+                        port.listen_addr,
+                        status,
+                        tr::traffic_up(format_bps(stats.up_bps), format_bytes(stats.up_bytes)),
+                        tr::traffic_down(
+                            format_bps(stats.down_bps),
+                            format_bytes(stats.down_bytes)
+                        ),
+                        tr::active_connections(stats.active)
+                    ))
+                    .items_center()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .text_size(crate::ui::tokens::BODY)
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .child(port.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::ui::tokens::BADGE_TEXT)
+                            .text_color(if stats.running {
+                                theme.success
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(status),
+                    ),
+            )
+            .child(detail)
+            .child(
+                h_flex()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .text_size(crate::ui::tokens::CAPTION)
+                            .child(tr::traffic_up(
+                                format_bps(stats.up_bps),
+                                format_bytes(stats.up_bytes),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::ui::tokens::CAPTION)
+                            .child(tr::traffic_down(
+                                format_bps(stats.down_bps),
+                                format_bytes(stats.down_bytes),
+                            )),
+                    )
+                    .when(stats.running, |r| {
+                        r.child(
+                            div()
+                                .text_size(crate::ui::tokens::CAPTION)
+                                .text_color(theme.muted_foreground)
+                                .child(tr::active_connections(stats.active)),
+                        )
+                    }),
+            ),
+    )
+}
+
+/// Show the actual route without exposing credentials or long ids.
+fn route_label(port: &ProxyPort, nics: &[NetworkInterfaceInfo], cfg: &AppConfig) -> String {
+    let mut parts = Vec::new();
+    let adapter = |id: &str| {
+        nics.iter()
+            .find(|n| n.id == id)
+            .map(|n| n.friendly_name.clone())
+            .unwrap_or_else(|| tr::nic_unavailable().into())
+    };
+    if let Some(id) = port.listen_nic_id.as_deref() {
+        parts.push(tr::listening_on(adapter(id)));
+    }
+    if port.follow_rules {
+        parts.push(tr::route_follow().to_owned());
+    } else if let Some(id) = &port.proxy_id {
+        parts.push(tr::route_fixed().to_owned());
+        parts.push(
+            cfg.proxies
+                .iter()
+                .find(|p| p.id == *id)
+                .map(|p| p.name.clone())
+                .or_else(|| {
+                    cfg.proxy_groups
+                        .iter()
+                        .find(|g| g.id == *id)
+                        .map(|g| g.name.clone())
+                })
+                .unwrap_or_else(|| tr::err_proxy_missing().into()),
+        );
+    } else {
+        parts.push(tr::route_direct().to_owned());
+    }
+    if let Some(id) = &port.outbound_nic_id {
+        parts.push(tr::outgoing_on(adapter(id)));
+    }
+    parts.join(" · ")
+}
+
+mod actions;
+use actions::actions;
+#[cfg(test)]
+mod tests;

@@ -8,6 +8,7 @@ use proxyfilter_core::{
     TransportProtocol,
 };
 use std::collections::HashMap;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -60,35 +61,78 @@ pub(super) struct ProxyRow {
     /// Ids probed by the row's probe button (a node itself, or group members).
     pub probe_ids: Vec<String>,
     pub nic: Option<String>,
+    /// Last observed real proxy exit from the shared IP cache. Only a click on
+    /// Refresh starts a query; these values are read-only display data.
+    pub v4: Option<Ipv4Addr>,
+    pub v6: Option<Ipv6Addr>,
+    pub ip_running: bool,
+    pub ip_failed: bool,
+    /// Most recently observed proxy server address from successful connections
+    /// or probes. Read-only display data, never an exit IP.
+    pub server_v4: Option<Ipv4Addr>,
+    pub server_v6: Option<Ipv6Addr>,
 }
 
-/// Build the rows the filter shows. `probe` reads a running or finished
-/// probe label for a node id; `nics` maps adapter ids to friendly names;
-/// `usage` is this session's bytes per node id.
-pub(super) fn build(
+type ExitIps = (Option<Ipv4Addr>, Option<Ipv6Addr>, bool, bool);
+type ServerIps = (Option<Ipv4Addr>, Option<Ipv6Addr>);
+type ProbeFn<'a> = &'a dyn Fn(&str) -> Option<String>;
+type ExitFn<'a> = &'a dyn Fn(&str) -> ExitIps;
+type ServerFn<'a> = &'a dyn Fn(&str) -> ServerIps;
+
+/// Read-only lookups that differ per host but are shared by every row.
+pub(super) struct Lookups<P, I, S> {
+    pub probe: P,
+    pub ips: I,
+    pub server_ips: S,
+}
+
+/// Shared read-only lookups used while building rows. Grouping these keeps the
+/// build helpers below the argument-count limit without hiding what they read.
+struct Context<'a> {
+    nodes: &'a [ProxyNode],
+    groups: &'a [ProxyGroup],
+    node_map: HashMap<&'a str, &'a ProxyNode>,
+    group_map: HashMap<&'a str, &'a ProxyGroup>,
+    nics: &'a HashMap<String, String>,
+    usage: &'a HashMap<String, u64>,
+    probe: ProbeFn<'a>,
+    ips: ExitFn<'a>,
+    server_ips: ServerFn<'a>,
+}
+
+/// Build the rows the filter shows. `lookups` reads probe labels and cached
+/// addresses; `nics` maps adapter ids to friendly names; `usage` is this
+/// session's bytes per node id.
+pub(super) fn build<P, I, S>(
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
     filter: ProxyKindFilter,
     nics: &HashMap<String, String>,
     usage: &HashMap<String, u64>,
-    probe: impl Fn(&str) -> Option<String>,
-) -> Vec<ProxyRow> {
-    let node_map: HashMap<&str, &ProxyNode> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let group_map: HashMap<&str, &ProxyGroup> = groups.iter().map(|g| (g.id.as_str(), g)).collect();
+    lookups: Lookups<P, I, S>,
+) -> Vec<ProxyRow>
+where
+    P: Fn(&str) -> Option<String>,
+    I: Fn(&str) -> ExitIps,
+    S: Fn(&str) -> ServerIps,
+{
+    let ctx = Context {
+        nodes,
+        groups,
+        node_map: nodes.iter().map(|n| (n.id.as_str(), n)).collect(),
+        group_map: groups.iter().map(|g| (g.id.as_str(), g)).collect(),
+        nics,
+        usage,
+        probe: &lookups.probe,
+        ips: &lookups.ips,
+        server_ips: &lookups.server_ips,
+    };
     let mut rows = Vec::with_capacity(nodes.len() + groups.len());
     if filter != ProxyKindFilter::Nodes {
-        rows.extend(
-            groups
-                .iter()
-                .map(|g| group_row(g, nodes, groups, &node_map, &group_map, nics, usage)),
-        );
+        rows.extend(groups.iter().map(|g| group_row(g, &ctx)));
     }
     if filter != ProxyKindFilter::Groups {
-        rows.extend(
-            nodes
-                .iter()
-                .map(|n| node_row(n, groups, nics, usage, &probe)),
-        );
+        rows.extend(nodes.iter().map(|n| node_row(n, &ctx)));
     }
     rows
 }
@@ -105,19 +149,12 @@ fn member_label(
         .unwrap_or_else(|| id.to_owned())
 }
 
-fn group_row(
-    group: &ProxyGroup,
-    nodes: &[ProxyNode],
-    groups: &[ProxyGroup],
-    node_map: &HashMap<&str, &ProxyNode>,
-    group_map: &HashMap<&str, &ProxyGroup>,
-    nics: &HashMap<String, String>,
-    usage: &HashMap<String, u64>,
-) -> ProxyRow {
-    let resolution = preview_group_resolution(&group.id, TransportProtocol::Tcp, nodes, groups);
+fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
+    let resolution =
+        preview_group_resolution(&group.id, TransportProtocol::Tcp, ctx.nodes, ctx.groups);
     let (health, status, target) = match &resolution.resolved_node_id {
         Some(id) => {
-            let name = member_label(id, node_map, group_map);
+            let name = member_label(id, &ctx.node_map, &ctx.group_map);
             let health = if resolution.healthy {
                 Health::Up(resolution.latency_ms)
             } else {
@@ -158,18 +195,28 @@ fn group_row(
         group
             .members
             .iter()
-            .map(|id| (id.clone(), member_label(id, node_map, group_map)))
+            .map(|id| (id.clone(), member_label(id, &ctx.node_map, &ctx.group_map)))
             .collect()
     } else {
         Vec::new()
     };
+    let (v4, v6, ip_running, ip_failed) = resolution
+        .resolved_node_id
+        .as_deref()
+        .map(ctx.ips)
+        .unwrap_or_default();
+    let (server_v4, server_v6) = resolution
+        .resolved_node_id
+        .as_deref()
+        .map(ctx.server_ips)
+        .unwrap_or_default();
     let member_nodes = group
         .members
         .iter()
-        .filter_map(|id| node_map.get(id.as_str()));
+        .filter_map(|id| ctx.node_map.get(id.as_str()));
     let bytes = member_nodes
         .clone()
-        .map(|n| usage.get(&n.id).copied().unwrap_or(0))
+        .map(|n| ctx.usage.get(&n.id).copied().unwrap_or(0))
         .sum();
     ProxyRow {
         kind: Kind::Group,
@@ -195,17 +242,17 @@ fn group_row(
         nic: group
             .bind_nic_id
             .as_ref()
-            .and_then(|id| nics.get(id).cloned()),
+            .and_then(|id| ctx.nics.get(id).cloned()),
+        v4,
+        v6,
+        ip_running,
+        ip_failed,
+        server_v4,
+        server_v6,
     }
 }
 
-fn node_row(
-    node: &ProxyNode,
-    groups: &[ProxyGroup],
-    nics: &HashMap<String, String>,
-    usage: &HashMap<String, u64>,
-    probe: &impl Fn(&str) -> Option<String>,
-) -> ProxyRow {
+fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
     let (type_label, tone) = match node.protocol {
         ProxyProtocol::Socks5 if node.supports_udp => (tr::socks_udp(), TypeTone::Socks),
         ProxyProtocol::Socks5 => (tr::socks_tcp(), TypeTone::Socks),
@@ -217,14 +264,15 @@ fn node_row(
         (false, Some(_)) => Health::Down,
         (false, None) => Health::Unknown,
     };
-    let status = match (&health, probe(&node.id)) {
+    let status = match (&health, (ctx.probe)(&node.id)) {
         (Health::Up(Some(ms)), _) => tr::latency_ms(*ms),
         (_, Some(label)) => label,
         (Health::Up(None), None) => tr::online().to_owned(),
         (Health::Down, None) => tr::unavailable().to_owned(),
         _ => tr::not_probed().to_owned(),
     };
-    let used_by: Vec<&str> = groups
+    let used_by: Vec<&str> = ctx
+        .groups
         .iter()
         .filter(|g| g.members.contains(&node.id))
         .map(|g| g.name.as_str())
@@ -234,6 +282,8 @@ fn node_row(
     } else {
         format!("{}:{}", node.host, node.port)
     };
+    let (v4, v6, ip_running, ip_failed) = (ctx.ips)(&node.id);
+    let (server_v4, server_v6) = (ctx.server_ips)(&node.id);
     ProxyRow {
         kind: Kind::Node,
         id: node.id.clone(),
@@ -246,12 +296,18 @@ fn node_row(
         chosen: None,
         health,
         status,
-        bytes: usage.get(&node.id).copied().unwrap_or(0),
+        bytes: ctx.usage.get(&node.id).copied().unwrap_or(0),
         probe_ids: vec![node.id.clone()],
         nic: node
             .bind_nic_id
             .as_ref()
-            .and_then(|id| nics.get(id).cloned()),
+            .and_then(|id| ctx.nics.get(id).cloned()),
+        v4,
+        v6,
+        ip_running,
+        ip_failed,
+        server_v4,
+        server_v6,
     }
 }
 

@@ -62,5 +62,11 @@
   "col_down": "受信",
   "col_up": "送信",
   "col_duration": "経過",
-  "close_detail": "詳細を閉じる"
+  "close_detail": "詳細を閉じる",
+  "batch_select_all": "表示中をすべて選択",
+  "batch_clear_selected": "選択解除",
+  "batch_selected": "{count} 件選択",
+  "batch_copy": "要約をコピー",
+  "batch_copied": "{count} 件の接続の要約をコピーしました",
+  "batch_summary": "接続の要約（{count} 件）"
 }

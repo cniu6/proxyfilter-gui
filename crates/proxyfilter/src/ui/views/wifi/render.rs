@@ -1,0 +1,290 @@
+//! Wi-Fi 页面布局。只从缓存快照/状态绘制，不做阻塞 OS 调用、不直接写盘。
+//! 命令经按钮回调提交到控制器，由后台线程执行；失败如实显示，不冒充成功。
+
+use super::{rows, SaveNotice};
+use crate::i18n::wifi as tr;
+use crate::ui::components::{card, hint, section_header, setting_switch_row};
+use crate::ui::tokens::{BODY, ROW_RADIUS};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::ProxyFilterApp;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{
+    h_flex, theme::ActiveTheme, v_flex, Disableable, IconName, Selectable, StyledExt,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use proxyfilter_engine::wifi::{ActionOutcome, UnavailableReason};
+
+/// 稳定原因码到本地文案。错误不含原始系统文本、命令输出或网络名。
+pub(in crate::ui) fn reason_text(reason: UnavailableReason) -> &'static str {
+    match reason {
+        UnavailableReason::UnsupportedPlatform => tr::reason_unsupported_platform(),
+        UnavailableReason::NoAdapter => tr::reason_no_adapter(),
+        UnavailableReason::AdapterDisabled => tr::reason_adapter_disabled(),
+        UnavailableReason::AdapterNotReady => tr::reason_adapter_not_ready(),
+        UnavailableReason::ToolMissing => tr::reason_tool_missing(),
+        UnavailableReason::Timeout => tr::reason_timeout(),
+        UnavailableReason::AccessDenied => tr::reason_access_denied(),
+        UnavailableReason::ProfileMissing => tr::reason_profile_missing(),
+        UnavailableReason::ConnectFailed => tr::reason_connect_failed(),
+        UnavailableReason::InvalidOutput => tr::reason_invalid_output(),
+    }
+}
+
+/// 最近一次异步操作的稳定文案。只表达系统是否受理，不谎报已连接。
+fn outcome_text(outcome: ActionOutcome) -> &'static str {
+    match outcome {
+        ActionOutcome::Accepted => tr::last_action_accepted(),
+        ActionOutcome::NoOp => tr::last_action_noop(),
+        ActionOutcome::Failed(_) => tr::last_action_failed(),
+    }
+}
+
+/// 保存反馈文案。写盘失败时不显示「已保存」。
+fn notice_text(notice: SaveNotice) -> &'static str {
+    match notice {
+        SaveNotice::Saved => tr::settings_saved(),
+        SaveNotice::Failed => tr::settings_save_failed(),
+    }
+}
+
+/// 构造整页。控制器尚未在后台加载完成时显示等待态，不查询、不写盘。
+pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let theme = cx.theme().clone();
+    let header = section_header(tr::title(), tr::subtitle(), None, cx);
+    let warning = v_flex()
+        .gap_1()
+        .p_2()
+        .rounded(ROW_RADIUS)
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .child(hint(tr::opt_in_warning(), cx))
+        .child(hint(tr::privacy_note(), cx));
+
+    let Some(controller) = app.wifi.controller_ref() else {
+        return v_flex()
+            .gap_3()
+            .child(header)
+            .child(warning)
+            .child(card(cx).child(hint(tr::waiting_first_poll(), cx)));
+    };
+
+    let snapshot = controller.snapshot();
+    let status = controller.status();
+    let toggle = setting_switch_row(
+        "wifi-enable",
+        tr::enable(),
+        if status.enabled {
+            tr::enabled_note()
+        } else {
+            tr::disabled_note()
+        },
+        status.enabled,
+        cx.listener(|app, next: &bool, _, cx| {
+            let value = *next;
+            app.save_wifi(cx, move |controller| controller.set_enabled(value));
+        }),
+        cx,
+    );
+
+    let refresh = Button::new("wifi-refresh")
+        .icon(IconName::RefreshCw)
+        .text_label(if status.pending {
+            tr::refreshing()
+        } else {
+            tr::refresh()
+        })
+        .disabled(status.pending)
+        .on_click(cx.listener(|app, _, _, cx| {
+            if let Some(c) = app.wifi.controller_ref() {
+                c.refresh();
+            }
+            cx.notify();
+        }));
+
+    let mut settings_card = card(cx)
+        .child(toggle)
+        .child(interval_row(app, status.poll_secs, cx));
+    if app.wifi.saving {
+        settings_card = settings_card.child(hint(tr::saving(), cx));
+    }
+    if let Some(notice) = app.wifi.notice() {
+        settings_card = settings_card.child(hint(notice_text(notice), cx));
+    }
+    if let Some(outcome) = status.last_outcome {
+        settings_card = settings_card.child(hint(outcome_text(outcome), cx));
+    }
+    let mut body = v_flex()
+        .gap_3()
+        .child(header)
+        .child(warning)
+        .child(settings_card.child(h_flex().justify_end().child(refresh)));
+
+    if let Some(reason) = status.last_error.filter(|r| Some(*r) != snapshot.reason) {
+        body = body.child(
+            v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(ROW_RADIUS)
+                .bg(theme.danger.opacity(0.12))
+                .child(
+                    div()
+                        .text_size(BODY)
+                        .font_semibold()
+                        .text_color(theme.danger)
+                        .child(tr::unavailable_title()),
+                )
+                .child(hint(reason_text(reason), cx)),
+        );
+    }
+
+    if snapshot.adapters.is_empty() && status.pending {
+        return body.child(card(cx).child(hint(tr::waiting_first_poll(), cx)));
+    }
+    if snapshot.adapters.is_empty() {
+        let reason = snapshot.reason.unwrap_or(UnavailableReason::NoAdapter);
+        body = body.child(
+            card(cx).child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(BODY)
+                            .font_semibold()
+                            .child(tr::unavailable_title()),
+                    )
+                    .child(hint(reason_text(reason), cx)),
+            ),
+        );
+    } else {
+        for adapter in &snapshot.adapters {
+            body = body.child(rows::adapter_card(adapter, &status, controller, cx));
+        }
+    }
+    body
+}
+
+/// 检查间隔预设（默认 30 秒）。值由控制器夹取并持久化，失败在状态行显示。
+fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let choices: [(u16, String); 4] = [
+        (15, format!("15 {}", tr::seconds())),
+        (30, format!("30 {}", tr::seconds())),
+        (60, format!("60 {}", tr::seconds())),
+        (120, format!("120 {}", tr::seconds())),
+    ];
+    let row = h_flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .py_1()
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(div().text_size(BODY).font_medium().child(format!(
+                    "{} · {} {}",
+                    tr::poll_interval(),
+                    poll_secs,
+                    tr::seconds()
+                )))
+                .child(hint(tr::poll_hint(), cx)),
+        );
+    let mut buttons = h_flex().items_center().gap_1().flex_wrap();
+    for (secs, label) in choices {
+        let active = secs == poll_secs;
+        buttons = buttons.child(
+            Button::new(format!("wifi-poll-{secs}"))
+                .text_label(label)
+                .selected(active)
+                .disabled(app.wifi.saving)
+                .when(active, |b| b.primary())
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.save_wifi(cx, move |controller| controller.set_poll_secs(secs));
+                })),
+        );
+    }
+    buttons = buttons
+        .child(div().w(px(104.)).child(crate::ui::widgets::control::input(
+            &app.wifi.interval.entity(),
+            tr::custom_interval(),
+        )))
+        .child(
+            Button::new("wifi-interval-save")
+                .text_label(tr::apply_interval())
+                .disabled(app.wifi.saving)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    let Some(seconds) = app
+                        .wifi
+                        .interval
+                        .text(cx)
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|n| (5..=900).contains(n))
+                    else {
+                        app.message(tr::poll_hint());
+                        cx.notify();
+                        return;
+                    };
+                    app.save_wifi(cx, move |controller| controller.set_poll_secs(seconds));
+                })),
+        );
+    row.child(buttons)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notice_text;
+    use super::outcome_text;
+    use super::reason_text;
+    use super::SaveNotice;
+    use crate::i18n::wifi as tr;
+    use proxyfilter_engine::wifi::ActionOutcome;
+    use proxyfilter_engine::wifi::UnavailableReason;
+
+    #[test]
+    fn every_failure_reason_has_a_stable_distinct_text() {
+        let reasons = [
+            UnavailableReason::UnsupportedPlatform,
+            UnavailableReason::NoAdapter,
+            UnavailableReason::AdapterDisabled,
+            UnavailableReason::AdapterNotReady,
+            UnavailableReason::ToolMissing,
+            UnavailableReason::Timeout,
+            UnavailableReason::AccessDenied,
+            UnavailableReason::ProfileMissing,
+            UnavailableReason::ConnectFailed,
+            UnavailableReason::InvalidOutput,
+        ];
+        for reason in reasons {
+            let text = reason_text(reason);
+            assert!(!text.is_empty());
+            // Stable reason text never contains the enum identifier or raw data.
+            assert!(!text.contains('{'));
+            assert!(!text.contains("UnavailableReason"));
+        }
+        let mut unique = std::collections::HashSet::new();
+        for reason in reasons {
+            unique.insert(reason_text(reason));
+        }
+        assert_eq!(unique.len(), reasons.len());
+    }
+
+    #[test]
+    fn accepted_is_not_reported_as_a_failure() {
+        let accepted = outcome_text(ActionOutcome::Accepted);
+        let failed = outcome_text(ActionOutcome::Failed(UnavailableReason::ConnectFailed));
+        assert_ne!(accepted, failed);
+        assert_eq!(outcome_text(ActionOutcome::NoOp), tr::last_action_noop());
+    }
+
+    #[test]
+    fn save_failed_is_not_reported_as_saved() {
+        assert_ne!(
+            notice_text(SaveNotice::Saved),
+            notice_text(SaveNotice::Failed)
+        );
+        assert_eq!(notice_text(SaveNotice::Saved), tr::settings_saved());
+        assert_eq!(notice_text(SaveNotice::Failed), tr::settings_save_failed());
+    }
+}

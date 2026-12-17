@@ -98,7 +98,7 @@ impl ProxyFilterApp {
     }
 
     pub(super) fn sync_tray_status(&mut self) {
-        let next = match self.core.engine_status() {
+        let next = match self.core.display_status() {
             EngineStatus::Running => TrayStatus::Running,
             EngineStatus::Degraded => TrayStatus::Degraded,
             EngineStatus::StubReady | EngineStatus::Stopped => TrayStatus::Idle,

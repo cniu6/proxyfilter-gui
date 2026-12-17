@@ -16,17 +16,32 @@ use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
 
 const COLS: [Col; 8] = [
-    Col::grow_by(150., 1.4),
-    Col::grow_by(130., 1.3),
+    Col::grow_by(128., 1.4),
+    Col::grow_by(116., 1.3),
     Col::fixed(66.),
-    Col::grow(120.),
+    Col::grow(108.),
     Col::fixed(78.),
     Col::fixed(80.).end(),
     Col::fixed(80.).end(),
     Col::fixed(78.).end(),
 ];
 
-pub(super) fn header(sort: ConnSort, desc: bool, cx: &Context<ProxyFilterApp>) -> Div {
+// Keep byte counts and lifetime in the details when only five columns fit.
+pub(super) fn columns(compact: bool) -> &'static [Col] {
+    if compact {
+        &COLS[..5]
+    } else {
+        &COLS
+    }
+}
+
+pub(super) fn header(
+    sort: ConnSort,
+    desc: bool,
+    compact: bool,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let layout = columns(compact);
     let columns = [
         (ConnSort::App, tr::app()),
         (ConnSort::Target, tr::target()),
@@ -39,6 +54,7 @@ pub(super) fn header(sort: ConnSort, desc: bool, cx: &Context<ProxyFilterApp>) -
     ];
     let labels = columns
         .into_iter()
+        .take(layout.len())
         .enumerate()
         .map(|(ix, (col_sort, text))| {
             dt::sort_label(
@@ -54,7 +70,7 @@ pub(super) fn header(sort: ConnSort, desc: bool, cx: &Context<ProxyFilterApp>) -
             )
         })
         .collect();
-    dt::header(&COLS, labels, cx)
+    dt::header(layout, labels, cx)
 }
 
 pub(super) fn body(
@@ -64,15 +80,22 @@ pub(super) fn body(
 ) -> Div {
     dt::body("conn-rows", count, scroll, cx, |this, range, _, cx| {
         let rows = visible(this, cx);
-        let selected = this.conn_selected;
         range
             .filter_map(|ix| rows.get(ix).copied())
-            .map(|row| record(row, selected == Some(row.id), cx).into_any_element())
+            .map(|row| {
+                record(row, this.conn_batch.is_selected(row.id), this.compact, cx)
+                    .into_any_element()
+            })
             .collect()
     })
 }
 
-fn record(row: &ConnectionRecord, selected: bool, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
+fn record(
+    row: &ConnectionRecord,
+    selected: bool,
+    compact: bool,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
     let theme = cx.theme();
     let id = row.id;
     let cells: [AnyElement; 8] = [
@@ -113,25 +136,32 @@ fn record(row: &ConnectionRecord, selected: bool, cx: &Context<ProxyFilterApp>) 
     ];
     let mut line = dt::row(("conn-row", id), selected, false, cx)
         .tab_index(0)
-        .role(Role::Button)
+        .role(Role::CheckBox)
         .aria_label(format!(
-            "{} · {} · {}",
+            "{} · {} · {} · {} · {} · ↓ {} · ↑ {}",
             display::process_name(row),
             display::endpoint(&row.dst_host, row.dst_port),
-            display::action(row)
+            common::transport(row.protocol),
+            display::action(row),
+            display::state_label(row.state),
+            format_bytes(row.down_bytes),
+            format_bytes(row.up_bytes)
         ))
-        .aria_expanded(selected)
+        .aria_toggled(if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .focus_visible(|style| style.border_1().border_color(theme.primary))
         .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.conn_selected = if this.conn_selected == Some(id) {
-                None
-            } else {
-                Some(id)
-            };
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            let ordered = super::batch_bar::visible_ids(this, cx);
+            this.conn_batch
+                .toggle(id, event.modifiers().shift, &ordered);
+            this.conn_selected = this.conn_batch.is_selected(id).then_some(id);
             cx.notify();
         }));
-    for (col, cell) in COLS.iter().zip(cells) {
+    for (col, cell) in columns(compact).iter().zip(cells) {
         line = line.child(dt::cell(*col).child(cell));
     }
     line
@@ -232,7 +262,9 @@ pub(super) fn detail_panel(
         .border_1()
         .border_color(theme.border)
         .when(wide, |p| p.w(SIDE_PANEL_W))
-        .when(!wide, |p| p.w_full().h(px(196.)))
+        .when(!wide, |p| {
+            p.w_full().flex_1().min_h(px(105.)).max_h(px(196.))
+        })
         .child(title)
         .child(list)
 }

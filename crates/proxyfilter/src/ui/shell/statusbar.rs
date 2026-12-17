@@ -27,7 +27,7 @@ impl ProxyFilterApp {
     pub(super) fn statusbar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
         let snap = &self.snapshot;
-        let status = self.core.engine_status();
+        let status = self.core.display_status();
         let (dot_color, status_text) = match status {
             EngineStatus::Running => (theme.success, tr::running()),
             EngineStatus::StubReady => (theme.warning, tr::unavailable()),

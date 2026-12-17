@@ -25,8 +25,14 @@ use std::time::Duration;
 type Group = (fn() -> &'static str, &'static [NavTab]);
 const GROUPS: &[Group] = &[
     (tr::monitor, &[NavTab::Overview, NavTab::Connections]),
-    (tr::routing, &[NavTab::Rules, NavTab::Proxies]),
-    (tr::system, &[NavTab::Engines, NavTab::Protection]),
+    (
+        tr::routing,
+        &[NavTab::Rules, NavTab::Proxies, NavTab::Ports],
+    ),
+    (
+        tr::system,
+        &[NavTab::Engines, NavTab::Protection, NavTab::Tools],
+    ),
 ];
 
 impl ProxyFilterApp {
@@ -460,14 +466,14 @@ impl ProxyFilterApp {
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct NavBounds {
     pub(in crate::ui) origin_y: Pixels,
-    pub(in crate::ui) tabs: [Bounds<Pixels>; 7],
+    pub(in crate::ui) tabs: [Bounds<Pixels>; NavTab::Settings as usize + 1],
 }
 
 impl Default for NavBounds {
     fn default() -> Self {
         Self {
             origin_y: px(0.),
-            tabs: [Bounds::default(); 7],
+            tabs: [Bounds::default(); NavTab::Settings as usize + 1],
         }
     }
 }
@@ -486,6 +492,6 @@ mod tests {
             }
         }
         assert!(seen.insert(NavTab::Settings));
-        assert_eq!(seen.len(), 7);
+        assert_eq!(seen.len(), 9);
     }
 }

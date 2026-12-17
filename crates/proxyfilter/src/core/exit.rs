@@ -3,13 +3,30 @@ use anyhow::{anyhow, Result};
 use std::time::Duration;
 
 impl UnifiedCore {
+    fn headless_healthy(&self) -> bool {
+        if self.lifecycle.ports.degraded() {
+            return false;
+        }
+        let cfg = self.config.read();
+        let ports_only = cfg.active_engine != proxyfilter_core::EngineMode::MixedInbound
+            && !cfg.auto_start_listener
+            && cfg.proxy_ports.iter().any(|p| p.enabled);
+        ports_only || self.engine_status() == proxyfilter_engine::EngineStatus::Running
+    }
+
     /// Wait on the same runtime as the sampler. Do not hold application locks while waiting.
     pub fn wait_for_exit(&self, run_for: Option<Duration>) -> Result<()> {
         self.runtime()
             .block_on(async {
                 let monitor = async {
-                    while self.engine_status() == proxyfilter_engine::EngineStatus::Running {
+                    while self.headless_healthy() {
                         tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    if self.lifecycle.ports.degraded() {
+                        return Err(anyhow!(crate::problem::Problem::new(
+                            crate::i18n::problem::port_startup,
+                            "PF3089"
+                        )));
                     }
                     // The listener failure is already recorded and localized.
                     let problem =

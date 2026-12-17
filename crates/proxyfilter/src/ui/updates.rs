@@ -182,6 +182,8 @@ impl ProxyFilterApp {
     fn install_blocked(&self, cx: &App) -> bool {
         self.busy().is_some()
             || self.service_pending
+            || self.ports.editing()
+            || self.system_port_pending
             || self.drivers_downloading
             || self.rule.as_ref().is_some_and(|d| d.is_dirty(cx))
             || self.node.as_ref().is_some_and(|d| d.is_dirty(cx))

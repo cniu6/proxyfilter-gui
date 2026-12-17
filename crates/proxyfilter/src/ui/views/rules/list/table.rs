@@ -104,7 +104,7 @@ pub(in crate::ui::views::rules) fn render(
         .collect();
     let widths: Vec<Col> = cols.iter().map(|(_, col)| *col).collect();
     let table_width = app.rule_screen.table_width.clone();
-    let frame = dt::frame(cx).child(
+    let frame = dt::frame(cx).min_h(px(160.)).child(
         dt::header(&widths, labels, cx)
             .on_prepaint(move |bounds, _, _| table_width.set(bounds.size.width)),
     );
@@ -174,7 +174,8 @@ fn row_el(
     total: usize,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
-    let selected = app.rule_screen.selected.as_deref() == Some(row.id.as_str());
+    let selected = app.rule_batch.is_selected(&row.id)
+        || app.rule_screen.selected.as_deref() == Some(row.id.as_str());
     let hit = if row.is_default {
         hit_id(app) == Some("default")
     } else {
@@ -188,13 +189,27 @@ fn row_el(
     let theme = cx.theme();
     let success = theme.success;
     let default_tint = theme.muted.opacity(0.22);
+    let click_id = id.clone();
     let el = dt::row(
         SharedString::from(format!("rule-row-{}", row.id)),
         selected,
         !row.enabled,
         cx,
     )
-    .role(Role::Group)
+    .tab_index(0)
+    .role(if is_default {
+        Role::Button
+    } else {
+        Role::CheckBox
+    })
+    .when(!is_default, |el| {
+        el.aria_toggled(if app.rule_batch.is_selected(&row.id) {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+    })
+    .focus_visible(|style| style.border_1().border_color(cx.theme().primary))
     .aria_label(format!(
         "{} · {} · {}",
         row.position, row.name, row.action.label
@@ -204,32 +219,59 @@ fn row_el(
     .cursor_pointer()
     .when(is_default && !selected && !hit, |r| r.bg(default_tint))
     .when(hit && !selected, |r| r.bg(success.opacity(0.12)))
-    .on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-            if event.click_count == 2 {
-                if is_default {
-                    open_default_editor(this, window, cx);
-                } else {
-                    let rule = this
-                        .core
-                        .config
-                        .read()
-                        .rules
-                        .iter()
-                        .find(|r| r.id == id)
-                        .cloned();
-                    if let Some(rule) = rule {
-                        this.edit_rule(rule, window, cx);
-                    }
-                }
+    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+        if this.rule.is_some() {
+            return;
+        }
+        if event.click_count() == 2 {
+            if is_default {
+                open_default_editor(this, window, cx);
             } else {
-                this.rule_screen.selected = Some(id.clone());
-                this.confirm = None;
-                cx.notify();
+                let rule = this
+                    .core
+                    .config
+                    .read()
+                    .rules
+                    .iter()
+                    .find(|r| r.id == click_id)
+                    .cloned();
+                if let Some(rule) = rule {
+                    this.edit_rule(rule, window, cx);
+                }
             }
-        }),
-    );
+        } else {
+            if !is_default {
+                let rows = visible(this, cx);
+                let ids = super::super::batch_bar::visible_ids(&rows);
+                if !ids.contains(&click_id.as_str()) {
+                    return;
+                }
+                let revision = this.rule_revision();
+                this.rule_batch
+                    .toggle(&click_id, event.modifiers().shift, &ids, revision);
+            }
+            this.rule_screen.selected = if is_default || this.rule_batch.is_selected(&click_id) {
+                Some(click_id.clone())
+            } else {
+                None
+            };
+            this.confirm = None;
+            cx.notify();
+        }
+    }));
+    let key_id = id.clone();
+    let el = el.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+        let intent = super::super::batch::row_key(
+            &event.keystroke.key,
+            event.keystroke.modifiers.control,
+            event.keystroke.modifiers.shift,
+        );
+        if intent != super::super::batch::RowKey::None {
+            this.rule_row_key(&key_id, intent, window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    }));
     let width = app.rule_screen.table_width.get();
     let mut el = attach_rule_drag(el, row, can_drag, app.compact, width, cx);
     let state = cells::Ctx {

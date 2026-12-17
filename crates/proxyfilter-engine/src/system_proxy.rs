@@ -59,10 +59,7 @@ pub fn validate_target(target: &SystemProxyTarget) -> Result<()> {
                 !trimmed.chars().any(|c| c.is_control() || c.is_whitespace()),
                 "系统代理服务器地址包含非法空白或控制字符"
             );
-            ensure!(
-                trimmed.contains(':'),
-                "系统代理服务器地址须为 host:port 格式"
-            );
+            split_host_port(trimmed)?;
             ensure!(
                 !bypass.chars().any(|c| c.is_control()),
                 "系统代理绕过列表包含非法控制字符"
@@ -90,18 +87,14 @@ pub fn split_host_port(server: &str) -> Result<(String, u16)> {
     }
 }
 
-#[derive(Default)]
-struct ManagerState {
-    snapshot: Option<SystemProxySnapshot>,
-    active: Option<SystemProxyTarget>,
-}
+mod ownership;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Crash-safe opt-in OS system proxy manager.
-///
-/// Captures the host's prior proxy state on the first `apply()` and restores it
-/// verbatim on `restore()` or `Drop`.
+/// Opt-in OS proxy. Only restore an override while we still own it.
 pub struct SystemProxyManager {
-    state: Mutex<ManagerState>,
+    state: Mutex<ownership::Ownership>,
+    // Window rendering must never wait for a platform command.
+    held: AtomicBool,
 }
 
 impl Default for SystemProxyManager {
@@ -113,7 +106,8 @@ impl Default for SystemProxyManager {
 impl SystemProxyManager {
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(ManagerState::default()),
+            state: Mutex::default(),
+            held: AtomicBool::new(false),
         }
     }
 
@@ -122,7 +116,7 @@ impl SystemProxyManager {
     }
 
     pub fn is_applied(&self) -> bool {
-        self.state.lock().active.is_some()
+        self.held.load(Ordering::Acquire)
     }
 
     /// Read live system proxy state from the host OS without modifying anything.
@@ -134,24 +128,22 @@ impl SystemProxyManager {
     pub fn apply(&self, target: SystemProxyTarget) -> Result<()> {
         validate_target(&target)?;
         let mut guard = self.state.lock();
-        if guard.snapshot.is_none() {
-            guard.snapshot = Some(platform_capture_snapshot()?);
-        }
-        platform_apply(&target)?;
-        guard.active = Some(target);
-        Ok(())
+        let result = guard.apply(
+            &target,
+            platform_capture_snapshot,
+            platform_apply,
+            platform_restore,
+        );
+        self.held.store(guard.held(), Ordering::Release);
+        result
     }
 
-    /// Restore the host OS proxy configuration to its exact pre-activation snapshot.
+    /// Keep the original snapshot available if restoring it fails.
     pub fn restore(&self) -> Result<()> {
         let mut guard = self.state.lock();
-        let Some(snapshot) = guard.snapshot.take() else {
-            guard.active = None;
-            return Ok(());
-        };
-        let res = platform_restore(&snapshot);
-        guard.active = None;
-        res
+        let result = guard.restore(platform_capture_snapshot, platform_restore);
+        self.held.store(guard.held(), Ordering::Release);
+        result
     }
 }
 
@@ -473,9 +465,7 @@ mod macos {
         let services = active_services()?;
         let mut macos_services = Vec::with_capacity(services.len());
         for svc in &services {
-            if let Ok(snap) = read_service(svc) {
-                macos_services.push(snap);
-            }
+            macos_services.push(read_service(svc)?);
         }
         Ok(SystemProxySnapshot {
             macos_services,
@@ -491,7 +481,7 @@ mod macos {
                 SystemProxyTarget::Manual { server, .. } => {
                     let (host, port) = split_host_port(server)?;
                     let port_str = port.to_string();
-                    let _ = run(&["-setautoproxystate", svc, "off"]);
+                    run(&["-setautoproxystate", svc, "off"])?;
                     run(&["-setwebproxy", svc, &host, &port_str])?;
                     run(&["-setsecurewebproxy", svc, &host, &port_str])?;
                     run(&["-setwebproxystate", svc, "on"])?;
@@ -503,31 +493,31 @@ mod macos {
     }
 
     pub fn restore(snapshot: &SystemProxySnapshot) -> Result<()> {
+        let mut failed = false;
+        let mut apply = |args: &[&str]| failed |= run(args).is_err();
         for svc in &snapshot.macos_services {
-            if svc.web_enabled && !svc.web_server.is_empty() {
-                let _ = run(&["-setwebproxy", &svc.service, &svc.web_server, &svc.web_port]);
-                let _ = run(&["-setwebproxystate", &svc.service, "on"]);
-            } else {
-                let _ = run(&["-setwebproxystate", &svc.service, "off"]);
+            let state = |on: bool| if on { "on" } else { "off" };
+            if !svc.web_server.is_empty() && svc.web_port != "0" {
+                apply(&["-setwebproxy", &svc.service, &svc.web_server, &svc.web_port]);
             }
-            if svc.secure_enabled && !svc.secure_server.is_empty() {
-                let _ = run(&[
+            apply(&["-setwebproxystate", &svc.service, state(svc.web_enabled)]);
+            if !svc.secure_server.is_empty() && svc.secure_port != "0" {
+                apply(&[
                     "-setsecurewebproxy",
                     &svc.service,
                     &svc.secure_server,
                     &svc.secure_port,
                 ]);
-                let _ = run(&["-setsecurewebproxystate", &svc.service, "on"]);
-            } else {
-                let _ = run(&["-setsecurewebproxystate", &svc.service, "off"]);
             }
-            if svc.pac_enabled && !svc.pac_url.is_empty() {
-                let _ = run(&["-setautoproxyurl", &svc.service, &svc.pac_url]);
-                let _ = run(&["-setautoproxystate", &svc.service, "on"]);
-            } else {
-                let _ = run(&["-setautoproxystate", &svc.service, "off"]);
-            }
+            apply(&[
+                "-setsecurewebproxystate",
+                &svc.service,
+                state(svc.secure_enabled),
+            ]);
+            // Applying a manual proxy never writes the auto-configuration URL.
+            apply(&["-setautoproxystate", &svc.service, state(svc.pac_enabled)]);
         }
+        ensure!(!failed, "部分网络服务未能恢复代理设置");
         Ok(())
     }
 }
@@ -674,14 +664,14 @@ mod linux {
     fn gnome_capture_snapshot() -> Result<SystemProxySnapshot> {
         let gnome = GnomeProxySnapshot {
             mode: get("org.gnome.system.proxy", "mode")?,
-            http_host: get("org.gnome.system.proxy.http", "host").unwrap_or_default(),
-            http_port: get("org.gnome.system.proxy.http", "port").unwrap_or_else(|_| "0".into()),
-            https_host: get("org.gnome.system.proxy.https", "host").unwrap_or_default(),
-            https_port: get("org.gnome.system.proxy.https", "port").unwrap_or_else(|_| "0".into()),
-            autoconfig_url: get("org.gnome.system.proxy", "autoconfig-url").unwrap_or_default(),
-            socks_host: get("org.gnome.system.proxy.socks", "host").unwrap_or_default(),
-            socks_port: get("org.gnome.system.proxy.socks", "port").unwrap_or_else(|_| "0".into()),
-            ignore_hosts: get_raw("org.gnome.system.proxy", "ignore-hosts").unwrap_or_default(),
+            http_host: get("org.gnome.system.proxy.http", "host")?,
+            http_port: get("org.gnome.system.proxy.http", "port")?,
+            https_host: get("org.gnome.system.proxy.https", "host")?,
+            https_port: get("org.gnome.system.proxy.https", "port")?,
+            autoconfig_url: get("org.gnome.system.proxy", "autoconfig-url")?,
+            socks_host: get("org.gnome.system.proxy.socks", "host")?,
+            socks_port: get("org.gnome.system.proxy.socks", "port")?,
+            ignore_hosts: get_raw("org.gnome.system.proxy", "ignore-hosts")?,
         };
         Ok(SystemProxySnapshot {
             linux_gnome: Some(gnome),
@@ -723,33 +713,20 @@ mod linux {
     }
 
     fn gnome_restore(g: &GnomeProxySnapshot) -> Result<()> {
-        let _ = set(
-            "org.gnome.system.proxy.http",
-            "host",
-            &format!("'{}'", g.http_host),
-        );
-        let _ = set("org.gnome.system.proxy.http", "port", &g.http_port);
-        let _ = set(
-            "org.gnome.system.proxy.https",
-            "host",
-            &format!("'{}'", g.https_host),
-        );
-        let _ = set("org.gnome.system.proxy.https", "port", &g.https_port);
-        let _ = set(
-            "org.gnome.system.proxy.socks",
-            "host",
-            &format!("'{}'", g.socks_host),
-        );
-        let _ = set("org.gnome.system.proxy.socks", "port", &g.socks_port);
-        if !g.ignore_hosts.is_empty() {
-            let _ = set("org.gnome.system.proxy", "ignore-hosts", &g.ignore_hosts);
+        // Attempt every changed key, even when the settings daemon rejects one.
+        let mut failed = false;
+        for (schema, host, port) in [
+            ("org.gnome.system.proxy.http", &g.http_host, &g.http_port),
+            ("org.gnome.system.proxy.https", &g.https_host, &g.https_port),
+            ("org.gnome.system.proxy.socks", &g.socks_host, &g.socks_port),
+        ] {
+            failed |= set(schema, "host", &format!("'{host}'")).is_err();
+            failed |= set(schema, "port", port).is_err();
         }
-        let _ = set(
-            "org.gnome.system.proxy",
-            "autoconfig-url",
-            &format!("'{}'", g.autoconfig_url),
-        );
-        set("org.gnome.system.proxy", "mode", &format!("'{}'", g.mode))
+        failed |= set("org.gnome.system.proxy", "ignore-hosts", &g.ignore_hosts).is_err();
+        set("org.gnome.system.proxy", "mode", &format!("'{}'", g.mode))?;
+        ensure!(!failed, "部分代理设置未恢复");
+        Ok(())
     }
 
     /// True inside a KDE Plasma session, whose apps read `kioslaverc` and
