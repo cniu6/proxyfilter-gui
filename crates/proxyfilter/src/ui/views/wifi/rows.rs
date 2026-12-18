@@ -6,9 +6,10 @@ use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, horizontal_rule};
 use crate::ui::tokens::BODY;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::reorder::{self, Step};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{button::Button, Selectable};
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Disableable, IconName, StyledExt};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Disableable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_engine::wifi::{AdapterSnapshot, AdapterState, SavedNetwork, VisibleNetwork};
@@ -229,35 +230,6 @@ fn network_row(
     let connected = adapter.state == AdapterState::Connected
         && adapter.connected_ssid.as_deref() == Some(net.ssid.as_str());
 
-    let up_id = adapter.id.clone();
-    let up_net = net.id.clone();
-    let up = Button::new(format!("wifi-up-{}-{}", adapter.id, net.id))
-        .icon(IconName::ArrowUp)
-        .accessibility_label(format!("{} · {}", tr::move_up(), net.ssid))
-        .dense()
-        .disabled(position.is_none_or(|n| n == 0))
-        .on_click(cx.listener(move |app, _, _, cx| {
-            reorder(
-                app,
-                &up_id,
-                &up_net,
-                position.unwrap_or(0).saturating_sub(1),
-                cx,
-            );
-            cx.notify();
-        }));
-    let down_id = adapter.id.clone();
-    let down_net = net.id.clone();
-    let down = Button::new(format!("wifi-down-{}-{}", adapter.id, net.id))
-        .icon(IconName::ArrowDown)
-        .accessibility_label(format!("{} · {}", tr::move_down(), net.ssid))
-        .dense()
-        .disabled(position.is_none_or(|n| n + 1 == total))
-        .on_click(cx.listener(move |app, _, _, cx| {
-            reorder(app, &down_id, &down_net, position.unwrap_or(0) + 1, cx);
-            cx.notify();
-        }));
-
     let action_id = adapter.id.clone();
     let action_net = net.id.clone();
     let connect = Button::new(format!("wifi-connect-{}-{}", adapter.id, net.id))
@@ -288,29 +260,55 @@ fn network_row(
 
     let adapter_key = adapter.id.clone();
     let target = net.id.clone();
+    let key_adapter = adapter.id.clone();
+    let key_net = net.id.clone();
+    // 只有已加入自动连接的网络有先后：这些行显示握把，可拖动，
+    // 也可在获得焦点后按 Ctrl + ↑/↓ 移动一格。未加入的行留出同宽空位以对齐。
+    let grip = reorder::grip(cx).when(!active, |g| g.opacity(0.));
     h_flex()
         .id(format!("wifi-row-{adapter_key}-{target}"))
-        .when(active, |row| {
-            row.on_drag(
-                Drag {
-                    adapter: adapter_key.clone(),
-                    id: target.clone(),
-                    name: net.ssid.clone(),
-                },
-                |drag, _, _, cx| cx.new(|_| drag.clone()),
-            )
-            .drag_over::<Drag>(|style, _, _, cx| {
-                style.border_t_1().border_color(cx.theme().primary)
-            })
-            .on_drop::<Drag>(cx.listener(move |app, drag: &Drag, _, cx| {
-                if drag.adapter == adapter_key && drag.id != target {
-                    reorder(app, &adapter_key, &drag.id, position.unwrap_or(0), cx);
-                }
-            }))
+        .when_some(position.filter(|_| active), |row, at| {
+            let from = at;
+            row.tab_index(0)
+                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                    let to = match reorder::step_from(event, cx) {
+                        Some(Step::Up) if at > 0 => at - 1,
+                        Some(Step::Down) if at + 1 < total => at + 1,
+                        Some(_) => {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            return;
+                        }
+                        None => return,
+                    };
+                    reorder(app, &key_adapter, &key_net, to, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    cx.notify();
+                }))
+                .on_drag(
+                    Drag {
+                        adapter: adapter_key.clone(),
+                        from,
+                        id: target.clone(),
+                        name: net.ssid.clone(),
+                    },
+                    |drag, _, _, cx| cx.new(|_| drag.clone()),
+                )
+                .drag_over::<Drag>(move |style, drag, _, cx| {
+                    reorder::drop_style(style, drag.from, at, cx)
+                })
+                .on_drop::<Drag>(cx.listener(move |app, drag: &Drag, _, cx| {
+                    if drag.adapter == adapter_key && drag.id != target {
+                        reorder(app, &adapter_key, &drag.id, at, cx);
+                    }
+                }))
         })
         .items_center()
         .gap_2()
         .py_1()
+        .rounded(crate::ui::tokens::ROW_RADIUS)
+        .child(grip)
         .child(
             v_flex()
                 .flex_1()
@@ -336,23 +334,30 @@ fn network_row(
                 )),
         )
         .child(enable)
-        .child(h_flex().gap_1().child(up).child(down))
         .child(connect)
 }
 
 #[derive(Clone)]
 struct Drag {
     adapter: String,
+    from: usize,
     id: String,
     name: String,
 }
 impl Render for Drag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .bg(cx.theme().popover)
-            .child(self.name.clone())
+        reorder::preview_frame(cx).child(
+            h_flex()
+                .min_w(px(160.))
+                .h(px(30.))
+                .px_2()
+                .gap_2()
+                .items_center()
+                .text_size(BODY)
+                .text_color(cx.theme().foreground)
+                .child(reorder::grip(cx))
+                .child(self.name.clone()),
+        )
     }
 }
 

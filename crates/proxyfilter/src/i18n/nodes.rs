@@ -98,8 +98,6 @@ crate::i18n::catalog! {
     clear_selection;
     selected_count(count);
     batch_delete;
-    batch_move_up;
-    batch_move_down;
     batch_move_top;
     batch_move_bottom;
     add_to_group;
@@ -132,8 +130,6 @@ crate::i18n::catalog! {
     priority_hint;
     drag_to_group_hint;
     refresh_ips_a11y(name);
-    move_up_a11y(name);
-    move_down_a11y(name);
     group_drop_a11y(name);
     select_row_a11y(name, kind, state);
 }

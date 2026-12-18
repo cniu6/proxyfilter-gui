@@ -37,8 +37,6 @@ crate::i18n::catalog! {
     service_hint;
     priority;
     priority_hint;
-    move_up;
-    move_down;
     signal;
     signal_unknown;
     visibility;

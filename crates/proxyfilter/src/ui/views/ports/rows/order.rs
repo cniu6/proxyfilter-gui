@@ -1,44 +1,45 @@
 //! Move a selected block by stable identity, with the same result for keyboard and drag.
 use super::*;
+use crate::ui::widgets::reorder::{self, Step};
 use std::collections::BTreeSet;
-/// Direction for keyboard-based reordering (alternative to drag-and-drop).
-#[derive(Clone, Copy)]
-pub(super) enum MoveDir {
-    Up,
-    Down,
-}
 
 /// Payload carried by row drag-and-drop.
 #[derive(Clone)]
 struct DragPort {
     revision: u64,
+    index: usize,
     id: String,
     name: String,
 }
 
-/// Minimal drag image so the UI stays responsive.
+/// Drag image: the shared reorder preview (grip + name).
 struct DraggedPort {
     name: String,
 }
 
 impl Render for DraggedPort {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .rounded(crate::ui::tokens::ROW_RADIUS)
-            .bg(cx.theme().popover.opacity(0.96))
-            .border_1()
-            .border_color(cx.theme().primary)
-            .px_3()
-            .py_1()
-            .child(self.name.clone())
+        reorder::preview_frame(cx).child(
+            h_flex()
+                .min_w(px(160.))
+                .h(px(30.))
+                .px_2()
+                .gap_2()
+                .items_center()
+                .text_sm()
+                .text_color(cx.theme().foreground)
+                .child(reorder::grip(cx))
+                .child(self.name.clone()),
+        )
     }
 }
 
-/// Move a port one slot up or down (keyboard alternative to dragging).
+/// Move a port one slot up or down: the keyboard path (focused row plus
+/// Ctrl+Up/Down) that gives the same result as dragging.
 pub(super) fn reorder_by(
     this: &mut ProxyFilterApp,
     id: &str,
-    dir: MoveDir,
+    dir: Step,
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
@@ -55,8 +56,8 @@ pub(super) fn reorder_by(
     let moving =
         |entry: &String| entry == id || (selected.contains(id) && selected.contains(entry));
     let target = match dir {
-        MoveDir::Up => ids[..pos].iter().rev().find(|entry| !moving(entry)),
-        MoveDir::Down => ids[pos + 1..].iter().find(|entry| !moving(entry)),
+        Step::Up => ids[..pos].iter().rev().find(|entry| !moving(entry)),
+        Step::Down => ids[pos + 1..].iter().find(|entry| !moving(entry)),
     };
     let Some(target) = target.cloned() else {
         return;
@@ -68,11 +69,13 @@ pub(super) fn reorder_by(
 pub(super) fn attach_drag(
     row: Stateful<Div>,
     port: &ProxyPort,
+    index: usize,
     revision: u64,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     let payload = DragPort {
         revision,
+        index,
         id: port.id.clone(),
         name: port.name.clone(),
     };
@@ -82,11 +85,8 @@ pub(super) fn attach_drag(
             name: drag.name.clone(),
         })
     })
-    .drag_over::<DragPort>(|style, _, _, cx| {
-        style
-            .border_t_2()
-            .border_color(cx.theme().primary)
-            .bg(cx.theme().primary.opacity(0.10))
+    .drag_over::<DragPort>(move |style, dragged, _, cx| {
+        reorder::drop_style(style, dragged.index, index, cx)
     })
     .on_drop::<DragPort>(cx.listener(move |this, dragged: &DragPort, window, cx| {
         if dragged.revision == this.core.config_revision()

@@ -66,8 +66,6 @@
   "batch_delete_title": "Delete selected rules",
   "batch_top": "Move selected to top",
   "batch_bottom": "Move selected to bottom",
-  "batch_up": "Move selected up",
-  "batch_down": "Move selected down",
   "batch_move_hint": "Clear filters to reorder",
   "batch_default_immutable": "Default rule cannot be deleted"
 }

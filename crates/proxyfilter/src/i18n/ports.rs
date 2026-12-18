@@ -25,8 +25,6 @@ crate::i18n::catalog! {
     stop;
     inspect;
     delete;
-    move_up;
-    move_down;
     editor_new;
     editor_edit;
     field_name;

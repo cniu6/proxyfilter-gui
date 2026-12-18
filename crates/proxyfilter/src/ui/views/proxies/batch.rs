@@ -275,6 +275,59 @@ pub(in crate::ui) fn apply_move(cfg: &mut AppConfig, ids: &[String], how: Move) 
     moved
 }
 
+/// Drag reorder: move `dragged` (and, when it is part of `selected`, every
+/// selected entry of the same kind) to `target`'s slot. The two ids must be
+/// in the same list; anything else is a no-op.
+pub(in crate::ui) fn apply_move_to(
+    cfg: &mut AppConfig,
+    dragged: &str,
+    target: &str,
+    selected: &[String],
+) -> bool {
+    drop_in_list(&mut cfg.proxies, dragged, target, selected, |n| &n.id)
+        || drop_in_list(&mut cfg.proxy_groups, dragged, target, selected, |g| &g.id)
+        || drop_in_list(&mut cfg.proxy_chains, dragged, target, selected, |c| &c.id)
+}
+
+fn drop_in_list<T>(
+    list: &mut Vec<T>,
+    dragged: &str,
+    target: &str,
+    selected: &[String],
+    get_id: impl Fn(&T) -> &str,
+) -> bool {
+    let Some(from) = list.iter().position(|x| get_id(x) == dragged) else {
+        return false;
+    };
+    let Some(to) = list.iter().position(|x| get_id(x) == target) else {
+        return false;
+    };
+    let chosen: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    let moving = |x: &T| {
+        let id = get_id(x);
+        id == dragged || (chosen.contains(dragged) && chosen.contains(id))
+    };
+    if from == to || moving(&list[to]) {
+        return false;
+    }
+    // Insert before the target when moving up, after it when moving down,
+    // which is where the drop line is drawn.
+    let before = list[..to].iter().filter(|x| !moving(x)).count();
+    let at = before + usize::from(from < to);
+    let mut kept = Vec::with_capacity(list.len());
+    let mut block = Vec::new();
+    for item in list.drain(..) {
+        if moving(&item) {
+            block.push(item);
+        } else {
+            kept.push(item);
+        }
+    }
+    kept.splice(at..at, block);
+    *list = kept;
+    true
+}
+
 fn move_in_list<T>(
     list: &mut [T],
     ids: &[String],

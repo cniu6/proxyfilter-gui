@@ -2,8 +2,8 @@
 //! No network, no config files and no window are used.
 
 use super::{
-    apply_add_to_group, apply_move, delete_blockers, expand_probe_targets, BatchState,
-    DeleteBlocker, Move,
+    apply_add_to_group, apply_move, apply_move_to, delete_blockers, expand_probe_targets,
+    BatchState, DeleteBlocker, Move,
 };
 use proxyfilter_core::{
     AppConfig, ProxyChain, ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyPort, ProxyProtocol,
@@ -387,4 +387,37 @@ fn probing_a_selection_measures_selected_chains_end_to_end() {
         expand_probe_targets(&cfg, &strings(&["grp-b", "ch"])),
         ["node-b", "ch"]
     );
+}
+
+#[test]
+fn dropping_on_a_same_kind_row_reorders_and_carries_the_selection() {
+    let mut cfg = config();
+    // Down: the dragged node lands after the target, where the line shows.
+    assert!(apply_move_to(&mut cfg, "node-a", "node-b", &[]));
+    let ids =
+        |cfg: &AppConfig| -> Vec<String> { cfg.proxies.iter().map(|n| n.id.clone()).collect() };
+    assert_eq!(ids(&cfg), ["node-b", "node-a", "node-c"]);
+    // Up with a selected block: both selected nodes move before the target.
+    let selected = strings(&["node-a", "node-c"]);
+    assert!(apply_move_to(&mut cfg, "node-c", "node-b", &selected));
+    assert_eq!(ids(&cfg), ["node-a", "node-c", "node-b"]);
+    // An unselected drag moves alone even when other rows are selected.
+    assert!(apply_move_to(
+        &mut cfg,
+        "node-b",
+        "node-a",
+        &strings(&["node-c"])
+    ));
+    assert_eq!(ids(&cfg), ["node-b", "node-a", "node-c"]);
+    // Different kinds, a target inside the moving block, or itself: no-op.
+    assert!(!apply_move_to(&mut cfg, "node-a", "grp-a", &[]));
+    assert!(!apply_move_to(&mut cfg, "node-a", "node-a", &[]));
+    assert!(!apply_move_to(
+        &mut cfg,
+        "node-a",
+        "node-c",
+        &strings(&["node-a", "node-c"])
+    ));
+    assert!(apply_move_to(&mut cfg, "grp-b", "grp-a", &[]));
+    assert_eq!(cfg.proxy_groups[0].id, "grp-b");
 }

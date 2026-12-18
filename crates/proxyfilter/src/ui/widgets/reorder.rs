@@ -65,6 +65,32 @@ pub fn shield(child: impl IntoElement) -> Div {
     )
 }
 
+/// 键盘排序的方向：行获得焦点后按 Ctrl（macOS 为 ⌘）+ ↑/↓ 移动一格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Up,
+    Down,
+}
+
+/// 把按键翻译成一格移动；不带修饰键的方向键留给列表滚动和焦点切换。
+pub fn step_key(key: &str, control: bool, shift: bool) -> Option<Step> {
+    match key {
+        "up" if control && !shift => Some(Step::Up),
+        "down" if control && !shift => Some(Step::Down),
+        _ => None,
+    }
+}
+
+/// 从按键事件里读出一格移动，Windows/Linux 用 Ctrl，macOS 用 ⌘ 或 Ctrl。
+pub fn step_from(event: &KeyDownEvent, cx: &App) -> Option<Step> {
+    let modifiers = &event.keystroke.modifiers;
+    step_key(
+        &event.keystroke.key,
+        modifiers.secondary(cx) || modifiers.control,
+        modifiers.shift,
+    )
+}
+
 /// 把 `from` 处的元素移到 `to` 处（先取出再插入），与规则列表的
 /// `move_entry_to` 语义一致。位置越界或不变时返回 `false`。
 pub fn move_item<T>(list: &mut Vec<T>, from: usize, to: usize) -> bool {
@@ -150,7 +176,16 @@ pub fn attach<V: 'static>(
 
 #[cfg(test)]
 mod tests {
-    use super::move_item;
+    use super::{move_item, step_key, Step};
+
+    #[test]
+    fn only_modified_arrows_move_a_row() {
+        assert_eq!(step_key("up", true, false), Some(Step::Up));
+        assert_eq!(step_key("down", true, false), Some(Step::Down));
+        assert_eq!(step_key("up", false, false), None);
+        assert_eq!(step_key("down", true, true), None);
+        assert_eq!(step_key("left", true, false), None);
+    }
 
     #[test]
     fn move_item_takes_the_target_slot() {

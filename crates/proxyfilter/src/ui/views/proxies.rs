@@ -181,23 +181,9 @@ fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFi
     }
     bar = bar
         .child(
-            Button::new("proxy-move-up")
-                .text_label(tr::batch_move_up())
-                .tooltip(tr::priority_hint())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_batch_move(batch::Move::Up, revision, window, cx);
-                })),
-        )
-        .child(
-            Button::new("proxy-move-down")
-                .text_label(tr::batch_move_down())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_batch_move(batch::Move::Down, revision, window, cx);
-                })),
-        )
-        .child(
             Button::new("proxy-move-top")
                 .text_label(tr::batch_move_top())
+                .tooltip(tr::priority_hint())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.run_batch_move(batch::Move::Top, revision, window, cx);
                 })),
@@ -305,6 +291,38 @@ impl ProxyFilterApp {
     }
 
     /// Reorder one row or an explicit id set without changing the selection.
+    /// Drag-and-drop reorder inside one kind's list. A selected row carries
+    /// the rest of its selected same-kind rows with it, like the ports list.
+    pub(in crate::ui) fn run_move_to(
+        &mut self,
+        dragged: &str,
+        target: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let frame = self.frame();
+        if !self.allows(frame) || self.node_batch.sync_revision(self.core.config_revision()) {
+            return;
+        }
+        let selected = if self.node_batch.is_selected(dragged) {
+            self.node_batch.selected_ids()
+        } else {
+            Vec::new()
+        };
+        let mut candidate = self.core.config.read().clone();
+        if !batch::apply_move_to(&mut candidate, dragged, target, &selected) {
+            return;
+        }
+        self.apply_async(
+            frame,
+            candidate,
+            tr::batch_applied(),
+            window,
+            cx,
+            |_, _, _, _| {},
+        );
+    }
+
     pub(in crate::ui) fn run_move_for(
         &mut self,
         ids: &[String],
