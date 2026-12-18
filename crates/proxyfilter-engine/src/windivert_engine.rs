@@ -298,6 +298,7 @@ mod win_worker {
     use proxyfilter_core::{
         AutoBypassReason, ConnectionRecord, ConnectionState, EngineMode, FlowQuery, MatchOutcome,
         NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, RuleSource, TransportProtocol,
+        UpstreamRoute,
     };
     use std::collections::HashMap;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
@@ -856,7 +857,7 @@ mod win_worker {
         meta: DivertedFlow,
     ) -> Result<()> {
         let node = match &meta.action {
-            RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_proxy(id),
+            RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_route(id),
             _ => None,
         };
         let nic = match &meta.action {
@@ -864,7 +865,7 @@ mod win_worker {
             _ => meta
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let record = ConnectionRecord {
             id: next_divert_conn_id(),
@@ -939,7 +940,7 @@ mod win_worker {
         ctx: &Arc<EngineContext>,
         dst: SocketAddr,
         action: &RuleAction,
-        node: Option<&ProxyNode>,
+        route: Option<&UpstreamRoute>,
         nic: Option<&str>,
         nic_missing_policy: NicMissingPolicy,
     ) -> Result<TcpStream> {
@@ -948,27 +949,22 @@ mod win_worker {
                 dial_raw(ctx, dst, nic, nic_missing_policy).await
             }
             RuleAction::Proxy(_) => {
-                let proxy = node.context("缺少上游代理节点")?;
-                ensure!(
-                    proxy.username.is_none() && proxy.password.is_none(),
-                    "暂不支持带认证的上游代理节点"
-                );
-                let host = proxy
-                    .host
-                    .strip_prefix('[')
-                    .and_then(|h| h.strip_suffix(']'))
-                    .unwrap_or(&proxy.host);
-                let hop = lookup_host((host, proxy.port))
+                let route = route.context("缺少上游代理节点")?;
+                crate::chain::check_route(route)?;
+                let entry = route.entry();
+                let hop = lookup_host((crate::chain::bare_host(&entry.host), entry.port))
                     .await?
                     .next()
                     .context("无法解析代理节点地址")?;
                 let mut stream = dial_raw(
                     ctx,
                     hop,
-                    nic.or(proxy.bind_nic_id.as_deref()),
+                    nic.or(entry.bind_nic_id.as_deref()),
                     nic_missing_policy,
                 )
                 .await?;
+                crate::chain::reach_exit(&mut stream, route).await?;
+                let proxy = &route.exit;
                 match proxy.protocol {
                     ProxyProtocol::Http => {
                         let target_auth = if dst.is_ipv6() {

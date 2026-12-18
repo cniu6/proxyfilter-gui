@@ -1,0 +1,122 @@
+//! Validation and per-flow resolution of proxy chains. A chain is a target
+//! like a node or group, but resolves to an ordered list of concrete nodes.
+//! Any hop that cannot resolve to a usable node makes the whole chain
+//! unusable; a chain is never shortened.
+use super::policy::{resolve_target, ResolvedRoute};
+use super::{ProxyGroup, ProxyNode, RuleAction, TransportProtocol};
+use crate::chain::{ProxyChain, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
+use crate::issue::{Issue, Position};
+use anyhow::{ensure, Result};
+use std::collections::{HashMap, HashSet};
+
+fn valid_name(text: &str) -> bool {
+    !text.trim().is_empty() && !text.chars().any(char::is_control)
+}
+
+fn valid_note(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+/// Whether `group` transitively reaches a chain through its members.
+fn reaches_chain(
+    id: &str,
+    groups: &HashMap<&str, &ProxyGroup>,
+    chains: &HashSet<&str>,
+    seen: &mut HashSet<String>,
+) -> bool {
+    if chains.contains(id) {
+        return true;
+    }
+    let Some(group) = groups.get(id) else {
+        return false;
+    };
+    if !seen.insert(id.to_owned()) {
+        return false;
+    }
+    group
+        .members
+        .iter()
+        .any(|m| reaches_chain(m, groups, chains, seen))
+}
+
+/// Check chain fields and hop references. IDs were already registered in the
+/// shared target namespace by the caller.
+pub(super) fn validate_chains(
+    chains: &[ProxyChain],
+    nodes: &HashSet<&str>,
+    groups: &[ProxyGroup],
+) -> Result<()> {
+    let group_map: HashMap<&str, &ProxyGroup> = groups.iter().map(|g| (g.id.as_str(), g)).collect();
+    let chain_ids: HashSet<&str> = chains.iter().map(|c| c.id.as_str()).collect();
+    for (i, chain) in chains.iter().enumerate() {
+        let pos = Position::Chain(i + 1);
+        ensure!(
+            valid_name(&chain.name) && valid_note(&chain.notes),
+            Issue::ChainName.at(pos)
+        );
+        ensure!(
+            (MIN_CHAIN_HOPS..=MAX_CHAIN_HOPS).contains(&chain.hops.len()),
+            Issue::ChainLength.at(pos)
+        );
+        let mut seen = HashSet::with_capacity(chain.hops.len());
+        for hop in &chain.hops {
+            let hop = hop.as_str();
+            ensure!(
+                nodes.contains(hop) || group_map.contains_key(hop),
+                Issue::ChainHop.at(pos)
+            );
+            ensure!(seen.insert(hop), Issue::ChainDuplicateHop.at(pos));
+            ensure!(
+                !reaches_chain(hop, &group_map, &chain_ids, &mut HashSet::new()),
+                Issue::ChainNestedGroup.at(pos)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Resolve every hop of `chain` to a concrete TCP-capable node, entry first.
+/// Group hops pick deterministically (no round-robin advance) so the decision
+/// and the later dial of the same flow agree.
+pub(super) fn hop_nodes<'a>(
+    chain: &ProxyChain,
+    proxies: &'a HashMap<String, ProxyNode>,
+    groups: &HashMap<String, ProxyGroup>,
+) -> Option<(Vec<&'a ProxyNode>, Option<String>)> {
+    let none = HashMap::new();
+    let mut nodes = Vec::with_capacity(chain.hops.len());
+    let mut entry_nic = None;
+    for (i, hop) in chain.hops.iter().enumerate() {
+        let route = resolve_target(hop, TransportProtocol::Tcp, proxies, groups, &none, None, 1)?;
+        let RuleAction::Proxy(node_id) = route.action else {
+            return None;
+        };
+        if i == 0 {
+            entry_nic = route.via_nic;
+        }
+        nodes.push(proxies.get(&node_id)?);
+    }
+    Some((nodes, entry_nic))
+}
+
+/// Chain as a rule or group target. UDP and QUIC never use a chain, because
+/// a SOCKS5 UDP relay on the exit would bypass every front hop.
+pub(super) fn resolve(
+    chain: &ProxyChain,
+    proto: TransportProtocol,
+    proxies: &HashMap<String, ProxyNode>,
+    groups: &HashMap<String, ProxyGroup>,
+) -> Option<ResolvedRoute> {
+    if matches!(proto, TransportProtocol::Udp | TransportProtocol::Quic) {
+        return None;
+    }
+    let (_, entry_nic) = hop_nodes(chain, proxies, groups)?;
+    Some(ResolvedRoute {
+        action: RuleAction::Proxy(chain.id.clone()),
+        via_nic: entry_nic,
+        latency_ms: chain.latency_ms,
+        healthy: chain.healthy,
+    })
+}

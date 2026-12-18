@@ -1,12 +1,12 @@
 //! Resolve only the selected network hop. Never retry a failed route as Direct.
 
 use super::{http, socks, Blocked, Endpoint};
-use crate::{nic::bind_tcp_interface_or_fallback, LoopGuard, OutboundFiveTuple};
-use anyhow::{bail, ensure, Context, Result};
+use crate::{chain, nic::bind_tcp_interface_or_fallback, LoopGuard, OutboundFiveTuple};
+use anyhow::{bail, Context, Result};
 use proxyfilter_core::{
     is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig,
-    FlowQuery, Ipv6LeakPolicy, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction,
-    TransportProtocol,
+    FlowQuery, Ipv6LeakPolicy, NicMissingPolicy, ProxyProtocol, RuleAction, TransportProtocol,
+    UpstreamRoute,
 };
 use std::net::{IpAddr, SocketAddr};
 use tokio::io::BufReader;
@@ -26,7 +26,10 @@ pub(super) struct Dial<'a> {
 }
 
 impl Dial<'_> {
-    pub(super) async fn connect(&self, node: Option<&ProxyNode>) -> Result<BufReader<TcpStream>> {
+    pub(super) async fn connect(
+        &self,
+        route: Option<&UpstreamRoute>,
+    ) -> Result<BufReader<TcpStream>> {
         let target = self.target;
         Blocked::check(self.guard.check_connection_loop(
             &target.host,
@@ -44,26 +47,22 @@ impl Dial<'_> {
             RuleAction::DirectNic(id) => self.dial(target, Some(id), false).await,
             RuleAction::AdaptiveGroup { .. } => bail!("unresolved adaptive group"),
             RuleAction::Proxy(_) => {
-                let proxy = node.context("missing proxy node")?;
-                ensure!(
-                    proxy.username.is_none() && proxy.password.is_none(),
-                    "authenticated upstream unsupported"
-                );
-                ensure!(
-                    matches!(proxy.protocol, ProxyProtocol::Http | ProxyProtocol::Socks5),
-                    "unsupported upstream protocol"
-                );
-                ensure!(proxy.port != 0, "missing upstream port");
-                let host = proxy
-                    .host
-                    .strip_prefix('[')
-                    .and_then(|h| h.strip_suffix(']'))
-                    .unwrap_or(&proxy.host);
-                let hop = Endpoint::new(host, proxy.port)?;
+                let route = route.context("missing proxy node")?;
+                chain::check_route(route)?;
+                // Every hop is checked against the listener and the destination,
+                // not only the entry this socket dials.
+                for later in route.onward() {
+                    self.check_proxy(chain::bare_host(&later.host), later.port)?;
+                }
+                let entry = route.entry();
+                let hop = Endpoint::new(chain::bare_host(&entry.host), entry.port)?;
                 self.check_proxy(&hop.host, hop.port)?;
                 let mut stream = self
-                    .dial(&hop, self.via_nic.or(proxy.bind_nic_id.as_deref()), true)
+                    .dial(&hop, self.via_nic.or(entry.bind_nic_id.as_deref()), true)
                     .await?;
+                // Raw socket reads: front hops must not buffer the exit's bytes.
+                chain::reach_exit(stream.get_mut(), route).await?;
+                let proxy = &route.exit;
                 match proxy.protocol {
                     ProxyProtocol::Http => http::upstream(&mut stream, target).await?,
                     ProxyProtocol::Socks5 => {

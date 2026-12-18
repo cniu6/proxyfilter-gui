@@ -1,3 +1,4 @@
+use crate::chain::ProxyChain;
 use crate::dns::DnsAndLeakConfig;
 use crate::model::{EngineMode, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use crate::protection::AdvancedProtectionConfig;
@@ -55,6 +56,10 @@ pub struct AppConfig {
     pub proxies: Vec<ProxyNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_groups: Vec<ProxyGroup>,
+    /// Multi-hop upstreams. Omitted when empty so older builds still load
+    /// profiles that do not use chains.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_chains: Vec<ProxyChain>,
     pub rules: Vec<RoutingRule>,
     /// Saved profile this configuration belongs to, if any. Local machine
     /// state: it is stripped from shared exports and never travels with them.
@@ -78,6 +83,7 @@ impl Default for AppConfig {
             default_rule_priority: None,
             proxies: Vec::new(),
             proxy_groups: Vec::new(),
+            proxy_chains: Vec::new(),
             rules: Vec::new(),
             active_profile: None,
         }

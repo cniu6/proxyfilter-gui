@@ -1,5 +1,8 @@
 //! Pure, ordered rule evaluation. Selectors in a field are alternatives. Different
 //! fields are conjunctive, so unavailable metadata cannot satisfy a required field.
+mod chains;
+#[cfg(test)]
+mod chains_tests;
 #[cfg(test)]
 mod ext_tests;
 mod filters;
@@ -11,6 +14,7 @@ mod policy;
 #[cfg(test)]
 mod tests;
 
+use crate::chain::{ProxyChain, UpstreamRoute};
 use crate::model::{
     NicMissingPolicy, ProxyGroup, ProxyNode, RoutingRule, RuleAction, RuleSource, TransportProtocol,
 };
@@ -23,7 +27,10 @@ pub use order::{
     DEFAULT_RULE_ID,
 };
 use parking_lot::Mutex;
-pub use policy::{preview_group_resolution, validate_routing, validate_rules, GroupResolution};
+pub use policy::{
+    preview_group_resolution, preview_group_resolution_with_chains, validate_routing,
+    validate_routing_with_chains, validate_rules, GroupResolution,
+};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -73,6 +80,16 @@ impl Default for DefaultRulePolicy {
     }
 }
 
+/// Routing tables compiled into one snapshot. IDs share one namespace across
+/// nodes, groups and chains.
+#[derive(Debug, Clone, Default)]
+pub struct Tables {
+    pub rules: Vec<RoutingRule>,
+    pub proxies: Vec<ProxyNode>,
+    pub groups: Vec<ProxyGroup>,
+    pub chains: Vec<ProxyChain>,
+}
+
 /// Immutable routing and proxy configuration with per-rule shared live counters.
 #[derive(Debug)]
 pub struct CompiledRuleSnapshot {
@@ -83,6 +100,7 @@ pub struct CompiledRuleSnapshot {
     default_hits: Arc<AtomicU64>,
     proxies: HashMap<String, ProxyNode>,
     groups: HashMap<String, ProxyGroup>,
+    chains: HashMap<String, ProxyChain>,
     rr: Arc<AtomicUsize>,
     default_action: RuleAction,
     default_policy: DefaultRulePolicy,
@@ -128,16 +146,28 @@ impl CompiledRuleSnapshot {
         default_action: RuleAction,
         default_policy: DefaultRulePolicy,
     ) -> Self {
-        Self::build(
+        Self::compile_with_chains(
             version,
-            rules,
-            proxies,
-            groups,
+            Tables {
+                rules,
+                proxies,
+                groups,
+                chains: Vec::new(),
+            },
             default_action,
             default_policy,
-            None,
         )
-        .unwrap_or_else(|_| Self::blocked(version))
+    }
+
+    /// Infallible compile that also knows proxy chains.
+    pub fn compile_with_chains(
+        version: u64,
+        tables: Tables,
+        default_action: RuleAction,
+        default_policy: DefaultRulePolicy,
+    ) -> Self {
+        Self::build(version, tables, default_action, default_policy, None)
+            .unwrap_or_else(|_| Self::blocked(version))
     }
 
     fn blocked(version: u64) -> Self {
@@ -149,6 +179,7 @@ impl CompiledRuleSnapshot {
             default_hits: Arc::default(),
             proxies: HashMap::new(),
             groups: HashMap::new(),
+            chains: HashMap::new(),
             rr: Arc::default(),
             default_action: RuleAction::Block,
             default_policy: DefaultRulePolicy::default(),
@@ -158,14 +189,18 @@ impl CompiledRuleSnapshot {
 
     fn build(
         version: u64,
-        rules: Vec<RoutingRule>,
-        proxies: Vec<ProxyNode>,
-        groups: Vec<ProxyGroup>,
+        tables: Tables,
         default_action: RuleAction,
         default_policy: DefaultRulePolicy,
         previous: Option<&Self>,
     ) -> Result<Self> {
-        policy::validate_actions(&rules, &proxies, &groups, &default_action)?;
+        let Tables {
+            rules,
+            proxies,
+            groups,
+            chains,
+        } = tables;
+        policy::validate_actions(&rules, &proxies, &groups, &chains, &default_action)?;
         let previous = previous.filter(|old| !old.invalid);
         let index = match previous {
             Some(old) if RuleIndex::reusable(&old.rules, &rules) => Arc::clone(&old.index),
@@ -198,6 +233,7 @@ impl CompiledRuleSnapshot {
             default_hits,
             proxies: proxies.into_iter().map(|p| (p.id.clone(), p)).collect(),
             groups: groups.into_iter().map(|g| (g.id.clone(), g)).collect(),
+            chains: chains.into_iter().map(|c| (c.id.clone(), c)).collect(),
             rr,
             default_action,
             default_policy,
@@ -298,6 +334,7 @@ impl CompiledRuleSnapshot {
             query.protocol,
             &self.proxies,
             &self.groups,
+            &self.chains,
             count.then_some(self.rr.as_ref()),
         );
         let mut action = resolved.action;
@@ -350,6 +387,26 @@ impl CompiledRuleSnapshot {
         self.proxies.get(id).cloned()
     }
 
+    /// Concrete upstream path for a resolved proxy target: a node, or every
+    /// hop of a proxy chain with group hops resolved as the decision did.
+    pub fn lookup_route(&self, id: &str) -> Option<UpstreamRoute> {
+        if let Some(node) = self.proxies.get(id) {
+            return Some(UpstreamRoute::direct(node.clone()));
+        }
+        let chain = self.chains.get(id)?;
+        let (mut nodes, _) = chains::hop_nodes(chain, &self.proxies, &self.groups)?;
+        let exit = nodes.pop()?.clone();
+        Some(UpstreamRoute {
+            via: nodes.into_iter().cloned().collect(),
+            exit,
+        })
+    }
+
+    /// Look up a configured proxy chain by ID.
+    pub fn lookup_chain(&self, id: &str) -> Option<ProxyChain> {
+        self.chains.get(id).cloned()
+    }
+
     /// Look up a configured logical proxy group by ID.
     pub fn lookup_group(&self, id: &str) -> Option<ProxyGroup> {
         self.groups.get(id).cloned()
@@ -399,12 +456,28 @@ impl RuleEngine {
         default_action: RuleAction,
         default_policy: DefaultRulePolicy,
     ) -> Self {
-        Self {
-            snapshot: ArcSwap::from_pointee(CompiledRuleSnapshot::compile_with_policy(
-                1,
+        Self::new_with_chains(
+            Tables {
                 rules,
                 proxies,
                 groups,
+                chains: Vec::new(),
+            },
+            default_action,
+            default_policy,
+        )
+    }
+
+    /// Start at version one with groups, proxy chains and Default rule policy.
+    pub fn new_with_chains(
+        tables: Tables,
+        default_action: RuleAction,
+        default_policy: DefaultRulePolicy,
+    ) -> Self {
+        Self {
+            snapshot: ArcSwap::from_pointee(CompiledRuleSnapshot::compile_with_chains(
+                1,
+                tables,
                 default_action,
                 default_policy,
             )),
@@ -462,15 +535,32 @@ impl RuleEngine {
         default_action: RuleAction,
         default_policy: DefaultRulePolicy,
     ) -> u64 {
+        self.hot_reload_with_chains(
+            Tables {
+                rules,
+                proxies,
+                groups,
+                chains: Vec::new(),
+            },
+            default_action,
+            default_policy,
+        )
+    }
+
+    /// Publish the next policy including proxy chains atomically.
+    pub fn hot_reload_with_chains(
+        &self,
+        tables: Tables,
+        default_action: RuleAction,
+        default_policy: DefaultRulePolicy,
+    ) -> u64 {
         // Serialize only writers so a slow earlier compilation cannot replace a newer version.
         let _guard = self.reload.lock();
         let current = self.snapshot.load();
         let version = current.version.saturating_add(1);
         let next = CompiledRuleSnapshot::build(
             version,
-            rules,
-            proxies,
-            groups,
+            tables,
             default_action,
             default_policy,
             Some(&current),

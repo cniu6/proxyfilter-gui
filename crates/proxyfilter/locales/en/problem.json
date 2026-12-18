@@ -129,5 +129,12 @@
   "clash_rule": "This Clash rule type is not supported.",
   "clash_disabled": "Clash cannot preserve disabled rules.",
   "clash_combination": "Clash needs one condition type. Combined and unconditional rules cannot be converted.",
-  "clash_transport": "The Clash subset cannot represent QUIC or ICMP filters."
+  "clash_transport": "The Clash subset cannot represent QUIC or ICMP filters.",
+  "chain": "Proxy chain {n}: {reason}",
+  "chain_id": "The proxy chain ID is invalid, duplicated, or clashes with a node or group.",
+  "chain_name": "A proxy chain needs a name, and its name and notes cannot contain control characters.",
+  "chain_length": "A proxy chain needs 2 to 8 hops.",
+  "chain_hop": "A hop of the proxy chain does not exist or points to another chain.",
+  "chain_duplicate_hop": "The same node or group appears twice in the proxy chain.",
+  "chain_nested_group": "A hop of the proxy chain is a group that contains a proxy chain."
 }

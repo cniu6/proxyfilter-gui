@@ -129,5 +129,12 @@
   "clash_rule": "Clash 规则类型不受支持",
   "clash_disabled": "Clash 无法保留已禁用规则",
   "clash_combination": "Clash 子集仅支持单一条件类型，无法拆分组合条件或无条件规则",
-  "clash_transport": "Clash 子集无法表示 QUIC 或 ICMP 限制"
+  "clash_transport": "Clash 子集无法表示 QUIC 或 ICMP 限制",
+  "chain": "第 {n} 条代理链：{reason}",
+  "chain_id": "代理链的 ID 无效、重复或与节点、代理组冲突",
+  "chain_name": "代理链名称不能为空，名称和备注不能含控制字符",
+  "chain_length": "代理链需要 2 至 8 跳",
+  "chain_hop": "代理链的某一跳不存在，或引用了另一条代理链",
+  "chain_duplicate_hop": "代理链中同一节点或代理组重复出现",
+  "chain_nested_group": "代理链的某一跳是包含代理链的代理组"
 }

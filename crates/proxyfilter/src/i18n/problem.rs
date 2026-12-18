@@ -5,6 +5,7 @@ crate::i18n::catalog! {
     group(n, reason);
     rule(n, reason);
     default_action(reason);
+    chain(n, reason);
     unclassified;
     permission;
     in_use;
@@ -132,4 +133,10 @@ crate::i18n::catalog! {
     clash_disabled;
     clash_combination;
     clash_transport;
+    chain_id;
+    chain_name;
+    chain_length;
+    chain_hop;
+    chain_duplicate_hop;
+    chain_nested_group;
 }
