@@ -17,6 +17,7 @@ use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
+use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::{
     h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
 };
@@ -30,9 +31,11 @@ pub(super) enum NavTab {
     Connections = 1,
     Rules = 2,
     Proxies = 3,
-    Engines = 4,
-    Protection = 5,
-    Settings = 6,
+    Ports = 4,
+    Engines = 5,
+    Protection = 6,
+    Tools = 7,
+    Settings = 8,
 }
 
 impl NavTab {
@@ -42,6 +45,8 @@ impl NavTab {
             Self::Connections => (tr::connections(), AssetIcon::Activity),
             Self::Rules => (tr::rules(), AssetIcon::Split),
             Self::Proxies => (tr::proxies(), AssetIcon::Globe),
+            Self::Ports => (tr::ports(), AssetIcon::EthernetPort),
+            Self::Tools => (tr::network_tools(), AssetIcon::SquareTerminal),
             Self::Engines => (tr::engines(), AssetIcon::Radio),
             Self::Protection => (tr::protection(), AssetIcon::ShieldCheck),
             Self::Settings => (tr::settings(), AssetIcon::Settings),
@@ -54,6 +59,8 @@ impl NavTab {
             Self::Connections => views::connections::render(app, cx).into_any_element(),
             Self::Rules => views::rules::render(app, cx).into_any_element(),
             Self::Proxies => views::proxies::render(app, cx).into_any_element(),
+            Self::Ports => views::port_system::render(app, cx).into_any_element(),
+            Self::Tools => views::tools::render(app, cx).into_any_element(),
             Self::Engines => views::engines::render(app, cx).into_any_element(),
             Self::Protection => views::protection::render(app, cx).into_any_element(),
             Self::Settings => views::settings::render(app, cx).into_any_element(),
@@ -115,10 +122,25 @@ fn notice(message: SharedString, cx: &App) -> Div {
 
 impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.compact = window.viewport_size().width < tokens::COMPACT_BELOW;
-        self.wide = window.viewport_size().width >= tokens::WIDE_FROM;
+        let viewport_width = window.viewport_size().width;
+        self.compact = viewport_width < tokens::COMPACT_BELOW;
+        self.nav_icon_only = viewport_width < tokens::ULTRA_COMPACT_BELOW;
+        self.wide = viewport_width >= tokens::WIDE_FROM;
         self.track_window_geometry(window);
         self.tick_toasts(window, cx);
+        if self.busy().is_none() {
+            match self.active_tab {
+                NavTab::Rules => self.sync_rule_selection(cx),
+                NavTab::Ports if self.ports.nics.is_none() && !self.ports.refreshing => {
+                    views::ports::model::spawn_nic_refresh(&mut self.ports, window, cx)
+                }
+                NavTab::Proxies => {
+                    self.node_batch.sync_revision(self.core.config_revision());
+                }
+                _ => {}
+            }
+        }
+        self.check_on_about(window, cx);
         let inset = if self.compact {
             tokens::COMPACT_INSET
         } else {
@@ -212,16 +234,48 @@ impl Render for ProxyFilterApp {
                     .child(pane),
             )
             .child(self.statusbar(cx));
-        // Keep `welcome` at a stable child slot before the transient overlays
-        // so toggling theme inside Welcome never resets its enter transition.
+        // Only the top dialog owns the tab cycle. Restore the original opener when
+        // the last layer closes, including keyboard navigation from first launch.
+        let confirm = views::confirm_modal::render(self, cx)
+            .or_else(|| views::ports::render_confirmation(self, cx));
+        let profile = views::profiles::modal::render(self, cx);
+        let open = !self.onboarded || confirm.is_some() || profile.is_some();
+        if open && !self.overlay_open {
+            self.overlay_return = window.focused(cx);
+            self.overlay_focus.focus(window, cx);
+        } else if !open && self.overlay_open {
+            if let Some(handle) = self.overlay_return.take() {
+                handle.focus(window, cx);
+            } else {
+                window.blur(cx);
+            }
+        }
+        self.overlay_open = open;
         if !self.onboarded {
-            root = root.child(self.welcome(cx));
+            let welcome = self.welcome(cx);
+            root = root.child(
+                welcome
+                    .track_focus(&self.overlay_focus)
+                    .focus_trap("welcome-trap", &self.overlay_focus),
+            );
         }
-        if let Some(modal) = views::profiles::modal::render(self, cx) {
-            root = root.child(modal);
+        if let Some(modal) = profile {
+            root = if confirm.is_some() {
+                root.child(modal)
+            } else {
+                root.child(
+                    modal
+                        .track_focus(&self.overlay_focus)
+                        .focus_trap("profile-trap", &self.overlay_focus),
+                )
+            };
         }
-        if let Some(modal) = views::confirm_modal::render(self, cx) {
-            root = root.child(modal);
+        if let Some(modal) = confirm {
+            root = root.child(
+                modal
+                    .track_focus(&self.overlay_focus)
+                    .focus_trap("confirm-trap", &self.overlay_focus),
+            );
         }
         if let Some(toasts) = toast::layer(self, cx) {
             root = root.child(toasts);
@@ -229,6 +283,7 @@ impl Render for ProxyFilterApp {
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple::ripple_view(ripple));
         }
-        root
+        root.children(frame::square_frame(window, cx))
+            .into_any_element()
     }
 }

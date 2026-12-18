@@ -62,14 +62,26 @@ pub struct FlowGuard {
     pending: Arc<Pending>,
     slot: Option<u64>,
     terminal: ConnectionState,
+    port: Option<Arc<super::PortMeter>>,
 }
 
 impl FlowGuard {
+    /// Attach a port dimension without creating a second connection record.
+    pub fn on_port(mut self, meter: Option<&Arc<super::PortMeter>>) -> Self {
+        if let Some(meter) = meter {
+            meter.active.fetch_add(1, Relaxed);
+            self.port = Some(Arc::clone(meter));
+        }
+        self
+    }
     /// Records successful payload writes toward the remote and local peer,
     /// excluding protocol handshakes, headers and any failed writes.
     pub fn add_bytes(&self, up: u64, down: u64) {
         if matches!(self.pending.route, Route::Denied) {
             return;
+        }
+        if let Some(meter) = &self.port {
+            meter.write(up, down);
         }
         if self.slot.is_none() {
             // Beyond the live detail budget, keep accounting without retaining new rows.
@@ -111,6 +123,9 @@ impl FlowGuard {
 
 impl Drop for FlowGuard {
     fn drop(&mut self) {
+        if let Some(meter) = &self.port {
+            meter.active.fetch_sub(1, Relaxed);
+        }
         let mut state = self.store.state.lock();
         if let Some(mut active) = self.slot.and_then(|slot| state.active.remove(&slot)) {
             active.collect(&mut state.usage);
@@ -182,6 +197,7 @@ impl TelemetryStore {
             pending,
             slot,
             terminal: ConnectionState::Error,
+            port: None,
         }
     }
 }

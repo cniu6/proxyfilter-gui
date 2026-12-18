@@ -62,5 +62,11 @@
   "col_down": "Down",
   "col_up": "Up",
   "col_duration": "Duration",
-  "close_detail": "Close details"
+  "close_detail": "Close details",
+  "batch_select_all": "Select all filtered",
+  "batch_clear_selected": "Clear selection",
+  "batch_selected": "{count} selected",
+  "batch_copy": "Copy summary",
+  "batch_copied": "Copied summary for {count} connections",
+  "batch_summary": "Connection summary ({count})"
 }

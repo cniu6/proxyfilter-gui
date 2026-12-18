@@ -1,8 +1,10 @@
 //! Bounded loop checks for explicit Mixed requests. This module does not install
 //! interception hooks, resolve hostnames or grant process-based routing exceptions.
 
+mod capture;
 mod endpoints;
 mod question;
+mod servers;
 mod window;
 
 use parking_lot::Mutex;
@@ -41,6 +43,9 @@ pub struct LoopDiagnostics {
 /// Mixed listener. Only keyed hashes are retained for names and questions.
 pub struct LoopGuard {
     hashes: RandomState,
+    capture: parking_lot::RwLock<crate::tun::device::OutboundGuard>,
+    servers: parking_lot::RwLock<servers::Servers>,
+    listeners: parking_lot::RwLock<std::collections::HashSet<SocketAddr>>,
     connections: Mutex<Window<u64>>,
     questions: Mutex<Window<u64>>,
     outbound: Mutex<Window<OutboundFiveTuple>>,
@@ -62,6 +67,9 @@ impl LoopGuard {
     pub fn new() -> Self {
         Self {
             hashes: RandomState::new(),
+            capture: Default::default(),
+            servers: Default::default(),
+            listeners: Default::default(),
             connections: Mutex::new(Window::new()),
             questions: Mutex::new(Window::new()),
             outbound: Mutex::new(Window::new()),

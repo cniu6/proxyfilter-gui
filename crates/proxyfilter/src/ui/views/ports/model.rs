@@ -1,0 +1,312 @@
+//! Window-local state: drafts, selections, confirmations and adapter snapshots.
+//! Committed values always come from `AppConfig` under the config lock.
+use super::validate::{self, Invalid};
+use crate::i18n::ports as tr;
+use crate::ui::fields::Field;
+use gpui_kit::*;
+use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort};
+use std::collections::BTreeSet;
+
+/// Typed routing choice; avoids magic strings in menu items.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum RouteChoice {
+    FollowRules,
+    Direct,
+    Proxy(String),
+}
+
+impl RouteChoice {
+    pub(in crate::ui) fn from_port(port: &ProxyPort) -> Self {
+        if port.follow_rules {
+            Self::FollowRules
+        } else if let Some(id) = port.proxy_id.clone() {
+            Self::Proxy(id)
+        } else {
+            Self::Direct
+        }
+    }
+
+    pub(in crate::ui) fn apply_to(&self, port: &mut ProxyPort) {
+        match self {
+            Self::FollowRules => {
+                port.follow_rules = true;
+                port.proxy_id = None;
+            }
+            Self::Direct => {
+                port.follow_rules = false;
+                port.proxy_id = None;
+            }
+            Self::Proxy(id) => {
+                port.follow_rules = false;
+                port.proxy_id = Some(id.clone());
+            }
+        }
+    }
+}
+
+/// Confirmation bound to the exact source list and revision that opened it.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::ui) enum Pending {
+    Delete {
+        ids: BTreeSet<String>,
+        revision: u64,
+    },
+    Stop {
+        ids: BTreeSet<String>,
+        revision: u64,
+    },
+    Start {
+        ids: BTreeSet<String>,
+        revision: u64,
+    },
+    Review {
+        revision: u64,
+        creating: bool,
+        candidate: Box<ProxyPort>,
+        old_sources: Option<String>,
+    },
+}
+
+impl Pending {
+    /// A confirmation is valid only if the source list and revision still match.
+    pub(in crate::ui) fn matches(&self, cfg: &AppConfig, current_revision: u64) -> bool {
+        let expected = match self {
+            Self::Delete { revision, .. }
+            | Self::Stop { revision, .. }
+            | Self::Start { revision, .. }
+            | Self::Review { revision, .. } => *revision,
+        };
+        if expected != current_revision {
+            return false;
+        }
+        let live: BTreeSet<String> = cfg.proxy_ports.iter().map(|p| p.id.clone()).collect();
+        match self {
+            Self::Delete { ids, .. } | Self::Stop { ids, .. } | Self::Start { ids, .. } => {
+                ids.iter().all(|id| live.contains(id))
+            }
+            Self::Review {
+                candidate,
+                creating,
+                ..
+            } => live.contains(&candidate.id) != *creating,
+        }
+    }
+}
+
+/// Suggest an unused configured address. Actual OS reservation happens only on activation.
+pub(super) fn suggest_address(cfg: &AppConfig, initial: &str) -> String {
+    let Ok(mut addr) = initial.parse::<std::net::SocketAddr>() else {
+        return initial.to_owned();
+    };
+    let primary = cfg
+        .mixed_listen_addr
+        .replacen("localhost:", "127.0.0.1:", 1)
+        .parse::<std::net::SocketAddr>()
+        .ok();
+    let in_use = |addr| {
+        (cfg.active_engine == proxyfilter_core::EngineMode::MixedInbound && Some(addr) == primary)
+            || cfg
+                .proxy_ports
+                .iter()
+                .any(|port| port.listen_addr.parse() == Ok(addr))
+    };
+    while in_use(addr) {
+        addr.set_port(addr.port().checked_add(1).unwrap_or(17890));
+    }
+    addr.to_string()
+}
+
+/// One port in flight. GPUI inputs own text; ids come from committed entries.
+pub(in crate::ui) struct Draft {
+    pub editing_id: Option<String>,
+    pub original: ProxyPort,
+    name: Field,
+    listen: Field,
+    clients: Field,
+    pub listen_nic_id: Option<String>,
+    pub route: RouteChoice,
+    pub outbound_nic_id: Option<String>,
+    pub enabled: bool,
+    pub error: Option<Invalid>,
+    pub revision: u64,
+}
+
+impl Draft {
+    pub(in crate::ui) fn new(
+        source: Option<&ProxyPort>,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let base = source.cloned().unwrap_or_else(|| ProxyPort {
+            id: crate::ui::fields::fresh_id("port"),
+            ..ProxyPort::default()
+        });
+        let route = RouteChoice::from_port(&base);
+        Self {
+            editing_id: source.map(|p| p.id.clone()),
+            name: Field::new(base.name.clone(), tr::name_placeholder, window, cx),
+            listen: Field::new(base.listen_addr.clone(), tr::listen_placeholder, window, cx),
+            clients: Field::new(
+                base.allowed_clients.join(", "),
+                tr::clients_placeholder,
+                window,
+                cx,
+            ),
+            listen_nic_id: base.listen_nic_id.clone(),
+            route,
+            outbound_nic_id: base.outbound_nic_id.clone(),
+            enabled: base.enabled,
+            error: None,
+            revision,
+            original: base,
+        }
+    }
+
+    pub(in crate::ui) fn name_field(&self) -> &Field {
+        &self.name
+    }
+    pub(in crate::ui) fn listen_field(&self) -> &Field {
+        &self.listen
+    }
+    pub(in crate::ui) fn clients_field(&self) -> &Field {
+        &self.clients
+    }
+
+    /// Replace the listen address with a chosen NIC's concrete unicast IP and
+    /// preserve the existing port number; loopback resets to `127.0.0.1`.
+    pub(in crate::ui) fn set_listen_ip(&mut self, ip: &str, window: &mut Window, cx: &mut App) {
+        let current_port = validate::parse_listen(&self.listen.text(cx))
+            .map(|(_, p)| p)
+            .unwrap_or(17891);
+        if let Some(text) = validate::endpoint(ip, current_port) {
+            self.listen.set_text(text, window, cx);
+            if self.listen_nic_id.is_none() {
+                self.clients.set_text("", window, cx);
+            }
+        }
+    }
+
+    /// Read inputs into a candidate; stable id is never taken from user text.
+    pub(in crate::ui) fn value(&self, cx: &App) -> ProxyPort {
+        let clients = self
+            .clients
+            .text(cx)
+            .split([',', ';'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut port = ProxyPort {
+            id: self.original.id.clone(),
+            name: self.name.text(cx),
+            enabled: self.enabled,
+            listen_addr: self.listen.text(cx),
+            listen_nic_id: self.listen_nic_id.clone(),
+            allowed_clients: clients,
+            follow_rules: true,
+            proxy_id: None,
+            outbound_nic_id: self.outbound_nic_id.clone(),
+        };
+        self.route.apply_to(&mut port);
+        port
+    }
+
+    /// Validate against the committed snapshot; returns normalized clients.
+    pub(in crate::ui) fn check(
+        &mut self,
+        cfg: &AppConfig,
+        nics: &[NetworkInterfaceInfo],
+        cx: &App,
+    ) -> Option<Vec<String>> {
+        let value = self.value(cx);
+        match validate::validate(&value, cfg, nics, self.editing_id.as_deref()) {
+            Ok(clients) => {
+                self.error = None;
+                Some(clients)
+            }
+            Err(err) => {
+                self.error = Some(err);
+                None
+            }
+        }
+    }
+
+    /// Language switch refreshes placeholders without touching typed text.
+    pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
+        self.name.refresh(window, cx);
+        self.listen.refresh(window, cx);
+        self.clients.refresh(window, cx);
+    }
+}
+
+/// Embedded in `ProxyFilterApp` by the coordinator.
+#[derive(Default)]
+pub struct State {
+    pub(in crate::ui) draft: Option<Draft>,
+    pub(in crate::ui) selected: BTreeSet<String>,
+    pub(in crate::ui) pending: Option<Pending>,
+    pub(in crate::ui) error: Option<Invalid>,
+    pub(in crate::ui) nics: Option<Vec<NetworkInterfaceInfo>>,
+    pub(in crate::ui) refreshing: bool,
+    pub(in crate::ui) nic_epoch: u64,
+}
+
+impl State {
+    pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
+        if let Some(draft) = &self.draft {
+            draft.refresh(window, cx);
+        }
+    }
+
+    pub(in crate::ui) fn editing(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// Leaving clears confirmations but retains the draft and selection.
+    pub(in crate::ui) fn leave(&mut self) {
+        self.pending = None;
+        self.selected.clear();
+        self.nic_epoch = self.nic_epoch.wrapping_add(1);
+        self.refreshing = false;
+    }
+}
+
+/// Request adapter enumeration off the UI thread; results are epoch-checked.
+pub(in crate::ui) fn spawn_nic_refresh(
+    state: &mut State,
+    window: &mut Window,
+    cx: &mut Context<crate::ui::ProxyFilterApp>,
+) {
+    if state.refreshing {
+        return;
+    }
+    state.refreshing = true;
+    state.nics = None;
+    state.nic_epoch = state.nic_epoch.wrapping_add(1);
+    let epoch = state.nic_epoch;
+    let task = cx
+        .background_executor()
+        .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
+    cx.spawn_in(window, async move |weak, cx| {
+        let result = task.await;
+        let _ = weak.update_in(cx, |app, _window, cx| {
+            let ports = &mut app.ports;
+            if ports.nic_epoch != epoch {
+                return;
+            }
+            ports.refreshing = false;
+            ports.nics = Some(result.unwrap_or_default());
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// True when the address reaches beyond loopback.
+pub(in crate::ui) fn needs_nonloopback_confirmation(port: &ProxyPort) -> bool {
+    validate::parse_listen(&port.listen_addr).is_some_and(|(ip, _)| !ip.is_loopback())
+}
+
+#[cfg(test)]
+mod tests;

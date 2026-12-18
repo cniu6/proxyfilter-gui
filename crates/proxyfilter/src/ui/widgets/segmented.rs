@@ -8,6 +8,7 @@
 //! 1 px stroke (and a soft shadow in the light theme), with no accent bar under
 //! the text: the label stays on the track's middle, the same line as the text
 //! of every button beside the control.
+use crate::i18n::shell as tr;
 use crate::ui::tokens::{self, BODY, ROW_RADIUS};
 use crate::ui::{palette, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -55,6 +56,17 @@ impl SegBounds {
 enum SegContent {
     Label(SharedString),
     Icon(AssetIcon),
+}
+
+/// Accessible name for one segmented choice. Selection state is part of the
+/// name so a screen reader can tell which option is active without relying on
+/// the visual thumb. Both templates come from the localized catalog.
+fn segmented_accessible_name(label: &str, selected: bool) -> String {
+    if selected {
+        tr::segment_selected(label)
+    } else {
+        tr::segment_unselected(label)
+    }
 }
 
 type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -160,6 +172,12 @@ impl RenderOnce for SlidingSegmented {
             let item_bounds = bounds_ref.clone();
             let tip = item.tooltip;
             let on_select = item.on_select;
+            // A screen reader must hear both the choice and whether it is the
+            // active one; the visual thumb is not exposed to assistive tech.
+            let accessible = match &item.content {
+                SegContent::Label(label) => segmented_accessible_name(label, active),
+                SegContent::Icon(_) => segmented_accessible_name(&tip, active),
+            };
 
             let mut btn = h_flex()
                 .id((self.id.clone(), index))
@@ -169,6 +187,16 @@ impl RenderOnce for SlidingSegmented {
                 .justify_center()
                 .rounded(inner_radius)
                 .cursor_pointer()
+                .tab_index(0)
+                .focus_visible(|s| s.border_2().border_color(primary))
+                .role(Role::RadioButton)
+                .aria_toggled(if active {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .aria_selected(active)
+                .aria_label(accessible)
                 .when(active && use_fallback, |el| {
                     el.bg(checked_bg).border_1().border_color(stroke)
                 })
@@ -176,7 +204,8 @@ impl RenderOnce for SlidingSegmented {
                     el.hover(move |s| s.bg(hover_bg).text_color(fg))
                 })
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                // GPUI delivers mouse, Enter, Space and AccessKit activation here.
+                .on_click(move |_, window, cx| {
                     if !active {
                         on_select(window, cx);
                     }
@@ -381,7 +410,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::SegBounds;
+    use super::{segmented_accessible_name, SegBounds};
+    use crate::i18n::{with_locale, Locale};
     use gpui_kit::{point, px, size, Bounds};
 
     #[test]
@@ -398,5 +428,31 @@ mod tests {
         );
         assert_eq!(bounds.relative_rect(0), None);
         assert_eq!(bounds.relative_rect(1), Some((40., 30., 60., 26.)));
+    }
+
+    #[test]
+    fn every_segmented_option_names_itself_and_reports_selection() {
+        let selected = segmented_accessible_name("Dark", true);
+        let unselected = segmented_accessible_name("Light", false);
+        assert_ne!(selected, unselected);
+        assert!(selected.contains("Dark"));
+        assert!(unselected.contains("Light"));
+        assert_ne!(selected, "Dark", "selection state must be part of the name");
+    }
+
+    #[test]
+    fn selection_state_is_named_in_every_language() {
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                let selected = segmented_accessible_name("Dark", true);
+                let unselected = segmented_accessible_name("Dark", false);
+                assert_ne!(
+                    selected, unselected,
+                    "locale {locale:?} lost selection state"
+                );
+                assert!(selected.contains("Dark"));
+                assert!(unselected.contains("Dark"));
+            });
+        }
     }
 }

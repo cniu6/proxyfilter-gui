@@ -1,0 +1,176 @@
+//! Time and output limits for the Unix platform tools. No shell or inherited terminal.
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// Use the same executable resolution as the host compatibility check, even
+/// when the desktop session's PATH omits the system administration directories.
+pub(crate) fn system_tool(
+    name: &str,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    input: &[u8],
+) -> io::Result<Output> {
+    let path = crate::os_compat::find_in_path(name).ok_or(io::ErrorKind::NotFound)?;
+    output(
+        Command::new(path).args(args).env(
+            "LC_ALL",
+            if cfg!(target_os = "macos") {
+                "C"
+            } else {
+                "C.UTF-8"
+            },
+        ),
+        input,
+        Instant::now() + Duration::from_secs(8),
+        1024 * 1024,
+    )
+}
+
+fn nonblocking(fd: &impl AsRawFd) -> io::Result<()> {
+    let fd = fd.as_raw_fd();
+    // SAFETY: the caller owns the parent end of this pipe throughout both calls.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn drain(pipe: &mut Option<impl Read>, buf: &mut Vec<u8>, limit: usize) -> io::Result<bool> {
+    let Some(reader) = pipe else { return Ok(false) };
+    let mut bytes = [0; 8192];
+    match reader.read(&mut bytes) {
+        Ok(0) => *pipe = None,
+        Ok(n) if n <= limit - buf.len() => buf.extend_from_slice(&bytes[..n]),
+        Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) =>
+        {
+            return Ok(false)
+        }
+        Err(err) => return Err(err),
+    }
+    Ok(true)
+}
+
+/// One deadline covers stdin, both output pipes and process termination. A
+/// descendant holding a pipe open cannot strand a thread in `wait_with_output`.
+pub(crate) fn output(
+    command: &mut Command,
+    mut input: &[u8],
+    deadline: Instant,
+    limit: usize,
+) -> io::Result<Output> {
+    if Instant::now() >= deadline {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let result = (|| {
+        let writer = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let mut out = child.stdout.take();
+        let mut err = child.stderr.take();
+        nonblocking(&writer)?;
+        nonblocking(out.as_ref().ok_or(io::ErrorKind::BrokenPipe)?)?;
+        nonblocking(err.as_ref().ok_or(io::ErrorKind::BrokenPipe)?)?;
+        let mut stdin = (!input.is_empty()).then_some(writer);
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        loop {
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let mut progress = drain(&mut out, &mut stdout, limit)?;
+            progress |= drain(&mut err, &mut stderr, limit)?;
+            if let Some(pipe) = stdin.as_mut() {
+                match pipe.write(input) {
+                    Ok(0) if !input.is_empty() => return Err(io::ErrorKind::WriteZero.into()),
+                    Ok(n) => {
+                        input = &input[n..];
+                        progress = true;
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(e) => return Err(e),
+                }
+                if input.is_empty() {
+                    stdin = None;
+                }
+            }
+            if out.is_none() && err.is_none() {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(Output {
+                        status,
+                        stdout,
+                        stderr,
+                    });
+                }
+            }
+            if !progress {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_duplex_pipes_can_exceed_kernel_pipe_capacity() {
+        let input = vec![b'x'; 256 * 1024];
+        let out = output(
+            Command::new("tr").args(["x", "y"]),
+            &input,
+            Instant::now() + Duration::from_secs(10),
+            input.len(),
+        )
+        .unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, vec![b'y'; input.len()]);
+    }
+
+    #[test]
+    fn oversized_output_is_never_a_partial_success() {
+        let result = output(
+            Command::new("printf").arg("12345"),
+            b"",
+            Instant::now() + Duration::from_secs(3),
+            4,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn expiry_stops_the_child_and_an_expired_budget_skips_spawn() {
+        let result = output(
+            Command::new("sleep").arg("5"),
+            b"",
+            Instant::now() + Duration::from_millis(50),
+            32,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let result = output(
+            &mut Command::new("nonexistent-pf-test"),
+            b"",
+            Instant::now(),
+            32,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+}

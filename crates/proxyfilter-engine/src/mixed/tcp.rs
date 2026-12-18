@@ -37,10 +37,15 @@ impl Session {
             dst_port: target.port,
             protocol: TransportProtocol::Tcp,
         };
-        let outcome = if let Some(reason) =
-            self.dns
-                .check_auto_bypass(&process.name, &process.path, target.port)
-        {
+        let bypass = self
+            .dns
+            .check_auto_bypass(&process.name, &process.path, target.port)
+            .filter(|_| {
+                self.port
+                    .as_ref()
+                    .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
+            });
+        let outcome = if let Some(reason) = bypass {
             let (rule_name, tag) = match reason {
                 AutoBypassReason::ProxyCore => ("ProxyCore Auto-Bypass", "proxy-core"),
                 AutoBypassReason::DnsCacheLoop => ("Dnscache Loop Guard", "dnscache-port53"),
@@ -64,7 +69,7 @@ impl Session {
                 eval_ns: 0,
             }
         } else {
-            self.rules.evaluate(&query)
+            super::port::evaluate(self.port.as_deref(), &self.rules, &query, true)
         };
         let proc_log_name = if process.name.is_empty() {
             "mixed-client"
@@ -132,12 +137,15 @@ impl Session {
             lifetime_ms: elapsed,
             state: ConnectionState::Active,
         };
-        let flow = self.telemetry.begin_flow(
-            record,
-            outcome.eval_ns,
-            &outcome.action,
-            self.protection.handle_direct_connections,
-        );
+        let flow = self
+            .telemetry
+            .begin_flow(
+                record,
+                outcome.eval_ns,
+                &outcome.action,
+                self.protection.handle_direct_connections,
+            )
+            .on_port(self.port.as_ref().map(|p| &p.meter));
         let dial = Dial {
             target: &target,
             query: &query,
@@ -145,6 +153,7 @@ impl Session {
             via_nic: outcome.via_nic.as_deref(),
             nic_missing_policy: outcome.nic_missing_policy,
             rules: &self.rules,
+            port: self.port.as_deref(),
             listener: self.listener,
             guard: &self.loop_guard,
             protection: &self.protection,
@@ -200,20 +209,15 @@ impl Session {
             .reply(client.get_mut(), Reply::Connected(bound))
             .await?;
         if !initial_payload.is_empty() {
-            if let Err(err) = upstream.get_mut().write_all(&initial_payload).await {
-                flow.fail();
-                self.telemetry.mem_logs().push(
-                    MemLogLevel::Error,
-                    MemLogCategory::Error,
-                    proc_log_name,
-                    format!(
-                        "TCP initial HTTP payload write failed -> {}:{}: {err}",
-                        target.host, target.port
-                    ),
-                );
-                return Err(err.into());
+            let mut pending = initial_payload.as_slice();
+            while !pending.is_empty() {
+                let n = upstream.get_mut().write(pending).await?;
+                if n == 0 {
+                    return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+                }
+                flow.add_bytes(n as u64, 0);
+                pending = &pending[n..];
             }
-            flow.add_bytes(initial_payload.len() as u64, 0);
         }
         let check_dns = target.port == 53
             && (self.protection.loop_detection.infinite_dns_loop_detection

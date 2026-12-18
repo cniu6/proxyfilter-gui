@@ -8,10 +8,14 @@
 //! then verifies the elevated child's actual OS token (`TokenElevation`) before
 //! handing off the single-instance data-directory lock.
 
-use anyhow::{bail, ensure, Context, Result};
+#[cfg(any(windows, test))]
+use anyhow::Context;
+use anyhow::{bail, ensure, Result};
 use proxyfilter_core::EngineMode;
 use std::path::{Path, PathBuf};
+#[cfg(any(windows, test))]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(any(windows, test))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Service operation tag usable in both headless CLI parsing and desktop UI.
@@ -34,6 +38,7 @@ pub(crate) enum ElevationTarget {
 }
 
 impl ElevationTarget {
+    #[cfg(any(windows, test))]
     pub(crate) fn as_token(self) -> &'static str {
         match self {
             Self::Engine(EngineMode::Tun) => "engine:tun",
@@ -102,6 +107,9 @@ impl ElevationTarget {
 }
 
 /// Live UI phase inside the centered elevation & secondary-verification modal.
+/// Non-Windows only ever constructs `Ready` and `Failed`; the other phases exist
+/// so the shared modal renders exhaustive states on every platform.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ElevationPhase {
     Ready,
@@ -134,6 +142,7 @@ pub(crate) fn is_valid_nonce(nonce: &str) -> bool {
     (8..=32).contains(&nonce.len()) && nonce.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn fresh_nonce() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let nanos = SystemTime::now()
@@ -161,6 +170,7 @@ struct VerifyPayload {
 }
 
 /// Prepare a pending verification slot in `data_dir` before invoking UAC.
+#[cfg(any(windows, test))]
 pub(crate) fn init_verify_file(data_dir: &Path, nonce: &str) -> Result<PathBuf> {
     let path = verify_file_path(data_dir, nonce)?;
     let body = serde_json::to_string(&VerifyPayload {
@@ -190,6 +200,7 @@ pub(crate) fn write_verified_result(data_dir: &Path, nonce: &str, is_elevated: b
 /// Poll the verification file written by the elevated child.
 /// Returns `Some(true)` if secondary admin verification succeeded,
 /// `Some(false)` if the child reported non-elevated, or `None` while still pending.
+#[cfg(any(windows, test))]
 pub(crate) fn read_verified_result(data_dir: &Path, nonce: &str) -> Option<bool> {
     let path = verify_file_path(data_dir, nonce).ok()?;
     let raw = std::fs::read_to_string(path).ok()?;
@@ -204,6 +215,7 @@ pub(crate) fn cleanup_verify_file(data_dir: &Path, nonce: &str) {
 }
 
 /// Outcome of requesting Windows UAC via `ShellExecuteExW("runas")`.
+#[cfg(windows)]
 pub(crate) enum UacLaunchOutcome {
     /// UAC accepted and elevated child spawned; caller now runs secondary verification.
     Spawned(ElevatedChild),
@@ -213,33 +225,27 @@ pub(crate) enum UacLaunchOutcome {
     Failed(String),
 }
 
+#[cfg(windows)]
 pub(crate) struct ElevatedChild {
-    #[cfg(windows)]
     handle: usize,
 }
 
+#[cfg(windows)]
 impl ElevatedChild {
     /// Returns `true` if the elevated child process has already terminated.
     pub(crate) fn has_exited(&self) -> bool {
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Threading::WaitForSingleObject;
-            if self.handle == 0 {
-                return false;
-            }
-            // WAIT_OBJECT_0 == 0
-            unsafe { WaitForSingleObject(self.handle as _, 0) == 0 }
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        if self.handle == 0 {
+            return false;
         }
-        #[cfg(not(windows))]
-        {
-            true
-        }
+        // WAIT_OBJECT_0 == 0
+        unsafe { WaitForSingleObject(self.handle as _, 0) == 0 }
     }
 }
 
+#[cfg(windows)]
 impl Drop for ElevatedChild {
     fn drop(&mut self) {
-        #[cfg(windows)]
         if self.handle != 0 {
             use windows_sys::Win32::Foundation::CloseHandle;
             unsafe {
@@ -251,64 +257,57 @@ impl Drop for ElevatedChild {
 
 /// Launch the current executable with official Windows UAC (`runas`) passing
 /// `--data-dir`, `--elevated-verify <nonce>`, and `--auto-activate <target>`.
+#[cfg(windows)]
 pub(crate) fn launch_elevated_uac(
     data_dir: &Path,
     nonce: &str,
     target: ElevationTarget,
 ) -> UacLaunchOutcome {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
-        use windows_sys::Win32::UI::Shell::{
-            ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-        };
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-        let Ok(exe) = std::env::current_exe() else {
-            return UacLaunchOutcome::Failed("Unable to locate current executable".into());
-        };
-        let params = format!(
-            "--data-dir \"{}\" --elevated-verify {} --auto-activate {}",
-            data_dir.display(),
-            nonce,
-            target.as_token()
-        );
-        let wide = |s: &str| -> Vec<u16> {
-            std::ffi::OsStr::new(s)
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect()
-        };
-        let verb = wide("runas");
-        let file = wide(&exe.to_string_lossy());
-        let parameters = wide(&params);
-        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_NOCLOSEPROCESS;
-        info.lpVerb = verb.as_ptr();
-        info.lpFile = file.as_ptr();
-        info.lpParameters = parameters.as_ptr();
-        info.nShow = SW_SHOWNORMAL;
+    let Ok(exe) = std::env::current_exe() else {
+        return UacLaunchOutcome::Failed("Unable to locate current executable".into());
+    };
+    let params = format!(
+        "--data-dir \"{}\" --elevated-verify {} --auto-activate {}",
+        data_dir.display(),
+        nonce,
+        target.as_token()
+    );
+    let wide = |s: &str| -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let verb = wide("runas");
+    let file = wide(&exe.to_string_lossy());
+    let parameters = wide(&params);
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = parameters.as_ptr();
+    info.nShow = SW_SHOWNORMAL;
 
-        let ok = unsafe { ShellExecuteExW(&mut info) };
-        if ok != 0 {
-            UacLaunchOutcome::Spawned(ElevatedChild {
-                handle: info.hProcess as usize,
-            })
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok != 0 {
+        UacLaunchOutcome::Spawned(ElevatedChild {
+            handle: info.hProcess as usize,
+        })
+    } else {
+        let code = unsafe { GetLastError() };
+        if code == ERROR_CANCELLED {
+            UacLaunchOutcome::Cancelled
         } else {
-            let code = unsafe { GetLastError() };
-            if code == ERROR_CANCELLED {
-                UacLaunchOutcome::Cancelled
-            } else {
-                UacLaunchOutcome::Failed(format!("Windows ShellExecuteExW failed (code {code})"))
-            }
+            UacLaunchOutcome::Failed(format!("Windows ShellExecuteExW failed (code {code})"))
         }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (data_dir, nonce, target);
-        UacLaunchOutcome::Failed("UAC elevation prompt is Windows-only".into())
     }
 }
 

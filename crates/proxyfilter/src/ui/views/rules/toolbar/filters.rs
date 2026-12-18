@@ -19,11 +19,12 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         "rule-filter-status",
         &status_options,
         app.rule_filter,
-        |this, filter, _, _| {
+        |this, filter, _, cx| {
             if this.rule_filter != filter {
                 this.rule_filter = filter;
                 this.rule_screen.scroll_to_top();
                 this.rule_screen.selected = None;
+                this.sync_rule_selection(cx);
             }
             this.confirm = None;
         },
@@ -38,10 +39,11 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         "rule-filter-proto",
         &protos,
         screen.proto,
-        |this, proto, _, _| {
+        |this, proto, _, cx| {
             this.rule_screen.proto = proto;
             this.rule_screen.scroll_to_top();
             this.rule_screen.selected = None;
+            this.sync_rule_selection(cx);
         },
         cx,
     );

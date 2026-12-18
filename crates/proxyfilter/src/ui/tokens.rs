@@ -6,7 +6,9 @@ pub const COMPACT_BELOW: Pixels = px(1000.);
 // From this width a detail panel sits beside its table instead of below it.
 pub const WIDE_FROM: Pixels = px(1280.);
 pub const SIDEBAR_WIDTH: Pixels = px(180.);
-pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(144.);
+pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(156.);
+pub const ULTRA_COMPACT_BELOW: Pixels = px(640.);
+pub const ULTRA_COMPACT_SIDEBAR_WIDTH: Pixels = px(52.);
 pub const TITLEBAR_HEIGHT: Pixels = px(36.);
 /// macOS native traffic lights sit at the window's top-left; titlebar content
 /// starts right of them.

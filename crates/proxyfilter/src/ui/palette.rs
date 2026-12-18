@@ -164,6 +164,16 @@ pub(super) fn track(cx: &App) -> Hsla {
     }
 }
 
+/// A steady fill for determinate progress on the two panel surfaces.
+pub(super) fn progress(cx: &App) -> Hsla {
+    let dark = cx.theme().is_dark();
+    color(if dark {
+        0x309cdd
+    } else {
+        palette_pair(false).0.primary
+    })
+}
+
 fn primary(cx: &App) -> accent::Accent {
     let dark = cx.theme().is_dark();
     let (p, _) = palette_pair(dark);

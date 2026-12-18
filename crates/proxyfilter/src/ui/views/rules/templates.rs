@@ -56,7 +56,13 @@ pub(super) fn templates(detected: &[String]) -> Vec<Template> {
     let cores: Vec<String> = if detected.is_empty() {
         known_proxy_cores()
             .iter()
-            .map(|name| (*name).to_owned())
+            .map(|name| {
+                if cfg!(windows) {
+                    (*name).to_owned()
+                } else {
+                    name.strip_suffix(".exe").unwrap_or(name).to_owned()
+                }
+            })
             .collect()
     } else {
         detected.to_vec()

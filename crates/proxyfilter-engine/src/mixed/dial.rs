@@ -19,6 +19,7 @@ pub(super) struct Dial<'a> {
     pub via_nic: Option<&'a str>,
     pub nic_missing_policy: NicMissingPolicy,
     pub rules: &'a CompiledRuleSnapshot,
+    pub port: Option<&'a super::PortBinding>,
     pub listener: SocketAddr,
     pub guard: &'a LoopGuard,
     pub protection: &'a AdvancedProtectionConfig,
@@ -70,6 +71,8 @@ impl Dial<'_> {
                     }
                     _ => bail!("unsupported upstream protocol"),
                 }
+                self.guard
+                    .record_server(proxy, stream.get_ref().peer_addr()?.ip());
                 Ok(stream)
             }
         }
@@ -119,7 +122,9 @@ impl Dial<'_> {
                         dst_ip: Some(ip),
                         ..self.query.clone()
                     };
-                    if self.rules.preview(&candidate).action != *self.action {
+                    if super::port::evaluate(self.port, self.rules, &candidate, false).action
+                        != *self.action
+                    {
                         policy_denied = true;
                         continue;
                     }
@@ -135,11 +140,13 @@ impl Dial<'_> {
             } else {
                 TcpSocket::new_v6()?
             };
-            if let Some(id) = nic {
-                let _ =
-                    bind_tcp_interface_or_fallback(&socket, address, id, self.nic_missing_policy)
-                        .await?;
-            }
+            let bound = if let Some(id) = nic {
+                bind_tcp_interface_or_fallback(&socket, address, id, self.nic_missing_policy)
+                    .await?
+            } else {
+                false
+            };
+            self.guard.socket_guard(bound).protect(&socket, address)?;
             match socket.connect(address).await {
                 Ok(stream) => {
                     self.guard.register_outbound_socket(OutboundFiveTuple {

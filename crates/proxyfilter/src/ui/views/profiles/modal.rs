@@ -9,7 +9,10 @@ use super::{
 use crate::i18n::{common, profiles as tr};
 use crate::problem::Problem;
 use crate::ui::components::hint;
-use crate::ui::widgets::{control::ControlExt, reorder};
+use crate::ui::widgets::{
+    control::{refresh_button, ControlExt},
+    reorder,
+};
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::ElementExt;
@@ -285,6 +288,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
     Some(
         div()
             .id("profile-manager-backdrop")
+            .role(Role::Dialog)
+            .aria_label(tr::modal_title())
             .occlude()
             .absolute()
             .top_0()
@@ -348,16 +353,23 @@ fn render_left_pane(
                     cx.notify();
                 })),
         )
-        .child(
+        .child(refresh_button(
+            "modal-refresh-list-spin",
             Button::new("modal-refresh-list")
                 .ghost()
                 .icon(AssetIcon::RefreshCw)
-                .tooltip(tr::refresh())
-                .on_click(cx.listener(|this, _, _, cx| {
+                .accessibility_label(tr::refresh())
+                .tooltip(tr::refresh()),
+            cx.listener(|this, _, _, cx| {
+                if !this.profiles_cache.loading() {
                     ops::refresh(this, cx);
-                    cx.notify();
-                })),
-        );
+                }
+                cx.notify();
+            }),
+            AssetIcon::RefreshCw,
+            app.profiles_cache.loading(),
+            cx,
+        ));
 
     let live_summary = {
         let cfg = app.core.config.read();
@@ -365,6 +377,11 @@ fn render_left_pane(
     };
     let live_card = v_flex()
         .id("modal-target-live")
+        .role(Role::Button)
+        .aria_label(tr::default_config())
+        .aria_selected(is_live)
+        .tab_index(0)
+        .focus_visible(|s| s.border_2().border_color(theme.primary))
         .p_2p5()
         .gap_1()
         .rounded(tokens::SUBCARD_RADIUS)
@@ -376,17 +393,14 @@ fn render_left_pane(
             theme.secondary
         })
         .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                if let Ok(raw) = this.core.read_profile_toml(None) {
-                    if let Some(modal) = &mut this.profile_modal {
-                        modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
-                    }
+        .on_click(cx.listener(|this, _, window, cx| {
+            if let Ok(raw) = this.core.read_profile_toml(None) {
+                if let Some(modal) = &mut this.profile_modal {
+                    modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
                 }
-                cx.notify();
-            }),
-        )
+            }
+            cx.notify();
+        }))
         .child(
             h_flex()
                 .items_center()
@@ -585,6 +599,13 @@ fn profile_list_row(
     card = card.child(
         div()
             .id(("modal-prof-pick", index))
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .aria_selected(selected)
+            .when(!corrupt, |el| {
+                el.tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(theme.primary))
+            })
             .cursor_pointer()
             .on_click(cx.listener({
                 let id = id.clone();
@@ -855,30 +876,34 @@ fn render_right_pane(
                                 cx.notify();
                             })),
                     )
-                    .child(
+                    .child(refresh_button(
+                        "modal-reload-toml-spin",
                         Button::new("modal-reload-toml")
                             .ghost()
                             .icon(AssetIcon::RefreshCw)
-                            .text_label(tr::reload_toml())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let target = this.profile_modal.as_ref().map(|m| m.target.clone());
-                                if let Some(t) = target {
-                                    let id_opt = match &t {
-                                        ModalTarget::LiveRouting => None,
-                                        ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
-                                    };
-                                    match this.core.read_profile_toml(id_opt) {
-                                        Ok(raw) => {
-                                            if let Some(m) = &mut this.profile_modal {
-                                                m.load_text(t, raw, window, cx);
-                                            }
+                            .text_label(tr::reload_toml()),
+                        cx.listener(|this, _, window, cx| {
+                            let target = this.profile_modal.as_ref().map(|m| m.target.clone());
+                            if let Some(t) = target {
+                                let id_opt = match &t {
+                                    ModalTarget::LiveRouting => None,
+                                    ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
+                                };
+                                match this.core.read_profile_toml(id_opt) {
+                                    Ok(raw) => {
+                                        if let Some(m) = &mut this.profile_modal {
+                                            m.load_text(t, raw, window, cx);
                                         }
-                                        Err(err) => this.problem(&err),
                                     }
+                                    Err(err) => this.problem(&err),
                                 }
-                                cx.notify();
-                            })),
-                    ),
+                            }
+                            cx.notify();
+                        }),
+                        AssetIcon::RefreshCw,
+                        modal.busy,
+                        cx,
+                    )),
             );
 
     let status_line = match &modal.check {
@@ -984,40 +1009,58 @@ fn open_file_into_editor(
     if m.busy {
         return;
     }
+    let editor = m.editor.entity_id();
+    let target = m.target.clone();
+    let before = m.editor.read(cx).value().to_string();
     m.busy = true;
-    let task = cx.background_executor().spawn(async {
-        let Some(path) = file_dialog::pick_open_file() else {
-            return Ok(None);
-        };
-        let meta = std::fs::metadata(&path)?;
-        if meta.len() as usize > MAX_PROFILE_BYTES {
-            anyhow::bail!("{}", tr::file_too_large());
-        }
-        let raw = std::fs::read_to_string(&path)?;
-        let fmt = detect_import_format(&path, &raw);
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Imported");
-        let canonical = import_any_to_toml(&raw, Some(fmt), stem)?;
-        Ok(Some((path.display().to_string(), canonical)))
-    });
+    let pick = file_dialog::prompt_open_file(tr::open_file(), cx);
     cx.spawn_in(window, async move |weak, cx| {
-        let res = task.await;
-        let _ = weak.update_in(cx, |app, window, cx| {
-            if let Some(m) = &mut app.profile_modal {
-                m.busy = false;
+        let res = match pick.await.into_path() {
+            Ok(Some(path)) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        use std::io::Read;
+                        let file = std::fs::File::open(&path)?;
+                        let mut raw = String::new();
+                        file.take(MAX_PROFILE_BYTES as u64 + 1)
+                            .read_to_string(&mut raw)?;
+                        if raw.len() > MAX_PROFILE_BYTES {
+                            anyhow::bail!(Problem::new(tr::file_too_large, "PF5306"));
+                        }
+                        let fmt = detect_import_format(&path, &raw);
+                        let stem = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("Imported");
+                        let canonical = import_any_to_toml(&raw, Some(fmt), stem)?;
+                        Ok::<_, anyhow::Error>(Some((path, canonical)))
+                    })
+                    .await
             }
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
+        };
+        let _ = weak.update_in(cx, |app, window, cx| {
+            let Some(m) = app
+                .profile_modal
+                .as_mut()
+                .filter(|m| m.editor.entity_id() == editor)
+            else {
+                return;
+            };
+            m.busy = false;
             match res {
-                Ok(Some((path_text, toml_text))) => {
-                    if let Some(m) = &mut app.profile_modal {
-                        m.editor
-                            .update(cx, |ed, cx| ed.replace_all(toml_text.clone(), window, cx));
-                        m.dirty = true;
+                Ok(Some((path, toml_text))) => {
+                    if m.target != target || m.editor.read(cx).value() != before {
+                        app.message(tr::file_dialog_stale());
+                    } else {
                         m.check = check_toml(&toml_text);
+                        m.editor
+                            .update(cx, |ed, cx| ed.replace_all(toml_text, window, cx));
+                        m.dirty = true;
+                        app.message(tr::imported_file(path.display()));
                     }
-                    app.message(tr::imported_file(path_text));
                 }
                 Ok(None) => {}
                 Err(err) => app.problem(&err),
@@ -1049,24 +1092,34 @@ fn save_editor_to_file(
         ModalTarget::LiveRouting => "proxyfilter-routing.toml".to_owned(),
         ModalTarget::SavedProfile { id, .. } => format!("{id}.toml"),
     };
-    let exports_dir = app.core.data_dir.join("exports");
+    let editor = m.editor.entity_id();
     m.busy = true;
-    let task = cx.background_executor().spawn(async move {
-        let path = file_dialog::pick_save_toml_file(&default_name).unwrap_or_else(|| {
-            let _ = std::fs::create_dir_all(&exports_dir);
-            exports_dir.join(&default_name)
-        });
-        std::fs::write(&path, content.as_bytes())?;
-        Ok::<String, anyhow::Error>(path.display().to_string())
-    });
+    let pick = file_dialog::prompt_save_toml_file(app.core.data_dir.clone(), default_name, cx);
     cx.spawn_in(window, async move |weak, cx| {
-        let res = task.await;
-        let _ = weak.update_in(cx, |app, _window, cx| {
-            if let Some(m) = &mut app.profile_modal {
-                m.busy = false;
+        let res = match pick.await.into_path() {
+            Ok(Some(path)) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        std::fs::write(&path, content.as_bytes())?;
+                        Ok::<_, anyhow::Error>(Some(path.display().to_string()))
+                    })
+                    .await
             }
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
+        };
+        let _ = weak.update_in(cx, |app, _window, cx| {
+            let Some(m) = app
+                .profile_modal
+                .as_mut()
+                .filter(|m| m.editor.entity_id() == editor)
+            else {
+                return;
+            };
+            m.busy = false;
             match res {
-                Ok(path) => app.message(tr::exported_file(path)),
+                Ok(Some(path)) => app.message(tr::exported_file(path)),
+                Ok(None) => {}
                 Err(err) => app.problem(&err),
             }
             cx.notify();

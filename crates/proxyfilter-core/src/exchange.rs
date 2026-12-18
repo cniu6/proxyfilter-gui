@@ -60,8 +60,10 @@ impl ExportFormat {
 /// files, so it is cleared before serializing in every format.
 pub fn export_config_string(cfg: &AppConfig, format: ExportFormat) -> Result<String> {
     let mut local = cfg.clone();
-    local.active_profile = None;
     local.validate()?;
+    local.active_profile = None;
+    local.proxy_ports.clear();
+    local.tun_ipv6 = false;
     let text = match format {
         ExportFormat::Toml => {
             toml::to_string_pretty(&local).map_err(|_| anyhow!(Issue::TomlExport))?
@@ -87,15 +89,17 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
     ensure!(raw.len() <= MAX_PROFILE_BYTES, Issue::ProfileSize);
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let mut result = match format {
-        ExportFormat::Toml => {
-            let mut cfg = decode_toml(raw)?;
-            // Imported content belongs to no local profile.
+        ExportFormat::Toml | ExportFormat::Json => {
+            let mut cfg = if format == ExportFormat::Toml {
+                decode_toml(raw)?
+            } else {
+                decode_json(raw)?
+            };
+            // Importing a routing file cannot authorize listeners or route changes on this machine.
             cfg.active_profile = None;
-            return Ok(cfg);
-        }
-        ExportFormat::Json => {
-            let mut cfg = decode_json(raw)?;
-            cfg.active_profile = None;
+            cfg.proxy_ports.clone_from(&base.proxy_ports);
+            cfg.tun_ipv6 = base.tun_ipv6;
+            cfg.validate()?;
             return Ok(cfg);
         }
         _ => base.clone(),

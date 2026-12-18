@@ -1,0 +1,117 @@
+//! Desktop release checks are independent of the traffic engine and its routing policy.
+mod install;
+mod release;
+#[cfg(test)]
+mod tests;
+mod transport;
+
+use super::UnifiedCore;
+use std::sync::{atomic::AtomicU64, Arc};
+use tokio::task::JoinHandle;
+
+const REPO: &str = env!("CARGO_PKG_REPOSITORY");
+const MAX_ASSET: u64 = 256 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Installer,
+    Portable,
+}
+
+#[derive(Clone, Copy)]
+struct Target {
+    os: &'static str,
+    arch: &'static str,
+    kind: Kind,
+    /// Linux only: the installed copy came from the RPM, not the Debian package.
+    rpm: bool,
+}
+
+/// The only information the UI or the journal sees when a worker fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault {
+    Proxy,
+    Network,
+    RateLimit,
+    Metadata,
+    InvalidAsset,
+    Storage,
+    Elevated,
+    Install,
+}
+
+impl Fault {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Proxy => "PF5401",
+            Self::Network => "PF5402",
+            Self::RateLimit => "PF5403",
+            Self::Metadata => "PF5404",
+            Self::InvalidAsset => "PF5405",
+            Self::Storage => "PF5406",
+            Self::Elevated => "PF5407",
+            Self::Install => "PF5408",
+        }
+    }
+}
+
+pub(crate) enum Check {
+    Unpublished,
+    Current(String),
+    Available(Release),
+}
+
+pub(crate) struct Release {
+    pub(crate) version: String,
+    pub(crate) notes: String,
+    pub(crate) asset: Option<Asset>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Asset {
+    pub(crate) kind: Kind,
+    pub(crate) size: u64,
+    name: String,
+    url: String,
+    digest: String,
+}
+
+/// The private staging directory is removed when a download fails or is discarded.
+pub(crate) struct Download {
+    dir: tempfile::TempDir,
+    asset: Asset,
+}
+
+impl Download {
+    fn path(&self) -> std::path::PathBuf {
+        self.dir.path().join(&self.asset.name)
+    }
+}
+
+impl UnifiedCore {
+    /// No routing snapshot, node credentials or profile identifiers are sent to GitHub.
+    pub(crate) fn check_release(&self, proxy: String) -> JoinHandle<Result<Check, Fault>> {
+        self.runtime().spawn(async move {
+            let target = tokio::task::spawn_blocking(install::target)
+                .await
+                .map_err(|_| Fault::Storage)??;
+            transport::latest(&proxy, target).await
+        })
+    }
+
+    /// Only accepts an asset selected and validated by the release parser.
+    pub(crate) fn download_release(
+        &self,
+        proxy: String,
+        asset: Asset,
+        count: Arc<AtomicU64>,
+    ) -> JoinHandle<Result<Download, Fault>> {
+        self.runtime()
+            .spawn(async move { transport::download(&proxy, asset, &count).await })
+    }
+
+    /// A separate, explicitly confirmed action, never called by the downloader.
+    pub(crate) fn install_release(&self, download: Download) -> JoinHandle<Result<(), Fault>> {
+        self.runtime().spawn_blocking(move || download.install())
+    }
+}

@@ -230,6 +230,17 @@ pub(crate) fn udp_rank(
     remote: SocketAddr,
 ) -> Option<u8> {
     let (row_local, row_remote) = (canonical(row_local), canonical(row_remote));
+    // Only a concrete pair (both endpoints non-wildcard) can say its family.
+    // A wildcard bind stays family-agnostic so a dual-stack `[::]:port` socket
+    // can still own a v4 flow, matching the kernel's v6-only/v4-mapped view.
+    let crossed = |local: SocketAddr, remote: SocketAddr| {
+        !local.ip().is_unspecified()
+            && !remote.ip().is_unspecified()
+            && local.ip().to_canonical().is_ipv4() != remote.ip().to_canonical().is_ipv4()
+    };
+    if crossed(row_local, row_remote) || crossed(local, remote) {
+        return None;
+    }
     if row_local.port() != local.port() {
         return None;
     }
@@ -452,6 +463,16 @@ mod tests {
         assert_eq!(wild.name, "wild-only");
 
         assert!(udp_owner(root, "198.18.0.1:5302".parse().unwrap(), dns).is_none());
+    }
+
+    #[test]
+    fn udp_rank_rejects_cross_family_endpoints() {
+        let v6: SocketAddr = "[2001:db8::2]:5000".parse().unwrap();
+        let v4: SocketAddr = "198.18.0.1:53".parse().unwrap();
+        let any: SocketAddr = "0.0.0.0:0".parse().unwrap();
+        assert_eq!(udp_rank("[::]:5000".parse().unwrap(), any, v6, v4), None);
+        assert_eq!(udp_rank(v6, "[::]:0".parse().unwrap(), v4, v6), None);
+        assert_eq!(udp_rank(v6, any, v6, v4), None);
     }
 
     #[test]

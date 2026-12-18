@@ -17,14 +17,85 @@
 //! Dropdown menus opened from a picker are at least as wide as their trigger,
 //! and every item is [`MENU_ITEM_H`] high with body text.
 use crate::ui::tokens::{BODY, CONTROL_DENSE_H, MENU_ITEM_H, MENU_MIN_W};
-use gpui_kit::base::ElementExt;
+use gpui_kit::base::{transition, ElementExt, Transition};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::component::{Icon, IconName, Sizable};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
+
+/// One full rotation of a refresh icon at the app's animation speed.
+const REFRESH_SPIN_MS: u64 = 750;
+
+fn refresh_phase(elapsed: Duration, busy: bool) -> Option<f32> {
+    let turn = Duration::from_millis(REFRESH_SPIN_MS);
+    (busy || elapsed < turn).then(|| (elapsed.as_secs_f32() / turn.as_secs_f32()).fract())
+}
+
+type RefreshHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+struct RefreshButton {
+    id: ElementId,
+    button: Button,
+    on_click: RefreshHandler,
+    icon: Icon,
+    busy: bool,
+}
+
+impl RenderOnce for RefreshButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let started = window.use_keyed_state(self.id, cx, |_, _| None::<std::time::Instant>);
+        let now = std::time::Instant::now();
+        let mut start = *started.read(cx);
+        if self.busy && start.is_none() {
+            start = Some(now);
+            started.update(cx, |time, _| *time = start);
+        }
+        let mut button = self.button;
+        if let Some(time) = start {
+            if let Some(phase) = refresh_phase(now.saturating_duration_since(time), self.busy) {
+                button = button.icon(self.icon.rotate(percentage(phase)));
+                window.request_animation_frame();
+            } else {
+                started.update(cx, |time, _| *time = None);
+            }
+        }
+        let action = self.on_click;
+        button.on_click(move |event, window, cx| {
+            started.write(cx, Some(std::time::Instant::now()));
+            action(event, window, cx);
+        })
+    }
+}
+
+/// Start a turn on activation even if the operation completes before the next
+/// frame. The animation never delays the result or keeps the button disabled.
+pub(crate) fn refresh_button(
+    id: impl Into<ElementId>,
+    button: Button,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    icon: impl Into<Icon>,
+    busy: bool,
+    cx: &App,
+) -> AnyElement {
+    if !crate::ui::animations_enabled() || cx.reduce_motion() {
+        return button.on_click(on_click).into_any_element();
+    }
+    RefreshButton {
+        id: id.into(),
+        button,
+        on_click: Box::new(on_click),
+        icon: icon.into(),
+        busy,
+    }
+    .into_any_element()
+}
 
 /// Builder steps every button in the app uses instead of the kit's own
 /// `.label()`, `.small()` and `.xsmall()`.
@@ -97,6 +168,10 @@ pub(crate) struct ManagedInput {
     search: bool,
 }
 
+fn show_ring(focused: bool, hovered: bool, keyboard: bool) -> bool {
+    focused && (hovered || keyboard)
+}
+
 impl RenderOnce for ManagedInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scope = window
@@ -107,7 +182,35 @@ impl RenderOnce for ManagedInput {
             )
             .read(cx)
             .clone();
+        let id = self.state.entity_id();
+        let hover = window.use_keyed_state(("input-hover", id), cx, |_, _| false);
+        let focused = self.state.read(cx).focus_handle(cx).is_focused(window)
+            || scope.contains_focused(window, cx);
+        // Keep the editor focused for typing and IME composition. Only the
+        // pointer-created decoration goes away when the pointer leaves.
+        let pointer =
+            window.use_keyed_state(("input-pointer-focus", id), cx, |_, _| Cell::new(false));
+        if !focused {
+            pointer.read(cx).set(false);
+        }
+        let keyboard = !pointer.read(cx).get();
+        let lit = show_ring(focused, *hover.read(cx), keyboard);
+        let strength = transition(
+            ElementId::from(("input-highlight", id)),
+            if lit { 1.0_f32 } else { 0. },
+            Transition::new(Duration::from_millis(if crate::ui::animations_enabled() {
+                150
+            } else {
+                0
+            })),
+            window,
+            cx,
+        );
+        let theme = cx.theme();
+        let ring = theme.ring;
         let mut field = Input::new(&self.state)
+            .focus_bordered(false)
+            .border_color(theme.input.blend(ring.opacity(strength)))
             .text_size(BODY)
             .pt(INPUT_PAD - INPUT_LIFT)
             .pb(INPUT_PAD + INPUT_LIFT)
@@ -123,10 +226,25 @@ impl RenderOnce for ManagedInput {
         let blur_scope = scope.clone();
         let blur_state = self.state.clone();
         div()
+            .id(("managed-input", id))
             .w_full()
             .min_w_0()
+            .rounded(theme.radius)
+            .when(strength > 0., |frame| {
+                frame.shadow(vec![BoxShadow {
+                    color: ring.opacity(0.42 * strength),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(1.),
+                    spread_radius: px(2.),
+                    inset: false,
+                }])
+            })
             .track_focus(&scope)
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .capture_any_mouse_down(move |_, _, cx| pointer.read(cx).set(true))
+            .on_hover(move |inside, _, cx| hover.write(cx, *inside))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.prevent_default();
                 // Clicking prefix icon or frame padding focuses the text editor
                 // rather than stranding focus on InputBase's outer frame.
                 if !click_state.read(cx).focus_handle(cx).is_focused(window) {
@@ -185,6 +303,23 @@ const INPUT_PREFIX_NUDGE: Pixels = px(2.);
 #[cfg(test)]
 mod tests {
     use crate::ui::tokens::{CONTROL_DENSE_H, CONTROL_H, MENU_ITEM_H, TABLE_ROW_H};
+
+    #[test]
+    fn refresh_completes_a_turn_even_when_the_read_finishes_immediately() {
+        use super::{refresh_phase, Duration, REFRESH_SPIN_MS};
+        let half = Duration::from_millis(REFRESH_SPIN_MS / 2);
+        assert_eq!(refresh_phase(half, false), Some(0.5));
+        assert_eq!(refresh_phase(half * 2, false), None);
+        assert_eq!(refresh_phase(half * 3, true), Some(0.5));
+    }
+
+    #[test]
+    fn pointer_exit_hides_only_the_pointer_focus_ring() {
+        assert!(super::show_ring(true, true, false));
+        assert!(!super::show_ring(true, false, false));
+        assert!(super::show_ring(true, false, true));
+        assert!(!super::show_ring(false, true, true));
+    }
 
     #[test]
     fn heights_form_one_scale() {

@@ -54,6 +54,24 @@ impl OutboundFiveTuple {
 const SOCKET_TTL: Duration = Duration::from_secs(120);
 
 impl LoopGuard {
+    pub(crate) fn register_listener(&self, addr: SocketAddr) {
+        self.listeners.write().insert(addr);
+    }
+    pub(crate) fn unregister_listener(&self, addr: SocketAddr) {
+        self.listeners.write().remove(&addr);
+    }
+
+    pub(crate) fn targets_listener(&self, host: &str, port: u16) -> bool {
+        let listeners = self.listeners.read();
+        if !listeners.iter().any(|addr| addr.port() == port) {
+            return false;
+        }
+        let target = Host::parse(host);
+        listeners
+            .iter()
+            .any(|addr| addr.port() == port && Host::from_ip(addr.ip()) == target)
+    }
+
     /// Retain a bounded, short-lived observation of a concrete outbound tuple.
     pub fn register_outbound_socket(&self, tuple: OutboundFiveTuple) {
         self.outbound
@@ -83,7 +101,9 @@ impl LoopGuard {
         port: u16,
         listener: SocketAddr,
     ) -> Option<&'static str> {
-        if port == listener.port() && Host::parse(host) == Host::from_ip(listener.ip()) {
+        if (port == listener.port() && Host::parse(host) == Host::from_ip(listener.ip()))
+            || self.targets_listener(host, port)
+        {
             return self.reject_endpoint("self-listen-port-loop");
         }
         None
@@ -113,6 +133,9 @@ impl LoopGuard {
         listen_addr: &str,
         cfg: &LoopDetectionConfig,
     ) -> Option<&'static str> {
+        if self.targets_listener(target_host, target_port) {
+            return self.reject_endpoint("self-listen-port-loop");
+        }
         if let Some((host, port)) = listen_addr.rsplit_once(':') {
             if port.parse::<u16>() == Ok(target_port)
                 && Host::parse(host) == Host::parse(target_host)

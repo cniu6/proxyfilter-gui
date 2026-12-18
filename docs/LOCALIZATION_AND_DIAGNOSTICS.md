@@ -24,12 +24,13 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfilter/locales/) | 分命名空间外部化 JSON 语言包（每语种 20 个 `.json` 文件）；英文为全量兜底基准 |
+| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfilter/locales/) | 按功能划分 JSON 语言包，包含更新检查和无障碍标签。英文为全量兜底基准 |
 | [i18n/mod.rs](../crates/proxyfilter/src/i18n/mod.rs) | 懒加载 `OnceLock` 多语种 JSON 目录、BCP-47 标签匹配、安全占位符渲染与逐键 `en` 保底 |
 | [i18n/external.rs](../crates/proxyfilter/src/i18n/external.rs) | 运行时扫描 `<exe_dir>/locales` 与 `<data_dir>/locales`；支持目录型或单文件扩展包及 `_meta.name`/`meta.name`，限 256 KiB 且拒绝符号链接 |
 | [i18n/](../crates/proxyfilter/src/i18n/) 各模块 | 按功能定义精简 `catalog!` 键与具名占位符列表，由编译/单测校验键完整度 |
 | [problem/validation.rs](../crates/proxyfilter/src/problem/validation.rs) | 每个结构化错误对应一个说明和稳定事件码 |
 | [core/notices.rs](../crates/proxyfilter/src/core/notices.rs) | 运行期提示（保存、回滚、日志、监听）的事件码 |
+| [更新错误](../crates/proxyfilter/src/core/update.rs) | 更新检查、代理、下载与安装只保存 `PF5401` 到 `PF5408` 事件码。文案和进度按当前语言渲染，见[处理方法](UPDATES_AND_ACCESSIBILITY.md#验证与错误码) |
 
 规则：
 
@@ -60,7 +61,7 @@
 ## 本地诊断文件
 
 - 位置：`<数据目录>\logs\`，Windows 默认 `%LOCALAPPDATA%\ProxyFilterGUI\logs\`。数据目录只允许一个活动实例，删除日志不影响配置和用量账本。
-- 每个文件行格式为 UTC 时间、版本、构建类型和六位事件码，例如 `2026-12-13T14:00:58Z 0.1.0 debug PF3000`。不写错误全文、崩溃原文、凭据、地址、路径或流量内容。
+- 每个文件行格式为 UTC 时间、版本、构建类型和六位事件码，例如 `2026-12-17T14:00:58Z 0.01 debug PF3000`。不写错误全文、崩溃原文、凭据、地址、路径或流量内容。
 - 普通错误与 panic 分两条通道；按 UTC 日和文件大小轮转，单文件约 1 MiB，两个通道合计上限约 8 MiB。超过留存天数（默认 14 天，可设 1–90 天）的文件会被清理。
 - 只处理本程序自己命名的文件；符号链接、硬链接、非本程序命名的文件都不会被读取或删除。
 - 日志目录不可用不会阻止转发，界面显示 `PF2005`。清理需要在设置页二次确认，确认状态在切页时失效。

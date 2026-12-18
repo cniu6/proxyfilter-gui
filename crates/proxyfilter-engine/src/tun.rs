@@ -3,6 +3,8 @@
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
 pub mod device;
+#[cfg(test)]
+mod ipv6_tests;
 pub mod stack;
 #[cfg(unix)]
 mod unix_tun;
@@ -22,6 +24,68 @@ use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::sync::watch;
+
+/// Read-only IPv6 default-route capability probe, shared by the startup gate
+/// and the macOS installer. It never changes host state.
+#[cfg(target_os = "macos")]
+pub(crate) fn has_usable_ipv6_default_route() -> bool {
+    use std::process::Command;
+    let Ok(out) = Command::new("route")
+        .args(["-n", "get", "-inet6", "default"])
+        .output()
+    else {
+        return false;
+    };
+    out.status.success()
+        && unix_tun::macos_default_v6_interface_from(&String::from_utf8_lossy(&out.stdout))
+            .is_some()
+}
+
+/// Honest, non-mutating capability check for IPv6 TUN takeover. It never loads
+/// drivers or changes host state; it only decides whether an explicit opt-in
+/// may proceed to the platform installer (which itself rechecks and rolls back).
+pub(crate) fn platform_ipv6_capable() -> bool {
+    #[cfg(windows)]
+    {
+        // Wintun loads and route discovery happen in open(); here we only gate
+        // unsupported OS builds. The installer fails closed if no physical v6
+        // default route exists.
+        cfg!(target_os = "windows")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Linux policy routing for v6 needs the kernel's ipv6 stack and the
+        // `ip -6` tool. `TunConfig` installation will fail and roll back if the
+        // kernel refuses. We check the userspace tool presence read-only.
+        std::path::Path::new("/proc/net/if_inet6").exists()
+            && crate::os_compat::find_in_path("ip").is_some()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // utun speaks v6, but only a real, non-loopback IPv6 default route may
+        // be taken over. Check the host read-only; the installer rechecks and
+        // rolls back if the route disappears before it can be configured.
+        has_usable_ipv6_default_route()
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
+}
+
+/// Whether the explicit IPv6 opt-in requests host IPv6 route installation.
+/// The smoltcp stack understands IPv6 in either case; only this flag installs
+/// host routes and therefore changes what the OS sends to the TUN adapter.
+pub(crate) fn ipv6_routes_requested(cfg: &TunConfig) -> bool {
+    cfg.ipv6_enabled
+}
+
+/// Filter upstream bypass IPs by the active families. The old (v4-only)
+/// configuration must not pick up newly configured v6 nodes just because the
+/// stack's address pool contains an IPv6 entry.
+pub(crate) fn filter_bypass_ips(ips: impl IntoIterator<Item = IpAddr>, ipv6: bool) -> Vec<IpAddr> {
+    ips.into_iter().filter(|ip| ipv6 || ip.is_ipv4()).collect()
+}
 
 struct RunningTun {
     ctx_swap: Arc<ArcSwap<EngineContext>>,
@@ -48,11 +112,11 @@ impl TunEngine {
         }
     }
 
-    fn verify_prerequisites() -> Result<()> {
+    fn verify_prerequisites(ctx: &EngineContext) -> Result<()> {
         let env = probe_host(None);
         let readiness = assess_engine(EngineMode::Tun, &env);
         match readiness.level {
-            ReadinessLevel::Ready => Ok(()),
+            ReadinessLevel::Ready => {}
             _ => {
                 if let Some(hint) = readiness.search_hint {
                     bail!("TUN 虚拟网卡未就绪：{}（{}）", readiness.reason, hint);
@@ -60,6 +124,13 @@ impl TunEngine {
                 bail!("TUN 虚拟网卡未就绪：{}", readiness.reason);
             }
         }
+        // IPv6 capability is checked separately and honestly: the generic TUN
+        // readiness check only covers the v4 device. Platforms must not claim
+        // IPv6 readiness when they cannot discover a physical v6 gateway.
+        if ctx.tun_ipv6 && !platform_ipv6_capable() {
+            bail!("当前平台或主机缺少 IPv6 TUN 接管能力（需物理 IPv6 默认出口与 IPv6 路由支持）；未安装任何 IPv6 路由");
+        }
+        Ok(())
     }
 
     fn collect_bypass_ips(ctx: &EngineContext) -> Vec<IpAddr> {
@@ -83,7 +154,9 @@ impl TunEngine {
                 }
             }
         }
-        ips
+        // A v4-only config never gets v6 bypasses. This keeps the old
+        // takeover scope byte-for-byte when the opt-in is absent.
+        filter_bypass_ips(ips, ctx.tun_ipv6)
     }
 
     fn open_platform_device(cfg: &TunConfig) -> Result<Arc<dyn TunDevice>> {
@@ -144,18 +217,24 @@ impl TrafficEngine for TunEngine {
         }
     }
 
-    fn prepare(&self, _ctx: Arc<EngineContext>) -> Result<()> {
+    fn prepare(&self, ctx: Arc<EngineContext>) -> Result<()> {
         ensure!(self.state.lock().is_none(), "TUN 虚拟网卡已在运行");
-        Self::verify_prerequisites()
+        Self::verify_prerequisites(&ctx)
     }
 
     fn start(&self, ctx: Arc<EngineContext>) -> Result<()> {
         let mut guard = self.state.lock();
         ensure!(guard.is_none(), "TUN 虚拟网卡已在运行");
-        Self::verify_prerequisites()?;
+        Self::verify_prerequisites(&ctx)?;
 
         let bypass_ips = Self::collect_bypass_ips(&ctx);
-        let mut cfg = TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips);
+        let mut cfg =
+            TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips, ctx.tun_ipv6);
+        debug_assert_eq!(
+            ipv6_routes_requested(&cfg),
+            ctx.tun_ipv6,
+            "IPv6 opt-in must be the sole source of route installation"
+        );
         let device = Self::open_platform_device(&cfg)?;
         cfg.outbound_guard = device.outbound_guard();
         let adapter_name = device.name().to_owned();
@@ -165,10 +244,12 @@ impl TrafficEngine for TunEngine {
         let (shutdown, rx) = watch::channel(false);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
         let cfg_worker = cfg.clone();
+        let capture = ctx.loop_guard.capture(cfg.outbound_guard);
 
         let thread = thread::Builder::new()
             .name("tun-smoltcp-worker".into())
             .spawn(move || {
+                let _capture = capture;
                 // This thread spends its life in the blocking smoltcp loop and
                 // never drives the runtime, so upstream tasks need their own
                 // workers; a current-thread runtime would never poll them.
