@@ -39,7 +39,41 @@ fn windows_packaging_ships_the_guide_and_removes_only_its_own_copy() {
     let build = include_str!("../../../installer/build.ps1");
     assert!(build.contains("agent-readme.md"));
     assert!(build.contains("PROXYFILTER_EMBED_DRIVERS"));
-    assert!(build.contains("windows-x64-portable.exe"));
+    assert!(build.contains(r#"$base = "ProxyFilterGUI-$version-windows-$Arch""#));
+    for asset in [
+        "$base-portable.exe",
+        "$base-portable.zip",
+        "$base-setup.exe",
+    ] {
+        assert!(build.contains(asset), "missing {asset}");
+    }
+    assert!(build.contains("[ValidateSet('x64', 'arm64')]"));
+}
+
+#[test]
+fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    let (_, release) = workflow.split_once("  release:\n").unwrap();
+    for text in [
+        "arch: x64",
+        "arch: arm64",
+        "target: linux-x64",
+        "target: linux-arm64",
+        "target: macos-x64",
+        "target: macos-arm64",
+        "SHA256SUMS.txt",
+    ] {
+        assert!(release.contains(text), "missing {text}");
+    }
+    for text in [
+        "--notarize",
+        "codesign",
+        "signtool",
+        "gh release",
+        "softprops/",
+    ] {
+        assert!(!release.contains(text), "release must not use {text}");
+    }
 }
 
 #[test]

@@ -25,13 +25,14 @@ impl Target {
     pub(super) fn filename(self, version: &str) -> Option<String> {
         let arch = match self.arch {
             "x86_64" => "x64",
-            "aarch64" if self.os != "windows" => "arm64",
+            "aarch64" => "arm64",
             _ => return None,
         };
         let base = format!("ProxyFilterGUI-{version}-{}-{arch}", self.os);
         Some(match (self.os, self.kind) {
-            ("windows", Kind::Installer) => format!("ProxyFilterGUI-Setup-{version}.exe"),
+            ("windows", Kind::Installer) => format!("{base}-setup.exe"),
             ("windows", Kind::Portable) => format!("{base}-portable.exe"),
+            ("linux", Kind::Installer) if self.rpm => format!("{base}.rpm"),
             ("linux", Kind::Installer) => format!("{base}.deb"),
             ("macos", Kind::Installer) => format!("{base}.pkg"),
             ("linux" | "macos", Kind::Portable) => format!("{base}-portable"),

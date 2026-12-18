@@ -20,9 +20,9 @@
 
 | 当前副本 | 更新行为 |
 | --- | --- |
-| Windows x64 安装版 | 标准程序旁有 `Uninstall.exe` 时选择 NSIS 安装向导，等待当前进程退出。若还有其他实例或服务运行，先正常结束它们 |
-| Linux `.deb` | 安装路径 `/opt/proxyfiltergui/proxyfilter`，由 `xdg-open` 交给系统软件安装器。桌面未关联 `.deb` 时请从发布页下载后使用发行版工具安装 |
-| macOS `.app` | `Contents/MacOS/proxyfilter` 使用 `.pkg`，由系统 `open` 打开，保留整个应用包的签名边界 |
+| Windows x64 / ARM64 安装版 | 标准程序旁有 `Uninstall.exe` 时选择 NSIS 安装向导，等待当前进程退出。若还有其他实例或服务运行，先正常结束它们 |
+| Linux `.deb` / `.rpm` | 安装路径 `/opt/proxyfiltergui/proxyfilter`。dpkg 登记过这份安装时下载 `.deb`，否则下载 `.rpm`，由 `xdg-open` 交给系统软件安装器。桌面未关联该格式时请从发布页下载后使用发行版工具安装 |
+| macOS `/Applications/ProxyFilterGUI.app` | `.pkg` 或 `.dmg` 装到“应用程序”的副本使用 `.pkg` 更新，由系统 `open` 打开，保留整个应用包的签名边界。便携 `.zip` 解压到别处的 `.app` 按便携版只替换程序文件 |
 | 三端独立便携程序 | 同目录暂存、复核并替换。备份放在旁边的 `.proxyfilter-backup-*` 目录。回退时先退出程序，确认版本后将旧程序放回原位。更新不覆盖用户的配置、指南和许可，可从对应版本的完整便携包获取新指南 |
 
 使用安装包回退时，从[发布页](https://github.com/cniu6/proxyfilter-gui/releases)选择匹配平台与架构的受信任版本。先备份数据目录，旧程序可能无法读取新配置。安装包交给系统后会留在系统临时目录的 `ProxyFilterGUI-*` 子目录，安装结束后可删除该次下载目录。程序退出异常或驱动仍被系统占用时，临时文件也可能保留。
@@ -33,11 +33,11 @@
 
 | 系统 | 安装版 | 便携更新文件 |
 | --- | --- | --- |
-| Windows x64 | `ProxyFilterGUI-Setup-<版本>.exe` | `ProxyFilterGUI-<版本>-windows-x64-portable.exe` |
-| Linux x64 / arm64 | `ProxyFilterGUI-<版本>-linux-<架构>.deb` | `ProxyFilterGUI-<版本>-linux-<架构>-portable` |
+| Windows x64 / arm64 | `ProxyFilterGUI-<版本>-windows-<架构>-setup.exe` | `ProxyFilterGUI-<版本>-windows-<架构>-portable.exe` |
+| Linux x64 / arm64 | `ProxyFilterGUI-<版本>-linux-<架构>.deb` 和 `.rpm` | `ProxyFilterGUI-<版本>-linux-<架构>-portable` |
 | macOS x64 / arm64 | `ProxyFilterGUI-<版本>-macos-<架构>.pkg` | `ProxyFilterGUI-<版本>-macos-<架构>-portable` |
 
-Windows 在仓库根目录运行 `powershell -File installer/build.ps1`。只要便携版可加 `-PortableOnly`。默认先校验官方压缩包与驱动文件，再以 `PROXYFILTER_EMBED_DRIVERS` 指定包含三个已校验文件的绝对目录。只有 Windows x64 打包时才开启。普通 `cargo build` 不下载驱动。`-SkipBuild` 直接使用现有产物，不能为已编译的程序追加驱动。`-SkipDrivers` 省略驱动下载与嵌入。
+架构名统一为 `x64` 和 `arm64`。Windows 在仓库根目录运行 `powershell -File installer/build.ps1 -Arch <x64|arm64>`（默认 `x64`），只要便携版可加 `-PortableOnly`。默认先校验官方压缩包与驱动文件，再以 `PROXYFILTER_EMBED_DRIVERS` 指定包含三个已校验文件的绝对目录。只有 Windows x64 打包时才开启。普通 `cargo build` 不下载驱动。`-SkipBuild` 直接使用现有产物，不能为已编译的程序追加驱动。`-SkipDrivers` 省略驱动下载与嵌入。
 
 Wintun 和 WinDivert 使用原版签名文件。嵌入版检查就绪状态时不写出它们。真正开启相应模式才在受限临时目录释放所需的 DLL 或 DLL 与 SYS，逐字节复核并在设备生命周期内锁定，释放设备后尝试清理。仍需操作系统授权和相应权限。WFP 独立驱动、macOS 系统扩展及其签名许可没有随包嵌入。Linux 和 macOS 的发行步骤见 [Unix 桌面打包](UNIX_PACKAGING.md)。
 

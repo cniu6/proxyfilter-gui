@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Package prebuilt proxyfilter binaries for Linux/macOS. Bash 3.2 compatible.
-# No cargo, no execution, no install, no system configuration, no upload.
+# No cargo, no execution, no install, no system configuration, no upload,
+# no signing. Every target gets an installer and a portable build:
+#   Linux:  .deb and .rpm; portable .tar.gz
+#   macOS:  .pkg and .dmg; portable .zip holding ProxyFilterGUI.app
+# plus the raw "-portable" binary the in-app updater downloads. Installed and
+# portable copies keep their settings in the per-user data directory, never
+# beside the binary. --build-only writes only the portable files.
 # Usage: installer/build-unix.sh --target linux-x64 --binary-dir BIN --out OUT [--build-only]
 #        installer/build-unix.sh --check --target linux-x64 [--binary-dir BIN]
 #        BIN/<target>/proxyfilter or BIN/<triple>/proxyfilter must exist.
@@ -122,36 +128,75 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 
+# Build ProxyFilterGUI.app under $1 from binary $2. The icon needs macOS
+# tools; --build-only on another system leaves it out.
+make_app() { # parent binary
+  appbundle="$1/ProxyFilterGUI.app"
+  mkdir -p -- "$appbundle/Contents/MacOS" "$appbundle/Contents/Resources"
+  cp -- "$2" "$appbundle/Contents/MacOS/proxyfilter"
+  cp -- "$guide" "$appbundle/Contents/MacOS/agent-readme.md"
+  cp -- "$license" "$appbundle/Contents/MacOS/LICENSE"
+  if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+    source "$here/unix/macos/icon.sh"
+    proxyfilter_icon "$root" "$1" "$appbundle"
+  elif [ "$build_only" -eq 0 ]; then
+    die "sips and iconutil (macOS) are required for the app icon; use --build-only"
+  fi
+  fill "$here/unix/macos/Info.plist" > "$appbundle/Contents/Info.plist"
+  find "$appbundle" -type f -exec chmod 0644 {} +
+  chmod 0755 -- "$appbundle/Contents/MacOS/proxyfilter"
+  if command -v plutil >/dev/null 2>&1; then plutil -lint "$appbundle/Contents/Info.plist"; fi
+}
+
+zip_app() { # parent archive
+  if command -v ditto >/dev/null 2>&1; then
+    ditto -c -k --sequesterRsrc --keepParent "$1/ProxyFilterGUI.app" "$2"
+  else
+    command -v zip >/dev/null 2>&1 || die "zip (or macOS ditto) is required for the macOS portable build"
+    (cd -- "$1" && zip -qry -X "$2" ProxyFilterGUI.app)
+  fi
+}
+
 for t in $targets; do
   info=$(target_info "$t") || die "unsupported --target: $t"
   set -- $info
   os=$1; arch=$2; triple=$3
   bin=$(binary_for "$t" "$triple") || exit 64
   base="$app-$version-$os-$arch-portable"
-  stage="$work/$app-$version-$os-$arch"
-  mkdir -p -- "$stage"
-  cp -- "$bin" "$stage/proxyfilter"
-  cp -- "$guide" "$stage/agent-readme.md"
-  cp -- "$license" "$stage/LICENSE"
-  chmod 0755 -- "$stage/proxyfilter"
-  chmod 0644 -- "$stage/agent-readme.md" "$stage/LICENSE"
-  tar -czf "$out/$base.tar.gz" -C "$work" "${stage##*/}"
 
-  # The raw updater asset and the extracted application folder have distinct names.
+  # The raw updater asset; the in-app updater replaces only the binary of a
+  # portable copy.
   cp -- "$bin" "$out/$base"
   chmod 0755 -- "$out/$base"
+
+  if [ "$os" = linux ]; then
+    stage="$work/$app-$version-$os-$arch"
+    mkdir -p -- "$stage"
+    cp -- "$bin" "$stage/proxyfilter"
+    cp -- "$guide" "$stage/agent-readme.md"
+    cp -- "$license" "$stage/LICENSE"
+    chmod 0755 -- "$stage/proxyfilter"
+    chmod 0644 -- "$stage/agent-readme.md" "$stage/LICENSE"
+    tar -czf "$out/$base.tar.gz" -C "$work" "${stage##*/}"
+  else
+    portable="$work/portable-$t"
+    mkdir -p -- "$portable"
+    make_app "$portable" "$bin"
+    zip_app "$portable" "$out/$base.zip"
+  fi
 
   if [ "$build_only" -eq 1 ]; then continue; fi
 
   if [ "$os" = linux ]; then
     command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb not found; use --build-only"
+    command -v rpmbuild >/dev/null 2>&1 || die "rpmbuild not found (install the rpm package); use --build-only"
     deb_arch=$(target_info "$t" | sed -n '4p')
     pkg="$work/deb-$t"
     mkdir -p -- "$pkg/DEBIAN" "$pkg/opt/proxyfiltergui" \
       "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/128x128/apps" \
       "$pkg/usr/share/doc/proxyfiltergui"
     # The builder may be newer than the distribution receiving this package.
-    command -v readelf >/dev/null 2>&1 || die "readelf (binutils) required for .deb metadata"
+    command -v readelf >/dev/null 2>&1 || die "readelf (binutils) required for package metadata"
     versions=$(LC_ALL=C readelf --version-info "$bin") || die "cannot read ELF version requirements"
     glibc=$(printf '%s\n' "$versions" | { grep -Eo 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } | sort -Vu | tail -n 1)
     minimum=
@@ -168,22 +213,39 @@ for t in $targets; do
     (cd -- "$pkg" && find opt usr -type f -print | LC_ALL=C sort | xargs md5sum) > "$pkg/DEBIAN/md5sums"
     chmod 0755 -- "$pkg/opt/proxyfiltergui/proxyfilter"
     dpkg-deb --root-owner-group --build "$pkg" "$out/$app-$version-linux-$arch.deb"
+
+    # The same files as an RPM for Fedora, openSUSE and other RPM systems.
+    rpm_arch=x86_64; [ "$arch" = arm64 ] && rpm_arch=aarch64
+    rpmtop="$work/rpm-$t"
+    mkdir -p -- "$rpmtop/SPECS" "$rpmtop/RPMS" "$rpmtop/BUILD" "$rpmtop/SRPMS" "$rpmtop/SOURCES"
+    rpm_glibc=
+    if [ -n "$glibc" ]; then rpm_glibc="Requires: glibc >= ${glibc#GLIBC_}"; fi
+    fill "$here/unix/rpm/proxyfiltergui.spec" | sed -e "s|__GLIBC_REQUIRES__|$rpm_glibc|" \
+      > "$rpmtop/SPECS/proxyfiltergui.spec"
+    rpmbuild --quiet -bb --target "$rpm_arch" \
+      --define "_topdir $rpmtop" --define "_build_id_links none" \
+      --define "pf_root $pkg" --define "__strip /bin/true" \
+      --define "_binary_payload w9.gzdio" \
+      "$rpmtop/SPECS/proxyfiltergui.spec" >/dev/null
+    built=$(find "$rpmtop/RPMS" -name '*.rpm' -type f | head -n 1)
+    [ -n "$built" ] || die "rpmbuild produced no package"
+    cp -- "$built" "$out/$app-$version-linux-$arch.rpm"
   else
     command -v pkgbuild >/dev/null 2>&1 || die "pkgbuild not found; use --build-only"
-    appbundle="$work/$t/Applications/ProxyFilterGUI.app"
-    mkdir -p -- "$appbundle/Contents/MacOS" "$appbundle/Contents/Resources"
-    cp -- "$bin" "$appbundle/Contents/MacOS/proxyfilter"
-    cp -- "$guide" "$appbundle/Contents/MacOS/agent-readme.md"
-    cp -- "$license" "$appbundle/Contents/MacOS/LICENSE"
-    source "$here/unix/macos/icon.sh"
-    proxyfilter_icon "$root" "$work/$t" "$appbundle"
-    fill "$here/unix/macos/Info.plist" > "$appbundle/Contents/Info.plist"
-    find "$appbundle" -type f -exec chmod 0644 {} +
-    chmod 0755 -- "$appbundle/Contents/MacOS/proxyfilter"
-    plutil -lint "$appbundle/Contents/Info.plist"
-    pkgbuild --root "$work/$t/Applications" --identifier com.proxyfiltergui.desktop \
+    command -v hdiutil >/dev/null 2>&1 || die "hdiutil not found; use --build-only"
+    payload="$work/$t/Applications"
+    mkdir -p -- "$payload"
+    make_app "$payload" "$bin"
+    pkgbuild --root "$payload" --identifier com.proxyfiltergui.desktop \
       --version "$version" --install-location /Applications \
       "$out/$app-$version-macos-$arch.pkg"
+    # Drag-to-install disk image: the app beside a link to /Applications.
+    dmgroot="$work/dmg-$t"
+    mkdir -p -- "$dmgroot"
+    cp -R -- "$payload/ProxyFilterGUI.app" "$dmgroot/"
+    ln -s /Applications "$dmgroot/Applications"
+    hdiutil create -quiet -volname "$app" -srcfolder "$dmgroot" -fs HFS+ -format UDZO \
+      -ov "$out/$app-$version-macos-$arch.dmg"
   fi
 done
 

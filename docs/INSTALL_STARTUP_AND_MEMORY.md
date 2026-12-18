@@ -62,4 +62,5 @@
 - 默认安装路径 `%LOCALAPPDATA%\Programs\ProxyFilterGUI`，声明 `Unicode true` 与 `ManifestDPIAware true`。
 - 提供程序本体、自定义程序图标（`icon.ico`）、开始菜单快捷方式、桌面快捷方式、开机自动启动（`--minimized`，与设置页 `Run` 键完全同源）组件，内置简体中文、繁體中文、日本語与英文向导页。
 - 安装/卸载前检测同名进程是否正在运行，避免强杀在线代理；默认卸载保留 `%LOCALAPPDATA%\ProxyFilterGUI` 配置与诊断日志（交互卸载仅在用户明确选择“是”时删除，静默卸载永不删除用户数据）。
-- 在仓库根目录运行 `powershell -File installer\build.ps1`，需要 NSIS 3。只构建便携版可加 `-PortableOnly`。手动工作流的 `build` 模式在检查通过后调用同一个脚本。
+- 在仓库根目录运行 `powershell -File installer\build.ps1 -Arch <x64|arm64>`（默认 `x64`），需要 NSIS 3。每个架构产出 `ProxyFilterGUI-<版本>-windows-<架构>-setup.exe` 安装版、`-portable.zip` 便携包和 `-portable.exe` 原始更新文件；只构建便携版可加 `-PortableOnly`。ARM64 在 Windows ARM64 本机或装有 MSVC ARM64 工具的 x64 机器上用 `aarch64-pc-windows-msvc` 构建，脚本核对 PE 机器类型。WinDivert 没有 ARM64 版本，ARM64 只把 Wintun 放在 `drivers\arm64`；x64 照旧把校验过的驱动嵌入程序。ARM64 安装包在非 ARM64 系统上会提示并退出。手动工作流的 `build` 模式在检查通过后对两个架构各调用一次。
+- 便携版和安装版共用 `%LOCALAPPDATA%\ProxyFilterGUI` 数据目录，不在程序旁边写配置；需要随身携带数据时用 `--data-dir` 指定目录。

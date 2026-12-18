@@ -19,7 +19,14 @@ pub(super) fn target() -> Result<Target, Fault> {
         } else {
             Kind::Portable
         },
+        rpm: installed && cfg!(target_os = "linux") && !installed_by_dpkg(),
     })
+}
+
+/// The Debian package and the RPM install the same files; dpkg keeps a file
+/// list for its own installs, so an installed copy without one came from the RPM.
+fn installed_by_dpkg() -> bool {
+    Path::new("/var/lib/dpkg/info/proxyfiltergui.list").is_file()
 }
 
 fn installed_path(exe: &Path) -> bool {
@@ -27,7 +34,10 @@ fn installed_path(exe: &Path) -> bool {
         return exe.ends_with("proxyfilter.exe") && exe.with_file_name("Uninstall.exe").is_file();
     }
     if cfg!(target_os = "macos") {
-        return exe.ends_with("Contents/MacOS/proxyfilter");
+        // The portable build is the same app bundle unpacked anywhere else;
+        // only the copy the installer (or a drag from the disk image) puts in
+        // /Applications updates through the installer package.
+        return exe == Path::new("/Applications/ProxyFilterGUI.app/Contents/MacOS/proxyfilter");
     }
     exe == Path::new("/opt/proxyfiltergui/proxyfilter")
 }

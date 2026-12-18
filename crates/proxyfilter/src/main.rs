@@ -67,6 +67,8 @@ fn run() -> Result<()> {
         }
         cli::Invocation::Run(options) => options,
     };
+    let mut options = options;
+    options.settle_data_dir();
     if options.service {
         return crate::service::run_dispatcher(options.data_dir);
     }
@@ -274,32 +276,21 @@ pub(crate) fn main_window_options(
     .map(|icon| std::sync::Arc::new(icon.into_rgba8()));
     #[cfg(not(target_os = "linux"))]
     let window_icon = None;
-    #[cfg_attr(target_os = "linux", allow(unused_mut))]
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut options = WindowOptions {
         app_id: cfg!(target_os = "linux").then(|| "proxyfiltergui".to_owned()),
         icon: window_icon,
         window_bounds: Some(WindowBounds::Windowed(window_bounds)),
         window_min_size: Some(size(px(760.), px(540.))),
         window_background: ui::appearance::window_background(prefs.backdrop),
-        // Ask the window manager for its own frame. Compositors without the
-        // xdg-decoration protocol (GNOME on Wayland) refuse, and the app then
-        // draws a minimal client frame (`ui::shell::frame`).
+        // The app draws its own title bar and buttons (`ui::shell::frame`).
+        // Linux can hand the frame to the window manager from Settings.
         #[cfg(target_os = "linux")]
-        window_decorations: Some(WindowDecorations::Server),
+        window_decorations: Some(ui::frame_decorations(prefs.system_frame)),
         ..TitleBar::window_options()
     };
-    // Windows keeps the native Win32 caption: system minimize, maximize
-    // with Snap Layouts, close, and the dark caption set in `appearance`.
-    #[cfg(target_os = "windows")]
-    {
-        options.titlebar = Some(TitlebarOptions {
-            title: Some("ProxyFilterGUI".into()),
-            appears_transparent: false,
-            traffic_light_position: None,
-        });
-    }
-    // macOS keeps its native traffic lights over a transparent title strip,
-    // vertically centered in our 36px app bar.
+    // macOS keeps its traffic lights inside our title row, vertically
+    // centered in the 36px bar.
     #[cfg(target_os = "macos")]
     if let Some(bar) = options.titlebar.as_mut() {
         bar.traffic_light_position = Some(point(px(9.), px(11.)));
@@ -407,6 +398,8 @@ fn desktop(
                     ui::appearance::always_on_top(window, prefs.always_on_top);
                     ui::appearance::apply_scale(prefs.ui_scale, window, cx);
                     window.set_window_title(title);
+                    #[cfg(target_os = "linux")]
+                    ui::claim_x11_frame(window, prefs.system_frame);
                     if minimized {
                         window.minimize_window();
                     } else {
@@ -428,6 +421,8 @@ fn desktop(
                 ui::appearance::frame(window, dark);
                 ui::appearance::apply_window_icon(window);
                 window.set_window_title(title);
+                #[cfg(target_os = "linux")]
+                ui::claim_x11_frame(window, prefs.system_frame);
                 cx.new(|_| ui::startup_error::StartupErrorView::new(failure))
             })
             .map(|_| ()),

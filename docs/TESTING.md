@@ -581,3 +581,14 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **DirectNIC Linux 路由实测**：在 `unshare -rn` 隔离命名空间里建 veth 网卡并配默认网关，按程序生成的命令执行 `ip -4 route show default dev <网卡>`、`ip -4 route add … proto static metric 1`、重复添加（返回 File exists，程序记为未安装且不会删除已有路由）、`ip -4 route del …`，结果与预期一致，宿主路由表未改动。macOS `route` 命令只做了文本核对。
 - **界面实窗**：Xvfb + Openbox（服务端装饰）下运行调试版，独立 `--data-dir`，只有一条示例规则，Wi-Fi 用临时目录里的假 `nmcli` 提供合成网卡与热点，不读本机网络。逐页截取浅色与深色主题的全窗口截图，含添加规则、添加节点、配置与文件、批量删除确认等对话框，共 35 张。
 - **未覆盖**：Windows 原生标题栏的深色模式与贴靠布局、macOS 红绿灯与拖动区域、GNOME Wayland 下回退到客户端装饰时的自绘按钮、KDE 服务端装饰、真实无线网卡的扫描与连接、DirectNIC 双网卡在三端真机上的实际分流。
+
+## 三端自绘窗口外框与六平台打包验证（2026-12-18）
+
+分支 `claude/audit-three-platforms`，基于 `1ce0dc8`。Ubuntu 24.04.5 x86_64 容器，内核 6.18，cargo/rustc 1.97.0，不是 Windows 或 macOS 真机。
+
+- `cargo fmt --all -- --check` 通过。`cargo clippy --locked --workspace --all-targets -- -D warnings` 与 `--no-default-features` 均无警告。
+- `cargo test --locked --workspace` 共 781 项通过（应用 436、分发 6、核心 96、引擎 211 等），`redirect_netns` 2 项按原样默认忽略。新增：旧数据目录迁移 3 项（会移动、新目录已存在时不动、旧目录被运行中的实例锁住时不动），Windows ARM64 与 Linux `.rpm` 更新文件名，六个打包目标都在手动工作流里且不签名、不发布。
+- 交叉检查：`x86_64-pc-windows-gnu` 与 `aarch64-apple-darwin` 全工作区 `clippy --all-targets -D warnings` 无警告（做法同上一节）。Windows ARM64 没有做交叉编译。
+- 打包：`installer/unix/check.sh` 与 `smoke-test.sh`（10 项，含真实 `dpkg-deb`、`rpmbuild`，macOS 便携 `.zip` 内的 `.app`）通过。用真实调试版程序打出 Linux x64 的 `.deb`、`.rpm`、`.tar.gz` 和原始文件，`.rpm` 依赖写入 `glibc >= 2.39`（本机构建），用 `rpm --root` 装进临时目录后文件与输入一致、卸载干净，解压后的便携程序 `--version` 正常。Linux 上的 `makensis` 能分别编出 x64 和 ARM64 安装包（用假程序），`ARCH=x86` 会被拒绝。`.pkg`、`.dmg`、Windows 真实安装包和手动工作流本身都没有运行。
+- **自绘外框实窗**（独立 `--data-dir`、`unshare -n`、假 `nmcli`）：X11 Xfwm4 开/关合成器、X11 Openbox 无合成器、Wayland 嵌套 Mutter 46.2、Weston 13、无头 Sway 下都只有应用自己的一套标题栏和三个按钮；Openbox 下 `_MOTIF_WM_HINTS=0x2,0,0,0,0`，拖动、边角缩放、最大化/还原、双击、最小化、关闭到托盘和唤醒均正常。设置“使用系统窗口外框”后重启，Xfwm4 画系统标题栏，应用不再画按钮。详见[实窗验收](R12_WINDOW_ACCEPTANCE.md#三端自绘窗口外框2026-12-18)。
+- **未覆盖**：Windows 贴靠布局与自绘按钮、macOS 红绿灯位置、KDE Plasma Wayland 与 GNOME 原生会话、`.pkg`/`.dmg`/NSIS 在真机上的安装与卸载、Windows ARM64 上的构建和 Wintun。

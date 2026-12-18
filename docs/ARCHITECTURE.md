@@ -65,7 +65,7 @@ flowchart TD
 
 ## 配置与备份
 
-[默认数据目录](../crates/proxyfilter/src/core/cli.rs)在 Windows 取 `%LOCALAPPDATA%\ProxyFilterGUI`（未设置时退回 `HOME` 或当前目录）；Linux 遵守 XDG Base Directory，优先 `$XDG_DATA_HOME/proxyfiltergui`，否则 `~/.local/share/proxyfiltergui`，并从旧的 `~/ProxyFilterGUI` 与拼写错误目录非破坏迁移。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
+[默认数据目录](../crates/proxyfilter/src/core/cli.rs)在 Windows 取 `%LOCALAPPDATA%\ProxyFilterGUI`（未设置时退回 `HOME` 或当前目录）；Linux 遵守 XDG Base Directory，优先 `$XDG_DATA_HOME/proxyfiltergui`，否则 `~/.local/share/proxyfiltergui`；macOS 取 `~/Library/Application Support/ProxyFilterGUI`。安装版和便携版共用这个目录。Linux 与 macOS 启动时（`Options::settle_data_dir`，只在未传 `--data-dir` 时）把旧的 `~/ProxyFilterGUI` 整目录移到新位置：新目录已存在、旧目录不是目录或旧目录的锁被其他进程持有时保持不动，移动失败时继续用旧目录。`--data-dir` 直接指定目录。每个目录仅允许一个活动实例。
 
 - `config.toml`（最多 8 MiB）保存运行设置，`wifi.toml` 保存本机无线网络偏好。两者均可能包含敏感元数据，如进程路径、节点标识和地址。使用个人可控目录，避免公开分享。
 - [原生格式](../crates/proxyfilter-core/src/config/native.rs)当前 `schema_version` 为 **5**，含独立代理端口和 TUN IPv6 开关。未标版本和兼容旧版在内存中迁移，旧文件保留至显式保存。未来版本、未知字段、非法规则与不支持的凭据不会因存在备份而自动降级。
