@@ -20,19 +20,29 @@ enum Wire {
         Data([UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)])
     }
 
-    /// Encode an NWHostEndpoint (numeric or by name); nil encodes as "none".
-    static func endpoint(_ ep: NWEndpoint?) -> Data {
-        guard let host = ep as? NWHostEndpoint, let port = UInt16(host.port) else { return Data([0]) }
-        let name = host.hostname.split(separator: "%").first.map(String.init) ?? host.hostname
+    /// Never truncate an identity, host, or payload into a different valid value.
+    /// `NWHostEndpoint` is used throughout: plain `NWEndpoint` is ambiguous once
+    /// both the Network and NetworkExtension modules are imported.
+    static func endpoint(_ ep: NWHostEndpoint?, destination: Bool) -> Data? {
+        guard let ep else { return destination ? nil : Data([0]) }
+        guard let port = UInt16(ep.port),
+              !destination || port != 0 else { return nil }
+        let name = ep.hostname
+        guard !name.isEmpty, name.utf8.count <= 255, !name.contains("%"),
+              name.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
         if let v4 = IPv4Address(name) { return Data([4]) + v4.rawValue + u16(port) }
         if let v6 = IPv6Address(name) { return Data([6]) + v6.rawValue + u16(port) }
-        let bytes = Data(name.utf8.prefix(255))
+        let bytes = Data(name.utf8)
         return Data([3, UInt8(bytes.count)]) + bytes + u16(port)
     }
 
     static func header(token: Data, kind: UInt8, pid: UInt32, path: String,
-                       src: NWEndpoint?, dst: NWEndpoint?) -> Data {
-        let pathBytes = Data(path.utf8.prefix(4096))
+                       src: NWHostEndpoint?, dst: NWHostEndpoint?) -> Data? {
+        guard token.count == 32, kind == kindTCP || kind == kindUDP, path.utf8.count <= 4096,
+              let source = endpoint(src, destination: false),
+              let target = endpoint(dst, destination: kind == kindTCP) else { return nil }
+        let pathBytes = Data(path.utf8)
         var out = Data("PFNE".utf8)
         out.append(1)
         out.append(token)
@@ -40,14 +50,15 @@ enum Wire {
         out.append(u32(pid))
         out.append(u16(UInt16(pathBytes.count)))
         out.append(pathBytes)
-        out.append(endpoint(src))
-        out.append(endpoint(dst))
+        out.append(source)
+        out.append(target)
         return out
     }
 
-    static func frame(_ ep: NWEndpoint, _ payload: Data) -> Data {
-        let body = payload.prefix(Int(UInt16.max))
-        return endpoint(ep) + u16(UInt16(body.count)) + body
+    static func frame(_ ep: NWHostEndpoint, _ payload: Data) -> Data? {
+        guard let size = UInt16(exactly: payload.count),
+              let target = endpoint(ep, destination: true) else { return nil }
+        return target + u16(size) + payload
     }
 
     /// Take one complete reply frame off the front of `buffer`, if present.
@@ -65,6 +76,7 @@ enum Wire {
         guard bytes.count >= need else { return nil }
         let ipBytes = Data(bytes[1..<(1 + ipLen)])
         let port = UInt16(bytes[1 + ipLen]) << 8 | UInt16(bytes[2 + ipLen])
+        guard port != 0 else { throw WireError.badFrame }
         let len = Int(UInt16(bytes[3 + ipLen]) << 8 | UInt16(bytes[4 + ipLen]))
         guard bytes.count >= need + len else { return nil }
         let payload = Data(bytes[need..<(need + len)])
@@ -78,16 +90,19 @@ enum WireError: Error { case badFrame }
 
 /// Where the bridge is and who we must leave alone, from the start options.
 struct BridgeConfig {
-    let port: NWEndpoint.Port
+    let port: Network.NWEndpoint.Port
     let token: Data
     let ownerPid: UInt32
 
     init?(options: [String: Any]?) {
         guard let options,
-              let port = (options["port"] as? NSNumber)?.uint16Value,
-              let hex = options["token"] as? String, hex.count == 64,
-              let pid = (options["pid"] as? NSNumber)?.uint32Value,
-              let nwPort = NWEndpoint.Port(rawValue: port)
+              let portValue = options["port"] as? NSNumber,
+              let port = UInt16(portValue.stringValue), port > 0,
+              let hex = options["token"] as? String, hex.utf8.count == 64,
+              hex.allSatisfy({ $0.isHexDigit && $0.isASCII }),
+              let pidValue = options["pid"] as? NSNumber,
+              let pid = UInt32(pidValue.stringValue), pid > 0,
+              let nwPort = Network.NWEndpoint.Port(rawValue: port)
         else { return nil }
         var token = Data()
         var index = hex.startIndex

@@ -51,6 +51,7 @@ fn profile(name: &str) -> RoutingProfile {
         name: name.to_string(),
         proxies: vec![node("n1"), node("n2")],
         proxy_groups: Vec::new(),
+        proxy_chains: Vec::new(),
         rules: vec![rule("r1", RuleAction::Proxy("n1".into()))],
         default_action: RuleAction::Direct,
         default_rule_enabled: true,

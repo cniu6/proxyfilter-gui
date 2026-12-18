@@ -21,8 +21,6 @@
   "rule_state_summary": "{proto} · {state} · 命中 {hits} 次",
   "disabled": "已停用",
   "editing": "编辑中",
-  "up": "上移",
-  "down": "下移",
   "first": "已是第一条",
   "last": "已是最后一条",
   "select_rule": "请先选中一条规则",

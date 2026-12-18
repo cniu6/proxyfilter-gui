@@ -5,7 +5,7 @@ run-name: ProxyFilterGUI ${{ inputs.mode }} (${{ github.ref_name }})
   workflow_dispatch:
     inputs:
       mode:
-        description: Test the workspace or also build the Windows release
+        description: Test the workspace or also build installers and portable copies for all six targets
         type: choice
         required: true
         default: test
@@ -53,37 +53,158 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +stable test --locked --workspace
+      - run: python -I scripts/check-build-metadata.py
+      - run: ./installer/build.ps1 -CheckOnly
+        shell: pwsh
 
+  unix-desktop:
+    name: Native desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            glibc: '2.35'
+          - os: ubuntu-24.04-arm
+            glibc: '2.39'
+          - os: macos-15
+            glibc: ''
+          - os: macos-15-intel
+            glibc: ''
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-unix-desktop
+        env:
+          PF_MAX_GLIBC: ${{ matrix.glibc }}
+
+  # Nothing below signs, notarizes or publishes. Each job leaves its files as
+  # a workflow artifact; the checksums job lists them all in SHA256SUMS.txt.
   release:
-    name: Package Windows release
-    needs: [portable, desktop]
+    name: Package Windows ${{ matrix.arch }}
+    needs: [portable, desktop, unix-desktop]
     if: ${{ success() && inputs.mode == 'build' }}
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
-      - run: cargo +stable build --locked --release -p proxyfilter --bin proxyfilter
-      - name: Fetch verified Windows drivers (Wintun + WinDivert)
-        shell: pwsh
-        run: |
-          ./installer/fetch_drivers.ps1 -OutDir dist/drivers -Arch amd64
-          New-Item -ItemType Directory -Force -Path target/release/drivers/amd64 | Out-Null
-          Copy-Item -Force dist/drivers/amd64/* target/release/drivers/amd64/
-      - name: Build installer
+      - name: Package Windows ${{ matrix.arch }} installer and portable copy
         shell: pwsh
         run: |
           choco install nsis -y --no-progress
-          ./installer/build.ps1 -SkipBuild -SkipDrivers
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
+          $env:RUSTUP_TOOLCHAIN = 'stable'
+          ./installer/build.ps1 -Arch ${{ matrix.arch }}
       - uses: actions/upload-artifact@v6
         with:
-          name: proxyfilter-windows-x64-release
+          name: proxyfilter-windows-${{ matrix.arch }}
           # LICENSE ships beside the binaries: the MIT permission notice must
           # accompany copies of the software.
           path: |
-            target/release/proxyfilter.exe
-            target/release/drivers/amd64/*
-            dist/ProxyFilterGUI-Setup-*.exe
+            dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-portable.exe
+            dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-portable.zip
+            dist/ProxyFilterGUI-*-windows-${{ matrix.arch }}-setup.exe
             LICENSE
+          if-no-files-found: error
+
+  release-unix:
+    name: Package ${{ matrix.target }}
+    needs: [portable, desktop, unix-desktop]
+    if: ${{ success() && inputs.mode == 'build' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: ubuntu-22.04-arm
+            target: linux-arm64
+          - os: macos-15
+            target: macos-arm64
+          - os: macos-15-intel
+            target: macos-x64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Linux build and packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config binutils file desktop-file-utils rpm \
+            libfontconfig1-dev libfreetype6-dev libsqlite3-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev
+      - name: Check Xcode and Metal
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Build the release binary
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+        run: |
+          cargo build --locked --release -p proxyfilter --bin proxyfilter
+          mkdir -p bin/${{ matrix.target }}
+          cp target/release/proxyfilter bin/${{ matrix.target }}/proxyfilter
+      - name: Package ${{ matrix.target }} installer and portable copy
+        run: bash installer/build-unix.sh --target ${{ matrix.target }} --binary-dir bin --out dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: proxyfilter-${{ matrix.target }}
+          path: |
+            dist/ProxyFilterGUI-*
+            LICENSE
+          if-no-files-found: error
+
+  checksums:
+    name: SHA256SUMS
+    needs: [release, release-unix]
+    if: ${{ success() && inputs.mode == 'build' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: src
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          pattern: proxyfilter-*
+          merge-multiple: true
+      - name: List every package with its SHA-256
+        working-directory: dist
+        run: |
+          # The agent guide ships inside every package and once beside them.
+          cp ../src/agent-readme.md agent-readme.md
+          find . -maxdepth 1 -type f \( -name 'ProxyFilterGUI-*' -o -name agent-readme.md \) -printf '%f\n' | LC_ALL=C sort |
+            xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: proxyfilter-sha256sums
+          path: |
+            dist/SHA256SUMS.txt
+            dist/agent-readme.md
           if-no-files-found: error

@@ -1,6 +1,24 @@
 use super::*;
 use crate::i18n::{with_locale, Locale};
 
+fn no_ips(_: &str) -> (Option<Ipv4Addr>, Option<Ipv6Addr>, bool, bool) {
+    (None, None, false, false)
+}
+
+fn no_server_ips(_: &str) -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
+    (None, None)
+}
+
+type EmptyLookups = Lookups<fn(&str) -> Option<String>, fn(&str) -> ExitIps, fn(&str) -> ServerIps>;
+
+fn no_lookups() -> EmptyLookups {
+    Lookups {
+        probe: |_: &str| None,
+        ips: no_ips,
+        server_ips: no_server_ips,
+    }
+}
+
 fn node(id: &str, healthy: bool, latency: Option<u32>) -> ProxyNode {
     ProxyNode {
         id: id.into(),
@@ -42,7 +60,7 @@ fn groups_come_first_and_the_filter_picks_a_kind() {
         ProxyKindFilter::All,
         &nics,
         &usage(),
-        |_| None,
+        no_lookups(),
     );
     assert_eq!(
         all.iter()
@@ -57,7 +75,7 @@ fn groups_come_first_and_the_filter_picks_a_kind() {
             ProxyKindFilter::Groups,
             &nics,
             &usage(),
-            |_| None
+            no_lookups()
         )
         .len(),
         1
@@ -69,7 +87,7 @@ fn groups_come_first_and_the_filter_picks_a_kind() {
             ProxyKindFilter::Nodes,
             &nics,
             &usage(),
-            |_| None
+            no_lookups()
         )
         .len(),
         2
@@ -91,7 +109,11 @@ fn node_health_reads_latency_probe_and_membership() {
             ProxyKindFilter::Nodes,
             &HashMap::new(),
             &usage(),
-            |id| (id == "c").then(|| "探测中".to_owned()),
+            Lookups {
+                probe: |id: &str| (id == "c").then(|| "探测中".to_owned()),
+                ips: no_ips,
+                server_ips: no_server_ips,
+            },
         );
         assert_eq!(rows[0].health, Health::Up(Some(40)));
         assert!(rows[0].status.contains("40"));
@@ -119,7 +141,7 @@ fn manual_groups_offer_members_and_sum_member_traffic() {
         ProxyKindFilter::Groups,
         &HashMap::new(),
         &usage(),
-        |_| None,
+        no_lookups(),
     );
     assert_eq!(rows[0].choices.len(), 2);
     assert_eq!(rows[0].chosen.as_deref(), Some("b"));
@@ -140,8 +162,111 @@ fn an_empty_group_reports_its_fallback() {
         ProxyKindFilter::All,
         &HashMap::new(),
         &usage(),
-        |_| None,
+        no_lookups(),
     );
     assert_eq!(rows[0].health, Health::Fallback);
     assert_eq!(rows[1].health, Health::Down);
+}
+
+#[test]
+fn chains_show_their_path_and_have_their_own_filter() {
+    let nodes = [node("a", true, Some(40)), node("b", true, Some(60))];
+    let groups = [group("g", ProxyGroupStrategy::Failover, &["b"])];
+    let chain = ProxyChain {
+        id: "c".into(),
+        name: "Two hops".into(),
+        hops: vec!["a".into(), "g".into()],
+        latency_ms: Some(95),
+        healthy: true,
+        ..Default::default()
+    };
+    let chains = [chain];
+    let nics = HashMap::new();
+    let rows = |filter| {
+        build_all(
+            &nodes,
+            &groups,
+            &chains,
+            filter,
+            &nics,
+            &usage(),
+            no_lookups(),
+        )
+    };
+    let all = rows(ProxyKindFilter::All);
+    assert_eq!(
+        all.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [Kind::Group, Kind::Chain, Kind::Node, Kind::Node]
+    );
+    let only = rows(ProxyKindFilter::Chains);
+    assert_eq!(only.len(), 1);
+    let row = &only[0];
+    assert_eq!(row.target, "Node a → Group g");
+    assert_eq!(row.health, Health::Up(Some(95)));
+    assert_eq!(row.probe_ids, ["c"]);
+    assert!(rows(ProxyKindFilter::Groups)
+        .iter()
+        .all(|r| r.kind == Kind::Group));
+
+    // A hop that carries credentials leaves the chain down before any probe.
+    let mut locked = nodes.clone();
+    locked[0].username = Some("user".into());
+    let down = build_all(
+        &locked,
+        &groups,
+        &chains,
+        ProxyKindFilter::Chains,
+        &nics,
+        &usage(),
+        no_lookups(),
+    );
+    assert_eq!(down[0].health, Health::Down);
+
+    // Only the first hop is contacted from this machine, so its server
+    // address is the one the chain row shows; exits are never looked up.
+    let server: Ipv4Addr = "198.51.100.4".parse().unwrap();
+    let with_server = build_all(
+        &nodes,
+        &groups,
+        &chains,
+        ProxyKindFilter::Chains,
+        &nics,
+        &usage(),
+        Lookups {
+            probe: |_: &str| None,
+            ips: |_: &str| -> ExitIps { panic!("chain rows never read exit addresses") },
+            server_ips: |id: &str| {
+                assert_eq!(id, "a");
+                (Some(server), None)
+            },
+        },
+    );
+    assert_eq!(with_server[0].server_v4, Some(server));
+    assert_eq!(with_server[0].v4, None);
+}
+
+#[test]
+fn exit_ip_cache_is_display_data_and_never_triggers_a_query() {
+    let v4: Ipv4Addr = "203.0.113.7".parse().unwrap();
+    let v6: Ipv6Addr = "2001:db8::7".parse().unwrap();
+    let rows = build(
+        &[node("a", true, Some(30))],
+        &[group("g", ProxyGroupStrategy::Manual, &["a"])],
+        ProxyKindFilter::All,
+        &HashMap::new(),
+        &usage(),
+        Lookups {
+            probe: |_: &str| None,
+            ips: |id: &str| {
+                assert!(id == "a", "building rows must not query other nodes");
+                (Some(v4), Some(v6), false, false)
+            },
+            server_ips: no_server_ips,
+        },
+    );
+    assert_eq!(rows[0].v4, Some(v4));
+    assert_eq!(rows[0].v6, Some(v6));
+    assert_eq!(rows[1].v4, Some(v4));
+    assert_eq!(rows[1].v6, Some(v6));
+    assert!(!rows[0].ip_running && !rows[0].ip_failed);
 }

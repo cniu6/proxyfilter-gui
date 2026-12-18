@@ -131,7 +131,7 @@ unsafe extern "system" fn wnd_proc(
             if matches!(kind, WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
                 CTX.with(|c| {
                     if let Some(ctx) = c.borrow().as_ref() {
-                        let _ = ctx.events.send(TrayEvent::Show);
+                        let _ = ctx.events.send(TrayEvent::Show(None));
                     }
                 });
             } else if kind == WM_RBUTTONUP {
@@ -172,7 +172,7 @@ unsafe extern "system" fn wnd_proc(
         TRAY_WAKE => {
             CTX.with(|c| {
                 if let Some(ctx) = c.borrow().as_ref() {
-                    let _ = ctx.events.send(TrayEvent::Show);
+                    let _ = ctx.events.send(TrayEvent::Show(None));
                 }
             });
             0
@@ -231,7 +231,7 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_COMMAND => {
             let event = match wparam & 0xffff {
-                CMD_OPEN => Some(TrayEvent::Show),
+                CMD_OPEN => Some(TrayEvent::Show(None)),
                 CMD_HIDE => Some(TrayEvent::Hide),
                 CMD_EXIT => Some(TrayEvent::Exit),
                 _ => None,

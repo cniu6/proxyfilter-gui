@@ -35,21 +35,25 @@ pub(super) async fn open(
         policy.permits_resolved(session, target, ip, action)
     })
     .await?;
-    let socket = match action {
+    let (socket, bound) = match action {
         RuleAction::DirectNic(id) => {
-            bind_udp_interface_or_fallback(direct, id, nic_missing_policy)
-                .await?
-                .0
+            bind_udp_interface_or_fallback(direct, id, nic_missing_policy).await?
         }
         RuleAction::Direct => {
             let local = match direct {
                 SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
             };
-            UdpSocket::bind((local, 0)).await?
+            (UdpSocket::bind((local, 0)).await?, false)
         }
         _ => anyhow::bail!("UDP requires a usable selected route"),
     };
+    session
+        .published
+        .ctx
+        .loop_guard
+        .socket_guard(bound)
+        .protect(&socket, direct)?;
     socket.connect(direct).await?;
     ensure!(socket.local_addr()? != direct, "UDP socket loop");
     Ok((socket, None))
@@ -101,16 +105,21 @@ async fn via_socks(
     } else {
         TcpSocket::new_v6()?
     };
-    if let Some(id) = nic {
-        let _ = bind_tcp_interface_or_fallback(&tcp, upstream, id, nic_missing_policy).await?;
-    }
-    let mut control = tcp.connect(upstream).await?;
-    let socket = if let Some(id) = nic {
-        bind_udp_interface_or_fallback(upstream, id, nic_missing_policy)
-            .await?
-            .0
+    let bound = if let Some(id) = nic {
+        bind_tcp_interface_or_fallback(&tcp, upstream, id, nic_missing_policy).await?
     } else {
-        UdpSocket::bind((control.local_addr()?.ip(), 0)).await?
+        false
+    };
+    let guard = &session.published.ctx.loop_guard;
+    guard.socket_guard(bound).protect(&tcp, upstream)?;
+    let mut control = tcp.connect(upstream).await?;
+    let (socket, bound) = if let Some(id) = nic {
+        bind_udp_interface_or_fallback(upstream, id, nic_missing_policy).await?
+    } else {
+        (
+            UdpSocket::bind((control.local_addr()?.ip(), 0)).await?,
+            false,
+        )
     };
     let local = socket.local_addr()?;
     let (host, port) =
@@ -135,6 +144,8 @@ async fn via_socks(
     let relay = SocketAddr::new(ip, port);
     ensure!(local != relay, "SOCKS5 UDP socket loop");
     check_proxy_target(session, target, relay)?;
+    guard.socket_guard(bound).protect(&socket, relay)?;
     socket.connect(relay).await?;
+    guard.record_server(node, upstream.ip());
     Ok((socket, Some(control)))
 }

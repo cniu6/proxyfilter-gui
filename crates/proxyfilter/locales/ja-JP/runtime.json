@@ -42,5 +42,8 @@
   "socket": "TCP ソケットを作成できません",
   "bind": "ネットワークインターフェイスをバインドできません",
   "refused": "TCP 接続に失敗しました",
-  "timeout": "TCP 確認がタイムアウトしました"
+  "timeout": "TCP 確認がタイムアウトしました",
+  "chain_reachable": "チェーン経由で出口に到達 · {ms} ms",
+  "chain_unusable": "このチェーンのホップが現在利用できません。",
+  "chain_hop_failed": "チェーン内のプロキシが接続を拒否または切断しました。"
 }

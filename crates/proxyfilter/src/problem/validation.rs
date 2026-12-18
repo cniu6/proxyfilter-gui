@@ -4,6 +4,16 @@ use proxyfilter_core::issue::Issue;
 
 pub(super) fn describe(issue: Issue) -> Problem {
     match issue {
+        Issue::PortIdentity => Problem::new(tr::port_identity, "PF3080"),
+        Issue::PortBind => Problem::new(tr::port_bind, "PF3081"),
+        Issue::PortClients => Problem::new(tr::port_clients, "PF3082"),
+        Issue::PortDuplicate => Problem::new(tr::port_duplicate, "PF3083"),
+        Issue::PortProxy => Problem::new(tr::port_proxy, "PF3084"),
+        Issue::Ipv6Mtu => Problem::new(tr::ipv6_mtu, "PF3085"),
+        Issue::PortAdapter => Problem::new(tr::port_adapter, "PF3086"),
+        Issue::PortStopFirst => Problem::new(tr::port_stop_first, "PF3087"),
+        Issue::TunStopFirst => Problem::new(tr::tun_stop_first, "PF3088"),
+        Issue::PortStartup => Problem::new(tr::port_startup, "PF3089"),
         Issue::FutureVersion => Problem::new(tr::future_version, "PF3001"),
         Issue::InvalidFields => Problem::new(tr::invalid_fields, "PF3002"),
         Issue::UnknownFields => Problem::new(tr::unknown_fields, "PF3003"),
@@ -121,5 +131,11 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::ClashDisabled => Problem::new(tr::clash_disabled, "PF6239"),
         Issue::ClashCombination => Problem::new(tr::clash_combination, "PF6240"),
         Issue::ClashTransport => Problem::new(tr::clash_transport, "PF6241"),
+        Issue::ChainId => Problem::new(tr::chain_id, "PF3080"),
+        Issue::ChainName => Problem::new(tr::chain_name, "PF3081"),
+        Issue::ChainLength => Problem::new(tr::chain_length, "PF3082"),
+        Issue::ChainHop => Problem::new(tr::chain_hop, "PF3083"),
+        Issue::ChainDuplicateHop => Problem::new(tr::chain_duplicate_hop, "PF3084"),
+        Issue::ChainNestedGroup => Problem::new(tr::chain_nested_group, "PF3085"),
     }
 }

@@ -2,7 +2,7 @@
 //! text log), so the toolbar stays put and only the rows scroll.
 use super::{display, live_selection, shown_snapshot, table, tr, visible, ConnStateFilter};
 use crate::format::{format_bps, format_bytes};
-use crate::i18n::{common, overview};
+use crate::i18n::common;
 use crate::ui::app_icons;
 use crate::ui::components::{card, hint, mono_box, section_header};
 use crate::ui::palette;
@@ -65,7 +65,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         } else if !direct_details {
             (tr::no_details(), tr::hidden())
         } else {
-            (tr::empty(), overview::listener_help())
+            (tr::empty(), crate::ui::views::overview::idle_hint(app).1)
         };
         dense_table::frame(cx)
             .child(dense_table::empty(title, detail, None, cx))
@@ -76,7 +76,13 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
             .and_then(|id| rows.iter().find(|row| row.id == id))
             .map(|row| table::detail_panel(row, app.wide, cx));
         let table = dense_table::frame(cx)
-            .child(table::header(app.conn_sort, app.conn_sort_desc, cx))
+            .min_h(px(104.))
+            .child(table::header(
+                app.conn_sort,
+                app.conn_sort_desc,
+                app.compact,
+                cx,
+            ))
             .child(table::body(rows.len(), &app.conn_scroll, cx))
             .child(footer);
         match detail {
@@ -104,6 +110,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         .min_h_0()
         .gap_2p5()
         .child(toolbar(app, direct_details, cx))
+        .child(super::batch_bar::render(app, cx))
         .child(body)
 }
 
@@ -150,7 +157,11 @@ fn toolbar(app: &ProxyFilterApp, direct_details: bool, cx: &Context<ProxyFilterA
         "conn-state",
         &state_options,
         app.conn_state_filter,
-        |this, f, _, _| this.conn_state_filter = f,
+        |this, f, _, cx| {
+            this.conn_state_filter = f;
+            let ids = super::batch_bar::visible_ids(this, cx);
+            this.conn_batch.retain_visible(&ids);
+        },
         cx,
     );
 
@@ -248,7 +259,11 @@ fn protocols(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         "conn-proto-filter",
         &options,
         app.proto_filter,
-        |this, filter, _, _| this.proto_filter = filter,
+        |this, filter, _, cx| {
+            this.proto_filter = filter;
+            let ids = super::batch_bar::visible_ids(this, cx);
+            this.conn_batch.retain_visible(&ids);
+        },
         cx,
     )
 }

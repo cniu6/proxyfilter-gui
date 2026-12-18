@@ -34,11 +34,14 @@ gpui_kit::assets::icon_assets!(
         ChevronLeft,
         ChevronRight,
         ChevronUp,
+        ChevronsDown,
+        ChevronsUp,
         CircleAlert,
         CircleCheck,
         Copy,
         Cpu,
         Delete,
+        Download,
         EthernetPort,
         FileText,
         FolderOpen,
@@ -50,6 +53,8 @@ gpui_kit::assets::icon_assets!(
         Languages,
         Layers,
         LayoutDashboard,
+        Link,
+        AppWindow,
         Minimize2,
         Monitor,
         Moon,
@@ -62,6 +67,7 @@ gpui_kit::assets::icon_assets!(
         Plus,
         Power,
         Radio,
+        RefreshCcw,
         RefreshCw,
         Rocket,
         Search,
@@ -199,6 +205,8 @@ mod tests {
             IconName::Zap,
             IconName::Trash,
             IconName::RefreshCw,
+            IconName::RefreshCcw,
+            IconName::Download,
         ] {
             let bytes = ProductAssets
                 .load(&icon.path())
@@ -217,5 +225,66 @@ mod tests {
                 icon.path()
             );
         }
+    }
+
+    /// Every icon the sources name must resolve through `ProductAssets`, or
+    /// its button renders an empty square (the batch "move to top/bottom"
+    /// buttons shipped that way before ChevronsUp/Down joined the list).
+    #[test]
+    fn every_icon_named_in_sources_is_bundled() {
+        fn kebab(name: &str) -> String {
+            let mut out = String::new();
+            let mut prev: Option<char> = None;
+            for c in name.chars() {
+                if let Some(p) = prev {
+                    let boundary = (c.is_ascii_uppercase()
+                        && (p.is_ascii_lowercase() || p.is_ascii_digit()))
+                        || (c.is_ascii_digit() && p.is_ascii_alphabetic());
+                    if boundary {
+                        out.push('-');
+                    }
+                }
+                out.push(c.to_ascii_lowercase());
+                prev = Some(c);
+            }
+            format!("icons/{out}.svg")
+        }
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut missing = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for marker in ["AssetIcon::", "IconName::"] {
+                for (at, _) in text.match_indices(marker) {
+                    let name: String = text[at + marker.len()..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric())
+                        .collect();
+                    if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                        continue;
+                    }
+                    let path = kebab(&name);
+                    if ProductAssets.load(&path).unwrap().is_none() {
+                        missing.push(format!("{name} ({path}) in {}", file.display()));
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "icons not bundled: {missing:#?}");
     }
 }

@@ -52,7 +52,6 @@ crate::i18n::catalog! {
     auto_start_summary;
     matrix_title(os);
     matrix_subtitle;
-    matrix_axis_badge;
     matrix_badge_no_admin;
     matrix_badge_admin;
     matrix_badge_reserved;
@@ -88,6 +87,8 @@ crate::i18n::catalog! {
     ready_driver;
     ready_policy;
     ready_unsupported;
+    // Runtime status pill for the selected engine: green when running, gray otherwise.
+    engine_not_running;
     sys_proxy_title;
     sys_proxy_summary;
     sys_proxy_enabled;
@@ -97,10 +98,11 @@ crate::i18n::catalog! {
     engine_title;
     no_port_note;
     recommended_badge;
-    no_port_badge;
     port_badge;
     os_other;
     tun_use;
+    tun_linux_use;
+    tun_macos_use;
     divert_use;
     firewall_use;
     callout_use;
@@ -131,6 +133,8 @@ crate::i18n::catalog! {
     drivers_download_fail(reason);
     elevate_auto_activated(target);
     elevate_err_no_token;
+    #[cfg(windows)]
     elevate_err_exited;
+    #[cfg(windows)]
     elevate_err_timeout;
 }

@@ -53,5 +53,7 @@
   "discard_title": "放弃未保存的配置修改？",
   "discard_warning": "关闭后将丢失 TOML 编辑器中尚未保存或应用的内容。",
   "delete_title": "删除此配置档案？",
-  "confirm_delete_named": "确认删除配置档案「{name}」？删除后无法恢复。"
+  "confirm_delete_named": "确认删除配置档案「{name}」？删除后无法恢复。",
+  "file_dialog_unavailable": "无法打开系统文件对话框，草稿已保留。可使用复制或粘贴操作。",
+  "file_dialog_stale": "选择文件期间编辑内容已变更，已保留当前草稿。请重新选择要导入的文件。"
 }

@@ -16,6 +16,8 @@ pub(crate) fn ctx(action: RuleAction) -> Arc<EngineContext> {
         mixed_listen_addr: "127.0.0.1:0".to_owned(),
         tun_name: String::new(),
         tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
     })
 }
 
@@ -134,4 +136,47 @@ fn slots_respect_the_limit_and_free_on_drop() {
     assert!(slots.try_take(2).is_none());
     drop(a);
     assert!(slots.try_take(2).is_some());
+}
+
+#[tokio::test]
+async fn a_udp_rule_reload_cannot_reuse_the_old_direct_session() {
+    use super::udp::{ReturnPath, ReturnSink, UdpHub};
+    struct Discard;
+    impl ReturnSink for Discard {
+        fn send(&mut self, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl ReturnPath for Discard {
+        fn open(&self, _: &Intercepted) -> std::io::Result<Box<dyn ReturnSink>> {
+            Ok(Box::new(Discard))
+        }
+    }
+    let app = ctx(RuleAction::Direct);
+    let mut hub = UdpHub::new(relay(), Arc::new(Discard));
+    let listener = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let rt = tokio::runtime::Handle::current();
+    let flow = Intercepted {
+        src: "127.0.0.1:59101".parse().unwrap(),
+        dst: listener.local_addr().unwrap(),
+        owner: Some(RunningProcessInfo {
+            pid: 42,
+            name: "fixture".into(),
+            path: String::new(),
+            is_proxy_core: false,
+        }),
+        local: None,
+    };
+    hub.dispatch(&app, flow.clone(), vec![42], &rt);
+    let mut bytes = [0; 8];
+    let n = tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&bytes[..n], &[42]);
+    app.rules
+        .hot_reload(Vec::new(), Vec::new(), RuleAction::Block);
+    hub.dispatch(&app, flow, vec![52], &rt);
+    assert_eq!(app.telemetry.snapshot(10).blocked_connections, 1);
+    assert!(hub.len() == 0);
 }

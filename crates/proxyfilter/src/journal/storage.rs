@@ -154,12 +154,7 @@ impl<'a> Archive<'a> {
     }
 
     pub(super) fn append(mut self, stamp: Stamp, days: u16, code: &str) -> io::Result<()> {
-        let line = format!(
-            "{} {} {} {code}\n",
-            stamp.utc(),
-            env!("CARGO_PKG_VERSION"),
-            BUILD
-        );
+        let line = format!("{} {} {} {code}\n", stamp.utc(), crate::VERSION, BUILD);
         let extra = line.len() as u64;
         let current =
             self.files.last().copied().filter(|(key, size)| {

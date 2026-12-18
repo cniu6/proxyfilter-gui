@@ -5,10 +5,10 @@
 
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, ConnectionRecord, DnsAndLeakConfig, EngineMode, RoutingRule,
-    RuleAction, RuleEngine, TelemetryStore, TransportProtocol,
+    AdvancedProtectionConfig, ConnectionRecord, DnsAndLeakConfig, EngineMode, NicMissingPolicy,
+    RoutingRule, RuleAction, RuleEngine, TelemetryStore, TransportProtocol,
 };
-use proxyfilter_engine::{create_engine, EngineContext, EngineStatus, LoopGuard};
+use proxyfilter_engine::{EngineContext, EngineRegistry, EngineStatus, LoopGuard};
 use std::net::SocketAddr;
 use std::process::Command;
 use std::sync::Arc;
@@ -40,14 +40,11 @@ fn block_python() -> RoutingRule {
         cidrs: vec![],
         ports: vec![],
         protocol: TransportProtocol::Any,
-        preferred_engine: None,
         action: RuleAction::Block,
-        anti_cheat_safe: false,
         via_nic: None,
+        nic_missing_policy: NicMissingPolicy::Block,
         udp_action: None,
         match_any_host: false,
-        notes: String::new(),
-        tags: vec![],
         hit_count: 0,
     }
 }
@@ -62,6 +59,8 @@ fn context(default: RuleAction) -> Arc<EngineContext> {
         mixed_listen_addr: "127.0.0.1:0".into(),
         tun_name: String::new(),
         tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
     })
 }
 
@@ -119,7 +118,9 @@ fn exercise(mode: EngineMode, installed: fn() -> bool) {
     let allowed = allowed_interpreter();
     let blocked = which(BLOCKED);
     let ctx = context(RuleAction::Direct);
-    let engine = create_engine(mode);
+    let engine = EngineRegistry::with_defaults()
+        .try_create(mode)
+        .expect("engine registered");
     engine.start(ctx.clone()).expect("engine start");
     assert_eq!(engine.status(), EngineStatus::Running);
     assert!(installed());

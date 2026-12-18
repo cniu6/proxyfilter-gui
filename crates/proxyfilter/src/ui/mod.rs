@@ -3,6 +3,7 @@ mod accent;
 pub(crate) mod app_icons;
 pub(crate) mod appearance;
 pub(crate) mod assets;
+mod chain_draft;
 mod components;
 mod controls;
 mod fields;
@@ -14,11 +15,16 @@ pub(crate) mod prefs;
 mod profiles_cache;
 mod rule_draft;
 mod shell;
+#[cfg(target_os = "linux")]
+pub(crate) use shell::frame::claim_x11_frame;
+#[cfg(target_os = "linux")]
+pub(crate) use shell::frame::requested_decorations as frame_decorations;
 mod snapshot;
 pub(crate) mod startup_error;
 mod theme_tokens;
 mod tokens;
 mod typography;
+mod updates;
 mod views;
 mod welcome;
 mod widgets;
@@ -28,6 +34,7 @@ use crate::{
     i18n::{common, connections as conn_tr, settings as settings_tr},
     problem::Problem,
 };
+use chain_draft::ChainDraft;
 use fields::Field;
 use gate::{Frame, Gate};
 use gpui_kit::component::{input::InputEvent, theme::ActiveTheme};
@@ -67,6 +74,14 @@ pub(super) enum SettingsTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolTab {
+    Sockets,
+    Wifi,
+    Ip,
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProtoFilter {
     All,
     Tcp,
@@ -88,6 +103,7 @@ enum RuleFilter {
 enum ProxyKindFilter {
     All,
     Groups,
+    Chains,
     Nodes,
 }
 
@@ -95,14 +111,15 @@ enum ProxyKindFilter {
 enum Confirm {
     DeleteNode(String),
     DeleteGroup(String),
+    DeleteChain(String),
     DeleteRule(String),
     DeleteProfile(String),
     DiscardRule,
     DiscardNode,
     DiscardGroup,
+    DiscardChain,
     DiscardProfile,
     ClearLogs,
-    Stop,
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
 }
@@ -154,12 +171,22 @@ pub struct ProxyFilterApp {
     sparkline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     page_scrolls: shell::PageScrolls,
     compact: bool,
+    nav_icon_only: bool,
     wide: bool,
     snapshot: TelemetrySnapshot,
     interfaces: Option<Vec<NetworkInterfaceInfo>>,
     descriptors: Vec<EngineDescriptor>,
     host_env: HostEnvironment,
     proto_filter: ProtoFilter,
+    tool_tab: ToolTab,
+    port_lookup: views::port_lookup::State,
+    ip_info: views::ip_info::State,
+    wifi: views::wifi::State,
+    ports: views::ports::State,
+    node_batch: views::proxies::BatchState,
+    rule_batch: views::rules::BatchState,
+    conn_batch: views::connections::BatchState,
+    system_port_pending: bool,
     conn_selected: Option<u64>,
     conn_logs: bool,
     conn_scroll: UniformListScrollHandle,
@@ -183,6 +210,7 @@ pub struct ProxyFilterApp {
     rule: Option<RuleDraft>,
     node: Option<NodeDraft>,
     group: Option<GroupDraft>,
+    chain: Option<ChainDraft>,
     tester: TestFlow,
     listener: Field,
     listener_failure: Option<Problem>,
@@ -200,9 +228,8 @@ pub struct ProxyFilterApp {
     animations: bool,
     close_to_tray: bool,
     always_on_top: bool,
-    /// Titlebar press armed for a window move (Linux client decorations and
-    /// macOS, where the app owns titlebar dragging).
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// Top-row press armed for a window move (macOS and the Linux client
+    /// frame, where the app owns title dragging).
     title_drag: bool,
     ui_scale: u16,
     /// Last normal window frame, written back to `ui_prefs.toml` at most once
@@ -212,7 +239,12 @@ pub struct ProxyFilterApp {
     ripple_epoch: u64,
     ripple: Option<Ripple>,
     onboarded: bool,
+    overlay_focus: FocusHandle,
+    overlay_return: Option<FocusHandle>,
+    overlay_open: bool,
     trim_memory: bool,
+    /// Linux: the window manager draws the frame instead of the app.
+    system_frame: bool,
     /// Last read of the sign-in entry and Windows service; refreshed when Settings opens.
     autostart: bool,
     service_state: crate::service::ServiceState,
@@ -227,6 +259,8 @@ pub struct ProxyFilterApp {
     pending_crash_scan: bool,
     settings_tab: SettingsTab,
     about_notice: Option<views::settings::AboutNotice>,
+    updates: updates::Updates,
+    update_proxy: Field,
     mem_log_search: Field,
     _mem_log_search_sub: Subscription,
     mem_log_category: Option<MemLogCategory>,
@@ -234,8 +268,58 @@ pub struct ProxyFilterApp {
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
     _activation_observer: Option<Subscription>,
-    #[cfg(target_os = "linux")]
-    _bounds_observer: Option<Subscription>,
+}
+
+/// Keeps the application content alive while its Wayland window is hidden in
+/// the tray. Wayland has no portable unminimize request, so the window is
+/// destroyed and the same content entity is mounted in a fresh window instead.
+#[derive(Default)]
+pub(crate) struct MainWindowState {
+    pub(crate) entity: Option<Entity<ProxyFilterApp>>,
+    pub(crate) hidden_window: bool,
+}
+
+impl Global for MainWindowState {}
+
+/// Reopen the tray-hidden window around the preserved application entity.
+/// This keeps unsaved drafts and scroll state while avoiding xdg-shell's
+/// one-way minimize request.
+pub(crate) fn reopen_main_window(
+    entity: Entity<ProxyFilterApp>,
+    activation_token: Option<String>,
+    cx: &mut App,
+) {
+    let prefs = entity.update(cx, |app, cx| {
+        cx.default_global::<MainWindowState>().hidden_window = false;
+        app.current_prefs()
+    });
+    let options = crate::main_window_options(&prefs, cx);
+    let title = "ProxyFilterGUI";
+    let content = entity.clone();
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        let dark = appearance::apply(prefs.theme, Some(window), cx);
+        appearance::apply_backdrop(window, prefs.backdrop, cx);
+        appearance::frame(window, dark);
+        appearance::apply_window_icon(window);
+        appearance::always_on_top(window, prefs.always_on_top);
+        appearance::apply_scale(prefs.ui_scale, window, cx);
+        window.set_window_title(title);
+        #[cfg(target_os = "linux")]
+        claim_x11_frame(window, prefs.system_frame);
+        content.update(cx, |app, cx| {
+            app.attach_window(window, cx);
+            app.hidden_in_tray = false;
+            crate::system::activate_window(window, activation_token.as_deref());
+            if app.busy().is_none() {
+                app.snapshot = app.core.telemetry.snapshot(64);
+            }
+            cx.notify();
+        });
+        entity.clone()
+    });
+    if opened.is_err() {
+        cx.default_global::<MainWindowState>().hidden_window = true;
+    }
 }
 
 impl ProxyFilterApp {
@@ -256,52 +340,7 @@ impl ProxyFilterApp {
         } else {
             None
         };
-        let appearance_observer = {
-            let weak = cx.entity().downgrade();
-            Some(window.observe_window_appearance(move |window, cx| {
-                let _ = weak.update(cx, |app, cx| {
-                    // The menu bar inverts with the system appearance: rebuild
-                    // the tray glyph so its tile tone keeps contrast even when
-                    // the app theme is forced instead of following the system.
-                    if let Some(tray) = &app.tray {
-                        tray.repaint();
-                    }
-                    if app.theme != prefs::ThemeChoice::System {
-                        return;
-                    }
-                    app.ripple_epoch = app.ripple_epoch.wrapping_add(1);
-                    app.end_ripple(window);
-                    let dark = appearance::follow_system(window, cx);
-                    appearance::frame(window, dark);
-                    cx.notify();
-                });
-            }))
-        };
         let addr = core.config.read().mixed_listen_addr.clone();
-        // Reclaim working-set memory shortly after losing focus, and wake stats
-        // immediately when returning from background or minimization.
-        #[cfg(target_os = "linux")]
-        let bounds_observer = Some(cx.observe_window_bounds(window, |_, window, _| {
-            crate::system::clip_uncomposited_client_shadow(window);
-        }));
-        let activation_observer = Some(cx.observe_window_activation(window, |app, window, cx| {
-            if window.is_window_active() {
-                app.hidden_in_tray = false;
-                if app.busy().is_none() {
-                    app.snapshot = app.core.telemetry.snapshot(64);
-                }
-                cx.notify();
-            } else {
-                app.schedule_trim(Duration::from_secs(4), cx);
-            }
-        }));
-        let app_entity = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            let Some(entity) = app_entity.upgrade() else {
-                return true;
-            };
-            entity.update(cx, |app, cx| app.close_window_or_tray(window, cx))
-        });
         // Startup touches many one-off pages; settle, then release them.
         let first_trim = ui_prefs.trim_memory;
         if first_trim {
@@ -315,32 +354,6 @@ impl ProxyFilterApp {
             })
             .detach();
         }
-        cx.spawn_in(window, async move |weak, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            if weak
-                .update_in(cx, |app, window, cx| {
-                    // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
-                    if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
-                        return;
-                    }
-                    // The snapshot itself takes a mutex. Core sampling continues independently.
-                    if app.busy().is_none() {
-                        app.snapshot = app.core.telemetry.snapshot(64);
-                        app.profiles_cache.poll(&app.core, cx);
-                    }
-                    if app.pending_crash_scan {
-                        app.pending_crash_scan = false;
-                        app.refresh_crash_logs(cx);
-                    }
-                    app.sync_tray_status();
-                    cx.notify();
-                })
-                .is_err()
-            {
-                break;
-            }
-        })
-        .detach();
         sync_animations(ui_prefs.animations);
         let mem_log_search = Field::new("", settings_tr::live_logs_search_placeholder, window, cx);
         let mem_log_search_entity = mem_log_search.entity();
@@ -352,11 +365,13 @@ impl ProxyFilterApp {
             });
         let conn_search = Field::new("", conn_tr::search_placeholder, window, cx);
         let conn_search_entity = conn_search.entity();
-        let _conn_search_sub = cx.subscribe(&conn_search_entity, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let _conn_search_sub =
+            cx.subscribe(&conn_search_entity, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.retain_connections(cx);
+                    cx.notify();
+                }
+            });
         let profile_order = views::profiles::model::load_order(&core.data_dir);
         let host_env = probe_host(Some(&core.data_dir));
         let mut app = Self {
@@ -373,9 +388,19 @@ impl ProxyFilterApp {
             sparkline_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
+            nav_icon_only: false,
             wide: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
+            tool_tab: ToolTab::Sockets,
+            port_lookup: views::port_lookup::State::new(window, cx),
+            wifi: views::wifi::State::new(window, cx),
+            ip_info: views::ip_info::State::new(window, cx),
+            ports: Default::default(),
+            node_batch: Default::default(),
+            rule_batch: Default::default(),
+            conn_batch: Default::default(),
+            system_port_pending: false,
             conn_selected: None,
             conn_logs: false,
             conn_scroll: UniformListScrollHandle::new(),
@@ -399,6 +424,7 @@ impl ProxyFilterApp {
             rule: None,
             node: None,
             group: None,
+            chain: None,
             tester: TestFlow::new(window, cx),
             listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
@@ -416,7 +442,6 @@ impl ProxyFilterApp {
             animations: ui_prefs.animations,
             close_to_tray: ui_prefs.close_to_tray,
             always_on_top: ui_prefs.always_on_top,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
             title_drag: false,
             ui_scale: ui_prefs.ui_scale,
             window_geometry: ui_prefs.window_geometry,
@@ -424,7 +449,11 @@ impl ProxyFilterApp {
             ripple_epoch: 0,
             ripple: None,
             onboarded: ui_prefs.onboarded,
+            overlay_focus: cx.focus_handle().tab_stop(false),
+            overlay_return: None,
+            overlay_open: false,
             trim_memory: ui_prefs.trim_memory,
+            system_frame: ui_prefs.system_frame,
             autostart: crate::system::autostart_enabled(),
             service_state: crate::service::query_status(),
             service_pending: false,
@@ -438,16 +467,17 @@ impl ProxyFilterApp {
             pending_crash_scan: false,
             settings_tab: SettingsTab::default(),
             about_notice: None,
+            updates: updates::Updates::default(),
+            update_proxy: Field::new("", crate::i18n::update::proxy_placeholder, window, cx),
             mem_log_search,
             _mem_log_search_sub,
             mem_log_category: None,
             last_tray_status: None,
             tray: None,
-            _appearance_observer: appearance_observer,
-            _activation_observer: activation_observer,
-            #[cfg(target_os = "linux")]
-            _bounds_observer: bounds_observer,
+            _appearance_observer: None,
+            _activation_observer: None,
         };
+        app.attach_window(window, cx);
         app.spawn_tray(window, cx);
         app.sync_tray_status();
         app.refresh_crash_logs(cx);
@@ -504,6 +534,7 @@ impl ProxyFilterApp {
             trim_memory: self.trim_memory,
             custom_locale: self.custom_locale.clone().unwrap_or_default(),
             window_geometry: self.window_geometry,
+            system_frame: self.system_frame,
         }
     }
 
@@ -556,6 +587,13 @@ impl ProxyFilterApp {
 
     fn navigate(&mut self, next: NavTab) {
         if self.active_tab != next {
+            match self.active_tab {
+                NavTab::Ports => self.ports.leave(),
+                NavTab::Proxies => self.node_batch.clear(),
+                NavTab::Rules => self.rule_batch.clear(),
+                NavTab::Connections => self.conn_batch.clear(),
+                _ => {}
+            }
             self.gate.navigate();
             self.page_direction = if (next as usize) > (self.active_tab as usize) {
                 1.0
@@ -621,11 +659,19 @@ impl ProxyFilterApp {
         if let Some(group) = &self.group {
             group.refresh_language(window, cx);
         }
+        if let Some(chain) = &self.chain {
+            chain.refresh_language(window, cx);
+        }
         self.tester.refresh_language(window, cx);
         if let Some(modal) = &self.proc_modal {
             modal.refresh_language(window, cx);
         }
         self.listener.refresh(window, cx);
+        self.ports.refresh(window, cx);
+        self.wifi.refresh(window, cx);
+        self.ip_info.refresh(window, cx);
+        self.port_lookup.refresh(window, cx);
+        self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);
         self.conn_search.refresh(window, cx);
@@ -869,19 +915,6 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    fn report(&mut self, result: anyhow::Result<()>, success: &str) -> bool {
-        match result {
-            Ok(()) => {
-                self.success(success.to_owned());
-                true
-            }
-            Err(err) => {
-                self.problem(&err);
-                false
-            }
-        }
-    }
-
     // Release the read guard before queuing the runtime's background transaction.
     fn change_config(
         &mut self,
@@ -1093,7 +1126,7 @@ impl ProxyFilterApp {
                 let ok = delivery.result.is_ok();
                 on_done(app, ok, window, cx);
                 match delivery.result {
-                    Ok(()) if delivery.same_visit => app.success(success),
+                    Ok(()) if delivery.same_visit && !success.is_empty() => app.success(success),
                     Err(error) if delivery.same_visit => app.problem(&error),
                     Err(error) => {
                         let problem = Problem::from_error(&error);

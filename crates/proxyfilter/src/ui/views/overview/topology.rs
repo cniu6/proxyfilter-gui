@@ -111,6 +111,12 @@ fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
             .find(|g| g.id == id)
             .map(|g| g.name.clone())
             .or_else(|| {
+                cfg.proxy_chains
+                    .iter()
+                    .find(|c| c.id == id)
+                    .map(|c| c.name.clone())
+            })
+            .or_else(|| {
                 cfg.proxies
                     .iter()
                     .find(|n| n.id == id)

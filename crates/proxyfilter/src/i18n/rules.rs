@@ -65,4 +65,16 @@ crate::i18n::catalog! {
     proc_filter_active;
     proc_summary(time, total, selected);
     proc_remove_chip;
+    batch_select_all;
+    batch_clear_selected;
+    batch_selected(count);
+    batch_enable;
+    batch_disable;
+    batch_delete;
+    batch_delete_confirm(count);
+    batch_delete_title;
+    batch_top;
+    batch_bottom;
+    batch_move_hint;
+    batch_default_immutable;
 }

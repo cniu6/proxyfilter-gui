@@ -21,12 +21,18 @@ out="${PF_OUT:-$root/target/macos}"
 app_id="${PF_APP_ID:-com.proxyfilter.gui}"
 ext_id="$app_id.proxy"
 team="${PF_TEAM_ID:-NOTEAM0000}"
-version="${PF_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n1)}"
-build="${PF_BUILD:-1}"
+source "$root/installer/unix/version.sh"
+if [ -n "${PF_VERSION:-}" ]; then proxyfilter_versions "$root/Cargo.toml" "$PF_VERSION"; else proxyfilter_versions "$root/Cargo.toml"; fi
+version=$PF_DISPLAY_VERSION
+build=${PF_BUILD:-$PF_NUMERIC_VERSION}
+[[ "$build" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { printf 'Invalid PF_BUILD\n' >&2; exit 64; }
+[[ "$app_id" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ && "$team" =~ ^[A-Z0-9]{10}$ ]] || { printf 'Invalid app or team identifier\n' >&2; exit 64; }
+check_only=0
 sign=0
 notarize=0
 for arg in "$@"; do
     case "$arg" in
+        --check) check_only=1 ;;
         --sign) sign=1 ;;
         --notarize) notarize=1 ;;
         *) echo "unknown option $arg" >&2; exit 64 ;;
@@ -42,31 +48,69 @@ fill() { # template -> destination with the identifiers filled in
         -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" "$1" > "$2"
 }
 
+swift_compile() { # arch module mode [sources...]
+    local arch="$1" module="$2" mode="$3"
+    shift 3
+    local args=(-swift-version 5 -sdk "$(xcrun --sdk macosx --show-sdk-path)"
+                -module-name "$module" -target "$arch-apple-macos11.0"
+                -framework NetworkExtension -framework SystemExtensions -framework Security)
+    # --check and the real build share these flags; only the mode differs.
+    if [ "$mode" = typecheck ]; then
+        xcrun swiftc -typecheck "${args[@]}" "$@"
+    else
+        xcrun swiftc -O "${args[@]}" -o "$out/build/$module-$arch" "$@"
+    fi
+}
+
 swift_build() { # name output sources...
     local name="$1" exe="$2"
     shift 2
     local parts=()
     for arch in arm64 x86_64; do
-        xcrun swiftc -O -module-name "$name" -target "$arch-apple-macos11.0" \
-            -framework NetworkExtension -framework SystemExtensions -framework Security \
-            -o "$out/build/$name-$arch" "$@"
+        swift_compile "$arch" "$name" O "$@"
         parts+=("$out/build/$name-$arch")
     done
     lipo -create -output "$exe" "${parts[@]}"
 }
 
+if [ "$check_only" = 1 ]; then
+    [[ $sign = 0 && $notarize = 0 ]] || { printf 'Cannot sign in check mode\n' >&2; exit 64; }
+    for arch in arm64 x86_64; do
+        swift_compile "$arch" ProxyFilterApp typecheck "$here"/App/*.swift
+        swift_compile "$arch" ProxyFilterProxy typecheck "$here"/Extension/*.swift
+    done
+    # Test the native encoder and parser without loading or installing the provider.
+    out=$(mktemp -d "${TMPDIR:-/tmp}/proxyfilter-swift.XXXXXX")
+    trap 'rm -rf -- "$out"' EXIT
+    mkdir "$out/build"
+    arch=$(uname -m)
+    swift_compile "$arch" WireTests O "$here/Extension/Wire.swift" "$here/Tests/main.swift"
+    "$out/build/WireTests-$arch"
+    exit 0
+fi
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+target_dir=${CARGO_TARGET_DIR:-$root/target}
 echo "==> building the Rust GUI (universal)"
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
-    cargo build --release --manifest-path "$root/Cargo.toml" -p proxyfilter --target "$target"
+    cargo build --locked --release --manifest-path "$root/Cargo.toml" --target-dir "$target_dir" -p proxyfilter --bin proxyfilter --target "$target"
 done
 
+mkdir -p "$out"
+out=$(cd "$out" && pwd -P)
+case "$out" in /|"$root"|"${HOME:-}") printf 'Unsafe output directory\n' >&2; exit 64 ;; esac
 app="$out/ProxyFilter.app"
-rm -rf "$app" "$out/build"
+if [[ -e "$app" || -L "$app" ]]; then
+    printf 'Output exists. Choose a new PF_OUT directory to keep the previous app.\n' >&2
+    exit 64
+fi
 mkdir -p "$out/build" "$app/Contents/MacOS" "$app/Contents/Library/SystemExtensions"
 lipo -create -output "$app/Contents/MacOS/proxyfilter" \
-    "$root/target/aarch64-apple-darwin/release/proxyfilter" \
-    "$root/target/x86_64-apple-darwin/release/proxyfilter"
+    "$target_dir/aarch64-apple-darwin/release/proxyfilter" \
+    "$target_dir/x86_64-apple-darwin/release/proxyfilter"
 
+cp "$root/agent-readme.md" "$root/LICENSE" "$app/Contents/MacOS/"
+source "$root/installer/unix/macos/icon.sh"
+proxyfilter_icon "$root" "$out/build" "$app"
 echo "==> building the launcher and the system extension"
 swift_build ProxyFilterApp "$app/Contents/MacOS/ProxyFilterApp" "$here"/App/*.swift
 fill "$here/App/Info.plist" "$app/Contents/Info.plist"
@@ -76,6 +120,7 @@ mkdir -p "$sysx/Contents/MacOS"
 swift_build ProxyFilterProxy "$sysx/Contents/MacOS/$ext_id" "$here"/Extension/*.swift
 fill "$here/Extension/Info.plist" "$sysx/Contents/Info.plist"
 
+plutil -lint "$app/Contents/Info.plist" "$sysx/Contents/Info.plist"
 if [[ $sign == 0 ]]; then
     echo "==> unsigned bundle at $app (macOS will refuse to load the extension until it is signed)"
     exit 0

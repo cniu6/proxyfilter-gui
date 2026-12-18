@@ -205,7 +205,13 @@ impl RuleDraft {
         if self.is_default {
             let spec = self.action.spec(cx);
             let action = spec.to_action(&NicSel::Any, Slot::Action)?;
-            action_at(&action, &cfg.proxies, &cfg.proxy_groups, Slot::Action)?;
+            action_at(
+                &action,
+                &cfg.proxies,
+                &cfg.proxy_groups,
+                &cfg.proxy_chains,
+                Slot::Action,
+            )?;
             cfg.default_action = action;
             cfg.default_rule_enabled = self.enabled;
             return Ok(None);
@@ -218,9 +224,21 @@ impl RuleDraft {
                 .unwrap_or_else(|| blank(fresh_id("rule"))),
             preserve,
         )?;
-        action_at(&rule.action, &cfg.proxies, &cfg.proxy_groups, Slot::Action)?;
+        action_at(
+            &rule.action,
+            &cfg.proxies,
+            &cfg.proxy_groups,
+            &cfg.proxy_chains,
+            Slot::Action,
+        )?;
         if let Some(udp) = &rule.udp_action {
-            action_at(udp, &cfg.proxies, &cfg.proxy_groups, Slot::UdpAction)?;
+            action_at(
+                udp,
+                &cfg.proxies,
+                &cfg.proxy_groups,
+                &cfg.proxy_chains,
+                Slot::UdpAction,
+            )?;
         }
         let id = rule.id.clone();
         // Existing rules preserve custom priority ordering without overwriting

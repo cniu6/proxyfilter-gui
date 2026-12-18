@@ -28,6 +28,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                 &cfg.default_action,
                 &cfg.proxies,
                 &cfg.proxy_groups,
+                &cfg.proxy_chains,
             );
             (k, l, cfg.default_rule_enabled)
         };

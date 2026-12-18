@@ -29,6 +29,8 @@ crate::i18n::catalog! {
     listener_placeholder;
     any_protocol;
     close;
+    drag_reorder;
+    remove;
 }
 
 /// Protocol abbreviations are identifiers. The wildcard is a choice, not a protocol.

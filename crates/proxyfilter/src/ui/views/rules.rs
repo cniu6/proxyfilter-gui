@@ -1,6 +1,10 @@
 //! Saved policy, local drafts and offline previews have distinct lifetimes.
 mod actions;
 mod bar;
+mod batch;
+mod batch_bar;
+#[cfg(test)]
+mod batch_tests;
 mod decision;
 mod detail;
 mod editor;
@@ -17,6 +21,7 @@ mod screen;
 mod templates;
 mod toolbar;
 
+pub(in crate::ui) use batch::BatchState;
 pub(in crate::ui) use preview::TestFlow;
 pub(in crate::ui) use rows::{classify_host, ActionKind, HostItem, HostKind};
 pub(in crate::ui) use screen::Screen;
@@ -168,6 +173,13 @@ impl ProxyFilterApp {
         if from_id == to_id || from_id.is_empty() || to_id.is_empty() {
             return;
         }
+        if self.rule_batch.is_selected(from_id) && self.rule_batch.len() > 1 {
+            let target = to_id.to_owned();
+            self.apply_selected_rules(window, cx, move |cfg, ids| {
+                batch::apply_move_to(cfg, ids, &target)
+            });
+            return;
+        }
         let source_id = from_id.to_owned();
         let target_id = to_id.to_owned();
         let reveal_id = source_id.clone();
@@ -192,6 +204,132 @@ impl ProxyFilterApp {
         );
         cx.notify();
     }
+    pub(in crate::ui) fn sync_rule_selection(&mut self, cx: &App) {
+        let revision = self.core.config_revision();
+        if self.rule_batch.revision != revision {
+            self.rule_batch.clear();
+            self.rule_batch.revision = revision;
+        } else if !self.rule_batch.is_empty() {
+            let rows = list::visible(self, cx);
+            self.rule_batch
+                .retain_visible(&batch_bar::visible_ids(&rows));
+        }
+    }
+
+    fn rule_revision(&mut self) -> u64 {
+        let revision = self.core.config_revision();
+        if self.rule_batch.revision != revision {
+            self.rule_batch.clear();
+            self.rule_batch.revision = revision;
+        }
+        revision
+    }
+
+    fn apply_selected_rules(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut proxyfilter_core::AppConfig, &[String]) -> usize,
+    ) {
+        if self.rule.is_some() || self.active_tab != NavTab::Rules {
+            return;
+        }
+        let revision = self.rule_revision();
+        let rows = list::visible(self, cx);
+        self.rule_batch
+            .retain_visible(&batch_bar::visible_ids(&rows));
+        let ids = self.rule_batch.selected_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let mut candidate = self.core.config.read().clone();
+        if edit(&mut candidate, &ids) == 0 {
+            return;
+        }
+        self.apply_async(
+            frame,
+            candidate,
+            tr::updated(),
+            window,
+            cx,
+            move |app, ok, _, cx| {
+                if ok && app.rule_batch.revision == revision {
+                    app.rule_batch.clear_selection();
+                    app.rule_batch.revision = app.core.config_revision();
+                    app.sync_rule_selection(cx);
+                }
+            },
+        );
+    }
+
+    fn batch_set_enabled(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_selected_rules(window, cx, |cfg, ids| {
+            batch::apply_enabled(cfg, ids, enabled)
+        });
+    }
+
+    fn batch_move(
+        &mut self,
+        how: proxyfilter_core::Move,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_selected_rules(window, cx, |cfg, ids| batch::apply_move(cfg, ids, how));
+    }
+
+    fn batch_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(confirmed) = self.rule_batch.take_delete() else {
+            return;
+        };
+        self.apply_selected_rules(window, cx, |cfg, ids| {
+            if ids == confirmed {
+                batch::apply_remove(cfg, ids)
+            } else {
+                0
+            }
+        });
+    }
+
+    /// Activate a focused rule row from the keyboard. Space selects it;
+    /// Ctrl+Arrow performs the same single-step move as the row grip, first
+    /// clearing filters so the move applies to the unfiltered order.
+    pub(in crate::ui) fn rule_row_key(
+        &mut self,
+        id: &str,
+        intent: batch::RowKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.rule.is_some() || self.active_tab != NavTab::Rules {
+            return;
+        }
+        match intent {
+            batch::RowKey::None => return,
+            batch::RowKey::Toggle => {
+                let revision = self.rule_revision();
+                let rows = list::visible(self, cx);
+                let ids = batch_bar::visible_ids(&rows);
+                if !ids.contains(&id) {
+                    return;
+                }
+                self.rule_batch.toggle(id, false, &ids, revision);
+                self.rule_screen.selected = self.rule_batch.is_selected(id).then(|| id.to_owned());
+            }
+            batch::RowKey::ClearFilterAndMove(how) => {
+                self.rule_filter = RuleFilter::All;
+                self.rule_screen.proto = TransportProtocol::Any;
+                self.rule_screen.search.set_text("", window, cx);
+                self.reveal_saved_rule(id);
+                self.reorder_rule(id, how, window, cx);
+            }
+        }
+        self.confirm = None;
+        cx.notify();
+    }
 }
 
 pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -213,7 +351,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .min_h_0()
         .gap_2p5()
         .child(bar::render(app, cx))
-        .child(toolbar::render(app, &all, cx));
+        .child(toolbar::render(app, &all, cx))
+        .children(batch_bar::render(app, &all, cx));
     if let Some(picker) =
         proc_modal::inline_panel(app, proc_modal::ProcModalTarget::QuickCreate, cx)
     {
@@ -232,15 +371,21 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     };
     view = view.child(table);
     if all.is_empty() {
-        let reset = Button::new("reset-rule-filters")
-            .icon(AssetIcon::RefreshCw)
-            .text_label(tr::empty_hero_clear_filter())
-            .on_click(cx.listener(|this, _, window, cx| {
+        let reset = crate::ui::widgets::control::refresh_button(
+            "reset-rule-filters-spin",
+            Button::new("reset-rule-filters")
+                .icon(AssetIcon::RefreshCw)
+                .text_label(tr::empty_hero_clear_filter()),
+            cx.listener(|this, _, window, cx| {
                 this.rule_filter = RuleFilter::All;
                 this.rule_screen.proto = TransportProtocol::Any;
                 this.rule_screen.search.set_text("", window, cx);
                 cx.notify();
-            }));
+            }),
+            AssetIcon::RefreshCw,
+            false,
+            cx,
+        );
         view = view.child(h_flex().justify_center().child(reset));
     }
     view = view.child(detail::render(app, &all, cx));

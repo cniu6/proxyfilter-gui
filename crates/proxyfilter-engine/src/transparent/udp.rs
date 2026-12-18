@@ -38,6 +38,7 @@ pub(crate) struct UdpHub {
     path: Arc<dyn ReturnPath>,
     sessions: HashMap<(SocketAddr, SocketAddr), mpsc::Sender<Vec<u8>>>,
     limit: usize,
+    policy: Option<(std::sync::Weak<EngineContext>, u64)>,
 }
 
 impl UdpHub {
@@ -47,6 +48,7 @@ impl UdpHub {
             path,
             sessions: HashMap::new(),
             limit: MAX_UDP_SESSIONS,
+            policy: None,
         }
     }
 
@@ -64,6 +66,15 @@ impl UdpHub {
         payload: Vec<u8>,
         rt: &tokio::runtime::Handle,
     ) {
+        // The same source/destination tuple may outlive a policy publication.
+        // Re-evaluate it after a new context or a probe-driven rules revision.
+        let version = ctx.rules.version();
+        if self.policy.as_ref().is_none_or(|(prior, old)| {
+            *old != version || !std::ptr::eq(prior.as_ptr(), Arc::as_ptr(ctx))
+        }) {
+            self.sessions.clear();
+            self.policy = Some((Arc::downgrade(ctx), version));
+        }
         let key = (flow.src, flow.dst);
         let payload = match self.sessions.get(&key) {
             Some(tx) => match tx.try_send(payload) {
@@ -91,8 +102,10 @@ impl UdpHub {
         let req = decision.target;
         let proxied = matches!(req.action, RuleAction::Proxy(_));
         if proxied {
-            let socks5_udp = req.node.as_ref().is_some_and(|n| {
-                n.protocol == ProxyProtocol::Socks5
+            let socks5_udp = req.node.as_ref().is_some_and(|route| {
+                let n = &route.exit;
+                !route.is_chain()
+                    && n.protocol == ProxyProtocol::Socks5
                     && n.supports_udp
                     && n.username.is_none()
                     && n.password.is_none()

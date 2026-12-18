@@ -163,6 +163,9 @@ fn tcp_lacks_udp_capability(app: &ProxyFilterApp, draft: &RuleDraft) -> bool {
             if let Some(node) = cfg.proxies.iter().find(|n| n.id == id) {
                 return !udp_node_ok(node);
             }
+            if cfg.proxy_chains.iter().any(|c| c.id == id) {
+                return true;
+            }
             if let Some(group) = cfg.proxy_groups.iter().find(|g| g.id == id) {
                 return !group.members.is_empty()
                     && !group.members.iter().any(|mid| {

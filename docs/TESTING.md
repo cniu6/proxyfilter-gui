@@ -2,6 +2,110 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 版本 0.01 本地验收
+
+2026-12-17，基于 `d0b5c1d` 的本地工作区。产品版本 **0.01**，三项 Cargo 工作区版本 **0.0.1**，Windows 数字资源 **0.0.1.0**。桌面和无窗口测试集有重叠，分别列出。所有测试使用合成数据、独立目录或回环通信。仅在 Cargo 构建目录编译，未调用分发打包、签名、上传或远程工作流。
+
+| 环境 | 测试和检查 |
+| --- | --- |
+| Windows 11 Pro 10.0.26300 x64，Rust / Cargo 1.99.0 MSVC | 默认桌面 714 项，无窗口 376 项，引擎全特性 192 项，内嵌驱动引擎库 160 项，均通过。工作区全目标 `cargo check --all-targets` 与默认、无窗口严格 Clippy 通过；引擎默认特性和全特性检查通过。没有加载驱动 |
+| Linux x64，WSL2 Kali，内核 6.18.58.1，Rust / Cargo 1.97.1 | 桌面 761 项，无窗口 420 项，引擎全特性 236 项通过。各套均另有 2 项需要特权的 `redirect_netns` 测试保持忽略。默认与无窗口严格 Clippy 和引擎默认、全特性检查通过 |
+| 交叉目标，Windows 上的 Rust 1.99.0 | `aarch64-apple-darwin`、`x86_64-apple-darwin`、`aarch64-unknown-linux-gnu`、`x86_64-unknown-linux-musl` 四个目标均通过 `cargo check` 及 `cargo clippy` 的 `--locked --offline --workspace --all-targets --no-default-features` 检查，Clippy 另加 `-- -D warnings`。没有链接这些目标的桌面程序 |
+| 版本及模板 | `cargo fmt --all -- --check`、`git diff --check`、`actionlint`、[元数据检查](../scripts/check-build-metadata.py)、Windows `-CheckOnly`、四个 Unix 目标 `--check`、[扩展离线检查](../scripts/check-macos-ne.sh)通过。核对原有分发目录 26 个文件，文件集合、SHA-256 和修改时间均未变化 |
+| 应用操作 | Windows UI Automation 核对九个入口及端口反查。Linux Xvfb 逐页点击，复核多选、取消、启停和窄窗。详见[本轮窗口记录](R12_WINDOW_ACCEPTANCE.md#版本-001-实窗) |
+
+### 两个平台的优化构建
+
+Windows 调用 `cargo build --locked --offline --release -p proxyfilter --bin proxyfilter`，未嵌入驱动。Windows 数值资源为 `0.0.1.0`，产品和文件版本字符串均为 `0.01`。实测四语帮助、`-V`、`--version` 与未知参数 `PF1105`，16 次调用均未改写独立目录里的语言偏好。
+
+Linux 采用 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8`，宿主机通过临时链接名和 pkg-config 文件复用图形运行库。原先在 Kali 上链接的桌面二进制依赖 glibc 2.43，使用 Debian 12 的加载器可复现缺少 `GLIBC_2.39` / `GLIBC_2.43`。用已校验的 Debian 12 同架构开发文件和运行库组成独立的 `PF_LINUX_SYSROOT`，设置 `PF_MAX_GLIBC=2.35`，执行 `bash scripts/check-unix-desktop.sh --release`。最终 ELF 要求为 2.35，调低上限到 2.34 时会拒绝。宿主和 Debian 12 glibc 2.36 加载器均能运行同一程序。仅切换了运行库，未在 Debian 12 图形会话中运行。
+
+| 本地可执行程序 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 18,240,512 | `74beff0b6ef01108c0a2b10110d642fd766de438dfeac16ef434b237aabfe200` |
+| Linux x64 | 37,714,280 | `c199e54db29d1307406a863a7c9e81340635a2cad91a51ca3755dd299cb9582b` |
+
+两端的[双栈回环自检](../scripts/check-proxy-ports.py)核对 IPv4 入口按规则返回 403，IPv6 入口 CONNECT 返回 200 且双向各传输 1024 字节，SOCKS5 IPv6 UDP 双向各 32 字节，重复占用独立端口返回 `PF3089`。均未改写测试配置。`desktop-file-validate` 检出双主分类可能导致重复菜单入口，现保留 `Network` 一项并已复测。
+
+**只读构建输入复测** 对 Linux、macOS 的 x64 / ARM64 分别提供合成的可执行文件、目标文件与动态库头。仅可执行文件头通过类型检查。用 `llvm-lipo-21` 复现 `-verify_arch` 参数顺序错误，将输入文件放到 `-verify_arch` 前面，两个 Mach-O 架构均通过。检查没有运行这些合成文件，也没有调用安装包生成器。
+
+### 本轮问题与复测方式
+
+- **规则与状态**。规则工具栏改用后台命令，切换系统级引擎和停止操作复用确认。总览与连接页能识别独立端口。Linux 与 macOS 提示具体缺少的系统组件。用规则页启动 Mixed，确认停止前后分别通过真实套接字复核。
+- **系统代理**。内存模拟覆盖多次换端口、部分失败、恢复重试、第三方接管、macOS 服务重排和无效输出、GNOME 只读后端及空列表、KDE 键缺失和恢复。使用 `cargo test --locked -p proxyfilter-engine --lib system_proxy` 复验。
+- **无线网络与归属**。测试 Linux 同名配置、带空格 SSID、扫描缓存和输出超限，覆盖 CoreWLAN 数据长度与错误映射。修复跨地址族归属误判，macOS 多个进程并列匹配时返回未知。
+- **Linux 网络配置**。8 项 nftables 纯模拟测试覆盖占用拒绝、IPv4 单栈、逐步失败、逆序撤销及清理失败。Unix 平台命令另测双向大管道、超时与输出限制。Linux TUN 和 macOS utun 都会拒绝短写。
+- **macOS 扩展**。修正权限键、控制命令时限、后台探测和断开恢复。Rust 回环桥实测 TCP、UDP、拒绝错误令牌、策略热更新和越界报文。Swift 同一组协议样本由 Mac 上的 `--check` 运行。本地只能检查元数据、常量和 Rust 路径。
+
+**未覆盖** 当前没有 Apple SDK，未在 Mac 编译或运行 GPUI、Swift 测试、签名公证、扩展加载、CoreWLAN、utun 及 pf。Linux ARM64、原生 Wayland、真实系统代理写入、Wi-Fi 切换、外部节点、管理员驱动接管及真实多物理网卡未验收。没有执行安装、卸载和真实更新，也未运行远程 Actions。下文旧编号和制品校验值是历史记录。
+
+## 独立端口、网络工具和 IPv6（2026-12-17）
+
+基于 `097007d`，功能提交 `55a3534`。各测试集有重叠，分别统计。
+
+| 环境 | 本地验证结果 |
+| --- | --- |
+| Windows 11 Pro 10.0.26300 x64，Rust / Cargo 1.99.0 MSVC | 工作区默认桌面 691 项、无窗口 361 项通过。`cargo fmt --all -- --check`、`cargo check --locked --workspace --all-targets`、两种工作区严格 Clippy、`actionlint` 与 Git 空白检查通过 |
+| Windows 引擎 | 无默认特性和全目标全特性检查通过。引擎全特性 180 项、校验后内嵌驱动的引擎库 148 项通过。内嵌模式工作区严格 Clippy 通过。测试未加载驱动 |
+| Linux x64，WSL2 6.18.58.1，Kali rolling，Rust / Cargo 1.97.1 | 桌面 710 项、无窗口 376 项通过，各保留 2 项需要特权的网络测试为忽略。引擎全目标全特性检查通过。沿用下节的临时运行库链接和 pkg-config 元数据。非 Windows 平台已有代码仍有未使用项警告，未做 Linux 严格 Clippy 验收 |
+| macOS x64 目标 | `cargo check --locked --workspace --all-targets --no-default-features --target x86_64-apple-darwin` 通过。尝试检查桌面版时，`ring 0.17.14` 构建脚本找不到目标 C 编译器 `cc`，当前环境也没有 Apple SDK。未完成 macOS 桌面构建、签名、打包和实机验证 |
+| 窗口与读屏 | Windows UIA 复核全部九个导航按钮、端口多选与取消、IPv6 端口真实启动与停止、进程反查、双栈地址列和批量删除。见[实窗记录](R12_WINDOW_ACCEPTANCE.md) |
+| 模拟与回环 | 两种地址族的监听、HTTP CONNECT、IPv6 SOCKS5 UDP 往返、跨端口防回环、占用 PF3089、写入失败回滚和计量。模拟第三方服务限流、错误响应与切换。无线网络使用合成设备和命令输出，系统代理用内存快照模拟所有权变化与恢复失败。Linux 策略路由逐步注入失败验证撤销，未写宿主路由 |
+
+### 重复验收
+
+用已构建的本机程序运行 [双栈回环自检](../scripts/check-proxy-ports.py)，只需要 Python 3 标准库和可用的 IPv6 回环。脚本分配临时目录和端口。先核对一个入口返回 403、另一个入口双向传输各 1024 字节，再通过 SOCKS5 UDP 双向传输各 32 字节。第二次运行故意占用一个独立入口，检查 PF3089。Windows 另可执行[读屏与端口检查](../scripts/check-accessibility.ps1)。
+
+```powershell
+python -I scripts/check-proxy-ports.py target/release/proxyfilter.exe
+pwsh -NoProfile -File scripts/check-accessibility.ps1 -Exe target/release/proxyfilter.exe -CheckPorts
+```
+
+```bash
+python3 -I scripts/check-proxy-ports.py target/release/proxyfilter
+```
+
+### 本地发行构建与校验
+
+程序版本沿用 0.1.0。Windows 使用内嵌驱动和 NSIS 3.13，核对安装向导、ZIP 内的主程序与单文件逐字节一致，三份驱动文件已嵌入，指南与源码一致。发行 EXE 通过双端口自检、九页读屏检查、`-CheckPorts`、IPv6 回环实际启停、合成节点批量删除和窄窗阻断记录详情检查。未执行系统安装。
+
+Linux 以 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8` 构建。核对 tar.gz、Debian 包中的主程序与便携程序相同，指南与源码一致。解包后实测 HTTP CONNECT、IPv6 SOCKS5 UDP、独立端口占用与退出。Debian 声明 `libc6 (>= 2.43)`。Unix 打包脚本 9 项冒烟检查通过，其中 macOS 输入是合成样本。
+
+| 本地制品 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `ProxyFilterGUI-0.1.0-linux-x64-portable` | 37,773,680 | `8ae920f3d0c38587f3300fed261bded3454cdb303dfd6e9ac5692f5c1e730ed8` |
+| `ProxyFilterGUI-0.1.0-linux-x64-portable.tar.gz` | 13,785,086 | `9a018c7d3275b3af90252a47041954206c9037e503e85c81fd7cb224f6cf4646` |
+| `ProxyFilterGUI-0.1.0-linux-x64.deb` | 9,625,360 | `e44ca1c165ab02ad1871c0d3be2766e50adac91e5afaa1b1bb2f46d66008d869` |
+| `ProxyFilterGUI-0.1.0-windows-x64-portable.exe` | 18,818,048 | `6a8ff9dd8d2feabc35f9db4e4c24e648c804f8d25b3b14607c97a5bafd926467` |
+| `ProxyFilterGUI-0.1.0-windows-x64-portable.zip` | 8,733,192 | `a4eb705c736ed5813fc19df91e11363176ff971f579ece2099c5b745bb5bebca` |
+| `ProxyFilterGUI-Setup-0.1.0.exe` | 6,180,811 | `c0356c7f7932d186cdb2e4ef7bf751b576a997b58ae135763949cfa9fbc84673` |
+
+**未覆盖** 真实多网卡出口、Wi-Fi 切换与漫游、外部节点和第三方 IP 服务、局域网客户端、防火墙与驱动接管、系统代理写入、实体读屏器、Linux 和 macOS 实窗、签名公证及远程 Actions。没有创建 GitHub Release。
+
+## Agent 指南、读屏与软件更新（2026-12-17）
+
+基于 `366f8da`。应用和引擎提交 `1622451`，Linux 软件包依赖提交 `a0be89a`。测试集有重叠，各行单独统计。
+
+| 环境 | 范围与结果 |
+| --- | --- |
+| Windows 11 Pro 10.0.26300 x64，Rust / Cargo 1.99.0 MSVC | `cargo fmt --all -- --check`、`cargo check --locked --workspace --all-targets`、默认全目标和无窗口严格 Clippy、`git diff --check`、`actionlint` 通过。手动工作流保持 `workflow_dispatch`、`test` / `build` 和只读权限 |
+| Windows 测试 | `cargo test --locked --workspace` 522 通过，无窗口 `--no-default-features` 297 通过。引擎无默认特性和全目标全特性 `check` 通过，`cargo test --locked -p proxyfilter-engine --all-features` 135 通过。另用已校验驱动目录设置 `PROXYFILTER_EMBED_DRIVERS`，引擎库 103 通过，工作区全目标严格 Clippy 通过 |
+| Linux x64，WSL2 6.18.58.1、Kali rolling、Rust / Cargo 1.97.1 | 工作区桌面 533 通过，无窗口 304 通过，每组各有 2 项特权网络测试保持忽略。引擎全目标全特性 `check` 通过。临时目录提供本机运行库的链接名与 pkg-config 元数据。Linux 仍有既有未使用导入和平台代码警告，未做该平台严格 Clippy 验收 |
+| 发布检查与下载 | 实查公开仓库无正式版，回环代理验证 HTTPS CONNECT 和拒绝响应。合成数据覆盖正式版比较、错误架构、摘要缺失、来源不符、超长、截断、下载后篡改、取消与旧响应失效。可见界面和模拟下载见[实窗记录](R12_WINDOW_ACCEPTANCE.md#Windows-更新与读屏接口2026-12-17) |
+| Windows 发行 | 用 NSIS 3.13 构建向导。复核 ZIP 含主程序、Agent 指南及三份许可。主程序与原始更新文件逐字节相同，内含三个固定哈希对应的驱动文件。另查向导内容、进程等待与欢迎首屏。实际调用四语 `--help`、未知参数 PF1105、临时回环端口下 Mixed 默认阻断且 `--run-for 2` 正常退出 |
+| Unix 发行 | `bash installer/unix/smoke-test.sh` 9 项通过，覆盖四种系统与架构的合成输入、错误架构拒绝和真实 `dpkg-deb` 结构。Linux 优化构建用 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8`。真实 x64 `.deb`、便携压缩包与更新文件内的二进制一致，解压实测帮助和两秒回环运行。该机器构建的包需要 glibc 2.43 或以上 |
+
+| 本机构建的 0.1.0 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 便携 EXE | 17,974,784 | `b8d35addb28d33838dc7cbd1f7835665fd80908a3c36cfad9359890799cfb0e9` |
+| Windows x64 ZIP | 8,356,053 | `b7f6dac792f587bb34a512239b7e285b555e09a8f4105aec95ed9abf359b00ee` |
+| Windows x64 安装向导 | 5,913,583 | `4fe5d43709c72688f436e1b05e02cae43672baada0e18a5101a2ad7359bcb101` |
+| Linux x64 便携程序 | 36,730,336 | `6861ee4bdb76c99b1566e785a70fc0ee0eb9732610caac43446a6eade60a710e` |
+| Linux x64 tar.gz | 13,399,742 | `afee9ac7e7b049873469ca7c0194387161d396879ed09dd41bfc3b923917becb` |
+| Linux x64 deb | 9,372,192 | `9213484a7a16db410a353b3bbd16d7a6ce6ba7034330e2f334c26f468ca79277` |
+
+**未覆盖** 真实新版 Release 的下载与安装、系统级安装与卸载、管理员加载驱动、实体读屏器及盲文设备、Linux 桌面实窗、ARM64 和 macOS 实机编译、签名公证及远程 Actions。测试不改动系统代理、网络路由、DNS、服务和启动项。未发布 Release。
+
 ## 已验基线 `8bb9fda`
 
 Windows 11 Pro 26300 x64，i5-12450H，Rust 1.99.0 MSVC。本地格式、编译、严格 Clippy、`actionlint` 及工作流触发与制品断言通过。默认工作区 140/140、无窗口 133/133、引擎全特性 65/65，测试集有重叠。另验 13 个存储与 PAC 进程场景，包括端口冲突保留原件、旧配置和备份授权。Windows Release 单文件为 15,056,896 字节。
@@ -170,8 +274,8 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 | 模式 | 检查 | 下载内容 |
 | --- | --- | --- |
-| `test`（默认） | Ubuntu、macOS、Windows 的无窗口测试和引擎特性检查。Windows 桌面格式、Clippy、工作区测试 | 不打包，无制品 |
-| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，解压后只有 `proxyfilter.exe` |
+| `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证 | 不打包，无制品 |
+| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，含内嵌驱动的便携 EXE、便携 ZIP、安装向导、Agent 指南和许可。ZIP 解压后指南与 `proxyfilter.exe` 同目录，发布命名见[更新说明](UPDATES_AND_ACCESSIBILITY.md) |
 
 仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
 
@@ -195,6 +299,8 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | `PR Headless (macos-latest)` | macOS | 同上 |
 | `PR Headless (windows-latest)` | Windows | 同上 |
 | `PR Windows desktop` | Windows | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` |
+
+此外，`PR desktop (ubuntu-22.04)` 和 `PR desktop (macos-15)` 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)检查 Unix 原生桌面构建、版本与双栈回环。两项属于工作流新增检查，仓库现有四项必需检查名称与远端保护规则保持不变。
 
 维护提示：
 
@@ -284,23 +390,13 @@ $app = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$dir`"" -PassThr
 | R6、R7 | 核对已知字节数与重启后账本。分别用旧版本、损坏文件、未知字段和冲突端口复测。检查失败启动和空闲退出不改写用量账本或备份。PPX 和 YAML 既测等价往返，也测拒绝不支持的语义 |
 | R8 | 检查窗口、浅深色、小尺寸、表单和错误提示，确认未启多个后台服务。记录系统版本、分辨率、显示缩放、负载和测量时点。工作集不是私有内存 |
 | R10 | 区分本地静态检查与手动远程结果。仅在有授权的 `build` 运行后核对下载内容 |
-| R11 | 在同一回环端口依次测试 Mixed、手动 PAC、Mixed。只有手动 PAC 返回脚本，普通代理转发在两个模式都可用。未授权旧配置和从备份恢复的 PAC 配置均须重新确认 |
+| R11 | 只允许选择运行中的回环端口。验证切换端口时保留最早的备份，退出时若其他应用已接管，则保留其他应用的设置 |
 | R12 | 2026-12-13 已在 Release 构建做九页实窗验收：中英两种语言、深浅主题、1216×819 与 780×579 两种尺寸、语言切换、日志二次确认均通过，见[R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md)。隔离命令行另核对英文、中文与未知选项。未覆盖输入法、高 DPI、多屏、系统显示语言切换后重启、新建节点/规则等写操作 |
 | R13 | 用合成标记触发启动、端口、保存与日志错误，检查用户提示、标准错误和落盘字段。复测目录锁、并发、轮转、过期、留存调整与清理取消。对比无关文件、账本和备份。仅在隔离测试子进程验证 panic 事件，不推断所有崩溃均可留档 |
 
-### 本机 PAC 检查
+### 本机系统代理与独立端口
 
-在以上隔离窗口中，按[手动 PAC 步骤](ENGINES_AND_ROUTING.md)启用，保留示例的回环地址与端口。相关[回环测试](../crates/proxyfilter-engine/tests/mixed_tcp/manual_pac.rs)也覆盖默认模式与手动模式的区别。在同一 PowerShell 7 窗口用以下命令读取该实例的脚本，不修改系统代理。
-
-```powershell
-$pac = Invoke-WebRequest -Uri "http://127.0.0.1:$port/proxy.pac" -TimeoutSec 5 -MaximumRedirection 0
-$pac.StatusCode
-$pac.Headers['Content-Type']
-$pac.Headers['Cache-Control']
-[Text.Encoding]::UTF8.GetString($pac.RawContentStream.ToArray())
-```
-
-期望状态 `200`，类型为 `application/x-ns-proxy-autoconfig`、缓存策略为 `no-store`。脚本只返回当前本机 SOCKS5 地址，不含 `DIRECT` 或上游凭据。切回 Mixed 后重复请求应失败。测试只证明 URL 提供脚本，客户端读取、缓存与实际采用需要另外验证。
+[独立代理端口](PROXY_PORTS.md)的自检只使用回环入口。单独运行 `cargo test --locked -p proxyfilter-engine --lib system_proxy::ownership`，可以用内存中的模拟设置验证端口切换、部分写入失败、恢复失败重试和外部应用接管。实际操作系统的写入与还原需在隔离机另行验收。当前程序不提供旧 PAC URL。
 
 每次记录提交号、系统与工具链、命令或手工场景、预期、实际结果，以及失败或未测原因。测试日志和截图需脱敏。
 
@@ -460,7 +556,7 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 
 - **检查**：`cargo fmt --all -- --check`、`git diff --check`、`cargo check --workspace --all-targets` 与 `cargo check -p proxyfilter --no-default-features` 通过；`cargo test -p proxyfilter --features desktop` **297** 通过 / 0 失败。
 - **隔离实窗验证**：KDE Plasma X11（2560×1920、192 DPI、无 `_NET_WM_CM_S0` 合成器），debug 构建，独立数据目录与回环配置 `127.0.0.1:17890`，未启动监听，未更改路由、DNS、系统代理、启动项或驱动。StatusNotifier 注册为 `org.kde.StatusNotifierItem-<pid>-1`；自绘关闭按钮在 `close_to_tray` 开启时保持进程存活并将同一窗口置于 `_NET_WM_STATE_HIDDEN, _NET_WM_STATE_SKIP_TASKBAR`；二次启动唤醒返回 `0` 并恢复聚焦原窗口，恢复后只剩 `_NET_WM_STATE_FOCUSED`（`SKIP_TASKBAR` 已清除）。无合成器黑边复测中窗口仍使用自绘最小化、最大化、关闭按钮，`_GTK_FRAME_EXTENTS` 为缩放后的 40 px 但 X Shape 已裁掉不可见预留；设置页在动画开关开启时也能完整渲染。
-- **归档截图**：[Linux 主窗口](acceptance/linux-kde-overview.png)、[Linux 设置页](acceptance/linux-kde-settings.png)、[KDE 托盘图标](acceptance/linux-tray-adaptation.png)。设置页在 Linux 不显示 Windows 专属的窗口材质、内存裁剪和 SCM 服务卡片，托盘开关可用。
+- **归档截图**：[Linux 主窗口](acceptance/linux-kde-overview.png)、[Linux 设置页](acceptance/linux-kde-settings.png)、[KDE 托盘图标](acceptance/linux-kde-tray.png)。设置页在 Linux 不显示 Windows 专属的窗口材质、内存裁剪和 SCM 服务卡片，托盘开关可用。
 - **未覆盖**：Wayland 原生会话（无统一隐藏/激活协议，当前只能退化为最小化/尽力激活）、GNOME AppIndicator 宿主、Windows/macOS 回归实窗、高 DPI 多显示器遍历。
 
 ## 三端不注入按程序重定向验证（2026-12-16）
@@ -473,3 +569,26 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **macOS pf / Network Extension**：Rust 部分有单元测试（`DIOCNATLOOK` 请求与应答布局、pf 规则文本与令牌解析、NE 回环桥接的 TCP/UDP、主机名解析、错误令牌拒绝），Swift 扩展与启动器本环境没有 Xcode，未编译。
 - **Windows WFP 内核重定向**：用户态与驱动共用的 IOCTL 和上下文格式有单元测试；驱动 C 源码本环境没有 WDK，未编译。
 - **未覆盖**：macOS 真机上的系统扩展激活与 pf 锚点、Windows 测试签名加载驱动和 Driver Verifier、三端 IPv6，以及和 Docker、其他 VPN 等改防火墙软件的共存。
+
+## 三端遗留项审查与原生窗口外框验证（2026-12-18）
+
+分支 `claude/audit-three-platforms`，基于 PR #5 头 `946210d`。在 Ubuntu 24.04 x86_64 容器里验证，cargo/rustc 1.97.0，不是 Windows 或 macOS 真机。
+
+- `cargo fmt --all -- --check` 通过。`cargo clippy --locked --workspace --all-targets -- -D warnings` 与 `--no-default-features` 均无警告。
+- `cargo test --locked --workspace`：应用 432、分发 5、核心 96、引擎 211、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4，全部通过；`redirect_netns` 2 项按原样默认忽略。
+- 交叉检查：`x86_64-pc-windows-gnu` 全工作区 `clippy --all-targets -D warnings` 无警告（只缺 rc.exe，跳过 .ico 嵌入）；`aarch64-apple-darwin` 用 clang 头文件桩与空 Metal 着色器文件做类型检查，全工作区 `clippy --all-targets -D warnings` 无警告。这两项只证明能编译，不代表界面在真机上的样子。
+- 新增测试：`every_icon_named_in_sources_is_bundled` 扫描源码里所有 `AssetIcon::`/`IconName::` 名称并逐个核对图标白名单（去掉 `ChevronsUp` 时确认会失败）；`direct_nic::unix_routes` 4 项核对 Linux/macOS 路由命令、网关族匹配与默认网关解析；设置页 `sentences_join_per_script` 核对中日文句子不加空格、英文句子加一个空格。
+- **DirectNIC Linux 路由实测**：在 `unshare -rn` 隔离命名空间里建 veth 网卡并配默认网关，按程序生成的命令执行 `ip -4 route show default dev <网卡>`、`ip -4 route add … proto static metric 1`、重复添加（返回 File exists，程序记为未安装且不会删除已有路由）、`ip -4 route del …`，结果与预期一致，宿主路由表未改动。macOS `route` 命令只做了文本核对。
+- **界面实窗**：Xvfb + Openbox（服务端装饰）下运行调试版，独立 `--data-dir`，只有一条示例规则，Wi-Fi 用临时目录里的假 `nmcli` 提供合成网卡与热点，不读本机网络。逐页截取浅色与深色主题的全窗口截图，含添加规则、添加节点、配置与文件、批量删除确认等对话框，共 35 张。
+- **未覆盖**：Windows 原生标题栏的深色模式与贴靠布局、macOS 红绿灯与拖动区域、GNOME Wayland 下回退到客户端装饰时的自绘按钮、KDE 服务端装饰、真实无线网卡的扫描与连接、DirectNIC 双网卡在三端真机上的实际分流。
+
+## 三端自绘窗口外框与六平台打包验证（2026-12-18）
+
+分支 `claude/audit-three-platforms`，基于 `1ce0dc8`。Ubuntu 24.04.5 x86_64 容器，内核 6.18，cargo/rustc 1.97.0，不是 Windows 或 macOS 真机。
+
+- `cargo fmt --all -- --check` 通过。`cargo clippy --locked --workspace --all-targets -- -D warnings` 与 `--no-default-features` 均无警告。
+- `cargo test --locked --workspace` 共 781 项通过（应用 436、分发 6、核心 96、引擎 211 等），`redirect_netns` 2 项按原样默认忽略。新增：旧数据目录迁移 3 项（会移动、新目录已存在时不动、旧目录被运行中的实例锁住时不动），Windows ARM64 与 Linux `.rpm` 更新文件名，六个打包目标都在手动工作流里且不签名、不发布。
+- 交叉检查：`x86_64-pc-windows-gnu` 与 `aarch64-apple-darwin` 全工作区 `clippy --all-targets -D warnings` 无警告（做法同上一节）。Windows ARM64 没有做交叉编译。
+- 打包：`installer/unix/check.sh` 与 `smoke-test.sh`（10 项，含真实 `dpkg-deb`、`rpmbuild`，macOS 便携 `.zip` 内的 `.app`）通过。用真实调试版程序打出 Linux x64 的 `.deb`、`.rpm`、`.tar.gz` 和原始文件，`.rpm` 依赖写入 `glibc >= 2.39`（本机构建），用 `rpm --root` 装进临时目录后文件与输入一致、卸载干净，解压后的便携程序 `--version` 正常。Linux 上的 `makensis` 能分别编出 x64 和 ARM64 安装包（用假程序），`ARCH=x86` 会被拒绝。`.pkg`、`.dmg`、Windows 真实安装包和手动工作流本身都没有运行。
+- **自绘外框实窗**（独立 `--data-dir`、`unshare -n`、假 `nmcli`）：X11 Xfwm4 开/关合成器、X11 Openbox 无合成器、Wayland 嵌套 Mutter 46.2、Weston 13、无头 Sway 下都只有应用自己的一套标题栏和三个按钮；Openbox 下 `_MOTIF_WM_HINTS=0x2,0,0,0,0`，拖动、边角缩放、最大化/还原、双击、最小化、关闭到托盘和唤醒均正常。设置“使用系统窗口外框”后重启，Xfwm4 画系统标题栏，应用不再画按钮。详见[实窗验收](R12_WINDOW_ACCEPTANCE.md#三端自绘窗口外框2026-12-18)。
+- **未覆盖**：Windows 贴靠布局与自绘按钮、macOS 红绿灯位置、KDE Plasma Wayland 与 GNOME 原生会话、`.pkg`/`.dmg`/NSIS 在真机上的安装与卸载、Windows ARM64 上的构建和 Wintun。

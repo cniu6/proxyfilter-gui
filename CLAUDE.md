@@ -14,6 +14,7 @@
 | [桌面](crates/proxyfilter/src/ui/mod.rs) | 显示快照、维护编辑草稿、提交命令 | 直接写配置、操作系统、转发数据或阻塞渲染线程等待网络 |
 
 - 一个模块只负责一种变化。页面按功能拆分，单文件建议不超过 250 行。先查[设计规范](docs/UI_DESIGN_SYSTEM.md)，复用尺寸、组件、格式化和表单校验。公开类型、trait 和函数写简短文档注释，解释关键边界。行内注释说明原因。
+- 界面交互的硬性规则（全部写在[设计规范](docs/UI_DESIGN_SYSTEM.md)，改界面前先读）：有先后顺序的列表一律拖动排序，用 [`widgets::reorder`](crates/proxyfilter/src/ui/widgets/reorder.rs) 的行首六点握把、落点线和拖动预览，不放上移/下移按钮；控件只用 32 和 24 两档高度、文字 13；表格统一用紧凑表格；行内操作用带提示的小图标按钮，删除两步确认；颜色只读调色板语义色；所有可见文字走 i18n 目录。
 - 新引擎实现 `TrafficEngine`，由 [EngineRegistry](crates/proxyfilter-engine/src/registry.rs) 创建。按实际通路标注 `stage()` 和 `capabilities()`，补启动失败、停止、重复绑定及回环端到端测试。枚举、依赖和编译开关均不能证明数据面可用。
 - 操作系统能力放在[平台层](crates/proxyfilter-engine/src/platform.rs)，按目标条件编译。区分未知、不可用、已禁用和已启用。写入系统设置的功能必须有明确授权、撤销路径和独立验收。
 

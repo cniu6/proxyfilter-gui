@@ -3,6 +3,10 @@
 mod dial;
 mod http;
 mod lifecycle;
+mod node_tunnel;
+pub use node_tunnel::node_tunnel;
+mod port;
+pub use port::PortBinding;
 mod protocol;
 pub(crate) mod socks;
 mod tcp;
@@ -98,6 +102,7 @@ struct Session {
     dns: Arc<DnsAndLeakConfig>,
     telemetry: Arc<TelemetryStore>,
     loop_guard: Arc<LoopGuard>,
+    port: Option<Arc<PortBinding>>,
 }
 
 impl Session {
@@ -113,6 +118,7 @@ impl Session {
             dns: ctx.dns_cfg.load_full(),
             telemetry: Arc::clone(&ctx.telemetry),
             loop_guard: Arc::clone(&ctx.loop_guard),
+            port: ctx.port.clone(),
         }
     }
 
@@ -122,7 +128,11 @@ impl Session {
         let request = tokio::time::timeout_at(deadline, protocol::negotiate(&mut client))
             .await
             .context("Mixed handshake timeout")??;
-        let process = client_process(self.peer, self.listener).await;
+        let process = if self.peer.ip().is_loopback() {
+            client_process(self.peer, self.listener).await
+        } else {
+            ClientProcess::default()
+        };
         if request.command == Command::UdpAssociate {
             ensure!(client.buffer().is_empty(), "unexpected UDP control payload");
             drop(self);
@@ -161,10 +171,27 @@ async fn serve(
     let Ok(local) = listener.local_addr() else {
         return;
     };
-    if !local.ip().is_loopback() {
-        tracing::warn!(%local, "refusing non-loopback Mixed listener");
+    if !local.ip().is_loopback()
+        && context
+            .load()
+            .ctx
+            .port
+            .as_ref()
+            .is_none_or(|p| p.address != local)
+    {
         return;
     }
+    let guard = Arc::clone(&context.load().ctx.loop_guard);
+    guard.register_listener(local);
+    let _registration = port::Registration(guard, local);
+    let initial = context.load_full();
+    if let Some(port) = &initial.ctx.port {
+        tokio::select! {
+            _ = port.wait()=>{},
+            _ = rx.changed()=>return,
+        }
+    }
+    drop(initial);
     tracing::info!(%local, "Mixed listener active");
     let mut sessions = JoinSet::new();
     while !*rx.borrow_and_update() {
@@ -180,9 +207,10 @@ async fn serve(
                 Ok((stream, peer)) => {
                     // Do not queue tasks waiting on a permit: a burst of half-open
                     // HTTP/SOCKS handshakes must consume bounded memory and sockets.
-                    if sessions.len() >= MAX_SESSIONS || !peer.ip().is_loopback() { continue; }
+                    let current=context.load_full();
+                    if sessions.len() >= MAX_SESSIONS || !port::permits(&current.ctx,local,peer.ip()) { continue; }
                     let context = Arc::clone(&context);
-                    let session = Session::new(&context.load(), local, peer);
+                    let session = Session::new(&current, local, peer);
                     sessions.spawn(async move {
                         if let Err(err) = session.serve(stream, context).await {
                             tracing::debug!(%err, "Mixed client closed");

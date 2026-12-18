@@ -62,5 +62,11 @@
   "col_down": "下行",
   "col_up": "上行",
   "col_duration": "时长",
-  "close_detail": "关闭详情"
+  "close_detail": "关闭详情",
+  "batch_select_all": "全选当前筛选",
+  "batch_clear_selected": "清空已选",
+  "batch_selected": "已选 {count} 条",
+  "batch_copy": "复制脱敏摘要",
+  "batch_copied": "已复制 {count} 条连接的脱敏摘要",
+  "batch_summary": "连接摘要（{count} 条）"
 }

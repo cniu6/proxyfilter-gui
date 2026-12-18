@@ -60,8 +60,10 @@ impl ExportFormat {
 /// files, so it is cleared before serializing in every format.
 pub fn export_config_string(cfg: &AppConfig, format: ExportFormat) -> Result<String> {
     let mut local = cfg.clone();
-    local.active_profile = None;
     local.validate()?;
+    local.active_profile = None;
+    local.proxy_ports.clear();
+    local.tun_ipv6 = false;
     let text = match format {
         ExportFormat::Toml => {
             toml::to_string_pretty(&local).map_err(|_| anyhow!(Issue::TomlExport))?
@@ -87,21 +89,24 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
     ensure!(raw.len() <= MAX_PROFILE_BYTES, Issue::ProfileSize);
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let mut result = match format {
-        ExportFormat::Toml => {
-            let mut cfg = decode_toml(raw)?;
-            // Imported content belongs to no local profile.
+        ExportFormat::Toml | ExportFormat::Json => {
+            let mut cfg = if format == ExportFormat::Toml {
+                decode_toml(raw)?
+            } else {
+                decode_json(raw)?
+            };
+            // Importing a routing file cannot authorize listeners or route changes on this machine.
             cfg.active_profile = None;
-            return Ok(cfg);
-        }
-        ExportFormat::Json => {
-            let mut cfg = decode_json(raw)?;
-            cfg.active_profile = None;
+            cfg.proxy_ports.clone_from(&base.proxy_ports);
+            cfg.tun_ipv6 = base.tun_ipv6;
+            cfg.validate()?;
             return Ok(cfg);
         }
         _ => base.clone(),
     };
     result.proxies.clear();
     result.proxy_groups.clear();
+    result.proxy_chains.clear();
     result.rules.clear();
     result.default_action = if format == ExportFormat::ProxifierPpx {
         ppx::parse(raw, &mut result)?
@@ -152,9 +157,11 @@ fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
         Issue::InterfaceExport
     );
     // Foreign formats only carry strict CIDRs, plain domains and Direct/Block/Proxy
-    // actions to concrete nodes; proxy groups and richer fields stay native TOML/JSON.
+    // actions to concrete nodes; proxy groups, proxy chains and richer fields stay
+    // native TOML/JSON.
     ensure!(
         cfg.proxy_groups.is_empty()
+            && cfg.proxy_chains.is_empty()
             && cfg.rules.iter().all(|r| {
                 r.via_nic.is_none()
                     && r.udp_action.is_none()

@@ -308,3 +308,20 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
     );
     assert_eq!(sorted_state[0].state, ConnectionState::Active);
 }
+
+#[test]
+fn connection_columns_fit_the_narrow_window_and_wide_side_panel() {
+    use crate::ui::widgets::dense_table::Width;
+    for (compact, available) in [(true, 584.), (false, 748.)] {
+        let columns = super::table::columns(compact);
+        let width = columns
+            .iter()
+            .map(|c| match c.width {
+                Width::Fixed(n) => n,
+                Width::Grow { min, .. } => min,
+            })
+            .sum::<f32>();
+        assert!(width + 2. <= available);
+        assert_eq!(columns.len(), if compact { 5 } else { 8 });
+    }
+}

@@ -1,0 +1,36 @@
+crate::i18n::catalog! {
+    namespace = "update";
+    title;
+    check;
+    checking;
+    unavailable;
+    current(version);
+    available(version);
+    missing;
+    installer;
+    portable;
+    later;
+    review;
+    download;
+    downloading(version);
+    progress(percent, received, total);
+    verified;
+    open_setup;
+    replace;
+    installer_warning;
+    portable_warning;
+    installing;
+    installed;
+    save_drafts;
+    proxy;
+    proxy_placeholder;
+    proxy_hint;
+    invalid_proxy;
+    network;
+    limit;
+    metadata;
+    integrity;
+    storage;
+    elevated;
+    launch;
+}

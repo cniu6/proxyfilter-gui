@@ -49,7 +49,35 @@ fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.to_owned())
 }
 
-pub(crate) fn put_endpoint(out: &mut Vec<u8>, ep: &Endpoint) {
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 255
+        && !host.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+pub(super) fn valid_address(addr: &SocketAddr) -> bool {
+    let ip = addr.ip().to_canonical();
+    addr.port() != 0
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, IpAddr::V4(ip) if ip.is_broadcast())
+}
+
+fn valid_destination(ep: &Endpoint) -> bool {
+    match ep {
+        Endpoint::None => false,
+        Endpoint::Addr(addr) => valid_address(addr),
+        Endpoint::Host(host, port) => {
+            *port != 0
+                && valid_host(host)
+                && host
+                    .parse()
+                    .map_or(true, |ip| valid_address(&SocketAddr::new(ip, *port)))
+        }
+    }
+}
+
+fn put_endpoint(out: &mut Vec<u8>, ep: &Endpoint) -> io::Result<()> {
     match ep {
         Endpoint::None => out.push(0),
         Endpoint::Addr(SocketAddr::V4(a)) => {
@@ -63,13 +91,17 @@ pub(crate) fn put_endpoint(out: &mut Vec<u8>, ep: &Endpoint) {
             out.extend_from_slice(&a.port().to_be_bytes());
         }
         Endpoint::Host(host, port) => {
-            let host = &host.as_bytes()[..host.len().min(255)];
+            if !valid_host(host) {
+                return Err(bad("无效的桥接主机名"));
+            }
+            let host = host.as_bytes();
             out.push(3);
             out.push(host.len() as u8);
             out.extend_from_slice(host);
             out.extend_from_slice(&port.to_be_bytes());
         }
     }
+    Ok(())
 }
 
 pub(crate) async fn read_endpoint(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Endpoint> {
@@ -89,6 +121,9 @@ pub(crate) async fn read_endpoint(r: &mut (impl AsyncRead + Unpin)) -> io::Resul
             let mut host = vec![0u8; usize::from(r.read_u8().await?)];
             r.read_exact(&mut host).await?;
             let host = String::from_utf8(host).map_err(|_| bad("主机名不是 UTF-8"))?;
+            if !valid_host(&host) {
+                return Err(bad("无效的桥接主机名"));
+            }
             return Ok(Endpoint::Host(host, r.read_u16().await?));
         }
         _ => return Err(bad("未知的地址类型")),
@@ -98,20 +133,23 @@ pub(crate) async fn read_endpoint(r: &mut (impl AsyncRead + Unpin)) -> io::Resul
 
 impl Header {
     /// The extension writes this side; here only the tests use it.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn encode(&self) -> Vec<u8> {
+    #[cfg(test)]
+    pub(crate) fn encode(&self) -> io::Result<Vec<u8>> {
         let mut out = Vec::with_capacity(64 + self.path.len());
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
         out.extend_from_slice(&self.token);
         out.push(self.kind);
         out.extend_from_slice(&self.pid.to_be_bytes());
-        let path = &self.path.as_bytes()[..self.path.len().min(MAX_PATH)];
+        if self.path.len() > MAX_PATH {
+            return Err(bad("程序路径过长"));
+        }
+        let path = self.path.as_bytes();
         out.extend_from_slice(&(path.len() as u16).to_be_bytes());
         out.extend_from_slice(path);
-        put_endpoint(&mut out, &self.src);
-        put_endpoint(&mut out, &self.dst);
-        out
+        put_endpoint(&mut out, &self.src)?;
+        put_endpoint(&mut out, &self.dst)?;
+        Ok(out)
     }
 
     pub(crate) async fn read(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Self> {
@@ -130,30 +168,42 @@ impl Header {
         }
         let mut path = vec![0u8; len];
         r.read_exact(&mut path).await?;
+        let src = read_endpoint(r).await?;
+        let dst = read_endpoint(r).await?;
+        if !matches!(kind, KIND_TCP | KIND_UDP) || (kind == KIND_TCP && !valid_destination(&dst)) {
+            return Err(bad("无效的桥接协议或目标"));
+        }
         Ok(Self {
             token,
             kind,
             pid,
-            path: String::from_utf8_lossy(&path).into_owned(),
-            src: read_endpoint(r).await?,
-            dst: read_endpoint(r).await?,
+            path: String::from_utf8(path).map_err(|_| bad("程序路径不是 UTF-8"))?,
+            src,
+            dst,
         })
     }
 }
 
 /// One UDP datagram frame: the endpoint, then the length-prefixed payload.
-pub(crate) fn frame(ep: &Endpoint, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(ep: &Endpoint, payload: &[u8]) -> io::Result<Vec<u8>> {
+    let len = u16::try_from(payload.len()).map_err(|_| bad("桥接报文过长"))?;
+    if !valid_destination(ep) {
+        return Err(bad("无效的桥接目标"));
+    }
     let mut out = Vec::with_capacity(payload.len() + 24);
-    put_endpoint(&mut out, ep);
-    out.extend_from_slice(&(payload.len().min(u16::MAX as usize) as u16).to_be_bytes());
-    out.extend_from_slice(&payload[..payload.len().min(u16::MAX as usize)]);
-    out
+    put_endpoint(&mut out, ep)?;
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(payload);
+    Ok(out)
 }
 
 pub(crate) async fn read_frame(
     r: &mut (impl AsyncRead + Unpin),
 ) -> io::Result<(Endpoint, Vec<u8>)> {
     let ep = read_endpoint(r).await?;
+    if !valid_destination(&ep) {
+        return Err(bad("无效的桥接目标"));
+    }
     let mut payload = vec![0u8; usize::from(r.read_u16().await?)];
     r.read_exact(&mut payload).await?;
     Ok((ep, payload))
@@ -169,6 +219,42 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn malformed_addresses_and_oversize_payloads_are_rejected_before_relay() {
+        for mut bytes in [&[3, 0, 0, 80][..], &[3, 1, 0, 0, 80], &[3, 1, 0xff, 0, 80]] {
+            assert!(read_endpoint(&mut bytes).await.is_err());
+        }
+        for mut bytes in [&[0, 0, 0][..], &[4, 127, 0, 0, 1, 0, 0, 0, 0]] {
+            assert!(read_frame(&mut bytes).await.is_err());
+        }
+        let endpoint = Endpoint::Addr("[::1]:53".parse().unwrap());
+        assert!(frame(&endpoint, &vec![0; 65536]).is_err());
+        assert!(frame(&Endpoint::Host("a".repeat(256), 80), b"test").is_err());
+    }
+
+    #[tokio::test]
+    async fn swift_fixture_matches_the_bridge_and_rejects_invalid_destinations() {
+        let peer = Endpoint::Addr("127.0.0.1:443".parse().unwrap());
+        let expected = [4, 127, 0, 0, 1, 1, 187, 0, 2, 97, 98];
+        assert_eq!(frame(&peer, b"ab").unwrap(), expected);
+        let mut bytes = b"PFNE\x01".to_vec();
+        bytes.extend([7; TOKEN_LEN]);
+        bytes.extend([
+            1, 0, 0, 0, 42, 0, 3, 97, 112, 112, 0, 4, 127, 0, 0, 1, 1, 187,
+        ]);
+        let header = Header::read(&mut bytes.as_slice()).await.unwrap();
+        assert_eq!(
+            (header.pid, header.path.as_str(), header.dst),
+            (42, "app", peer)
+        );
+        for host in ["0.0.0.0", "::", "::ffff:224.0.0.1", "255.255.255.255"] {
+            assert!(
+                frame(&Endpoint::Host(host.into(), 443), b"ab").is_err(),
+                "{host}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn header_and_frames_round_trip() {
         let header = Header {
             token: [7; TOKEN_LEN],
@@ -178,10 +264,10 @@ mod tests {
             src: Endpoint::Addr("192.168.1.2:50000".parse().unwrap()),
             dst: Endpoint::Host("example.com".into(), 443),
         };
-        let bytes = header.encode();
+        let bytes = header.encode().unwrap();
         assert_eq!(Header::read(&mut bytes.as_slice()).await.unwrap(), header);
         let six = Endpoint::Addr("[2001:db8::1]:53".parse().unwrap());
-        let f = frame(&six, b"hello");
+        let f = frame(&six, b"hello").unwrap();
         assert_eq!(
             read_frame(&mut f.as_slice()).await.unwrap(),
             (six, b"hello".to_vec())

@@ -9,7 +9,7 @@ use crate::ui::app_icons;
 use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
 use crate::ui::rule_draft::{split_terms, PlaceChoice, RuleSeed};
-use crate::ui::widgets::control::{search_input, ControlExt};
+use crate::ui::widgets::control::{refresh_button, search_input, ControlExt};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::widgets::segmented::segmented;
 use crate::ui::{tokens, ProxyFilterApp};
@@ -405,25 +405,29 @@ pub(super) fn inline_panel(
                             cx.notify();
                         })),
                 )
-                .child(
+                .child(refresh_button(
+                    "proc-inline-refresh-spin",
                     Button::new("proc-inline-refresh")
                         .dense()
                         .ghost()
                         .icon(IconName::RefreshCw)
                         .tooltip(tr::reread())
-                        .disabled(modal.loading)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(m) = &mut this.proc_modal {
-                                if !m.loading {
-                                    let gen = m.generation.wrapping_add(1);
-                                    m.generation = gen;
-                                    m.loading = true;
-                                    capture_snapshot(this, gen, cx);
-                                    cx.notify();
-                                }
+                        .disabled(modal.loading),
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(m) = &mut this.proc_modal {
+                            if !m.loading {
+                                let gen = m.generation.wrapping_add(1);
+                                m.generation = gen;
+                                m.loading = true;
+                                capture_snapshot(this, gen, cx);
+                                cx.notify();
                             }
-                        })),
-                )
+                        }
+                    }),
+                    IconName::RefreshCw,
+                    modal.loading,
+                    cx,
+                ))
                 .child(
                     Button::new("proc-inline-close")
                         .dense()
@@ -673,6 +677,15 @@ fn proc_row(
 
     h_flex()
         .id(("proc-snap-row", index))
+        .tab_index(0)
+        .role(Role::CheckBox)
+        .aria_label(item.name.clone())
+        .aria_toggled(if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .focus_visible(|s| s.border_1().border_color(theme.primary))
         .w_full()
         .h(px(28.))
         .items_center()
@@ -688,20 +701,17 @@ fn proc_row(
             row.hover(|s| s.bg(theme.muted.opacity(0.55)))
         })
         .when(selected, |row| row.bg(theme.primary.opacity(0.12)))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                let keys = this
-                    .proc_modal
-                    .as_ref()
-                    .map(|m| m.visible_keys(cx))
-                    .unwrap_or_default();
-                if let Some(m) = &mut this.proc_modal {
-                    m.apply_row_click(&click_key, event.modifiers.shift, &keys);
-                }
-                cx.notify();
-            }),
-        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            let keys = this
+                .proc_modal
+                .as_ref()
+                .map(|m| m.visible_keys(cx))
+                .unwrap_or_default();
+            if let Some(m) = &mut this.proc_modal {
+                m.apply_row_click(&click_key, event.modifiers().shift, &keys);
+            }
+            cx.notify();
+        }))
         .child(
             div()
                 .w(px(18.))

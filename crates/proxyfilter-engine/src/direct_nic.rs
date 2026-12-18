@@ -1,8 +1,10 @@
 //! L4: Zero-port Direct NIC Pinning engine.
 //!
 //! Operates WITHOUT opening any local proxy port:
-//! - Installs temporary OS kernel routes (`CreateIpForwardEntry2` / `DeleteIpForwardEntry2`
-//!   on Windows) for CIDR-based `DirectNic` rules — zero driver, zero proxy port, wire speed.
+//! - Installs temporary OS kernel routes for CIDR-based `DirectNic` rules
+//!   (`CreateIpForwardEntry2` on Windows, `ip route` on Linux, `route` on macOS)
+//!   — zero driver, zero proxy port, wire speed. Only routes this engine added
+//!   are removed again.
 //! - When per-app `DirectNic` rules exist and a zero-port transparent capture driver
 //!   (Wintun TUN or WinDivert) is ready on this host, transparently delegates packet capture
 //!   so per-app NIC binding (`IP_UNICAST_IF` / `SO_BINDTODEVICE` / `IP_BOUND_IF`) also runs
@@ -23,6 +25,28 @@ use proxyfilter_core::{
 };
 use std::net::IpAddr;
 use std::sync::Arc;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod unix_routes;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use unix_routes::RouteTable;
+#[cfg(windows)]
+use windows_routes::RouteTable;
+
+/// Platforms without a route backend keep no routes; readiness already
+/// reports them as unsupported, so the engine never starts there.
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+struct RouteTable;
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+impl RouteTable {
+    fn new() -> Self {
+        Self
+    }
+    fn apply(&mut self, _specs: &[DirectNicRouteSpec]) -> Result<usize> {
+        Ok(0)
+    }
+}
 
 /// One compiled zero-port kernel route entry for a CIDR-based `DirectNic` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,10 +171,7 @@ impl TransparentDelegate {
 
 struct ActiveDirectNic {
     ctx: Arc<EngineContext>,
-    #[cfg(windows)]
-    routes: windows_routes::RouteTable,
-    #[cfg(not(windows))]
-    installed_routes: usize,
+    routes: RouteTable,
     delegate: TransparentDelegate,
 }
 
@@ -270,14 +291,8 @@ impl TrafficEngine for DirectNicEngine {
         let snapshot = ctx.rules.snapshot();
         let specs = compile_direct_nic_routes(&snapshot, &adapters);
 
-        #[cfg(windows)]
-        let (routes, installed_count) = {
-            let mut table = windows_routes::RouteTable::new();
-            let count = table.apply(&specs)?;
-            (table, count)
-        };
-        #[cfg(not(windows))]
-        let installed_count = specs.len();
+        let mut routes = RouteTable::new();
+        let installed_count = routes.apply(&specs)?;
 
         let delegate = Self::start_optional_delegate(&ctx);
         ctx.telemetry.mem_logs().push(
@@ -292,10 +307,7 @@ impl TrafficEngine for DirectNicEngine {
 
         *guard = Some(ActiveDirectNic {
             ctx,
-            #[cfg(windows)]
             routes,
-            #[cfg(not(windows))]
-            installed_routes: installed_count,
             delegate,
         });
         Ok(())
@@ -308,13 +320,7 @@ impl TrafficEngine for DirectNicEngine {
             .ok_or_else(|| anyhow::anyhow!("指定网卡出站引擎尚未启动"))?;
         let adapters = try_list_system_interfaces().unwrap_or_default();
         let specs = compile_direct_nic_routes(&ctx.rules.snapshot(), &adapters);
-        #[cfg(windows)]
         let count = active.routes.apply(&specs)?;
-        #[cfg(not(windows))]
-        let count = {
-            active.installed_routes = specs.len();
-            active.installed_routes
-        };
         active.delegate.replace_context(Arc::clone(&ctx))?;
         active.ctx = ctx;
         active.ctx.telemetry.mem_logs().push(
@@ -333,13 +339,7 @@ impl TrafficEngine for DirectNicEngine {
         };
         let adapters = try_list_system_interfaces().unwrap_or_default();
         let specs = compile_direct_nic_routes(&active.ctx.rules.snapshot(), &adapters);
-        #[cfg(windows)]
         let count = active.routes.apply(&specs)?;
-        #[cfg(not(windows))]
-        let count = {
-            active.installed_routes = specs.len();
-            active.installed_routes
-        };
         active.delegate.on_rules_reloaded(rule_version)?;
         active.ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,

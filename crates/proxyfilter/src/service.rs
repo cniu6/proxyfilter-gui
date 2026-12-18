@@ -2,9 +2,13 @@
 //! Windows Service Control Manager integration for headless background execution.
 //! All write actions strictly require OS administrator permissions and never try to
 //! elevate or bypass access controls; standard users can still inspect service state.
+#[cfg(windows)]
 use std::io;
-use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::path::Path;
+use std::path::PathBuf;
 
+#[cfg(windows)]
 pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
 #[cfg(windows)]
 const SERVICE_DISPLAY: &str = "ProxyFilterService";
@@ -12,18 +16,24 @@ const SERVICE_DISPLAY: &str = "ProxyFilterService";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ServiceState {
     NotInstalled,
+    #[cfg(windows)]
     Stopped,
+    #[cfg(windows)]
     Running,
+    #[cfg(windows)]
     Pending,
+    #[cfg(windows)]
     Unknown,
 }
 
+#[cfg(windows)]
 #[derive(Debug)]
 pub(crate) enum ServiceError {
     AccessDenied,
     Io(io::Error),
 }
 
+#[cfg(windows)]
 pub(crate) fn service_command(exe: &Path, data_dir: &Path) -> String {
     format!(
         "\"{}\" --service --data-dir \"{}\"",
@@ -376,32 +386,12 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::{ServiceError, ServiceState};
+    use super::ServiceState;
     use std::io;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     pub(crate) fn query_status() -> ServiceState {
         ServiceState::NotInstalled
-    }
-    pub(crate) fn install(_: &Path) -> Result<(), ServiceError> {
-        Err(ServiceError::Io(io::Error::from(
-            io::ErrorKind::Unsupported,
-        )))
-    }
-    pub(crate) fn start() -> Result<(), ServiceError> {
-        Err(ServiceError::Io(io::Error::from(
-            io::ErrorKind::Unsupported,
-        )))
-    }
-    pub(crate) fn stop() -> Result<(), ServiceError> {
-        Err(ServiceError::Io(io::Error::from(
-            io::ErrorKind::Unsupported,
-        )))
-    }
-    pub(crate) fn uninstall() -> Result<(), ServiceError> {
-        Err(ServiceError::Io(io::Error::from(
-            io::ErrorKind::Unsupported,
-        )))
     }
     pub(crate) fn run_dispatcher(_: PathBuf) -> anyhow::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported).into())
@@ -411,15 +401,19 @@ mod imp {
 pub(crate) fn query_status() -> ServiceState {
     imp::query_status()
 }
+#[cfg(windows)]
 pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
     imp::install(data_dir)
 }
+#[cfg(windows)]
 pub(crate) fn start() -> Result<(), ServiceError> {
     imp::start()
 }
+#[cfg(windows)]
 pub(crate) fn stop() -> Result<(), ServiceError> {
     imp::stop()
 }
+#[cfg(windows)]
 pub(crate) fn uninstall() -> Result<(), ServiceError> {
     imp::uninstall()
 }
@@ -427,11 +421,12 @@ pub(crate) fn run_dispatcher(data_dir: PathBuf) -> anyhow::Result<()> {
     imp::run_dispatcher(data_dir)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    #[cfg(windows)]
     #[test]
     fn service_command_binds_service_flag_and_data_dir() {
         let exe = PathBuf::from(r"C:\Program Files\ProxyFilterGUI\proxyfilter.exe");

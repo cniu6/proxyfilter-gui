@@ -16,6 +16,7 @@ pub(in crate::ui) struct ProfilesCache {
     active: Option<String>,
     at: Option<Instant>,
     gen: u64,
+    loading: bool,
 }
 
 impl ProfilesCache {
@@ -27,6 +28,11 @@ impl ProfilesCache {
     /// Last good directory listing; `None` until the first read completes.
     pub(in crate::ui) fn list(&self) -> Option<&[ProfileInfo]> {
         self.profiles.as_deref()
+    }
+
+    /// A directory read is in flight.
+    pub(in crate::ui) fn loading(&self) -> bool {
+        self.loading
     }
 
     /// ID of the profile the committed configuration belongs to, if any.
@@ -49,6 +55,7 @@ impl ProfilesCache {
         }
         self.at = Some(Instant::now());
         self.gen = self.gen.wrapping_add(1);
+        self.loading = true;
         let generation = self.gen;
         let core = core.clone();
         let task = cx
@@ -70,6 +77,7 @@ impl ProfilesCache {
         if self.gen != generation {
             return;
         }
+        self.loading = false;
         self.active = active;
         if let Some(list) = list {
             self.profiles = Some(list);
@@ -97,7 +105,9 @@ mod tests {
         cache.finish(1, Some("old".into()), Some(vec![entry.clone()]));
         assert!(cache.list().is_none());
         assert!(cache.active().is_none());
+        cache.loading = true;
         cache.finish(2, Some("p".into()), Some(vec![entry]));
+        assert!(!cache.loading());
         assert_eq!(cache.list().unwrap().len(), 1);
         assert_eq!(cache.active(), Some("p"));
         // A failed read keeps the last good list.

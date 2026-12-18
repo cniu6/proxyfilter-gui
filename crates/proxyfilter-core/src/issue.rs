@@ -19,11 +19,33 @@ pub enum Position {
     Rule(usize),
     #[error("默认动作无效")]
     Default,
+    #[error("第 {0} 条代理链")]
+    Chain(usize),
 }
 
 /// Stable reason for rejecting a profile, selector, route or format conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum Issue {
+    #[error("最多添加 32 个代理端口。请检查名称和唯一编号。")]
+    PortIdentity,
+    #[error("请选择具体的本机单播 IP 和 1 至 65535 的端口。")]
+    PortBind,
+    #[error("回环地址无需网卡和来源列表。其他地址须选监听网卡并填写同族来源 IP 或规范 CIDR，IPv4 至少 /16，IPv6 至少 /48。")]
+    PortClients,
+    #[error("监听地址和端口重复，请选择其他组合。")]
+    PortDuplicate,
+    #[error("端口引用的节点或代理组无效。请先修改端口的路由。")]
+    PortProxy,
+    #[error("接管 IPv6 需要至少 1280 的 MTU。")]
+    Ipv6Mtu,
+    #[error("监听地址不属于所选的在线网卡，请刷新网卡并重新选择。")]
+    PortAdapter,
+    #[error("请先停用此端口，再更改监听网卡或允许的来源。")]
+    PortStopFirst,
+    #[error("请先停止 TUN，再更改 IPv6、网卡名称或 MTU。")]
+    TunStopFirst,
+    #[error("部分代理端口未能启动。请检查地址占用和网卡状态，再停用并重新启用。")]
+    PortStartup,
     #[error("文件来自更新版本，无法降级或覆盖")]
     FutureVersion,
     #[error("配置字段类型、名称或必填项有误")]
@@ -258,6 +280,18 @@ pub enum Issue {
     ClashCombination,
     #[error("Clash 子集无法表示 QUIC 或 ICMP 限制")]
     ClashTransport,
+    #[error("代理链的 ID 无效、重复或与节点、代理组冲突")]
+    ChainId,
+    #[error("代理链名称不能为空，名称和备注不能含控制字符")]
+    ChainName,
+    #[error("代理链需要 2 至 8 跳")]
+    ChainLength,
+    #[error("代理链的某一跳不存在，或引用了另一条代理链")]
+    ChainHop,
+    #[error("代理链中同一节点或代理组重复出现")]
+    ChainDuplicateHop,
+    #[error("代理链的某一跳是包含代理链的代理组")]
+    ChainNestedGroup,
 }
 
 impl Issue {

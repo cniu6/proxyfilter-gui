@@ -5,6 +5,7 @@ crate::i18n::catalog! {
     group(n, reason);
     rule(n, reason);
     default_action(reason);
+    chain(n, reason);
     unclassified;
     permission;
     in_use;
@@ -19,6 +20,16 @@ crate::i18n::catalog! {
     invalid_fields;
     unknown_fields;
     invalid_version;
+    port_identity;
+    port_bind;
+    port_clients;
+    port_duplicate;
+    port_proxy;
+    ipv6_mtu;
+    port_adapter;
+    port_stop_first;
+    tun_stop_first;
+    port_startup;
     listener_port;
     listener_address;
     loopback_only;
@@ -132,4 +143,10 @@ crate::i18n::catalog! {
     clash_disabled;
     clash_combination;
     clash_transport;
+    chain_id;
+    chain_name;
+    chain_length;
+    chain_hop;
+    chain_duplicate_hop;
+    chain_nested_group;
 }

@@ -18,6 +18,7 @@ fn known(word: &str) -> bool {
             | "GPUI"
             | "Windows"
             | "Linux"
+            | "Wayland"
             | "macOS"
             | "Mixed"
             | "Clash"
@@ -70,6 +71,7 @@ fn known(word: &str) -> bool {
             | "dir"
             | "headless"
             | "help"
+            | "version"
             | "minimized"
             | "service"
             | "Mica"
@@ -100,6 +102,12 @@ fn known(word: &str) -> bool {
             | "ProxyBridge"
             | "drivers"
             | "root"
+            | "dev"
+            | "net"
+            | "tun"
+            | "utun"
+            | "iproute"
+            | "ip"
             | "cgroup"
             | "nftables"
             | "cproxy"
@@ -111,6 +119,7 @@ fn known(word: &str) -> bool {
             | "Mac"
             | "Wi"
             | "Fi"
+            | "WLANSvc"
             | "pf"
             | "nft"
     )
@@ -192,6 +201,15 @@ pub(super) fn check_json_key(full_key: &'static str, args: &[&str]) {
                 "unexpected Latin text in {full_key}: {word} ({zh})"
             );
         }
+    }
+}
+
+#[test]
+fn about_names_the_workspace_license_separately_from_bundled_components() {
+    for locale in Locale::ALL {
+        let summary = lookup_in(locale, "settings.about_license_summary");
+        assert!(summary.contains(env!("CARGO_PKG_LICENSE")));
+        assert!(!summary.contains("Apache-2.0"));
     }
 }
 

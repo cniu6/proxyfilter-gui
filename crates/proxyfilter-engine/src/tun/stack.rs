@@ -311,6 +311,10 @@ struct UdpSessionEntry {
 /// Complete user-space TCP/UDP TUN packet processor backed by `smoltcp 0.14`.
 pub struct TunStack {
     started: Instant,
+    /// Explicit opt-in: without it the stack must ignore IPv6 packets even
+    /// though smoltcp is technically dual-stack, so an old configuration
+    /// never silently expands its interception scope.
+    ipv6_enabled: bool,
     phy: QueuePhy,
     iface: Interface,
     sockets: SocketSet<'static>,
@@ -335,14 +339,21 @@ impl TunStack {
         iface.set_any_ip(true);
         iface.update_ip_addrs(|addrs| {
             let _ = addrs.push(IpCidr::new(IpAddress::Ipv4(cfg.ipv4_addr), cfg.ipv4_prefix));
-            let _ = addrs.push(IpCidr::new(IpAddress::Ipv6(cfg.ipv6_addr), cfg.ipv6_prefix));
+            // An old (v4-only) config must not silently gain IPv6 interception
+            // just because the stack is technically dual-stack.
+            if cfg.ipv6_enabled {
+                let _ = addrs.push(IpCidr::new(IpAddress::Ipv6(cfg.ipv6_addr), cfg.ipv6_prefix));
+            }
         });
         let _ = iface.routes_mut().add_default_ipv4_route(cfg.ipv4_addr);
-        let _ = iface.routes_mut().add_default_ipv6_route(cfg.ipv6_addr);
+        if cfg.ipv6_enabled {
+            let _ = iface.routes_mut().add_default_ipv6_route(cfg.ipv6_addr);
+        }
 
         let (udp_reply_tx, udp_reply_rx) = mpsc::channel(256);
         Self {
             started,
+            ipv6_enabled: cfg.ipv6_enabled,
             phy,
             iface,
             sockets: SocketSet::new(vec![]),
@@ -413,6 +424,12 @@ impl TunStack {
         let Some(parsed) = parse_ip_packet(&pkt) else {
             return;
         };
+        // A v4-only configuration must never silently gain v6 interception.
+        // Drop native v6 packets before they reach smoltcp regardless of its
+        // `any_ip` setting or accidental host v6 traffic on the adapter.
+        if parsed.dst.ip().is_ipv6() && !self.ipv6_enabled {
+            return;
+        }
         // Never intercept multicast/broadcast/unspecified noise.
         if parsed.dst.ip().is_multicast() || parsed.dst.ip().is_unspecified() {
             return;
@@ -454,7 +471,7 @@ impl TunStack {
                 TransportProtocol::Tcp,
             );
             let node = match &outcome.action {
-                RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
+                RuleAction::Proxy(id) => snapshot.lookup_route(id),
                 _ => None,
             };
             let nic = match &outcome.action {
@@ -462,7 +479,7 @@ impl TunStack {
                 _ => outcome
                     .via_nic
                     .clone()
-                    .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                    .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
             };
 
             let record = build_record(
@@ -710,7 +727,7 @@ impl TunStack {
             TransportProtocol::Udp,
         );
         let node = match &outcome.action {
-            RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
+            RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
         };
         let protection = ctx.protection.load_full();
@@ -719,7 +736,7 @@ impl TunStack {
             _ => outcome
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let record = build_record(
             proc_pid,
@@ -751,8 +768,10 @@ impl TunStack {
             return;
         }
         if matches!(outcome.action, RuleAction::Proxy(_)) {
-            let ok_socks5_udp = node.as_ref().is_some_and(|n| {
-                n.protocol == ProxyProtocol::Socks5
+            let ok_socks5_udp = node.as_ref().is_some_and(|route| {
+                let n = &route.exit;
+                !route.is_chain()
+                    && n.protocol == ProxyProtocol::Socks5
                     && n.supports_udp
                     && n.username.is_none()
                     && n.password.is_none()
@@ -980,6 +999,102 @@ pub fn run_stack_loop(
     }
 }
 
+/// Test-only helpers shared with the IPv6 regression module. They build raw
+/// packets and contexts without touching host state.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+    use crate::{EngineContext, LoopGuard};
+    use proxyfilter_core::{RuleEngine, TelemetryStore};
+
+    /// Build an EngineContext with the requested IPv6 opt-in flag. New fields
+    /// added by integrators (for example `port`) default to inert values here.
+    pub(crate) fn make_test_context(
+        default_action: RuleAction,
+        dns_cfg: DnsAndLeakConfig,
+        ipv6: bool,
+    ) -> Arc<EngineContext> {
+        Arc::new(EngineContext {
+            rules: Arc::new(RuleEngine::new(vec![], vec![], default_action)),
+            telemetry: Arc::new(TelemetryStore::new()),
+            loop_guard: Arc::new(LoopGuard::new()),
+            dns_cfg: Arc::new(ArcSwap::from_pointee(dns_cfg)),
+            protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig::default())),
+            mixed_listen_addr: "127.0.0.1:0".into(),
+            tun_name: "mock-tun0".into(),
+            tun_mtu: 1500,
+            tun_ipv6: ipv6,
+            port: None,
+        })
+    }
+
+    /// Build a deterministic IPv6 TCP packet with a valid checksum.
+    pub(crate) fn build_ipv6_tcp_packet(
+        src: SocketAddr,
+        dst: SocketAddr,
+        payload: &[u8],
+        flags: u8,
+    ) -> Vec<u8> {
+        let (sip, dip) = match (src, dst) {
+            (SocketAddr::V6(s), SocketAddr::V6(d)) => (s.ip().to_owned(), d.ip().to_owned()),
+            _ => panic!("IPv6 endpoints required"),
+        };
+        let tcp_len = 20 + payload.len();
+        let mut pkt = vec![0u8; 40 + tcp_len];
+        pkt[0] = 0x60;
+        pkt[4..6].copy_from_slice(&(tcp_len as u16).to_be_bytes());
+        pkt[6] = 6; // TCP
+        pkt[7] = 64;
+        pkt[8..24].copy_from_slice(&sip.octets());
+        pkt[24..40].copy_from_slice(&dip.octets());
+        pkt[40..42].copy_from_slice(&src.port().to_be_bytes());
+        pkt[42..44].copy_from_slice(&dst.port().to_be_bytes());
+        pkt[44..48].copy_from_slice(&1000u32.to_be_bytes()); // seq
+        pkt[52] = 0x50; // data offset 5
+        pkt[53] = flags;
+        pkt[54..56].copy_from_slice(&65535u16.to_be_bytes()); // window
+        pkt[60..60 + payload.len()].copy_from_slice(payload);
+        let mut pseudo = 0u32;
+        for c in sip.octets().as_chunks::<2>().0 {
+            pseudo += u32::from(u16::from_be_bytes(*c));
+        }
+        for c in dip.octets().as_chunks::<2>().0 {
+            pseudo += u32::from(u16::from_be_bytes(*c));
+        }
+        pseudo += 6u32 + tcp_len as u32;
+        let csum = internet_checksum(pseudo, &pkt[40..]);
+        pkt[56..58].copy_from_slice(&csum.to_be_bytes());
+        pkt
+    }
+
+    pub(crate) fn craft_ipv6_tcp_syn(
+        src: Ipv6Addr,
+        sport: u16,
+        dst: Ipv6Addr,
+        dport: u16,
+    ) -> Vec<u8> {
+        build_ipv6_tcp_packet(
+            SocketAddr::from((src, sport)),
+            SocketAddr::from((dst, dport)),
+            b"",
+            0x02,
+        )
+    }
+
+    pub(crate) fn build_ipv6_record(dst: SocketAddr, outcome: &MatchOutcome) -> ConnectionRecord {
+        build_record(
+            0,
+            "",
+            "",
+            TransportProtocol::Tcp,
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 53_000u16)),
+            dst,
+            outcome,
+            None,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1005,6 +1120,8 @@ mod tests {
             mixed_listen_addr: "127.0.0.1:0".into(),
             tun_name: "mock-tun0".into(),
             tun_mtu: 1500,
+            tun_ipv6: false,
+            port: None,
         })
     }
 
