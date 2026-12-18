@@ -376,24 +376,19 @@ fn adapter_from_outputs(
     };
     // Read-only view of everything in the cached scan, including networks with
     // no saved profile. Unsaved rows have no UUID and cannot be reconnected.
-    let mut visible_networks = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for row in &visible {
-        if !seen.insert(row.ssid.clone())
-            || visible_networks.len() >= super::MAX_NETWORKS_PER_ADAPTER
-        {
-            continue;
-        }
-        let saved = saved
-            .iter()
-            .any(|profile| profile_ssid(&profile.uuid).as_deref() == Some(row.ssid.as_str()));
-        visible_networks.push(super::VisibleNetwork {
+    let saved_ssids: Vec<String> = saved
+        .iter()
+        .filter_map(|profile| profile_ssid(&profile.uuid))
+        .collect();
+    let visible_networks =
+        super::visible::merge_visible_networks(visible.iter().map(|row| super::VisibleNetwork {
             ssid: row.ssid.clone(),
             signal: SignalQuality::new(row.signal),
-            saved,
-            connected: row.active,
-        });
-    }
+            saved: saved_ssids.contains(&row.ssid),
+            // Same rule as Windows and macOS: the adapter's resolved SSID, not
+            // every row that carries an in-use marker.
+            connected: connected_ssid.as_deref() == Some(row.ssid.as_str()),
+        }));
     AdapterSnapshot {
         id: device.clone(),
         label: device,

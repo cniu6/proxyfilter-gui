@@ -27,8 +27,6 @@ crate::i18n::catalog! {
     state_checked;
     section_result;
     result_ip;
-    result_location(value);
-    result_operator(value);
     result_source;
     result_country;
     result_isp;
@@ -45,7 +43,6 @@ crate::i18n::catalog! {
     err_node_unsupported_plain;
     err_node_tunnel;
     err_node_no_exit;
-    provider_tip(name);
     batch_queued(count);
     exit_v4_only;
     exit_v6_only;

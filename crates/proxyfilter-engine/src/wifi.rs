@@ -21,6 +21,7 @@ mod linux_nmcli;
 #[cfg(any(target_os = "macos", test))]
 mod macos_networksetup;
 mod model;
+mod visible;
 #[cfg(windows)]
 mod windows_wlan;
 

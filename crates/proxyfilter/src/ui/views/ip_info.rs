@@ -128,10 +128,6 @@ fn compact_line(
         .child(div().flex_1().min_w(px(140.)).child(value))
 }
 
-fn unknown_or(value: Option<String>) -> String {
-    value.unwrap_or_else(|| tr::result_unknown().into())
-}
-
 fn join_fields(fields: &[Option<String>]) -> String {
     let joined = fields
         .iter()
@@ -146,52 +142,42 @@ fn join_fields(fields: &[Option<String>]) -> String {
     }
 }
 
-fn located(value: String) -> String {
-    tr::result_location(value)
-}
-
-fn operated(value: String) -> String {
-    tr::result_operator(value)
-}
-
 fn result(state: LookupState, cx: &App) -> Div {
-    let mut body = v_flex()
+    let body = v_flex()
         .gap_1()
         .child(div().font_semibold().child(tr::section_result()));
     match state {
         LookupState::Found(result) => {
             let a = result.attribution;
-            let flag = a
-                .country_code
-                .map(|code| code.flag())
-                .unwrap_or_else(|| tr::result_unknown().into());
-            let ip = format!("{} {}", result.ip, flag);
-            let location = join_fields(&[a.country, a.region, a.city]);
-            let operator = join_fields(&[a.isp, a.asn]);
-            let info = format!(
-                "{} · {} · {} · {} · {} · {}",
-                tr::result_country(),
-                located(location),
-                tr::result_isp(),
-                operated(operator),
-                tr::result_source(),
-                tr::provider_tip(a.provider)
-            );
-            body = body
-                .child(compact_line("ip", tr::result_ip(), ip, cx))
-                .child(compact_line("attribution", tr::result_country(), info, cx));
-            body
+            let ip = match a.country_code {
+                Some(code) => format!("{} {}", result.ip, code.flag()),
+                None => result.ip.to_string(),
+            };
+            body.child(compact_line("ip", tr::result_ip(), ip, cx))
+                .child(compact_line(
+                    "country",
+                    tr::result_country(),
+                    join_fields(&[a.country, a.region, a.city]),
+                    cx,
+                ))
+                .child(compact_line(
+                    "isp",
+                    tr::result_isp(),
+                    join_fields(&[a.isp, a.asn]),
+                    cx,
+                ))
+                .child(compact_line("source", tr::result_source(), a.provider, cx))
         }
         LookupState::Local(ip) => body
             .child(compact_line(
                 "local-ip",
                 tr::result_ip(),
-                format!("{} {}", ip, unknown_or(None)),
+                ip.to_string(),
                 cx,
             ))
             .child(compact_line(
                 "local-status",
-                tr::result_country(),
+                tr::col_status(),
                 format!("{} · {}", tr::result_private(), tr::result_private_detail()),
                 cx,
             )),
@@ -215,7 +201,7 @@ fn own_card(
 ) -> Stateful<Div> {
     let theme = cx.theme();
     let a11y = format!("{label} · {value} · {detail}");
-    div()
+    v_flex()
         .id(id)
         .role(Role::Group)
         .aria_label(a11y)
@@ -286,11 +272,8 @@ fn own_family(
     }
     match (ip, problem) {
         (Some(ip), _) => (ip.to_string(), tr::state_checked().into()),
-        (None, Some(p)) => (
-            tr::result_unknown().into(),
-            tr::status_failed(p.text(), p.code()),
-        ),
-        (None, None) => (tr::result_unknown().into(), tr::state_idle().into()),
+        (None, Some(p)) => ("—".into(), tr::status_failed(p.text(), p.code())),
+        (None, None) => ("—".into(), tr::state_idle().into()),
     }
 }
 

@@ -38,13 +38,10 @@
   "err_node_unsupported_plain": "該代理通訊協定無法透過伺服器存取外部位址。",
   "err_node_tunnel": "節點拒絕隧道或請求，已停止。",
   "err_node_no_exit": "節點未回傳有效的 IPv4 或 IPv6 出口位址。",
-  "provider_tip": "結果來自 {name}。對方可能記錄請求，請勿查詢敏感位址。",
   "batch_queued": "已排隊查詢 {count} 個節點的出口。",
   "exit_v4_only": "僅 IPv4",
   "exit_v6_only": "僅 IPv6",
   "server_ip": "伺服器位址 · {ip}",
   "err_queue_full": "最多快取 256 個節點，請分批重新整理。",
-  "state_checked": "已檢查",
-  "result_location": "國家 / 地區：{value}",
-  "result_operator": "電信業者：{value}"
+  "state_checked": "已檢查"
 }
