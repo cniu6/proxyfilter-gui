@@ -42,5 +42,8 @@
   "socket": "无法创建 TCP 套接字",
   "bind": "网卡绑定失败",
   "refused": "TCP 连接失败",
-  "timeout": "TCP 检测超时"
+  "timeout": "TCP 检测超时",
+  "chain_reachable": "经代理链到达出口 · {ms} ms",
+  "chain_unusable": "代理链中有一跳当前不可用",
+  "chain_hop_failed": "代理链中的某个代理拒绝或断开了连接"
 }

@@ -4,11 +4,21 @@
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
     AppConfig, DefaultRulePolicy, FlowQuery, MatchOutcome, ProxyGroup, ProxyNode, RuleEngine,
-    TelemetryStore,
+    Tables, TelemetryStore,
 };
 use proxyfilter_engine::{EngineContext, LoopGuard};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Every routing table of a configuration, in the shape the rule engine compiles.
+pub(super) fn tables(cfg: &AppConfig) -> Tables {
+    Tables {
+        rules: cfg.rules.clone(),
+        proxies: cfg.proxies.clone(),
+        groups: cfg.proxy_groups.clone(),
+        chains: cfg.proxy_chains.clone(),
+    }
+}
 
 /// Read-only desktop access to the rule engine currently serving new connections.
 #[derive(Clone)]
@@ -24,13 +34,7 @@ impl LiveRules {
             enabled: cfg.default_rule_enabled,
             priority: cfg.default_rule_priority,
         };
-        let rules = RuleEngine::new_with_policy(
-            cfg.rules.clone(),
-            cfg.proxies.clone(),
-            cfg.proxy_groups.clone(),
-            cfg.default_action.clone(),
-            policy,
-        );
+        let rules = RuleEngine::new_with_chains(tables(cfg), cfg.default_action.clone(), policy);
         Self(Arc::new(ArcSwap::from_pointee(context(
             cfg, rules, telemetry, guard,
         ))))
@@ -43,13 +47,7 @@ impl LiveRules {
             enabled: cfg.default_rule_enabled,
             priority: cfg.default_rule_priority,
         };
-        rules.hot_reload_with_policy(
-            cfg.rules.clone(),
-            cfg.proxies.clone(),
-            cfg.proxy_groups.clone(),
-            cfg.default_action.clone(),
-            policy,
-        );
+        rules.hot_reload_with_chains(tables(cfg), cfg.default_action.clone(), policy);
         Arc::new(context(
             cfg,
             rules,

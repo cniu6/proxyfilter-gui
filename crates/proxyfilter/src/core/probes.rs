@@ -1,4 +1,8 @@
-//! On-demand TCP reachability only. Never send credentials, payload or proxy handshakes.
+//! On-demand TCP reachability only. Never send credentials or payload. A node probe
+//! sends no proxy handshake; a chain probe (see `chain`) only asks its front hops to
+//! open tunnels up to the exit node's TCP port.
+
+mod chain;
 
 use super::{lifecycle::listener, notices, CommandState, UnifiedCore};
 use crate::{i18n::runtime as tr, problem::Problem};
@@ -28,6 +32,7 @@ enum Status {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Observation {
     Reachable(u32),
+    ChainReachable(u32),
     Failed(Problem),
 }
 
@@ -35,6 +40,7 @@ impl std::fmt::Display for Observation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Reachable(ms) => f.write_str(&tr::reachable(ms)),
+            Self::ChainReachable(ms) => f.write_str(&tr::chain_reachable(ms)),
             Self::Failed(problem) => std::fmt::Display::fmt(problem, f),
         }
     }
@@ -61,6 +67,7 @@ impl Probes {
                 }
             }
         }
+        chain::restore(old, cfg, &mut keep);
         keep
     }
 
@@ -91,6 +98,7 @@ impl UnifiedCore {
                 .proxies
                 .iter()
                 .map(|n| n.id.clone())
+                .chain(self.config.read().proxy_chains.iter().map(|c| c.id.clone()))
                 .collect()
         } else {
             ids.to_vec()
@@ -130,6 +138,10 @@ impl UnifiedCore {
         ensure!(gate.as_ref().is_some_and(|s| !s.closing), notices::CLOSING);
         ensure!(self.command_state() == CommandState::Idle, notices::BUSY);
         let cfg = self.config.read();
+        if cfg.proxy_chains.iter().any(|c| c.id == id) {
+            drop(cfg);
+            return self.launch_chain_probe(id);
+        }
         let node = cfg
             .proxies
             .iter()
@@ -180,22 +192,7 @@ impl UnifiedCore {
             if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == node.id) {
                 current.healthy = healthy;
                 current.latency_ms = elapsed;
-                let rules = cfg.rules.clone();
-                let nodes = cfg.proxies.clone();
-                let groups = cfg.proxy_groups.clone();
-                let default = cfg.default_action.clone();
-                let default_policy = proxyfilter_core::DefaultRulePolicy {
-                    enabled: cfg.default_rule_enabled,
-                    priority: cfg.default_rule_priority,
-                };
-                drop(cfg);
-                policy.0.load().rules.hot_reload_with_policy(
-                    rules,
-                    nodes,
-                    groups,
-                    default,
-                    default_policy,
-                );
+                republish(&policy, cfg);
             }
         });
         states.insert(id.to_owned(), Status::Running(task.abort_handle()));
@@ -209,6 +206,22 @@ impl UnifiedCore {
             Status::Finished(label) => label.to_string(),
         })
     }
+}
+
+/// Publish probe observations to new connections without touching other settings.
+fn republish(policy: &super::policy::LiveRules, cfg: parking_lot::RwLockWriteGuard<'_, AppConfig>) {
+    let tables = super::policy::tables(&cfg);
+    let default = cfg.default_action.clone();
+    let default_policy = proxyfilter_core::DefaultRulePolicy {
+        enabled: cfg.default_rule_enabled,
+        priority: cfg.default_rule_priority,
+    };
+    drop(cfg);
+    policy
+        .0
+        .load()
+        .rules
+        .hot_reload_with_chains(tables, default, default_policy);
 }
 
 pub(super) async fn measure(
