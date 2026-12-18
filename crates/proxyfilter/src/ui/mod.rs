@@ -218,9 +218,8 @@ pub struct ProxyFilterApp {
     animations: bool,
     close_to_tray: bool,
     always_on_top: bool,
-    /// Titlebar press armed for a window move (Linux client decorations and
-    /// macOS, where the app owns titlebar dragging).
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// Top-row press armed for a window move (macOS and the Linux client
+    /// frame, where the app owns title dragging).
     title_drag: bool,
     ui_scale: u16,
     /// Last normal window frame, written back to `ui_prefs.toml` at most once
@@ -257,8 +256,6 @@ pub struct ProxyFilterApp {
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
     _activation_observer: Option<Subscription>,
-    #[cfg(target_os = "linux")]
-    _bounds_observer: Option<Subscription>,
 }
 
 /// Keeps the application content alive while its Wayland window is hidden in
@@ -295,18 +292,10 @@ pub(crate) fn reopen_main_window(
         appearance::always_on_top(window, prefs.always_on_top);
         appearance::apply_scale(prefs.ui_scale, window, cx);
         window.set_window_title(title);
-        let _ = content.update(cx, |app, cx| {
+        content.update(cx, |app, cx| {
             app.attach_window(window, cx);
             app.hidden_in_tray = false;
-            #[cfg(target_os = "linux")]
-            let activated = activation_token.as_deref().is_some_and(|token| {
-                crate::system::activate_wayland_window_with_token(window, token)
-            });
-            #[cfg(not(target_os = "linux"))]
-            let activated = false;
-            if !activated {
-                window.activate_window();
-            }
+            crate::system::activate_window(window, activation_token.as_deref());
             if app.busy().is_none() {
                 app.snapshot = app.core.telemetry.snapshot(64);
             }
@@ -438,7 +427,6 @@ impl ProxyFilterApp {
             animations: ui_prefs.animations,
             close_to_tray: ui_prefs.close_to_tray,
             always_on_top: ui_prefs.always_on_top,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
             title_drag: false,
             ui_scale: ui_prefs.ui_scale,
             window_geometry: ui_prefs.window_geometry,
@@ -472,8 +460,6 @@ impl ProxyFilterApp {
             tray: None,
             _appearance_observer: None,
             _activation_observer: None,
-            #[cfg(target_os = "linux")]
-            _bounds_observer: None,
         };
         app.attach_window(window, cx);
         app.spawn_tray(window, cx);

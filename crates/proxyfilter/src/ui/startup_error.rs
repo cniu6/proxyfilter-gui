@@ -4,7 +4,7 @@
 //! fields, future schema version, or another instance holding the data lock).
 //! Both Simplified Chinese and English are always displayed simultaneously as a
 //! guaranteed fallback regardless of system locale or unread preferences.
-use super::shell::frame::{self, Captions};
+use super::shell::frame::{self, Captions, Chrome, TitleDrag};
 use super::widgets::control::ControlExt;
 use super::{assets, palette, tokens, typography};
 use crate::i18n::{self, cli as tr, Locale};
@@ -40,7 +40,6 @@ enum Feedback {
 pub(crate) struct StartupErrorView {
     failure: StartupFailure,
     feedback: Option<Feedback>,
-    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     title_drag: bool,
 }
 
@@ -53,12 +52,18 @@ impl StartupErrorView {
         }
     }
 
-    fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The window's own top row. Under a system title bar there is none: the
+    /// system already names the window and owns its buttons.
+    fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let chrome = Chrome::for_window(window);
+        if !chrome.owns_title_row() {
+            return None;
+        }
         let theme = cx.theme();
         let hover_plain = theme.secondary_hover;
         let active_plain = theme.secondary_active;
         let fg = theme.foreground;
-        let mac = cfg!(target_os = "macos");
+        let mac = chrome == Chrome::Overlay;
 
         let brand = h_flex()
             .flex_shrink_0()
@@ -71,7 +76,6 @@ impl StartupErrorView {
             .pr_3()
             .gap_2()
             .items_center()
-            .window_control_area(WindowControlArea::Drag)
             .child(
                 img(assets::LOGO_PNG_PATH)
                     .size(px(20.))
@@ -154,51 +158,15 @@ impl StartupErrorView {
                 GlobalState::suppress_text_selection(cx)
             })
             .child(brand)
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(div().flex_1().h_full())
             .child(controls);
-        self.attach_title_drag(row, cx)
+        Some(frame::drag_row(row, chrome, cx))
     }
+}
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn attach_title_drag(&self, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        use gpui_kit::component::InteractiveElementExt as _;
-        let row = row
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.title_drag = true),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.title_drag = false),
-            )
-            .on_mouse_down_out(cx.listener(|this, _, _, _| this.title_drag = false))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
-                if this.title_drag {
-                    this.title_drag = false;
-                    window.start_window_move();
-                }
-            }));
-        #[cfg(target_os = "linux")]
-        let row = row
-            .on_double_click(|_, window, _| window.zoom_window())
-            .on_mouse_down(MouseButton::Right, |event, window, _| {
-                if matches!(window.window_decorations(), Decorations::Client { .. }) {
-                    window.show_window_menu(event.position);
-                }
-            });
-        #[cfg(target_os = "macos")]
-        let row = row.on_double_click(|_, window, _| window.titlebar_double_click());
-        row
-    }
-
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn attach_title_drag(&self, row: Stateful<Div>, _: &mut Context<Self>) -> Stateful<Div> {
-        row
+impl TitleDrag for StartupErrorView {
+    fn title_drag(&mut self) -> &mut bool {
+        &mut self.title_drag
     }
 }
 
@@ -560,7 +528,7 @@ impl Render for StartupErrorView {
             .text_size(tokens::BODY)
             .bg(palette::window_base(cx))
             .text_color(theme.foreground)
-            .child(self.titlebar(window, cx))
+            .children(self.titlebar(window, cx))
             .child(
                 div()
                     .id("startup-error-scroll")

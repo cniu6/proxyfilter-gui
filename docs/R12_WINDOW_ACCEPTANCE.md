@@ -134,6 +134,18 @@ Ubuntu 22.04.5，KDE Plasma X11 宿主内嵌套运行两个 Wayland 合成器：
 
 **本轮未覆盖**：实体读屏器语音、多显示器热插拔、GNOME 原生会话；Waybar 点击恢复时 compositor 是否额外聚焦提升取决于宿主是否转发 activation token，窗口本身在两种合成器下均能稳定重现。
 
+## 原生窗口外框（2026-12-18）
+
+窗口外框改为跟随系统，应用不再自绘最小化、最大化和关闭按钮：
+
+- **Windows**：使用系统标题栏（`appears_transparent: false`），按钮、贴靠和深色标题栏由系统负责。
+- **macOS**：保留系统红绿灯，内容延伸到标题栏下方，顶部应用条可拖动窗口。
+- **Linux**：请求服务端装饰（`WindowDecorations::Server`）。只有合成器拒绝并回退到客户端装饰时（常见于 GNOME Wayland），应用才画自己的边框和三个按钮，并保留调整大小的边缘。
+
+Ubuntu 24.04 容器 Xvfb + Openbox 实窗截图确认：窗口只有 Openbox 的标题栏，内容区没有第二套按钮；侧栏品牌、各页与对话框在浅色与深色下均正常。截图在 PR 里附上。
+
+**本轮未覆盖**：Windows、macOS 真机外观；GNOME Wayland 下的客户端装饰回退。
+
 ## 仍未覆盖
 
 - 讲述人、NVDA、VoiceOver、Orca 的实际语音及盲文操作，所有长表、图形拓扑和编辑流程的全键盘可用性。
