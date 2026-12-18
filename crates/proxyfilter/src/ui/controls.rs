@@ -97,6 +97,16 @@ pub(super) fn perform_delete(
                 |_, _, _, _| {},
             );
         }
+        Confirm::DeleteChain(id) => {
+            let id = id.clone();
+            this.change_config(
+                crate::i18n::chains::deleted(),
+                window,
+                cx,
+                move |cfg| cfg.proxy_chains.retain(|c| c.id != id),
+                |_, _, _, _| {},
+            );
+        }
         Confirm::DeleteRule(id) => {
             let id = id.clone();
             let rid = id.clone();

@@ -4,14 +4,15 @@
 use crate::i18n::nodes as tr;
 use crate::ui::ProxyKindFilter;
 use proxyfilter_core::{
-    preview_group_resolution, ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyProtocol,
-    TransportProtocol,
+    preview_group_resolution_with_chains, ProxyChain, ProxyGroup, ProxyGroupStrategy, ProxyNode,
+    ProxyProtocol, TransportProtocol,
 };
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Group,
+    Chain,
     Node,
 }
 
@@ -62,9 +63,8 @@ pub(super) struct ProxyRow {
     pub nic: Option<String>,
 }
 
-/// Build the rows the filter shows. `probe` reads a running or finished
-/// probe label for a node id; `nics` maps adapter ids to friendly names;
-/// `usage` is this session's bytes per node id.
+/// Build the rows the filter shows, without chains (the shape older tests use).
+#[cfg(test)]
 pub(super) fn build(
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
@@ -73,17 +73,40 @@ pub(super) fn build(
     usage: &HashMap<String, u64>,
     probe: impl Fn(&str) -> Option<String>,
 ) -> Vec<ProxyRow> {
-    let node_map: HashMap<&str, &ProxyNode> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let group_map: HashMap<&str, &ProxyGroup> = groups.iter().map(|g| (g.id.as_str(), g)).collect();
-    let mut rows = Vec::with_capacity(nodes.len() + groups.len());
-    if filter != ProxyKindFilter::Nodes {
+    build_all(nodes, groups, &[], filter, nics, usage, probe)
+}
+
+/// Build the rows the filter shows: groups, then chains, then nodes. `probe`
+/// reads a running or finished probe label for a node or chain id; `nics`
+/// maps adapter ids to friendly names; `usage` is this session's bytes per
+/// node id.
+pub(super) fn build_all(
+    nodes: &[ProxyNode],
+    groups: &[ProxyGroup],
+    chains: &[ProxyChain],
+    filter: ProxyKindFilter,
+    nics: &HashMap<String, String>,
+    usage: &HashMap<String, u64>,
+    probe: impl Fn(&str) -> Option<String>,
+) -> Vec<ProxyRow> {
+    let names = Names::new(nodes, groups, chains);
+    let shows = |kind: ProxyKindFilter| filter == ProxyKindFilter::All || filter == kind;
+    let mut rows = Vec::with_capacity(nodes.len() + groups.len() + chains.len());
+    if shows(ProxyKindFilter::Groups) {
         rows.extend(
             groups
                 .iter()
-                .map(|g| group_row(g, nodes, groups, &node_map, &group_map, nics, usage)),
+                .map(|g| group_row(g, nodes, groups, chains, &names, nics, usage)),
         );
     }
-    if filter != ProxyKindFilter::Groups {
+    if shows(ProxyKindFilter::Chains) {
+        rows.extend(
+            chains
+                .iter()
+                .map(|c| chain::row(c, nodes, groups, chains, &names, usage, &probe)),
+        );
+    }
+    if shows(ProxyKindFilter::Nodes) {
         rows.extend(
             nodes
                 .iter()
@@ -93,31 +116,56 @@ pub(super) fn build(
     rows
 }
 
-fn member_label(
-    id: &str,
-    node_map: &HashMap<&str, &ProxyNode>,
-    group_map: &HashMap<&str, &ProxyGroup>,
-) -> String {
-    node_map
-        .get(id)
-        .map(|n| n.name.clone())
-        .or_else(|| group_map.get(id).map(|g| g.name.clone()))
-        .unwrap_or_else(|| id.to_owned())
+/// Display names for every id a group member or chain hop can name.
+pub(super) struct Names<'a> {
+    nodes: HashMap<&'a str, &'a ProxyNode>,
+    labels: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Names<'a> {
+    fn new(nodes: &'a [ProxyNode], groups: &'a [ProxyGroup], chains: &'a [ProxyChain]) -> Self {
+        let labels = nodes
+            .iter()
+            .map(|n| (n.id.as_str(), n.name.as_str()))
+            .chain(groups.iter().map(|g| (g.id.as_str(), g.name.as_str())))
+            .chain(chains.iter().map(|c| (c.id.as_str(), c.name.as_str())))
+            .collect();
+        Self {
+            nodes: nodes.iter().map(|n| (n.id.as_str(), n)).collect(),
+            labels,
+        }
+    }
+
+    pub(super) fn label(&self, id: &str) -> String {
+        self.labels
+            .get(id)
+            .map_or_else(|| id.to_owned(), |n| (*n).to_owned())
+    }
+
+    pub(super) fn node(&self, id: &str) -> Option<&'a ProxyNode> {
+        self.nodes.get(id).copied()
+    }
 }
 
 fn group_row(
     group: &ProxyGroup,
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
-    node_map: &HashMap<&str, &ProxyNode>,
-    group_map: &HashMap<&str, &ProxyGroup>,
+    chains: &[ProxyChain],
+    names: &Names<'_>,
     nics: &HashMap<String, String>,
     usage: &HashMap<String, u64>,
 ) -> ProxyRow {
-    let resolution = preview_group_resolution(&group.id, TransportProtocol::Tcp, nodes, groups);
+    let resolution = preview_group_resolution_with_chains(
+        &group.id,
+        TransportProtocol::Tcp,
+        nodes,
+        groups,
+        chains,
+    );
     let (health, status, target) = match &resolution.resolved_node_id {
         Some(id) => {
-            let name = member_label(id, node_map, group_map);
+            let name = names.label(id);
             let health = if resolution.healthy {
                 Health::Up(resolution.latency_ms)
             } else {
@@ -158,15 +206,12 @@ fn group_row(
         group
             .members
             .iter()
-            .map(|id| (id.clone(), member_label(id, node_map, group_map)))
+            .map(|id| (id.clone(), names.label(id)))
             .collect()
     } else {
         Vec::new()
     };
-    let member_nodes = group
-        .members
-        .iter()
-        .filter_map(|id| node_map.get(id.as_str()));
+    let member_nodes = group.members.iter().filter_map(|id| names.node(id));
     let bytes = member_nodes
         .clone()
         .map(|n| usage.get(&n.id).copied().unwrap_or(0))
@@ -254,6 +299,9 @@ fn node_row(
             .and_then(|id| nics.get(id).cloned()),
     }
 }
+
+#[path = "rows/chain.rs"]
+mod chain;
 
 #[cfg(test)]
 #[path = "rows/tests.rs"]

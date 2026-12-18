@@ -50,6 +50,7 @@ gpui_kit::assets::icon_assets!(
         Languages,
         Layers,
         LayoutDashboard,
+        Link,
         Minimize2,
         Monitor,
         Moon,

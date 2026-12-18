@@ -8,7 +8,8 @@ pub use action::{describe_action_with_groups, ActionKind, ActionView};
 pub use hosts::{classify_host, HostItem, HostKind};
 
 use proxyfilter_core::{
-    NetworkInterfaceInfo, ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
+    NetworkInterfaceInfo, ProxyChain, ProxyGroup, ProxyNode, RoutingRule, RuleAction,
+    TransportProtocol,
 };
 use std::collections::HashMap;
 
@@ -120,6 +121,7 @@ pub fn rows_at_with_groups(
                     shadows.get(&r.id).copied(),
                     nodes,
                     groups,
+                    &[],
                     hits,
                     top_hits,
                     nics,
@@ -136,6 +138,7 @@ pub(super) fn row_of(
     shadowed_by: Option<usize>,
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
+    chains: &[ProxyChain],
     hits: &HashMap<String, u64>,
     top_hits: u64,
     nics: &HashMap<String, String>,
@@ -158,7 +161,7 @@ pub(super) fn row_of(
         enabled: rule.enabled,
         position,
         shadowed_by,
-        action: action_of(rule, nodes, groups, nics),
+        action: action_of(rule, nodes, groups, chains, nics),
         host_logic,
         hosts,
         apps: rule.processes.clone(),
@@ -178,7 +181,12 @@ pub(super) fn default_row_view(
     nics: &HashMap<String, String>,
 ) -> RuleRow {
     let (kind, label) =
-        describe_action_with_groups(&cfg.default_action, &cfg.proxies, &cfg.proxy_groups);
+        describe_action_with_groups(
+        &cfg.default_action,
+        &cfg.proxies,
+        &cfg.proxy_groups,
+        &cfg.proxy_chains,
+    );
     let nic_label = match &cfg.default_action {
         RuleAction::DirectNic(id) => Some(
             nics.get(id)
@@ -250,9 +258,11 @@ fn action_of(
     rule: &RoutingRule,
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
+    chains: &[ProxyChain],
     nics: &HashMap<String, String>,
 ) -> ActionView {
-    let describe = |action: &RuleAction| describe_action_with_groups(action, nodes, groups);
+    let describe =
+        |action: &RuleAction| describe_action_with_groups(action, nodes, groups, chains);
     let (kind, label) = describe(&rule.action);
     let (udp_label, udp_kind) = rule
         .udp_action

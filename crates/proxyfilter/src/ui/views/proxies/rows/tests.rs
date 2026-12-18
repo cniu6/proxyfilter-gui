@@ -145,3 +145,48 @@ fn an_empty_group_reports_its_fallback() {
     assert_eq!(rows[0].health, Health::Fallback);
     assert_eq!(rows[1].health, Health::Down);
 }
+
+#[test]
+fn chains_show_their_path_and_have_their_own_filter() {
+    let nodes = [node("a", true, Some(40)), node("b", true, Some(60))];
+    let groups = [group("g", ProxyGroupStrategy::Failover, &["b"])];
+    let chain = ProxyChain {
+        id: "c".into(),
+        name: "Two hops".into(),
+        hops: vec!["a".into(), "g".into()],
+        latency_ms: Some(95),
+        healthy: true,
+        ..Default::default()
+    };
+    let chains = [chain];
+    let nics = HashMap::new();
+    let rows = |filter| build_all(&nodes, &groups, &chains, filter, &nics, &usage(), |_| None);
+    let all = rows(ProxyKindFilter::All);
+    assert_eq!(
+        all.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [Kind::Group, Kind::Chain, Kind::Node, Kind::Node]
+    );
+    let only = rows(ProxyKindFilter::Chains);
+    assert_eq!(only.len(), 1);
+    let row = &only[0];
+    assert_eq!(row.target, "Node a → Group g");
+    assert_eq!(row.health, Health::Up(Some(95)));
+    assert_eq!(row.probe_ids, ["c"]);
+    assert!(rows(ProxyKindFilter::Groups)
+        .iter()
+        .all(|r| r.kind == Kind::Group));
+
+    // A hop that carries credentials leaves the chain down before any probe.
+    let mut locked = nodes.clone();
+    locked[0].username = Some("user".into());
+    let down = build_all(
+        &locked,
+        &groups,
+        &chains,
+        ProxyKindFilter::Chains,
+        &nics,
+        &usage(),
+        |_| None,
+    );
+    assert_eq!(down[0].health, Health::Down);
+}

@@ -67,7 +67,7 @@ impl ProxyFilterApp {
         match self.active_tab {
             NavTab::Connections => true,
             NavTab::Rules => self.rules_fill_viewport(),
-            NavTab::Proxies => self.node.is_none() && self.group.is_none(),
+            NavTab::Proxies => self.node.is_none() && self.group.is_none() && self.chain.is_none(),
             _ => false,
         }
     }
