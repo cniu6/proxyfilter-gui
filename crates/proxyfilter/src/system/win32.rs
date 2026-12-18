@@ -1,0 +1,178 @@
+//! Windows: `Run` key autostart, token elevation, working-set trim and
+//! HWND show/hide for tray residence.
+use super::entries::{autostart_command, custom_data_dir, AUTOSTART_VALUE};
+use crate::wide;
+use std::io;
+use std::path::Path;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+};
+use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+#[cfg(feature = "desktop")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW,
+};
+
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+struct Key(HKEY);
+
+impl Key {
+    fn open(access: u32) -> io::Result<Self> {
+        let mut key: HKEY = std::ptr::null_mut();
+        let path = wide(RUN_KEY);
+        // SAFETY: `path` is NUL-terminated and `key` is a valid out pointer.
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, access, &mut key) };
+        if status == ERROR_SUCCESS {
+            Ok(Self(key))
+        } else {
+            Err(io::Error::from_raw_os_error(status as i32))
+        }
+    }
+}
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from a successful `RegOpenKeyExW`.
+        unsafe { RegCloseKey(self.0) };
+    }
+}
+
+pub(crate) fn autostart_enabled() -> bool {
+    let Ok(key) = Key::open(KEY_QUERY_VALUE) else {
+        return false;
+    };
+    let name = wide(AUTOSTART_VALUE);
+    let mut size = 0u32;
+    // SAFETY: a null data pointer queries existence and size only.
+    let status = unsafe {
+        RegQueryValueExW(
+            key.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    status == ERROR_SUCCESS
+}
+
+pub(crate) fn set_autostart(enabled: bool, data_dir: &Path) -> io::Result<()> {
+    let key = Key::open(KEY_SET_VALUE)?;
+    let name = wide(AUTOSTART_VALUE);
+    if enabled {
+        let exe = std::env::current_exe()?;
+        let command = wide(&autostart_command(&exe, custom_data_dir(data_dir)));
+        // SAFETY: `command` ends with NUL and counts UTF-16 code units.
+        let status = unsafe {
+            RegSetValueExW(
+                key.0,
+                name.as_ptr(),
+                0,
+                REG_SZ,
+                command.as_ptr().cast(),
+                (command.len() * 2) as u32,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        return Ok(());
+    }
+    // SAFETY: deleting an absent value keeps the desired off state.
+    let status = unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
+    match status {
+        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+        other => Err(io::Error::from_raw_os_error(other as i32)),
+    }
+}
+
+pub(crate) fn is_elevated() -> bool {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: current process handle is valid and `token` receives an owned token handle.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return false;
+    }
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut len = 0u32;
+    // SAFETY: buffer matches `TOKEN_ELEVATION` size and token handle is closed right after.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+    };
+    unsafe { CloseHandle(token) };
+    ok != 0 && elevation.TokenIsElevated != 0
+}
+
+pub(crate) fn supports_memory_trim() -> bool {
+    true
+}
+
+/// Ask Windows to coalesce free heap blocks and page out unused pages.
+pub(crate) fn trim_working_set() {
+    // SAFETY: process pseudo handle and default heap handle are valid for the caller.
+    unsafe {
+        let heap = GetProcessHeap();
+        if !heap.is_null() {
+            HeapCompact(heap, 0);
+        }
+        K32EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn hwnd_of(window: &gpui_kit::Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn hide_hwnd(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: `hwnd` was read from `raw_window_handle`.
+    unsafe { ShowWindow(hwnd as _, SW_HIDE) };
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn show_hwnd(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: restore if minimized, then unhide and bring to the front.
+    unsafe {
+        if IsIconic(hwnd as _) != 0 {
+            ShowWindow(hwnd as _, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd as _, SW_SHOW);
+        }
+        SetForegroundWindow(hwnd as _);
+    }
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
+    let Some(hwnd) = hwnd_of(window) else {
+        return false;
+    };
+    // SAFETY: `IsWindowVisible` / `IsIconic` accept any valid or stale HWND safely.
+    unsafe { IsWindowVisible(hwnd as _) == 0 || IsIconic(hwnd as _) != 0 }
+}

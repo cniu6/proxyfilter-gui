@@ -1,7 +1,9 @@
-//! Frameless integrated glass titlebar (brand, live listener pill, always-on-top
-//! pin and caption controls). Windows keeps native Win32 hit testing for Snap
-//! Layouts; Linux moves and zooms the window itself through [`frame`].
-use super::frame::{self, Captions};
+//! The app bar above the sidebar and page: live listener pill and the
+//! always-on-top pin. Under a system title bar (Windows, Linux server-side
+//! decorations) it is a plain toolbar. On macOS it doubles as the drag strip
+//! beside the traffic lights, and only in the Linux client-frame fallback
+//! does it carry the brand and caption buttons; see [`frame`].
+use super::frame::{self, Captions, Chrome};
 use super::{NavTab, ProxyFilterApp};
 use crate::format::format_bps;
 use crate::i18n::shell as tr;
@@ -42,15 +44,15 @@ impl ProxyFilterApp {
             tokens::SIDEBAR_WIDTH
         };
 
-        // macOS keeps native traffic lights at the window's top-left; the brand
-        // lives in the sidebar header there. Windows/Linux show logo + title
-        // right in the top-left titlebar.
-        let mac = cfg!(target_os = "macos");
+        // The leading cell spans the sidebar. It holds the brand only in the
+        // client-frame fallback; elsewhere the system title or the sidebar
+        // header names the window, and on macOS the traffic lights sit here.
+        let chrome = Chrome::for_window(window);
         let brand = h_flex()
             .w(side_w)
             .flex_shrink_0()
             .h_full()
-            .pl(if mac {
+            .pl(if chrome == Chrome::Overlay {
                 tokens::TRAFFIC_LIGHT_INSET
             } else {
                 px(12.)
@@ -58,8 +60,7 @@ impl ProxyFilterApp {
             .pr_2()
             .gap_2()
             .items_center()
-            .window_control_area(WindowControlArea::Drag)
-            .when(!mac, |row| {
+            .when(chrome.brand_in_title_row(), |row| {
                 row.child(
                     img(assets::LOGO_PNG_PATH)
                         .size(px(20.))
@@ -151,24 +152,11 @@ impl ProxyFilterApp {
                     .min_w_0()
                     .px_2()
                     .items_center()
-                    .justify_between()
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .window_control_area(WindowControlArea::Drag),
-                    )
-                    .child(status_pill)
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .window_control_area(WindowControlArea::Drag),
-                    ),
+                    .justify_center()
+                    .child(status_pill),
             )
             .child(self.caption_controls(window, cx));
-        frame::drag_row(row, cx)
+        frame::drag_row(row, chrome, cx)
     }
 
     fn caption_controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {

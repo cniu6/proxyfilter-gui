@@ -84,7 +84,9 @@ impl ProxyFilterApp {
                 .children(tabs.iter().map(|&tab| self.nav_button(tab, cx)))
         });
 
-        let mac = cfg!(target_os = "macos");
+        // The brand heads the sidebar unless the client-frame fallback
+        // already shows it in the top row.
+        let brand = !super::frame::Chrome::for_window(window).brand_in_title_row();
         v_flex()
             .id("app-sidebar")
             .role(Role::Navigation)
@@ -93,17 +95,15 @@ impl ProxyFilterApp {
             .w(width)
             .h_full()
             .flex_shrink_0()
-            .when(mac, |s| s.pt_3())
-            .when(!mac, |s| s.pt_2())
+            .when(brand, |s| s.pt_3())
+            .when(!brand, |s| s.pt_2())
             .pb_2()
             .gap_2()
             .on_prepaint(move |bounds, _, _| {
                 nav_bounds.borrow_mut().origin_y = bounds.top();
             })
-            .when(mac, |sidebar| {
+            .when(brand, |sidebar| {
                 sidebar.child(
-                    // On macOS the titlebar is a pure drag strip beside traffic lights,
-                    // so the brand mark + wordmark live at the top of the sidebar.
                     h_flex()
                         .w_full()
                         .flex_shrink_0()

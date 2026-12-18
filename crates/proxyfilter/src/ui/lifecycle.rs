@@ -50,12 +50,6 @@ impl ProxyFilterApp {
                 cx.notify();
             });
         }));
-        #[cfg(target_os = "linux")]
-        {
-            self._bounds_observer = Some(cx.observe_window_bounds(window, |_, window, _| {
-                crate::system::clip_uncomposited_client_shadow(window);
-            }));
-        }
         self._activation_observer =
             Some(cx.observe_window_activation(window, |app, window, cx| {
                 if window.is_window_active() {
@@ -237,7 +231,7 @@ impl ProxyFilterApp {
         self.interfaces = None;
         self.rule_screen.clear_pickers();
         #[cfg(target_os = "linux")]
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let wayland = crate::system::is_wayland_window(window);
         #[cfg(not(target_os = "linux"))]
         let wayland = false;
         if wayland {
@@ -287,15 +281,7 @@ impl ProxyFilterApp {
         appearance::frame(window, dark);
         appearance::apply_backdrop(window, self.backdrop, cx);
         appearance::always_on_top(window, self.always_on_top);
-        #[cfg(target_os = "linux")]
-        let activated = activation_token
-            .as_deref()
-            .is_some_and(|token| crate::system::activate_wayland_window_with_token(window, token));
-        #[cfg(not(target_os = "linux"))]
-        let activated = false;
-        if !activated {
-            window.activate_window();
-        }
+        crate::system::activate_window(window, activation_token.as_deref());
         #[cfg(target_os = "linux")]
         if let Some(hwnd) = hwnd {
             crate::system::set_window_skip_taskbar(hwnd, false);

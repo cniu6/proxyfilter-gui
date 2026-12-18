@@ -274,22 +274,32 @@ pub(crate) fn main_window_options(
     .map(|icon| std::sync::Arc::new(icon.into_rgba8()));
     #[cfg(not(target_os = "linux"))]
     let window_icon = None;
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    #[cfg_attr(target_os = "linux", allow(unused_mut))]
     let mut options = WindowOptions {
         app_id: cfg!(target_os = "linux").then(|| "proxyfiltergui".to_owned()),
         icon: window_icon,
         window_bounds: Some(WindowBounds::Windowed(window_bounds)),
         window_min_size: Some(size(px(760.), px(540.))),
         window_background: ui::appearance::window_background(prefs.backdrop),
-        // Keep the Linux frame application-drawn on both composited and
-        // plain X11. Without a compositor the shadow reserve is clipped by
-        // the X shape extension instead of falling back to a native frame.
+        // Ask the window manager for its own frame. Compositors without the
+        // xdg-decoration protocol (GNOME on Wayland) refuse, and the app then
+        // draws a minimal client frame (`ui::shell::frame`).
         #[cfg(target_os = "linux")]
-        window_decorations: Some(WindowDecorations::Client),
+        window_decorations: Some(WindowDecorations::Server),
         ..TitleBar::window_options()
     };
-    // Vertically center the native traffic lights inside our 36px
-    // titlebar; the kit default assumes a shorter bar.
+    // Windows keeps the native Win32 caption: system minimize, maximize
+    // with Snap Layouts, close, and the dark caption set in `appearance`.
+    #[cfg(target_os = "windows")]
+    {
+        options.titlebar = Some(TitlebarOptions {
+            title: Some("ProxyFilterGUI".into()),
+            appears_transparent: false,
+            traffic_light_position: None,
+        });
+    }
+    // macOS keeps its native traffic lights over a transparent title strip,
+    // vertically centered in our 36px app bar.
     #[cfg(target_os = "macos")]
     if let Some(bar) = options.titlebar.as_mut() {
         bar.traffic_light_position = Some(point(px(9.), px(11.)));

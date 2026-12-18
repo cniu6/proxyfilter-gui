@@ -109,9 +109,9 @@
 ## 核心特性
 
 - **原生三端桌面体验**：
-  - **Windows 11/10**：Fluent 磨砂材质（`Auto` / `Mica` / `Mica Alt` / `Acrylic` / 纯色）、系统强调色同步、工作集内存裁剪、UAC 提权与二次验证闭环，以及后台服务（`ProxyFilterService`）。
+  - **Windows 11/10**：系统原生标题栏与贴靠布局、Fluent 磨砂材质（`Auto` / `Mica` / `Mica Alt` / `Acrylic` / 纯色）、系统强调色同步、工作集内存裁剪、UAC 提权与二次验证闭环，以及后台服务（`ProxyFilterService`）。
   - **macOS**：原生红黄绿交通灯拖拽标题栏、启动自动前置、菜单栏明暗自适应托盘图标与 macOS 环回进程归因。
-  - **Linux**：StatusNotifier（KDE/桌面）托盘、单实例 Unix Socket 窗口唤醒、XDG 标准数据目录、X11 HiDPI 自适应缩放与无合成器 X Shape 裁边自绘边框。
+  - **Linux**：StatusNotifier（KDE/桌面）托盘、单实例 Unix Socket 窗口唤醒、XDG 标准数据目录、X11 HiDPI 自适应缩放；窗口外框使用桌面环境的原生装饰，合成器不提供时（如 GNOME Wayland）才回退到应用自绘的边框与按钮。
 - **三态主题与流畅动效**：支持 `Auto`（实时跟随系统）/ `Light` / `Dark` 及以按钮为圆心的圆形涟漪扩散切换、导航栏 2D 滑块与页面切换动画（可在设置关闭）。
 - **四语种与外部 JSON 语言包**：内置 **简体中文 / 繁體中文 / English / 日本語**（首次启动匹配系统语言），支持外部 JSON 语言包热加载，缺失键自动回退英文；启动配置异常时弹出中英文双语诊断窗口（支持打开数据目录与复制错误码）。
 - **紧凑型高效表格与规则引擎**：
