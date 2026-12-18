@@ -1,6 +1,7 @@
 //! Upstream proxy nodes and logical proxy groups: one toolbar card and one
 //! dense, virtual table (`table.rs`) shaped by `rows.rs`. Node and group
 //! editors replace the table while open.
+mod chain_editor;
 mod editor;
 pub(in crate::ui) mod group_editor;
 mod rows;
@@ -10,6 +11,7 @@ use crate::i18n::nodes as tr;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     components::{card, section_header},
+    chain_draft::ChainDraft,
     node_draft::{GroupDraft, NodeDraft},
     ProxyFilterApp, ProxyKindFilter,
 };
@@ -26,6 +28,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     }
     if let Some(draft) = &app.group {
         return group_editor::render(app, draft, cx);
+    }
+    if let Some(draft) = &app.chain {
+        return chain_editor::render(app, draft, cx);
     }
 
     let has_nodes = !app.core.config.read().proxies.is_empty();
@@ -58,6 +63,17 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 })),
         )
         .child(
+            Button::new("new-proxy-chain")
+                .icon(AssetIcon::Link)
+                .text_label(crate::i18n::chains::add_chain())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.interfaces = None;
+                    this.chain = Some(ChainDraft::new(None, window, cx));
+                    this.confirm = None;
+                    cx.notify();
+                })),
+        )
+        .child(
             Button::new("new-node")
                 .primary()
                 .icon(IconName::Plus)
@@ -80,6 +96,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             &[
                 (ProxyKindFilter::All, tr::filter_all()),
                 (ProxyKindFilter::Groups, tr::filter_groups()),
+                (ProxyKindFilter::Chains, crate::i18n::chains::filter_chains()),
                 (ProxyKindFilter::Nodes, tr::filter_nodes()),
             ],
             app.proxy_filter,

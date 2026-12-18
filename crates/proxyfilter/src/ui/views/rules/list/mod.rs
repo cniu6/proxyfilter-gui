@@ -127,7 +127,7 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
     let selected = app.rule.as_ref().and_then(|draft| draft.original_id());
     let editing_default = app.rule.as_ref().is_some_and(|draft| draft.is_default);
     // Unified evaluation order places Default at its true rank alongside user rules.
-    let (entries, nodes, groups, default_action, default_enabled) = {
+    let (entries, nodes, groups, chains, default_action, default_enabled) = {
         let cfg = app.core.config.read();
         let order =
             proxyfilter_core::evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority);
@@ -152,11 +152,12 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
             items,
             cfg.proxies.clone(),
             cfg.proxy_groups.clone(),
+            cfg.proxy_chains.clone(),
             cfg.default_action.clone(),
             cfg.default_rule_enabled,
         )
     };
-    let default_action_text = model::action_with_groups(&default_action, &nodes, &groups);
+    let default_action_text = model::action_with_groups(&default_action, &nodes, &groups, &chains);
     let shown_total = entries.len();
     card(cx)
         .gap_1()
@@ -175,7 +176,7 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
         .children(entries.into_iter().map(|(pos, maybe_rule)| {
             if let Some(rule) = maybe_rule {
                 let active = selected == Some(rule.id.as_str());
-                let action = model::action_with_groups(&rule.action, &nodes, &groups);
+                let action = model::action_with_groups(&rule.action, &nodes, &groups, &chains);
                 h_flex()
                     .h(tokens::TABLE_ROW_H)
                     .rounded(ROW_RADIUS)

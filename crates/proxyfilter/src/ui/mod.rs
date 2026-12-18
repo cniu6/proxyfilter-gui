@@ -1,5 +1,6 @@
 //! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
 mod accent;
+mod chain_draft;
 pub(crate) mod app_icons;
 pub(crate) mod appearance;
 pub(crate) mod assets;
@@ -32,6 +33,7 @@ use fields::Field;
 use gate::{Frame, Gate};
 use gpui_kit::component::{input::InputEvent, theme::ActiveTheme};
 use gpui_kit::*;
+use chain_draft::ChainDraft;
 use node_draft::{GroupDraft, NodeDraft};
 use proxyfilter_core::{
     AppConfig, EngineMode, MemLogCategory, MemLogLevel, NetworkInterfaceInfo, TelemetrySnapshot,
@@ -88,6 +90,7 @@ enum RuleFilter {
 enum ProxyKindFilter {
     All,
     Groups,
+    Chains,
     Nodes,
 }
 
@@ -95,11 +98,13 @@ enum ProxyKindFilter {
 enum Confirm {
     DeleteNode(String),
     DeleteGroup(String),
+    DeleteChain(String),
     DeleteRule(String),
     DeleteProfile(String),
     DiscardRule,
     DiscardNode,
     DiscardGroup,
+    DiscardChain,
     DiscardProfile,
     ClearLogs,
     Stop,
@@ -183,6 +188,7 @@ pub struct ProxyFilterApp {
     rule: Option<RuleDraft>,
     node: Option<NodeDraft>,
     group: Option<GroupDraft>,
+    chain: Option<ChainDraft>,
     tester: TestFlow,
     listener: Field,
     listener_failure: Option<Problem>,
@@ -399,6 +405,7 @@ impl ProxyFilterApp {
             rule: None,
             node: None,
             group: None,
+            chain: None,
             tester: TestFlow::new(window, cx),
             listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
@@ -620,6 +627,9 @@ impl ProxyFilterApp {
         }
         if let Some(group) = &self.group {
             group.refresh_language(window, cx);
+        }
+        if let Some(chain) = &self.chain {
+            chain.refresh_language(window, cx);
         }
         self.tester.refresh_language(window, cx);
         if let Some(modal) = &self.proc_modal {

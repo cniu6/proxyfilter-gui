@@ -92,6 +92,7 @@ pub fn visible_rows_with_default(
                             shadows.get(&rule.id).copied(),
                             &cfg.proxies,
                             &cfg.proxy_groups,
+                            &cfg.proxy_chains,
                             hits,
                             top_hits,
                             nics,

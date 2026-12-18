@@ -128,6 +128,35 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             dismiss_backdrop(cx),
             cx,
         )),
+        Some(Confirm::DiscardChain) => Some(modal_frame(
+            "confirm-discard-chain-modal",
+            Tone::Danger,
+            crate::i18n::chains::discard_title(),
+            nodes_tr::discard_warning(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-discard-chain-cancel")
+                        .text_label(re_tr::continue_edit())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-discard-chain-yes")
+                        .danger()
+                        .text_label(re_tr::confirm_discard())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            this.chain = None;
+                            cx.notify();
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
         Some(Confirm::DiscardProfile) => Some(modal_frame(
             "confirm-discard-profile-modal",
             Tone::Danger,
@@ -212,6 +241,26 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             Some(delete_modal(
                 "confirm-delete-group-modal",
                 nodes_tr::delete_group_title(),
+                nodes_tr::confirm_delete_named(name),
+                nodes_tr::confirm_delete(),
+                item,
+                cx,
+            ))
+        }
+        Some(Confirm::DeleteChain(id)) => {
+            let name = app
+                .core
+                .config
+                .read()
+                .proxy_chains
+                .iter()
+                .find(|c| &c.id == id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| id.clone());
+            let item = Confirm::DeleteChain(id.clone());
+            Some(delete_modal(
+                "confirm-delete-chain-modal",
+                crate::i18n::chains::delete_title(),
                 nodes_tr::confirm_delete_named(name),
                 nodes_tr::confirm_delete(),
                 item,

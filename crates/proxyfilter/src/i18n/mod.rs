@@ -186,6 +186,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "chains",
+                include_str!(concat!("../../locales/", $dir, "/chains.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "common",
                 include_str!(concat!("../../locales/", $dir, "/common.json")),
             ),
@@ -399,6 +404,8 @@ pub(crate) mod cli;
 pub(crate) mod problem;
 pub(crate) mod runtime;
 
+#[cfg(feature = "desktop")]
+pub(crate) mod chains;
 #[cfg(feature = "desktop")]
 pub(crate) mod common;
 #[cfg(feature = "desktop")]

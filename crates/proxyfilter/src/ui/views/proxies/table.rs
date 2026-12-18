@@ -6,6 +6,7 @@ use super::rows::{self, Health, Kind, ProxyRow, TypeTone};
 use crate::format::format_bytes;
 use crate::i18n::{common, connections as conn_tr, nodes as tr};
 use crate::ui::controls::deletion_icon;
+use crate::ui::chain_draft::ChainDraft;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dense_table::{self as dt, Col};
@@ -69,9 +70,10 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
                 .collect()
         })
         .unwrap_or_default();
-    rows::build(
+    rows::build_all(
         &cfg.proxies,
         &cfg.proxy_groups,
+        &cfg.proxy_chains,
         app.proxy_filter,
         &nics,
         &app.snapshot.per_proxy_bytes,
@@ -101,13 +103,15 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<Proxy
             && app.core.config.read().proxy_groups.is_empty()
         {
             (tr::empty_title(), tr::no_nodes())
+        } else if app.proxy_filter == crate::ui::ProxyKindFilter::Chains {
+            (tr::empty_title(), crate::i18n::chains::rows_empty())
         } else {
             (tr::empty_title(), tr::no_groups_or_nodes())
         };
         return frame.child(dt::empty(title, detail, None, cx));
     }
     let (groups, nodes) = rows.iter().fold((0, 0), |(g, n), r| match r.kind {
-        Kind::Group => (g + 1, n),
+        Kind::Group | Kind::Chain => (g + 1, n),
         Kind::Node => (g, n + 1),
     });
     let node_rows = || rows.iter().filter(|r| r.kind == Kind::Node);
@@ -156,7 +160,7 @@ fn row_el(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) ->
 fn hash(id: &str, kind: Kind) -> usize {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (id, kind == Kind::Group).hash(&mut h);
+    (id, kind as u8).hash(&mut h);
     h.finish() as usize
 }
 
@@ -174,6 +178,10 @@ fn open_editor(
         Kind::Group => {
             let group = cfg.proxy_groups.into_iter().find(|g| g.id == id);
             this.group = Some(GroupDraft::new(group, window, cx));
+        }
+        Kind::Chain => {
+            let chain = cfg.proxy_chains.into_iter().find(|c| c.id == id);
+            this.chain = Some(ChainDraft::new(chain, window, cx));
         }
         Kind::Node => {
             let node = cfg.proxies.into_iter().find(|n| n.id == id);
@@ -194,6 +202,7 @@ fn cell(
         Field::Name => {
             let (icon, tint) = match row.kind {
                 Kind::Group => (AssetIcon::Layers, theme.primary),
+                Kind::Chain => (AssetIcon::Link, theme.primary),
                 Kind::Node => (AssetIcon::Server, theme.muted_foreground),
             };
             h_flex()
@@ -227,7 +236,7 @@ fn cell(
                 .into_any_element()
         }
         Field::Target if !row.choices.is_empty() => member_picker(row, cx).into_any_element(),
-        Field::Target if row.kind == Kind::Node => div()
+        Field::Target if row.kind != Kind::Group => div()
             .min_w_0()
             .truncate()
             .text_ellipsis_middle()
@@ -319,17 +328,23 @@ fn member_picker(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> impl IntoEleme
 fn actions(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
     let key = format!(
         "{}-{}",
-        if row.kind == Kind::Group { "g" } else { "n" },
+        match row.kind {
+            Kind::Group => "g",
+            Kind::Chain => "c",
+            Kind::Node => "n",
+        },
         row.id
     );
     let ids = row.probe_ids.clone();
     let probe_tip = match row.kind {
         Kind::Group => tr::probe_group(),
+        Kind::Chain => crate::i18n::chains::probe(),
         Kind::Node => tr::probe(),
     };
     let (kind, id) = (row.kind, row.id.clone());
     let confirm = match row.kind {
         Kind::Group => Confirm::DeleteGroup(row.id.clone()),
+        Kind::Chain => Confirm::DeleteChain(row.id.clone()),
         Kind::Node => Confirm::DeleteNode(row.id.clone()),
     };
     h_flex()

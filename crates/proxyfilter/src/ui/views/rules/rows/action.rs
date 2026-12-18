@@ -1,6 +1,6 @@
 //! Action display model: labels that never leak node or adapter identifiers.
 use crate::i18n::{rule_editor as editor_tr, rules as tr};
-use proxyfilter_core::{ProxyGroup, ProxyNode, RuleAction};
+use proxyfilter_core::{ProxyChain, ProxyGroup, ProxyNode, RuleAction};
 
 /// Coarse action family used for chip coloring; labels carry the detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,7 @@ pub fn describe_action_with_groups(
     action: &RuleAction,
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
+    chains: &[ProxyChain],
 ) -> (ActionKind, String) {
     match action {
         RuleAction::Direct => (ActionKind::Direct, tr::direct().to_owned()),
@@ -48,6 +49,12 @@ pub fn describe_action_with_groups(
                 .iter()
                 .find(|g| &g.id == id)
                 .map(|g| editor_tr::proxy_group_badge(&g.name))
+                .or_else(|| {
+                    chains
+                        .iter()
+                        .find(|c| &c.id == id)
+                        .map(|c| crate::i18n::chains::badge(&c.name))
+                })
                 .or_else(|| {
                     nodes
                         .iter()

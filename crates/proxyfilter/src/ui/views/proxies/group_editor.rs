@@ -42,9 +42,13 @@ pub(super) fn render(
         ProxyGroupStrategy::LoadBalance,
     ];
     let editing_id = draft.original.as_ref().map(|g| g.id.clone());
-    let (nodes, groups) = {
+    let (nodes, groups, chains) = {
         let cfg = app.core.config.read();
-        (cfg.proxies.clone(), cfg.proxy_groups.clone())
+        (
+            cfg.proxies.clone(),
+            cfg.proxy_groups.clone(),
+            cfg.proxy_chains.clone(),
+        )
     };
     let name_map: HashMap<&str, (&str, Option<u32>, bool, bool)> = nodes
         .iter()
@@ -59,6 +63,12 @@ pub(super) fn render(
                 .iter()
                 .map(|g| (g.id.as_str(), (g.name.as_str(), None, true, true))),
         )
+        .chain(chains.iter().map(|c| {
+            (
+                c.id.as_str(),
+                (c.name.as_str(), c.latency_ms, c.healthy, false),
+            )
+        }))
         .collect();
 
     let mut selected_list = v_flex().gap_1p5();
@@ -237,6 +247,26 @@ pub(super) fn render(
                             grp.members.remove(pos);
                         } else {
                             grp.members.push(gid.clone());
+                        }
+                    }
+                    cx.notify();
+                })),
+        );
+    }
+
+    for (i, chain) in chains.iter().enumerate() {
+        let cid = chain.id.clone();
+        let checked = draft.members.contains(&cid);
+        available_grid = available_grid.child(
+            Checkbox::new(("grp-pick-chain", i))
+                .checked(checked)
+                .label(crate::i18n::chains::badge(&chain.name))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(grp) = &mut this.group {
+                        if let Some(pos) = grp.members.iter().position(|x| x == &cid) {
+                            grp.members.remove(pos);
+                        } else {
+                            grp.members.push(cid.clone());
                         }
                     }
                     cx.notify();
