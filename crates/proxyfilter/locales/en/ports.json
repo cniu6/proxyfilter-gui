@@ -12,7 +12,7 @@
   "status_error": "Error",
   "route_follow": "Follow rules",
   "route_direct": "Fixed direct",
-  "route_fixed": "Fixed node or group",
+  "route_fixed": "Fixed node, group or chain",
   "edit": "Edit",
   "copy": "Copy",
   "start": "Start",

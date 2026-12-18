@@ -1,8 +1,8 @@
 //! The proxies table on `widgets::dense_table`: groups and nodes in one
 //! virtual list with the same row height as the rules and connections tables.
 //! Selection is keyed by stable ids and survives filtering; the leading
-//! checkbox, drag-to-group, up/down and refresh actions all have button and
-//! keyboard equivalents in the toolbar above.
+//! checkbox, drag-to-group and refresh actions have toolbar equivalents.
+//! Rows reorder by dragging the leading grip or with Ctrl+Up/Down.
 use super::rows::{self, Health, Kind, ProxyRow, TypeTone};
 use super::{batch, tr};
 use crate::format::format_bytes;
@@ -37,7 +37,7 @@ enum Field {
 }
 
 const WIDE: [(Field, Col); 9] = [
-    (Field::Check, Col::fixed(32.)),
+    (Field::Check, Col::fixed(46.)),
     (Field::Name, Col::grow_by(105., 1.5)),
     (Field::Type, Col::fixed(124.)),
     (Field::Target, Col::grow_by(105., 1.3)),
@@ -48,7 +48,7 @@ const WIDE: [(Field, Col); 9] = [
     (Field::Actions, Col::fixed(126.).end()),
 ];
 const MIDDLE: [(Field, Col); 7] = [
-    (Field::Check, Col::fixed(32.)),
+    (Field::Check, Col::fixed(46.)),
     (Field::Name, Col::grow_by(98., 1.1)),
     (Field::Target, Col::grow(100.)),
     (Field::Server, Col::grow(121.)),
@@ -57,7 +57,7 @@ const MIDDLE: [(Field, Col); 7] = [
     (Field::Actions, Col::fixed(126.).end()),
 ];
 const NARROW: [(Field, Col); 6] = [
-    (Field::Check, Col::fixed(32.)),
+    (Field::Check, Col::fixed(46.)),
     (Field::Name, Col::grow_by(98., 1.3)),
     (Field::Server, Col::grow(112.)),
     (Field::Exit, Col::grow(108.)),
@@ -429,7 +429,12 @@ fn cell(
 ) -> AnyElement {
     let theme = cx.theme();
     match field {
-        Field::Check => checkbox(app, row, cx).into_any_element(),
+        Field::Check => h_flex()
+            .items_center()
+            .gap_2()
+            .child(reorder::grip(cx))
+            .child(checkbox(app, row, cx))
+            .into_any_element(),
         Field::Name => {
             let (icon, tint) = match row.kind {
                 Kind::Group => (AssetIcon::Layers, theme.primary),

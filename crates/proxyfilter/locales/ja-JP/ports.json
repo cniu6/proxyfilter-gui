@@ -12,7 +12,7 @@
   "status_error": "エラー",
   "route_follow": "ルールに従う",
   "route_direct": "固定ダイレクト",
-  "route_fixed": "固定ノードまたはグループ",
+  "route_fixed": "固定ノード・グループ・チェーン",
   "edit": "編集",
   "copy": "複製",
   "start": "開始",

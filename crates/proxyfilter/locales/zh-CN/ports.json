@@ -12,7 +12,7 @@
   "status_error": "错误",
   "route_follow": "跟随规则",
   "route_direct": "固定直连",
-  "route_fixed": "固定节点或组",
+  "route_fixed": "固定节点、组或链",
   "edit": "编辑",
   "copy": "复制",
   "start": "启动",
