@@ -1,49 +1,191 @@
-//! Who draws the window frame, and the little the app still does for it.
+//! Who draws the window frame.
 //!
-//! The app never paints its own frame when the system offers one:
+//! The app draws its own title bar on every system, the way Zed and other
+//! GPUI apps do:
 //!
-//! - Windows keeps the native Win32 caption (title, minimize, maximize with
-//!   Snap Layouts, close); see `main_window_options`.
-//! - Linux asks for server-side decorations. Window managers on X11 and most
-//!   Wayland compositors (KDE, Sway, Hyprland, …) then draw the title bar.
-//!   Compositors without the xdg-decoration protocol (GNOME's Mutter) refuse,
-//!   and only then the app draws a minimal client frame: drag row, caption
-//!   buttons, and Root's `window_border` shadow plus resize edges.
-//! - macOS keeps its native traffic lights over a transparent title strip.
+//! - Windows: our title row and caption buttons. Each button carries a
+//!   `WindowControlArea`, so Win32 hit testing still gives the system
+//!   behaviour (Snap Layouts on hover over maximize, drag, double click to
+//!   maximize, edge resizing by DWM).
+//! - Linux: client-side decorations by default. Root's `window_border` adds
+//!   the shadow and the resize edges, and our buttons move, zoom, minimize
+//!   and close the window. Settings can hand the frame back to the window
+//!   manager (`UiPrefs::system_frame`); the app then draws no buttons.
+//!   X11 without a compositor (or with a window manager that lacks
+//!   `_GTK_FRAME_EXTENTS`) gets no client-side decorations from GPUI, so we
+//!   ask the window manager to drop its frame and draw a square one with our
+//!   own resize edges ([`claim_x11_frame`], [`square_frame`]). A Wayland
+//!   compositor that insists on server-side decorations is followed.
+//! - macOS: our title row with the system traffic lights inside it. AppKit
+//!   gives no hit-test hook for custom buttons, and the traffic lights carry
+//!   full screen, tiling and the window menu, so they stay.
 use super::ProxyFilterApp;
+use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::*;
 
 /// How the current window is framed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum Chrome {
-    /// The system draws the title bar and its buttons (Windows, Linux SSD).
+    /// Linux with the window manager's frame (user setting or forced).
     System,
-    /// macOS: native traffic lights float over our transparent title strip.
+    /// macOS: our title row, the system traffic lights inside it.
     Overlay,
-    /// Linux fallback when the compositor refuses server-side decorations.
+    /// Windows, and Linux client-side decorations: we draw everything.
     Client,
+}
+
+/// Set once the X11 window manager agreed to drop its frame; every window
+/// on the same display behaves the same way.
+static SQUARE_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn square_frame_active() -> bool {
+    SQUARE_FRAME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Called right after a window opens. Where GPUI kept the X11 window
+/// manager's frame although the user wants ours, remove that frame.
+#[cfg(target_os = "linux")]
+pub(crate) fn claim_x11_frame(window: &Window, system_frame: bool) {
+    if system_frame || !matches!(window.window_decorations(), Decorations::Server) {
+        return;
+    }
+    if crate::system::drop_x11_wm_frame(window) {
+        SQUARE_FRAME.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The square frame drawn where the X11 window manager dropped its own: a
+/// hairline border and resize edges, as `window_border` does for client-side
+/// decorations. Nothing while maximized or full screen.
+pub(in crate::ui) fn square_frame(window: &Window, cx: &App) -> Option<AnyElement> {
+    if !square_frame_active()
+        || !matches!(window.window_decorations(), Decorations::Server)
+        || window.is_maximized()
+        || window.is_fullscreen()
+    {
+        return None;
+    }
+    const BAND: Pixels = px(5.0);
+    const CORNER: Pixels = px(12.0);
+    let edge = |id: &'static str, edge: ResizeEdge, cursor: CursorStyle| {
+        div().id(id).absolute().cursor(cursor).on_mouse_down(
+            MouseButton::Left,
+            move |_, window, cx| {
+                cx.stop_propagation();
+                window.start_window_resize(edge);
+            },
+        )
+    };
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .border_1()
+            .border_color(cx.theme().window_border)
+            .child(
+                edge("resize-top", ResizeEdge::Top, CursorStyle::ResizeUpDown)
+                    .top_0()
+                    .left(CORNER)
+                    .right(CORNER)
+                    .h(BAND),
+            )
+            .child(
+                edge(
+                    "resize-bottom",
+                    ResizeEdge::Bottom,
+                    CursorStyle::ResizeUpDown,
+                )
+                .bottom_0()
+                .left(CORNER)
+                .right(CORNER)
+                .h(BAND),
+            )
+            .child(
+                edge(
+                    "resize-left",
+                    ResizeEdge::Left,
+                    CursorStyle::ResizeLeftRight,
+                )
+                .left_0()
+                .top(CORNER)
+                .bottom(CORNER)
+                .w(BAND),
+            )
+            .child(
+                edge(
+                    "resize-right",
+                    ResizeEdge::Right,
+                    CursorStyle::ResizeLeftRight,
+                )
+                .right_0()
+                .top(CORNER)
+                .bottom(CORNER)
+                .w(BAND),
+            )
+            .child(
+                edge(
+                    "resize-top-left",
+                    ResizeEdge::TopLeft,
+                    CursorStyle::ResizeUpLeftDownRight,
+                )
+                .top_0()
+                .left_0()
+                .size(CORNER),
+            )
+            .child(
+                edge(
+                    "resize-top-right",
+                    ResizeEdge::TopRight,
+                    CursorStyle::ResizeUpRightDownLeft,
+                )
+                .top_0()
+                .right_0()
+                .size(CORNER),
+            )
+            .child(
+                edge(
+                    "resize-bottom-left",
+                    ResizeEdge::BottomLeft,
+                    CursorStyle::ResizeUpRightDownLeft,
+                )
+                .bottom_0()
+                .left_0()
+                .size(CORNER),
+            )
+            .child(
+                edge(
+                    "resize-bottom-right",
+                    ResizeEdge::BottomRight,
+                    CursorStyle::ResizeUpLeftDownRight,
+                )
+                .bottom_0()
+                .right_0()
+                .size(CORNER),
+            )
+            .into_any_element(),
+    )
 }
 
 impl Chrome {
     pub(in crate::ui) fn for_window(window: &Window) -> Self {
+        let decorations = window.window_decorations();
         Self::pick(
-            cfg!(target_os = "macos"),
-            matches!(window.window_decorations(), Decorations::Client { .. }),
+            Platform::current(),
+            matches!(decorations, Decorations::Client { .. })
+                || (matches!(decorations, Decorations::Server) && square_frame_active()),
         )
     }
 
-    fn pick(macos: bool, client_decorated: bool) -> Self {
-        if macos {
-            Self::Overlay
-        } else if cfg!(target_os = "linux") && client_decorated {
-            Self::Client
-        } else {
-            Self::System
+    fn pick(platform: Platform, client_decorated: bool) -> Self {
+        match platform {
+            Platform::MacOs => Self::Overlay,
+            Platform::Windows => Self::Client,
+            Platform::Linux if client_decorated => Self::Client,
+            Platform::Linux => Self::System,
         }
     }
 
-    /// The app's own top row moves the window (the system title bar is
-    /// missing or transparent).
+    /// Our top row moves the window (no system title bar above it).
     pub(in crate::ui) fn owns_title_row(self) -> bool {
         self != Self::System
     }
@@ -55,8 +197,38 @@ impl Chrome {
     }
 }
 
-/// Which of our own caption buttons to draw. Only the Linux client frame
-/// fallback draws any: everywhere else the system's own buttons exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+impl Platform {
+    fn current() -> Self {
+        if cfg!(target_os = "windows") {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// The decorations a new Linux window asks for: ours unless the user
+/// handed the frame to the window manager.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn requested_decorations(system_frame: bool) -> WindowDecorations {
+    if system_frame {
+        WindowDecorations::Server
+    } else {
+        WindowDecorations::Client
+    }
+}
+
+/// Which of our own caption buttons to draw: all of them wherever we draw
+/// the frame, none under the macOS traffic lights or a window manager frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) struct Captions {
     pub min: bool,
@@ -110,11 +282,12 @@ impl TitleDrag for ProxyFilterApp {
     }
 }
 
-/// Make the top row move the window where the system title bar is missing or
-/// transparent: arm on press, start the system move on the first motion so a
+/// Make our top row move the window. Windows marks it as a caption area for
+/// Win32 hit testing (children with their own hitboxes stay clickable).
+/// Elsewhere: arm on press, start the system move on the first motion so a
 /// double click can still zoom, and offer the window menu on right click.
 /// Interactive children stop propagation on mouse down, so presses on them
-/// never reach this row. Under a system title bar the row is left alone.
+/// never reach this row. Under a window manager frame the row is left alone.
 pub(in crate::ui) fn drag_row<V: TitleDrag>(
     row: Stateful<Div>,
     chrome: Chrome,
@@ -123,6 +296,9 @@ pub(in crate::ui) fn drag_row<V: TitleDrag>(
     use gpui_kit::component::InteractiveElementExt as _;
     if !chrome.owns_title_row() {
         return row;
+    }
+    if cfg!(target_os = "windows") {
+        return row.window_control_area(WindowControlArea::Drag);
     }
     let row = row
         .on_mouse_down(
@@ -150,7 +326,9 @@ pub(in crate::ui) fn drag_row<V: TitleDrag>(
     row
 }
 
-/// Give one of the client-frame caption buttons its action.
+/// Give one of our caption buttons its action. Windows leaves pointer clicks
+/// to the native hit test (Snap Layouts, system close path) and only handles
+/// the keyboard; Linux runs the action itself.
 pub(in crate::ui) fn caption_action(
     button: Stateful<Div>,
     area: WindowControlArea,
@@ -177,18 +355,26 @@ fn caption_action_impl(
         WindowControlArea::Min => crate::i18n::shell::caption_minimize(),
         WindowControlArea::Max => crate::i18n::shell::caption_maximize(),
         WindowControlArea::Close => crate::i18n::shell::caption_close(),
-        WindowControlArea::Drag => return button,
+        WindowControlArea::Drag => return button.window_control_area(area),
     };
+    let native = cfg!(target_os = "windows");
     button
+        .window_control_area(area)
         .tab_index(0)
         .role(Role::Button)
         .aria_label(label)
         .focus_visible(|s| s.border_2())
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            if native {
+                return;
+            }
             window.prevent_default();
             cx.stop_propagation();
         })
-        .on_click(move |_, window, cx| {
+        .on_click(move |event, window, cx| {
+            if native && !event.is_keyboard() {
+                return;
+            }
             cx.stop_propagation();
             match area {
                 WindowControlArea::Min => window.minimize_window(),
@@ -209,29 +395,38 @@ fn caption_action_impl(
 
 #[cfg(test)]
 mod tests {
-    use super::{Captions, Chrome};
+    use super::{Captions, Chrome, Platform};
 
     #[test]
-    fn our_buttons_only_fill_in_for_a_missing_system_frame() {
+    fn we_draw_the_buttons_wherever_we_draw_the_frame() {
+        assert_eq!(Captions::pick(Chrome::Client, true, true), Captions::ALL);
         assert_eq!(Captions::pick(Chrome::System, true, true), Captions::NONE);
         assert_eq!(Captions::pick(Chrome::Overlay, true, true), Captions::NONE);
-        assert_eq!(Captions::pick(Chrome::Client, true, true), Captions::ALL);
         let tiling = Captions::pick(Chrome::Client, false, false);
         assert!(!tiling.min && !tiling.max && tiling.close);
     }
 
     #[test]
-    fn chrome_follows_platform_and_granted_decorations() {
-        assert_eq!(Chrome::pick(true, false), Chrome::Overlay);
-        assert_eq!(Chrome::pick(false, false), Chrome::System);
-        let fallback = Chrome::pick(false, true);
-        if cfg!(target_os = "linux") {
-            assert_eq!(fallback, Chrome::Client);
-            assert!(fallback.owns_title_row() && fallback.brand_in_title_row());
-        } else {
-            assert_eq!(fallback, Chrome::System);
-        }
-        assert!(!Chrome::System.owns_title_row() && !Chrome::System.brand_in_title_row());
+    fn chrome_defaults_to_our_own_frame() {
+        assert_eq!(Chrome::pick(Platform::Windows, false), Chrome::Client);
+        assert_eq!(Chrome::pick(Platform::Linux, true), Chrome::Client);
+        assert_eq!(Chrome::pick(Platform::Linux, false), Chrome::System);
+        assert_eq!(Chrome::pick(Platform::MacOs, false), Chrome::Overlay);
+        assert!(Chrome::Client.owns_title_row() && Chrome::Client.brand_in_title_row());
         assert!(Chrome::Overlay.owns_title_row() && !Chrome::Overlay.brand_in_title_row());
+        assert!(!Chrome::System.owns_title_row());
+    }
+
+    #[test]
+    fn the_setting_picks_who_draws_the_linux_frame() {
+        use gpui_kit::WindowDecorations;
+        assert!(matches!(
+            super::requested_decorations(false),
+            WindowDecorations::Client
+        ));
+        assert!(matches!(
+            super::requested_decorations(true),
+            WindowDecorations::Server
+        ));
     }
 }

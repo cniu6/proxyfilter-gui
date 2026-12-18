@@ -47,6 +47,8 @@
   "backdrop_solid": "Solid",
   "animations": "Page & control animations",
   "animations_summary": "Smoothly slide pages and indicator bars when switching views.",
+  "system_frame": "Use the system window frame",
+  "system_frame_summary": "When on, the window manager draws the title bar and the minimize, maximize and close buttons; when off, the app draws them. Takes effect after the app restarts. GNOME on Wayland has no system frame, so the app always draws it there.",
   "ui_scale": "Interface scale",
   "ui_scale_summary": "Adjust text and control density for your display.",
   "close_to_tray": "Minimize to tray on close",

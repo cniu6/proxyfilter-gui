@@ -170,6 +170,23 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
+    // Linux only: the app draws the frame by default; the window manager can
+    // take it over.
+    #[cfg(target_os = "linux")]
+    let frame_row = Some(setting_icon_switch_row(
+        "settings-system-frame",
+        AssetIcon::AppWindow,
+        tr::system_frame(),
+        tr::system_frame_summary(),
+        app.system_frame,
+        cx.listener(|app, next: &bool, _window, cx| {
+            app.set_system_frame(*next, cx);
+        }),
+        cx,
+    ));
+    #[cfg(not(target_os = "linux"))]
+    let frame_row: Option<Div> = None;
+
     let scales = UI_SCALES.map(|scale| (scale, SharedString::from(format!("{scale}%"))));
     let scale_row = setting_icon_row(
         AssetIcon::SlidersHorizontal,
@@ -328,6 +345,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         general_rows.push(backdrop_row);
     }
     general_rows.push(animations_row);
+    general_rows.extend(frame_row);
     general_rows.push(scale_row);
 
     let page = v_flex()

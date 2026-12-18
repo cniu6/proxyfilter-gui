@@ -283,6 +283,7 @@ impl Render for ProxyFilterApp {
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple::ripple_view(ripple));
         }
-        root.into_any_element()
+        root.children(frame::square_frame(window, cx))
+            .into_any_element()
     }
 }

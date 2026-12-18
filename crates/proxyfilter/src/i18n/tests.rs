@@ -18,6 +18,7 @@ fn known(word: &str) -> bool {
             | "GPUI"
             | "Windows"
             | "Linux"
+            | "Wayland"
             | "macOS"
             | "Mixed"
             | "Clash"

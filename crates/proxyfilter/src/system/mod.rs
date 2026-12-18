@@ -93,6 +93,12 @@ pub(crate) fn is_wayland_window(window: &gpui_kit::Window) -> bool {
     imp::is_wayland_window(window)
 }
 
+/// Ask the X11 window manager to drop its frame; see `linux_window`.
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+pub(crate) fn drop_x11_wm_frame(window: &gpui_kit::Window) -> bool {
+    imp::drop_x11_wm_frame(window)
+}
+
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 pub(crate) fn set_window_skip_taskbar(hwnd: isize, skip: bool) {
     imp::set_window_skip_taskbar(hwnd, skip)
