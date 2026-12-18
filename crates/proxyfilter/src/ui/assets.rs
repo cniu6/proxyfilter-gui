@@ -53,6 +53,7 @@ gpui_kit::assets::icon_assets!(
         Languages,
         Layers,
         LayoutDashboard,
+        AppWindow,
         Minimize2,
         Monitor,
         Moon,

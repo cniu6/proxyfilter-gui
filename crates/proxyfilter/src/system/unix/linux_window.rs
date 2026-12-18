@@ -277,3 +277,47 @@ pub(crate) fn set_window_skip_taskbar(hwnd: isize, skip: bool) {
 pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
     !window.is_visible()
 }
+
+/// Remove the X11 window manager's frame so the app's own title bar is the
+/// only one.
+///
+/// GPUI asks for client-side decorations only where a compositor and
+/// `_GTK_FRAME_EXTENTS` are present (GNOME, KDE, Xfce with its compositor);
+/// elsewhere (Openbox, Fluxbox, i3, or any X11 session without a
+/// compositor) it keeps the window manager's frame. Chromium, VS Code and
+/// winit's `with_decorations(false)` handle the same case with the Motif
+/// hint that asks for no decorations, then draw a square frame themselves.
+/// GPUI has already mapped the window, so it is unmapped and mapped again for
+/// the window manager to read the new hint.
+pub(crate) fn drop_x11_wm_frame(window: &gpui_kit::Window) -> bool {
+    use x11rb::protocol::xproto::{ConnectionExt, MapState, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+    let Some(id) = x11_window_id(window) else {
+        return false;
+    };
+    let Some((conn, _)) = x11_connection() else {
+        return false;
+    };
+    let Some(motif) = intern_atom(&conn, b"_MOTIF_WM_HINTS") else {
+        return false;
+    };
+    // flags = MWM_HINTS_DECORATIONS, decorations = none.
+    const NO_DECORATIONS: [u32; 5] = [1 << 1, 0, 0, 0, 0];
+    let set = conn
+        .change_property32(PropMode::REPLACE, id, motif, motif, &NO_DECORATIONS)
+        .ok()
+        .and_then(|cookie| cookie.check().ok());
+    if set.is_none() {
+        return false;
+    }
+    let mapped = conn
+        .get_window_attributes(id)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .is_some_and(|attributes| attributes.map_state != MapState::UNMAPPED);
+    if mapped {
+        let _ = conn.unmap_window(id);
+        let _ = conn.map_window(id);
+    }
+    conn.sync().is_ok()
+}

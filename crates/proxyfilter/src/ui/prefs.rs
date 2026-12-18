@@ -150,6 +150,9 @@ pub struct UiPrefs {
     pub custom_locale: String,
     /// Restored window frame; `None` centers a default-size window.
     pub window_geometry: Option<WindowGeometry>,
+    /// Linux only: let the window manager draw the title bar and buttons
+    /// instead of the app.
+    pub system_frame: bool,
 }
 
 impl Default for UiPrefs {
@@ -165,6 +168,7 @@ impl Default for UiPrefs {
             trim_memory: true,
             custom_locale: String::new(),
             window_geometry: None,
+            system_frame: false,
         }
     }
 }
@@ -207,6 +211,7 @@ impl UiPrefs {
                 "trim_memory" => prefs.trim_memory = parse_flag(inner, true),
                 "custom_locale" => prefs.custom_locale = inner.trim().to_owned(),
                 "window_geometry" => prefs.window_geometry = WindowGeometry::parse(inner),
+                "system_frame" => prefs.system_frame = parse_flag(inner, false),
                 _ => {}
             }
         }
@@ -233,6 +238,7 @@ impl UiPrefs {
             line("trim_memory", flag_key(self.trim_memory)),
             line("custom_locale", &self.custom_locale),
             line("window_geometry", &geometry),
+            line("system_frame", flag_key(self.system_frame)),
         ]
         .concat();
         std::fs::write(prefs_path(data_dir), body)
@@ -272,6 +278,7 @@ mod tests {
                 width: 1200,
                 height: 780,
             }),
+            system_frame: true,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(UiPrefs::load(&dir), prefs);
@@ -319,6 +326,7 @@ mod tests {
         assert!(prefs.animations);
         assert!(prefs.close_to_tray);
         assert!(!prefs.always_on_top);
+        assert!(!prefs.system_frame);
         assert_eq!(prefs.ui_scale, 100);
         assert_eq!(prefs.backdrop, BackdropChoice::Auto);
         let dir = dir();

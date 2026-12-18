@@ -134,17 +134,30 @@ Ubuntu 22.04.5，KDE Plasma X11 宿主内嵌套运行两个 Wayland 合成器：
 
 **本轮未覆盖**：实体读屏器语音、多显示器热插拔、GNOME 原生会话；Waybar 点击恢复时 compositor 是否额外聚焦提升取决于宿主是否转发 activation token，窗口本身在两种合成器下均能稳定重现。
 
-## 原生窗口外框（2026-12-18）
+## 三端自绘窗口外框（2026-12-18）
 
-窗口外框改为跟随系统，应用不再自绘最小化、最大化和关闭按钮：
+窗口外框改为默认由应用自己画，参考 Zed（GPUI）、Chromium、VS Code 和 winit 的做法。实现和各环境的分支见[外观与主题](APPEARANCE_AND_THEME.md#自绘窗口外框品牌图标与桌面动效)：
 
-- **Windows**：使用系统标题栏（`appears_transparent: false`），按钮、贴靠和深色标题栏由系统负责。
-- **macOS**：保留系统红绿灯，内容延伸到标题栏下方，顶部应用条可拖动窗口。
-- **Linux**：请求服务端装饰（`WindowDecorations::Server`）。只有合成器拒绝并回退到客户端装饰时（常见于 GNOME Wayland），应用才画自己的边框和三个按钮，并保留调整大小的边缘。
+- **Windows**：透明标题栏，应用画标题行和三个按钮，按钮带 `WindowControlArea`，贴靠布局、拖动、双击最大化仍由系统命中测试处理。
+- **macOS**：应用画标题行，系统红绿灯放在行内。
+- **Linux**：默认客户端边框；X11 没有合成器或窗口管理器不支持 `_GTK_FRAME_EXTENTS` 时，应用请窗口管理器去掉外框并自己画直角细边和缩放边缘。设置页“使用系统窗口外框”可改回窗口管理器外框，重启后生效。
 
-Ubuntu 24.04 容器 Xvfb + Openbox 实窗截图确认：窗口只有 Openbox 的标题栏，内容区没有第二套按钮；侧栏品牌、各页与对话框在浅色与深色下均正常。截图在 PR 里附上。
+Ubuntu 24.04 容器，Xvfb 1600×1000，独立临时数据目录、`unshare -n` 隔离网络、假 `nmcli`。每种环境都核对只有一套标题栏和按钮：
 
-**本轮未覆盖**：Windows、macOS 真机外观；GNOME Wayland 下的客户端装饰回退。
+| 环境 | 结果 | 截图 |
+| --- | --- | --- |
+| X11 Xfwm4，开合成器 | gpui 客户端边框，`_GTK_FRAME_EXTENTS` 已设置。最大化/还原、双击标题、拖动、最小化、关闭到托盘（SNI 宿主）均正常 | [整窗](acceptance/linux-002-x11-xfwm4-compositor.png) |
+| X11 Xfwm4，关合成器 | 同样走客户端边框，只有应用的标题栏 | 见 PR |
+| X11 Openbox，无合成器 | gpui 退回服务端边框后，应用把 `_MOTIF_WM_HINTS` 设为 `0x2,0,0,0,0`，`_NET_FRAME_EXTENTS=0,0,0,0`，Openbox 不再画标题栏。拖动标题移动窗口，右边和左下角拖动缩放，最大化后 1600×1000 并带 `MAXIMIZED_VERT/HORZ`，还原、双击标题、最小化（`Iconic`）、关闭到托盘后 `SIGUSR1` 唤醒都正常，重新打开仍无系统外框 | [整窗](acceptance/linux-002-x11-openbox-no-compositor.png) |
+| Wayland GNOME（Mutter 46.2，嵌套） | 应用画标题栏和三个按钮。最大化/还原、双击标题、拖动正常 | [整窗](acceptance/linux-002-wayland-gnome-mutter.png) |
+| Wayland Weston 13 | 应用画标题栏和三个按钮，最大化正常 | [整窗](acceptance/linux-002-wayland-weston.png) |
+| Wayland Sway（无头） | 应用画标题栏和三个按钮 | 见 PR |
+| 设置“使用系统窗口外框” | 仅 Linux 显示，说明重启后生效 | [设置页](acceptance/linux-002-settings-system-frame.png) |
+| 打开该设置并重启（Xfwm4） | `_MOTIF_WM_HINTS=0x2,0,0x1,0,0`，窗口管理器画标题栏和三个按钮，应用不再画按钮 | [整窗](acceptance/linux-002-system-frame-after-restart.png) |
+
+xdotool 点击要按下和松开之间留一点间隔，嵌套 Mutter 才会把它当成点击；拖动也要分几步移动。
+
+**本轮未覆盖**：Windows 贴靠布局和标题按钮、macOS 红绿灯位置的真机外观；KDE Plasma Wayland 和 GNOME 原生会话（本轮是嵌套 Mutter）；高 DPI 与多显示器。
 
 ## 仍未覆盖
 

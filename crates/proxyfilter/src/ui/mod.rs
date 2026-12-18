@@ -14,6 +14,10 @@ pub(crate) mod prefs;
 mod profiles_cache;
 mod rule_draft;
 mod shell;
+#[cfg(target_os = "linux")]
+pub(crate) use shell::frame::claim_x11_frame;
+#[cfg(target_os = "linux")]
+pub(crate) use shell::frame::requested_decorations as frame_decorations;
 mod snapshot;
 pub(crate) mod startup_error;
 mod theme_tokens;
@@ -233,6 +237,8 @@ pub struct ProxyFilterApp {
     overlay_return: Option<FocusHandle>,
     overlay_open: bool,
     trim_memory: bool,
+    /// Linux: the window manager draws the frame instead of the app.
+    system_frame: bool,
     /// Last read of the sign-in entry and Windows service; refreshed when Settings opens.
     autostart: bool,
     service_state: crate::service::ServiceState,
@@ -292,6 +298,8 @@ pub(crate) fn reopen_main_window(
         appearance::always_on_top(window, prefs.always_on_top);
         appearance::apply_scale(prefs.ui_scale, window, cx);
         window.set_window_title(title);
+        #[cfg(target_os = "linux")]
+        claim_x11_frame(window, prefs.system_frame);
         content.update(cx, |app, cx| {
             app.attach_window(window, cx);
             app.hidden_in_tray = false;
@@ -438,6 +446,7 @@ impl ProxyFilterApp {
             overlay_return: None,
             overlay_open: false,
             trim_memory: ui_prefs.trim_memory,
+            system_frame: ui_prefs.system_frame,
             autostart: crate::system::autostart_enabled(),
             service_state: crate::service::query_status(),
             service_pending: false,
@@ -518,6 +527,7 @@ impl ProxyFilterApp {
             trim_memory: self.trim_memory,
             custom_locale: self.custom_locale.clone().unwrap_or_default(),
             window_geometry: self.window_geometry,
+            system_frame: self.system_frame,
         }
     }
 

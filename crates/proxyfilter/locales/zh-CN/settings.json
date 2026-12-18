@@ -47,6 +47,8 @@
   "backdrop_solid": "纯色背景",
   "animations": "页面与控件动画",
   "animations_summary": "切换页面和导航指示条时播放流畅的过渡动画。",
+  "system_frame": "使用系统窗口外框",
+  "system_frame_summary": "打开后由窗口管理器绘制标题栏和最小化、最大化、关闭按钮；关闭时由本程序绘制。重新启动程序后生效。GNOME 的 Wayland 会话没有系统外框，始终由本程序绘制。",
   "ui_scale": "界面缩放",
   "ui_scale_summary": "按显示器尺寸调整界面文字与控件显示比例。",
   "close_to_tray": "关闭窗口时最小化到托盘",

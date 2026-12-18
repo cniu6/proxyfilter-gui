@@ -50,6 +50,10 @@ crate::i18n::catalog! {
     backdrop_solid;
     animations;
     animations_summary;
+    #[cfg(target_os = "linux")]
+    system_frame;
+    #[cfg(target_os = "linux")]
+    system_frame_summary;
     ui_scale;
     ui_scale_summary;
     close_to_tray;

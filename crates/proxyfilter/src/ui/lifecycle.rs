@@ -349,6 +349,21 @@ impl ProxyFilterApp {
         self.save_ui_prefs();
     }
 
+    /// Hand the Linux frame to the window manager, or take it back. The
+    /// window switches at once; compositors that cannot draw a frame (GNOME
+    /// on Wayland) keep ours, and the title row follows what was granted.
+    #[cfg(target_os = "linux")]
+    pub(in crate::ui) fn set_system_frame(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.system_frame == enabled {
+            return;
+        }
+        // Takes effect when the window is next created: some window managers
+        // (xfwm4, for one) don't add their frame to a window that is already open.
+        self.system_frame = enabled;
+        self.save_ui_prefs();
+        cx.notify();
+    }
+
     pub(in crate::ui) fn set_close_to_tray(&mut self, enabled: bool) {
         if self.close_to_tray == enabled {
             return;

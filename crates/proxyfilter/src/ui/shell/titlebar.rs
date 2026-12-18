@@ -1,8 +1,7 @@
-//! The app bar above the sidebar and page: live listener pill and the
-//! always-on-top pin. Under a system title bar (Windows, Linux server-side
-//! decorations) it is a plain toolbar. On macOS it doubles as the drag strip
-//! beside the traffic lights, and only in the Linux client-frame fallback
-//! does it carry the brand and caption buttons; see [`frame`].
+//! The app's own title bar: brand, live listener pill, always-on-top pin and
+//! the caption buttons, and it moves the window. On macOS the traffic lights
+//! sit at its left in place of the brand. Under a Linux window manager frame
+//! it is a plain toolbar; see [`frame`].
 use super::frame::{self, Captions, Chrome};
 use super::{NavTab, ProxyFilterApp};
 use crate::format::format_bps;
@@ -44,9 +43,9 @@ impl ProxyFilterApp {
             tokens::SIDEBAR_WIDTH
         };
 
-        // The leading cell spans the sidebar. It holds the brand only in the
-        // client-frame fallback; elsewhere the system title or the sidebar
-        // header names the window, and on macOS the traffic lights sit here.
+        // The leading cell spans the sidebar and holds the brand where we draw
+        // the frame. On macOS the traffic lights sit here instead, and under a
+        // window manager frame the sidebar header names the window.
         let chrome = Chrome::for_window(window);
         let brand = h_flex()
             .w(side_w)
