@@ -5,7 +5,7 @@
 //! TPROXY sockets. Our own sockets carry [`BYPASS_MARK`] and are never caught.
 
 use crate::redirect::cmd;
-use anyhow::Result;
+use anyhow::{ensure, Result};
 
 /// Name of our nftables table (family `inet`).
 pub(crate) const TABLE: &str = "proxyfilter";
@@ -49,6 +49,12 @@ pub(crate) fn script(ports: Ports) -> String {
             "    meta nfproto ipv6 meta l4proto udp meta mark {UDP_MARK:#x} tproxy ip6 to [::1]:{p} accept\n"
         );
     }
+    // Never alter IPv6 packet marks if only the IPv4 UDP socket is available.
+    let udp_family = if ports.udp6.is_none() {
+        "meta nfproto ipv4 "
+    } else {
+        ""
+    };
     let skip = format!(
         "    meta mark {BYPASS_MARK:#x} return\n    \
          ip daddr {{ {SKIP4} }} return\n    \
@@ -56,79 +62,134 @@ pub(crate) fn script(ports: Ports) -> String {
          fib daddr type {{ local, broadcast, multicast }} return\n"
     );
     format!(
-        "table inet {TABLE} {{\n  \
+        "create table inet {TABLE}\n\
+         table inet {TABLE} {{\n  \
          chain nat_out {{\n    type nat hook output priority -100; policy accept;\n{skip}{tcp}  }}\n  \
          chain mark_out {{\n    type route hook output priority -150; policy accept;\n{skip}    \
-         meta l4proto udp meta mark set {UDP_MARK:#x}\n  }}\n  \
+         {udp_family}meta l4proto udp meta mark set {UDP_MARK:#x}\n  }}\n  \
          chain divert {{\n    type filter hook prerouting priority -150; policy accept;\n    \
          iifname != \"lo\" return\n{tproxy}  }}\n}}\n"
     )
 }
 
-/// Install the table and the local-delivery routes. Leftovers from a crashed
-/// run are removed first; on error nothing of ours stays behind.
-pub(crate) fn install(ports: Ports) -> Result<()> {
-    remove();
+/// One successfully added kernel entry, with the exact command that removes it.
+/// Storing owned arguments avoids reparsing a rendered command during teardown.
+struct Undo {
+    bin: &'static str,
+    args: Vec<String>,
+}
+
+/// Undo list of one installation, in the order its entries were added.
+#[derive(Default)]
+pub(crate) struct Installed(Vec<Undo>);
+
+impl Installed {
+    fn record(&mut self, bin: &'static str, args: &[&str]) {
+        self.0.push(Undo {
+            bin,
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+        });
+    }
+
+    /// Attempt every undo, newest first. Surface incomplete cleanup without
+    /// including the user's network settings or command output in diagnostics.
+    pub(crate) fn stop(
+        &mut self,
+        mut run: impl FnMut(&str, &[&str]) -> Result<String>,
+    ) -> Result<()> {
+        let mut complete = true;
+        for undo in self.0.drain(..).rev() {
+            let args: Vec<&str> = undo.args.iter().map(String::as_str).collect();
+            complete &= run(undo.bin, &args).is_ok();
+        }
+        ensure!(
+            complete,
+            "未能完整撤销 nftables 设置 / Incomplete nftables cleanup"
+        );
+        Ok(())
+    }
+}
+
+/// Refuse to start if our table or reserved routing entries already exist,
+/// then add only the entries we own. A partial failure undoes exactly those
+/// entries, newest first. No pre-existing configuration is touched.
+pub(crate) fn install(ports: Ports) -> Result<Installed> {
+    install_with(cmd::run_with_input, ports)
+}
+
+fn preflight(mut run: impl FnMut(&str, &[&str]) -> Result<String>, ports: Ports) -> Result<()> {
+    let tables = run("nft", &["list", "tables"])?;
+    ensure!(
+        !tables.lines().any(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields.get(1) == Some(&"inet") && fields.get(2) == Some(&TABLE)
+        }),
+        "inet {TABLE} 表已存在，拒绝接管 / table already exists; refusing to take over"
+    );
+    let pref = RULE_PREF.to_string();
+    let table = ROUTE_TABLE.to_string();
+    for family in families(ports) {
+        // `-N` keeps kernel output numeric. Read all rules and all routes:
+        // asking for a table that does not exist yet can fail with exit 2,
+        // while other owners may use a different preference for lookup 1897.
+        let rules = run("ip", &["-N", family, "rule", "show"])?;
+        ensure!(
+            !rules.lines().any(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let first = fields.first().copied().unwrap_or_default();
+                first == format!("{pref}:")
+                    || fields
+                        .windows(2)
+                        .any(|pair| pair[0] == "lookup" && pair[1] == table)
+            }),
+            "策略路由优先级或表 1897 已被占用 / rule preference or table is in use"
+        );
+        let routes = run("ip", &["-N", family, "route", "show", "table", "all"])?;
+        ensure!(
+            !routes.lines().any(|line| {
+                line.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .any(|pair| pair[0] == "table" && pair[1] == table)
+            }),
+            "路由表 {ROUTE_TABLE} 已有路由，拒绝接管 / route table is in use"
+        );
+    }
+    Ok(())
+}
+
+fn install_with(
+    mut run: impl FnMut(&str, &[&str], &str) -> Result<String>,
+    ports: Ports,
+) -> Result<Installed> {
+    preflight(|bin, args| run(bin, args, ""), ports)?;
+    let table = ROUTE_TABLE.to_string();
+    let pref = RULE_PREF.to_string();
+    let mark = format!("{UDP_MARK:#x}");
+    let mut installed = Installed::default();
     let result = (|| {
-        cmd::run_with_input("nft", &["-f", "-"], &script(ports))?;
+        run("nft", &["-f", "-"], &script(ports))?;
+        installed.record("nft", &["delete", "table", "inet", TABLE]);
         for family in families(ports) {
-            cmd::run(
-                "ip",
-                &[
-                    family,
-                    "route",
-                    "replace",
-                    "local",
-                    "default",
-                    "dev",
-                    "lo",
-                    "table",
-                    &ROUTE_TABLE.to_string(),
-                ],
-            )?;
-            cmd::run(
-                "ip",
-                &[
-                    family,
-                    "rule",
-                    "add",
-                    "pref",
-                    &RULE_PREF.to_string(),
-                    "fwmark",
-                    &format!("{UDP_MARK:#x}"),
-                    "lookup",
-                    &ROUTE_TABLE.to_string(),
-                ],
-            )?;
+            let mut route = [
+                family, "route", "add", "local", "default", "dev", "lo", "table", &table,
+            ];
+            run("ip", &route, "")?;
+            route[2] = "del";
+            installed.record("ip", &route);
+            let mut rule = [
+                family, "rule", "add", "pref", &pref, "fwmark", &mark, "lookup", &table,
+            ];
+            run("ip", &rule, "")?;
+            rule[2] = "del";
+            installed.record("ip", &rule);
         }
         Ok(())
     })();
     if result.is_err() {
-        remove();
+        installed.stop(|bin, args| run(bin, args, ""))?;
     }
-    result
-}
-
-/// Remove everything [`install`] adds. Safe to call when nothing is installed.
-pub(crate) fn remove() {
-    let _ = cmd::run("nft", &["delete", "table", "inet", TABLE]);
-    for family in ["-4", "-6"] {
-        // A crashed run can leave several copies of the rule.
-        for _ in 0..8 {
-            if cmd::run(
-                "ip",
-                &[family, "rule", "del", "pref", &RULE_PREF.to_string()],
-            )
-            .is_err()
-            {
-                break;
-            }
-        }
-        let _ = cmd::run(
-            "ip",
-            &[family, "route", "flush", "table", &ROUTE_TABLE.to_string()],
-        );
-    }
+    result.map(|_| installed)
 }
 
 /// Whether our table is present, for tests and diagnostics.
@@ -146,50 +207,4 @@ fn families(ports: Ports) -> Vec<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn script_redirects_tcp_and_diverts_marked_udp_per_family() {
-        let text = script(Ports {
-            tcp4: 4001,
-            tcp6: Some(4002),
-            udp4: 4003,
-            udp6: Some(4004),
-        });
-        assert!(text.contains("meta nfproto ipv4 meta l4proto tcp redirect to :4001"));
-        assert!(text.contains("meta nfproto ipv6 meta l4proto tcp redirect to :4002"));
-        assert!(text.contains("tproxy ip to 127.0.0.1:4003 accept"));
-        assert!(text.contains("tproxy ip6 to [::1]:4004 accept"));
-        // Our own marked sockets leave both output chains before any redirect.
-        for chain in ["nat_out", "mark_out"] {
-            let body = text.split(&format!("chain {chain}")).nth(1).unwrap();
-            let bypass = body.find("meta mark 0x1898 return").unwrap();
-            let action = body
-                .find("redirect")
-                .or_else(|| body.find("mark set"))
-                .unwrap();
-            assert!(bypass < action);
-        }
-    }
-
-    #[test]
-    fn script_without_ipv6_ports_has_no_ipv6_redirect() {
-        let text = script(Ports {
-            tcp4: 1,
-            tcp6: None,
-            udp4: 2,
-            udp6: None,
-        });
-        assert!(!text.contains("nfproto ipv6"));
-        assert_eq!(
-            families(Ports {
-                tcp4: 1,
-                tcp6: None,
-                udp4: 2,
-                udp6: None
-            }),
-            ["-4"]
-        );
-    }
-}
+mod tests;

@@ -143,7 +143,11 @@ impl PersistenceStore {
     /// Read validated settings, preserving the original bytes until a validated edit is saved.
     pub fn load_config_with_warning(&self) -> Result<(AppConfig, Option<String>)> {
         let _guard = ACCESS.lock();
-        self.config().load()
+        let (mut cfg, warning) = self.config().load()?;
+        if warning.is_some() {
+            cfg.suspend_network_additions();
+        }
+        Ok((cfg, warning))
     }
 
     /// Read validated settings. Only a missing primary and backup yield defaults.

@@ -11,7 +11,7 @@
   "idle": "この期間中のトラフィックはありません",
   "by_route": "経路別の通信速度",
   "period": "直近 {count} サンプル · 送受信合計",
-  "listener_help": "エンジンページで通信の引き受けを開始してください。TUN ならすべてのアプリが対象で、ポートの設定は要りません。",
+  "listener_help": "プロキシポートを有効にするか、エンジン画面から通信の処理を開始してください。",
   "listener_settings": "エンジン設定",
   "traffic": "累計トラフィック",
   "traffic_help": "転送経路別の集計",
@@ -41,5 +41,8 @@
   "topology_route_nic": "NIC · {nic}",
   "topology_flows": "{count} 件",
   "topology_other_routes": "その他の経路",
-  "topology_summary": "{apps} アプリ → {routes} 経路 · 計 {total}"
+  "topology_summary": "{apps} アプリ → {routes} 経路 · 計 {total}",
+  "port_ready": "プロキシポートが待機中です。クライアントにアドレスとポートを設定してください。",
+  "port_stopped": "プロキシポート画面でローカルリスナーを起動してください。",
+  "capture_ready": "エンジンは実行中です。接続履歴で通信と振り分け結果を確認できます。"
 }

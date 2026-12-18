@@ -39,7 +39,7 @@ fn preserve_unrelated_files_and_reject_untrusted_text() {
         let parts: Vec<_> = line.split_whitespace().collect();
         assert_eq!(parts.len(), 4);
         assert_eq!(parts[0].len(), 20);
-        assert_eq!(parts[1], env!("CARGO_PKG_VERSION"));
+        assert_eq!(parts[1], crate::VERSION);
         assert!(matches!(parts[2], "debug" | "release"));
         assert_eq!(parts[3], expected);
     }

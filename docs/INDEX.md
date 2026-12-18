@@ -2,11 +2,22 @@
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
+| 0.01 的修复、实测和待验证项 | [本轮验收](TESTING.md#版本-001-本地验收) · [Linux 实窗](R12_WINDOW_ACCEPTANCE.md#版本-001-实窗) |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
+| 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
+| 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
+| 多个代理入口、客户端白名单、监听与出口网卡、系统代理 | [独立代理端口](PROXY_PORTS.md) |
+| 哪个程序占用了端口、IPv6 网段和端点计算 | [端口占用与地址工具](PORT_LOOKUP.md) |
+| 多网卡已保存网络、优先级和自动连接 | [无线网络](WIFI.md) |
+| 公网归属、节点服务器地址、双栈出口与缓存 | [IP 信息](IP_INFO.md) |
+| 批量刷新、分组、排序、删除及复制 | [节点操作](NODE_BATCH.md) · [规则与连接](TABLE_BATCH.md) |
+| 系统级 IPv6 分流与路由撤销 | [IPv6 TUN](IPV6_TUN.md) |
+| Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
-| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed/PAC 接入、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
+| 代理链（节点嵌套）：链模型、逐跳握手、测速、界面与导入导出取舍 | [代理链方案](PROXY_CHAIN.md) |
 | macOS Network Extension 打包、签名、公证与首次允许 | [macOS 系统扩展](../macos/NetworkExtension/README.md) |
 | Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
 | L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
@@ -16,7 +27,7 @@
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
 | 已验基线、如何复测、手动打包并下载 Windows 制品、PR 检查与分支保护 | [构建与验收](TESTING.md) |
 | 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
-| 磨砂材质、三态主题、玻璃标题栏、动效与控件体系 | [外观与主题](APPEARANCE_AND_THEME.md) |
+| 磨砂材质、三态主题、三端自绘窗口外框、动效与控件体系 | [外观与主题](APPEARANCE_AND_THEME.md) |
 | 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](STYLE_STUDY_AND_REMAINING_WORK.md) |
 | 内存实测、跨平台开机启动、首次引导、托盘服务与安装包 | [安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md) |
 | 双语九页及 Linux/KDE 托盘的实窗结果与本轮修掉的界面问题 | [R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md) |
@@ -25,5 +36,7 @@
 ## 代码入口
 
 - [核心](../crates/proxyfilter-core/src/lib.rs) → [模型](../crates/proxyfilter-core/src/model.rs) · [规则](../crates/proxyfilter-core/src/rules.rs) · [配置](../crates/proxyfilter-core/src/config.rs) · [格式交换](../crates/proxyfilter-core/src/exchange.rs) · [统计](../crates/proxyfilter-core/src/telemetry.rs) · [配置档案](../crates/proxyfilter-core/src/profiles.rs)
-- [引擎](../crates/proxyfilter-engine/src/lib.rs) → [注册表](../crates/proxyfilter-engine/src/registry.rs) · [兼容探测](../crates/proxyfilter-engine/src/os_compat.rs) · [Mixed](../crates/proxyfilter-engine/src/mixed.rs) · [本机 PAC](../crates/proxyfilter-engine/src/mixed/pac.rs) · [系统代理](../crates/proxyfilter-engine/src/system_proxy.rs) · [TUN](../crates/proxyfilter-engine/src/tun.rs) · [WFP](../crates/proxyfilter-engine/src/wfp.rs) · [WinDivert](../crates/proxyfilter-engine/src/windivert_engine.rs) · [按程序重定向](../crates/proxyfilter-engine/src/redirect.rs) · [透明中转公共层](../crates/proxyfilter-engine/src/transparent.rs) · [防环](../crates/proxyfilter-engine/src/loop_guard.rs) · [进程](../crates/proxyfilter-engine/src/process.rs) · [Linux 进程](../crates/proxyfilter-engine/src/process/linux_procfs.rs) · [macOS 进程](../crates/proxyfilter-engine/src/process/macos_libproc.rs) · [网卡](../crates/proxyfilter-engine/src/nic.rs) · [平台](../crates/proxyfilter-engine/src/platform.rs) · [连接表](../crates/proxyfilter-engine/src/connections.rs)
-- [应用](../crates/proxyfilter/src/main.rs) → [运行时](../crates/proxyfilter/src/core.rs) · [桌面](../crates/proxyfilter/src/ui/mod.rs) · [导航](../crates/proxyfilter/src/ui/shell.rs) · [页面](../crates/proxyfilter/src/ui/views/) · [引擎页](../crates/proxyfilter/src/ui/views/engines.rs) · [按系统列模式](../crates/proxyfilter/src/ui/views/engines/platform.rs) · [规则页](../crates/proxyfilter/src/ui/views/rules.rs) · [配置弹窗](../crates/proxyfilter/src/ui/views/profiles/modal.rs) · [进程弹窗](../crates/proxyfilter/src/ui/views/rules/proc_modal.rs) · [共享组件](../crates/proxyfilter/src/ui/components.rs)
+- [引擎](../crates/proxyfilter-engine/src/lib.rs) → [注册表](../crates/proxyfilter-engine/src/registry.rs) · [兼容探测](../crates/proxyfilter-engine/src/os_compat.rs) · [Mixed](../crates/proxyfilter-engine/src/mixed.rs) · [系统代理](../crates/proxyfilter-engine/src/system_proxy.rs) · [TUN](../crates/proxyfilter-engine/src/tun.rs) · [WFP](../crates/proxyfilter-engine/src/wfp.rs) · [WinDivert](../crates/proxyfilter-engine/src/windivert_engine.rs) · [按程序重定向](../crates/proxyfilter-engine/src/redirect.rs) · [透明中转公共层](../crates/proxyfilter-engine/src/transparent.rs) · [防环](../crates/proxyfilter-engine/src/loop_guard.rs) · [进程](../crates/proxyfilter-engine/src/process.rs) · [Linux 进程](../crates/proxyfilter-engine/src/process/linux_procfs.rs) · [macOS 进程](../crates/proxyfilter-engine/src/process/macos_libproc.rs) · [网卡](../crates/proxyfilter-engine/src/nic.rs) · [平台](../crates/proxyfilter-engine/src/platform.rs) · [连接表](../crates/proxyfilter-engine/src/connections.rs)
+- [应用](../crates/proxyfilter/src/main.rs) → [运行时](../crates/proxyfilter/src/core.rs) · [软件更新](../crates/proxyfilter/src/core/update.rs) · [桌面](../crates/proxyfilter/src/ui/mod.rs) · [导航](../crates/proxyfilter/src/ui/shell.rs) · [页面](../crates/proxyfilter/src/ui/views/) · [引擎页](../crates/proxyfilter/src/ui/views/engines.rs) · [按系统列模式](../crates/proxyfilter/src/ui/views/engines/platform.rs) · [规则页](../crates/proxyfilter/src/ui/views/rules.rs) · [配置弹窗](../crates/proxyfilter/src/ui/views/profiles/modal.rs) · [进程弹窗](../crates/proxyfilter/src/ui/views/rules/proc_modal.rs) · [共享组件](../crates/proxyfilter/src/ui/components.rs)
+
+- [端口占用搜索、程序图标和桌面动效](UI_DESIGN_SYSTEM.md#端口占用搜索与动效)

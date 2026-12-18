@@ -153,6 +153,12 @@ pub(super) fn rankings(app: &ProxyFilterApp, cx: &App) -> Div {
                         .iter()
                         .find(|node| node.id == key)
                         .map(|node| node.name.as_str())
+                        .or_else(|| {
+                            cfg.proxy_chains
+                                .iter()
+                                .find(|chain| chain.id == key)
+                                .map(|chain| chain.name.as_str())
+                        })
                 })
             })
             .collect();

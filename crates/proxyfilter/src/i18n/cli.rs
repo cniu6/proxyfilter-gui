@@ -1,8 +1,17 @@
 //! Process messages and CLI help. Option spellings are stable in both languages.
 
+/// The guide ships beside the CLI; its file name is data, not translatable copy.
+const AGENT_GUIDE: &str = "agent-readme.md";
+
+/// Zero-argument help used by `--help` and `-h`. The guide pointer is rendered
+/// from a catalog argument so the Latin file name stays out of translations.
+pub(crate) fn help() -> String {
+    help_text(AGENT_GUIDE, crate::VERSION)
+}
+
 crate::i18n::catalog! {
     namespace = "cli";
-    help;
+    help_text(guide, version);
     duplicate_dir;
     missing_dir;
     duplicate_duration;

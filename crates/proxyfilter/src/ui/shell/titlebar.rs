@@ -1,7 +1,8 @@
-//! Frameless integrated glass titlebar (brand, live listener pill, always-on-top
-//! pin and caption controls). Windows keeps native Win32 hit testing for Snap
-//! Layouts; Linux moves and zooms the window itself through [`frame`].
-use super::frame::{self, Captions};
+//! The app's own title bar: brand, live listener pill, always-on-top pin and
+//! the caption buttons, and it moves the window. On macOS the traffic lights
+//! sit at its left in place of the brand. Under a Linux window manager frame
+//! it is a plain toolbar; see [`frame`].
+use super::frame::{self, Captions, Chrome};
 use super::{NavTab, ProxyFilterApp};
 use crate::format::format_bps;
 use crate::i18n::shell as tr;
@@ -25,7 +26,11 @@ impl ProxyFilterApp {
                 super::super::opens_port(cfg.active_engine).then(|| cfg.mixed_listen_addr.clone()),
             )
         };
-        let status = self.core.engine_status();
+        let active_ports = self.core.running_ports();
+        let status = self.core.display_status();
+        let ports_only = active_ports > 0 && self.core.engine_status() == EngineStatus::Stopped;
+        let mode = if ports_only { tr::ports() } else { mode };
+        let addr = addr.filter(|_| !ports_only);
         let dot_color = match status {
             EngineStatus::Running => theme.success,
             EngineStatus::StubReady => theme.warning,
@@ -38,15 +43,15 @@ impl ProxyFilterApp {
             tokens::SIDEBAR_WIDTH
         };
 
-        // macOS keeps native traffic lights at the window's top-left; the brand
-        // lives in the sidebar header there. Windows/Linux show logo + title
-        // right in the top-left titlebar.
-        let mac = cfg!(target_os = "macos");
+        // The leading cell spans the sidebar and holds the brand where we draw
+        // the frame. On macOS the traffic lights sit here instead, and under a
+        // window manager frame the sidebar header names the window.
+        let chrome = Chrome::for_window(window);
         let brand = h_flex()
             .w(side_w)
             .flex_shrink_0()
             .h_full()
-            .pl(if mac {
+            .pl(if chrome == Chrome::Overlay {
                 tokens::TRAFFIC_LIGHT_INSET
             } else {
                 px(12.)
@@ -54,8 +59,7 @@ impl ProxyFilterApp {
             .pr_2()
             .gap_2()
             .items_center()
-            .window_control_area(WindowControlArea::Drag)
-            .when(!mac, |row| {
+            .when(chrome.brand_in_title_row(), |row| {
                 row.child(
                     img(assets::LOGO_PNG_PATH)
                         .size(px(20.))
@@ -74,6 +78,7 @@ impl ProxyFilterApp {
 
         let tip_text: SharedString = match &addr {
             Some(addr) => tr::listener_tip(addr).into(),
+            None if active_ports > 0 => tr::port_count(active_ports).into(),
             None => tr::engine_tip().into(),
         };
         let mc = palette::metric_colors(cx);
@@ -87,6 +92,10 @@ impl ProxyFilterApp {
                 });
         let status_pill = h_flex()
             .id("titlebar-listener-pill")
+            .role(Role::Button)
+            .tab_index(0)
+            .focus_visible(|s| s.border_1().border_color(cx.theme().primary))
+            .aria_label(tip_text.clone())
             .h(px(24.))
             .px_2p5()
             .gap_1p5()
@@ -100,12 +109,21 @@ impl ProxyFilterApp {
             .hover(move |s| s.bg(theme.secondary_hover).text_color(theme.foreground))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(move |window, cx| Tooltip::new(tip_text.clone()).build(window, cx))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.navigate(NavTab::Engines);
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let ports = active_ports > 0
+                    || super::super::opens_port(this.core.config.read().active_engine);
+                this.navigate(if ports {
+                    NavTab::Ports
+                } else {
+                    NavTab::Engines
+                });
                 cx.notify();
             }))
             .child(div().size(px(6.)).rounded_full().bg(dot_color))
             .child(div().font_medium().text_color(theme.foreground).child(mode))
+            .when(active_ports > 0, |pill| {
+                pill.child(tr::port_count(active_ports))
+            })
             .when_some(addr, |pill, addr| {
                 pill.child(div().child("·")).child(div().child(addr))
             })
@@ -133,24 +151,11 @@ impl ProxyFilterApp {
                     .min_w_0()
                     .px_2()
                     .items_center()
-                    .justify_between()
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .window_control_area(WindowControlArea::Drag),
-                    )
-                    .child(status_pill)
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .window_control_area(WindowControlArea::Drag),
-                    ),
+                    .justify_center()
+                    .child(status_pill),
             )
             .child(self.caption_controls(window, cx));
-        frame::drag_row(row, cx)
+        frame::drag_row(row, chrome, cx)
     }
 
     fn caption_controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -190,6 +195,15 @@ impl ProxyFilterApp {
         };
         let pin_btn = div()
             .id("caption-pin")
+            .tab_index(0)
+            .role(Role::Button)
+            .aria_toggled(if pinned {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .focus_visible(|s| s.border_1().border_color(theme.primary))
+            .aria_label(pin_tip)
             .w(tokens::CAPTION_WIDTH)
             .h_full()
             .flex()
@@ -247,5 +261,25 @@ impl ProxyFilterApp {
                     ))
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::{shell as tr, with_locale, Locale};
+
+    #[test]
+    fn caption_buttons_have_localized_accessible_names() {
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                for name in [
+                    tr::caption_minimize(),
+                    tr::caption_maximize(),
+                    tr::caption_close(),
+                ] {
+                    assert!(!name.is_empty());
+                }
+            });
+        }
     }
 }

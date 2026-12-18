@@ -6,25 +6,27 @@
 
 ## 当前进度
 
+0.01 的复核结果见[本轮验收](TESTING.md#版本-001-本地验收)。下方历史任务的旧版测试数量只对应原批次。当前还需 Apple SDK、签名和授权设备验收 macOS 桌面、系统扩展及网络操作。Linux 还需 ARM64 原生桌面、原生 Wayland 和具备相应权限的隔离机验证。本次没有执行安装、上传、远程工作流或发布。
+
 | 需求 | 已有证据 | 仍缺什么 |
 | --- | --- | --- |
 | R1 启停、R2 规则 | 端口冲突与回滚、同端口切换、规则快照及不计命中的预览已测。`8ab1e31` 修复多地址探测本地拒绝误计为已测。`134ee04` 与 `8b35558` 分离配置版本并加入后台命令，`9c955f9` 通过受控排队与关闭测试 | 其余页面后台提交、映射地址试算与实际入口差异、协议兼容与探测有效期、多应用并发和持续重载 |
 | R3 转发、R4 防护 | 本机 HTTP CONNECT、SOCKS5 TCP/UDP、自连、重复 DNS、类型过滤、默认 `FollowRules` UDP/QUIC 与 `FlClash`/`v2rayN`/`svchost.exe:53` 运行时自动旁路已测 | 真实上游、不同解析路径与本地代理共存验证 |
 | R5 应用与出口 | Windows 回环/非回环 TCP (`SYN_SENT\|ESTAB`) 与 UDP 进程归属、Linux `/proc` TCP/UDP 归属、跨平台套接字绑定、独立 `DirectNic` 引擎与失效接口拒绝已测 | 真实双网卡出口与不依赖本进程中继的独立网卡路径 |
 | R6 用量、R7 配置 | 回显字节、直连隐私、账本恢复、旧配置迁移和 PPX/YAML 子集样本已测 | 长时间压力、真实剪贴板、第三方版本互操作 |
-| R8 窗口、R9 性能 | 侧栏收拢至 7 项（移除「网卡出口」）、焦点轮廓残留修复、空规则引导页、总览 TCP/UDP 与拓扑流、设置 10 MiB 纯内存实时日志子页签均已通过 Release 实窗 11 截图验收 | 实体键盘、负载恢复、高 DPI、多屏与端到端保存延迟待验 |
+| R8 窗口、R9 性能 | 侧栏现有 9 项（含独立端口和小工具）、焦点轮廓残留修复、空规则引导页、总览 TCP/UDP 与拓扑流、设置 10 MiB 纯内存实时日志子页签均已通过 Release 实窗 11 截图验收 | 实体键盘、负载恢复、高 DPI、多屏与端到端保存延迟待验 |
 | R10 按需构建 | 手动工作流通过本地静态检查，Windows Release 已在本机构建 | 远程两种模式及下载验收，未公开发布 |
-| R11 手动 PAC | 本机脚本、URL 授权与撤销、旧配置及备份恢复重新确认已测 | 第三方客户端是否采用、缓存和停用脚本 |
+| R11 系统代理 | 通过内存模拟验证回环地址限制、切换、失败回滚、重试及他人接管后的保护。旧 PAC URL 已移除 | Windows、GNOME、KDE 以及 macOS 多网络服务的实际写入和恢复 |
 | R12 语言、R13 安全诊断 | 已外部化为 `en`、`zh-CN`、`zh-TW`、`ja-JP` 4 套 JSON 语言包并支持运行时外部扩展包与逐键英文保底；桌面 277/277 + 核心 93/93 + 引擎 79/79 全部通过，并通过 Release 实窗 28 张截图视觉复核 | 输入法组合输入、真实系统显示语言切换后重启、真实未捕获崩溃现场触发设置页 `PF9000` 计数展示、跨会话 `--service` 提权实测 |
 
 ## P0 · 对外提供构建前复核
 
-新配置默认改为 TUN，不开本地端口、不提供 PAC；本地端口（Mixed）与 PAC 改为可选，已保存的配置保留原模式（见[默认模式](ENGINES_AND_ROUTING.md#默认模式不开端口)）。经完整实窗与回环验收最充分的仍是 [Mixed 与手动 PAC](ENGINES_AND_ROUTING.md) 共用的回环监听，TUN 已在 Linux 网络命名空间实测。代码层现已实装 L1 明文 HTTP、L2 可选 OS 系统代理、L4 独立 `DirectNic`、L5 TUN（`smoltcp 0.14` + Windows `OutboundGuard::WindowsUnicastIf` 防回环 + 跨平台 TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed 代理 + TCP 背压）、L7 零驱动 WFP 动态会话防火墙与 L8 WinDivert（TCP NAT 中继与 `self_pid` 豁免，UDP 中继待补），以及四种不注入、不建虚拟网卡的按程序重定向：Linux nftables 与 eBPF（已在隔离网络命名空间实测），macOS pf、macOS Network Extension 和 L6 Windows `WfpCalloutRedirect` 内核驱动（代码完成、标为实验，未上真机）；L3 `WinsockHook` 保持诚实预留并拒绝启动。除 Linux 命名空间 TUN 实测外，Windows 管理员实机下的 `wintun.dll`、WFP BFE 与 `WinDivert.dll` 抓包尚未现场验收。
+新配置默认选择 TUN，打开桌面时默认不启动监听。独立端口与系统代理需要显式启用，旧 Mixed 配置仍兼容，已移除手动 PAC URL。以[当前引擎矩阵](ENGINES_AND_ROUTING.md)为准。Linux 曾在隔离网络命名空间验证 TUN、nftables 与 eBPF。本轮修改后的 nftables 清理路径用内存模拟验证，仍需在隔离机复验。macOS pf、Network Extension 和 Windows WFP 内核重定向仍为实验功能。Windows 的真实驱动和防火墙接管需要独立验收。
 
 - [x] **语言切换（R12，桌面与运行时）**。已完成 `en`、`zh-CN`、`zh-TW`、`ja-JP` 外部化 JSON 包与外部目录扩展包支持（含 `zh-TW` 全量繁简校对与 `_meta`/`meta` 显示名称），并于 Release 构建复核 4 语种及外部 `fr-EXT` 包的实时渲染。仍未做输入法组合输入与切换 Windows 系统显示语言后重启。
 - [ ] **错误与日志（R13，运行时与配置验证）**。分别核对屏显、标准错误和本机文件。检查错误码、并发与轮转、调整留存和清理确认、目录不可用及隔离子进程 panic。确认清理不影响账本、配置或无关文件。
-- [ ] **手动工作流（R10，集成与发布）**。获得运行授权后，在同一候选版本分别选择 `test` 和 `build`。核对三平台无窗口任务和 Windows 桌面结果。`test` 无制品，`build` 仅全部通过后上传单个 Windows EXE。下载、解压、记录校验值并在干净环境启动。公开发布、签名与更新渠道另行决定。
-- [ ] **真实客户端及出口（R3、R5、R11，平台与引擎）**。准备受控双网卡设备、回显服务器和支持 SOCKS5 PAC 的客户端。记录进程归属、IPv4/IPv6 直连和到代理的 TCP/UDP 实际源地址。断开指定接口后新连接不得改走其他接口。核实客户端采用脚本、改端口刷新及撤销后的行为。
+- [ ] **手动工作流（R10，集成与发布）**。获得运行授权后，在同一候选版本分别选择 `test` 和 `build`。核对三平台无窗口和原生桌面任务。`test` 无制品，`build` 仅全部通过后上传 Windows 制品。下载、解压、记录校验值并在干净环境启动。公开发布、签名与更新渠道另行决定。
+- [ ] **真实客户端及出口（R3、R5、R11，平台与引擎）**。准备受控双网卡设备、回显服务器和支持显式 HTTP / SOCKS5 代理的客户端。记录进程归属、IPv4/IPv6 直连和到代理的 TCP/UDP 实际源地址。断开指定接口后新连接不得改走其他接口。核实客户端使用系统代理、切换端口及还原后的行为。
 - [ ] **配置互操作（R7、R8，配置与桌面）**。用隔离账户、脱敏样本和写明版本的 Proxifier、Mihomo 客户端双向交换[路由子集](ARCHITECTURE.md)。核对默认动作、优先级、节点重排后的用量归属及预览取消。不能等价表达的配置须明确拒绝，失败不覆盖原件或剪贴板。另用虚构的自由文本核对原生导出和预览的敏感字段，分享前人工复查。
 
 ## P1 · 补足现有路径的验证
@@ -41,7 +43,7 @@
 
 - [ ] **凭据与 TLS（R3、R7，配置与引擎）**。先选定安全凭据存储及撤销方式，再分别验证代理认证和客户端到代理的 TLS。错误凭据、证书无效及存储不可用时拒绝连接，不降级为明文或直连。日志、备份和剪贴板不得含口令。
 - [ ] **配置文件加密（R7，配置）**。当前仅有预留字段，尚未实现文件加解密，启用加密的配置会被拒绝。独立设计口令保护与旧版迁移流程。验证正确口令可恢复原配置，错误口令或迁移失败时不覆盖原件和有效备份，不写出明文副本。
-- [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [tray.rs](../crates/proxyfilter/src/tray.rs)、[lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfilter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
+- [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [托盘模块](../crates/proxyfilter/src/tray/mod.rs)、[lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfilter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
 - [ ] **系统集成（R1、R11，平台）**。登录自启、服务及系统代理写入分别审批。依赖明确授权和变更前状态记录。验收取消、权限拒绝、异常终止、卸载及还原，不覆盖用户后续修改。保存偏好和手动 PAC 均不算系统接管。
 - [ ] **TUN 与 DNS（R3、R4，网络后端）**。TUN 数据面（Linux 策略路由 + `SO_MARK`、macOS `IP_BOUND_IF`、Windows `OutboundGuard::WindowsUnicastIf` + TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed + TCP 背压）已在代码与模拟/回环单测落地，但仍缺 Windows 管理员 `wintun.dll` 与 macOS `utun` 实机抓包、TUN IPv6、休眠恢复、异常退出路由还原及 FakeIP/内置 DNS 应答（现有地址池不提供 DNS 应答）。
 - [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。零驱动 L7 WFP 动态会话与 L8 WinDivert TCP NAT（含 `self_pid` 豁免）已在代码层落地，仍缺 L8 WinDivert UDP 中继与 IPv6 中继监听，以及隔离测试机上的管理员实机权限、签名/HVCI 冲突、启动失败与退出清理验收。L3 `WinsockHook` 保持预留不可启动；L6 `WfpCalloutRedirect` 见下一条。

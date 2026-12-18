@@ -8,7 +8,7 @@ use gpui_kit::{
     px, relative, transparent_black, App, Context, Div, IntoElement, Render, Stateful,
     StyleRefinement, Styled, Window, WindowAppearance, WindowBackgroundAppearance,
 };
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
 #[cfg(windows)]
 use std::sync::OnceLock;
 
@@ -18,6 +18,9 @@ static BACKDROP_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ACRYLIC_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Persisted interface scale factor (percent) read by `ProductSurface::prepare`.
 static UI_SCALE_PCT: AtomicU16 = AtomicU16::new(100);
+/// Tracks the last platform appearance override pushed to GPUI so repeated
+/// `follow_system` updates never re-trigger AppKit appearance KVO loops.
+static PLATFORM_APPEARANCE: AtomicU8 = AtomicU8::new(0);
 
 pub(super) fn backdrop_active() -> bool {
     BACKDROP_ACTIVE.load(Ordering::Relaxed)
@@ -57,9 +60,10 @@ pub(crate) fn supports_system_backdrop() -> bool {
     os_build().is_some_and(|build| build >= 22621)
 }
 
-/// Windows 10 1809+ (build 17763+) supports `SetWindowCompositionAttribute` blur.
+/// Windows 10 1809+ (build 17763+) supports `SetWindowCompositionAttribute` blur,
+/// and macOS supports native `NSVisualEffectView` window blur via GPUI.
 pub(crate) fn supports_acrylic_blur() -> bool {
-    os_build().is_some_and(|build| build >= 17763)
+    cfg!(target_os = "macos") || os_build().is_some_and(|build| build >= 17763)
 }
 
 /// Resolve `Auto` cleanly according to OS capabilities.
@@ -95,6 +99,16 @@ pub(crate) fn materials_configurable() -> bool {
     supports_system_backdrop() || supports_acrylic_blur()
 }
 
+/// Platform-appropriate description for the window material row.
+pub(crate) fn backdrop_summary() -> &'static str {
+    use crate::i18n::settings as tr;
+    if cfg!(target_os = "macos") {
+        tr::backdrop_summary_macos()
+    } else {
+        tr::backdrop_summary()
+    }
+}
+
 /// Capability-filtered backdrop material options shared by Welcome and Settings.
 pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &'static str)> {
     use crate::i18n::{settings as tr, shell};
@@ -106,9 +120,14 @@ pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &
         }
         out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
     } else if supports_acrylic_blur() {
-        out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
+        if cfg!(target_os = "macos") {
+            out[0].1 = shell::theme_auto();
+            out.push((BackdropChoice::Acrylic, tr::backdrop_blur()));
+        } else {
+            out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
+        }
     } else {
-        // Without DWM materials "Auto" is just the opaque default; naming Mica
+        // Without DWM/AppKit materials "Auto" is just the opaque default; naming Mica
         // would describe a Windows-only effect.
         out[0].1 = shell::theme_auto();
     }
@@ -184,8 +203,22 @@ pub(super) fn is_dark(choice: ThemeChoice, window: Option<&Window>, cx: &App) ->
     }
 }
 
+/// Synchronize the native platform appearance override when switching between
+/// System, Light and Dark so macOS native frames, menus and blur match the app.
+fn sync_platform_appearance(choice: ThemeChoice, cx: &App) {
+    let (slot, target) = match choice {
+        ThemeChoice::System => (1u8, None),
+        ThemeChoice::Light => (2u8, Some(WindowAppearance::Light)),
+        ThemeChoice::Dark => (3u8, Some(WindowAppearance::Dark)),
+    };
+    if PLATFORM_APPEARANCE.swap(slot, Ordering::Relaxed) != slot {
+        cx.set_window_appearance(target);
+    }
+}
+
 /// Switch the global theme and re-apply the project palette.
 pub(crate) fn apply(choice: ThemeChoice, window: Option<&mut Window>, cx: &mut App) -> bool {
+    sync_platform_appearance(choice, cx);
     let dark = match choice {
         ThemeChoice::Light => {
             Theme::change(ThemeMode::Light, window, cx);

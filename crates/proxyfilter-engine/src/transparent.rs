@@ -85,7 +85,7 @@ impl Relay {
         let snapshot = ctx.rules.snapshot();
         let outcome = evaluate_flow(&dns, &snapshot, &name, &path, flow.dst, protocol);
         let node = match &outcome.action {
-            RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
+            RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
         };
         let nic = match &outcome.action {
@@ -93,7 +93,7 @@ impl Relay {
             _ => outcome
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let record = build_record_for(
             self.mode,

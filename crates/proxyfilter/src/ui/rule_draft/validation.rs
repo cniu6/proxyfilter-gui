@@ -7,8 +7,8 @@ use super::hosts::{merge_hosts, split_hosts};
 use super::terms::{join_terms, split_terms, TermError};
 use crate::{i18n::rule_editor as tr, problem::Problem};
 use proxyfilter_core::{
-    rules::{validate_routing, validate_rules},
-    ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol,
+    rules::validate_rules, validate_routing_with_chains, ProxyChain, ProxyGroup, ProxyNode,
+    RoutingRule, RuleAction, TransportProtocol,
 };
 
 pub(super) use apply::{values_from_rule, Values};
@@ -87,9 +87,11 @@ pub(in crate::ui) fn action_at(
     value: &RuleAction,
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
+    chains: &[ProxyChain],
     slot: Slot,
 ) -> Result<(), Issue> {
-    validate_routing(&[], nodes, groups, value).map_err(|error| slot.policy_error(error))
+    validate_routing_with_chains(&[], nodes, groups, chains, value)
+        .map_err(|error| slot.policy_error(error))
 }
 
 pub(super) fn blank(id: String) -> RoutingRule {

@@ -18,7 +18,7 @@
   "position_summary": "第 {position} / {total} 條",
   "after_selected": "緊隨選中",
   "clone_hint": "副本規則 · 保存後緊隨原規則",
-  "move_hint": "在列表中用上移/下移調整順序，保存不改變位置。",
+  "move_hint": "在列表中拖動這一列調整順序，儲存不改變位置。",
   "select_first": "先在列表中選中一條規則",
   "top": "置頂",
   "bottom": "置底",

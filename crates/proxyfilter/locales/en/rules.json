@@ -55,5 +55,17 @@
   "proc_filter_traffic": "Traffic",
   "proc_filter_active": "Active ports",
   "proc_summary": "Snapshot {time} · {total} items · {selected} selected",
-  "proc_remove_chip": "Remove"
+  "proc_remove_chip": "Remove",
+  "batch_select_all": "Select all filtered",
+  "batch_clear_selected": "Clear selection",
+  "batch_selected": "{count} selected",
+  "batch_enable": "Enable selected",
+  "batch_disable": "Disable selected",
+  "batch_delete": "Delete selected",
+  "batch_delete_confirm": "Delete {count} selected rules? This cannot be undone.",
+  "batch_delete_title": "Delete selected rules",
+  "batch_top": "Move selected to top",
+  "batch_bottom": "Move selected to bottom",
+  "batch_move_hint": "Clear filters to reorder",
+  "batch_default_immutable": "Default rule cannot be deleted"
 }

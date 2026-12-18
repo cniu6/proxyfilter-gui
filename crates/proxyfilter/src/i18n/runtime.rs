@@ -46,4 +46,7 @@ crate::i18n::catalog! {
     bind;
     refused;
     timeout;
+    chain_reachable(ms);
+    chain_unusable;
+    chain_hop_failed;
 }

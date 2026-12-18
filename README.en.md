@@ -28,11 +28,11 @@
 
 ## Introduction
 
-**ProxyFilterGUI** bundles a desktop GUI and an async network routing core into a single native executable — no Electron, no WebView2 (the Windows release binary is only about **15.2 MiB**, with very low idle memory). It follows a restrained and transparent philosophy:
+**ProxyFilterGUI 0.01** combines a native desktop window and an asynchronous routing engine. Run `proxyfilter --version` to check your copy. The source version does not imply a published release.
 
-- **No local listening port by default**, and it never silently changes system proxy, DNS, routes or startup items;
-- **A built-in, undeletable "Default fallback rule" (action: Direct)** that can be toggled and reordered, so unmatched traffic never goes offline unexpectedly;
-- **Zero telemetry** — hit logs and the 10 MiB diagnostic log live in memory only; credentials, domain lists and raw payloads are never written to disk.
+- The desktop starts with no listener enabled. A fresh headless profile selects TUN. Use the [loopback example](agent-readme.md) for local tests.
+- Unmatched requests use the default rule. Choose Block to prevent direct connections for unmatched traffic.
+- Live traffic records stay in a 10 MiB memory buffer. The local diagnostic file stores only a timestamp, version, build type and event code.
 
 ---
 
@@ -83,7 +83,7 @@
   </tr>
 </table>
 
-> **macOS / Linux screenshots: coming soon.** Real-device captures are pending; earlier cross-platform acceptance notes live in [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md).
+[Linux port selection](docs/acceptance/linux-001-ports.png) and [compact dark mode](docs/acceptance/linux-001-ports-compact.png) were captured on an isolated X11 display. macOS hardware testing for 0.01 is pending. Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
 
 ---
 
@@ -108,7 +108,7 @@ All transparent modes are **injection-free** (no DLL injection, no Winsock LSP):
 | **TUN adapter** (`smoltcp`) | Win / Linux / macOS | admin / root; Win needs signed `wintun.dll` | Recommended: dual-stack TCP/UDP for all apps, built-in upstream bypass |
 | **WinDivert intercept** | Windows | admin + `WinDivert.dll` / `WinDivert64.sys` | ProxyBridge-style lock-free port bitmap + NAT relay |
 | **WFP callout redirect** | Windows | admin + signed driver | Kernel redirect to loopback with process attribution |
-| **nftables per-app redirect** | Linux | root + `nft` + cgroup v2 | Own `inet proxyfilter` table, auto-cleaned on stop |
+| **nftables per-app redirect** | Linux | root + `nft` + `iproute2` | Own `inet proxyfilter` table, auto-cleaned on stop |
 | **eBPF connect hooks** | Linux | root + cgroup v2 + kernel 5.14+ | Rewrites destinations in-kernel, no firewall changes |
 | **Network Extension** | macOS | signed app bundle | Apple-supported per-app transparent proxy, no root |
 | **pf redirect** | macOS | root | Dedicated pf anchor + `DIOCNATLOOK` |
@@ -120,16 +120,18 @@ All transparent modes are **injection-free** (no DLL injection, no Winsock LSP):
 
 ## Download & Packaging
 
-- **Run directly**: `target/release/proxyfilter.exe` (size-optimised: `opt-level = "s"`, `lto = "fat"`, `strip`, `panic = "abort"`; drivers in `drivers/amd64/`).
-- **Portable zip**: `dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip` (executable + `drivers/amd64/*`).
+Open **Settings → About** to check [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) for stable versions. If GitHub is unreachable, enter an HTTP(S) forward proxy for this session and retry. Review the release, confirm the download and follow its progress. After SHA-256 verification, confirm again to open the installer or replace a portable copy with a backup. The latter takes effect on next launch.
 
-| Option | Command | Output |
-| :--- | :--- | :--- |
-| **A. Portable release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `proxyfilter.exe` + portable zip |
-| **B. NSIS installer** | `powershell -File installer/build.ps1` (needs NSIS 3) | `dist/ProxyFilterGUI-Setup-0.1.0.exe` |
-| **C. GitHub Actions** | [.github/workflows/ci.yml](.github/workflows/ci.yml) (manual `workflow_dispatch` only) | `proxyfilter-windows-x64-release` artifact |
+| Platform | Build | Output |
+| --- | --- | --- |
+| Windows x64 | `powershell -File installer/build.ps1` | Portable EXE, ZIP with guide and licenses, and NSIS 3 installer. Use `-PortableOnly` to skip NSIS. Wintun and WinDivert are embedded by default and extracted on demand |
+| Linux and macOS | [Native packaging](docs/UNIX_PACKAGING.md) | x64 and arm64 portable archives, raw update binaries and `.deb` or `.pkg` installers |
+| GitHub Actions | [Manual build](.github/workflows/ci.yml) | Windows artifacts only. Publishing a release is a separate step |
 
-CLI flags: `--data-dir <PATH>` (isolated data dir), `--minimized`, `--headless`, `--run-for <SECONDS>`. Default data dir: `%LOCALAPPDATA%\ProxyFilterGUI` (Linux `$XDG_DATA_HOME/ProxyFilterGUI`, macOS `~/Library/Application Support/ProxyFilterGUI`).
+Use Tab or Shift+Tab to navigate and Enter or Space to activate controls. Screen reader labels cover navigation, segmented choices and update progress. See [coverage](docs/R12_WINDOW_ACCEPTANCE.md).
+
+Agents can use `proxyfilter --help` and the bundled [CLI guide](agent-readme.md) without an MCP server. Use `--data-dir <PATH>` to isolate data. `--headless` starts the selected engine immediately, including TUN in an empty folder. The guide includes a bounded loopback example.
+
 
 ---
 

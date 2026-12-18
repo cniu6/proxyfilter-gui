@@ -3,7 +3,7 @@
 
 pub(crate) mod ruleset;
 
-use super::Active;
+use super::{cmd, Active};
 use crate::transparent::linux_sock;
 use crate::transparent::runner::{self, Runner};
 use crate::transparent::serve::tcp_accept_loop;
@@ -82,6 +82,7 @@ impl Sockets {
 
 struct Running {
     runner: Runner,
+    rules: ruleset::Installed,
 }
 
 /// Bind, start the loops, then point the OS at them.
@@ -97,11 +98,14 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
             runner::stopped(&mut stop).await;
         }
     })?;
-    if let Err(err) = ruleset::install(ports) {
-        let _ = runner.stop();
-        return Err(err.context("安装 nftables 重定向规则失败"));
-    }
-    Ok(Box::new(Running { runner }))
+    let rules = match ruleset::install(ports) {
+        Ok(rules) => rules,
+        Err(err) => {
+            let _ = runner.stop();
+            return Err(err.context("安装 nftables 重定向规则失败"));
+        }
+    };
+    Ok(Box::new(Running { runner, rules }))
 }
 
 /// Spawn the accept and receive loops on the current runtime.
@@ -199,7 +203,8 @@ impl Active for Running {
     }
 
     fn stop(self: Box<Self>) -> Result<()> {
-        ruleset::remove();
-        self.runner.stop()
+        let Self { runner, mut rules } = *self;
+        let cleanup = rules.stop(cmd::run);
+        cleanup.and(runner.stop())
     }
 }

@@ -1,6 +1,6 @@
 use super::{AppConfig, CURRENT_SCHEMA_VERSION};
 use crate::issue::{Issue, Position};
-use crate::rules::validate_routing;
+use crate::rules::validate_routing_with_chains;
 use anyhow::{ensure, Context, Result};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -67,7 +67,13 @@ impl AppConfig {
             (1..=CURRENT_SCHEMA_VERSION).contains(&self.schema_version),
             Issue::IncompatibleProfile
         );
+        ensure!(
+            self.schema_version >= 5 || (!self.tun_ipv6 && self.proxy_ports.is_empty()),
+            Issue::IncompatibleProfile
+        );
         let listener = self.listener()?;
+        self.validate_ports(listener)?;
+        ensure!(!self.tun_ipv6 || self.tun_mtu >= 1280, Issue::Ipv6Mtu);
         ensure!(
             valid_text(&self.tun_name) && self.tun_mtu >= 576,
             Issue::InvalidTun
@@ -115,10 +121,11 @@ impl AppConfig {
         if let Some(id) = &self.active_profile {
             ensure!(crate::profiles::valid_profile_id(id), "活动档案 ID 无效");
         }
-        validate_routing(
+        validate_routing_with_chains(
             &self.rules,
             &self.proxies,
             &self.proxy_groups,
+            &self.proxy_chains,
             &self.default_action,
         )
     }

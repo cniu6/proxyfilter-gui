@@ -112,12 +112,11 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let language = setting_icon_row(
         AssetIcon::Languages,
         tr::language(),
-        format!(
-            "{} {} {}",
-            tr::language_summary(),
+        join_sentences(&[
+            tr::language_summary().to_owned(),
             tr::active_language(active_lang),
-            tr::language_pack_hint()
-        ),
+            tr::language_pack_hint().to_owned(),
+        ]),
         language_picker("settings-language", app, cx),
         cx,
     );
@@ -146,7 +145,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let backdrop_row = setting_icon_row(
         AssetIcon::Layers,
         tr::backdrop(),
-        tr::backdrop_summary(),
+        appearance::backdrop_summary(),
         choice_group(
             "settings-backdrop",
             None,
@@ -170,6 +169,23 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         }),
         cx,
     );
+
+    // Linux only: the app draws the frame by default; the window manager can
+    // take it over.
+    #[cfg(target_os = "linux")]
+    let frame_row = Some(setting_icon_switch_row(
+        "settings-system-frame",
+        AssetIcon::AppWindow,
+        tr::system_frame(),
+        tr::system_frame_summary(),
+        app.system_frame,
+        cx.listener(|app, next: &bool, _window, cx| {
+            app.set_system_frame(*next, cx);
+        }),
+        cx,
+    ));
+    #[cfg(not(target_os = "linux"))]
+    let frame_row: Option<Div> = None;
 
     let scales = UI_SCALES.map(|scale| (scale, SharedString::from(format!("{scale}%"))));
     let scale_row = setting_icon_row(
@@ -240,7 +256,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
-    let memory_row = cfg!(windows).then(|| {
+    let memory_row = crate::system::supports_memory_trim().then(|| {
         setting_icon_switch_row(
             "settings-trim-memory",
             AssetIcon::Gauge,
@@ -312,12 +328,13 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         AssetIcon::Shield,
         tr::diagnostics(),
         format!(
-            "{} [{}] {}\n{} {}",
-            tr::diagnostics_summary(),
-            journal,
-            location,
-            tr::crash_log_note(),
-            crash_status
+            "{}\n{}",
+            join_sentences(&[
+                tr::diagnostics_summary().to_owned(),
+                journal.to_owned(),
+                location.to_owned(),
+            ]),
+            join_sentences(&[tr::crash_log_note().to_owned(), crash_status]),
         ),
         clear,
         cx,
@@ -328,6 +345,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         general_rows.push(backdrop_row);
     }
     general_rows.push(animations_row);
+    general_rows.extend(frame_row);
     general_rows.push(scale_row);
 
     let page = v_flex()
@@ -336,7 +354,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(group(tr::general(), general_rows, cx))
         .child(group(
             tr::startup(),
-            // Working-set trimming is a Win32 heap API; hide the dead switch elsewhere.
+            // Hide background memory trimming only on targets without a heap trim API.
             vec![Some(startup_row), Some(tray_row), memory_row]
                 .into_iter()
                 .flatten()
@@ -355,4 +373,37 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         vec![diagnostics_row, retention_row],
         cx,
     ))
+}
+
+/// Join whole sentences the way the language writes them: no gap after a
+/// full-width stop (Chinese, Japanese), one space otherwise.
+fn join_sentences(parts: &[String]) -> String {
+    let mut out = String::new();
+    for part in parts.iter().filter(|p| !p.is_empty()) {
+        if !out.is_empty() && !out.ends_with(['。', '！', '？']) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::join_sentences;
+
+    #[test]
+    fn sentences_join_per_script() {
+        let zh = [
+            "选择语言。".to_owned(),
+            "当前语言：简体中文。".to_owned(),
+            "缺失条目用英文。".to_owned(),
+        ];
+        assert_eq!(
+            join_sentences(&zh),
+            "选择语言。当前语言：简体中文。缺失条目用英文。"
+        );
+        let en = ["Choose.".to_owned(), "Active language: English.".to_owned()];
+        assert_eq!(join_sentences(&en), "Choose. Active language: English.");
+    }
 }

@@ -66,8 +66,9 @@ pub(super) fn action_with_groups(
     value: &RuleAction,
     nodes: &[ProxyNode],
     groups: &[ProxyGroup],
+    chains: &[proxyfilter_core::ProxyChain],
 ) -> String {
-    super::rows::describe_action_with_groups(value, nodes, groups).1
+    super::rows::describe_action_with_groups(value, nodes, groups, chains).1
 }
 
 pub(super) fn action(value: &RuleAction) -> String {

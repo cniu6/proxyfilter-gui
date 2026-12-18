@@ -3,8 +3,7 @@
 //! clearing logs, stopping the live listener, or switching elevated engines.
 use crate::i18n::{
     common, engines as eng_tr, nodes as nodes_tr, profiles as prof_tr, rule_editor as re_tr,
-    rules::{actions as r_act_tr, bar as bar_tr},
-    settings as set_tr,
+    rules::actions as r_act_tr, settings as set_tr,
 };
 use crate::ui::controls::perform_delete;
 use crate::ui::widgets::control::ControlExt;
@@ -128,6 +127,35 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             dismiss_backdrop(cx),
             cx,
         )),
+        Some(Confirm::DiscardChain) => Some(modal_frame(
+            "confirm-discard-chain-modal",
+            Tone::Danger,
+            crate::i18n::chains::discard_title(),
+            nodes_tr::discard_warning(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-discard-chain-cancel")
+                        .text_label(re_tr::continue_edit())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-discard-chain-yes")
+                        .danger()
+                        .text_label(re_tr::confirm_discard())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            this.chain = None;
+                            cx.notify();
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
         Some(Confirm::DiscardProfile) => Some(modal_frame(
             "confirm-discard-profile-modal",
             Tone::Danger,
@@ -218,6 +246,26 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
+        Some(Confirm::DeleteChain(id)) => {
+            let name = app
+                .core
+                .config
+                .read()
+                .proxy_chains
+                .iter()
+                .find(|c| &c.id == id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| id.clone());
+            let item = Confirm::DeleteChain(id.clone());
+            Some(delete_modal(
+                "confirm-delete-chain-modal",
+                crate::i18n::chains::delete_title(),
+                nodes_tr::confirm_delete_named(name),
+                nodes_tr::confirm_delete(),
+                item,
+                cx,
+            ))
+        }
         Some(Confirm::DeleteProfile(id)) => {
             let name = app
                 .profiles_cache
@@ -259,35 +307,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm = None;
                             this.clear_logs(window, cx);
-                            cx.notify();
-                        })),
-                ),
-            dismiss_backdrop(cx),
-            cx,
-        )),
-        Some(Confirm::Stop) => Some(modal_frame(
-            "confirm-stop-modal",
-            Tone::Warning,
-            bar_tr::stop_listening(),
-            bar_tr::stop_warning(),
-            h_flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    Button::new("confirm-modal-cancel")
-                        .text_label(common::cancel())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("confirm-modal-stop")
-                        .danger()
-                        .text_label(bar_tr::confirm_action())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm = None;
-                            this.report(this.core.stop_engine(), bar_tr::listen_stopped());
                             cx.notify();
                         })),
                 ),
@@ -501,6 +520,9 @@ fn elevation_modal(
     let weak = cx.weak_entity();
     div()
         .id("confirm-modal-backdrop")
+        .role(Role::AlertDialog)
+        .aria_label(eng_tr::elevate_modal_title())
+        .aria_description(eng_tr::elevate_modal_desc(modal.target.display_name()))
         .occlude()
         .absolute()
         .top_0()
@@ -571,6 +593,8 @@ fn modal_frame(
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     let theme = cx.theme().clone();
+    let title = title.into();
+    let warning = warning.into();
     let (icon_color, badge_icon) = match tone {
         Tone::Warning => (theme.warning, AssetIcon::ShieldAlert),
         Tone::Danger => (theme.danger, AssetIcon::ShieldAlert),
@@ -606,7 +630,7 @@ fn modal_frame(
                         .text_size(tokens::BODY)
                         .font_semibold()
                         .text_color(theme.foreground)
-                        .child(title.into()),
+                        .child(title.clone()),
                 ),
         )
         .child(
@@ -647,13 +671,16 @@ fn modal_frame(
                     div()
                         .text_size(tokens::BODY)
                         .text_color(theme.muted_foreground)
-                        .child(warning.into()),
+                        .child(warning.clone()),
                 )
                 .child(actions),
         );
 
     div()
         .id("confirm-modal-backdrop")
+        .role(Role::AlertDialog)
+        .aria_label(title)
+        .aria_description(warning)
         .occlude()
         .absolute()
         .top_0()

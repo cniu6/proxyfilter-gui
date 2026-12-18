@@ -18,7 +18,7 @@
   "position_summary": "Rule {position} of {total}",
   "after_selected": "Right after selected",
   "clone_hint": "Copy · inserted right after the original on save",
-  "move_hint": "Use the up/down arrows to reorder; saving does not change position.",
+  "move_hint": "Drag the row in the list to reorder; saving does not change position.",
   "select_first": "Select a rule in the list first",
   "top": "Move to top",
   "bottom": "Move to bottom",

@@ -8,7 +8,26 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=resources/icons/icon.ico");
     println!("cargo:rerun-if-changed=resources/logo.svg");
-    println!("cargo:rerun-if-changed=resources/theme.json");
+    println!("cargo:rerun-if-changed=../../Cargo.toml");
+    println!("cargo:rerun-if-env-changed=RC");
+    let metadata: toml::Table =
+        toml::from_str(include_str!("../../Cargo.toml")).expect("parse workspace manifest");
+    let version = metadata["workspace"]["metadata"]["proxyfilter"]["display-version"]
+        .as_str()
+        .expect("workspace display-version");
+    let cargo_version = env!("CARGO_PKG_VERSION");
+    let canonical = match short_project_suffix(version) {
+        Some(suffix) => format!(
+            "0.0.{}",
+            suffix.parse::<u16>().expect("valid short version")
+        ),
+        None => version.to_string(),
+    };
+    assert_eq!(
+        canonical, cargo_version,
+        "display-version and package version disagree"
+    );
+    println!("cargo:rustc-env=PF_DISPLAY_VERSION={version}");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -33,8 +52,7 @@ fn main() {
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
 
-    let version = env!("CARGO_PKG_VERSION");
-    let numeric = version_quad(version);
+    let numeric = version_quad(cargo_version);
     let rc_content = format!(
         r#"#pragma code_page(65001)
 
@@ -87,6 +105,12 @@ END
         "cargo:rustc-link-arg-bin=proxyfilter={}",
         res_path.display()
     );
+}
+
+fn short_project_suffix(version: &str) -> Option<&str> {
+    version
+        .strip_prefix("0.")
+        .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn version_quad(version: &str) -> String {

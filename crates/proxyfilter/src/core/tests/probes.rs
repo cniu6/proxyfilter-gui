@@ -110,6 +110,167 @@ async fn tcp_refusal_alone_is_still_measured() {
     assert_eq!(action, RuleAction::Direct);
 }
 
+fn node_named(addr: SocketAddr, id: &str) -> ProxyNode {
+    let mut node = proxy(addr);
+    node.id = id.to_owned();
+    node
+}
+
+fn wait_for_probes(core: &UnifiedCore) {
+    core.runtime().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while core.lifecycle.probes.has_pending() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("batch probes did not finish");
+    });
+}
+
+#[test]
+fn completed_probes_can_be_refreshed_and_cache_the_connected_server_ip() {
+    let (_dir, core, _) = fixture();
+    let endpoint = reserve();
+    let addr = endpoint.local_addr().unwrap();
+    let mut cfg = core.config.read().clone();
+    cfg.proxies.push(proxy(addr));
+    core.apply_config(cfg).unwrap();
+    assert_eq!(core.probe_all_nodes(&[]).unwrap(), 1);
+    wait_for_probes(&core);
+    assert_eq!(core.node_server_ip("local"), Some(addr.ip()));
+    assert_eq!(core.probe_all_nodes(&[]).unwrap(), 1);
+    wait_for_probes(&core);
+    assert_eq!(core.node_server_ip("local"), Some(addr.ip()));
+}
+
+#[test]
+fn batch_probe_queues_every_unique_node_past_the_eight_slot_limit() {
+    let (_dir, core, _) = fixture();
+    let mut cfg = core.config.read().clone();
+    let mut held = Vec::new();
+    for i in 0..12 {
+        let listener = reserve();
+        cfg.proxies
+            .push(node_named(listener.local_addr().unwrap(), &format!("n{i}")));
+        held.push(listener);
+    }
+    core.apply_config(cfg).unwrap();
+
+    assert_eq!(core.probe_all_nodes(&[]).unwrap(), 12);
+    let (_, running) = core.lifecycle.probes.counts();
+    assert!(
+        running <= 8,
+        "concurrency exceeded the eight-slot limit: {running}"
+    );
+    // A completed job is eligible for a fresh check.
+    let ids: Vec<String> = (0..12).map(|i| format!("n{i}")).collect();
+    wait_for_probes(&core);
+    // A finished row means both the server address and the rule snapshot
+    // are published. The session must already accept the next batch.
+    for (id, listener) in ids.iter().zip(&held) {
+        assert_eq!(
+            core.node_server_ip(id),
+            Some(listener.local_addr().unwrap().ip())
+        );
+        assert!(core.rule_engine.lookup_proxy(id).unwrap().healthy);
+    }
+    assert_eq!(core.probe_all_nodes(&ids).unwrap(), 12);
+
+    wait_for_probes(&core);
+    for id in &ids {
+        let status = core
+            .probe_status(id)
+            .unwrap_or_else(|| panic!("{id} was dropped"));
+        assert!(!status.contains("检测中"), "{id} never finished: {status}");
+    }
+    drop(held);
+}
+
+#[test]
+fn batch_probe_deduplicates_repeated_ids_within_one_request() {
+    let (_dir, core, _) = fixture();
+    let listener = reserve();
+    let mut cfg = core.config.read().clone();
+    cfg.proxies
+        .push(node_named(listener.local_addr().unwrap(), "dedup"));
+    core.apply_config(cfg).unwrap();
+
+    let ids = vec!["dedup".to_owned(), "dedup".to_owned(), "dedup".to_owned()];
+    assert_eq!(core.probe_all_nodes(&ids).unwrap(), 1);
+    // Deduplication is atomic within this request, independent of completion timing.
+    wait_for_probes(&core);
+    assert!(core.probe_status("dedup").is_some());
+}
+
+#[test]
+fn endpoint_change_cancels_pending_probes_and_keeps_them_unknown() {
+    let (_dir, core, _) = fixture();
+    let listener = reserve();
+    let mut cfg = core.config.read().clone();
+    cfg.proxies
+        .push(node_named(listener.local_addr().unwrap(), "changed"));
+    core.apply_config(cfg.clone()).unwrap();
+    assert_eq!(core.probe_all_nodes(&["changed".to_owned()]).unwrap(), 1);
+
+    // The endpoint changed before the observation could be trusted.
+    cfg.proxies[0].port = cfg.proxies[0].port.wrapping_add(1);
+    core.apply_config(cfg).unwrap();
+    wait_for_probes(&core);
+    assert!(core.probe_status("changed").is_none());
+    let observed = core.rule_engine.lookup_proxy("changed").unwrap();
+    assert!(!observed.healthy);
+    assert_eq!(observed.latency_ms, None);
+}
+
+#[test]
+fn shutdown_cancels_queued_probes_and_rejects_new_ones() {
+    let (_dir, core, _) = fixture();
+    let listener = reserve();
+    let mut cfg = core.config.read().clone();
+    cfg.proxies
+        .push(node_named(listener.local_addr().unwrap(), "closing"));
+    core.apply_config(cfg).unwrap();
+    assert_eq!(core.probe_all_nodes(&[]).unwrap(), 1);
+    core.shutdown().unwrap();
+    assert!(core.probe_status("closing").is_none());
+    assert!(core.probe_node("closing").is_err());
+}
+
+#[test]
+fn in_flight_probe_never_reverts_a_newer_policy() {
+    let (_dir, core, _) = fixture();
+    let listener = reserve();
+    let mut cfg = core.config.read().clone();
+    cfg.proxies
+        .push(node_named(listener.local_addr().unwrap(), "policy"));
+    core.apply_config(cfg.clone()).unwrap();
+    assert_eq!(core.probe_all_nodes(&["policy".to_owned()]).unwrap(), 1);
+
+    cfg.default_action = RuleAction::Direct;
+    core.apply_config(cfg).unwrap();
+    wait_for_probes(&core);
+    assert_eq!(route(&core), RuleAction::Direct);
+}
+
+#[test]
+fn batch_probe_reaches_both_ipv4_and_ipv6_loopback() {
+    let (_dir, core, _) = fixture();
+    let v4 = reserve();
+    let Ok(v6) = TcpListener::bind("[::1]:0") else {
+        return; // IPv6 loopback is unavailable on this host.
+    };
+    let mut cfg = core.config.read().clone();
+    cfg.proxies.push(node_named(v4.local_addr().unwrap(), "v4"));
+    cfg.proxies.push(node_named(v6.local_addr().unwrap(), "v6"));
+    core.apply_config(cfg).unwrap();
+
+    assert_eq!(core.probe_all_nodes(&[]).unwrap(), 2);
+    wait_for_probes(&core);
+    assert!(core.probe_status("v4").unwrap().contains("可达"));
+    assert!(core.probe_status("v6").unwrap().contains("可达"));
+}
+
 #[test]
 fn on_demand_probe_updates_runtime_only_and_invalidates_changed_targets() {
     let (_dir, core, _) = fixture();

@@ -115,3 +115,34 @@ action = "Block"
         serde_json::to_value(&again.rules).unwrap()
     );
 }
+
+#[test]
+fn native_formats_carry_proxy_chains_and_foreign_formats_refuse_them() {
+    let mut cfg = profile();
+    cfg.proxy_chains.push(crate::ProxyChain {
+        id: "chain-1".into(),
+        name: "Alpha then Edge".into(),
+        hops: vec!["p1".into(), "p2".into()],
+        latency_ms: Some(80),
+        healthy: true,
+        ..Default::default()
+    });
+    cfg.rules[1].action = RuleAction::Proxy("chain-1".into());
+    for format in [Toml, Json] {
+        let text = export_config_string(&cfg, format).unwrap();
+        let back = import_config_from_str(&text, format).unwrap();
+        assert_eq!(back.proxy_chains.len(), 1, "{format:?}");
+        assert_eq!(back.proxy_chains[0].hops, ["p1", "p2"]);
+        // Probe results are session state and never travel with a file.
+        assert_eq!(back.proxy_chains[0].latency_ms, None);
+        assert!(!back.proxy_chains[0].healthy);
+        assert_eq!(back.rules[1].action, RuleAction::Proxy("chain-1".into()));
+    }
+    for format in [PPX, YAML] {
+        let text = format!("{:#}", export_config_string(&cfg, format).unwrap_err());
+        assert!(text.contains("外部格式无法表示"), "{format:?}: {text}");
+    }
+    // A file without chains keeps writing no chain table at all.
+    let plain = export_config_string(&profile(), Toml).unwrap();
+    assert!(!plain.contains("proxy_chains"));
+}

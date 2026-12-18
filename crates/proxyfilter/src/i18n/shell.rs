@@ -9,6 +9,21 @@ crate::i18n::catalog! {
     rules;
     proxies;
     engines;
+    ports;
+    network_tools;
+    sockets;
+    wifi_tools;
+    ip_tools;
+    ip_calc;
+    port_count(n);
+    ipv6_capture;
+    ipv6_note;
+    legacy_capture;
+    os_pick;
+    os_off;
+    os_change(address);
+    os_fail;
+    os_note;
     protection;
     settings;
     theme;
@@ -16,11 +31,11 @@ crate::i18n::catalog! {
     theme_light;
     theme_dark;
     current_page(name);
+    navigation;
+    segment_selected(name);
+    segment_unselected(name);
     listener_tip(address);
     engine_tip;
-    available;
-    experimental;
-    reserved;
     running;
     unavailable;
     degraded;
@@ -44,4 +59,9 @@ crate::i18n::catalog! {
     statusbar_mem(size);
     statusbar_eval(time);
     statusbar_refresh;
+    open_language_settings;
+    open_about(version);
+    caption_minimize;
+    caption_maximize;
+    caption_close;
 }

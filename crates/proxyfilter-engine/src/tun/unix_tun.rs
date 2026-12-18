@@ -8,89 +8,31 @@
 
 use super::device::{OutboundGuard, TunConfig, TunDevice};
 use anyhow::{bail, ensure, Context, Result};
-use std::os::unix::io::RawFd;
-use std::process::Command;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(target_os = "linux")]
+mod linux_policy;
 use std::time::Duration;
 
 /// Cross-Unix TUN device (Linux `/dev/net/tun` or macOS `utun`).
 pub struct UnixTunDevice {
     name: String,
     mtu: usize,
-    fd: RawFd,
+    fd: OwnedFd,
     #[cfg(target_os = "macos")]
     has_af_header: bool,
     #[cfg(target_os = "macos")]
     routes_installed: Vec<String>,
+    /// macOS `-ifscope` companions of the split routes, needed so upstream
+    /// sockets pinned with `IP_BOUND_IF` still resolve on macOS 26+.
+    #[cfg(target_os = "macos")]
+    scoped_installed: Vec<String>,
+    /// Physical interface the scoped routes belong to (for rollback).
+    #[cfg(target_os = "macos")]
+    scoped_iface: String,
     guard: OutboundGuard,
     #[cfg(target_os = "linux")]
-    policy_installed: bool,
+    policy: linux_policy::Policy,
 }
-
-/// Routing table that holds the TUN default route on Linux.
-#[cfg(target_os = "linux")]
-pub(crate) const LINUX_TUN_TABLE: u32 = 1898;
-/// `ip rule` priority of the "use main table, but not its default" rule; the
-/// TUN rule sits right after it.
-#[cfg(target_os = "linux")]
-pub(crate) const LINUX_RULE_PREF: u32 = 1898;
-/// Firewall mark on the engine's own upstream sockets.
-#[cfg(target_os = "linux")]
-pub(crate) const LINUX_OUTBOUND_MARK: u32 = 0x1898;
-
-#[cfg(target_os = "linux")]
-fn linux_policy_rules() -> [Vec<String>; 2] {
-    let table = LINUX_TUN_TABLE.to_string();
-    let mark = format!("{LINUX_OUTBOUND_MARK:#x}");
-    [
-        vec![
-            "pref".into(),
-            LINUX_RULE_PREF.to_string(),
-            "lookup".into(),
-            "main".into(),
-            "suppress_prefixlength".into(),
-            "0".into(),
-        ],
-        vec![
-            "pref".into(),
-            (LINUX_RULE_PREF + 1).to_string(),
-            "not".into(),
-            "fwmark".into(),
-            mark,
-            "lookup".into(),
-            table,
-        ],
-    ]
-}
-
-/// Remove our rules and table, including leftovers from a crashed run.
-#[cfg(target_os = "linux")]
-fn linux_remove_policy() {
-    for pref in [LINUX_RULE_PREF, LINUX_RULE_PREF + 1] {
-        // A crashed run can leave several copies; stop at the first failure.
-        for _ in 0..8 {
-            let ok = Command::new("ip")
-                .args(["-4", "rule", "del", "pref", &pref.to_string()])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-            if !ok {
-                break;
-            }
-        }
-    }
-    let _ = Command::new("ip")
-        .args([
-            "-4",
-            "route",
-            "flush",
-            "table",
-            &LINUX_TUN_TABLE.to_string(),
-        ])
-        .output();
-}
-
-unsafe impl Send for UnixTunDevice {}
-unsafe impl Sync for UnixTunDevice {}
 
 impl UnixTunDevice {
     #[cfg(target_os = "linux")]
@@ -108,17 +50,29 @@ impl UnixTunDevice {
             _pad: [u8; 22],
         }
 
+        linux_policy::preflight("-4")?;
+        if cfg.ipv6_enabled {
+            linux_policy::preflight("-6")?;
+        }
         let path = CString::new("/dev/net/tun")?;
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK) };
+        let fd = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
         ensure!(
             fd >= 0,
             "打开 /dev/net/tun 失败: {}（请确认内核已加载 tun 模块且具备 CAP_NET_ADMIN / root 权限）",
             std::io::Error::last_os_error()
         );
 
+        // SAFETY: a successful open returned a new descriptor owned by this device.
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        const IFF_TUN_EXCL: libc::c_short = 0x8000u16 as libc::c_short;
         let mut req = IfReq {
             name: [0; 16],
-            flags: IFF_TUN | IFF_NO_PI,
+            flags: IFF_TUN | IFF_NO_PI | IFF_TUN_EXCL,
             _pad: [0; 22],
         };
         let bytes = cfg.name.as_bytes();
@@ -128,7 +82,6 @@ impl UnixTunDevice {
         let rc = unsafe { libc::ioctl(fd, TUNSETIFF as _, &mut req) };
         if rc < 0 {
             let err = std::io::Error::last_os_error();
-            unsafe { libc::close(fd) };
             bail!("Linux TUNSETIFF 创建虚拟网卡失败: {err}");
         }
 
@@ -140,40 +93,27 @@ impl UnixTunDevice {
         let mut dev = Self {
             name: actual_name.clone(),
             mtu: usize::from(cfg.mtu),
-            fd,
-            guard: OutboundGuard::FwMark(LINUX_OUTBOUND_MARK),
-            policy_installed: false,
+            fd: owned,
+            guard: OutboundGuard::FwMark(linux_policy::MARK),
+            policy: linux_policy::Policy::default(),
         };
 
-        run_cmd("ip", &["addr", "replace", &cidr, "dev", &actual_name])?;
+        run_cmd("ip", &["-4", "addr", "add", &cidr, "dev", &actual_name])?;
+        if cfg.ipv6_enabled {
+            let cidr = format!("{}/{}", cfg.ipv6_addr, cfg.ipv6_prefix);
+            run_cmd(
+                "ip",
+                &["-6", "addr", "add", &cidr, "dev", &actual_name, "nodad"],
+            )?;
+        }
         run_cmd(
             "ip",
             &["link", "set", "dev", &actual_name, "mtu", &mtu_str, "up"],
         )?;
 
-        // Split routes in the main table would also catch the engine's own
-        // upstream sockets and loop them back into the TUN. Policy routing lets
-        // marked sockets keep using the main table's real default route.
-        linux_remove_policy();
-        dev.policy_installed = true;
-        let table = LINUX_TUN_TABLE.to_string();
-        run_cmd(
-            "ip",
-            &[
-                "-4",
-                "route",
-                "replace",
-                "default",
-                "dev",
-                &actual_name,
-                "table",
-                &table,
-            ],
-        )?;
-        for rule in linux_policy_rules() {
-            let mut args = vec!["-4", "rule", "add"];
-            args.extend(rule.iter().map(String::as_str));
-            run_cmd("ip", &args)?;
+        dev.policy.install("-4", &actual_name, run_ip)?;
+        if cfg.ipv6_enabled {
+            dev.policy.install("-6", &actual_name, run_ip)?;
         }
         Ok(dev)
     }
@@ -209,6 +149,8 @@ impl UnixTunDevice {
             std::io::Error::last_os_error()
         );
 
+        // SAFETY: the socket was just created. Any later error must close it too.
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
         let mut info = CtlInfo {
             ctl_id: 0,
             ctl_name: [0; 96],
@@ -218,7 +160,6 @@ impl UnixTunDevice {
 
         if unsafe { libc::ioctl(fd, CTLIOCGINFO, &mut info) } < 0 {
             let err = std::io::Error::last_os_error();
-            unsafe { libc::close(fd) };
             bail!("查询 macOS utun 控制 ID 失败: {err}");
         }
 
@@ -239,26 +180,34 @@ impl UnixTunDevice {
         } < 0
         {
             let err = std::io::Error::last_os_error();
-            unsafe { libc::close(fd) };
             bail!("连接 macOS utun 设备失败（请确认 root 权限）: {err}");
         }
 
         unsafe {
             let flags = libc::fcntl(fd, libc::F_GETFL);
-            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+            ensure!(
+                flags >= 0
+                    && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
+                    && libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) == 0,
+                "无法将 utun 设为非阻塞或限制描述符继承"
+            );
         }
 
         let mut name_buf = [0u8; 32];
         let mut name_len = name_buf.len() as libc::socklen_t;
-        unsafe {
+        let rc = unsafe {
             libc::getsockopt(
                 fd,
                 SYSPROTO_CONTROL,
                 UTUN_OPT_IFNAME,
                 name_buf.as_mut_ptr().cast(),
                 &mut name_len,
-            );
-        }
+            )
+        };
+        ensure!(
+            rc == 0 && name_len as usize <= name_buf.len() && name_buf[0] != 0,
+            "无法读取 utun 接口名"
+        );
         let end = name_buf
             .iter()
             .position(|&b| b == 0)
@@ -267,19 +216,24 @@ impl UnixTunDevice {
 
         // Find the physical default interface before our routes hide it; the
         // stack pins its upstream sockets there so they skip the utun routes.
-        let physical = match macos_default_interface() {
-            Ok(name) => name,
-            Err(err) => {
-                unsafe { libc::close(fd) };
-                return Err(err);
-            }
-        };
+        let physical = macos_default_interface()?;
         let physical_c = std::ffi::CString::new(physical.clone())?;
         let physical_index = unsafe { libc::if_nametoindex(physical_c.as_ptr()) };
         if physical_index == 0 {
-            unsafe { libc::close(fd) };
             bail!("找不到物理网卡 {physical} 的接口编号，无法避免 TUN 回环");
         }
+        // Validate the v6 prerequisite before modifying the v4 routes. A
+        // v4-only host must not briefly take over IPv4 and then fail on IPv6.
+        let v6_index = if cfg.ipv6_enabled {
+            let gateway = macos_default_v6_interface()
+                .context("找不到物理 IPv6 默认出口，无法安全接管 IPv6（未安装 IPv6 路由）")?;
+            let gateway_c = std::ffi::CString::new(gateway.clone())?;
+            let index = unsafe { libc::if_nametoindex(gateway_c.as_ptr()) };
+            ensure!(index != 0, "物理 IPv6 网卡 {gateway} 接口编号无效");
+            Some(index)
+        } else {
+            None
+        };
 
         let ip_str = cfg.ipv4_addr.to_string();
         let mtu_str = cfg.mtu.to_string();
@@ -298,17 +252,47 @@ impl UnixTunDevice {
         let mut dev = Self {
             name: actual_name.clone(),
             mtu: usize::from(cfg.mtu),
-            fd,
+            fd: owned,
             has_af_header: true,
             routes_installed: Vec::new(),
+            scoped_installed: Vec::new(),
+            scoped_iface: physical.clone(),
             guard: OutboundGuard::BoundInterface(physical_index),
         };
+        // macOS 26 (Tahoe) validates `IP_BOUND_IF` connects against the
+        // longest-prefix route match: once the split routes cover both halves
+        // through the utun, a pinned upstream socket is judged unreachable
+        // (ENETUNREACH) and every relayed flow dies. Installing the same
+        // halves scoped to the physical interface keeps pinned traffic legal
+        // while unpinned traffic still flows into the utun.
+        let gateway = macos_default_gateway()?;
         for net in ["0.0.0.0/1", "128.0.0.0/1"] {
             run_cmd(
                 "route",
                 &["-n", "add", "-net", net, "-interface", &actual_name],
             )?;
             dev.routes_installed.push(net.to_owned());
+            run_cmd(
+                "route",
+                &["-n", "add", "-net", net, &gateway, "-ifscope", &physical],
+            )?;
+            dev.scoped_installed.push(net.to_owned());
+        }
+
+        if let Some(v6_index) = v6_index {
+            // The physical gateway was validated before any v4 route changed;
+            // failures here unwind through dev's Drop impl.
+            for cmd in macos_ipv6_route_plan(&actual_name, cfg) {
+                let args = cmd[1..].iter().map(String::as_str).collect::<Vec<_>>();
+                run_cmd(&cmd[0], &args)?;
+                if cmd[0] == "route" {
+                    dev.routes_installed.push(cmd[5].clone());
+                }
+            }
+            dev.guard = OutboundGuard::MacBoundInterfaces {
+                v4: physical_index,
+                v6: Some(v6_index),
+            };
         }
         Ok(dev)
     }
@@ -322,9 +306,7 @@ impl UnixTunDevice {
 /// Interface of the current IPv4 default route, e.g. `en0`.
 #[cfg(target_os = "macos")]
 fn macos_default_interface() -> Result<String> {
-    let out = Command::new("route")
-        .args(["-n", "get", "default"])
-        .output()
+    let out = crate::unix_command::system_tool("route", ["-n", "get", "default"], &[])
         .context("执行 route -n get default 失败")?;
     ensure!(
         out.status.success(),
@@ -335,19 +317,132 @@ fn macos_default_interface() -> Result<String> {
         .context("默认路由没有出口网卡，无法避免 TUN 回环")
 }
 
+/// Gateway of the current IPv4 default route, e.g. `192.168.1.1`.
+#[cfg(target_os = "macos")]
+fn macos_default_gateway() -> Result<String> {
+    let out = crate::unix_command::system_tool("route", ["-n", "get", "default"], &[])
+        .context("执行 route -n get default 失败")?;
+    ensure!(
+        out.status.success(),
+        "读取默认路由失败: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    parse_route_get_gateway(&String::from_utf8_lossy(&out.stdout))
+        .context("默认路由没有网关地址，无法安装物理网卡作用域路由")
+}
+
+/// Parse and validate the physical IPv6 default interface from `route -n get`.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_default_v6_interface_from(text: &str) -> Option<String> {
+    parse_route_get_interface(text)
+}
+
+/// Interface of the current IPv6 default route, e.g. `en0`.
+#[cfg(target_os = "macos")]
+fn macos_default_v6_interface() -> Result<String> {
+    let out = crate::unix_command::system_tool("route", ["-n", "get", "-inet6", "default"], &[])
+        .context("执行 route -n get -inet6 default 失败")?;
+    ensure!(
+        out.status.success(),
+        "读取 IPv6 默认路由失败: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    macos_default_v6_interface_from(&String::from_utf8_lossy(&out.stdout))
+        .context("IPv6 默认路由没有出口网卡，无法避免 TUN 回环")
+}
+
 /// Pull the `interface:` line out of `route -n get` output.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn parse_route_get_interface(text: &str) -> Option<String> {
     text.lines().find_map(|line| {
         let value = line.trim().strip_prefix("interface:")?.trim();
-        (!value.is_empty() && !value.starts_with("utun")).then(|| value.to_owned())
+        (!value.is_empty() && value != "lo0" && !value.starts_with("utun"))
+            .then(|| value.to_owned())
     })
 }
 
+/// Pull the `gateway:` line out of `route -n get` output.
+#[cfg(target_os = "macos")]
+fn parse_route_get_gateway(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("gateway:")?.trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    })
+}
+
+/// Install and rollback commands for the macOS split routes. The rollback
+/// always includes the address family; an IPv6 route must never be deleted with
+/// an IPv4 `route delete` command.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_ipv6_route_plan(name: &str, cfg: &TunConfig) -> Vec<Vec<String>> {
+    let addr = cfg.ipv6_addr.to_string();
+    let mut plan = vec![vec![
+        "ifconfig".into(),
+        name.into(),
+        "inet6".into(),
+        addr,
+        "prefixlen".into(),
+        cfg.ipv6_prefix.to_string(),
+        "up".into(),
+    ]];
+    for net in ["::/1", "8000::/1"] {
+        plan.push(vec![
+            "route".into(),
+            "-n".into(),
+            "add".into(),
+            "-inet6".into(),
+            "-net".into(),
+            net.into(),
+            "-interface".into(),
+            name.into(),
+        ]);
+    }
+    plan
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_installed_route_rollback(installed: &[String], name: &str) -> Vec<Vec<String>> {
+    installed
+        .iter()
+        .rev()
+        .map(|net| {
+            vec![
+                "route".into(),
+                "-n".into(),
+                "delete".into(),
+                if net.contains(':') { "-inet6" } else { "-inet" }.into(),
+                "-net".into(),
+                net.clone(),
+                "-interface".into(),
+                name.into(),
+            ]
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_scoped_route_rollback(installed: &[String], iface: &str) -> Vec<Vec<String>> {
+    installed
+        .iter()
+        .rev()
+        .map(|net| {
+            vec![
+                "route".into(),
+                "-n".into(),
+                "delete".into(),
+                "-inet".into(),
+                "-net".into(),
+                net.clone(),
+                "-ifscope".into(),
+                iface.into(),
+            ]
+        })
+        .collect()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
-    let out = Command::new(bin)
-        .args(args)
-        .output()
+    let out = crate::unix_command::system_tool(bin, args, &[])
         .with_context(|| format!("执行 {bin} {args:?} 失败"))?;
     ensure!(
         out.status.success(),
@@ -357,23 +452,28 @@ fn run_cmd(bin: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn run_ip(args: &[String]) -> Result<()> {
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_cmd("ip", &refs)
+}
+
 impl Drop for UnixTunDevice {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
-        if self.policy_installed {
-            linux_remove_policy();
-            self.policy_installed = false;
+        self.policy.rollback(run_ip);
+        #[cfg(target_os = "macos")]
+        for cmd in macos_installed_route_rollback(&self.routes_installed, &self.name) {
+            let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+            let _ = run_cmd(&cmd[0], &args);
         }
         #[cfg(target_os = "macos")]
-        for net in self.routes_installed.drain(..) {
-            let _ = Command::new("route")
-                .args(["-n", "delete", "-net", &net, "-interface", &self.name])
-                .output();
+        for cmd in macos_scoped_route_rollback(&self.scoped_installed, &self.scoped_iface) {
+            let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+            let _ = run_cmd(&cmd[0], &args);
         }
-        if self.fd >= 0 {
-            unsafe { libc::close(self.fd) };
-            self.fd = -1;
-        }
+        // The owned descriptor closes after route cleanup. Its transient interface
+        // and all addresses assigned to it disappear together.
     }
 }
 
@@ -392,7 +492,7 @@ impl TunDevice for UnixTunDevice {
 
     fn try_recv(&self) -> Result<Option<Vec<u8>>> {
         let mut buf = vec![0u8; self.mtu + 64];
-        let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
+        let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
         if n < 0 {
             let err = std::io::Error::last_os_error();
             if err.kind() == std::io::ErrorKind::WouldBlock {
@@ -416,7 +516,7 @@ impl TunDevice for UnixTunDevice {
 
     fn wait_readable(&self, timeout: Duration) {
         let mut pfd = libc::pollfd {
-            fd: self.fd,
+            fd: self.fd.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
@@ -449,17 +549,32 @@ impl TunDevice for UnixTunDevice {
                 packet
             }
         };
-        let written = unsafe { libc::write(self.fd, slice.as_ptr().cast(), slice.len()) };
-        if written < 0 {
-            return Err(std::io::Error::last_os_error()).context("写入 TUN 设备失败");
-        }
-        Ok(())
+        let written =
+            unsafe { libc::write(self.fd.as_raw_fd(), slice.as_ptr().cast(), slice.len()) };
+        checked_write(written, slice.len()).context("写入 TUN 设备失败")
     }
+}
+
+/// Reject a short write rather than silently dropping part of a packet.
+/// `Ok(len)` is only success when the whole framed packet reached the kernel.
+fn checked_write(len: isize, expected: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        len >= 0 && len as usize == expected,
+        "TUN 写入不完整: 期望 {expected} 字节，实际 {len}"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_route_get_interface;
+    use super::{checked_write, parse_route_get_interface};
+
+    #[test]
+    fn partial_tun_write_is_reported() {
+        assert!(checked_write(64, 64).is_ok());
+        assert!(checked_write(63, 64).is_err());
+        assert!(checked_write(-1, 64).is_err());
+    }
 
     #[test]
     fn route_get_output_yields_physical_interface() {
@@ -468,19 +583,25 @@ mod tests {
         // Our own utun must never be chosen as the bypass interface.
         assert_eq!(parse_route_get_interface("  interface: utun4\n"), None);
         assert_eq!(parse_route_get_interface("gateway: 10.0.0.1\n"), None);
+        assert_eq!(parse_route_get_interface("interface: lo0\n"), None);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "macos")]
     #[test]
-    fn linux_policy_rules_skip_marked_sockets() {
-        let rules = super::linux_policy_rules();
+    fn route_get_output_yields_gateway_and_scoped_rollback() {
+        use super::{macos_scoped_route_rollback, parse_route_get_gateway};
+        let text = "   route to: default\ndestination: default\n    gateway: 172.16.255.1\n  interface: en0\n";
         assert_eq!(
-            rules[0].join(" "),
-            "pref 1898 lookup main suppress_prefixlength 0"
+            parse_route_get_gateway(text).as_deref(),
+            Some("172.16.255.1")
         );
-        assert_eq!(
-            rules[1].join(" "),
-            "pref 1899 not fwmark 0x1898 lookup 1898"
-        );
+        assert_eq!(parse_route_get_gateway("  interface: en0\n"), None);
+        let rollback =
+            macos_scoped_route_rollback(&["0.0.0.0/1".to_owned(), "128.0.0.0/1".to_owned()], "en0");
+        assert_eq!(rollback.len(), 2);
+        // Reverse order, always scoped to the physical interface.
+        assert_eq!(rollback[0][5], "128.0.0.0/1");
+        assert_eq!(rollback[0][6..], ["-ifscope", "en0"]);
+        assert_eq!(rollback[1][5], "0.0.0.0/1");
     }
 }

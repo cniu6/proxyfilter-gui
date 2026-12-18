@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn wake_addr(tag: &str) -> std::io::Result<std::os::unix::net::SocketAddr> {
     std::os::unix::net::SocketAddr::from_abstract_name(format!("proxyfilter-{tag}"))
@@ -77,7 +77,7 @@ fn spawn_wake_listener(
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
                         let mut byte = [0u8; 1];
                         let _ = stream.read(&mut byte);
-                        if events.send(TrayEvent::Show).is_err() {
+                        if events.send(TrayEvent::Show(None)).is_err() {
                             break;
                         }
                     }
@@ -90,11 +90,29 @@ fn spawn_wake_listener(
         })
 }
 
+fn status_notifier_host_present() -> bool {
+    let Ok(connection) = zbus::blocking::Connection::session() else {
+        return false;
+    };
+    let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(&connection) else {
+        return false;
+    };
+    let Ok(names) = dbus.list_names() else {
+        return false;
+    };
+    names.iter().any(|name| {
+        let name = name.as_str();
+        name.starts_with("org.kde.StatusNotifierHost")
+            || name.starts_with("org.ayatana.StatusNotifierHost")
+    })
+}
+
 fn ksni_icon(status: TrayStatus) -> Vec<ksni::Icon> {
     const SIZE: usize = 32;
     let rgba = glyph::render(SIZE, status);
     let mut data = Vec::with_capacity(rgba.len());
-    for pixel in rgba.chunks_exact(4) {
+    // `chunks(4)` equals `chunks_exact` here: the RGBA buffer is size*size*4.
+    for pixel in rgba.chunks(4) {
         // StatusNotifierIcon uses ARGB32 in network byte order; the shared
         // glyph is row-major RGBA.
         data.extend_from_slice(&[pixel[3], pixel[0], pixel[1], pixel[2]]);
@@ -131,6 +149,19 @@ impl LinuxTray {
     }
 }
 
+fn activation_token_for_event() -> Option<String> {
+    // KDE may deliver the token a few milliseconds after the menu activation.
+    // ksni keeps a 20ms grace window for exactly this ordering; waiting only
+    // inside that window avoids treating the next click's token as ours.
+    for _ in 0..20 {
+        if let Some(token) = ksni::current_xdg_activation_token() {
+            return Some(token);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    ksni::current_xdg_activation_token()
+}
+
 impl ksni::Tray for LinuxTray {
     fn id(&self) -> String {
         "proxyfiltergui".into()
@@ -154,7 +185,8 @@ impl ksni::Tray for LinuxTray {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.events.send(TrayEvent::Show);
+        let token = activation_token_for_event();
+        let _ = self.events.send(TrayEvent::Show(token));
     }
 
     fn watcher_online(&self) {
@@ -177,7 +209,8 @@ impl ksni::Tray for LinuxTray {
                 label: labels.open.to_owned(),
                 icon_name: "window-new".into(),
                 activate: Box::new(|tray: &mut LinuxTray| {
-                    let _ = tray.events.send(TrayEvent::Show);
+                    let token = activation_token_for_event();
+                    let _ = tray.events.send(TrayEvent::Show(token));
                 }),
                 ..Default::default()
             }
@@ -209,6 +242,8 @@ pub(crate) struct TrayHandle {
     labels: Arc<Mutex<TrayLabels>>,
     status: Arc<Mutex<TrayStatus>>,
     watcher_available: Arc<AtomicBool>,
+    host_available: Arc<AtomicBool>,
+    host_checked_at: Mutex<Instant>,
     service: Option<ksni::blocking::Handle<LinuxTray>>,
     stop: Arc<AtomicBool>,
     wake_tag: String,
@@ -226,6 +261,7 @@ impl TrayHandle {
         let labels = Arc::new(Mutex::new(initial));
         let status = Arc::new(Mutex::new(TrayStatus::Idle));
         let watcher_available = Arc::new(AtomicBool::new(true));
+        let host_available = Arc::new(AtomicBool::new(status_notifier_host_present()));
         let tray = LinuxTray {
             events,
             labels: Arc::clone(&labels),
@@ -235,7 +271,11 @@ impl TrayHandle {
         // A missing StatusNotifierWatcher is not fatal: the handle still owns
         // the single-instance wake endpoint, while `visual()` lets the shell
         // fall back to normal minimization instead of hiding the only window.
-        let service = tray.assume_sni_available(false).spawn().ok();
+        // Plasma 5.24 (Ubuntu 22.04) keeps `IsStatusNotifierHostRegistered`
+        // false even after a host such as Waybar registered; `visual()` checks
+        // host well-known names directly so a hostless watcher is not treated
+        // as a visible tray either.
+        let service = tray.assume_sni_available(true).spawn().ok();
         if service.is_none() && wake_thread.is_none() {
             return None;
         }
@@ -243,6 +283,8 @@ impl TrayHandle {
             labels,
             status,
             watcher_available,
+            host_available,
+            host_checked_at: Mutex::new(Instant::now()),
             service,
             stop,
             wake_tag: tag,
@@ -251,7 +293,15 @@ impl TrayHandle {
     }
 
     pub(crate) fn visual(&self) -> bool {
+        if let Ok(mut checked_at) = self.host_checked_at.lock() {
+            if checked_at.elapsed() >= Duration::from_millis(500) {
+                *checked_at = Instant::now();
+                self.host_available
+                    .store(status_notifier_host_present(), Ordering::Relaxed);
+            }
+        }
         self.watcher_available.load(Ordering::Relaxed)
+            && self.host_available.load(Ordering::Relaxed)
             && self
                 .service
                 .as_ref()
@@ -262,15 +312,18 @@ impl TrayHandle {
         if let Ok(mut slot) = self.labels.lock() {
             *slot = labels;
         }
-        if let Some(service) = &self.service {
-            let _ = service.update(|_| {});
-        }
+        self.repaint();
     }
 
     pub(crate) fn update_status(&self, next: TrayStatus) {
         if let Ok(mut status) = self.status.lock() {
             *status = next;
         }
+        self.repaint();
+    }
+
+    /// Refresh the published icon after a desktop appearance change.
+    pub(crate) fn repaint(&self) {
         if let Some(service) = &self.service {
             let _ = service.update(|_| {});
         }
@@ -369,6 +422,6 @@ mod tests {
         let icon = &icons[0];
         assert_eq!((icon.width, icon.height), (32, 32));
         assert_eq!(icon.data.len(), 32 * 32 * 4);
-        assert!(icon.data.chunks_exact(4).any(|px| px[0] != 0));
+        assert!(icon.data.chunks(4).any(|px| px[0] != 0));
     }
 }

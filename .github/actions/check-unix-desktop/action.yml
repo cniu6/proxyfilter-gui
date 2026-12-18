@@ -1,0 +1,33 @@
+name: Native Unix desktop checks
+description: Build and test the desktop app on Linux or macOS without producing distribution packages.
+runs:
+  using: composite
+  steps:
+    - name: Install Linux desktop development libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential pkg-config binutils file desktop-file-utils \
+          libfontconfig1-dev libfreetype6-dev libsqlite3-dev libxkbcommon-dev \
+          libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+          libxcb-render0-dev libxcb-shm0-dev libvulkan-dev libasound2-dev
+    - name: Check Xcode and Metal
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        xcodebuild -version
+        if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
+          xcodebuild -downloadComponent MetalToolchain
+        fi
+    - name: Select stable Rust for the job
+      shell: bash
+      run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
+    - name: Check native desktop, version and loopback traffic
+      shell: bash
+      env:
+        RUSTUP_TOOLCHAIN: stable
+        CARGO_PROFILE_RELEASE_LTO: thin
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+      run: bash scripts/check-unix-desktop.sh --release

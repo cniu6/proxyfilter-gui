@@ -2,7 +2,7 @@
 use crate::i18n::settings as tr;
 use crate::service::ServiceState;
 use crate::ui::components::setting_icon_row;
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -43,14 +43,19 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
     let detail = format!("{}\n{}", tr::service_summary(), privilege);
     let busy = app.service_pending;
 
-    let refresh = Button::new("service-refresh")
-        .icon(AssetIcon::RefreshCw)
-        .tooltip(tr::service_refresh())
-        .disabled(busy)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.refresh_service_state();
-            cx.notify();
-        }));
+    let refresh = refresh_button(
+        "service-refresh-spin",
+        Button::new("service-refresh")
+            .icon(AssetIcon::RefreshCw)
+            .tooltip(tr::service_refresh())
+            .disabled(busy),
+        cx.listener(|this, _, window, cx| {
+            this.refresh_service_state_async(window, cx);
+        }),
+        AssetIcon::RefreshCw,
+        busy,
+        cx,
+    );
 
     let mut controls = h_flex()
         .flex_wrap()

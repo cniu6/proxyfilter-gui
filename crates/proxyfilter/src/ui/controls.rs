@@ -51,7 +51,7 @@ pub(super) fn pager(
 /// Dense table delete trigger: opens the centered confirmation modal rather
 /// than cramming inline red confirm buttons into a 30 px row.
 pub(super) fn deletion_icon(
-    _app: &ProxyFilterApp,
+    name: &str,
     item: Confirm,
     key: impl Into<SharedString>,
     cx: &Context<ProxyFilterApp>,
@@ -63,6 +63,7 @@ pub(super) fn deletion_icon(
             AssetIcon::Trash,
             common::delete(),
         )
+        .accessibility_label(format!("{} · {name}", common::delete()))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.confirm = Some(item.clone());
             cx.notify();
@@ -94,6 +95,16 @@ pub(super) fn perform_delete(
                 window,
                 cx,
                 move |cfg| cfg.proxy_groups.retain(|g| g.id != id),
+                |_, _, _, _| {},
+            );
+        }
+        Confirm::DeleteChain(id) => {
+            let id = id.clone();
+            this.change_config(
+                crate::i18n::chains::deleted(),
+                window,
+                cx,
+                move |cfg| cfg.proxy_chains.retain(|c| c.id != id),
                 |_, _, _, _| {},
             );
         }

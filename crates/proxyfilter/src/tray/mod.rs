@@ -47,9 +47,9 @@ pub(crate) fn tray_supported() -> bool {
     cfg!(any(windows, target_os = "linux", target_os = "macos"))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrayEvent {
-    Show,
+    Show(Option<String>),
     Hide,
     Exit,
 }
@@ -86,7 +86,7 @@ pub(crate) fn register_show_signal(sender: std::sync::mpsc::Sender<TrayEvent>) {
 /// exists or on desktops without one.
 pub(crate) fn request_show() {
     if let Some(sender) = SHOW_SIGNAL.get() {
-        let _ = sender.send(TrayEvent::Show);
+        let _ = sender.send(TrayEvent::Show(None));
     }
 }
 

@@ -28,11 +28,11 @@
 
 ## 简介
 
-**ProxyFilterGUI** 将桌面图形界面与异步网络分流核心集成于单一原生可执行文件中，无需 Electron 或 WebView2 运行时（Windows Release 可执行文件仅 **15.2 MiB**，静态闲置与后台内存极低）。程序坚持克制与透明原则：
+**ProxyFilterGUI 0.01** 用单个原生程序提供桌面窗口和无窗口入口。运行 `proxyfilter --version` 可查看产品版本。版本 `0.01` 是当前源码的标识，当前工作区没有发布对应安装包。
 
-- **默认不开启本地监听端口**，不私自修改系统代理、DNS、路由表或开机启动项；
-- **内置不可删除的「默认保底规则」（默认动作：直连）**，且支持自由开关与拖拽调整优先级，确保未命中规则流量不会意外断网；
-- **纯本地零遥测**，所有命中日志与 10 MiB 诊断日志流仅驻留内存，不向磁盘写入凭据、域名清单或原始通信内容。
+- 新配置首次打开桌面时不监听端口，不改系统代理、DNS、路由或启动项。无窗口启动前先阅读[隔离运行说明](agent-readme.md)。
+- 默认保底规则不可删除，初始动作为直连。要禁止未命中流量，可将默认动作改为阻断。
+- 实时流量日志使用 10 MiB 内存缓冲。独立的本地诊断文件只记录时间、版本、构建类型和事件码，详见[诊断说明](docs/LOCALIZATION_AND_DIAGNOSTICS.md)。
 
 ---
 
@@ -100,20 +100,18 @@
   </tr>
 </table>
 
-### macOS / Linux 端实机截图（待补充）
+### Linux 桌面验证
 
-> 当前仅在 **Windows** 本机完成实机构建与多页面示例流量截图采集；**macOS**（红绿灯拖拽标题栏、菜单栏自适应托盘、Network Extension / pf）与 **Linux**（KDE StatusNotifier 托盘、nftables / eBPF）的实机截图槽位暂空，待对应真机运行后补齐。
->
-> 历史阶段性跨平台验收记录可参考 [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md)。
+在独立 X11 虚拟屏幕录得的 0.01 [端口多选](docs/acceptance/linux-001-ports.png)、[窄窗深色端口页](docs/acceptance/linux-001-ports-compact.png)和[依赖检查](docs/acceptance/linux-001-requirements.png)。使用临时回环端口，未接管宿主网络。macOS 本轮仅做 Rust 交叉检查及元数据验证。[实窗范围与限制](docs/R12_WINDOW_ACCEPTANCE.md#版本-001-实窗)。
 
 ---
 
 ## 核心特性
 
 - **原生三端桌面体验**：
-  - **Windows 11/10**：Fluent 磨砂材质（`Auto` / `Mica` / `Mica Alt` / `Acrylic` / 纯色）、系统强调色同步、工作集内存裁剪、UAC 提权与二次验证闭环，以及后台服务（`ProxyFilterService`）。
-  - **macOS**：原生红黄绿交通灯拖拽标题栏、启动自动前置、菜单栏明暗自适应托盘图标与 macOS 环回进程归因。
-  - **Linux**：StatusNotifier（KDE/桌面）托盘、单实例 Unix Socket 窗口唤醒、XDG 标准数据目录、X11 HiDPI 自适应缩放与无合成器 X Shape 裁边自绘边框。
+  - **Windows 11/10**：应用自绘标题栏与三个按钮，保留系统贴靠布局（Snap Layouts）和双击最大化、Fluent 磨砂材质（`Auto` / `Mica` / `Mica Alt` / `Acrylic` / 纯色）、系统强调色同步、工作集内存裁剪、UAC 提权与二次验证闭环，以及后台服务（`ProxyFilterService`）。
+  - **macOS**：应用自绘标题行，系统红黄绿交通灯放在行内，启动自动前置、菜单栏明暗自适应托盘图标与 macOS 环回进程归因。
+  - **Linux**：StatusNotifier（KDE/桌面）托盘、单实例 Unix Socket 窗口唤醒、XDG 标准数据目录、X11 HiDPI 自适应缩放；默认由应用自绘标题栏与三个按钮（X11 有无合成器、GNOME/KDE/Sway 等 Wayland 都一样），设置页可改用窗口管理器的系统外框，重启后生效。
 - **三态主题与流畅动效**：支持 `Auto`（实时跟随系统）/ `Light` / `Dark` 及以按钮为圆心的圆形涟漪扩散切换、导航栏 2D 滑块与页面切换动画（可在设置关闭）。
 - **四语种与外部 JSON 语言包**：内置 **简体中文 / 繁體中文 / English / 日本語**（首次启动匹配系统语言），支持外部 JSON 语言包热加载，缺失键自动回退英文；启动配置异常时弹出中英文双语诊断窗口（支持打开数据目录与复制错误码）。
 - **紧凑型高效表格与规则引擎**：
@@ -123,48 +121,57 @@
 
 ---
 
+## 代理端口与小工具
+
+- **[代理端口](docs/PROXY_PORTS.md)** 可独立运行最多 32 个 HTTP / SOCKS5 入口。每个入口分别选择监听网卡、出口网卡、跟随分流规则、固定直连或固定节点／代理组。列表显示实时速率、累计流量和活动连接。局域网入口需要明确的客户端白名单。
+- **[端口占用与地址工具](docs/PORT_LOOKUP.md)** 支持按端口、范围、程序、PID、协议、状态和 IPv4/IPv6 地址查询，支持冻结、排序和复制。地址工具可离线计算 CIDR 和转换端点。
+- **[无线网络](docs/WIFI.md)** 可为多张无线网卡配置已保存网络及优先级。按需启用，默认每 30 秒检查一次。
+- **[IP 信息](docs/IP_INFO.md)** 支持公网地址归属和双栈出口查询，服务不可用时自动切换。服务器地址和节点实际出口分别缓存。支持[批量管理节点](docs/NODE_BATCH.md)及[规则和连接多选](docs/TABLE_BATCH.md)。
+- **[IPv6](docs/IPV6_TUN.md)** 可用于显式代理、地址规则和应用分流。TUN 的系统级 IPv6 路由默认关闭，停止 TUN 后再调整。
+
 ## 三端引擎能力矩阵
 
 所有透明接管模式均坚持**不注入第三方进程**（不使用 DLL 注入或 Winsock LSP）：
 
 | 引擎模式 | 支持平台 | 权限与前置条件 | 能力说明 |
 | :--- | :--- | :--- | :--- |
-| **TUN 虚拟网卡** (`smoltcp 0.14`) | Windows / Linux / macOS | 管理员 / root；Win 需 WHQL 签名 `wintun.dll` | **默认推荐**：双栈 TCP/UDP 全应用透明接管，内置上游绕过路由，支持安全启动与 HVCI |
-| **WinDivert 透明拦截** | Windows | 管理员 + `WinDivert.dll` / `WinDivert64.sys` | 借鉴 ProxyBridge 架构，8 KB 无锁端口位图 + NAT 中继，适合虚拟网卡与 VPN 冲突场景 |
+| **TUN 虚拟网卡** (`smoltcp 0.14`) | Windows / Linux / macOS | 管理员 / root；Win 需 WHQL 签名 `wintun.dll` | 按应用分流 TCP/UDP，IPv6 接管需要单独启用。详见平台前置条件和实测边界 |
+| **WinDivert 透明拦截** | Windows | 管理员 + `WinDivert.dll` / `WinDivert64.sys` | 按 IPv4、IPv6 分开的判定位图和 TCP/UDP 中继。实机拦截仍待验证 |
 | **WFP Callout 内核重定向** | Windows | 管理员 + 微软签名驱动 `proxyfilter_redirect.sys` | 内核网络栈直转回环端口并携带进程归属（不建虚拟网卡，驱动工程位于 `windows/wfp-redirect/`） |
-| **nftables 按程序重定向** | Linux | root + `nft` + cgroup v2 | 在独立 `inet proxyfilter` 表中接管 TCP/UDP，停止后自动清理整张表 |
+| **nftables 按程序重定向** | Linux | root + `nft` + `iproute2` | 在独立 `inet proxyfilter` 表中接管 TCP/UDP，已有同名表时拒绝启动，停止时撤销本次添加的条目 |
 | **eBPF 连接钩子** | Linux | root + cgroup v2 + Linux 5.14+ | 内核态挂载 cgroup socket 钩子改写目标地址，进程退出自动卸载，不碰防火墙 |
 | **Network Extension 透明代理** | macOS | 签名应用包（系统扩展目录 `macos/NetworkExtension/`） | 苹果官方支持的按应用 TCP/UDP 透明代理，免 root（首次需在系统设置允许扩展） |
 | **pf 防火墙重定向** | macOS | root | 使用独立 pf 锚点转发普通应用 TCP 连接并结合 `DIOCNATLOOK` 反查进程 |
 | **Windows WFP 原生防火墙** | Windows | 管理员（免额外驱动） | 零驱动 BFE 动态会话，按应用/CIDR/端口执行阻断与防泄漏，退出/崩溃内核自动清除 |
 | **指定网卡出站** (`DirectNIC`) | Windows / Linux / macOS | 管理员 / root | 零端口锁定物理网卡出口（`IP_UNICAST_IF` / `SO_BINDTODEVICE` / `IP_BOUND_IF`），支持缺失网卡自动回退或阻断 |
-| **Mixed 本地端口 + 一键系统代理** | 全平台 | **免管理员权限** | 本机回环 `HTTP` / `HTTP CONNECT` / `SOCKS5 TCP+UDP`，支持 Clash 式一键直连写入系统代理并在停止/退出自动还原 |
+| **独立代理端口** | 全平台 | 普通回环端口无需管理员 | `HTTP` / `HTTP CONNECT` / `SOCKS5 TCP+UDP`。选用某个回环端口作为系统代理须确认，停用或退出时尝试还原 |
 
 ---
 
 ## 下载与打包方案
 
-### 1. 本机可直接打开的可执行文件与便携包
+### 获取版本与更新
 
-编译及驱动拉取完成后，以下两个产物均可**直接运行**：
+**设置 → 关于** 首次打开时从 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) 检查正式版。尚未发布时会提示等待。连接失败可填入本次会话的 HTTP(S) 正向代理后重试。发现更新会显示版本和说明，确认下载后可查看进度或取消。安装前再次核对 SHA-256，安装版打开系统向导，便携版保留旧程序并在下次启动生效。参见[更新与无障碍说明](docs/UPDATES_AND_ACCESSIBILITY.md)。
 
-- **直接双击运行的主程序**：`target/release/proxyfilter.exe`（已启用 `opt-level = "s"`、`lto = "fat"`、`strip = true`、`panic = "abort"` 最小化体积优化，同级 `drivers/amd64/` 目录已预置官方 SHA-256 校验通过的 `wintun.dll`、`WinDivert.dll` 与 `WinDivert64.sys`）。
-- **单文件便携压缩包**：`dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip`（内含 `proxyfilter.exe` + `drivers/amd64/*`，解压至任意文件夹即可使用）。
+| 平台 | 构建入口 | 分发内容 |
+| --- | --- | --- |
+| Windows x64 / ARM64 便携版 | `powershell -File installer/build.ps1 -Arch <x64\|arm64> -PortableOnly` | 单 EXE 与含指南、许可的 ZIP。x64 默认内嵌经过校验的 Wintun 和 WinDivert，启用相应引擎时才释放所需文件；ARM64 附带 Wintun（WinDivert 没有 ARM64 版本） |
+| Windows x64 / ARM64 安装版 | `powershell -File installer/build.ps1 -Arch <x64\|arm64>`，需 NSIS 3 | 另生成每用户安装向导 `-setup.exe`。普通 `cargo build` 和 `-SkipDrivers` 均不自动下载驱动 |
+| Linux / macOS | [本机打包步骤](docs/UNIX_PACKAGING.md) | x64、arm64 便携包和更新用原始程序，另可生成 Linux `.deb`、`.rpm` 或 macOS `.pkg`、`.dmg`，macOS 便携包是 `.zip` 里的 `.app` |
+| GitHub Actions | [手动工作流](.github/workflows/ci.yml) 的 `build` | 检查通过后同时打包 Windows x64/ARM64、Linux x64/ARM64、macOS Intel/Apple Silicon 六个目标的安装版和便携版，附 `SHA256SUMS.txt`。不签名、不公证，需另行创建正式 Release |
 
-### 2. 三种打包方案记录
+### 键盘、读屏与命令行
 
-| 打包方式 | 工具 / 脚本 | 产物输出 | 说明 |
-| :--- | :--- | :--- | :--- |
-| **方案 A：单文件便携 Release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `target/release/proxyfilter.exe` + `dist/ProxyFilterGUI-*-portable.zip` | 绿色免安装，自动下载并校验 `wintun.dll` 与 `WinDivert` 放到同级 `drivers/amd64/` |
-| **方案 B：Windows NSIS 安装包** | `powershell -File installer/build.ps1`（需安装 [NSIS 3](https://nsis.sourceforge.io/)：`winget install NSIS.NSIS`） | `dist/ProxyFilterGUI-Setup-0.1.0.exe` | 每用户静默/向导安装，内置程序、签名驱动、开始菜单快捷方式与卸载清理 |
-| **方案 C：GitHub Actions 云端打包** | [.github/workflows/ci.yml](.github/workflows/ci.yml)（仅 `workflow_dispatch` 手动触发） | Artifact: `proxyfilter-windows-x64-release` | 仅在手动选择 `build` 模式且全量跨平台测试通过后构建 Release 与 NSIS 安装包，普通 push 不消耗打包分钟数 |
+用 Tab 和 Shift+Tab 移动焦点，Enter 或空格激活。读屏器可以读取侧栏、分段选项、状态和下载进度。跨平台读屏验收范围见[实窗记录](docs/R12_WINDOW_ACCEPTANCE.md)。
 
-### 3. 命令行参数与数据目录
+自动化工具先运行 `proxyfilter --help`，再读取随包的 [agent-readme.md](agent-readme.md)。CLI 可直接调用，无需 MCP 服务。空目录无窗口启动默认运行 TUN。已有独立端口、未启用主引擎自启且未选旧 Mixed 时只运行启用的端口。指南提供仅回环的隔离样例。
 
-默认数据目录为 `%LOCALAPPDATA%\ProxyFilterGUI`（Linux 为 `$XDG_DATA_HOME/ProxyFilterGUI`，macOS 为 `~/Library/Application Support/ProxyFilterGUI`）：
+默认数据目录在 Windows 为 `%LOCALAPPDATA%\ProxyFilterGUI`，Linux 为 `$XDG_DATA_HOME/proxyfiltergui`（未设置则为 `~/.local/share/proxyfiltergui`），macOS 为 `~/Library/Application Support/ProxyFilterGUI`。安装版和便携版都写这里，不在程序旁边生成配置；Linux 和 macOS 首次启动会把旧版的 `~/ProxyFilterGUI` 整目录移过来。
 
 | 参数 | 说明 |
 | :--- | :--- |
+| `--version` 或 `-V` | 打印 `ProxyFilterGUI 0.01` 后退出，不创建数据目录 |
 | `--data-dir <PATH>` | 指定隔离数据目录（便于多开测试或便携运行） |
 | `--minimized` | 启动后最小化至系统托盘 |
 | `--headless` | 无窗口纯后台核心模式 |
@@ -173,6 +180,8 @@
 ---
 
 ## 从源码构建与测试
+
+只核验平台元数据用 `python -I scripts/check-build-metadata.py`。Windows 可执行 `pwsh -NoProfile -File installer/build.ps1 -CheckOnly`。在 Linux 或 macOS 上用 `bash scripts/check-unix-desktop.sh` 编译并验证本机桌面程序、双栈回环与版本。依赖、glibc 下限和可选的旧版运行库验证见[Unix 构建指南](docs/UNIX_PACKAGING.md)。这些命令均不打包。
 
 ```powershell
 # 代码格式与双模式静态检查（无桌面与全目标均零警告）
