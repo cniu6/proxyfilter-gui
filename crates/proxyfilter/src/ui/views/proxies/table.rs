@@ -5,8 +5,8 @@
 use super::rows::{self, Health, Kind, ProxyRow, TypeTone};
 use crate::format::format_bytes;
 use crate::i18n::{common, connections as conn_tr, nodes as tr};
-use crate::ui::controls::deletion_icon;
 use crate::ui::chain_draft::ChainDraft;
+use crate::ui::controls::deletion_icon;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dense_table::{self as dt, Col};

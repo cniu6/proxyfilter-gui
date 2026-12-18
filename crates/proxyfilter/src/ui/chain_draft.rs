@@ -157,9 +157,18 @@ mod tests {
     fn chain_fields_need_a_name_and_two_to_eight_hops() {
         let hops = |n: usize| (0..n).map(|i| format!("n{i}")).collect::<Vec<_>>();
         let code = |r: anyhow::Result<_>| Problem::from_error(&r.unwrap_err()).code().to_owned();
-        assert_eq!(code(read_fields(None, String::new(), String::new(), &hops(2))), "PF5011");
-        assert_eq!(code(read_fields(None, "c".into(), String::new(), &hops(1))), "PF5013");
-        assert_eq!(code(read_fields(None, "c".into(), String::new(), &hops(9))), "PF5013");
+        assert_eq!(
+            code(read_fields(None, String::new(), String::new(), &hops(2))),
+            "PF5011"
+        );
+        assert_eq!(
+            code(read_fields(None, "c".into(), String::new(), &hops(1))),
+            "PF5013"
+        );
+        assert_eq!(
+            code(read_fields(None, "c".into(), String::new(), &hops(9))),
+            "PF5013"
+        );
         let chain = read_fields(None, "c".into(), "n".into(), &hops(3)).unwrap();
         assert!(chain.id.starts_with("chain-"));
         assert_eq!(chain.hops, hops(3));

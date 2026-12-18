@@ -188,15 +188,12 @@ pub(super) fn render(
     }
 
     let full = total >= MAX_CHAIN_HOPS;
-    let pickable = nodes
-        .iter()
-        .map(|n| (n.id.clone(), n.name.clone()))
-        .chain(
-            groups
-                .iter()
-                .filter(|g| !holds_chain(&g.id, &groups, &chains, &mut HashSet::new()))
-                .map(|g| (g.id.clone(), g.name.clone())),
-        );
+    let pickable = nodes.iter().map(|n| (n.id.clone(), n.name.clone())).chain(
+        groups
+            .iter()
+            .filter(|g| !holds_chain(&g.id, &groups, &chains, &mut HashSet::new()))
+            .map(|g| (g.id.clone(), g.name.clone())),
+    );
     let mut available = h_flex().gap_2().flex_wrap();
     for (i, (id, name)) in pickable.enumerate() {
         let checked = draft.hops.contains(&id);

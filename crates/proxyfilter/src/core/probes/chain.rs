@@ -12,9 +12,10 @@ pub(super) fn restore(old: &AppConfig, cfg: &mut AppConfig, keep: &mut HashSet<S
     for chain in &mut cfg.proxy_chains {
         chain.latency_ms = None;
         chain.healthy = false;
-        let unchanged_hops = chain.hops.iter().all(|hop| {
-            keep.contains(hop) || cfg.proxy_groups.iter().any(|g| &g.id == hop)
-        });
+        let unchanged_hops = chain
+            .hops
+            .iter()
+            .all(|hop| keep.contains(hop) || cfg.proxy_groups.iter().any(|g| &g.id == hop));
         if let Some(prev) = previous.get(&chain.id) {
             if prev.hops == chain.hops
                 && unchanged_hops

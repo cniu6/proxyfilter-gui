@@ -1,9 +1,9 @@
 //! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
 mod accent;
-mod chain_draft;
 pub(crate) mod app_icons;
 pub(crate) mod appearance;
 pub(crate) mod assets;
+mod chain_draft;
 mod components;
 mod controls;
 mod fields;
@@ -29,11 +29,11 @@ use crate::{
     i18n::{common, connections as conn_tr, settings as settings_tr},
     problem::Problem,
 };
+use chain_draft::ChainDraft;
 use fields::Field;
 use gate::{Frame, Gate};
 use gpui_kit::component::{input::InputEvent, theme::ActiveTheme};
 use gpui_kit::*;
-use chain_draft::ChainDraft;
 use node_draft::{GroupDraft, NodeDraft};
 use proxyfilter_core::{
     AppConfig, EngineMode, MemLogCategory, MemLogLevel, NetworkInterfaceInfo, TelemetrySnapshot,

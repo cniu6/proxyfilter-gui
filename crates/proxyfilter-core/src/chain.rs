@@ -11,7 +11,7 @@ pub const MIN_CHAIN_HOPS: usize = 2;
 pub const MAX_CHAIN_HOPS: usize = 8;
 
 /// Ordered multi-hop upstream referenced by rules and groups like a node.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyChain {
     pub id: String,
     pub name: String,
@@ -25,19 +25,6 @@ pub struct ProxyChain {
     /// Whole-chain probe outcome for this session only.
     #[serde(skip)]
     pub healthy: bool,
-}
-
-impl Default for ProxyChain {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            name: String::new(),
-            hops: Vec::new(),
-            notes: String::new(),
-            latency_ms: None,
-            healthy: false,
-        }
-    }
 }
 
 impl std::fmt::Debug for ProxyChain {
