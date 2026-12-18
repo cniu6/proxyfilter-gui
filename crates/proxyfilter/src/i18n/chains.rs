@@ -25,4 +25,5 @@ crate::i18n::catalog! {
     hop_warning(name);
     group_warning(name);
     rows_empty;
+    table_summary(groups, chains, nodes, online, total);
 }

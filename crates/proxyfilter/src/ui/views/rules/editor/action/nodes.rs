@@ -12,7 +12,9 @@ use crate::ui::{
 };
 use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable};
 use gpui_kit::*;
-use proxyfilter_core::{preview_group_resolution, ProxyGroupStrategy, TransportProtocol};
+use proxyfilter_core::{
+    preview_group_resolution_with_chains, ProxyGroupStrategy, TransportProtocol,
+};
 
 /// Which action selector a picker edits; UDP rows filter by engine support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,11 +106,12 @@ fn node_rows(app: &ProxyFilterApp, page: usize, include_groups: bool) -> (usize,
                 ProxyGroupStrategy::Failover => n_tr::strat_failover(),
                 ProxyGroupStrategy::LoadBalance => n_tr::strat_lb(),
             };
-            let udp_ok = preview_group_resolution(
+            let udp_ok = preview_group_resolution_with_chains(
                 &group.id,
                 TransportProtocol::Udp,
                 &cfg.proxies,
                 &cfg.proxy_groups,
+                &cfg.proxy_chains,
             )
             .resolved_node_id
             .is_some();
@@ -178,7 +181,7 @@ fn node_button(
             .unwrap_or_else(|| tr::unprobed().to_owned())
     } else if row.is_group {
         let cfg = app.core.config.read();
-        let res = preview_group_resolution(
+        let res = preview_group_resolution_with_chains(
             &row.id,
             if side.is_udp() {
                 TransportProtocol::Udp
@@ -187,13 +190,21 @@ fn node_button(
             },
             &cfg.proxies,
             &cfg.proxy_groups,
+            &cfg.proxy_chains,
         );
         match res.resolved_node_id {
+            // A group may resolve to one of its chains as well as a node.
             Some(nid) => cfg
                 .proxies
                 .iter()
                 .find(|n| n.id == nid)
                 .map(|n| n.name.clone())
+                .or_else(|| {
+                    cfg.proxy_chains
+                        .iter()
+                        .find(|c| c.id == nid)
+                        .map(|c| c.name.clone())
+                })
                 .unwrap_or_else(|| tr::unprobed().to_owned()),
             None if res.fallback_direct => n_tr::resolved_direct().to_owned(),
             None => n_tr::resolved_none().to_owned(),
