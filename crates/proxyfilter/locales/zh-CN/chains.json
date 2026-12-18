@@ -21,5 +21,6 @@
   "length_error": "代理链需要 2 到 8 跳。",
   "hop_warning": "「{name}」设置了认证或使用了不支持的协议，这条链将无法连通。",
   "group_warning": "「{name}」包含代理链，不能作为跳点。",
-  "rows_empty": "还没有代理链。添加后可让流量依次经过多个代理。"
+  "rows_empty": "还没有代理链。添加后可让流量依次经过多个代理。",
+  "table_summary": "代理组 {groups} · 代理链 {chains} · 节点 {nodes}（在线 {online}）· 本次流量 {total}"
 }

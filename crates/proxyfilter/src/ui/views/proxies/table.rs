@@ -110,9 +110,10 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<Proxy
         };
         return frame.child(dt::empty(title, detail, None, cx));
     }
-    let (groups, nodes) = rows.iter().fold((0, 0), |(g, n), r| match r.kind {
-        Kind::Group | Kind::Chain => (g + 1, n),
-        Kind::Node => (g, n + 1),
+    let (groups, chains, nodes) = rows.iter().fold((0, 0, 0), |(g, c, n), r| match r.kind {
+        Kind::Group => (g + 1, c, n),
+        Kind::Chain => (g, c + 1, n),
+        Kind::Node => (g, c, n + 1),
     });
     let node_rows = || rows.iter().filter(|r| r.kind == Kind::Node);
     let online = node_rows()
@@ -134,7 +135,11 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[ProxyRow], cx: &Context<Proxy
             },
         ))
         .child(dt::footer(
-            tr::table_summary(groups, nodes, online, total),
+            if chains == 0 {
+                tr::table_summary(groups, nodes, online, total)
+            } else {
+                crate::i18n::chains::table_summary(groups, chains, nodes, online, total)
+            },
             tr::table_hint(),
             cx,
         ))
