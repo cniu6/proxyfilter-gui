@@ -24,5 +24,7 @@
   "chip_wildcard": "W",
   "listener_placeholder": "Loopback address:port",
   "any_protocol": "Any",
-  "close": "Close"
+  "close": "Close",
+  "drag_reorder": "Drag ⋮⋮ on the left to reorder",
+  "remove": "Remove"
 }

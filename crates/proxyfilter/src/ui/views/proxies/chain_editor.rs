@@ -3,7 +3,7 @@
 //! chain are not offered, because a chain may not nest another chain.
 use crate::i18n::{chains as tr, common};
 use crate::ui::tokens::{BODY, CAPTION};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::{control::ControlExt, reorder};
 use crate::ui::{
     chain_draft::ChainDraft,
     components::{card, hint, section_header},
@@ -96,7 +96,10 @@ pub(super) fn render(
         };
         let warning = hop_warning(hop, &nodes, &groups, &chains);
         let hop_id = hop.clone();
+        let hop_label = label(hop);
         let row = h_flex()
+            .id(("chain-hop", idx))
+            .cursor_grab()
             .items_center()
             .justify_between()
             .gap_2()
@@ -116,6 +119,7 @@ pub(super) fn render(
                     .gap_2()
                     .flex_1()
                     .min_w_0()
+                    .child(reorder::grip(cx))
                     .child(
                         div()
                             .text_size(CAPTION)
@@ -123,7 +127,7 @@ pub(super) fn render(
                             .text_color(cx.theme().muted_foreground)
                             .child(format!("#{}", idx + 1)),
                     )
-                    .child(div().text_size(BODY).truncate().child(label(hop)))
+                    .child(div().text_size(BODY).truncate().child(hop_label.clone()))
                     .when_some(role, |c, role| {
                         c.child(
                             div()
@@ -133,49 +137,35 @@ pub(super) fn render(
                         )
                     }),
             )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Button::new(("chain-up", idx))
-                            .dense()
-                            .ghost()
-                            .icon(IconName::ArrowUp)
-                            .disabled(idx == 0)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(c) = &mut this.chain {
-                                    c.shift(idx, true);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new(("chain-dn", idx))
-                            .dense()
-                            .ghost()
-                            .icon(IconName::ArrowDown)
-                            .disabled(idx + 1 >= total)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(c) = &mut this.chain {
-                                    c.shift(idx, false);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new(("chain-rm", idx))
-                            .dense()
-                            .ghost()
-                            .icon(IconName::Close)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(c) = &mut this.chain {
-                                    c.toggle(&hop_id);
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
+            .child(reorder::shield(
+                Button::new(("chain-rm", idx))
+                    .dense()
+                    .ghost()
+                    .icon(IconName::Close)
+                    .tooltip(common::remove())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(c) = &mut this.chain {
+                            c.toggle(&hop_id);
+                        }
+                        cx.notify();
+                    })),
+            ));
+        let row = reorder::attach(
+            row,
+            reorder::DragItem {
+                scope: "chain-hops",
+                from: idx,
+                label: hop_label.into(),
+                width: px(320.),
+            },
+            cx,
+            |this: &mut ProxyFilterApp, from, to, cx| {
+                if let Some(c) = &mut this.chain {
+                    c.move_hop(from, to);
+                }
+                cx.notify();
+            },
+        );
         hop_list = hop_list.child(row);
         if let Some(text) = warning {
             hop_list = hop_list.child(
@@ -242,6 +232,7 @@ pub(super) fn render(
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(hint(tr::hops(), cx).font_medium())
+                .when(total > 1, |c| c.child(hint(common::drag_reorder(), cx)))
                 .child(hop_list)
                 .child(hint(tr::available(), cx))
                 .child(available),

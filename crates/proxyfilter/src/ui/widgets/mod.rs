@@ -5,5 +5,6 @@ pub mod control;
 pub mod dense_table;
 pub mod label;
 pub mod pill;
+pub mod reorder;
 pub mod segmented;
 pub mod sparkline;

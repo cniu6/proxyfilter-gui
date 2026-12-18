@@ -41,7 +41,7 @@ const WIDE: [(Field, Col); 10] = [
     (Field::Proto, Col::fixed(68.)),
     (Field::Action, Col::grow_by(108., 1.15)),
     (Field::Hits, Col::fixed(78.).end()),
-    (Field::Edit, Col::fixed(88.).end()),
+    (Field::Edit, Col::fixed(40.).end()),
     (Field::Enable, Col::fixed(50.).end()),
 ];
 
@@ -50,7 +50,7 @@ const NARROW: [(Field, Col); 6] = [
     (Field::Name, Col::grow_by(120., 1.4)),
     (Field::Action, Col::grow_by(110., 1.2)),
     (Field::Hits, Col::fixed(84.).end()),
-    (Field::Edit, Col::fixed(88.).end()),
+    (Field::Edit, Col::fixed(40.).end()),
     (Field::Enable, Col::fixed(50.).end()),
 ];
 
@@ -125,7 +125,7 @@ pub(in crate::ui::views::rules) fn render(
                 let rows = visible(this, cx);
                 range
                     .filter_map(|ix| rows.get(ix))
-                    .map(|row| row_el(this, row, total, cx).into_any_element())
+                    .map(|row| row_el(this, row, cx).into_any_element())
                     .collect()
             },
         ))
@@ -168,12 +168,7 @@ fn hit_id(app: &ProxyFilterApp) -> Option<&str> {
         .map(|r| r.rule_id.as_str())
 }
 
-fn row_el(
-    app: &ProxyFilterApp,
-    row: &RuleRow,
-    total: usize,
-    cx: &Context<ProxyFilterApp>,
-) -> Stateful<Div> {
+fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
     let selected = app.rule_screen.selected.as_deref() == Some(row.id.as_str());
     let hit = if row.is_default {
         hit_id(app) == Some("default")
@@ -228,9 +223,7 @@ fn row_el(
     let state = cells::Ctx {
         hit,
         can_drag,
-        reorder_ok,
         draft: app.rule.is_some(),
-        total,
     };
     for (field, col) in columns(app.compact) {
         el = el.child(dt::cell(*col).child(cells::cell(row, *field, state, cx)));

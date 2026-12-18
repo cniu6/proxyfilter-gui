@@ -24,5 +24,7 @@
   "chip_wildcard": "配",
   "listener_placeholder": "回环地址:端口",
   "any_protocol": "任意",
-  "close": "关闭"
+  "close": "关闭",
+  "drag_reorder": "按住左侧 ⋮⋮ 拖动调整顺序",
+  "remove": "移除"
 }

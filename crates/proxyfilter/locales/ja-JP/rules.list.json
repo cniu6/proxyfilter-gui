@@ -21,8 +21,6 @@
   "rule_state_summary": "{proto} · {state} · ヒット {hits} 回",
   "disabled": "無効",
   "editing": "編集中",
-  "up": "上に移動",
-  "down": "下に移動",
   "first": "すでに先頭です",
   "last": "すでに末尾です",
   "select_rule": "先にルールを選択してください",

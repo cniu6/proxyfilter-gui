@@ -24,5 +24,7 @@
   "chip_wildcard": "*",
   "listener_placeholder": "ループバックアドレス:ポート",
   "any_protocol": "任意",
-  "close": "閉じる"
+  "close": "閉じる",
+  "drag_reorder": "左端の ⋮⋮ をドラッグして並べ替え",
+  "remove": "削除"
 }

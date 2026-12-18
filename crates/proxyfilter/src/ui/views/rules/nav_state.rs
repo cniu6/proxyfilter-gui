@@ -13,12 +13,10 @@ pub(super) enum RowAction {
     Edit,
     Remove,
     Top,
-    Up,
-    Down,
     Bottom,
 }
 
-/// Inputs shared by the toolbar and the in-row reorder buttons.
+/// Inputs shared by the toolbar and the selected row's detail actions.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ActionState {
     pub selected: bool,
@@ -58,13 +56,13 @@ pub(super) fn disabled_reason(state: &ActionState, action: RowAction) -> Option<
     }
     match action {
         RowAction::Clone | RowAction::Edit | RowAction::Remove => None,
-        RowAction::Top | RowAction::Up | RowAction::Down | RowAction::Bottom => {
+        RowAction::Top | RowAction::Bottom => {
             if !state.reorder_ok {
                 return Some(tr::clear_filter());
             }
             match action {
-                RowAction::Top | RowAction::Up if state.first => Some(tr::first()),
-                RowAction::Down | RowAction::Bottom if state.last => Some(tr::last()),
+                RowAction::Top if state.first => Some(tr::first()),
+                RowAction::Bottom if state.last => Some(tr::last()),
                 _ => None,
             }
         }
@@ -106,8 +104,6 @@ mod tests {
             RowAction::Edit,
             RowAction::Remove,
             RowAction::Top,
-            RowAction::Up,
-            RowAction::Down,
             RowAction::Bottom,
         ] {
             assert_eq!(disabled_reason(&none, action), Some("请先选中一条规则"));
@@ -121,7 +117,7 @@ mod tests {
             Some("请先保存或放弃当前草稿")
         );
         assert_eq!(
-            disabled_reason(&draft, RowAction::Up),
+            disabled_reason(&draft, RowAction::Top),
             Some("请先保存或放弃当前草稿")
         );
     }
@@ -130,32 +126,18 @@ mod tests {
     fn boundary_rules_disable_the_matching_moves() {
         let first = state(true, true, false);
         assert_eq!(disabled_reason(&first, RowAction::Top), Some(tr::first()));
-        assert_eq!(disabled_reason(&first, RowAction::Up), Some(tr::first()));
-        assert_eq!(disabled_reason(&first, RowAction::Down), None);
         assert_eq!(disabled_reason(&first, RowAction::Bottom), None);
         let last = state(true, false, true);
-        assert_eq!(disabled_reason(&last, RowAction::Down), Some(tr::last()));
         assert_eq!(disabled_reason(&last, RowAction::Bottom), Some(tr::last()));
         assert_eq!(disabled_reason(&last, RowAction::Top), None);
-        assert_eq!(disabled_reason(&last, RowAction::Up), None);
         // A single rule is both boundaries at once.
         let only = state(true, true, true);
-        for action in [
-            RowAction::Top,
-            RowAction::Up,
-            RowAction::Down,
-            RowAction::Bottom,
-        ] {
+        for action in [RowAction::Top, RowAction::Bottom] {
             assert!(disabled_reason(&only, action).is_some());
         }
         // Middle rule: everything enabled.
         let mid = state(true, false, false);
-        for action in [
-            RowAction::Top,
-            RowAction::Up,
-            RowAction::Down,
-            RowAction::Bottom,
-        ] {
+        for action in [RowAction::Top, RowAction::Bottom] {
             assert_eq!(disabled_reason(&mid, action), None);
         }
     }
@@ -167,7 +149,7 @@ mod tests {
             ..state(true, false, false)
         };
         assert_eq!(
-            disabled_reason(&filtered, RowAction::Up),
+            disabled_reason(&filtered, RowAction::Top),
             Some("请清除筛选与搜索后调序")
         );
         assert_eq!(disabled_reason(&filtered, RowAction::Clone), None);
@@ -201,13 +183,7 @@ mod tests {
     #[test]
     fn default_rule_can_edit_and_reorder_but_cannot_clone_or_remove() {
         let mid = state(true, false, false);
-        for allowed in [
-            RowAction::Edit,
-            RowAction::Top,
-            RowAction::Up,
-            RowAction::Down,
-            RowAction::Bottom,
-        ] {
+        for allowed in [RowAction::Edit, RowAction::Top, RowAction::Bottom] {
             assert_eq!(disabled_reason_for(&mid, true, allowed), None);
         }
         assert_eq!(

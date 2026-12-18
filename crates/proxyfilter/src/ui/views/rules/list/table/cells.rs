@@ -1,7 +1,6 @@
 //! Cells of the rules table and the pinned fallback row. Controls sit inside
 //! `shielded`, so pressing them never selects or starts dragging the row.
 use super::super::super::actions::{edit_rule_icon, open_default_editor};
-use super::super::super::nav_state::{disabled_reason, ActionState, RowAction};
 use super::super::super::rows::{HostLogic, RuleRow};
 use super::super::{drag_grip, enable_control_small, hit_bar, shielded};
 use super::Field;
@@ -11,20 +10,16 @@ use crate::ui::widgets::dense_table as dt;
 use crate::ui::widgets::pill::{action_pill, position_badge, tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    h_flex, theme::ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
-};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, Disableable, Icon, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{Move, TransportProtocol};
+use proxyfilter_core::TransportProtocol;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Ctx {
     pub hit: bool,
     pub can_drag: bool,
-    pub reorder_ok: bool,
     pub draft: bool,
-    pub total: usize,
 }
 
 pub(super) fn cell(row: &RuleRow, field: Field, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
@@ -110,8 +105,6 @@ pub(in crate::ui::views::rules::list) fn preview_cell(
                 .gap_0p5()
                 .opacity(0.45)
                 .child(slot(Icon::new(AssetIcon::SquarePen)))
-                .child(slot(Icon::new(IconName::ArrowUp)))
-                .child(slot(Icon::new(IconName::ArrowDown)))
         }
         Field::Enable => h_flex()
             .w(px(28.))
@@ -206,29 +199,8 @@ fn action(row: &RuleRow, cx: &App) -> Div {
         })
 }
 
-/// Pen (edit) first, then ▲▼. The same order and icons as the fallback row.
+/// Only the edit pen: order is changed by dragging the row, never by arrows.
 fn row_actions(row: &RuleRow, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
-    let state = ActionState {
-        selected: true,
-        draft: ctx.draft,
-        reorder_ok: ctx.reorder_ok,
-        first: row.position <= 1,
-        last: row.position >= ctx.total,
-    };
-    let arrow =
-        |key: &'static str, icon: IconName, action: RowAction, how: Move, tip: &'static str| {
-            let reason = disabled_reason(&state, action);
-            let rid = row.id.clone();
-            dt::icon_action(
-                format!("rule-{key}-{}", row.id),
-                icon,
-                reason.unwrap_or(tip),
-            )
-            .disabled(reason.is_some())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.reorder_rule(&rid, how, window, cx);
-            }))
-        };
     let edit_btn = if row.is_default {
         dt::icon_action(
             "rule-default-edit",
@@ -240,22 +212,5 @@ fn row_actions(row: &RuleRow, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
     } else {
         edit_rule_icon(&row.id, &row.name, "rule-table", cx).disabled(ctx.draft)
     };
-    h_flex()
-        .items_center()
-        .gap_0p5()
-        .child(edit_btn)
-        .child(arrow(
-            "up",
-            IconName::ArrowUp,
-            RowAction::Up,
-            Move::Up,
-            tr::up(),
-        ))
-        .child(arrow(
-            "down",
-            IconName::ArrowDown,
-            RowAction::Down,
-            Move::Down,
-            tr::down(),
-        ))
+    h_flex().items_center().child(edit_btn)
 }

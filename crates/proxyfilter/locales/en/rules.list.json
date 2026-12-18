@@ -21,8 +21,6 @@
   "rule_state_summary": "{proto} · {state} · hits {hits}",
   "disabled": "Disabled",
   "editing": "Editing",
-  "up": "Up",
-  "down": "Down",
   "first": "Already first",
   "last": "Already last",
   "select_rule": "Select a rule first",
