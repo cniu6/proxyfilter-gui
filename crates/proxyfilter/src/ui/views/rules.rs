@@ -352,7 +352,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .gap_2p5()
         .child(bar::render(app, cx))
         .child(toolbar::render(app, &all, cx))
-        .child(batch_bar::render(app, &all, cx));
+        .children(batch_bar::render(app, &all, cx));
     if let Some(picker) =
         proc_modal::inline_panel(app, proc_modal::ProcModalTarget::QuickCreate, cx)
     {

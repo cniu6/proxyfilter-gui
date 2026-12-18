@@ -55,8 +55,6 @@ pub(in crate::ui) struct ProfileModalState {
     pub editor: Entity<EditorState>,
     pub dirty: bool,
     pub busy: bool,
-    /// Short-lived spin state for the profile-list refresh button.
-    pub refreshing: bool,
     pub check: TomlCheck,
     card_width: Rc<Cell<Pixels>>,
     _sub: Subscription,
@@ -109,7 +107,6 @@ impl ProfileModalState {
             editor,
             dirty: false,
             busy: false,
-            refreshing: false,
             check,
             card_width: Rc::new(Cell::new(px(236.))),
             _sub: sub,
@@ -360,30 +357,14 @@ fn render_left_pane(
                 .icon(AssetIcon::RefreshCw)
                 .accessibility_label(tr::refresh())
                 .tooltip(tr::refresh()),
-            cx.listener(|this, _, window, cx| {
-                if let Some(m) = &mut this.profile_modal {
-                    if m.refreshing {
-                        return;
-                    }
-                    m.refreshing = true;
+            cx.listener(|this, _, _, cx| {
+                if !this.profiles_cache.loading() {
+                    ops::refresh(this, cx);
                 }
-                ops::refresh(this, cx);
-                cx.spawn_in(window, async move |weak, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(450))
-                        .await;
-                    let _ = weak.update(cx, |this, cx| {
-                        if let Some(m) = &mut this.profile_modal {
-                            m.refreshing = false;
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
                 cx.notify();
             }),
             AssetIcon::RefreshCw,
-            modal.refreshing,
+            app.profiles_cache.loading(),
             cx,
         ));
 

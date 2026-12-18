@@ -17,6 +17,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, Disableable, IconName,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{Move, RuleAction};
 
@@ -136,7 +137,10 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
                 .gap_2()
                 .flex_wrap()
                 .child(row_actions)
-                .child(reorder),
+                .child(reorder)
+                .when(super::batch_bar::is_idle(app), |row| {
+                    row.child(super::batch_bar::select_all_button(all, cx))
+                }),
         )
         .child(
             h_flex()

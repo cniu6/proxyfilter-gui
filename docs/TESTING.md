@@ -569,3 +569,15 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **macOS pf / Network Extension**：Rust 部分有单元测试（`DIOCNATLOOK` 请求与应答布局、pf 规则文本与令牌解析、NE 回环桥接的 TCP/UDP、主机名解析、错误令牌拒绝），Swift 扩展与启动器本环境没有 Xcode，未编译。
 - **Windows WFP 内核重定向**：用户态与驱动共用的 IOCTL 和上下文格式有单元测试；驱动 C 源码本环境没有 WDK，未编译。
 - **未覆盖**：macOS 真机上的系统扩展激活与 pf 锚点、Windows 测试签名加载驱动和 Driver Verifier、三端 IPv6，以及和 Docker、其他 VPN 等改防火墙软件的共存。
+
+## 三端遗留项审查与原生窗口外框验证（2026-12-18）
+
+分支 `claude/audit-three-platforms`，基于 PR #5 头 `946210d`。在 Ubuntu 24.04 x86_64 容器里验证，cargo/rustc 1.97.0，不是 Windows 或 macOS 真机。
+
+- `cargo fmt --all -- --check` 通过。`cargo clippy --locked --workspace --all-targets -- -D warnings` 与 `--no-default-features` 均无警告。
+- `cargo test --locked --workspace`：应用 432、分发 5、核心 96、引擎 211、`mixed_tcp` 19、`udp_associate` 9、`udp_limits` 4，全部通过；`redirect_netns` 2 项按原样默认忽略。
+- 交叉检查：`x86_64-pc-windows-gnu` 全工作区 `clippy --all-targets -D warnings` 无警告（只缺 rc.exe，跳过 .ico 嵌入）；`aarch64-apple-darwin` 用 clang 头文件桩与空 Metal 着色器文件做类型检查，全工作区 `clippy --all-targets -D warnings` 无警告。这两项只证明能编译，不代表界面在真机上的样子。
+- 新增测试：`every_icon_named_in_sources_is_bundled` 扫描源码里所有 `AssetIcon::`/`IconName::` 名称并逐个核对图标白名单（去掉 `ChevronsUp` 时确认会失败）；`direct_nic::unix_routes` 4 项核对 Linux/macOS 路由命令、网关族匹配与默认网关解析；设置页 `sentences_join_per_script` 核对中日文句子不加空格、英文句子加一个空格。
+- **DirectNIC Linux 路由实测**：在 `unshare -rn` 隔离命名空间里建 veth 网卡并配默认网关，按程序生成的命令执行 `ip -4 route show default dev <网卡>`、`ip -4 route add … proto static metric 1`、重复添加（返回 File exists，程序记为未安装且不会删除已有路由）、`ip -4 route del …`，结果与预期一致，宿主路由表未改动。macOS `route` 命令只做了文本核对。
+- **界面实窗**：Xvfb + Openbox（服务端装饰）下运行调试版，独立 `--data-dir`，只有一条示例规则，Wi-Fi 用临时目录里的假 `nmcli` 提供合成网卡与热点，不读本机网络。逐页截取浅色与深色主题的全窗口截图，含添加规则、添加节点、配置与文件、批量删除确认等对话框，共 35 张。
+- **未覆盖**：Windows 原生标题栏的深色模式与贴靠布局、macOS 红绿灯与拖动区域、GNOME Wayland 下回退到客户端装饰时的自绘按钮、KDE 服务端装饰、真实无线网卡的扫描与连接、DirectNIC 双网卡在三端真机上的实际分流。
