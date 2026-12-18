@@ -41,29 +41,35 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
         return Some(result(mode, ReadinessLevel::NeedsElevation, &reason, None));
     }
     Some(match mode {
+        EngineMode::NftRedirect if find_in_path("ip").is_none() => result(
+            mode,
+            ReadinessLevel::MissingComponent,
+            "Install iproute2 to use policy routes",
+            Some("iproute2"),
+        ),
         EngineMode::NftRedirect if find_in_path("nft").is_none() => result(
             mode,
-            ReadinessLevel::MissingDriver,
+            ReadinessLevel::MissingComponent,
             "The nft command is missing; install the nftables package",
             Some("nft"),
         ),
         EngineMode::EbpfRedirect if cgroup2_root().is_none() => result(
             mode,
-            ReadinessLevel::MissingDriver,
+            ReadinessLevel::MissingComponent,
             "No cgroup v2 mount found; eBPF connect hooks attach to cgroup v2",
-            Some("/sys/fs/cgroup"),
+            Some("cgroup v2"),
         ),
         EngineMode::PfRedirect if !Path::new("/sbin/pfctl").is_file() => result(
             mode,
-            ReadinessLevel::MissingDriver,
+            ReadinessLevel::MissingComponent,
             "/sbin/pfctl is missing",
             Some("/sbin/pfctl"),
         ),
         EngineMode::NetworkExtension if bundled_system_extension().is_none() => result(
             mode,
-            ReadinessLevel::MissingDriver,
+            ReadinessLevel::MissingComponent,
             "The signed ProxyFilter system extension is not in the app bundle; see macos/NetworkExtension/README.md",
-            Some("Contents/Library/SystemExtensions"),
+            Some("Network Extension"),
         ),
         EngineMode::WfpCalloutRedirect
             if super::locate_runtime_binary(WFP_REDIRECT_DRIVER, None).is_none() =>
@@ -84,9 +90,19 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
 pub fn find_in_path(bin: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
         .chain(["/usr/sbin", "/sbin", "/usr/bin"].map(PathBuf::from))
         .map(|dir| dir.join(bin))
-        .find(|p| p.is_file())
+        .find(|p| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                p.metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(not(unix))]
+            p.is_file()
+        })
 }
 
 /// Where the cgroup v2 hierarchy is mounted (unified or hybrid layout).
@@ -162,8 +178,11 @@ mod tests {
     }
 
     #[test]
-    fn network_extension_needs_the_signed_bundle_not_root() {
-        let got = assess(EngineMode::NetworkExtension, &env("macos", false)).unwrap();
-        assert_eq!(got.level, ReadinessLevel::MissingDriver);
+    fn unix_requirements_do_not_request_windows_drivers() {
+        let ext = assess(EngineMode::NetworkExtension, &env("macos", false)).unwrap();
+        assert_eq!(ext.level, ReadinessLevel::MissingComponent);
+        let tun = super::super::assess_engine(EngineMode::Tun, &env("linux", true));
+        assert_eq!(tun.level, ReadinessLevel::MissingComponent);
+        assert_eq!(tun.search_hint.as_deref(), Some("/dev/net/tun"));
     }
 }

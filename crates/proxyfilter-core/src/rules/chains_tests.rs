@@ -245,3 +245,20 @@ fn healthy_chain_wins_failover_and_preview_names_it() {
     assert_eq!(preview.resolved_node_id.as_deref(), Some("ch"));
     assert_eq!(preview.latency_ms, Some(40));
 }
+
+#[test]
+fn a_fixed_port_can_pin_a_chain_and_udp_stays_blocked() {
+    let engine = engine(Vec::new(), vec![chain("ch", &["a", "b"])], nodes());
+    let snap = engine.snapshot();
+    let port = crate::ProxyPort {
+        id: "p".into(),
+        name: "p".into(),
+        follow_rules: false,
+        proxy_id: Some("ch".into()),
+        ..Default::default()
+    };
+    let tcp = snap.port_route(&port, &query(TransportProtocol::Tcp), false);
+    assert_eq!(tcp.action, RuleAction::Proxy("ch".into()));
+    let udp = snap.port_route(&port, &query(TransportProtocol::Udp), false);
+    assert_eq!(udp.action, RuleAction::Block);
+}

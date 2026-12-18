@@ -265,6 +265,8 @@ async fn mixed_listener_routes_a_rule_through_a_chain_end_to_end() {
         mixed_listen_addr: addr.to_string(),
         tun_name: String::new(),
         tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
     });
     let (tx, rx) = watch::channel(false);
     let server = tokio::spawn(serve_listener(listener, Arc::clone(&ctx), rx));

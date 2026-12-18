@@ -25,7 +25,7 @@ struct State {
     worker: Option<Worker>,
 }
 
-fn listen_address(configured: &str) -> Result<SocketAddr> {
+pub(super) fn listen_address(configured: &str) -> Result<SocketAddr> {
     let address = match configured.split_once(':') {
         Some((host, port)) if host.eq_ignore_ascii_case("localhost") => {
             SocketAddr::from((Ipv4Addr::LOCALHOST, port.parse().context("本机端口不正确")?))
@@ -63,8 +63,16 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
             };
             match initialize() {
                 Ok((runtime, listener)) => {
+                    // Publish loop protection before the caller sees a successful start.
+                    let guard = Arc::clone(&worker_context.load().ctx.loop_guard);
+                    let Ok(local) = listener.local_addr() else {
+                        return;
+                    };
+                    guard.register_listener(local);
                     if tx.send(Ok(())).is_ok() {
                         runtime.block_on(serve(listener, worker_context, rx));
+                    } else {
+                        guard.unregister_listener(local);
                     }
                     // Native lookups cannot be aborted. Do not wait indefinitely on a resolver.
                     runtime.shutdown_timeout(Duration::from_secs(1));
@@ -112,8 +120,7 @@ impl MixedInboundEngine {
         let worker = state.worker.as_ref().context("本机代理尚未启动")?;
         ensure!(!worker.thread.is_finished(), "本机代理监听已退出");
         ensure!(
-            listen_address(&worker.context.load().ctx.mixed_listen_addr)?
-                == listen_address(&ctx.mixed_listen_addr)?,
+            super::port::address(&worker.context.load().ctx)? == super::port::address(&ctx)?,
             "新监听地址须先独立绑定"
         );
         worker.context.store(Arc::new(Published { mode, ctx }));
@@ -155,17 +162,20 @@ impl TrafficEngine for MixedInboundEngine {
         }
     }
     fn prepare(&self, ctx: Arc<EngineContext>) -> Result<()> {
-        let address = listen_address(&ctx.mixed_listen_addr)?;
+        let address = super::port::address(&ctx)?;
         let mut state = self.state.lock();
         ensure!(
             state.worker.is_none() && state.reservation.is_none(),
             "本机代理正在运行或端口已预留"
         );
+        if let Some(port) = &ctx.port {
+            port.validate_interface()?;
+        }
         state.reservation = Some((address, bind(address)?));
         Ok(())
     }
     fn start(&self, ctx: Arc<EngineContext>) -> Result<()> {
-        let address = listen_address(&ctx.mixed_listen_addr)?;
+        let address = super::port::address(&ctx)?;
         let mut state = self.state.lock();
         ensure!(state.worker.is_none(), "本机代理正在运行");
         if let Some((requested, _)) = &state.reservation {
@@ -175,7 +185,12 @@ impl TrafficEngine for MixedInboundEngine {
         // Windows can strand a pending accept after registration with Tokio.
         let listener = match state.reservation.take() {
             Some((_, listener)) => listener,
-            None => bind(address)?,
+            None => {
+                if let Some(port) = &ctx.port {
+                    port.validate_interface()?;
+                }
+                bind(address)?
+            }
         };
         let listen_addr = ctx.mixed_listen_addr.clone();
         let mode = state.mode;

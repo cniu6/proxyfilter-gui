@@ -7,16 +7,31 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui-kit", "dep:image", "dep:ksni", "dep:libc", "dep:raw-window-handle", "dep:x11rb"]
+desktop = [
+    "dep:gpui-kit", "dep:image", "dep:ksni", "dep:libc", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
+    "dep:reqwest", "dep:semver", "dep:sha2", "dep:tempfile", "tokio/fs",
+    "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tokio-rustls", "dep:webpki-roots", "dep:toml",
+]
 
 [dependencies]
 anyhow.workspace = true
+ipnet.workspace = true
+toml = { workspace = true, optional = true }
+hyper = { version = "1", features = ["client", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+webpki-roots = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui-kit = { workspace = true, optional = true }
 # Only used to wrap the pre-switch window capture as a GPU image for the theme reveal.
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 parking_lot.workspace = true
 arc-swap.workspace = true
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots"], optional = true }
+semver = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+tempfile = { version = "3", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
@@ -30,6 +45,9 @@ ksni = { version = "0.3.9", features = ["blocking"], optional = true }
 libc = { version = "0.2", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 x11rb = { version = "0.13", default-features = false, features = ["shape", "resource_manager"], optional = true }
+zbus = { version = "5.19", optional = true }
+wayland-client = { version = "0.31.15", features = ["system"], optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Menu-bar tray, window hide/level and relaunch wake through AppKit. These
@@ -59,6 +77,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[build-dependencies]
+toml.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

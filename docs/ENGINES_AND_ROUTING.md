@@ -2,24 +2,27 @@
 
 [文档索引](INDEX.md) · [防护边界](ADVANCED_PROTECTION.md) · [产品对照与协议依据](REFERENCES.md)
 
-## 十二种模式的边界
+## 代理入口和系统接管
 
-[注册表](../crates/proxyfilter-engine/src/registry.rs)统一注册了从应用层到内核层的 12 种流量引擎，并通过 [`os_compat`](../crates/proxyfilter-engine/src/os_compat.rs) 在运行时检测本机 OS 版本、CPU 架构、管理员权限、Secure Boot / HVCI 与外部签名驱动。详见 [多系统引擎兼容性与实现指南](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md)。
+「代理端口」单独管理客户端主动使用的 HTTP 与 SOCKS5 入口。端口可以单独运行，也可以和接管引擎同时运行。每个端口可指定监听地址、客户端范围、路由和出口网卡。停止引擎会保留独立端口，停止端口也不会启动或停止接管引擎。兼容模式的旧回环监听在端口页操作。详见[代理端口](PROXY_PORTS.md)和[IPv6 接管](IPV6_TUN.md)。
+
+## 引擎和平台支持
+
+[注册表](../crates/proxyfilter-engine/src/registry.rs)统一注册了从应用层到内核层的流量引擎，并通过 [`os_compat`](../crates/proxyfilter-engine/src/os_compat.rs) 在运行时检测本机 OS 版本、CPU 架构、管理员权限、Secure Boot / HVCI 与外部签名驱动。详见 [多系统引擎兼容性与实现指南](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md)。
 
 | 层级 | 模式 | 状态 | 当前能力与系统兼容边界 |
 | --- | --- | --- | --- |
-| L1 | `MixedInbound` | 已实装 | 仅回环地址，支持明文 HTTP（RFC 9110）、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE；支持 Windows 7–11 / Linux / macOS |
-| L2 | `SystemProxyPac` | 已实装 | 同端口并发提供 `/proxy.pac`；同时提供默认关闭的跨平台可选 OS 系统代理开关（Windows WinINet / macOS `networksetup` / Linux `gsettings`），停止或退出自动还原 |
-| L3 | `WinsockHook` | 诚实预留 | Winsock LSP 自 Windows 8 起弃用，且现代沙箱/PPL/反作弊拦截 DLL 注入；绝不注入第三方进程 |
-| L4 | `DirectNic` | 已实装 | 跨平台套接字级网卡绑定（Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF`、Linux `SO_BINDTODEVICE`、macOS `IP_BOUND_IF`/`IPV6_BOUND_IF`），校验活动网卡且不改系统路由 |
-| L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`；macOS 用分裂路由加 `IP_BOUND_IF`；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
+| L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
+| L2 | 可选系统代理 | 需明确确认 | 指向已启动的本机回环入口，目标停止或程序退出时尝试还原 |
+| L4 | `DirectNic` | 已实装 | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则交给就绪的 TUN（Windows 也可用 WinDivert），出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。Linux 路由命令已在隔离网络命名空间核对，双网卡实机出口待验证 |
+| L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`；macOS 用分裂路由加 `IP_BOUND_IF`，macOS 26（Tahoe）起内核按最长前缀校验绑定连接的可达性，分裂路由会让绑定物理网卡的出站被判 ENETUNREACH，因此引擎为物理网卡补装同前缀的 `-ifscope` 作用域路由（网关指向真实默认网关），停止时与普通路由配对删除（macOS 26.2 实机 curl HTTP/HTTPS 200 与逐应用归属已验证）；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
 | L6 | `WfpCalloutRedirect` | 实验 | 内核驱动 [`proxyfilter_redirect.sys`](../windows/wfp-redirect/README.md) 在 `ALE_CONNECT_REDIRECT_V4/V6` 层把 TCP 连接改送本机回环监听，附上原目的地和发起进程号；用户态见 [wfp_redirect](../crates/proxyfilter-engine/src/redirect/wfp_redirect.rs)。需要管理员和微软签名的驱动，只管 TCP，尚未实机运行 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
-| — | `NftRedirect` | 已实装 | Linux nftables：TCP 走 `redirect`、UDP 走 `TPROXY`，按 `/proc` 找所属程序；只动 `inet proxyfilter` 表和表号 1897 的策略路由，停止时整体删除 |
+| — | `NftRedirect` | 已实装 | Linux nftables：TCP 走 `redirect`、UDP 走 `TPROXY`，按 `/proc` 找所属程序；启动前核对 `inet proxyfilter`、规则优先级和策略路由表 1897。已占用时拒绝写入，部分失败或停止时按逆序撤销本次成功添加的条目。异常退出后若有残留，下次启动不会自动清表 |
 | — | `EbpfRedirect` | 已实装 | Linux cgroup v2 `connect4/6`、`sendmsg4/6`、`recvmsg4/6` 钩子改写目的地址并记下进程号，用 bpf link 持有，进程退出时内核自动摘除；需要 Linux 5.14+ |
 | — | `PfRedirect` | 实验 | macOS pf：只在 `com.apple/proxyfilter` 锚点里放 `rdr` 和 `route-to`，用 `DIOCNATLOOK` 取原目的地；只管 TCP，不接管 root 进程；停止时清空锚点并释放自己的启用令牌 |
-| — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名 |
-| L8 | `WinDivert` | 已实装 | 参考 ProxyBridge 架构：动态加载签名 `WinDivert.dll` + `WinDivert64.sys`/`WinDivert32.sys`，内置 8 KB 无锁 65536 端口直连位图、`lookup_tcp_owner`/`lookup_udp_owner` 进程归属与 `self_pid` 豁免、IPv4 TCP 回环 NAT 中继；WinDivert UDP 中继与 IPv6 中继监听尚未实现，仅支持 Windows x64/x86 管理员环境（待实机验收） |
+| — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名；无签名路径已验证：universal（x86_64+arm64）`.app` 组装成功，扩展 `SYSX` 包型、`NEProviderClasses` 映射、`LSMinimumSystemVersion 11.0` 与双语用途说明均校验通过，未签名二进制未出现在 bundle 时引擎如实报缺 |
+| L8 | `WinDivert` | 已实现，驱动实测待验 | Windows 通过 WinDivert 处理 TCP 和 UDP。内部中继分别建立 IPv4、IPv6 套接字，按地址族隔离端口判定。回环与合成报文测试通过，尚未进行驱动拦截测试 |
 
 ## 客户端怎样接入
 
@@ -27,21 +30,9 @@
 - **UDP** 客户端先通过 SOCKS5 TCP 控制连接建立 UDP ASSOCIATE，再向响应中的本机中继端口发送封装报文。仅允许控制连接对端的地址和指定 UDP 源端口。端口为零时锁定首个合法报文的源端口。忽略分片及畸形报文。关闭控制连接、停止或空闲到期后释放资源。
 - 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 代理只接受无认证的 HTTP CONNECT 或 SOCKS5 上游。UDP 代理只接受显式启用 UDP 且无认证的 SOCKS5 上游。返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、认证要求、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。
 
-## 手动使用 PAC
+## 首次启动
 
-[脚本生成器](../crates/proxyfilter-core/src/pac.rs)只输出一个 `FindProxyForURL`，把客户端指向 `SOCKS5 回环地址:端口`。脚本不含凭据、路由表或 `DIRECT` 备用路径。最终仍由本地规则决定出口，可能直连。客户端必须支持 SOCKS5 PAC，改端口后需重新复制。
-
-- **复制静态脚本**时，先在 **代理分流引擎** 页打开「本地代理端口（HTTP / SOCKS5）」一行（切到 Mixed），再在「本地端口上的 PAC 脚本」一行点复制。可自行将文本保存为 `.pac` 文件，交给支持它的客户端。只开本地端口时不提供 HTTP 下载地址。
-- **使用本机 URL** 时，打开「本地端口上的 PAC 脚本」一行的开关并 **确认执行**。若此前已主动停止，另点上方的 **启动**。运行时这一行显示地址，点复制 PAC 地址，填入目标应用的 PAC 地址栏。示例为 `http://127.0.0.1:17890/proxy.pac`，IPv6 格式为 `http://[::1]:17890/proxy.pac`。以实际复制的地址和端口为准。
-- **停止提供 URL** 时，关掉 PAC 那一行的开关，即回到只开本地端口的 Mixed 并清除 PAC 许可；再关掉本地端口一行就回到默认的 TUN，不再开任何端口。只按 **停止** 会暂时停下当前模式，保留模式选择。新配置默认 `auto_start_listener = false`、保底规则 `default_action = Direct`，可在引擎页打开「打开软件时自动启动」。软件不会修改第三方客户端中的设置，需自行移除旧 URL。
-
-[本机 PAC 服务](../crates/proxyfilter-engine/src/mixed/pac.rs)仅接受无正文的 `GET /proxy.pac HTTP/1.1`，`Host` 必须与实际数字地址和端口完全一致。该请求直接返回脚本，不进入代理转发。配置里的 `localhost` 会转为 `127.0.0.1`。请求头上限为 4 KiB，处理时限 3 秒。
-
-无窗口模式沿用同一份配置。只有 `active_engine = "SystemProxyPac"` 和 `manual_pac_enabled = true` 同时满足才会启动该模式。旧配置若选择 PAC 但缺少许可，或启动时从配置备份恢复了 PAC 模式，需要在界面重新确认或改回 Mixed。未确认时无窗口模式报错退出。请先停止程序再手动编辑配置文件。
-
-## 默认模式：不开端口
-
-Clash、v2rayN 这类客户端已经把“本地开一个代理端口”做得很完整。ProxyFilter 的定位是端口之外的接管方式，所以**新配置默认使用 TUN**（[`DEFAULT_ENGINE`](../crates/proxyfilter-core/src/config.rs)），不开本地端口、不提供 PAC，也不在启动软件时自动接管（`auto_start_listener = false`）。本地端口（Mixed）和 PAC 改为可选项，要用时在引擎页手动打开。已经保存过的配置保留原来选的模式，不做迁移；配置文件缺少 `active_engine` 时按默认 TUN 读取。
+新桌面配置默认选中 TUN，保持停止，不开端口。可直接创建独立代理端口，或者在引擎页选择系统接管方式。`auto_start_listener` 只控制主引擎自启，独立入口各有自己的启用状态。旧 `MixedInbound` 配置继续保留原监听地址。历史 `SystemProxyPac` 配置不在当前引擎枚举中，解析时拒绝不兼容的模式。
 
 ## 各系统的不注入方案
 
@@ -50,8 +41,8 @@ Clash、v2rayN 这类客户端已经把“本地开一个代理端口”做得�
 | 系统 | 方案 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 三端 | TUN 虚拟网卡 | 已实装，默认 | 建一块虚拟网卡把流量收进来，再按规则直连或走代理；按进程分流靠连接表反查。需要管理员或 root |
-| 三端 | 指定网卡出站（DirectNIC） | 已实装 | 只决定从哪块物理网卡出去，会开回环端口 |
-| 三端 | 本地代理端口 / PAC | 已实装，可选 | 只对设置了代理的应用生效，会开回环端口 |
+| 三端 | 指定网卡出站（DirectNIC） | 已实装 | 只决定从哪块物理网卡出去，不开客户端代理端口 |
+| 三端 | 独立代理端口 | 已实装，可选 | 只处理主动接入的客户端流量 |
 | Windows | WinDivert 数据包拦截 | 已实装 | 用户态改包，不建虚拟网卡；需要管理员和签名驱动文件；参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 实现 |
 | Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发 |
 | Windows | WFP 内核重定向 | 实验 | 按程序重定向 TCP，需要微软签名的内核驱动（编译与签名见 [windows/wfp-redirect](../windows/wfp-redirect/README.md)） |
@@ -60,20 +51,25 @@ Clash、v2rayN 这类客户端已经把“本地开一个代理端口”做得�
 | macOS | Network Extension 透明代理 | 实验 | `NETransparentProxyProvider`（macOS 11+），TCP 与 UDP 按程序接管；需要打包成 `.app`、Apple 开发者签名、Network Extension 权限和公证 |
 | macOS | pf 重定向 | 实验 | 系统自带包过滤做 `rdr`，不需要签名；按 libproc 反查程序，只管 TCP |
 
-## 引擎页怎样排布
+### macOS 方案选型（调研对比）
 
-**当前模式**卡在最上面：显示模式名、运行状态和 **启动 / 停止**。TUN、WinDivert、WFP 这类不开端口的模式只显示一句“不开本地端口，也不提供 PAC”；只有本地端口、PAC、DirectNIC 这三种会开回环端口的模式才显示地址输入框、**保存**（改了地址才可点，另有 **放弃编辑**，保存仍要二次确认）、**测试** 和系统代理开关。下方是「打开软件时自动启动」开关，默认关闭。
+| 方案 | 层级 | 逐程序归属 | 转发能力 | 门槛 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 手工 utun + smoltcp（本程序默认 TUN） | 包 | 连接表反查 | 全 TCP/UDP | 管理员（配路由） | **主路径**：无需 Apple 签名即可全系统接管，与 sing-box/ClashX 同路线 |
+| `NETransparentProxyProvider` | 流 | 系统直接给出 | 逐流可选接管或放行 | 签名 + NE 权限 | **增强路径**：归属最准；`handleNewFlow` 返回 `false` 时系统直连放行而非拒绝（macOS 11+） |
+| pf `rdr`/`route-to` | 包 | libproc 反查 | 仅 TCP | root | 受限辅助：pf 规则只能按 user/group 匹配、不能按 App；DNS 查询经 mDNSResponder 不在控制内；UDP 不接管 |
+| `NEPacketTunnelProvider` | 包 | 按 `NEAppRule` 匹配 | 全 IP 包 | 签名 + NE 权限 | 未采用：与透明代理同为签名扩展却只给到包层，逐流决策需自行重建 TCP 状态；手工 utun 覆盖同等接管且免签名 |
+| `NEFilterDataProvider`（内容过滤） | 流 | 系统直接给出 | 只能放行/丢弃，不能转发或修改流（Little Snitch 同类机制） | 签名 + NE 权限 | 未采用：无法执行代理动作；其归属能力可由 NE 透明代理等价获得 |
+| `NEDNSProxyProvider` / DNS 设置 | DNS | 无（解析器层面） | 仅域名解析 | 签名 + NE 权限 | 未采用：只管域名不接管连接，分流粒度不足 |
+| Mixed/SOCKS5 端口 + 系统代理 | 应用层 | 接入方自带 | TCP/UDP（SOCKS5 `UDP ASSOCIATE`） | 无 | 兜底常开：客户端主动接入即可 |
 
-**本系统可用的模式**只列出当前系统能用的模式（[platform.rs](../crates/proxyfilter/src/ui/views/engines/platform.rs)）：Windows 列出 TUN、WinDivert、WFP 内核重定向、WFP 防火墙、DirectNIC、本地端口、PAC 和 Winsock 钩子；Linux 列出 TUN、nftables、eBPF、DirectNIC、本地端口和 PAC；macOS 列出 TUN、Network Extension、pf、DirectNIC、本地端口和 PAC。导入自其他系统、本机不支持的已选模式也会保留显示。排序固定 TUN 第一，带「推荐」和「不开端口」徽章；其余行标明「不开端口」或「会开本地端口」、实现阶段与就绪情况，并附一段“什么时候用、需要什么权限”的说明。
+组合逻辑：无需签名时 TUN 全权接管；打包签名后 NE 透明代理提供更准的逐程序归属与逐流放行；pf 在仅 TCP 且可以 root 运行的场景免签名补充；端口模式始终可用。一次只选一种主引擎，端口可叠加。
 
-- 同一时间只运行一种模式。打开某一行即切换过去；关掉当前模式会回到默认的 TUN（本机未构建 TUN 时回到本地端口）。当前就是默认模式时，这一行的开关保持打开。
-- PAC 运行在本地端口上：PAC 打开时，本地端口一行保持打开；关掉 PAC 回到只开本地端口。
-- 「实验」阶段的引擎（pf、Network Extension、WFP 内核重定向）可以切换，切换前的确认框会说明它还没在真机上完整测过；WinsockHook 是唯一的预留项，开关置灰。
-- 切到任何系统级引擎（TUN、WinDivert、WFP、nftables、eBPF、pf、Network Extension）都要先确认。
+## 引擎页与端口页
 
-页面底部的**选择指南**按当前系统逐条说明每种模式适合什么场景、是否需要管理员、是否开端口，实验阶段的引擎另带「实验」徽章。顶部标题栏和总览页只在开端口的模式下显示地址；不开端口时总览显示“本机所有应用”。
-
-**测试**只在开端口的模式运行时可用。[出口检测](../crates/proxyfilter/src/core/exit_ip.rs)像普通客户端一样连本机 Mixed 端口，用 HTTP CONNECT 打开到 `api.ipify.org:80` 的隧道，再发一个不带 Cookie 和认证的 `GET /`，读回一个 IP 地址并显示耗时。请求走当前规则（未命中即直连），因此显示的是这类流量实际的出口地址。这次连接也会出现在连接记录里。时限 8 秒，回复上限 8 KiB。改了监听地址后，旧结果不再显示。
+- 引擎页和规则页快捷菜单共用[系统支持范围](../crates/proxyfilter/src/ui/views/engines/platform.rs)。Linux 和 macOS 分别提示所需的设备、系统工具或扩展。就绪标签只反映检测到的条件，实际运行以启动结果为准。停止和切换系统级引擎共用二次确认，后台处理启停。一次只能选择一种主引擎。选择 TUN 时可在停止状态调整 IPv6 接管。
+- 代理端口页独立管理各 Mixed 入口。系统代理只能指向运行中的回环地址。若端口被停用、删除或改为局域网入口，应用尝试恢复原系统代理。只想按应用设置时，在对应客户端填写本地端口即可。
+- 旧 Mixed 主监听的出口测试仍经本地规则使用 `api.ipify.org:80`，属于明文 HTTP 检测。新工具页可通过 HTTPS 分别查询两种地址族的本机和节点出口。见 [IP 信息](IP_INFO.md)。
 
 ## 路由判定
 

@@ -1,9 +1,15 @@
 pub mod confirm_modal;
 pub mod connections;
 pub mod engines;
+pub mod ip_info;
 pub mod overview;
+pub mod port_lookup;
+pub mod port_system;
+pub mod ports;
 pub mod profiles;
 pub mod protection;
 pub mod proxies;
 pub mod rules;
 pub mod settings;
+pub mod tools;
+pub mod wifi;

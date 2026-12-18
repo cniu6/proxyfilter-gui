@@ -114,6 +114,63 @@ fn commit_unified_order(
     *default_priority = next_default;
 }
 
+/// Reorder a stable-ID selection in one pass over evaluation order. Single-step
+/// moves shift each selected run once. Keep a trailing fallback at the bottom.
+pub fn move_selection(
+    rules: &mut Vec<RoutingRule>,
+    default_priority: &mut Option<i32>,
+    ids: &[String],
+    destination: Result<Move, &str>,
+) -> usize {
+    let selected: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+    let original = evaluation_order_with_default(rules, *default_priority);
+    let chosen = |e: &OrderEntry| matches!(e,OrderEntry::Rule(i) if selected.contains(rules[*i].id.as_str()));
+    let count = original.iter().filter(|e| chosen(e)).count();
+    if count == 0 {
+        return 0;
+    }
+    let mut order = original.clone();
+    let end = order.len() - usize::from(original.last() == Some(&OrderEntry::Default));
+    match destination {
+        Ok(Move::Up) => {
+            for i in 1..order.len() {
+                if chosen(&order[i]) && !chosen(&order[i - 1]) {
+                    order.swap(i, i - 1);
+                }
+            }
+        }
+        Ok(Move::Down) => {
+            for i in (1..end).rev() {
+                if chosen(&order[i - 1]) && !chosen(&order[i]) {
+                    order.swap(i, i - 1);
+                }
+            }
+        }
+        dest => {
+            order.retain(|e| !chosen(e));
+            let index = match dest {
+                Ok(Move::Top) => 0,
+                Ok(_) => end - count,
+                Err(target) => {
+                    let Some(index) = order.iter().position(|e| match e {
+                        OrderEntry::Default => target == DEFAULT_RULE_ID,
+                        OrderEntry::Rule(i) => rules[*i].id == target,
+                    }) else {
+                        return 0;
+                    };
+                    index
+                }
+            };
+            order.splice(index..index, original.iter().copied().filter(chosen));
+        }
+    }
+    if order == original {
+        return 0;
+    }
+    commit_unified_order(rules, default_priority, order);
+    count
+}
+
 /// Move any rule — including the built-in Default rule (`DEFAULT_RULE_ID`) —
 /// up, down, to top, or to bottom inside the unified evaluation order.
 pub fn move_entry(

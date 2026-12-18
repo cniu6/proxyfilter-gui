@@ -158,14 +158,19 @@ impl Policy {
         if target.ip().is_some() {
             return true;
         }
-        let outcome = self.rules.preview(&FlowQuery {
-            process_name: &session.process.name,
-            process_path: &session.process.path,
-            dst_domain: Some(&target.host),
-            dst_ip: Some(ip),
-            dst_port: target.port,
-            protocol: TransportProtocol::Udp,
-        });
+        let outcome = super::super::port::evaluate(
+            session.published.ctx.port.as_deref(),
+            &self.rules,
+            &FlowQuery {
+                process_name: &session.process.name,
+                process_path: &session.process.path,
+                dst_domain: Some(&target.host),
+                dst_ip: Some(ip),
+                dst_port: target.port,
+                protocol: TransportProtocol::Udp,
+            },
+            false,
+        );
         outcome.action == *selected
     }
 
@@ -212,10 +217,17 @@ impl Route {
     pub fn select(session: &Session, policy: &Policy, packet: &Datagram<'_>) -> Option<Self> {
         let target = &packet.target;
         let ip = target.ip();
-        let auto_bypass =
-            policy
-                .dns
-                .check_auto_bypass(&session.process.name, &session.process.path, target.port);
+        let auto_bypass = policy
+            .dns
+            .check_auto_bypass(&session.process.name, &session.process.path, target.port)
+            .filter(|_| {
+                session
+                    .published
+                    .ctx
+                    .port
+                    .as_ref()
+                    .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
+            });
         let outcome = if let Some(reason) = auto_bypass {
             let (rule_name, tag) = match reason {
                 AutoBypassReason::ProxyCore => ("ProxyCore Auto-Bypass", "proxy-core"),
@@ -244,14 +256,19 @@ impl Route {
                 eval_ns: 0,
             }
         } else {
-            policy.rules.evaluate(&FlowQuery {
-                process_name: &session.process.name,
-                process_path: &session.process.path,
-                dst_domain: ip.is_none().then_some(target.host.as_str()),
-                dst_ip: ip,
-                dst_port: target.port,
-                protocol: TransportProtocol::Udp,
-            })
+            super::super::port::evaluate(
+                session.published.ctx.port.as_deref(),
+                &policy.rules,
+                &FlowQuery {
+                    process_name: &session.process.name,
+                    process_path: &session.process.path,
+                    dst_domain: ip.is_none().then_some(target.host.as_str()),
+                    dst_ip: ip,
+                    dst_port: target.port,
+                    protocol: TransportProtocol::Udp,
+                },
+                true,
+            )
         };
         let proc_name = if session.process.name.is_empty() {
             "mixed-client"

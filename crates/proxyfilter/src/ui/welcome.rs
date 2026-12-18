@@ -57,7 +57,7 @@ impl ProxyFilterApp {
         let backdrop_row = setting_icon_row(
             AssetIcon::Layers,
             tr::backdrop(),
-            tr::backdrop_summary(),
+            appearance::backdrop_summary(),
             choice_group(
                 "welcome-backdrop",
                 None,
@@ -139,6 +139,9 @@ impl ProxyFilterApp {
             }));
         let panel = v_flex()
             .id("welcome")
+            .role(Role::Dialog)
+            .aria_label(tr::welcome_title())
+            .aria_description(tr::welcome_body())
             .w(px(560.))
             .max_w_full()
             .p_5()
@@ -176,16 +179,17 @@ impl ProxyFilterApp {
             .child(hint(intro, cx))
             .child(h_flex().justify_end().child(start));
 
-        let dialog: AnyElement = if self.animations && !cx.reduce_motion() {
-            EffectTransition::new(Duration::from_millis(tokens::welcome_enter_ms()))
-                .ease(cubic_bezier(0.1, 0.9, 0.2, 1.))
-                .slide_y(px(16.), px(0.))
-                .fade(0.0, 1.0)
-                .apply(panel, "welcome-enter")
-                .into_any_element()
-        } else {
-            panel.into_any_element()
-        };
+        let dialog: AnyElement =
+            if self.animations && !cfg!(target_os = "linux") && !cx.reduce_motion() {
+                EffectTransition::new(Duration::from_millis(tokens::welcome_enter_ms()))
+                    .ease(cubic_bezier(0.1, 0.9, 0.2, 1.))
+                    .slide_y(px(16.), px(0.))
+                    .fade(0.0, 1.0)
+                    .apply(panel, "welcome-enter")
+                    .into_any_element()
+            } else {
+                panel.into_any_element()
+            };
 
         h_flex()
             .absolute()
@@ -198,5 +202,20 @@ impl ProxyFilterApp {
             .bg(hsla(0., 0., 0., 0.48))
             .occlude()
             .child(dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::{settings as tr, with_locale, Locale};
+
+    #[test]
+    fn welcome_dialog_has_a_localized_name_and_description() {
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                assert!(!tr::welcome_title().is_empty());
+                assert!(!tr::welcome_body().is_empty());
+            });
+        }
     }
 }

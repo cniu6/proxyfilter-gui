@@ -28,11 +28,11 @@
 
 ## 概要
 
-**ProxyFilterGUI** は、デスクトップ GUI と非同期ネットワーク振り分けコアを単一のネイティブ実行ファイルに統合しています（Electron / WebView2 不要。Windows リリースは約 **15.2 MiB**、待機時メモリも極小）。控えめで透明性のある設計方針です。
+**ProxyFilterGUI 0.01** はネイティブのデスクトップ画面と非同期の通信振り分け機能を備えています。`proxyfilter --version` でバージョンを確認できます。ソースのバージョンは公開済みリリースを意味しません。
 
-- **既定ではローカル待受ポートを開かず**、システムプロキシ・DNS・ルート・自動起動を勝手に変更しません。
-- **削除できない組み込み「既定フォールバックルール」（動作: 直接接続）** を搭載。オン/オフと優先順位の変更が可能で、未一致トラフィックが突然切断されることを防ぎます。
-- **テレメトリ完全ゼロ**。ヒットログと 10 MiB の診断ログはメモリ上のみで、資格情報・ドメイン一覧・生の通信内容をディスクに書き込みません。
+- デスクトップの初期設定では待受ポートを開きません。空のフォルダーでのヘッドレス起動では TUN が選択されます。検証には[ループバックの例](agent-readme.md)を使用してください。
+- 一致しない通信には既定のルールが適用されます。直接接続を防ぐ場合はブロックを選択してください。
+- リアルタイム通信ログは 10 MiB のメモリ内に保持します。ローカルの診断ファイルには時刻、バージョン、ビルド種別、イベントコードだけを記録します。
 
 ---
 
@@ -83,7 +83,7 @@
   </tr>
 </table>
 
-> **macOS / Linux のスクリーンショットは準備中です。** 実機での取得後に追加します。過去のクロスプラットフォーム検証は [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md) を参照してください。
+隔離した X11 画面で [Linux のポート選択](docs/acceptance/linux-001-ports.png)と[小さなウィンドウのダーク表示](docs/acceptance/linux-001-ports-compact.png)を確認しました。0.01 の macOS 実機検証は未実施です。両 OS で `bash scripts/check-unix-desktop.sh` を実行すると、パッケージを作成せずに検証できます。
 
 ---
 
@@ -105,7 +105,7 @@
 | **TUN アダプタ** | Win / Linux / macOS | 管理者 / root、Win は署名済み `wintun.dll` | 推奨。全アプリの TCP/UDP をデュアルスタックで取り込み |
 | **WinDivert 傍受** | Windows | 管理者 + `WinDivert` | ロックフリーのポートビットマップ + NAT 中継 |
 | **WFP Callout リダイレクト** | Windows | 管理者 + 署名ドライバ | カーネルでループバックへ転送、プロセス情報付き |
-| **nftables アプリ別リダイレクト** | Linux | root + `nft` + cgroup v2 | 専用テーブル、停止時に自動削除 |
+| **nftables アプリ別リダイレクト** | Linux | root + `nft` + `iproute2` | 専用テーブル、停止時に自動削除 |
 | **eBPF 接続フック** | Linux | root + cgroup v2 + カーネル 5.14+ | カーネル内で宛先を書き換え |
 | **Network Extension** | macOS | 署名済みアプリ | Apple 公式のアプリ別透過プロキシ（root 不要） |
 | **pf リダイレクト** | macOS | root | 専用 pf アンカー |
@@ -117,16 +117,13 @@
 
 ## ダウンロードとパッケージ
 
-- **そのまま実行**：`target/release/proxyfilter.exe`（サイズ最適化済み、ドライバは `drivers/amd64/`）。
-- **ポータブル ZIP**：`dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip`。
+**設定 → バージョン情報** を開くと [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) の正式版を確認します。接続できない場合は、このセッション用の HTTP(S) フォワードプロキシを設定して再試行できます。ダウンロードの進捗確認とキャンセルが可能です。SHA-256 の検証後にもう一度確認すると、インストーラーを開きます。ポータブル版は旧版をバックアップして置き換え、次回起動時に反映します。
 
-| 方式 | コマンド | 成果物 |
-| :--- | :--- | :--- |
-| **A. ポータブル Release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `proxyfilter.exe` + ZIP |
-| **B. NSIS インストーラ** | `powershell -File installer/build.ps1`（NSIS 3 が必要） | `dist/ProxyFilterGUI-Setup-0.1.0.exe` |
-| **C. GitHub Actions** | [.github/workflows/ci.yml](.github/workflows/ci.yml)（手動実行のみ） | `proxyfilter-windows-x64-release` |
+- Windows x64 は `powershell -File installer/build.ps1` で単体 EXE、ガイドとライセンス付き ZIP、NSIS 3 インストーラーを作成します。`-PortableOnly` で NSIS を省略できます。内蔵の Wintun と WinDivert は必要なときに展開します。
+- Linux と macOS は[パッケージ手順](docs/UNIX_PACKAGING.md)に従って x64、arm64 ポータブル版、`.deb`、`.pkg` を作成できます。[GitHub Actions](.github/workflows/ci.yml) の手動ビルドは Windows 成果物のみをアップロードします。
+- Tab と Shift+Tab で移動し、Enter またはスペースで操作します。ナビゲーション、選択項目、進捗には読み上げ用の名前があります。[検証範囲](docs/R12_WINDOW_ACCEPTANCE.md)もご覧ください。
+- 自動化には `proxyfilter --help` と同梱の [CLI ガイド](agent-readme.md)を使用します。MCP サーバーは不要です。`--headless` は選択されたエンジンをすぐに起動します。空のディレクトリでは既定の TUN に注意してください。
 
-コマンドライン：`--data-dir <PATH>`、`--minimized`、`--headless`、`--run-for <SECONDS>`。既定のデータ保存先は `%LOCALAPPDATA%\ProxyFilterGUI` です。
 
 ---
 

@@ -40,6 +40,9 @@ fn blend(dst: [f32; 4], src: [f32; 4], coverage: f32) -> [f32; 4] {
 /// Supersampled RGBA8 bitmap, `size` × `size`, row-major. Callers clamp the
 /// size themselves when the platform imposes one. `light_tile` renders the
 /// pale variant for dark menu bars so the tray glyph keeps contrast.
+// Consumed by the Windows/Linux trays and by tests; the macOS tray goes
+// straight to `render_tone` for its menu-bar-aware variant.
+#[cfg(any(test, windows, target_os = "linux"))]
 pub(crate) fn render(size: usize, status: TrayStatus) -> Vec<u8> {
     render_tone(size, status, false)
 }

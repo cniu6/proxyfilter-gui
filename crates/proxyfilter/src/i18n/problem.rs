@@ -20,6 +20,16 @@ crate::i18n::catalog! {
     invalid_fields;
     unknown_fields;
     invalid_version;
+    port_identity;
+    port_bind;
+    port_clients;
+    port_duplicate;
+    port_proxy;
+    ipv6_mtu;
+    port_adapter;
+    port_stop_first;
+    tun_stop_first;
+    port_startup;
     listener_port;
     listener_address;
     loopback_only;

@@ -59,6 +59,8 @@ fn context(default: RuleAction) -> Arc<EngineContext> {
         mixed_listen_addr: "127.0.0.1:0".into(),
         tun_name: String::new(),
         tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
     })
 }
 

@@ -53,5 +53,7 @@
   "discard_title": "Discard unsaved profile changes?",
   "discard_warning": "Closing now discards unapplied changes in the TOML editor.",
   "delete_title": "Delete profile?",
-  "confirm_delete_named": "Delete profile \"{name}\"? This cannot be undone."
+  "confirm_delete_named": "Delete profile \"{name}\"? This cannot be undone.",
+  "file_dialog_unavailable": "The file dialog could not open. Your draft is unchanged. You can copy or paste the text instead.",
+  "file_dialog_stale": "The editor changed while you were choosing a file. Your edits were kept. Open the file again to import it."
 }

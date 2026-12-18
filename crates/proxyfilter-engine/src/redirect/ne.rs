@@ -7,6 +7,7 @@
 pub(crate) mod bridge;
 #[cfg(target_os = "macos")]
 mod control;
+mod monitor;
 #[cfg(test)]
 mod tests;
 pub(crate) mod wire;
@@ -36,16 +37,21 @@ pub(crate) use running::start;
 
 #[cfg(target_os = "macos")]
 mod running {
-    use super::{bridge, control, new_token, RELAY};
+    use super::{bridge, control, monitor, new_token, RELAY};
     use crate::redirect::Active;
-    use crate::transparent::runner::{self, Runner};
+    use crate::transparent::runner::Runner;
     use crate::EngineContext;
     use anyhow::{Context, Result};
     use std::net::TcpListener;
-    use std::sync::Arc;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
 
     struct Running {
         runner: Runner,
+        live: Arc<AtomicBool>,
     }
 
     pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
@@ -53,6 +59,8 @@ mod running {
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let token = new_token().context("无法生成桥接口令")?;
+        let live = Arc::new(AtomicBool::new(false));
+        let observed = live.clone();
         let runner = Runner::spawn("ne-bridge", ctx, move |ctx, stop, ready| async move {
             let listener = match tokio::net::TcpListener::from_std(listener) {
                 Ok(l) => l,
@@ -62,15 +70,17 @@ mod running {
                 }
             };
             let _ = ready.send(Ok(()));
-            bridge::serve(listener, token, ctx, RELAY, stop.clone()).await;
-            let mut stop = stop;
-            runner::stopped(&mut stop).await;
+            tokio::select! {
+                _ = bridge::serve(listener, token, ctx, RELAY, stop.clone()) => {},
+                _ = monitor::monitor(stop, observed, Duration::from_secs(5), control::connected) => {},
+            }
         })?;
         if let Err(err) = control::start(port, &token, std::process::id()) {
             let _ = runner.stop();
             return Err(err);
         }
-        Ok(Box::new(Running { runner }))
+        live.store(true, Ordering::Release);
+        Ok(Box::new(Running { runner, live }))
     }
 
     impl Active for Running {
@@ -79,12 +89,14 @@ mod running {
         }
 
         fn healthy(&self) -> bool {
-            !self.runner.is_finished() && control::connected()
+            !self.runner.is_finished() && self.live.load(Ordering::Acquire)
         }
 
         fn stop(self: Box<Self>) -> Result<()> {
-            control::stop();
-            self.runner.stop()
+            self.live.store(false, Ordering::Release);
+            let stopped = control::stop();
+            let closed = self.runner.stop();
+            stopped.and(closed)
         }
     }
 }

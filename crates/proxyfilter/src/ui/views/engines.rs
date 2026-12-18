@@ -15,10 +15,10 @@ use self::{
     commands::{click, toggle, Event},
     state::{Action, View},
 };
-use crate::i18n::{common, engines as tr};
-use crate::ui::widgets::control::ControlExt;
+use crate::i18n::{common, engines as tr, shell};
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::{
-    components::{card, hint, stage_tag},
+    components::{card, hint},
     palette, tokens,
     widgets::pill::semantic_badge,
     ProxyFilterApp,
@@ -29,24 +29,44 @@ use gpui_kit::component::{
     h_flex,
     switch::Switch,
     theme::ActiveTheme,
-    v_flex, Disableable, IconName, StyledExt,
+    v_flex, Disableable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
-use proxyfilter_engine::{assess_engine, probe_host, ReadinessLevel};
+use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
 pub(in crate::ui) use state::Review;
 
-fn readiness_badge(level: &ReadinessLevel, cx: &App) -> Div {
+pub(in crate::ui) use commands::quick_action;
+
+pub(in crate::ui) fn offered_here(mode: EngineMode) -> bool {
+    platform::offered(mode, platform::HostOs::current())
+}
+
+fn readiness_badge(readiness: &proxyfilter_engine::EngineReadiness, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let (label, color) = match level {
-        ReadinessLevel::Ready => (tr::ready_ready(), theme.success),
-        ReadinessLevel::NeedsElevation => (tr::ready_admin(), theme.warning),
-        ReadinessLevel::MissingDriver => (tr::ready_driver(), theme.warning),
-        ReadinessLevel::BlockedByPolicy => (tr::ready_policy(), theme.danger),
-        ReadinessLevel::UnsupportedOs => (tr::ready_unsupported(), theme.muted_foreground),
+    let (label, color) = match readiness.level {
+        ReadinessLevel::Ready => (tr::ready_ready().to_owned(), theme.success),
+        ReadinessLevel::NeedsElevation => (tr::ready_admin().to_owned(), theme.warning),
+        ReadinessLevel::MissingDriver => (tr::ready_driver().to_owned(), theme.warning),
+        ReadinessLevel::MissingComponent => (
+            readiness
+                .search_hint
+                .as_deref()
+                .map(tr::host_driver_missing)
+                .unwrap_or_else(|| tr::unavailable().to_owned()),
+            theme.warning,
+        ),
+        ReadinessLevel::BlockedByPolicy => (tr::ready_policy().to_owned(), theme.danger),
+        ReadinessLevel::UnsupportedOs => {
+            (tr::ready_unsupported().to_owned(), theme.muted_foreground)
+        }
     };
+    let description = format!("{} · {label}", descriptor::title(readiness.mode));
     semantic_badge(label, color, cx)
+        .id(("engine-readiness", readiness.mode as usize))
+        .role(Role::Status)
+        .aria_label(description)
 }
 
 fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
@@ -68,7 +88,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         ))
         .child(priv_badge);
     if cfg!(windows) {
-        let wintun = if env.wintun_dll.is_some() {
+        let wintun = if env.has_wintun() {
             semantic_badge(tr::host_driver_ready("wintun.dll"), theme.success, cx)
         } else {
             semantic_badge(
@@ -77,7 +97,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 cx,
             )
         };
-        let divert = if env.windivert_dll.is_some() && env.windivert_sys.is_some() {
+        let divert = if env.has_windivert() {
             semantic_badge(tr::host_driver_ready("WinDivert"), theme.success, cx)
         } else {
             semantic_badge(
@@ -89,15 +109,12 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         badges = badges.child(wintun).child(divert);
     }
 
-    let missing_drivers = cfg!(windows)
-        && (env.wintun_dll.is_none()
-            || (env.arch != "aarch64"
-                && (env.windivert_dll.is_none() || env.windivert_sys.is_none())));
+    let missing_drivers =
+        cfg!(windows) && (!env.has_wintun() || (env.arch != "aarch64" && !env.has_windivert()));
     let mut actions = h_flex().items_center().gap_1p5().flex_wrap();
     if cfg!(windows) && !env.is_elevated {
         actions = actions.child(
             Button::new("request-elevation-btn")
-                .dense()
                 .primary()
                 .icon(AssetIcon::ShieldAlert)
                 .text_label(tr::elevate_btn())
@@ -109,7 +126,6 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
     if missing_drivers {
         actions = actions.child(
             Button::new("download-drivers-btn")
-                .dense()
                 .icon(AssetIcon::Download)
                 .text_label(if app.drivers_downloading {
                     tr::drivers_downloading()
@@ -122,17 +138,20 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 })),
         );
     }
-    actions = actions.child(
+    actions = actions.child(refresh_button(
+        "refresh-host-compat-spin",
         Button::new("refresh-host-compat")
-            .dense()
-            .icon(IconName::Undo2)
-            .text_label(tr::host_compat_refresh())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.host_env = probe_host(Some(&this.core.data_dir));
-                this.elevated = this.host_env.is_elevated;
-                cx.notify();
-            })),
-    );
+            .icon(AssetIcon::RefreshCw)
+            .text_label(tr::host_compat_refresh()),
+        cx.listener(|this, _, _, cx| {
+            this.host_env = probe_host(Some(&this.core.data_dir));
+            this.elevated = this.host_env.is_elevated;
+            cx.notify();
+        }),
+        AssetIcon::RefreshCw,
+        false,
+        cx,
+    ));
 
     card(cx).child(
         h_flex()
@@ -179,9 +198,72 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     v_flex()
         .gap_2p5()
         .child(host_compat_strip(app, cx))
-        .child(listener::render(app, view, &address, auto_start, cx))
+        .map(|page| {
+            if mode == EngineMode::MixedInbound {
+                page.child(
+                    card(cx)
+                        .child(hint(crate::i18n::shell::legacy_capture(), cx))
+                        .child(
+                            Button::new("manage-legacy-port")
+                                .text_label(crate::i18n::shell::ports())
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.navigate(crate::ui::NavTab::Ports);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            } else {
+                page.child(listener::render(app, view, &address, auto_start, cx))
+            }
+        })
+        .when(mode == EngineMode::Tun, |page| {
+            page.child(ipv6_control(app, view, cx))
+        })
         .child(layers(app, view, cx))
         .child(matrix::render(app, cx))
+}
+
+pub(in crate::ui) fn legacy_port(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let cfg = app.core.config.read();
+    let view = View {
+        mode: cfg.active_engine,
+        frame: app.frame(),
+        status: app.core.engine_status(),
+    };
+    listener::render(
+        app,
+        view,
+        &cfg.mixed_listen_addr,
+        cfg.auto_start_listener,
+        cx,
+    )
+}
+
+fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) -> Div {
+    use crate::i18n::shell as text;
+    let enabled = app.core.config.read().tun_ipv6;
+    card(cx).child(crate::ui::components::setting_icon_row(
+        AssetIcon::Network,
+        text::ipv6_capture(),
+        text::ipv6_note(),
+        Switch::new("capture-ipv6")
+            .checked(enabled)
+            .accessibility_label(text::ipv6_capture())
+            .disabled(view.status != EngineStatus::Stopped)
+            .on_change(cx.listener(move |app, value: &bool, window, cx| {
+                if app.allows(view.frame) && app.core.engine_status() == EngineStatus::Stopped {
+                    let selected = *value;
+                    app.change_config(
+                        tr::saved(),
+                        window,
+                        cx,
+                        move |cfg| cfg.tun_ipv6 = selected,
+                        |_, _, _, _| {},
+                    );
+                }
+            })),
+        cx,
+    ))
 }
 
 /// Whether a mode's switch is on, and whether the user can flip it.
@@ -243,7 +325,10 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
         .descriptors
         .iter()
         // A profile imported from another system keeps its mode visible.
-        .filter(|desc| platform::offered(desc.mode, os) || desc.mode == view.mode)
+        .filter(|desc| {
+            desc.mode != EngineMode::MixedInbound
+                && (platform::offered(desc.mode, os) || desc.mode == view.mode)
+        })
         .collect();
     ordered.sort_by_key(|desc| platform::display_rank(desc.mode));
     let theme = cx.theme().clone();
@@ -266,11 +351,10 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 }
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
             });
-        let port_badge = if platform::opens_port(desc.mode) {
-            semantic_badge(tr::port_badge(), theme.warning, cx)
-        } else {
-            semantic_badge(tr::no_port_badge(), theme.info, cx)
-        };
+        // Only the opt-in port mode advertises its port. "No port" is the
+        // default for every mode here and adds no decision-relevant info.
+        let port_badge = platform::opens_port(desc.mode)
+            .then(|| semantic_badge(tr::port_badge(), theme.warning, cx));
         h_flex()
             .w_full()
             .min_w_0()
@@ -312,9 +396,33 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                             .when(platform::recommended(desc.mode) && implemented, |r| {
                                 r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
                             })
-                            .child(port_badge)
-                            .child(stage_tag(desc.stage, cx))
-                            .child(readiness_badge(&readiness.level, cx)),
+                            .when_some(port_badge, |r, badge| r.child(badge))
+                            // Runtime status belongs only to the selected mode.
+                            // Readiness below answers a different question.
+                            .when(desc.mode == view.mode, |r| {
+                                let (label, color) = if view.status == EngineStatus::Running {
+                                    (shell::running(), theme.success)
+                                } else {
+                                    (tr::engine_not_running(), theme.muted_foreground)
+                                };
+                                r.child(
+                                    h_flex()
+                                        .id(("engine-runtime", desc.mode as usize))
+                                        .gap_1()
+                                        .role(Role::Status)
+                                        .aria_label(format!("{} · {label}", title))
+                                        .child(
+                                            div()
+                                                .w(px(6.))
+                                                .h(px(6.))
+                                                .flex_shrink_0()
+                                                .rounded_full()
+                                                .bg(color),
+                                        )
+                                        .child(semantic_badge(label, color, cx)),
+                                )
+                            })
+                            .child(readiness_badge(&readiness, cx)),
                     )
                     .child(hint(descriptor::description(desc), cx))
                     .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground)),
@@ -355,14 +463,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(div().w(px(3.)).flex_shrink_0())
-                .child(div().flex_1().min_w_0().child(tr::layers_title()))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(tokens::CAPTION)
-                        .font_normal()
-                        .child(tr::matrix_axis_badge()),
-                ),
+                .child(div().flex_1().min_w_0().child(tr::layers_title())),
         )
         .children(rows)
 }

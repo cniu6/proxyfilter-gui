@@ -19,15 +19,21 @@
 - **卡片与控件**：卡片（`panel`）再亮一级，深色 `#2b2d33`、浅色 `#fdfdfe`；分段控件凹槽 `track`、选中块 `checked` 和悬停色同样带一点冷色。侧栏选中项改为中性浅底加正文颜色，和 Windows 设置的导航一致，蓝色只留给左侧指示条。
 - 对比度测试同时检查云母底两端、内容层、卡片和抬起面上的正文、细节字、强调色和状态色，下限仍是 4.5∶1。深色错误色因此从 `#ff6a5c` 调成 `#ff7062`。
 
-## 无边框玻璃标题栏、品牌图标与桌面动效
+## 自绘窗口外框、品牌图标与桌面动效
 
 - **品牌视觉与原生 Windows 图标**：
   - [logo.svg](../crates/proxyfilter/resources/logo.svg)、多分辨率 [icon.ico](../crates/proxyfilter/resources/icons/icon.ico)（`16–48` 32bpp DIB + `64/256` PNG 混合图标）与高清 [logo-128.png](../crates/proxyfilter/resources/icons/logo-128.png) 构成统一路由分叉标识。
   - [build.rs](../crates/proxyfilter/build.rs) 发现 Windows SDK `rc.exe` 并将图标资源与 `VERSIONINFO` 嵌入 Windows EXE；窗口创建时通过 `apply_window_icon`（`WM_SETICON`）绑定大小标题/任务栏图标；[tray/](../crates/proxyfilter/src/tray/mod.rs) 以 3× 超采样渲染 DPI 自适应抗锯齿多状态托盘图标（运行中/空闲/降级状态角点），Windows 转成 BGRA HICON，macOS 编码为 PNG 交给 18 pt 菜单栏 `NSImage`，Linux 转成 ARGB32 网络字节序交给 StatusNotifier。Linux 窗口还设置 `app_id` 与 PNG 窗口图标。
   - [assets.rs](../crates/proxyfilter/src/ui/assets.rs) 为桌面端统一嵌入 `1.8 px` 精细描边的 Lucide 图标集。
-- **无边框集成标题栏与底栏**（[shell/titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：基于 `TitleBar::window_options()` 构建 38 px 玻璃标题栏（含 20 px 全彩品牌图标、居中监听状态与实时速率胶囊、置顶 Pin 及 `44×34` 原生窗口控制区），底部配备 26 px 遥测与语言状态栏。
-- **Linux 窗口边框**：Linux 请求自绘边框（`WindowDecorations::Client`），不再叠系统标题栏。拖动、双击最大化、右键窗口菜单和三个窗口按钮由 [shell/frame.rs](../crates/proxyfilter/src/ui/shell/frame.rs) 处理，边缘缩放和阴影来自 Root 的 `window_border`。X11 没有合成器时透明阴影不再退回系统边框，而是通过 X Shape 裁掉不可混合的阴影预留和输入区域，仍保持整套窗口由应用自绘；有合成器时保留正常阴影。X11 还会从根屏幕尺寸推导 HiDPI 缩放，避免高密度虚拟显示器按 1x 渲染。Windows 仍走原生命中测试和贴靠布局。
-- **macOS 标题栏**：gpui 在 macOS 声明 `app_owns_titlebar_drag`，系统中 hit-test 拖动为空操作，所以 frame.rs 的拖动行同样负责 macOS：`start_window_move` 拖动窗口，双击走 `titlebar_double_click()` 遵循系统“缩放/最小化”偏好。红绿灯原生按钮保持可见并垂直居中于 36 px 标题栏（`traffic_light_position` 9,11），品牌区右移 `TRAFFIC_LIGHT_INSET` 76 px 避让且不绘制自绘窗口按钮；置顶 Pin 通过 `NSFloatingWindowLevel` 实现（[appearance.rs](../crates/proxyfilter/src/ui/appearance.rs)）。
+- **窗口外框默认由应用自己画**（[shell/frame.rs](../crates/proxyfilter/src/ui/shell/frame.rs)、[main.rs](../crates/proxyfilter/src/main.rs) 的 `main_window_options`）：三端都和 Zed 等 GPUI 应用一样，由应用画标题栏、拖动区和最小化/最大化/关闭三个按钮。`frame::Chrome` 把三种情况分开：
+  - **Windows**（`Chrome::Client`）：透明标题栏，应用画整行标题和三个按钮。每个按钮带 `WindowControlArea`，系统命中测试照常工作：悬停最大化弹出贴靠布局（Snap Layouts）、拖动、双击最大化、系统菜单，边缘缩放由 DWM 负责。
+  - **macOS**（`Chrome::Overlay`）：应用画标题行，系统红绿灯放在行内（`traffic_light_position` 9,11）。AppKit 不给自定义按钮命中测试的接口，红绿灯又承担全屏、平铺和窗口菜单，所以保留。gpui 在 macOS 声明 `app_owns_titlebar_drag`，空白处负责 `start_window_move`，双击走 `titlebar_double_click()`；左侧留 `TRAFFIC_LIGHT_INSET` 76 px。
+  - **Linux**（默认 `Chrome::Client`）：请求客户端边框（`WindowDecorations::Client`），Root 的 `window_border` 画阴影和缩放边缘，应用的三个按钮负责最小化、最大化/还原、关闭，标题行负责拖动、双击最大化和右键窗口菜单。几种环境的做法：
+    - X11 有合成器且窗口管理器支持 `_GTK_FRAME_EXTENTS`（Xfwm4、Mutter、KWin 等）：gpui 直接走客户端边框。
+    - X11 没有合成器，或窗口管理器不支持 `_GTK_FRAME_EXTENTS`（如 Openbox）：gpui 会退回服务端边框。此时 `claim_x11_frame` 在窗口打开后把 `_MOTIF_WM_HINTS`（类型 `_MOTIF_WM_HINTS`）设成 `2,0,0,0,0` 请窗口管理器去掉外框，并重新映射一次让它重读；`square_frame` 画一圈 1 px 直角细边和 5 px 缩放边缘（角上 12 px），缩放走 `_NET_WM_MOVERESIZE`。Chromium、VS Code、winit 的 `with_decorations(false)` 都是这个做法。
+    - Wayland：GNOME（Mutter）、Weston 不提供服务端边框，始终由应用画；KWin、Sway 等支持 `xdg-decoration` 的合成器会接受应用要求的客户端边框。合成器坚持服务端边框时跟随合成器，不会出现两套按钮。
+    - 设置页“使用系统窗口外框”（仅 Linux，`UiPrefs::system_frame`，默认关闭）：打开后请求服务端边框（`Chrome::System`），由窗口管理器画标题栏和三个按钮，应用不再画按钮。和 Zed 的 `window_decorations` 设置一样，重启程序后生效，因为 Xfwm4 等窗口管理器不会给已经打开的窗口加上或去掉外框。
+- **应用条与底栏**（[shell/titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：应用条就是标题行，居中显示监听状态与实时速率胶囊，右侧是置顶 Pin。品牌图标和名称在系统外框和 macOS 下放在侧栏顶部，只有 Linux 客户端边框时才放在应用条左侧。底部是 26 px 遥测与语言状态栏。
 - **原生 DWM 属性**：通过 `DwmSetWindowAttribute` 同步 `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`。
 - **界面动效与开关**：
   - 侧栏 `3×16 px` 强调色指示条通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`167 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；

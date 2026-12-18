@@ -11,7 +11,9 @@ use std::os::unix::io::AsRawFd;
 
 pub(super) struct Binding {
     pub source: SocketAddr,
+    #[cfg(target_os = "linux")]
     pub if_name: String,
+    #[cfg(target_os = "macos")]
     pub if_index: u32,
 }
 
@@ -180,7 +182,9 @@ pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
         }
         Ok(Binding {
             source,
+            #[cfg(target_os = "linux")]
             if_name: nic.name,
+            #[cfg(target_os = "macos")]
             if_index: nic.if_index,
         })
     })

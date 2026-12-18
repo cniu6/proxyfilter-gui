@@ -11,7 +11,7 @@ use gpui_kit::component::{
     IconNamed, Sizable, StyledExt,
 };
 use gpui_kit::*;
-use proxyfilter_core::{ImplementationStage, Language, Preferences};
+use proxyfilter_core::{Language, Preferences};
 use proxyfilter_engine::EngineStatus;
 
 /// Standard 1 px horizontal divider styled with the active theme border color.
@@ -280,17 +280,6 @@ where
 
 fn status_tag(text: &'static str, accent: Hsla, cx: &App) -> Div {
     semantic_badge(text, accent, cx)
-}
-
-/// Honest implementation-stage pill for engines and platform hooks.
-pub fn stage_tag(stage: ImplementationStage, cx: &App) -> Div {
-    let theme = cx.theme();
-    let (text, accent) = match stage {
-        ImplementationStage::Real => (tr::available(), theme.success),
-        ImplementationStage::Experimental => (tr::experimental(), theme.info),
-        ImplementationStage::PreRegisteredStub => (tr::reserved(), theme.warning),
-    };
-    status_tag(text, accent, cx)
 }
 
 /// Honest runtime status pill for the active engine.

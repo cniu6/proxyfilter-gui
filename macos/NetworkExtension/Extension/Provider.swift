@@ -19,7 +19,7 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         guard let config = BridgeConfig(options: options) else {
             os_log("missing bridge options", log: log, type: .error)
             return completionHandler(NSError(domain: "proxyfilter.ne", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "ProxyFilter 没有给出桥接端口和口令",
+                NSLocalizedDescriptionKey: "桥接配置无效，请从应用重新启动 / Invalid bridge configuration. Restart the proxy from the app.",
             ]))
         }
         bridge = config
@@ -63,10 +63,11 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     private func identity(of flow: NEAppProxyFlow) -> AppIdentity? {
         guard let token = flow.metaData.sourceAppAuditToken,
               token.count == MemoryLayout<audit_token_t>.size else { return nil }
-        let words = token.withUnsafeBytes { Array($0.bindMemory(to: UInt32.self)) }
-        let pid = words[5]
+        var audit = audit_token_t()
+        _ = withUnsafeMutableBytes(of: &audit) { token.copyBytes(to: $0) }
+        let pid = audit.val.5
         var code: SecCode?
-        let attrs = [kSecGuestAttributeAudit: token] as CFDictionary
+        let attrs = [kSecGuestAttributeAudit as String: token as CFData] as CFDictionary
         var path = ""
         if SecCodeCopyGuestWithAttributes(nil, attrs, [], &code) == errSecSuccess, let code {
             var staticCode: SecStaticCode?

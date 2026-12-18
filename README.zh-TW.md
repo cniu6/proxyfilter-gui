@@ -28,11 +28,11 @@
 
 ## 簡介
 
-**ProxyFilterGUI** 將桌面圖形介面與非同步網路分流核心整合於單一原生執行檔，無需 Electron 或 WebView2（Windows Release 僅約 **15.2 MiB**，閒置記憶體極低）。程式堅持克制與透明：
+**ProxyFilterGUI 0.01** 將桌面介面與非同步流量分流整合在單一原生程式中。執行 `proxyfilter --version` 可查看版本。原始碼的版本標記不代表已公開發行。
 
-- **預設不開啟本機監聽埠**，不擅自修改系統代理、DNS、路由表或開機啟動項；
-- **內建不可刪除的「預設保底規則」（動作：直連）**，可自由開關並調整優先順序，避免未命中流量意外斷網；
-- **純本機零遙測**，命中記錄與 10 MiB 診斷日誌僅存於記憶體，不將憑證、網域清單或原始通訊內容寫入磁碟。
+- 桌面預設不開啟監聽埠。空目錄的無視窗模式預設啟動 TUN，請用[回環範例](agent-readme.md)進行本機測試。
+- 未命中時套用預設規則。若要禁止未命中流量直接連線，請選擇阻擋。
+- 即時流量記錄使用 10 MiB 記憶體緩衝區。本機診斷檔案只保留時間、版本、建置類型與事件代碼。
 
 ---
 
@@ -83,7 +83,7 @@
   </tr>
 </table>
 
-> **macOS / Linux 截圖：待補充。** 需於對應真機擷取；歷史跨平台驗收記錄見 [docs/R12_WINDOW_ACCEPTANCE.md](docs/R12_WINDOW_ACCEPTANCE.md)。
+在獨立 X11 畫面驗證了 [Linux 連接埠多選](docs/acceptance/linux-001-ports.png)與[窄視窗深色模式](docs/acceptance/linux-001-ports-compact.png)。0.01 尚未在 macOS 實機測試。兩個平台均可執行 `bash scripts/check-unix-desktop.sh` 驗證本機建置，不會打包。
 
 ---
 
@@ -105,7 +105,7 @@
 | **TUN 虛擬網卡** | Win / Linux / macOS | 管理員 / root；Win 需簽章 `wintun.dll` | 預設推薦：雙棧 TCP/UDP 全應用接管 |
 | **WinDivert 攔截** | Windows | 管理員 + `WinDivert` | 無鎖埠位圖 + NAT 中繼 |
 | **WFP Callout 重新導向** | Windows | 管理員 + 簽章驅動 | 核心層導向回環埠並帶程序歸屬 |
-| **nftables 按程式重新導向** | Linux | root + `nft` + cgroup v2 | 獨立表，停止後自動清理 |
+| **nftables 按程式重新導向** | Linux | root + `nft` + `iproute2` | 獨立表，停止後自動清理 |
 | **eBPF 連線鉤子** | Linux | root + cgroup v2 + 核心 5.14+ | 核心態改寫目的位址 |
 | **Network Extension** | macOS | 簽章應用 | 蘋果官方按應用透明代理，免 root |
 | **pf 防火牆重新導向** | macOS | root | 獨立 pf 錨點 |
@@ -117,16 +117,13 @@
 
 ## 下載與打包
 
-- **直接執行**：`target/release/proxyfilter.exe`（體積最佳化，驅動位於 `drivers/amd64/`）。
-- **免安裝壓縮包**：`dist/ProxyFilterGUI-0.1.0-windows-x64-portable.zip`。
+開啟 **設定 → 關於** 即可從 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) 檢查正式版。連線失敗可輸入本次工作階段的 HTTP(S) 正向代理後重試。確認下載後可查看進度或取消。通過 SHA-256 驗證後再次確認，即可開啟安裝程式，或備份並替換可攜版，於下次啟動生效。
 
-| 方案 | 指令 | 產物 |
-| :--- | :--- | :--- |
-| **A. 免安裝 Release** | `cargo build --release --offline --locked -p proxyfilter` + `installer/fetch_drivers.ps1` | `proxyfilter.exe` + 壓縮包 |
-| **B. NSIS 安裝程式** | `powershell -File installer/build.ps1`（需 NSIS 3） | `dist/ProxyFilterGUI-Setup-0.1.0.exe` |
-| **C. GitHub Actions** | [.github/workflows/ci.yml](.github/workflows/ci.yml)（僅手動觸發） | `proxyfilter-windows-x64-release` |
+- Windows x64 執行 `powershell -File installer/build.ps1` 產生單一 EXE、附指南與授權的 ZIP 和 NSIS 3 安裝程式。`-PortableOnly` 可略過 NSIS。預設內嵌 Wintun 與 WinDivert，按需解壓。
+- Linux 與 macOS 依照[本機打包步驟](docs/UNIX_PACKAGING.md)建立 x64、arm64 可攜版與 `.deb`、`.pkg`。手動 [GitHub Actions](.github/workflows/ci.yml) 建置僅上傳 Windows 產物。
+- Tab 與 Shift+Tab 移動焦點，Enter 或空白鍵啟動控制項。導覽、分段選項和下載進度支援螢幕閱讀器。參見[驗收紀錄](docs/R12_WINDOW_ACCEPTANCE.md)。
+- 自動化工具可先執行 `proxyfilter --help`，再閱讀隨附的 [CLI 指南](agent-readme.md)，無需 MCP 服務。`--headless` 會立即啟動引擎，空目錄預設為 TUN。
 
-命令列參數：`--data-dir <PATH>`、`--minimized`、`--headless`、`--run-for <SECONDS>`。預設資料目錄：`%LOCALAPPDATA%\ProxyFilterGUI`。
 
 ---
 

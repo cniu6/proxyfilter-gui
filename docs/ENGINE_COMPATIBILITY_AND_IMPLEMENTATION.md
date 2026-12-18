@@ -48,6 +48,7 @@
   - **Windows 7–11**：`IP_UNICAST_IF`（IPv4 网络字节序）与 `IPV6_UNICAST_IF`（IPv6 主机字节序）+ 源地址 `bind()`，仅绑定已连接且存在首选源地址的适配器，绝不静默回退默认网卡。
   - **Linux**：`setsockopt(SO_BINDTODEVICE)` + `/sys/class/net` 枚举（不依赖额外 crate）。
   - **macOS**：`setsockopt(IP_BOUND_IF / IPV6_BOUND_IF)` + `if_nametoindex`。
+- **网段规则走临时系统路由**：只按 IP/网段指定网卡的规则编译成路由（[direct_nic.rs](../crates/proxyfilter-engine/src/direct_nic.rs)）。Windows 用 `CreateIpForwardEntry2`；Linux 用 `ip -4/-6 route add <网段> [via <网关>] dev <网卡> proto static metric 1`；macOS 用 `route -n add -inet/-inet6 -net <网段> <网关>`，没有网关时用 `-interface <网卡>`（[unix_routes.rs](../crates/proxyfilter-engine/src/direct_nic/unix_routes.rs)）。网关取该网卡自己的默认路由。每条路由记下精确的删除命令，重载、停止或退出时删除；系统里已有的同网段路由不会被替换，也不会被删除。此前 Linux/macOS 只计数不写路由，日志却报告已安装，现已补齐。
 - **独立引擎运行**：启用 `DirectNic` 模式时，核验至少存在可用活动网卡并启动回环转发入口，结合 `nic_bindings` 策略和规则级 `DirectNic(id)` 强制走指定物理网卡。
 
 ### L5：跨平台 TUN 虚拟网卡引擎（`Wintun` / Linux `/dev/net/tun` / macOS `utun` + `smoltcp 0.14`）

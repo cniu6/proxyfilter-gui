@@ -29,67 +29,6 @@ pub(super) fn restore(old: &AppConfig, cfg: &mut AppConfig, keep: &mut HashSet<S
     }
 }
 
-impl UnifiedCore {
-    pub(super) fn launch_chain_probe(&self, id: &str) -> Result<tokio::task::JoinHandle<()>> {
-        let session = Arc::clone(&self.lifecycle.session);
-        let gate = self.lifecycle.session.try_lock().context(notices::BUSY)?;
-        ensure!(gate.as_ref().is_some_and(|s| !s.closing), notices::CLOSING);
-        ensure!(self.command_state() == CommandState::Idle, notices::BUSY);
-        let cfg = self.config.read();
-        ensure!(
-            cfg.proxy_chains.iter().any(|c| c.id == id),
-            Problem::new(tr::no_node, "PF1201")
-        );
-        let local = listener(&cfg)?;
-        drop(cfg);
-        // The route new connections would take right now, group hops included.
-        let route = self.rule_engine.0.load().rules.snapshot().lookup_route(id);
-        let mut states = self.lifecycle.probes.0.write();
-        ensure!(
-            !matches!(states.get(id), Some(Status::Running(_))),
-            Problem::new(tr::probe_busy, "PF1202")
-        );
-        ensure!(
-            states
-                .values()
-                .filter(|s| matches!(s, Status::Running(_)))
-                .count()
-                < MAX_PROBES,
-            Problem::new(tr::probe_full, "PF1203")
-        );
-        let pending = Arc::downgrade(&self.lifecycle.probes);
-        let guard = Arc::clone(&self.loop_guard);
-        let config = self.config.clone();
-        let policy = self.rule_engine.clone();
-        let chain_id = id.to_owned();
-        let task = self.runtime().spawn(async move {
-            let (healthy, elapsed, message) = measure_chain(route, local, &guard).await;
-            let Some(probes) = pending.upgrade() else {
-                return;
-            };
-            let gate = session.lock();
-            if gate.as_ref().is_none_or(|s| s.closing) {
-                return;
-            }
-            let mut cfg = config.0.write();
-            let mut states = probes.0.write();
-            if !matches!(states.get(&chain_id), Some(Status::Running(handle)) if handle.id() == tokio::task::id())
-            {
-                return;
-            }
-            states.insert(chain_id.clone(), Status::Finished(message));
-            drop(states);
-            if let Some(current) = cfg.proxy_chains.iter_mut().find(|c| c.id == chain_id) {
-                current.healthy = healthy;
-                current.latency_ms = elapsed;
-                republish(&policy, cfg);
-            }
-        });
-        states.insert(id.to_owned(), Status::Running(task.abort_handle()));
-        Ok(task)
-    }
-}
-
 pub(super) async fn measure_chain(
     route: Option<UpstreamRoute>,
     local: SocketAddr,
@@ -133,6 +72,11 @@ pub(super) async fn measure_chain(
                 .await
                 .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
         }
+        // Same protection as a node probe: never let a running engine capture it.
+        guard
+            .socket_guard(entry.bind_nic_id.is_some())
+            .protect(&socket, target)
+            .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
         let mut stream = socket
             .connect(target)
             .await

@@ -62,4 +62,6 @@ crate::i18n::catalog! {
     discard_warning;
     delete_title;
     confirm_delete_named(name);
+    file_dialog_unavailable;
+    file_dialog_stale;
 }

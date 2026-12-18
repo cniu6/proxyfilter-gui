@@ -20,7 +20,7 @@ if args.count >= 3, args[1] == "ne" {
     case "stop": control.stop()
     case "status": control.status()
     case "uninstall": control.uninstall()
-    default: ProxyControl.fail("未知命令 \(args[2])", code: 64)
+    default: ProxyControl.fail("未知命令 / Unknown command", code: 64)
     }
     dispatchMain()
 }
@@ -29,5 +29,5 @@ if args.count >= 3, args[1] == "ne" {
 let gui = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/proxyfilter").path
 var argv: [UnsafeMutablePointer<CChar>?] = [strdup(gui)] + args.dropFirst().map { strdup($0) } + [nil]
 execv(gui, &argv)
-FileHandle.standardError.write("无法启动 \(gui): \(String(cString: strerror(errno)))\n".data(using: .utf8)!)
+FileHandle.standardError.write("无法启动，请检查应用完整性 / Could not start ProxyFilterGUI. Check the app bundle.\n".data(using: .utf8)!)
 exit(1)

@@ -12,7 +12,8 @@ pub mod telemetry;
 
 pub use chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 pub use config::{
-    AppConfig, Language, PersistenceStore, Preferences, CURRENT_SCHEMA_VERSION, DEFAULT_ENGINE,
+    AppConfig, Language, PersistenceStore, Preferences, ProxyPort, CURRENT_SCHEMA_VERSION,
+    DEFAULT_ENGINE, MAX_PROXY_PORTS,
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, same_program, AutoBypassReason, DnsAndLeakConfig,
@@ -36,7 +37,7 @@ pub use protection::{
 };
 pub use rules::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
-    move_entry_to, preview_group_resolution, preview_group_resolution_with_chains,
+    move_entry_to, move_selection, preview_group_resolution, preview_group_resolution_with_chains,
     shadowed_by_with_default, sort_preserving_priorities, validate_routing,
     validate_routing_with_chains, validate_rules, CompiledRuleSnapshot, DefaultRulePolicy,
     FlowQuery, GroupResolution, MatchOutcome, Move, OrderEntry, Place, RuleEngine, Tables,

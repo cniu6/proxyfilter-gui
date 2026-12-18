@@ -60,86 +60,63 @@ function Assert-Sha256([string]$Path, [string]$Expected) {
     }
 }
 
-function Download-Verified([string[]]$Urls, [string]$Dest, [string]$ExpectedSha) {
-    if ((-not $Force) -and (Test-Path $Dest)) {
-        try {
-            Assert-Sha256 $Dest $ExpectedSha
-            return
-        } catch {
-            Remove-Item -Force $Dest -ErrorAction SilentlyContinue
-        }
+# Only read the explicitly named archive members. A failed hash never replaces a prior copy.
+function Copy-VerifiedMembers([string]$Archive, [string[]]$Urls, [string]$ExpectedSha, [array]$Members) {
+    $missing = @($Members | Where-Object {
+        if ($Force) { return $true }
+        try { Assert-Sha256 (Join-Path $archOut $_.Name) $_.Hash; return $false } catch { return $true }
+    })
+    if (-not $missing.Count) { return }
+    $cached = Join-Path $env:TEMP "proxyfilter-driver-cache\$Archive"
+    $zip = $null
+    if (-not $Force -and (Test-Path -LiteralPath $cached)) {
+        try { Assert-Sha256 $cached $ExpectedSha; $zip = $cached } catch { $zip = $null }
     }
-    $lastErr = $null
-    foreach ($url in $Urls) {
-        try {
-            Write-Host "Fetching $url ..."
-            $curl = (Get-Command curl.exe -ErrorAction SilentlyContinue).Source
-            if ($curl) {
-                & $curl -fsSL --connect-timeout 15 --max-time 60 $url -o $Dest
-                if ($LASTEXITCODE -ne 0) { throw "curl exited with $LASTEXITCODE" }
-            } else {
-                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Dest
+    $stage = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("pf-drivers-" + [guid]::NewGuid()))
+    try {
+        if (-not $zip) {
+            foreach ($url in $Urls) {
+                $dest = Join-Path $stage.FullName $Archive
+                try {
+                    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                        curl.exe -fsSL --connect-timeout 15 --max-time 60 $url -o $dest
+                        if ($LASTEXITCODE -ne 0) { throw 'download failed' }
+                    } else {
+                        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest
+                    }
+                    Assert-Sha256 $dest $ExpectedSha
+                    $zip = $dest
+                    break
+                } catch { Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue }
             }
-            Assert-Sha256 $Dest $ExpectedSha
-            return
-        } catch {
-            $lastErr = $_
-            Remove-Item -Force $Dest -ErrorAction SilentlyContinue
         }
-    }
-    throw "Failed to download verified artifact ($ExpectedSha): $lastErr"
+        if (-not $zip) { throw "Cannot obtain a verified $Archive" }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $reader = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            foreach ($member in $missing) {
+                $entry = $reader.GetEntry($member.Entry)
+                if (-not $entry -or $entry.Length -gt 2MB) { throw "Invalid entry $($member.Entry)" }
+                $path = Join-Path $stage.FullName $member.Name
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $path)
+                Assert-Sha256 $path $member.Hash
+                Copy-Item -LiteralPath $path -Destination (Join-Path $archOut $member.Name) -Force
+            }
+        } finally { $reader.Dispose() }
+    } finally { Remove-Item -LiteralPath $stage.FullName -Force -Recurse }
 }
 
-$cacheDir = Join-Path $env:TEMP 'proxyfilter-driver-cache'
-New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-
-# 1. Wintun
-$targetWintun = Join-Path $archOut 'wintun.dll'
-$needWintun = $Force -or (-not (Test-Path $targetWintun))
-if (-not $needWintun) {
-    try { Assert-Sha256 $targetWintun $WintunDllSha[$Arch] } catch { $needWintun = $true }
-}
-if ($needWintun) {
-    $zip = Join-Path $cacheDir 'wintun-0.14.1.zip'
-    Download-Verified @($WintunUrl) $zip $WintunZipSha
-    $stage = Join-Path $cacheDir 'wintun-0.14.1'
-    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-    Expand-Archive -Force -Path $zip -DestinationPath $stage
-    $src = Join-Path $stage "wintun\bin\$Arch\wintun.dll"
-    Assert-Sha256 $src $WintunDllSha[$Arch]
-    Copy-Item -Force $src $targetWintun
-    Write-Host "Installed $targetWintun"
-}
-
-# 2. WinDivert (official WHQL builds exist for amd64 and x86; not arm64)
+Copy-VerifiedMembers 'wintun-0.14.1.zip' @($WintunUrl) $WintunZipSha @(
+    @{ Name = 'wintun.dll'; Entry = "wintun/bin/$Arch/wintun.dll"; Hash = $WintunDllSha[$Arch] },
+    @{ Name = 'Wintun-LICENSE.txt'; Entry = 'wintun/LICENSE.txt'; Hash = '183ADAC21E7D96C508C8FD34D394B7B6708BC81564AD1BAD61AB66143A008CD2' }
+)
 if ($DivertFiles.ContainsKey($Arch)) {
     $spec = $DivertFiles[$Arch]
-    $targetDll = Join-Path $archOut 'WinDivert.dll'
-    $targetSys = Join-Path $archOut $spec.Sys
-    $needDivert = $Force -or (-not (Test-Path $targetDll)) -or (-not (Test-Path $targetSys))
-    if (-not $needDivert) {
-        try {
-            Assert-Sha256 $targetDll $spec.DllSha
-            Assert-Sha256 $targetSys $spec.SysSha
-        } catch {
-            $needDivert = $true
-        }
-    }
-    if ($needDivert) {
-        $zip = Join-Path $cacheDir 'WinDivert-2.2.2-A.zip'
-        Download-Verified $DivertUrls $zip $DivertZipSha
-        $stage = Join-Path $cacheDir 'WinDivert-2.2.2-A'
-        if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-        Expand-Archive -Force -Path $zip -DestinationPath $stage
-        $srcDll = Join-Path $stage "WinDivert-2.2.2-A\$($spec.SubDir)\WinDivert.dll"
-        $srcSys = Join-Path $stage "WinDivert-2.2.2-A\$($spec.SubDir)\$($spec.Sys)"
-        Assert-Sha256 $srcDll $spec.DllSha
-        Assert-Sha256 $srcSys $spec.SysSha
-        Copy-Item -Force $srcDll $targetDll
-        Copy-Item -Force $srcSys $targetSys
-        Write-Host "Installed $targetDll + $targetSys"
-    }
+    $prefix = "WinDivert-2.2.2-A/$($spec.SubDir)"
+    Copy-VerifiedMembers 'WinDivert-2.2.2-A.zip' $DivertUrls $DivertZipSha @(
+        @{ Name = 'WinDivert.dll'; Entry = "$prefix/WinDivert.dll"; Hash = $spec.DllSha },
+        @{ Name = $spec.Sys; Entry = "$prefix/$($spec.Sys)"; Hash = $spec.SysSha },
+        @{ Name = 'WinDivert-LICENSE.txt'; Entry = 'WinDivert-2.2.2-A/LICENSE'; Hash = '14A0CB5214D536E4FDAE6AA3F5696F981EEDA106CD026E9794BBA489EE79D628' }
+    )
 }
-
-Write-Host "Drivers ready in $archOut"
-Get-ChildItem -File $archOut | Select-Object Name, Length
+Write-Host "Verified files ready in $archOut"

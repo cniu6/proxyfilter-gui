@@ -44,7 +44,7 @@ define_class!(
         #[unsafe(method(trayAction:))]
         fn tray_action(&self, sender: &NSMenuItem) {
             let event = match sender.tag() {
-                CMD_SHOW => TrayEvent::Show,
+                CMD_SHOW => TrayEvent::Show(None),
                 CMD_HIDE => TrayEvent::Hide,
                 CMD_EXIT => TrayEvent::Exit,
                 _ => return,
@@ -153,7 +153,7 @@ impl WakeListener {
                     // The shutdown self-connect also lands here; the flipped
                     // flag ends the loop before another ping can be sent.
                     if listener.accept().is_ok() {
-                        let _ = events.send(TrayEvent::Show);
+                        let _ = events.send(TrayEvent::Show(None));
                     }
                 }
             })

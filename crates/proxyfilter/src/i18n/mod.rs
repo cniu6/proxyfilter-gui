@@ -266,6 +266,26 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "wifi",
+                include_str!(concat!("../../locales/", $dir, "/wifi.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "ip_info",
+                include_str!(concat!("../../locales/", $dir, "/ip_info.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "port_lookup",
+                include_str!(concat!("../../locales/", $dir, "/port_lookup.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "ports",
+                include_str!(concat!("../../locales/", $dir, "/ports.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "settings",
                 include_str!(concat!("../../locales/", $dir, "/settings.json")),
             ),
@@ -273,6 +293,11 @@ macro_rules! embed_locale_sections {
             (
                 "shell",
                 include_str!(concat!("../../locales/", $dir, "/shell.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "update",
+                include_str!(concat!("../../locales/", $dir, "/update.json")),
             ),
         ]
     }};
@@ -413,9 +438,15 @@ pub(crate) mod connections;
 #[cfg(feature = "desktop")]
 pub(crate) mod engines;
 #[cfg(feature = "desktop")]
+pub(crate) mod ip_info;
+#[cfg(feature = "desktop")]
 pub(crate) mod nodes;
 #[cfg(feature = "desktop")]
 pub(crate) mod overview;
+#[cfg(feature = "desktop")]
+pub(crate) mod port_lookup;
+#[cfg(feature = "desktop")]
+pub(crate) mod ports;
 #[cfg(feature = "desktop")]
 pub(crate) mod profiles;
 #[cfg(feature = "desktop")]
@@ -428,6 +459,10 @@ pub(crate) mod rules;
 pub(crate) mod settings;
 #[cfg(feature = "desktop")]
 pub(crate) mod shell;
+#[cfg(feature = "desktop")]
+pub(crate) mod update;
+#[cfg(feature = "desktop")]
+pub(crate) mod wifi;
 
 #[cfg(test)]
 mod tests;

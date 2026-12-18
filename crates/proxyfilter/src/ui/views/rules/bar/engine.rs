@@ -1,11 +1,11 @@
 //! Engine group of the quick bar: mode dropdown (reserved engines listed but
 //! disabled), live status tag, listen address and the start/stop control.
-//! Stopping arms `Confirm::Stop`, rendered by the centered `confirm_modal`.
+//! Reuse the engine page’s asynchronous actions and confirmation dialog.
 use crate::i18n::rules::bar as tr;
 use crate::ui::mode_label;
 use crate::ui::shell::NavTab;
 use crate::ui::widgets::control::{self, ControlExt};
-use crate::ui::{components::engine_status_tag, Confirm, ProxyFilterApp};
+use crate::ui::{components::engine_status_tag, views::engines, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, Disableable, IconName};
 use gpui_kit::*;
@@ -22,6 +22,7 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             .find(|d| d.mode == cfg.active_engine)
             .is_some_and(|d| d.stage.runnable())
     };
+    let submit = engines::quick_action(app, cx);
     let control = Button::new("bar-engine-control")
         .text_label(if running {
             tr::stop_listening()
@@ -38,25 +39,7 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         } else {
             tr::engine_not_implemented()
         })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if running {
-                this.confirm = Some(Confirm::Stop);
-            } else {
-                let active = this.core.config.read().active_engine;
-                let readiness = proxyfilter_engine::assess_engine(active, &this.host_env);
-                if cfg!(windows)
-                    && readiness.level == proxyfilter_engine::ReadinessLevel::NeedsElevation
-                {
-                    this.open_elevation_modal(
-                        crate::elevation::ElevationTarget::StartActiveEngine,
-                        cx,
-                    );
-                    return;
-                }
-                this.report(this.core.start_engine(), tr::listen_started());
-            }
-            cx.notify();
-        }));
+        .on_click(move |_, window, cx| submit(None, window, cx));
     h_flex()
         .items_center()
         .gap_1p5()
@@ -71,6 +54,9 @@ fn mode_groups(descriptors: &[EngineDescriptor]) -> (Vec<EngineMode>, Vec<Engine
     let mut real = Vec::new();
     let mut reserved = Vec::new();
     for desc in descriptors {
+        if !engines::offered_here(desc.mode) {
+            continue;
+        }
         if desc.stage.runnable() {
             real.push(desc.mode);
         } else {
@@ -83,6 +69,7 @@ fn mode_groups(descriptors: &[EngineDescriptor]) -> (Vec<EngineMode>, Vec<Engine
 fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElement {
     let active = app.core.config.read().active_engine;
     let (modes, reserved) = mode_groups(&app.descriptors);
+    let submit = engines::quick_action(app, cx);
     let entity = cx.entity().downgrade();
     control::picker("quick-engine-button")
         .icon(AssetIcon::Radio)
@@ -92,30 +79,12 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
             let mut menu = menu;
             for mode in &modes {
                 let mode = *mode;
-                let app = entity.clone();
+                let select = submit.clone();
                 menu = menu.item(
                     control::menu_item(mode_label(mode))
                         .checked(mode == active)
                         .disabled(mode == active)
-                        .on_click(move |_, _, cx| {
-                            let _ = app.update(cx, |this, cx| {
-                                if cfg!(windows)
-                                    && proxyfilter_engine::assess_engine(mode, &this.host_env).level
-                                        == proxyfilter_engine::ReadinessLevel::NeedsElevation
-                                {
-                                    this.open_elevation_modal(
-                                        crate::elevation::ElevationTarget::Engine(mode),
-                                        cx,
-                                    );
-                                } else {
-                                    this.report(
-                                        this.core.switch_engine(mode),
-                                        tr::engine_switched(),
-                                    );
-                                }
-                                cx.notify();
-                            });
-                        }),
+                        .on_click(move |_, window, cx| select(Some(mode), window, cx)),
                 );
             }
             if !reserved.is_empty() {
@@ -174,8 +143,19 @@ mod tests {
             ),
         ];
         let (real, reserved) = mode_groups(&list);
-        assert_eq!(real, [EngineMode::MixedInbound, EngineMode::Tun]);
-        assert_eq!(reserved, [EngineMode::WinDivert]);
+        assert_eq!(real, [EngineMode::Tun]);
+        if cfg!(windows) {
+            assert_eq!(reserved, [EngineMode::WinDivert]);
+        } else {
+            assert!(reserved.is_empty());
+        }
+        let foreign = if cfg!(windows) {
+            EngineMode::PfRedirect
+        } else {
+            EngineMode::WfpFirewall
+        };
+        let (real, reserved) = mode_groups(&[desc(foreign, ImplementationStage::Real)]);
+        assert!(real.is_empty() && reserved.is_empty());
         let (real, reserved) = mode_groups(&[]);
         assert!(real.is_empty() && reserved.is_empty());
     }

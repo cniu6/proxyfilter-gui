@@ -11,7 +11,7 @@
   "idle": "No traffic during this period",
   "by_route": "Speed by route",
   "period": "Recent samples: {count} · Both directions",
-  "listener_help": "Start traffic handling on the Engines page. TUN covers every app with no port to set up.",
+  "listener_help": "Enable a proxy port or start traffic handling on the Engines page.",
   "listener_settings": "Engine settings",
   "traffic": "Total traffic",
   "traffic_help": "By forwarding route",
@@ -41,5 +41,8 @@
   "topology_route_nic": "NIC · {nic}",
   "topology_flows": "{count} flows",
   "topology_other_routes": "Other routes",
-  "topology_summary": "{apps} apps → {routes} routes · {total} total"
+  "topology_summary": "{apps} apps → {routes} routes · {total} total",
+  "port_ready": "A proxy port is listening. Enter its address and port in your client.",
+  "port_stopped": "Start the local listener on the Proxy ports page.",
+  "capture_ready": "The engine is running. Check Connections for requests and routing decisions."
 }

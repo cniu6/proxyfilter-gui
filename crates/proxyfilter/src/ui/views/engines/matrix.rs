@@ -63,11 +63,9 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
             if real && platform::recommended(desc.mode) {
                 badges.push((tr::recommended_badge(), theme.success));
             }
-            badges.push(if platform::opens_port(desc.mode) {
-                (tr::port_badge(), theme.warning)
-            } else {
-                (tr::no_port_badge(), theme.info)
-            });
+            if platform::opens_port(desc.mode) {
+                badges.push((tr::port_badge(), theme.warning));
+            }
             if trial {
                 badges.push((tr::matrix_badge_experimental(), theme.info));
             }
@@ -142,8 +140,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
                         )
                         .child(hint(tr::matrix_subtitle(), cx)),
                 ),
-        )
-        .child(mini_tag(tr::matrix_axis_badge(), info_accent));
+        );
 
     let mut stack = v_flex().gap_0();
     let total = tiers.len();

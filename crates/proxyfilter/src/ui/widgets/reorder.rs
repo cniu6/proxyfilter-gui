@@ -54,9 +54,15 @@ pub fn preview_frame(cx: &App) -> Div {
 
 /// 行内按钮外包一层：按下按钮不会触发整行拖动或选中。
 pub fn shield(child: impl IntoElement) -> Div {
-    div()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(child)
+    // 点击也要拦住：行本身的点击会切换选中（规则页的批量选择），
+    // 按行内开关或按钮时不能顺带改变选中状态。
+    div().child(
+        div()
+            .id("reorder-control-shield")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(child),
+    )
 }
 
 /// 把 `from` 处的元素移到 `to` 处（先取出再插入），与规则列表的

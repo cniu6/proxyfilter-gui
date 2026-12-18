@@ -1,7 +1,6 @@
 ; ProxyFilterGUI per-user installer (NSIS 3, Modern UI 2).
 ;
-; Build:  makensis /DVERSION=0.1.0 /DEXE_PATH=..\target\release\proxyfilter.exe ProxyFilterGUI.nsi
-; or:     powershell -File installer\build.ps1
+; Build through installer\build.ps1, which reads both version formats from Cargo.toml.
 ;
 ; The installer asks for no administrator rights: everything goes under the
 ; current user (%LOCALAPPDATA%\Programs, HKCU, the user's Start Menu). Starting
@@ -13,13 +12,26 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !error "Pass VERSION from the workspace manifest"
+!endif
+!ifndef NUMERIC_VERSION
+  !error "Pass NUMERIC_VERSION from the workspace manifest"
+!endif
+; x64 or arm64. The arm64 installer refuses other machines; the x64 one also
+; runs on Windows 11 on Arm through emulation.
+!ifndef ARCH
+  !define ARCH "x64"
+!endif
+!if "${ARCH}" != "x64"
+!if "${ARCH}" != "arm64"
+  !error "ARCH must be x64 or arm64"
+!endif
 !endif
 !ifndef EXE_PATH
-  !define EXE_PATH "..\target\release\proxyfilter.exe"
+  !error "Pass EXE_PATH from installer\build.ps1"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "..\dist\ProxyFilterGUI-Setup-${VERSION}.exe"
+  !define OUT_FILE "..\dist\ProxyFilterGUI-${VERSION}-windows-${ARCH}-setup.exe"
 !endif
 
 !define APP_NAME "ProxyFilterGUI"
@@ -35,15 +47,18 @@ InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
 RequestExecutionLevel user
 BrandingText "${APP_NAME} ${VERSION}"
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMERIC_VERSION}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
-VIAddVersionKey "FileDescription" "${APP_NAME} setup"
+VIAddVersionKey "LegalCopyright" "Copyright (c) ProxyFilterGUI Contributors"
+VIAddVersionKey "FileDescription" "${APP_NAME} setup (${ARCH})"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
+!include "FileFunc.nsh"
+!include "x64.nsh"
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\crates\proxyfilter\resources\icons\icon.ico"
@@ -51,7 +66,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 !insertmacro MUI_PAGE_WELCOME
 ; The MIT permission notice accompanies every copy of the software.
-!insertmacro MUI_PAGE_LICENSE "LICENSE"
+!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -108,6 +123,10 @@ LangString RUNNING ${LANG_ENGLISH} "ProxyFilterGUI is running. Close it, then tr
 LangString RUNNING ${LANG_SIMPCHINESE} "ProxyFilterGUI 正在运行，请先退出后重试。"
 LangString RUNNING ${LANG_TRADCHINESE} "ProxyFilterGUI 正在執行中，請先結束後重試。"
 LangString RUNNING ${LANG_JAPANESE} "ProxyFilterGUI は現在実行中です。終了してから再試行してください。"
+LangString WRONG_ARCH ${LANG_ENGLISH} "This installer is for Windows on Arm (ARM64). Use the x64 installer on this computer."
+LangString WRONG_ARCH ${LANG_SIMPCHINESE} "此安装程序仅适用于 Windows on Arm（ARM64）。这台电脑请使用 x64 安装程序。"
+LangString WRONG_ARCH ${LANG_TRADCHINESE} "此安裝程式僅適用於 Windows on Arm（ARM64）。這台電腦請使用 x64 安裝程式。"
+LangString WRONG_ARCH ${LANG_JAPANESE} "このインストーラーは Windows on Arm（ARM64）専用です。このコンピューターでは x64 版のインストーラーを使ってください。"
 LangString KEEP_DATA ${LANG_ENGLISH} "Also delete settings and diagnostic logs in %LOCALAPPDATA%\ProxyFilterGUI?"
 LangString KEEP_DATA ${LANG_SIMPCHINESE} "是否同时删除 %LOCALAPPDATA%\ProxyFilterGUI 中的设置与诊断日志？"
 LangString KEEP_DATA ${LANG_TRADCHINESE} "是否一併刪除 %LOCALAPPDATA%\ProxyFilterGUI 中的設定與診斷記錄？"
@@ -125,6 +144,23 @@ LangString KEEP_DATA ${LANG_JAPANESE} "%LOCALAPPDATA%\ProxyFilterGUI 内の設�
 !macroend
 
 Function .onInit
+!if "${ARCH}" == "arm64"
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_OK|MB_ICONSTOP "$(WRONG_ARCH)"
+    Abort
+  ${EndIf}
+!endif
+  ; A confirmed update starts the wizard and then shuts down gracefully. Never kill the listener.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/WAITPID=" $1
+  ${IfNot} ${Errors}
+    System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r1) p.r2'
+    ${If} $2 != 0
+      System::Call 'kernel32::WaitForSingleObject(p r2, i 30000)'
+      System::Call 'kernel32::CloseHandle(p r2)'
+    ${EndIf}
+  ${EndIf}
   !insertmacro RefuseIfRunning
 FunctionEnd
 
@@ -136,14 +172,20 @@ Section "$(SEC_CORE)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${EXE_PATH}"
-!ifdef DRIVERS_DIR
-  SetOutPath "$INSTDIR\drivers\amd64"
-  File /nonfatal "${DRIVERS_DIR}\wintun.dll"
-  File /nonfatal "${DRIVERS_DIR}\WinDivert.dll"
-  File /nonfatal "${DRIVERS_DIR}\WinDivert64.sys"
+  File "..\agent-readme.md"
+  File "/oname=LICENSE.txt" "..\LICENSE"
+; x64 embeds its verified drivers in the executable, so only their licenses
+; ship. WinDivert has no ARM64 build: arm64 ships Wintun beside the app.
+!ifdef DRIVER_LICENSES
+  File "${DRIVER_LICENSES}\Wintun-LICENSE.txt"
+!if "${ARCH}" == "x64"
+  File "${DRIVER_LICENSES}\WinDivert-LICENSE.txt"
+!else
+  SetOutPath "$INSTDIR\drivers\arm64"
+  File "${DRIVER_LICENSES}\wintun.dll"
   SetOutPath "$INSTDIR"
 !endif
-  File "/oname=LICENSE.txt" "LICENSE"
+!endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -183,7 +225,12 @@ Section "Uninstall"
   Delete "$INSTDIR\drivers\amd64\WinDivert.dll"
   Delete "$INSTDIR\drivers\amd64\WinDivert64.sys"
   RMDir "$INSTDIR\drivers\amd64"
+  Delete "$INSTDIR\drivers\arm64\wintun.dll"
+  RMDir "$INSTDIR\drivers\arm64"
   RMDir "$INSTDIR\drivers"
+  Delete "$INSTDIR\agent-readme.md"
+  Delete "$INSTDIR\Wintun-LICENSE.txt"
+  Delete "$INSTDIR\WinDivert-LICENSE.txt"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

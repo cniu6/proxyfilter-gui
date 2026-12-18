@@ -3,20 +3,17 @@
 //! and HVCI enabled.
 
 use super::device::{OutboundGuard, TunConfig, TunDevice};
-use crate::os_compat::{driver_arch_dir, locate_runtime_binary};
+use crate::embedded_drivers::DriverLibrary;
 use anyhow::{ensure, Context, Result};
 use std::ffi::{c_void, OsStr};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
 use std::time::Duration;
-use windows::core::{GUID, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{
-    FreeLibrary, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
-};
+use windows::core::{GUID, PCSTR};
+use windows::Win32::Foundation::{ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE};
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
-    DeleteIpForwardEntry2, GetBestRoute2, InitializeIpForwardEntry,
+    DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, GetBestRoute2, InitializeIpForwardEntry,
     InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2, MIB_UNICASTIPADDRESS_ROW,
 };
 use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
@@ -24,7 +21,7 @@ use windows::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, IN6_ADDR, IN6_ADDR_0, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_IN6,
     SOCKADDR_IN6_0, SOCKADDR_INET,
 };
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::System::Threading::WaitForSingleObject;
 
 const WINTUN_RING_CAPACITY: u32 = 0x0040_0000; // 4 MiB ring buffer
@@ -50,7 +47,7 @@ type WintunAllocateSendPacketFn =
 type WintunSendPacketFn = unsafe extern "system" fn(session: *mut c_void, packet: *const u8);
 
 struct WintunApi {
-    module: HMODULE,
+    _library: DriverLibrary,
     create_adapter: WintunCreateAdapterFn,
     close_adapter: WintunCloseAdapterFn,
     get_adapter_luid: WintunGetAdapterLuidFn,
@@ -65,16 +62,6 @@ struct WintunApi {
 
 unsafe impl Send for WintunApi {}
 unsafe impl Sync for WintunApi {}
-
-impl Drop for WintunApi {
-    fn drop(&mut self) {
-        if !self.module.is_invalid() {
-            unsafe {
-                let _ = FreeLibrary(self.module);
-            }
-        }
-    }
-}
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s)
@@ -94,18 +81,12 @@ unsafe fn load_sym<T>(module: HMODULE, name: &[u8]) -> Result<T> {
 }
 
 impl WintunApi {
-    fn load(dll_path: &Path) -> Result<Self> {
-        let wpath = wide(&dll_path.to_string_lossy());
-        let module = unsafe { LoadLibraryW(PCWSTR(wpath.as_ptr())) }.with_context(|| {
-            format!(
-                "加载 {} 失败（请确认架构与本机 {} 匹配）",
-                dll_path.display(),
-                driver_arch_dir()
-            )
-        })?;
+    fn load() -> Result<Self> {
+        let library = DriverLibrary::load("wintun.dll")?;
+        let module = library.module;
         unsafe {
             Ok(Self {
-                module,
+                _library: library,
                 create_adapter: load_sym(module, b"WintunCreateAdapter\0")?,
                 close_adapter: load_sym(module, b"WintunCloseAdapter\0")?,
                 get_adapter_luid: load_sym(module, b"WintunGetAdapterLUID\0")?,
@@ -150,6 +131,17 @@ fn sockaddr_v6(ip: Ipv6Addr) -> SOCKADDR_INET {
     inet
 }
 
+/// Route creation is fail-closed: only success and "already present" may be
+/// ignored, so a proxy bypass route can never silently become a TUN route.
+pub(super) fn windows_route_failure_is_fatal(code: u32) -> bool {
+    code != ERROR_SUCCESS.0 && code != ERROR_OBJECT_ALREADY_EXISTS.0
+}
+
+/// Only an address this run actually added may be removed during rollback.
+pub(super) fn windows_should_remove_v6_address(added_by_this_run: bool) -> bool {
+    added_by_this_run
+}
+
 #[derive(Clone, Copy)]
 struct PhysicalRoute {
     luid: NET_LUID_LH,
@@ -189,6 +181,10 @@ fn resolve_route_index(route: &MIB_IPFORWARD_ROW2, adapter_luid: u64) -> Option<
 
 struct RouteGuard {
     installed: Vec<MIB_IPFORWARD_ROW2>,
+    /// Addresses this run added. IPv4 is left untouched because old configs
+    /// relied on the adapter keeping its address; a pre-existing ULA address
+    /// is not ours to delete even when the opt-in is enabled.
+    addresses: Vec<MIB_UNICASTIPADDRESS_ROW>,
 }
 
 unsafe impl Send for RouteGuard {}
@@ -200,12 +196,21 @@ impl RouteGuard {
             Value: adapter_luid,
         };
 
-        // 1. Discover the physical default IPv4 (required) and IPv6 (optional)
-        // interfaces BEFORE installing TUN split routes so outbound sockets can
-        // bypass Wintun via `IP_UNICAST_IF` / `IPV6_UNICAST_IF` without looping.
+        // 1. Discover the physical default interfaces BEFORE installing TUN
+        // split routes so outbound sockets bypass Wintun without looping.
+        // IPv6 discovery is only required when the user explicitly opted in;
+        // old (v4-only) configs keep their byte-for-byte previous scope.
         let physical_v4 = discover_physical_default_v4(adapter_luid)
             .context("找不到物理默认 IPv4 出口网卡，无法避免 TUN 回环")?;
-        let physical_v6 = discover_physical_default_v6(adapter_luid);
+        let physical_v6_route =
+            if cfg.ipv6_enabled {
+                Some(discover_physical_default_v6(adapter_luid).context(
+                    "找不到物理默认 IPv6 出口网卡，无法安全接管 IPv6（未安装 IPv6 路由）",
+                )?)
+            } else {
+                None
+            };
+        let physical_v6_index = physical_v6_route.map(|route| route.if_index);
 
         // 2. Assign unicast IPv4 address on the Wintun adapter.
         let mut ip_row = MIB_UNICASTIPADDRESS_ROW::default();
@@ -223,30 +228,71 @@ impl RouteGuard {
 
         let mut guard = Self {
             installed: Vec::new(),
+            addresses: Vec::new(),
         };
 
-        // 3. Pin upstream proxy IPs to the physical gateway (/32 bypass) in addition
-        // to socket-level `IP_UNICAST_IF` pinning.
+        if ip_err == ERROR_SUCCESS {
+            guard.addresses.push(ip_row);
+        }
+
+        // 3. Pin upstream proxy IPs to the physical gateway (/32 or /128) in
+        // addition to socket-level interface pinning. v6 bypasses are only
+        // installed with the explicit opt-in; v4 behavior is unchanged.
         for &ip in &cfg.bypass_ips {
-            if let IpAddr::V4(v4) = ip {
-                if v4.is_loopback() || v4.is_unspecified() {
-                    continue;
+            match ip {
+                IpAddr::V4(v4) => {
+                    if v4.is_loopback() || v4.is_unspecified() {
+                        continue;
+                    }
+                    let mut row = MIB_IPFORWARD_ROW2::default();
+                    unsafe { InitializeIpForwardEntry(&mut row) };
+                    row.InterfaceLuid = physical_v4.luid;
+                    row.DestinationPrefix.Prefix = sockaddr_v4(v4);
+                    row.DestinationPrefix.PrefixLength = 32;
+                    row.NextHop = physical_v4.next_hop;
+                    row.Metric = 1;
+                    let rc = unsafe { CreateIpForwardEntry2(&row) };
+                    if windows_route_failure_is_fatal(rc.0) {
+                        return Err(anyhow::anyhow!(
+                            "安装 IPv4 代理节点绕过路由失败 (code {})",
+                            rc.0
+                        ));
+                    }
+                    if rc == ERROR_SUCCESS {
+                        guard.installed.push(row);
+                    }
                 }
-                let mut row = MIB_IPFORWARD_ROW2::default();
-                unsafe { InitializeIpForwardEntry(&mut row) };
-                row.InterfaceLuid = physical_v4.luid;
-                row.DestinationPrefix.Prefix = sockaddr_v4(v4);
-                row.DestinationPrefix.PrefixLength = 32;
-                row.NextHop = physical_v4.next_hop;
-                row.Metric = 1;
-                let rc = unsafe { CreateIpForwardEntry2(&row) };
-                if rc == ERROR_SUCCESS {
-                    guard.installed.push(row);
+                IpAddr::V6(v6) if cfg.ipv6_enabled => {
+                    if v6.is_loopback() || v6.is_unspecified() {
+                        continue;
+                    }
+                    let Some(v6_route) = physical_v6_route else {
+                        continue;
+                    };
+                    let mut row = MIB_IPFORWARD_ROW2::default();
+                    unsafe { InitializeIpForwardEntry(&mut row) };
+                    row.InterfaceLuid = v6_route.luid;
+                    row.DestinationPrefix.Prefix = sockaddr_v6(v6);
+                    row.DestinationPrefix.PrefixLength = 128;
+                    row.NextHop = v6_route.next_hop;
+                    row.Metric = 1;
+                    let rc = unsafe { CreateIpForwardEntry2(&row) };
+                    if windows_route_failure_is_fatal(rc.0) {
+                        return Err(anyhow::anyhow!(
+                            "安装 IPv6 代理节点绕过路由失败 (code {})",
+                            rc.0
+                        ));
+                    }
+                    if rc == ERROR_SUCCESS {
+                        guard.installed.push(row);
+                    }
                 }
+                IpAddr::V6(_) => {}
             }
         }
 
-        // 4. Install split-default routes (0.0.0.0/1 + 128.0.0.0/1) so original 0.0.0.0/0 is untouched.
+        // 4. Install split-default routes (0.0.0.0/1 + 128.0.0.0/1) so original
+        // 0.0.0.0/0 is untouched. IPv6 sheared routes are opt-in only.
         for base in [Ipv4Addr::new(0, 0, 0, 0), Ipv4Addr::new(128, 0, 0, 0)] {
             let mut row = MIB_IPFORWARD_ROW2::default();
             unsafe { InitializeIpForwardEntry(&mut row) };
@@ -256,19 +302,60 @@ impl RouteGuard {
             row.NextHop = sockaddr_v4(Ipv4Addr::UNSPECIFIED);
             row.Metric = 5;
             let rc = unsafe { CreateIpForwardEntry2(&row) };
-            if rc == ERROR_SUCCESS {
-                guard.installed.push(row);
-            } else if rc != ERROR_OBJECT_ALREADY_EXISTS {
+            if windows_route_failure_is_fatal(rc.0) {
                 return Err(anyhow::anyhow!(
                     "安装 TUN 分裂默认路由 {base}/1 失败 (code {})",
                     rc.0
                 ));
             }
+            if rc == ERROR_SUCCESS {
+                guard.installed.push(row);
+            }
+        }
+        if cfg.ipv6_enabled {
+            let mut ip_row = MIB_UNICASTIPADDRESS_ROW::default();
+            unsafe { InitializeUnicastIpAddressEntry(&mut ip_row) };
+            ip_row.InterfaceLuid = luid;
+            ip_row.Address = sockaddr_v6(cfg.ipv6_addr);
+            ip_row.OnLinkPrefixLength = cfg.ipv6_prefix;
+            ip_row.DadState = windows::Win32::Networking::WinSock::IpDadStatePreferred;
+            let ip_err = unsafe { CreateUnicastIpAddressEntry(&ip_row) };
+            ensure!(
+                ip_err == ERROR_SUCCESS || ip_err == ERROR_OBJECT_ALREADY_EXISTS,
+                "配置 Wintun 网卡 IPv6 地址失败 (code {})",
+                ip_err.0
+            );
+            // Do not delete a ULA address that was already on a reused adapter.
+            if windows_should_remove_v6_address(ip_err == ERROR_SUCCESS) {
+                guard.addresses.push(ip_row);
+            }
+            for base in [
+                Ipv6Addr::UNSPECIFIED,
+                Ipv6Addr::new(0x8000, 0, 0, 0, 0, 0, 0, 0),
+            ] {
+                let mut row = MIB_IPFORWARD_ROW2::default();
+                unsafe { InitializeIpForwardEntry(&mut row) };
+                row.InterfaceLuid = luid;
+                row.DestinationPrefix.Prefix = sockaddr_v6(base);
+                row.DestinationPrefix.PrefixLength = 1;
+                row.NextHop = sockaddr_v6(Ipv6Addr::UNSPECIFIED);
+                row.Metric = 5;
+                let rc = unsafe { CreateIpForwardEntry2(&row) };
+                if windows_route_failure_is_fatal(rc.0) {
+                    return Err(anyhow::anyhow!(
+                        "安装 TUN IPv6 分裂默认路由失败 (code {})",
+                        rc.0
+                    ));
+                }
+                if rc == ERROR_SUCCESS {
+                    guard.installed.push(row);
+                }
+            }
         }
 
         let outbound_guard = OutboundGuard::WindowsUnicastIf {
             v4: physical_v4.if_index,
-            v6: physical_v6,
+            v6: physical_v6_index,
         };
         Ok((guard, outbound_guard))
     }
@@ -279,6 +366,11 @@ impl Drop for RouteGuard {
         for row in self.installed.drain(..).rev() {
             unsafe {
                 let _ = DeleteIpForwardEntry2(&row);
+            }
+        }
+        for row in self.addresses.drain(..).rev() {
+            unsafe {
+                let _ = DeleteUnicastIpAddressEntry(&row);
             }
         }
     }
@@ -300,7 +392,7 @@ fn discover_physical_default_v4(adapter_luid: u64) -> Option<PhysicalRoute> {
     })
 }
 
-fn discover_physical_default_v6(adapter_luid: u64) -> Option<u32> {
+fn discover_physical_default_v6(adapter_luid: u64) -> Option<PhysicalRoute> {
     let dest = sockaddr_v6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
     let mut best_route = MIB_IPFORWARD_ROW2::default();
     let mut best_src = SOCKADDR_INET::default();
@@ -308,7 +400,12 @@ fn discover_physical_default_v6(adapter_luid: u64) -> Option<u32> {
     if rc != ERROR_SUCCESS {
         return None;
     }
-    resolve_route_index(&best_route, adapter_luid)
+    let if_index = resolve_route_index(&best_route, adapter_luid)?;
+    Some(PhysicalRoute {
+        luid: best_route.InterfaceLuid,
+        if_index,
+        next_hop: best_route.NextHop,
+    })
 }
 
 /// Real Windows Wintun Layer-3 TUN adapter with automatic route & session cleanup.
@@ -320,7 +417,7 @@ pub struct WintunDevice {
     session: *mut c_void,
     read_event: HANDLE,
     guard: OutboundGuard,
-    _routes: RouteGuard,
+    routes: Option<RouteGuard>,
 }
 
 // SAFETY: Wintun ring session supports concurrent single-reader / single-writer; we coordinate cleanly.
@@ -329,13 +426,7 @@ unsafe impl Sync for WintunDevice {}
 
 impl WintunDevice {
     pub fn open(cfg: &TunConfig) -> Result<Self> {
-        let dll = locate_runtime_binary("wintun.dll", None).with_context(|| {
-            format!(
-                "未找到微软签名驱动 wintun.dll，请将其放置到程序目录或 drivers/{}/wintun.dll",
-                driver_arch_dir()
-            )
-        })?;
-        let api = WintunApi::load(&dll)?;
+        let api = WintunApi::load()?;
 
         let wname = wide(&cfg.name);
         let wtype = wide("ProxyFilterGUI");
@@ -373,7 +464,7 @@ impl WintunDevice {
             session,
             read_event,
             guard,
-            _routes: routes,
+            routes: Some(routes),
         })
     }
 }
@@ -384,6 +475,8 @@ impl Drop for WintunDevice {
             unsafe { (self.api.end_session)(self.session) };
             self.session = std::ptr::null_mut();
         }
+        // Delete routes and addresses while the owning adapter still exists.
+        drop(self.routes.take());
         if !self.adapter.is_null() {
             unsafe { (self.api.close_adapter)(self.adapter) };
             self.adapter = std::ptr::null_mut();

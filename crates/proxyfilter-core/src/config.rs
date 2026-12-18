@@ -3,6 +3,8 @@ use crate::dns::DnsAndLeakConfig;
 use crate::model::{EngineMode, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use crate::protection::AdvancedProtectionConfig;
 mod native;
+mod ports;
+pub use ports::{ProxyPort, MAX_PROXY_PORTS};
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -19,7 +21,7 @@ pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 
 /// Current configuration schema version.
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 fn default_true() -> bool {
     true
@@ -29,10 +31,16 @@ fn is_true(v: &bool) -> bool {
     *v
 }
 
+// A missing version is a legacy file, even when the application default has advanced.
+fn unversioned_schema() -> u32 {
+    1
+}
+
 /// Local settings and routing profile.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    #[serde(default = "unversioned_schema")]
     pub schema_version: u32,
     pub active_engine: EngineMode,
     /// Auto-start the local proxy listener when opening the desktop UI.
@@ -40,6 +48,12 @@ pub struct AppConfig {
     #[serde(default)]
     pub auto_start_listener: bool,
     pub mixed_listen_addr: String,
+    /// Independent, machine-local HTTP/SOCKS listeners, opt-in per entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_ports: Vec<ProxyPort>,
+    /// Explicit permission for the TUN engine to take over IPv6 routes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tun_ipv6: bool,
     pub tun_name: String,
     pub tun_mtu: u16,
     pub dns_and_leak: DnsAndLeakConfig,
@@ -76,6 +90,8 @@ impl Default for AppConfig {
             mixed_listen_addr: "127.0.0.1:17890".to_string(),
             tun_name: "ProxyFilter-TUN".to_string(),
             tun_mtu: 1500,
+            tun_ipv6: false,
+            proxy_ports: Vec::new(),
             dns_and_leak: DnsAndLeakConfig::default(),
             advanced_protection: AdvancedProtectionConfig::default(),
             default_action: RuleAction::Direct,

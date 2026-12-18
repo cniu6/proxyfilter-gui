@@ -45,7 +45,7 @@ pub(crate) async fn serve(
             reset(&sock);
             continue;
         };
-        let ctx = ctx.load_full();
+        let ctx = ctx.clone();
         tokio::spawn(async move {
             let _slot = slot;
             handle(sock, token, ctx, relay).await;
@@ -56,7 +56,7 @@ pub(crate) async fn serve(
 async fn handle(
     mut sock: TcpStream,
     token: [u8; TOKEN_LEN],
-    ctx: Arc<EngineContext>,
+    ctx: Arc<ArcSwap<EngineContext>>,
     relay: Relay,
 ) {
     let header = match tokio::time::timeout(HEADER_TIMEOUT, Header::read(&mut sock)).await {
@@ -85,7 +85,7 @@ async fn handle(
                 owner,
                 local: None,
             };
-            relay.tcp(ctx, sock, flow).await;
+            relay.tcp(ctx.load_full(), sock, flow).await;
         }
         KIND_UDP => udp(sock, ctx, relay, src, owner).await,
         _ => reset(&sock),
@@ -96,10 +96,14 @@ async fn handle(
 async fn resolve(ep: &Endpoint) -> Option<SocketAddr> {
     match ep {
         Endpoint::Addr(a) => Some(*a),
-        Endpoint::Host(host, port) => tokio::net::lookup_host((host.as_str(), *port))
-            .await
-            .ok()?
-            .next(),
+        Endpoint::Host(host, port) => tokio::time::timeout(
+            HEADER_TIMEOUT,
+            tokio::net::lookup_host((host.as_str(), *port)),
+        )
+        .await
+        .ok()?
+        .ok()?
+        .find(wire::valid_address),
         Endpoint::None => None,
     }
 }
@@ -107,7 +111,7 @@ async fn resolve(ep: &Endpoint) -> Option<SocketAddr> {
 /// One app UDP flow: datagrams in frames, each with its own destination.
 async fn udp(
     sock: TcpStream,
-    ctx: Arc<EngineContext>,
+    ctx: Arc<ArcSwap<EngineContext>>,
     relay: Relay,
     src: SocketAddr,
     owner: Option<crate::process::RunningProcessInfo>,
@@ -133,7 +137,7 @@ async fn udp(
             owner: owner.clone(),
             local: None,
         };
-        hub.dispatch(&ctx, flow, payload, &rt);
+        hub.dispatch(&ctx.load_full(), flow, payload, &rt);
     }
     // The extension closed the flow: end every session and the writer.
     drop(hub);
@@ -159,7 +163,7 @@ impl ReturnPath for Framed {
 
 impl ReturnSink for FramedSink {
     fn send(&mut self, payload: &[u8]) -> io::Result<()> {
-        match self.tx.try_send(wire::frame(&self.from, payload)) {
+        match self.tx.try_send(wire::frame(&self.from, payload)?) {
             Ok(()) => Ok(()),
             Err(mpsc::error::TrySendError::Full(_)) => Err(io::ErrorKind::WouldBlock.into()),
             Err(mpsc::error::TrySendError::Closed(_)) => Err(io::ErrorKind::BrokenPipe.into()),

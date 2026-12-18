@@ -1,6 +1,8 @@
 //! In-memory flow accounting for the active session.
 mod flow;
 mod log;
+mod port;
+pub use port::{PortMeter, PortTotals};
 mod sampling;
 #[cfg(test)]
 mod tests;

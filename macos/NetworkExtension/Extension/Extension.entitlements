@@ -6,7 +6,7 @@
 	<string>__TEAM_ID__.__EXT_ID__</string>
 	<key>com.apple.developer.team-identifier</key>
 	<string>__TEAM_ID__</string>
-	<key>com.apple.developer.networkextension</key>
+	<key>com.apple.developer.networking.networkextension</key>
 	<array>
 		<string>app-proxy-provider-systemextension</string>
 	</array>

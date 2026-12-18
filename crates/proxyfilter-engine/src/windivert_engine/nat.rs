@@ -11,11 +11,18 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
-/// Lock-free 65536-port decision cache (two 8 KiB atomic bitmaps: `decided` + `direct`),
-/// matching ProxyBridge's fast-path so established DIRECT flows bypass rule lookup in 1 atomic load.
+/// Lock-free decision cache for 65536 ports per address family (two 16 KiB
+/// atomic bitmaps: `decided` + `direct`). IPv4 and IPv6 occupy disjoint halves
+/// so an established DIRECT decision for one family can never be reused by an
+/// unrelated flow of the other family that happens to pick the same port.
 pub struct PortDecisionBitmap {
-    decided: Box<[AtomicU32; 2048]>,
-    direct: Box<[AtomicU32; 2048]>,
+    decided: Box<[AtomicU32; 4096]>,
+    direct: Box<[AtomicU32; 4096]>,
+}
+
+#[inline]
+fn bitmap_index(port: u16, is_ipv6: bool) -> usize {
+    port as usize + if is_ipv6 { 65_536 } else { 0 }
 }
 
 impl Default for PortDecisionBitmap {
@@ -33,9 +40,10 @@ impl PortDecisionBitmap {
     }
 
     #[inline]
-    pub fn lookup(&self, port: u16) -> Option<bool> {
-        let word = (port as usize) >> 5;
-        let bit = 1u32 << (port & 31);
+    pub fn lookup(&self, port: u16, is_ipv6: bool) -> Option<bool> {
+        let index = bitmap_index(port, is_ipv6);
+        let word = index >> 5;
+        let bit = 1u32 << (index & 31);
         if (self.decided[word].load(Ordering::Acquire) & bit) == 0 {
             return None;
         }
@@ -43,31 +51,34 @@ impl PortDecisionBitmap {
     }
 
     #[inline]
-    pub fn mark_direct(&self, port: u16) {
-        let word = (port as usize) >> 5;
-        let bit = 1u32 << (port & 31);
+    pub fn mark_direct(&self, port: u16, is_ipv6: bool) {
+        let index = bitmap_index(port, is_ipv6);
+        let word = index >> 5;
+        let bit = 1u32 << (index & 31);
         self.direct[word].fetch_or(bit, Ordering::Release);
         self.decided[word].fetch_or(bit, Ordering::Release);
     }
 
     #[inline]
-    pub fn mark_intercept(&self, port: u16) {
-        let word = (port as usize) >> 5;
-        let bit = 1u32 << (port & 31);
+    pub fn mark_intercept(&self, port: u16, is_ipv6: bool) {
+        let index = bitmap_index(port, is_ipv6);
+        let word = index >> 5;
+        let bit = 1u32 << (index & 31);
         self.direct[word].fetch_and(!bit, Ordering::Release);
         self.decided[word].fetch_or(bit, Ordering::Release);
     }
 
     #[inline]
-    pub fn clear_port(&self, port: u16) {
-        let word = (port as usize) >> 5;
-        let bit = 1u32 << (port & 31);
+    pub fn clear_port(&self, port: u16, is_ipv6: bool) {
+        let index = bitmap_index(port, is_ipv6);
+        let word = index >> 5;
+        let bit = 1u32 << (index & 31);
         self.decided[word].fetch_and(!bit, Ordering::Release);
         self.direct[word].fetch_and(!bit, Ordering::Release);
     }
 
     pub fn clear_all(&self) {
-        for i in 0..2048 {
+        for i in 0..4096 {
             self.decided[i].store(0, Ordering::Release);
             self.direct[i].store(0, Ordering::Release);
         }
@@ -94,6 +105,22 @@ pub struct FlowKey {
     pub proto: u8,
     pub is_ipv6: bool,
     pub src_port: u16,
+}
+
+impl FlowKey {
+    /// Build a relay-side flow key from an accepted peer address.
+    ///
+    /// Dual-stack Winsock sockets can report IPv4 peers as IPv4-mapped IPv6
+    /// (`::ffff:a.b.c.d`). `SocketAddr::is_ipv6()` stays true for those, so
+    /// the packet-side key (built from the real IP header version) would never
+    /// match. Canonicalizing first keeps both sides on the same address family.
+    pub fn from_peer(proto: u8, peer: SocketAddr) -> Self {
+        Self {
+            proto,
+            is_ipv6: peer.ip().to_canonical().is_ipv6(),
+            src_port: peer.port(),
+        }
+    }
 }
 
 /// Concurrent NAT flow map connecting packet-level WinDivert rewrites to local relay sockets.
@@ -153,6 +180,9 @@ pub fn relay_peer_matches(peer_ip: IpAddr, orig_src_ip: IpAddr) -> bool {
 /// - `not impostor`: never re-capture our own re-injected NAT packets.
 /// - Excludes DHCP v4/v6 ports (67, 68, 546, 547) to avoid breaking network leases.
 /// - Captures outbound TCP/UDP plus outbound return legs from our own local relay ports.
+///
+/// WinDivert's `tcp.*`/`udp.*` port fields apply to both IPv4 and IPv6 packets,
+/// so the filter needs no family qualifier for the dual-stack relays.
 pub fn build_divert_filter(tcp_relay_port: u16, udp_relay_port: u16) -> String {
     format!(
         "not impostor and outbound and (\
@@ -380,26 +410,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn flow_key_canonicalizes_ipv4_mapped_ipv6_peers() {
+        // A v4 client accepted on a dual-stack Winsock socket is reported as ::ffff:a.b.c.d.
+        let mapped: SocketAddr = "[::ffff:192.168.1.50]:55000".parse().unwrap();
+        assert!(mapped.is_ipv6());
+        let key = FlowKey::from_peer(6, mapped);
+        assert!(!key.is_ipv6, "mapped v4 peer must share the v4 packet key");
+        assert_eq!(key.src_port, 55000);
+        assert_eq!(
+            key,
+            FlowKey {
+                proto: 6,
+                is_ipv6: false,
+                src_port: 55000
+            }
+        );
+        let v6: SocketAddr = "[2001:db8::2]:55000".parse().unwrap();
+        assert!(FlowKey::from_peer(17, v6).is_ipv6);
+    }
+
+    #[test]
     fn port_decision_bitmap_handles_full_64k_space_and_clear() {
         let map = PortDecisionBitmap::new();
-        assert_eq!(map.lookup(0), None);
-        assert_eq!(map.lookup(443), None);
-        assert_eq!(map.lookup(65535), None);
+        assert_eq!(map.lookup(0, false), None);
+        assert_eq!(map.lookup(443, false), None);
+        assert_eq!(map.lookup(65535, false), None);
 
-        map.mark_direct(443);
-        map.mark_intercept(8080);
-        map.mark_direct(65535);
-        assert_eq!(map.lookup(443), Some(true));
-        assert_eq!(map.lookup(8080), Some(false));
-        assert_eq!(map.lookup(65535), Some(true));
+        map.mark_direct(443, false);
+        map.mark_intercept(8080, false);
+        map.mark_direct(65535, false);
+        assert_eq!(map.lookup(443, false), Some(true));
+        assert_eq!(map.lookup(8080, false), Some(false));
+        assert_eq!(map.lookup(65535, false), Some(true));
 
-        map.clear_port(443);
-        assert_eq!(map.lookup(443), None);
-        assert_eq!(map.lookup(8080), Some(false));
+        map.clear_port(443, false);
+        assert_eq!(map.lookup(443, false), None);
+        assert_eq!(map.lookup(8080, false), Some(false));
 
         map.clear_all();
-        assert_eq!(map.lookup(8080), None);
-        assert_eq!(map.lookup(65535), None);
+        assert_eq!(map.lookup(8080, false), None);
+        assert_eq!(map.lookup(65535, false), None);
+    }
+
+    #[test]
+    fn port_decision_bitmap_separates_ipv4_and_ipv6_decisions() {
+        let map = PortDecisionBitmap::new();
+        map.mark_direct(443, false);
+        assert_eq!(map.lookup(443, false), Some(true));
+        assert_eq!(
+            map.lookup(443, true),
+            None,
+            "v6 must not reuse a v4 decision"
+        );
+
+        map.mark_intercept(443, true);
+        assert_eq!(map.lookup(443, false), Some(true));
+        assert_eq!(map.lookup(443, true), Some(false));
+
+        map.clear_port(443, false);
+        assert_eq!(map.lookup(443, false), None);
+        assert_eq!(map.lookup(443, true), Some(false));
+
+        map.clear_all();
+        assert_eq!(map.lookup(443, true), None);
     }
 
     #[test]
@@ -475,5 +548,49 @@ mod tests {
 
         assert!(relay_peer_matches(IpAddr::V6(src_ip), orig.src.ip()));
         assert!(!relay_peer_matches(IpAddr::V6(dst_ip), orig.src.ip()));
+    }
+
+    #[test]
+    fn ipv6_udp_nat_round_trip_and_checksum() {
+        // IPv6 UDP: 2001:db8::2:53000 -> 2606:4700::1111:443
+        let src = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 2);
+        let dst = Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111);
+        let mut pkt = vec![0u8; 48]; // 40-byte IPv6 header + 8-byte UDP header
+        pkt[0] = 0x60;
+        pkt[4..6].copy_from_slice(&8u16.to_be_bytes());
+        pkt[6] = 17; // UDP
+        pkt[7] = 64;
+        pkt[8..24].copy_from_slice(&src.octets());
+        pkt[24..40].copy_from_slice(&dst.octets());
+        pkt[40..42].copy_from_slice(&53000u16.to_be_bytes());
+        pkt[42..44].copy_from_slice(&443u16.to_be_bytes());
+        pkt[46..48].copy_from_slice(&8u16.to_be_bytes());
+        assert!(recalc_checksums(&mut pkt));
+
+        let orig = rewrite_outbound_to_relay(&mut pkt, 49300).unwrap();
+        assert!(orig.is_ipv6);
+        assert_eq!(orig.proto, 17);
+        let diverted = inspect_packet(&pkt).unwrap();
+        assert_eq!(diverted.dst, SocketAddr::new(IpAddr::V6(src), 49300));
+        // Verify the rewritten UDP checksum against the pseudo-header. A
+        // correct checksum yields 0 when the checksum field is included.
+        let pseudo = {
+            let mut sum = 0u32;
+            for c in pkt[8..40].as_chunks::<2>().0 {
+                sum += u32::from(u16::from_be_bytes(*c));
+            }
+            sum += 17 + 8;
+            sum
+        };
+        assert_eq!(rfc1071_checksum(pseudo, &pkt[40..48]), 0);
+
+        // Relay reply: src becomes the original IPv6 destination, port restored.
+        let mut reply = pkt.clone();
+        reply[40..42].copy_from_slice(&49300u16.to_be_bytes());
+        reply[42..44].copy_from_slice(&53000u16.to_be_bytes());
+        assert!(rewrite_relay_reply_to_client(&mut reply, orig.dst));
+        let final_meta = inspect_packet(&reply).unwrap();
+        assert_eq!(final_meta.src, orig.dst);
+        assert_eq!(final_meta.dst, orig.src);
     }
 }

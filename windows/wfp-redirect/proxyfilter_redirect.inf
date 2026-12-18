@@ -12,7 +12,7 @@ Class       = WFPCALLOUTS
 ClassGuid   = {57465043-616C-6C6F-7574-5F636C617373}
 Provider    = %ProviderName%
 CatalogFile = proxyfilter_redirect.cat
-DriverVer   = 12/16/2026,0.1.0.0
+DriverVer   = 12/17/2026,0.0.1.0
 PnpLockdown = 1
 
 [DestinationDirs]
