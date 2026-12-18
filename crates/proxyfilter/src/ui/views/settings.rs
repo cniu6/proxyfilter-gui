@@ -112,12 +112,11 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let language = setting_icon_row(
         AssetIcon::Languages,
         tr::language(),
-        format!(
-            "{} {} {}",
-            tr::language_summary(),
+        join_sentences(&[
+            tr::language_summary().to_owned(),
             tr::active_language(active_lang),
-            tr::language_pack_hint()
-        ),
+            tr::language_pack_hint().to_owned(),
+        ]),
         language_picker("settings-language", app, cx),
         cx,
     );
@@ -312,12 +311,13 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         AssetIcon::Shield,
         tr::diagnostics(),
         format!(
-            "{} [{}] {}\n{} {}",
-            tr::diagnostics_summary(),
-            journal,
-            location,
-            tr::crash_log_note(),
-            crash_status
+            "{}\n{}",
+            join_sentences(&[
+                tr::diagnostics_summary().to_owned(),
+                journal.to_owned(),
+                location.to_owned(),
+            ]),
+            join_sentences(&[tr::crash_log_note().to_owned(), crash_status]),
         ),
         clear,
         cx,
@@ -355,4 +355,37 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         vec![diagnostics_row, retention_row],
         cx,
     ))
+}
+
+/// Join whole sentences the way the language writes them: no gap after a
+/// full-width stop (Chinese, Japanese), one space otherwise.
+fn join_sentences(parts: &[String]) -> String {
+    let mut out = String::new();
+    for part in parts.iter().filter(|p| !p.is_empty()) {
+        if !out.is_empty() && !out.ends_with(['。', '！', '？']) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::join_sentences;
+
+    #[test]
+    fn sentences_join_per_script() {
+        let zh = [
+            "选择语言。".to_owned(),
+            "当前语言：简体中文。".to_owned(),
+            "缺失条目用英文。".to_owned(),
+        ];
+        assert_eq!(
+            join_sentences(&zh),
+            "选择语言。当前语言：简体中文。缺失条目用英文。"
+        );
+        let en = ["Choose.".to_owned(), "Active language: English.".to_owned()];
+        assert_eq!(join_sentences(&en), "Choose. Active language: English.");
+    }
 }

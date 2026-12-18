@@ -16,7 +16,7 @@ use self::{
     state::{Action, View},
 };
 use crate::i18n::{common, engines as tr, shell};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::{
     components::{card, hint},
     palette, tokens,
@@ -29,7 +29,7 @@ use gpui_kit::component::{
     h_flex,
     switch::Switch,
     theme::ActiveTheme,
-    v_flex, Disableable, IconName, StyledExt,
+    v_flex, Disableable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -115,7 +115,6 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
     if cfg!(windows) && !env.is_elevated {
         actions = actions.child(
             Button::new("request-elevation-btn")
-                .dense()
                 .primary()
                 .icon(AssetIcon::ShieldAlert)
                 .text_label(tr::elevate_btn())
@@ -127,7 +126,6 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
     if missing_drivers {
         actions = actions.child(
             Button::new("download-drivers-btn")
-                .dense()
                 .icon(AssetIcon::Download)
                 .text_label(if app.drivers_downloading {
                     tr::drivers_downloading()
@@ -140,17 +138,20 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 })),
         );
     }
-    actions = actions.child(
+    actions = actions.child(refresh_button(
+        "refresh-host-compat-spin",
         Button::new("refresh-host-compat")
-            .dense()
-            .icon(IconName::Undo2)
-            .text_label(tr::host_compat_refresh())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.host_env = probe_host(Some(&this.core.data_dir));
-                this.elevated = this.host_env.is_elevated;
-                cx.notify();
-            })),
-    );
+            .icon(AssetIcon::RefreshCw)
+            .text_label(tr::host_compat_refresh()),
+        cx.listener(|this, _, _, cx| {
+            this.host_env = probe_host(Some(&this.core.data_dir));
+            this.elevated = this.host_env.is_elevated;
+            cx.notify();
+        }),
+        AssetIcon::RefreshCw,
+        false,
+        cx,
+    ));
 
     card(cx).child(
         h_flex()

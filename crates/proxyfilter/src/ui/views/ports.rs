@@ -78,7 +78,6 @@ fn toolbar(app: &ProxyFilterApp, cfg: &AppConfig, cx: &Context<ProxyFilterApp>) 
         .child(refresh_button(
             "ports-refresh-nics-spin",
             Button::new("ports-refresh-nics")
-                .dense()
                 .icon(AssetIcon::RefreshCw)
                 .text_label(nic_label)
                 .disabled(app.ports.refreshing),
@@ -93,7 +92,6 @@ fn toolbar(app: &ProxyFilterApp, cfg: &AppConfig, cx: &Context<ProxyFilterApp>) 
         actions = actions
             .child(
                 Button::new("ports-bulk-start")
-                    .dense()
                     .icon(AssetIcon::Play)
                     .text_label(tr::bulk_start())
                     .disabled(
@@ -110,7 +108,6 @@ fn toolbar(app: &ProxyFilterApp, cfg: &AppConfig, cx: &Context<ProxyFilterApp>) 
             )
             .child(
                 Button::new("ports-bulk-stop")
-                    .dense()
                     .icon(AssetIcon::Square)
                     .text_label(tr::bulk_stop())
                     .disabled(
@@ -127,7 +124,6 @@ fn toolbar(app: &ProxyFilterApp, cfg: &AppConfig, cx: &Context<ProxyFilterApp>) 
             )
             .child(
                 Button::new("ports-bulk-delete")
-                    .dense()
                     .danger()
                     .icon(AssetIcon::Trash)
                     .text_label(tr::bulk_delete())
@@ -141,7 +137,6 @@ fn toolbar(app: &ProxyFilterApp, cfg: &AppConfig, cx: &Context<ProxyFilterApp>) 
     }
     actions = actions.child(
         Button::new("ports-add")
-            .dense()
             .primary()
             .icon(AssetIcon::Plus)
             .text_label(tr::add())

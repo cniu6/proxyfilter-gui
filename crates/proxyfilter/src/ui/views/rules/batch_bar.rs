@@ -23,24 +23,23 @@ pub(in crate::ui::views::rules) fn visible_ids(rows: &[RuleRow]) -> Vec<&str> {
     rows.iter().map(|row| row.id.as_str()).collect()
 }
 
-pub(in crate::ui) fn render(
-    app: &ProxyFilterApp,
+/// True while nothing is selected and no delete waits for confirmation.
+pub(in crate::ui::views::rules) fn is_idle(app: &ProxyFilterApp) -> bool {
+    app.rule_batch.selected_ids().is_empty() && app.rule_batch.pending_delete().is_none()
+}
+
+/// "Select all filtered": lives in the list toolbar while idle and at the
+/// head of the batch strip once something is selected.
+/// The Default rule can never be selected, so a list that shows only it has
+/// nothing to select and the button stays disabled.
+pub(in crate::ui::views::rules) fn select_all_button(
     rows: &[RuleRow],
     cx: &Context<ProxyFilterApp>,
-) -> Div {
-    let visible = visible_ids(rows);
-    let state = &app.rule_batch;
-    let ids = state.selected_ids();
-    let count = ids.len();
-    let has_selection = count > 0;
-    let pending = state.pending_delete().map(<[String]>::to_vec);
-    let is_default_only = ids.len() == 1 && ids[0] == nav_state::DEFAULT_RULE_ID;
-    let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search);
-
-    let select_all = Button::new("rule-batch-select-all")
+) -> Button {
+    let selectable = rows.iter().any(|row| row.id != nav_state::DEFAULT_RULE_ID);
+    Button::new("rule-batch-select-all")
         .text_label(tr::batch_select_all())
-        .disabled(visible.is_empty())
+        .disabled(!selectable)
         .on_click(cx.listener(|this, _, _, cx| {
             if this.rule.is_some() || this.active_tab != crate::ui::NavTab::Rules {
                 return;
@@ -49,7 +48,23 @@ pub(in crate::ui) fn render(
             this.rule_batch
                 .select_visible(&visible_ids(&list::visible(this, cx)), revision);
             cx.notify();
-        }));
+        }))
+}
+
+pub(in crate::ui) fn render(
+    app: &ProxyFilterApp,
+    rows: &[RuleRow],
+    cx: &Context<ProxyFilterApp>,
+) -> Option<Div> {
+    let state = &app.rule_batch;
+    let ids = state.selected_ids();
+    let count = ids.len();
+    let pending = state.pending_delete().map(<[String]>::to_vec);
+    let is_default_only = ids.len() == 1 && ids[0] == nav_state::DEFAULT_RULE_ID;
+    let search = app.rule_screen.search.text(cx);
+    let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search);
+
+    let select_all = select_all_button(rows, cx);
     let clear = Button::new("rule-batch-clear")
         .text_label(tr::batch_clear_selected())
         .disabled(state.is_empty())
@@ -57,12 +72,11 @@ pub(in crate::ui) fn render(
             this.rule_batch.clear();
             cx.notify();
         }));
-    // Nothing selected? Keep only the entry point so the toolbar above stays
-    // visible on a 760×540 window; the full set appears after a selection.
-    if !has_selection && pending.is_none() {
-        return card(cx)
-            .flex_shrink_0()
-            .child(h_flex().items_center().gap_1().child(select_all));
+    // Nothing selected? The strip stays hidden and the list toolbar carries
+    // the one entry point (`select_all_button`), so an idle page has no card
+    // that holds a single button; the full set appears after a selection.
+    if is_idle(app) {
+        return None;
     }
 
     let enable = Button::new("rule-batch-enable")
@@ -190,5 +204,5 @@ pub(in crate::ui) fn render(
                 ),
         );
     }
-    bar
+    Some(bar)
 }
