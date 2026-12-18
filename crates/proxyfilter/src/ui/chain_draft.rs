@@ -65,12 +65,9 @@ impl ChainDraft {
         }
     }
 
-    /// Move the hop at `at` one place towards the entry (`up`) or the exit.
-    pub(in crate::ui) fn shift(&mut self, at: usize, up: bool) {
-        let to = if up { at.checked_sub(1) } else { Some(at + 1) };
-        if let Some(to) = to.filter(|t| *t < self.hops.len()) {
-            self.hops.swap(at, to);
-        }
+    /// Drag-and-drop: move the hop at `from` into the slot at `to`.
+    pub(in crate::ui) fn move_hop(&mut self, from: usize, to: usize) {
+        crate::ui::widgets::reorder::move_item(&mut self.hops, from, to);
     }
 
     fn read(&self, cx: &App) -> anyhow::Result<ProxyChain> {

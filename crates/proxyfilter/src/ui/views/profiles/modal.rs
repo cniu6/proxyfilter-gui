@@ -9,7 +9,7 @@ use super::{
 use crate::i18n::{common, profiles as tr};
 use crate::problem::Problem;
 use crate::ui::components::hint;
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::{control::ControlExt, reorder};
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::ElementExt;
@@ -451,6 +451,7 @@ struct DragProfile {
     summary: Option<String>,
     active: bool,
     width: Pixels,
+    index: usize,
 }
 
 struct DraggedProfileView(DragProfile);
@@ -463,25 +464,16 @@ impl Render for DraggedProfileView {
         } else {
             px(236.)
         };
-        v_flex()
+        let body = v_flex()
             .w(width)
             .p_2()
-            .rounded(tokens::ROW_RADIUS)
-            .bg(theme.popover.opacity(0.96))
-            .border_1()
-            .border_color(theme.primary)
-            .shadow_lg()
             .gap_0p5()
             .child(
                 h_flex()
                     .items_center()
                     .justify_between()
                     .gap_1p5()
-                    .child(
-                        Icon::new(AssetIcon::ArrowUpDown)
-                            .with_size(px(12.))
-                            .text_color(theme.muted_foreground),
-                    )
+                    .child(reorder::grip(cx))
                     .child(
                         div()
                             .flex_1()
@@ -500,7 +492,8 @@ impl Render for DraggedProfileView {
                         ))
                     }),
             )
-            .when_some(self.0.summary.clone(), |col, s| col.child(hint(s, cx)))
+            .when_some(self.0.summary.clone(), |col, s| col.child(hint(s, cx)));
+        reorder::preview_frame(cx).child(body)
     }
 }
 
@@ -523,8 +516,7 @@ impl ProxyFilterApp {
         let Some(to_idx) = ids.iter().position(|id| id == to_id) else {
             return;
         };
-        let moved = ids.remove(from_idx);
-        ids.insert(to_idx, moved);
+        reorder::move_item(&mut ids, from_idx, to_idx);
         self.profile_order = ids;
         model::save_order(&self.core.data_dir, &self.profile_order);
         cx.notify();
@@ -560,6 +552,7 @@ fn profile_list_row(
         summary: row.summary.clone(),
         active: row.is_active,
         width: modal.card_width.get(),
+        index,
     };
     let drop_target_id = id.clone();
 
@@ -582,10 +575,8 @@ fn profile_list_row(
         .on_drag(drag_payload, |drag, _, _, cx| {
             cx.new(|_| DraggedProfileView(drag.clone()))
         })
-        .drag_over::<DragProfile>(|style, _, _, cx| {
-            style
-                .border_color(cx.theme().primary)
-                .bg(cx.theme().primary.opacity(0.12))
+        .drag_over::<DragProfile>(move |style, dragged, _, cx| {
+            reorder::drop_style(style, dragged.index, index, cx)
         })
         .on_drop::<DragProfile>(cx.listener(move |this, dragged: &DragProfile, _, cx| {
             this.reorder_profile_list(&dragged.id, &drop_target_id, cx);
@@ -637,11 +628,7 @@ fn profile_list_row(
                                     .tooltip(|window, cx| {
                                         Tooltip::new(tr::drag_reorder_hint()).build(window, cx)
                                     })
-                                    .child(
-                                        Icon::new(AssetIcon::ArrowUpDown)
-                                            .with_size(px(12.))
-                                            .text_color(theme.muted_foreground),
-                                    ),
+                                    .child(reorder::grip(cx)),
                             )
                             .child(
                                 div()

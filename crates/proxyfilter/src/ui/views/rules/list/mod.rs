@@ -6,38 +6,17 @@ mod table;
 pub(super) use table::{render, visible};
 
 use super::{model, rows::RuleRow};
-use crate::ui::widgets::dense_table as dt;
+use crate::ui::widgets::{dense_table as dt, reorder};
 use crate::ui::{
     components::{card, hint},
     tokens::{self, ROW_RADIUS},
     ProxyFilterApp,
 };
-use gpui_kit::component::{h_flex, switch::Switch, theme::ActiveTheme, v_flex, Sizable, StyledExt};
+use gpui_kit::component::{h_flex, switch::Switch, theme::ActiveTheme, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-/// Classic 2x3 vertical 6-dot drag grip (`⋮⋮`) placed at the leading edge of
-/// every draggable rule row so priority dragging feels natural and unmistakable.
-pub(super) fn drag_grip(cx: &App) -> Div {
-    let dot_color = cx.theme().muted_foreground.opacity(0.75);
-    let col = || {
-        v_flex()
-            .gap(px(2.))
-            .child(div().w(px(2.5)).h(px(2.5)).rounded_full().bg(dot_color))
-            .child(div().w(px(2.5)).h(px(2.5)).rounded_full().bg(dot_color))
-            .child(div().w(px(2.5)).h(px(2.5)).rounded_full().bg(dot_color))
-    };
-    h_flex()
-        .items_center()
-        .justify_center()
-        .gap(px(2.))
-        .px(px(2.))
-        .py(px(2.))
-        .flex_shrink_0()
-        .cursor_grab()
-        .child(col())
-        .child(col())
-}
+pub(super) use crate::ui::widgets::reorder::grip as drag_grip;
 
 #[derive(Clone)]
 pub(super) struct DragRule {
@@ -75,13 +54,7 @@ impl Render for DraggedRuleView {
         for (field, col) in table::columns(self.compact) {
             inner = inner.child(dt::cell(*col).child(table::preview_cell(&self.row, *field, cx)));
         }
-        div()
-            .rounded(ROW_RADIUS)
-            .bg(theme.popover.opacity(0.96))
-            .border_1()
-            .border_color(theme.primary)
-            .shadow_lg()
-            .child(inner)
+        reorder::preview_frame(cx).child(inner)
     }
 }
 
@@ -104,6 +77,7 @@ pub(super) fn attach_rule_drag(
         width,
     };
     let drop_target_id = row.id.clone();
+    let target_position = row.position;
     el.on_drag(payload, |drag, _, _, cx| {
         cx.new(|_| DraggedRuleView {
             row: drag.row.clone(),
@@ -111,11 +85,8 @@ pub(super) fn attach_rule_drag(
             width: drag.width,
         })
     })
-    .drag_over::<DragRule>(|style, _, _, cx| {
-        style
-            .border_t_2()
-            .border_color(cx.theme().primary)
-            .bg(cx.theme().primary.opacity(0.10))
+    .drag_over::<DragRule>(move |style, dragged, _, cx| {
+        reorder::drop_style(style, dragged.row.position, target_position, cx)
     })
     .on_drop::<DragRule>(cx.listener(move |this, dragged: &DragRule, window, cx| {
         this.reorder_rule_to(&dragged.id, &drop_target_id, window, cx);
@@ -261,11 +232,7 @@ pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div
 /// Presses on a control must not reach a row's mouse-down select handler.
 /// The wrapper is the control's ancestor, so its handler runs first during
 /// bubble dispatch and `stop_propagation` shields the row.
-pub(super) fn shielded(child: impl IntoElement) -> Div {
-    div()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(child)
-}
+pub(super) use crate::ui::widgets::reorder::shield as shielded;
 
 /// Enable switch for the dense table rows; wrapped by the caller in
 /// `shielded` so toggling never selects the row.

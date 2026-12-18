@@ -1,7 +1,7 @@
 //! Editor for a logical `ProxyGroup`: strategy, member order, latency bounds and NIC.
 use crate::i18n::{common, nodes as tr};
 use crate::ui::tokens::{BODY, CAPTION};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::{control::ControlExt, reorder};
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     controls::interface_toggle,
@@ -15,8 +15,9 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     theme::ActiveTheme,
-    v_flex, Disableable, IconName, StyledExt,
+    v_flex, IconName, StyledExt,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::ProxyGroupStrategy;
 use std::collections::HashMap;
@@ -75,7 +76,6 @@ pub(super) fn render(
     if draft.members.is_empty() {
         selected_list = selected_list.child(hint(tr::selected_members_empty(), cx));
     } else {
-        let total = draft.members.len();
         for (idx, mid) in draft.members.iter().enumerate() {
             let label = name_map
                 .get(mid.as_str())
@@ -92,109 +92,89 @@ pub(super) fn render(
                 })
                 .unwrap_or_else(|| mid.clone());
             let is_default = draft.selected_member.as_deref() == Some(mid.as_str());
-            let m_up = mid.clone();
-            let m_down = mid.clone();
             let m_act = mid.clone();
             let m_del = mid.clone();
-            selected_list = selected_list.child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2p5()
-                    .py_1p5()
-                    .rounded(px(6.))
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(if is_default {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().border
-                    })
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(CAPTION)
-                                    .font_medium()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("#{}", idx + 1)),
-                            )
-                            .child(div().text_size(BODY).truncate().child(label)),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                choice(("grp-def", idx), tr::set_active(), is_default, cx)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(g) = &mut this.group {
-                                            g.selected_member = Some(m_act.clone());
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new(("grp-up", idx))
-                                    .dense()
-                                    .ghost()
-                                    .icon(IconName::ArrowUp)
-                                    .disabled(idx == 0)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(g) = &mut this.group {
-                                            if let Some(p) =
-                                                g.members.iter().position(|x| x == &m_up)
-                                            {
-                                                if p > 0 {
-                                                    g.members.swap(p, p - 1);
-                                                }
-                                            }
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new(("grp-dn", idx))
-                                    .dense()
-                                    .ghost()
-                                    .icon(IconName::ArrowDown)
-                                    .disabled(idx + 1 >= total)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(g) = &mut this.group {
-                                            if let Some(p) =
-                                                g.members.iter().position(|x| x == &m_down)
-                                            {
-                                                if p + 1 < g.members.len() {
-                                                    g.members.swap(p, p + 1);
-                                                }
-                                            }
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new(("grp-rm", idx))
-                                    .dense()
-                                    .ghost()
-                                    .icon(IconName::Close)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(g) = &mut this.group {
-                                            g.members.retain(|x| x != &m_del);
-                                            if g.selected_member.as_deref() == Some(m_del.as_str())
-                                            {
-                                                g.selected_member = g.members.first().cloned();
-                                            }
-                                        }
-                                        cx.notify();
-                                    })),
+            let drag_label: SharedString = label.clone().into();
+            let row = h_flex()
+                .id(("grp-member", idx))
+                .cursor_grab()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(6.))
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(if is_default {
+                    cx.theme().primary
+                } else {
+                    cx.theme().border
+                })
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .child(reorder::grip(cx))
+                        .child(
+                            div()
+                                .text_size(CAPTION)
+                                .font_medium()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("#{}", idx + 1)),
+                        )
+                        .child(div().text_size(BODY).truncate().child(label)),
+                )
+                .child(reorder::shield(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            choice(("grp-def", idx), tr::set_active(), is_default, cx).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(g) = &mut this.group {
+                                        g.selected_member = Some(m_act.clone());
+                                    }
+                                    cx.notify();
+                                }),
                             ),
-                    ),
+                        )
+                        .child(
+                            Button::new(("grp-rm", idx))
+                                .dense()
+                                .ghost()
+                                .icon(IconName::Close)
+                                .tooltip(common::remove())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(g) = &mut this.group {
+                                        g.members.retain(|x| x != &m_del);
+                                        if g.selected_member.as_deref() == Some(m_del.as_str()) {
+                                            g.selected_member = g.members.first().cloned();
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                ));
+            let row = reorder::attach(
+                row,
+                reorder::DragItem {
+                    scope: "group-members",
+                    from: idx,
+                    label: drag_label,
+                    width: px(320.),
+                },
+                cx,
+                |this: &mut ProxyFilterApp, from, to, cx| {
+                    if let Some(g) = &mut this.group {
+                        reorder::move_item(&mut g.members, from, to);
+                    }
+                    cx.notify();
+                },
             );
+            selected_list = selected_list.child(row);
         }
     }
 
@@ -323,6 +303,9 @@ pub(super) fn render(
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(hint(tr::members(), cx).font_medium())
+                .when(draft.members.len() > 1, |c| {
+                    c.child(hint(common::drag_reorder(), cx))
+                })
                 .child(selected_list)
                 .child(hint(tr::available_members(), cx))
                 .child(available_grid),
