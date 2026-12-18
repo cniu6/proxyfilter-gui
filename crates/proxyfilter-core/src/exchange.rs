@@ -153,9 +153,11 @@ fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
         Issue::InterfaceExport
     );
     // Foreign formats only carry strict CIDRs, plain domains and Direct/Block/Proxy
-    // actions to concrete nodes; proxy groups and richer fields stay native TOML/JSON.
+    // actions to concrete nodes; proxy groups, proxy chains and richer fields stay
+    // native TOML/JSON.
     ensure!(
         cfg.proxy_groups.is_empty()
+            && cfg.proxy_chains.is_empty()
             && cfg.rules.iter().all(|r| {
                 r.via_nic.is_none()
                     && r.udp_action.is_none()
