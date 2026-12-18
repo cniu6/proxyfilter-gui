@@ -7,7 +7,9 @@ use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback}
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
-use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol};
+use proxyfilter_core::{
+    NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol, UpstreamRoute,
+};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,7 +23,8 @@ pub(crate) struct UpstreamTarget {
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
     pub action: RuleAction,
-    pub node: Option<ProxyNode>,
+    /// Upstream path for a proxied flow: one node, or every hop of a chain.
+    pub node: Option<UpstreamRoute>,
     pub nic: Option<String>,
     pub nic_missing_policy: NicMissingPolicy,
     pub guard: OutboundGuard,
@@ -117,12 +120,21 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             .await
         }
         RuleAction::Proxy(_) => {
-            let proxy = req.node.as_ref().context("缺少代理节点")?;
-            let hop = resolve_proxy_hop(proxy).await?;
+            let route = req.node.as_ref().context("缺少代理节点")?;
+            crate::chain::check_route(route)?;
+            let entry = route.entry();
+            let hop = resolve_proxy_hop(entry).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
-            let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
+            for later in route.onward() {
+                if let Ok(ip) = crate::chain::bare_host(&later.host).parse::<IpAddr>() {
+                    ensure_no_upstream_loop(&req.ctx, dst, SocketAddr::new(ip, later.port))?;
+                }
+            }
+            let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
             let mut stream =
                 dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
+            crate::chain::reach_exit(&mut stream, route).await?;
+            let proxy = &route.exit;
             match proxy.protocol {
                 ProxyProtocol::Http => http_connect(stream, dst).await,
                 ProxyProtocol::Socks5 => {
@@ -252,7 +264,9 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             (sock, None, dst)
         }
         RuleAction::Proxy(_) => {
-            let proxy = req.node.as_ref().context("缺少代理节点")?;
+            let route = req.node.as_ref().context("缺少代理节点")?;
+            ensure!(!route.is_chain(), "代理链不承载 UDP");
+            let proxy = &route.exit;
             ensure!(
                 proxy.protocol == ProxyProtocol::Socks5 && proxy.supports_udp,
                 "仅支持 SOCKS5 UDP"

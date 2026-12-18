@@ -91,8 +91,10 @@ impl UdpHub {
         let req = decision.target;
         let proxied = matches!(req.action, RuleAction::Proxy(_));
         if proxied {
-            let socks5_udp = req.node.as_ref().is_some_and(|n| {
-                n.protocol == ProxyProtocol::Socks5
+            let socks5_udp = req.node.as_ref().is_some_and(|route| {
+                let n = &route.exit;
+                !route.is_chain()
+                    && n.protocol == ProxyProtocol::Socks5
                     && n.supports_udp
                     && n.username.is_none()
                     && n.password.is_none()

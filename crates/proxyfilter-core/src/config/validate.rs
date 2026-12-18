@@ -1,6 +1,6 @@
 use super::{AppConfig, CURRENT_SCHEMA_VERSION};
 use crate::issue::{Issue, Position};
-use crate::rules::validate_routing;
+use crate::rules::validate_routing_with_chains;
 use anyhow::{ensure, Context, Result};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -115,10 +115,11 @@ impl AppConfig {
         if let Some(id) = &self.active_profile {
             ensure!(crate::profiles::valid_profile_id(id), "活动档案 ID 无效");
         }
-        validate_routing(
+        validate_routing_with_chains(
             &self.rules,
             &self.proxies,
             &self.proxy_groups,
+            &self.proxy_chains,
             &self.default_action,
         )
     }

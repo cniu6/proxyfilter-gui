@@ -1,3 +1,4 @@
+pub mod chain;
 pub mod connections;
 pub mod direct_nic;
 pub mod loop_guard;

@@ -90,7 +90,7 @@ impl Session {
             );
         }
         let node = match &outcome.action {
-            RuleAction::Proxy(id) => self.rules.lookup_proxy(id),
+            RuleAction::Proxy(id) => self.rules.lookup_route(id),
             _ => None,
         };
         let nic = match &outcome.action {
@@ -98,7 +98,7 @@ impl Session {
             _ => outcome
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let elapsed = self.started.elapsed().as_millis() as u64;
         let record = ConnectionRecord {

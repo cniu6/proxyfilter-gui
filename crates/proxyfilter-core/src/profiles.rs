@@ -12,6 +12,7 @@ mod tests;
 
 pub use library::ProfileLibrary;
 
+use crate::chain::ProxyChain;
 use crate::config::AppConfig;
 use crate::model::{ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use anyhow::{ensure, Result};
@@ -50,6 +51,9 @@ pub struct RoutingProfile {
     /// Logical proxy groups referenced like first-class nodes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_groups: Vec<ProxyGroup>,
+    /// Multi-hop upstreams referenced like nodes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_chains: Vec<ProxyChain>,
     /// Ordered rules; storage order and priority order are kept aligned.
     pub rules: Vec<RoutingRule>,
     /// Fallback action when no rule matches.
@@ -125,6 +129,7 @@ impl std::fmt::Debug for RoutingProfile {
             .field("name", &self.name)
             .field("proxies", &self.proxies.len())
             .field("proxy_groups", &self.proxy_groups.len())
+            .field("proxy_chains", &self.proxy_chains.len())
             .field("rules", &self.rules.len())
             .field("default_action", &neutral_label(&self.default_action))
             .finish()
@@ -182,6 +187,7 @@ impl AppConfig {
             name: name.to_string(),
             proxies: self.proxies.clone(),
             proxy_groups: self.proxy_groups.clone(),
+            proxy_chains: self.proxy_chains.clone(),
             rules: self.rules.clone(),
             default_action: self.default_action.clone(),
             default_rule_enabled: self.default_rule_enabled,
@@ -195,6 +201,7 @@ impl AppConfig {
         let mut cfg = self.clone();
         cfg.proxies = profile.proxies.clone();
         cfg.proxy_groups = profile.proxy_groups.clone();
+        cfg.proxy_chains = profile.proxy_chains.clone();
         cfg.rules = profile.rules.clone();
         cfg.default_action = profile.default_action.clone();
         cfg.default_rule_enabled = profile.default_rule_enabled;
@@ -202,6 +209,10 @@ impl AppConfig {
         for node in &mut cfg.proxies {
             node.latency_ms = None;
             node.healthy = false;
+        }
+        for chain in &mut cfg.proxy_chains {
+            chain.latency_ms = None;
+            chain.healthy = false;
         }
         for rule in &mut cfg.rules {
             rule.hit_count = 0;

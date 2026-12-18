@@ -121,5 +121,11 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::ClashDisabled => Problem::new(tr::clash_disabled, "PF6239"),
         Issue::ClashCombination => Problem::new(tr::clash_combination, "PF6240"),
         Issue::ClashTransport => Problem::new(tr::clash_transport, "PF6241"),
+        Issue::ChainId => Problem::new(tr::chain_id, "PF3080"),
+        Issue::ChainName => Problem::new(tr::chain_name, "PF3081"),
+        Issue::ChainLength => Problem::new(tr::chain_length, "PF3082"),
+        Issue::ChainHop => Problem::new(tr::chain_hop, "PF3083"),
+        Issue::ChainDuplicateHop => Problem::new(tr::chain_duplicate_hop, "PF3084"),
+        Issue::ChainNestedGroup => Problem::new(tr::chain_nested_group, "PF3085"),
     }
 }

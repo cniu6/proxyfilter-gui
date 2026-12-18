@@ -19,6 +19,8 @@ pub enum Position {
     Rule(usize),
     #[error("默认动作无效")]
     Default,
+    #[error("第 {0} 条代理链")]
+    Chain(usize),
 }
 
 /// Stable reason for rejecting a profile, selector, route or format conversion.
@@ -258,6 +260,18 @@ pub enum Issue {
     ClashCombination,
     #[error("Clash 子集无法表示 QUIC 或 ICMP 限制")]
     ClashTransport,
+    #[error("代理链的 ID 无效、重复或与节点、代理组冲突")]
+    ChainId,
+    #[error("代理链名称不能为空，名称和备注不能含控制字符")]
+    ChainName,
+    #[error("代理链需要 2 至 8 跳")]
+    ChainLength,
+    #[error("代理链的某一跳不存在，或引用了另一条代理链")]
+    ChainHop,
+    #[error("代理链中同一节点或代理组重复出现")]
+    ChainDuplicateHop,
+    #[error("代理链的某一跳是包含代理链的代理组")]
+    ChainNestedGroup,
 }
 
 impl Issue {

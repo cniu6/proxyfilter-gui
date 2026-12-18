@@ -102,6 +102,7 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
     };
     result.proxies.clear();
     result.proxy_groups.clear();
+    result.proxy_chains.clear();
     result.rules.clear();
     result.default_action = if format == ExportFormat::ProxifierPpx {
         ppx::parse(raw, &mut result)?

@@ -454,7 +454,7 @@ impl TunStack {
                 TransportProtocol::Tcp,
             );
             let node = match &outcome.action {
-                RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
+                RuleAction::Proxy(id) => snapshot.lookup_route(id),
                 _ => None,
             };
             let nic = match &outcome.action {
@@ -462,7 +462,7 @@ impl TunStack {
                 _ => outcome
                     .via_nic
                     .clone()
-                    .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                    .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
             };
 
             let record = build_record(
@@ -710,7 +710,7 @@ impl TunStack {
             TransportProtocol::Udp,
         );
         let node = match &outcome.action {
-            RuleAction::Proxy(id) => snapshot.lookup_proxy(id),
+            RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
         };
         let protection = ctx.protection.load_full();
@@ -719,7 +719,7 @@ impl TunStack {
             _ => outcome
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let record = build_record(
             proc_pid,
@@ -751,8 +751,10 @@ impl TunStack {
             return;
         }
         if matches!(outcome.action, RuleAction::Proxy(_)) {
-            let ok_socks5_udp = node.as_ref().is_some_and(|n| {
-                n.protocol == ProxyProtocol::Socks5
+            let ok_socks5_udp = node.as_ref().is_some_and(|route| {
+                let n = &route.exit;
+                !route.is_chain()
+                    && n.protocol == ProxyProtocol::Socks5
                     && n.supports_udp
                     && n.username.is_none()
                     && n.password.is_none()

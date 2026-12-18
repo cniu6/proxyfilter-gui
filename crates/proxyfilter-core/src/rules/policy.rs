@@ -1,4 +1,5 @@
 use super::{filters::Filters, ProxyGroup, ProxyNode, RoutingRule, RuleAction, TransportProtocol};
+use crate::chain::ProxyChain;
 use crate::issue::{Issue, Position};
 use crate::model::ProxyGroupStrategy;
 use anyhow::{ensure, Context, Result};
@@ -108,6 +109,7 @@ pub(super) fn validate_actions(
     rules: &[RoutingRule],
     proxies: &[ProxyNode],
     groups: &[ProxyGroup],
+    chains: &[ProxyChain],
     default_action: &RuleAction,
 ) -> Result<()> {
     let mut nodes = HashSet::with_capacity(proxies.len());
@@ -125,6 +127,12 @@ pub(super) fn validate_actions(
             Issue::GroupId.at(Position::Group(i + 1))
         );
         group_idx.insert(group.id.as_str(), i);
+    }
+    for (i, chain) in chains.iter().enumerate() {
+        ensure!(
+            valid_id(&chain.id) && targets.insert(chain.id.as_str()),
+            Issue::ChainId.at(Position::Chain(i + 1))
+        );
     }
     for (i, group) in groups.iter().enumerate() {
         let pos = Position::Group(i + 1);
@@ -161,6 +169,7 @@ pub(super) fn validate_actions(
         }
     }
     check_group_cycles(groups, &group_idx)?;
+    super::chains::validate_chains(chains, &nodes, groups)?;
 
     validate_action(default_action, &nodes, &targets).context(Position::Default)?;
     let mut ids = HashSet::with_capacity(rules.len());
@@ -192,7 +201,18 @@ pub fn validate_routing(
     groups: &[ProxyGroup],
     default_action: &RuleAction,
 ) -> Result<()> {
-    validate_actions(rules, proxies, groups, default_action)?;
+    validate_routing_with_chains(rules, proxies, groups, &[], default_action)
+}
+
+/// Validate rules, nodes, groups, proxy chains and the default action together.
+pub fn validate_routing_with_chains(
+    rules: &[RoutingRule],
+    proxies: &[ProxyNode],
+    groups: &[ProxyGroup],
+    chains: &[ProxyChain],
+    default_action: &RuleAction,
+) -> Result<()> {
+    validate_actions(rules, proxies, groups, chains, default_action)?;
     for (index, rule) in rules.iter().enumerate() {
         Filters::compile(rule).context(Position::Rule(index + 1))?;
     }
@@ -209,7 +229,7 @@ pub struct GroupResolution {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct ResolvedRoute {
+pub(crate) struct ResolvedRoute {
     pub action: RuleAction,
     pub via_nic: Option<String>,
     pub latency_ms: Option<u32>,
@@ -221,17 +241,17 @@ pub(super) fn resolve_with_groups(
     proto: TransportProtocol,
     proxies: &HashMap<String, ProxyNode>,
     groups: &HashMap<String, ProxyGroup>,
+    chains: &HashMap<String, ProxyChain>,
     rr: Option<&AtomicUsize>,
 ) -> ResolvedRoute {
     match action {
-        RuleAction::Proxy(id) => {
-            resolve_target(id, proto, proxies, groups, rr, 0).unwrap_or(ResolvedRoute {
+        RuleAction::Proxy(id) => resolve_target(id, proto, proxies, groups, chains, rr, 0)
+            .unwrap_or(ResolvedRoute {
                 action: RuleAction::Block,
                 via_nic: None,
                 latency_ms: None,
                 healthy: false,
-            })
-        }
+            }),
         RuleAction::AdaptiveGroup { .. } => ResolvedRoute {
             action: resolve_adaptive(action, proto, proxies),
             via_nic: None,
@@ -254,11 +274,25 @@ pub fn preview_group_resolution(
     proxies: &[ProxyNode],
     groups: &[ProxyGroup],
 ) -> GroupResolution {
+    preview_group_resolution_with_chains(group_id, proto, proxies, groups, &[])
+}
+
+/// Like [`preview_group_resolution`], where a group may select a proxy chain.
+/// `resolved_node_id` then names the chain.
+pub fn preview_group_resolution_with_chains(
+    group_id: &str,
+    proto: TransportProtocol,
+    proxies: &[ProxyNode],
+    groups: &[ProxyGroup],
+    chains: &[ProxyChain],
+) -> GroupResolution {
     let proxy_map: HashMap<String, ProxyNode> =
         proxies.iter().map(|p| (p.id.clone(), p.clone())).collect();
     let group_map: HashMap<String, ProxyGroup> =
         groups.iter().map(|g| (g.id.clone(), g.clone())).collect();
-    match resolve_target(group_id, proto, &proxy_map, &group_map, None, 0) {
+    let chain_map: HashMap<String, ProxyChain> =
+        chains.iter().map(|c| (c.id.clone(), c.clone())).collect();
+    match resolve_target(group_id, proto, &proxy_map, &group_map, &chain_map, None, 0) {
         Some(res) => match res.action {
             RuleAction::Proxy(node_id) => GroupResolution {
                 resolved_node_id: Some(node_id),
@@ -298,11 +332,12 @@ fn node_compatible(node: &ProxyNode, proto: TransportProtocol) -> bool {
     proto_ok && node.username.is_none() && node.password.is_none()
 }
 
-fn resolve_target(
+pub(super) fn resolve_target(
     id: &str,
     proto: TransportProtocol,
     proxies: &HashMap<String, ProxyNode>,
     groups: &HashMap<String, ProxyGroup>,
+    chains: &HashMap<String, ProxyChain>,
     rr: Option<&AtomicUsize>,
     depth: usize,
 ) -> Option<ResolvedRoute> {
@@ -317,6 +352,9 @@ fn resolve_target(
             healthy: node.healthy,
         });
     }
+    if let Some(chain) = chains.get(id) {
+        return super::chains::resolve(chain, proto, proxies, groups);
+    }
     if depth >= 8 {
         return None;
     }
@@ -324,7 +362,8 @@ fn resolve_target(
     let mut candidates: Vec<(&str, ResolvedRoute)> = Vec::new();
     let mut fallback_seen = false;
     for member_id in &group.members {
-        let Some(mut resolved) = resolve_target(member_id, proto, proxies, groups, rr, depth + 1)
+        let Some(mut resolved) =
+            resolve_target(member_id, proto, proxies, groups, chains, rr, depth + 1)
         else {
             continue;
         };
