@@ -91,24 +91,13 @@ pub(in crate::ui) fn render(
         .on_click(cx.listener(|this, _, window, cx| {
             this.batch_set_enabled(false, window, cx);
         }));
+    // 单步上移/下移不放按钮：拖动握把，或在规则行上按 Ctrl + ↑/↓。
     let moves: Vec<_> = [
         (
             "rule-batch-top",
             tr::batch_top(),
             AssetIcon::ChevronsUp,
             Move::Top,
-        ),
-        (
-            "rule-batch-up",
-            tr::batch_up(),
-            AssetIcon::ChevronUp,
-            Move::Up,
-        ),
-        (
-            "rule-batch-down",
-            tr::batch_down(),
-            AssetIcon::ChevronDown,
-            Move::Down,
         ),
         (
             "rule-batch-bottom",

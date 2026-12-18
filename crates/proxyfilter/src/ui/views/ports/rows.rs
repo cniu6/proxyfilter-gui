@@ -19,9 +19,10 @@ use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort, MAX_PROXY_POR
 const ROW_H: f32 = 46.;
 
 mod order;
+use crate::ui::widgets::reorder;
 #[cfg(test)]
 use order::move_id;
-use order::{attach_drag, reorder_by, MoveDir};
+use order::{attach_drag, reorder_by};
 pub(in crate::ui) fn render(
     app: &ProxyFilterApp,
     cfg: &AppConfig,
@@ -32,6 +33,7 @@ pub(in crate::ui) fn render(
     let total = cfg.proxy_ports.len();
     for (index, port) in cfg.proxy_ports.iter().enumerate() {
         let id = port.id.clone();
+        let key_id = id.clone();
         let selected = app.ports.selected.contains(&id);
         let stats = app.core.port_stats(&id);
         let mut row = h_flex()
@@ -47,6 +49,16 @@ pub(in crate::ui) fn render(
             .border_color(cx.theme().border)
             .bg(cx.theme().secondary)
             .when(selected, |r| r.border_color(cx.theme().primary))
+            .tab_index(0)
+            .focus_visible(|style| style.border_color(cx.theme().primary))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if let Some(step) = reorder::step_from(event, cx) {
+                    reorder_by(this, &key_id, step, window, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
+            .child(reorder::grip(cx))
             .child(
                 Button::new(("port-select", index))
                     .dense()
@@ -67,7 +79,7 @@ pub(in crate::ui) fn render(
             );
         row = body(row, port, index, route_label(port, nics, cfg), &stats, cx);
         row = actions(row, port, index, total, port.enabled, cx);
-        row = attach_drag(row, port, app.core.config_revision(), cx);
+        row = attach_drag(row, port, index, app.core.config_revision(), cx);
         rows = rows.child(row);
     }
     card(cx).child(rows).child(hint(tr::drag_reorder(), cx))

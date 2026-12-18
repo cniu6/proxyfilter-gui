@@ -12,8 +12,6 @@ pub(super) fn actions(
     let edit_id = id.clone();
     let copy_id = id.clone();
     let delete_id = id.clone();
-    let up_id = id.clone();
-    let down_id = id.clone();
     let a11y_name = port.name.clone();
     let a11y_edit = a11y_name.clone();
     let a11y_copy = a11y_name.clone();
@@ -30,30 +28,6 @@ pub(super) fn actions(
             .items_center()
             .flex_wrap()
             .justify_end()
-            .child(
-                Button::new(("port-move-up", index))
-                    .dense()
-                    .ghost()
-                    .icon(AssetIcon::ArrowUp)
-                    .accessibility_label(format!("{} · {}", tr::move_up(), port.name))
-                    .tooltip(tr::move_up())
-                    .disabled(index == 0)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        reorder_by(this, &up_id, MoveDir::Up, window, cx);
-                    })),
-            )
-            .child(
-                Button::new(("port-move-down", index))
-                    .dense()
-                    .ghost()
-                    .icon(AssetIcon::ArrowDown)
-                    .accessibility_label(format!("{} · {}", tr::move_down(), port.name))
-                    .tooltip(tr::move_down())
-                    .disabled(index + 1 >= total)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        reorder_by(this, &down_id, MoveDir::Down, window, cx);
-                    })),
-            )
             .child(
                 Button::new(("port-start", index))
                     .dense()

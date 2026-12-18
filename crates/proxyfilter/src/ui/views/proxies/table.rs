@@ -45,7 +45,7 @@ const WIDE: [(Field, Col); 9] = [
     (Field::Exit, Col::grow(136.)),
     (Field::Status, Col::fixed(102.)),
     (Field::Traffic, Col::fixed(92.).end()),
-    (Field::Actions, Col::fixed(182.).end()),
+    (Field::Actions, Col::fixed(126.).end()),
 ];
 const MIDDLE: [(Field, Col); 7] = [
     (Field::Check, Col::fixed(32.)),
@@ -54,7 +54,7 @@ const MIDDLE: [(Field, Col); 7] = [
     (Field::Server, Col::grow(121.)),
     (Field::Exit, Col::grow(115.)),
     (Field::Status, Col::fixed(98.)),
-    (Field::Actions, Col::fixed(182.).end()),
+    (Field::Actions, Col::fixed(126.).end()),
 ];
 const NARROW: [(Field, Col); 6] = [
     (Field::Check, Col::fixed(32.)),
@@ -114,11 +114,15 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
     )
 }
 
-/// Payload for dragging a row onto a group row. The mouse gesture is optional;
-/// the same operation is available from the toolbar's group picker.
+/// Payload for dragging a row. Dropped on a row of the same kind it reorders
+/// that list (the selected block moves together); dropped on a group of
+/// another kind it joins the group. Both have keyboard or toolbar
+/// equivalents: Ctrl+Up/Down on a focused row and the group picker.
 #[derive(Clone)]
 struct DragProxy {
     revision: u64,
+    kind: Kind,
+    index: usize,
     id: String,
     name: String,
 }
@@ -248,8 +252,8 @@ pub(super) fn render(
             cx,
             move |this, range, _, cx| {
                 range
-                    .filter_map(|ix| rows.get(ix))
-                    .map(|row| row_el(this, row, cx).into_any_element())
+                    .filter_map(|ix| rows.get(ix).map(|row| (ix, row)))
+                    .map(|(ix, row)| row_el(this, row, ix, cx).into_any_element())
                     .collect()
             },
         ))
@@ -264,7 +268,12 @@ pub(super) fn render(
         ))
 }
 
-fn row_el(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
+fn row_el(
+    app: &ProxyFilterApp,
+    row: &ProxyRow,
+    index: usize,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
     let theme = cx.theme().clone();
     let id = row.id.clone();
     let dblclick_id = id.clone();
@@ -287,6 +296,7 @@ fn row_el(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) ->
         addresses(row, false),
         addresses(row, true)
     );
+    let key_id = row.id.clone();
     let mut line = dt::row(("proxy-row", hash(&row.id, kind)), selected, false, cx)
         .role(Role::CheckBox)
         .aria_label(aria.clone())
@@ -294,6 +304,17 @@ fn row_el(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) ->
         .tab_index(0)
         .cursor_pointer()
         .focus_visible(|style| style.border_1().border_color(theme.primary))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if let Some(step) = reorder::step_from(event, cx) {
+                let how = match step {
+                    reorder::Step::Up => batch::Move::Up,
+                    reorder::Step::Down => batch::Move::Down,
+                };
+                this.run_move_for(std::slice::from_ref(&key_id), how, window, cx);
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+        }))
         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             let ids = this.visible_ids();
             this.node_batch.toggle(
@@ -312,49 +333,54 @@ fn row_el(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) ->
                 }
             }),
         );
-    // 节点、代理组和代理链都能拖进代理组（代理组成员可以是代理链）。
-    {
-        let payload = DragProxy {
+    // 每行都能拖：落在同类行上是排序（与其他列表同样的上下落点线），
+    // 节点或代理链落在代理组上是加入该组（整行描边，表示“放进去”）。
+    line = line.on_drag(
+        DragProxy {
             revision: app.core.config_revision(),
+            kind,
+            index,
             id: row.id.clone(),
             name: row.name.clone(),
-        };
-        line = line.on_drag(payload, move |drag, _, _, cx| {
-            cx.new(|_| DraggedProxy(drag.clone()))
-        });
-    }
+        },
+        move |drag, _, _, cx| cx.new(|_| DraggedProxy(drag.clone())),
+    );
     if kind == Kind::Group {
-        let target = row.id.clone();
-        let own = row.id.clone();
         let label = tr::group_drop_a11y(row.name.clone());
-        // 只有代理组是落点：整行描边并铺浅主色，表示“放进这个组”，
-        // 与排序时的上下落点线区分开。
-        line = line
-            .aria_label(format!("{aria} · {label}"))
-            .drag_over::<DragProxy>(move |style, dragged, _, _| {
-                if dragged.id == own {
-                    style
-                } else {
-                    style
-                        .border_2()
-                        .border_color(theme.primary)
-                        .bg(theme.primary.opacity(0.10))
-                }
-            })
-            .on_drop::<DragProxy>(cx.listener(move |this, dragged: &DragProxy, window, cx| {
-                if dragged.revision != this.core.config_revision()
-                    || this.active_tab != crate::ui::NavTab::Proxies
-                {
-                    return;
-                }
+        line = line.aria_label(format!("{aria} · {label}"));
+    }
+    let target = row.id.clone();
+    line = line
+        .drag_over::<DragProxy>(move |style, dragged, _, cx| {
+            if dragged.kind == kind {
+                reorder::drop_style(style, dragged.index, index, cx)
+            } else if kind == Kind::Group {
+                style
+                    .border_2()
+                    .border_color(cx.theme().primary)
+                    .bg(cx.theme().primary.opacity(0.10))
+            } else {
+                style
+            }
+        })
+        .on_drop::<DragProxy>(cx.listener(move |this, dragged: &DragProxy, window, cx| {
+            if dragged.revision != this.core.config_revision()
+                || this.active_tab != crate::ui::NavTab::Proxies
+                || dragged.id == target
+            {
+                return;
+            }
+            if dragged.kind == kind {
+                this.run_move_to(&dragged.id, &target, window, cx);
+            } else if kind == Kind::Group {
                 let ids = if this.node_batch.is_selected(&dragged.id) {
                     this.node_batch.selected_ids()
                 } else {
                     vec![dragged.id.clone()]
                 };
                 this.add_ids_to_group(&ids, &target, window, cx);
-            }));
-    }
+            }
+        }));
     for (field, col) in columns(app) {
         line = line.child(dt::cell(*col).child(cell(app, row, *field, cx)));
     }
@@ -460,7 +486,7 @@ fn cell(
             .when(row.bytes == 0, |d| d.text_color(theme.muted_foreground))
             .child(format_bytes(row.bytes))
             .into_any_element(),
-        Field::Actions => actions(app.compact, row, cx).into_any_element(),
+        Field::Actions => actions(row, cx).into_any_element(),
     }
 }
 
@@ -637,7 +663,7 @@ fn member_picker(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> impl IntoEleme
     )
 }
 
-fn actions(compact: bool, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
+fn actions(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
     let key = format!(
         "{}-{}",
         match row.kind {
@@ -656,8 +682,6 @@ fn actions(compact: bool, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
     let (kind, id) = (row.kind, row.id.clone());
     let name = row.name.clone();
     let refresh_id = id.clone();
-    let up_id = id.clone();
-    let down_id = id.clone();
     let confirm = match row.kind {
         Kind::Group => Confirm::DeleteGroup(row.id.clone()),
         Kind::Chain => Confirm::DeleteChain(row.id.clone()),
@@ -692,33 +716,6 @@ fn actions(compact: bool, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
             row.ip_running,
             cx,
         ))
-        .when(!compact, |actions| {
-            actions
-                .child(
-                    dt::icon_action(
-                        format!("move-up-{key}"),
-                        AssetIcon::ArrowUp,
-                        tr::batch_move_up(),
-                    )
-                    .accessibility_label(tr::move_up_a11y(row.name.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let ids = vec![up_id.clone()];
-                        this.run_move_for(&ids, batch::Move::Up, window, cx);
-                    })),
-                )
-                .child(
-                    dt::icon_action(
-                        format!("move-down-{key}"),
-                        AssetIcon::ArrowDown,
-                        tr::batch_move_down(),
-                    )
-                    .accessibility_label(tr::move_down_a11y(row.name.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let ids = vec![down_id.clone()];
-                        this.run_move_for(&ids, batch::Move::Down, window, cx);
-                    })),
-                )
-        })
         .child(
             dt::icon_action(format!("edit-{key}"), AssetIcon::SquarePen, common::edit())
                 .accessibility_label(format!("{} · {}", common::edit(), row.name))

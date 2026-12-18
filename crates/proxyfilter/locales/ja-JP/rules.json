@@ -66,8 +66,6 @@
   "batch_delete_title": "選択したルールを削除",
   "batch_top": "選択項目を先頭へ",
   "batch_bottom": "選択項目を末尾へ",
-  "batch_up": "選択項目を上へ",
-  "batch_down": "選択項目を下へ",
   "batch_move_hint": "並び替えにはフィルターを解除してください",
   "batch_default_immutable": "既定ルールは削除できません"
 }
