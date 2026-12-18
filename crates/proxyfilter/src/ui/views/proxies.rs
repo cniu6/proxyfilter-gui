@@ -10,8 +10,8 @@ mod table;
 use crate::i18n::nodes as tr;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
-    components::{card, section_header},
     chain_draft::ChainDraft,
+    components::{card, section_header},
     node_draft::{GroupDraft, NodeDraft},
     ProxyFilterApp, ProxyKindFilter,
 };
@@ -96,7 +96,10 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             &[
                 (ProxyKindFilter::All, tr::filter_all()),
                 (ProxyKindFilter::Groups, tr::filter_groups()),
-                (ProxyKindFilter::Chains, crate::i18n::chains::filter_chains()),
+                (
+                    ProxyKindFilter::Chains,
+                    crate::i18n::chains::filter_chains(),
+                ),
                 (ProxyKindFilter::Nodes, tr::filter_nodes()),
             ],
             app.proxy_filter,

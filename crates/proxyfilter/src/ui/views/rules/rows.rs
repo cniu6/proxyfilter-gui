@@ -180,8 +180,7 @@ pub(super) fn default_row_view(
     top_hits: u64,
     nics: &HashMap<String, String>,
 ) -> RuleRow {
-    let (kind, label) =
-        describe_action_with_groups(
+    let (kind, label) = describe_action_with_groups(
         &cfg.default_action,
         &cfg.proxies,
         &cfg.proxy_groups,
@@ -261,8 +260,7 @@ fn action_of(
     chains: &[ProxyChain],
     nics: &HashMap<String, String>,
 ) -> ActionView {
-    let describe =
-        |action: &RuleAction| describe_action_with_groups(action, nodes, groups, chains);
+    let describe = |action: &RuleAction| describe_action_with_groups(action, nodes, groups, chains);
     let (kind, label) = describe(&rule.action);
     let (udp_label, udp_kind) = rule
         .udp_action
