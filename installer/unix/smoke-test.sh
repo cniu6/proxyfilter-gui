@@ -15,7 +15,7 @@ ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_file() { [ -f "$1" ] || fail "missing file: $1"; }
 
-for tool in bash tar sed grep cmp file python3 dpkg-deb readelf; do
+for tool in bash tar sed grep cmp file python3 dpkg-deb readelf rpmbuild rpm zip unzip; do
   command -v "$tool" >/dev/null 2>&1 || fail "missing tool: $tool"
 done
 
@@ -52,18 +52,30 @@ for t in $targets; do
   case "$t" in linux-*) os=linux ;; macos-*) os=macos ;; esac
   arch=${t##*-}
   base="ProxyFilterGUI-$version-$os-$arch-portable"
-  assert_file "$out/$base.tar.gz"
   assert_file "$out/$base"
   cmp -s "$out/$base" "$bin/$t/proxyfilter" || fail "$base raw asset differs"
-  listing=$(tar -tzf "$out/$base.tar.gz" | grep -v '/$' | LC_ALL=C sort)
-  folder=${base%-portable}
-  expected=$(printf '%s\n' "$folder/LICENSE" "$folder/agent-readme.md" "$folder/proxyfilter" | LC_ALL=C sort)
-  [ "$listing" = "$expected" ] || fail "$base archive contents: $listing"
   extract="$tmp/extract-$t"; mkdir -p -- "$extract"
-  tar -xzf "$out/$base.tar.gz" -C "$extract"
-  cmp -s "$extract/$folder/agent-readme.md" "$repo/agent-readme.md" || fail "$base guide differs"
-  cmp -s "$extract/$folder/LICENSE" "$repo/LICENSE" || fail "$base license differs"
-  ok "$t portable archive and raw asset"
+  if [ "$os" = linux ]; then
+    assert_file "$out/$base.tar.gz"
+    listing=$(tar -tzf "$out/$base.tar.gz" | grep -v '/$' | LC_ALL=C sort)
+    folder=${base%-portable}
+    expected=$(printf '%s\n' "$folder/LICENSE" "$folder/agent-readme.md" "$folder/proxyfilter" | LC_ALL=C sort)
+    [ "$listing" = "$expected" ] || fail "$base archive contents: $listing"
+    tar -xzf "$out/$base.tar.gz" -C "$extract"
+    dir="$extract/$folder"
+  else
+    # The macOS portable build is the app bundle itself, zipped.
+    assert_file "$out/$base.zip"
+    [ ! -e "$out/$base.tar.gz" ] || fail "$base still writes a bare tarball"
+    (cd -- "$extract" && unzip -q "$out/$base.zip")
+    dir="$extract/ProxyFilterGUI.app/Contents/MacOS"
+    [ -x "$dir/proxyfilter" ] || fail "$base app binary is not executable"
+    grep -q "<string>$version</string>" "$extract/ProxyFilterGUI.app/Contents/Info.plist" || fail "$base Info.plist version"
+  fi
+  cmp -s "$dir/proxyfilter" "$bin/$t/proxyfilter" || fail "$base binary differs"
+  cmp -s "$dir/agent-readme.md" "$repo/agent-readme.md" || fail "$base guide differs"
+  cmp -s "$dir/LICENSE" "$repo/LICENSE" || fail "$base license differs"
+  ok "$t portable build and raw asset"
 done
 
 # Reject malformed versions and path traversal before any output is written.
@@ -102,6 +114,18 @@ grep -q './opt/proxyfiltergui/agent-readme.md$' "$tmp/deb-list" || fail "missing
 grep -q './opt/proxyfiltergui/LICENSE$' "$tmp/deb-list" || fail "missing license"
 grep -q './usr/share/applications/proxyfiltergui.desktop$' "$tmp/deb-list" || fail "missing desktop entry"
 ok "real dpkg-deb package layout and metadata"
+
+# The RPM carries the same files, no scripts and the right architecture.
+rpmfile="$linux_out/ProxyFilterGUI-$version-linux-x64.rpm"
+assert_file "$rpmfile"
+[ "$(rpm -qp --qf '%{ARCH}' "$rpmfile" 2>/dev/null)" = x86_64 ] || fail "wrong .rpm architecture"
+rpm -qlp "$rpmfile" 2>/dev/null > "$tmp/rpm-list"
+for f in /opt/proxyfiltergui/proxyfilter /opt/proxyfiltergui/agent-readme.md /opt/proxyfiltergui/LICENSE \
+         /usr/share/applications/proxyfiltergui.desktop; do
+  grep -qx "$f" "$tmp/rpm-list" || fail "rpm misses $f"
+done
+[ -z "$(rpm -qp --scripts "$rpmfile" 2>/dev/null)" ] || fail "rpm has install scripts"
+ok "real rpmbuild package layout and metadata"
 
 # Templates and guide remain present; no maintainer/postinstall scripts.
 for f in "$here/debian/control" "$here/linux/ProxyFilterGUI.desktop" \

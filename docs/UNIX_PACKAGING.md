@@ -35,21 +35,22 @@ cp target/release/proxyfilter bin/linux-x64/
 
 每个目标使用 `bin/<target>/proxyfilter` 或 `bin/<triple>/proxyfilter`。
 
-| `--target` | triple | 系统包 |
-| --- | --- | --- |
-| `linux-x64` | `x86_64-unknown-linux-gnu` | `.deb`（amd64） |
-| `linux-arm64` | `aarch64-unknown-linux-gnu` | `.deb`（arm64） |
-| `macos-x64` | `x86_64-apple-darwin` | `.pkg` |
-| `macos-arm64` | `aarch64-apple-darwin` | `.pkg` |
+| `--target` | triple | 安装版 | 便携版 |
+| --- | --- | --- | --- |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | `.deb`（amd64）、`.rpm`（x86_64） | `.tar.gz` |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | `.deb`（arm64）、`.rpm`（aarch64） | `.tar.gz` |
+| `macos-x64` | `x86_64-apple-darwin` | `.pkg`、`.dmg` | `.zip`（内含 `ProxyFilterGUI.app`） |
+| `macos-arm64` | `aarch64-apple-darwin` | `.pkg`、`.dmg` | `.zip`（内含 `ProxyFilterGUI.app`） |
 
 ```bash
-# 仅便携资产（任意 Unix，需 tar、file）：
+# 仅便携资产（任意 Unix，需 tar、file；macOS 目标还需 zip 或 ditto）：
 installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist --build-only
 
-# Debian/Ubuntu 本机生成 .deb（需 dpkg-deb 和 binutils 的 readelf）
+# Linux 本机生成 .deb 和 .rpm（需 dpkg-deb、binutils 的 readelf 和 rpmbuild，
+# Debian/Ubuntu 上 rpmbuild 来自 rpm 包）
 installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist
 
-# macOS 本机生成 .pkg（需 Xcode 命令行工具 pkgbuild）：
+# macOS 本机生成 .pkg、.dmg 和便携 .zip（需 Xcode 命令行工具的 pkgbuild、hdiutil）：
 installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 ```
 
@@ -59,13 +60,15 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 
 每个目标生成：
 
-- `ProxyFilterGUI-<version>-<linux|macos>-<x64|arm64>-portable.tar.gz`：包含 `proxyfilter`、`agent-readme.md`、`LICENSE`。
-- `ProxyFilterGUI-<version>-<linux|macos>-<x64|arm64>-portable`：**无扩展名原始更新资产**，即二进制字节。
-- Linux 另有 `ProxyFilterGUI-<version>-linux-<x64|arm64>.deb`；macOS 另有 `ProxyFilterGUI-<version>-macos-<x64|arm64>.pkg`。
+- Linux 便携版 `ProxyFilterGUI-<version>-linux-<x64|arm64>-portable.tar.gz`：包含 `proxyfilter`、`agent-readme.md`、`LICENSE`。解压后的目录名不带 `-portable` 后缀，可以和单文件更新资产存放在同一目录。
+- macOS 便携版 `ProxyFilterGUI-<version>-macos-<x64|arm64>-portable.zip`：内含完整的 `ProxyFilterGUI.app`，解压后放在任意位置双击即可运行。
+- `ProxyFilterGUI-<version>-<linux|macos>-<x64|arm64>-portable`：**无扩展名原始更新资产**，即二进制字节，供便携版应用内更新替换。
+- Linux 安装版 `ProxyFilterGUI-<version>-linux-<x64|arm64>.deb` 和 `.rpm`，两者装同样的文件。
+- macOS 安装版 `ProxyFilterGUI-<version>-macos-<x64|arm64>.pkg`，以及把同一个 `.app` 拖进“应用程序”的 `.dmg`。
 
-解压后的目录名不带 `-portable` 后缀，可以和单文件更新资产存放在同一目录。
+**便携版不在程序旁边写配置。** 安装版和便携版都把配置、日志和档案写到当前用户的系统数据目录：Linux 为 `$XDG_DATA_HOME/proxyfiltergui`（默认 `~/.local/share/proxyfiltergui`），macOS 为 `~/Library/Application Support/ProxyFilterGUI`。旧版本留在 `~/ProxyFilterGUI` 的数据会在首次启动时整目录移过去；新目录已存在或旧目录正被另一个实例使用时保持不动。需要把数据放在 U 盘等位置时，用 `--data-dir <目录>` 显式指定。
 
-Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要求。Debian 包版本使用产品标识 `0.01`。Debian 会按数字比较版本，较早的本地开发包 `0.1.0` 会被视作更高版本。便携程序也使用系统动态库。面向多个发行版时，建议在要支持的最旧发行版上构建，并在目标系统验证依赖。
+Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要求，`.rpm` 同样写入 `glibc` 最低版本，其余共享库依赖由 `rpmbuild` 自动生成。Debian 包版本使用产品标识 `0.01`。Debian 会按数字比较版本，较早的本地开发包 `0.1.0` 会被视作更高版本。便携程序也使用系统动态库。面向多个发行版时，建议在要支持的最旧发行版上构建，并在目标系统验证依赖。
 
 ## 安装位置与边界
 
@@ -76,8 +79,23 @@ Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要�
 | 许可 | 同目录 `LICENSE` | 同目录 `LICENSE` |
 | 应用入口 | `/usr/share/applications/proxyfiltergui.desktop` | `/Applications/ProxyFilterGUI.app` |
 
-包内不含 maintainer、postinstall 或 `chown -R` 脚本；macOS 直接用 `pkgbuild --root ... --install-location /Applications`。安装不启动程序、不创建服务、不登录自启、不改网络设置。系统代理、TUN、Network Extension 等必须由用户在界面明确授权，签名公证与系统扩展限制见 [`macos/NetworkExtension/README.md`](../macos/NetworkExtension/README.md)。
+包内不含 maintainer、postinstall 或 `chown -R` 脚本，`.rpm` 也没有 `%pre`/`%post`；macOS 直接用 `pkgbuild --root ... --install-location /Applications`，`.dmg` 只含应用和指向 `/Applications` 的快捷方式。安装不启动程序、不创建服务、不登录自启、不改网络设置。系统代理、TUN、Network Extension 等必须由用户在界面明确授权，签名公证与系统扩展限制见 [`macos/NetworkExtension/README.md`](../macos/NetworkExtension/README.md)。
 
 ## 验证
 
-`installer/unix/smoke-test.sh` 在隔离 `mktemp` 目录用小型合成 ELF/Mach-O 二进制验证四个目标的便携资产、架构拒绝、非法版本拒绝，并调用真实 `dpkg-deb` 检查 Linux `.deb` 结构与元数据。它不安装软件包、不启动引擎、不改系统配置。macOS `.pkg` 的真实构建、签名公证、Gatekeeper 与实窗安装需在 macOS 实机完成，当前未执行。
+`installer/unix/smoke-test.sh` 在隔离 `mktemp` 目录用小型合成 ELF/Mach-O 二进制验证四个目标的便携资产（Linux `.tar.gz`、macOS `.zip` 内的 `.app` 与 `Info.plist` 版本）、架构拒绝、非法版本拒绝，并调用真实 `dpkg-deb` 和 `rpmbuild` 检查 `.deb`、`.rpm` 的结构、架构与元数据。它不安装软件包、不启动引擎、不改系统配置。macOS `.pkg`、`.dmg` 的真实构建、签名公证、Gatekeeper 与实窗安装需在 macOS 实机完成，当前未执行。
+
+## 六个目标一起打包
+
+[GitHub Actions 工作流](../.github/workflows/ci.yml)只能手动触发。选 `build` 时，在测试全部通过后同时打包六个目标，各自产出安装版和便携版，最后汇总 `SHA256SUMS.txt`：
+
+| 目标 | 运行环境 | 安装版 | 便携版 |
+| --- | --- | --- | --- |
+| Windows x64 | `windows-latest` | `-windows-x64-setup.exe` | `-windows-x64-portable.zip`、`.exe` |
+| Windows ARM64 | `windows-11-arm` | `-windows-arm64-setup.exe` | `-windows-arm64-portable.zip`、`.exe` |
+| Linux x64 | `ubuntu-22.04` | `.deb`、`.rpm` | `.tar.gz`、原始文件 |
+| Linux ARM64 | `ubuntu-22.04-arm` | `.deb`、`.rpm` | `.tar.gz`、原始文件 |
+| macOS Intel | `macos-15-intel` | `.pkg`、`.dmg` | `.zip`、原始文件 |
+| macOS Apple Silicon | `macos-15` | `.pkg`、`.dmg` | `.zip`、原始文件 |
+
+工作流不签名、不公证、不创建 Release，产物只作为工作流附件保留。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。

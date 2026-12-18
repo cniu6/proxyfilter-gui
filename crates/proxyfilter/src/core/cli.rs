@@ -4,7 +4,7 @@ use crate::{i18n::cli as tr, problem::Problem};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::{Language, PersistenceStore};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const NEED_DIR: Problem = Problem::new(tr::missing_dir, "PF1102");
@@ -41,6 +41,18 @@ pub(crate) struct Options {
     #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) auto_activate: Option<crate::elevation::ElevationTarget>,
     pub(crate) run_for: Option<Duration>,
+    data_dir_given: bool,
+}
+
+impl Options {
+    /// Moves data from where older builds kept it into the default data
+    /// directory. Runs only for a real launch without `--data-dir`, so parsing
+    /// (and the tests that parse) never touch a profile.
+    pub(crate) fn settle_data_dir(&mut self) {
+        if !self.data_dir_given {
+            self.data_dir = settled_data_dir();
+        }
+    }
 }
 
 /// Read-only commands return before constructing a profile or starting the runtime.
@@ -123,6 +135,7 @@ impl Options {
             Problem::new(tr::service_no_duration, "PF1108")
         );
         Ok(Invocation::Run(Self {
+            data_dir_given: data_dir.is_some(),
             data_dir: data_dir.unwrap_or_else(default_data_dir),
             headless,
             minimized,
@@ -134,8 +147,11 @@ impl Options {
     }
 }
 
-/// `%LOCALAPPDATA%\ProxyFilterGUI` on Windows; Linux follows the XDG base
-/// directory specification instead of creating a capitalized folder in `$HOME`.
+/// The per-user data directory. Installed and portable builds use the same
+/// one, so settings never land next to the executable:
+/// `%LOCALAPPDATA%\ProxyFilterGUI` on Windows, `~/Library/Application
+/// Support/ProxyFilterGUI` on macOS, and the XDG data directory
+/// (`~/.local/share/proxyfiltergui`) on Linux.
 pub(crate) fn default_data_dir() -> PathBuf {
     #[cfg(target_os = "linux")]
     {
@@ -146,19 +162,71 @@ pub(crate) fn default_data_dir() -> PathBuf {
         {
             return base.join("proxyfiltergui");
         }
-        std::env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".local/share/proxyfiltergui")
+        home_dir().join(".local/share/proxyfiltergui")
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        home_dir().join("Library/Application Support/ProxyFilterGUI")
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         std::env::var_os("LOCALAPPDATA")
             .or_else(|| std::env::var_os("HOME"))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
             .join("ProxyFilterGUI")
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The default data directory, after moving data that older builds kept in
+/// `~/ProxyFilterGUI` on Linux and macOS.
+fn settled_data_dir() -> PathBuf {
+    let target = default_data_dir();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        settle_legacy_dir(&home_dir().join("ProxyFilterGUI"), target)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        target
+    }
+}
+
+/// Moves `legacy` to `target` when only the legacy directory exists. Keeps
+/// using `legacy` when another instance still holds it or the move fails, so
+/// no settings are lost or split between two places.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+fn settle_legacy_dir(legacy: &Path, target: PathBuf) -> PathBuf {
+    if target.exists() || !legacy.is_dir() || legacy == target {
+        return target;
+    }
+    let lock = legacy.join(".proxyfilter.lock");
+    if lock.exists() {
+        let free = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock)
+            .is_ok_and(|file| file.try_lock().is_ok());
+        if !free {
+            return legacy.to_path_buf();
+        }
+    }
+    let moved = target
+        .parent()
+        .is_none_or(|parent| std::fs::create_dir_all(parent).is_ok())
+        && std::fs::rename(legacy, &target).is_ok();
+    if moved {
+        target
+    } else {
+        legacy.to_path_buf()
     }
 }
 
@@ -281,5 +349,49 @@ mod tests {
         }
         #[cfg(feature = "desktop")]
         assert!(parse(&["--run-for", "1"]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod legacy_dir_tests {
+    use super::settle_legacy_dir;
+
+    #[test]
+    fn legacy_data_moves_into_the_new_place() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("ProxyFilterGUI");
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::write(legacy.join("config.toml"), "x").unwrap();
+        let target = root
+            .path()
+            .join("Library/Application Support/ProxyFilterGUI");
+        assert_eq!(settle_legacy_dir(&legacy, target.clone()), target);
+        assert!(target.join("config.toml").is_file());
+        assert!(!legacy.exists());
+    }
+
+    #[test]
+    fn existing_new_place_wins_and_legacy_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("ProxyFilterGUI");
+        let target = root.path().join("new");
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        assert_eq!(settle_legacy_dir(&legacy, target.clone()), target);
+        assert!(legacy.exists());
+    }
+
+    #[test]
+    fn a_running_old_instance_keeps_its_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("ProxyFilterGUI");
+        std::fs::create_dir(&legacy).unwrap();
+        let held = std::fs::File::create(legacy.join(".proxyfilter.lock")).unwrap();
+        held.try_lock().unwrap();
+        let target = root.path().join("new");
+        assert_eq!(settle_legacy_dir(&legacy, target.clone()), legacy);
+        assert!(!target.exists());
+        drop(held);
+        assert_eq!(settle_legacy_dir(&legacy, target.clone()), target);
     }
 }

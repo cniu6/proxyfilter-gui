@@ -8,6 +8,7 @@ const WIN: Target = Target {
     os: "windows",
     arch: "x86_64",
     kind: Kind::Portable,
+    rpm: false,
 };
 const DATA: &[u8] = b"verified payload";
 
@@ -113,7 +114,13 @@ fn exact_package_and_architecture_are_required() {
             "windows",
             "x86_64",
             "windows-x64-portable.exe",
-            "Setup-2.0.0.exe",
+            "2.0.0-windows-x64-setup.exe",
+        ),
+        (
+            "windows",
+            "aarch64",
+            "windows-arm64-portable.exe",
+            "2.0.0-windows-arm64-setup.exe",
         ),
         (
             "linux",
@@ -124,12 +131,35 @@ fn exact_package_and_architecture_are_required() {
         ("macos", "x86_64", "macos-x64-portable", "macos-x64.pkg"),
     ] {
         for (kind, suffix) in [(Kind::Portable, portable), (Kind::Installer, installer)] {
-            assert!(Target { os, arch, kind }
-                .filename("2.0.0")
-                .unwrap()
-                .ends_with(suffix));
+            assert!(Target {
+                os,
+                arch,
+                kind,
+                rpm: false
+            }
+            .filename("2.0.0")
+            .unwrap()
+            .ends_with(suffix));
         }
     }
+    let rpm = Target {
+        os: "linux",
+        arch: "x86_64",
+        kind: Kind::Installer,
+        rpm: true,
+    };
+    assert_eq!(
+        rpm.filename("2.0.0").as_deref(),
+        Some("ProxyFilterGUI-2.0.0-linux-x64.rpm")
+    );
+    // The flag only picks the Linux installer format.
+    assert!(Target {
+        kind: Kind::Portable,
+        ..rpm
+    }
+    .filename("2.0.0")
+    .unwrap()
+    .ends_with("linux-x64-portable"));
     assert!(Target { arch: "x86", ..WIN }.filename("2.0.0").is_none());
     let mut data = fixture();
     data["assets"][0]["name"] = json!("other.exe");

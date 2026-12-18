@@ -23,6 +23,8 @@ struct Target {
     os: &'static str,
     arch: &'static str,
     kind: Kind,
+    /// Linux only: the installed copy came from the RPM, not the Debian package.
+    rpm: bool,
 }
 
 /// The only information the UI or the journal sees when a worker fails.

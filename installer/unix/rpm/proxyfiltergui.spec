@@ -1,0 +1,35 @@
+# Filled by installer/build-unix.sh; pf_root is the staged .deb tree, so both
+# packages install the same files. Library dependencies come from the binary.
+Name:           proxyfiltergui
+Version:        __VERSION__
+Release:        1
+Summary:        Per-application proxy rules and traffic inspector
+License:        MIT
+URL:            https://github.com/cniu6/proxyfilter-gui
+__GLIBC_REQUIRES__
+Requires:       xdg-utils
+Recommends:     NetworkManager
+Recommends:     iproute
+Suggests:       nftables
+
+%description
+ProxyFilterGUI routes traffic by application, destination and rules, and
+explains why each connection took its path. Installed at
+/opt/proxyfiltergui/proxyfilter.
+
+%prep
+
+%build
+
+%install
+mkdir -p %{buildroot}
+cp -a %{pf_root}/opt %{pf_root}/usr %{buildroot}/
+
+%files
+%dir /opt/proxyfiltergui
+/opt/proxyfiltergui/proxyfilter
+/opt/proxyfiltergui/agent-readme.md
+%license /opt/proxyfiltergui/LICENSE
+/usr/share/applications/proxyfiltergui.desktop
+/usr/share/icons/hicolor/128x128/apps/proxyfiltergui.png
+%doc /usr/share/doc/proxyfiltergui/copyright

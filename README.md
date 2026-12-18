@@ -109,9 +109,9 @@
 ## 核心特性
 
 - **原生三端桌面体验**：
-  - **Windows 11/10**：系统原生标题栏与贴靠布局、Fluent 磨砂材质（`Auto` / `Mica` / `Mica Alt` / `Acrylic` / 纯色）、系统强调色同步、工作集内存裁剪、UAC 提权与二次验证闭环，以及后台服务（`ProxyFilterService`）。
-  - **macOS**：原生红黄绿交通灯拖拽标题栏、启动自动前置、菜单栏明暗自适应托盘图标与 macOS 环回进程归因。
-  - **Linux**：StatusNotifier（KDE/桌面）托盘、单实例 Unix Socket 窗口唤醒、XDG 标准数据目录、X11 HiDPI 自适应缩放；窗口外框使用桌面环境的原生装饰，合成器不提供时（如 GNOME Wayland）才回退到应用自绘的边框与按钮。
+  - **Windows 11/10**：应用自绘标题栏与三个按钮，保留系统贴靠布局（Snap Layouts）和双击最大化、Fluent 磨砂材质（`Auto` / `Mica` / `Mica Alt` / `Acrylic` / 纯色）、系统强调色同步、工作集内存裁剪、UAC 提权与二次验证闭环，以及后台服务（`ProxyFilterService`）。
+  - **macOS**：应用自绘标题行，系统红黄绿交通灯放在行内，启动自动前置、菜单栏明暗自适应托盘图标与 macOS 环回进程归因。
+  - **Linux**：StatusNotifier（KDE/桌面）托盘、单实例 Unix Socket 窗口唤醒、XDG 标准数据目录、X11 HiDPI 自适应缩放；默认由应用自绘标题栏与三个按钮（X11 有无合成器、GNOME/KDE/Sway 等 Wayland 都一样），设置页可改用窗口管理器的系统外框，重启后生效。
 - **三态主题与流畅动效**：支持 `Auto`（实时跟随系统）/ `Light` / `Dark` 及以按钮为圆心的圆形涟漪扩散切换、导航栏 2D 滑块与页面切换动画（可在设置关闭）。
 - **四语种与外部 JSON 语言包**：内置 **简体中文 / 繁體中文 / English / 日本語**（首次启动匹配系统语言），支持外部 JSON 语言包热加载，缺失键自动回退英文；启动配置异常时弹出中英文双语诊断窗口（支持打开数据目录与复制错误码）。
 - **紧凑型高效表格与规则引擎**：
@@ -156,10 +156,10 @@
 
 | 平台 | 构建入口 | 分发内容 |
 | --- | --- | --- |
-| Windows x64 便携版 | `powershell -File installer/build.ps1 -PortableOnly` | 单 EXE 与含指南、许可的 ZIP。默认内嵌经过校验的 Wintun 和 WinDivert，启用相应引擎时才释放所需文件 |
-| Windows x64 安装版 | `powershell -File installer/build.ps1`，需 NSIS 3 | 另生成每用户安装向导。普通 `cargo build` 和 `-SkipDrivers` 均不自动下载驱动 |
-| Linux / macOS | [本机打包步骤](docs/UNIX_PACKAGING.md) | x64、arm64 便携包和更新用原始程序，另可生成 Linux `.deb` 或 macOS `.pkg` |
-| GitHub Actions | [手动工作流](.github/workflows/ci.yml) 的 `build` | 检查通过后上传 Windows 制品，需另行创建正式 Release |
+| Windows x64 / ARM64 便携版 | `powershell -File installer/build.ps1 -Arch <x64\|arm64> -PortableOnly` | 单 EXE 与含指南、许可的 ZIP。x64 默认内嵌经过校验的 Wintun 和 WinDivert，启用相应引擎时才释放所需文件；ARM64 附带 Wintun（WinDivert 没有 ARM64 版本） |
+| Windows x64 / ARM64 安装版 | `powershell -File installer/build.ps1 -Arch <x64\|arm64>`，需 NSIS 3 | 另生成每用户安装向导 `-setup.exe`。普通 `cargo build` 和 `-SkipDrivers` 均不自动下载驱动 |
+| Linux / macOS | [本机打包步骤](docs/UNIX_PACKAGING.md) | x64、arm64 便携包和更新用原始程序，另可生成 Linux `.deb`、`.rpm` 或 macOS `.pkg`、`.dmg`，macOS 便携包是 `.zip` 里的 `.app` |
+| GitHub Actions | [手动工作流](.github/workflows/ci.yml) 的 `build` | 检查通过后同时打包 Windows x64/ARM64、Linux x64/ARM64、macOS Intel/Apple Silicon 六个目标的安装版和便携版，附 `SHA256SUMS.txt`。不签名、不公证，需另行创建正式 Release |
 
 ### 键盘、读屏与命令行
 
@@ -167,7 +167,7 @@
 
 自动化工具先运行 `proxyfilter --help`，再读取随包的 [agent-readme.md](agent-readme.md)。CLI 可直接调用，无需 MCP 服务。空目录无窗口启动默认运行 TUN。已有独立端口、未启用主引擎自启且未选旧 Mixed 时只运行启用的端口。指南提供仅回环的隔离样例。
 
-默认数据目录在 Windows 为 `%LOCALAPPDATA%\ProxyFilterGUI`，Linux 为 `$XDG_DATA_HOME/proxyfiltergui`（未设置则为 `~/.local/share/proxyfiltergui`），macOS 通常为 `~/ProxyFilterGUI`。
+默认数据目录在 Windows 为 `%LOCALAPPDATA%\ProxyFilterGUI`，Linux 为 `$XDG_DATA_HOME/proxyfiltergui`（未设置则为 `~/.local/share/proxyfiltergui`），macOS 为 `~/Library/Application Support/ProxyFilterGUI`。安装版和便携版都写这里，不在程序旁边生成配置；Linux 和 macOS 首次启动会把旧版的 `~/ProxyFilterGUI` 整目录移过来。
 
 | 参数 | 说明 |
 | :--- | :--- |
