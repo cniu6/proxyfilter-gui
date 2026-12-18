@@ -136,12 +136,13 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
             None
         };
         // Mark the currently associated visible row; no extra OS query.
-        let mut visible_networks = available.visible;
+        let mut rows = available.visible;
         if let Some(ssid) = connected_ssid.as_deref() {
-            for row in &mut visible_networks {
+            for row in &mut rows {
                 row.connected = row.ssid == ssid;
             }
         }
+        let visible_networks = super::visible::merge_visible_networks(rows);
         adapters.push(bounded_adapter(AdapterSnapshot {
             id,
             label,
@@ -192,7 +193,6 @@ fn available_networks(
         )
     };
     let mut seen_saved = std::collections::HashSet::new();
-    let mut seen_visible = std::collections::HashSet::new();
     for net in entries {
         if net.uNumberOfBssids == 0 {
             continue;
@@ -216,20 +216,15 @@ fn available_networks(
                 visible: true,
             });
         }
-        // De-duplicate visible rows by SSID; signal is informational only and
-        // the strongest row wins for display. Unsaved rows carry no profile id
-        // and therefore never become a reconnect candidate.
-        if !ssid.is_empty()
-            && seen_visible.insert(ssid.clone())
-            && visible_out.len() < super::MAX_NETWORKS_PER_ADAPTER
-        {
-            visible_out.push(VisibleNetwork {
-                ssid,
-                signal,
-                saved: has_profile,
-                connected: false,
-            });
-        }
+        // Raw rows; `merge_visible_networks` folds duplicate SSIDs (strongest
+        // signal wins) after the connected mark is known. Unsaved rows carry
+        // no profile id and never become a reconnect candidate.
+        visible_out.push(VisibleNetwork {
+            ssid,
+            signal,
+            saved: has_profile,
+            connected: false,
+        });
     }
     Ok(AvailableNetworks {
         saved: saved_out,

@@ -38,13 +38,10 @@
   "err_node_unsupported_plain": "This proxy protocol cannot fetch an external address through the server.",
   "err_node_tunnel": "The node refused the tunnel or the request. Stopped.",
   "err_node_no_exit": "The node did not return a valid IPv4 or IPv6 exit address.",
-  "provider_tip": "This result came from {name}. The provider may log requests; avoid looking up sensitive addresses.",
   "batch_queued": "Queued exit lookups for {count} node(s).",
   "exit_v4_only": "IPv4 only",
   "exit_v6_only": "IPv6 only",
   "server_ip": "Server address · {ip}",
   "err_queue_full": "The cache holds 256 nodes. Refresh a smaller batch.",
-  "state_checked": "Checked",
-  "result_location": "Country / region: {value}",
-  "result_operator": "ISP: {value}"
+  "state_checked": "Checked"
 }

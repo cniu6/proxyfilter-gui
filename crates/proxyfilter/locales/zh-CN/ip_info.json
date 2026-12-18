@@ -38,13 +38,10 @@
   "err_node_unsupported_plain": "该代理协议无法通过服务器访问外部地址。",
   "err_node_tunnel": "节点拒绝隧道或请求，已停止。",
   "err_node_no_exit": "节点未返回有效的 IPv4 或 IPv6 出口地址。",
-  "provider_tip": "结果来自 {name}。对方可能记录请求，请勿查询敏感地址。",
   "batch_queued": "已排队查询 {count} 个节点的出口。",
   "exit_v4_only": "仅 IPv4",
   "exit_v6_only": "仅 IPv6",
   "server_ip": "服务器地址 · {ip}",
   "err_queue_full": "最多缓存 256 个节点。请分批刷新。",
-  "state_checked": "已检查",
-  "result_location": "国家 / 地区：{value}",
-  "result_operator": "运营商：{value}"
+  "state_checked": "已检查"
 }

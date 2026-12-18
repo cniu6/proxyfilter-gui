@@ -35,19 +35,6 @@ pub(in crate::ui) fn adapter_card(
             format!("{} · {}", tr::adapter_unavailable(), reason_text(r))
         }
     };
-    let head = h_flex().items_center().justify_between().gap_2().child(
-        v_flex()
-            .gap_0p5()
-            .child(
-                div()
-                    .text_size(BODY)
-                    .font_semibold()
-                    .text_color(theme.foreground)
-                    .child(adapter.label.clone()),
-            )
-            .child(hint(format!("{}: {}", tr::state(), state_label), cx)),
-    );
-
     let disconnect_id = adapter.id.clone();
     let disconnect = Button::new(format!("wifi-disconnect-{}", adapter.id))
         .text_label(tr::disconnect())
@@ -66,10 +53,27 @@ pub(in crate::ui) fn adapter_card(
             cx.notify();
         }));
 
-    let mut card_body = card(cx)
-        .child(head)
-        .child(disconnect)
-        .child(horizontal_rule(cx));
+    let head = h_flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(BODY)
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(adapter.label.clone()),
+                )
+                .child(hint(format!("{}: {}", tr::state(), state_label), cx)),
+        )
+        // The adapter-level disconnect sits beside the adapter name, not as a
+        // full-width bar under it.
+        .child(disconnect);
+
+    let mut card_body = card(cx).child(head).child(horizontal_rule(cx));
     card_body = card_body
         .child(
             div()

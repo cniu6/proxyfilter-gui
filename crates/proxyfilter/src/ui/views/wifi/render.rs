@@ -6,11 +6,10 @@ use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, section_header, setting_switch_row};
 use crate::ui::tokens::{BODY, ROW_RADIUS};
 use crate::ui::widgets::control::{refresh_button, ControlExt};
+use crate::ui::widgets::segmented::segmented;
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{
-    h_flex, theme::ActiveTheme, v_flex, Disableable, IconName, Selectable, StyledExt,
-};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Disableable, IconName, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_engine::wifi::{ActionOutcome, UnavailableReason};
@@ -62,22 +61,20 @@ fn notice_text(notice: SaveNotice) -> &'static str {
 /// 构造整页。控制器尚未在后台加载完成时显示等待态，不查询、不写盘。
 pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme().clone();
-    let header = section_header(tr::title(), tr::subtitle(), None, cx);
-    let warning = v_flex()
-        .gap_1()
-        .p_2()
-        .rounded(ROW_RADIUS)
-        .bg(theme.secondary)
-        .border_1()
-        .border_color(theme.border)
-        .child(hint(tr::opt_in_warning(), cx))
-        .child(hint(tr::privacy_note(), cx));
+    // Same shape as the other tool tabs: one card with the title, its
+    // action and the notes on what the page does and never does.
+    let header = |action: Option<AnyElement>, cx: &mut Context<ProxyFilterApp>| {
+        card(cx)
+            .gap_2()
+            .child(section_header(tr::title(), tr::subtitle(), action, cx))
+            .child(hint(tr::opt_in_warning(), cx))
+            .child(hint(tr::privacy_note(), cx))
+    };
 
     let Some(controller) = app.wifi.controller_ref() else {
         return v_flex()
             .gap_3()
-            .child(header)
-            .child(warning)
+            .child(header(None, cx))
             .child(card(cx).child(hint(tr::waiting_first_poll(), cx)));
     };
 
@@ -134,9 +131,8 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
     }
     let mut body = v_flex()
         .gap_3()
-        .child(header)
-        .child(warning)
-        .child(settings_card.child(h_flex().justify_end().child(refresh)));
+        .child(header(Some(refresh), cx))
+        .child(settings_card);
 
     if let Some(reason) = status.last_error.filter(|r| Some(*r) != snapshot.reason) {
         body = body.child(
@@ -209,21 +205,22 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
                 )))
                 .child(hint(tr::poll_hint(), cx)),
         );
-    let mut buttons = h_flex().items_center().gap_1().flex_wrap();
-    for (secs, label) in choices {
-        let active = secs == poll_secs;
-        buttons = buttons.child(
-            Button::new(format!("wifi-poll-{secs}"))
-                .text_label(label)
-                .selected(active)
-                .disabled(app.wifi.saving)
-                .when(active, |b| b.primary())
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.save_wifi(cx, move |controller| controller.set_poll_secs(secs));
-                })),
-        );
-    }
-    buttons = buttons
+    let presets = segmented(
+        "wifi-poll",
+        &choices,
+        poll_secs,
+        |app, secs, _, cx| {
+            if !app.wifi.saving {
+                app.save_wifi(cx, move |controller| controller.set_poll_secs(secs));
+            }
+        },
+        cx,
+    );
+    let buttons = h_flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .child(presets)
         .child(div().w(px(104.)).child(crate::ui::widgets::control::input(
             &app.wifi.interval.entity(),
             tr::custom_interval(),

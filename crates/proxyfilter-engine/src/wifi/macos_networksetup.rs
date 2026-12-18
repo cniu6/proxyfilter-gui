@@ -114,24 +114,15 @@ pub(super) fn visible_network_rows(
     visible: &[(Vec<u8>, isize)],
     connected: Option<&str>,
 ) -> Vec<VisibleNetwork> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for (bytes, rssi) in visible {
-        let Some(ssid) = ssid_from_bytes(Some(bytes), None) else {
-            continue;
-        };
-        if !seen.insert(ssid.clone()) || out.len() >= super::MAX_NETWORKS_PER_ADAPTER {
-            continue;
-        }
-        let is_saved = saved.iter().any(|(_, saved_bytes)| saved_bytes == bytes);
-        out.push(VisibleNetwork {
+    super::visible::merge_visible_networks(visible.iter().filter_map(|(bytes, rssi)| {
+        let ssid = ssid_from_bytes(Some(bytes), None)?;
+        Some(VisibleNetwork {
             connected: connected == Some(ssid.as_str()),
-            saved: is_saved,
+            saved: saved.iter().any(|(_, saved_bytes)| saved_bytes == bytes),
             ssid,
             signal: rssi_quality(*rssi),
-        });
-    }
-    out
+        })
+    }))
 }
 
 /// True only when Core Location grants Wi-Fi detail access. Status 3/4 are

@@ -38,13 +38,10 @@
   "err_node_unsupported_plain": "このプロトコルではサーバー経由で外部アドレスを取得できません。",
   "err_node_tunnel": "ノードがトンネルまたは要求を拒否しました。停止しました。",
   "err_node_no_exit": "ノードから有効な IPv4 または IPv6 出口アドレスが返されませんでした。",
-  "provider_tip": "この結果は {name} から取得しました。記録される場合があるため、機密アドレスは照会しないでください。",
   "batch_queued": "{count} 件のノード出口照会をキューに入れました。",
   "exit_v4_only": "IPv4 のみ",
   "exit_v6_only": "IPv6 のみ",
   "server_ip": "サーバーアドレス · {ip}",
   "err_queue_full": "キャッシュは 256 ノードまでです。小さい単位で更新してください。",
-  "state_checked": "確認済み",
-  "result_location": "国 / 地域: {value}",
-  "result_operator": "ISP: {value}"
+  "state_checked": "確認済み"
 }

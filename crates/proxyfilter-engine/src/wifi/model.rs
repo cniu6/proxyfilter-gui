@@ -61,7 +61,7 @@ impl fmt::Display for UnavailableReason {
 }
 
 /// Signal strength as an OS-reported 0--100 quality percentage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SignalQuality(pub u8);
 
 impl SignalQuality {
