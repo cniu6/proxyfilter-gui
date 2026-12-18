@@ -63,9 +63,11 @@ impl UpstreamRoute {
         self.via.first().unwrap_or(&self.exit)
     }
 
-    /// Every hop after the entry, in order, ending with the exit.
+    /// Every hop after the entry, in order, ending with the exit. Empty for a
+    /// single-node route, whose entry is already the exit.
     pub fn onward(&self) -> impl Iterator<Item = &ProxyNode> {
-        self.via.iter().skip(1).chain(std::iter::once(&self.exit))
+        let exit = (!self.via.is_empty()).then_some(&self.exit);
+        self.via.iter().skip(1).chain(exit)
     }
 
     /// Whether this route passes through more than one proxy.

@@ -155,7 +155,11 @@ fn chain_target_resolves_ordered_route_for_tcp_only() {
         ["b", "c"]
     );
     assert!(route.is_chain());
-    assert!(!snap.lookup_route("a").unwrap().is_chain());
+    let single = snap.lookup_route("a").unwrap();
+    assert!(!single.is_chain());
+    // A single node has no onward hop: dialers must not tunnel it to itself.
+    assert_eq!(single.onward().count(), 0);
+    assert_eq!(single.entry().id, "a");
     // UDP never takes a chain: it is blocked rather than leaking past front hops.
     let udp = engine.evaluate(&query(TransportProtocol::Udp));
     assert_eq!(udp.action, RuleAction::Block);
