@@ -250,6 +250,40 @@ pub(crate) fn pktinfo_listener(port: u16, device: &str) -> io::Result<std::net::
     Ok(std::net::UdpSocket::from(fd))
 }
 
+/// An IPv6-only TCP listener on the wildcard address of `device`, accepting
+/// connections routed to any local IPv6 slot address on `lo`.
+pub(crate) fn device_tcp_listener_v6(port: u16, device: &str) -> io::Result<std::net::TcpListener> {
+    // SAFETY: plain socket creation; ownership moves immediately into `OwnedFd`.
+    let fd = unsafe {
+        OwnedFd::from_raw_fd(check(libc::socket(
+            libc::AF_INET6,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
+            0,
+        ))?)
+    };
+    let raw = fd.as_raw_fd();
+    set_int(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    set_int(raw, libc::SOL_IPV6, libc::IPV6_V6ONLY, 1)?;
+    bind_device(raw, device)?;
+    bind(raw, SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port))?;
+    // SAFETY: listen on a socket we own.
+    check(unsafe { libc::listen(raw, 1024) })?;
+    Ok(std::net::TcpListener::from(fd))
+}
+
+/// An IPv6-only UDP socket bound to `device` that reports each datagram's local
+/// slot address (`IPV6_RECVPKTINFO`) and replies from it (`IPV6_TRANSPARENT`).
+pub(crate) fn pktinfo_listener_v6(port: u16, device: &str) -> io::Result<std::net::UdpSocket> {
+    let fd = new_udp(libc::AF_INET6)?;
+    let raw = fd.as_raw_fd();
+    bind_device(raw, device)?;
+    set_int(raw, libc::SOL_IPV6, libc::IPV6_V6ONLY, 1)?;
+    set_int(raw, libc::SOL_IPV6, libc::IPV6_RECVPKTINFO, 1)?;
+    transparent(raw, true)?;
+    bind(raw, SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port))?;
+    Ok(std::net::UdpSocket::from(fd))
+}
+
 /// A native IPv6-only (`IPV6_V6ONLY = 1`) TCP listener on `[::1]:port` so
 /// `EbpfRedirect` can redirect `IPV6_V6ONLY` and source-bound IPv6 sockets
 /// without rewriting them to IPv4-mapped addresses.

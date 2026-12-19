@@ -31,10 +31,17 @@ def udp(family, addr):
     sock = socket.socket(family, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     v6only(sock, family)
+    if family == socket.AF_INET6:
+        # Echo from the exact destination address when `srv` holds multiple aliases.
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
     sock.bind(addr)
     while True:
-        data, peer = sock.recvfrom(65536)
-        sock.sendto(data, peer)
+        if family == socket.AF_INET6:
+            data, anc, _, peer = sock.recvmsg(65536, 256)
+            sock.sendmsg([data], anc, 0, peer)
+        else:
+            data, peer = sock.recvfrom(65536)
+            sock.sendto(data, peer)
 
 
 for target, family, addr in [
