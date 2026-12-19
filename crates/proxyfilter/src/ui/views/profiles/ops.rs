@@ -45,22 +45,33 @@ fn spawn_profile_op<T: Send + 'static>(
     }
     app.profiles_pending = true;
     app.gate.invalidate();
+    let window_handle = window.window_handle();
     let core = std::sync::Arc::clone(&app.core);
     let task = cx.background_executor().spawn(async move { work(&core) });
-    cx.spawn_in(window, async move |weak, cx| {
+    // Always clear `profiles_pending` on the entity even if the Wayland window closed.
+    cx.spawn(async move |weak, cx| {
         let result = task.await;
-        let _ = weak.update_in(cx, |app, window, cx| {
+        let mut ok_value = None;
+        let _ = weak.update(cx, |app, cx| {
             app.profiles_pending = false;
             app.gate.invalidate();
             match result {
                 Ok(value) => {
-                    on_ok(app, value, window, cx);
+                    ok_value = Some(value);
                     refresh(app, cx);
                 }
                 Err(err) => app.problem(&err),
             }
             cx.notify();
         });
+        if let Some(value) = ok_value {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    on_ok(app, value, window, cx);
+                    cx.notify();
+                });
+            });
+        }
     })
     .detach();
     cx.notify();
@@ -78,7 +89,9 @@ pub(in crate::ui) fn submit_form(
     };
     let kind = form.kind.clone();
     // A draft may have opened after the form did.
-    if matches!(kind, FormKind::SaveCurrent) && (app.rule.is_some() || app.node.is_some()) {
+    let has_open_draft =
+        app.rule.is_some() || app.node.is_some() || app.group.is_some() || app.chain.is_some();
+    if matches!(kind, FormKind::SaveCurrent) && has_open_draft {
         if let Some(form) = &mut app.profile_form {
             form.error = Some(tr::draft_blocks_save().to_owned());
         }
@@ -140,7 +153,8 @@ pub(in crate::ui) fn switch_profile(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    if model::switch_blocker(app.rule.is_some(), app.node.is_some(), false) {
+    let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
+    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, false) {
         app.error(switch_blocker_text());
         cx.notify();
         return;

@@ -300,8 +300,10 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let revision = self.core.config_revision();
+        self.node_batch.sync_revision(revision);
         let frame = self.frame();
-        if !self.allows(frame) || self.node_batch.sync_revision(self.core.config_revision()) {
+        if !self.allows(frame) {
             return;
         }
         let selected = if self.node_batch.is_selected(dragged) {
@@ -319,7 +321,11 @@ impl ProxyFilterApp {
             tr::batch_applied(),
             window,
             cx,
-            |_, _, _, _| {},
+            move |app, ok, _, _| {
+                if ok && app.node_batch.pinned_revision() == Some(revision) {
+                    app.node_batch.repin_revision(app.core.config_revision());
+                }
+            },
         );
     }
 
@@ -330,8 +336,10 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let revision = self.core.config_revision();
+        self.node_batch.sync_revision(revision);
         let frame = self.frame();
-        if !self.allows(frame) || self.node_batch.sync_revision(self.core.config_revision()) {
+        if !self.allows(frame) {
             return;
         }
         let mut candidate = self.core.config.read().clone();
@@ -347,7 +355,11 @@ impl ProxyFilterApp {
             tr::batch_applied(),
             window,
             cx,
-            |_, _, _, _| {},
+            move |app, ok, _, _| {
+                if ok && app.node_batch.pinned_revision() == Some(revision) {
+                    app.node_batch.repin_revision(app.core.config_revision());
+                }
+            },
         );
     }
 
@@ -360,8 +372,10 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let revision = self.core.config_revision();
+        self.node_batch.sync_revision(revision);
         let frame = self.frame();
-        if !self.allows(frame) || self.node_batch.sync_revision(self.core.config_revision()) {
+        if !self.allows(frame) {
             return;
         }
         let mut candidate = self.core.config.read().clone();
@@ -377,7 +391,11 @@ impl ProxyFilterApp {
             tr::group_members_added(),
             window,
             cx,
-            |_, _, _, _| {},
+            move |app, ok, _, _| {
+                if ok && app.node_batch.pinned_revision() == Some(revision) {
+                    app.node_batch.repin_revision(app.core.config_revision());
+                }
+            },
         );
     }
 

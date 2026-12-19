@@ -141,6 +141,22 @@ impl BatchState {
         false
     }
 
+    pub(in crate::ui) fn pinned_revision(&self) -> Option<u64> {
+        self.revision
+    }
+
+    /// Advance the pinned revision after a batch reorder or add-to-group edit
+    /// initiated on this page completes, keeping the selected rows actionable.
+    pub(in crate::ui) fn repin_revision(&mut self, revision: u64) {
+        self.pending_delete = None;
+        self.pending_revision = None;
+        if self.selected.is_empty() {
+            self.revision = None;
+        } else {
+            self.revision = Some(revision);
+        }
+    }
+
     fn pin_revision(&mut self, revision: u64) {
         self.sync_revision(revision);
         if self.revision.is_none() {
@@ -367,9 +383,7 @@ fn move_in_list<T>(
     moved
 }
 
-/// Expand a mixed selection to concrete nodes in the displayed order. An empty
-/// selection must never become the runtime's special request for every node.
-pub(super) fn expand_nodes(cfg: &AppConfig, ids: &[String]) -> Vec<String> {
+fn expand_reached<'a>(cfg: &'a AppConfig, ids: &'a [String]) -> HashSet<&'a str> {
     let groups: std::collections::HashMap<_, _> = cfg
         .proxy_groups
         .iter()
@@ -384,6 +398,13 @@ pub(super) fn expand_nodes(cfg: &AppConfig, ids: &[String]) -> Vec<String> {
             }
         }
     }
+    seen
+}
+
+/// Expand a mixed selection to concrete nodes in the displayed order. An empty
+/// selection must never become the runtime's special request for every node.
+pub(super) fn expand_nodes(cfg: &AppConfig, ids: &[String]) -> Vec<String> {
+    let seen = expand_reached(cfg, ids);
     cfg.proxies
         .iter()
         .filter(|node| seen.contains(node.id.as_str()))
@@ -392,13 +413,19 @@ pub(super) fn expand_nodes(cfg: &AppConfig, ids: &[String]) -> Vec<String> {
 }
 
 /// Probe targets for a mixed selection: every concrete node it reaches, then
-/// each selected chain, which is measured end to end as one route.
+/// every selected or group-member chain, which is measured end to end as one route.
 pub(super) fn expand_probe_targets(cfg: &AppConfig, ids: &[String]) -> Vec<String> {
-    let mut targets = expand_nodes(cfg, ids);
+    let seen = expand_reached(cfg, ids);
+    let mut targets: Vec<String> = cfg
+        .proxies
+        .iter()
+        .filter(|node| seen.contains(node.id.as_str()))
+        .map(|node| node.id.clone())
+        .collect();
     targets.extend(
         cfg.proxy_chains
             .iter()
-            .filter(|chain| ids.contains(&chain.id))
+            .filter(|chain| seen.contains(chain.id.as_str()))
             .map(|chain| chain.id.clone()),
     );
     targets

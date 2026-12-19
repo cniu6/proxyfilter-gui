@@ -65,17 +65,52 @@ fn installed_by_dpkg() -> bool {
     Path::new("/var/lib/dpkg/info/proxyfiltergui.list").is_file()
 }
 
+fn has_bundled_system_extension(exe: &Path) -> bool {
+    let Some(contents) = exe.parent().and_then(Path::parent) else {
+        return false;
+    };
+    fs::read_dir(contents.join("Library").join("SystemExtensions"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "systemextension")
+        })
+}
+
+pub(super) fn is_installed_path(
+    exe: &Path,
+    os: &str,
+    has_win_uninstaller: bool,
+    has_mac_sysx: bool,
+) -> bool {
+    match os {
+        "windows" => exe.ends_with("proxyfilter.exe") && has_win_uninstaller,
+        "macos" => {
+            // The portable build is the same app bundle unpacked anywhere else;
+            // copies in /Applications (either ProxyFilterGUI.app or the signed
+            // NetworkExtension ProxyFilter.app) and any bundle carrying a signed
+            // SystemExtension must never have Contents/MacOS/proxyfilter replaced
+            // in-place by an unsigned raw binary.
+            has_mac_sysx
+                || exe == Path::new("/Applications/ProxyFilterGUI.app/Contents/MacOS/proxyfilter")
+                || exe == Path::new("/Applications/ProxyFilter.app/Contents/MacOS/proxyfilter")
+        }
+        _ => exe == Path::new("/opt/proxyfiltergui/proxyfilter"),
+    }
+}
+
 fn installed_path(exe: &Path) -> bool {
-    if cfg!(windows) {
-        return exe.ends_with("proxyfilter.exe") && exe.with_file_name("Uninstall.exe").is_file();
-    }
-    if cfg!(target_os = "macos") {
-        // The portable build is the same app bundle unpacked anywhere else;
-        // only the copy the installer (or a drag from the disk image) puts in
-        // /Applications updates through the installer package.
-        return exe == Path::new("/Applications/ProxyFilterGUI.app/Contents/MacOS/proxyfilter");
-    }
-    exe == Path::new("/opt/proxyfiltergui/proxyfilter")
+    is_installed_path(
+        exe,
+        env::consts::OS,
+        exe.with_file_name("Uninstall.exe").is_file(),
+        has_bundled_system_extension(exe),
+    )
 }
 
 impl Download {

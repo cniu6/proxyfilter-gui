@@ -225,8 +225,14 @@ pub(super) fn render(
                     if let Some(grp) = &mut this.group {
                         if let Some(pos) = grp.members.iter().position(|x| x == &gid) {
                             grp.members.remove(pos);
+                            if grp.selected_member.as_deref() == Some(gid.as_str()) {
+                                grp.selected_member = grp.members.first().cloned();
+                            }
                         } else {
                             grp.members.push(gid.clone());
+                            if grp.selected_member.is_none() {
+                                grp.selected_member = Some(gid.clone());
+                            }
                         }
                     }
                     cx.notify();
@@ -245,8 +251,14 @@ pub(super) fn render(
                     if let Some(grp) = &mut this.group {
                         if let Some(pos) = grp.members.iter().position(|x| x == &cid) {
                             grp.members.remove(pos);
+                            if grp.selected_member.as_deref() == Some(cid.as_str()) {
+                                grp.selected_member = grp.members.first().cloned();
+                            }
                         } else {
                             grp.members.push(cid.clone());
+                            if grp.selected_member.is_none() {
+                                grp.selected_member = Some(cid.clone());
+                            }
                         }
                     }
                     cx.notify();

@@ -274,8 +274,8 @@ pub(crate) fn launch_elevated_uac(
         return UacLaunchOutcome::Failed("Unable to locate current executable".into());
     };
     let params = format!(
-        "--data-dir \"{}\" --elevated-verify {} --auto-activate {}",
-        data_dir.display(),
+        "--data-dir {} --elevated-verify {} --auto-activate {}",
+        crate::service::quote_windows_arg(&data_dir.to_string_lossy()),
         nonce,
         target.as_token()
     );

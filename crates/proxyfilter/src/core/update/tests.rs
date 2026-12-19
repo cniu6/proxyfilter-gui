@@ -382,3 +382,32 @@ fn appimage_update_targets_only_the_image_that_mounted_this_binary() {
         assert_eq!(install::appimage_file(&exe, image_var, mount_var), None);
     }
 }
+
+#[test]
+fn macos_installed_and_system_extension_bundles_never_update_as_raw_portable_binaries() {
+    use std::path::Path;
+    assert!(install::is_installed_path(
+        Path::new("/Applications/ProxyFilterGUI.app/Contents/MacOS/proxyfilter"),
+        "macos",
+        false,
+        false,
+    ));
+    assert!(install::is_installed_path(
+        Path::new("/Applications/ProxyFilter.app/Contents/MacOS/proxyfilter"),
+        "macos",
+        false,
+        false,
+    ));
+    assert!(install::is_installed_path(
+        Path::new("/Users/alice/Downloads/ProxyFilter.app/Contents/MacOS/proxyfilter"),
+        "macos",
+        false,
+        true,
+    ));
+    assert!(!install::is_installed_path(
+        Path::new("/Users/alice/Downloads/ProxyFilterGUI.app/Contents/MacOS/proxyfilter"),
+        "macos",
+        false,
+        false,
+    ));
+}

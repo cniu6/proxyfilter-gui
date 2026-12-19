@@ -122,9 +122,41 @@ fn action_item(
 }
 
 /// Keep the wake socket short enough for the 104-byte `sockaddr_un` limit and
+/// Per-user private directory under `/tmp` with owner-only `0700` permissions,
+/// avoiding cross-user socket squatting while staying well within `sockaddr_un`.
+fn socket_dir() -> PathBuf {
+    let uid = unsafe { libc::geteuid() };
+    PathBuf::from("/tmp").join(format!("pf-uid-{uid}"))
+}
+
+fn ensure_private_socket_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let dir = socket_dir();
+    let uid = unsafe { libc::geteuid() };
+    if !dir.exists() {
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+    }
+    let meta = std::fs::symlink_metadata(&dir).ok()?;
+    if !meta.file_type().is_dir() || meta.uid() != uid {
+        return None;
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok()?;
+    }
+    Some(dir)
+}
+
+fn same_user(stream: &std::os::unix::net::UnixStream) -> bool {
+    use std::os::unix::io::AsRawFd;
+    let mut peer_uid: libc::uid_t = 0;
+    let mut peer_gid: libc::gid_t = 0;
+    let ok = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut peer_uid, &mut peer_gid) } == 0;
+    ok && peer_uid == unsafe { libc::geteuid() }
+}
+
 /// free of raw profile paths.
 fn socket_path_for(tag: &str) -> PathBuf {
-    PathBuf::from("/tmp").join(format!("{tag}.sock"))
+    socket_dir().join(format!("{tag}.sock"))
 }
 
 /// One blocking accept loop on the instance socket; every connection is a
@@ -137,13 +169,16 @@ struct WakeListener {
 
 impl WakeListener {
     fn bind(tag: &str, events: mpsc::Sender<TrayEvent>) -> Option<Self> {
-        let path = socket_path_for(tag);
+        use std::os::unix::fs::PermissionsExt;
+        let dir = ensure_private_socket_dir()?;
+        let path = dir.join(format!("{tag}.sock"));
         // A stale socket left by a crashed instance refuses connections; only
         // then is it safe to replace.
         if path.exists() && std::os::unix::net::UnixStream::connect(&path).is_err() {
             std::fs::remove_file(&path).ok();
         }
         let listener = UnixListener::bind(&path).ok()?;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         let running = Arc::new(AtomicBool::new(true));
         let flag = Arc::clone(&running);
         let thread = std::thread::Builder::new()
@@ -152,8 +187,10 @@ impl WakeListener {
                 while flag.load(Ordering::Relaxed) {
                     // The shutdown self-connect also lands here; the flipped
                     // flag ends the loop before another ping can be sent.
-                    if listener.accept().is_ok() {
-                        let _ = events.send(TrayEvent::Show(None));
+                    if let Ok((stream, _)) = listener.accept() {
+                        if flag.load(Ordering::Relaxed) && same_user(&stream) {
+                            let _ = events.send(TrayEvent::Show(None));
+                        }
                     }
                 }
             })
@@ -275,11 +312,16 @@ impl Drop for TrayHandle {
     }
 }
 
-/// `true` when a live GUI instance holds this data directory's wake socket;
-/// connecting is itself the wake ping.
+/// `true` when a live GUI instance owned by the same user holds this data
+/// directory's wake socket; connecting is itself the wake ping.
 pub(crate) fn wake_existing(data_dir: &Path) -> bool {
-    let path = socket_path_for(&super::instance_tag(data_dir));
-    std::os::unix::net::UnixStream::connect(&path).is_ok()
+    let Some(dir) = ensure_private_socket_dir() else {
+        return false;
+    };
+    let path = dir.join(format!("{}.sock", super::instance_tag(data_dir)));
+    std::os::unix::net::UnixStream::connect(&path)
+        .map(|stream| same_user(&stream))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

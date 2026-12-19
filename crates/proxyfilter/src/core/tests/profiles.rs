@@ -408,6 +408,26 @@ fn failed_save_profile_as_leaves_no_orphan_profile() {
 }
 
 #[test]
+fn failed_save_profile_toml_preserves_active_profile_file_on_disk() {
+    let (dir, core, _) = fixture();
+    let mut cfg = core.config.read().clone();
+    routing_cfg(&mut cfg);
+    core.apply_config(cfg).unwrap();
+    let id = core.save_profile_as("active-one").unwrap();
+    let before = core.read_profile_toml(Some(&id)).unwrap();
+
+    // Force live config commit to fail on disk write.
+    let bak = dir.path().join("config.toml.bak");
+    let _ = fs::remove_file(&bak);
+    fs::create_dir(&bak).unwrap();
+    let next_toml = "profile_version = 2\nname = \"active-one\"\ndefault_action = \"Block\"\n";
+    assert!(core.save_profile_toml(&id, next_toml).is_err());
+    // Active profile file on disk must be rolled back to its previous contents.
+    assert_eq!(core.read_profile_toml(Some(&id)).unwrap(), before);
+    fs::remove_dir(&bak).unwrap();
+}
+
+#[test]
 fn profile_apis_fail_after_shutdown() {
     let (_dir, core, _) = fixture();
     core.shutdown().unwrap();

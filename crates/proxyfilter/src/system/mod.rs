@@ -4,7 +4,7 @@
 use std::io;
 use std::path::Path;
 
-mod entries;
+pub(crate) mod entries;
 #[cfg(not(windows))]
 mod unix;
 #[cfg(windows)]
