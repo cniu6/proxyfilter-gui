@@ -83,7 +83,66 @@
   </tr>
 </table>
 
-隔離した X11 画面で [Linux のポート選択](docs/acceptance/linux-001-ports.png)と[小さなウィンドウのダーク表示](docs/acceptance/linux-001-ports-compact.png)を確認しました。0.01 の macOS 実機検証は未実施です。両 OS で `bash scripts/check-unix-desktop.sh` を実行すると、パッケージを作成せずに検証できます。
+### macOS 実ウィンドウ スクリーンショット（PR #2 トレイ・両テーマ概要）
+
+> 以下の 5 枚は PR #2 で隔離ディレクトリ + ループバックポートにて撮影した macOS 実画面です。0.01 の最新変更およびシステム拡張の実機検証は未実施です。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS 概要（ダーク）" /><br />
+      <sub><b>ダーク概要</b>（信号ボタン・適応ロゴ・サイドバー下部のミニグラフ）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 概要（ライト）" /><br />
+      <sub><b>ライト概要</b>（ベースライン揃いのタイトル帯とライトサイドバー）</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS ダーク メニューバー アイコン" /><br />
+      <sub><b>ダーク メニューバー</b>（明色タイル適応）</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS ライト メニューバー アイコン" /><br />
+      <sub><b>ライト メニューバー</b>（暗色タイル適応）</sub>
+    </td>
+    <td width="34%" align="center">
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS トレイメニュー" /><br />
+      <sub><b>トレイメニュー</b>（開く / 非表示 / 終了）</sub>
+    </td>
+  </tr>
+</table>
+
+### Linux デスクトップ スクリーンショット
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE 概要" /><br />
+      <sub><b>KDE Plasma 概要</b>（隔離デスクトップセッション）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
+      <sub><b>Wayland · GNOME（Mutter 46.2、ネスト）</b>（自前タイトルバーと 3 ボタン）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 コンポジタ" /><br />
+      <sub><b>X11 · Xfwm4（コンポジタ有効）</b>（クライアント枠と影）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier トレイ" /><br />
+      <sub><b>KDE StatusNotifier トレイ</b>（アイコンとメニュー）</sub>
+    </td>
+  </tr>
+</table>
+
+その他の 0.01 隔離 X11 画面: [ポート選択](docs/acceptance/linux-001-ports.png)、[小さなウィンドウのダーク表示](docs/acceptance/linux-001-ports-compact.png)、[依存関係チェック](docs/acceptance/linux-001-requirements.png)。両 OS で `bash scripts/check-unix-desktop.sh` を実行すると、パッケージを作成せずに検証できます。
 
 ---
 

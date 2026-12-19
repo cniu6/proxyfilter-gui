@@ -107,9 +107,59 @@ fn status_notifier_host_present() -> bool {
     })
 }
 
-fn ksni_icon(status: TrayStatus) -> Vec<ksni::Icon> {
+fn extract_portal_u32(val: &zbus::zvariant::Value<'_>) -> Option<u32> {
+    match val {
+        zbus::zvariant::Value::U32(n) => Some(*n),
+        zbus::zvariant::Value::Value(inner) => extract_portal_u32(inner),
+        _ => None,
+    }
+}
+
+fn parse_portal_color_scheme(code: u32) -> Option<bool> {
+    match code {
+        1 => Some(true),  // prefer-dark
+        2 => Some(false), // prefer-light
+        _ => None,        // 0 = no preference
+    }
+}
+
+fn parse_gtk_theme_darkness(theme: &str) -> Option<bool> {
+    let lower = theme.to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    Some(lower.ends_with(":dark") || lower.contains("-dark"))
+}
+
+fn portal_color_scheme() -> Option<u32> {
+    let connection = zbus::blocking::Connection::session().ok()?;
+    let reply = connection
+        .call_method(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            Some("org.freedesktop.portal.Settings"),
+            "Read",
+            &("org.freedesktop.appearance", "color-scheme"),
+        )
+        .ok()?;
+    let outer: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
+    extract_portal_u32(&outer)
+}
+
+fn detect_dark_bar() -> bool {
+    if let Some(dark) = portal_color_scheme().and_then(parse_portal_color_scheme) {
+        return dark;
+    }
+    std::env::var("GTK_THEME")
+        .ok()
+        .as_deref()
+        .and_then(parse_gtk_theme_darkness)
+        .unwrap_or(false)
+}
+
+fn ksni_icon(status: TrayStatus, dark_bar: bool) -> Vec<ksni::Icon> {
     const SIZE: usize = 32;
-    let rgba = glyph::render(SIZE, status);
+    let rgba = glyph::render_tone(SIZE, status, dark_bar);
     let mut data = Vec::with_capacity(rgba.len());
     // `chunks(4)` equals `chunks_exact` here: the RGBA buffer is size*size*4.
     for pixel in rgba.chunks(4) {
@@ -128,6 +178,7 @@ struct LinuxTray {
     events: mpsc::Sender<TrayEvent>,
     labels: Arc<Mutex<TrayLabels>>,
     status: Arc<Mutex<TrayStatus>>,
+    dark_bar: Arc<AtomicBool>,
     watcher_available: Arc<AtomicBool>,
 }
 
@@ -146,6 +197,10 @@ impl LinuxTray {
 
     fn current_status(&self) -> TrayStatus {
         self.status.lock().map(|status| *status).unwrap_or_default()
+    }
+
+    fn current_dark_bar(&self) -> bool {
+        self.dark_bar.load(Ordering::Relaxed)
     }
 }
 
@@ -181,7 +236,7 @@ impl ksni::Tray for LinuxTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        ksni_icon(self.current_status())
+        ksni_icon(self.current_status(), self.current_dark_bar())
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -241,6 +296,8 @@ impl ksni::Tray for LinuxTray {
 pub(crate) struct TrayHandle {
     labels: Arc<Mutex<TrayLabels>>,
     status: Arc<Mutex<TrayStatus>>,
+    dark_bar: Arc<AtomicBool>,
+    appearance_checking: Arc<AtomicBool>,
     watcher_available: Arc<AtomicBool>,
     host_available: Arc<AtomicBool>,
     host_checking: Arc<AtomicBool>,
@@ -261,12 +318,20 @@ impl TrayHandle {
         let wake_thread = spawn_wake_listener(tag.clone(), events.clone(), Arc::clone(&stop)).ok();
         let labels = Arc::new(Mutex::new(initial));
         let status = Arc::new(Mutex::new(TrayStatus::Idle));
+        let initial_dark = std::env::var("GTK_THEME")
+            .ok()
+            .as_deref()
+            .and_then(parse_gtk_theme_darkness)
+            .unwrap_or(false);
+        let dark_bar = Arc::new(AtomicBool::new(initial_dark));
+        let appearance_checking = Arc::new(AtomicBool::new(false));
         let watcher_available = Arc::new(AtomicBool::new(true));
         let host_available = Arc::new(AtomicBool::new(status_notifier_host_present()));
         let tray = LinuxTray {
             events,
             labels: Arc::clone(&labels),
             status: Arc::clone(&status),
+            dark_bar: Arc::clone(&dark_bar),
             watcher_available: Arc::clone(&watcher_available),
         };
         // A missing StatusNotifierWatcher is not fatal: the handle still owns
@@ -280,9 +345,11 @@ impl TrayHandle {
         if service.is_none() && wake_thread.is_none() {
             return None;
         }
-        Some(Self {
+        let handle = Self {
             labels,
             status,
+            dark_bar,
+            appearance_checking,
             watcher_available,
             host_available,
             host_checking: Arc::new(AtomicBool::new(false)),
@@ -291,7 +358,9 @@ impl TrayHandle {
             stop,
             wake_tag: tag,
             wake_thread,
-        })
+        };
+        handle.refresh_appearance_async();
+        Some(handle)
     }
 
     pub(crate) fn visual(&self) -> bool {
@@ -338,8 +407,33 @@ impl TrayHandle {
         self.repaint();
     }
 
+    fn refresh_appearance_async(&self) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        if self.appearance_checking.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let dark_bar = Arc::clone(&self.dark_bar);
+        let checking = Arc::clone(&self.appearance_checking);
+        let spawned = thread::Builder::new()
+            .name("proxyfilter-tray-theme".into())
+            .spawn(move || {
+                let next = detect_dark_bar();
+                let prev = dark_bar.swap(next, Ordering::Relaxed);
+                checking.store(false, Ordering::Release);
+                if prev != next {
+                    let _ = service.update(|_| {});
+                }
+            });
+        if spawned.is_err() {
+            self.appearance_checking.store(false, Ordering::Release);
+        }
+    }
+
     /// Refresh the published icon after a desktop appearance change.
     pub(crate) fn repaint(&self) {
+        self.refresh_appearance_async();
         if let Some(service) = &self.service {
             let _ = service.update(|_| {});
         }
@@ -422,6 +516,7 @@ mod tests {
                 exit: "exit",
             })),
             status: std::sync::Arc::new(std::sync::Mutex::new(crate::tray::TrayStatus::Idle)),
+            dark_bar: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             watcher_available: available.clone(),
         };
         assert!(available.load(std::sync::atomic::Ordering::Relaxed));
@@ -433,11 +528,23 @@ mod tests {
 
     #[test]
     fn notifier_icon_is_argb_network_order() {
-        let icons = super::ksni_icon(crate::tray::TrayStatus::Running);
-        assert_eq!(icons.len(), 1);
-        let icon = &icons[0];
-        assert_eq!((icon.width, icon.height), (32, 32));
-        assert_eq!(icon.data.len(), 32 * 32 * 4);
-        assert!(icon.data.chunks(4).any(|px| px[0] != 0));
+        let light_bar = super::ksni_icon(crate::tray::TrayStatus::Running, false);
+        let dark_bar = super::ksni_icon(crate::tray::TrayStatus::Running, true);
+        assert_eq!(light_bar.len(), 1);
+        assert_eq!((light_bar[0].width, light_bar[0].height), (32, 32));
+        assert_eq!(light_bar[0].data.len(), 32 * 32 * 4);
+        assert!(light_bar[0].data.chunks(4).any(|px| px[0] != 0));
+        assert_ne!(light_bar[0].data, dark_bar[0].data);
+    }
+
+    #[test]
+    fn parse_portal_and_gtk_theme_darkness() {
+        assert_eq!(super::parse_portal_color_scheme(1), Some(true));
+        assert_eq!(super::parse_portal_color_scheme(2), Some(false));
+        assert_eq!(super::parse_portal_color_scheme(0), None);
+        assert_eq!(super::parse_gtk_theme_darkness("Adwaita:dark"), Some(true));
+        assert_eq!(super::parse_gtk_theme_darkness("Breeze-Dark"), Some(true));
+        assert_eq!(super::parse_gtk_theme_darkness("Adwaita"), Some(false));
+        assert_eq!(super::parse_gtk_theme_darkness(""), None);
     }
 }

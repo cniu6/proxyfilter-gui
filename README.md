@@ -100,9 +100,66 @@
   </tr>
 </table>
 
-### Linux 桌面验证
+### macOS 实窗截图（PR #2 托盘与双主题总览）
 
-在独立 X11 虚拟屏幕录得的 0.01 [端口多选](docs/acceptance/linux-001-ports.png)、[窄窗深色端口页](docs/acceptance/linux-001-ports-compact.png)和[依赖检查](docs/acceptance/linux-001-requirements.png)。使用临时回环端口，未接管宿主网络。macOS 本轮仅做 Rust 交叉检查及元数据验证。[实窗范围与限制](docs/R12_WINDOW_ACCEPTANCE.md#版本-001-实窗)。
+> 以下 5 张为 PR #2 在隔离目录 + 回环端口录制的 macOS 实窗截图；0.01 最新改动与系统扩展仍待 macOS 真机复验。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS 流量总览（深色主题）" /><br />
+      <sub><b>深色总览</b>（原生彩色交通灯、自适应分流标志与底部迷你流量区）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 流量总览（浅色主题）" /><br />
+      <sub><b>浅色总览</b>（顶部基线对齐横带与亮色侧栏）</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS 深色菜单栏托盘图标" /><br />
+      <sub><b>深色菜单栏图标</b>（浅色底自适应）</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS 浅色菜单栏托盘图标" /><br />
+      <sub><b>浅色菜单栏图标</b>（深色底自适应）</sub>
+    </td>
+    <td width="34%" align="center">
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盘中文菜单" /><br />
+      <sub><b>托盘三项菜单</b>（打开 / 隐藏 / 退出）</sub>
+    </td>
+  </tr>
+</table>
+
+### Linux 桌面实窗截图
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE 流量总览" /><br />
+      <sub><b>KDE Plasma 总览</b>（独立桌面会话渲染）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
+      <sub><b>Wayland · GNOME（Mutter 46.2，嵌套）</b>（自绘标题栏与三键）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 合成器窗口" /><br />
+      <sub><b>X11 · Xfwm4（开启合成器）</b>（客户端边框与阴影）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盘菜单" /><br />
+      <sub><b>KDE StatusNotifier 托盘</b>（图标与菜单）</sub>
+    </td>
+  </tr>
+</table>
+
+更多 0.01 独立 X11 虚拟屏幕验收图：[端口多选](docs/acceptance/linux-001-ports.png)、[窄窗深色端口页](docs/acceptance/linux-001-ports-compact.png)和[依赖检查](docs/acceptance/linux-001-requirements.png)。使用临时回环端口，未接管宿主网络。[实窗范围与限制](docs/R12_WINDOW_ACCEPTANCE.md#版本-001-实窗)。
 
 ---
 
