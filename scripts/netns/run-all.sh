@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build the Linux data-plane tests and run each inside its throwaway network
+# namespaces. Builds as the calling user, runs the namespaces with sudo.
+# Nothing outside the namespaces changes.
+#   scripts/netns/run-all.sh
+# Needs: python3, iproute2, nftables, sudo, a kernel with TUN, nftables and
+# cgroup v2 BPF hooks (any recent distribution kernel).
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../.."
+
+binaries=$(cargo test --locked -p proxyfilter-engine --test redirect_netns --test route_exits \
+  --no-run --message-format=json |
+  python3 -c '
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("reason") == "compiler-artifact" and msg.get("executable") and msg["profile"]["test"]:
+        print(msg["target"]["name"], msg["executable"])
+')
+
+run() {
+  local name=$1 script=$2 bin
+  bin=$(awk -v n="$name" '$1 == n { print $2 }' <<<"$binaries")
+  [[ -n $bin ]] || { echo "no $name test binary" >&2; exit 1; }
+  echo "== $name"
+  sudo "$here/$script" "$bin"
+}
+
+run redirect_netns redirect-test.sh
+run route_exits route-exits.sh

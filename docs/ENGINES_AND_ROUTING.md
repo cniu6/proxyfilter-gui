@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
 | L2 | 可选系统代理 | 需明确确认 | 指向已启动的本机回环入口，目标停止或程序退出时尝试还原 |
-| L4 | `DirectNic` | 已实装 | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则交给就绪的 TUN（Windows 也可用 WinDivert），出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。Linux 路由命令已在隔离网络命名空间核对，双网卡实机出口待验证 |
+| L4 | `DirectNic` | 已实装 | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。Linux 路由命令已在隔离网络命名空间核对，双网卡实机出口待验证 |
 | L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`；macOS 用分裂路由加 `IP_BOUND_IF`，macOS 26（Tahoe）起内核按最长前缀校验绑定连接的可达性，分裂路由会让绑定物理网卡的出站被判 ENETUNREACH，因此引擎为物理网卡补装同前缀的 `-ifscope` 作用域路由（网关指向真实默认网关），停止时与普通路由配对删除（macOS 26.2 实机 curl HTTP/HTTPS 200 与逐应用归属已验证）；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
 | L6 | `WfpCalloutRedirect` | 实验 | 内核驱动 [`proxyfilter_redirect.sys`](../windows/wfp-redirect/README.md) 在 `ALE_CONNECT_REDIRECT_V4/V6` 层把 TCP 连接改送本机回环监听，附上原目的地和发起进程号；用户态见 [wfp_redirect](../crates/proxyfilter-engine/src/redirect/wfp_redirect.rs)。需要管理员和微软签名的驱动，只管 TCP，尚未实机运行 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
@@ -23,6 +23,8 @@
 | — | `PfRedirect` | 实验 | macOS pf：只在 `com.apple/proxyfilter` 锚点里放 `rdr` 和 `route-to`，用 `DIOCNATLOOK` 取原目的地；只管 TCP，不接管 root 进程；停止时清空锚点并释放自己的启用令牌 |
 | — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名；无签名路径已验证：universal（x86_64+arm64）`.app` 组装成功，扩展 `SYSX` 包型、`NEProviderClasses` 映射、`LSMinimumSystemVersion 11.0` 与双语用途说明均校验通过，未签名二进制未出现在 bundle 时引擎如实报缺 |
 | L8 | `WinDivert` | 已实现，驱动实测待验 | Windows 通过 WinDivert 处理 TCP 和 UDP。内部中继分别建立 IPv4、IPv6 套接字，按地址族隔离端口判定。回环与合成报文测试通过，尚未进行驱动拦截测试 |
+
+**大量连接时。** TUN、nftables、eBPF 和 pf 查发起程序时不阻塞收包或接受连接：查询交给后台线程按批完成（一批最多 512 个），Linux 上一次扫描 `/proc` 回答整批，最近见过的程序排在前面先查。Network Extension 由系统扩展直接给出进程号，不用查。WinDivert 仍在收包线程里查，靠按端口记住的判定结果减少查询次数。等待答案的连接最多缓存 8 个首包，UDP 查不到程序或被拒的目标 10 秒内不再重查。每个引擎的并发连接数受[高级防护](ADVANCED_PROTECTION.md#并发连接上限)里的上限约束（默认 8192），启动时把打开文件数上限提到系统允许的最大值。实测数字见[Linux 数据面实测](TESTING.md#linux-数据面实测)。
 
 ## 客户端怎样接入
 

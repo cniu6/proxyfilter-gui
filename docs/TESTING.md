@@ -2,6 +2,42 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## Linux 数据面实测
+
+2026-12-19，基于 `main` 的 `5804241` 加三端一致性修改。Ubuntu 24.04.5，内核 6.18.44，4 核，rustc 1.97.0。全部在临时网络命名空间里运行，宿主路由、防火墙和 DNS 不变。
+
+**怎么跑。** 一条命令：`scripts/netns/run-all.sh`。它以当前用户编译 `redirect_netns` 与 `route_exits` 两个测试，再用 `sudo` 分别交给 [redirect-test.sh](../scripts/netns/redirect-test.sh) 和 [route-exits.sh](../scripts/netns/route-exits.sh)。需要 `python3`、`iproute2`、`nftables`，内核支持 TUN、nftables 和 cgroup v2 BPF 钩子。PR 检查的 `PR Linux data plane` 任务在 `ubuntu-24.04` 上跑同一条命令。
+
+**出口实测（[route_exits](../crates/proxyfilter-engine/tests/route_exits.rs)）。** 应用侧命名空间有两块网卡：`veth-a`（默认路由）和 `veth-b`（第二条默认路由，度量更高）。服务器 `100.64.0.5` 在另一个命名空间，回报它看到的来源地址；两个假 SOCKS5 代理 A（只有 TCP）和 B（TCP 和 UDP）记下每个转发目标。应用是改名复制的 Python 解释器。代理进程单独运行，**没有任何规则豁免它**，引擎必须自己认出本机代理内核，否则会回环。每种模式核对 14 项：
+
+| 用例 | 期望出口 |
+| --- | --- |
+| 默认规则、其他程序访问 7006 | 直连（`veth-a`） |
+| 端口 7001 / 7002 | 代理 A / 代理 B |
+| 端口 7004 | 链：先 A 再 B |
+| 端口 7005 | 第二块网卡 `veth-b` |
+| 程序 `procb` 访问 7006 | 代理 B（程序加端口规则） |
+| 端口 7003、程序 `python3`（TCP 和 UDP） | 拦截 |
+| UDP 默认、UDP 7002 | 直连、代理 B |
+| UDP 7001 | 拦截（A 不支持 UDP，不降级直连） |
+
+Mixed、TUN、nftables、eBPF、DirectNic 五种模式 70 项全部通过，总连接数在正常范围，没有回环。另把 `/dev/net/tun` 遮掉后 DirectNic 自动改用 eBPF 重定向，按程序的第二网卡规则同样通过。`redirect_netns` 两项（nftables、eBPF 的按程序拦截、热替换、停止后还原、二次启动）通过。
+
+**连接速度。** 用改名的解释器连续新建 TCP 连接并持有一定数量的已打开套接字，测每秒新建数：
+
+| 模式 | 持有 0 个 | 持有 1000 个 | 持有 4000 个 | 修改前（0 / 4000） |
+| --- | --- | --- | --- | --- |
+| TUN | 1676 | 652 | 190 | 494 / 35 |
+| nftables | 2512 | 605 | 148 | 684 / 51 |
+
+eBPF 进程号由钩子给出，约每秒 4600 个，不受持有数影响。查进程表的耗时仍随系统套接字数增长（100、1000、5000 个时单次约 2、7、30 毫秒），但改成后台按批查询后不再挡住其他连接。
+
+**同目标并发。** 修改前，Mixed 对同一外部网站 5 秒内第 41 个隧道起一律拒绝；现在只统计指向本机的连接，外部网站不再受限。
+
+**记录勘误。** 本文“三端 TUN 与按应用分流”一节写 macOS 只做了交叉编译，后来 macOS 26.2 实机已验证 TUN 直连与逐应用归属（见[引擎和平台支持](ENGINES_AND_ROUTING.md#引擎和平台支持)）。同节提到 TUN 在协议栈线程同步查进程表，现已改为后台查询。
+
+**未覆盖。** IPv6 数据面（测试内核没开 IPv6）；Windows 与 macOS 上的同类出口实测；WinDivert 仍在收包线程里查进程；macOS pf 不接管 root 进程，界面已说明。
+
 ## 版本 0.01 本地验收
 
 2026-12-17，基于 `d0b5c1d` 的本地工作区。产品版本 **0.01**，三项 Cargo 工作区版本 **0.0.1**，Windows 数字资源 **0.0.1.0**。桌面和无窗口测试集有重叠，分别列出。所有测试使用合成数据、独立目录或回环通信。仅在 Cargo 构建目录编译，未调用分发打包、签名、上传或远程工作流。
@@ -301,7 +337,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | `PR Headless (windows-latest)` | Windows | 同上 |
 | `PR Windows desktop` | Windows | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` |
 
-此外，`PR desktop (ubuntu-22.04)` 和 `PR desktop (macos-15)` 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)检查 Unix 原生桌面构建、版本与双栈回环。两项属于工作流新增检查，仓库现有四项必需检查名称与远端保护规则保持不变。
+此外，`PR desktop (ubuntu-22.04)` 和 `PR desktop (macos-15)` 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)检查 Unix 原生桌面构建、版本与双栈回环；`PR Linux data plane` 用 [run-all.sh](../scripts/netns/run-all.sh) 在临时网络命名空间里跑真实分流（见[Linux 数据面实测](#linux-数据面实测)）。三项属于工作流新增检查，仓库现有四项必需检查名称与远端保护规则保持不变；要让数据面检查也成为合并前提，需维护者在规则集里加上它的名字。
 
 维护提示：
 
@@ -336,6 +372,8 @@ cargo build --locked --release -p proxyfilter --bin proxyfilter
 局部修改可先执行 `cargo test --locked -p proxyfilter-core -p proxyfilter-engine`。上面的 `cargo check` 只做编译检查。复现全特性引擎测试用 `cargo test --locked -p proxyfilter-engine --all-features`，不安装或启动驱动。`--no-default-features` 省去 GPUI 编译，不等于已验证各平台的桌面窗口。
 
 [TCP 集成测试](../crates/proxyfilter-engine/tests/mixed_tcp.rs)和 [UDP 集成测试](../crates/proxyfilter-engine/tests/udp_associate.rs)使用本地回环端点。可单独执行 `cargo test --locked -p proxyfilter-engine --test mixed_tcp --test udp_associate`，检查握手、转发、DNS、防环、规则切换、用量与释放。测试不会验证真实公网代理的兼容性。
+
+Linux 上复测真实分流用 `scripts/netns/run-all.sh`，它在临时网络命名空间里跑按程序重定向和出口实测，需要 `sudo`，见[Linux 数据面实测](#linux-数据面实测)。
 
 ## 规则预览与 100 毫秒目标
 

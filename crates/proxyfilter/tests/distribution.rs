@@ -134,7 +134,7 @@ fn native_unix_checks_do_not_package_or_publish_anything() {
     }
     assert!(unix.contains("./.github/actions/check-unix-desktop"));
     assert!(!unix.contains("upload-artifact"));
-    assert!(release.contains("needs: [portable, desktop, unix-desktop]"));
+    assert!(release.contains("needs: [portable, dataplane, desktop, unix-desktop]"));
     let action = include_str!("../../../.github/actions/check-unix-desktop/action.yml");
     assert!(action.contains("bash scripts/check-unix-desktop.sh --release"));
     assert!(!action.contains("upload-artifact"));
@@ -143,6 +143,24 @@ fn native_unix_checks_do_not_package_or_publish_anything() {
     assert!(native.contains("NetworkExtension/build.sh --check"));
     assert!(!native.contains("--notarize"));
     assert!(!native.contains("--build-only"));
+}
+
+#[test]
+fn data_plane_checks_only_run_tests_in_namespaces() {
+    for workflow in [
+        include_str!("../../../.github/workflows/ci.yml"),
+        include_str!("../../../.github/workflows/pr-check.yml"),
+    ] {
+        let (_, job) = workflow
+            .split_once("  dataplane:\n")
+            .expect("data-plane job");
+        let (job, _) = job.split_once("\n  desktop:\n").unwrap();
+        assert!(job.contains("scripts/netns/run-all.sh"));
+        assert!(!job.contains("upload-artifact"));
+        assert!(!job.contains("contents: write"));
+    }
+    let run = include_str!("../../../scripts/netns/run-all.sh");
+    assert!(run.contains("redirect-test.sh") && run.contains("route-exits.sh"));
 }
 
 #[test]

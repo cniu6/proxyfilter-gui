@@ -37,6 +37,20 @@ jobs:
       - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
 
+  dataplane:
+    name: PR Linux data plane
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables iproute2
+      # Real traffic through every Linux engine, inside throwaway network
+      # namespaces: per-app redirect hooks, and where each flow leaves.
+      - run: scripts/netns/run-all.sh
+
   desktop:
     name: PR Windows desktop
     runs-on: windows-latest
