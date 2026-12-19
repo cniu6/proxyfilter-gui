@@ -6,6 +6,10 @@ use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+    REG_DWORD,
+};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
@@ -16,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetForegroundWindow, TrackPopupMenuEx, TranslateMessage, HICON, MF_SEPARATOR, MF_STRING, MSG,
     SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
 };
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -30,14 +34,102 @@ const CMD_EXIT: usize = 1003;
 const CLASS_NAME: &str = "ProxyFilterTrayWindow";
 const APP_TITLE: &str = "ProxyFilterGUI";
 const TASKBAR_CREATED: &str = "TaskbarCreated";
+const PERSONALIZE_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+const SYSTEM_USES_LIGHT_THEME: &str = "SystemUsesLightTheme";
 
 struct Context {
     events: mpsc::Sender<TrayEvent>,
     labels: Arc<Mutex<TrayLabels>>,
     status: TrayStatus,
+    dark_bar: bool,
     icon: HICON,
     size: usize,
     taskbar_created: u32,
+}
+
+fn parse_system_uses_light_theme(reg_type: u32, bytes: &[u8]) -> Option<bool> {
+    if reg_type != REG_DWORD || bytes.len() != 4 {
+        return None;
+    }
+    let light = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    Some(light == 0)
+}
+
+/// Detect whether the Windows taskbar uses a dark theme (`SystemUsesLightTheme == 0`).
+/// Defaults to `true` on older Windows builds without the value (dark taskbar).
+fn system_taskbar_is_dark() -> bool {
+    let mut key: HKEY = std::ptr::null_mut();
+    let path = wide(PERSONALIZE_KEY);
+    // SAFETY: `path` is NUL-terminated and `key` is a valid out pointer.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+    };
+    if opened != 0 || key.is_null() {
+        return true;
+    }
+    let name = wide(SYSTEM_USES_LIGHT_THEME);
+    let mut reg_type = 0u32;
+    let mut buf = [0u8; 4];
+    let mut size = buf.len() as u32;
+    // SAFETY: `key` came from `RegOpenKeyExW`, `name` is NUL-terminated, and
+    // `buf`/`size` match the 4-byte DWORD output buffer.
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut reg_type,
+            buf.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    // SAFETY: `key` is closed exactly once before returning.
+    unsafe { RegCloseKey(key) };
+    if status != 0 {
+        return true;
+    }
+    parse_system_uses_light_theme(reg_type, &buf[..(size as usize).min(buf.len())]).unwrap_or(true)
+}
+
+fn is_immersive_color_set(lparam: LPARAM) -> bool {
+    if lparam == 0 {
+        return true;
+    }
+    let ptr = lparam as *const u16;
+    let mut len = 0usize;
+    while len < 64 {
+        // SAFETY: `WM_SETTINGCHANGE` delivers a NUL-terminated UTF-16 string in `lparam`.
+        if unsafe { *ptr.add(len) } == 0 {
+            break;
+        }
+        len += 1;
+    }
+    // SAFETY: slice covers only characters before the terminating NUL (bounded to 64).
+    let name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
+    name.eq_ignore_ascii_case("ImmersiveColorSet")
+}
+
+fn sync_context_icon(ctx: &mut Context, status: TrayStatus, dark_bar: bool) -> bool {
+    if ctx.status == status && ctx.dark_bar == dark_bar {
+        return false;
+    }
+    ctx.status = status;
+    ctx.dark_bar = dark_bar;
+    let old = ctx.icon;
+    let new_icon = build_icon(ctx.size, status, dark_bar);
+    if !new_icon.is_null() {
+        ctx.icon = new_icon;
+        if !old.is_null() {
+            unsafe { DestroyIcon(old) };
+        }
+    }
+    true
 }
 
 thread_local! {
@@ -54,9 +146,9 @@ fn fill_tip(buf: &mut [u16; 128], text: &str) {
 }
 
 /// Wrap the shared glyph bitmap as a Win32 `HICON` at the shell's small-icon size.
-fn build_icon(size: usize, status: TrayStatus) -> HICON {
+fn build_icon(size: usize, status: TrayStatus, dark_bar: bool) -> HICON {
     let size = size.clamp(16, 48);
-    let rgba = glyph::render(size, status);
+    let rgba = glyph::render_tone(size, status, dark_bar);
     let mut xor_mask = vec![0u8; size * size * 4];
     let stride = size.div_ceil(8);
     let mut and_mask = vec![0u8; stride * size];
@@ -147,11 +239,13 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         TRAY_REFRESH => {
+            let dark_bar = system_taskbar_is_dark();
             let (tip, icon) = CTX.with(|c| {
-                let guard = c.borrow();
+                let mut guard = c.borrow_mut();
                 guard
-                    .as_ref()
+                    .as_mut()
                     .map(|ctx| {
+                        sync_context_icon(ctx, ctx.status, dark_bar);
                         let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
                         (tip, ctx.icon)
                     })
@@ -183,20 +277,12 @@ unsafe extern "system" fn wnd_proc(
                 2 => TrayStatus::Degraded,
                 _ => TrayStatus::Idle,
             };
+            let dark_bar = system_taskbar_is_dark();
             let updated = CTX.with(|c| {
                 let mut guard = c.borrow_mut();
                 let ctx = guard.as_mut()?;
-                if ctx.status == next {
+                if !sync_context_icon(ctx, next, dark_bar) {
                     return None;
-                }
-                ctx.status = next;
-                let old = ctx.icon;
-                let new_icon = build_icon(ctx.size, next);
-                if !new_icon.is_null() {
-                    ctx.icon = new_icon;
-                    if !old.is_null() {
-                        unsafe { DestroyIcon(old) };
-                    }
                 }
                 let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
                 Some((tip, ctx.icon))
@@ -214,6 +300,33 @@ unsafe extern "system" fn wnd_proc(
                 unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
             }
             0
+        }
+        WM_SETTINGCHANGE => {
+            if is_immersive_color_set(lparam) {
+                let dark_bar = system_taskbar_is_dark();
+                let updated = CTX.with(|c| {
+                    let mut guard = c.borrow_mut();
+                    let ctx = guard.as_mut()?;
+                    if !sync_context_icon(ctx, ctx.status, dark_bar) {
+                        return None;
+                    }
+                    let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
+                    Some((tip, ctx.icon))
+                });
+                if let Some((tip, icon)) = updated {
+                    let mut data = NOTIFYICONDATAW {
+                        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                        hWnd: hwnd,
+                        uID: 1,
+                        uFlags: NIF_TIP | NIF_ICON,
+                        hIcon: icon,
+                        ..Default::default()
+                    };
+                    fill_tip(&mut data.szTip, tip);
+                    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         TRAY_CLOSE => {
             let mut data = NOTIFYICONDATAW {
@@ -333,13 +446,15 @@ impl TrayHandle {
                         return;
                     }
                     let sm = GetSystemMetrics(SM_CXSMICON).max(16) as usize;
-                    let icon = build_icon(sm, TrayStatus::Idle);
+                    let dark_bar = system_taskbar_is_dark();
+                    let icon = build_icon(sm, TrayStatus::Idle, dark_bar);
                     let taskbar_created = RegisterWindowMessageW(wide(TASKBAR_CREATED).as_ptr());
                     CTX.with(|c| {
                         *c.borrow_mut() = Some(Context {
                             events: ev_tx,
                             labels: thread_labels,
                             status: TrayStatus::Idle,
+                            dark_bar,
                             icon,
                             size: sm,
                             taskbar_created,
@@ -396,9 +511,14 @@ impl TrayHandle {
         unsafe { PostMessageW(self.hwnd as HWND, TRAY_STATUS, code, 0) };
     }
 
-    /// No-op on Windows: the taskbar glyph keeps its fixed tile tone and does
-    /// not invert with the system appearance the way the macOS menu bar does.
-    pub(crate) fn repaint(&self) {}
+    /// Re-sample `SystemUsesLightTheme` and redraw the tray glyph if the
+    /// taskbar tone flipped (even when the engine status stayed the same).
+    pub(crate) fn repaint(&self) {
+        if self.hwnd != 0 {
+            // SAFETY: asks the tray worker thread to re-evaluate taskbar tone and refresh the icon.
+            unsafe { PostMessageW(self.hwnd as HWND, TRAY_REFRESH, 0, 0) };
+        }
+    }
 }
 
 impl Drop for TrayHandle {
@@ -436,12 +556,35 @@ mod tests {
                 super::TrayStatus::Idle,
                 super::TrayStatus::Degraded,
             ] {
-                let icon = super::build_icon(size, status);
-                assert!(!icon.is_null(), "size={size}");
-                unsafe {
-                    windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon(icon);
+                for dark_bar in [false, true] {
+                    let icon = super::build_icon(size, status, dark_bar);
+                    assert!(!icon.is_null(), "size={size} dark_bar={dark_bar}");
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon(icon);
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn parse_system_uses_light_theme_maps_dword_to_dark_bar() {
+        use windows_sys::Win32::System::Registry::{REG_DWORD, REG_SZ};
+        assert_eq!(
+            super::parse_system_uses_light_theme(REG_DWORD, &0u32.to_le_bytes()),
+            Some(true)
+        );
+        assert_eq!(
+            super::parse_system_uses_light_theme(REG_DWORD, &1u32.to_le_bytes()),
+            Some(false)
+        );
+        assert_eq!(
+            super::parse_system_uses_light_theme(REG_SZ, &0u32.to_le_bytes()),
+            None
+        );
+        assert_eq!(
+            super::parse_system_uses_light_theme(REG_DWORD, &[0, 0]),
+            None
+        );
     }
 }

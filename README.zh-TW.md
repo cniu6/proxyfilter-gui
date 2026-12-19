@@ -83,7 +83,66 @@
   </tr>
 </table>
 
-在獨立 X11 畫面驗證了 [Linux 連接埠多選](docs/acceptance/linux-001-ports.png)與[窄視窗深色模式](docs/acceptance/linux-001-ports-compact.png)。0.01 尚未在 macOS 實機測試。兩個平台均可執行 `bash scripts/check-unix-desktop.sh` 驗證本機建置，不會打包。
+### macOS 實窗截圖（PR #2 托盤與雙主題總覽）
+
+> 以下 5 張為 PR #2 在隔離目錄 + 迴環連接埠錄製的 macOS 實窗截圖；0.01 最新改動與系統擴充功能仍待 macOS 實機複驗。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS 流量總覽（深色）" /><br />
+      <sub><b>深色總覽</b>（原生紅黃綠按鈕、自適應標誌與底部迷你流量區）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 流量總覽（淺色）" /><br />
+      <sub><b>淺色總覽</b>（頂部對齊橫帶與亮色側欄）</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS 深色選單列圖示" /><br />
+      <sub><b>深色選單列圖示</b>（淺底自適應）</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS 淺色選單列圖示" /><br />
+      <sub><b>淺色選單列圖示</b>（深底自適應）</sub>
+    </td>
+    <td width="34%" align="center">
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盤選單" /><br />
+      <sub><b>托盤三項選單</b>（開啟 / 隱藏 / 結束）</sub>
+    </td>
+  </tr>
+</table>
+
+### Linux 桌面實窗截圖
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE 流量總覽" /><br />
+      <sub><b>KDE Plasma 總覽</b>（獨立桌面工作階段）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
+      <sub><b>Wayland · GNOME（Mutter 46.2，巢狀）</b>（自繪標題列與三鍵）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 合成器視窗" /><br />
+      <sub><b>X11 · Xfwm4（開啟合成器）</b>（用戶端邊框與陰影）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盤" /><br />
+      <sub><b>KDE StatusNotifier 托盤</b>（圖示與選單）</sub>
+    </td>
+  </tr>
+</table>
+
+更多 0.01 獨立 X11 畫面：[連接埠多選](docs/acceptance/linux-001-ports.png)、[窄視窗深色模式](docs/acceptance/linux-001-ports-compact.png)與[相依性檢查](docs/acceptance/linux-001-requirements.png)。兩個平台均可執行 `bash scripts/check-unix-desktop.sh` 驗證本機建置，不會打包。
 
 ---
 

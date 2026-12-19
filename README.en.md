@@ -83,7 +83,66 @@
   </tr>
 </table>
 
-[Linux port selection](docs/acceptance/linux-001-ports.png) and [compact dark mode](docs/acceptance/linux-001-ports-compact.png) were captured on an isolated X11 display. macOS hardware testing for 0.01 is pending. Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
+### macOS Screenshots (PR #2 Tray & Dual-Theme Overview)
+
+> Captured from PR #2 with an isolated data directory and loopback port; hardware verification for the latest 0.01 changes and Network Extension is still pending.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS Overview (dark)" /><br />
+      <sub><b>Dark overview</b> — traffic lights, adaptive fork mark, sidebar mini sparkline</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS Overview (light)" /><br />
+      <sub><b>Light overview</b> — aligned title band and light sidebar</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS dark menu-bar icon" /><br />
+      <sub><b>Dark menu bar</b> — pale adaptive tile</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS light menu-bar icon" /><br />
+      <sub><b>Light menu bar</b> — dark adaptive tile</sub>
+    </td>
+    <td width="34%" align="center">
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS tray menu" /><br />
+      <sub><b>Tray menu</b> — Open / Hide / Exit</sub>
+    </td>
+  </tr>
+</table>
+
+### Linux Desktop Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE overview" /><br />
+      <sub><b>KDE Plasma overview</b> — isolated desktop session</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME (Mutter)" /><br />
+      <sub><b>Wayland · GNOME (Mutter 46.2, nested)</b> — client-side titlebar and window buttons</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 with compositor" /><br />
+      <sub><b>X11 · Xfwm4 (compositor on)</b> — client frame and shadow</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier tray" /><br />
+      <sub><b>KDE StatusNotifier tray</b> — icon and menu</sub>
+    </td>
+  </tr>
+</table>
+
+Additional 0.01 isolated X11 captures: [port selection](docs/acceptance/linux-001-ports.png), [compact dark mode](docs/acceptance/linux-001-ports-compact.png), and [requirements check](docs/acceptance/linux-001-requirements.png). Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
 
 ---
 
