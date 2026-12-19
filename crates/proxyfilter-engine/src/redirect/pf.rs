@@ -92,10 +92,16 @@ mod running {
                 move |sock, peer| {
                     let local = sock.local_addr().ok()?;
                     let dst = natlook::lookup(dev.as_raw_fd(), peer, local).ok()?;
+                    let owner = crate::process::lookup_tcp_owner(peer, dst)
+                        .or_else(|| crate::process::lookup_tcp_owner(peer, local));
+                    if owner.as_ref().is_some_and(|p| p.pid == std::process::id()) {
+                        return None;
+                    }
                     Some(Intercepted {
                         src: peer,
                         dst,
-                        owner: None,
+                        domain: None,
+                        owner,
                         local: None,
                     })
                 },

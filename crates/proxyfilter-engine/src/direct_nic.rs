@@ -318,10 +318,18 @@ impl TrafficEngine for DirectNicEngine {
         let active = guard
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("指定网卡出站引擎尚未启动"))?;
-        let adapters = try_list_system_interfaces().unwrap_or_default();
-        let specs = compile_direct_nic_routes(&ctx.rules.snapshot(), &adapters);
+        let adapters =
+            try_list_system_interfaces().context("枚举活动网络接口失败，保留现有路由")?;
+        let snapshot = ctx.rules.snapshot();
+        let specs = compile_direct_nic_routes(&snapshot, &adapters);
         let count = active.routes.apply(&specs)?;
-        active.delegate.replace_context(Arc::clone(&ctx))?;
+        if matches!(active.delegate, TransparentDelegate::None)
+            && has_app_scoped_nic_rules(&snapshot)
+        {
+            active.delegate = Self::start_optional_delegate(&ctx);
+        } else {
+            active.delegate.replace_context(Arc::clone(&ctx))?;
+        }
         active.ctx = ctx;
         active.ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
@@ -337,10 +345,18 @@ impl TrafficEngine for DirectNicEngine {
         let Some(active) = guard.as_mut() else {
             return Ok(());
         };
-        let adapters = try_list_system_interfaces().unwrap_or_default();
-        let specs = compile_direct_nic_routes(&active.ctx.rules.snapshot(), &adapters);
+        let adapters =
+            try_list_system_interfaces().context("枚举活动网络接口失败，保留现有路由")?;
+        let snapshot = active.ctx.rules.snapshot();
+        let specs = compile_direct_nic_routes(&snapshot, &adapters);
         let count = active.routes.apply(&specs)?;
-        active.delegate.on_rules_reloaded(rule_version)?;
+        if matches!(active.delegate, TransparentDelegate::None)
+            && has_app_scoped_nic_rules(&snapshot)
+        {
+            active.delegate = Self::start_optional_delegate(&active.ctx);
+        } else {
+            active.delegate.on_rules_reloaded(rule_version)?;
+        }
         active.ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,

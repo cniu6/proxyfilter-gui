@@ -31,6 +31,8 @@ pub enum WfpAction {
 pub enum WfpProtocol {
     Tcp,
     Udp,
+    IcmpV4,
+    IcmpV6,
 }
 
 impl WfpProtocol {
@@ -38,6 +40,8 @@ impl WfpProtocol {
         match self {
             Self::Tcp => 6,
             Self::Udp => 17,
+            Self::IcmpV4 => 1,
+            Self::IcmpV6 => 58,
         }
     }
 }
@@ -205,9 +209,9 @@ pub fn compile_wfp_specs(
             continue;
         }
         if main_blocks {
-            compile_single_rule(rule, rule_protocol(rule.protocol), &mut report);
+            compile_single_rule(rule, rule.protocol, &mut report);
         } else if udp_blocks {
-            compile_single_rule(rule, Some(WfpProtocol::Udp), &mut report);
+            compile_single_rule(rule, TransportProtocol::Udp, &mut report);
         }
         if report.truncated {
             break;
@@ -252,11 +256,15 @@ pub fn compile_wfp_specs(
     report
 }
 
-fn rule_protocol(proto: TransportProtocol) -> Option<WfpProtocol> {
+fn rule_protocol_for_layer(proto: TransportProtocol, layer: WfpLayer) -> Option<WfpProtocol> {
     match proto {
         TransportProtocol::Tcp => Some(WfpProtocol::Tcp),
         TransportProtocol::Udp | TransportProtocol::Quic => Some(WfpProtocol::Udp),
-        TransportProtocol::Any | TransportProtocol::Icmp => None,
+        TransportProtocol::Icmp => Some(match layer {
+            WfpLayer::AleAuthConnectV4 => WfpProtocol::IcmpV4,
+            WfpLayer::AleAuthConnectV6 => WfpProtocol::IcmpV6,
+        }),
+        TransportProtocol::Any => None,
     }
 }
 
@@ -270,7 +278,7 @@ fn push_bounded(report: &mut WfpCompileReport, spec: WfpFilterSpec) {
 
 fn compile_single_rule(
     rule: &RoutingRule,
-    protocol: Option<WfpProtocol>,
+    protocol: TransportProtocol,
     report: &mut WfpCompileReport,
 ) {
     // Pure domain rules cannot be enforced accurately in WFP ALE without DNS mapping.
@@ -333,6 +341,7 @@ fn compile_single_rule(
                 None => &[WfpLayer::AleAuthConnectV4, WfpLayer::AleAuthConnectV6],
             };
             for &layer in layers {
+                let layer_protocol = rule_protocol_for_layer(protocol, layer);
                 for &port in &ports {
                     push_bounded(
                         report,
@@ -344,7 +353,7 @@ fn compile_single_rule(
                             app_path: app.clone(),
                             remote_cidr: *cidr,
                             remote_port: port,
-                            protocol,
+                            protocol: layer_protocol,
                         },
                     );
                     if report.truncated {
@@ -451,5 +460,32 @@ mod tests {
         );
         assert_eq!(parse_port_spec("0"), None);
         assert_eq!(parse_port_spec("2000-1000"), None);
+    }
+
+    #[test]
+    fn icmp_block_rule_emits_icmp_protocol_and_never_wildcard() {
+        let rules = vec![RoutingRule {
+            id: "r-icmp".into(),
+            name: "Block ICMP".into(),
+            enabled: true,
+            protocol: TransportProtocol::Icmp,
+            action: RuleAction::Block,
+            ..Default::default()
+        }];
+        let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
+        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), None);
+        let icmp_specs: Vec<_> = report
+            .specs
+            .iter()
+            .filter(|s| s.name.contains("Block ICMP"))
+            .collect();
+        assert_eq!(icmp_specs.len(), 2);
+        assert!(icmp_specs.iter().any(|s| {
+            s.layer == WfpLayer::AleAuthConnectV4 && s.protocol == Some(WfpProtocol::IcmpV4)
+        }));
+        assert!(icmp_specs.iter().any(|s| {
+            s.layer == WfpLayer::AleAuthConnectV6 && s.protocol == Some(WfpProtocol::IcmpV6)
+        }));
+        assert!(icmp_specs.iter().all(|s| s.protocol.is_some()));
     }
 }

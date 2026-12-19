@@ -280,7 +280,11 @@ impl MockRunner {
                 .unwrap_or_else(|| "__proxyfilter_absent__".to_owned());
             return Ok(CommandOutput::ok(format!("{value}\n")));
         }
-        if args.iter().any(|arg| arg == "--delete") {
+        let sep = args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len());
+        if args[..sep].iter().any(|arg| arg == "--delete") {
             values.insert(key, None);
         } else if let Some(value) = args.last() {
             values.insert(key, Some(value.clone()));
@@ -470,6 +474,7 @@ fn kde_applies_every_key_and_reads_back_ipv6() {
             "Proxy Settings",
             "--key",
             "httpProxy",
+            "--",
             "http://[::1] 17890"
         ]
     ));
@@ -495,6 +500,7 @@ fn kde_restore_deletes_absent_keys_and_propagates_failure() {
             "Proxy Settings",
             "--key",
             "ProxyType",
+            "--",
             "0",
         ],
     );

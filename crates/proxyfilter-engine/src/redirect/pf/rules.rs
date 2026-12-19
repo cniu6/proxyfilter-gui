@@ -24,9 +24,9 @@ pub(crate) struct Ports {
     pub tcp6: Option<u16>,
 }
 
-/// Destinations never redirected: this host, link-local and multicast.
-const SKIP4: &str = "0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
-const SKIP6: &str = "::, ::1, fe80::/10, ff00::/8";
+/// Destinations never redirected: every local host IP (`self`), link-local and multicast.
+const SKIP4: &str = "self, 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
+const SKIP6: &str = "self, ::, ::1, fe80::/10, ff00::/8";
 
 /// The anchor's whole ruleset, loaded atomically with `pfctl -a … -f -`.
 pub(crate) fn script(ports: Ports) -> String {
@@ -107,6 +107,8 @@ mod tests {
             tcp4: 4001,
             tcp6: Some(4002),
         });
+        assert!(text.contains("table <pf_skip4> const { self, 0.0.0.0/8,"));
+        assert!(text.contains("table <pf_skip6> const { self, ::, ::1,"));
         assert!(text.contains(
             "rdr pass on lo0 inet proto tcp from any to ! <pf_skip4> -> 127.0.0.1 port 4001"
         ));

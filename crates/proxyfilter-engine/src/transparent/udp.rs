@@ -6,8 +6,7 @@ use crate::tun::stack::udp_policy_rejects;
 use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
 use proxyfilter_core::{
-    MemLogCategory, MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
-    TransportProtocol,
+    MemLogCategory, MemLogLevel, ProxyProtocol, RuleAction, RuleSource, TransportProtocol,
 };
 use std::collections::HashMap;
 use std::io;
@@ -93,9 +92,6 @@ impl UdpHub {
             }
         }
         let dns = ctx.dns_cfg.load_full();
-        if flow.dst.port() == 443 && dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp {
-            return;
-        }
         let Some(decision) = self.relay.decide(ctx, &flow, TransportProtocol::Udp) else {
             return;
         };

@@ -90,6 +90,7 @@ mod running {
                     Some(Intercepted {
                         src: peer,
                         dst: context.dst,
+                        domain: None,
                         owner: crate::process::process_by_pid(context.pid, ""),
                         local: None,
                     })

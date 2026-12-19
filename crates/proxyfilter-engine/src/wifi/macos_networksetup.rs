@@ -223,7 +223,10 @@ mod tests {
     #[test]
     fn rssi_and_permission_mapping_are_conservative() {
         assert_eq!(rssi_quality(-50), SignalQuality::new(83));
+        assert_eq!(rssi_quality(-30), SignalQuality::new(100));
+        assert_eq!(rssi_quality(-1), SignalQuality::new(100));
         assert_eq!(rssi_quality(0), SignalQuality::new(0));
+        assert_eq!(rssi_quality(-101), SignalQuality::new(0));
         assert!(location_authorized(3));
         assert!(location_authorized(4));
         assert!(!location_authorized(0));

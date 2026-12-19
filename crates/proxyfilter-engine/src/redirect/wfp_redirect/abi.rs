@@ -53,7 +53,7 @@ impl Context {
         let port = u16_at(12);
         (port != 0).then_some(Self {
             pid: u32_at(8),
-            dst: SocketAddr::new(ip, port),
+            dst: SocketAddr::new(ip.to_canonical(), port),
         })
     }
 }
@@ -94,6 +94,14 @@ mod tests {
         assert_eq!(
             Context::parse(&v6).unwrap().dst,
             "[2001:db8::1]:443".parse().unwrap()
+        );
+        let mut mapped = raw;
+        mapped[6..8].copy_from_slice(&6u16.to_le_bytes());
+        mapped[16..32]
+            .copy_from_slice(&"::ffff:93.184.216.34".parse::<Ipv6Addr>().unwrap().octets());
+        assert_eq!(
+            Context::parse(&mapped).unwrap().dst,
+            "93.184.216.34:443".parse().unwrap()
         );
         let mut bad = raw;
         bad[0] = 0;

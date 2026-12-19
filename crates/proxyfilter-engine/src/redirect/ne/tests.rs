@@ -165,3 +165,146 @@ async fn udp_bridge_adopts_new_policy_for_an_existing_association() {
     .unwrap();
     assert!(matches!(sink.try_recv(&mut buf),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
 }
+
+#[tokio::test]
+async fn blocked_domain_matches_domain_rule_without_local_dns_lookup() {
+    use proxyfilter_core::{
+        AdvancedProtectionConfig, DnsAndLeakConfig, NicMissingPolicy, RoutingRule, RuleEngine,
+        TelemetryStore, TransportProtocol,
+    };
+    let rule = RoutingRule {
+        id: "block-dom".into(),
+        name: "block secret domain".into(),
+        enabled: true,
+        priority: 1,
+        processes: vec![],
+        domains: vec!["*.blocked.invalid".into()],
+        cidrs: vec![],
+        ports: vec![],
+        protocol: TransportProtocol::Any,
+        action: RuleAction::Block,
+        via_nic: None,
+        nic_missing_policy: NicMissingPolicy::Block,
+        udp_action: None,
+        match_any_host: false,
+        hit_count: 0,
+    };
+    let engine_ctx = Arc::new(EngineContext {
+        rules: Arc::new(RuleEngine::new(vec![rule], vec![], RuleAction::Direct)),
+        telemetry: Arc::new(TelemetryStore::new()),
+        loop_guard: Arc::new(crate::LoopGuard::new()),
+        dns_cfg: Arc::new(ArcSwap::from_pointee(DnsAndLeakConfig::default())),
+        protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig::default())),
+        mixed_listen_addr: "127.0.0.1:0".into(),
+        tun_name: String::new(),
+        tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
+    });
+    let (bridge, _stop) = bridge_for(engine_ctx.clone()).await;
+    // `.invalid` is guaranteed NXDOMAIN (RFC 2606): resolving before `decide`
+    // would drop the flow with 0 blocked_connections instead of matching `domains`.
+    let flow = open_flow(
+        bridge,
+        TOKEN,
+        KIND_TCP,
+        Endpoint::Host("api.blocked.invalid".into(), 443),
+    )
+    .await;
+    assert!(closed_without_data(flow).await);
+    let snap = engine_ctx.telemetry.snapshot(10);
+    assert_eq!(snap.blocked_connections, 1);
+    assert_eq!(snap.recent_connections[0].dst_host, "api.blocked.invalid");
+}
+
+#[tokio::test]
+async fn proxied_domain_forwards_unresolvable_hostname_to_socks5_upstream() {
+    use proxyfilter_core::{
+        AdvancedProtectionConfig, DnsAndLeakConfig, NicMissingPolicy, ProxyNode, ProxyProtocol,
+        RoutingRule, RuleEngine, TelemetryStore, TransportProtocol,
+    };
+    let socks_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socks_addr = socks_listener.local_addr().unwrap();
+    let (seen_tx, seen_rx) = tokio::sync::oneshot::channel::<(String, u16)>();
+    tokio::spawn(async move {
+        let (mut s, _) = socks_listener.accept().await.unwrap();
+        let mut greet = [0u8; 3];
+        s.read_exact(&mut greet).await.unwrap();
+        s.write_all(&[0x05, 0x00]).await.unwrap();
+        let mut head = [0u8; 4];
+        s.read_exact(&mut head).await.unwrap();
+        assert_eq!(
+            head,
+            [0x05, 0x01, 0x00, 0x03],
+            "expected SOCKS5 domain ATYP"
+        );
+        let len = s.read_u8().await.unwrap() as usize;
+        let mut host = vec![0u8; len];
+        s.read_exact(&mut host).await.unwrap();
+        let port = s.read_u16().await.unwrap();
+        let _ = seen_tx.send((String::from_utf8(host).unwrap(), port));
+        s.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0])
+            .await
+            .unwrap();
+        let mut payload = [0u8; 4];
+        s.read_exact(&mut payload).await.unwrap();
+        s.write_all(&payload).await.unwrap();
+    });
+
+    let node = ProxyNode {
+        id: "s5".into(),
+        name: "s5".into(),
+        host: socks_addr.ip().to_string(),
+        port: socks_addr.port(),
+        protocol: ProxyProtocol::Socks5,
+        supports_udp: false,
+        username: None,
+        password: None,
+        bind_nic_id: None,
+        latency_ms: None,
+        healthy: true,
+    };
+    let rule = RoutingRule {
+        id: "proxy-dom".into(),
+        name: "proxy remote domain".into(),
+        enabled: true,
+        priority: 1,
+        processes: vec![],
+        domains: vec!["remote-only.invalid".into()],
+        cidrs: vec![],
+        ports: vec![],
+        protocol: TransportProtocol::Tcp,
+        action: RuleAction::Proxy("s5".into()),
+        via_nic: None,
+        nic_missing_policy: NicMissingPolicy::Block,
+        udp_action: None,
+        match_any_host: false,
+        hit_count: 0,
+    };
+    let engine_ctx = Arc::new(EngineContext {
+        rules: Arc::new(RuleEngine::new(vec![rule], vec![node], RuleAction::Block)),
+        telemetry: Arc::new(TelemetryStore::new()),
+        loop_guard: Arc::new(crate::LoopGuard::new()),
+        dns_cfg: Arc::new(ArcSwap::from_pointee(DnsAndLeakConfig::default())),
+        protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig::default())),
+        mixed_listen_addr: "127.0.0.1:0".into(),
+        tun_name: String::new(),
+        tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
+    });
+    let (bridge, _stop) = bridge_for(engine_ctx).await;
+    let mut flow = open_flow(
+        bridge,
+        TOKEN,
+        KIND_TCP,
+        Endpoint::Host("remote-only.invalid".into(), 8443),
+    )
+    .await;
+    flow.write_all(b"ping").await.unwrap();
+    let mut reply = [0u8; 4];
+    flow.read_exact(&mut reply).await.unwrap();
+    assert_eq!(&reply, b"ping");
+    let seen = seen_rx.await.unwrap();
+    assert_eq!(seen, ("remote-only.invalid".to_owned(), 8443));
+}

@@ -25,10 +25,9 @@ for ns in "$app" "$srv"; do ip -n "$ns" link set lo up; done
 ip -n "$app" addr add 203.0.113.1/24 dev veth-a
 ip -n "$srv" addr add 203.0.113.5/24 dev veth-s
 v6=0
-if [[ -d /proc/sys/net/ipv6 ]]; then
+if ip -n "$app" -6 addr add fd99::1/64 dev veth-a nodad 2>/dev/null \
+   && ip -n "$srv" -6 addr add fd99::5/64 dev veth-s nodad 2>/dev/null; then
   v6=1
-  ip -n "$app" -6 addr add fd99::1/64 dev veth-a nodad
-  ip -n "$srv" -6 addr add fd99::5/64 dev veth-s nodad
 fi
 ip -n "$app" link set veth-a up
 ip -n "$srv" link set veth-s up
@@ -40,4 +39,6 @@ echo_pid=$!
 sleep 0.5
 
 # nsenter keeps the host's /sys (and its cgroup v2 mount); `ip netns exec` would not.
-PROXYFILTER_NETNS=1 PROXYFILTER_NETNS_V6=$v6 nsenter --net="/run/netns/$app" "$bin" --ignored --nocapture --test-threads=1 $filter
+extra=()
+[[ -n $filter ]] && extra+=("$filter")
+PROXYFILTER_NETNS=1 PROXYFILTER_NETNS_V6=$v6 nsenter --net="/run/netns/$app" "$bin" --ignored --nocapture --test-threads=1 "${extra[@]}"
