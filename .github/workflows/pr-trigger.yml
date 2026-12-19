@@ -1,0 +1,35 @@
+name: PR Trigger
+run-name: PR Trigger ${{ github.event.pull_request.number }} (${{ github.event.action }})
+
+# 只有带 run-ci 标签的 PR 才跑检查：加上标签时跑一次，之后每次推送、重新打开
+# 或转为就绪时再跑。没有标签时这里的任务直接跳过，不占用机器，也不产生必需
+# 检查，所以这样的 PR 不能合并。检查本身在 pr-check.yml，由这里替 PR 分支手动
+# 触发，结果挂在分支最新提交上，PR 页面照常显示。
+'on':
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: pr-trigger-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dispatch:
+    name: Start PR Check
+    # Only branches of this repository: a fork's token cannot start workflows.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'run-ci')
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: gh workflow run pr-check.yml --repo "${{ github.repository }}" --ref "$BRANCH"

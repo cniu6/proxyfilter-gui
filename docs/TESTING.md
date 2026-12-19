@@ -292,7 +292,12 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | 分支必须最新（`strict_required_status_checks_policy`） | PR 分支必须先与最新 `main` 同步（无冲突、基于最新提交检查通过）才能合并，避免合并后才发现冲突 |
 | 绕过（`bypass_actors`） | 仓库管理员（RepositoryRole 5，`bypass_mode: always`）可绕过全部规则，用于紧急直推或自行合并 |
 
-检查由 [PR 检查工作流](../.github/workflows/pr-check.yml)提供，在 PR 向 `main` 打开、同步提交、重新打开或从草稿转为就绪时自动触发，只读（`contents: read`），不构建 release、不上传制品、不发布。同一 PR 的新推送会取消旧运行（`concurrency`）。
+检查由 [PR 检查工作流](../.github/workflows/pr-check.yml)提供，只读（`contents: read`），不构建 release、不上传制品、不发布。为了不在每次推送时都跑，它只在两种情况下运行：
+
+- **PR 带 `run-ci` 标签。** 加上标签时 [PR 触发工作流](../.github/workflows/pr-trigger.yml)替该 PR 的分支启动一次检查，之后每次推送、重新打开或转为就绪时再启动。摘掉标签就不再跑。没有标签的 PR 不跑任何检查，也就缺少必需检查，不能合并：合并前加上标签、等检查通过即可。草稿 PR 和来自 fork 的 PR 不会自动启动。
+- **手动触发。** Actions 页选 PR Check，点 Run workflow 并选分支。结果挂在该分支最新提交上，对应 PR 页面照常显示。
+
+同一分支的新一轮检查会取消还在跑的旧一轮（`concurrency`）。只改文档（`docs/`、`.md`）、`LICENSE` 或图片的分支，各项检查跳过编译、几秒内通过；判断依据是与 `main` 的差异文件，读不到时按有代码处理照常编译。
 
 | 检查名 | 运行环境 | 内容 |
 | --- | --- | --- |
@@ -306,6 +311,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 维护提示：
 
 - 修改 `pr-check.yml` 的任务名或矩阵时，必须同步更新规则集里的必需状态检查 `context`，否则 PR 会因找不到检查而无法合并。
+- 必需检查的任务不能整体跳过：GitHub 把因 `if` 跳过的任务记为通过，会让没跑检查的 PR 也能合并。所以这些任务总会启动（`if: always()`），只跳过其中的步骤。
 - 当前 `main` 上若存在 `require_extra_approval_for_unattributed_changes: true`（GitHub 默认），Copilot 无人工协作者开的 PR 会额外要求一个批准。
 - 仓库管理员自己开的 PR（例如 PR #2、PR #3）可被管理员自行合并（绕过），但 CI 检查失败或分支落后的状态仍会显示在 PR 页面上作为合并前参考。
 - 修改规则集用 `gh api repos/cniu6/proxyfilter-gui/rulesets/29672156` 或仓库 **Settings → Rules → Rulesets** 页面。

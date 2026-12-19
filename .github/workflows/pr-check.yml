@@ -1,18 +1,21 @@
 name: PR Check
-run-name: PR Check ${{ github.event.pull_request.number }} (${{ github.event.pull_request.head.ref }})
+run-name: PR Check (${{ github.ref_name }})
 
-# 仅在 PR 向 main 提出或更新时触发只读检查，不打包也不发布制品。
-# 规则集 branch-protection.json 要求这些检查通过后才能合并到 main。
+# 合并前的只读检查，不打包也不发布制品。规则集 Protect main 要求下面四项
+# 必需检查（PR Headless 三项与 PR Windows desktop）通过后才能合并到 main。
+#
+# 为了不在每次推送时都跑：这个工作流只由手动触发（Actions 页 Run workflow，
+# 可选任意分支）启动。给 PR 加上 run-ci 标签后，pr-trigger.yml 会替这个 PR
+# 的分支触发一次，之后每次推送也会自动再触发；没有标签的 PR 一律不跑，
+# 必需检查缺失，也就不能合并。只改文档、图片的分支各任务会秒过，不编译。
 'on':
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-check-${{ github.event.pull_request.number }}
+  group: pr-check-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -21,47 +24,90 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
 
 jobs:
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Files that differ from main. Anything but docs and pictures counts
+          # as code; an empty or unreadable list also counts, so checks run.
+          files=$(gh api "repos/${{ github.repository }}/compare/main...${{ github.sha }}" \
+            --jq '.files[].filename' || true)
+          code=true
+          if [ -n "$files" ] && ! grep -qvE '^(docs/|.*\.md$|LICENSE$|.*\.(png|jpe?g|gif|svg|webp)$)' <<<"$files"; then
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "code changed: $code"
+
   portable:
     name: PR Headless (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    needs: changes
+    # Runs even if the file check failed: a skipped required job would count as passed.
+    if: always()
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v6
+      - if: needs.changes.outputs.code != 'false'
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --no-self-update
-      - run: cargo +stable test --locked --workspace --no-default-features
-      - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
-      - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
+      - if: needs.changes.outputs.code != 'false'
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - if: needs.changes.outputs.code != 'false'
+        run: cargo +stable test --locked --workspace --no-default-features
+      - if: needs.changes.outputs.code != 'false'
+        run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
+      - if: needs.changes.outputs.code != 'false'
+        run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
 
   desktop:
     name: PR Windows desktop
     runs-on: windows-latest
+    needs: changes
+    # Runs even if the file check failed: a skipped required job would count as passed.
+    if: always()
     steps:
-      - uses: actions/checkout@v6
+      - if: needs.changes.outputs.code != 'false'
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
-      - run: cargo +stable fmt --all -- --check
-      - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo +stable test --locked --workspace
-      - run: python -I scripts/check-build-metadata.py
+      - if: needs.changes.outputs.code != 'false'
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - if: needs.changes.outputs.code != 'false'
+        run: cargo +stable fmt --all -- --check
+      - if: needs.changes.outputs.code != 'false'
+        run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - if: needs.changes.outputs.code != 'false'
+        run: cargo +stable test --locked --workspace
+      - if: needs.changes.outputs.code != 'false'
+        run: python -I scripts/check-build-metadata.py
 
   unix-desktop:
     name: PR desktop (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    needs: changes
+    # Runs even if the file check failed: a skipped required job would count as passed.
+    if: always()
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, macos-15]
     steps:
-      - uses: actions/checkout@v6
+      - if: needs.changes.outputs.code != 'false'
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: ./.github/actions/check-unix-desktop
+      - if: needs.changes.outputs.code != 'false'
+        uses: ./.github/actions/check-unix-desktop
         env:
           PF_MAX_GLIBC: ${{ runner.os == 'Linux' && '2.35' || '' }}
