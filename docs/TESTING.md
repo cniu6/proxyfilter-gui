@@ -288,24 +288,31 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | --- | --- |
 | 禁止删除、禁止强推（`deletion`、`non_fast_forward`） | `main` 不能被删除，历史不能被强制改写 |
 | 必须经 PR（`pull_request`） | 所有人（含管理员以外协作者）只能通过 PR 修改 `main`；合并前需 1 个批准，合并方式允许 merge、squash、rebase |
-| 必需状态检查（`required_status_checks`） | 以下 4 项检查必须全部通过：`PR Headless (ubuntu-latest)`、`PR Headless (macos-latest)`、`PR Headless (windows-latest)`、`PR Windows desktop` |
+| 必需状态检查（`required_status_checks`） | 仅要求 `PR Quick (ubuntu-latest)` 通过（需与远端规则集同步；迁移前规则集仍指向旧的 4 项检查名，见下） |
 | 分支必须最新（`strict_required_status_checks_policy`） | PR 分支必须先与最新 `main` 同步（无冲突、基于最新提交检查通过）才能合并，避免合并后才发现冲突 |
 | 绕过（`bypass_actors`） | 仓库管理员（RepositoryRole 5，`bypass_mode: always`）可绕过全部规则，用于紧急直推或自行合并 |
 
-检查由 [PR 检查工作流](../.github/workflows/pr-check.yml)提供，在 PR 向 `main` 打开、同步提交、重新打开或从草稿转为就绪时自动触发，只读（`contents: read`），不构建 release、不上传制品、不发布。同一 PR 的新推送会取消旧运行（`concurrency`）。
+PR 检查分为轻、重两个只读工作流（均 `contents: read`，不构建 release、不上传制品、不发布；同一 PR 的新推送会取消旧运行）：
+
+1. **[PR Check](../.github/workflows/pr-check.yml)**：在 PR 向 `main` 打开、同步提交、重新打开或从草稿转为就绪时自动触发（也支持手动 `workflow_dispatch`），只使用 1 台 `ubuntu-latest`：
 
 | 检查名 | 运行环境 | 内容 |
 | --- | --- | --- |
-| `PR Headless (ubuntu-latest)` | Ubuntu | `cargo test --locked --workspace --no-default-features`，引擎特性检查 |
-| `PR Headless (macos-latest)` | macOS | 同上 |
-| `PR Headless (windows-latest)` | Windows | 同上 |
-| `PR Windows desktop` | Windows | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` |
+| `PR Quick (ubuntu-latest)` | Ubuntu | 先对比变更文件：仅改动 `docs/`、`*.md`、`LICENSE` 或图片时几秒内直接通过（避免必需检查因未触发而挂起）；否则运行 `cargo fmt --all -- --check`、`cargo test --locked --workspace --no-default-features`、引擎特性检查和 `python3 -I scripts/check-build-metadata.py` |
 
-此外，`PR desktop (ubuntu-22.04)` 和 `PR desktop (macos-15)` 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)检查 Unix 原生桌面构建、版本与双栈回环。两项属于工作流新增检查，仓库现有四项必需检查名称与远端保护规则保持不变。
+2. **[PR Full Check](../.github/workflows/pr-full.yml)**：平时不对普通 PR 启动（job 级跳过，不占机器），仅在给非草稿 PR 加上 `run-ci` 标签（及后续推送/重开/转为就绪，忽略其他无关标签）、每晚定时（UTC `19:23`）或手动 `workflow_dispatch` 时运行：
+
+| 检查名 | 运行环境 | 内容 |
+| --- | --- | --- |
+| `Full Headless (ubuntu-latest)` | Ubuntu | 仅定时或手动触发时运行（PR 阶段已由 `PR Quick` 覆盖） |
+| `Full Headless (macos-latest)` / `(windows-latest)` | macOS / Windows | `cargo test --locked --workspace --no-default-features` 与引擎特性检查 |
+| `Full Windows desktop` | Windows | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` 与版本元数据核对 |
+| `Full desktop (ubuntu-22.04)` / `(macos-15)` | Ubuntu / macOS | 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)检查 Unix 原生桌面构建、版本与双栈回环 |
 
 维护提示：
 
-- 修改 `pr-check.yml` 的任务名或矩阵时，必须同步更新规则集里的必需状态检查 `context`，否则 PR 会因找不到检查而无法合并。
+- 修改 `pr-check.yml` 的任务名时，必须同步更新规则集里的必需状态检查 `context`，否则 PR 会因找不到检查而无法合并。
+- 从旧 4 项必需检查（`PR Headless (ubuntu-latest)`、`PR Headless (macos-latest)`、`PR Headless (windows-latest)`、`PR Windows desktop`）切换时，应先合并本改动到 `main`，再立即把远端规则集 `29672156` 的 `required_status_checks` 更新为 `["PR Quick (ubuntu-latest)"]`；不要提前修改远端规则集，否则旧分支会卡在等待新检查名。
 - 当前 `main` 上若存在 `require_extra_approval_for_unattributed_changes: true`（GitHub 默认），Copilot 无人工协作者开的 PR 会额外要求一个批准。
 - 仓库管理员自己开的 PR（例如 PR #2、PR #3）可被管理员自行合并（绕过），但 CI 检查失败或分支落后的状态仍会显示在 PR 页面上作为合并前参考。
 - 修改规则集用 `gh api repos/cniu6/proxyfilter-gui/rulesets/29672156` 或仓库 **Settings → Rules → Rulesets** 页面。
@@ -349,6 +356,16 @@ cargo run --locked --release -p proxyfilter-core --example rule_bench -- --check
 ```
 
 [预览](../crates/proxyfilter-core/examples/rule_preview.rs)使用传入的进程名或路径。`-` 表示未知。协议可选 `tcp`、`udp`、`quic`。预览不查询 DNS，也不证明出口可用。[基准](../crates/proxyfilter-core/examples/rule_bench.rs)对 100、1,000、10,000 条规则分别测量。每组预热后各执行 100 次单动作修改和端口修改重建，再执行 2,000 次查询（80% 命中）。记录每组 p50、p95、p99、最大值和环境。单写后单读，不计输入复制、配置解析、磁盘、UI 或网络时间。测试结果不代表端到端延迟保证。
+
+2026-12-19 加入按目的地的[规则索引](../crates/proxyfilter-core/src/rules/host_index.rs)后复测（Ubuntu 24.04.5，内核 6.18.44，4 核，rustc 1.97.0，`--release`）。基准里七成规则只按程序匹配，这部分仍要逐条检查，所以查询的提升主要来自域名和网段规则：
+
+| 规则数 | 查询 p50 / p99，`main` 的 `5804241` | 加索引后 |
+| --- | --- | --- |
+| 100 | 0.41 / 0.70 µs | 0.45 / 0.71 µs |
+| 1,000 | 2.05 / 3.98 µs | 1.15 / 2.97 µs |
+| 10,000 | 26.6 / 73.5 µs | 8.6 / 29.1 µs |
+
+另用只含域名和网段的规则集（一万到一百万条）测单次查询：加索引前一万条约 0.27 毫秒、十万条约 3 毫秒，加索引后各档都在 0.25 到 0.6 微秒。一百万条域名规则的进程内存约 213 MB，加索引前约 94 MB。[随机对比测试](../crates/proxyfilter-core/src/rules/index.rs)固定了索引与逐条扫描选出同一条规则。
 
 ## 隔离运行
 
