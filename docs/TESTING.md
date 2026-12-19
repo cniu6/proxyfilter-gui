@@ -270,14 +270,15 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 ## 手动运行 GitHub Actions
 
-[工作流定义](../.github/workflows/ci.yml)只监听 `workflow_dispatch`。推送、PR、打标签均不会触发这个工作流。工作流位于默认分支且操作者有运行权限时，打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后必须从下面两种 `mode` 中选择一种。
+[工作流定义](../.github/workflows/ci.yml)监听 `workflow_dispatch` 和 `v*` 版本标签的推送。推送分支和 PR 不会触发它。手动运行时打开 **Actions → ProxyFilterGUI → Run workflow**，选好分支后从下面两种 `mode` 中选择一种。
 
-| 模式 | 检查 | 下载内容 |
+| 触发 | 检查 | 结果 |
 | --- | --- | --- |
-| `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证 | 不打包，无制品 |
-| `build` | 先执行相同检查。全部通过才构建 Windows x64 Release | 在本次运行的 **Artifacts** 下载 `proxyfilter-windows-x64-release`，含内嵌驱动的便携 EXE、便携 ZIP、安装向导、Agent 指南和许可。ZIP 解压后指南与 `proxyfilter.exe` 同目录，发布命名见[更新说明](UPDATES_AND_ACCESSIBILITY.md) |
+| 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证 | 不打包，无制品 |
+| 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里有六个目标各自的制品和 `proxyfilter-sha256sums`，共 24 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
+| 推送 `v*` 标签 | 与 `build` 相同 | 另外由 `draft-release` 任务把全部文件上传到同名草稿 Release。标签必须等于 `v` 加 `Cargo.toml` 的产品版本，否则失败 |
 
-仓库内容权限只读，不创建 GitHub Release。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
+只有 `draft-release` 任务有 `contents: write`，它只创建草稿，不发布、不设为最新版。维护者在 GitHub 上核对草稿后手动发布，应用内更新才能看到。同一分支和模式重复分派可能取消前次运行。改工作流时用 `actionlint` 验证，并检查事件、选项、任务依赖和上传路径。静态检查不代表远程运行已成功。
 
 ## 分支保护与 PR 检查
 

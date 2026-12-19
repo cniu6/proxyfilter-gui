@@ -12,6 +12,7 @@
 | 公网归属、节点服务器地址、双栈出口与缓存 | [IP 信息](IP_INFO.md) |
 | 批量刷新、分组、排序、删除及复制 | [节点操作](NODE_BATCH.md) · [规则与连接](TABLE_BATCH.md) |
 | 系统级 IPv6 分流与路由撤销 | [IPv6 TUN](IPV6_TUN.md) |
+| 每个系统下载哪个文件、怎么安装、macOS 未签名时怎么打开 | [下载与安装](INSTALL.md) |
 | Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
 | 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |

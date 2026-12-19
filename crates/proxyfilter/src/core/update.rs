@@ -25,6 +25,9 @@ struct Target {
     kind: Kind,
     /// Linux only: the installed copy came from the RPM, not the Debian package.
     rpm: bool,
+    /// Linux only: this portable copy runs from an AppImage, so an update
+    /// replaces that file, not the read-only binary mounted inside it.
+    appimage: bool,
 }
 
 /// The only information the UI or the journal sees when a worker fails.

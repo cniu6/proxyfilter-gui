@@ -37,8 +37,8 @@ cp target/release/proxyfilter bin/linux-x64/
 
 | `--target` | triple | 安装版 | 便携版 |
 | --- | --- | --- | --- |
-| `linux-x64` | `x86_64-unknown-linux-gnu` | `.deb`（amd64）、`.rpm`（x86_64） | `.tar.gz` |
-| `linux-arm64` | `aarch64-unknown-linux-gnu` | `.deb`（arm64）、`.rpm`（aarch64） | `.tar.gz` |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | `.deb`（amd64）、`.rpm`（x86_64） | `.tar.gz`、`.AppImage` |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | `.deb`（arm64）、`.rpm`（aarch64） | `.tar.gz`、`.AppImage` |
 | `macos-x64` | `x86_64-apple-darwin` | `.pkg`、`.dmg` | `.zip`（内含 `ProxyFilterGUI.app`） |
 | `macos-arm64` | `aarch64-apple-darwin` | `.pkg`、`.dmg` | `.zip`（内含 `ProxyFilterGUI.app`） |
 
@@ -49,6 +49,12 @@ installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist --build-o
 # Linux 本机生成 .deb 和 .rpm（需 dpkg-deb、binutils 的 readelf 和 rpmbuild，
 # Debian/Ubuntu 上 rpmbuild 来自 rpm 包）
 installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist
+
+# 另加 AppImage：先下载并校验固定版本的 appimagetool 与运行时
+# （appimagetool 1.9.1、type2-runtime 20251108），再把两个路径交给打包脚本
+eval "$(installer/unix/fetch-appimage-tools.sh --arch x64 --dir tools)"
+installer/build-unix.sh --target linux-x64 --binary-dir bin --out dist \
+  --appimage-tool "$PF_APPIMAGETOOL" --appimage-runtime "$PF_APPIMAGE_RUNTIME"
 
 # macOS 本机生成 .pkg、.dmg 和便携 .zip（需 Xcode 命令行工具的 pkgbuild、hdiutil）：
 installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
@@ -64,6 +70,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 - macOS 便携版 `ProxyFilterGUI-<version>-macos-<x64|arm64>-portable.zip`：内含完整的 `ProxyFilterGUI.app`，解压后放在任意位置双击即可运行。
 - `ProxyFilterGUI-<version>-<linux|macos>-<x64|arm64>-portable`：**无扩展名原始更新资产**，即二进制字节，供便携版应用内更新替换。
 - Linux 安装版 `ProxyFilterGUI-<version>-linux-<x64|arm64>.deb` 和 `.rpm`，两者装同样的文件。
+- Linux 单文件便携版 `ProxyFilterGUI-<version>-linux-<x64|arm64>.AppImage`（给了 `--appimage-tool` 和 `--appimage-runtime` 时生成）：内含程序、指南、许可、桌面入口和图标，和 `.tar.gz` 一样使用系统动态库，不打包其他库。appimagetool 以 extract-and-run 方式运行，构建机不需要 FUSE。从 AppImage 运行时，应用内更新下载新的 `.AppImage` 替换原文件，而不是替换镜像里只读的程序。
 - macOS 安装版 `ProxyFilterGUI-<version>-macos-<x64|arm64>.pkg`，以及把同一个 `.app` 拖进“应用程序”的 `.dmg`。
 
 **便携版不在程序旁边写配置。** 安装版和便携版都把配置、日志和档案写到当前用户的系统数据目录：Linux 为 `$XDG_DATA_HOME/proxyfiltergui`（默认 `~/.local/share/proxyfiltergui`），macOS 为 `~/Library/Application Support/ProxyFilterGUI`。旧版本留在 `~/ProxyFilterGUI` 的数据会在首次启动时整目录移过去；新目录已存在或旧目录正被另一个实例使用时保持不动。需要把数据放在 U 盘等位置时，用 `--data-dir <目录>` 显式指定。
@@ -87,15 +94,17 @@ Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要�
 
 ## 六个目标一起打包
 
-[GitHub Actions 工作流](../.github/workflows/ci.yml)只能手动触发。选 `build` 时，在测试全部通过后同时打包六个目标，各自产出安装版和便携版，最后汇总 `SHA256SUMS.txt`：
+[GitHub Actions 工作流](../.github/workflows/ci.yml)手动选 `build` 时，在测试全部通过后同时打包六个目标，各自产出安装版和便携版，最后汇总 `SHA256SUMS.txt`：
 
 | 目标 | 运行环境 | 安装版 | 便携版 |
 | --- | --- | --- | --- |
 | Windows x64 | `windows-latest` | `-windows-x64-setup.exe` | `-windows-x64-portable.zip`、`.exe` |
 | Windows ARM64 | `windows-11-arm` | `-windows-arm64-setup.exe` | `-windows-arm64-portable.zip`、`.exe` |
-| Linux x64 | `ubuntu-22.04` | `.deb`、`.rpm` | `.tar.gz`、原始文件 |
-| Linux ARM64 | `ubuntu-22.04-arm` | `.deb`、`.rpm` | `.tar.gz`、原始文件 |
+| Linux x64 | `ubuntu-22.04` | `.deb`、`.rpm` | `.AppImage`、`.tar.gz`、原始文件 |
+| Linux ARM64 | `ubuntu-22.04-arm` | `.deb`、`.rpm` | `.AppImage`、`.tar.gz`、原始文件 |
 | macOS Intel | `macos-15-intel` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 | macOS Apple Silicon | `macos-15` | `.pkg`、`.dmg` | `.zip`、原始文件 |
 
-工作流不签名、不公证、不创建 Release，产物只作为工作流附件保留。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。
+Linux 两个目标另有 `.AppImage`，所以六个目标共 24 个文件。汇总步骤会核对文件清单，多一个或少一个都失败。
+
+推送 `v*` 版本标签（例如 `v0.01`，必须等于 `Cargo.toml` 的产品版本）也会触发同样的检查和打包，之后 `draft-release` 任务把 24 个文件、`SHA256SUMS.txt` 和 `agent-readme.md` 上传到同名的**草稿** Release。草稿不公开，应用内更新也看不到，维护者核对后在 GitHub 上手动点发布。写权限只给这一个任务。工作流不签名、不公证。Linux 选 Ubuntu 22.04 构建，使包只要求 glibc 2.35。

@@ -35,6 +35,7 @@ impl Target {
             ("linux", Kind::Installer) if self.rpm => format!("{base}.rpm"),
             ("linux", Kind::Installer) => format!("{base}.deb"),
             ("macos", Kind::Installer) => format!("{base}.pkg"),
+            ("linux", Kind::Portable) if self.appimage => format!("{base}.AppImage"),
             ("linux" | "macos", Kind::Portable) => format!("{base}-portable"),
             _ => return None,
         })

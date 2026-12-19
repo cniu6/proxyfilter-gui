@@ -152,14 +152,16 @@
 
 ### 获取版本与更新
 
+每个系统该下载哪个文件、怎么安装，以及 macOS 未签名应用第一次打开被拦时怎么放行，见[下载与安装](docs/INSTALL.md)。
+
 **设置 → 关于** 首次打开时从 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) 检查正式版。尚未发布时会提示等待。连接失败可填入本次会话的 HTTP(S) 正向代理后重试。发现更新会显示版本和说明，确认下载后可查看进度或取消。安装前再次核对 SHA-256，安装版打开系统向导，便携版保留旧程序并在下次启动生效。参见[更新与无障碍说明](docs/UPDATES_AND_ACCESSIBILITY.md)。
 
 | 平台 | 构建入口 | 分发内容 |
 | --- | --- | --- |
 | Windows x64 / ARM64 便携版 | `powershell -File installer/build.ps1 -Arch <x64\|arm64> -PortableOnly` | 单 EXE 与含指南、许可的 ZIP。x64 默认内嵌经过校验的 Wintun 和 WinDivert，启用相应引擎时才释放所需文件；ARM64 附带 Wintun（WinDivert 没有 ARM64 版本） |
 | Windows x64 / ARM64 安装版 | `powershell -File installer/build.ps1 -Arch <x64\|arm64>`，需 NSIS 3 | 另生成每用户安装向导 `-setup.exe`。普通 `cargo build` 和 `-SkipDrivers` 均不自动下载驱动 |
-| Linux / macOS | [本机打包步骤](docs/UNIX_PACKAGING.md) | x64、arm64 便携包和更新用原始程序，另可生成 Linux `.deb`、`.rpm` 或 macOS `.pkg`、`.dmg`，macOS 便携包是 `.zip` 里的 `.app` |
-| GitHub Actions | [手动工作流](.github/workflows/ci.yml) 的 `build` | 检查通过后同时打包 Windows x64/ARM64、Linux x64/ARM64、macOS Intel/Apple Silicon 六个目标的安装版和便携版，附 `SHA256SUMS.txt`。不签名、不公证，需另行创建正式 Release |
+| Linux / macOS | [本机打包步骤](docs/UNIX_PACKAGING.md) | x64、arm64 便携包和更新用原始程序，另可生成 Linux `.deb`、`.rpm`、`.AppImage` 或 macOS `.pkg`、`.dmg`，macOS 便携包是 `.zip` 里的 `.app` |
+| GitHub Actions | [工作流](.github/workflows/ci.yml) 的 `build` 或推送 `v*` 标签 | 检查通过后同时打包 Windows x64/ARM64、Linux x64/ARM64、macOS Intel/Apple Silicon 六个目标的安装版和便携版，共 24 个文件，附 `SHA256SUMS.txt`。推送版本标签时还会上传到草稿 Release，维护者确认后手动发布。不签名、不公证 |
 
 ### 键盘、读屏与命令行
 

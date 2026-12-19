@@ -127,6 +127,29 @@ done
 [ -z "$(rpm -qp --scripts "$rpmfile" 2>/dev/null)" ] || fail "rpm has install scripts"
 ok "real rpmbuild package layout and metadata"
 
+# The AppImage needs the pinned tools from fetch-appimage-tools.sh. Without
+# PF_APPIMAGETOOL and PF_APPIMAGE_RUNTIME this check only confirms the two
+# inputs are required together.
+if bash "$script" --target linux-x64 --binary-dir "$bin" --out "$tmp/half" \
+    --appimage-tool "$script" >/dev/null 2>&1; then fail "accepted one AppImage input"; fi
+if [ -n "${PF_APPIMAGETOOL:-}" ] && [ -n "${PF_APPIMAGE_RUNTIME:-}" ]; then
+  image_out="$tmp/appimage-out"; mkdir -p -- "$image_out"
+  bash "$script" --target linux-x64 --binary-dir "$bin" --out "$image_out" \
+    --appimage-tool "$PF_APPIMAGETOOL" --appimage-runtime "$PF_APPIMAGE_RUNTIME" >/dev/null
+  image="$image_out/ProxyFilterGUI-$version-linux-x64.AppImage"
+  [ -x "$image" ] || fail "missing executable AppImage"
+  (cd -- "$tmp" && "$image" --appimage-extract >/dev/null) || fail "AppImage does not extract"
+  for f in AppRun proxyfiltergui.desktop proxyfiltergui.png usr/bin/proxyfilter \
+           usr/bin/agent-readme.md usr/bin/LICENSE; do
+    [ -e "$tmp/squashfs-root/$f" ] || fail "AppImage misses $f"
+  done
+  cmp -s "$tmp/squashfs-root/usr/bin/proxyfilter" "$bin/linux-x64/proxyfilter" || fail "AppImage binary differs"
+  grep -qx 'Exec=proxyfilter' "$tmp/squashfs-root/proxyfiltergui.desktop" || fail "AppImage desktop Exec"
+  ok "AppImage layout and inputs"
+else
+  ok "AppImage inputs are required together (AppImage build skipped: no PF_APPIMAGETOOL)"
+fi
+
 # Templates and guide remain present; no maintainer/postinstall scripts.
 for f in "$here/debian/control" "$here/linux/ProxyFilterGUI.desktop" \
          "$here/macos/Info.plist" "$repo/docs/UNIX_PACKAGING.md"; do
