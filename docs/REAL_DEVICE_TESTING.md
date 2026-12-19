@@ -5,6 +5,7 @@
 ## 【Linux】未测试内容
 
 - [ ] **Wayland 真实托盘隐藏 / 唤起窗口行为**：在原生 Wayland 会话（如 GNOME/Mutter、KDE/KWin、Sway）验证 `WAYLAND_DISPLAY` + `is_wayland_window` 路径下点击关闭隐藏到托盘、StatusNotifier 点击恢复、二次启动激活令牌（`xdg-activation-v1`）唤起窗口。
+- [ ] **Linux 托盘图标亮/暗色自动切换实机复核**：PR #20 已通过 `Full desktop (ubuntu-22.04)` 编译与单测，仍需在真实 GNOME / KDE 会话切换深浅色时验证 XDG Desktop Portal `org.freedesktop.appearance` / `color-scheme` 读取与 `GTK_THEME` 回退在面板上的图标翻转。
 - [ ] **带合成器桌面的客户端边框与阴影**：在真实 KDE / GNOME / Xfce（合成器开启）复核整窗标题栏按钮数量（应仅一套）、半透明阴影无黑边、右键标题栏菜单、拖拽移动与双击最大化。
 - [ ] **XDG Desktop Portal 文件对话框**：在带 `xdg-desktop-portal` 的真实 GNOME / KDE 会话各测一次导入、导出、取消与选择器不可用错误（`PF5305` / `PF5306`）。
 - [ ] **Linux 内核 `< 6.10` 的 eBPF helper `#120` → `#14` 回退**：当前 WSL 验证内核为较新版本，尚未在 `< 6.10` 真机内核验证 `bpf_get_ns_current_pid_tgid` 被拒后自动回退 `(0, 0)`（helper `#14`）。
@@ -25,8 +26,8 @@
 
 ## 【macOS】未测试内容
 
-- [ ] **编译与工具链**（无 Apple SDK，尚未在 Mac 上编译或运行）：
-  - [ ] 用 Xcode / Apple SDK 执行 `bash scripts/check-unix-desktop.sh`（及 `--release`），确认 `tray/mac.rs` 与桌面 GPUI 目标编译链接通过。
+- [ ] **编译与工具链**（PR #20 已在 GitHub Actions `macos-15` 通过 `Full desktop (macos-15)` 9m57s 与 `Full Headless (macos-latest)` 1m46s，仍待真机交互复验）：
+  - [ ] 用 Xcode / Apple SDK 执行 `bash scripts/check-unix-desktop.sh`（及 `--release`），确认本机 `tray/mac.rs` 与桌面 GPUI 目标编译链接通过。
   - [ ] 执行 `bash macos/NetworkExtension/build.sh --check` 编译 App / Extension 两个 Swift 目标并跑协议样本测试（含 `Provider.swift` `ManagedRelay` 保持/取消/3s `.waiting` 定时器、`FlowRelay.swift` `deinit` 兜底、`ProxyControl.swift` `extensionNotFound` 卸载返回码 `0`）。
   - [ ] `.SystemUIFont` 与 PingFang 回退在真机渲染中/英/日文。
 - [ ] **Network Extension 系统扩展**：
@@ -54,11 +55,13 @@
 - [ ] **真实 WFP 防火墙动态会话**：管理员权限下 `FWPM_SESSION_FLAG_DYNAMIC` 阻断规则、QUIC/IPv6 防泄漏及崩溃自动清理。
 - [ ] **真实 Wintun 虚拟网卡**：`wintun.dll` 动态加载、分裂路由与 `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 抓包（确认直连流量不绕回 Wintun）。
 - [ ] **安装器与单文件内嵌驱动**：真实 NSIS 静默/交互安装卸载、`CARGO_TARGET_DIR` 构建脚本、保护 DACL 实测。
+- [ ] **Windows 任务栏托盘亮/暗色自动切换实机复核**：PR #20 已通过 `Full Windows desktop` 编译与单测，仍需在真实 Windows 10/11 资源管理器切换系统任务栏深浅色时复核 `SystemUsesLightTheme` + `WM_SETTINGCHANGE`（`ImmersiveColorSet`）图标即时切换。
 - [ ] **无障碍**：NVDA / 讲述人读屏器语音与盲文实测。
 
 ## 【通用与远端 CI】未测试内容
 
-- [ ] **远端全平台工作流**：触发 `run-ci` 标签跑 `pr-full.yml` 全矩阵（`Full Headless macos/windows`、`Full Windows desktop`、`Full desktop ubuntu-22.04/macos-15`、`Full Linux data plane`）及 `ci.yml` 的 `test` / `build` 模式。
+- [x] **PR `pr-full.yml`（`run-ci`）跨平台矩阵**：已在 PR #20（run `50519131994`）全部通过（`Full Headless macos/windows`、`Full Linux data plane`、`Full Windows desktop`、`Full desktop macos-15/ubuntu-22.04`）。
+- [ ] **发布工作流 `ci.yml`（`test` / `build` 模式）**：尚未触发真实发布构建与签名制品验收。
 - [ ] **多屏高 DPI 与输入法**：多显示器混合缩放、输入法组合输入、切换系统显示语言后重启。
 - [ ] **PR 自动审查（待你确认）**：如需免费开源 Review，需先在浏览器从 GitHub Marketplace 安装 CodeRabbit 或 Gemini Code Assist。
 - [ ] **历史 Contributors 侧栏 bot 头像（待你确认）**：来自已合并 PR #2/#3 作者身份，不重建仓库无法清除。
