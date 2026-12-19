@@ -29,6 +29,10 @@ pub struct UnixTunDevice {
     /// Physical interface the scoped routes belong to (for rollback).
     #[cfg(target_os = "macos")]
     scoped_iface: String,
+    #[cfg(target_os = "macos")]
+    scoped_v6_installed: Vec<String>,
+    #[cfg(target_os = "macos")]
+    scoped_v6_iface: String,
     guard: OutboundGuard,
     #[cfg(target_os = "linux")]
     policy: linux_policy::Policy,
@@ -224,13 +228,15 @@ impl UnixTunDevice {
         }
         // Validate the v6 prerequisite before modifying the v4 routes. A
         // v4-only host must not briefly take over IPv4 and then fail on IPv6.
-        let v6_index = if cfg.ipv6_enabled {
-            let gateway = macos_default_v6_interface()
+        let v6_target = if cfg.ipv6_enabled {
+            let iface = macos_default_v6_interface()
                 .context("找不到物理 IPv6 默认出口，无法安全接管 IPv6（未安装 IPv6 路由）")?;
-            let gateway_c = std::ffi::CString::new(gateway.clone())?;
-            let index = unsafe { libc::if_nametoindex(gateway_c.as_ptr()) };
-            ensure!(index != 0, "物理 IPv6 网卡 {gateway} 接口编号无效");
-            Some(index)
+            let gw = macos_default_v6_gateway()
+                .context("IPv6 默认路由没有网关地址，无法安装物理网卡作用域路由")?;
+            let iface_c = std::ffi::CString::new(iface.clone())?;
+            let index = unsafe { libc::if_nametoindex(iface_c.as_ptr()) };
+            ensure!(index != 0, "物理 IPv6 网卡 {iface} 接口编号无效");
+            Some((iface, gw, index))
         } else {
             None
         };
@@ -257,6 +263,11 @@ impl UnixTunDevice {
             routes_installed: Vec::new(),
             scoped_installed: Vec::new(),
             scoped_iface: physical.clone(),
+            scoped_v6_installed: Vec::new(),
+            scoped_v6_iface: v6_target
+                .as_ref()
+                .map(|(iface, _, _)| iface.clone())
+                .unwrap_or_default(),
             guard: OutboundGuard::BoundInterface(physical_index),
         };
         // macOS 26 (Tahoe) validates `IP_BOUND_IF` connects against the
@@ -279,14 +290,29 @@ impl UnixTunDevice {
             dev.scoped_installed.push(net.to_owned());
         }
 
-        if let Some(v6_index) = v6_index {
-            // The physical gateway was validated before any v4 route changed;
-            // failures here unwind through dev's Drop impl.
+        if let Some((v6_iface, v6_gateway, v6_index)) = v6_target {
+            // Mirror the IPv4 `-ifscope` companions so `IPV6_BOUND_IF` connects
+            // stay legal under macOS 26+ longest-prefix validation.
             for cmd in macos_ipv6_route_plan(&actual_name, cfg) {
                 let args = cmd[1..].iter().map(String::as_str).collect::<Vec<_>>();
                 run_cmd(&cmd[0], &args)?;
                 if cmd[0] == "route" {
-                    dev.routes_installed.push(cmd[5].clone());
+                    let net = cmd[5].clone();
+                    dev.routes_installed.push(net.clone());
+                    run_cmd(
+                        "route",
+                        &[
+                            "-n",
+                            "add",
+                            "-inet6",
+                            "-net",
+                            &net,
+                            &v6_gateway,
+                            "-ifscope",
+                            &v6_iface,
+                        ],
+                    )?;
+                    dev.scoped_v6_installed.push(net);
                 }
             }
             dev.guard = OutboundGuard::MacBoundInterfaces {
@@ -349,6 +375,20 @@ fn macos_default_v6_interface() -> Result<String> {
     );
     macos_default_v6_interface_from(&String::from_utf8_lossy(&out.stdout))
         .context("IPv6 默认路由没有出口网卡，无法避免 TUN 回环")
+}
+
+/// Gateway of the current IPv6 default route.
+#[cfg(target_os = "macos")]
+fn macos_default_v6_gateway() -> Result<String> {
+    let out = crate::unix_command::system_tool("route", ["-n", "get", "-inet6", "default"], &[])
+        .context("执行 route -n get -inet6 default 失败")?;
+    ensure!(
+        out.status.success(),
+        "读取 IPv6 默认路由失败: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    parse_route_get_gateway(&String::from_utf8_lossy(&out.stdout))
+        .context("IPv6 默认路由没有网关地址，无法安装物理网卡作用域路由")
 }
 
 /// Pull the `interface:` line out of `route -n get` output.
@@ -430,7 +470,7 @@ pub(crate) fn macos_scoped_route_rollback(installed: &[String], iface: &str) -> 
                 "route".into(),
                 "-n".into(),
                 "delete".into(),
-                "-inet".into(),
+                if net.contains(':') { "-inet6" } else { "-inet" }.into(),
                 "-net".into(),
                 net.clone(),
                 "-ifscope".into(),
@@ -464,6 +504,11 @@ impl Drop for UnixTunDevice {
         self.policy.rollback(run_ip);
         #[cfg(target_os = "macos")]
         for cmd in macos_installed_route_rollback(&self.routes_installed, &self.name) {
+            let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+            let _ = run_cmd(&cmd[0], &args);
+        }
+        #[cfg(target_os = "macos")]
+        for cmd in macos_scoped_route_rollback(&self.scoped_v6_installed, &self.scoped_v6_iface) {
             let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
             let _ = run_cmd(&cmd[0], &args);
         }
@@ -603,5 +648,10 @@ mod tests {
         assert_eq!(rollback[0][5], "128.0.0.0/1");
         assert_eq!(rollback[0][6..], ["-ifscope", "en0"]);
         assert_eq!(rollback[1][5], "0.0.0.0/1");
+        let rollback6 =
+            macos_scoped_route_rollback(&["::/1".to_owned(), "8000::/1".to_owned()], "en0");
+        assert_eq!(rollback6[0][3], "-inet6");
+        assert_eq!(rollback6[0][5], "8000::/1");
+        assert_eq!(rollback6[0][6..], ["-ifscope", "en0"]);
     }
 }

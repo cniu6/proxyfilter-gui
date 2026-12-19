@@ -244,6 +244,25 @@ pub(super) fn collect(read: impl Fn(u32, bool) -> Option<Vec<u32>>) -> Result<Ve
     Ok(raw)
 }
 
+pub(super) fn tcp_listener_owners(ports: &[u16], own_pid: u32) -> std::collections::HashSet<u32> {
+    let mut owners = std::collections::HashSet::new();
+    for family in [u32::from(AF_INET.0), u32::from(AF_INET6.0)] {
+        let Some(words) = table_bytes(family, false) else {
+            continue;
+        };
+        for row in tcp_rows(&words, family) {
+            if row.state == Some(SocketState::Listen)
+                && row.pid != 0
+                && row.pid != own_pid
+                && ports.contains(&row.local.port())
+            {
+                owners.insert(row.pid);
+            }
+        }
+    }
+    owners
+}
+
 pub(super) fn list() -> Result<ConnectionTable> {
     let raw = collect(table_bytes)?;
     // One image query per distinct PID; failures stay an empty basename.

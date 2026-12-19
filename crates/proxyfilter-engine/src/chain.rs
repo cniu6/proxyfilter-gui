@@ -81,22 +81,33 @@ where
     let request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
     stream.write_all(request.as_bytes()).await?;
     stream.flush().await?;
-    // Read byte by byte so nothing after the head (the next hop's bytes) is consumed.
+    // Skip HTTP 100/102/103 interim informational responses before the final status line.
     let mut head = Vec::with_capacity(256);
     let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        ensure!(head.len() < MAX_HTTP_HEAD, "HTTP proxy response too large");
-        stream.read_exact(&mut byte).await?;
-        head.push(byte[0]);
-    }
-    let status = head.split(|b| *b == b'\n').next().unwrap_or_default();
-    let status = std::str::from_utf8(status).context("invalid HTTP status line")?;
-    let mut parts = status.trim_end().splitn(3, ' ');
-    ensure!(
-        matches!(parts.next(), Some("HTTP/1.0" | "HTTP/1.1")),
-        "invalid upstream HTTP version"
-    );
-    let code = parts.next().context("missing HTTP status")?;
+    let code = {
+        let mut attempts = 0usize;
+        loop {
+            head.clear();
+            while !head.ends_with(b"\r\n\r\n") {
+                ensure!(head.len() < MAX_HTTP_HEAD, "HTTP proxy response too large");
+                stream.read_exact(&mut byte).await?;
+                head.push(byte[0]);
+            }
+            let status = head.split(|b| *b == b'\n').next().unwrap_or_default();
+            let status = std::str::from_utf8(status).context("invalid HTTP status line")?;
+            let mut parts = status.trim_end().splitn(3, ' ');
+            ensure!(
+                matches!(parts.next(), Some("HTTP/1.0" | "HTTP/1.1")),
+                "invalid upstream HTTP version"
+            );
+            let code = parts.next().context("missing HTTP status")?;
+            if matches!(code, "100" | "102" | "103") && attempts < 4 {
+                attempts += 1;
+                continue;
+            }
+            break code;
+        }
+    };
     ensure!(
         code.len() == 3 && code.starts_with('2') && code.bytes().all(|c| c.is_ascii_digit()),
         "HTTP proxy rejected CONNECT"

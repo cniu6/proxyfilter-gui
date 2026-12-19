@@ -49,7 +49,15 @@ mod running {
         let port4 = tcp4.local_addr()?.port();
         let port6 = match &tcp6 {
             Some(l) => l.local_addr()?.port(),
-            None => 0,
+            None => {
+                ctx.telemetry.mem_logs().push(
+                    proxyfilter_core::MemLogLevel::Warn,
+                    proxyfilter_core::MemLogCategory::Engine,
+                    "wfp-redirect",
+                    "Failed to bind [::1]:0; IPv6 and dual-stack IPv4-mapped TCP redirect disabled",
+                );
+                0
+            }
         };
         for sock in [Some(&tcp4), tcp6.as_ref()].into_iter().flatten() {
             sock.set_nonblocking(true)?;

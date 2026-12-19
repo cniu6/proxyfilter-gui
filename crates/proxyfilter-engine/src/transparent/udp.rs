@@ -7,8 +7,7 @@ use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
 use parking_lot::Mutex;
 use proxyfilter_core::{
-    MemLogCategory, MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
-    TransportProtocol,
+    MemLogCategory, MemLogLevel, ProxyProtocol, RuleAction, RuleSource, TransportProtocol,
 };
 use std::collections::HashMap;
 use std::io;
@@ -131,10 +130,6 @@ impl UdpHub {
                 crate::limits::note_limit_reached(ctx, self.relay.mode.short_name(), limit);
                 return;
             }
-        }
-        let dns = ctx.dns_cfg.load_full();
-        if flow.dst.port() == 443 && dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp {
-            return;
         }
         let (relay, path) = (self.relay, Arc::clone(&self.path));
         if flow.owner.is_some() {

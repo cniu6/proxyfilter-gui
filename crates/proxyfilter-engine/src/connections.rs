@@ -77,6 +77,62 @@ pub fn list_system_connections() -> anyhow::Result<ConnectionTable> {
     }
 }
 
+/// Owners of TCP listening sockets on `ports`, independent of the 8192-row display cap.
+/// Keeps `auto_exempt_proxy_cores` working on busy hosts with >8192 active connections.
+pub(crate) fn list_tcp_listener_owners(
+    ports: &[u16],
+    own_pid: u32,
+) -> std::collections::HashSet<u32> {
+    if ports.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    #[cfg(windows)]
+    {
+        windows_table::tcp_listener_owners(ports, own_pid)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use crate::process::linux_procfs;
+        let root = std::path::Path::new("/proc");
+        let rows = linux_procfs::tcp_rows(root);
+        let inodes: std::collections::HashSet<u64> = rows
+            .iter()
+            .filter(|r| {
+                r.socket_state() == Some(SocketState::Listen) && ports.contains(&r.local.port())
+            })
+            .map(|r| r.inode)
+            .collect();
+        if inodes.is_empty() {
+            return std::collections::HashSet::new();
+        }
+        let owners = linux_procfs::inode_owners(root, Some(&inodes), None);
+        owners
+            .into_values()
+            .filter(|&pid| pid != 0 && pid != own_pid)
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use crate::process::macos_libproc::{self, SockProto};
+        macos_libproc::sockets()
+            .into_iter()
+            .filter(|(pid, sock)| {
+                *pid != 0
+                    && *pid != own_pid
+                    && sock.proto == SockProto::Tcp
+                    && sock.tcp_state == Some(1)
+                    && ports.contains(&sock.local.port())
+            })
+            .map(|(pid, _)| pid)
+            .collect()
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = own_pid;
+        std::collections::HashSet::new()
+    }
+}
+
 /// XNU `TSI_S_*` TCP states collapsed like the other platforms.
 #[cfg(any(target_os = "macos", test))]
 fn macos_state(state: i32) -> SocketState {
