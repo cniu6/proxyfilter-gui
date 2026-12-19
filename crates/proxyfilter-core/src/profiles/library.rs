@@ -220,7 +220,7 @@ impl ProfileLibrary {
     /// Caller must hold `ACCESS`.
     fn store(&self, id: &str, profile: &RoutingProfile, backup: bool) -> Result<()> {
         let text = encode_profile(profile)?;
-        if let Ok(Some(old)) = read_file(&self.path(id)) {
+        if let Some(old) = read_file(&self.path(id))? {
             if is_future_profile_version(&old) {
                 return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
             }
@@ -321,6 +321,29 @@ impl ProfileLibrary {
             }
         }
         Err(anyhow!("无法生成不重复的档案 ID"))
+    }
+
+    /// Read raw file bytes of a stored profile without re-encoding.
+    /// Returns `Ok(None)` only when the file does not exist.
+    pub fn read_raw_bytes(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        ensure!(valid_profile_id(id), "档案 ID 无效");
+        let _guard = ACCESS.lock();
+        read_file(&self.path(id))
+    }
+
+    /// Restore a profile file after a failed live commit without rotating the
+    /// uncommitted draft into `.bak`. Passing `None` removes the newly created file.
+    pub fn restore_raw_bytes(&self, id: &str, bytes: Option<&[u8]>) -> Result<()> {
+        ensure!(valid_profile_id(id), "档案 ID 无效");
+        let _guard = ACCESS.lock();
+        match bytes {
+            Some(prev) => atomic_write(&self.path(id), prev).context("恢复档案原文件失败"),
+            None => match fs::remove_file(self.path(id)) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error).context("清理未生效档案文件失败"),
+            },
+        }
     }
 
     /// Read canonical TOML text of a stored profile (for the in-app TOML editor).

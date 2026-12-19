@@ -168,11 +168,14 @@ impl UnifiedCore {
                 candidate.active_profile = Some(id.to_owned());
                 // Validate merged config (e.g. proxy_ports references) before touching disk.
                 candidate.validate()?;
-                let prev_toml = state.profiles.read_raw_toml(id).ok();
+                let prev_bytes = state.profiles.read_raw_bytes(id)?;
                 let saved = state.profiles.save_raw_toml(id, &canonical)?;
                 if let Err(err) = state.commit(session, candidate) {
-                    if let Some(prev) = prev_toml {
-                        let _ = state.profiles.save_raw_toml(id, &prev);
+                    if let Err(rollback_err) =
+                        state.profiles.restore_raw_bytes(id, prev_bytes.as_deref())
+                    {
+                        notices::record(&state.journal, &rollback_err);
+                        return Err(err.context(notices::PROFILE_CLEANUP));
                     }
                     return Err(err);
                 }

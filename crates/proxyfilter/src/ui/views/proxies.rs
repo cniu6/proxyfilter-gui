@@ -321,7 +321,7 @@ impl ProxyFilterApp {
             tr::batch_applied(),
             window,
             cx,
-            move |app, ok, _, _| {
+            move |app, ok, _| {
                 if ok && app.node_batch.pinned_revision() == Some(revision) {
                     app.node_batch.repin_revision(app.core.config_revision());
                 }
@@ -355,7 +355,7 @@ impl ProxyFilterApp {
             tr::batch_applied(),
             window,
             cx,
-            move |app, ok, _, _| {
+            move |app, ok, _| {
                 if ok && app.node_batch.pinned_revision() == Some(revision) {
                     app.node_batch.repin_revision(app.core.config_revision());
                 }
@@ -391,7 +391,7 @@ impl ProxyFilterApp {
             tr::group_members_added(),
             window,
             cx,
-            move |app, ok, _, _| {
+            move |app, ok, _| {
                 if ok && app.node_batch.pinned_revision() == Some(revision) {
                     app.node_batch.repin_revision(app.core.config_revision());
                 }
@@ -489,7 +489,7 @@ impl ProxyFilterApp {
                 cfg.proxy_chains
                     .retain(|chain| !ids.iter().any(|id| id == &chain.id));
             },
-            move |app, ok, _, _| {
+            move |app, ok, _| {
                 if ok {
                     app.node_batch.clear();
                     app.success(tr::batch_deleted(deleted_count));

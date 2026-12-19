@@ -1161,7 +1161,7 @@ fn save_editor_to_file(
 }
 
 fn save_editor_to_profile(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
-    if app.profiles_pending {
+    if app.profiles_pending || app.busy().is_some() {
         return;
     }
     let Some(m) = &mut app.profile_modal else {
@@ -1221,7 +1221,7 @@ fn save_editor_to_profile(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
 }
 
 fn create_new_from_editor(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
-    if app.profiles_pending {
+    if app.profiles_pending || app.busy().is_some() {
         return;
     }
     let Some(m) = &mut app.profile_modal else {
@@ -1278,7 +1278,7 @@ fn create_new_from_editor(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
 }
 
 fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
-    if app.profiles_pending {
+    if app.profiles_pending || app.busy().is_some() {
         return;
     }
     let Some(m) = &mut app.profile_modal else {

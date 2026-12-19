@@ -53,6 +53,7 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"], opt
 # Menu-bar tray, window hide/level and relaunch wake through AppKit. These
 # exact versions already ship inside gpui-fast-macos, so the lockfile adds no
 # new compiled crates.
+libc = { version = "0.2", optional = true }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"

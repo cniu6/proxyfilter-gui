@@ -258,7 +258,7 @@ fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) 
                         window,
                         cx,
                         move |cfg| cfg.tun_ipv6 = selected,
-                        |_, _, _, _| {},
+                        |_, _, _| {},
                     );
                 }
             })),

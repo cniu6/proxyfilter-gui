@@ -35,7 +35,7 @@ pub(crate) trait ReturnSink: Send + 'static {
 pub(crate) struct UdpHub {
     relay: Relay,
     path: Arc<dyn ReturnPath>,
-    sessions: HashMap<(SocketAddr, SocketAddr), mpsc::Sender<Vec<u8>>>,
+    sessions: HashMap<(SocketAddr, SocketAddr, Option<String>), mpsc::Sender<Vec<u8>>>,
     limit: usize,
     policy: Option<(std::sync::Weak<EngineContext>, u64)>,
 }
@@ -74,7 +74,13 @@ impl UdpHub {
             self.sessions.clear();
             self.policy = Some((Arc::downgrade(ctx), version));
         }
-        let key = (flow.src, flow.dst);
+        let domain_key = flow
+            .dst
+            .ip()
+            .is_unspecified()
+            .then(|| flow.domain.as_deref().map(str::to_ascii_lowercase))
+            .flatten();
+        let key = (flow.src, flow.dst, domain_key);
         let payload = match self.sessions.get(&key) {
             Some(tx) => match tx.try_send(payload) {
                 Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => return,

@@ -77,7 +77,7 @@ impl ProxyFilterApp {
                 Ok(id) => (id, cfg),
             }
         };
-        self.apply_async(frame, cfg, tr::saved(), window, cx, move |app, ok, _, _| {
+        self.apply_async(frame, cfg, tr::saved(), window, cx, move |app, ok, _| {
             if ok {
                 if let Some(id) = saved {
                     app.reveal_saved_rule(&id);

@@ -581,9 +581,27 @@ mod win_worker {
                 );
             let ipv6_blocked = meta.is_ipv6
                 && outcome.rule_source != RuleSource::LoopGuard
+                && protection.dns_ip_leak_protection
                 && dns.ipv6_policy == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
-                && matches!(outcome.action, RuleAction::Proxy(_));
+                && matches!(&outcome.action, RuleAction::Proxy(id) if ctx
+                .rules
+                .snapshot()
+                .lookup_route(id)
+                .is_some_and(|route| {
+                    crate::chain::bare_host(&route.entry().host)
+                        .parse::<IpAddr>()
+                        .is_ok_and(|ip| ip.to_canonical().is_ipv4())
+                }));
             if action_fails_closed(&outcome.action) || udp_blocked || ipv6_blocked {
+                if meta.proto == 6 {
+                    // Clear any stale `intercept` bit/entry when a reused port's SYN is blocked.
+                    bitmap.clear_port(meta.src.port(), meta.is_ipv6);
+                    flows.remove(&FlowKey {
+                        proto: 6,
+                        is_ipv6: meta.is_ipv6,
+                        src_port: meta.src.port(),
+                    });
+                }
                 // Drop packet silently without re-injecting (fail-closed for Block and unresolved AdaptiveGroup).
                 let record = ConnectionRecord {
                     id: next_divert_conn_id(),
@@ -706,6 +724,7 @@ mod win_worker {
             let _udp_keepalive = (relay.udp4, relay.udp6);
             let udp_sessions: Arc<RwLock<HashMap<UdpFlowKey, UdpSessionEntry>>> =
                 Arc::new(RwLock::new(HashMap::new()));
+            let mut udp_policy: Option<(std::sync::Weak<EngineContext>, u64)> = None;
             let mut prune_tick = tokio::time::interval(Duration::from_secs(30));
 
             // Handle one accepted TCP connection from the family-specific relay.
@@ -715,13 +734,13 @@ mod win_worker {
                         continue;
                     };
                     let key = FlowKey::from_peer(6, peer);
-                    let Some((flow_id, flow_meta)) = flows.mark_active(&key) else {
+                    // Validate peer identity before mutating `active`/`closed_at` so a
+                    // mismatched local connect cannot close another client's active flow.
+                    let Some((flow_id, flow_meta)) = flows.mark_active_if(&key, |flow| {
+                        relay_peer_matches(peer.ip(), flow.orig_src.ip())
+                    }) else {
                         continue;
                     };
-                    if !relay_peer_matches(peer.ip(), flow_meta.orig_src.ip()) {
-                        flows.mark_closed(&key, flow_id);
-                        continue;
-                    }
                     let ctx = ctx_swap.load_full();
                     let flows_c = Arc::clone(&flows);
                     tokio::spawn(async move {
@@ -742,6 +761,15 @@ mod win_worker {
                     accepted = tcp6.accept() => on_tcp!(accepted),
                     maybe_dgram = udp_rx.recv() => {
                         let Some(dgram) = maybe_dgram else { break; };
+                        let ctx = ctx_swap.load_full();
+                        let version = ctx.rules.version();
+                        if udp_policy.as_ref().is_none_or(|(prior, old)| {
+                            *old != version || !std::ptr::eq(prior.as_ptr(), Arc::as_ptr(&ctx))
+                        }) {
+                            // Mirror `UdpHub`: drop cached 4-tuple sessions on context or rule reloads.
+                            udp_sessions.write().clear();
+                            udp_policy = Some((Arc::downgrade(&ctx), version));
+                        }
                         let session_key = UdpFlowKey::new(dgram.flow.orig_src, dgram.flow.orig_dst);
                         let item = (dgram.payload, dgram.reply_addr);
                         let item = if let Some(existing) = udp_sessions.read().get(&session_key).cloned() {
@@ -763,7 +791,6 @@ mod win_worker {
                             session_key,
                             UdpSessionEntry { id: session_id, tx },
                         );
-                        let ctx = ctx_swap.load_full();
                         let sessions_c = Arc::clone(&udp_sessions);
                         let handle_c = Arc::clone(&handle);
                         tokio::spawn(async move {
@@ -975,6 +1002,14 @@ mod win_worker {
                     .next()
                     .context("无法解析代理节点地址")?;
                 let hop = SocketAddr::new(resolved.ip().to_canonical(), resolved.port());
+                if dst.is_ipv6()
+                    && hop.is_ipv4()
+                    && ctx.protection.load().dns_ip_leak_protection
+                    && ctx.dns_cfg.load().ipv6_policy
+                        == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
+                {
+                    bail!("IPv6 UDP 流量已按防泄漏策略阻断（代理上游为 IPv4）");
+                }
                 ensure_upstream_not_loop(ctx, dst, hop)?;
                 let eff_nic = nic.or(proxy.bind_nic_id.as_deref());
                 let mut ctl = dial_raw(ctx, hop, eff_nic, nic_missing_policy).await?;
@@ -1129,6 +1164,14 @@ mod win_worker {
                     .next()
                     .context("无法解析代理节点地址")?;
                 let hop = SocketAddr::new(resolved.ip().to_canonical(), resolved.port());
+                if dst.is_ipv6()
+                    && hop.is_ipv4()
+                    && ctx.protection.load().dns_ip_leak_protection
+                    && ctx.dns_cfg.load().ipv6_policy
+                        == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
+                {
+                    bail!("IPv6 流量已按防泄漏策略阻断（代理上游为 IPv4）");
+                }
                 ensure_upstream_not_loop(ctx, dst, hop)?;
                 // Later hops are resolved by the hop in front of them; a literal
                 // address can still be checked here before anything is dialed.

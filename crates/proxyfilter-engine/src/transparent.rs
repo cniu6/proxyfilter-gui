@@ -132,7 +132,7 @@ impl Relay {
         };
         let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
         let not_unicast = dns.bypass_lan_multicast
-            && flow.domain.is_none()
+            && !flow.dst.ip().is_unspecified()
             && is_multicast_or_link_local(flow.dst.ip());
         if missing_proxy
             || not_unicast

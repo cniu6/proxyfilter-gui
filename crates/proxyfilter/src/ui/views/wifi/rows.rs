@@ -389,11 +389,25 @@ fn reorder_visible_ids(
     to: usize,
 ) -> Vec<String> {
     let mut visible = visible_priority_order(stored, saved_ids);
-    if let Some(from) = visible.iter().position(|id| id == network) {
-        let moved = visible.remove(from);
-        visible.insert(to.min(visible.len()), moved);
-    }
-    visible
+    let Some(from) = visible.iter().position(|id| id == network) else {
+        return stored.to_vec();
+    };
+    let moved = visible.remove(from);
+    visible.insert(to.min(visible.len()), moved);
+    // Write the reordered visible items back into their own slots so profiles
+    // not in the render-time snapshot (concurrently added or temporarily unseen)
+    // are never silently dropped.
+    let mut iter = visible.into_iter();
+    stored
+        .iter()
+        .map(|id| {
+            if saved_ids.contains(&id.as_str()) {
+                iter.next().unwrap_or_else(|| id.clone())
+            } else {
+                id.clone()
+            }
+        })
+        .collect()
 }
 
 fn reorder(
@@ -433,9 +447,17 @@ mod tests {
         let stored = vec!["A".to_owned(), "B_forgotten".to_owned(), "C".to_owned()];
         let saved = ["A", "C"];
         assert_eq!(visible_priority_order(&stored, &saved), vec!["A", "C"]);
-        // Ctrl+Down on `A` (`to = 1` in visible order) moves `A` past `C`.
-        assert_eq!(reorder_visible_ids(&stored, &saved, "A", 1), vec!["C", "A"]);
-        // Ctrl+Up on `C` (`to = 0` in visible order) moves `C` before `A`.
-        assert_eq!(reorder_visible_ids(&stored, &saved, "C", 0), vec!["C", "A"]);
+        // Ctrl+Down on `A` (`to = 1` in visible order) moves `A` past `C` while keeping `B_forgotten`.
+        assert_eq!(
+            reorder_visible_ids(&stored, &saved, "A", 1),
+            vec!["C", "B_forgotten", "A"]
+        );
+        // Ctrl+Up on `C` (`to = 0` in visible order) moves `C` before `A` while keeping `B_forgotten`.
+        assert_eq!(
+            reorder_visible_ids(&stored, &saved, "C", 0),
+            vec!["C", "B_forgotten", "A"]
+        );
+        // Missing target is a no-op and never truncates stored profiles.
+        assert_eq!(reorder_visible_ids(&stored, &saved, "UNKNOWN", 0), stored);
     }
 }

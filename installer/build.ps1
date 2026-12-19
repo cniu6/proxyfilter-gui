@@ -20,16 +20,26 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $callerDir = (Get-Location).Path
-$resolvedOutDir = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { [IO.Path]::GetFullPath((Join-Path $callerDir $OutDir)) }
+$root = Split-Path -Parent $PSScriptRoot
+$resolvedOutDir = if ([IO.Path]::IsPathRooted($OutDir)) {
+    $OutDir
+} elseif ($PSBoundParameters.ContainsKey('OutDir')) {
+    [IO.Path]::GetFullPath((Join-Path $callerDir $OutDir))
+} else {
+    [IO.Path]::GetFullPath((Join-Path $root $OutDir))
+}
 $resolvedCargoTarget = if ($env:CARGO_TARGET_DIR) {
     if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { [IO.Path]::GetFullPath((Join-Path $callerDir $env:CARGO_TARGET_DIR)) }
 } else {
     $null
 }
-$root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 $previous = $env:PROXYFILTER_EMBED_DRIVERS
+$previousTarget = $env:CARGO_TARGET_DIR
 try {
+    if ($resolvedCargoTarget) {
+        $env:CARGO_TARGET_DIR = $resolvedCargoTarget
+    }
     $metadata = cargo metadata --locked --offline --no-deps --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read Cargo metadata' }
     $version = $metadata.metadata.proxyfilter.'display-version'
@@ -162,5 +172,10 @@ try {
     Get-FileHash -LiteralPath $artifacts -Algorithm SHA256
 } finally {
     $env:PROXYFILTER_EMBED_DRIVERS = $previous
+    if ($null -eq $previousTarget) {
+        Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+    } else {
+        $env:CARGO_TARGET_DIR = $previousTarget
+    }
     Pop-Location
 }

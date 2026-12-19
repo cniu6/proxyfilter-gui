@@ -6,7 +6,7 @@ use super::wire::{self, Endpoint, Header, KIND_TCP, KIND_UDP, TOKEN_LEN};
 use crate::transparent::runner;
 use crate::transparent::udp::{ReturnPath, ReturnSink, UdpHub};
 use crate::transparent::{reset, Intercepted, Relay, Slots, MAX_TCP_FLOWS};
-use crate::tun::stack::{evaluate_flow_target, udp_policy_rejects};
+use crate::tun::stack::{preview_flow_target, udp_policy_rejects};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{ProxyProtocol, RuleAction, RuleSource, TransportProtocol};
@@ -107,7 +107,8 @@ fn parse_destination(ep: &Endpoint) -> Option<(SocketAddr, Option<String>)> {
                 .and_then(|h| h.strip_suffix(']'))
                 .unwrap_or(host);
             if let Ok(ip) = bare.parse::<IpAddr>() {
-                Some((SocketAddr::new(ip, *port), None))
+                let addr = SocketAddr::new(ip, *port);
+                wire::valid_address(&addr).then_some((addr, None))
             } else {
                 Some((
                     SocketAddr::from((Ipv4Addr::UNSPECIFIED, *port)),
@@ -131,18 +132,26 @@ async fn resolve_host(host: &str, port: u16) -> Option<SocketAddr> {
         .find(wire::valid_address)
 }
 
-fn udp_domain_would_block(
+enum UdpDomainKind {
+    Block,
+    Proxy,
+    Direct,
+}
+
+fn classify_udp_domain(
     ctx: &EngineContext,
     owner: Option<&crate::process::RunningProcessInfo>,
     host: &str,
     placeholder: SocketAddr,
-) -> bool {
+) -> UdpDomainKind {
     let (name, path) = owner
         .map(|p| (p.name.as_str(), p.path.as_str()))
         .unwrap_or(("", ""));
     let dns = ctx.dns_cfg.load_full();
     let snapshot = ctx.rules.snapshot();
-    let outcome = evaluate_flow_target(
+    // Use non-counting preview so per-datagram classification neither inflates
+    // hit counts nor advances round-robin load-balance state.
+    let outcome = preview_flow_target(
         &dns,
         &snapshot,
         name,
@@ -152,10 +161,10 @@ fn udp_domain_would_block(
         TransportProtocol::Udp,
     );
     let proxied = match &outcome.action {
-        RuleAction::Block | RuleAction::AdaptiveGroup { .. } => return true,
+        RuleAction::Block | RuleAction::AdaptiveGroup { .. } => return UdpDomainKind::Block,
         RuleAction::Proxy(id) => {
             let Some(route) = snapshot.lookup_route(id) else {
-                return true;
+                return UdpDomainKind::Block;
             };
             let n = &route.exit;
             if route.is_chain()
@@ -164,15 +173,22 @@ fn udp_domain_would_block(
                 || n.username.is_some()
                 || n.password.is_some()
             {
-                return true;
+                return UdpDomainKind::Block;
             }
             true
         }
         RuleAction::Direct | RuleAction::DirectNic(_) => false,
     };
     let protection = ctx.protection.load_full();
-    outcome.rule_source != RuleSource::LoopGuard
+    if outcome.rule_source != RuleSource::LoopGuard
         && udp_policy_rejects(&protection, &dns, placeholder.port(), proxied)
+    {
+        UdpDomainKind::Block
+    } else if proxied {
+        UdpDomainKind::Proxy
+    } else {
+        UdpDomainKind::Direct
+    }
 }
 
 /// One app UDP flow: datagrams in frames, each with its own destination.
@@ -203,7 +219,12 @@ async fn udp(
         };
         let cur_ctx = ctx.load_full();
         if let Some(host) = domain.as_deref() {
-            if !udp_domain_would_block(&cur_ctx, owner.as_ref(), host, dst) {
+            // Only resolve locally for direct rules; proxied UDP sends ATYP=3
+            // straight to the SOCKS5 upstream so hostnames never leak locally.
+            if matches!(
+                classify_udp_domain(&cur_ctx, owner.as_ref(), host, dst),
+                UdpDomainKind::Direct
+            ) {
                 let key = (host.to_ascii_lowercase(), dst.port());
                 let now = Instant::now();
                 let cached = dns_cache
@@ -255,9 +276,16 @@ struct FramedSink {
 
 impl ReturnPath for Framed {
     fn open(&self, flow: &Intercepted) -> io::Result<Box<dyn ReturnSink>> {
+        let from = if !flow.dst.ip().is_unspecified() {
+            Endpoint::Addr(flow.dst)
+        } else if let Some(host) = &flow.domain {
+            Endpoint::Host(host.clone(), flow.dst.port())
+        } else {
+            Endpoint::Addr(flow.dst)
+        };
         Ok(Box::new(FramedSink {
             tx: self.0.clone(),
-            from: Endpoint::Addr(flow.dst),
+            from,
         }))
     }
 }

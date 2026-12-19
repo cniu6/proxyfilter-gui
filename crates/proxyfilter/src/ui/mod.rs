@@ -309,6 +309,7 @@ pub(crate) fn reopen_main_window(
         content.update(cx, |app, cx| {
             app.attach_window(window, cx);
             app.hidden_in_tray = false;
+            app.refresh_localized_widgets(window, cx);
             crate::system::activate_window(window, activation_token.as_deref());
             if app.busy().is_none() {
                 app.snapshot = app.core.telemetry.snapshot(64);
@@ -899,7 +900,8 @@ impl ProxyFilterApp {
         let task = cx
             .background_executor()
             .spawn(async move { core.save_preferences(preferences) });
-        // Always finish on the entity so Wayland tray hide cannot leave `preferences_pending` stuck.
+        // Always finish on the entity so Wayland tray hide cannot leave `preferences_pending` stuck
+        // or drop the active language update before emitting the saved toast.
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let mut succeeded = false;
@@ -908,6 +910,9 @@ impl ProxyFilterApp {
                 match result {
                     Ok(()) => {
                         succeeded = true;
+                        app.custom_locale = None;
+                        app.save_ui_prefs();
+                        crate::i18n::activate(preferences.language);
                         app.success(crate::i18n::settings::saved());
                     }
                     Err(err) => app.problem(&err),
@@ -918,7 +923,7 @@ impl ProxyFilterApp {
             if succeeded {
                 let _ = window_handle.update(cx, |_, window, cx| {
                     let _ = weak.update(cx, |app, cx| {
-                        app.activate_language(preferences.language, window, cx);
+                        app.refresh_localized_widgets(window, cx);
                     });
                 });
             }
@@ -934,7 +939,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut AppConfig),
-        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+        on_done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) {
         let frame = self.frame();
         if !self.allows(frame) {
@@ -953,7 +958,7 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut AppConfig) -> anyhow::Result<()>,
-        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+        on_done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) {
         let frame = self.frame();
         if !self.allows(frame) {
@@ -993,7 +998,7 @@ impl ProxyFilterApp {
             crate::i18n::nodes::group_saved(),
             window,
             cx,
-            |_, _, _, _| {},
+            |_, _, _| {},
         );
     }
 
@@ -1101,9 +1106,9 @@ impl ProxyFilterApp {
         frame: Frame,
         cfg: AppConfig,
         success: &'static str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
-        on_done: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+        on_done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) {
         let submitted = self.gate.submit(
             frame,
@@ -1120,12 +1125,10 @@ impl ProxyFilterApp {
                 return;
             }
         };
-        let window_handle = window.window_handle();
-        // Always complete `gate.finish` on the entity even if the Wayland window
-        // was destroyed for tray hiding before the background transaction returned.
+        // Always complete `gate.finish` and `on_done` on the entity even if the
+        // Wayland window was destroyed for tray hiding before the background transaction returned.
         cx.spawn(async move |weak, cx| {
             let outcome = task.await;
-            let mut finished_ok: Option<bool> = None;
             let _ = weak.update(cx, |app, cx| {
                 let Some(delivery) = app.gate.finish(
                     id,
@@ -1140,7 +1143,6 @@ impl ProxyFilterApp {
                     app.tester.result = None;
                 }
                 let ok = delivery.result.is_ok();
-                finished_ok = Some(ok);
                 match delivery.result {
                     Ok(()) if delivery.same_visit && !success.is_empty() => app.success(success),
                     Err(error) if delivery.same_visit => app.problem(&error),
@@ -1150,16 +1152,9 @@ impl ProxyFilterApp {
                     }
                     Ok(()) => {}
                 }
+                on_done(app, ok, cx);
                 cx.notify();
             });
-            if let Some(ok) = finished_ok {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        on_done(app, ok, window, cx);
-                        cx.notify();
-                    });
-                });
-            }
         })
         .detach();
         cx.notify();

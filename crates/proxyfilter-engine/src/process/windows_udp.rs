@@ -124,7 +124,8 @@ fn find_v4_with_dual_stack(
     let mapped_ip = local.ip().to_ipv6_mapped().octets();
     let target_port = local.port();
     let mut exact = PidMatch::None;
-    let mut wildcard = PidMatch::None;
+    let mut v4_wildcard = PidMatch::None;
+    let mut v6_wildcard = PidMatch::None;
     for row in v4_table {
         if u16::from_be(row.dwLocalPort as u16) != target_port {
             continue;
@@ -133,7 +134,7 @@ fn find_v4_with_dual_stack(
         if addr == target_ip {
             exact.record(row.dwOwningPid);
         } else if addr == [0, 0, 0, 0] {
-            wildcard.record(row.dwOwningPid);
+            v4_wildcard.record(row.dwOwningPid);
         }
     }
     for row in v6_table {
@@ -143,13 +144,20 @@ fn find_v4_with_dual_stack(
         if row.ucLocalAddr == mapped_ip {
             exact.record(row.dwOwningPid);
         } else if row.ucLocalAddr == [0; 16] {
-            wildcard.record(row.dwOwningPid);
+            v6_wildcard.record(row.dwOwningPid);
         }
     }
+    // Prefer exact IPv4 / `::ffff:ip`, then `0.0.0.0:port`. Only fall back to
+    // `[::]:port` when no IPv4 row exists: `GetExtendedUdpTable` does not expose
+    // `IPV6_V6ONLY`, so an unrelated v6-only wildcard must never shadow IPv4.
     match exact {
         PidMatch::Unique(pid) => Some(pid),
         PidMatch::Ambiguous => None,
-        PidMatch::None => wildcard.into_option(),
+        PidMatch::None => match v4_wildcard {
+            PidMatch::Unique(pid) => Some(pid),
+            PidMatch::Ambiguous => None,
+            PidMatch::None => v6_wildcard.into_option(),
+        },
     }
 }
 
@@ -223,6 +231,15 @@ mod tests {
         assert_eq!(
             find_v4_with_dual_stack(&[], &[v6_row(Ipv6Addr::UNSPECIFIED, 5300, 300)], query),
             Some(300)
+        );
+        // An unambiguous 0.0.0.0:port owner must not be shadowed or made ambiguous by [::]:port.
+        assert_eq!(
+            find_v4_with_dual_stack(
+                &[v4_row(Ipv4Addr::UNSPECIFIED, 5300, 200)],
+                &[v6_row(Ipv6Addr::UNSPECIFIED, 5300, 300)],
+                query
+            ),
+            Some(200)
         );
         assert_eq!(
             find_v4_with_dual_stack(

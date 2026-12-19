@@ -291,7 +291,7 @@ pub(in crate::ui) fn commit(
             }
             cfg.proxy_ports.push(value);
         },
-        |app, ok, _, _| {
+        |app, ok, _| {
             if ok {
                 app.ports.draft = None;
                 app.ports.error = None;

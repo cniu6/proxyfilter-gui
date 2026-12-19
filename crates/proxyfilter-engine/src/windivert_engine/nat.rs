@@ -11,18 +11,23 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// Lock-free decision cache for 65536 ports per address family (two 16 KiB
-/// atomic bitmaps: `decided` + `direct`). IPv4 and IPv6 occupy disjoint halves
-/// so an established DIRECT decision for one family can never be reused by an
-/// unrelated flow of the other family that happens to pick the same port.
+/// Lock-free decision cache for 65536 ports per address family. Each port
+/// stores a 2-bit atomic state (`0 = undecided`, `1 = direct`, `2 = intercept`)
+/// in a single 32 KiB word array so `clear_direct()` can atomically clear only
+/// `direct` entries without racing against concurrent `mark_intercept()` calls.
+/// IPv4 and IPv6 occupy disjoint halves.
 pub struct PortDecisionBitmap {
-    decided: Box<[AtomicU32; 4096]>,
-    direct: Box<[AtomicU32; 4096]>,
+    states: Box<[AtomicU32; 8192]>,
 }
 
+const STATE_UNDECIDED: u32 = 0;
+const STATE_DIRECT: u32 = 1;
+const STATE_INTERCEPT: u32 = 2;
+
 #[inline]
-fn bitmap_index(port: u16, is_ipv6: bool) -> usize {
-    port as usize + if is_ipv6 { 65_536 } else { 0 }
+fn bitmap_slot(port: u16, is_ipv6: bool) -> (usize, u32) {
+    let index = port as usize + if is_ipv6 { 65_536 } else { 0 };
+    (index >> 4, ((index & 15) * 2) as u32)
 }
 
 impl Default for PortDecisionBitmap {
@@ -34,64 +39,81 @@ impl Default for PortDecisionBitmap {
 impl PortDecisionBitmap {
     pub fn new() -> Self {
         Self {
-            decided: Box::new(std::array::from_fn(|_| AtomicU32::new(0))),
-            direct: Box::new(std::array::from_fn(|_| AtomicU32::new(0))),
+            states: Box::new(std::array::from_fn(|_| AtomicU32::new(STATE_UNDECIDED))),
+        }
+    }
+
+    #[inline]
+    fn set_state(&self, port: u16, is_ipv6: bool, state: u32) {
+        let (word, shift) = bitmap_slot(port, is_ipv6);
+        let mask = 0b11u32 << shift;
+        let bits = state << shift;
+        let slot = &self.states[word];
+        let mut cur = slot.load(Ordering::Acquire);
+        loop {
+            let next = (cur & !mask) | bits;
+            if next == cur {
+                break;
+            }
+            match slot.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
         }
     }
 
     #[inline]
     pub fn lookup(&self, port: u16, is_ipv6: bool) -> Option<bool> {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        if (self.decided[word].load(Ordering::Acquire) & bit) == 0 {
-            return None;
+        let (word, shift) = bitmap_slot(port, is_ipv6);
+        match (self.states[word].load(Ordering::Acquire) >> shift) & 0b11 {
+            STATE_DIRECT => Some(true),
+            STATE_INTERCEPT => Some(false),
+            _ => None,
         }
-        Some((self.direct[word].load(Ordering::Acquire) & bit) != 0)
     }
 
     #[inline]
     pub fn mark_direct(&self, port: u16, is_ipv6: bool) {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        self.direct[word].fetch_or(bit, Ordering::Release);
-        self.decided[word].fetch_or(bit, Ordering::Release);
+        self.set_state(port, is_ipv6, STATE_DIRECT);
     }
 
     #[inline]
     pub fn mark_intercept(&self, port: u16, is_ipv6: bool) {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        self.direct[word].fetch_and(!bit, Ordering::Release);
-        self.decided[word].fetch_or(bit, Ordering::Release);
+        self.set_state(port, is_ipv6, STATE_INTERCEPT);
     }
 
     #[inline]
     pub fn clear_port(&self, port: u16, is_ipv6: bool) {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        self.decided[word].fetch_and(!bit, Ordering::Release);
-        self.direct[word].fetch_and(!bit, Ordering::Release);
+        let (word, shift) = bitmap_slot(port, is_ipv6);
+        self.states[word].fetch_and(!(0b11u32 << shift), Ordering::AcqRel);
     }
 
     pub fn clear_all(&self) {
-        for i in 0..4096 {
-            self.decided[i].store(0, Ordering::Release);
-            self.direct[i].store(0, Ordering::Release);
+        for word in self.states.iter() {
+            word.store(STATE_UNDECIDED, Ordering::Release);
         }
     }
 
     /// Clear cached direct decisions on rule reload while keeping active
     /// intercepted TCP ports routed to the local relay until they close.
     pub fn clear_direct(&self) {
-        for i in 0..4096 {
-            let direct_bits = self.direct[i].load(Ordering::Acquire);
-            if direct_bits != 0 {
-                self.decided[i].fetch_and(!direct_bits, Ordering::Release);
-                self.direct[i].fetch_and(!direct_bits, Ordering::Release);
+        for word in self.states.iter() {
+            let mut cur = word.load(Ordering::Acquire);
+            loop {
+                let mut next = cur;
+                for slot in 0..16 {
+                    let shift = slot * 2;
+                    if (cur >> shift) & 0b11 == STATE_DIRECT {
+                        next &= !(0b11u32 << shift);
+                    }
+                }
+                if next == cur {
+                    break;
+                }
+                match word.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => break,
+                    Err(actual) => cur = actual,
+                }
             }
         }
     }
@@ -226,9 +248,23 @@ impl DivertedFlowTable {
     }
 
     /// Pin an entry as actively relayed so periodic pruning will not drop long-lived sessions.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn mark_active(&self, key: &FlowKey) -> Option<(u64, DivertedFlow)> {
+        self.mark_active_if(key, |_| true)
+    }
+
+    /// Pin an entry only when `pred` accepts its flow metadata so a mismatched
+    /// local peer can never mutate or close another flow's NAT state.
+    pub fn mark_active_if(
+        &self,
+        key: &FlowKey,
+        pred: impl FnOnce(&DivertedFlow) -> bool,
+    ) -> Option<(u64, DivertedFlow)> {
         let mut guard = self.entries.write();
         let entry = guard.get_mut(key)?;
+        if !pred(&entry.flow) {
+            return None;
+        }
         entry.active = true;
         entry.closed_at = None;
         entry.last_active = Instant::now();
@@ -814,8 +850,16 @@ mod tests {
 
         // Stale close ID from an earlier generation must not close a reused port.
         let id2 = table.insert(key, dummy_flow(src, dst, Instant::now()));
+        assert!(table.mark_active_if(&key, |_| false).is_none());
         let (active_id2, _) = table.mark_active(&key).unwrap();
         assert_eq!(active_id2, id2);
+        // Rejected peer must leave the active flow pinned and untouched.
+        assert!(table.mark_active_if(&key, |_| false).is_none());
+        table.prune_with_grace(Duration::ZERO, Duration::ZERO);
+        assert!(
+            table.get(&key).is_some(),
+            "rejected peer must not unpin or close an active flow"
+        );
         table.mark_closed(&key, active_id);
         table.prune_with_grace(Duration::ZERO, Duration::ZERO);
         assert!(

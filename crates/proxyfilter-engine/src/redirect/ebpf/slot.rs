@@ -73,7 +73,7 @@ pub(super) fn identify(
 /// Combine a kernel 64-bit socket cookie and our listener's host-order port
 /// into the `u64` key stored in the native-IPv6 eBPF map.
 pub(crate) fn v6_cookie_key(cookie: u64, host_port: u16) -> u64 {
-    cookie ^ (u64::from(host_port.swap_bytes()) << 48)
+    cookie ^ (u64::from(host_port.to_be()) << 48)
 }
 
 /// Look up a redirected native-IPv6 flow by its client socket cookie and port.

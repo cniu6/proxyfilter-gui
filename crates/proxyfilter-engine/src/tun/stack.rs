@@ -959,6 +959,39 @@ pub(crate) fn evaluate_flow_target(
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
+    eval_flow_target(
+        dns, snapshot, proc_name, proc_path, domain, dst, proto, true,
+    )
+}
+
+/// Evaluate the same query as [`evaluate_flow_target`] without bumping hit counters
+/// or advancing round-robin load-balance cursors.
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
+pub(crate) fn preview_flow_target(
+    dns: &DnsAndLeakConfig,
+    snapshot: &CompiledRuleSnapshot,
+    proc_name: &str,
+    proc_path: &str,
+    domain: Option<&str>,
+    dst: SocketAddr,
+    proto: TransportProtocol,
+) -> MatchOutcome {
+    eval_flow_target(
+        dns, snapshot, proc_name, proc_path, domain, dst, proto, false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_flow_target(
+    dns: &DnsAndLeakConfig,
+    snapshot: &CompiledRuleSnapshot,
+    proc_name: &str,
+    proc_path: &str,
+    domain: Option<&str>,
+    dst: SocketAddr,
+    proto: TransportProtocol,
+    count: bool,
+) -> MatchOutcome {
     if let Some(reason) = dns.check_auto_bypass(proc_name, proc_path, dst.port()) {
         let rule_name = match reason {
             AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
@@ -978,11 +1011,15 @@ pub(crate) fn evaluate_flow_target(
         process_name: proc_name,
         process_path: proc_path,
         dst_domain: domain,
-        dst_ip: domain.is_none().then(|| dst.ip().to_canonical()),
+        dst_ip: (!dst.ip().is_unspecified()).then(|| dst.ip().to_canonical()),
         dst_port: dst.port(),
         protocol: proto,
     };
-    snapshot.evaluate(&query)
+    if count {
+        snapshot.evaluate(&query)
+    } else {
+        snapshot.preview(&query)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

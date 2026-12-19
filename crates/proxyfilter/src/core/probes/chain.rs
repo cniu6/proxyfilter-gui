@@ -147,12 +147,19 @@ pub(super) async fn measure_chain(
         }
         let mut connected = None;
         let mut last_err = Problem::new(tr::refused, "PF1208");
-        for target in targets {
+        let connect_deadline = start + TIMEOUT * hops;
+        let total_targets = targets.len();
+        for (idx, target) in targets.into_iter().enumerate() {
             if guard
                 .check_listener_loop(&target.ip().to_string(), target.port(), local)
                 .is_some()
             {
                 return Err(Problem::new(tr::self_loop, "PF1205"));
+            }
+            let remaining = connect_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                last_err = Problem::new(tr::timeout, "PF1212");
+                break;
             }
             let socket = match if target.is_ipv4() {
                 TcpSocket::new_v4()
@@ -179,13 +186,27 @@ pub(super) async fn measure_chain(
                 .socket_guard(entry.bind_nic_id.is_some())
                 .protect(&socket, target)
                 .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
-            match socket.connect(target).await {
-                Ok(stream) => {
+            let remaining = connect_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                last_err = Problem::new(tr::timeout, "PF1212");
+                break;
+            }
+            // Bound each dial so a blackholed first address leaves budget for later ones.
+            let left = (total_targets - idx) as u32;
+            let per_target = (remaining / left)
+                .max(Duration::from_millis(250))
+                .min(TIMEOUT)
+                .min(remaining);
+            match timeout(per_target, socket.connect(target)).await {
+                Ok(Ok(stream)) => {
                     connected = Some(stream);
                     break;
                 }
-                Err(_) => {
+                Ok(Err(_)) => {
                     last_err = Problem::new(tr::refused, "PF1208");
+                }
+                Err(_) => {
+                    last_err = Problem::new(tr::timeout, "PF1212");
                 }
             }
         }

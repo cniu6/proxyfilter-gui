@@ -140,7 +140,7 @@ pub(super) fn render(
                                 window,
                                 cx,
                                 move |cfg| cfg.auto_start_listener = enabled,
-                                |_, _, _, _| {},
+                                |_, _, _| {},
                             );
                             cx.notify();
                         })),

@@ -127,7 +127,7 @@ impl ProxyFilterApp {
         } else {
             cfg.proxy_chains.insert(0, chain);
         }
-        self.apply_async(frame, cfg, tr::saved(), window, cx, |app, ok, _, _| {
+        self.apply_async(frame, cfg, tr::saved(), window, cx, |app, ok, _| {
             if ok {
                 app.chain = None;
             }

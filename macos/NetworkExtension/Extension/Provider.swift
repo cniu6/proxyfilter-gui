@@ -14,6 +14,9 @@ private let log = OSLog(subsystem: "proxyfilter.ne", category: "provider")
 @objc(TransparentProxyProvider)
 final class TransparentProxyProvider: NETransparentProxyProvider {
     private var bridge: BridgeConfig?
+    // Retain active relays until they close so `[weak self]` handlers stay alive.
+    private var relays: [ObjectIdentifier: ManagedRelay] = [:]
+    private let relaysLock = NSLock()
 
     override func startProxy(options: [String: Any]?, completionHandler: @escaping (Error?) -> Void) {
         guard let config = BridgeConfig(options: options) else {
@@ -51,6 +54,13 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
 
     override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         bridge = nil
+        relaysLock.lock()
+        let active = Array(relays.values)
+        relays.removeAll()
+        relaysLock.unlock()
+        for relay in active {
+            relay.cancel()
+        }
         completionHandler()
     }
 
@@ -59,14 +69,32 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         // The ProxyFilter app's own upstream connections go straight out.
         if app.pid == bridge.ownerPid { return false }
         if let tcp = flow as? NEAppProxyTCPFlow {
-            TCPRelay(flow: tcp, bridge: bridge, app: app).start()
+            let r = TCPRelay(flow: tcp, bridge: bridge, app: app)
+            let id = ObjectIdentifier(r)
+            registerRelay(r, id: id)
+            r.start { [weak self] in self?.removeRelay(id) }
             return true
         }
         if let udp = flow as? NEAppProxyUDPFlow {
-            UDPRelay(flow: udp, bridge: bridge, app: app).start()
+            let r = UDPRelay(flow: udp, bridge: bridge, app: app)
+            let id = ObjectIdentifier(r)
+            registerRelay(r, id: id)
+            r.start { [weak self] in self?.removeRelay(id) }
             return true
         }
         return false
+    }
+
+    private func registerRelay(_ relay: ManagedRelay, id: ObjectIdentifier) {
+        relaysLock.lock()
+        relays[id] = relay
+        relaysLock.unlock()
+    }
+
+    private func removeRelay(_ id: ObjectIdentifier) {
+        relaysLock.lock()
+        relays.removeValue(forKey: id)
+        relaysLock.unlock()
     }
 
     /// PID and executable path from the flow's audit token.

@@ -82,8 +82,8 @@ Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要�
 | | Linux | macOS |
 | --- | --- | --- |
 | 二进制 | `/opt/proxyfiltergui/proxyfilter` | `/Applications/ProxyFilterGUI.app/Contents/MacOS/proxyfilter` |
-| Agent 指南 | 同目录 `agent-readme.md` | 同目录 `agent-readme.md` |
-| 许可 | 同目录 `LICENSE` | 同目录 `LICENSE` |
+| Agent 指南 | 同目录 `agent-readme.md` | `Contents/Resources/agent-readme.md` |
+| 许可 | 同目录 `LICENSE` | `Contents/Resources/LICENSE` |
 | 应用入口 | `/usr/share/applications/proxyfiltergui.desktop` | `/Applications/ProxyFilterGUI.app` |
 
 包内不含 maintainer、postinstall 或 `chown -R` 脚本，`.rpm` 也没有 `%pre`/`%post`；macOS 直接用 `pkgbuild --root ... --install-location /Applications`，`.dmg` 只含应用和指向 `/Applications` 的快捷方式。安装不启动程序、不创建服务、不登录自启、不改网络设置。系统代理、TUN、Network Extension 等必须由用户在界面明确授权，签名公证与系统扩展限制见 [`macos/NetworkExtension/README.md`](../macos/NetworkExtension/README.md)。

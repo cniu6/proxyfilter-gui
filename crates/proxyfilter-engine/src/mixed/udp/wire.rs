@@ -55,6 +55,30 @@ impl<'a> Datagram<'a> {
     }
 }
 
+/// Encode a SOCKS5 UDP target (IPv4, IPv6, or domain name).
+pub(crate) fn target_header(target: &Target) -> Option<Vec<u8>> {
+    if target.port == 0 {
+        return None;
+    }
+    if let Some(ip) = target.ip() {
+        return Some(header(SocketAddr::new(ip, target.port)));
+    }
+    let host = target.host.trim_end_matches('.');
+    if host.is_empty()
+        || host.len() > 255
+        || host
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(7 + host.len());
+    buf.extend_from_slice(&[0, 0, 0, 3, host.len() as u8]);
+    buf.extend_from_slice(host.as_bytes());
+    buf.extend_from_slice(&target.port.to_be_bytes());
+    Some(buf)
+}
+
 /// Encode the actual UDP response source, never the client's requested address.
 pub(crate) fn header(addr: SocketAddr) -> Vec<u8> {
     let mut buf = Vec::with_capacity(22);
@@ -98,6 +122,34 @@ mod tests {
             bad[i] = 0x80;
             assert!(Datagram::parse(&bad).is_none());
         }
+    }
+
+    #[test]
+    fn target_header_encodes_domains_and_rejects_invalid_targets() {
+        let h = target_header(&Target {
+            host: "remote.invalid.".into(),
+            port: 5353,
+        })
+        .unwrap();
+        let parsed = Datagram::parse(&h).unwrap();
+        assert_eq!(parsed.target.host, "remote.invalid");
+        assert_eq!(parsed.target.port, 5353);
+        assert_eq!(h[3], 3);
+        assert!(target_header(&Target {
+            host: "".into(),
+            port: 53,
+        })
+        .is_none());
+        assert!(target_header(&Target {
+            host: "bad host".into(),
+            port: 53,
+        })
+        .is_none());
+        assert!(target_header(&Target {
+            host: "ok.example".into(),
+            port: 0,
+        })
+        .is_none());
     }
 
     #[test]

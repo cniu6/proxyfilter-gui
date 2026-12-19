@@ -21,7 +21,7 @@ use super::Active;
 use crate::os_compat::cgroup2_root;
 use crate::transparent::linux_sock;
 use crate::transparent::runner::{self, Runner};
-use crate::transparent::serve::tcp_accept_loop;
+use crate::transparent::serve::{tcp_accept_loop, tcp_accept_loop_blocking};
 use crate::transparent::udp::{ReturnPath, ReturnSink, UdpHub};
 use crate::transparent::{Intercepted, Relay};
 use crate::tun::device::OutboundGuard;
@@ -63,6 +63,38 @@ struct Running {
     links: Vec<OwnedFd>,
 }
 
+fn is_ipv6_unavailable(err: &io::Error) -> bool {
+    matches!(
+        err.raw_os_error(),
+        Some(libc::EAFNOSUPPORT | libc::EADDRNOTAVAIL | libc::EPROTONOSUPPORT)
+    )
+}
+
+fn load_programs(params: &progs::Params) -> Result<Vec<(OwnedFd, u32, bool)>> {
+    let required = [
+        (progs::rewrite(params, false, false), CONNECT4),
+        (progs::rewrite(params, true, false), CONNECT6),
+        (progs::rewrite(params, false, true), SENDMSG4),
+        (progs::rewrite(params, true, true), SENDMSG6),
+        (progs::restore(params, false), RECVMSG4),
+        (progs::restore(params, true), RECVMSG6),
+    ];
+    let optional = [
+        (progs::restore(params, false), GETPEERNAME4),
+        (progs::restore(params, true), GETPEERNAME6),
+    ];
+    let mut loaded = Vec::new();
+    for (insns, attach) in &required {
+        loaded.push((sys::load(insns, *attach)?, *attach, true));
+    }
+    for (insns, attach) in &optional {
+        if let Ok(fd) = sys::load(insns, *attach) {
+            loaded.push((fd, *attach, false));
+        }
+    }
+    Ok(loaded)
+}
+
 pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     let root = cgroup2_root().context("找不到 cgroup v2 挂载点，eBPF 钩子需要 cgroup v2")?;
     let cgroup: OwnedFd = std::fs::File::open(&root)
@@ -73,20 +105,29 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     let tcp = linux_sock::device_tcp_listener(0, "lo").context("无法在 lo 上监听（需要 root）")?;
     let udp = linux_sock::pktinfo_listener(0, "lo").context("无法在 lo 上创建 UDP 套接字")?;
     tcp.set_nonblocking(true)?;
-    let tcp6 = linux_sock::v6_only_tcp_listener(0).ok();
-    if let Some(ref s) = tcp6 {
-        s.set_nonblocking(true)?;
-    }
+    let tcp6 = match linux_sock::v6_only_tcp_listener(0) {
+        Ok(s) => {
+            s.set_nonblocking(true)?;
+            Some(s)
+        }
+        Err(err) if is_ipv6_unavailable(&err) => None,
+        Err(err) => return Err(err).context("无法在 [::1] 上创建 IPv6 TCP 监听套接字"),
+    };
     let mut udp6 = Vec::new();
     let mut udp6_ports = [0u16; progs::UDP6_PORTS];
     if tcp6.is_some() {
         let mut bound = Vec::with_capacity(progs::UDP6_PORTS);
         for _ in 0..progs::UDP6_PORTS {
-            if let Ok(s) = linux_sock::v6_only_udp_listener(0) {
-                bound.push(s);
+            match linux_sock::v6_only_udp_listener(0) {
+                Ok(s) => bound.push(s),
+                Err(err) if is_ipv6_unavailable(&err) && bound.is_empty() => break,
+                Err(err) => return Err(err).context("无法在 [::1] 上创建 IPv6 UDP 监听套接字"),
             }
         }
         if bound.len() == progs::UDP6_PORTS {
+            if !linux_sock::udp6_diag_available() {
+                anyhow::bail!("原生 IPv6 UDP 重定向需要内核 NETLINK_SOCK_DIAG（udp_diag）");
+            }
             for (idx, sock) in bound.iter().enumerate() {
                 udp6_ports[idx] = sock.local_addr()?.port();
             }
@@ -107,7 +148,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
             .context("无法创建 IPv6 eBPF map（需要 root 或 CAP_BPF）")?,
     );
     let (pidns_dev, pidns_ino) = sys::pidns_id().unwrap_or((0, 0));
-    let params = progs::Params {
+    let mut params = progs::Params {
         map_fd: map.as_raw_fd(),
         map6_fd: map6.as_raw_fd(),
         pidns_dev,
@@ -120,27 +161,17 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         udp6_ports,
     };
     // Load everything before attaching anything, so a refusal changes nothing.
-    let required = [
-        (progs::rewrite(&params, false, false), CONNECT4),
-        (progs::rewrite(&params, true, false), CONNECT6),
-        (progs::rewrite(&params, false, true), SENDMSG4),
-        (progs::rewrite(&params, true, true), SENDMSG6),
-        (progs::restore(&params, false), RECVMSG4),
-        (progs::restore(&params, true), RECVMSG6),
-    ];
-    let optional = [
-        (progs::restore(&params, false), GETPEERNAME4),
-        (progs::restore(&params, true), GETPEERNAME6),
-    ];
-    let mut loaded = Vec::new();
-    for (insns, attach) in &required {
-        loaded.push((sys::load(insns, *attach)?, *attach, true));
-    }
-    for (insns, attach) in &optional {
-        if let Ok(fd) = sys::load(insns, *attach) {
-            loaded.push((fd, *attach, false));
+    // Linux < 6.10 rejects helper #120 (`bpf_get_ns_current_pid_tgid`) on
+    // `BPF_PROG_TYPE_CGROUP_SOCK_ADDR`; fall back to helper #14 (`(0, 0)`).
+    let loaded = match load_programs(&params) {
+        Ok(loaded) => loaded,
+        Err(_) if params.pidns_ino != 0 => {
+            params.pidns_dev = 0;
+            params.pidns_ino = 0;
+            load_programs(&params)?
         }
-    }
+        Err(err) => return Err(err),
+    };
 
     let serve_map = Arc::clone(&map);
     let serve_map6 = Arc::clone(&map6);
@@ -210,13 +241,13 @@ fn serve(
     if let Some(tcp6) = tcp6 {
         let tcp6 = tokio::net::TcpListener::from_std(tcp6)?;
         let tcp6_map = Arc::clone(&map6);
-        tokio::spawn(tcp_accept_loop(
+        tokio::spawn(tcp_accept_loop_blocking(
             tcp6,
             Arc::clone(&ctx),
             RELAY,
             stop.clone(),
-            move |sock, peer| {
-                let local = sock.local_addr().ok()?;
+            move |local, peer| {
+                let local = local?;
                 let (SocketAddr::V6(peer6), SocketAddr::V6(local6)) = (peer, local) else {
                     return None;
                 };
@@ -321,9 +352,19 @@ async fn udp6_loop(
             let SocketAddr::V6(peer6) = peer else {
                 continue;
             };
-            let Some(cookie) = linux_sock::socket_cookie_v6(peer6, local6, libc::IPPROTO_UDP)
-            else {
-                continue;
+            let cookie = match linux_sock::cached_udp_socket_cookie_v6(peer6, local6) {
+                Some(cookie) => cookie,
+                None => {
+                    let Some(cookie) = tokio::task::spawn_blocking(move || {
+                        linux_sock::socket_cookie_v6(peer6, local6, libc::IPPROTO_UDP)
+                    })
+                    .await
+                    .ok()
+                    .flatten() else {
+                        continue;
+                    };
+                    cookie
+                }
             };
             let Some(flow) = identify_v6(&map6, cookie, peer, local, libc::IPPROTO_UDP as u32)
             else {

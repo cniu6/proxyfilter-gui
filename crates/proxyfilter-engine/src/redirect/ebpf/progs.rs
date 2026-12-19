@@ -11,7 +11,6 @@ const HELPER_PID_TGID: i32 = 14;
 const HELPER_SOCKET_COOKIE: i32 = 46;
 const HELPER_NS_PID_TGID: i32 = 120;
 const HELPER_NETNS_COOKIE: i32 = 122;
-const BPF_ANY: i32 = 0;
 const NOEXIST: i32 = 1;
 const TCP: i32 = 6;
 const UDP: i32 = 17;
@@ -32,11 +31,14 @@ const USER_PORT: i16 = 24;
 const PROTOCOL: i16 = 36;
 
 // Stack layout: the 32-byte slot value at fp-32, the v4 key at fp-36, the 8-byte aligned v6 key at fp-40,
-// and the 8-byte `struct bpf_pidns_info { u32 pid; u32 tgid; }` scratch buffer at fp-48.
+// the 8-byte `struct bpf_pidns_info { u32 pid; u32 tgid; }` scratch buffer at fp-48,
+// the 8-byte saved IPv6 socket cookie at fp-56, and the 4-byte UDPv6 stripe cursor at fp-60.
 const VALUE: i16 = -32;
 const KEY: i16 = -36;
 const KEY6: i16 = -40;
 const NSINFO: i16 = -48;
+const COOKIE6: i16 = -56;
+const STRIPE6: i16 = -60;
 const RESTORE_KEY6: i16 = -8;
 
 /// Facts baked into every program.
@@ -59,7 +61,7 @@ pub(crate) struct Params {
 
 /// A port as `user_port` holds it: network order in the low 16 bits.
 fn net_port(port: u16) -> i32 {
-    i32::from(port.swap_bytes())
+    i32::from(port.to_be())
 }
 
 fn skip_other_netns(a: &mut Asm, p: &Params, allow: Label) {
@@ -126,18 +128,9 @@ fn our_port(a: &mut Asm, p: &Params) {
     a.mov(R3, net_port(p.tcp_port)).bind(tcp);
 }
 
-/// `R7` = our `[::1]` port (in `user_port` network order) for protocol `R9`
-/// using the destination hash already in `R7`. Sets `R7 = 0` when IPv6 is off.
-fn our_port6_into_r7(a: &mut Asm, p: &Params) {
-    let udp = a.label();
+/// Map stripe index `0..UDP6_PORTS` in `R7` to its `[::1]` port (`user_port` order).
+fn udp6_stripe_port_into_r7(a: &mut Asm, p: &Params) {
     let done = a.label();
-    a.jump(Cond::Ne, R9, TCP, udp);
-    a.mov(R7, net_port(p.tcp6_port)).goto(done);
-    a.bind(udp);
-    a.mov_reg(R3, R7)
-        .alu32(Op::Rsh, R3, 2)
-        .alu32_reg(Op::Xor, R7, R3)
-        .alu32(Op::And, R7, (UDP6_PORTS - 1) as i32);
     for (idx, &port) in p.udp6_ports.iter().enumerate() {
         let next = a.label();
         if idx + 1 < UDP6_PORTS {
@@ -260,24 +253,98 @@ pub(crate) fn rewrite(p: &Params, v6: bool, udp_only: bool) -> Vec<Insn> {
         // Native IPv6 destinations stay in AF_INET6 (`::1`) keyed by
         // `(socket_cookie, our_port6)` so `IPV6_V6ONLY` and source-bound IPv6
         // sockets never hit the kernel's IPv4-mapped address rejection.
+        // Entries are inserted with `NOEXIST` and verified on hit so colliding
+        // UDP/TCP flows fail closed instead of overwriting live mappings.
         a.load(Size::H, R3, FP, VALUE + 16)
             .alu32_reg(Op::Xor, R7, R3);
-        our_port6_into_r7(&mut a, p);
-        a.jump(Cond::Eq, R7, 0, allow);
-        a.mov_reg(R1, R6).call(HELPER_SOCKET_COOKIE);
-        a.jump(Cond::Eq, R0, 0, allow);
-        a.mov_reg(R3, R7)
-            .alu64(Op::Lsh, R3, 48)
-            .alu64_reg(Op::Xor, R0, R3);
-        a.store(Size::DW, FP, KEY6, R0);
-        a.load_map(R1, p.map6_fd)
-            .mov_reg(R2, FP)
-            .alu64(Op::Add, R2, KEY6.into());
-        a.mov_reg(R3, FP)
-            .alu64(Op::Add, R3, VALUE.into())
-            .mov(R4, BPF_ANY);
+        let udp6_path = a.label();
         let updated6 = a.label();
-        a.call(HELPER_UPDATE).jump(Cond::Eq, R0, 0, updated6).ret(0);
+        let refuse6 = a.label();
+        a.jump(Cond::Ne, R9, TCP, udp6_path);
+        if p.tcp6_port == 0 {
+            a.goto(allow);
+        } else {
+            let insert_tcp6 = a.label();
+            a.mov(R7, net_port(p.tcp6_port));
+            a.mov_reg(R1, R6).call(HELPER_SOCKET_COOKIE);
+            a.jump(Cond::Eq, R0, 0, allow);
+            a.mov_reg(R3, R7)
+                .alu64(Op::Lsh, R3, 48)
+                .alu64_reg(Op::Xor, R0, R3);
+            a.store(Size::DW, FP, KEY6, R0);
+            a.load_map(R1, p.map6_fd)
+                .mov_reg(R2, FP)
+                .alu64(Op::Add, R2, KEY6.into());
+            a.call(HELPER_LOOKUP).jump(Cond::Eq, R0, 0, insert_tcp6);
+            for off in [0, 8, 16, 24] {
+                a.load(Size::DW, R3, R0, off)
+                    .load(Size::DW, R4, FP, VALUE + off);
+                a.jump_reg(Cond::Ne, R3, R4, refuse6);
+            }
+            a.goto(updated6);
+            a.bind(insert_tcp6);
+            a.load_map(R1, p.map6_fd)
+                .mov_reg(R2, FP)
+                .alu64(Op::Add, R2, KEY6.into());
+            a.mov_reg(R3, FP)
+                .alu64(Op::Add, R3, VALUE.into())
+                .mov(R4, NOEXIST);
+            a.call(HELPER_UPDATE)
+                .jump(Cond::Eq, R0, 0, updated6)
+                .goto(refuse6);
+        }
+        a.bind(udp6_path);
+        if p.udp6_ports.contains(&0) {
+            a.goto(allow);
+        } else {
+            a.mov_reg(R3, R7)
+                .alu32(Op::Rsh, R3, 2)
+                .alu32_reg(Op::Xor, R7, R3)
+                .alu32(Op::And, R7, (UDP6_PORTS - 1) as i32);
+            a.store(Size::W, FP, STRIPE6, R7);
+            a.mov_reg(R1, R6).call(HELPER_SOCKET_COOKIE);
+            a.jump(Cond::Eq, R0, 0, allow);
+            a.store(Size::DW, FP, COOKIE6, R0);
+            for attempt in 0..UDP6_PORTS {
+                let compare = a.label();
+                let next = a.label();
+                a.load(Size::W, R7, FP, STRIPE6);
+                udp6_stripe_port_into_r7(&mut a, p);
+                a.load(Size::DW, R0, FP, COOKIE6);
+                a.mov_reg(R3, R7)
+                    .alu64(Op::Lsh, R3, 48)
+                    .alu64_reg(Op::Xor, R0, R3);
+                a.store(Size::DW, FP, KEY6, R0);
+                a.load_map(R1, p.map6_fd)
+                    .mov_reg(R2, FP)
+                    .alu64(Op::Add, R2, KEY6.into());
+                a.call(HELPER_LOOKUP).jump(Cond::Ne, R0, 0, compare);
+                a.load_map(R1, p.map6_fd)
+                    .mov_reg(R2, FP)
+                    .alu64(Op::Add, R2, KEY6.into());
+                a.mov_reg(R3, FP)
+                    .alu64(Op::Add, R3, VALUE.into())
+                    .mov(R4, NOEXIST);
+                a.call(HELPER_UPDATE)
+                    .jump(Cond::Eq, R0, 0, updated6)
+                    .goto(next);
+                a.bind(compare);
+                for off in [0, 8, 16, 24] {
+                    a.load(Size::DW, R3, R0, off)
+                        .load(Size::DW, R4, FP, VALUE + off);
+                    a.jump_reg(Cond::Ne, R3, R4, next);
+                }
+                a.goto(updated6);
+                a.bind(next);
+                if attempt + 1 < UDP6_PORTS {
+                    a.load(Size::W, R3, FP, STRIPE6)
+                        .alu32(Op::Add, R3, 1)
+                        .alu32(Op::And, R3, (UDP6_PORTS - 1) as i32);
+                    a.store(Size::W, FP, STRIPE6, R3);
+                }
+            }
+        }
+        a.bind(refuse6).ret(0);
         a.bind(updated6);
         a.mov(R4, 0)
             .store(Size::W, R6, USER_IP6, R4)

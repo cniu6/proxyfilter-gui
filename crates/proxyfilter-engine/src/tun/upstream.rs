@@ -377,7 +377,29 @@ pub(crate) async fn run_udp(
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-    let hdr = control.is_some().then(|| wire::header(dst));
+    let socks_target = control.is_some().then(|| {
+        if let Some(host) = req.domain.as_deref().filter(|_| dst.ip().is_unspecified()) {
+            wire::Target {
+                host: host.trim_end_matches('.').to_ascii_lowercase(),
+                port: dst.port(),
+            }
+        } else {
+            wire::Target {
+                host: dst.ip().to_canonical().to_string(),
+                port: dst.port(),
+            }
+        }
+    });
+    let hdr = match &socks_target {
+        Some(target) => match wire::target_header(target) {
+            Some(h) => Some(h),
+            None => {
+                req.flow.fail();
+                return;
+            }
+        },
+        None => None,
+    };
     let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
@@ -403,9 +425,9 @@ pub(crate) async fn run_udp(
             }
             recv = sock.recv(&mut rbuf) => match recv {
                 Ok(n) if n > 0 => {
-                    let payload = if hdr.is_some() {
+                    let payload = if let Some(expected) = &socks_target {
                         let Some(f) = wire::Datagram::parse(&rbuf[..n]) else { continue; };
-                        if f.target.ip() != Some(dst.ip()) || f.target.port != dst.port() { continue; }
+                        if !expected.accepts_reply(&f.target) { continue; }
                         f.payload
                     } else { &rbuf[..n] };
                     let payload_len = payload.len() as u64;

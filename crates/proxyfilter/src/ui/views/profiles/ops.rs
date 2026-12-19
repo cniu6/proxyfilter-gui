@@ -34,10 +34,10 @@ pub(in crate::ui) fn open_form(
 
 fn spawn_profile_op<T: Send + 'static>(
     app: &mut ProxyFilterApp,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
     work: impl FnOnce(&UnifiedCore) -> anyhow::Result<T> + Send + 'static,
-    on_ok: impl FnOnce(&mut ProxyFilterApp, T, &mut Window, &mut Context<ProxyFilterApp>) + 'static,
+    on_ok: impl FnOnce(&mut ProxyFilterApp, T, &mut Context<ProxyFilterApp>) + 'static,
 ) {
     let frame = app.frame();
     if app.profiles_pending || !app.allows(frame) {
@@ -45,33 +45,23 @@ fn spawn_profile_op<T: Send + 'static>(
     }
     app.profiles_pending = true;
     app.gate.invalidate();
-    let window_handle = window.window_handle();
     let core = std::sync::Arc::clone(&app.core);
     let task = cx.background_executor().spawn(async move { work(&core) });
-    // Always clear `profiles_pending` on the entity even if the Wayland window closed.
+    // Always clear `profiles_pending` and run `on_ok` on the entity even if the Wayland window closed.
     cx.spawn(async move |weak, cx| {
         let result = task.await;
-        let mut ok_value = None;
         let _ = weak.update(cx, |app, cx| {
             app.profiles_pending = false;
             app.gate.invalidate();
             match result {
                 Ok(value) => {
-                    ok_value = Some(value);
                     refresh(app, cx);
+                    on_ok(app, value, cx);
                 }
                 Err(err) => app.problem(&err),
             }
             cx.notify();
         });
-        if let Some(value) = ok_value {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = weak.update(cx, |app, cx| {
-                    on_ok(app, value, window, cx);
-                    cx.notify();
-                });
-            });
-        }
     })
     .detach();
     cx.notify();
@@ -134,7 +124,7 @@ pub(in crate::ui) fn submit_form(
             FormKind::Rename(id) => core.rename_profile(id, &work_name),
             FormKind::Copy(id) => core.duplicate_profile(id, &work_name).map(|_| ()),
         },
-        move |app, _, _, _| {
+        move |app, _, _| {
             app.profile_form = None;
             app.message(match &kind {
                 FormKind::NewBlank => tr::saved_blank(&name),
@@ -165,7 +155,7 @@ pub(in crate::ui) fn switch_profile(
         window,
         cx,
         move |core| core.switch_profile(&target),
-        |app, report, _, _| {
+        |app, report, _| {
             app.rule_screen.reset_after_profile_switch();
             app.rule_screen.scroll_to_top();
             app.confirm = None;
@@ -188,7 +178,7 @@ pub(in crate::ui) fn delete_profile(
         window,
         cx,
         move |core| core.delete_profile(&target),
-        |app, _, _, _| {
+        |app, _, _| {
             app.confirm = None;
             app.message(tr::deleted());
         },

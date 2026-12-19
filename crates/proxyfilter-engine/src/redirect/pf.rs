@@ -12,7 +12,7 @@ mod running {
     use super::{natlook, rules};
     use crate::redirect::Active;
     use crate::transparent::runner::{self, Runner};
-    use crate::transparent::serve::tcp_accept_loop;
+    use crate::transparent::serve::tcp_accept_loop_blocking;
     use crate::transparent::{Intercepted, Relay};
     use crate::tun::device::OutboundGuard;
     use crate::EngineContext;
@@ -84,13 +84,13 @@ mod running {
         for listener in listeners.into_iter().flatten() {
             let listener = tokio::net::TcpListener::from_std(listener)?;
             let dev = Arc::clone(&dev);
-            tokio::spawn(tcp_accept_loop(
+            tokio::spawn(tcp_accept_loop_blocking(
                 listener,
                 Arc::clone(&ctx),
                 RELAY,
                 stop.clone(),
-                move |sock, peer| {
-                    let local = sock.local_addr().ok()?;
+                move |local, peer| {
+                    let local = local?;
                     let dst = natlook::lookup(dev.as_raw_fd(), peer, local).ok()?;
                     let owner = crate::process::lookup_tcp_owner(peer, dst)
                         .or_else(|| crate::process::lookup_tcp_owner(peer, local));
