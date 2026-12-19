@@ -138,7 +138,7 @@ LangString KEEP_DATA ${LANG_JAPANESE} "%LOCALAPPDATA%\ProxyFilterGUI 内の設�
   Pop $0
   Pop $1
   ${If} $0 == 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(RUNNING)"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(RUNNING)" /SD IDOK
     Abort
   ${EndIf}
 !macroend
@@ -146,7 +146,7 @@ LangString KEEP_DATA ${LANG_JAPANESE} "%LOCALAPPDATA%\ProxyFilterGUI 内の設�
 Function .onInit
 !if "${ARCH}" == "arm64"
   ${IfNot} ${IsNativeARM64}
-    MessageBox MB_OK|MB_ICONSTOP "$(WRONG_ARCH)"
+    MessageBox MB_OK|MB_ICONSTOP "$(WRONG_ARCH)" /SD IDOK
     Abort
   ${EndIf}
 !endif

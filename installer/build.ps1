@@ -19,6 +19,13 @@ param(
     [string]$OutDir = 'dist'
 )
 $ErrorActionPreference = 'Stop'
+$callerDir = (Get-Location).Path
+$resolvedOutDir = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { [IO.Path]::GetFullPath((Join-Path $callerDir $OutDir)) }
+$resolvedCargoTarget = if ($env:CARGO_TARGET_DIR) {
+    if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { [IO.Path]::GetFullPath((Join-Path $callerDir $env:CARGO_TARGET_DIR)) }
+} else {
+    $null
+}
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 $previous = $env:PROXYFILTER_EMBED_DRIVERS
@@ -40,9 +47,13 @@ try {
     if (-not ((rustc -vV) -match '^host: (x86_64|aarch64)-pc-windows-msvc')) { throw 'A Windows MSVC Rust toolchain is required' }
     $triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Arch]
     $driverArch = @{ x64 = 'amd64'; arm64 = 'arm64' }[$Arch]
-    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    $target = if ($resolvedCargoTarget) { $resolvedCargoTarget } else { Join-Path $root 'target' }
     $exe = Join-Path $target "$triple\release\proxyfilter.exe"
-    $out = (New-Item -ItemType Directory -Force -Path $OutDir).FullName
+    if ($SkipBuild -and -not (Test-Path -LiteralPath $exe)) {
+        $hostFallback = Join-Path $target 'release\proxyfilter.exe'
+        if (Test-Path -LiteralPath $hostFallback) { $exe = $hostFallback }
+    }
+    $out = (New-Item -ItemType Directory -Force -Path $resolvedOutDir).FullName
     $drivers = Join-Path $root 'dist\drivers'
     $driverDir = Join-Path $drivers $driverArch
     # x64 embeds the verified Wintun and WinDivert files in the executable.
@@ -76,6 +87,34 @@ try {
     $bytes = [IO.File]::ReadAllBytes($exe)
     $pe = [BitConverter]::ToInt32($bytes, 0x3C)
     if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne $machine) { throw "proxyfilter.exe is not a windows-$Arch binary" }
+    if ($SkipBuild -and -not $SkipDrivers -and $Arch -eq 'x64') {
+        function Test-Subslice([byte[]]$Haystack, [byte[]]$Needle) {
+            if ($Needle.Length -eq 0 -or $Haystack.Length -lt $Needle.Length) { return $false }
+            $first = $Needle[0]
+            $limit = $Haystack.Length - $Needle.Length
+            $idx = [Array]::IndexOf($Haystack, $first, 0)
+            while ($idx -ge 0 -and $idx -le $limit) {
+                $match = $true
+                for ($k = 1; $k -lt $Needle.Length; $k += [Math]::Max(1, [int]($Needle.Length / 64))) {
+                    if ($Haystack[$idx + $k] -ne $Needle[$k]) { $match = $false; break }
+                }
+                if ($match -and $Haystack[$idx + $Needle.Length - 1] -eq $Needle[$Needle.Length - 1]) {
+                    for ($k = 1; $k -lt $Needle.Length; $k++) {
+                        if ($Haystack[$idx + $k] -ne $Needle[$k]) { $match = $false; break }
+                    }
+                    if ($match) { return $true }
+                }
+                $idx = [Array]::IndexOf($Haystack, $first, $idx + 1)
+            }
+            return $false
+        }
+        foreach ($embedded in 'wintun.dll', 'WinDivert.dll', 'WinDivert64.sys') {
+            $needle = [IO.File]::ReadAllBytes((Join-Path $driverDir $embedded))
+            if (-not (Test-Subslice $bytes $needle)) {
+                throw "Prebuilt proxyfilter.exe does not embed $embedded. Rebuild without -SkipBuild (or with PROXYFILTER_EMBED_DRIVERS), or pass -SkipDrivers."
+            }
+        }
+    }
 
     $guide = Join-Path $root 'agent-readme.md'
     $base = "ProxyFilterGUI-$version-windows-$Arch"
