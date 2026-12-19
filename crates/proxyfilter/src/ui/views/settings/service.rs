@@ -48,6 +48,7 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
         Button::new("service-refresh")
             .icon(AssetIcon::RefreshCw)
             .tooltip(tr::service_refresh())
+            .accessibility_label(tr::service_refresh())
             .disabled(busy),
         cx.listener(|this, _, window, cx| {
             this.refresh_service_state_async(window, cx);

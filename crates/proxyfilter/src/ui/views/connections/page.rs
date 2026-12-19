@@ -239,8 +239,7 @@ fn protocols(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     // Mixed never classifies QUIC. Only offer it for an explicit source label,
     // never by port. A previously selected filter can always be cleared.
     let quic = app.proto_filter == ProtoFilter::Quic
-        || app
-            .snapshot
+        || shown_snapshot(app)
             .recent_connections
             .iter()
             .any(|row| row.protocol == TransportProtocol::Quic);

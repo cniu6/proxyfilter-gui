@@ -36,7 +36,7 @@
   "topology_empty_hint": "應用程式 → 規則 / 迴路防護 → 代理節點 / 指定網路卡 / 直連 → 網際網路",
   "topology_internet": "網際網路",
   "topology_route_direct": "直連出口",
-  "topology_route_bypass": "自動旁路 -> 直連",
+  "topology_route_bypass": "自動旁路 → 直連",
   "topology_route_block": "已攔截封鎖",
   "topology_route_nic": "網路卡 · {nic}",
   "topology_flows": "{count} 次",

@@ -200,7 +200,11 @@ pub(super) fn render(
                             }
                         }),
                         AssetIcon::RefreshCw,
-                        rows.iter().any(|row| row.ip_running),
+                        if exits {
+                            rows.iter().any(|row| row.ip_running)
+                        } else {
+                            app.core.any_probe_running()
+                        },
                         cx,
                     ))
                     .into_any_element();
@@ -224,6 +228,7 @@ pub(super) fn render(
     if rows.is_empty() {
         let (title, detail) = if app.core.config.read().proxies.is_empty()
             && app.core.config.read().proxy_groups.is_empty()
+            && app.core.config.read().proxy_chains.is_empty()
         {
             (tr::empty_title(), tr::no_nodes())
         } else if app.proxy_filter == crate::ui::ProxyKindFilter::Chains {

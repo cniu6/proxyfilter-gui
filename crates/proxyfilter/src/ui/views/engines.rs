@@ -400,10 +400,15 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                             // Runtime status belongs only to the selected mode.
                             // Readiness below answers a different question.
                             .when(desc.mode == view.mode, |r| {
-                                let (label, color) = if view.status == EngineStatus::Running {
-                                    (shell::running(), theme.success)
-                                } else {
-                                    (tr::engine_not_running(), theme.muted_foreground)
+                                let (label, color) = match view.status {
+                                    EngineStatus::Running => (shell::running(), theme.success),
+                                    EngineStatus::Degraded => (shell::degraded(), theme.danger),
+                                    EngineStatus::StubReady => {
+                                        (tr::reserved_layer(), theme.warning)
+                                    }
+                                    EngineStatus::Stopped => {
+                                        (tr::engine_not_running(), theme.muted_foreground)
+                                    }
                                 };
                                 r.child(
                                     h_flex()

@@ -122,7 +122,8 @@ impl ProxyFilterApp {
             .child(div().size(px(6.)).rounded_full().bg(dot_color))
             .child(div().font_medium().text_color(theme.foreground).child(mode))
             .when(active_ports > 0, |pill| {
-                pill.child(tr::port_count(active_ports))
+                pill.child(div().child("·"))
+                    .child(tr::port_count(active_ports))
             })
             .when_some(addr, |pill, addr| {
                 pill.child(div().child("·")).child(div().child(addr))
@@ -232,10 +233,14 @@ impl ProxyFilterApp {
             IconName::WindowMaximize
         };
 
+        #[cfg(target_os = "linux")]
+        let show_pin = !self.compact && !crate::system::is_wayland_window(window);
+        #[cfg(not(target_os = "linux"))]
+        let show_pin = !self.compact;
         h_flex().h_full().flex_shrink_0().items_start().child(
             h_flex()
                 .h(tokens::CAPTION_HEIGHT)
-                .when(!self.compact, |row| row.child(pin_btn))
+                .when(show_pin, |row| row.child(pin_btn))
                 .when(captions.min, |row| {
                     row.child(native_btn(
                         "caption-min",

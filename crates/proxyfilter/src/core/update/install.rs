@@ -41,7 +41,7 @@ fn running_appimage(exe: &Path) -> Option<PathBuf> {
 /// The AppImage runtime mounts the image at `APPDIR` and names the image file
 /// in `APPIMAGE`. Both must agree with the running binary before either is
 /// trusted, so a stray variable cannot redirect an update to another file.
-pub(super) fn appimage_file(
+pub(crate) fn appimage_file(
     exe: &Path,
     image: Option<std::ffi::OsString>,
     mount: Option<std::ffi::OsString>,
@@ -62,7 +62,38 @@ pub(super) fn appimage_file(
 /// The Debian package and the RPM install the same files; dpkg keeps a file
 /// list for its own installs, so an installed copy without one came from the RPM.
 fn installed_by_dpkg() -> bool {
-    Path::new("/var/lib/dpkg/info/proxyfiltergui.list").is_file()
+    if Path::new("/var/lib/dpkg/info/proxyfiltergui.list").is_file() {
+        return true;
+    }
+    fs::read_dir("/var/lib/dpkg/info")
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("proxyfiltergui:") && name.ends_with(".list"))
+        })
+}
+
+fn in_macos_app_bundle(exe: &Path) -> bool {
+    let Some(macos) = exe.parent() else {
+        return false;
+    };
+    let Some(contents) = macos.parent() else {
+        return false;
+    };
+    let Some(bundle) = contents.parent() else {
+        return false;
+    };
+    macos.file_name().and_then(|n| n.to_str()) == Some("MacOS")
+        && contents.file_name().and_then(|n| n.to_str()) == Some("Contents")
+        && bundle
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
 }
 
 fn has_bundled_system_extension(exe: &Path) -> bool {
@@ -239,7 +270,11 @@ impl Download {
             }
             return Err(Fault::Storage);
         }
-        let _ = stage.keep();
+        // Keep rollback backups beside standalone portable binaries, but never
+        // leave `.proxyfilter-backup-*` directories inside a macOS `.app` bundle.
+        if !(cfg!(target_os = "macos") && in_macos_app_bundle(exe)) {
+            let _ = stage.keep();
+        }
         Ok(())
     }
 }

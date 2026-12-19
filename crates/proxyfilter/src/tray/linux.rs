@@ -128,7 +128,12 @@ fn parse_gtk_theme_darkness(theme: &str) -> Option<bool> {
     if lower.is_empty() {
         return None;
     }
-    Some(lower.ends_with(":dark") || lower.contains("-dark"))
+    Some(
+        lower.ends_with(":dark")
+            || lower.contains("-dark")
+            || lower.contains("_dark")
+            || lower.ends_with("dark"),
+    )
 }
 
 fn portal_color_scheme() -> Option<u32> {
@@ -397,14 +402,14 @@ impl TrayHandle {
         if let Ok(mut slot) = self.labels.lock() {
             *slot = labels;
         }
-        self.repaint();
+        self.repaint_now();
     }
 
     pub(crate) fn update_status(&self, next: TrayStatus) {
         if let Ok(mut status) = self.status.lock() {
             *status = next;
         }
-        self.repaint();
+        self.repaint_now();
     }
 
     fn refresh_appearance_async(&self) {
@@ -431,12 +436,16 @@ impl TrayHandle {
         }
     }
 
-    /// Refresh the published icon after a desktop appearance change.
-    pub(crate) fn repaint(&self) {
+    fn repaint_now(&self) {
         self.refresh_appearance_async();
         if let Some(service) = &self.service {
             let _ = service.update(|_| {});
         }
+    }
+
+    /// Refresh the published icon after a desktop appearance change.
+    pub(crate) fn repaint(&self) {
+        self.refresh_appearance_async();
     }
 }
 
@@ -544,6 +553,8 @@ mod tests {
         assert_eq!(super::parse_portal_color_scheme(0), None);
         assert_eq!(super::parse_gtk_theme_darkness("Adwaita:dark"), Some(true));
         assert_eq!(super::parse_gtk_theme_darkness("Breeze-Dark"), Some(true));
+        assert_eq!(super::parse_gtk_theme_darkness("BreezeDark"), Some(true));
+        assert_eq!(super::parse_gtk_theme_darkness("Arc_Dark"), Some(true));
         assert_eq!(super::parse_gtk_theme_darkness("Adwaita"), Some(false));
         assert_eq!(super::parse_gtk_theme_darkness(""), None);
     }
