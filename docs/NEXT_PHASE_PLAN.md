@@ -1,5 +1,8 @@
 # 第二阶段执行计划
 
+> [!NOTE]
+> **历史阶段快照（2026-12-13）**：本文记录第二阶段启动时的方案与基线。当前默认引擎已改为 `Tun`，侧栏为 9 项，手动 PAC 与 `WinsockHook` 已移除，现有 10 种引擎（含 Linux `NftRedirect` / `EbpfRedirect` 与 macOS `PfRedirect` / `NetworkExtension`）。最新进度请以 [ROADMAP_AND_ISSUES.md](ROADMAP_AND_ISSUES.md) 与 [ENGINES_AND_ROUTING.md](ENGINES_AND_ROUTING.md) 为准。
+
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [唯一待办清单](ROADMAP_AND_ISSUES.md) · [验证方法与实测](TESTING.md)
 
 **R12 与 R13 的代码、自动化与九页实窗验收已完成**，见[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)与[实窗验收](R12_WINDOW_ACCEPTANCE.md)；尚未覆盖输入法、高 DPI、多屏与刷新系统语言后重启。 前两批已改导航、总览、连接和规则编辑；监听命令先从界面移到后台，其余页面分批跟进。节点探测可能影响是否回退直连，相关修正独立提交和审核。新增系统接管能力另行立项。
@@ -23,12 +26,12 @@
 | R3 转发，部分实现 | [Mixed](../crates/proxyfilter-engine/src/mixed.rs)支持 HTTP CONNECT、SOCKS5 TCP 及 UDP ASSOCIATE。见 [TCP](../crates/proxyfilter-engine/tests/mixed_tcp.rs)、[UDP](../crates/proxyfilter-engine/tests/udp_associate.rs) 回环测试 | 上游限无认证 HTTP CONNECT 或 SOCKS5，UDP 只走可用的 SOCKS5 上游或直连。普通 HTTP 转发、代理认证和到代理的 TLS 未实现 |
 | R4 解析与防环，部分实现 | [防环](../crates/proxyfilter-engine/src/loop_guard.rs)和[用例](../crates/proxyfilter-engine/src/loop_guard/tests.rs)覆盖自连、目标频率、可见明文 TCP/UDP 53 重复问题。[UDP 策略](../crates/proxyfilter-engine/src/mixed/udp/policy.rs)叠加 443 限制 | 共享阈值可能误报或漏报。看不到 DoH、DoT 或上游内部解析。[地址池](../crates/proxyfilter-core/src/dns.rs)不提供 DNS 应答。需可控解析器和真实客户端 |
 | R5 应用与网卡，部分实现，实机验证受限 | Windows [进程查询](../crates/proxyfilter-engine/src/process/windows_peer.rs)尽力识别直接相连的进程。[接口绑定](../crates/proxyfilter-engine/src/nic/windows_nic.rs)只作用于本进程新建套接字。[用例](../crates/proxyfilter-engine/src/nic/tests.rs) | 真实源地址需双网卡对端核对。退出时中继随进程停止。绑定动作不等于独立 `DirectNic` 引擎 |
-| R6 统计，已有上限和恢复路径 | [统计](../crates/proxyfilter-core/src/telemetry.rs)、[边界测试](../crates/proxyfilter-core/src/telemetry/tests/limits.rs)、[账本](../crates/proxyfilter/src/core/usage.rs)。保留 60 个采样点，活动明细和结束事件各限 2,048 条，应用和节点各限 512 项含“其他” | 窗口每秒取 `snapshot(64)`。有变化时约每 30 秒写账本，退出再结算。关闭直连明细仍计路线总量。清历史和清累计仅有内存接口，需长跑、异常退出差额和隐私复核 |
+| R6 统计，已有上限和恢复路径 | [统计](../crates/proxyfilter-core/src/telemetry.rs)、[边界测试](../crates/proxyfilter-core/src/telemetry/tests/limits.rs)、账本 `core/usage.rs`（历史路径）。保留 60 个采样点，活动明细和结束事件各限 2,048 条，应用和节点各限 512 项含“其他” | 窗口每秒取 `snapshot(64)`。有变化时约每 30 秒写账本，退出再结算。关闭直连明细仍计路线总量。清历史和清累计仅有内存接口，需长跑、异常退出差额和隐私复核 |
 | R7 配置，部分实现 | [原生存储](../crates/proxyfilter-core/src/config/storage.rs)及[测试](../crates/proxyfilter-core/src/config/tests.rs)、[交换测试](../crates/proxyfilter-core/src/exchange/tests.rs)。TOML、JSON 完整替换，PPX、Clash YAML 仅路由子集 | 加密配置和凭据存储未实现。真实第三方版本与剪贴板互操作待验。先把保护、隐私和回退变化列入确认摘要。原生导出无法保证任意自由文本已脱敏，分享前复查 DNS URL 路径、节点名称和进程路径 |
 | R8 桌面，已有八页 | [窗口状态](../crates/proxyfilter/src/ui/mod.rs)、[入口](../crates/proxyfilter/src/main.rs)和[组件](../crates/proxyfilter/src/ui/components.rs)。已有草稿、校验、确认、主题和分页 | 关最后一窗即退出。没有托盘驻留、后台重开。优先信息层级、上下文与窄窗，键盘、高 DPI、多屏待测 |
 | R9 性能，有离线证据 | [规则基准](../crates/proxyfilter-core/examples/rule_bench.rs)分测改动作、端口重建、查询。旧版另有启动、切页和回环握手记录 | 离线测量排除存储、窗口和网络。尚缺提交到实际生效耗时与长时间负载后的资源趋势 |
 | R10 构建，本机可验，远程待授权 | [工作流](../.github/workflows/ci.yml)仅手动 `test` 或 `build`。只有后者在检查通过后打包 Windows 单文件 | 需同一候选版本远程运行两种模式、下载并验收。无自动发布，当前不推送、不分派工作流 |
-| R11 PAC，手动接入已实现 | [端点](../crates/proxyfilter-engine/src/mixed/pac.rs)、[撤销测试](../crates/proxyfilter-engine/tests/mixed_tcp/manual_pac.rs)、[恢复测试](../crates/proxyfilter/src/core/tests/pac.rs)。Mixed 可复制脚本，明确授权后同端口提供 URL | 不改系统代理。客户端采用、缓存、换端口和撤销后的实际行为需逐版本验证 |
+| R11 PAC，历史方案（已移除） | 早期版本曾提供回环 PAC 端点（历史文件 `mixed/pac.rs`、`manual_pac.rs`、`tests/pac.rs`），现已改为直连本机端口的系统代理开关。 | 不改系统代理。客户端采用、缓存、换端口和撤销后的实际行为需逐版本验证 |
 
 ### 新增需求与交付目标
 
@@ -59,7 +62,7 @@
 | [连接记录](../crates/proxyfilter/src/ui/views/connections.rs) | 多行记录和日志逐条堆叠，长字段难核对 | 表头对齐应用、目标、策略和结果，按需查看详情。长文本可查看已记录内容，窄窗能区分状态和已有策略说明，缺失的错误原因不猜测 |
 | [分流规则](../crates/proxyfilter/src/ui/views/rules.rs) | 编辑替换列表，条件和动作挤在同一表单 | 宽窗并排参照，窄窗有明确返回。分组条件和动作，保存、取消、试算容易找到。错误贴近输入，返回保留筛选、页码和未放弃的草稿。切页清理敏感进程缓存，丢弃过时结果 |
 | [代理节点](../crates/proxyfilter/src/ui/views/proxies.rs) | 编辑时看不到其他节点，探测易误作代理可用 | 沿用规则编辑布局。区分未测、检测中、TCP 可达、本地拒绝和失败，不声称已验证上游协议或 UDP。引用中的节点删除失败要有修复提示 |
-| [网卡出口](../crates/proxyfilter/src/ui/views/nic_binding.rs) | 未加载、无接口和读取失败需要区分 | 只在用户请求时读取。说明绑定范围，失效接口提示重选。切页不保留接口名称和地址展示 |
+| 网卡出口（历史视图 `nic_binding.rs`） | 未加载、无接口和读取失败需要区分 | 只在用户请求时读取。说明绑定范围，失效接口提示重选。切页不保留接口名称和地址展示 |
 | [监听引擎](../crates/proxyfilter/src/ui/views/engines.rs) | 可运行模式与预留入口同权，确认离操作较远 | 分列当前监听、可用模式、预留能力。PAC 授权紧邻触发点，取消不切换，切回 Mixed 后不能复制有效 URL |
 | [高级防护](../crates/proxyfilter/src/ui/views/protection.rs) | 多组说明同等突出，容易混淆已生效与偏好 | 按生效、仅保存、预留分组。明确可见 DNS 范围和 UDP 策略取交集，不能把预留 `dns_hijack` 画成系统 DNS 已接管 |
 | [配置管理](../crates/proxyfilter/src/ui/views/profiles.rs) | 全量替换和路由导入影响不同，摘要缺少前后差异 | 格式旁标明范围，PAC 单独分区。预览显示未匹配动作、直连明细、防护和回退变化，不展示进程路径或节点地址。取消、切换格式、重读失败或切页不能使用旧候选 |
@@ -124,8 +127,8 @@
 | 顺序和入口 | 接入要求 | 必须复核 |
 | --- | --- | --- |
 | 首批公共状态与[窗口外壳](../crates/proxyfilter/src/ui/shell.rs) | [窗口状态](../crates/proxyfilter/src/ui/mod.rs)跟踪请求号、来源页、导航和操作代次。构建正文、滚动容器、页头或响应旧按钮前，先检查本地仍有请求或核心状态不为 `Idle` | 核心先空闲但回填未到时仍显示处理中，导航、主题和后台计量可用。每秒仅通知重绘，不读配置、引擎、诊断或遥测快照，不重置滚动位置 |
-| 首批[监听引擎](../crates/proxyfilter/src/ui/views/engines.rs)与 [PAC](../crates/proxyfilter/src/ui/views/pac.rs) | 启停使用 `Start`、`Stop`。`Switch` 切换 Mixed 或明确授权的 PAC，停止和启用 PAC 保留二次确认。检查地址时校验候选，确认后按原文与同版本快照生成 `Apply` | 启停不改版本，须另核当前状态、模式、操作代次和确认序号。更改地址或输入法合成中不得套用旧确认。冲突或保存失败保留输入。停机后授权 PAC 仍停机，不报告 URL 可用 |
-| [规则草稿](../crates/proxyfilter/src/ui/rule_draft.rs)、[规则开关](../crates/proxyfilter/src/ui/views/rules/list.rs)和[公共删除](../crates/proxyfilter/src/ui/controls.rs) | 开始编辑时绑定版本。保存、改默认动作、启停规则、删除都用 `Apply` | 慢写时双击只提交一次。失败保留输入，成功只收起对应草稿。旧回调不能清掉新稿、覆盖其他页面提示或丢失列表位置 |
+| 首批[监听引擎](../crates/proxyfilter/src/ui/views/engines.rs)（历史 PAC 页 `pac.rs` 已移除） | 启停使用 `Start`、`Stop`。`Switch` 切换 Mixed 或明确授权的 PAC，停止和启用 PAC 保留二次确认。检查地址时校验候选，确认后按原文与同版本快照生成 `Apply` | 启停不改版本，须另核当前状态、模式、操作代次和确认序号。更改地址或输入法合成中不得套用旧确认。冲突或保存失败保留输入。停机后授权 PAC 仍停机，不报告 URL 可用 |
+| [规则草稿](../crates/proxyfilter/src/ui/rule_draft.rs)、[规则列表](../crates/proxyfilter/src/ui/views/rules/list/mod.rs)和[公共删除](../crates/proxyfilter/src/ui/controls.rs) | 开始编辑时绑定版本。保存、改默认动作、启停规则、删除都用 `Apply` | 慢写时双击只提交一次。失败保留输入，成功只收起对应草稿。旧回调不能清掉新稿、覆盖其他页面提示或丢失列表位置 |
 | [节点草稿](../crates/proxyfilter/src/ui/node_draft.rs) | 保存与删除共享命令入口，探测独立，不用规则版本提交 | 被引用节点删除、无效输入和已过期配置均不覆盖旧配置。保留原有确认步骤 |
 | [配置管理](../crates/proxyfilter/src/ui/views/profiles.rs)与[防护开关](../crates/proxyfilter/src/ui/views/protection/controls.rs) | 只提交预览过的候选及其版本，防护选项逐个迁移。导入成功后在有效窗口内同步监听输入和页码 | 切页取消未确认预览，不撤销已受理事务。慢写、过期或失败不能覆盖新输入。导入解析和导出序列化耗时另测 |
 
@@ -133,13 +136,13 @@
 
 ## 四、平台评估顺序
 
-P0 当前仅有 [Mixed 和手动 PAC](ENGINES_AND_ROUTING.md) 共用的回环路径可运行。`DirectNic` 规则只为 Mixed 的出站套接字选择网卡。其余六种注册项的[预留实现](../crates/proxyfilter-engine/src/registry/reserved.rs)会拒绝启动。打开[构建特性](../crates/proxyfilter-engine/Cargo.toml) `engine-tun` 或 `engine-windivert` 不会启用驱动。以下是技术建议，尚未批准系统变更。
+P0 当前仅有 [Mixed 和手动 PAC](ENGINES_AND_ROUTING.md) 共用的回环路径可运行。`DirectNic` 规则只为 Mixed 的出站套接字选择网卡。其余预留项（历史文件 `registry/reserved.rs`）在当时会拒绝启动。打开[构建特性](../crates/proxyfilter-engine/Cargo.toml) `engine-tun` 或 `engine-windivert` 不会启用驱动。以下是技术建议，尚未批准系统变更。
 
 | 顺序与主责 | 前置条件和可交付物 | 验收与替代方案 |
 | --- | --- | --- |
 | P0 复核现有出口，平台与引擎 | Windows 双网卡与受控回显对端。验证 [TCP](../crates/proxyfilter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfilter-engine/src/mixed/udp/outbound/connect.rs) 的直连、上游及失效接口，报告源地址 | [指定网卡](../crates/proxyfilter-engine/src/nic.rs)仅绑定本进程套接字。没有实机只记录绑定测试。若目标是退出不断链，[独立路径](../crates/proxyfilter-engine/src/direct_nic.rs)须证明不依赖中继，另测正常退出、异常退出与断网 |
 | P1 仅评审 Windows 按应用控制，平台 | 先评审 [WFP 过滤](../crates/proxyfilter-engine/src/wfp.rs)的应用归属、放行与阻止边界。列明隔离 Windows 11 设备、用户授权、服务、签名、冲突和回滚条件。此阶段只交评审材料 | 核对误拦截、启动失败、重启、卸载和策略还原。过滤本身不能让流量经过代理。透明重定向须另审驱动签名、兼容和恢复。未获批准继续显式接入 |
-| P2 其他透明方案，网络后端 | [TUN](../crates/proxyfilter-engine/src/tun.rs)需明确虚拟网卡、签名、IPv4/IPv6、路由、UDP、DNS 与 FakeIP 责任。[WinDivert](../crates/proxyfilter-engine/src/windivert_engine.rs)独立评估来源、权限、签名和冲突 | 在独立测试机记录休眠、恢复、异常退出和卸载前后的系统差异。未通过前维持预留。[WinsockHook](../crates/proxyfilter-engine/src/hook.rs)不作为默认路线，不承诺所有应用兼容 |
+| P2 其他透明方案，网络后端 | [TUN](../crates/proxyfilter-engine/src/tun.rs)需明确虚拟网卡、签名、IPv4/IPv6、路由、UDP、DNS 与 FakeIP 责任。[WinDivert](../crates/proxyfilter-engine/src/windivert_engine.rs)独立评估来源、权限、签名和冲突 | 在独立测试机记录休眠、恢复、异常退出和卸载前后的系统差异。未通过前维持预留。`WinsockHook`（历史占位 `hook.rs`，现已移除）不作为默认路线，不承诺所有应用兼容 |
 | 桌面驻留与系统设置，平台与运行时 | [平台接口](../crates/proxyfilter-engine/src/platform.rs)在 Windows 只读检查当前用户启动项与提升状态。托盘先设计重开和真正退出，再考虑各自获准的登录自启、服务、系统代理 | 每项独立记录原值和所有权。拒绝授权、用户改值或卸载时不能覆盖后续更改。没有可恢复入口就保持关窗退出，按需选无窗口模式 |
 | Linux 与 macOS，平台与集成 | 各自原生环境先做无窗口测试和启停，再决定桌面依赖、窗口验收和分发 | 非 Windows 不支持现有网卡绑定。没有原生环境只报告 Linux musl 交叉检查，不能标记原生可用 |
 

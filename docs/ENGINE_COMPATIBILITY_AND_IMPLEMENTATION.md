@@ -8,16 +8,18 @@
 
 ## 1. 跨操作系统与版本兼容总表
 
+> 注：旧方案 `SystemProxyPac` 与 `WinsockHook` 均已从当前引擎枚举中移除；以下表格记录跨系统实现原理，Linux 现已实装 `NftRedirect` 与 `EbpfRedirect`（见下），macOS 实装 `PfRedirect` 与 `NetworkExtension`。
+
 | 层级 | 引擎模式 | Win 7/8.1 (x64) | Win 10 (1809–22H2 x64) | Win 11 21H2–25H2 (x64) | Win 11 ARM64 | Linux (5.4+/6.x) | macOS (12–15) | 权限与驱动要求 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **L1** | `MixedInbound` | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 标准用户、零驱动 |
-| **L2** | `SystemProxyPac` | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | GNOME/KDE + PAC | `networksetup` + PAC | 标准用户、零驱动 |
-| **L3** | `WinsockHook` | 已废弃 (LSP) | 受 UWP/反作弊拦截 | 受 PPL/ACG/HVCI 拦截 | 不可行 | `LD_PRELOAD` 局限 | SIP 禁止注入 | 仅保留诊断，推荐 L5/L8 |
+| **L2** | 系统代理（直连本机端口） | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | 完整支持 (WinINet) | GNOME/KDE 直写 | `networksetup` 直写 | 标准用户、零驱动 |
+| **L3** | `WinsockHook`（已移除） | 已废弃 (LSP) | 受 UWP/反作弊拦截 | 受 PPL/ACG/HVCI 拦截 | 不可行 | `LD_PRELOAD` 局限 | SIP 禁止注入 | 已移除，推荐 `Tun` / `WinDivert` |
 | **L4** | `DirectNic` | 完整支持 (`IP_UNICAST_IF`) | 完整支持 | 完整支持 | 完整支持 | 完整支持 (`SO_BINDTODEVICE`) | 完整支持 (`IP_BOUND_IF`) | 标准用户（Linux 绑定需 `CAP_NET_RAW`/root） |
 | **L5** | `Tun` (`smoltcp` + 虚拟网卡) | 需 `wintun.dll` | 需 `wintun.dll` (amd64) | 需 `wintun.dll` (amd64, WHQL) | 需 `wintun.dll` (arm64, WHQL) | `/dev/net/tun` 原生支持 | `utun` 原生支持 | 管理员/root；Windows 需官方签名 `wintun.dll` |
-| **L6** | `WfpCalloutRedirect` | 需 EV 签名 `.sys` | 需 WHQL/HLK `.sys` | 需 WHQL+HVCI `.sys` | 需原生 ARM64 `.sys` | 对应 eBPF cgroup | 对应 `NETransparentProxyProvider` | 需微软 HLK 认证内核驱动，保留环境探测 |
+| **L6** | `WfpCalloutRedirect` | 需 EV 签名 `.sys` | 需 WHQL/HLK `.sys` | 需 WHQL+HVCI `.sys` | 需原生 ARM64 `.sys` | 对应 `EbpfRedirect` / `NftRedirect` | 对应 `NetworkExtension` | 需微软 HLK 认证内核驱动（源码见 `windows/wfp-redirect/`） |
 | **L7** | `WfpFirewall` (用户态 BFE) | 完整支持 | 完整支持 | 完整支持 (Secure Boot/HVCI 兼容) | 完整支持 | `nft`/`iptables` 独立链 | `pf` 锚点规则 | 管理员/root、**零内核驱动** |
-| **L8** | `WinDivert` (透明包改写) | 需 `WinDivert64.sys` | 需 `WinDivert.dll/sys` | 需签名驱动，**注意 24H2 HVCI/内存完整性拦截** | **无官方签名 ARM64 驱动** | 对应 eBPF/TPROXY | 不适用 | 管理员 + 官方 `WinDivert.dll` & `.sys` |
+| **L8** | `WinDivert` (透明包改写) | 需 `WinDivert64.sys` | 需 `WinDivert.dll/sys` | 需签名驱动，**注意 24H2 HVCI/内存完整性拦截** | **无官方签名 ARM64 驱动** | 对应 `EbpfRedirect` / `NftRedirect` | 不适用 | 管理员 + 官方 `WinDivert.dll` & `.sys` |
 
 ---
 
@@ -82,10 +84,14 @@
 - **核心设计（吸收 `ProxyBridge` 实战经验）**：
   - 运行时动态加载官方签名 `WinDivert.dll` + 同目录 `WinDivert64.sys`（x64）/ `WinDivert32.sys`（x86）；
   - 过滤表达式内置 `not impostor` 防止重注入回环，显式放行 DHCP（UDP 67/68/546/547）与本程序自身中继/上游连接；
-  - **8 KB 原子端口决策位图**：对已判定 `DIRECT` 的连接后续数据包 1 次原子读直接放行，避免高频调用 `GetExtendedTcpTable` 吃满 CPU；
+  - **32 KiB 原子端口决策位图**：对已判定 `DIRECT` 的连接后续数据包 1 次原子读直接放行（IPv4/IPv6 × TCP/UDP 四张 `65536` bit 位图共 32 KiB），避免高频调用 `GetExtendedTcpTable` 吃满 CPU；
   - **进程归属与自进程豁免**：改用 `lookup_tcp_owner`（支持非回环 `SYN_SENT | ESTABLISHED`）与 `lookup_udp_owner` 反查源 PID，确保按进程规则命中与 `self_pid` 自身出站连接豁免生效；
   - **本机透明 TCP/UDP 中继 + Peer 校验**：改写命中 `PROXY` / `DirectNic` 规则的 TCP SYN 和 UDP 报文的目的端口到本机中继口并互换源/目的地址（重算校验和），中继收到后校验对端与原始流表一致再交由 `RuleEngine` 上游转发。IPv4 与 IPv6 各有一组中继套接字，共用同一端口号，按地址族还原原始来源。UDP 命中不支持 UDP 的节点时直接丢弃，不降级直连。实机管理员驱动抓包仍待验证；
   - **精准 Windows 错误诊断**：区分 `ERROR_FILE_NOT_FOUND(2)`（驱动缺失/被杀软隔离）、`ERROR_ACCESS_DENIED(5)`（缺管理员权限）、`ERROR_INVALID_IMAGE_HASH(577)`（签名校验失败）、`ERROR_SERVICE_DISABLED(1058)`（残留服务被禁用）、`ERROR_DRIVER_BLOCKED(1275)`（被 Windows 11 24H2 HVCI/内存完整性拦截）以及 ARM64 无官方签名驱动。
+
+### Linux `EbpfRedirect` 与 `NftRedirect`
+- **`NftRedirect`**：仅操作独立 `proxyfilter` 表（停止时整表删除，不 flush 他人规则），TCP `redirect` + UDP `TPROXY`。
+- **`EbpfRedirect`**：cgroup v2 `connect`/`sendmsg`/`recvmsg` 钩子；IPv6 采用 `/104` `src ::1` 槽位路由以解决 RFC 6724 源地址不匹配问题，并保留 `[::1]` + `socket_cookie` 四条纹回退。两模式均已在 `scripts/netns/run-all.sh` 临时命名空间中实测通过。
 
 ---
 

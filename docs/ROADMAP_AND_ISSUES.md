@@ -2,7 +2,7 @@
 
 [文档索引](INDEX.md) · [需求与分工](REQUIREMENTS.md) · [已验基线与复现方法](TESTING.md)
 
-本页统一跟踪待办。基线为 `8bb9fda`，`2951a14` 只更新文档。[第二阶段执行计划](NEXT_PHASE_PLAN.md)说明桌面改版、探测修正和后台提交的分工与顺序。下列优先级和补测样本量为建议。勾选时附上提交号、环境和结果。驱动与系统写入仅在获授权的环境验证。
+本页统一跟踪待办。最新主分支基线为 `635dde2`（`main`）。[第二阶段执行计划](NEXT_PHASE_PLAN.md)为历史阶段记录。下列优先级和补测样本量为建议。勾选时附上提交号、环境和结果。驱动与系统写入仅在获授权的环境验证。
 
 ## 当前进度
 
@@ -46,7 +46,7 @@
 - [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [托盘模块](../crates/proxyfilter/src/tray/mod.rs)、[lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfilter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
 - [ ] **系统集成（R1、R11，平台）**。登录自启、服务及系统代理写入分别审批。依赖明确授权和变更前状态记录。验收取消、权限拒绝、异常终止、卸载及还原，不覆盖用户后续修改。保存偏好和手动 PAC 均不算系统接管。
 - [ ] **TUN 与 DNS（R3、R4，网络后端）**。TUN 数据面（Linux 策略路由 + `SO_MARK`、macOS `IP_BOUND_IF`、Windows `OutboundGuard::WindowsUnicastIf` + TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed + TCP 背压）已在代码与模拟/回环单测落地，macOS 26.2 实机已验证直连与逐应用归属，Linux 在隔离网络命名空间实测了五种模式的真实出口（见[Linux 数据面实测](TESTING.md#linux-数据面实测)）；仍缺 Windows 管理员 `wintun.dll` 实机抓包、TUN IPv6 数据面实测（Linux 测试内核未开 IPv6）、休眠恢复、异常退出路由还原及 FakeIP/内置 DNS 应答（现有地址池不提供 DNS 应答）。
-- [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。零驱动 L7 WFP 动态会话与 L8 WinDivert TCP NAT（含 `self_pid` 豁免）已在代码层落地，WinDivert 的 UDP 中继与 IPv6 中继已实现，仍缺隔离测试机上的管理员实机权限、签名/HVCI 冲突、启动失败与退出清理验收。L3 `WinsockHook` 保持预留不可启动；L6 `WfpCalloutRedirect` 见下一条。
+- [ ] **WFP 与 WinDivert（R3、R5，Windows 平台）**。零驱动 L7 WFP 动态会话与 L8 WinDivert TCP/UDP 双栈 NAT（含 `self_pid` 豁免与 `LoopGuard` DNS 检查）已在代码层落地，仍缺隔离测试机上的管理员实机权限、签名/HVCI 冲突、启动失败与退出清理验收。`WinsockHook` 已从引擎枚举移除；L6 `WfpCalloutRedirect` 见下一条。
 - [x] **Linux 按程序重定向（R5，Linux 引擎）**。`NftRedirect`（TCP `redirect` + UDP `TPROXY`）和 `EbpfRedirect`（cgroup `connect`/`sendmsg`/`recvmsg` 钩子）已实装，并用 [redirect-test.sh](../scripts/netns/redirect-test.sh) 在隔离网络命名空间验证了 TCP、UDP 回包来源、按程序拦截、热替换规则、停止后完全还原和二次启动。[出口实测](../crates/proxyfilter-engine/tests/route_exits.rs)另核对每条规则的实际出口（直连、代理 A/B、链、第二块网卡、拦截），PR 检查里自动运行。仍缺真机的 IPv6（测试内核未开 IPv6）、Docker 等改写防火墙的软件共存和长时间运行。
 - [ ] **macOS 按程序接管（R5，macOS 引擎）**。`PfRedirect`（只管 TCP，`DIOCNATLOOK` 取原目的地）与 `NetworkExtension`（TCP + UDP，回环桥接带令牌和进程号）的 Rust 部分已完成并通过两种芯片的交叉编译和桥接单测；[Swift 系统扩展、启动器与打包签名公证脚本](../macos/NetworkExtension/README.md)已写好但本环境没有 Xcode，未编译。需要：Apple Developer Program 账号、Developer ID 证书、Network Extension 与 System Extension 权限的描述文件、公证；然后在 macOS 11+ 真机上验证首次允许、TCP/UDP、按程序拦截、停止与卸载。
 - [ ] **Windows WFP 内核重定向（R5，Windows 引擎）**。[驱动源码、INF、WDK 工程与打包脚本](../windows/wfp-redirect/README.md)和用户态对接已完成，Rust 部分通过 Windows 交叉编译；驱动本身本环境无 WDK，未编译。需要：在 Windows 测试机开测试签名编译加载、Driver Verifier 与内存完整性下运行；正式分发需 EV 代码签名证书和 Partner Center 认证签名。只管 TCP。
