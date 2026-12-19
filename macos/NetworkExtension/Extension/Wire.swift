@@ -20,19 +20,53 @@ enum Wire {
         Data([UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)])
     }
 
+    private static func validDestinationV4(_ raw: Data) -> Bool {
+        guard raw.count == 4 else { return false }
+        let b0 = raw[raw.startIndex]
+        let isBroadcast = b0 == 255 && raw[raw.startIndex + 1] == 255
+            && raw[raw.startIndex + 2] == 255 && raw[raw.startIndex + 3] == 255
+        return b0 != 0 && (b0 & 0xf0) != 224 && !isBroadcast
+    }
+
+    private static func validDestinationV6(_ raw: Data) -> Bool {
+        guard raw.count == 16 else { return false }
+        if raw.allSatisfy({ $0 == 0 }) || raw[raw.startIndex] == 0xff {
+            return false
+        }
+        let mappedPrefix = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff])
+        if raw.prefix(12) == mappedPrefix {
+            return validDestinationV4(Data(raw.suffix(4)))
+        }
+        return true
+    }
+
     /// Never truncate an identity, host, or payload into a different valid value.
     /// `NWHostEndpoint` is used throughout: plain `NWEndpoint` is ambiguous once
     /// both the Network and NetworkExtension modules are imported.
     static func endpoint(_ ep: NWHostEndpoint?, destination: Bool) -> Data? {
         guard let ep else { return destination ? nil : Data([0]) }
         guard let port = UInt16(ep.port),
-              !destination || port != 0 else { return nil }
-        let name = ep.hostname
+              !destination || port != 0 else { return destination ? nil : Data([0]) }
+        let rawName = ep.hostname
+        let name: String
+        if !destination, let zone = rawName.firstIndex(of: "%") {
+            name = String(rawName[..<zone])
+        } else {
+            name = rawName
+        }
         guard !name.isEmpty, name.utf8.count <= 255, !name.contains("%"),
               name.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-              name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        if let v4 = IPv4Address(name) { return Data([4]) + v4.rawValue + u16(port) }
-        if let v6 = IPv6Address(name) { return Data([6]) + v6.rawValue + u16(port) }
+              name.rangeOfCharacter(from: .controlCharacters) == nil
+        else { return destination ? nil : Data([0]) }
+        if let v4 = IPv4Address(name) {
+            if destination && !validDestinationV4(v4.rawValue) { return nil }
+            return Data([4]) + v4.rawValue + u16(port)
+        }
+        if let v6 = IPv6Address(name) {
+            if destination && !validDestinationV6(v6.rawValue) { return nil }
+            return Data([6]) + v6.rawValue + u16(port)
+        }
+        if !destination { return Data([0]) }
         let bytes = Data(name.utf8)
         return Data([3, UInt8(bytes.count)]) + bytes + u16(port)
     }

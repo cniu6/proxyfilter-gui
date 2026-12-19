@@ -33,8 +33,18 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         settings.excludedNetworkRules = [
             NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "127.0.0.0", port: "0"),
                           prefix: 8, protocol: .any),
+            NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "169.254.0.0", port: "0"),
+                          prefix: 16, protocol: .any),
+            NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "224.0.0.0", port: "0"),
+                          prefix: 4, protocol: .any),
+            NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "255.255.255.255", port: "0"),
+                          prefix: 32, protocol: .any),
             NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "::1", port: "0"),
                           prefix: 128, protocol: .any),
+            NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "fe80::", port: "0"),
+                          prefix: 10, protocol: .any),
+            NENetworkRule(destinationNetwork: NWHostEndpoint(hostname: "ff00::", port: "0"),
+                          prefix: 8, protocol: .any),
         ]
         setTunnelNetworkSettings(settings) { error in completionHandler(error) }
     }

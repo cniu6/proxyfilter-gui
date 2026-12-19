@@ -20,6 +20,8 @@ final class TCPRelay {
     private let conn: NWConnection
     private let header: Data?
     private var closed = false
+    private var appEOF = false
+    private var bridgeEOF = false
     private let lock = NSLock()
 
     init(flow: NEAppProxyTCPFlow, bridge: BridgeConfig, app: AppIdentity) {
@@ -32,21 +34,24 @@ final class TCPRelay {
 
     func start() {
         guard let header else { return close(WireError.badFrame) }
-        conn.stateUpdateHandler = { [self] state in
+        conn.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
             switch state {
             case .ready:
-                flow.open(withLocalEndpoint: nil) { [self] error in
-                    if error != nil { return close(error) }
-                    conn.send(content: header, completion: .contentProcessed { [self] e in
-                        if e != nil { return close(e) }
-                        appToBridge()
-                        bridgeToApp()
+                self.flow.open(withLocalEndpoint: nil) { [weak self] error in
+                    guard let self else { return }
+                    if error != nil { return self.close(error) }
+                    self.conn.send(content: header, completion: .contentProcessed { [weak self] e in
+                        guard let self else { return }
+                        if e != nil { return self.close(e) }
+                        self.appToBridge()
+                        self.bridgeToApp()
                     })
                 }
-            case .failed(let error):
-                close(error)
+            case .waiting(let error), .failed(let error):
+                self.close(error)
             case .cancelled:
-                close(nil)
+                self.close(nil)
             default:
                 break
             }
@@ -56,10 +61,15 @@ final class TCPRelay {
 
     private func appToBridge() {
         flow.readData { [self] data, error in
-            guard error == nil, let data, !data.isEmpty else {
-                // The app finished sending: half-close toward the bridge.
+            if let error { return close(error) }
+            guard let data, !data.isEmpty else {
+                // The app finished sending: half-close toward the bridge without aborting downloads.
+                flow.closeReadWithError(nil)
                 conn.send(content: nil, contentContext: .finalMessage, isComplete: true,
-                          completion: .contentProcessed { _ in })
+                          completion: .contentProcessed { [self] e in
+                              if let e { return close(e) }
+                              finishHalf(fromApp: true)
+                          })
                 return
             }
             conn.send(content: data, completion: .contentProcessed { [self] e in
@@ -70,14 +80,33 @@ final class TCPRelay {
 
     private func bridgeToApp() {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, error in
+            if let error { return close(error) }
             if let data, !data.isEmpty {
                 flow.write(data) { [self] e in
                     if e != nil { return close(e) }
-                    done ? close(nil) : bridgeToApp()
+                    if done {
+                        flow.closeWriteWithError(nil)
+                        finishHalf(fromApp: false)
+                    } else {
+                        bridgeToApp()
+                    }
                 }
+            } else if done {
+                flow.closeWriteWithError(nil)
+                finishHalf(fromApp: false)
             } else {
-                close(error)
+                bridgeToApp()
             }
+        }
+    }
+
+    private func finishHalf(fromApp: Bool) {
+        lock.lock()
+        if fromApp { appEOF = true } else { bridgeEOF = true }
+        let bothDone = appEOF && bridgeEOF
+        lock.unlock()
+        if bothDone {
+            close(nil)
         }
     }
 
@@ -112,21 +141,24 @@ final class UDPRelay {
 
     func start() {
         guard let header else { return close(WireError.badFrame) }
-        conn.stateUpdateHandler = { [self] state in
+        conn.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
             switch state {
             case .ready:
-                flow.open(withLocalEndpoint: nil) { [self] error in
-                    if error != nil { return close(error) }
-                    conn.send(content: header, completion: .contentProcessed { [self] e in
-                        if e != nil { return close(e) }
-                        appToBridge()
-                        bridgeToApp()
+                self.flow.open(withLocalEndpoint: nil) { [weak self] error in
+                    guard let self else { return }
+                    if error != nil { return self.close(error) }
+                    self.conn.send(content: header, completion: .contentProcessed { [weak self] e in
+                        guard let self else { return }
+                        if e != nil { return self.close(e) }
+                        self.appToBridge()
+                        self.bridgeToApp()
                     })
                 }
-            case .failed(let error):
-                close(error)
+            case .waiting(let error), .failed(let error):
+                self.close(error)
             case .cancelled:
-                close(nil)
+                self.close(nil)
             default:
                 break
             }
@@ -140,18 +172,39 @@ final class UDPRelay {
                 return close(error)
             }
             guard datagrams.count == endpoints.count else { return close(WireError.badFrame) }
-            var batch = Data()
+            var batches: [Data] = []
+            var current = Data()
             for (payload, endpoint) in zip(datagrams, endpoints) {
+                // Skip multicast, broadcast, or scoped link-local datagrams on shared
+                // unconnected UDP sockets instead of killing active unicast sessions.
                 guard let hostEndpoint = endpoint as? NWHostEndpoint,
-                      let frame = Wire.frame(hostEndpoint, payload),
-                      batch.count + frame.count <= 1_048_576
-                else { return close(WireError.badFrame) }
-                batch.append(frame)
+                      let frame = Wire.frame(hostEndpoint, payload)
+                else { continue }
+                if !current.isEmpty && current.count + frame.count > 1_048_576 {
+                    batches.append(current)
+                    current = Data()
+                }
+                current.append(frame)
             }
-            conn.send(content: batch, completion: .contentProcessed { [self] e in
-                e == nil ? appToBridge() : close(e)
-            })
+            if !current.isEmpty {
+                batches.append(current)
+            }
+            guard !batches.isEmpty else {
+                appToBridge()
+                return
+            }
+            sendBatches(batches, index: 0)
         }
+    }
+
+    private func sendBatches(_ batches: [Data], index: Int) {
+        guard index < batches.count else {
+            appToBridge()
+            return
+        }
+        conn.send(content: batches[index], completion: .contentProcessed { [self] e in
+            e == nil ? sendBatches(batches, index: index + 1) : close(e)
+        })
     }
 
     private func bridgeToApp() {
