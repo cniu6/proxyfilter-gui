@@ -8,6 +8,7 @@ mod ext_tests;
 mod filters;
 #[cfg(test)]
 mod groups_tests;
+mod host_index;
 mod index;
 mod order;
 mod policy;
