@@ -117,10 +117,12 @@
 
 ## ダウンロードとパッケージ
 
+各 OS でどのファイルを選び、どうインストールするか（macOS で未署名アプリを初回に開く方法を含む）は[ダウンロードとインストール](docs/INSTALL.md#english)を参照してください。
+
 **設定 → バージョン情報** を開くと [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) の正式版を確認します。接続できない場合は、このセッション用の HTTP(S) フォワードプロキシを設定して再試行できます。ダウンロードの進捗確認とキャンセルが可能です。SHA-256 の検証後にもう一度確認すると、インストーラーを開きます。ポータブル版は旧版をバックアップして置き換え、次回起動時に反映します。
 
 - Windows x64 は `powershell -File installer/build.ps1` で単体 EXE、ガイドとライセンス付き ZIP、NSIS 3 インストーラーを作成します。`-PortableOnly` で NSIS を省略できます。内蔵の Wintun と WinDivert は必要なときに展開します。
-- Linux と macOS は[パッケージ手順](docs/UNIX_PACKAGING.md)に従って x64、arm64 ポータブル版、`.deb`、`.pkg` を作成できます。[GitHub Actions](.github/workflows/ci.yml) の手動ビルドは Windows 成果物のみをアップロードします。
+- Linux と macOS は[パッケージ手順](docs/UNIX_PACKAGING.md)に従って x64、arm64 ポータブル版、`.deb`、`.pkg` を作成できます。Linux では `.rpm` と `.AppImage` も作成できます。[GitHub Actions](.github/workflows/ci.yml) は手動 `build` または `v*` タグで 6 ターゲットすべてをパッケージし、タグの場合は下書き Release にアップロードします。
 - Tab と Shift+Tab で移動し、Enter またはスペースで操作します。ナビゲーション、選択項目、進捗には読み上げ用の名前があります。[検証範囲](docs/R12_WINDOW_ACCEPTANCE.md)もご覧ください。
 - 自動化には `proxyfilter --help` と同梱の [CLI ガイド](agent-readme.md)を使用します。MCP サーバーは不要です。`--headless` は選択されたエンジンをすぐに起動します。空のディレクトリでは既定の TUN に注意してください。
 

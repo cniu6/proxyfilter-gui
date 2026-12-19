@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -20,7 +20,43 @@ pub(super) fn target() -> Result<Target, Fault> {
             Kind::Portable
         },
         rpm: installed && cfg!(target_os = "linux") && !installed_by_dpkg(),
+        appimage: !installed && running_appimage(&exe).is_some(),
     })
+}
+
+/// The file a portable update replaces: the AppImage itself when this copy
+/// runs from one, otherwise the running executable.
+fn portable_file() -> Result<PathBuf, Fault> {
+    let exe = env::current_exe().map_err(|_| Fault::Storage)?;
+    Ok(running_appimage(&exe).unwrap_or(exe))
+}
+
+fn running_appimage(exe: &Path) -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    appimage_file(exe, env::var_os("APPIMAGE"), env::var_os("APPDIR"))
+}
+
+/// The AppImage runtime mounts the image at `APPDIR` and names the image file
+/// in `APPIMAGE`. Both must agree with the running binary before either is
+/// trusted, so a stray variable cannot redirect an update to another file.
+pub(super) fn appimage_file(
+    exe: &Path,
+    image: Option<std::ffi::OsString>,
+    mount: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let image = PathBuf::from(image?);
+    let mount = PathBuf::from(mount?);
+    if !image.is_absolute() || !mount.is_absolute() || mount.parent().is_none() {
+        return None;
+    }
+    if !exe.starts_with(&mount) || image.starts_with(&mount) {
+        return None;
+    }
+    fs::symlink_metadata(&image)
+        .is_ok_and(|m| m.is_file())
+        .then_some(image)
 }
 
 /// The Debian package and the RPM install the same files; dpkg keeps a file
@@ -53,12 +89,16 @@ impl Download {
         if proxyfilter_engine::probe_host(None).is_elevated {
             return Err(Fault::Elevated);
         }
-        if target()?.kind != self.asset.kind {
+        let target = target()?;
+        // An AppImage asset only replaces an AppImage, and a raw binary only a raw binary.
+        if target.kind != self.asset.kind
+            || target.appimage != self.asset.name.ends_with(".AppImage")
+        {
             return Err(Fault::Install);
         }
         self.verify()?;
         match self.asset.kind {
-            Kind::Portable => self.replace(&env::current_exe().map_err(|_| Fault::Storage)?),
+            Kind::Portable => self.replace(&portable_file()?),
             Kind::Installer => {
                 let path = self.path();
                 #[cfg(windows)]

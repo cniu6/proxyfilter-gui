@@ -2,12 +2,16 @@
 # Package prebuilt proxyfilter binaries for Linux/macOS. Bash 3.2 compatible.
 # No cargo, no execution, no install, no system configuration, no upload,
 # no signing. Every target gets an installer and a portable build:
-#   Linux:  .deb and .rpm; portable .tar.gz
+#   Linux:  .deb and .rpm; portable .tar.gz, plus an .AppImage when
+#           --appimage-tool and --appimage-runtime are given
 #   macOS:  .pkg and .dmg; portable .zip holding ProxyFilterGUI.app
 # plus the raw "-portable" binary the in-app updater downloads. Installed and
 # portable copies keep their settings in the per-user data directory, never
 # beside the binary. --build-only writes only the portable files.
+# The AppImage step runs the pinned appimagetool that
+# installer/unix/fetch-appimage-tools.sh downloaded and checked.
 # Usage: installer/build-unix.sh --target linux-x64 --binary-dir BIN --out OUT [--build-only]
+#          [--appimage-tool TOOL --appimage-runtime RUNTIME]
 #        installer/build-unix.sh --check --target linux-x64 [--binary-dir BIN]
 #        BIN/<target>/proxyfilter or BIN/<triple>/proxyfilter must exist.
 set -euf -o pipefail
@@ -22,6 +26,8 @@ build_only=0
 check_only=0
 targets=
 work=
+appimage_tool=
+appimage_runtime=
 
 die() { printf 'build-unix.sh: %s\n' "$*" >&2; exit 64; }
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -36,6 +42,8 @@ while [ "$#" -gt 0 ]; do
       case " $targets " in *" $2 "*) die "duplicate target" ;; esac
       case "$2" in linux-x64|linux-arm64|macos-x64|macos-arm64) targets="$targets $2" ;; *) die "invalid target" ;; esac
       shift 2 ;;
+    --appimage-tool) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--appimage-tool needs a value"; appimage_tool=$2; shift 2 ;;
+    --appimage-runtime) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--appimage-runtime needs a value"; appimage_runtime=$2; shift 2 ;;
     --check) check_only=1; shift ;;
     --build-only) build_only=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -64,6 +72,15 @@ else
 fi
 if [ -n "$bindir" ]; then
   bindir=$(cd -- "$bindir" && pwd -P) || die "cannot resolve --binary-dir"
+fi
+# Both AppImage inputs or neither; an AppImage needs the installer step.
+if [ -n "$appimage_tool$appimage_runtime" ]; then
+  [ -n "$appimage_tool" ] && [ -n "$appimage_runtime" ] || die "--appimage-tool and --appimage-runtime go together"
+  [ "$check_only" -eq 0 ] && [ "$build_only" -eq 0 ] || die "--appimage-tool cannot be combined with --check or --build-only"
+  [ -f "$appimage_tool" ] && [ ! -L "$appimage_tool" ] || die "--appimage-tool must be a regular file"
+  [ -f "$appimage_runtime" ] && [ ! -L "$appimage_runtime" ] || die "--appimage-runtime must be a regular file"
+  appimage_tool=$(cd -- "$(dirname -- "$appimage_tool")" && pwd -P)/${appimage_tool##*/}
+  appimage_runtime=$(cd -- "$(dirname -- "$appimage_runtime")" && pwd -P)/${appimage_runtime##*/}
 fi
 
 # tool target os arch triple deb_arch
@@ -144,7 +161,7 @@ make_app() { # parent binary
   fi
   fill "$here/unix/macos/Info.plist" > "$appbundle/Contents/Info.plist"
   find "$appbundle" -type f -exec chmod 0644 {} +
-  chmod 0755 -- "$appbundle/Contents/MacOS/proxyfilter"
+  chmod 0755 "$appbundle/Contents/MacOS/proxyfilter"
   if command -v plutil >/dev/null 2>&1; then plutil -lint "$appbundle/Contents/Info.plist"; fi
 }
 
@@ -167,7 +184,7 @@ for t in $targets; do
   # The raw updater asset; the in-app updater replaces only the binary of a
   # portable copy.
   cp -- "$bin" "$out/$base"
-  chmod 0755 -- "$out/$base"
+  chmod 0755 "$out/$base"
 
   if [ "$os" = linux ]; then
     stage="$work/$app-$version-$os-$arch"
@@ -175,8 +192,8 @@ for t in $targets; do
     cp -- "$bin" "$stage/proxyfilter"
     cp -- "$guide" "$stage/agent-readme.md"
     cp -- "$license" "$stage/LICENSE"
-    chmod 0755 -- "$stage/proxyfilter"
-    chmod 0644 -- "$stage/agent-readme.md" "$stage/LICENSE"
+    chmod 0755 "$stage/proxyfilter"
+    chmod 0644 "$stage/agent-readme.md" "$stage/LICENSE"
     tar -czf "$out/$base.tar.gz" -C "$work" "${stage##*/}"
   else
     portable="$work/portable-$t"
@@ -211,7 +228,7 @@ for t in $targets; do
     cp -- "$root/crates/proxyfilter/resources/icons/logo-128.png" "$pkg/usr/share/icons/hicolor/128x128/apps/proxyfiltergui.png"
     find "$pkg" -type f -exec chmod 0644 {} +
     (cd -- "$pkg" && find opt usr -type f -print | LC_ALL=C sort | xargs md5sum) > "$pkg/DEBIAN/md5sums"
-    chmod 0755 -- "$pkg/opt/proxyfiltergui/proxyfilter"
+    chmod 0755 "$pkg/opt/proxyfiltergui/proxyfilter"
     dpkg-deb --root-owner-group --build "$pkg" "$out/$app-$version-linux-$arch.deb"
 
     # The same files as an RPM for Fedora, openSUSE and other RPM systems.
@@ -230,6 +247,35 @@ for t in $targets; do
     built=$(find "$rpmtop/RPMS" -name '*.rpm' -type f | head -n 1)
     [ -n "$built" ] || die "rpmbuild produced no package"
     cp -- "$built" "$out/$app-$version-linux-$arch.rpm"
+
+    # A single-file portable copy. It uses the system's libraries like the
+    # .tar.gz; the AppImage adds only the desktop entry and icon.
+    if [ -n "$appimage_tool" ]; then
+      appdir="$work/appimage-$t/ProxyFilterGUI.AppDir"
+      mkdir -p -- "$appdir/usr/bin" "$appdir/usr/share/applications" \
+        "$appdir/usr/share/icons/hicolor/128x128/apps"
+      cp -- "$bin" "$appdir/usr/bin/proxyfilter"
+      cp -- "$guide" "$appdir/usr/bin/agent-readme.md"
+      cp -- "$license" "$appdir/usr/bin/LICENSE"
+      # Inside the image the program is found through AppRun, not /opt.
+      sed -e '/^TryExec=/d' -e 's|^Exec=.*|Exec=proxyfilter|' \
+        "$here/unix/linux/ProxyFilterGUI.desktop" > "$appdir/proxyfiltergui.desktop"
+      cp -- "$appdir/proxyfiltergui.desktop" "$appdir/usr/share/applications/proxyfiltergui.desktop"
+      icon="$root/crates/proxyfilter/resources/icons/logo-128.png"
+      cp -- "$icon" "$appdir/proxyfiltergui.png"
+      cp -- "$icon" "$appdir/usr/share/icons/hicolor/128x128/apps/proxyfiltergui.png"
+      cp -- "$icon" "$appdir/.DirIcon"
+      ln -s usr/bin/proxyfilter "$appdir/AppRun"
+      find "$appdir" -type f -exec chmod 0644 {} +
+      chmod 0755 "$appdir/usr/bin/proxyfilter"
+      appimage_arch=x86_64; [ "$arch" = arm64 ] && appimage_arch=aarch64
+      # Extract-and-run needs no FUSE on the build machine.
+      ARCH=$appimage_arch VERSION=$version APPIMAGE_EXTRACT_AND_RUN=1 \
+        "$appimage_tool" --no-appstream --runtime-file "$appimage_runtime" \
+        "$appdir" "$out/$app-$version-linux-$arch.AppImage" >/dev/null 2>"$work/appimagetool-$t.log" \
+        || { cat -- "$work/appimagetool-$t.log" >&2; die "appimagetool failed for $t"; }
+      chmod 0755 "$out/$app-$version-linux-$arch.AppImage"
+    fi
   else
     command -v pkgbuild >/dev/null 2>&1 || die "pkgbuild not found; use --build-only"
     command -v hdiutil >/dev/null 2>&1 || die "hdiutil not found; use --build-only"

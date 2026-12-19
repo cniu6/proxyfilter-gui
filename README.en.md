@@ -120,13 +120,15 @@ All transparent modes are **injection-free** (no DLL injection, no Winsock LSP):
 
 ## Download & Packaging
 
+Which file to download for your system, how to install it, and how to open the unsigned app on macOS the first time: see [Download and install](docs/INSTALL.md#english).
+
 Open **Settings → About** to check [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) for stable versions. If GitHub is unreachable, enter an HTTP(S) forward proxy for this session and retry. Review the release, confirm the download and follow its progress. After SHA-256 verification, confirm again to open the installer or replace a portable copy with a backup. The latter takes effect on next launch.
 
 | Platform | Build | Output |
 | --- | --- | --- |
 | Windows x64 | `powershell -File installer/build.ps1` | Portable EXE, ZIP with guide and licenses, and NSIS 3 installer. Use `-PortableOnly` to skip NSIS. Wintun and WinDivert are embedded by default and extracted on demand |
-| Linux and macOS | [Native packaging](docs/UNIX_PACKAGING.md) | x64 and arm64 portable archives, raw update binaries and `.deb` or `.pkg` installers |
-| GitHub Actions | [Manual build](.github/workflows/ci.yml) | Windows artifacts only. Publishing a release is a separate step |
+| Linux and macOS | [Native packaging](docs/UNIX_PACKAGING.md) | x64 and arm64 portable archives, raw update binaries, Linux `.deb`, `.rpm` and `.AppImage`, macOS `.pkg` and `.dmg` |
+| GitHub Actions | [Build workflow](.github/workflows/ci.yml) | Manual `build` or a pushed `v*` tag packages all six targets (24 files) with `SHA256SUMS.txt`. A tag also uploads them to a draft Release that a maintainer publishes. Unsigned |
 
 Use Tab or Shift+Tab to navigate and Enter or Space to activate controls. Screen reader labels cover navigation, segmented choices and update progress. See [coverage](docs/R12_WINDOW_ACCEPTANCE.md).
 

@@ -9,6 +9,7 @@ const WIN: Target = Target {
     arch: "x86_64",
     kind: Kind::Portable,
     rpm: false,
+    appimage: false,
 };
 const DATA: &[u8] = b"verified payload";
 
@@ -135,7 +136,8 @@ fn exact_package_and_architecture_are_required() {
                 os,
                 arch,
                 kind,
-                rpm: false
+                rpm: false,
+                appimage: false,
             }
             .filename("2.0.0")
             .unwrap()
@@ -147,6 +149,7 @@ fn exact_package_and_architecture_are_required() {
         arch: "x86_64",
         kind: Kind::Installer,
         rpm: true,
+        appimage: false,
     };
     assert_eq!(
         rpm.filename("2.0.0").as_deref(),
@@ -161,6 +164,25 @@ fn exact_package_and_architecture_are_required() {
     .unwrap()
     .ends_with("linux-x64-portable"));
     assert!(Target { arch: "x86", ..WIN }.filename("2.0.0").is_none());
+    // A copy running from an AppImage updates from the AppImage, never the raw binary.
+    let image = Target {
+        os: "linux",
+        arch: "aarch64",
+        kind: Kind::Portable,
+        rpm: false,
+        appimage: true,
+    };
+    assert_eq!(
+        image.filename("2.0.0").as_deref(),
+        Some("ProxyFilterGUI-2.0.0-linux-arm64.AppImage")
+    );
+    assert!(Target {
+        kind: Kind::Installer,
+        ..image
+    }
+    .filename("2.0.0")
+    .unwrap()
+    .ends_with("linux-arm64.deb"));
     let mut data = fixture();
     data["assets"][0]["name"] = json!("other.exe");
     assert!(matches!(
@@ -332,5 +354,31 @@ async fn streamed_download_reports_bytes_and_rechecks_before_applying() {
         } else {
             assert!(matches!(result, Err(Fault::InvalidAsset)));
         }
+    }
+}
+
+#[test]
+fn appimage_update_targets_only_the_image_that_mounted_this_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("ProxyFilterGUI.AppImage");
+    fs::write(&image, DATA).unwrap();
+    let mount = dir.path().join(".mount_ProxyF");
+    let exe = mount.join("usr/bin/proxyfilter");
+    let some = |p: &std::path::Path| Some(p.as_os_str().to_owned());
+    assert_eq!(
+        install::appimage_file(&exe, some(&image), some(&mount)),
+        Some(image.clone())
+    );
+    // Missing, relative, unrelated or self-referencing values are ignored.
+    for (image_var, mount_var) in [
+        (None, some(&mount)),
+        (some(&image), None),
+        (Some("ProxyFilterGUI.AppImage".into()), some(&mount)),
+        (some(&image), some(&dir.path().join("elsewhere"))),
+        (some(&mount.join("inner.AppImage")), some(&mount)),
+        (some(&dir.path().join("missing.AppImage")), some(&mount)),
+        (some(dir.path()), some(&mount)),
+    ] {
+        assert_eq!(install::appimage_file(&exe, image_var, mount_var), None);
     }
 }
