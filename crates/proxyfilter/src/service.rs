@@ -33,12 +33,45 @@ pub(crate) enum ServiceError {
     Io(io::Error),
 }
 
+/// Quote one argument for Windows `CommandLineToArgvW` / `CreateProcessW`,
+/// escaping embedded quotes and doubling trailing backslashes before the closing `"`.
+#[cfg(windows)]
+pub(crate) fn quote_windows_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(c);
+            }
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
 #[cfg(windows)]
 pub(crate) fn service_command(exe: &Path, data_dir: &Path) -> String {
     format!(
-        "\"{}\" --service --data-dir \"{}\"",
-        exe.display(),
-        data_dir.display()
+        "{} --service --data-dir {}",
+        quote_windows_arg(&exe.to_string_lossy()),
+        quote_windows_arg(&data_dir.to_string_lossy())
     )
 }
 

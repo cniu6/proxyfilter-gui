@@ -250,6 +250,437 @@ pub(crate) fn pktinfo_listener(port: u16, device: &str) -> io::Result<std::net::
     Ok(std::net::UdpSocket::from(fd))
 }
 
+/// A native IPv6-only (`IPV6_V6ONLY = 1`) TCP listener on `[::1]:port` so
+/// `EbpfRedirect` can redirect `IPV6_V6ONLY` and source-bound IPv6 sockets
+/// without rewriting them to IPv4-mapped addresses.
+pub(crate) fn v6_only_tcp_listener(port: u16) -> io::Result<std::net::TcpListener> {
+    // SAFETY: plain socket creation; ownership moves immediately into `OwnedFd`.
+    let fd = unsafe {
+        OwnedFd::from_raw_fd(check(libc::socket(
+            libc::AF_INET6,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
+            0,
+        ))?)
+    };
+    let raw = fd.as_raw_fd();
+    set_int(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    set_int(raw, libc::SOL_IPV6, libc::IPV6_V6ONLY, 1)?;
+    bind(
+        raw,
+        SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0)),
+    )?;
+    // SAFETY: listen on a socket we own.
+    check(unsafe { libc::listen(raw, 1024) })?;
+    Ok(std::net::TcpListener::from(fd))
+}
+
+/// A native IPv6-only (`IPV6_V6ONLY = 1`) non-blocking UDP socket on `[::1]:port`.
+pub(crate) fn v6_only_udp_listener(port: u16) -> io::Result<std::net::UdpSocket> {
+    let fd = new_udp(libc::AF_INET6)?;
+    let raw = fd.as_raw_fd();
+    set_int(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    set_int(raw, libc::SOL_IPV6, libc::IPV6_V6ONLY, 1)?;
+    bind(
+        raw,
+        SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0)),
+    )?;
+    Ok(std::net::UdpSocket::from(fd))
+}
+
+const NETLINK_SOCK_DIAG: libc::c_int = 4;
+const SOCK_DIAG_BY_FAMILY: u16 = 20;
+const NLM_F_REQUEST: u16 = 0x0001;
+const NLM_F_DUMP: u16 = 0x0300;
+const NLMSG_ERROR: u16 = 2;
+const NLMSG_DONE: u16 = 3;
+const TCP_LISTEN: u8 = 10;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NlMsgHdr {
+    nlmsg_len: u32,
+    nlmsg_type: u16,
+    nlmsg_flags: u16,
+    nlmsg_seq: u32,
+    nlmsg_pid: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct InetDiagSockId {
+    idiag_sport: u16,
+    idiag_dport: u16,
+    idiag_src: [u8; 16],
+    idiag_dst: [u8; 16],
+    idiag_if: u32,
+    idiag_cookie: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct InetDiagReqV2 {
+    sdiag_family: u8,
+    sdiag_protocol: u8,
+    idiag_ext: u8,
+    pad: u8,
+    idiag_states: u32,
+    id: InetDiagSockId,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ReqPacket {
+    hdr: NlMsgHdr,
+    req: InetDiagReqV2,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct InetDiagMsg {
+    idiag_family: u8,
+    idiag_state: u8,
+    idiag_timer: u8,
+    idiag_retrans: u8,
+    id: InetDiagSockId,
+    idiag_expires: u32,
+    idiag_rqueue: u32,
+    idiag_wqueue: u32,
+    idiag_uid: u32,
+    idiag_inode: u32,
+}
+
+struct SockDiagState {
+    fd: Option<OwnedFd>,
+    seq: u32,
+    udp_cache: std::collections::HashMap<(SocketAddrV6, SocketAddrV6), (u64, std::time::Instant)>,
+}
+
+impl SockDiagState {
+    fn new() -> Self {
+        Self {
+            fd: None,
+            seq: 0,
+            udp_cache: std::collections::HashMap::new(),
+        }
+    }
+}
+
+static SOCK_DIAG: std::sync::Mutex<Option<SockDiagState>> = std::sync::Mutex::new(None);
+const UDP_COOKIE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+const UDP_COOKIE_CACHE_MAX: usize = 4096;
+
+fn open_sock_diag_fd() -> Option<OwnedFd> {
+    // SAFETY: plain AF_NETLINK socket creation; owned by `OwnedFd`.
+    let nl = unsafe {
+        let rc = libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
+            NETLINK_SOCK_DIAG,
+        );
+        if rc < 0 {
+            return None;
+        }
+        OwnedFd::from_raw_fd(rc)
+    };
+    let tv = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 200_000,
+    };
+    // SAFETY: `tv` outlives `setsockopt` and matches `sizeof(struct timeval)`.
+    let rc = unsafe {
+        libc::setsockopt(
+            nl.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            (&tv as *const libc::timeval).cast(),
+            size_of::<libc::timeval>() as libc::socklen_t,
+        )
+    };
+    if rc < 0 {
+        return None;
+    }
+    Some(nl)
+}
+
+fn send_diag_query(
+    fd: RawFd,
+    protocol: libc::c_int,
+    flags: u16,
+    id: InetDiagSockId,
+    seq: u32,
+) -> bool {
+    let pkt = ReqPacket {
+        hdr: NlMsgHdr {
+            nlmsg_len: size_of::<ReqPacket>() as u32,
+            nlmsg_type: SOCK_DIAG_BY_FAMILY,
+            nlmsg_flags: flags,
+            nlmsg_seq: seq,
+            nlmsg_pid: 0,
+        },
+        req: InetDiagReqV2 {
+            sdiag_family: libc::AF_INET6 as u8,
+            sdiag_protocol: protocol as u8,
+            idiag_ext: 0,
+            pad: 0,
+            idiag_states: !0,
+            id,
+        },
+    };
+    // SAFETY: `pkt` is a stack value valid for `size_of::<ReqPacket>()` bytes.
+    let rc = unsafe {
+        libc::send(
+            fd,
+            (&pkt as *const ReqPacket).cast(),
+            size_of::<ReqPacket>(),
+            0,
+        )
+    };
+    rc == size_of::<ReqPacket>() as isize
+}
+
+fn drain_dump(fd: RawFd, buf: &mut [u8]) -> Option<bool> {
+    let mut saw_diag = false;
+    loop {
+        // SAFETY: `buf` is writable for `buf.len()` bytes.
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n <= 0 {
+            return None;
+        }
+        let total = n as usize;
+        let mut off = 0usize;
+        while off + size_of::<NlMsgHdr>() <= total {
+            let hdr: NlMsgHdr = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off).cast()) };
+            let msg_len = hdr.nlmsg_len as usize;
+            if msg_len < size_of::<NlMsgHdr>() || off + msg_len > total {
+                return None;
+            }
+            if hdr.nlmsg_type == NLMSG_DONE {
+                return Some(true);
+            }
+            if hdr.nlmsg_type == NLMSG_ERROR {
+                if msg_len >= size_of::<NlMsgHdr>() + 4 {
+                    let err: i32 = unsafe {
+                        std::ptr::read_unaligned(
+                            buf.as_ptr().add(off + size_of::<NlMsgHdr>()).cast(),
+                        )
+                    };
+                    return Some(err == 0 || saw_diag);
+                }
+                return Some(false);
+            }
+            if hdr.nlmsg_type == SOCK_DIAG_BY_FAMILY {
+                saw_diag = true;
+            }
+            off += (msg_len + 3) & !3;
+        }
+    }
+}
+
+/// Probe whether the kernel exposes `NETLINK_SOCK_DIAG` for IPv6 UDP sockets.
+pub(crate) fn udp6_diag_available() -> bool {
+    let Some(nl) = open_sock_diag_fd() else {
+        return false;
+    };
+    let dump_id = InetDiagSockId {
+        idiag_sport: 0,
+        idiag_dport: 0,
+        idiag_src: [0; 16],
+        idiag_dst: [0; 16],
+        idiag_if: 0,
+        idiag_cookie: [u32::MAX, u32::MAX],
+    };
+    if !send_diag_query(
+        nl.as_raw_fd(),
+        libc::IPPROTO_UDP,
+        NLM_F_REQUEST | NLM_F_DUMP,
+        dump_id,
+        1,
+    ) {
+        return false;
+    }
+    let mut buf = [0u8; 8192];
+    drain_dump(nl.as_raw_fd(), &mut buf).unwrap_or(false)
+}
+
+/// Fast-path lookup for a cached IPv6 UDP socket cookie without entering netlink.
+pub(crate) fn cached_udp_socket_cookie_v6(peer: SocketAddrV6, local: SocketAddrV6) -> Option<u64> {
+    let guard = SOCK_DIAG.lock().ok()?;
+    let state = guard.as_ref()?;
+    let now = std::time::Instant::now();
+    state
+        .udp_cache
+        .get(&(peer, local))
+        .and_then(|(cookie, exp)| (*exp > now).then_some(*cookie))
+}
+
+/// Query the Linux kernel's 64-bit socket cookie (`bpf_get_socket_cookie`) for
+/// the client IPv6 socket at `peer` talking to our `[::1]` listener `local`.
+pub(crate) fn socket_cookie_v6(
+    peer: SocketAddrV6,
+    local: SocketAddrV6,
+    protocol: libc::c_int,
+) -> Option<u64> {
+    let mut guard = SOCK_DIAG.lock().ok()?;
+    let state = guard.get_or_insert_with(SockDiagState::new);
+    let now = std::time::Instant::now();
+    if protocol == libc::IPPROTO_UDP {
+        if let Some((cookie, exp)) = state.udp_cache.get(&(peer, local)) {
+            if *exp > now {
+                return Some(*cookie);
+            }
+        }
+    }
+    if state.fd.is_none() {
+        state.fd = open_sock_diag_fd();
+    }
+    let fd = state.fd.as_ref()?.as_raw_fd();
+    let sport_be = peer.port().to_be();
+    let dport_be = local.port().to_be();
+    let peer_octets = peer.ip().octets();
+    let local_octets = local.ip().octets();
+    let mut buf = [0u8; 8192];
+    let mut broken_socket = false;
+
+    if protocol == libc::IPPROTO_TCP {
+        state.seq = state.seq.wrapping_add(1);
+        let exact = InetDiagSockId {
+            idiag_sport: sport_be,
+            idiag_dport: dport_be,
+            idiag_src: peer_octets,
+            idiag_dst: local_octets,
+            idiag_if: peer.scope_id(),
+            idiag_cookie: [u32::MAX, u32::MAX],
+        };
+        if send_diag_query(fd, protocol, NLM_F_REQUEST, exact, state.seq) {
+            // SAFETY: `buf` is writable for `buf.len()` bytes.
+            let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n < 0 {
+                broken_socket = true;
+            } else if n >= (size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>()) as isize {
+                // SAFETY: bounds checked above; unaligned reads handle arbitrary packing.
+                let hdr: NlMsgHdr = unsafe { std::ptr::read_unaligned(buf.as_ptr().cast()) };
+                if hdr.nlmsg_type == SOCK_DIAG_BY_FAMILY
+                    && (hdr.nlmsg_len as usize) >= size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>()
+                {
+                    let msg: InetDiagMsg = unsafe {
+                        std::ptr::read_unaligned(buf.as_ptr().add(size_of::<NlMsgHdr>()).cast())
+                    };
+                    let cookie = u64::from(msg.id.idiag_cookie[0])
+                        | (u64::from(msg.id.idiag_cookie[1]) << 32);
+                    if cookie != 0 && cookie != u64::MAX {
+                        return Some(cookie);
+                    }
+                }
+            }
+        } else {
+            broken_socket = true;
+        }
+    }
+
+    if broken_socket {
+        state.fd = None;
+        return None;
+    }
+
+    state.seq = state.seq.wrapping_add(1);
+    let dump_id = InetDiagSockId {
+        idiag_sport: 0,
+        idiag_dport: 0,
+        idiag_src: [0; 16],
+        idiag_dst: [0; 16],
+        idiag_if: 0,
+        idiag_cookie: [u32::MAX, u32::MAX],
+    };
+    if !send_diag_query(fd, protocol, NLM_F_REQUEST | NLM_F_DUMP, dump_id, state.seq) {
+        state.fd = None;
+        return None;
+    }
+
+    let mut best: Option<(u8, u64)> = None;
+    loop {
+        // SAFETY: `buf` is writable for `buf.len()` bytes.
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n <= 0 {
+            // Reset socket so a timed-out dump cannot desynchronize subsequent queries.
+            broken_socket = true;
+            break;
+        }
+        let total = n as usize;
+        let mut off = 0usize;
+        let mut finished = false;
+        while off + size_of::<NlMsgHdr>() <= total {
+            // SAFETY: `off + size_of::<NlMsgHdr>() <= total`.
+            let hdr: NlMsgHdr = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off).cast()) };
+            let msg_len = hdr.nlmsg_len as usize;
+            if msg_len < size_of::<NlMsgHdr>() || off + msg_len > total {
+                broken_socket = true;
+                finished = true;
+                break;
+            }
+            if hdr.nlmsg_type == NLMSG_DONE || hdr.nlmsg_type == NLMSG_ERROR {
+                finished = true;
+                break;
+            }
+            if hdr.nlmsg_type == SOCK_DIAG_BY_FAMILY
+                && msg_len >= size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>()
+            {
+                // SAFETY: `off + size_of::<NlMsgHdr>() + size_of::<InetDiagMsg>() <= total`.
+                let msg: InetDiagMsg = unsafe {
+                    std::ptr::read_unaligned(buf.as_ptr().add(off + size_of::<NlMsgHdr>()).cast())
+                };
+                if !(protocol == libc::IPPROTO_TCP && msg.idiag_state == TCP_LISTEN)
+                    && msg.id.idiag_sport == sport_be
+                {
+                    let src_ok = msg.id.idiag_src == [0u8; 16] || msg.id.idiag_src == peer_octets;
+                    let exact_dst =
+                        msg.id.idiag_dport == dport_be && msg.id.idiag_dst == local_octets;
+                    let wild_udp = protocol == libc::IPPROTO_UDP
+                        && msg.id.idiag_dport == 0
+                        && msg.id.idiag_dst == [0u8; 16]
+                        && !(peer.port() == local.port() && msg.id.idiag_src == local_octets);
+                    let score = if src_ok && exact_dst {
+                        2
+                    } else if src_ok && wild_udp {
+                        1
+                    } else {
+                        0
+                    };
+                    if score > 0 {
+                        let cookie = u64::from(msg.id.idiag_cookie[0])
+                            | (u64::from(msg.id.idiag_cookie[1]) << 32);
+                        if cookie != 0
+                            && cookie != u64::MAX
+                            && best.is_none_or(|(prev, _)| score > prev)
+                        {
+                            best = Some((score, cookie));
+                        }
+                    }
+                }
+            }
+            off += (msg_len + 3) & !3;
+        }
+        if finished {
+            break;
+        }
+    }
+    if broken_socket {
+        state.fd = None;
+    }
+    let cookie = best.map(|(_, c)| c)?;
+    if protocol == libc::IPPROTO_UDP {
+        if state.udp_cache.len() >= UDP_COOKIE_CACHE_MAX {
+            state.udp_cache.retain(|_, (_, exp)| *exp > now);
+            if state.udp_cache.len() >= UDP_COOKIE_CACHE_MAX {
+                state.udp_cache.clear();
+            }
+        }
+        state
+            .udp_cache
+            .insert((peer, local), (cookie, now + UDP_COOKIE_TTL));
+    }
+    Some(cookie)
+}
+
 /// A socket that sends replies which appear to come from `from`, the app's
 /// original destination. `mark` keeps them out of our own redirect rules.
 pub(crate) fn spoofed_sender(from: SocketAddr, mark: u32) -> io::Result<std::net::UdpSocket> {
@@ -340,5 +771,89 @@ mod tests {
             .unwrap();
         let n = connected.recv(&mut buf).unwrap();
         assert_eq!(&buf[..n], b"ok");
+    }
+
+    #[test]
+    fn socket_cookie_v6_matches_so_cookie_for_v6only_tcp_and_udp() {
+        const SO_COOKIE: libc::c_int = 57;
+        fn so_cookie(fd: RawFd) -> u64 {
+            let mut cookie = 0u64;
+            let mut len = size_of::<u64>() as libc::socklen_t;
+            let rc = unsafe {
+                libc::getsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    SO_COOKIE,
+                    (&mut cookie as *mut u64).cast(),
+                    &mut len,
+                )
+            };
+            assert_eq!(rc, 0);
+            assert_ne!(cookie, 0);
+            cookie
+        }
+
+        let Ok(tcp_listener) = v6_only_tcp_listener(0) else {
+            return; // IPv6 disabled on this host
+        };
+        let SocketAddr::V6(tcp_local) = tcp_listener.local_addr().unwrap() else {
+            panic!("expected v6 addr");
+        };
+        let tcp_client = std::net::TcpStream::connect(SocketAddr::V6(tcp_local)).unwrap();
+        let (_accepted, SocketAddr::V6(tcp_peer)) = tcp_listener.accept().unwrap() else {
+            panic!("expected v6 peer");
+        };
+        assert_eq!(
+            socket_cookie_v6(tcp_peer, tcp_local, libc::IPPROTO_TCP),
+            Some(so_cookie(tcp_client.as_raw_fd()))
+        );
+
+        let udp_listener = v6_only_udp_listener(0).unwrap();
+        let SocketAddr::V6(udp_local) = udp_listener.local_addr().unwrap() else {
+            panic!("expected v6 addr");
+        };
+        // Unconnected IPV6_V6ONLY UDP socket bound to `[::1]:0`.
+        let unconnected = v6_only_udp_listener(0).unwrap();
+        unconnected.set_nonblocking(false).unwrap();
+        unconnected
+            .send_to(b"u6", SocketAddr::V6(udp_local))
+            .unwrap();
+        let mut buf = [0u8; 8];
+        let SocketAddr::V6(udp_peer) = (loop {
+            match udp_listener.recv_from(&mut buf) {
+                Ok((_, from)) => break from,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }) else {
+            panic!("expected v6 peer");
+        };
+        assert_eq!(
+            socket_cookie_v6(udp_peer, udp_local, libc::IPPROTO_UDP),
+            Some(so_cookie(unconnected.as_raw_fd()))
+        );
+
+        // Connected IPV6_V6ONLY UDP socket.
+        let connected = v6_only_udp_listener(0).unwrap();
+        connected.set_nonblocking(false).unwrap();
+        connected.connect(SocketAddr::V6(udp_local)).unwrap();
+        connected.send(b"c6").unwrap();
+        let SocketAddr::V6(conn_peer) = (loop {
+            match udp_listener.recv_from(&mut buf) {
+                Ok((_, from)) => break from,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }) else {
+            panic!("expected v6 peer");
+        };
+        assert_eq!(
+            socket_cookie_v6(conn_peer, udp_local, libc::IPPROTO_UDP),
+            Some(so_cookie(connected.as_raw_fd()))
+        );
     }
 }

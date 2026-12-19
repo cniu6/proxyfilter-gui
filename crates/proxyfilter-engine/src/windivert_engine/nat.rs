@@ -8,21 +8,26 @@ use parking_lot::RwLock;
 use proxyfilter_core::RuleAction;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-/// Lock-free decision cache for 65536 ports per address family (two 16 KiB
-/// atomic bitmaps: `decided` + `direct`). IPv4 and IPv6 occupy disjoint halves
-/// so an established DIRECT decision for one family can never be reused by an
-/// unrelated flow of the other family that happens to pick the same port.
+/// Lock-free decision cache for 65536 ports per address family. Each port
+/// stores a 2-bit atomic state (`0 = undecided`, `1 = direct`, `2 = intercept`)
+/// in a single 32 KiB word array so `clear_direct()` can atomically clear only
+/// `direct` entries without racing against concurrent `mark_intercept()` calls.
+/// IPv4 and IPv6 occupy disjoint halves.
 pub struct PortDecisionBitmap {
-    decided: Box<[AtomicU32; 4096]>,
-    direct: Box<[AtomicU32; 4096]>,
+    states: Box<[AtomicU32; 8192]>,
 }
 
+const STATE_UNDECIDED: u32 = 0;
+const STATE_DIRECT: u32 = 1;
+const STATE_INTERCEPT: u32 = 2;
+
 #[inline]
-fn bitmap_index(port: u16, is_ipv6: bool) -> usize {
-    port as usize + if is_ipv6 { 65_536 } else { 0 }
+fn bitmap_slot(port: u16, is_ipv6: bool) -> (usize, u32) {
+    let index = port as usize + if is_ipv6 { 65_536 } else { 0 };
+    (index >> 4, ((index & 15) * 2) as u32)
 }
 
 impl Default for PortDecisionBitmap {
@@ -34,55 +39,90 @@ impl Default for PortDecisionBitmap {
 impl PortDecisionBitmap {
     pub fn new() -> Self {
         Self {
-            decided: Box::new(std::array::from_fn(|_| AtomicU32::new(0))),
-            direct: Box::new(std::array::from_fn(|_| AtomicU32::new(0))),
+            states: Box::new(std::array::from_fn(|_| AtomicU32::new(STATE_UNDECIDED))),
+        }
+    }
+
+    #[inline]
+    fn set_state(&self, port: u16, is_ipv6: bool, state: u32) {
+        let (word, shift) = bitmap_slot(port, is_ipv6);
+        let mask = 0b11u32 << shift;
+        let bits = state << shift;
+        let slot = &self.states[word];
+        let mut cur = slot.load(Ordering::Acquire);
+        loop {
+            let next = (cur & !mask) | bits;
+            if next == cur {
+                break;
+            }
+            match slot.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
         }
     }
 
     #[inline]
     pub fn lookup(&self, port: u16, is_ipv6: bool) -> Option<bool> {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        if (self.decided[word].load(Ordering::Acquire) & bit) == 0 {
-            return None;
+        let (word, shift) = bitmap_slot(port, is_ipv6);
+        match (self.states[word].load(Ordering::Acquire) >> shift) & 0b11 {
+            STATE_DIRECT => Some(true),
+            STATE_INTERCEPT => Some(false),
+            _ => None,
         }
-        Some((self.direct[word].load(Ordering::Acquire) & bit) != 0)
     }
 
     #[inline]
     pub fn mark_direct(&self, port: u16, is_ipv6: bool) {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        self.direct[word].fetch_or(bit, Ordering::Release);
-        self.decided[word].fetch_or(bit, Ordering::Release);
+        self.set_state(port, is_ipv6, STATE_DIRECT);
     }
 
     #[inline]
     pub fn mark_intercept(&self, port: u16, is_ipv6: bool) {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        self.direct[word].fetch_and(!bit, Ordering::Release);
-        self.decided[word].fetch_or(bit, Ordering::Release);
+        self.set_state(port, is_ipv6, STATE_INTERCEPT);
     }
 
     #[inline]
     pub fn clear_port(&self, port: u16, is_ipv6: bool) {
-        let index = bitmap_index(port, is_ipv6);
-        let word = index >> 5;
-        let bit = 1u32 << (index & 31);
-        self.decided[word].fetch_and(!bit, Ordering::Release);
-        self.direct[word].fetch_and(!bit, Ordering::Release);
+        let (word, shift) = bitmap_slot(port, is_ipv6);
+        self.states[word].fetch_and(!(0b11u32 << shift), Ordering::AcqRel);
     }
 
     pub fn clear_all(&self) {
-        for i in 0..4096 {
-            self.decided[i].store(0, Ordering::Release);
-            self.direct[i].store(0, Ordering::Release);
+        for word in self.states.iter() {
+            word.store(STATE_UNDECIDED, Ordering::Release);
         }
     }
+
+    /// Clear cached direct decisions on rule reload while keeping active
+    /// intercepted TCP ports routed to the local relay until they close.
+    pub fn clear_direct(&self) {
+        for word in self.states.iter() {
+            let mut cur = word.load(Ordering::Acquire);
+            loop {
+                let mut next = cur;
+                for slot in 0..16 {
+                    let shift = slot * 2;
+                    if (cur >> shift) & 0b11 == STATE_DIRECT {
+                        next &= !(0b11u32 << shift);
+                    }
+                }
+                if next == cur {
+                    break;
+                }
+                match word.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => break,
+                    Err(actual) => cur = actual,
+                }
+            }
+        }
+    }
+}
+
+/// Unresolved adaptive groups must fail closed just like explicit blocks,
+/// matching every other data-plane engine.
+pub fn action_fails_closed(action: &RuleAction) -> bool {
+    matches!(action, RuleAction::Block | RuleAction::AdaptiveGroup { .. })
 }
 
 /// Active diverted TCP/UDP flow record keyed by `(proto, is_ipv6, client_src_port)`.
@@ -123,9 +163,39 @@ impl FlowKey {
     }
 }
 
+/// Four-tuple key for diverted UDP sessions so one unconnected client socket
+/// talking to multiple destinations never cross-wires payloads or replies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct UdpFlowKey {
+    pub src: SocketAddr,
+    pub dst: SocketAddr,
+}
+
+impl UdpFlowKey {
+    pub fn new(src: SocketAddr, dst: SocketAddr) -> Self {
+        Self {
+            src: SocketAddr::new(src.ip().to_canonical(), src.port()),
+            dst: SocketAddr::new(dst.ip().to_canonical(), dst.port()),
+        }
+    }
+}
+
+/// Grace period to retain a closed TCP NAT entry so the local relay's final
+/// FIN/RST can still be rewritten on Leg 2 before the entry is reaped.
+pub const CLOSED_FLOW_GRACE: Duration = Duration::from_secs(5);
+
+struct FlowEntry {
+    id: u64,
+    flow: DivertedFlow,
+    last_active: Instant,
+    active: bool,
+    closed_at: Option<Instant>,
+}
+
 /// Concurrent NAT flow map connecting packet-level WinDivert rewrites to local relay sockets.
 pub struct DivertedFlowTable {
-    entries: RwLock<HashMap<FlowKey, DivertedFlow>>,
+    next_id: AtomicU64,
+    entries: RwLock<HashMap<FlowKey, FlowEntry>>,
 }
 
 impl Default for DivertedFlowTable {
@@ -137,20 +207,86 @@ impl Default for DivertedFlowTable {
 impl DivertedFlowTable {
     pub fn new() -> Self {
         Self {
+            next_id: AtomicU64::new(1),
             entries: RwLock::new(HashMap::new()),
         }
     }
 
-    pub fn insert(&self, key: FlowKey, flow: DivertedFlow) {
-        self.entries.write().insert(key, flow);
+    pub fn insert(&self, key: FlowKey, flow: DivertedFlow) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let last_active = flow.created_at;
+        self.entries.write().insert(
+            key,
+            FlowEntry {
+                id,
+                flow,
+                last_active,
+                active: false,
+                closed_at: None,
+            },
+        );
+        id
     }
 
     pub fn get(&self, key: &FlowKey) -> Option<DivertedFlow> {
-        self.entries.read().get(key).cloned()
+        self.entries.read().get(key).map(|entry| entry.flow.clone())
+    }
+
+    /// Look up a NAT entry and refresh its activity timestamp (used on Leg 2 replies).
+    pub fn get_and_touch(&self, key: &FlowKey) -> Option<DivertedFlow> {
+        let mut guard = self.entries.write();
+        let entry = guard.get_mut(key)?;
+        entry.last_active = Instant::now();
+        Some(entry.flow.clone())
+    }
+
+    /// Refresh a flow's activity timestamp when subsequent outbound packets pass through Leg 1.
+    pub fn touch(&self, key: &FlowKey) {
+        if let Some(entry) = self.entries.write().get_mut(key) {
+            entry.last_active = Instant::now();
+        }
+    }
+
+    /// Pin an entry as actively relayed so periodic pruning will not drop long-lived sessions.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn mark_active(&self, key: &FlowKey) -> Option<(u64, DivertedFlow)> {
+        self.mark_active_if(key, |_| true)
+    }
+
+    /// Pin an entry only when `pred` accepts its flow metadata so a mismatched
+    /// local peer can never mutate or close another flow's NAT state.
+    pub fn mark_active_if(
+        &self,
+        key: &FlowKey,
+        pred: impl FnOnce(&DivertedFlow) -> bool,
+    ) -> Option<(u64, DivertedFlow)> {
+        let mut guard = self.entries.write();
+        let entry = guard.get_mut(key)?;
+        if !pred(&entry.flow) {
+            return None;
+        }
+        entry.active = true;
+        entry.closed_at = None;
+        entry.last_active = Instant::now();
+        Some((entry.id, entry.flow.clone()))
+    }
+
+    /// Transition an actively relayed flow into its short FIN/RST grace window.
+    /// Ignores stale task IDs if the source port has already been reused.
+    pub fn mark_closed(&self, key: &FlowKey, id: u64) {
+        let mut guard = self.entries.write();
+        if let Some(entry) = guard.get_mut(key) {
+            if entry.id == id {
+                let now = Instant::now();
+                entry.active = false;
+                entry.closed_at = Some(now);
+                entry.last_active = now;
+            }
+        }
     }
 
     pub fn remove(&self, key: &FlowKey) -> Option<DivertedFlow> {
-        self.entries.write().remove(key)
+        self.entries.write().remove(key).map(|entry| entry.flow)
     }
 
     pub fn len(&self) -> usize {
@@ -161,10 +297,20 @@ impl DivertedFlowTable {
         self.entries.read().is_empty()
     }
 
-    pub fn prune_older_than(&self, max_age: std::time::Duration) {
-        self.entries
-            .write()
-            .retain(|_, flow| flow.created_at.elapsed() < max_age);
+    pub fn prune_older_than(&self, max_age: Duration) {
+        self.prune_with_grace(max_age, CLOSED_FLOW_GRACE);
+    }
+
+    pub fn prune_with_grace(&self, idle_max: Duration, closed_grace: Duration) {
+        self.entries.write().retain(|_, entry| {
+            if entry.active {
+                return true;
+            }
+            match entry.closed_at {
+                Some(closed_at) => closed_at.elapsed() < closed_grace,
+                None => entry.last_active.elapsed() < idle_max,
+            }
+        });
     }
 }
 
@@ -405,6 +551,53 @@ pub fn rewrite_relay_reply_to_client(pkt: &mut [u8], orig_dst: SocketAddr) -> bo
     recalc_checksums(pkt)
 }
 
+/// Build a complete IPv4 or IPv6 UDP reply packet (`src -> dst`) with valid
+/// header and transport checksums for direct WinDivert inbound injection.
+pub fn build_udp_reply_packet(src: SocketAddr, dst: SocketAddr, payload: &[u8]) -> Option<Vec<u8>> {
+    let src_ip = src.ip().to_canonical();
+    let dst_ip = dst.ip().to_canonical();
+    match (src_ip, dst_ip) {
+        (IpAddr::V4(s4), IpAddr::V4(d4)) => {
+            let udp_len = 8usize.checked_add(payload.len())?;
+            let total_len = 20usize.checked_add(udp_len)?;
+            if total_len > u16::MAX as usize {
+                return None;
+            }
+            let mut pkt = vec![0u8; total_len];
+            pkt[0] = 0x45;
+            pkt[2..4].copy_from_slice(&(total_len as u16).to_be_bytes());
+            pkt[8] = 64;
+            pkt[9] = 17;
+            pkt[12..16].copy_from_slice(&s4.octets());
+            pkt[16..20].copy_from_slice(&d4.octets());
+            pkt[20..22].copy_from_slice(&src.port().to_be_bytes());
+            pkt[22..24].copy_from_slice(&dst.port().to_be_bytes());
+            pkt[24..26].copy_from_slice(&(udp_len as u16).to_be_bytes());
+            pkt[28..].copy_from_slice(payload);
+            recalc_checksums(&mut pkt).then_some(pkt)
+        }
+        (IpAddr::V6(s6), IpAddr::V6(d6)) => {
+            let udp_len = 8usize.checked_add(payload.len())?;
+            if udp_len > u16::MAX as usize {
+                return None;
+            }
+            let mut pkt = vec![0u8; 40 + udp_len];
+            pkt[0] = 0x60;
+            pkt[4..6].copy_from_slice(&(udp_len as u16).to_be_bytes());
+            pkt[6] = 17;
+            pkt[7] = 64;
+            pkt[8..24].copy_from_slice(&s6.octets());
+            pkt[24..40].copy_from_slice(&d6.octets());
+            pkt[40..42].copy_from_slice(&src.port().to_be_bytes());
+            pkt[42..44].copy_from_slice(&dst.port().to_be_bytes());
+            pkt[44..46].copy_from_slice(&(udp_len as u16).to_be_bytes());
+            pkt[48..].copy_from_slice(payload);
+            recalc_checksums(&mut pkt).then_some(pkt)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +785,132 @@ mod tests {
         let final_meta = inspect_packet(&reply).unwrap();
         assert_eq!(final_meta.src, orig.dst);
         assert_eq!(final_meta.dst, orig.src);
+    }
+
+    fn dummy_flow(src: SocketAddr, dst: SocketAddr, created_at: Instant) -> DivertedFlow {
+        DivertedFlow {
+            orig_src: src,
+            orig_dst: dst,
+            pid: 42,
+            process_name: "app.exe".into(),
+            process_path: "C:\\app.exe".into(),
+            rule_name: "rule".into(),
+            action: RuleAction::Proxy("p1".into()),
+            via_nic: None,
+            nic_missing_policy: proxyfilter_core::NicMissingPolicy::Block,
+            created_at,
+        }
+    }
+
+    #[test]
+    fn adaptive_group_action_fails_closed() {
+        assert!(action_fails_closed(&RuleAction::Block));
+        assert!(action_fails_closed(&RuleAction::AdaptiveGroup {
+            candidates: vec!["n1".into()],
+            fallback_direct: false,
+            max_latency_ms: 500,
+        }));
+        assert!(!action_fails_closed(&RuleAction::Direct));
+        assert!(!action_fails_closed(&RuleAction::Proxy("n1".into())));
+    }
+
+    #[test]
+    fn flow_table_keeps_active_long_lived_flows_and_closed_grace_window() {
+        let table = DivertedFlowTable::new();
+        let key = FlowKey {
+            proto: 6,
+            is_ipv6: false,
+            src_port: 54321,
+        };
+        let old_time = Instant::now() - Duration::from_secs(600);
+        let src: SocketAddr = "192.168.1.50:54321".parse().unwrap();
+        let dst: SocketAddr = "1.1.1.1:443".parse().unwrap();
+        let id = table.insert(key, dummy_flow(src, dst, old_time));
+
+        // Active relayed TCP flows must survive pruning well past 300 seconds.
+        let (active_id, _) = table.mark_active(&key).unwrap();
+        assert_eq!(active_id, id);
+        table.prune_with_grace(Duration::from_secs(300), Duration::from_secs(5));
+        assert!(
+            table.get(&key).is_some(),
+            "active flow must never be pruned"
+        );
+
+        // Closing transitions into a short grace window for Leg 2 FIN/RST delivery.
+        table.mark_closed(&key, active_id);
+        table.prune_with_grace(Duration::from_secs(300), Duration::from_secs(5));
+        assert!(
+            table.get(&key).is_some(),
+            "closed flow must remain available during grace window"
+        );
+
+        // Once the grace window expires, the closed entry is reaped.
+        table.prune_with_grace(Duration::from_secs(300), Duration::ZERO);
+        assert!(table.get(&key).is_none());
+
+        // Stale close ID from an earlier generation must not close a reused port.
+        let id2 = table.insert(key, dummy_flow(src, dst, Instant::now()));
+        assert!(table.mark_active_if(&key, |_| false).is_none());
+        let (active_id2, _) = table.mark_active(&key).unwrap();
+        assert_eq!(active_id2, id2);
+        // Rejected peer must leave the active flow pinned and untouched.
+        assert!(table.mark_active_if(&key, |_| false).is_none());
+        table.prune_with_grace(Duration::ZERO, Duration::ZERO);
+        assert!(
+            table.get(&key).is_some(),
+            "rejected peer must not unpin or close an active flow"
+        );
+        table.mark_closed(&key, active_id);
+        table.prune_with_grace(Duration::ZERO, Duration::ZERO);
+        assert!(
+            table.get(&key).is_some(),
+            "stale flow id must not close a reused port's active flow"
+        );
+    }
+
+    #[test]
+    fn clear_direct_preserves_active_intercepted_ports() {
+        let map = PortDecisionBitmap::new();
+        map.mark_direct(1000, false);
+        map.mark_intercept(2000, false);
+        map.mark_direct(3000, true);
+        map.mark_intercept(4000, true);
+
+        map.clear_direct();
+
+        assert_eq!(map.lookup(1000, false), None);
+        assert_eq!(map.lookup(2000, false), Some(false));
+        assert_eq!(map.lookup(3000, true), None);
+        assert_eq!(map.lookup(4000, true), Some(false));
+    }
+
+    #[test]
+    fn udp_flow_key_separates_destinations_and_builds_valid_reply_packets() {
+        let src: SocketAddr = "192.168.1.50:53000".parse().unwrap();
+        let d1: SocketAddr = "1.1.1.1:53".parse().unwrap();
+        let d2: SocketAddr = "8.8.8.8:53".parse().unwrap();
+        assert_ne!(UdpFlowKey::new(src, d1), UdpFlowKey::new(src, d2));
+
+        let payload = b"hello-udp";
+        let v4_pkt = build_udp_reply_packet(d1, src, payload).unwrap();
+        let meta = inspect_packet(&v4_pkt).unwrap();
+        assert_eq!(meta.proto, 17);
+        assert_eq!(meta.src, d1);
+        assert_eq!(meta.dst, src);
+        assert_eq!(&v4_pkt[meta.l4_offset + 8..meta.total_len], payload);
+        assert_eq!(rfc1071_checksum(0, &v4_pkt[..20]), 0);
+
+        let src6: SocketAddr = "[2001:db8::2]:53000".parse().unwrap();
+        let dst6: SocketAddr = "[2606:4700:4700::1111]:443".parse().unwrap();
+        let v6_pkt = build_udp_reply_packet(dst6, src6, payload).unwrap();
+        let meta6 = inspect_packet(&v6_pkt).unwrap();
+        assert!(meta6.is_ipv6);
+        assert_eq!(meta6.proto, 17);
+        assert_eq!(meta6.src, dst6);
+        assert_eq!(meta6.dst, src6);
+        assert_eq!(&v6_pkt[meta6.l4_offset + 8..meta6.total_len], payload);
+
+        // Family mismatch must be rejected cleanly.
+        assert!(build_udp_reply_packet(d1, src6, payload).is_none());
     }
 }

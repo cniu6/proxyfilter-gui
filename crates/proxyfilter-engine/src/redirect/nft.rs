@@ -129,6 +129,7 @@ fn serve(
                 Some(Intercepted {
                     src: peer,
                     dst,
+                    domain: None,
                     owner: None,
                     local: None,
                 })
@@ -161,6 +162,7 @@ async fn udp_loop(
             let flow = Intercepted {
                 src: got.src,
                 dst,
+                domain: None,
                 owner: None,
                 local: None,
             };

@@ -226,10 +226,13 @@ fn submit(
     else {
         return Ok(());
     };
-    cx.spawn_in(window, async move |weak, cx| {
+    let window_handle = window.window_handle();
+    // Always complete `gate.finish` on the entity so destroying the window on
+    // Wayland tray hide cannot leave the UI permanently stuck on a busy spinner.
+    cx.spawn(async move |weak, cx| {
         let outcome = task.await;
-        // Closing a window may discard this delivery, never an accepted command.
-        let _ = weak.update_in(cx, |app, window, cx| {
+        let mut check_rebind_draft = false;
+        let _ = weak.update(cx, |app, cx| {
             let delivery = app.gate.finish(
                 id,
                 app.core.command_state(),
@@ -242,10 +245,8 @@ fn submit(
                 }
                 match delivery.result {
                     Ok(()) if delivery.same_visit => {
-                        if matches!(action, Action::Rebind(_))
-                            && !action.unchanged(app.listener.checked_edit(window, cx).as_ref())
-                        {
-                            app.message(tr::newer_draft());
+                        if matches!(action, Action::Rebind(_)) {
+                            check_rebind_draft = true;
                         } else {
                             app.message(action.success());
                         }
@@ -262,6 +263,24 @@ fn submit(
             }
             cx.notify();
         });
+        if check_rebind_draft {
+            let updated = window_handle.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    if !action.unchanged(app.listener.checked_edit(window, cx).as_ref()) {
+                        app.message(tr::newer_draft());
+                    } else {
+                        app.message(action.success());
+                    }
+                    cx.notify();
+                });
+            });
+            if updated.is_err() {
+                let _ = weak.update(cx, |app, cx| {
+                    app.message(action.success());
+                    cx.notify();
+                });
+            }
+        }
     })
     .detach();
     Ok(())

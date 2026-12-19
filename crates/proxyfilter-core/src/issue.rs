@@ -68,6 +68,8 @@ pub enum Issue {
     LoopThreshold,
     #[error("UDP 会话超时需要在 1 至 86400 秒内")]
     DatagramTimeout,
+    #[error("并发连接上限需要在 256 至 65536 之间")]
+    FlowLimit,
     #[error("当前版本不支持安全存储或导出代理凭据")]
     Credentials,
     #[error("代理节点的名称、地址或端口无效")]

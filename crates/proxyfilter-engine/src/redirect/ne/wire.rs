@@ -68,9 +68,13 @@ fn valid_destination(ep: &Endpoint) -> bool {
         Endpoint::None => false,
         Endpoint::Addr(addr) => valid_address(addr),
         Endpoint::Host(host, port) => {
+            let bare = host
+                .strip_prefix('[')
+                .and_then(|h| h.strip_suffix(']'))
+                .unwrap_or(host);
             *port != 0
                 && valid_host(host)
-                && host
+                && bare
                     .parse()
                     .map_or(true, |ip| valid_address(&SocketAddr::new(ip, *port)))
         }

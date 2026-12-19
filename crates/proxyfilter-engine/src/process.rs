@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 pub(crate) mod linux_procfs;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod macos_libproc;
+pub(crate) mod resolver;
 pub mod snapshot;
 #[cfg(windows)]
 mod windows_peer;
@@ -22,22 +23,8 @@ pub struct RunningProcessInfo {
     pub is_proxy_core: bool,
 }
 
-const KNOWN_PROXY_CORES: &[&str] = &[
-    "xray.exe",
-    "v2ray.exe",
-    "v2rayn.exe",
-    "sing-box.exe",
-    "mihomo.exe",
-    "clash.exe",
-    "clash-meta.exe",
-    "clash-verge.exe",
-    "clash-verge-service.exe",
-    "clash-nyanpasu.exe",
-    "flclash.exe",
-    "ss-local.exe",
-    "naive.exe",
-    "dnscrypt-proxy.exe",
-];
+/// One list shared with the loop guard, so pickers and bypass agree.
+const KNOWN_PROXY_CORES: &[&str] = proxyfilter_core::BUILTIN_PROXY_CORES;
 
 /// Executable basenames the loop guard already knows as proxy cores. Read-only
 /// hint for pickers and templates; it never authorizes or blocks traffic.
@@ -351,9 +338,14 @@ mod tests {
     fn known_proxy_cores_matches_the_detection_list() {
         let cores = known_proxy_cores();
         assert!(!cores.is_empty());
-        assert!(cores.iter().all(|name| name.ends_with(".exe")));
         for name in cores {
-            let path = format!(r"C:\bin\{name}");
+            // Entries without `.exe` are Unix names; Windows adds the suffix.
+            let exe = if name.ends_with(".exe") {
+                (*name).to_owned()
+            } else {
+                format!("{name}.exe")
+            };
+            let path = format!(r"C:\bin\{exe}");
             assert!(
                 process_info(7, path).unwrap().is_proxy_core,
                 "{name} must flag as a proxy core"

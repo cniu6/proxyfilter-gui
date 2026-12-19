@@ -56,6 +56,9 @@ fn run() -> Result<()> {
     // Read only an explicitly named data directory before parsing, so help and
     // malformed arguments never open or lock the user's real profile.
     i18n::activate(cli::explicit_language(&args).unwrap_or(proxyfilter_core::Language::System));
+    // Each relayed connection holds two sockets; the default soft limit
+    // (256 for macOS GUI apps, often 1024 on Linux) runs out first.
+    let _ = proxyfilter_engine::limits::raise_open_file_limit();
     let options = match cli::Options::parse(args)? {
         cli::Invocation::Version => {
             println!("ProxyFilterGUI {VERSION}");

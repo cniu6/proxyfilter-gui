@@ -150,7 +150,7 @@ impl ProxyFilterApp {
         } else {
             cfg.proxies.insert(0, node);
         }
-        self.apply_async(frame, cfg, tr::saved(), window, cx, |app, ok, _, _| {
+        self.apply_async(frame, cfg, tr::saved(), window, cx, |app, ok, _| {
             if ok {
                 app.node = None;
                 app.proxy_scroll
@@ -179,18 +179,11 @@ impl ProxyFilterApp {
         } else {
             cfg.proxy_groups.insert(0, group);
         }
-        self.apply_async(
-            frame,
-            cfg,
-            tr::group_saved(),
-            window,
-            cx,
-            |app, ok, _, _| {
-                if ok {
-                    app.group = None;
-                }
-            },
-        );
+        self.apply_async(frame, cfg, tr::group_saved(), window, cx, |app, ok, _| {
+            if ok {
+                app.group = None;
+            }
+        });
     }
 }
 

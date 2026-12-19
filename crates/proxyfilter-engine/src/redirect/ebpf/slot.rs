@@ -55,13 +55,48 @@ pub(super) fn identify(
 ) -> Option<Intercepted> {
     let slot =
         sys::lookup::<VALUE_SIZE>(map, slot_of(local.ip())?).and_then(|v| Slot::parse(&v))?;
-    if slot.protocol != protocol {
+    if slot.protocol != protocol || (slot.pid != 0 && slot.pid == std::process::id()) {
         return None;
     }
+    let owner = (slot.pid != 0)
+        .then(|| crate::process::process_by_pid(slot.pid, ""))
+        .flatten();
     Some(Intercepted {
         src,
         dst: SocketAddr::new(slot.dst.ip().to_canonical(), slot.dst.port()),
-        owner: crate::process::process_by_pid(slot.pid, ""),
+        domain: None,
+        owner,
+        local: Some(local),
+    })
+}
+
+/// Combine a kernel 64-bit socket cookie and our listener's host-order port
+/// into the `u64` key stored in the native-IPv6 eBPF map.
+pub(crate) fn v6_cookie_key(cookie: u64, host_port: u16) -> u64 {
+    cookie ^ (u64::from(host_port.to_be()) << 48)
+}
+
+/// Look up a redirected native-IPv6 flow by its client socket cookie and port.
+pub(super) fn identify_v6(
+    map6: &OwnedFd,
+    cookie: u64,
+    src: SocketAddr,
+    local: SocketAddr,
+    protocol: u32,
+) -> Option<Intercepted> {
+    let key = v6_cookie_key(cookie, local.port());
+    let slot = sys::lookup_u64::<VALUE_SIZE>(map6, key).and_then(|v| Slot::parse(&v))?;
+    if slot.protocol != protocol || (slot.pid != 0 && slot.pid == std::process::id()) {
+        return None;
+    }
+    let owner = (slot.pid != 0)
+        .then(|| crate::process::process_by_pid(slot.pid, ""))
+        .flatten();
+    Some(Intercepted {
+        src,
+        dst: SocketAddr::new(slot.dst.ip().to_canonical(), slot.dst.port()),
+        domain: None,
+        owner,
         local: Some(local),
     })
 }

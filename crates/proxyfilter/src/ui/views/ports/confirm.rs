@@ -145,7 +145,7 @@ fn confirm(this: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<Prox
                 window,
                 cx,
                 move |c| c.proxy_ports = cfg.proxy_ports.clone(),
-                move |app, ok, _, _| {
+                move |app, ok, _| {
                     if ok {
                         app.ports.selected.retain(|id| !ids.contains(id));
                     }
@@ -163,7 +163,7 @@ fn confirm(this: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<Prox
                 window,
                 cx,
                 move |c| c.proxy_ports = cfg.proxy_ports.clone(),
-                move |app, ok, _, _| {
+                move |app, ok, _| {
                     if ok {
                         app.ports.selected.retain(|id| !ids.contains(id));
                     }
@@ -181,7 +181,7 @@ fn confirm(this: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<Prox
                 window,
                 cx,
                 move |c| c.proxy_ports = cfg.proxy_ports.clone(),
-                move |app, ok, _, _| {
+                move |app, ok, _| {
                     if ok {
                         app.ports.selected.retain(|id| !ids.contains(id));
                     }

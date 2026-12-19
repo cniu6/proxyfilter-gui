@@ -152,7 +152,7 @@ impl ProxyFilterApp {
                 )
                 .map(|_| ())
             },
-            move |app, ok, _, _| {
+            move |app, ok, _| {
                 if ok {
                     app.reveal_saved_rule(&target_id);
                 }
@@ -174,9 +174,10 @@ impl ProxyFilterApp {
             return;
         }
         if self.rule_batch.is_selected(from_id) && self.rule_batch.len() > 1 {
+            let dragged = from_id.to_owned();
             let target = to_id.to_owned();
             self.apply_selected_rules(window, cx, move |cfg, ids| {
-                batch::apply_move_to(cfg, ids, &target)
+                batch::apply_drag_move_to(cfg, &dragged, &target, ids)
             });
             return;
         }
@@ -196,7 +197,7 @@ impl ProxyFilterApp {
                 )
                 .map(|_| ())
             },
-            move |app, ok, _, _| {
+            move |app, ok, _| {
                 if ok {
                     app.reveal_saved_rule(&reveal_id);
                 }
@@ -256,7 +257,7 @@ impl ProxyFilterApp {
             tr::updated(),
             window,
             cx,
-            move |app, ok, _, cx| {
+            move |app, ok, cx| {
                 if ok && app.rule_batch.revision == revision {
                     app.rule_batch.clear_selection();
                     app.rule_batch.revision = app.core.config_revision();

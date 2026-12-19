@@ -13,7 +13,7 @@ use proxyfilter_core::{
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
@@ -22,6 +22,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) struct UpstreamTarget {
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
+    pub domain: Option<String>,
     pub action: RuleAction,
     /// Upstream path for a proxied flow: one node, or every hop of a chain.
     pub node: Option<UpstreamRoute>,
@@ -52,6 +53,15 @@ pub(super) fn ensure_no_upstream_loop(
     hop: SocketAddr,
 ) -> Result<()> {
     let dst_ip = dst.ip().to_string();
+    ensure_no_upstream_loop_host(ctx, &dst_ip, dst.port(), hop)
+}
+
+fn ensure_no_upstream_loop_host(
+    ctx: &EngineContext,
+    dst_host: &str,
+    dst_port: u16,
+    hop: SocketAddr,
+) -> Result<()> {
     let hop_ip = hop.ip().to_string();
     ensure!(
         !ctx.loop_guard.targets_listener(&hop_ip, hop.port()),
@@ -59,9 +69,23 @@ pub(super) fn ensure_no_upstream_loop(
     );
     ensure!(
         ctx.loop_guard
-            .check_upstream_loop(&dst_ip, dst.port(), &hop_ip, hop.port())
+            .check_upstream_loop(dst_host, dst_port, &hop_ip, hop.port())
             .is_none(),
         "TUN 上游代理地址回环"
+    );
+    Ok(())
+}
+
+/// The IPv6 leak guard Mixed applies: with it on, an IPv6 destination is not
+/// sent through a proxy reached over IPv4.
+fn ensure_ipv6_guard(ctx: &EngineContext, dst: SocketAddr, hop: SocketAddr) -> Result<()> {
+    let protection = ctx.protection.load();
+    let dns = ctx.dns_cfg.load();
+    let guarded = protection.dns_ip_leak_protection
+        && dns.ipv6_policy == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
+    ensure!(
+        !(guarded && dst.ip().to_canonical().is_ipv6() && hop.ip().to_canonical().is_ipv4()),
+        "IPv6 目标不经 IPv4 代理（IPv6 防泄漏）"
     );
     Ok(())
 }
@@ -80,8 +104,21 @@ pub(super) async fn run_tcp(
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
     let (mut reader, mut writer) = tokio::io::split(upstream);
     let flow = &req.flow;
+    // TCP DNS gets the same per-question checks as Mixed.
+    let protection = req.ctx.protection.load_full();
+    let proxied = matches!(req.action, RuleAction::Proxy(_));
+    let mut dns = (req.dst.port() == 53).then(crate::loop_guard::DnsFrames::default);
     let up = async {
         while let Some(chunk) = to_upstream.recv().await {
+            let chunk = match dns.as_mut() {
+                Some(frames) => {
+                    match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
+                        Ok(ready) => ready,
+                        Err(_) => break,
+                    }
+                }
+                None => chunk,
+            };
             if writer.write_all(&chunk).await.is_err() {
                 break;
             }
@@ -114,6 +151,52 @@ pub(super) async fn run_tcp(
 pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
     match &req.action {
         RuleAction::Direct | RuleAction::DirectNic(_) => {
+            if let Some(domain) = req.domain.as_deref() {
+                let resolved: Vec<SocketAddr> = tokio::time::timeout(
+                    CONNECT_TIMEOUT,
+                    lookup_host((strip_brackets(domain), dst.port())),
+                )
+                .await
+                .context("域名解析超时")??
+                .filter(|addr| {
+                    let ip = addr.ip().to_canonical();
+                    addr.port() != 0
+                        && !ip.is_unspecified()
+                        && !ip.is_multicast()
+                        && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+                })
+                .take(8)
+                .collect();
+                ensure!(!resolved.is_empty(), "无法解析目标域名");
+                let dns = req.ctx.dns_cfg.load_full();
+                let mut last_err = None;
+                for addr in resolved {
+                    let ip_str = addr.ip().to_canonical().to_string();
+                    if req.ctx.loop_guard.targets_listener(&ip_str, addr.port()) {
+                        last_err = Some(anyhow::anyhow!("目标域名解析至本地代理端口"));
+                        continue;
+                    }
+                    if dns.bypass_lan_multicast
+                        && proxyfilter_core::is_multicast_or_link_local(addr.ip())
+                    {
+                        last_err = Some(anyhow::anyhow!("目标域名解析至非单播地址"));
+                        continue;
+                    }
+                    match dial_raw(
+                        &req.ctx,
+                        addr,
+                        req.nic.as_deref(),
+                        req.nic_missing_policy,
+                        req.guard,
+                    )
+                    .await
+                    {
+                        Ok(stream) => return Ok(stream),
+                        Err(err) => last_err = Some(err),
+                    }
+                }
+                return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("无法连接目标域名")));
+            }
             dial_raw(
                 &req.ctx,
                 dst,
@@ -128,57 +211,38 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             crate::chain::check_route(route)?;
             let entry = route.entry();
             let hop = resolve_proxy_hop(entry).await?;
-            ensure_no_upstream_loop(&req.ctx, dst, hop)?;
+            let target_host = req
+                .domain
+                .as_deref()
+                .map(strip_brackets)
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| dst.ip().to_canonical().to_string());
+            ensure_no_upstream_loop_host(&req.ctx, &target_host, dst.port(), hop)?;
+            ensure_ipv6_guard(&req.ctx, dst, hop)?;
             for later in route.onward() {
                 if let Ok(ip) = crate::chain::bare_host(&later.host).parse::<IpAddr>() {
-                    ensure_no_upstream_loop(&req.ctx, dst, SocketAddr::new(ip, later.port))?;
+                    ensure_no_upstream_loop_host(
+                        &req.ctx,
+                        &target_host,
+                        dst.port(),
+                        SocketAddr::new(ip, later.port),
+                    )?;
                 }
             }
             let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
             let mut stream =
                 dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
             crate::chain::reach_exit(&mut stream, route).await?;
-            let proxy = &route.exit;
-            let connected = match proxy.protocol {
-                ProxyProtocol::Http => http_connect(stream, dst).await?,
-                ProxyProtocol::Socks5 => {
-                    let dst_ip = dst.ip().to_string();
-                    let hs = socks::upstream(&mut stream, 1, &dst_ip, dst.port());
-                    tokio::time::timeout(CONNECT_TIMEOUT, hs).await??;
-                    stream
-                }
-                _ => bail!("TUN 引擎暂不支持该上游代理协议"),
-            };
+            // Reuse the byte-by-byte bounded tunnel handshake (with HOP_TIMEOUT)
+            // so post-CONNECT server-first payload bytes are never dropped by BufReader.
+            crate::chain::tunnel(&mut stream, &route.exit, &target_host, dst.port()).await?;
             // Only the entry hop is dialed from this machine; later hops are
             // reached through it, so the entry is the server to remember.
             req.ctx.loop_guard.record_server(entry, hop.ip());
-            Ok(connected)
+            Ok(stream)
         }
         _ => bail!("不支持的 TUN 路由动作"),
     }
-}
-
-async fn http_connect(mut stream: TcpStream, dst: SocketAddr) -> Result<TcpStream> {
-    let head = format!("CONNECT {dst} HTTP/1.1\r\nHost: {dst}\r\n\r\n");
-    tokio::time::timeout(CONNECT_TIMEOUT, async {
-        stream.write_all(head.as_bytes()).await?;
-        let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        reader.read_line(&mut line).await?;
-        ensure!(
-            line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"),
-            "HTTP 上游拒绝 TUN CONNECT: {}",
-            line.trim()
-        );
-        loop {
-            line.clear();
-            if reader.read_line(&mut line).await? == 0 || line == "\r\n" {
-                break;
-            }
-        }
-        Ok(reader.into_inner())
-    })
-    .await?
 }
 
 async fn resolve_proxy_hop(proxy: &ProxyNode) -> Result<SocketAddr> {
@@ -281,6 +345,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             );
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
+            ensure_ipv6_guard(&req.ctx, dst, hop)?;
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
             let mut ctl = dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
             let sock = bind_udp(
@@ -341,7 +406,31 @@ pub(crate) async fn run_udp(
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-    let hdr = control.is_some().then(|| wire::header(dst));
+    let socks_target = control.is_some().then(|| {
+        if let Some(host) = req.domain.as_deref().filter(|_| dst.ip().is_unspecified()) {
+            wire::Target {
+                host: host.trim_end_matches('.').to_ascii_lowercase(),
+                port: dst.port(),
+            }
+        } else {
+            wire::Target {
+                host: dst.ip().to_canonical().to_string(),
+                port: dst.port(),
+            }
+        }
+    });
+    let hdr = match &socks_target {
+        Some(target) => match wire::target_header(target) {
+            Some(h) => Some(h),
+            None => {
+                req.flow.fail();
+                return;
+            }
+        },
+        None => None,
+    };
+    let protection = req.ctx.protection.load_full();
+    let proxied = control.is_some();
     let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
@@ -357,6 +446,13 @@ pub(crate) async fn run_udp(
             _ = &mut deadline => break,
             maybe = rx.recv() => {
                 let Some(data) = maybe else { break; };
+                // Port 53 questions get the same checks as Mixed; a refused
+                // datagram is dropped, the session stays.
+                if dst.port() == 53
+                    && req.ctx.loop_guard.check_dns_query(&data, proxied, &protection).is_some()
+                {
+                    continue;
+                }
                 let sent = match &hdr {
                     Some(h) => sock.send(&[h.as_slice(), &data].concat()).await,
                     None => sock.send(&data).await,
@@ -367,9 +463,9 @@ pub(crate) async fn run_udp(
             }
             recv = sock.recv(&mut rbuf) => match recv {
                 Ok(n) if n > 0 => {
-                    let payload = if hdr.is_some() {
+                    let payload = if let Some(expected) = &socks_target {
                         let Some(f) = wire::Datagram::parse(&rbuf[..n]) else { continue; };
-                        if f.target.ip() != Some(dst.ip()) || f.target.port != dst.port() { continue; }
+                        if !expected.accepts_reply(&f.target) { continue; }
                         f.payload
                     } else { &rbuf[..n] };
                     let payload_len = payload.len() as u64;
@@ -397,5 +493,73 @@ pub(crate) async fn run_udp(
         req.flow.fail();
     } else {
         req.flow.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn http_connect_preserves_server_first_payload_after_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 512];
+            let _ = sock.read(&mut req_buf).await.unwrap();
+            // Send the 200 head and server-speaks-first banner in one write so a
+            // buffered reader that drops unread bytes would lose the banner.
+            sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\nSSH-2.0-Test\r\n")
+                .await
+                .unwrap();
+            sock.shutdown().await.unwrap();
+        });
+
+        let mut stream = TcpStream::connect(proxy_addr).await.unwrap();
+        let proxy = ProxyNode {
+            id: "http-p".into(),
+            name: "http-p".into(),
+            host: proxy_addr.ip().to_string(),
+            port: proxy_addr.port(),
+            protocol: ProxyProtocol::Http,
+            supports_udp: false,
+            username: None,
+            password: None,
+            bind_nic_id: None,
+            latency_ms: None,
+            healthy: true,
+        };
+        crate::chain::tunnel(&mut stream, &proxy, "203.0.113.5", 22)
+            .await
+            .unwrap();
+        let mut banner = Vec::new();
+        stream.read_to_end(&mut banner).await.unwrap();
+        assert_eq!(banner, b"SSH-2.0-Test\r\n");
+        server.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+    use crate::tun::stack::tests_support::make_test_context;
+    use proxyfilter_core::{DnsAndLeakConfig, RuleAction};
+
+    #[test]
+    fn ipv6_destinations_never_ride_an_ipv4_proxy_while_the_guard_is_on() {
+        let ctx = make_test_context(RuleAction::Direct, DnsAndLeakConfig::default(), true);
+        let v6: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let v4: SocketAddr = "198.51.100.1:443".parse().unwrap();
+        let hop4: SocketAddr = "203.0.113.9:1080".parse().unwrap();
+        let hop6: SocketAddr = "[2001:db8::9]:1080".parse().unwrap();
+        assert!(ensure_ipv6_guard(&ctx, v6, hop4).is_err());
+        assert!(ensure_ipv6_guard(&ctx, v6, hop6).is_ok());
+        assert!(ensure_ipv6_guard(&ctx, v4, hop4).is_ok());
+        let mut off = (**ctx.protection.load()).clone();
+        off.dns_ip_leak_protection = false;
+        ctx.protection.store(Arc::new(off));
+        assert!(ensure_ipv6_guard(&ctx, v6, hop4).is_ok());
     }
 }

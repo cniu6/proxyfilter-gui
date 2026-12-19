@@ -5,6 +5,7 @@ use super::{Intercepted, Relay};
 use crate::tun::stack::udp_policy_rejects;
 use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
+use parking_lot::Mutex;
 use proxyfilter_core::{
     MemLogCategory, MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
     TransportProtocol,
@@ -13,11 +14,46 @@ use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// Most concurrent UDP sessions per redirect engine.
-pub(crate) const MAX_UDP_SESSIONS: usize = 2048;
+/// Hard ceiling on UDP sessions per redirect engine; the configured flow
+/// limit usually applies first.
+pub(crate) const MAX_UDP_SESSIONS: usize = 65_536;
+/// Datagrams kept while the sending app is being identified.
+const PENDING_DATAGRAMS: usize = 8;
+/// How long a refused flow stays refused before it is looked at again, so a
+/// blocked stream is not re-identified for every datagram.
+const REFUSED_FOR: Duration = Duration::from_secs(10);
+
+/// A session being opened off the receive loop.
+struct Pending {
+    buffered: Vec<Vec<u8>>,
+    /// `None` while undecided; `Some(None)` when refused.
+    outcome: Option<Option<mpsc::Sender<Vec<u8>>>>,
+    since: Instant,
+}
+
+enum Slot {
+    Open(mpsc::Sender<Vec<u8>>),
+    Pending(Arc<Mutex<Pending>>),
+}
+
+impl Slot {
+    fn alive(&self) -> bool {
+        match self {
+            Self::Open(tx) => !tx.is_closed(),
+            Self::Pending(p) => {
+                let p = p.lock();
+                match &p.outcome {
+                    None => true,
+                    Some(Some(tx)) => !tx.is_closed(),
+                    Some(None) => p.since.elapsed() < REFUSED_FOR,
+                }
+            }
+        }
+    }
+}
 
 /// Opens the way back from an original destination to the app.
 pub(crate) trait ReturnPath: Send + Sync + 'static {
@@ -36,7 +72,7 @@ pub(crate) trait ReturnSink: Send + 'static {
 pub(crate) struct UdpHub {
     relay: Relay,
     path: Arc<dyn ReturnPath>,
-    sessions: HashMap<(SocketAddr, SocketAddr), mpsc::Sender<Vec<u8>>>,
+    sessions: HashMap<(SocketAddr, SocketAddr, Option<String>), Slot>,
     limit: usize,
     policy: Option<(std::sync::Weak<EngineContext>, u64)>,
 }
@@ -59,6 +95,8 @@ impl UdpHub {
     }
 
     /// Forward one datagram from the app, opening a session on first use.
+    /// Identifying the app runs on the lookup thread; the receive loop never
+    /// waits for it.
     pub(crate) fn dispatch(
         &mut self,
         ctx: &Arc<EngineContext>,
@@ -75,20 +113,22 @@ impl UdpHub {
             self.sessions.clear();
             self.policy = Some((Arc::downgrade(ctx), version));
         }
-        let key = (flow.src, flow.dst);
-        let payload = match self.sessions.get(&key) {
-            Some(tx) => match tx.try_send(payload) {
-                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => return,
-                Err(mpsc::error::TrySendError::Closed(payload)) => {
-                    self.sessions.remove(&key);
-                    payload
-                }
-            },
-            None => payload,
+        let domain_key = flow
+            .dst
+            .ip()
+            .is_unspecified()
+            .then(|| flow.domain.as_deref().map(str::to_ascii_lowercase))
+            .flatten();
+        let key = (flow.src, flow.dst, domain_key);
+        let payload = match self.forward(key.clone(), payload) {
+            Some(payload) => payload,
+            None => return,
         };
-        if self.sessions.len() >= self.limit {
-            self.sessions.retain(|_, tx| !tx.is_closed());
-            if self.sessions.len() >= self.limit {
+        let limit = self.limit.min(crate::limits::flow_limit(ctx));
+        if self.sessions.len() >= limit {
+            self.sessions.retain(|_, slot| slot.alive());
+            if self.sessions.len() >= limit {
+                crate::limits::note_limit_reached(ctx, self.relay.mode.short_name(), limit);
                 return;
             }
         }
@@ -96,79 +136,175 @@ impl UdpHub {
         if flow.dst.port() == 443 && dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp {
             return;
         }
-        let Some(decision) = self.relay.decide(ctx, &flow, TransportProtocol::Udp) else {
-            return;
-        };
-        let req = decision.target;
-        let proxied = matches!(req.action, RuleAction::Proxy(_));
-        if proxied {
-            let socks5_udp = req.node.as_ref().is_some_and(|route| {
-                let n = &route.exit;
-                !route.is_chain()
-                    && n.protocol == ProxyProtocol::Socks5
-                    && n.supports_udp
-                    && n.username.is_none()
-                    && n.password.is_none()
-            });
-            if !socks5_udp {
-                req.flow.block();
-                ctx.telemetry.mem_logs().push(
-                    MemLogLevel::Warn,
-                    MemLogCategory::Bypass,
-                    &decision.label,
-                    format!(
-                        "{} UDP proxy rejected -> {} (requires authless SOCKS5 UDP)",
-                        self.relay.mode.short_name(),
-                        flow.dst
-                    ),
-                );
-                return;
-            }
-        }
-        let protection = ctx.protection.load_full();
-        if decision.source != RuleSource::LoopGuard
-            && udp_policy_rejects(&protection, &dns, flow.dst.port(), proxied)
-        {
-            req.flow.block();
+        let (relay, path) = (self.relay, Arc::clone(&self.path));
+        if flow.owner.is_some() {
+            let tx = open_session(relay, &path, ctx, flow, vec![payload], rt);
+            self.sessions.insert(
+                key,
+                match tx {
+                    Some(tx) => Slot::Open(tx),
+                    None => refused(),
+                },
+            );
             return;
         }
-        let mut sink = match self.path.open(&flow) {
-            Ok(sink) => sink,
-            Err(err) => {
-                req.flow.fail();
-                ctx.telemetry.mem_logs().push(
-                    MemLogLevel::Error,
-                    MemLogCategory::Error,
-                    &decision.label,
-                    format!(
-                        "{} UDP return path failed -> {}: {err}",
-                        self.relay.mode.short_name(),
-                        flow.dst
-                    ),
-                );
-                return;
-            }
-        };
-        let idle = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
-        let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
-        let (reply_tx, mut reply_rx) = mpsc::channel::<Vec<u8>>(32);
-        let _ = tx.try_send(payload);
-        self.sessions.insert(key, tx);
-        rt.spawn(upstream::run_udp(
-            req,
-            flow.src,
-            idle,
-            rx,
-            UdpReply::Payload(reply_tx),
-        ));
+        let pending = Arc::new(Mutex::new(Pending {
+            buffered: vec![payload],
+            outcome: None,
+            since: Instant::now(),
+        }));
+        self.sessions
+            .insert(key, Slot::Pending(Arc::clone(&pending)));
+        let (ctx, handle) = (Arc::clone(ctx), rt.clone());
         rt.spawn(async move {
-            while let Some(datagram) = reply_rx.recv().await {
-                match sink.send(&datagram) {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-                    Err(_) => break,
-                }
-            }
+            let mut flow = flow;
+            flow.owner =
+                crate::process::resolver::resolve((TransportProtocol::Udp, flow.src, flow.dst))
+                    .await;
+            let mut pending = pending.lock();
+            let buffered = std::mem::take(&mut pending.buffered);
+            pending.outcome = Some(open_session(relay, &path, &ctx, flow, buffered, &handle));
+            pending.since = Instant::now();
         });
     }
+
+    /// Deliver to an existing session. Returns the payload when a new session
+    /// has to be opened for it.
+    fn forward(
+        &mut self,
+        key: (SocketAddr, SocketAddr, Option<String>),
+        payload: Vec<u8>,
+    ) -> Option<Vec<u8>> {
+        let Some(slot) = self.sessions.get(&key) else {
+            return Some(payload);
+        };
+        let tx = match slot {
+            Slot::Open(tx) => tx.clone(),
+            Slot::Pending(pending) => {
+                let mut p = pending.lock();
+                match &p.outcome {
+                    None => {
+                        if p.buffered.len() < PENDING_DATAGRAMS {
+                            p.buffered.push(payload);
+                        }
+                        return None;
+                    }
+                    Some(None) if p.since.elapsed() < REFUSED_FOR => return None,
+                    Some(None) => {
+                        drop(p);
+                        self.sessions.remove(&key);
+                        return Some(payload);
+                    }
+                    Some(Some(tx)) => {
+                        let tx = tx.clone();
+                        drop(p);
+                        self.sessions.insert(key.clone(), Slot::Open(tx.clone()));
+                        tx
+                    }
+                }
+            }
+        };
+        match tx.try_send(payload) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => None,
+            Err(mpsc::error::TrySendError::Closed(payload)) => {
+                self.sessions.remove(&key);
+                Some(payload)
+            }
+        }
+    }
+}
+
+fn refused() -> Slot {
+    Slot::Pending(Arc::new(Mutex::new(Pending {
+        buffered: Vec::new(),
+        outcome: Some(None),
+        since: Instant::now(),
+    })))
+}
+
+/// Decide one new flow and start its relay. `None` means it was refused and
+/// already recorded; the datagrams are dropped, as the network would.
+fn open_session(
+    relay: Relay,
+    path: &Arc<dyn ReturnPath>,
+    ctx: &Arc<EngineContext>,
+    flow: Intercepted,
+    payloads: Vec<Vec<u8>>,
+    rt: &tokio::runtime::Handle,
+) -> Option<mpsc::Sender<Vec<u8>>> {
+    let dns = ctx.dns_cfg.load_full();
+    let decision = relay.decide(ctx, &flow, TransportProtocol::Udp)?;
+    let req = decision.target;
+    let proxied = matches!(req.action, RuleAction::Proxy(_));
+    if proxied {
+        let socks5_udp = req.node.as_ref().is_some_and(|route| {
+            let n = &route.exit;
+            !route.is_chain()
+                && n.protocol == ProxyProtocol::Socks5
+                && n.supports_udp
+                && n.username.is_none()
+                && n.password.is_none()
+        });
+        if !socks5_udp {
+            req.flow.block();
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Bypass,
+                &decision.label,
+                format!(
+                    "{} UDP proxy rejected -> {} (requires authless SOCKS5 UDP)",
+                    relay.mode.short_name(),
+                    flow.dst
+                ),
+            );
+            return None;
+        }
+    }
+    let protection = ctx.protection.load_full();
+    if decision.source != RuleSource::LoopGuard
+        && udp_policy_rejects(&protection, &dns, flow.dst.port(), proxied)
+    {
+        req.flow.block();
+        return None;
+    }
+    let mut sink = match path.open(&flow) {
+        Ok(sink) => sink,
+        Err(err) => {
+            req.flow.fail();
+            ctx.telemetry.mem_logs().push(
+                MemLogLevel::Error,
+                MemLogCategory::Error,
+                &decision.label,
+                format!(
+                    "{} UDP return path failed -> {}: {err}",
+                    relay.mode.short_name(),
+                    flow.dst
+                ),
+            );
+            return None;
+        }
+    };
+    let idle = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
+    let (reply_tx, mut reply_rx) = mpsc::channel::<Vec<u8>>(32);
+    for payload in payloads {
+        let _ = tx.try_send(payload);
+    }
+    rt.spawn(upstream::run_udp(
+        req,
+        flow.src,
+        idle,
+        rx,
+        UdpReply::Payload(reply_tx),
+    ));
+    rt.spawn(async move {
+        while let Some(datagram) = reply_rx.recv().await {
+            match sink.send(&datagram) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+        }
+    });
+    Some(tx)
 }

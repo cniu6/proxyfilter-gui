@@ -40,6 +40,7 @@ fn diagnostics(app: &ProxyFilterApp, cx: &App) -> Div {
     let events = [
         (tr::self_loop(), counts.self_loops),
         (tr::tcp_burst(), counts.connection_bursts),
+        (tr::flow_limit_hits(), counts.flow_limit_hits),
         (tr::dns_loop(), counts.dns_loops),
         (tr::dns_type(), counts.dns_type_blocks),
         (tr::dns_malformed(), counts.malformed_dns),
@@ -84,6 +85,7 @@ fn detection(
             None,
             cx,
         ))
+        .child(hint(tr::engine_scope(), cx))
         .child(sep())
         .child(toggle(
             "sw-inf-conn-loop",
@@ -233,6 +235,20 @@ fn routing(
             },
             cx,
         ))
+        .child(sep())
+        .child(choices(
+            "flow-limit",
+            tr::flow_limit(adv.max_concurrent_flows),
+            adv.max_concurrent_flows,
+            [
+                (2048, tr::flows_2048()),
+                (8192, tr::flows_8192()),
+                (32768, tr::flows_32768()),
+            ],
+            |cfg, value| cfg.advanced_protection.max_concurrent_flows = value,
+            cx,
+        ))
+        .child(hint(tr::flow_limit_hint(), cx))
         .child(sep())
         .child(toggle(
             "sw-handle-direct",

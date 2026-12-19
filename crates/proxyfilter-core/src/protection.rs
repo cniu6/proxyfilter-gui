@@ -58,7 +58,18 @@ pub struct AdvancedProtectionConfig {
     /// inspect encrypted DNS (DoH, DoT, DoQ) or arbitrary application traffic.
     pub block_non_a_aaaa_dns_over_proxy: bool,
     pub loop_detection: LoopDetectionConfig,
+    /// Most flows one engine relays at once (TCP and UDP counted separately).
+    /// Engines also stay under what the open-file limit allows, and TUN under
+    /// [`TUN_FLOW_CAP`] because each of its TCP flows keeps 128 KiB of buffers.
+    pub max_concurrent_flows: u32,
 }
+
+/// Accepted range for [`AdvancedProtectionConfig::max_concurrent_flows`].
+pub const FLOW_LIMIT_RANGE: std::ops::RangeInclusive<u32> = 256..=65_536;
+/// Default concurrent flows per engine.
+pub const DEFAULT_FLOW_LIMIT: u32 = 8192;
+/// TUN's own ceiling: 4096 TCP flows use up to 512 MiB of stack buffers.
+pub const TUN_FLOW_CAP: u32 = 4096;
 
 impl Default for AdvancedProtectionConfig {
     fn default() -> Self {
@@ -68,6 +79,7 @@ impl Default for AdvancedProtectionConfig {
             udp_policy: UdpPolicy::FollowRules,
             block_non_a_aaaa_dns_over_proxy: true,
             loop_detection: LoopDetectionConfig::default(),
+            max_concurrent_flows: DEFAULT_FLOW_LIMIT,
         }
     }
 }

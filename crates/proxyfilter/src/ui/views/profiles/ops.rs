@@ -34,10 +34,10 @@ pub(in crate::ui) fn open_form(
 
 fn spawn_profile_op<T: Send + 'static>(
     app: &mut ProxyFilterApp,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
     work: impl FnOnce(&UnifiedCore) -> anyhow::Result<T> + Send + 'static,
-    on_ok: impl FnOnce(&mut ProxyFilterApp, T, &mut Window, &mut Context<ProxyFilterApp>) + 'static,
+    on_ok: impl FnOnce(&mut ProxyFilterApp, T, &mut Context<ProxyFilterApp>) + 'static,
 ) {
     let frame = app.frame();
     if app.profiles_pending || !app.allows(frame) {
@@ -47,15 +47,16 @@ fn spawn_profile_op<T: Send + 'static>(
     app.gate.invalidate();
     let core = std::sync::Arc::clone(&app.core);
     let task = cx.background_executor().spawn(async move { work(&core) });
-    cx.spawn_in(window, async move |weak, cx| {
+    // Always clear `profiles_pending` and run `on_ok` on the entity even if the Wayland window closed.
+    cx.spawn(async move |weak, cx| {
         let result = task.await;
-        let _ = weak.update_in(cx, |app, window, cx| {
+        let _ = weak.update(cx, |app, cx| {
             app.profiles_pending = false;
             app.gate.invalidate();
             match result {
                 Ok(value) => {
-                    on_ok(app, value, window, cx);
                     refresh(app, cx);
+                    on_ok(app, value, cx);
                 }
                 Err(err) => app.problem(&err),
             }
@@ -78,7 +79,9 @@ pub(in crate::ui) fn submit_form(
     };
     let kind = form.kind.clone();
     // A draft may have opened after the form did.
-    if matches!(kind, FormKind::SaveCurrent) && (app.rule.is_some() || app.node.is_some()) {
+    let has_open_draft =
+        app.rule.is_some() || app.node.is_some() || app.group.is_some() || app.chain.is_some();
+    if matches!(kind, FormKind::SaveCurrent) && has_open_draft {
         if let Some(form) = &mut app.profile_form {
             form.error = Some(tr::draft_blocks_save().to_owned());
         }
@@ -121,7 +124,7 @@ pub(in crate::ui) fn submit_form(
             FormKind::Rename(id) => core.rename_profile(id, &work_name),
             FormKind::Copy(id) => core.duplicate_profile(id, &work_name).map(|_| ()),
         },
-        move |app, _, _, _| {
+        move |app, _, _| {
             app.profile_form = None;
             app.message(match &kind {
                 FormKind::NewBlank => tr::saved_blank(&name),
@@ -140,7 +143,8 @@ pub(in crate::ui) fn switch_profile(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    if model::switch_blocker(app.rule.is_some(), app.node.is_some(), false) {
+    let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
+    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, false) {
         app.error(switch_blocker_text());
         cx.notify();
         return;
@@ -151,7 +155,7 @@ pub(in crate::ui) fn switch_profile(
         window,
         cx,
         move |core| core.switch_profile(&target),
-        |app, report, _, _| {
+        |app, report, _| {
             app.rule_screen.reset_after_profile_switch();
             app.rule_screen.scroll_to_top();
             app.confirm = None;
@@ -174,7 +178,7 @@ pub(in crate::ui) fn delete_profile(
         window,
         cx,
         move |core| core.delete_profile(&target),
-        |app, _, _, _| {
+        |app, _, _| {
             app.confirm = None;
             app.message(tr::deleted());
         },

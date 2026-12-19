@@ -45,11 +45,15 @@ static BOOLEAN SkipV4(_In_ const UCHAR *a)
 static BOOLEAN SkipV6(_In_ const UCHAR *a)
 {
     static const UCHAR zero[16] = {0};
+    static const UCHAR v4mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
     if (a[0] == 0xff || (a[0] == 0xfe && (a[1] & 0xc0) == 0x80)) {
         return TRUE; /* multicast, link-local */
     }
     if (RtlCompareMemory(a, zero, 15) == 15 && (a[15] == 0 || a[15] == 1)) {
         return TRUE; /* ::, ::1 */
+    }
+    if (RtlCompareMemory(a, v4mapped, 12) == 12) {
+        return SkipV4(&a[12]); /* ::ffff:a.b.c.d on dual-stack AF_INET6 sockets */
     }
     return FALSE;
 }
@@ -89,15 +93,17 @@ static VOID NTAPI PfrClassify(_In_ const FWPS_INCOMING_VALUES0 *In,
         return; /* already redirected, by us or by someone else */
     }
     if (v4) {
+        UINT32 flags = In->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V4_FLAGS].value.uint32;
         UINT32 remote = In->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V4_IP_REMOTE_ADDRESS].value.uint32;
         UCHAR bytes[4] = {(UCHAR)(remote >> 24), (UCHAR)(remote >> 16), (UCHAR)(remote >> 8), (UCHAR)remote};
-        if (SkipV4(bytes)) {
+        if ((flags & FWP_CONDITION_FLAG_IS_LOOPBACK) != 0 || SkipV4(bytes)) {
             return; /* this host, link-local, multicast, broadcast */
         }
     } else {
+        UINT32 flags = In->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V6_FLAGS].value.uint32;
         const FWP_BYTE_ARRAY16 *remote =
             In->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V6_IP_REMOTE_ADDRESS].value.byteArray16;
-        if (remote == NULL || SkipV6(remote->byteArray16)) {
+        if ((flags & FWP_CONDITION_FLAG_IS_LOOPBACK) != 0 || remote == NULL || SkipV6(remote->byteArray16)) {
             return;
         }
     }
@@ -109,9 +115,8 @@ static VOID NTAPI PfrClassify(_In_ const FWPS_INCOMING_VALUES0 *In,
         FwpsReleaseClassifyHandle0(handle);
         return;
     }
-    ctx = (PFR_CONTEXT *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(PFR_CONTEXT), PFR_POOL_TAG);
+    ctx = (PFR_CONTEXT *)ExAllocatePoolZero(NonPagedPoolNx, sizeof(PFR_CONTEXT), PFR_POOL_TAG);
     if (ctx != NULL) {
-        RtlZeroMemory(ctx, sizeof(*ctx));
         ctx->Magic = PFR_CONTEXT_MAGIC;
         ctx->Version = (USHORT)PFR_PROTOCOL_VERSION;
         ctx->ProcessId = pid;

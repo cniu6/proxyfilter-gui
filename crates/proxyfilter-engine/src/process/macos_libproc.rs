@@ -163,12 +163,15 @@ pub(crate) struct InetSocket {
 }
 
 fn address(vflag: u8, raw: [u8; 16]) -> Option<IpAddr> {
-    if vflag & INI_IPV4 != 0 {
+    // Check INI_IPV6 before INI_IPV4: default dual-stack AF_INET6 sockets on XNU
+    // have both flags set (`INI_IPV4 | INI_IPV6`), and `to_canonical()` still
+    // collapses IPv4-mapped `::ffff:a.b.c.d` addresses to `IpAddr::V4`.
+    if vflag & INI_IPV6 != 0 {
+        Some(IpAddr::V6(Ipv6Addr::from(raw)).to_canonical())
+    } else if vflag & INI_IPV4 != 0 {
         Some(IpAddr::V4(Ipv4Addr::new(
             raw[12], raw[13], raw[14], raw[15],
         )))
-    } else if vflag & INI_IPV6 != 0 {
-        Some(IpAddr::V6(Ipv6Addr::from(raw)).to_canonical())
     } else {
         None
     }
@@ -266,6 +269,10 @@ pub(crate) fn rank(
     if canonical_sock_local.ip() == local.ip() {
         Some(remote_rank)
     } else if canonical_sock_local.ip().is_unspecified() {
+        // An AF_INET `0.0.0.0:port` wildcard can never own a native IPv6 flow.
+        if canonical_sock_local.is_ipv4() && local.is_ipv6() {
+            return None;
+        }
         Some(2 + remote_rank)
     } else {
         None
@@ -611,6 +618,32 @@ mod tests {
                 "1.1.1.1:53".parse().unwrap()
             ),
             Some(0)
+        );
+    }
+
+    #[test]
+    fn dual_stack_v6_flag_keeps_ipv6_and_v4_wildcard_rejects_native_ipv6() {
+        // Dual-stack AF_INET6 (`INI_IPV4 | INI_IPV6`) bound to `[::]` must decode as IPv6.
+        let dual_v6 = address(INI_IPV4 | INI_IPV6, [0u8; 16]).unwrap();
+        assert_eq!(dual_v6, IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+
+        // AF_INET `0.0.0.0:5000` wildcard must never match a native IPv6 UDP flow.
+        let v4_wild = decode(&record(
+            SOCKINFO_IN,
+            17,
+            false,
+            "0.0.0.0:5000".parse().unwrap(),
+            "0.0.0.0:0".parse().unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            rank(
+                &v4_wild,
+                SockProto::Udp,
+                "[2001:db8::2]:5000".parse().unwrap(),
+                "[2001:db8::1]:53".parse().unwrap(),
+            ),
+            None
         );
     }
 }

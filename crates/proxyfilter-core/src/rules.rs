@@ -349,10 +349,11 @@ impl CompiledRuleSnapshot {
             match (&action, via_nic, resolved.via_nic.as_deref()) {
                 (RuleAction::Proxy(_), Some(rule_nic), _) => nic = Some(rule_nic.to_owned()),
                 (RuleAction::Proxy(_), None, Some(group_nic)) => nic = Some(group_nic.to_owned()),
-                (RuleAction::Direct, Some(rule_nic), _)
-                    if matches!(stored, RuleAction::AdaptiveGroup { .. }) =>
-                {
+                (RuleAction::Direct, Some(rule_nic), _) => {
                     action = RuleAction::DirectNic(rule_nic.to_owned());
+                }
+                (RuleAction::Direct, None, Some(group_nic)) => {
+                    action = RuleAction::DirectNic(group_nic.to_owned());
                 }
                 _ => {}
             }

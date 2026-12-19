@@ -3,23 +3,110 @@
 //! credentials are sent, and the exit itself gets no proxy request.
 
 use super::*;
-use proxyfilter_core::UpstreamRoute;
+use proxyfilter_core::{ProxyGroup, ProxyGroupStrategy, ProxyNode, UpstreamRoute};
 use proxyfilter_engine::chain::{bare_host, check_route, reach_exit};
+use proxyfilter_engine::nic::NicFamilyMismatch;
 
-/// Keep a chain's last result only when its hops and the listener are unchanged.
+/// Structural fingerprint of a chain hop (direct node or recursive proxy group)
+/// excluding runtime probe observations (`healthy` / `latency_ms`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HopSpec {
+    Node {
+        id: String,
+        host: String,
+        port: u16,
+        protocol: ProxyProtocol,
+        username: Option<String>,
+        password: Option<String>,
+        bind_nic_id: Option<String>,
+    },
+    Group {
+        id: String,
+        strategy: ProxyGroupStrategy,
+        members: Vec<String>,
+        selected_member: Option<String>,
+        max_latency_ms: u32,
+        tolerance_ms: u32,
+        fallback_direct: bool,
+        bind_nic_id: Option<String>,
+        expanded: Vec<HopSpec>,
+    },
+    Cycle(String),
+    Missing(String),
+}
+
+pub(super) fn signature(hops: &[String], cfg: &AppConfig) -> Vec<HopSpec> {
+    signature_in(hops, &cfg.proxies, &cfg.proxy_groups)
+}
+
+fn signature_in(hops: &[String], proxies: &[ProxyNode], groups: &[ProxyGroup]) -> Vec<HopSpec> {
+    fn spec_for<'a>(
+        id: &'a str,
+        proxies: &'a [ProxyNode],
+        groups: &'a [ProxyGroup],
+        stack: &mut HashSet<&'a str>,
+    ) -> HopSpec {
+        if let Some(node) = proxies.iter().find(|n| n.id == id) {
+            return HopSpec::Node {
+                id: node.id.clone(),
+                host: node.host.clone(),
+                port: node.port,
+                protocol: node.protocol,
+                username: node.username.clone(),
+                password: node.password.clone(),
+                bind_nic_id: node.bind_nic_id.clone(),
+            };
+        }
+        if let Some(group) = groups.iter().find(|g| g.id == id) {
+            if !stack.insert(group.id.as_str()) {
+                return HopSpec::Cycle(group.id.clone());
+            }
+            let expanded = group
+                .members
+                .iter()
+                .map(|member| spec_for(member, proxies, groups, stack))
+                .collect();
+            stack.remove(group.id.as_str());
+            return HopSpec::Group {
+                id: group.id.clone(),
+                strategy: group.strategy,
+                members: group.members.clone(),
+                selected_member: group.selected_member.clone(),
+                max_latency_ms: group.max_latency_ms,
+                tolerance_ms: group.tolerance_ms,
+                fallback_direct: group.fallback_direct,
+                bind_nic_id: group.bind_nic_id.clone(),
+                expanded,
+            };
+        }
+        HopSpec::Missing(id.to_owned())
+    }
+
+    let mut stack = HashSet::new();
+    hops.iter()
+        .map(|hop| spec_for(hop, proxies, groups, &mut stack))
+        .collect()
+}
+
+/// Keep a chain's last result only when its hops (including group definitions
+/// and member endpoints) and the listener are unchanged.
 pub(super) fn restore(old: &AppConfig, cfg: &mut AppConfig, keep: &mut HashSet<String>) {
     let previous: HashMap<_, _> = old.proxy_chains.iter().map(|c| (&c.id, c)).collect();
+    let new_proxies = &cfg.proxies;
+    let new_groups = &cfg.proxy_groups;
+    let same_listener = old.mixed_listen_addr == cfg.mixed_listen_addr;
     for chain in &mut cfg.proxy_chains {
         chain.latency_ms = None;
         chain.healthy = false;
-        let unchanged_hops = chain
+        let unchanged_direct_nodes = chain
             .hops
             .iter()
-            .all(|hop| keep.contains(hop) || cfg.proxy_groups.iter().any(|g| &g.id == hop));
+            .all(|hop| keep.contains(hop) || new_groups.iter().any(|g| &g.id == hop));
         if let Some(prev) = previous.get(&chain.id) {
             if prev.hops == chain.hops
-                && unchanged_hops
-                && old.mixed_listen_addr == cfg.mixed_listen_addr
+                && unchanged_direct_nodes
+                && same_listener
+                && signature(&prev.hops, old) == signature_in(&chain.hops, new_proxies, new_groups)
             {
                 chain.latency_ms = prev.latency_ms;
                 chain.healthy = prev.healthy;
@@ -50,37 +137,82 @@ pub(super) async fn measure_chain(
             }
         }
         let entry = route.entry();
-        let target = lookup_host((bare_host(&entry.host), entry.port))
+        let targets: Vec<SocketAddr> = lookup_host((bare_host(&entry.host), entry.port))
             .await
             .map_err(|_| Problem::new(tr::resolve, "PF1204"))?
-            .next()
-            .ok_or(Problem::new(tr::resolve, "PF1204"))?;
-        if guard
-            .check_listener_loop(&target.ip().to_string(), target.port(), local)
-            .is_some()
-        {
-            return Err(Problem::new(tr::self_loop, "PF1205"));
+            .take(8)
+            .collect();
+        if targets.is_empty() {
+            return Err(Problem::new(tr::resolve, "PF1204"));
         }
-        let socket = if target.is_ipv4() {
-            TcpSocket::new_v4()
-        } else {
-            TcpSocket::new_v6()
-        }
-        .map_err(|_| Problem::new(tr::socket, "PF1206"))?;
-        if let Some(id) = entry.bind_nic_id.as_deref() {
-            bind_tcp_interface(&socket, target, id)
-                .await
+        let mut connected = None;
+        let mut last_err = Problem::new(tr::refused, "PF1208");
+        let connect_deadline = start + TIMEOUT * hops;
+        let total_targets = targets.len();
+        for (idx, target) in targets.into_iter().enumerate() {
+            if guard
+                .check_listener_loop(&target.ip().to_string(), target.port(), local)
+                .is_some()
+            {
+                return Err(Problem::new(tr::self_loop, "PF1205"));
+            }
+            let remaining = connect_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                last_err = Problem::new(tr::timeout, "PF1212");
+                break;
+            }
+            let socket = match if target.is_ipv4() {
+                TcpSocket::new_v4()
+            } else {
+                TcpSocket::new_v6()
+            } {
+                Ok(sock) => sock,
+                Err(_) => {
+                    last_err = Problem::new(tr::socket, "PF1206");
+                    continue;
+                }
+            };
+            if let Some(id) = entry.bind_nic_id.as_deref() {
+                if let Err(err) = bind_tcp_interface(&socket, target, id).await {
+                    if err.downcast_ref::<NicFamilyMismatch>().is_some() {
+                        last_err = Problem::new(tr::bind, "PF1207");
+                        continue;
+                    }
+                    return Err(Problem::new(tr::bind, "PF1207"));
+                }
+            }
+            // Same protection as a node probe: never let a running engine capture it.
+            guard
+                .socket_guard(entry.bind_nic_id.is_some())
+                .protect(&socket, target)
                 .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
+            let remaining = connect_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                last_err = Problem::new(tr::timeout, "PF1212");
+                break;
+            }
+            // Bound each dial so a blackholed first address leaves budget for later ones.
+            let left = (total_targets - idx) as u32;
+            let per_target = (remaining / left)
+                .max(Duration::from_millis(250))
+                .min(TIMEOUT)
+                .min(remaining);
+            match timeout(per_target, socket.connect(target)).await {
+                Ok(Ok(stream)) => {
+                    connected = Some(stream);
+                    break;
+                }
+                Ok(Err(_)) => {
+                    last_err = Problem::new(tr::refused, "PF1208");
+                }
+                Err(_) => {
+                    last_err = Problem::new(tr::timeout, "PF1212");
+                }
+            }
         }
-        // Same protection as a node probe: never let a running engine capture it.
-        guard
-            .socket_guard(entry.bind_nic_id.is_some())
-            .protect(&socket, target)
-            .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
-        let mut stream = socket
-            .connect(target)
-            .await
-            .map_err(|_| Problem::new(tr::refused, "PF1208"))?;
+        let Some(mut stream) = connected else {
+            return Err(last_err);
+        };
         reach_exit(&mut stream, &route)
             .await
             .map_err(|_| Problem::new(tr::chain_hop_failed, "PF1211"))
@@ -95,5 +227,74 @@ pub(super) async fn measure_chain(
             None,
             Observation::Failed(Problem::new(tr::timeout, "PF1212")),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxyfilter_core::ProxyChain;
+
+    fn sample_node(id: &str, port: u16) -> ProxyNode {
+        ProxyNode {
+            id: id.into(),
+            name: id.into(),
+            host: "127.0.0.1".into(),
+            port,
+            protocol: ProxyProtocol::Socks5,
+            supports_udp: false,
+            username: None,
+            password: None,
+            bind_nic_id: None,
+            latency_ms: Some(12),
+            healthy: true,
+        }
+    }
+
+    #[test]
+    fn group_hop_or_member_edit_invalidates_chain_probe_health() {
+        let old = AppConfig {
+            proxies: vec![sample_node("n1", 1080), sample_node("n2", 1081)],
+            proxy_groups: vec![ProxyGroup {
+                id: "g1".into(),
+                name: "g1".into(),
+                strategy: ProxyGroupStrategy::Manual,
+                members: vec!["n1".into()],
+                selected_member: Some("n1".into()),
+                ..ProxyGroup::default()
+            }],
+            proxy_chains: vec![ProxyChain {
+                id: "c1".into(),
+                name: "c1".into(),
+                hops: vec!["g1".into(), "n2".into()],
+                notes: String::new(),
+                latency_ms: Some(25),
+                healthy: true,
+            }],
+            ..AppConfig::default()
+        };
+
+        // Editing the group's members must invalidate `c1` even though `c1.hops` is unchanged.
+        let mut next = old.clone();
+        next.proxy_groups[0].members = vec!["n2".into()];
+        next.proxy_groups[0].selected_member = Some("n2".into());
+        let kept = Probes::restore_observations(&old, &mut next);
+        assert!(!kept.contains("c1"));
+        assert!(!next.proxy_chains[0].healthy);
+        assert_eq!(next.proxy_chains[0].latency_ms, None);
+
+        // Editing a member node's port inside `g1` must also invalidate `c1`.
+        let mut edited_member = old.clone();
+        edited_member.proxies[0].port = 2080;
+        let kept2 = Probes::restore_observations(&old, &mut edited_member);
+        assert!(!kept2.contains("c1"));
+        assert!(!edited_member.proxy_chains[0].healthy);
+
+        // Unchanged config keeps `c1` healthy.
+        let mut same = old.clone();
+        let kept3 = Probes::restore_observations(&old, &mut same);
+        assert!(kept3.contains("c1"));
+        assert!(same.proxy_chains[0].healthy);
+        assert_eq!(same.proxy_chains[0].latency_ms, Some(25));
     }
 }

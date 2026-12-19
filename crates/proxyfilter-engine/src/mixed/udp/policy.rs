@@ -6,10 +6,10 @@ use super::wire::{Datagram, Target};
 use super::Session;
 use crate::EngineContext;
 use proxyfilter_core::{
-    is_multicast_or_link_local, AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot,
-    ConnectionRecord, ConnectionState, DnsAndLeakConfig, FlowQuery, Ipv6LeakPolicy, MatchOutcome,
-    MemLogCategory, MemLogLevel, ProxyNode, ProxyProtocol, QuicFallbackPolicy, RuleAction,
-    RuleSource, TransportProtocol, UdpPolicy,
+    is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
+    ConnectionState, DnsAndLeakConfig, FlowQuery, Ipv6LeakPolicy, MatchOutcome, MemLogCategory,
+    MemLogLevel, ProxyNode, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
+    TransportProtocol, UdpPolicy,
 };
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -217,9 +217,18 @@ impl Route {
     pub fn select(session: &Session, policy: &Policy, packet: &Datagram<'_>) -> Option<Self> {
         let target = &packet.target;
         let ip = target.ip();
-        let auto_bypass = policy
-            .dns
-            .check_auto_bypass(&session.process.name, &session.process.path, target.port)
+        let auto_bypass = session
+            .published
+            .ctx
+            .loop_guard
+            .auto_bypass(
+                &policy.dns,
+                &policy.rules,
+                session.process.pid,
+                &session.process.name,
+                &session.process.path,
+                target.port,
+            )
             .filter(|_| {
                 session
                     .published
@@ -229,10 +238,7 @@ impl Route {
                     .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
             });
         let outcome = if let Some(reason) = auto_bypass {
-            let (rule_name, tag) = match reason {
-                AutoBypassReason::ProxyCore => ("ProxyCore Auto-Bypass", "proxy-core"),
-                AutoBypassReason::DnsCacheLoop => ("Dnscache Loop Guard", "dnscache-port53"),
-            };
+            let (rule_name, tag) = reason.labels();
             session.published.ctx.telemetry.mem_logs().push(
                 MemLogLevel::Info,
                 MemLogCategory::Bypass,

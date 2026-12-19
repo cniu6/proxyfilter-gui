@@ -32,7 +32,7 @@
 ## 限制
 
 - 只管 TCP。UDP（包括 QUIC 和 DNS）照常直连，不经过本引擎。
-- 需要 Windows 10 2004 或更新版本（驱动用了 `ExAllocatePool2`）。
+- 驱动启用了 `POOL_ZERO_DOWN_LEVEL_SUPPORT`、`ExInitializeDriverRuntime(DrvRtPoolNxOptIn)` 与 `ExAllocatePoolZero(NonPagedPoolNx, ...)`，以兼容早于 Windows 10 2004 的系统；实际运行仍需在目标系统版本上验证。
 - 需要管理员权限运行 ProxyFilter。
 - 驱动必须有微软签名才能在正常开机的电脑上加载（见下文）。在开了“内存完整性”（HVCI）
   的电脑上，驱动还必须通过 HVCI 兼容检查；本驱动没有用可执行的非分页内存，按设计是兼容的，

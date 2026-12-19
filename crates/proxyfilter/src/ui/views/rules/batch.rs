@@ -37,7 +37,9 @@ impl BatchState {
                 ) {
                     let (start, end) = if a <= b { (a, b) } else { (b, a) };
                     for key in &ordered[start..=end] {
-                        self.selected.insert((*key).to_owned());
+                        if *key != DEFAULT_RULE_ID {
+                            self.selected.insert((*key).to_owned());
+                        }
                     }
                     return;
                 }
@@ -181,6 +183,51 @@ pub(in crate::ui) fn apply_move_to(cfg: &mut AppConfig, ids: &[String], to_id: &
         ids,
         Err(to_id),
     )
+}
+
+/// Drag-and-drop a multi-rule selection from `dragged` onto `to_id`: inserts
+/// before `to_id` when dragging upward and after `to_id` when dragging downward,
+/// matching the top/bottom drop indicator line drawn by `reorder::drop_style`.
+pub(in crate::ui) fn apply_drag_move_to(
+    cfg: &mut AppConfig,
+    dragged: &str,
+    to_id: &str,
+    ids: &[String],
+) -> usize {
+    use proxyfilter_core::{evaluation_order_with_default, OrderEntry};
+    let selected: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    if dragged == to_id || selected.contains(to_id) {
+        return 0;
+    }
+    let order = evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority);
+    let entry_id = |entry: &OrderEntry| -> &str {
+        match entry {
+            OrderEntry::Default => DEFAULT_RULE_ID,
+            OrderEntry::Rule(idx) => cfg.rules[*idx].id.as_str(),
+        }
+    };
+    let Some(from_pos) = order.iter().position(|e| entry_id(e) == dragged) else {
+        return 0;
+    };
+    let Some(to_pos) = order.iter().position(|e| entry_id(e) == to_id) else {
+        return 0;
+    };
+    if from_pos > to_pos {
+        return apply_move_to(cfg, ids, to_id);
+    }
+    let end = order.len() - usize::from(order.last() == Some(&OrderEntry::Default));
+    if to_pos >= end {
+        return apply_move(cfg, ids, Move::Bottom);
+    }
+    let next_unselected = order[to_pos + 1..end]
+        .iter()
+        .map(entry_id)
+        .find(|id| !selected.contains(*id))
+        .map(str::to_owned);
+    match next_unselected {
+        Some(after_id) => apply_move_to(cfg, ids, &after_id),
+        None => apply_move(cfg, ids, Move::Bottom),
+    }
 }
 
 /// Keyboard intent for a focused rule row. Mouse-free users get the same

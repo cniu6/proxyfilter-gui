@@ -31,7 +31,7 @@ pub(super) fn toggle(
                 window,
                 cx,
                 move |cfg| update(cfg, checked),
-                |_, _, _, _| {},
+                |_, _, _| {},
             );
             cx.notify();
         }),
@@ -67,7 +67,7 @@ pub(super) fn dropdown<T: Copy + Eq + 'static, const N: usize>(
                                 window,
                                 cx,
                                 move |cfg| update(cfg, value),
-                                |_, _, _, _| {},
+                                |_, _, _| {},
                             );
                             cx.notify();
                         });
@@ -112,7 +112,7 @@ pub(super) fn choices<T: Copy + Eq + 'static, const N: usize>(
                 window,
                 cx,
                 move |cfg| update(cfg, value),
-                |_, _, _, _| {},
+                |_, _, _| {},
             );
         },
         cx,

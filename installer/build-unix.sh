@@ -131,6 +131,11 @@ for t in $targets; do
     bin=$(binary_for "$t" "$3") || exit 64
     check_binary "$bin" "$t"
   fi
+  if [ -n "$appimage_runtime" ]; then
+    case "$t" in
+      linux-*) check_binary "$appimage_runtime" "$t" ;;
+    esac
+  fi
   if [ "$check_only" -eq 1 ]; then
     printf '%s (Cargo %s) %s\n' "$app-$version-$t-portable" "$PF_NUMERIC_VERSION" "$3"
   fi
@@ -151,8 +156,8 @@ make_app() { # parent binary
   appbundle="$1/ProxyFilterGUI.app"
   mkdir -p -- "$appbundle/Contents/MacOS" "$appbundle/Contents/Resources"
   cp -- "$2" "$appbundle/Contents/MacOS/proxyfilter"
-  cp -- "$guide" "$appbundle/Contents/MacOS/agent-readme.md"
-  cp -- "$license" "$appbundle/Contents/MacOS/LICENSE"
+  cp -- "$guide" "$appbundle/Contents/Resources/agent-readme.md"
+  cp -- "$license" "$appbundle/Contents/Resources/LICENSE"
   if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
     source "$here/unix/macos/icon.sh"
     proxyfilter_icon "$root" "$1" "$appbundle"

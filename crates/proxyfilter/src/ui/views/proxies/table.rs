@@ -278,7 +278,8 @@ fn row_el(
     let id = row.id.clone();
     let dblclick_id = id.clone();
     let kind = row.kind;
-    let selected = app.node_batch.is_selected(&row.id);
+    let stale = app.node_batch.revision_mismatch(app.core.config_revision());
+    let selected = !stale && app.node_batch.is_selected(&row.id);
     let aria = tr::select_row_a11y(
         row.name.clone(),
         match kind {
@@ -373,6 +374,7 @@ fn row_el(
             if dragged.kind == kind {
                 this.run_move_to(&dragged.id, &target, window, cx);
             } else if kind == Kind::Group {
+                this.node_batch.sync_revision(this.core.config_revision());
                 let ids = if this.node_batch.is_selected(&dragged.id) {
                     this.node_batch.selected_ids()
                 } else {
@@ -499,7 +501,8 @@ fn cell(
 /// role and aria state, so the icon stays decorative for screen readers.
 fn checkbox(app: &ProxyFilterApp, row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme();
-    let selected = app.node_batch.is_selected(&row.id);
+    let stale = app.node_batch.revision_mismatch(app.core.config_revision());
+    let selected = !stale && app.node_batch.is_selected(&row.id);
     div()
         .w(px(14.))
         .h(px(14.))
@@ -713,7 +716,7 @@ fn actions(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
                 tr::refresh_ips(),
             )
             .accessibility_label(tr::refresh_ips_a11y(name.clone()))
-            .disabled(row.ip_running),
+            .disabled(row.ip_running || row.kind == Kind::Chain),
             cx.listener(move |this, _, _, cx| {
                 this.refresh_exits_for(std::slice::from_ref(&refresh_id), cx);
             }),

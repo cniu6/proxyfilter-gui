@@ -162,14 +162,27 @@ impl UnifiedCore {
         self.sync(CommandState::Applying, |state, session| {
             let parsed = parse_canonical_or_config_toml(raw, None)?;
             let canonical = encode_profile_toml(&parsed)?;
-            let saved = state.profiles.save_raw_toml(id, &canonical)?;
-            let mut cur = state.config.read().clone();
+            let cur = state.config.read().clone();
             if cur.active_profile.as_deref() == Some(id) {
-                cur = cur.with_routing(&saved);
-                cur.active_profile = Some(id.to_owned());
-                state.commit(session, cur)?;
+                let mut candidate = cur.with_routing(&parsed);
+                candidate.active_profile = Some(id.to_owned());
+                // Validate merged config (e.g. proxy_ports references) before touching disk.
+                candidate.validate()?;
+                let prev_bytes = state.profiles.read_raw_bytes(id)?;
+                let saved = state.profiles.save_raw_toml(id, &canonical)?;
+                if let Err(err) = state.commit(session, candidate) {
+                    if let Err(rollback_err) =
+                        state.profiles.restore_raw_bytes(id, prev_bytes.as_deref())
+                    {
+                        notices::record(&state.journal, &rollback_err);
+                        return Err(err.context(notices::PROFILE_CLEANUP));
+                    }
+                    return Err(err);
+                }
+                Ok(saved)
+            } else {
+                state.profiles.save_raw_toml(id, &canonical)
             }
-            Ok(saved)
         })
     }
 

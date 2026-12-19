@@ -264,7 +264,7 @@ fn enable_switch(row: &RuleRow, small: bool, cx: &Context<ProxyFilterApp>) -> Di
                         target.enabled = enabled;
                     }
                 },
-                |_, _, _, _| {},
+                |_, _, _| {},
             );
             cx.notify();
         }));

@@ -76,7 +76,12 @@ fn write<R: CommandRunner>(
     let mut args = vec!["--file", FILE, "--group", GROUP, "--key", key];
     let delete = "--delete";
     match value {
-        Some(value) => args.push(value),
+        Some(value) => {
+            // Stop QCommandLineParser option parsing so values starting with `-`
+            // (e.g. `--delete` or `-foo`) are written literally.
+            args.push("--");
+            args.push(value);
+        }
         None => args.push(delete),
     }
     let out = invoke(runner, &tools.writer, &args)?;

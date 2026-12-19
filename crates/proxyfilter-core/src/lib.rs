@@ -17,7 +17,7 @@ pub use config::{
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, same_program, AutoBypassReason, DnsAndLeakConfig,
-    Ipv6LeakPolicy, QuicFallbackPolicy,
+    Ipv6LeakPolicy, QuicFallbackPolicy, BUILTIN_PROXY_CORES,
 };
 pub use exchange::{
     export_config_string, export_profile_string, import_config_from_str, import_profile_from_str,
@@ -34,6 +34,7 @@ pub use profiles::{
 };
 pub use protection::{
     is_allowed_dns_qtype_over_proxy, AdvancedProtectionConfig, LoopDetectionConfig, UdpPolicy,
+    DEFAULT_FLOW_LIMIT, FLOW_LIMIT_RANGE, TUN_FLOW_CAP,
 };
 pub use rules::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,

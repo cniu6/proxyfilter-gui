@@ -85,7 +85,7 @@ pub(super) fn perform_delete(
                 window,
                 cx,
                 move |cfg| cfg.proxies.retain(|n| n.id != id),
-                |_, _, _, _| {},
+                |_, _, _| {},
             );
         }
         Confirm::DeleteGroup(id) => {
@@ -95,7 +95,7 @@ pub(super) fn perform_delete(
                 window,
                 cx,
                 move |cfg| cfg.proxy_groups.retain(|g| g.id != id),
-                |_, _, _, _| {},
+                |_, _, _| {},
             );
         }
         Confirm::DeleteChain(id) => {
@@ -105,7 +105,7 @@ pub(super) fn perform_delete(
                 window,
                 cx,
                 move |cfg| cfg.proxy_chains.retain(|c| c.id != id),
-                |_, _, _, _| {},
+                |_, _, _| {},
             );
         }
         Confirm::DeleteRule(id) => {
@@ -116,7 +116,7 @@ pub(super) fn perform_delete(
                 window,
                 cx,
                 move |cfg| cfg.rules.retain(|r| r.id != id),
-                move |app, ok, _, _| {
+                move |app, ok, _| {
                     if ok {
                         app.rule_screen.forget(&rid);
                     }

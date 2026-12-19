@@ -116,7 +116,7 @@ fn reorder_to(
         window,
         cx,
         move |c| c.proxy_ports = cfg.proxy_ports.clone(),
-        |_, _, _, _| {},
+        |_, _, _| {},
     );
 }
 

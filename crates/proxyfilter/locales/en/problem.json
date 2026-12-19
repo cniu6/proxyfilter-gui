@@ -34,6 +34,7 @@
   "invalid_tun": "Check the TUN name and MTU. The MTU must be at least 576.",
   "loop_threshold": "Set the loop detection window to 1–86400 seconds and the limit above zero.",
   "datagram_timeout": "Set the UDP session timeout to 1–86400 seconds.",
+  "flow_limit": "Set the concurrent connection limit to 256–65536.",
   "credentials": "Credentials cannot be stored or exported securely in this version.",
   "proxy_endpoint": "Check the proxy name, host and port.",
   "proxy_udp": "The selected protocol does not support UDP.",

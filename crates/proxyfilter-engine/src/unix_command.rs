@@ -89,6 +89,7 @@ pub(crate) fn output(
             let mut progress = drain(&mut out, &mut stdout, limit)?;
             progress |= drain(&mut err, &mut stderr, limit)?;
             if let Some(pipe) = stdin.as_mut() {
+                let mut broken = false;
                 match pipe.write(input) {
                     Ok(0) if !input.is_empty() => return Err(io::ErrorKind::WriteZero.into()),
                     Ok(n) => {
@@ -100,9 +101,15 @@ pub(crate) fn output(
                             e.kind(),
                             io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                         ) => {}
+                    // Child exited early before draining stdin; close our pipe
+                    // and continue draining stdout/stderr so we return the real exit status.
+                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                        broken = true;
+                        progress = true;
+                    }
                     Err(e) => return Err(e),
                 }
-                if input.is_empty() {
+                if input.is_empty() || broken {
                     stdin = None;
                 }
             }
@@ -172,5 +179,19 @@ mod tests {
             32,
         );
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn early_child_exit_preserves_stderr_and_exit_status_on_broken_pipe() {
+        let large_input = vec![b'a'; 256 * 1024];
+        let out = output(
+            Command::new("sh").args(["-c", "echo real-error >&2; exit 42"]),
+            &large_input,
+            Instant::now() + Duration::from_secs(5),
+            4096,
+        )
+        .expect("early child exit must return exit status and stderr rather than BrokenPipe");
+        assert_eq!(out.status.code(), Some(42));
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "real-error");
     }
 }

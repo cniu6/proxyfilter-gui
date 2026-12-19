@@ -431,8 +431,15 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
     let saved = saved_wifi_profiles(&profiles.text);
     let mut details = std::collections::HashMap::new();
     for profile in saved.iter().take(MAX_NETWORKS_PER_ADAPTER * 2) {
-        if let Some(setting) = settings(&profile.uuid, deadline)? {
-            details.insert(profile.uuid.as_str(), setting);
+        match settings(&profile.uuid, deadline) {
+            Ok(Some(setting)) => {
+                details.insert(profile.uuid.as_str(), setting);
+            }
+            Ok(None) | Err(UnavailableReason::InvalidOutput) => {
+                // Skip a single malformed or non-UTF-8 saved profile rather than
+                // failing Wi-Fi enumeration for the entire host.
+            }
+            Err(err) => return Err(err),
         }
     }
     let mut adapters = Vec::new();

@@ -95,7 +95,7 @@ impl Dial<'_> {
         proxy: bool,
     ) -> Result<BufReader<TcpStream>> {
         let resolved = lookup_host((hop.host.as_str(), hop.port)).await?;
-        let mut last_error = None;
+        let mut last_error: Option<anyhow::Error> = None;
         let mut policy_denied = false;
         for address in resolved.take(16) {
             let ip = address.ip().to_canonical();
@@ -115,6 +115,13 @@ impl Dial<'_> {
                     address.port(),
                     self.listener,
                 ))?;
+                if self.query.dst_ip.is_none() {
+                    Blocked::check(self.guard.check_resolved_burst(
+                        ip,
+                        address.port(),
+                        &self.protection.loop_detection,
+                    ))?;
+                }
                 // A domain-only decision cannot pre-authorize every DNS answer.
                 // Keep domain and app metadata; preview never increments rule hits.
                 if self.query.dst_ip.is_none() {
@@ -141,8 +148,16 @@ impl Dial<'_> {
                 TcpSocket::new_v6()?
             };
             let bound = if let Some(id) = nic {
-                bind_tcp_interface_or_fallback(&socket, address, id, self.nic_missing_policy)
-                    .await?
+                match bind_tcp_interface_or_fallback(&socket, address, id, self.nic_missing_policy)
+                    .await
+                {
+                    Ok(bound) => bound,
+                    Err(err) if err.is::<crate::nic::NicFamilyMismatch>() => {
+                        last_error = Some(err);
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                }
             } else {
                 false
             };
@@ -156,12 +171,12 @@ impl Dial<'_> {
                     });
                     return Ok(BufReader::new(stream));
                 }
-                Err(error) => last_error = Some(error),
+                Err(error) => last_error = Some(error.into()),
             }
         }
         if policy_denied && last_error.is_none() {
             return Err(Blocked("resolved addresses incompatible with selected route").into());
         }
-        Err(last_error.context("no addresses for selected hop")?.into())
+        Err(last_error.context("no addresses for selected hop")?)
     }
 }

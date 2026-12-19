@@ -17,7 +17,7 @@ pub(crate) mod udp;
 
 use crate::process::RunningProcessInfo;
 use crate::tun::device::OutboundGuard;
-use crate::tun::stack::{build_record_for, evaluate_flow};
+use crate::tun::stack::{build_record_for_target, evaluate_flow_target};
 use crate::tun::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use proxyfilter_core::telemetry::FlowGuard;
@@ -31,16 +31,15 @@ use std::time::Instant;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// Most redirected TCP connections relayed at once per engine.
-pub(crate) const MAX_TCP_FLOWS: usize = 4096;
-
 /// One connection or datagram flow the OS redirected to us.
 #[derive(Debug, Clone)]
 pub(crate) struct Intercepted {
     /// The app's own socket address.
     pub src: SocketAddr,
-    /// The destination the app asked for before the redirect.
+    /// The destination the app asked for before the redirect (port-only placeholder when `domain` is un-resolved).
     pub dst: SocketAddr,
+    /// Original hostname when the OS hook intercepted a domain-addressed flow (e.g. macOS NetworkExtension).
+    pub domain: Option<String>,
     /// The owner when the hook already knows it (eBPF, Network Extension, WFP).
     /// `None` means look it up from the system socket table.
     pub owner: Option<RunningProcessInfo>,
@@ -76,14 +75,21 @@ impl Relay {
         flow: &Intercepted,
         protocol: TransportProtocol,
     ) -> Option<Decision> {
-        let owner = flow.owner.clone().or_else(|| match protocol {
-            TransportProtocol::Udp => crate::process::lookup_udp_owner(flow.src, flow.dst),
-            _ => crate::process::lookup_tcp_owner(flow.src, flow.dst),
-        });
+        // Callers look the owner up beforehand, off this thread, when the
+        // hook did not supply it. `None` here means the app is unknown.
+        let owner = flow.owner.clone();
         let (pid, name, path) = owner.map(|p| (p.pid, p.name, p.path)).unwrap_or_default();
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
-        let outcome = evaluate_flow(&dns, &snapshot, &name, &path, flow.dst, protocol);
+        let outcome = evaluate_flow_target(
+            &dns,
+            &snapshot,
+            &ctx.loop_guard,
+            (pid, &name, &path),
+            flow.domain.as_deref(),
+            flow.dst,
+            protocol,
+        );
         let node = match &outcome.action {
             RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
@@ -95,7 +101,7 @@ impl Relay {
                 .clone()
                 .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
-        let record = build_record_for(
+        let record = build_record_for_target(
             self.mode,
             self.unknown_name,
             pid,
@@ -103,6 +109,7 @@ impl Relay {
             &path,
             protocol,
             flow.src,
+            flow.domain.as_deref(),
             flow.dst,
             &outcome,
             nic.as_deref(),
@@ -120,7 +127,9 @@ impl Relay {
             name
         };
         let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
-        let not_unicast = dns.bypass_lan_multicast && is_multicast_or_link_local(flow.dst.ip());
+        let not_unicast = dns.bypass_lan_multicast
+            && !flow.dst.ip().is_unspecified()
+            && is_multicast_or_link_local(flow.dst.ip());
         if missing_proxy
             || not_unicast
             || matches!(
@@ -129,6 +138,10 @@ impl Relay {
             )
         {
             guard.block();
+            let shown_dst = match flow.domain.as_deref() {
+                Some(host) => format!("{host}:{}", flow.dst.port()),
+                None => flow.dst.to_string(),
+            };
             ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,
@@ -136,7 +149,7 @@ impl Relay {
                 format!(
                     "{} {protocol:?} blocked -> {} [{}]",
                     self.mode.short_name(),
-                    flow.dst,
+                    shown_dst,
                     outcome.rule_name
                 ),
             );
@@ -148,6 +161,7 @@ impl Relay {
             target: UpstreamTarget {
                 ctx: Arc::clone(ctx),
                 dst: flow.dst,
+                domain: flow.domain.clone(),
                 action: outcome.action,
                 node,
                 nic,
@@ -161,6 +175,12 @@ impl Relay {
 
     /// Decide and relay one redirected TCP connection until either side closes.
     pub(crate) async fn tcp(&self, ctx: Arc<EngineContext>, client: TcpStream, flow: Intercepted) {
+        let mut flow = flow;
+        if flow.owner.is_none() {
+            flow.owner =
+                crate::process::resolver::resolve((TransportProtocol::Tcp, flow.src, flow.dst))
+                    .await;
+        }
         let Some(decision) = self.decide(&ctx, &flow, TransportProtocol::Tcp) else {
             reset(&client);
             return;
@@ -189,9 +209,14 @@ impl Relay {
             .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         let (client_in, client_out) = tokio::io::split(client);
         let (up_in, up_out) = tokio::io::split(upstream);
+        let protection = ctx.protection.load_full();
+        let dns = (req.dst.port() == 53).then(|| {
+            let proxied = matches!(req.action, RuleAction::Proxy(_));
+            (&*ctx.loop_guard, &*protection, proxied)
+        });
         let result = tokio::try_join!(
-            pump(client_in, up_out, &req.flow, true),
-            pump(up_in, client_out, &req.flow, false),
+            pump(client_in, up_out, &req.flow, true, dns),
+            pump(up_in, client_out, &req.flow, false, None),
         );
         match result {
             Ok(_) => req.flow.close(),
@@ -207,24 +232,45 @@ pub(crate) fn reset(stream: &TcpStream) {
     let _ = stream.set_linger(Some(std::time::Duration::ZERO));
 }
 
-/// Copy one direction, accounting each written chunk, then half-close.
+/// Port-53 checks for an upload direction: the guard, the protection
+/// settings and whether the flow is proxied.
+pub(crate) type DnsCheck<'a> = Option<(
+    &'a crate::LoopGuard,
+    &'a proxyfilter_core::AdvancedProtectionConfig,
+    bool,
+)>;
+
+/// Copy one direction, accounting each written chunk, then half-close. With
+/// `dns`, only whole, allowed TCP DNS messages are forwarded.
 pub(crate) async fn pump(
     mut input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
     flow: &FlowGuard,
     upload: bool,
+    dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
     let mut buf = vec![0u8; 16 * 1024];
+    let mut frames = crate::loop_guard::DnsFrames::default();
     loop {
         let n = input.read(&mut buf).await?;
         if n == 0 {
             break;
         }
-        output.write_all(&buf[..n]).await?;
+        let ready;
+        let out = match dns {
+            Some((guard, protection, proxied)) => {
+                ready = frames
+                    .push(&buf[..n], guard, protection, proxied)
+                    .map_err(std::io::Error::other)?;
+                &ready[..]
+            }
+            None => &buf[..n],
+        };
+        output.write_all(out).await?;
         if upload {
-            flow.add_bytes(n as u64, 0);
+            flow.add_bytes(out.len() as u64, 0);
         } else {
-            flow.add_bytes(0, n as u64);
+            flow.add_bytes(0, out.len() as u64);
         }
     }
     output.shutdown().await

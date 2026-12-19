@@ -58,7 +58,12 @@ pub(super) fn templates(detected: &[String]) -> Vec<Template> {
             .iter()
             .map(|name| {
                 if cfg!(windows) {
-                    (*name).to_owned()
+                    // The shared list names Unix-only cores without `.exe`.
+                    if name.to_ascii_lowercase().ends_with(".exe") {
+                        (*name).to_owned()
+                    } else {
+                        format!("{name}.exe")
+                    }
                 } else {
                     name.strip_suffix(".exe").unwrap_or(name).to_owned()
                 }

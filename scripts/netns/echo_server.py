@@ -3,9 +3,17 @@ import socket
 import threading
 
 
+def v6only(sock, family):
+    # Linux binds `::` to both families by default, which then collides with
+    # the separate IPv4 socket on the same port.
+    if family == socket.AF_INET6:
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+
+
 def tcp(family, addr):
     srv = socket.socket(family, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    v6only(srv, family)
     srv.bind(addr)
     srv.listen(64)
     while True:
@@ -21,6 +29,8 @@ def echo_tcp(conn):
 
 def udp(family, addr):
     sock = socket.socket(family, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    v6only(sock, family)
     sock.bind(addr)
     while True:
         data, peer = sock.recvfrom(65536)

@@ -220,10 +220,13 @@ impl ProfileLibrary {
     /// Caller must hold `ACCESS`.
     fn store(&self, id: &str, profile: &RoutingProfile, backup: bool) -> Result<()> {
         let text = encode_profile(profile)?;
-        if backup {
-            // Only a decodable previous file earns the single backup slot;
-            // keeping a corrupt one would preserve the wrong generation.
-            if let Ok(Some(old)) = read_file(&self.path(id)) {
+        if let Some(old) = read_file(&self.path(id))? {
+            if is_future_profile_version(&old) {
+                return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
+            }
+            if backup {
+                // Only a decodable previous file earns the single backup slot;
+                // keeping a corrupt one would preserve the wrong generation.
                 if decode_profile(&old).is_ok() {
                     atomic_write(&self.bak_path(id), &old).context("保存档案备份失败")?;
                 }
@@ -289,7 +292,8 @@ impl ProfileLibrary {
                 && id != "."
                 && id != ".."
                 && id.len() <= 255
-                && !id.contains(['/', '\\']),
+                && !id.contains(['/', '\\', ':'])
+                && !id.chars().any(char::is_control),
             "档案 ID 无效"
         );
         let _guard = ACCESS.lock();
@@ -303,20 +307,43 @@ impl ProfileLibrary {
         Ok(())
     }
 
-    /// Collision-free ID drawn from the clock; retries cover same-nanosecond
-    /// creates, and `try_exists` keeps it honest across restarts.
+    /// Collision-free ID drawn from the clock; retries advance the counter to
+    /// cover same-tick creates, and `try_exists` keeps it honest across restarts.
     fn fresh_id(&self) -> Result<String> {
-        let nanos = std::time::SystemTime::now()
+        let base = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
-        for _ in 0..64 {
-            let candidate = format!("p-{nanos:032x}");
+        for offset in 0..64u128 {
+            let candidate = format!("p-{:032x}", base.wrapping_add(offset));
             if !self.path(&candidate).try_exists()? {
                 return Ok(candidate);
             }
         }
         Err(anyhow!("无法生成不重复的档案 ID"))
+    }
+
+    /// Read raw file bytes of a stored profile without re-encoding.
+    /// Returns `Ok(None)` only when the file does not exist.
+    pub fn read_raw_bytes(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        ensure!(valid_profile_id(id), "档案 ID 无效");
+        let _guard = ACCESS.lock();
+        read_file(&self.path(id))
+    }
+
+    /// Restore a profile file after a failed live commit without rotating the
+    /// uncommitted draft into `.bak`. Passing `None` removes the newly created file.
+    pub fn restore_raw_bytes(&self, id: &str, bytes: Option<&[u8]>) -> Result<()> {
+        ensure!(valid_profile_id(id), "档案 ID 无效");
+        let _guard = ACCESS.lock();
+        match bytes {
+            Some(prev) => atomic_write(&self.path(id), prev).context("恢复档案原文件失败"),
+            None => match fs::remove_file(self.path(id)) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error).context("清理未生效档案文件失败"),
+            },
+        }
     }
 
     /// Read canonical TOML text of a stored profile (for the in-app TOML editor).
@@ -417,9 +444,24 @@ fn decode_profile(bytes: &[u8]) -> Result<RoutingProfile> {
     Ok(profile)
 }
 
+fn is_future_profile_version(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(root) = toml::from_str::<toml::Table>(text) else {
+        return false;
+    };
+    root.get("profile_version")
+        .and_then(|v| v.as_integer())
+        .is_some_and(|version| version > i64::from(PROFILE_VERSION))
+}
+
 fn encode_profile(profile: &RoutingProfile) -> Result<String> {
     let mut normalized = profile.clone();
     normalized.profile_version = PROFILE_VERSION;
     normalized.validate()?;
-    toml::to_string_pretty(&normalized).map_err(|_| anyhow!("档案无法保存为 TOML"))
+    let text = toml::to_string_pretty(&normalized).map_err(|_| anyhow!("档案无法保存为 TOML"))?;
+    ensure!(text.len() <= MAX_PROFILE_BYTES, "档案文件超过 8 MiB");
+    Ok(text)
 }

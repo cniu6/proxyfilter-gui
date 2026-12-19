@@ -952,7 +952,7 @@ fn apply_quick_rule_from_modal(
         rule_editor::saved(),
         window,
         cx,
-        move |app, ok, _, _| {
+        move |app, ok, _| {
             if ok {
                 app.reveal_saved_rule(&rule_id);
             }

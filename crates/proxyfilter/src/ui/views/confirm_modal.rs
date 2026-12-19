@@ -156,36 +156,59 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             dismiss_backdrop(cx),
             cx,
         )),
-        Some(Confirm::DiscardProfile) => Some(modal_frame(
-            "confirm-discard-profile-modal",
-            Tone::Danger,
-            prof_tr::discard_title(),
-            prof_tr::discard_warning(),
-            h_flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    Button::new("confirm-discard-profile-cancel")
-                        .text_label(re_tr::continue_edit())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("confirm-discard-profile-yes")
-                        .danger()
-                        .text_label(re_tr::confirm_discard())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm = None;
-                            this.profile_modal = None;
-                            this.profile_form = None;
-                            cx.notify();
-                        })),
-                ),
-            dismiss_backdrop(cx),
-            cx,
-        )),
+        Some(Confirm::DiscardProfile(next_target)) => {
+            let next_target = next_target.clone();
+            Some(modal_frame(
+                "confirm-discard-profile-modal",
+                Tone::Danger,
+                prof_tr::discard_title(),
+                prof_tr::discard_warning(),
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("confirm-discard-profile-cancel")
+                            .text_label(re_tr::continue_edit())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("confirm-discard-profile-yes")
+                            .danger()
+                            .text_label(re_tr::confirm_discard())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.confirm = None;
+                                if let Some(target) = &next_target {
+                                    let id_opt = match target {
+                                        crate::ui::views::profiles::modal::ModalTarget::LiveRouting => {
+                                            None
+                                        }
+                                        crate::ui::views::profiles::modal::ModalTarget::SavedProfile {
+                                            id,
+                                            ..
+                                        } => Some(id.as_str()),
+                                    };
+                                    match this.core.read_profile_toml(id_opt) {
+                                        Ok(raw) => {
+                                            if let Some(m) = &mut this.profile_modal {
+                                                m.load_text(target.clone(), raw, window, cx);
+                                            }
+                                        }
+                                        Err(err) => this.problem(&err),
+                                    }
+                                } else {
+                                    this.profile_modal = None;
+                                    this.profile_form = None;
+                                }
+                                cx.notify();
+                            })),
+                    ),
+                dismiss_backdrop(cx),
+                cx,
+            ))
+        }
         Some(Confirm::DeleteRule(id)) => {
             let name = app
                 .core

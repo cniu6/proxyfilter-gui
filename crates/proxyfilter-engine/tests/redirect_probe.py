@@ -11,8 +11,11 @@ kind, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 family = socket.AF_INET6 if ":" in host else socket.AF_INET
 try:
     if kind == "tcp":
-        s = socket.create_connection((host, port), 3)
+        s = socket.socket(family, socket.SOCK_STREAM)
+        if family == socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         s.settimeout(3)
+        s.connect((host, port))
         s.sendall(b"ping")
         got = b""
         while len(got) < 4:
@@ -23,6 +26,8 @@ try:
         sys.exit(0 if got == b"ping" else 3)
     if kind == "udp":
         s = socket.socket(family, socket.SOCK_DGRAM)
+        if family == socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         s.settimeout(1)
         for _ in range(3):
             s.sendto(b"dgram", (host, port))

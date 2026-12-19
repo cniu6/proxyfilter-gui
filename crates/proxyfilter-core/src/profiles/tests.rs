@@ -262,6 +262,23 @@ fn directory_and_symlink_at_profile_path_are_rejected() {
     assert!(library
         .save("p-dir0000000000000000000000000000", &profile("x"))
         .is_err());
+    // Oversized existing file must fail instead of bypassing version checks and overwriting.
+    let huge_id = "p-000000000000000000000000000000ff";
+    let huge_path = profiles_dir.join(format!("{huge_id}.toml"));
+    fs::write(&huge_path, vec![b'x'; MAX_PROFILE_BYTES + 1]).unwrap();
+    assert!(library.save(huge_id, &profile("x")).is_err());
+    assert!(library.read_raw_bytes(huge_id).is_err());
+    // Restoring raw bytes after a failed commit must never rotate the failed draft into `.bak`.
+    let id = library.create("first", &profile("first")).unwrap();
+    let first_bytes = library.read_raw_bytes(&id).unwrap().unwrap();
+    library.save(&id, &profile("draft")).unwrap();
+    let bak_before = fs::read_to_string(profiles_dir.join(format!("{id}.toml.bak"))).unwrap();
+    library.restore_raw_bytes(&id, Some(&first_bytes)).unwrap();
+    let restored = library.load(&id).unwrap();
+    assert_eq!(restored.name, "first");
+    let bak_after = fs::read_to_string(profiles_dir.join(format!("{id}.toml.bak"))).unwrap();
+    assert_eq!(bak_after, bak_before);
+    assert!(!bak_after.contains("draft"));
     // Symlinked profile files are refused on read and write.
     #[cfg(windows)]
     {
@@ -365,6 +382,25 @@ fn profile_export_and_import_keep_only_routing() {
     assert!(!foreign.dropped_local_settings);
     assert_eq!(foreign.profile.default_action, RuleAction::Direct);
     assert_eq!(foreign.profile.name, "外来");
+}
+
+#[test]
+fn delete_rejects_drive_prefix_and_save_refuses_future_version_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = ProfileLibrary::new(dir.path());
+    assert!(lib.delete("C:escape").is_err());
+    assert!(lib.delete("name:stream").is_err());
+
+    let id = "p-000000000000000000000000000000aa";
+    let future_path = dir.path().join("profiles").join(format!("{id}.toml"));
+    fs::create_dir_all(future_path.parent().unwrap()).unwrap();
+    let future_toml = "profile_version = 99\nname = \"Future\"\ndefault_action = \"Direct\"\n";
+    fs::write(&future_path, future_toml).unwrap();
+
+    let local = profile("Local");
+    assert!(lib.save(id, &local).is_err());
+    assert!(lib.sync(id, &local).is_err());
+    assert_eq!(fs::read_to_string(&future_path).unwrap(), future_toml);
 }
 
 #[test]

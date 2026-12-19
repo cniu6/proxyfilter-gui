@@ -103,12 +103,12 @@ if [[ -e "$app" || -L "$app" ]]; then
     printf 'Output exists. Choose a new PF_OUT directory to keep the previous app.\n' >&2
     exit 64
 fi
-mkdir -p "$out/build" "$app/Contents/MacOS" "$app/Contents/Library/SystemExtensions"
+mkdir -p "$out/build" "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/SystemExtensions"
 lipo -create -output "$app/Contents/MacOS/proxyfilter" \
     "$target_dir/aarch64-apple-darwin/release/proxyfilter" \
     "$target_dir/x86_64-apple-darwin/release/proxyfilter"
 
-cp "$root/agent-readme.md" "$root/LICENSE" "$app/Contents/MacOS/"
+cp "$root/agent-readme.md" "$root/LICENSE" "$app/Contents/Resources/"
 source "$root/installer/unix/macos/icon.sh"
 proxyfilter_icon "$root" "$out/build" "$app"
 echo "==> building the launcher and the system extension"

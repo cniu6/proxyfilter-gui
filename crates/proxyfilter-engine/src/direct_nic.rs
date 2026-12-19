@@ -121,6 +121,8 @@ enum TransparentDelegate {
     None,
     Tun(TunEngine),
     WinDivert(WinDivertEngine),
+    /// eBPF or nftables on Linux, pf on macOS: used when TUN is not ready.
+    Redirect(Arc<dyn TrafficEngine>),
 }
 
 impl TransparentDelegate {
@@ -129,6 +131,7 @@ impl TransparentDelegate {
             Self::None => true,
             Self::Tun(t) => t.status() == EngineStatus::Running,
             Self::WinDivert(w) => w.status() == EngineStatus::Running,
+            Self::Redirect(r) => r.status() == EngineStatus::Running,
         }
     }
 
@@ -137,6 +140,11 @@ impl TransparentDelegate {
             Self::None => "kernel-routes-only",
             Self::Tun(_) => "zero-port-tun",
             Self::WinDivert(_) => "zero-port-windivert",
+            Self::Redirect(r) => match r.mode() {
+                EngineMode::EbpfRedirect => "zero-port-ebpf",
+                EngineMode::NftRedirect => "zero-port-nftables",
+                _ => "zero-port-pf",
+            },
         }
     }
 
@@ -145,6 +153,7 @@ impl TransparentDelegate {
             Self::None => Ok(()),
             Self::Tun(t) => t.replace_context(ctx),
             Self::WinDivert(w) => w.replace_context(ctx),
+            Self::Redirect(r) => r.replace_context(ctx),
         }
     }
 
@@ -153,6 +162,7 @@ impl TransparentDelegate {
             Self::None => Ok(()),
             Self::Tun(t) => t.on_rules_reloaded(version),
             Self::WinDivert(w) => w.on_rules_reloaded(version),
+            Self::Redirect(r) => r.on_rules_reloaded(version),
         }
     }
 
@@ -164,6 +174,9 @@ impl TransparentDelegate {
             }
             Self::WinDivert(w) => {
                 let _ = w.stop();
+            }
+            Self::Redirect(r) => {
+                let _ = r.stop();
             }
         }
     }
@@ -231,6 +244,22 @@ impl DirectNicEngine {
             let divert = WinDivertEngine::new();
             if divert.start(Arc::clone(ctx)).is_ok() {
                 return TransparentDelegate::WinDivert(divert);
+            }
+        }
+        // Without TUN, the redirect engines capture per app just as well; the
+        // relay pins each upstream socket to the chosen NIC the same way.
+        for mode in [
+            EngineMode::EbpfRedirect,
+            EngineMode::NftRedirect,
+            EngineMode::PfRedirect,
+        ] {
+            if assess_engine(mode, &env).level != ReadinessLevel::Ready {
+                continue;
+            }
+            if let Ok(engine) = crate::EngineRegistry::with_defaults().try_create(mode) {
+                if engine.start(Arc::clone(ctx)).is_ok() {
+                    return TransparentDelegate::Redirect(engine);
+                }
             }
         }
         TransparentDelegate::None
@@ -318,10 +347,18 @@ impl TrafficEngine for DirectNicEngine {
         let active = guard
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("指定网卡出站引擎尚未启动"))?;
-        let adapters = try_list_system_interfaces().unwrap_or_default();
-        let specs = compile_direct_nic_routes(&ctx.rules.snapshot(), &adapters);
+        let adapters =
+            try_list_system_interfaces().context("枚举活动网络接口失败，保留现有路由")?;
+        let snapshot = ctx.rules.snapshot();
+        let specs = compile_direct_nic_routes(&snapshot, &adapters);
         let count = active.routes.apply(&specs)?;
-        active.delegate.replace_context(Arc::clone(&ctx))?;
+        if matches!(active.delegate, TransparentDelegate::None)
+            && has_app_scoped_nic_rules(&snapshot)
+        {
+            active.delegate = Self::start_optional_delegate(&ctx);
+        } else {
+            active.delegate.replace_context(Arc::clone(&ctx))?;
+        }
         active.ctx = ctx;
         active.ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
@@ -337,10 +374,18 @@ impl TrafficEngine for DirectNicEngine {
         let Some(active) = guard.as_mut() else {
             return Ok(());
         };
-        let adapters = try_list_system_interfaces().unwrap_or_default();
-        let specs = compile_direct_nic_routes(&active.ctx.rules.snapshot(), &adapters);
+        let adapters =
+            try_list_system_interfaces().context("枚举活动网络接口失败，保留现有路由")?;
+        let snapshot = active.ctx.rules.snapshot();
+        let specs = compile_direct_nic_routes(&snapshot, &adapters);
         let count = active.routes.apply(&specs)?;
-        active.delegate.on_rules_reloaded(rule_version)?;
+        if matches!(active.delegate, TransparentDelegate::None)
+            && has_app_scoped_nic_rules(&snapshot)
+        {
+            active.delegate = Self::start_optional_delegate(&active.ctx);
+        } else {
+            active.delegate.on_rules_reloaded(rule_version)?;
+        }
         active.ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,

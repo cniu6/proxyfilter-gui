@@ -37,6 +37,7 @@ crate::i18n::catalog! {
     invalid_tun;
     loop_threshold;
     datagram_timeout;
+    flow_limit;
     credentials;
     proxy_endpoint;
     proxy_udp;

@@ -7,13 +7,33 @@ use std::path::Path;
 #[cfg(windows)]
 pub(crate) const AUTOSTART_VALUE: &str = "ProxyFilterGUI";
 
+#[cfg(all(test, windows))]
+mod win_quote_tests {
+    use super::*;
+
+    #[test]
+    fn windows_arg_quoting_doubles_trailing_backslashes() {
+        assert_eq!(quote_windows_arg(r"C:\PFData"), r#""C:\PFData""#);
+        assert_eq!(quote_windows_arg(r"C:\PFData\"), r#""C:\PFData\\""#);
+        assert_eq!(quote_windows_arg(r"D:\"), r#""D:\\""#);
+        let cmd = autostart_command(Path::new(r"C:\App\pf.exe"), Some(Path::new(r"D:\")));
+        assert_eq!(cmd, r#""C:\App\pf.exe" --minimized --data-dir "D:\\""#);
+    }
+}
+
+#[cfg(windows)]
+pub(crate) use crate::service::quote_windows_arg;
+
 /// The command Windows runs at sign-in. `--minimized` keeps the window out of
 /// the way; `--data-dir` is repeated only when this run uses a custom folder.
 #[cfg(windows)]
 pub(crate) fn autostart_command(exe: &Path, data_dir: Option<&Path>) -> String {
-    let mut line = format!("\"{}\" --minimized", exe.display());
+    let mut line = format!("{} --minimized", quote_windows_arg(&exe.to_string_lossy()));
     if let Some(dir) = data_dir {
-        line.push_str(&format!(" --data-dir \"{}\"", dir.display()));
+        line.push_str(&format!(
+            " --data-dir {}",
+            quote_windows_arg(&dir.to_string_lossy())
+        ));
     }
     line
 }

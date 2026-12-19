@@ -10,6 +10,8 @@ final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
         ?? "\(Bundle.main.bundleIdentifier ?? "com.proxyfilter.gui").proxy"
 
     private var afterActivation: (() -> Void)?
+    private var uninstalling = false
+    private var removedPreferences = false
 
     static func fail(_ message: String, code: Int32 = 1) -> Never {
         FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -70,15 +72,29 @@ final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     func uninstall() {
-        withManager(create: false) { [self] manager in
-            manager.connection.stopVPNTunnel()
-            manager.removeFromPreferences { error in
+        uninstalling = true
+        let deactivate = { [self] in
+            let request = OSSystemExtensionRequest.deactivationRequest(
+                forExtensionWithIdentifier: Self.extensionID, queue: .main)
+            request.delegate = self
+            self.afterActivation = { Self.done("uninstalled") }
+            OSSystemExtensionManager.shared.submitRequest(request)
+        }
+        NETransparentProxyManager.loadAllFromPreferences { managers, error in
+            guard error == nil else { Self.fail("无法读取代理配置 / Could not load the proxy configuration") }
+            let ours = managers?.first {
+                ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.extensionID
+            }
+            guard let ours else {
+                self.removedPreferences = false
+                deactivate()
+                return
+            }
+            ours.connection.stopVPNTunnel()
+            ours.removeFromPreferences { error in
                 guard error == nil else { Self.fail("无法移除代理配置 / Could not remove the proxy configuration") }
-                let request = OSSystemExtensionRequest.deactivationRequest(
-                    forExtensionWithIdentifier: Self.extensionID, queue: .main)
-                request.delegate = self
-                self.afterActivation = { Self.done("uninstalled") }
-                OSSystemExtensionManager.shared.submitRequest(request)
+                self.removedPreferences = true
+                deactivate()
             }
         }
     }
@@ -159,6 +175,11 @@ final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        if uninstalling,
+           let extError = error as? OSSystemExtensionError,
+           extError.code == .extensionNotFound {
+            Self.done(removedPreferences ? "uninstalled" : "not-configured")
+        }
         Self.fail("系统扩展请求失败，请检查签名与授权 / Extension request failed. Check signing and approval.", code: 3)
     }
 }
