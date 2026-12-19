@@ -164,12 +164,45 @@ fn connection_window_distinguishes_ports_and_is_independent_of_dns() {
         ..Default::default()
     };
     let check = |host, port| guard.check_connection_loop(host, port, "127.0.0.1:7890", &cfg);
-    assert_eq!(check("example.net", 80), None);
-    assert_eq!(check("EXAMPLE.NET.", 80), None);
-    assert_eq!(check("example.net", 80), Some("connection-burst-loop"));
-    assert_eq!(check("example.net", 443), None);
-    assert_eq!(check("other.net", 80), None);
+    assert_eq!(check("127.0.0.1", 80), None);
+    assert_eq!(check("LOCALHOST.", 80), None);
+    assert_eq!(check("[::1]", 80), Some("connection-burst-loop"));
+    assert_eq!(check("127.0.0.1", 443), None);
+    assert_eq!(check("127.0.0.2", 8080), None);
     assert_eq!(guard.diagnostics().connection_bursts, 1);
+}
+
+#[test]
+fn connection_window_never_limits_remote_destinations() {
+    let guard = LoopGuard::new();
+    guard.set_this_host_for_test(&["192.0.2.7".parse().unwrap()]);
+    let cfg = LoopDetectionConfig {
+        burst_max_conns_per_target: 2,
+        ..Default::default()
+    };
+    let check = |host, port| guard.check_connection_loop(host, port, "127.0.0.1:7890", &cfg);
+    // Browsers and downloaders open many parallel connections to one site.
+    for _ in 0..500 {
+        assert_eq!(check("cdn.example.net", 443), None);
+        assert_eq!(check("198.51.100.9", 443), None);
+    }
+    // An own interface address is this machine, so it can loop.
+    assert_eq!(check("192.0.2.7", 9000), None);
+    assert_eq!(check("192.0.2.7", 9000), None);
+    assert_eq!(check("192.0.2.7", 9000), Some("connection-burst-loop"));
+    // A name that resolves to this machine is counted per resolved address.
+    let ip = "192.0.2.7".parse().unwrap();
+    assert_eq!(guard.check_resolved_burst(ip, 9001, &cfg), None);
+    assert_eq!(guard.check_resolved_burst(ip, 9001, &cfg), None);
+    assert_eq!(
+        guard.check_resolved_burst(ip, 9001, &cfg),
+        Some("connection-burst-loop")
+    );
+    let remote = "198.51.100.9".parse().unwrap();
+    for _ in 0..10 {
+        assert_eq!(guard.check_resolved_burst(remote, 9001, &cfg), None);
+    }
+    assert_eq!(guard.diagnostics().connection_bursts, 2);
 }
 
 #[test]

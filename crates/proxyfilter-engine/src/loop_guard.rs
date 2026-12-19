@@ -2,9 +2,12 @@
 //! interception hooks, resolve hostnames or grant process-based routing exceptions.
 
 mod capture;
+mod cores;
+mod dns_frames;
 mod endpoints;
 mod question;
 mod servers;
+mod this_host;
 mod window;
 
 use parking_lot::Mutex;
@@ -18,6 +21,8 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use window::Window;
+
+pub(crate) use dns_frames::DnsFrames;
 
 /// Directional tuple for sockets opened by the engine. Register concrete
 /// endpoints only, after obtaining the OS-assigned local port.
@@ -37,6 +42,8 @@ pub struct LoopDiagnostics {
     pub dns_loops: u64,
     pub dns_type_blocks: u64,
     pub malformed_dns: u64,
+    /// New flows refused because an engine reached its concurrency limit.
+    pub flow_limit_hits: u64,
 }
 
 /// Independent, bounded TCP destination and DNS question windows shared by the
@@ -49,11 +56,14 @@ pub struct LoopGuard {
     connections: Mutex<Window<u64>>,
     questions: Mutex<Window<u64>>,
     outbound: Mutex<Window<OutboundFiveTuple>>,
+    this_host: this_host::ThisHost,
+    cores: cores::LocalCores,
     self_loops: AtomicU64,
     connection_bursts: AtomicU64,
     dns_loops: AtomicU64,
     dns_type_blocks: AtomicU64,
     malformed_dns: AtomicU64,
+    flow_limit_hits: AtomicU64,
 }
 
 impl Default for LoopGuard {
@@ -73,11 +83,14 @@ impl LoopGuard {
             connections: Mutex::new(Window::new()),
             questions: Mutex::new(Window::new()),
             outbound: Mutex::new(Window::new()),
+            this_host: Default::default(),
+            cores: Default::default(),
             self_loops: AtomicU64::default(),
             connection_bursts: AtomicU64::default(),
             dns_loops: AtomicU64::default(),
             dns_type_blocks: AtomicU64::default(),
             malformed_dns: AtomicU64::default(),
+            flow_limit_hits: AtomicU64::default(),
         }
     }
 
@@ -140,7 +153,12 @@ impl LoopGuard {
             dns_loops: self.dns_loops.load(Ordering::Relaxed),
             dns_type_blocks: self.dns_type_blocks.load(Ordering::Relaxed),
             malformed_dns: self.malformed_dns.load(Ordering::Relaxed),
+            flow_limit_hits: self.flow_limit_hits.load(Ordering::Relaxed),
         }
+    }
+
+    pub(crate) fn count_flow_limit_hit(&self) {
+        self.flow_limit_hits.fetch_add(1, Ordering::Relaxed);
     }
 }
 

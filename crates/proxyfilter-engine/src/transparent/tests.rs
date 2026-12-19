@@ -179,7 +179,63 @@ async fn a_udp_rule_reload_cannot_reuse_the_old_direct_session() {
     assert_eq!(&bytes[..n], &[42]);
     app.rules
         .hot_reload(Vec::new(), Vec::new(), RuleAction::Block);
-    hub.dispatch(&app, flow, vec![52], &rt);
+    hub.dispatch(&app, flow.clone(), vec![52], &rt);
     assert_eq!(app.telemetry.snapshot(10).blocked_connections, 1);
-    assert!(hub.len() == 0);
+    // The refusal is remembered briefly, so a blocked stream is not decided
+    // (and its app not looked up) again for every datagram.
+    assert_eq!(hub.len(), 1);
+    hub.dispatch(&app, flow, vec![62], &rt);
+    assert_eq!(app.telemetry.snapshot(10).blocked_connections, 1);
+    assert!(tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        listener.recv(&mut bytes)
+    )
+    .await
+    .is_err());
+}
+
+#[tokio::test]
+async fn an_unknown_udp_sender_is_identified_off_the_receive_loop() {
+    use super::udp::{ReturnPath, ReturnSink, UdpHub};
+    struct Discard;
+    impl ReturnSink for Discard {
+        fn send(&mut self, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl ReturnPath for Discard {
+        fn open(&self, _: &Intercepted) -> std::io::Result<Box<dyn ReturnSink>> {
+            Ok(Box::new(Discard))
+        }
+    }
+    let app = ctx(RuleAction::Direct);
+    let mut hub = UdpHub::new(relay(), Arc::new(Discard));
+    let listener = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let rt = tokio::runtime::Handle::current();
+    let flow = Intercepted {
+        src: "127.0.0.1:59102".parse().unwrap(),
+        dst: listener.local_addr().unwrap(),
+        domain: None,
+        owner: None,
+        local: None,
+    };
+    // Datagrams sent before the lookup finishes are kept and delivered in order.
+    for b in [1u8, 2, 3] {
+        hub.dispatch(&app, flow.clone(), vec![b], &rt);
+    }
+    let mut bytes = [0; 8];
+    for b in [1u8, 2, 3] {
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), listener.recv(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&bytes[..n], &[b]);
+    }
+    hub.dispatch(&app, flow, vec![4], &rt);
+    let n = tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&bytes[..n], &[4]);
+    assert_eq!(app.telemetry.snapshot(10).total_connections, 1);
 }

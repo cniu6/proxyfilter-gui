@@ -3,6 +3,7 @@
 | 想了解什么 | 从这里开始 |
 | --- | --- |
 | 0.01 的修复、实测和待验证项 | [本轮验收](TESTING.md#版本-001-本地验收) · [Linux 实窗](R12_WINDOW_ACCEPTANCE.md#版本-001-实窗) |
+| Linux 上每条规则实际从哪里出去、大量连接时有多快、怎样一条命令复测 | [Linux 数据面实测](TESTING.md#linux-数据面实测) |
 | 首次构建、启动、使用本地代理 | [项目说明](../README.md) |
 | 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
 | 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
@@ -23,7 +24,7 @@
 | Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
 | L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
 | 规则页、配置弹窗、进程快照弹窗、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
-| 各项开关何时生效、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
+| 各项开关在哪些引擎生效、本机代理内核自动绕过、并发连接上限、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
 | 已验基线、如何复测、手动打包并下载 Windows 制品、PR 检查与分支保护 | [构建与验收](TESTING.md) |

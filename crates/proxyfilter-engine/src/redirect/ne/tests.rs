@@ -24,7 +24,13 @@ async fn bridge_for(ctx: Arc<EngineContext>) -> (SocketAddr, watch::Sender<bool>
     (addr, stop_tx)
 }
 
-/// Pretend to be the extension handing over one flow of this test process.
+/// A real process that is not this one: the extension never hands over our
+/// own flows, and the engines send those direct.
+fn other_pid() -> u32 {
+    std::os::unix::process::parent_id()
+}
+
+/// Pretend to be the extension handing over one flow of another process.
 async fn open_flow(
     bridge: SocketAddr,
     token: [u8; TOKEN_LEN],
@@ -35,7 +41,7 @@ async fn open_flow(
     let header = Header {
         token,
         kind,
-        pid: std::process::id(),
+        pid: other_pid(),
         path: String::new(),
         src: Endpoint::Addr("192.0.2.7:50123".parse().unwrap()),
         dst,
@@ -64,7 +70,7 @@ async fn tcp_flow_is_relayed_and_attributed_to_the_extension_pid() {
     assert_eq!(&buf, b"through the extension");
     let snapshot = ctx.telemetry.snapshot(10);
     let row = snapshot.recent_connections.first().expect("flow recorded");
-    assert_eq!(row.pid, std::process::id());
+    assert_eq!(row.pid, other_pid());
     assert!(!row.process_name.is_empty() && row.process_name != "ne-client");
 }
 
@@ -469,11 +475,12 @@ async fn bracketed_invalid_ip_literals_are_rejected_and_resolved_domain_matches_
     let engine = RuleEngine::new(vec![cidr_rule], vec![], RuleAction::Direct);
     let snap = engine.snapshot();
     let dns = DnsAndLeakConfig::default();
+    let guard = crate::LoopGuard::new();
     let preview = crate::tun::stack::preview_flow_target(
         &dns,
         &snap,
-        "",
-        "",
+        &guard,
+        (0, "", ""),
         Some("internal.example"),
         "10.0.0.5:5353".parse().unwrap(),
         TransportProtocol::Udp,

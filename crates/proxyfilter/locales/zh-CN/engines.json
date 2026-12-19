@@ -41,7 +41,7 @@
   "callout_detail": "Windows 内核驱动在网络栈里把每个程序新建的 TCP 连接交给 ProxyFilter，并带上发起它的进程，很多商业版按程序代理工具就是这么做的。不建虚拟网卡、不改系统代理，也不注入。需要微软签名的驱动 proxyfilter_redirect.sys。只管 TCP。",
   "nft_detail": "用 Linux 自带的 nftables 防火墙把其他程序发出的 TCP 和 UDP 连接交给 ProxyFilter，再按连接所属的程序执行规则。规则只放在自己的 proxyfilter 表里，停止时整张表删除。不建虚拟网卡、不改默认路由、不改系统代理，也不注入任何程序。",
   "ebpf_detail": "在控制组（cgroup）上挂一个小内核程序：程序发起连接时，目标地址被改成 ProxyFilter 的回环端口，同时记下是哪个进程发起的。ProxyFilter 退出时内核会自动卸下它，不会留下断网的规则。不建网卡、不改路由，也不注入。",
-  "pf_detail": "用 macOS 自带的 pf 防火墙把普通程序的 TCP 连接交给 ProxyFilter，再查出每个连接属于哪个程序。规则只放在自己的锚点里，不改系统的 pf 主配置文件，停止时清空锚点。只管 TCP，UDP 照常直连。",
+  "pf_detail": "用 macOS 自带的 pf 防火墙把普通程序的 TCP 连接交给 ProxyFilter，再查出每个连接属于哪个程序。以 root 身份运行的程序不经过它（ProxyFilter 自己的连接靠这一点放行），所以无法对 root 程序按应用分流。规则只放在自己的锚点里，不改系统的 pf 主配置文件，停止时清空锚点。只管 TCP，UDP 照常直连。",
   "ne_detail": "苹果官方支持的按程序接管方式：系统扩展把每个程序的 TCP 和 UDP 连接交给 ProxyFilter，并告诉它是哪个程序发起的。不建网卡、不改系统代理，也不注入。需要签名好的应用包，第一次使用时要在系统设置里允许一次。",
   "firewall_detail": "通过 Windows 自带的筛选平台（WFP）添加临时规则，按应用、地址和端口拦截或放行流量，并堵住 QUIC 和 IPv6 泄漏。它不能把流量转发到代理。ProxyFilter 退出或崩溃时，Windows 会自动删掉这些规则。",
   "nic_detail": "零端口指定网卡出站：对按 IP/网段指定的网卡规则直接写入临时系统路由（免驱、零中继开销）；包含按应用指定网卡规则且驱动就绪时，自动协同 TUN（Windows 上也可用 WinDivert）零端口透明接管。停止或退出时自动清理全部临时路由。",

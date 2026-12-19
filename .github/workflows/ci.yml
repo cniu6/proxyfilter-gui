@@ -46,6 +46,20 @@ jobs:
       - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
 
+  dataplane:
+    name: Linux data plane
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables iproute2
+      # Real traffic through every Linux engine, inside throwaway network
+      # namespaces: per-app redirect hooks, and where each flow leaves.
+      - run: scripts/netns/run-all.sh
+
   desktop:
     name: Windows desktop
     runs-on: windows-latest
@@ -89,7 +103,7 @@ jobs:
   # a workflow artifact; the checksums job lists them all in SHA256SUMS.txt.
   release:
     name: Package Windows ${{ matrix.arch }}
-    needs: [portable, desktop, unix-desktop]
+    needs: [portable, dataplane, desktop, unix-desktop]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -126,7 +140,7 @@ jobs:
 
   release-unix:
     name: Package ${{ matrix.target }}
-    needs: [portable, desktop, unix-desktop]
+    needs: [portable, dataplane, desktop, unix-desktop]
     if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90

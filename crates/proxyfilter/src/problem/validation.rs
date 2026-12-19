@@ -25,6 +25,7 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::InvalidTun => Problem::new(tr::invalid_tun, "PF3014"),
         Issue::LoopThreshold => Problem::new(tr::loop_threshold, "PF3015"),
         Issue::DatagramTimeout => Problem::new(tr::datagram_timeout, "PF3016"),
+        Issue::FlowLimit => Problem::new(tr::flow_limit, "PF3090"),
         Issue::Credentials => Problem::new(tr::credentials, "PF3019"),
         Issue::ProxyEndpoint => Problem::new(tr::proxy_endpoint, "PF3020"),
         Issue::ProxyUdp => Problem::new(tr::proxy_udp, "PF3021"),

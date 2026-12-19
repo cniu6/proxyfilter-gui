@@ -5,7 +5,7 @@
 use super::wire::{self, Endpoint, Header, KIND_TCP, KIND_UDP, TOKEN_LEN};
 use crate::transparent::runner;
 use crate::transparent::udp::{ReturnPath, ReturnSink, UdpHub};
-use crate::transparent::{reset, Intercepted, Relay, Slots, MAX_TCP_FLOWS};
+use crate::transparent::{reset, Intercepted, Relay, Slots};
 use crate::tun::stack::{preview_flow_target, udp_policy_rejects};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
@@ -44,7 +44,9 @@ pub(crate) async fn serve(
         if !peer.ip().to_canonical().is_loopback() {
             continue;
         }
-        let Some(slot) = slots.try_take(MAX_TCP_FLOWS) else {
+        let limit = crate::limits::flow_limit(&ctx.load());
+        let Some(slot) = slots.try_take(limit) else {
+            crate::limits::note_limit_reached(&ctx.load(), relay.mode.short_name(), limit);
             reset(&sock);
             continue;
         };
@@ -144,9 +146,9 @@ fn classify_udp_domain(
     host: &str,
     placeholder: SocketAddr,
 ) -> UdpDomainKind {
-    let (name, path) = owner
-        .map(|p| (p.name.as_str(), p.path.as_str()))
-        .unwrap_or(("", ""));
+    let (pid, name, path) = owner
+        .map(|p| (p.pid, p.name.as_str(), p.path.as_str()))
+        .unwrap_or((0, "", ""));
     let dns = ctx.dns_cfg.load_full();
     let snapshot = ctx.rules.snapshot();
     // Use non-counting preview so per-datagram classification neither inflates
@@ -154,8 +156,8 @@ fn classify_udp_domain(
     let outcome = preview_flow_target(
         &dns,
         &snapshot,
-        name,
-        path,
+        &ctx.loop_guard,
+        (pid, name, path),
         Some(host),
         placeholder,
         TransportProtocol::Udp,

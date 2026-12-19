@@ -1,8 +1,9 @@
-//! Mixed protection and reserved platform settings.
+//! Protection settings shared by every relaying engine.
 crate::i18n::catalog! {
     namespace = "protection";
     self_loop;
     tcp_burst;
+    flow_limit_hits;
     dns_loop;
     dns_type;
     dns_malformed;
@@ -10,6 +11,7 @@ crate::i18n::catalog! {
     diagnostics_summary;
     detection_title;
     detection_summary;
+    engine_scope;
     repeat_tcp;
     repeat_tcp_detail;
     repeat_dns;
@@ -23,6 +25,11 @@ crate::i18n::catalog! {
     forty;
     eighty;
     shared_limit;
+    flow_limit(count);
+    flows_2048;
+    flows_8192;
+    flows_32768;
+    flow_limit_hint;
     dns_a_aaaa;
     dns_a_aaaa_detail;
     dns_scope;

@@ -32,7 +32,6 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-const MAX_SESSIONS: usize = 256;
 const CLIENT_HANDSHAKE: Duration = Duration::from_secs(10);
 const UPSTREAM_HANDSHAKE: Duration = Duration::from_secs(15);
 
@@ -208,7 +207,12 @@ async fn serve(
                     // Do not queue tasks waiting on a permit: a burst of half-open
                     // HTTP/SOCKS handshakes must consume bounded memory and sockets.
                     let current=context.load_full();
-                    if sessions.len() >= MAX_SESSIONS || !port::permits(&current.ctx,local,peer.ip()) { continue; }
+                    if !port::permits(&current.ctx,local,peer.ip()) { continue; }
+                    let limit = crate::limits::flow_limit(&current.ctx);
+                    if sessions.len() >= limit {
+                        crate::limits::note_limit_reached(&current.ctx, "Mixed", limit);
+                        continue;
+                    }
                     let context = Arc::clone(&context);
                     let session = Session::new(&current, local, peer);
                     sessions.spawn(async move {

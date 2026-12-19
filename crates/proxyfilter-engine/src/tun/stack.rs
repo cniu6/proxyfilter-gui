@@ -10,10 +10,10 @@ use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    is_multicast_or_link_local, AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot,
-    ConnectionRecord, ConnectionState, DnsAndLeakConfig, EngineMode, FlowQuery, MatchOutcome,
-    MemLogCategory, MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
-    TransportProtocol, UdpPolicy,
+    is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
+    ConnectionState, DnsAndLeakConfig, EngineMode, FlowQuery, MatchOutcome, MemLogCategory,
+    MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
+    UdpPolicy,
 };
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -31,8 +31,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
-const MAX_TCP_SESSIONS: usize = 512;
-const MAX_UDP_SESSIONS: usize = 512;
 const TCP_BUF_SIZE: usize = 65_536;
 const MAX_RX_CHUNKS_PER_STEP: usize = 4;
 const TCP_SOCKET_TIMEOUT: SmolDuration = SmolDuration::from_secs(60);
@@ -75,6 +73,18 @@ fn is_valid_tcp_syn(flags: u8, pkt: &[u8]) -> bool {
         _ => false,
     }
 }
+
+/// Packets kept for one flow while its app is being identified.
+const PENDING_PACKETS: usize = 8;
+/// A refused UDP flow is not decided again (or its app looked up) for this long.
+const UDP_REFUSED_FOR: Duration = Duration::from_secs(10);
+
+type FlowKey = (SocketAddr, SocketAddr);
+type OwnerAnswer = (
+    TransportProtocol,
+    FlowKey,
+    Option<crate::process::RunningProcessInfo>,
+);
 
 fn next_tun_conn_id() -> u64 {
     static NEXT_ID: AtomicU64 = AtomicU64::new(500_000);
@@ -367,6 +377,16 @@ pub struct TunStack {
     udp_reply_tx: mpsc::Sender<Vec<u8>>,
     udp_reply_rx: mpsc::Receiver<Vec<u8>>,
     guard: OutboundGuard,
+    /// New flows waiting for the lookup thread to name their app. The stack
+    /// keeps moving every other flow meanwhile.
+    pending_tcp: HashMap<FlowKey, Vec<Vec<u8>>>,
+    pending_udp: HashMap<FlowKey, Vec<Vec<u8>>>,
+    udp_refused: HashMap<FlowKey, Instant>,
+    owners_tx: std::sync::mpsc::Sender<OwnerAnswer>,
+    owners_rx: std::sync::mpsc::Receiver<OwnerAnswer>,
+    /// Unit tests drive single steps with synthetic addresses; they look up
+    /// in place so one step still opens a flow.
+    inline_owner_lookup: bool,
 }
 
 impl TunStack {
@@ -395,6 +415,7 @@ impl TunStack {
         }
 
         let (udp_reply_tx, udp_reply_rx) = mpsc::channel(256);
+        let (owners_tx, owners_rx) = std::sync::mpsc::channel();
         Self {
             started,
             ipv6_enabled: cfg.ipv6_enabled,
@@ -406,7 +427,52 @@ impl TunStack {
             udp_reply_tx,
             udp_reply_rx,
             guard: cfg.outbound_guard,
+            pending_tcp: HashMap::new(),
+            pending_udp: HashMap::new(),
+            udp_refused: HashMap::new(),
+            owners_tx,
+            owners_rx,
+            inline_owner_lookup: cfg!(test),
         }
+    }
+
+    /// Whether flows are waiting for their app to be identified.
+    pub fn has_pending(&self) -> bool {
+        !self.pending_tcp.is_empty() || !self.pending_udp.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_inline_owner_lookup(&mut self, inline: bool) {
+        self.inline_owner_lookup = inline;
+    }
+
+    /// Open the flows whose owner lookups have finished.
+    fn take_owner_answers(
+        &mut self,
+        ctx: &Arc<EngineContext>,
+        rt: &tokio::runtime::Handle,
+    ) -> usize {
+        let mut done = 0;
+        while let Ok((proto, key, owner)) = self.owners_rx.try_recv() {
+            done += 1;
+            if proto == TransportProtocol::Udp {
+                if let Some(payloads) = self.pending_udp.remove(&key) {
+                    self.open_udp(key, owner, payloads, ctx, rt);
+                }
+            } else if let Some(packets) = self.pending_tcp.remove(&key) {
+                if self.open_tcp(key, owner, ctx, rt) {
+                    self.phy.rx_queue.extend(packets);
+                }
+            }
+        }
+        done
+    }
+
+    fn queue_owner_lookup(&self, proto: TransportProtocol, key: FlowKey) {
+        let tx = self.owners_tx.clone();
+        crate::process::resolver::resolve_with((proto, key.0, key.1), move |owner| {
+            let _ = tx.send((proto, key, owner));
+        });
     }
 
     fn smol_now(&self) -> SmolInstant {
@@ -421,7 +487,7 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) -> usize {
-        let mut processed = 0usize;
+        let mut processed = self.take_owner_answers(ctx, rt);
         // 1. Pull up to 64 inbound IP packets from the TUN device.
         for _ in 0..64 {
             match device.try_recv() {
@@ -455,6 +521,8 @@ impl TunStack {
         // 6. Reap closed or idle UDP sessions periodically.
         self.udp_sessions
             .retain(|_, s| !s.tx.is_closed() && s.last_active.elapsed() < s.idle_timeout);
+        self.udp_refused
+            .retain(|_, at| at.elapsed() < UDP_REFUSED_FOR);
 
         processed
     }
@@ -499,18 +567,53 @@ impl TunStack {
     ) {
         let key = (src, dst);
         let is_syn = is_valid_tcp_syn(flags, &pkt);
+        if let Some(waiting) = self.pending_tcp.get_mut(&key) {
+            if waiting.len() < PENDING_PACKETS {
+                waiting.push(pkt);
+            }
+            return;
+        }
         if is_syn && !self.tcp_sessions.contains_key(&key) {
-            if self.tcp_sessions.len() >= MAX_TCP_SESSIONS {
+            let limit = crate::limits::tun_tcp_limit(ctx);
+            if self.tcp_sessions.len() + self.pending_tcp.len() >= limit {
+                crate::limits::note_limit_reached(ctx, "TUN", limit);
                 return;
             }
-            let (proc_pid, proc_name, proc_path) = lookup_tcp_process(src, dst);
+            if !self.inline_owner_lookup {
+                self.pending_tcp.insert(key, vec![pkt]);
+                self.queue_owner_lookup(TransportProtocol::Tcp, key);
+                return;
+            }
+            let owner = crate::process::lookup_tcp_owner(src, dst);
+            if !self.open_tcp(key, owner, ctx, rt) {
+                return;
+            }
+        }
+
+        if self.tcp_sessions.contains_key(&key) {
+            self.phy.rx_queue.push_back(pkt);
+        }
+    }
+
+    /// Decide a new TCP flow once its app is known and open its smoltcp
+    /// socket. `false` means it was refused and recorded.
+    fn open_tcp(
+        &mut self,
+        key: FlowKey,
+        owner: Option<crate::process::RunningProcessInfo>,
+        ctx: &Arc<EngineContext>,
+        rt: &tokio::runtime::Handle,
+    ) -> bool {
+        let (src, dst) = key;
+        {
+            let (proc_pid, proc_name, proc_path) = owner_fields(owner);
             let dns = ctx.dns_cfg.load_full();
             let snapshot = ctx.rules.snapshot();
             let outcome = evaluate_flow(
                 &dns,
                 &snapshot,
-                &proc_name,
-                &proc_path,
+                &ctx.loop_guard,
+                (proc_pid, &proc_name, &proc_path),
                 dst,
                 TransportProtocol::Tcp,
             );
@@ -561,7 +664,7 @@ impl TunStack {
                     },
                     format!("TUN TCP blocked -> {dst} [{}]", outcome.rule_name),
                 );
-                return;
+                return false;
             }
 
             // Open a dedicated smoltcp TCP listener for this intercepted destination endpoint.
@@ -574,7 +677,7 @@ impl TunStack {
             let endpoint = IpEndpoint::new(dst.ip().into(), dst.port());
             if sock.listen(endpoint).is_err() {
                 flow.fail();
-                return;
+                return false;
             }
             let handle = self.sockets.add(sock);
             let (to_up_tx, to_up_rx) = mpsc::channel::<Vec<u8>>(64);
@@ -609,10 +712,7 @@ impl TunStack {
                 upstream::run_tcp(req, to_up_rx, from_up_tx).await;
             });
         }
-
-        if self.tcp_sessions.contains_key(&key) {
-            self.phy.rx_queue.push_back(pkt);
-        }
+        true
     }
 
     fn pump_tcp_bridges(&mut self) {
@@ -763,7 +863,22 @@ impl TunStack {
         } else {
             payload
         };
-        if self.udp_sessions.len() >= MAX_UDP_SESSIONS {
+        if let Some(waiting) = self.pending_udp.get_mut(&key) {
+            if waiting.len() < PENDING_PACKETS {
+                waiting.push(payload);
+            }
+            return;
+        }
+        if self
+            .udp_refused
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < UDP_REFUSED_FOR)
+        {
+            return;
+        }
+        let limit = crate::limits::flow_limit(ctx);
+        if self.udp_sessions.len() + self.pending_udp.len() >= limit {
+            crate::limits::note_limit_reached(ctx, "TUN", limit);
             return;
         }
 
@@ -771,14 +886,34 @@ impl TunStack {
         if dns.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
             return;
         }
+        if !self.inline_owner_lookup {
+            self.pending_udp.insert(key, vec![payload]);
+            self.queue_owner_lookup(TransportProtocol::Udp, key);
+            return;
+        }
+        let owner = crate::process::lookup_udp_owner(src, dst);
+        self.open_udp(key, owner, vec![payload], ctx, rt);
+    }
 
-        let (proc_pid, proc_name, proc_path) = lookup_udp_process(src, dst);
+    /// Decide a new UDP flow once its app is known. A refusal is remembered
+    /// for a while so later datagrams of the same flow are dropped cheaply.
+    fn open_udp(
+        &mut self,
+        key: FlowKey,
+        owner: Option<crate::process::RunningProcessInfo>,
+        payloads: Vec<Vec<u8>>,
+        ctx: &Arc<EngineContext>,
+        rt: &tokio::runtime::Handle,
+    ) {
+        let (src, dst) = key;
+        let dns = ctx.dns_cfg.load_full();
+        let (proc_pid, proc_name, proc_path) = owner_fields(owner);
         let snapshot = ctx.rules.snapshot();
         let outcome = evaluate_flow(
             &dns,
             &snapshot,
-            &proc_name,
-            &proc_path,
+            &ctx.loop_guard,
+            (proc_pid, &proc_name, &proc_path),
             dst,
             TransportProtocol::Udp,
         );
@@ -827,6 +962,7 @@ impl TunStack {
             RuleAction::Block | RuleAction::AdaptiveGroup { .. }
         ) {
             flow.block();
+            self.udp_refused.insert(key, Instant::now());
             return;
         }
         if matches!(outcome.action, RuleAction::Proxy(_)) {
@@ -840,6 +976,7 @@ impl TunStack {
             });
             if !ok_socks5_udp {
                 flow.block();
+                self.udp_refused.insert(key, Instant::now());
                 ctx.telemetry.mem_logs().push(
                     MemLogLevel::Warn,
                     MemLogCategory::Bypass,
@@ -853,6 +990,7 @@ impl TunStack {
             && udp_policy_rejects(&protection, &dns, dst.port(), node.is_some())
         {
             flow.block();
+            self.udp_refused.insert(key, Instant::now());
             ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,
@@ -864,7 +1002,9 @@ impl TunStack {
 
         let idle_timeout = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
         let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
-        let _ = tx.try_send(payload);
+        for payload in payloads {
+            let _ = tx.try_send(payload);
+        }
         self.udp_sessions.insert(
             key,
             UdpSessionEntry {
@@ -922,18 +1062,9 @@ pub(crate) fn udp_policy_rejects(
             })
 }
 
-/// The captured flow's source is the application's own socket, so its local
-/// endpoint is `src` and its peer is `dst`.
-fn lookup_tcp_process(src: SocketAddr, dst: SocketAddr) -> (u32, String, String) {
-    match crate::process::lookup_tcp_owner(src, dst) {
-        Some(p) => (p.pid, p.name, p.path),
-        None => (0, String::new(), String::new()),
-    }
-}
-
-/// Same for a UDP datagram leaving the application at `src` for `dst`.
-fn lookup_udp_process(src: SocketAddr, dst: SocketAddr) -> (u32, String, String) {
-    match crate::process::lookup_udp_owner(src, dst) {
+/// Unpack an owner for records and rules; an unknown app has pid 0 and no name.
+fn owner_fields(owner: Option<crate::process::RunningProcessInfo>) -> (u32, String, String) {
+    match owner {
         Some(p) => (p.pid, p.name, p.path),
         None => (0, String::new(), String::new()),
     }
@@ -942,26 +1073,32 @@ fn lookup_udp_process(src: SocketAddr, dst: SocketAddr) -> (u32, String, String)
 pub(crate) fn evaluate_flow(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
-    proc_name: &str,
-    proc_path: &str,
+    guard: &crate::LoopGuard,
+    (proc_pid, proc_name, proc_path): (u32, &str, &str),
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
-    evaluate_flow_target(dns, snapshot, proc_name, proc_path, None, dst, proto)
+    evaluate_flow_target(
+        dns,
+        snapshot,
+        guard,
+        (proc_pid, proc_name, proc_path),
+        None,
+        dst,
+        proto,
+    )
 }
 
 pub(crate) fn evaluate_flow_target(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
-    proc_name: &str,
-    proc_path: &str,
+    guard: &crate::LoopGuard,
+    proc_info: (u32, &str, &str),
     domain: Option<&str>,
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
-    eval_flow_target(
-        dns, snapshot, proc_name, proc_path, domain, dst, proto, true,
-    )
+    eval_flow_target(dns, snapshot, guard, proc_info, domain, dst, proto, true)
 }
 
 /// Evaluate the same query as [`evaluate_flow_target`] without bumping hit counters
@@ -970,33 +1107,36 @@ pub(crate) fn evaluate_flow_target(
 pub(crate) fn preview_flow_target(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
-    proc_name: &str,
-    proc_path: &str,
+    guard: &crate::LoopGuard,
+    proc_info: (u32, &str, &str),
     domain: Option<&str>,
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
-    eval_flow_target(
-        dns, snapshot, proc_name, proc_path, domain, dst, proto, false,
-    )
+    eval_flow_target(dns, snapshot, guard, proc_info, domain, dst, proto, false)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn eval_flow_target(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
-    proc_name: &str,
-    proc_path: &str,
+    guard: &crate::LoopGuard,
+    (proc_pid, proc_name, proc_path): (u32, &str, &str),
     domain: Option<&str>,
     dst: SocketAddr,
     proto: TransportProtocol,
     count: bool,
 ) -> MatchOutcome {
-    if let Some(reason) = dns.check_auto_bypass(proc_name, proc_path, dst.port()) {
-        let rule_name = match reason {
-            AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
-            AutoBypassReason::DnsCacheLoop => "Dnscache Loop Guard",
-        };
+    // Captured connections of our own process (probes, update checks) reach
+    // the policy only through engines that cannot skip a process at the hook
+    // (TUN, nftables, pf); they always go direct. Mixed requests are explicit
+    // and follow the rules.
+    let own = (proc_pid != 0 && proc_pid == std::process::id())
+        .then_some(proxyfilter_core::AutoBypassReason::OwnProcess);
+    if let Some(reason) =
+        own.or_else(|| guard.auto_bypass(dns, snapshot, proc_pid, proc_name, proc_path, dst.port()))
+    {
+        let (rule_name, _) = reason.labels();
         return MatchOutcome {
             rule_id: "auto-bypass".into(),
             rule_name: rule_name.into(),
@@ -1137,7 +1277,10 @@ pub fn run_stack_loop(
         let ctx = ctx_swap.load_full();
         let count = stack.step(device.as_ref(), &ctx, &rt);
         if count == 0 {
-            device.wait_readable(Duration::from_millis(5));
+            // Answers from the lookup thread arrive outside the device; poll
+            // more often while flows wait for them.
+            let wait = if stack.has_pending() { 1 } else { 5 };
+            device.wait_readable(Duration::from_millis(wait));
         }
     }
 }
@@ -1427,6 +1570,57 @@ mod tests {
         assert_eq!(parsed.src, echo_addr);
         assert_eq!(parsed.dst, src);
         assert_eq!(parsed.payload, b"tun-udp-ok");
+    }
+
+    #[tokio::test]
+    async fn owner_lookup_runs_off_the_stack_thread_and_keeps_early_packets() {
+        let cfg = TunConfig::default();
+        let mock = MockTunDevice::new(1500);
+        let ctx = make_ctx(RuleAction::Block, DnsAndLeakConfig::default());
+        let mut stack = TunStack::new(&cfg);
+        stack.set_inline_owner_lookup(false);
+        let handle = tokio::runtime::Handle::current();
+
+        // A new TCP flow and a new UDP flow wait for their owner without
+        // being decided in this step.
+        let syn = craft_ipv4_tcp_syn(
+            Ipv4Addr::new(198, 18, 0, 2),
+            51299,
+            Ipv4Addr::new(203, 0, 113, 10),
+            80,
+        );
+        mock.inject_from_host(syn.clone());
+        let src = SocketAddr::from(([198, 18, 0, 2], 40099));
+        let dst = SocketAddr::from(([203, 0, 113, 10], 53));
+        for payload in [b"a", b"b"] {
+            mock.inject_from_host(build_udp_packet(src, dst, payload).unwrap());
+        }
+        // A retransmitted SYN joins the waiting flow instead of opening another.
+        // It goes into the same step: answers are only taken at the start of a
+        // step, so a fast lookup cannot decide the flow in between.
+        mock.inject_from_host(syn);
+        stack.step(&mock, &ctx, &handle);
+        assert!(stack.has_pending());
+        assert_eq!(ctx.telemetry.snapshot(5).total_connections, 0);
+
+        for _ in 0..200 {
+            stack.step(&mock, &ctx, &handle);
+            if !stack.has_pending() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!stack.has_pending(), "lookup answers must arrive");
+        let snap = ctx.telemetry.snapshot(5);
+        assert_eq!(snap.total_connections, 2, "one decision per flow");
+        assert_eq!(snap.blocked_connections, 2);
+        assert!(mock.take_to_host().is_none(), "blocked SYN gets no SYN-ACK");
+
+        // Later datagrams of the refused UDP flow are dropped without a new decision.
+        mock.inject_from_host(build_udp_packet(src, dst, b"c").unwrap());
+        stack.step(&mock, &ctx, &handle);
+        assert!(!stack.has_pending());
+        assert_eq!(ctx.telemetry.snapshot(5).total_connections, 2);
     }
 
     #[tokio::test]
@@ -2206,7 +2400,14 @@ mod tests {
         let src = SocketAddr::from(([198, 18, 0, 2], 54325));
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
-        let outcome = evaluate_flow(&dns, &snapshot, "", "", peer_addr, TransportProtocol::Tcp);
+        let outcome = evaluate_flow(
+            &dns,
+            &snapshot,
+            &ctx.loop_guard,
+            (0, "", ""),
+            peer_addr,
+            TransportProtocol::Tcp,
+        );
         let record = build_record(
             0,
             "",

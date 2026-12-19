@@ -7,8 +7,8 @@ use crate::LoopGuard;
 use anyhow::{Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, AutoBypassReason, ConnectionRecord, ConnectionState, FlowQuery,
-    MatchOutcome, MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol,
+    AdvancedProtectionConfig, ConnectionRecord, ConnectionState, FlowQuery, MatchOutcome,
+    MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol,
 };
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -38,18 +38,22 @@ impl Session {
             protocol: TransportProtocol::Tcp,
         };
         let bypass = self
-            .dns
-            .check_auto_bypass(&process.name, &process.path, target.port)
+            .loop_guard
+            .auto_bypass(
+                &self.dns,
+                &self.rules,
+                process.pid,
+                &process.name,
+                &process.path,
+                target.port,
+            )
             .filter(|_| {
                 self.port
                     .as_ref()
                     .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
             });
         let outcome = if let Some(reason) = bypass {
-            let (rule_name, tag) = match reason {
-                AutoBypassReason::ProxyCore => ("ProxyCore Auto-Bypass", "proxy-core"),
-                AutoBypassReason::DnsCacheLoop => ("Dnscache Loop Guard", "dnscache-port53"),
-            };
+            let (rule_name, tag) = reason.labels();
             self.telemetry.mem_logs().push(
                 MemLogLevel::Info,
                 MemLogCategory::Bypass,
