@@ -10,6 +10,12 @@ numeric=$PF_NUMERIC_VERSION
 for script in "$here/version.sh" "$here/../build-unix.sh" "$here/fetch-appimage-tools.sh" "$here/macos/icon.sh" "$root/macos/NetworkExtension/build.sh" "$here/smoke-test.sh" "$root/scripts/check-unix-desktop.sh" "$root/scripts/check-macos-ne.sh"; do
     bash -n "$script"
 done
+# BSD chmod stops reading options at the mode, so `chmod 0755 -- f` treats
+# `--` as a file on macOS. The packaging scripts must not use that form.
+if grep -nE 'chmod [0-7]{3,4} --' "$here/../build-unix.sh" "$here/fetch-appimage-tools.sh"; then
+    echo 'chmod MODE -- FILE fails on macOS; drop the --' >&2
+    exit 1
+fi
 for bad in '' '../escape' '0.1' '0.001' '00.0.1' '0.01-beta' 'v0.01' '1.0.0+suffix' '1x0x0' '1 2 3'; do
     if proxyfilter_versions "$root/Cargo.toml" "$bad" 2>/dev/null; then
         printf 'Invalid version accepted: %s\n' "$bad" >&2

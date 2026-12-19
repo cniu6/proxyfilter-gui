@@ -161,7 +161,7 @@ make_app() { # parent binary
   fi
   fill "$here/unix/macos/Info.plist" > "$appbundle/Contents/Info.plist"
   find "$appbundle" -type f -exec chmod 0644 {} +
-  chmod 0755 -- "$appbundle/Contents/MacOS/proxyfilter"
+  chmod 0755 "$appbundle/Contents/MacOS/proxyfilter"
   if command -v plutil >/dev/null 2>&1; then plutil -lint "$appbundle/Contents/Info.plist"; fi
 }
 
@@ -184,7 +184,7 @@ for t in $targets; do
   # The raw updater asset; the in-app updater replaces only the binary of a
   # portable copy.
   cp -- "$bin" "$out/$base"
-  chmod 0755 -- "$out/$base"
+  chmod 0755 "$out/$base"
 
   if [ "$os" = linux ]; then
     stage="$work/$app-$version-$os-$arch"
@@ -192,8 +192,8 @@ for t in $targets; do
     cp -- "$bin" "$stage/proxyfilter"
     cp -- "$guide" "$stage/agent-readme.md"
     cp -- "$license" "$stage/LICENSE"
-    chmod 0755 -- "$stage/proxyfilter"
-    chmod 0644 -- "$stage/agent-readme.md" "$stage/LICENSE"
+    chmod 0755 "$stage/proxyfilter"
+    chmod 0644 "$stage/agent-readme.md" "$stage/LICENSE"
     tar -czf "$out/$base.tar.gz" -C "$work" "${stage##*/}"
   else
     portable="$work/portable-$t"
@@ -228,7 +228,7 @@ for t in $targets; do
     cp -- "$root/crates/proxyfilter/resources/icons/logo-128.png" "$pkg/usr/share/icons/hicolor/128x128/apps/proxyfiltergui.png"
     find "$pkg" -type f -exec chmod 0644 {} +
     (cd -- "$pkg" && find opt usr -type f -print | LC_ALL=C sort | xargs md5sum) > "$pkg/DEBIAN/md5sums"
-    chmod 0755 -- "$pkg/opt/proxyfiltergui/proxyfilter"
+    chmod 0755 "$pkg/opt/proxyfiltergui/proxyfilter"
     dpkg-deb --root-owner-group --build "$pkg" "$out/$app-$version-linux-$arch.deb"
 
     # The same files as an RPM for Fedora, openSUSE and other RPM systems.
@@ -267,14 +267,14 @@ for t in $targets; do
       cp -- "$icon" "$appdir/.DirIcon"
       ln -s usr/bin/proxyfilter "$appdir/AppRun"
       find "$appdir" -type f -exec chmod 0644 {} +
-      chmod 0755 -- "$appdir/usr/bin/proxyfilter"
+      chmod 0755 "$appdir/usr/bin/proxyfilter"
       appimage_arch=x86_64; [ "$arch" = arm64 ] && appimage_arch=aarch64
       # Extract-and-run needs no FUSE on the build machine.
       ARCH=$appimage_arch VERSION=$version APPIMAGE_EXTRACT_AND_RUN=1 \
         "$appimage_tool" --no-appstream --runtime-file "$appimage_runtime" \
         "$appdir" "$out/$app-$version-linux-$arch.AppImage" >/dev/null 2>"$work/appimagetool-$t.log" \
         || { cat -- "$work/appimagetool-$t.log" >&2; die "appimagetool failed for $t"; }
-      chmod 0755 -- "$out/$app-$version-linux-$arch.AppImage"
+      chmod 0755 "$out/$app-$version-linux-$arch.AppImage"
     fi
   else
     command -v pkgbuild >/dev/null 2>&1 || die "pkgbuild not found; use --build-only"

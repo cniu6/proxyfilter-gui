@@ -50,7 +50,7 @@ fetch() { # url destination sum
     rm -f -- "$partial"
     die "checksum mismatch for ${2##*/}"
   fi
-  chmod 0755 -- "$partial"
+  chmod 0755 "$partial"
   mv -f -- "$partial" "$2"
 }
 
