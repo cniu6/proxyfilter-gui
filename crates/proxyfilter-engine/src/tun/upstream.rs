@@ -66,6 +66,20 @@ pub(super) fn ensure_no_upstream_loop(
     Ok(())
 }
 
+/// The IPv6 leak guard Mixed applies: with it on, an IPv6 destination is not
+/// sent through a proxy reached over IPv4.
+fn ensure_ipv6_guard(ctx: &EngineContext, dst: SocketAddr, hop: SocketAddr) -> Result<()> {
+    let protection = ctx.protection.load();
+    let dns = ctx.dns_cfg.load();
+    let guarded = protection.dns_ip_leak_protection
+        && dns.ipv6_policy == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
+    ensure!(
+        !(guarded && dst.ip().to_canonical().is_ipv6() && hop.ip().to_canonical().is_ipv4()),
+        "IPv6 目标不经 IPv4 代理（IPv6 防泄漏）"
+    );
+    Ok(())
+}
+
 pub(super) async fn run_tcp(
     req: UpstreamTarget,
     mut to_upstream: mpsc::Receiver<Vec<u8>>,
@@ -80,8 +94,21 @@ pub(super) async fn run_tcp(
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
     let (mut reader, mut writer) = tokio::io::split(upstream);
     let flow = &req.flow;
+    // TCP DNS gets the same per-question checks as Mixed.
+    let protection = req.ctx.protection.load_full();
+    let proxied = matches!(req.action, RuleAction::Proxy(_));
+    let mut dns = (req.dst.port() == 53).then(crate::loop_guard::DnsFrames::default);
     let up = async {
         while let Some(chunk) = to_upstream.recv().await {
+            let chunk = match dns.as_mut() {
+                Some(frames) => {
+                    match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
+                        Ok(ready) => ready,
+                        Err(_) => break,
+                    }
+                }
+                None => chunk,
+            };
             if writer.write_all(&chunk).await.is_err() {
                 break;
             }
@@ -129,6 +156,7 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             let entry = route.entry();
             let hop = resolve_proxy_hop(entry).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
+            ensure_ipv6_guard(&req.ctx, dst, hop)?;
             for later in route.onward() {
                 if let Ok(ip) = crate::chain::bare_host(&later.host).parse::<IpAddr>() {
                     ensure_no_upstream_loop(&req.ctx, dst, SocketAddr::new(ip, later.port))?;
@@ -281,6 +309,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             );
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
+            ensure_ipv6_guard(&req.ctx, dst, hop)?;
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
             let mut ctl = dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
             let sock = bind_udp(
@@ -342,6 +371,8 @@ pub(crate) async fn run_udp(
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
     let hdr = control.is_some().then(|| wire::header(dst));
+    let protection = req.ctx.protection.load_full();
+    let proxied = control.is_some();
     let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
@@ -357,6 +388,13 @@ pub(crate) async fn run_udp(
             _ = &mut deadline => break,
             maybe = rx.recv() => {
                 let Some(data) = maybe else { break; };
+                // Port 53 questions get the same checks as Mixed; a refused
+                // datagram is dropped, the session stays.
+                if dst.port() == 53
+                    && req.ctx.loop_guard.check_dns_query(&data, proxied, &protection).is_some()
+                {
+                    continue;
+                }
                 let sent = match &hdr {
                     Some(h) => sock.send(&[h.as_slice(), &data].concat()).await,
                     None => sock.send(&data).await,
@@ -397,5 +435,28 @@ pub(crate) async fn run_udp(
         req.flow.fail();
     } else {
         req.flow.close();
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+    use crate::tun::stack::tests_support::make_test_context;
+    use proxyfilter_core::{DnsAndLeakConfig, RuleAction};
+
+    #[test]
+    fn ipv6_destinations_never_ride_an_ipv4_proxy_while_the_guard_is_on() {
+        let ctx = make_test_context(RuleAction::Direct, DnsAndLeakConfig::default(), true);
+        let v6: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let v4: SocketAddr = "198.51.100.1:443".parse().unwrap();
+        let hop4: SocketAddr = "203.0.113.9:1080".parse().unwrap();
+        let hop6: SocketAddr = "[2001:db8::9]:1080".parse().unwrap();
+        assert!(ensure_ipv6_guard(&ctx, v6, hop4).is_err());
+        assert!(ensure_ipv6_guard(&ctx, v6, hop6).is_ok());
+        assert!(ensure_ipv6_guard(&ctx, v4, hop4).is_ok());
+        let mut off = (**ctx.protection.load()).clone();
+        off.dns_ip_leak_protection = false;
+        ctx.protection.store(Arc::new(off));
+        assert!(ensure_ipv6_guard(&ctx, v6, hop4).is_ok());
     }
 }

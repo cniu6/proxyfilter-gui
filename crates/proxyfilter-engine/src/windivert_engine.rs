@@ -345,9 +345,8 @@ mod win_worker {
     use arc_swap::ArcSwap;
     use parking_lot::RwLock;
     use proxyfilter_core::{
-        AutoBypassReason, ConnectionRecord, ConnectionState, EngineMode, FlowQuery, MatchOutcome,
-        NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, RuleSource, TransportProtocol,
-        UpstreamRoute,
+        ConnectionRecord, ConnectionState, EngineMode, FlowQuery, MatchOutcome, NicMissingPolicy,
+        ProxyNode, ProxyProtocol, RuleAction, RuleSource, TransportProtocol, UpstreamRoute,
     };
     use std::collections::HashMap;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
@@ -513,7 +512,7 @@ mod win_worker {
             };
             let dns = ctx.dns_cfg.load_full();
             let snapshot = ctx.rules.snapshot();
-            let outcome = if let Some(reason) = ctx.loop_guard.auto_bypass(
+            let mut outcome = if let Some(reason) = ctx.loop_guard.auto_bypass(
                 &dns,
                 &snapshot,
                 pid,
@@ -521,10 +520,7 @@ mod win_worker {
                 &proc_path,
                 meta.dst.port(),
             ) {
-                let rule_name = match reason {
-                    AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
-                    AutoBypassReason::DnsCacheLoop => "Dnscache Loop Guard",
-                };
+                let (rule_name, _) = reason.labels();
                 MatchOutcome {
                     rule_id: "auto-bypass".into(),
                     rule_name: rule_name.into(),
@@ -545,6 +541,18 @@ mod win_worker {
                 };
                 ctx.rules.evaluate(&query)
             };
+            // The same UDP and QUIC policy as TUN and the redirect relays.
+            if transport == TransportProtocol::Udp && outcome.rule_source != RuleSource::LoopGuard {
+                let proxied = matches!(outcome.action, RuleAction::Proxy(_));
+                if crate::tun::stack::udp_policy_rejects(
+                    &ctx.protection.load(),
+                    &dns,
+                    meta.dst.port(),
+                    proxied,
+                ) {
+                    outcome.action = RuleAction::Block;
+                }
+            }
 
             match outcome.action {
                 RuleAction::Block => {

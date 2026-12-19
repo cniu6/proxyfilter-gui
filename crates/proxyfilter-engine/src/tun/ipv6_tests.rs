@@ -336,3 +336,30 @@ fn route_installation_is_always_tied_to_explicit_opt_in() {
     };
     assert!(super::ipv6_routes_requested(&cfg_on));
 }
+
+#[test]
+fn captured_own_traffic_goes_direct_whatever_the_rules_say() {
+    let ctx = make_test_context(RuleAction::Block, DnsAndLeakConfig::default(), false);
+    let snapshot = ctx.rules.snapshot();
+    let dst: SocketAddr = "198.51.100.1:443".parse().unwrap();
+    let me = std::process::id();
+    let own = evaluate_flow(
+        &ctx.dns_cfg.load_full(),
+        &snapshot,
+        &ctx.loop_guard,
+        (me, "proxyfilter", ""),
+        dst,
+        TransportProtocol::Tcp,
+    );
+    assert_eq!(own.action, RuleAction::Direct);
+    assert_eq!(own.rule_source, proxyfilter_core::RuleSource::LoopGuard);
+    let other = evaluate_flow(
+        &ctx.dns_cfg.load_full(),
+        &snapshot,
+        &ctx.loop_guard,
+        (me + 1, "curl", ""),
+        dst,
+        TransportProtocol::Tcp,
+    );
+    assert_eq!(other.action, RuleAction::Block);
+}

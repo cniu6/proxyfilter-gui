@@ -41,7 +41,7 @@
   "callout_detail": "Windows 核心驅動在網路堆疊裡把每個程式新建的 TCP 連線交給 ProxyFilter，並附上發起它的行程，許多商業版依程式代理工具就是這麼做的。不建立虛擬網卡、不改系統代理，也不注入。需要微軟簽章的驅動 proxyfilter_redirect.sys。只管 TCP。",
   "nft_detail": "用 Linux 內建的 nftables 防火牆把其他程式發出的 TCP 和 UDP 連線交給 ProxyFilter，再依連線所屬的程式執行規則。規則只放在自己的 proxyfilter 表裡，停止時整張表刪除。不建立虛擬網卡、不改預設路由、不改系統代理，也不注入任何程式。",
   "ebpf_detail": "在控制群組（cgroup）上掛一個小型核心程式：程式發起連線時，目標位址被改成 ProxyFilter 的回送連接埠，同時記下是哪個行程發起的。ProxyFilter 結束時核心會自動卸下它，不會留下斷網的規則。不建立網卡、不改路由，也不注入。",
-  "pf_detail": "用 macOS 內建的 pf 防火牆把一般程式的 TCP 連線交給 ProxyFilter，再查出每條連線屬於哪個程式。規則只放在自己的錨點裡，不改系統的 pf 主設定檔，停止時清空錨點。只管 TCP，UDP 照常直連。",
+  "pf_detail": "用 macOS 內建的 pf 防火牆把一般程式的 TCP 連線交給 ProxyFilter，再查出每條連線屬於哪個程式。以 root 身分執行的程式不經過它（ProxyFilter 自己的連線靠這一點放行），所以無法對 root 程式按應用分流。規則只放在自己的錨點裡，不改系統的 pf 主設定檔，停止時清空錨點。只管 TCP，UDP 照常直連。",
   "ne_detail": "蘋果官方支援的依程式接管方式：系統延伸功能把每個程式的 TCP 和 UDP 連線交給 ProxyFilter，並告訴它是哪個程式發起的。不建立網卡、不改系統代理，也不注入。需要簽章好的應用程式包，第一次使用時要在系統設定裡允許一次。",
   "firewall_detail": "透過 Windows 內建的篩選平台（WFP）新增暫時規則，依應用、位址和連接埠攔截或放行流量，並堵住 QUIC 和 IPv6 洩漏。它不能把流量轉送到代理。ProxyFilter 結束或當機時，Windows 會自動刪除這些規則。",
   "nic_detail": "零連接埠指定網路卡出站：對依 IP/網段指定的規則直接寫入暫時系統路由（免驅、零中繼開銷）；若含依應用指定規則且驅動就緒，會自動協同 TUN（Windows 上也可用 WinDivert）零連接埠透明接管。停止或退出時自動清除暫時路由。",

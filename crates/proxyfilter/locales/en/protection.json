@@ -5,10 +5,11 @@
   "dns_loop": "Repeated DNS limit",
   "dns_type": "DNS type blocked",
   "dns_malformed": "Malformed DNS",
-  "diagnostics_title": "Mixed protection · blocked this session",
-  "diagnostics_summary": "Local HTTP CONNECT and SOCKS5 listener traffic only.",
+  "diagnostics_title": "Protection · blocked this session",
+  "diagnostics_summary": "Counts every engine that relays traffic: Mixed, TUN, nftables, eBPF, pf, Network Extension and WinDivert.",
   "detection_title": "Connection and DNS loop detection",
   "detection_summary": "Self-listener and selected-upstream loops remain blocked even when frequency limits are disabled.",
+  "engine_scope": "DNS checks, the IPv6 leak guard and the UDP/QUIC policy apply to every engine that relays traffic. Repeated TCP connections are counted only when they go to this machine; transparent capture never hands those to the app, so in practice only Mixed sees them. The WFP firewall only enforces block rules and relays nothing, so these settings do not apply to it.",
   "repeat_tcp": "Limit repeated TCP connections",
   "repeat_tcp_detail": "Counts only connections back to this machine (loopback or its own addresses), by host and port. Websites and other remote hosts are never limited.",
   "repeat_dns": "Limit repeated DNS queries",
@@ -55,5 +56,5 @@
   "dnscache_loop": "Prevent Windows Dnscache DNS loops",
   "dnscache_loop_detail": "Bypass svchost.exe port-53 lookups directly so built-in proxy DNS cannot loop back.",
   "saved": "Advanced settings saved",
-  "updated": "Mixed policy updated"
+  "updated": "Protection policy updated"
 }

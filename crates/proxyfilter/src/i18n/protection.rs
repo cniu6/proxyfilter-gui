@@ -1,4 +1,4 @@
-//! Mixed protection and reserved platform settings.
+//! Protection settings shared by every relaying engine.
 crate::i18n::catalog! {
     namespace = "protection";
     self_loop;
@@ -11,6 +11,7 @@ crate::i18n::catalog! {
     diagnostics_summary;
     detection_title;
     detection_summary;
+    engine_scope;
     repeat_tcp;
     repeat_tcp_detail;
     repeat_dns;

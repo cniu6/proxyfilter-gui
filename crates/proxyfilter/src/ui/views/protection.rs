@@ -85,6 +85,7 @@ fn detection(
             None,
             cx,
         ))
+        .child(hint(tr::engine_scope(), cx))
         .child(sep())
         .child(toggle(
             "sw-inf-conn-loop",

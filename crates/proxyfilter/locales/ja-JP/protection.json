@@ -5,10 +5,11 @@
   "dns_loop": "重複 DNS 制限",
   "dns_type": "DNS タイプ制限",
   "dns_malformed": "不正な DNS 形式",
-  "diagnostics_title": "Mixed 保護 · 今回のセッションのブロック数",
-  "diagnostics_summary": "ローカルリスナーの HTTP CONNECT および SOCKS5 トラフィックのみが対象です。",
+  "diagnostics_title": "保護 · 今回のセッションのブロック数",
+  "diagnostics_summary": "トラフィックを中継するすべてのエンジン（Mixed、TUN、nftables、eBPF、pf、Network Extension、WinDivert）を数えます。",
   "detection_title": "接続および DNS ループ検出",
   "detection_summary": "頻度制限を無効にしても、自身のリスナーや選択したアップストリームへのループは引き続きブロックされます。",
+  "engine_scope": "DNS チェック、IPv6 漏えい防止、UDP/QUIC ポリシーはトラフィックを中継するすべてのエンジンに適用されます。重複 TCP 接続はこのマシン宛ての接続だけを数えます。透過キャプチャはそうした接続をアプリに渡さないため、実際に効くのは Mixed だけです。WFP ファイアウォールはブロックルールだけを実行し中継しないため、これらの設定は適用されません。",
   "repeat_tcp": "重複する TCP 接続を制限",
   "repeat_tcp_detail": "このマシン宛ての接続（ループバックまたは自身のアドレス）だけを、ホストとポートごとに数えます。外部サイトへの接続は制限しません。",
   "repeat_dns": "重複する DNS クエリを制限",
@@ -55,5 +56,5 @@
   "dnscache_loop": "Windows Dnscache ループを防止",
   "dnscache_loop_detail": "svchost.exe からのポート 53 クエリを直接バイパスし、内蔵 DNS の無限ループを防ぎます。",
   "saved": "詳細設定を保存しました",
-  "updated": "Mixed ポリシーを更新しました"
+  "updated": "保護ポリシーを更新しました"
 }

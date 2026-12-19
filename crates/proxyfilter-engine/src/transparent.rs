@@ -198,9 +198,14 @@ impl Relay {
             .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         let (client_in, client_out) = tokio::io::split(client);
         let (up_in, up_out) = tokio::io::split(upstream);
+        let protection = ctx.protection.load_full();
+        let dns = (req.dst.port() == 53).then(|| {
+            let proxied = matches!(req.action, RuleAction::Proxy(_));
+            (&*ctx.loop_guard, &*protection, proxied)
+        });
         let result = tokio::try_join!(
-            pump(client_in, up_out, &req.flow, true),
-            pump(up_in, client_out, &req.flow, false),
+            pump(client_in, up_out, &req.flow, true, dns),
+            pump(up_in, client_out, &req.flow, false, None),
         );
         match result {
             Ok(_) => req.flow.close(),
@@ -216,24 +221,45 @@ pub(crate) fn reset(stream: &TcpStream) {
     let _ = stream.set_linger(Some(std::time::Duration::ZERO));
 }
 
-/// Copy one direction, accounting each written chunk, then half-close.
+/// Port-53 checks for an upload direction: the guard, the protection
+/// settings and whether the flow is proxied.
+pub(crate) type DnsCheck<'a> = Option<(
+    &'a crate::LoopGuard,
+    &'a proxyfilter_core::AdvancedProtectionConfig,
+    bool,
+)>;
+
+/// Copy one direction, accounting each written chunk, then half-close. With
+/// `dns`, only whole, allowed TCP DNS messages are forwarded.
 pub(crate) async fn pump(
     mut input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
     flow: &FlowGuard,
     upload: bool,
+    dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
     let mut buf = vec![0u8; 16 * 1024];
+    let mut frames = crate::loop_guard::DnsFrames::default();
     loop {
         let n = input.read(&mut buf).await?;
         if n == 0 {
             break;
         }
-        output.write_all(&buf[..n]).await?;
+        let ready;
+        let out = match dns {
+            Some((guard, protection, proxied)) => {
+                ready = frames
+                    .push(&buf[..n], guard, protection, proxied)
+                    .map_err(std::io::Error::other)?;
+                &ready[..]
+            }
+            None => &buf[..n],
+        };
+        output.write_all(out).await?;
         if upload {
-            flow.add_bytes(n as u64, 0);
+            flow.add_bytes(out.len() as u64, 0);
         } else {
-            flow.add_bytes(0, n as u64);
+            flow.add_bytes(0, out.len() as u64);
         }
     }
     output.shutdown().await

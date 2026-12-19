@@ -5,10 +5,11 @@
   "dns_loop": "DNS 重复超限",
   "dns_type": "DNS 类型受限",
   "dns_malformed": "DNS 格式错误",
-  "diagnostics_title": "Mixed 防护 · 本次运行拦截次数",
-  "diagnostics_summary": "仅处理接入本机监听的 HTTP CONNECT 和 SOCKS5 流量。",
+  "diagnostics_title": "防护 · 本次运行拦截次数",
+  "diagnostics_summary": "统计所有转发流量的引擎：Mixed、TUN、nftables、eBPF、pf、Network Extension 和 WinDivert。",
   "detection_title": "连接与 DNS 循环检测",
   "detection_summary": "即使关闭频次检测，仍会阻止连接回到自身监听端口或所选上游。",
+  "engine_scope": "DNS 检查、IPv6 防泄漏和 UDP/QUIC 策略对所有转发流量的引擎生效。重复 TCP 连接只统计指向本机的连接，透明接管不会把这类连接交给本程序，所以实际只在 Mixed 中起作用。WFP 防火墙只执行阻断规则、不转发流量，这些设置对它不适用。",
   "repeat_tcp": "限制重复 TCP 连接",
   "repeat_tcp_detail": "只统计指向本机的连接（回环地址或本机网卡地址），按主机和端口计数；访问外部网站不受限制。",
   "repeat_dns": "限制重复 DNS 查询",
@@ -55,5 +56,5 @@
   "dnscache_loop": "防止系统 DNS 客户端回环查询",
   "dnscache_loop_detail": "自动直连放行 svchost.exe 访问 53 端口的查询，避免与代理内置 DNS 形成死循环。",
   "saved": "已保存高级设置",
-  "updated": "已更新 Mixed 策略"
+  "updated": "已更新防护策略"
 }

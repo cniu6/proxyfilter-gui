@@ -67,6 +67,20 @@ impl Default for DnsAndLeakConfig {
 pub enum AutoBypassReason {
     ProxyCore,
     DnsCacheLoop,
+    /// ProxyFilterGUI's own connections (probes, update checks) caught by an
+    /// engine that cannot skip its own process at the hook.
+    OwnProcess,
+}
+
+impl AutoBypassReason {
+    /// Rule name and log tag shown for an automatic direct route.
+    pub fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ProxyCore => ("ProxyCore Auto-Bypass", "proxy-core"),
+            Self::DnsCacheLoop => ("Dnscache Loop Guard", "dnscache-port53"),
+            Self::OwnProcess => ("Own Traffic Auto-Bypass", "own-process"),
+        }
+    }
 }
 
 /// Proxy cores recognised on every platform, in addition to the saved

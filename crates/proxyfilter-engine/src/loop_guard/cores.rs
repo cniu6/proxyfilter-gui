@@ -195,6 +195,7 @@ mod tests {
             Some(AutoBypassReason::ProxyCore)
         );
         assert_eq!(guard.auto_bypass(&dns, &snap, 4243, "curl", "", 443), None);
+
         assert_eq!(guard.auto_bypass(&dns, &snap, 0, "", "", 443), None);
         let off = DnsAndLeakConfig {
             auto_exempt_proxy_cores: false,

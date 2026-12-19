@@ -10,10 +10,10 @@ use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    is_multicast_or_link_local, AdvancedProtectionConfig, AutoBypassReason, CompiledRuleSnapshot,
-    ConnectionRecord, ConnectionState, DnsAndLeakConfig, EngineMode, FlowQuery, MatchOutcome,
-    MemLogCategory, MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
-    TransportProtocol, UdpPolicy,
+    is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
+    ConnectionState, DnsAndLeakConfig, EngineMode, FlowQuery, MatchOutcome, MemLogCategory,
+    MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
+    UdpPolicy,
 };
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -1014,13 +1014,16 @@ pub(crate) fn evaluate_flow(
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
+    // Captured connections of our own process (probes, update checks) reach
+    // the policy only through engines that cannot skip a process at the hook
+    // (TUN, nftables, pf); they always go direct. Mixed requests are explicit
+    // and follow the rules.
+    let own = (proc_pid != 0 && proc_pid == std::process::id())
+        .then_some(proxyfilter_core::AutoBypassReason::OwnProcess);
     if let Some(reason) =
-        guard.auto_bypass(dns, snapshot, proc_pid, proc_name, proc_path, dst.port())
+        own.or_else(|| guard.auto_bypass(dns, snapshot, proc_pid, proc_name, proc_path, dst.port()))
     {
-        let rule_name = match reason {
-            AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
-            AutoBypassReason::DnsCacheLoop => "Dnscache Loop Guard",
-        };
+        let (rule_name, _) = reason.labels();
         return MatchOutcome {
             rule_id: "auto-bypass".into(),
             rule_name: rule_name.into(),
