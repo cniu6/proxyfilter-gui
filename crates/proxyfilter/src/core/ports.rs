@@ -49,6 +49,10 @@ impl Ports {
         }
     }
 
+    pub(super) fn has_running(&self) -> bool {
+        self.0.load().values().any(Entry::running)
+    }
+
     pub(super) fn degraded(&self) -> bool {
         self.0
             .load()
@@ -160,6 +164,14 @@ impl Lifecycle {
                         && existing.config.listen_nic_id == config.listen_nic_id,
                     Issue::PortStopFirst
                 );
+                if existing.config != *config {
+                    context
+                        .port
+                        .as_ref()
+                        .context(notices::RESERVE)?
+                        .validate_interface()
+                        .map_err(|e| notices::classify(e, notices::RESERVE))?;
+                }
                 Arc::clone(&existing.worker.as_ref().context(notices::RESERVE)?.engine)
             } else {
                 let engine = self

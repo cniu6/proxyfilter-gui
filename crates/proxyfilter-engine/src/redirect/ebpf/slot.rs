@@ -1,5 +1,5 @@
 //! The slot map: which original destination and process sit behind each
-//! 127.a.b.c loopback address the hooks hand out.
+//! 127.a.b.c loopback address (or IPv6 slot address) the hooks hand out.
 
 use super::sys;
 use crate::transparent::Intercepted;
@@ -34,14 +34,20 @@ impl Slot {
     }
 }
 
-/// The slot behind a 127.a.b.c address, or `None` for any other address.
+/// The slot behind a 127.a.b.c address (also IPv4-mapped) or an IPv6 slot
+/// address (`fd70:6672:6f78::7fab:cdef`), or `None` for any other address.
 pub(crate) fn slot_of(ip: IpAddr) -> Option<u32> {
     match ip {
         IpAddr::V4(v4) if v4.octets()[0] == 127 => {
             let [_, a, b, c] = v4.octets();
             Some(u32::from(a) << 16 | u32::from(b) << 8 | u32::from(c))
         }
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().and_then(|v4| slot_of(v4.into())),
+        IpAddr::V6(v6) => match v6.octets() {
+            [prefix @ .., 0x7f, a, b, c] if prefix == super::progs::SLOT6_PREFIX => {
+                Some(u32::from(a) << 16 | u32::from(b) << 8 | u32::from(c))
+            }
+            _ => v6.to_ipv4_mapped().and_then(|v4| slot_of(v4.into())),
+        },
         _ => None,
     }
 }

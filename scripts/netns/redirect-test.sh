@@ -27,6 +27,9 @@ ip -n "$srv" addr add 203.0.113.5/24 dev veth-s
 v6=0
 if ip -n "$app" -6 addr add fd99::1/64 dev veth-a nodad 2>/dev/null \
    && ip -n "$srv" -6 addr add fd99::5/64 dev veth-s nodad 2>/dev/null; then
+  for h in 6 7 8 9 10; do
+    ip -n "$srv" -6 addr add "fd99::$h/64" dev veth-s nodad 2>/dev/null || true
+  done
   v6=1
 fi
 ip -n "$app" link set veth-a up

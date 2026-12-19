@@ -17,7 +17,7 @@ mod progs;
 mod slot;
 mod sys;
 
-use super::Active;
+use super::{cmd, Active};
 use crate::os_compat::cgroup2_root;
 use crate::transparent::linux_sock;
 use crate::transparent::runner::{self, Runner};
@@ -33,7 +33,7 @@ use slot::{identify, identify_v6, VALUE_SIZE};
 #[cfg(test)]
 use slot::{slot_of, v6_cookie_key, Slot};
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Arc;
 use tokio::io::Interest;
@@ -57,10 +57,74 @@ const RECVMSG6: u32 = 20;
 const GETPEERNAME4: u32 = 29;
 const GETPEERNAME6: u32 = 30;
 
+/// Local route that makes every IPv6 slot address (`fd70:6672:6f78::7fab:cdef`)
+/// belong to `lo`. Setting `src ::1` prevents RFC 6724 from picking a non-loopback
+/// ULA/global source address that would mismatch `SO_BINDTODEVICE("lo")`.
+const SLOT6_ROUTE: &str = "fd70:6672:6f78::7f00:0/104";
+
+struct SlotRoute;
+
+impl SlotRoute {
+    fn install() -> Result<Self> {
+        cmd::run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "replace",
+                "local",
+                SLOT6_ROUTE,
+                "dev",
+                "lo",
+                "src",
+                "::1",
+                "table",
+                "local",
+            ],
+        )?;
+        Ok(Self)
+    }
+}
+
+impl Drop for SlotRoute {
+    fn drop(&mut self) {
+        let _ = cmd::run(
+            "ip",
+            &[
+                "-6",
+                "route",
+                "del",
+                "local",
+                SLOT6_ROUTE,
+                "dev",
+                "lo",
+                "table",
+                "local",
+            ],
+        );
+    }
+}
+
+fn ipv6_slots(
+    tcp_port: u16,
+    udp_port: u16,
+) -> Option<(std::net::TcpListener, UdpSocket, SlotRoute)> {
+    if !std::path::Path::new("/proc/sys/net/ipv6").exists() {
+        return None;
+    }
+    let tcp = linux_sock::device_tcp_listener_v6(tcp_port, "lo").ok()?;
+    let udp = linux_sock::pktinfo_listener_v6(udp_port, "lo").ok()?;
+    tcp.set_nonblocking(true).ok()?;
+    let route = SlotRoute::install().ok()?;
+    Some((tcp, udp, route))
+}
+
 struct Running {
     runner: Runner,
     /// Dropping these detaches the hooks; they go before the listeners close.
     links: Vec<OwnedFd>,
+    /// Removed last, after hooks detach and listeners stop.
+    route: Option<SlotRoute>,
 }
 
 fn is_ipv6_unavailable(err: &io::Error) -> bool {
@@ -105,33 +169,45 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     let tcp = linux_sock::device_tcp_listener(0, "lo").context("无法在 lo 上监听（需要 root）")?;
     let udp = linux_sock::pktinfo_listener(0, "lo").context("无法在 lo 上创建 UDP 套接字")?;
     tcp.set_nonblocking(true)?;
-    let tcp6 = match linux_sock::v6_only_tcp_listener(0) {
-        Ok(s) => {
-            s.set_nonblocking(true)?;
-            Some(s)
-        }
-        Err(err) if is_ipv6_unavailable(&err) => None,
-        Err(err) => return Err(err).context("无法在 [::1] 上创建 IPv6 TCP 监听套接字"),
+    let (tcp_port, udp_port) = (tcp.local_addr()?.port(), udp.local_addr()?.port());
+    // Prefer the `/104` local IPv6 slot route (`src ::1`): unlimited concurrent
+    // IPv6 destinations per unconnected UDP socket and no `udp_diag` lookups.
+    // Fall back to the zero-route 4-stripe `[::1]` cookie path if unavailable.
+    let (slot6_v6, route) = match ipv6_slots(tcp_port, udp_port) {
+        Some((t6, u6, r)) => (Some((t6, u6)), Some(r)),
+        None => (None, None),
     };
+    let v6_slots = slot6_v6.is_some();
+    let mut tcp6 = None;
     let mut udp6 = Vec::new();
     let mut udp6_ports = [0u16; progs::UDP6_PORTS];
-    if tcp6.is_some() {
-        let mut bound = Vec::with_capacity(progs::UDP6_PORTS);
-        for _ in 0..progs::UDP6_PORTS {
-            match linux_sock::v6_only_udp_listener(0) {
-                Ok(s) => bound.push(s),
-                Err(err) if is_ipv6_unavailable(&err) && bound.is_empty() => break,
-                Err(err) => return Err(err).context("无法在 [::1] 上创建 IPv6 UDP 监听套接字"),
+    if !v6_slots {
+        tcp6 = match linux_sock::v6_only_tcp_listener(0) {
+            Ok(s) => {
+                s.set_nonblocking(true)?;
+                Some(s)
             }
-        }
-        if bound.len() == progs::UDP6_PORTS {
-            if !linux_sock::udp6_diag_available() {
-                anyhow::bail!("原生 IPv6 UDP 重定向需要内核 NETLINK_SOCK_DIAG（udp_diag）");
+            Err(err) if is_ipv6_unavailable(&err) => None,
+            Err(err) => return Err(err).context("无法在 [::1] 上创建 IPv6 TCP 监听套接字"),
+        };
+        if tcp6.is_some() {
+            let mut bound = Vec::with_capacity(progs::UDP6_PORTS);
+            for _ in 0..progs::UDP6_PORTS {
+                match linux_sock::v6_only_udp_listener(0) {
+                    Ok(s) => bound.push(s),
+                    Err(err) if is_ipv6_unavailable(&err) && bound.is_empty() => break,
+                    Err(err) => return Err(err).context("无法在 [::1] 上创建 IPv6 UDP 监听套接字"),
+                }
             }
-            for (idx, sock) in bound.iter().enumerate() {
-                udp6_ports[idx] = sock.local_addr()?.port();
+            if bound.len() == progs::UDP6_PORTS {
+                if !linux_sock::udp6_diag_available() {
+                    anyhow::bail!("原生 IPv6 UDP 重定向需要内核 NETLINK_SOCK_DIAG（udp_diag）");
+                }
+                for (idx, sock) in bound.iter().enumerate() {
+                    udp6_ports[idx] = sock.local_addr()?.port();
+                }
+                udp6 = bound;
             }
-            udp6 = bound;
         }
     }
     let tcp6_port = tcp6
@@ -143,22 +219,27 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         sys::create_map(VALUE_SIZE as u32, SLOTS)
             .context("无法创建 eBPF map（需要 root 或 CAP_BPF）")?,
     );
-    let map6 = Arc::new(
-        sys::create_map_sized(8, VALUE_SIZE as u32, SLOTS)
-            .context("无法创建 IPv6 eBPF map（需要 root 或 CAP_BPF）")?,
-    );
+    let map6 = if v6_slots {
+        None
+    } else {
+        Some(Arc::new(
+            sys::create_map_sized(8, VALUE_SIZE as u32, SLOTS)
+                .context("无法创建 IPv6 eBPF map（需要 root 或 CAP_BPF）")?,
+        ))
+    };
     let (pidns_dev, pidns_ino) = sys::pidns_id().unwrap_or((0, 0));
     let mut params = progs::Params {
         map_fd: map.as_raw_fd(),
-        map6_fd: map6.as_raw_fd(),
+        map6_fd: map6.as_ref().map_or(-1, |m| m.as_raw_fd()),
         pidns_dev,
         pidns_ino,
         own_tgid: std::process::id(),
         netns,
-        tcp_port: tcp.local_addr()?.port(),
-        udp_port: udp.local_addr()?.port(),
+        tcp_port,
+        udp_port,
         tcp6_port,
         udp6_ports,
+        v6_slots,
     };
     // Load everything before attaching anything, so a refusal changes nothing.
     // Linux < 6.10 rejects helper #120 (`bpf_get_ns_current_pid_tgid`) on
@@ -174,10 +255,11 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     };
 
     let serve_map = Arc::clone(&map);
-    let serve_map6 = Arc::clone(&map6);
+    let serve_map6 = map6.clone();
     let runner = Runner::spawn("ebpf-redirect", ctx, move |ctx, stop, ready| async move {
         let result = serve(
             tcp,
+            slot6_v6,
             tcp6,
             udp,
             udp6,
@@ -201,6 +283,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
             Err(err) => {
                 drop(links);
                 let _ = runner.stop();
+                drop(route);
                 return Err(anyhow::Error::new(err).context(format!(
                     "无法把 eBPF 钩子挂到 {}（挂载点 {attach}）",
                     root.display()
@@ -208,17 +291,22 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
             }
         }
     }
-    Ok(Box::new(Running { runner, links }))
+    Ok(Box::new(Running {
+        runner,
+        links,
+        route,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn serve(
     tcp: std::net::TcpListener,
+    slot6_v6: Option<(std::net::TcpListener, UdpSocket)>,
     tcp6: Option<std::net::TcpListener>,
     udp: UdpSocket,
     udp6: Vec<UdpSocket>,
     map: Arc<OwnedFd>,
-    map6: Arc<OwnedFd>,
+    map6: Option<Arc<OwnedFd>>,
     ctx: Arc<ArcSwap<EngineContext>>,
     stop: watch::Receiver<bool>,
 ) -> Result<()> {
@@ -238,9 +326,34 @@ fn serve(
             )
         },
     ));
-    if let Some(tcp6) = tcp6 {
+    if let Some((slot_tcp6, slot_udp6)) = slot6_v6 {
+        let slot_tcp6 = tokio::net::TcpListener::from_std(slot_tcp6)?;
+        let slot_tcp_map = Arc::clone(&map);
+        tokio::spawn(tcp_accept_loop(
+            slot_tcp6,
+            Arc::clone(&ctx),
+            RELAY,
+            stop.clone(),
+            move |sock, peer| {
+                identify(
+                    &slot_tcp_map,
+                    peer,
+                    sock.local_addr().ok()?,
+                    libc::IPPROTO_TCP as u32,
+                )
+            },
+        ));
+        let slot_udp6 = Arc::new(tokio::net::UdpSocket::from_std(slot_udp6)?);
+        tokio::spawn(udp_loop(
+            slot_udp6,
+            Arc::clone(&map),
+            Arc::clone(&ctx),
+            stop.clone(),
+        ));
+    }
+    if let (Some(tcp6), Some(map6_ref)) = (tcp6, map6.as_ref()) {
         let tcp6 = tokio::net::TcpListener::from_std(tcp6)?;
-        let tcp6_map = Arc::clone(&map6);
+        let tcp6_map = Arc::clone(map6_ref);
         tokio::spawn(tcp_accept_loop_blocking(
             tcp6,
             Arc::clone(&ctx),
@@ -258,14 +371,16 @@ fn serve(
     }
     let udp = Arc::new(tokio::net::UdpSocket::from_std(udp)?);
     tokio::spawn(udp_loop(udp, map, Arc::clone(&ctx), stop.clone()));
-    for sock6 in udp6 {
-        let sock6 = Arc::new(tokio::net::UdpSocket::from_std(sock6)?);
-        tokio::spawn(udp6_loop(
-            sock6,
-            Arc::clone(&map6),
-            Arc::clone(&ctx),
-            stop.clone(),
-        ));
+    if let Some(map6_ref) = map6 {
+        for sock6 in udp6 {
+            let sock6 = Arc::new(tokio::net::UdpSocket::from_std(sock6)?);
+            tokio::spawn(udp6_loop(
+                sock6,
+                Arc::clone(&map6_ref),
+                Arc::clone(&ctx),
+                stop.clone(),
+            ));
+        }
     }
     Ok(())
 }
@@ -305,13 +420,13 @@ struct FromSlot(Arc<tokio::net::UdpSocket>);
 
 struct SlotSink {
     sock: Arc<tokio::net::UdpSocket>,
-    from: Ipv4Addr,
+    from: IpAddr,
     to: SocketAddr,
 }
 
 impl ReturnPath for FromSlot {
     fn open(&self, flow: &Intercepted) -> io::Result<Box<dyn ReturnSink>> {
-        let Some(SocketAddr::V4(local)) = flow.local else {
+        let Some(local) = flow.local else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "no slot address",
@@ -319,7 +434,7 @@ impl ReturnPath for FromSlot {
         };
         Ok(Box::new(SlotSink {
             sock: Arc::clone(&self.0),
-            from: *local.ip(),
+            from: local.ip(),
             to: flow.src,
         }))
     }
@@ -407,9 +522,15 @@ impl Active for Running {
     }
 
     fn stop(self: Box<Self>) -> Result<()> {
-        let Running { runner, links } = *self;
+        let Running {
+            runner,
+            links,
+            route,
+        } = *self;
         drop(links);
-        runner.stop()
+        let stopped = runner.stop();
+        drop(route);
+        stopped
     }
 }
 
@@ -424,6 +545,16 @@ mod tests {
         assert_eq!(slot_of("::ffff:127.0.0.9".parse().unwrap()), Some(9));
         assert_eq!(slot_of("10.1.2.3".parse().unwrap()), None);
         assert_eq!(slot_of("::1".parse().unwrap()), None);
+        assert_eq!(
+            slot_of("fd70:6672:6f78::7f01:203".parse().unwrap()),
+            Some(0x010203)
+        );
+        assert_eq!(slot_of("fd70:6672:6f78::7e01:203".parse().unwrap()), None);
+        assert_eq!(slot_of("fd70:6672:6f79::7f01:203".parse().unwrap()), None);
+        let net: ipnet::Ipv6Net = SLOT6_ROUTE.parse().unwrap();
+        assert_eq!(net.prefix_len(), 104);
+        assert_eq!(net.network().octets()[..12], progs::SLOT6_PREFIX);
+        assert_eq!(net.network().octets()[12], 0x7f);
         assert_eq!(
             v6_cookie_key(0x1122_3344_5566_7788, 0x9abc),
             0x1122_3344_5566_7788 ^ (0xbc9a_u64 << 48)
@@ -461,29 +592,32 @@ mod tests {
         let map6 = sys::create_map_sized(8, VALUE_SIZE as u32, 16).unwrap();
         let (pidns_dev, pidns_ino) = sys::pidns_id().unwrap();
         for (pidns_dev, pidns_ino) in [(pidns_dev, pidns_ino), (0, 0)] {
-            let p = progs::Params {
-                map_fd: map.as_raw_fd(),
-                map6_fd: map6.as_raw_fd(),
-                pidns_dev,
-                pidns_ino,
-                own_tgid: std::process::id(),
-                netns: 1,
-                tcp_port: 40_000,
-                udp_port: 40_001,
-                tcp6_port: 40_002,
-                udp6_ports: [40_003, 40_004, 40_005, 40_006],
-            };
-            for (insns, attach) in [
-                (progs::rewrite(&p, false, false), CONNECT4),
-                (progs::rewrite(&p, true, false), CONNECT6),
-                (progs::rewrite(&p, false, true), SENDMSG4),
-                (progs::rewrite(&p, true, true), SENDMSG6),
-                (progs::restore(&p, false), RECVMSG4),
-                (progs::restore(&p, true), RECVMSG6),
-                (progs::restore(&p, false), GETPEERNAME4),
-                (progs::restore(&p, true), GETPEERNAME6),
-            ] {
-                sys::load(&insns, attach).unwrap();
+            for v6_slots in [false, true] {
+                let p = progs::Params {
+                    map_fd: map.as_raw_fd(),
+                    map6_fd: if v6_slots { -1 } else { map6.as_raw_fd() },
+                    pidns_dev,
+                    pidns_ino,
+                    own_tgid: std::process::id(),
+                    netns: 1,
+                    tcp_port: 40_000,
+                    udp_port: 40_001,
+                    tcp6_port: 40_002,
+                    udp6_ports: [40_003, 40_004, 40_005, 40_006],
+                    v6_slots,
+                };
+                for (insns, attach) in [
+                    (progs::rewrite(&p, false, false), CONNECT4),
+                    (progs::rewrite(&p, true, false), CONNECT6),
+                    (progs::rewrite(&p, false, true), SENDMSG4),
+                    (progs::rewrite(&p, true, true), SENDMSG6),
+                    (progs::restore(&p, false), RECVMSG4),
+                    (progs::restore(&p, true), RECVMSG6),
+                    (progs::restore(&p, false), GETPEERNAME4),
+                    (progs::restore(&p, true), GETPEERNAME6),
+                ] {
+                    sys::load(&insns, attach).unwrap();
+                }
             }
         }
     }

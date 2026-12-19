@@ -196,7 +196,38 @@ fn ebpf_installed() -> bool {
         .args(["sockname", "203.0.113.5", "7"])
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim() == "127.0.0.1"
+    let hooked = String::from_utf8_lossy(&out.stdout).trim() == "127.0.0.1";
+    if ipv6() {
+        let route = Command::new("ip")
+            .args([
+                "-6",
+                "route",
+                "show",
+                "table",
+                "local",
+                "fd70:6672:6f78::7f00:0/104",
+            ])
+            .output()
+            .is_ok_and(|o| !o.stdout.is_empty());
+        assert_eq!(
+            hooked, route,
+            "hooks and IPv6 slot route must come and go together"
+        );
+    }
+    hooked
+}
+
+fn probe_udp_multi(interpreter: &std::path::Path, port: u16, hosts: &[&str]) -> bool {
+    Command::new(interpreter)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/redirect_probe.py"
+        ))
+        .args(["udp_multi", &port.to_string()])
+        .args(hosts)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[test]
@@ -205,5 +236,26 @@ fn ebpf_redirect_end_to_end() {
     if enabled() {
         exercise(EngineMode::EbpfRedirect, ebpf_installed);
         exercise(EngineMode::EbpfRedirect, ebpf_installed);
+        if ipv6() {
+            let allowed = allowed_interpreter();
+            let ctx = context(RuleAction::Direct);
+            let engine = EngineRegistry::with_defaults()
+                .try_create(EngineMode::EbpfRedirect)
+                .expect("engine registered");
+            engine.start(ctx).expect("engine start");
+            let ok = probe_udp_multi(
+                &allowed,
+                7,
+                &[
+                    "fd99::5", "fd99::6", "fd99::7", "fd99::8", "fd99::9", "fd99::10",
+                ],
+            );
+            engine.stop().unwrap();
+            assert!(!ebpf_installed(), "redirect left behind");
+            assert!(
+                ok,
+                "one unconnected UDPv6 socket must reach >4 distinct IPv6 destinations"
+            );
+        }
     }
 }

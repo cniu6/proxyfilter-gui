@@ -7,11 +7,19 @@ impl UnifiedCore {
         if self.lifecycle.ports.degraded() {
             return false;
         }
-        let cfg = self.config.read();
-        let ports_only = cfg.active_engine != proxyfilter_core::EngineMode::MixedInbound
-            && !cfg.auto_start_listener
-            && cfg.proxy_ports.iter().any(|p| p.enabled);
-        ports_only || self.engine_status() == proxyfilter_engine::EngineStatus::Running
+        let Some(guard) = self.lifecycle.session.try_lock() else {
+            // A lifecycle transition is running; re-evaluate on the next tick.
+            return true;
+        };
+        let want_running = guard.as_ref().is_some_and(|s| s.want_running);
+        drop(guard);
+        let status = self.engine_status();
+        if want_running {
+            status == proxyfilter_engine::EngineStatus::Running
+        } else {
+            status != proxyfilter_engine::EngineStatus::Degraded
+                && self.lifecycle.ports.has_running()
+        }
     }
 
     /// Wait on the same runtime as the sampler. Do not hold application locks while waiting.

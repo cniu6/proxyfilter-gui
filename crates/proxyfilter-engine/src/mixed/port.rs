@@ -59,7 +59,8 @@ impl PortBinding {
             }
     }
 
-    pub(super) fn validate_interface(&self) -> Result<()> {
+    /// Verify that an explicit `listen_nic_id` is still up and owns the bound IP.
+    pub fn validate_interface(&self) -> Result<()> {
         let Some(id) = &self.config.listen_nic_id else {
             return Ok(());
         };

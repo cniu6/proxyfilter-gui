@@ -1,13 +1,32 @@
 """One app-side probe for tests/redirect_netns.rs: echo over TCP or UDP.
 
 usage: <interpreter> redirect_probe.py tcp|udp|sockname HOST PORT
+       <interpreter> redirect_probe.py udp_multi PORT HOST1 [HOST2 ...]
 Exit 0 on a correct echo, 3 on a wrong reply, 1 on any error. `sockname`
 prints the local address a connected UDP socket was given.
 """
 import socket
 import sys
 
-kind, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+kind = sys.argv[1]
+if kind == "udp_multi":
+    port = int(sys.argv[2])
+    hosts = sys.argv[3:]
+    try:
+        s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        s.settimeout(2)
+        for i, h in enumerate(hosts):
+            payload = f"m{i}".encode()
+            s.sendto(payload, (h, port))
+            data, peer = s.recvfrom(64)
+            if data != payload or peer[0] != h or peer[1] != port:
+                sys.exit(3)
+        sys.exit(0)
+    except OSError:
+        sys.exit(1)
+
+host, port = sys.argv[2], int(sys.argv[3])
 family = socket.AF_INET6 if ":" in host else socket.AF_INET
 try:
     if kind == "tcp":

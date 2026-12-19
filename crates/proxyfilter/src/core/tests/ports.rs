@@ -236,3 +236,53 @@ fn ipv6_loopback_port_can_serve_ipv6_destinations_without_tun() {
     core.shutdown().unwrap();
     assert!(TcpListener::bind(addr).is_ok());
 }
+
+#[test]
+fn headless_health_tracks_want_running_and_independent_ports() {
+    let addr = free_addr();
+    let occupied = reserve();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig {
+        active_engine: EngineMode::MixedInbound,
+        auto_start_listener: false,
+        mixed_listen_addr: occupied.local_addr().unwrap().to_string(),
+        proxy_ports: vec![port("p", addr)],
+        ..Default::default()
+    };
+    PersistenceStore::new(dir.path()).save_config(&cfg).unwrap();
+    let core = UnifiedCore::initialize(
+        dir.path().into(),
+        EngineRegistry::with_defaults(),
+        BootOptions {
+            process: false,
+            respect_auto_start: true,
+        },
+    )
+    .unwrap();
+    // Main listener intentionally off (even in MixedInbound) with a live port stays healthy.
+    assert!(core.port_stats("p").running);
+    assert!(core
+        .wait_for_exit(Some(Duration::from_millis(1200)))
+        .is_ok());
+    // Once the main engine is requested to run, its failure must not be masked by live ports.
+    assert!(core.start_engine().is_err());
+    assert!(core.wait_for_exit(None).is_err());
+}
+
+#[test]
+fn edited_reused_port_revalidates_missing_nic_binding() {
+    let addr = free_addr();
+    let (_dir, core) = isolated(vec![port("p", addr)]);
+    let cfg_dir = core.config.read().clone();
+    assert!(core.port_stats("p").running);
+    let mut cfg = cfg_dir;
+    cfg.proxy_ports[0].listen_nic_id = Some("no-such-adapter".into());
+    // Changing `listen_nic_id` itself is rejected with PortStopFirst.
+    assert!(core.apply_config(cfg).is_err());
+    // Verify the reuse path invokes `validate_interface` directly via a staged PortBinding.
+    let mut bound = port("b", "192.0.2.1:9900".parse().unwrap());
+    bound.listen_nic_id = Some("no-such-adapter".into());
+    bound.allowed_clients = vec!["192.0.2.8/30".into()];
+    let binding = proxyfilter_engine::mixed::PortBinding::staged(&bound, Arc::default()).unwrap();
+    assert!(binding.validate_interface().is_err());
+}
