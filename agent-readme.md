@@ -2,6 +2,10 @@
 
 先从程序所在目录运行 `--help`，核对本机版本支持的参数。此程序通过本地 CLI 调用，无需启动 MCP 服务。能读文件、能执行命令的 Agent 可以从帮助里发现本指南。文件名本身不会让所有 Agent 自动加载它。
 
+## 提交署名规则
+
+Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。提交信息中禁止出现 `Co-Authored-By`、`Generated-By`、`Assisted-By` 以及 `claude`、`devin-ai-integration` 或其他 bot 署名。代理生成的代码归属仓库维护者，不单独署名。发现旧提交含机器人署名时，先报告范围，等维护者明确授权后再清理。
+
 ## 只读探索
 
 | 目的 | Windows PowerShell | Linux / macOS |

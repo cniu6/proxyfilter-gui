@@ -2,6 +2,10 @@
 
 人和自动化代理均遵守本规范。先读[需求与分工](docs/REQUIREMENTS.md)、[架构](docs/ARCHITECTURE.md)与[验证方法](docs/TESTING.md)。项目文档使用中文。用户可见的行为、限制、提示和错误同时提供简体中文与英文。修改已有功能时先补能复现问题的测试。
 
+## 提交署名
+
+人和代理提交时都只使用仓库配置中的 `user.name` 和 `user.email`。禁止在提交信息、正文或 trailer 中加入 `Co-Authored-By`、`Generated-By`、`Assisted-By` 等代理署名，也不要写 `claude`、`devin-ai-integration` 或任何 bot 身份。代理-generated 的代码归属仓库维护者，不单独署名；提交信息不写署名就能表达变更内容。发现已有机器人署名时，先报告范围，再按维护者授权清理。
+
 ## 保持边界，优先复用
 
 采用 Rust 2021 工作区。Windows 默认产物为单进程 `proxyfilter.exe`，组合 Tokio 和 `gpui-kit = 0.8.1`（`gpui-fast`、`component`、`assets`）。升级先检查[工作区清单](Cargo.toml)和锁文件，说明兼容性与回退方案。
