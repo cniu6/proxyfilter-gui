@@ -82,6 +82,7 @@ try {
         Start-Sleep -Milliseconds 150
         $app.Refresh()
     }
+    if ($app.MainWindowHandle -eq 0) { throw 'Timed out waiting for test window handle' }
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     if ($window.Current.ProcessId -ne $app.Id) { throw 'Unexpected window' }
     foreach ($page in 'Current page: Overview','Connections','Rules','Proxies','Proxy ports','Proxy Engines','Protection','Tools','Settings') {
@@ -126,8 +127,15 @@ try {
     }
     Write-Output 'UI Automation checks passed'
 } finally {
+    $cleanupError = $null
     if (-not $app.HasExited) { [void]$app.CloseMainWindow() }
-    if (-not $app.WaitForExit(15000)) { throw 'The isolated window did not close' }
-    if ($app.ExitCode -ne 0 -or (Get-FileHash $config).Hash -ne $hash) { throw 'Unexpected exit or routing change' }
-    Remove-Item -LiteralPath $root -Recurse -Force
+    if (-not $app.WaitForExit(15000)) {
+        Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+        [void]$app.WaitForExit(5000)
+        $cleanupError = 'The isolated window did not close'
+    } elseif ($app.ExitCode -ne 0 -or (Get-FileHash $config).Hash -ne $hash) {
+        $cleanupError = 'Unexpected exit or routing change'
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    if ($cleanupError) { throw $cleanupError }
 }

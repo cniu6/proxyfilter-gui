@@ -63,18 +63,22 @@ for t in $targets; do
     [ "$listing" = "$expected" ] || fail "$base archive contents: $listing"
     tar -xzf "$out/$base.tar.gz" -C "$extract"
     dir="$extract/$folder"
+    docs_dir="$dir"
   else
     # The macOS portable build is the app bundle itself, zipped.
+    # Contents/MacOS holds only executable Mach-O code so Apple codesign succeeds.
     assert_file "$out/$base.zip"
     [ ! -e "$out/$base.tar.gz" ] || fail "$base still writes a bare tarball"
     (cd -- "$extract" && unzip -q "$out/$base.zip")
     dir="$extract/ProxyFilterGUI.app/Contents/MacOS"
+    docs_dir="$extract/ProxyFilterGUI.app/Contents/Resources"
     [ -x "$dir/proxyfilter" ] || fail "$base app binary is not executable"
+    [ ! -e "$dir/agent-readme.md" ] && [ ! -e "$dir/LICENSE" ] || fail "$base non-code files in Contents/MacOS"
     grep -q "<string>$version</string>" "$extract/ProxyFilterGUI.app/Contents/Info.plist" || fail "$base Info.plist version"
   fi
   cmp -s "$dir/proxyfilter" "$bin/$t/proxyfilter" || fail "$base binary differs"
-  cmp -s "$dir/agent-readme.md" "$repo/agent-readme.md" || fail "$base guide differs"
-  cmp -s "$dir/LICENSE" "$repo/LICENSE" || fail "$base license differs"
+  cmp -s "$docs_dir/agent-readme.md" "$repo/agent-readme.md" || fail "$base guide differs"
+  cmp -s "$docs_dir/LICENSE" "$repo/LICENSE" || fail "$base license differs"
   ok "$t portable build and raw asset"
 done
 
@@ -98,6 +102,10 @@ mismatch="$tmp/mismatch"; mkdir -p -- "$mismatch/linux-arm64"
 cp -- "$bin/linux-x64/proxyfilter" "$mismatch/linux-arm64/proxyfilter"
 if bash "$script" --target linux-arm64 --binary-dir "$mismatch" --out "$out" \
     --build-only >/dev/null 2>&1; then fail "accepted architecture mismatch"; fi
+if bash "$script" --target linux-arm64 --binary-dir "$bin" --out "$tmp/bad-rt" \
+    --appimage-tool "$bin/linux-x64/proxyfilter" --appimage-runtime "$bin/linux-x64/proxyfilter" >/dev/null 2>&1; then
+  fail "accepted mismatched --appimage-runtime architecture"
+fi
 ok "architecture mismatch is rejected"
 
 # Real dpkg-deb packaging of a small fixture, no installation.
