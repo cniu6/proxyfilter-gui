@@ -18,9 +18,22 @@ static const GUID PFR_DEVICE_CLASS =
     {0x6c7e3a51, 0x2b0e, 0x4f7b, {0x9d, 0x52, 0x6e, 0x1b, 0x4c, 0x2a, 0x9f, 0x10}};
 
 static PDEVICE_OBJECT g_Device;
-static FAST_MUTEX g_Lock;
+static ERESOURCE g_Lock;
+static BOOLEAN g_LockReady;
 /* The handle that started redirection; its cleanup stops it. */
 static PFILE_OBJECT g_Owner;
+
+static VOID Lock(VOID)
+{
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&g_Lock, TRUE);
+}
+
+static VOID Unlock(VOID)
+{
+    ExReleaseResourceLite(&g_Lock);
+    KeLeaveCriticalRegion();
+}
 
 static NTSTATUS Complete(_In_ PIRP Irp, _In_ NTSTATUS Status, _In_ ULONG_PTR Info)
 {
@@ -40,12 +53,12 @@ NTSTATUS PfrCleanup(_In_ PDEVICE_OBJECT Device, _Inout_ PIRP Irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(Irp);
     UNREFERENCED_PARAMETER(Device);
-    ExAcquireFastMutex(&g_Lock);
+    Lock();
     if (g_Owner == stack->FileObject) {
         PfrCalloutStop();
         g_Owner = NULL;
     }
-    ExReleaseFastMutex(&g_Lock);
+    Unlock();
     return Complete(Irp, STATUS_SUCCESS, 0);
 }
 
@@ -56,7 +69,7 @@ NTSTATUS PfrDeviceControl(_In_ PDEVICE_OBJECT Device, _Inout_ PIRP Irp)
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     UNREFERENCED_PARAMETER(Device);
 
-    ExAcquireFastMutex(&g_Lock);
+    Lock();
     if (code == PFR_IOCTL_START) {
         const PFR_START *start = (const PFR_START *)Irp->AssociatedIrp.SystemBuffer;
         if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(PFR_START) || start == NULL) {
@@ -80,7 +93,7 @@ NTSTATUS PfrDeviceControl(_In_ PDEVICE_OBJECT Device, _Inout_ PIRP Irp)
         }
         status = STATUS_SUCCESS;
     }
-    ExReleaseFastMutex(&g_Lock);
+    Unlock();
     return Complete(Irp, status, 0);
 }
 
@@ -92,6 +105,11 @@ VOID PfrUnload(_In_ PDRIVER_OBJECT Driver)
     IoDeleteSymbolicLink(&link);
     if (g_Device != NULL) {
         IoDeleteDevice(g_Device);
+        g_Device = NULL;
+    }
+    if (g_LockReady) {
+        ExDeleteResourceLite(&g_Lock);
+        g_LockReady = FALSE;
     }
 }
 
@@ -104,16 +122,25 @@ NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT Driver, _In_ PUNICODE_STRING RegistryPa
     NTSTATUS status;
     UNREFERENCED_PARAMETER(RegistryPath);
 
-    ExInitializeFastMutex(&g_Lock);
+    ExInitializeDriverRuntime(DrvRtPoolNxOptIn);
+    status = ExInitializeResourceLite(&g_Lock);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    g_LockReady = TRUE;
     status = IoCreateDeviceSecure(Driver, 0, &name, FILE_DEVICE_NETWORK, FILE_DEVICE_SECURE_OPEN,
                                   FALSE, &sddl, &PFR_DEVICE_CLASS, &g_Device);
     if (!NT_SUCCESS(status)) {
+        ExDeleteResourceLite(&g_Lock);
+        g_LockReady = FALSE;
         return status;
     }
     status = IoCreateSymbolicLink(&link, &name);
     if (!NT_SUCCESS(status)) {
         IoDeleteDevice(g_Device);
         g_Device = NULL;
+        ExDeleteResourceLite(&g_Lock);
+        g_LockReady = FALSE;
         return status;
     }
     Driver->MajorFunction[IRP_MJ_CREATE] = PfrCreateClose;

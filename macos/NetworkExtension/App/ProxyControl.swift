@@ -70,15 +70,26 @@ final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     func uninstall() {
-        withManager(create: false) { [self] manager in
-            manager.connection.stopVPNTunnel()
-            manager.removeFromPreferences { error in
+        let deactivate = { [self] in
+            let request = OSSystemExtensionRequest.deactivationRequest(
+                forExtensionWithIdentifier: Self.extensionID, queue: .main)
+            request.delegate = self
+            self.afterActivation = { Self.done("uninstalled") }
+            OSSystemExtensionManager.shared.submitRequest(request)
+        }
+        NETransparentProxyManager.loadAllFromPreferences { managers, error in
+            guard error == nil else { Self.fail("无法读取代理配置 / Could not load the proxy configuration") }
+            let ours = managers?.first {
+                ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.extensionID
+            }
+            guard let ours else {
+                deactivate()
+                return
+            }
+            ours.connection.stopVPNTunnel()
+            ours.removeFromPreferences { error in
                 guard error == nil else { Self.fail("无法移除代理配置 / Could not remove the proxy configuration") }
-                let request = OSSystemExtensionRequest.deactivationRequest(
-                    forExtensionWithIdentifier: Self.extensionID, queue: .main)
-                request.delegate = self
-                self.afterActivation = { Self.done("uninstalled") }
-                OSSystemExtensionManager.shared.submitRequest(request)
+                deactivate()
             }
         }
     }
