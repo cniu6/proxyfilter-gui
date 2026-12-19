@@ -204,17 +204,15 @@ jobs:
           path: src
       - uses: actions/download-artifact@v7
         with:
-          path: dist
+          path: artifacts
           pattern: proxyfilter-*
           merge-multiple: true
-      - name: List every package with its SHA-256
-        working-directory: dist
+      # Each artifact keeps its dist/ prefix, so gather the packages by name
+      # into one flat folder instead of relying on the merged layout.
+      - name: Gather the packages
         run: |
-          # The agent guide ships inside every package and once beside them.
-          cp ../src/agent-readme.md agent-readme.md
-          find . -maxdepth 1 -type f \( -name 'ProxyFilterGUI-*' -o -name agent-readme.md \) -printf '%f\n' | LC_ALL=C sort |
-            xargs sha256sum > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          mkdir dist
+          find artifacts -type f -name 'ProxyFilterGUI-*' -exec mv -t dist {} +
       - name: Require exactly the expected 24 packages
         working-directory: dist
         run: |
@@ -233,7 +231,15 @@ jobs:
           done
           diff <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) \
             <(find . -maxdepth 1 -type f -name 'ProxyFilterGUI-*' -printf '%f\n' | LC_ALL=C sort)
-          ls -l ProxyFilterGUI-* SHA256SUMS.txt
+          ls -l ProxyFilterGUI-*
+      - name: List every package with its SHA-256
+        working-directory: dist
+        run: |
+          # The agent guide ships inside every package and once beside them.
+          cp ../src/agent-readme.md agent-readme.md
+          find . -maxdepth 1 -type f \( -name 'ProxyFilterGUI-*' -o -name agent-readme.md \) -printf '%f\n' | LC_ALL=C sort |
+            xargs -r sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
           name: proxyfilter-sha256sums
@@ -257,9 +263,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          path: dist
+          path: artifacts
           pattern: proxyfilter-*
           merge-multiple: true
+      - name: Gather the packages and check them against SHA256SUMS.txt
+        run: |
+          mkdir dist
+          find artifacts -type f \( -name 'ProxyFilterGUI-*' -o -name SHA256SUMS.txt -o -name agent-readme.md \) \
+            -exec mv -t dist {} +
+          cd dist
+          [ "$(ls ProxyFilterGUI-* | wc -l)" -eq 24 ]
+          sha256sum -c --strict SHA256SUMS.txt
       - name: Check the tag matches the workspace version
         env:
           TAG: ${{ github.ref_name }}
