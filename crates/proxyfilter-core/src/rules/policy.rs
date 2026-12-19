@@ -360,26 +360,24 @@ pub(super) fn resolve_target(
     }
     let group = groups.get(id)?;
     let mut candidates: Vec<(&str, ResolvedRoute)> = Vec::new();
-    let mut fallback_seen = false;
     for member_id in &group.members {
         let Some(mut resolved) =
             resolve_target(member_id, proto, proxies, groups, chains, rr, depth + 1)
         else {
             continue;
         };
-        if resolved.via_nic.is_none() {
-            resolved.via_nic = group.bind_nic_id.clone();
+        // Override priority: outer proxy-group bind_nic_id > inner group/node bind_nic_id.
+        if let Some(group_nic) = group.bind_nic_id.as_ref() {
+            resolved.via_nic = Some(group_nic.clone());
         }
-        match resolved.action {
-            RuleAction::Proxy(_) => candidates.push((member_id.as_str(), resolved)),
-            RuleAction::Direct | RuleAction::DirectNic(_) => fallback_seen = true,
-            _ => {}
+        if matches!(resolved.action, RuleAction::Proxy(_)) {
+            candidates.push((member_id.as_str(), resolved));
         }
     }
 
     if candidates.is_empty() {
         return Some(ResolvedRoute {
-            action: if group.fallback_direct || fallback_seen {
+            action: if group.fallback_direct {
                 RuleAction::Direct
             } else {
                 RuleAction::Block
@@ -389,6 +387,11 @@ pub(super) fn resolve_target(
             healthy: false,
         });
     }
+
+    // Unknown/unprobed health must never authorize falling back to Direct.
+    let any_measured = candidates.iter().any(|(_, r)| r.latency_ms.is_some());
+    let has_unprobed = candidates.iter().any(|(_, r)| r.latency_ms.is_none());
+    let may_fallback_direct = group.fallback_direct && any_measured && !has_unprobed;
 
     let picked = match group.strategy {
         ProxyGroupStrategy::Manual => {
@@ -402,15 +405,19 @@ pub(super) fn resolve_target(
         ProxyGroupStrategy::Failover => {
             if let Some((_, route)) = candidates.iter().find(|(_, r)| r.healthy) {
                 Some(route.clone())
-            } else if group.fallback_direct {
+            } else if may_fallback_direct {
                 return Some(ResolvedRoute {
                     action: RuleAction::Direct,
-                    via_nic: None,
+                    via_nic: group.bind_nic_id.clone(),
                     latency_ms: None,
                     healthy: false,
                 });
             } else {
-                candidates.into_iter().next().map(|(_, r)| r)
+                candidates
+                    .iter()
+                    .find(|(_, r)| r.latency_ms.is_none())
+                    .or_else(|| candidates.first())
+                    .map(|(_, r)| r.clone())
             }
         }
         ProxyGroupStrategy::AutoFastest => {
@@ -439,10 +446,10 @@ pub(super) fn resolve_target(
                     }
                 }
                 Some((*best_route).clone())
-            } else if group.fallback_direct {
+            } else if may_fallback_direct {
                 return Some(ResolvedRoute {
                     action: RuleAction::Direct,
-                    via_nic: None,
+                    via_nic: group.bind_nic_id.clone(),
                     latency_ms: None,
                     healthy: false,
                 });
@@ -452,13 +459,19 @@ pub(super) fn resolve_target(
                 .min_by_key(|(_, r)| r.latency_ms.unwrap_or(u32::MAX))
             {
                 Some(any_healthy.clone())
-            } else if candidates.iter().all(|(_, r)| r.latency_ms.is_none()) {
+            } else if has_unprobed {
                 if let Some(sel) = group.selected_member.as_deref() {
-                    if let Some((_, route)) = candidates.iter().find(|(m, _)| *m == sel) {
+                    if let Some((_, route)) = candidates
+                        .iter()
+                        .find(|(m, r)| *m == sel && r.latency_ms.is_none())
+                    {
                         return Some(route.clone());
                     }
                 }
-                candidates.into_iter().next().map(|(_, r)| r)
+                candidates
+                    .into_iter()
+                    .find(|(_, r)| r.latency_ms.is_none())
+                    .map(|(_, r)| r)
             } else {
                 None
             }
@@ -470,15 +483,23 @@ pub(super) fn resolve_target(
                 .collect();
             let pool: Vec<&ResolvedRoute> = if !healthy_pool.is_empty() {
                 healthy_pool
-            } else if group.fallback_direct {
+            } else if may_fallback_direct {
                 return Some(ResolvedRoute {
                     action: RuleAction::Direct,
-                    via_nic: None,
+                    via_nic: group.bind_nic_id.clone(),
                     latency_ms: None,
                     healthy: false,
                 });
             } else {
-                candidates.iter().map(|(_, r)| r).collect()
+                let unprobed: Vec<&ResolvedRoute> = candidates
+                    .iter()
+                    .filter_map(|(_, r)| r.latency_ms.is_none().then_some(r))
+                    .collect();
+                if !unprobed.is_empty() {
+                    unprobed
+                } else {
+                    candidates.iter().map(|(_, r)| r).collect()
+                }
             };
             let idx = rr.map(|c| c.fetch_add(1, Ordering::Relaxed)).unwrap_or(0) % pool.len();
             Some(pool[idx].clone())
@@ -486,12 +507,12 @@ pub(super) fn resolve_target(
     };
 
     Some(picked.unwrap_or(ResolvedRoute {
-        action: if group.fallback_direct {
+        action: if may_fallback_direct {
             RuleAction::Direct
         } else {
             RuleAction::Block
         },
-        via_nic: None,
+        via_nic: group.bind_nic_id.clone(),
         latency_ms: None,
         healthy: false,
     }))

@@ -203,3 +203,158 @@ fn explicit_priority_sort_and_shadow_detection() {
     assert_eq!(shadows.get("low-s").copied(), Some(1));
     assert!(!shadows.contains_key("other"));
 }
+
+#[test]
+fn unprobed_proxy_groups_never_fail_open_to_direct() {
+    let mut unprobed = node("n-unprobed", None, true);
+    unprobed.healthy = false;
+    let mut g_fail = group("g-fail", ProxyGroupStrategy::Failover, &["n-unprobed"]);
+    g_fail.fallback_direct = true;
+    let mut g_auto = group("g-auto", ProxyGroupStrategy::AutoFastest, &["n-unprobed"]);
+    g_auto.fallback_direct = true;
+    let mut g_lb = group("g-lb", ProxyGroupStrategy::LoadBalance, &["n-unprobed"]);
+    g_lb.fallback_direct = true;
+
+    let rules = vec![
+        RoutingRule {
+            id: "r1".into(),
+            name: "r1".into(),
+            priority: 30,
+            processes: vec!["a.exe".into()],
+            action: RuleAction::Proxy("g-fail".into()),
+            ..Default::default()
+        },
+        RoutingRule {
+            id: "r2".into(),
+            name: "r2".into(),
+            priority: 20,
+            processes: vec!["b.exe".into()],
+            action: RuleAction::Proxy("g-auto".into()),
+            ..Default::default()
+        },
+        RoutingRule {
+            id: "r3".into(),
+            name: "r3".into(),
+            priority: 10,
+            processes: vec!["c.exe".into()],
+            action: RuleAction::Proxy("g-lb".into()),
+            ..Default::default()
+        },
+    ];
+    let engine = RuleEngine::new_with_policy(
+        rules,
+        vec![unprobed],
+        vec![g_fail, g_auto, g_lb],
+        RuleAction::Block,
+        DefaultRulePolicy::default(),
+    );
+    for proc in ["a.exe", "b.exe", "c.exe"] {
+        assert_eq!(
+            engine.preview(&tcp_query(proc, Some("x.com"), 443)).action,
+            RuleAction::Proxy("n-unprobed".into()),
+            "{proc} must attempt unprobed proxy instead of failing open to Direct"
+        );
+    }
+}
+
+#[test]
+fn group_direct_fallback_preserves_nic_and_outer_no_fallback_is_not_poisoned() {
+    // 1. Outer group with fallback_direct=false must NOT become Direct because
+    // an unselected sub-group has fallback_direct=true.
+    let http_only = ProxyNode {
+        id: "http1".into(),
+        name: "http1".into(),
+        protocol: ProxyProtocol::Http,
+        host: "127.0.0.1".into(),
+        port: 8080,
+        username: None,
+        password: None,
+        supports_udp: false,
+        bind_nic_id: Some("wan-node".into()),
+        latency_ms: Some(20),
+        healthy: true,
+    };
+    let mut sub_allow = group("g-allow", ProxyGroupStrategy::Manual, &["http1"]);
+    sub_allow.fallback_direct = true;
+    let sub_deny = group("g-deny", ProxyGroupStrategy::Manual, &["http1"]);
+    let mut outer = group(
+        "g-outer",
+        ProxyGroupStrategy::Manual,
+        &["g-allow", "g-deny"],
+    );
+    outer.selected_member = Some("g-deny".into());
+    outer.fallback_direct = false;
+    outer.bind_nic_id = Some("wan-group".into());
+
+    // 2. Measured-failed group with fallback_direct=true must preserve rule via_nic / group bind_nic_id.
+    let mut dead_node = node("dead", Some(9999), true);
+    dead_node.healthy = false;
+    let mut g_fb = group("g-fb", ProxyGroupStrategy::Failover, &["dead"]);
+    g_fb.fallback_direct = true;
+    g_fb.bind_nic_id = Some("wan-group".into());
+
+    let rules = vec![
+        RoutingRule {
+            id: "r-outer".into(),
+            name: "outer".into(),
+            priority: 30,
+            processes: vec!["udp.exe".into()],
+            action: RuleAction::Proxy("g-outer".into()),
+            ..Default::default()
+        },
+        RoutingRule {
+            id: "r-fb-rule-nic".into(),
+            name: "fb-rule".into(),
+            priority: 20,
+            processes: vec!["fb1.exe".into()],
+            action: RuleAction::Proxy("g-fb".into()),
+            via_nic: Some("wan-rule".into()),
+            ..Default::default()
+        },
+        RoutingRule {
+            id: "r-fb-group-nic".into(),
+            name: "fb-group".into(),
+            priority: 10,
+            processes: vec!["fb2.exe".into()],
+            action: RuleAction::Proxy("g-fb".into()),
+            ..Default::default()
+        },
+    ];
+    let engine = RuleEngine::new_with_policy(
+        rules,
+        vec![http_only, dead_node],
+        vec![sub_allow, sub_deny, outer, g_fb],
+        RuleAction::Block,
+        DefaultRulePolicy::default(),
+    );
+
+    // UDP query hits g-outer (TCP-only member) -> must Block, never leak Direct.
+    let udp_q = FlowQuery {
+        process_name: "udp.exe",
+        process_path: "",
+        dst_domain: Some("example.com"),
+        dst_ip: None,
+        dst_port: 443,
+        protocol: TransportProtocol::Udp,
+    };
+    assert_eq!(engine.preview(&udp_q).action, RuleAction::Block);
+
+    // TCP query hits g-outer -> outer group bind_nic_id overrides node bind_nic_id.
+    let tcp_outer = engine.preview(&tcp_query("udp.exe", Some("example.com"), 443));
+    assert_eq!(tcp_outer.action, RuleAction::Proxy("http1".into()));
+    assert_eq!(tcp_outer.via_nic.as_deref(), Some("wan-group"));
+
+    // Measured-failed fallback upgrades Direct to DirectNic honoring rule > group precedence.
+    assert_eq!(
+        engine
+            .preview(&tcp_query("fb1.exe", Some("a.com"), 443))
+            .action,
+        RuleAction::DirectNic("wan-rule".into())
+    );
+    assert_eq!(
+        engine
+            .preview(&tcp_query("fb2.exe", Some("a.com"), 443))
+            .action,
+        RuleAction::DirectNic("wan-group".into())
+    );
+}

@@ -146,3 +146,32 @@ fn native_formats_carry_proxy_chains_and_foreign_formats_refuse_them() {
     let plain = export_config_string(&profile(), Toml).unwrap();
     assert!(!plain.contains("proxy_chains"));
 }
+
+#[test]
+fn foreign_import_resets_default_rule_policy_and_export_rejects_custom_default_policy() {
+    let mut base = profile();
+    base.default_rule_enabled = false;
+    base.default_rule_priority = Some(500);
+
+    let clash = "mode: rule\nrules:\n  - DOMAIN,example.com,DIRECT\n  - MATCH,REJECT\n";
+    let imported = import_routing_into(&base, clash, YAML).unwrap();
+    assert!(imported.default_rule_enabled);
+    assert_eq!(imported.default_rule_priority, None);
+    assert_eq!(imported.default_action, RuleAction::Block);
+
+    let ppx = export_config_string(&profile(), PPX).unwrap();
+    let imported_ppx = import_routing_into(&base, &ppx, PPX).unwrap();
+    assert!(imported_ppx.default_rule_enabled);
+    assert_eq!(imported_ppx.default_rule_priority, None);
+
+    // Foreign formats cannot represent a disabled or re-prioritized default rule.
+    for format in [PPX, YAML] {
+        let mut disabled_default = profile();
+        disabled_default.default_rule_enabled = false;
+        assert!(export_config_string(&disabled_default, format).is_err());
+
+        let mut elevated_default = profile();
+        elevated_default.default_rule_priority = Some(50);
+        assert!(export_config_string(&elevated_default, format).is_err());
+    }
+}
