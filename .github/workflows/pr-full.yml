@@ -1,0 +1,105 @@
+name: PR Full Check
+run-name: PR Full Check ${{ github.event.pull_request.number || github.ref_name }} (${{ github.event.pull_request.head.ref || github.event_name }})
+
+# 重型跨平台检查：平时不对 PR 自动运行，只在以下情形运行：
+#   1. 给非草稿 PR 加上 run-ci 标签（以及带标签 PR 的后续推送/重开/转为就绪）；
+#   2. 每晚定时任务（UTC 19:23，约北京时间 03:23）；
+#   3. 在 Actions 页手动触发（workflow_dispatch）。
+# 只读，不打包也不发布制品。
+'on':
+  pull_request:
+    branches: [main]
+    types: [labeled, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-full-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+  portable-ubuntu:
+    name: Full Headless (ubuntu-latest)
+    # PRs already run Linux headless tests in PR Quick (ubuntu-latest).
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable test --locked --workspace --no-default-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
+
+  portable:
+    name: Full Headless (${{ matrix.os }})
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
+       !github.event.pull_request.draft)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable test --locked --workspace --no-default-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
+      - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
+
+  desktop:
+    name: Full Windows desktop
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
+       !github.event.pull_request.draft)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +stable test --locked --workspace
+      - run: python -I scripts/check-build-metadata.py
+
+  unix-desktop:
+    name: Full desktop (${{ matrix.os }})
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
+       !github.event.pull_request.draft)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-unix-desktop
+        env:
+          PF_MAX_GLIBC: ${{ runner.os == 'Linux' && '2.35' || '' }}
