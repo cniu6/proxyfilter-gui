@@ -1447,12 +1447,13 @@ mod tests {
         for payload in [b"a", b"b"] {
             mock.inject_from_host(build_udp_packet(src, dst, payload).unwrap());
         }
+        // A retransmitted SYN joins the waiting flow instead of opening another.
+        // It goes into the same step: answers are only taken at the start of a
+        // step, so a fast lookup cannot decide the flow in between.
+        mock.inject_from_host(syn);
         stack.step(&mock, &ctx, &handle);
         assert!(stack.has_pending());
         assert_eq!(ctx.telemetry.snapshot(5).total_connections, 0);
-        // A retransmitted SYN joins the waiting flow instead of opening another.
-        mock.inject_from_host(syn);
-        stack.step(&mock, &ctx, &handle);
 
         for _ in 0..200 {
             stack.step(&mock, &ctx, &handle);
