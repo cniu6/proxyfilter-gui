@@ -149,6 +149,13 @@ cargo build --offline --locked --release -p proxyfilter
 
 Docs: [Index](docs/INDEX.md) · [Architecture](docs/ARCHITECTURE.md) · [Engines & routing](docs/ENGINES_AND_ROUTING.md) · [UI design system](docs/UI_DESIGN_SYSTEM.md) · [Localization & diagnostics](docs/LOCALIZATION_AND_DIAGNOSTICS.md) · [Testing](docs/TESTING.md)
 
+## References
+
+- [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge): a cross-platform tool that sends chosen apps' TCP and UDP through proxies. Its WinDivert interception and local relay on Windows, its eBPF connect hooks with an epoll relay on Linux, its port decision bitmap and its handling of large connection counts are the main reference for this project's transparent engines.
+- [Ray-lea/Argus](https://github.com/Ray-lea/Argus): another GPUI desktop app; the interface style (dense tables, overview cards, sidebar and frosted layers) follows it. See the [style study](docs/STYLE_STUDY_AND_REMAINING_WORK.md) (Chinese).
+
+More comparisons: [proxy tool references](docs/REFERENCES.md) (Chinese).
+
 ## License
 
 Released under the [MIT](LICENSE) license.

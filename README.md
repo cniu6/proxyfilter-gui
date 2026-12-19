@@ -220,6 +220,15 @@ cargo build --offline --locked --release -p proxyfilter
 
 ---
 
+## 参考项目
+
+- [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge)：按程序把 TCP/UDP 交给代理的跨平台工具。Windows 的 WinDivert 拦截与本机中继、Linux 的 eBPF 连接钩子加 epoll 中继、端口判定位图和大量连接下的做法是本项目三端透明引擎的主要参考。
+- [Ray-lea/Argus](https://github.com/Ray-lea/Argus)：同样基于 GPUI 的桌面应用，界面样式（紧凑表格、总览卡片、侧栏与磨砂层次）参考它，对照记录见[界面风格研究](docs/STYLE_STUDY_AND_REMAINING_WORK.md)。
+
+更多对照资料见[代理工具对照与公开反馈](docs/REFERENCES.md)。
+
+---
+
 ## 许可证
 
 本项目采用 [MIT](LICENSE) 开源许可证发布。
