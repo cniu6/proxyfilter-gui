@@ -23,18 +23,19 @@
 | Windows x64 / ARM64 安装版 | 标准程序旁有 `Uninstall.exe` 时选择 NSIS 安装向导，等待当前进程退出。若还有其他实例或服务运行，先正常结束它们 |
 | Linux `.deb` / `.rpm` | 安装路径 `/opt/proxyfiltergui/proxyfilter`。dpkg 登记过这份安装时下载 `.deb`，否则下载 `.rpm`，由 `xdg-open` 交给系统软件安装器。桌面未关联该格式时请从发布页下载后使用发行版工具安装 |
 | macOS `/Applications/ProxyFilterGUI.app` | `.pkg` 或 `.dmg` 装到“应用程序”的副本使用 `.pkg` 更新，由系统 `open` 打开，保留整个应用包的签名边界。便携 `.zip` 解压到别处的 `.app` 按便携版只替换程序文件 |
+| Linux `.AppImage` | AppImage 运行时设置的 `APPIMAGE` 指向镜像文件、`APPDIR` 包含正在运行的程序时，下载同版本同架构的 `.AppImage`，在镜像文件旁暂存、复核后替换该文件，下次启动生效。旧文件留在旁边的 `.proxyfilter-backup-*` 目录。镜像所在目录不可写时更新失败，原文件不变 |
 | 三端独立便携程序 | 同目录暂存、复核并替换。备份放在旁边的 `.proxyfilter-backup-*` 目录。回退时先退出程序，确认版本后将旧程序放回原位。更新不覆盖用户的配置、指南和许可，可从对应版本的完整便携包获取新指南 |
 
 使用安装包回退时，从[发布页](https://github.com/cniu6/proxyfilter-gui/releases)选择匹配平台与架构的受信任版本。先备份数据目录，旧程序可能无法读取新配置。安装包交给系统后会留在系统临时目录的 `ProxyFilterGUI-*` 子目录，安装结束后可删除该次下载目录。程序退出异常或驱动仍被系统占用时，临时文件也可能保留。
 
 ## 发布者约定
 
-从工作区版本构建同一版本的全部文件。将下表所需文件分别作为 GitHub 正式 Release 的资产上传，标签为 `v<版本>` 或 `<版本>`，文件名中的版本不带 `v`。漏传原始便携程序、只上传压缩包或只生成 Actions 制品时，便携版不会自动解压或执行其中的文件。
+从工作区版本构建同一版本的全部文件。推送 `v<版本>` 标签时工作流会把下表文件和其余安装包一起传到草稿 Release，核对后手动发布即可；也可以手动将下表所需文件分别作为 GitHub 正式 Release 的资产上传，标签为 `v<版本>` 或 `<版本>`，文件名中的版本不带 `v`。漏传原始便携程序、只上传压缩包或只生成 Actions 制品时，便携版不会自动解压或执行其中的文件。
 
 | 系统 | 安装版 | 便携更新文件 |
 | --- | --- | --- |
 | Windows x64 / arm64 | `ProxyFilterGUI-<版本>-windows-<架构>-setup.exe` | `ProxyFilterGUI-<版本>-windows-<架构>-portable.exe` |
-| Linux x64 / arm64 | `ProxyFilterGUI-<版本>-linux-<架构>.deb` 和 `.rpm` | `ProxyFilterGUI-<版本>-linux-<架构>-portable` |
+| Linux x64 / arm64 | `ProxyFilterGUI-<版本>-linux-<架构>.deb` 和 `.rpm` | `ProxyFilterGUI-<版本>-linux-<架构>-portable` 和 `.AppImage` |
 | macOS x64 / arm64 | `ProxyFilterGUI-<版本>-macos-<架构>.pkg` | `ProxyFilterGUI-<版本>-macos-<架构>-portable` |
 
 架构名统一为 `x64` 和 `arm64`。Windows 在仓库根目录运行 `powershell -File installer/build.ps1 -Arch <x64|arm64>`（默认 `x64`），只要便携版可加 `-PortableOnly`。默认先校验官方压缩包与驱动文件，再以 `PROXYFILTER_EMBED_DRIVERS` 指定包含三个已校验文件的绝对目录。只有 Windows x64 打包时才开启。普通 `cargo build` 不下载驱动。`-SkipBuild` 直接使用现有产物，不能为已编译的程序追加驱动。`-SkipDrivers` 省略驱动下载与嵌入。

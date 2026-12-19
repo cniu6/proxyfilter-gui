@@ -117,10 +117,12 @@
 
 ## 下載與打包
 
+各系統該下載哪個檔案、如何安裝，以及 macOS 首次開啟未簽章應用程式被攔截時如何放行，請見[下載與安裝](docs/INSTALL.md)。
+
 開啟 **設定 → 關於** 即可從 [GitHub Releases](https://github.com/cniu6/proxyfilter-gui/releases) 檢查正式版。連線失敗可輸入本次工作階段的 HTTP(S) 正向代理後重試。確認下載後可查看進度或取消。通過 SHA-256 驗證後再次確認，即可開啟安裝程式，或備份並替換可攜版，於下次啟動生效。
 
 - Windows x64 執行 `powershell -File installer/build.ps1` 產生單一 EXE、附指南與授權的 ZIP 和 NSIS 3 安裝程式。`-PortableOnly` 可略過 NSIS。預設內嵌 Wintun 與 WinDivert，按需解壓。
-- Linux 與 macOS 依照[本機打包步驟](docs/UNIX_PACKAGING.md)建立 x64、arm64 可攜版與 `.deb`、`.pkg`。手動 [GitHub Actions](.github/workflows/ci.yml) 建置僅上傳 Windows 產物。
+- Linux 與 macOS 依照[本機打包步驟](docs/UNIX_PACKAGING.md)建立 x64、arm64 可攜版與 `.deb`、`.pkg`。Linux 另可產生 `.rpm` 與 `.AppImage`。[GitHub Actions](.github/workflows/ci.yml) 的手動 `build` 或推送 `v*` 標籤會打包全部六個目標，標籤另會上傳到草稿 Release。
 - Tab 與 Shift+Tab 移動焦點，Enter 或空白鍵啟動控制項。導覽、分段選項和下載進度支援螢幕閱讀器。參見[驗收紀錄](docs/R12_WINDOW_ACCEPTANCE.md)。
 - 自動化工具可先執行 `proxyfilter --help`，再閱讀隨附的 [CLI 指南](agent-readme.md)，無需 MCP 服務。`--headless` 會立即啟動引擎，空目錄預設為 TUN。
 

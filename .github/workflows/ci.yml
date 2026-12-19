@@ -1,7 +1,11 @@
 name: ProxyFilterGUI
-run-name: ProxyFilterGUI ${{ inputs.mode }} (${{ github.ref_name }})
+run-name: ProxyFilterGUI ${{ inputs.mode || 'release' }} (${{ github.ref_name }})
 
 'on':
+  # A pushed version tag (v0.01, v1.2.3) runs every check and the full build,
+  # then uploads the files to a draft Release that only a maintainer publishes.
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       mode:
@@ -17,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.mode }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.mode || 'release' }}
   cancel-in-progress: true
 
 env:
@@ -86,7 +90,7 @@ jobs:
   release:
     name: Package Windows ${{ matrix.arch }}
     needs: [portable, desktop, unix-desktop]
-    if: ${{ success() && inputs.mode == 'build' }}
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -123,7 +127,7 @@ jobs:
   release-unix:
     name: Package ${{ matrix.target }}
     needs: [portable, desktop, unix-desktop]
-    if: ${{ success() && inputs.mode == 'build' }}
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -168,8 +172,18 @@ jobs:
           cargo build --locked --release -p proxyfilter --bin proxyfilter
           mkdir -p bin/${{ matrix.target }}
           cp target/release/proxyfilter bin/${{ matrix.target }}/proxyfilter
+      - name: Fetch the pinned AppImage tools
+        if: runner.os == 'Linux'
+        run: bash installer/unix/fetch-appimage-tools.sh --arch "${TARGET#linux-}" --dir "$RUNNER_TEMP/appimage" >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
       - name: Package ${{ matrix.target }} installer and portable copy
-        run: bash installer/build-unix.sh --target ${{ matrix.target }} --binary-dir bin --out dist
+        run: |
+          appimage=()
+          if [ -n "${PF_APPIMAGETOOL:-}" ]; then
+            appimage=(--appimage-tool "$PF_APPIMAGETOOL" --appimage-runtime "$PF_APPIMAGE_RUNTIME")
+          fi
+          bash installer/build-unix.sh --target ${{ matrix.target }} --binary-dir bin --out dist "${appimage[@]}"
       - uses: actions/upload-artifact@v6
         with:
           name: proxyfilter-${{ matrix.target }}
@@ -181,7 +195,7 @@ jobs:
   checksums:
     name: SHA256SUMS
     needs: [release, release-unix]
-    if: ${{ success() && inputs.mode == 'build' }}
+    if: ${{ success() && (inputs.mode == 'build' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -201,6 +215,25 @@ jobs:
           find . -maxdepth 1 -type f \( -name 'ProxyFilterGUI-*' -o -name agent-readme.md \) -printf '%f\n' | LC_ALL=C sort |
             xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Require exactly the expected 24 packages
+        working-directory: dist
+        run: |
+          source ../src/installer/unix/version.sh
+          proxyfilter_versions ../src/Cargo.toml
+          v=$PF_DISPLAY_VERSION
+          expected=()
+          for arch in x64 arm64; do
+            expected+=("ProxyFilterGUI-$v-windows-$arch-setup.exe" "ProxyFilterGUI-$v-windows-$arch-portable.zip"
+              "ProxyFilterGUI-$v-windows-$arch-portable.exe"
+              "ProxyFilterGUI-$v-linux-$arch.deb" "ProxyFilterGUI-$v-linux-$arch.rpm"
+              "ProxyFilterGUI-$v-linux-$arch.AppImage" "ProxyFilterGUI-$v-linux-$arch-portable.tar.gz"
+              "ProxyFilterGUI-$v-linux-$arch-portable"
+              "ProxyFilterGUI-$v-macos-$arch.pkg" "ProxyFilterGUI-$v-macos-$arch.dmg"
+              "ProxyFilterGUI-$v-macos-$arch-portable.zip" "ProxyFilterGUI-$v-macos-$arch-portable")
+          done
+          diff <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) \
+            <(find . -maxdepth 1 -type f -name 'ProxyFilterGUI-*' -printf '%f\n' | LC_ALL=C sort)
+          ls -l ProxyFilterGUI-* SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
           name: proxyfilter-sha256sums
@@ -208,3 +241,41 @@ jobs:
             dist/SHA256SUMS.txt
             dist/agent-readme.md
           if-no-files-found: error
+
+  # Only a pushed v* tag gets here. The Release stays a draft: nothing is
+  # public and the in-app updater ignores it until a maintainer publishes it.
+  draft-release:
+    name: Draft Release
+    needs: [checksums]
+    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          pattern: proxyfilter-*
+          merge-multiple: true
+      - name: Check the tag matches the workspace version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          source installer/unix/version.sh
+          proxyfilter_versions Cargo.toml
+          if [ "$TAG" != "v$PF_DISPLAY_VERSION" ]; then
+            echo "Tag $TAG does not match the workspace version v$PF_DISPLAY_VERSION" >&2
+            exit 1
+          fi
+      - name: Upload every package to a draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "ProxyFilterGUI ${TAG#v}" \
+            --notes "Unsigned build. 未签名构建。See SHA256SUMS.txt." \
+            dist/ProxyFilterGUI-* dist/SHA256SUMS.txt dist/agent-readme.md

@@ -7,7 +7,7 @@ source "$here/version.sh"
 proxyfilter_versions "$root/Cargo.toml"
 version=$PF_DISPLAY_VERSION
 numeric=$PF_NUMERIC_VERSION
-for script in "$here/version.sh" "$here/../build-unix.sh" "$here/macos/icon.sh" "$root/macos/NetworkExtension/build.sh" "$here/smoke-test.sh" "$root/scripts/check-unix-desktop.sh" "$root/scripts/check-macos-ne.sh"; do
+for script in "$here/version.sh" "$here/../build-unix.sh" "$here/fetch-appimage-tools.sh" "$here/macos/icon.sh" "$root/macos/NetworkExtension/build.sh" "$here/smoke-test.sh" "$root/scripts/check-unix-desktop.sh" "$root/scripts/check-macos-ne.sh"; do
     bash -n "$script"
 done
 for bad in '' '../escape' '0.1' '0.001' '00.0.1' '0.01-beta' 'v0.01' '1.0.0+suffix' '1x0x0' '1 2 3'; do

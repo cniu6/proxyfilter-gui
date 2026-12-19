@@ -54,6 +54,7 @@ fn windows_packaging_ships_the_guide_and_removes_only_its_own_copy() {
 fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
     let workflow = include_str!("../../../.github/workflows/ci.yml");
     let (_, release) = workflow.split_once("  release:\n").unwrap();
+    let (build, _) = release.split_once("  draft-release:\n").unwrap();
     for text in [
         "arch: x64",
         "arch: arm64",
@@ -62,18 +63,63 @@ fn manual_build_packages_all_six_targets_without_signing_or_publishing() {
         "target: macos-x64",
         "target: macos-arm64",
         "SHA256SUMS.txt",
+        "fetch-appimage-tools.sh",
+        "--appimage-tool",
+        ".AppImage",
     ] {
-        assert!(release.contains(text), "missing {text}");
+        assert!(build.contains(text), "missing {text}");
     }
-    for text in [
-        "--notarize",
-        "codesign",
-        "signtool",
-        "gh release",
-        "softprops/",
-    ] {
+    for text in ["--notarize", "codesign", "signtool", "softprops/"] {
         assert!(!release.contains(text), "release must not use {text}");
     }
+    // Packaging never talks to Releases; only the tag-only draft job does.
+    assert!(!build.contains("gh release"));
+}
+
+#[test]
+fn only_a_version_tag_uploads_and_only_to_a_draft_release() {
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    let (_, draft) = workflow.split_once("  draft-release:\n").unwrap();
+    assert!(workflow.contains("tags: ['v*']"));
+    assert!(!workflow.contains("pull_request"));
+    assert!(!workflow.contains("branches:"));
+    assert!(draft.contains("startsWith(github.ref, 'refs/tags/v')"));
+    assert!(draft.contains("needs: [checksums]"));
+    assert!(draft.contains("gh release create"));
+    assert!(draft.contains("--draft"));
+    assert!(draft.contains("--verify-tag"));
+    assert!(draft.contains(r#""v$PF_DISPLAY_VERSION""#));
+    for text in [
+        "--latest",
+        "gh release edit",
+        "--prerelease=false",
+        "softprops/",
+    ] {
+        assert!(!draft.contains(text), "draft release must not use {text}");
+    }
+    // Write access exists only in the draft job, never in testing or packaging.
+    assert_eq!(workflow.matches("contents: write").count(), 1);
+    assert!(draft.contains("contents: write"));
+}
+
+#[test]
+fn appimage_tools_are_pinned_and_checked_before_use() {
+    let fetch = include_str!("../../../installer/unix/fetch-appimage-tools.sh");
+    assert!(fetch.contains("appimagetool/releases/download/$TOOL_VERSION/"));
+    assert!(fetch.contains("type2-runtime/releases/download/$RUNTIME_VERSION/"));
+    assert!(fetch.contains("checksum mismatch"));
+    assert_eq!(
+        fetch
+            .lines()
+            .filter(|line| line.split_once('=').is_some_and(|(key, value)| {
+                key.ends_with("_X64") || key.ends_with("_ARM64")
+            } && value.len() == 64))
+            .count(),
+        4
+    );
+    let build = include_str!("../../../installer/build-unix.sh");
+    assert!(build.contains(r#""$out/$app-$version-linux-$arch.AppImage""#));
+    assert!(build.contains("--runtime-file"));
 }
 
 #[test]
@@ -105,7 +151,8 @@ fn manually_dispatched_build_includes_the_packaged_guide() {
     assert!(workflow.contains("agent-readme.md"));
     assert!(workflow.contains("inputs.mode == 'build'"));
     assert!(workflow.contains("workflow_dispatch:"));
-    assert!(!workflow.contains("contents: write"));
+    let (before, _) = workflow.split_once("  draft-release:\n").unwrap();
+    assert!(!before.contains("contents: write"));
 }
 
 #[test]
