@@ -108,6 +108,8 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
     result.proxy_groups.clear();
     result.proxy_chains.clear();
     result.rules.clear();
+    result.default_rule_enabled = true;
+    result.default_rule_priority = None;
     result.default_action = if format == ExportFormat::ProxifierPpx {
         ppx::parse(raw, &mut result)?
     } else {
@@ -160,7 +162,9 @@ fn ordered(cfg: &AppConfig) -> Result<Vec<&RoutingRule>> {
     // actions to concrete nodes; proxy groups, proxy chains and richer fields stay
     // native TOML/JSON.
     ensure!(
-        cfg.proxy_groups.is_empty()
+        cfg.default_rule_enabled
+            && cfg.default_rule_priority.is_none()
+            && cfg.proxy_groups.is_empty()
             && cfg.proxy_chains.is_empty()
             && cfg.rules.iter().all(|r| {
                 r.via_nic.is_none()

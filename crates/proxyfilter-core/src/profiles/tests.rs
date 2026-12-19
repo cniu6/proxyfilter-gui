@@ -368,6 +368,25 @@ fn profile_export_and_import_keep_only_routing() {
 }
 
 #[test]
+fn delete_rejects_drive_prefix_and_save_refuses_future_version_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = ProfileLibrary::new(dir.path());
+    assert!(lib.delete("C:escape").is_err());
+    assert!(lib.delete("name:stream").is_err());
+
+    let id = "p-000000000000000000000000000000aa";
+    let future_path = dir.path().join("profiles").join(format!("{id}.toml"));
+    fs::create_dir_all(future_path.parent().unwrap()).unwrap();
+    let future_toml = "profile_version = 99\nname = \"Future\"\ndefault_action = \"Direct\"\n";
+    fs::write(&future_path, future_toml).unwrap();
+
+    let local = profile("Local");
+    assert!(lib.save(id, &local).is_err());
+    assert!(lib.sync(id, &local).is_err());
+    assert_eq!(fs::read_to_string(&future_path).unwrap(), future_toml);
+}
+
+#[test]
 fn profile_debug_never_leaks_endpoints_or_ids() {
     let p = profile("secret-name");
     let text = format!("{p:?}");
