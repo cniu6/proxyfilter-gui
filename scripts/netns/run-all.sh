@@ -19,13 +19,19 @@ for line in sys.stdin:
         print(msg["target"]["name"], msg["executable"])
 ')
 
+failed=()
 run() {
   local name=$1 script=$2 bin
   bin=$(awk -v n="$name" '$1 == n { print $2 }' <<<"$binaries")
   [[ -n $bin ]] || { echo "no $name test binary" >&2; exit 1; }
   echo "== $name"
-  sudo "$here/$script" "$bin"
+  # Run every suite even after a failure, so one report shows them all.
+  sudo "$here/$script" "$bin" || failed+=("$name")
 }
 
 run redirect_netns redirect-test.sh
 run route_exits route-exits.sh
+if ((${#failed[@]})); then
+  echo "failed: ${failed[*]}" >&2
+  exit 1
+fi
