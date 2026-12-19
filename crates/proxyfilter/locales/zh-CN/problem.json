@@ -34,6 +34,7 @@
   "invalid_tun": "请检查 TUN 名称和 MTU，MTU 不能小于 576",
   "loop_threshold": "循环检测窗口需要在 1 至 86400 秒内且阈值大于零",
   "datagram_timeout": "UDP 会话超时需要在 1 至 86400 秒内",
+  "flow_limit": "并发连接上限需要在 256 至 65536 之间",
   "credentials": "当前版本不支持安全存储或导出代理凭据",
   "proxy_endpoint": "代理节点的名称、地址或端口无效",
   "proxy_udp": "节点协议不支持 UDP",

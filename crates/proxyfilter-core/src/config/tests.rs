@@ -356,3 +356,26 @@ fn strict_schema_allows_removed_dev_fields_and_rejects_unknown_or_future_version
         future_diag.0
     );
 }
+
+#[test]
+fn flow_limit_defaults_for_old_files_and_rejects_out_of_range_values() {
+    // Files written before the setting existed keep working with the default.
+    let mut cfg = decode_toml(sample()).unwrap();
+    assert_eq!(
+        cfg.advanced_protection.max_concurrent_flows,
+        crate::DEFAULT_FLOW_LIMIT
+    );
+    cfg.validate().unwrap();
+    for bad in [0, 255, 65_537] {
+        cfg.advanced_protection.max_concurrent_flows = bad;
+        let err = cfg.validate().unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::issue::Issue>(),
+            Some(&crate::issue::Issue::FlowLimit)
+        );
+    }
+    for good in [256, 2048, 32_768, 65_536] {
+        cfg.advanced_protection.max_concurrent_flows = good;
+        cfg.validate().unwrap();
+    }
+}

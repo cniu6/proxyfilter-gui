@@ -34,6 +34,7 @@ pub use profiles::{
 };
 pub use protection::{
     is_allowed_dns_qtype_over_proxy, AdvancedProtectionConfig, LoopDetectionConfig, UdpPolicy,
+    DEFAULT_FLOW_LIMIT, FLOW_LIMIT_RANGE, TUN_FLOW_CAP,
 };
 pub use rules::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,

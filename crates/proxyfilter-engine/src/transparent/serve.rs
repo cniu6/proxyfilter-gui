@@ -1,7 +1,7 @@
 //! Accept loop shared by the redirect engines that hand us TCP connections on
 //! a loopback listener.
 
-use super::{reset, runner, Intercepted, Relay, Slots, MAX_TCP_FLOWS};
+use super::{reset, runner, Intercepted, Relay, Slots};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use std::sync::Arc;
@@ -35,11 +35,13 @@ pub(crate) async fn tcp_accept_loop<F>(
             reset(&sock);
             continue;
         };
-        let Some(slot) = slots.try_take(MAX_TCP_FLOWS) else {
+        let ctx = ctx.load_full();
+        let limit = crate::limits::flow_limit(&ctx);
+        let Some(slot) = slots.try_take(limit) else {
+            crate::limits::note_limit_reached(&ctx, relay.mode.short_name(), limit);
             reset(&sock);
             continue;
         };
-        let ctx = ctx.load_full();
         tokio::spawn(async move {
             let _slot = slot;
             relay.tcp(ctx, sock, flow).await;

@@ -21,7 +21,8 @@ use wire::Datagram;
 const MAX_FLOWS: usize = 16;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const BUF_SIZE: usize = 65_536;
-static ASSOCIATIONS: Semaphore = Semaphore::const_new(64);
+/// UDP associations across all Mixed ports; each relays up to `MAX_FLOWS`.
+static ASSOCIATIONS: Semaphore = Semaphore::const_new(1024);
 
 struct Session {
     active: Arc<ArcSwap<Published>>,

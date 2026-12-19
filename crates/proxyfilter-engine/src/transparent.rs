@@ -31,9 +31,6 @@ use std::time::Instant;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// Most redirected TCP connections relayed at once per engine.
-pub(crate) const MAX_TCP_FLOWS: usize = 4096;
-
 /// One connection or datagram flow the OS redirected to us.
 #[derive(Debug, Clone)]
 pub(crate) struct Intercepted {

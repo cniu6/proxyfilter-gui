@@ -29,8 +29,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
-const MAX_TCP_SESSIONS: usize = 512;
-const MAX_UDP_SESSIONS: usize = 512;
 const TCP_BUF_SIZE: usize = 65_536;
 const MAX_RX_CHUNKS_PER_STEP: usize = 4;
 /// Packets kept for one flow while its app is being identified.
@@ -531,7 +529,9 @@ impl TunStack {
             return;
         }
         if is_syn && !self.tcp_sessions.contains_key(&key) {
-            if self.tcp_sessions.len() + self.pending_tcp.len() >= MAX_TCP_SESSIONS {
+            let limit = crate::limits::tun_tcp_limit(ctx);
+            if self.tcp_sessions.len() + self.pending_tcp.len() >= limit {
+                crate::limits::note_limit_reached(ctx, "TUN", limit);
                 return;
             }
             if !self.inline_owner_lookup {
@@ -816,7 +816,9 @@ impl TunStack {
         {
             return;
         }
-        if self.udp_sessions.len() + self.pending_udp.len() >= MAX_UDP_SESSIONS {
+        let limit = crate::limits::flow_limit(ctx);
+        if self.udp_sessions.len() + self.pending_udp.len() >= limit {
+            crate::limits::note_limit_reached(ctx, "TUN", limit);
             return;
         }
 

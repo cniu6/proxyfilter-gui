@@ -88,6 +88,11 @@ impl AppConfig {
             (1..=86400).contains(&self.dns_and_leak.udp_session_timeout_secs),
             Issue::DatagramTimeout
         );
+        ensure!(
+            crate::protection::FLOW_LIMIT_RANGE
+                .contains(&self.advanced_protection.max_concurrent_flows),
+            Issue::FlowLimit
+        );
         for (i, node) in self.proxies.iter().enumerate() {
             ensure!(
                 node.username.is_none() && node.password.is_none(),

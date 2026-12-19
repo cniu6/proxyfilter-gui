@@ -5,7 +5,7 @@
 use super::wire::{self, Endpoint, Header, KIND_TCP, KIND_UDP, TOKEN_LEN};
 use crate::transparent::runner;
 use crate::transparent::udp::{ReturnPath, ReturnSink, UdpHub};
-use crate::transparent::{reset, Intercepted, Relay, Slots, MAX_TCP_FLOWS};
+use crate::transparent::{reset, Intercepted, Relay, Slots};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use std::io;
@@ -41,7 +41,9 @@ pub(crate) async fn serve(
         if !peer.ip().to_canonical().is_loopback() {
             continue;
         }
-        let Some(slot) = slots.try_take(MAX_TCP_FLOWS) else {
+        let limit = crate::limits::flow_limit(&ctx.load());
+        let Some(slot) = slots.try_take(limit) else {
+            crate::limits::note_limit_reached(&ctx.load(), relay.mode.short_name(), limit);
             reset(&sock);
             continue;
         };

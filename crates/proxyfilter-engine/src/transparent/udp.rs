@@ -17,8 +17,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// Most concurrent UDP sessions per redirect engine.
-pub(crate) const MAX_UDP_SESSIONS: usize = 2048;
+/// Hard ceiling on UDP sessions per redirect engine; the configured flow
+/// limit usually applies first.
+pub(crate) const MAX_UDP_SESSIONS: usize = 65_536;
 /// Datagrams kept while the sending app is being identified.
 const PENDING_DATAGRAMS: usize = 8;
 /// How long a refused flow stays refused before it is looked at again, so a
@@ -117,9 +118,11 @@ impl UdpHub {
             Some(payload) => payload,
             None => return,
         };
-        if self.sessions.len() >= self.limit {
+        let limit = self.limit.min(crate::limits::flow_limit(ctx));
+        if self.sessions.len() >= limit {
             self.sessions.retain(|_, slot| slot.alive());
-            if self.sessions.len() >= self.limit {
+            if self.sessions.len() >= limit {
+                crate::limits::note_limit_reached(ctx, self.relay.mode.short_name(), limit);
                 return;
             }
         }
