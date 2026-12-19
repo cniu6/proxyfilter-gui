@@ -512,9 +512,15 @@ mod win_worker {
                 TransportProtocol::Udp
             };
             let dns = ctx.dns_cfg.load_full();
-            let outcome = if let Some(reason) =
-                dns.check_auto_bypass(&proc_name, &proc_path, meta.dst.port())
-            {
+            let snapshot = ctx.rules.snapshot();
+            let outcome = if let Some(reason) = ctx.loop_guard.auto_bypass(
+                &dns,
+                &snapshot,
+                pid,
+                &proc_name,
+                &proc_path,
+                meta.dst.port(),
+            ) {
                 let rule_name = match reason {
                     AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
                     AutoBypassReason::DnsCacheLoop => "Dnscache Loop Guard",

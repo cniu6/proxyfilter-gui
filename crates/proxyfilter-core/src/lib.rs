@@ -17,7 +17,7 @@ pub use config::{
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, same_program, AutoBypassReason, DnsAndLeakConfig,
-    Ipv6LeakPolicy, QuicFallbackPolicy,
+    Ipv6LeakPolicy, QuicFallbackPolicy, BUILTIN_PROXY_CORES,
 };
 pub use exchange::{
     export_config_string, export_profile_string, import_config_from_str, import_profile_from_str,

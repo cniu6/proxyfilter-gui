@@ -2,9 +2,11 @@
 //! interception hooks, resolve hostnames or grant process-based routing exceptions.
 
 mod capture;
+mod cores;
 mod endpoints;
 mod question;
 mod servers;
+mod this_host;
 mod window;
 
 use parking_lot::Mutex;
@@ -49,6 +51,8 @@ pub struct LoopGuard {
     connections: Mutex<Window<u64>>,
     questions: Mutex<Window<u64>>,
     outbound: Mutex<Window<OutboundFiveTuple>>,
+    this_host: this_host::ThisHost,
+    cores: cores::LocalCores,
     self_loops: AtomicU64,
     connection_bursts: AtomicU64,
     dns_loops: AtomicU64,
@@ -73,6 +77,8 @@ impl LoopGuard {
             connections: Mutex::new(Window::new()),
             questions: Mutex::new(Window::new()),
             outbound: Mutex::new(Window::new()),
+            this_host: Default::default(),
+            cores: Default::default(),
             self_loops: AtomicU64::default(),
             connection_bursts: AtomicU64::default(),
             dns_loops: AtomicU64::default(),

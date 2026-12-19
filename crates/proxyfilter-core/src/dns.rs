@@ -69,6 +69,46 @@ pub enum AutoBypassReason {
     DnsCacheLoop,
 }
 
+/// Proxy cores recognised on every platform, in addition to the saved
+/// `exempt_process_names`. Names compare without `.exe` and ignore case, so
+/// one entry covers Windows, Linux and macOS. Cores that are not listed are
+/// still found when a configured node points at their local listener.
+pub const BUILTIN_PROXY_CORES: &[&str] = &[
+    "xray.exe",
+    "v2ray.exe",
+    "v2rayn.exe",
+    "v2raya",
+    "sing-box.exe",
+    "mihomo.exe",
+    "verge-mihomo",
+    "verge-mihomo-alpha",
+    "clash.exe",
+    "clash-meta.exe",
+    "clash-premium",
+    "clash-rs",
+    "clash-verge.exe",
+    "clash-verge-service.exe",
+    "clash-nyanpasu.exe",
+    "clashx",
+    "clashx meta",
+    "flclash.exe",
+    "flclashcore",
+    "ss-local.exe",
+    "sslocal",
+    "naive.exe",
+    "hysteria",
+    "tuic-client",
+    "juicity-client",
+    "trojan",
+    "trojan-go",
+    "gost",
+    "brook",
+    "nekobox_core",
+    "nekoray_core",
+    "hiddifycli",
+    "dnscrypt-proxy.exe",
+];
+
 impl DnsAndLeakConfig {
     /// Checks verified local peer identity for proxy-core recursion or Windows Dnscache port-53 loops.
     pub fn check_auto_bypass(
@@ -90,10 +130,13 @@ impl DnsAndLeakConfig {
             return Some(AutoBypassReason::DnsCacheLoop);
         }
         if self.auto_exempt_proxy_cores
-            && self
+            && (self
                 .exempt_process_names
                 .iter()
                 .any(|item| same_program(base, item))
+                || BUILTIN_PROXY_CORES
+                    .iter()
+                    .any(|item| same_program(base, item)))
         {
             return Some(AutoBypassReason::ProxyCore);
         }
@@ -190,6 +233,24 @@ mod tests {
             Some(AutoBypassReason::ProxyCore)
         );
         assert_eq!(cfg.check_auto_bypass("clash-verge-rev", "", 443), None);
+        // Saved configs keep their old list; built-in names still apply.
+        let old = DnsAndLeakConfig {
+            exempt_process_names: vec!["xray.exe".into()],
+            ..DnsAndLeakConfig::default()
+        };
+        for core in [
+            "verge-mihomo",
+            "hysteria",
+            "sslocal",
+            "nekobox_core",
+            "gost",
+        ] {
+            assert_eq!(
+                old.check_auto_bypass(core, "", 443),
+                Some(AutoBypassReason::ProxyCore),
+                "{core}"
+            );
+        }
         assert_eq!(cfg.check_auto_bypass("svchost.exe", "", 443), None);
         assert_eq!(cfg.check_auto_bypass("chrome.exe", "", 443), None);
         assert_eq!(cfg.check_auto_bypass("", "", 53), None);

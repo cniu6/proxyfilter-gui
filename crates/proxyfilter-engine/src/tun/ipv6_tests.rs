@@ -180,6 +180,8 @@ fn ipv6_proxy_target_is_preserved_in_records_and_socks5_udp_header() {
     let outcome = evaluate_flow(
         &ctx.dns_cfg.load_full(),
         &snapshot,
+        &ctx.loop_guard,
+        0,
         "",
         "",
         target,

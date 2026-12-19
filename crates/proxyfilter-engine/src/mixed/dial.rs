@@ -115,6 +115,13 @@ impl Dial<'_> {
                     address.port(),
                     self.listener,
                 ))?;
+                if self.query.dst_ip.is_none() {
+                    Blocked::check(self.guard.check_resolved_burst(
+                        ip,
+                        address.port(),
+                        &self.protection.loop_detection,
+                    ))?;
+                }
                 // A domain-only decision cannot pre-authorize every DNS answer.
                 // Keep domain and app metadata; preview never increments rule hits.
                 if self.query.dst_ip.is_none() {

@@ -143,15 +143,54 @@ impl LoopGuard {
                 return self.reject_endpoint("self-listen-port-loop");
             }
         }
-        if cfg.infinite_connection_loop_detection {
-            let key = self
-                .hashes
-                .hash_one((Host::parse(target_host), target_port));
-            if Self::repeated(&self.connections, key, cfg) {
-                self.connection_bursts.fetch_add(1, Ordering::Relaxed);
-                return Some("connection-burst-loop");
-            }
+        let host = Host::parse(target_host);
+        if cfg.infinite_connection_loop_detection && self.is_this_host(&host) {
+            return self.count_burst(host, target_port, cfg);
         }
         None
+    }
+
+    /// Count one resolved dial address of a name-only target. Names that
+    /// resolve to this host can loop just like a literal local address.
+    pub fn check_resolved_burst(
+        &self,
+        ip: IpAddr,
+        port: u16,
+        cfg: &LoopDetectionConfig,
+    ) -> Option<&'static str> {
+        let host = Host::from_ip(ip);
+        if cfg.infinite_connection_loop_detection && self.is_this_host(&host) {
+            return self.count_burst(host, port, cfg);
+        }
+        None
+    }
+
+    /// A loop must come back to this machine. Remote destinations are never
+    /// counted, so many parallel connections to one site are not refused.
+    fn is_this_host(&self, host: &Host) -> bool {
+        match host {
+            Host::Local => true,
+            Host::Ip(ip) => self.this_host.contains(*ip),
+            Host::Domain(_) => false,
+        }
+    }
+
+    fn count_burst(
+        &self,
+        host: Host,
+        port: u16,
+        cfg: &LoopDetectionConfig,
+    ) -> Option<&'static str> {
+        let key = self.hashes.hash_one((host, port));
+        if Self::repeated(&self.connections, key, cfg) {
+            self.connection_bursts.fetch_add(1, Ordering::Relaxed);
+            return Some("connection-burst-loop");
+        }
+        None
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_this_host_for_test(&self, ips: &[IpAddr]) {
+        self.this_host.set_for_test(ips);
     }
 }

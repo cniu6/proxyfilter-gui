@@ -38,8 +38,15 @@ impl Session {
             protocol: TransportProtocol::Tcp,
         };
         let bypass = self
-            .dns
-            .check_auto_bypass(&process.name, &process.path, target.port)
+            .loop_guard
+            .auto_bypass(
+                &self.dns,
+                &self.rules,
+                process.pid,
+                &process.name,
+                &process.path,
+                target.port,
+            )
             .filter(|_| {
                 self.port
                     .as_ref()

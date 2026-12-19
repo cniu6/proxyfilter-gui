@@ -465,6 +465,8 @@ impl TunStack {
             let outcome = evaluate_flow(
                 &dns,
                 &snapshot,
+                &ctx.loop_guard,
+                proc_pid,
                 &proc_name,
                 &proc_path,
                 dst,
@@ -721,6 +723,8 @@ impl TunStack {
         let outcome = evaluate_flow(
             &dns,
             &snapshot,
+            &ctx.loop_guard,
+            proc_pid,
             &proc_name,
             &proc_path,
             dst,
@@ -879,12 +883,16 @@ fn lookup_udp_process(src: SocketAddr, dst: SocketAddr) -> (u32, String, String)
 pub(crate) fn evaluate_flow(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
+    guard: &crate::LoopGuard,
+    proc_pid: u32,
     proc_name: &str,
     proc_path: &str,
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
-    if let Some(reason) = dns.check_auto_bypass(proc_name, proc_path, dst.port()) {
+    if let Some(reason) =
+        guard.auto_bypass(dns, snapshot, proc_pid, proc_name, proc_path, dst.port())
+    {
         let rule_name = match reason {
             AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
             AutoBypassReason::DnsCacheLoop => "Dnscache Loop Guard",
@@ -2057,7 +2065,16 @@ mod tests {
         let src = SocketAddr::from(([198, 18, 0, 2], 54325));
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
-        let outcome = evaluate_flow(&dns, &snapshot, "", "", peer_addr, TransportProtocol::Tcp);
+        let outcome = evaluate_flow(
+            &dns,
+            &snapshot,
+            &ctx.loop_guard,
+            0,
+            "",
+            "",
+            peer_addr,
+            TransportProtocol::Tcp,
+        );
         let record = build_record(
             0,
             "",

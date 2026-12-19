@@ -83,7 +83,16 @@ impl Relay {
         let (pid, name, path) = owner.map(|p| (p.pid, p.name, p.path)).unwrap_or_default();
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
-        let outcome = evaluate_flow(&dns, &snapshot, &name, &path, flow.dst, protocol);
+        let outcome = evaluate_flow(
+            &dns,
+            &snapshot,
+            &ctx.loop_guard,
+            pid,
+            &name,
+            &path,
+            flow.dst,
+            protocol,
+        );
         let node = match &outcome.action {
             RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
