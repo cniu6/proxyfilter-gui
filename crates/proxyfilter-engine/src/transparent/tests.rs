@@ -72,6 +72,7 @@ async fn redirected_pair(ctx: Arc<EngineContext>, dst: SocketAddr) -> TcpStream 
                 Intercepted {
                     src,
                     dst,
+                    domain: None,
                     owner,
                     local: None,
                 },
@@ -119,6 +120,7 @@ async fn missing_proxy_node_blocks_instead_of_going_direct() {
     let flow = Intercepted {
         src: "127.0.0.1:5000".parse().unwrap(),
         dst: "127.0.0.1:9".parse().unwrap(),
+        domain: None,
         owner: None,
         local: None,
     };
@@ -159,6 +161,7 @@ async fn a_udp_rule_reload_cannot_reuse_the_old_direct_session() {
     let flow = Intercepted {
         src: "127.0.0.1:59101".parse().unwrap(),
         dst: listener.local_addr().unwrap(),
+        domain: None,
         owner: Some(RunningProcessInfo {
             pid: 42,
             name: "fixture".into(),

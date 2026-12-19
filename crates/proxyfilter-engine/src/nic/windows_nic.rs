@@ -1,3 +1,4 @@
+use super::{NicFamilyMismatch, NicMissingOrOffline};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::NetworkInterfaceInfo;
 use std::ffi::CStr;
@@ -52,7 +53,7 @@ pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
         let nic = adapters()?
             .into_iter()
             .find(|n| n.info.id.eq_ignore_ascii_case(&id))
-            .context("找不到指定网卡，请重新选择")?;
+            .ok_or(NicMissingOrOffline("找不到指定网卡，请重新选择"))?;
         nic.binding(target)
     })
     .await?
@@ -61,7 +62,9 @@ pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
 impl Adapter {
     fn binding(&self, target: SocketAddr) -> Result<Binding> {
         let ip = target.ip();
-        ensure!(self.info.is_up, "指定网卡未连接");
+        if !self.info.is_up {
+            return Err(NicMissingOrOffline("指定网卡未连接").into());
+        }
         ensure!(
             !ip.is_unspecified() && !ip.is_multicast() && ip == ip.to_canonical(),
             "目标不是受支持的单播地址"
@@ -79,7 +82,9 @@ impl Adapter {
                 (&self.info.ipv6, self.v6_index)
             }
         };
-        ensure!(index != 0, "指定网卡不支持目标地址族");
+        if index == 0 {
+            return Err(NicFamilyMismatch("指定网卡不支持目标地址族").into());
+        }
         let local = addresses
             .iter()
             .filter_map(|s| s.parse::<IpAddr>().ok())
@@ -95,7 +100,7 @@ impl Adapter {
                         _ => false,
                     }
             })
-            .context("指定网卡无匹配的首选源地址")?;
+            .ok_or(NicFamilyMismatch("指定网卡无匹配的首选源地址"))?;
         let mut source = SocketAddr::new(local, 0);
         if let SocketAddr::V6(v6) = &mut source {
             if v6.ip().is_unicast_link_local() {

@@ -20,8 +20,10 @@ use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::tcp::{
     Socket as SmolTcpSocket, SocketBuffer as SmolTcpBuffer, State as TcpState,
 };
-use smoltcp::time::Instant as SmolInstant;
-use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, IpEndpoint};
+use smoltcp::time::{Duration as SmolDuration, Instant as SmolInstant};
+use smoltcp::wire::{
+    HardwareAddress, IpAddress, IpCidr, IpEndpoint, Ipv4Packet, Ipv6Packet, TcpPacket,
+};
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,6 +35,46 @@ const MAX_TCP_SESSIONS: usize = 512;
 const MAX_UDP_SESSIONS: usize = 512;
 const TCP_BUF_SIZE: usize = 65_536;
 const MAX_RX_CHUNKS_PER_STEP: usize = 4;
+const TCP_SOCKET_TIMEOUT: SmolDuration = SmolDuration::from_secs(60);
+const TCP_KEEP_ALIVE: SmolDuration = SmolDuration::from_secs(30);
+const TCP_CLOSE_GRACE: Duration = Duration::from_secs(15);
+const TCP_LISTEN_GRACE: Duration = Duration::from_secs(5);
+
+/// Only pure SYN packets with valid L3/L4 checksums may allocate a new smoltcp
+/// listener; `SYN|RST`, `SYN|FIN`, or bad-checksum packets would otherwise leave
+/// unconsumed wildcard `Listen` sockets that hijack later SYNs to the same target.
+fn is_valid_tcp_syn(flags: u8, pkt: &[u8]) -> bool {
+    if (flags & 0x02) == 0 || (flags & 0x15) != 0 {
+        return false;
+    }
+    let Some(&first) = pkt.first() else {
+        return false;
+    };
+    match first >> 4 {
+        4 => {
+            let Ok(ip) = Ipv4Packet::new_checked(pkt) else {
+                return false;
+            };
+            if !ip.verify_checksum() {
+                return false;
+            }
+            let Ok(tcp) = TcpPacket::new_checked(ip.payload()) else {
+                return false;
+            };
+            tcp.verify_checksum(&ip.src_addr().into(), &ip.dst_addr().into())
+        }
+        6 => {
+            let Ok(ip) = Ipv6Packet::new_checked(pkt) else {
+                return false;
+            };
+            let Ok(tcp) = TcpPacket::new_checked(ip.payload()) else {
+                return false;
+            };
+            tcp.verify_checksum(&ip.src_addr().into(), &ip.dst_addr().into())
+        }
+        _ => false,
+    }
+}
 
 fn next_tun_conn_id() -> u64 {
     static NEXT_ID: AtomicU64 = AtomicU64::new(500_000);
@@ -300,6 +342,8 @@ struct TcpBridge {
     from_upstream: mpsc::Receiver<Vec<u8>>,
     pending_tx: VecDeque<u8>,
     upstream_closed: bool,
+    created_at: Instant,
+    closed_at: Option<Instant>,
 }
 
 struct UdpSessionEntry {
@@ -454,7 +498,7 @@ impl TunStack {
         rt: &tokio::runtime::Handle,
     ) {
         let key = (src, dst);
-        let is_syn = (flags & 0x02) != 0 && (flags & 0x10) == 0;
+        let is_syn = is_valid_tcp_syn(flags, &pkt);
         if is_syn && !self.tcp_sessions.contains_key(&key) {
             if self.tcp_sessions.len() >= MAX_TCP_SESSIONS {
                 return;
@@ -525,6 +569,8 @@ impl TunStack {
                 SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
                 SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
             );
+            sock.set_timeout(Some(TCP_SOCKET_TIMEOUT));
+            sock.set_keep_alive(Some(TCP_KEEP_ALIVE));
             let endpoint = IpEndpoint::new(dst.ip().into(), dst.port());
             if sock.listen(endpoint).is_err() {
                 flow.fail();
@@ -543,12 +589,15 @@ impl TunStack {
                     from_upstream: from_up_rx,
                     pending_tx: VecDeque::new(),
                     upstream_closed: false,
+                    created_at: Instant::now(),
+                    closed_at: None,
                 },
             );
 
             let req = UpstreamTarget {
                 ctx: Arc::clone(ctx),
                 dst,
+                domain: None,
                 action: outcome.action,
                 node,
                 nic,
@@ -655,12 +704,22 @@ impl TunStack {
                     bridge.pending_tx.drain(..sent);
                 }
             }
+            if sock.state() == TcpState::Listen && bridge.created_at.elapsed() >= TCP_LISTEN_GRACE {
+                sock.abort();
+                dead.push(key);
+                continue;
+            }
             if bridge.upstream_closed
                 && bridge.pending_tx.is_empty()
                 && bridge.from_upstream.is_empty()
-                && sock.is_open()
             {
-                sock.close();
+                let closed_at = *bridge.closed_at.get_or_insert_with(Instant::now);
+                if sock.is_open() {
+                    sock.close();
+                }
+                if closed_at.elapsed() >= TCP_CLOSE_GRACE {
+                    sock.abort();
+                }
             }
 
             let rx_draining = bridge
@@ -709,9 +768,6 @@ impl TunStack {
         }
 
         let dns = ctx.dns_cfg.load_full();
-        if dst.port() == 443 && dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp {
-            return;
-        }
         if dns.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
             return;
         }
@@ -726,6 +782,12 @@ impl TunStack {
             dst,
             TransportProtocol::Udp,
         );
+        if outcome.rule_source != RuleSource::LoopGuard
+            && dst.port() == 443
+            && dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp
+        {
+            return;
+        }
         let node = match &outcome.action {
             RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
@@ -816,6 +878,7 @@ impl TunStack {
         let req = UpstreamTarget {
             ctx: Arc::clone(ctx),
             dst,
+            domain: None,
             action: outcome.action,
             node,
             nic,
@@ -884,6 +947,18 @@ pub(crate) fn evaluate_flow(
     dst: SocketAddr,
     proto: TransportProtocol,
 ) -> MatchOutcome {
+    evaluate_flow_target(dns, snapshot, proc_name, proc_path, None, dst, proto)
+}
+
+pub(crate) fn evaluate_flow_target(
+    dns: &DnsAndLeakConfig,
+    snapshot: &CompiledRuleSnapshot,
+    proc_name: &str,
+    proc_path: &str,
+    domain: Option<&str>,
+    dst: SocketAddr,
+    proto: TransportProtocol,
+) -> MatchOutcome {
     if let Some(reason) = dns.check_auto_bypass(proc_name, proc_path, dst.port()) {
         let rule_name = match reason {
             AutoBypassReason::ProxyCore => "ProxyCore Auto-Bypass",
@@ -902,8 +977,8 @@ pub(crate) fn evaluate_flow(
     let query = FlowQuery {
         process_name: proc_name,
         process_path: proc_path,
-        dst_domain: None,
-        dst_ip: Some(dst.ip().to_canonical()),
+        dst_domain: domain,
+        dst_ip: domain.is_none().then(|| dst.ip().to_canonical()),
         dst_port: dst.port(),
         protocol: proto,
     };
@@ -949,6 +1024,35 @@ pub(crate) fn build_record_for(
     outcome: &MatchOutcome,
     nic: Option<&str>,
 ) -> ConnectionRecord {
+    build_record_for_target(
+        mode,
+        unknown_name,
+        pid,
+        proc_name,
+        proc_path,
+        protocol,
+        src,
+        None,
+        dst,
+        outcome,
+        nic,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_record_for_target(
+    mode: EngineMode,
+    unknown_name: &str,
+    pid: u32,
+    proc_name: &str,
+    proc_path: &str,
+    protocol: TransportProtocol,
+    src: SocketAddr,
+    domain: Option<&str>,
+    dst: SocketAddr,
+    outcome: &MatchOutcome,
+    nic: Option<&str>,
+) -> ConnectionRecord {
     ConnectionRecord {
         id: next_tun_conn_id(),
         timestamp_ms: SystemTime::now()
@@ -963,10 +1067,12 @@ pub(crate) fn build_record_for(
         },
         process_path: proc_path.to_owned(),
         protocol,
-        is_ipv6: dst.is_ipv6(),
+        is_ipv6: domain.is_none() && dst.is_ipv6(),
         src_addr: src.to_string(),
-        dst_host: dst.ip().to_string(),
-        dst_ip: Some(dst.ip()),
+        dst_host: domain
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| dst.ip().to_string()),
+        dst_ip: domain.is_none().then(|| dst.ip()),
         dst_port: dst.port(),
         rule_name: outcome.rule_name.clone(),
         rule_source: outcome.rule_source,
@@ -1613,6 +1719,8 @@ mod tests {
                 from_upstream: from_up_rx,
                 pending_tx: VecDeque::new(),
                 upstream_closed: false,
+                created_at: Instant::now(),
+                closed_at: None,
             },
         );
 
@@ -1883,6 +1991,8 @@ mod tests {
                 from_upstream: from_up_rx,
                 pending_tx: VecDeque::new(),
                 upstream_closed: false,
+                created_at: Instant::now(),
+                closed_at: None,
             },
         );
 
@@ -2030,6 +2140,8 @@ mod tests {
                 from_upstream: from_up_rx,
                 pending_tx: VecDeque::new(),
                 upstream_closed: false,
+                created_at: Instant::now(),
+                closed_at: None,
             },
         );
 
@@ -2077,6 +2189,7 @@ mod tests {
         let req = UpstreamTarget {
             ctx: Arc::clone(&ctx),
             dst: peer_addr,
+            domain: None,
             action: RuleAction::Direct,
             node: None,
             nic: None,
@@ -2106,5 +2219,36 @@ mod tests {
 
         let _ = hold_tx.send(());
         peer_task.await.unwrap();
+    }
+
+    #[test]
+    fn is_valid_tcp_syn_rejects_malformed_flags_and_bad_checksums() {
+        // Minimal valid IPv4 TCP SYN (40 bytes)
+        let mut pkt = vec![0u8; 40];
+        pkt[0] = 0x45;
+        pkt[2..4].copy_from_slice(&40u16.to_be_bytes());
+        pkt[8] = 64;
+        pkt[9] = 6;
+        pkt[12..16].copy_from_slice(&[10, 0, 0, 2]);
+        pkt[16..20].copy_from_slice(&[1, 1, 1, 1]);
+        pkt[20..22].copy_from_slice(&50000u16.to_be_bytes());
+        pkt[22..24].copy_from_slice(&443u16.to_be_bytes());
+        pkt[32] = 0x50;
+        pkt[33] = 0x02; // SYN
+        assert!(crate::windivert_engine::nat::recalc_checksums(&mut pkt));
+        assert!(is_valid_tcp_syn(0x02, &pkt));
+
+        // Corrupt TCP checksum must be rejected.
+        let mut bad_csum = pkt.clone();
+        bad_csum[36] ^= 0xFF;
+        assert!(!is_valid_tcp_syn(0x02, &bad_csum));
+
+        // SYN|RST and SYN|FIN must be rejected even with valid checksums.
+        for bad_flags in [0x02 | 0x04, 0x02 | 0x01, 0x02 | 0x10] {
+            let mut f = pkt.clone();
+            f[33] = bad_flags;
+            assert!(crate::windivert_engine::nat::recalc_checksums(&mut f));
+            assert!(!is_valid_tcp_syn(bad_flags, &f));
+        }
     }
 }

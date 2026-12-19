@@ -130,7 +130,8 @@ pub(super) fn adapters() -> Result<Vec<NetworkInterfaceInfo>> {
                         }
                     } else if family == libc::AF_INET6 {
                         let sin6 = unsafe { &*(ifa.ifa_addr.cast::<libc::sockaddr_in6>()) };
-                        let ip = Ipv6Addr::from(sin6.sin6_addr.s6_addr);
+                        let octets = clear_kame_scope(sin6.sin6_addr.s6_addr);
+                        let ip = Ipv6Addr::from(octets);
                         let s = ip.to_string();
                         if !entry.ipv6.contains(&s) {
                             entry.ipv6.push(s);
@@ -145,6 +146,22 @@ pub(super) fn adapters() -> Result<Vec<NetworkInterfaceInfo>> {
     Ok(map.into_values().collect())
 }
 
+#[cfg(target_os = "macos")]
+fn clear_kame_scope(mut octets: [u8; 16]) -> [u8; 16] {
+    // BSD/macOS KAME embeds the 16-bit interface scope index in bytes [2..4]
+    // of link-local (fe80::/10) addresses; clear it so the IP is valid.
+    if octets[0] == 0xfe && (octets[1] & 0xc0) == 0x80 {
+        octets[2] = 0;
+        octets[3] = 0;
+    }
+    octets
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clear_kame_scope(octets: [u8; 16]) -> [u8; 16] {
+    octets
+}
+
 pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
     ensure!(!id.is_empty(), "未选择出站网卡");
     let id = id.to_owned();
@@ -152,8 +169,10 @@ pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
         let nic = adapters()?
             .into_iter()
             .find(|n| n.id.eq_ignore_ascii_case(&id) || n.name.eq_ignore_ascii_case(&id))
-            .context("找不到指定网卡，请重新选择")?;
-        ensure!(nic.is_up, "指定网卡未连接");
+            .ok_or(super::NicMissingOrOffline("找不到指定网卡，请重新选择"))?;
+        if !nic.is_up {
+            return Err(super::NicMissingOrOffline("指定网卡未连接").into());
+        }
         ensure!(nic.if_index != 0, "指定网卡索引无效");
 
         let ip = target.ip();
@@ -172,8 +191,15 @@ pub(super) async fn select(target: SocketAddr, id: &str) -> Result<Binding> {
                 !addr.is_unspecified()
                     && !addr.is_multicast()
                     && addr.is_loopback() == ip.is_loopback()
+                    && match (*addr, ip) {
+                        (IpAddr::V4(a), IpAddr::V4(b)) => a.is_link_local() == b.is_link_local(),
+                        (IpAddr::V6(a), IpAddr::V6(b)) => {
+                            a.is_unicast_link_local() == b.is_unicast_link_local()
+                        }
+                        _ => false,
+                    }
             })
-            .context("指定网卡无匹配的首选源地址")?;
+            .ok_or(super::NicFamilyMismatch("指定网卡无匹配的首选源地址"))?;
         let mut source = SocketAddr::new(local, 0);
         if let SocketAddr::V6(v6) = &mut source {
             if v6.ip().is_unicast_link_local() {

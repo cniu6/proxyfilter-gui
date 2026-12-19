@@ -17,7 +17,7 @@ pub(crate) mod udp;
 
 use crate::process::RunningProcessInfo;
 use crate::tun::device::OutboundGuard;
-use crate::tun::stack::{build_record_for, evaluate_flow};
+use crate::tun::stack::{build_record_for_target, evaluate_flow_target};
 use crate::tun::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use proxyfilter_core::telemetry::FlowGuard;
@@ -39,8 +39,10 @@ pub(crate) const MAX_TCP_FLOWS: usize = 4096;
 pub(crate) struct Intercepted {
     /// The app's own socket address.
     pub src: SocketAddr,
-    /// The destination the app asked for before the redirect.
+    /// The destination the app asked for before the redirect (port-only placeholder when `domain` is un-resolved).
     pub dst: SocketAddr,
+    /// Original hostname when the OS hook intercepted a domain-addressed flow (e.g. macOS NetworkExtension).
+    pub domain: Option<String>,
     /// The owner when the hook already knows it (eBPF, Network Extension, WFP).
     /// `None` means look it up from the system socket table.
     pub owner: Option<RunningProcessInfo>,
@@ -83,7 +85,15 @@ impl Relay {
         let (pid, name, path) = owner.map(|p| (p.pid, p.name, p.path)).unwrap_or_default();
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
-        let outcome = evaluate_flow(&dns, &snapshot, &name, &path, flow.dst, protocol);
+        let outcome = evaluate_flow_target(
+            &dns,
+            &snapshot,
+            &name,
+            &path,
+            flow.domain.as_deref(),
+            flow.dst,
+            protocol,
+        );
         let node = match &outcome.action {
             RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
@@ -95,7 +105,7 @@ impl Relay {
                 .clone()
                 .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
-        let record = build_record_for(
+        let record = build_record_for_target(
             self.mode,
             self.unknown_name,
             pid,
@@ -103,6 +113,7 @@ impl Relay {
             &path,
             protocol,
             flow.src,
+            flow.domain.as_deref(),
             flow.dst,
             &outcome,
             nic.as_deref(),
@@ -120,7 +131,9 @@ impl Relay {
             name
         };
         let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
-        let not_unicast = dns.bypass_lan_multicast && is_multicast_or_link_local(flow.dst.ip());
+        let not_unicast = dns.bypass_lan_multicast
+            && flow.domain.is_none()
+            && is_multicast_or_link_local(flow.dst.ip());
         if missing_proxy
             || not_unicast
             || matches!(
@@ -129,6 +142,10 @@ impl Relay {
             )
         {
             guard.block();
+            let shown_dst = match flow.domain.as_deref() {
+                Some(host) => format!("{host}:{}", flow.dst.port()),
+                None => flow.dst.to_string(),
+            };
             ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,
@@ -136,7 +153,7 @@ impl Relay {
                 format!(
                     "{} {protocol:?} blocked -> {} [{}]",
                     self.mode.short_name(),
-                    flow.dst,
+                    shown_dst,
                     outcome.rule_name
                 ),
             );
@@ -148,6 +165,7 @@ impl Relay {
             target: UpstreamTarget {
                 ctx: Arc::clone(ctx),
                 dst: flow.dst,
+                domain: flow.domain.clone(),
                 action: outcome.action,
                 node,
                 nic,

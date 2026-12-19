@@ -89,7 +89,7 @@ pub(super) fn ensure_service() -> Result<()> {
         }
         // Point an existing registration at this copy of the driver.
         // SAFETY: open service handle; null pointers leave other settings alone.
-        unsafe {
+        let changed = unsafe {
             ChangeServiceConfigW(
                 svc,
                 SERVICE_NO_CHANGE,
@@ -104,6 +104,11 @@ pub(super) fn ensure_service() -> Result<()> {
                 std::ptr::null(),
             )
         };
+        if changed == 0 {
+            let err = last_error();
+            let _ = Sc(svc);
+            return Err(err).context("无法更新驱动服务路径");
+        }
     }
     let svc = Sc(svc);
     // SAFETY: open service handle, no arguments.

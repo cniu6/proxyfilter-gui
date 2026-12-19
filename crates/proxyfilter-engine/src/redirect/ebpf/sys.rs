@@ -53,9 +53,18 @@ impl Attr {
 
 /// An LRU hash map with `u32` keys.
 pub(crate) fn create_map(value_size: u32, entries: u32) -> io::Result<OwnedFd> {
+    create_map_sized(4, value_size, entries)
+}
+
+/// An LRU hash map with `key_size`-byte keys.
+pub(crate) fn create_map_sized(
+    key_size: u32,
+    value_size: u32,
+    entries: u32,
+) -> io::Result<OwnedFd> {
     Attr::new()
         .u32(0, MAP_TYPE_LRU_HASH)
-        .u32(4, 4)
+        .u32(4, key_size)
         .u32(8, value_size)
         .u32(12, entries)
         .fd(MAP_CREATE)
@@ -111,6 +120,35 @@ pub(crate) fn lookup<const N: usize>(map: &OwnedFd, key: u32) -> Option<[u8; N]>
     attr.call(MAP_LOOKUP_ELEM).ok().map(|_| value)
 }
 
+/// Copy the value for a 64-bit `key` out of `map`, or `None` when absent.
+pub(crate) fn lookup_u64<const N: usize>(map: &OwnedFd, key: u64) -> Option<[u8; N]> {
+    let mut value = [0u8; N];
+    let key = key.to_ne_bytes();
+    let mut attr = Attr::new();
+    attr.u32(0, map.as_raw_fd() as u32)
+        .u64(8, key.as_ptr() as u64)
+        .u64(16, value.as_mut_ptr() as u64);
+    attr.call(MAP_LOOKUP_ELEM).ok().map(|_| value)
+}
+
+/// Convert a Linux user-space `stat.st_dev` (`gnu_dev_makedev` / `new_encode_dev`)
+/// into the kernel's internal 32-bit `MKDEV(major, minor)` (`12:20`) expected by
+/// `bpf_get_ns_current_pid_tgid` (`ns_match`).
+pub(crate) const fn kernel_dev_t(st_dev: u64) -> u64 {
+    let major = ((st_dev >> 8) & 0x0fff) | ((st_dev >> 32) & !0x0fff);
+    let minor = (st_dev & 0xff) | ((st_dev >> 12) & !0xff);
+    ((major & 0x0fff) << 20) | (minor & 0x000f_ffff)
+}
+
+/// Kernel `(dev_t, ino)` of this process's PID namespace (`/proc/self/ns/pid`)
+/// so eBPF hooks resolve TGIDs in the same PID namespace as our `/proc` mount
+/// and `std::process::id()` (critical in WSL2, Docker, LXC and `unshare --pid`).
+pub(crate) fn pidns_id() -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata("/proc/self/ns/pid")?;
+    Ok((kernel_dev_t(meta.dev()), meta.ino()))
+}
+
 /// Cookie of this process's network namespace (Linux 5.14+).
 pub(crate) fn netns_cookie() -> io::Result<u64> {
     const SO_NETNS_COOKIE: libc::c_int = 71;
@@ -131,4 +169,26 @@ pub(crate) fn netns_cookie() -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     Ok(cookie)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn userspace_makedev(major: u64, minor: u64) -> u64 {
+        (minor & 0xff)
+            | ((major & 0x0fff) << 8)
+            | ((minor & !0xff) << 12)
+            | ((major & !0x0fff) << 32)
+    }
+
+    #[test]
+    fn kernel_dev_t_translates_userspace_st_dev_to_kernel_mkdev() {
+        assert_eq!(kernel_dev_t(userspace_makedev(0, 4)), 4);
+        assert_eq!(kernel_dev_t(userspace_makedev(8, 1)), (8 << 20) | 1);
+        assert_eq!(
+            kernel_dev_t(userspace_makedev(259, 0x1_0203)),
+            (259 << 20) | 0x1_0203
+        );
+    }
 }

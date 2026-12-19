@@ -69,11 +69,15 @@ impl SignalQuality {
         Self(raw.min(100) as u8)
     }
 
-    /// RSSI dBm (typically -100..-40) mapped to a coarse percentage. Unknown
-    /// or out-of-range values remain 0, which the view renders as "unknown".
+    /// RSSI dBm (typically -100..-40, with stronger signals -39..-1 clamped to 100%)
+    /// mapped to a coarse percentage. Unknown/non-negative or out-of-range (< -100)
+    /// values remain 0, which the view renders as "unknown".
     pub fn from_rssi(rssi: isize) -> Self {
-        if !(-100..=-40).contains(&rssi) {
+        if !(-100..=-1).contains(&rssi) {
             return Self(0);
+        }
+        if rssi >= -40 {
+            return Self(100);
         }
         Self((((rssi + 100) * 100) / 60) as u8)
     }

@@ -191,6 +191,8 @@ impl TrafficEngine for WinDivertEngine {
             let flows = Arc::new(DivertedFlowTable::new());
             let running = Arc::new(AtomicBool::new(true));
             let (shutdown, rx) = watch::channel(false);
+            let (udp_tx, udp_rx) =
+                tokio::sync::mpsc::channel::<win_worker::DivertedUdpDatagram>(512);
 
             let pkt_handle = Arc::clone(&handle);
             let pkt_ctx = Arc::clone(&ctx_swap);
@@ -209,6 +211,7 @@ impl TrafficEngine for WinDivertEngine {
                         pkt_running,
                         tcp_relay_port,
                         udp_relay_port,
+                        udp_tx,
                     );
                 }) {
                 Ok(handle) => handle,
@@ -221,12 +224,13 @@ impl TrafficEngine for WinDivertEngine {
                 }
             };
 
+            let relay_handle = Arc::clone(&handle);
             let relay_ctx = Arc::clone(&ctx_swap);
             let relay_flows = Arc::clone(&flows);
             let relay_thread = match std::thread::Builder::new()
                 .name("windivert-relay-loop".into())
                 .spawn(move || {
-                    win_worker::relay_loop(relay, relay_ctx, relay_flows, rx);
+                    win_worker::relay_loop(relay, relay_handle, relay_ctx, relay_flows, udp_rx, rx);
                 }) {
                 Ok(handle) => handle,
                 Err(err) => {
@@ -276,7 +280,7 @@ impl TrafficEngine for WinDivertEngine {
             let guard = self.state.lock();
             let run = guard.as_ref().context("WinDivert 引擎尚未启动")?;
             run.ctx_swap.store(ctx);
-            run.bitmap.clear_all();
+            run.bitmap.clear_direct();
             Ok(())
         }
         #[cfg(not(windows))]
@@ -290,7 +294,7 @@ impl TrafficEngine for WinDivertEngine {
         #[cfg(windows)]
         {
             if let Some(run) = self.state.lock().as_ref() {
-                run.bitmap.clear_all();
+                run.bitmap.clear_direct();
             }
         }
         Ok(())
@@ -334,9 +338,9 @@ impl TrafficEngine for WinDivertEngine {
 mod win_worker {
     use super::ffi::{WinDivertAddress, WinDivertHandle};
     use super::nat::{
-        inspect_packet, relay_peer_matches, rewrite_outbound_to_relay,
-        rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable, FlowKey,
-        PortDecisionBitmap,
+        action_fails_closed, build_udp_reply_packet, inspect_packet, relay_peer_matches,
+        rewrite_outbound_to_relay, rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable,
+        FlowKey, PortDecisionBitmap, UdpFlowKey,
     };
     use crate::mixed::{socks, udp::wire};
     use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
@@ -354,9 +358,28 @@ mod win_worker {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::AsyncReadExt;
     use tokio::net::{lookup_host, TcpSocket, TcpStream};
     use tokio::sync::{mpsc, watch};
+
+    const MAX_UDP_SESSIONS: usize = 512;
+
+    pub(crate) struct DivertedUdpDatagram {
+        pub(crate) flow: DivertedFlow,
+        pub(crate) payload: Vec<u8>,
+        pub(crate) reply_addr: WinDivertAddress,
+    }
+
+    #[derive(Clone)]
+    struct UdpSessionEntry {
+        id: u64,
+        tx: mpsc::Sender<(Vec<u8>, WinDivertAddress)>,
+    }
+
+    fn next_udp_session_id() -> u64 {
+        static NEXT_UDP_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+        NEXT_UDP_SESSION_ID.fetch_add(1, Ordering::Relaxed)
+    }
 
     fn next_divert_conn_id() -> u64 {
         static NEXT_ID: AtomicU64 = AtomicU64::new(800_000);
@@ -404,6 +427,7 @@ mod win_worker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn packet_loop(
         handle: Arc<WinDivertHandle>,
         ctx_swap: Arc<ArcSwap<EngineContext>>,
@@ -412,6 +436,7 @@ mod win_worker {
         running: Arc<AtomicBool>,
         tcp_relay_port: u16,
         udp_relay_port: u16,
+        udp_tx: mpsc::Sender<DivertedUdpDatagram>,
     ) {
         let mut buf = vec![0u8; 65_535];
         let mut addr = WinDivertAddress::default();
@@ -439,7 +464,7 @@ mod win_worker {
                     is_ipv6: meta.is_ipv6,
                     src_port: meta.dst.port(),
                 };
-                if let Some(flow) = flows.get(&key) {
+                if let Some(flow) = flows.get_and_touch(&key) {
                     if rewrite_relay_reply_to_client(pkt, flow.orig_dst) {
                         addr.set_outbound(false);
                         addr.set_impostor(true);
@@ -475,6 +500,11 @@ mod win_worker {
                             continue;
                         }
                         // Established intercepted TCP flow -> redirect to local TCP relay.
+                        flows.touch(&FlowKey {
+                            proto: 6,
+                            is_ipv6: meta.is_ipv6,
+                            src_port: meta.src.port(),
+                        });
                         if rewrite_outbound_to_relay(pkt, tcp_relay_port).is_some() {
                             addr.set_outbound(false);
                             addr.set_impostor(true);
@@ -540,47 +570,62 @@ mod win_worker {
                 ctx.rules.evaluate(&query)
             };
 
+            let protection = ctx.protection.load_full();
+            let udp_blocked = meta.proto == 17
+                && outcome.rule_source != RuleSource::LoopGuard
+                && crate::tun::stack::udp_policy_rejects(
+                    &protection,
+                    &dns,
+                    meta.dst.port(),
+                    matches!(outcome.action, RuleAction::Proxy(_)),
+                );
+            let ipv6_blocked = meta.is_ipv6
+                && outcome.rule_source != RuleSource::LoopGuard
+                && dns.ipv6_policy == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
+                && matches!(outcome.action, RuleAction::Proxy(_));
+            if action_fails_closed(&outcome.action) || udp_blocked || ipv6_blocked {
+                // Drop packet silently without re-injecting (fail-closed for Block and unresolved AdaptiveGroup).
+                let record = ConnectionRecord {
+                    id: next_divert_conn_id(),
+                    timestamp_ms: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64,
+                    pid,
+                    process_name: if proc_name.is_empty() {
+                        "windivert".into()
+                    } else {
+                        proc_name
+                    },
+                    process_path: proc_path,
+                    protocol: transport,
+                    is_ipv6: meta.is_ipv6,
+                    src_addr: meta.src.to_string(),
+                    dst_host: meta.dst.ip().to_string(),
+                    dst_ip: Some(meta.dst.ip()),
+                    dst_port: meta.dst.port(),
+                    rule_name: outcome.rule_name,
+                    rule_source: outcome.rule_source,
+                    action_label: outcome.action.summary(),
+                    engine_used: EngineMode::WinDivert,
+                    nic_name: "System".into(),
+                    up_bytes: 0,
+                    down_bytes: 0,
+                    rtt_ms: 0,
+                    lifetime_ms: 0,
+                    state: ConnectionState::Blocked,
+                };
+                let flow = ctx.telemetry.begin_flow(
+                    record,
+                    outcome.eval_ns,
+                    &RuleAction::Block,
+                    ctx.protection.load().handle_direct_connections,
+                );
+                flow.block();
+                continue;
+            }
+
             match outcome.action {
-                RuleAction::Block => {
-                    // Drop packet silently without re-injecting.
-                    let record = ConnectionRecord {
-                        id: next_divert_conn_id(),
-                        timestamp_ms: SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as u64,
-                        pid,
-                        process_name: if proc_name.is_empty() {
-                            "windivert".into()
-                        } else {
-                            proc_name
-                        },
-                        process_path: proc_path,
-                        protocol: transport,
-                        is_ipv6: meta.is_ipv6,
-                        src_addr: meta.src.to_string(),
-                        dst_host: meta.dst.ip().to_string(),
-                        dst_ip: Some(meta.dst.ip()),
-                        dst_port: meta.dst.port(),
-                        rule_name: outcome.rule_name,
-                        rule_source: outcome.rule_source,
-                        action_label: outcome.action.summary(),
-                        engine_used: EngineMode::WinDivert,
-                        nic_name: "System".into(),
-                        up_bytes: 0,
-                        down_bytes: 0,
-                        rtt_ms: 0,
-                        lifetime_ms: 0,
-                        state: ConnectionState::Blocked,
-                    };
-                    let flow = ctx.telemetry.begin_flow(
-                        record,
-                        outcome.eval_ns,
-                        &RuleAction::Block,
-                        ctx.protection.load().handle_direct_connections,
-                    );
-                    flow.block();
-                }
                 RuleAction::Direct => {
                     if meta.proto == 6 {
                         bitmap.mark_direct(meta.src.port(), meta.is_ipv6);
@@ -588,50 +633,59 @@ mod win_worker {
                     let _ = handle.send(pkt, &mut addr, false);
                 }
                 RuleAction::Proxy(_) | RuleAction::DirectNic(_) => {
-                    let relay_port = if meta.proto == 6 {
+                    let flow = DivertedFlow {
+                        orig_src: meta.src,
+                        orig_dst: meta.dst,
+                        pid,
+                        process_name: proc_name,
+                        process_path: proc_path,
+                        rule_name: outcome.rule_name,
+                        action: outcome.action,
+                        via_nic: outcome.via_nic,
+                        nic_missing_policy: outcome.nic_missing_policy,
+                        created_at: Instant::now(),
+                    };
+                    if meta.proto == 6 {
                         bitmap.mark_intercept(meta.src.port(), meta.is_ipv6);
-                        tcp_relay_port
-                    } else {
-                        udp_relay_port
-                    };
-                    let key = FlowKey {
-                        proto: meta.proto,
-                        is_ipv6: meta.is_ipv6,
-                        src_port: meta.src.port(),
-                    };
-                    flows.insert(
-                        key,
-                        DivertedFlow {
-                            orig_src: meta.src,
-                            orig_dst: meta.dst,
-                            pid,
-                            process_name: proc_name,
-                            process_path: proc_path,
-                            rule_name: outcome.rule_name,
-                            action: outcome.action,
-                            via_nic: outcome.via_nic,
-                            nic_missing_policy: outcome.nic_missing_policy,
-                            created_at: Instant::now(),
-                        },
-                    );
-                    if rewrite_outbound_to_relay(pkt, relay_port).is_some() {
-                        addr.set_outbound(false);
-                        addr.set_impostor(true);
-                        addr.mark_checksums_valid();
-                        let _ = handle.send(pkt, &mut addr, true);
+                        let key = FlowKey {
+                            proto: 6,
+                            is_ipv6: meta.is_ipv6,
+                            src_port: meta.src.port(),
+                        };
+                        flows.insert(key, flow);
+                        if rewrite_outbound_to_relay(pkt, tcp_relay_port).is_some() {
+                            addr.set_outbound(false);
+                            addr.set_impostor(true);
+                            addr.mark_checksums_valid();
+                            let _ = handle.send(pkt, &mut addr, true);
+                        }
+                    } else if meta.total_len >= meta.l4_offset + 8 {
+                        // Forward UDP datagrams with full 4-tuple metadata so a single
+                        // unconnected client port talking to multiple destinations never
+                        // cross-wires payloads or replies.
+                        let payload = pkt[meta.l4_offset + 8..meta.total_len].to_vec();
+                        let mut reply_addr = addr;
+                        reply_addr.set_outbound(false);
+                        reply_addr.set_impostor(true);
+                        reply_addr.mark_checksums_valid();
+                        let _ = udp_tx.try_send(DivertedUdpDatagram {
+                            flow,
+                            payload,
+                            reply_addr,
+                        });
                     }
                 }
-                RuleAction::AdaptiveGroup { .. } => {
-                    let _ = handle.send(pkt, &mut addr, false);
-                }
+                RuleAction::Block | RuleAction::AdaptiveGroup { .. } => {}
             }
         }
     }
 
     pub fn relay_loop(
         relay: RelaySockets,
+        handle: Arc<WinDivertHandle>,
         ctx_swap: Arc<ArcSwap<EngineContext>>,
         flows: Arc<DivertedFlowTable>,
+        mut udp_rx: mpsc::Receiver<DivertedUdpDatagram>,
         mut rx: watch::Receiver<bool>,
     ) {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -648,74 +702,31 @@ mod win_worker {
             ) else {
                 return;
             };
-            let udp4 = tokio::net::UdpSocket::from_std(relay.udp4)
-                .ok()
-                .map(Arc::new);
-            let udp6 = tokio::net::UdpSocket::from_std(relay.udp6)
-                .ok()
-                .map(Arc::new);
-            let udp_sessions: Arc<RwLock<HashMap<FlowKey, mpsc::Sender<Vec<u8>>>>> =
+            // Keep the reserved UDP relay sockets alive while the WinDivert filter is active.
+            let _udp_keepalive = (relay.udp4, relay.udp6);
+            let udp_sessions: Arc<RwLock<HashMap<UdpFlowKey, UdpSessionEntry>>> =
                 Arc::new(RwLock::new(HashMap::new()));
-            // Separate buffers: each recv future holds a mutable borrow for its
-            // whole lifetime, so they cannot share one buffer inside `select!`.
-            let mut udp4_buf = vec![0u8; 65_535];
-            let mut udp6_buf = vec![0u8; 65_535];
             let mut prune_tick = tokio::time::interval(Duration::from_secs(30));
 
-            // Handle one accepted TCP connection or one UDP datagram from the
-            // family-specific relay. A duplicate accept in the same iteration
-            // cannot happen: each listener is polled once per select loop.
+            // Handle one accepted TCP connection from the family-specific relay.
             macro_rules! on_tcp {
                 ($accepted:expr) => {{
                     let Ok((client, peer)) = $accepted else {
                         continue;
                     };
                     let key = FlowKey::from_peer(6, peer);
-                    let Some(flow_meta) = flows.get(&key) else {
+                    let Some((flow_id, flow_meta)) = flows.mark_active(&key) else {
                         continue;
                     };
                     if !relay_peer_matches(peer.ip(), flow_meta.orig_src.ip()) {
+                        flows.mark_closed(&key, flow_id);
                         continue;
                     }
                     let ctx = ctx_swap.load_full();
                     let flows_c = Arc::clone(&flows);
                     tokio::spawn(async move {
                         let _ = handle_diverted_tcp(client, ctx, flow_meta).await;
-                        let _ = flows_c.remove(&key);
-                    });
-                }};
-            }
-            macro_rules! on_udp {
-                ($datagram:expr, $sock:expr, $buf:expr) => {{
-                    let Ok((n, peer)) = $datagram else {
-                        continue;
-                    };
-                    let Some(reply_sock) = $sock.as_ref().map(Arc::clone) else {
-                        continue;
-                    };
-                    let key = FlowKey::from_peer(17, peer);
-                    let Some(flow_meta) = flows.get(&key) else {
-                        continue;
-                    };
-                    if !relay_peer_matches(peer.ip(), flow_meta.orig_src.ip()) {
-                        continue;
-                    }
-                    let payload = $buf[..n].to_vec();
-                    if let Some(existing) = udp_sessions.read().get(&key).cloned() {
-                        if existing.try_send(payload.clone()).is_ok() {
-                            continue;
-                        }
-                    }
-                    let (tx, rx_pkt) = mpsc::channel::<Vec<u8>>(32);
-                    let _ = tx.try_send(payload);
-                    udp_sessions.write().insert(key, tx);
-                    let ctx = ctx_swap.load_full();
-                    let sessions_c = Arc::clone(&udp_sessions);
-                    let flows_c = Arc::clone(&flows);
-                    tokio::spawn(async move {
-                        let _ = handle_diverted_udp(reply_sock, peer, ctx, flow_meta, rx_pkt).await;
-                        sessions_c.write().remove(&key);
-                        let _ = flows_c.remove(&key);
+                        flows_c.mark_closed(&key, flow_id);
                     });
                 }};
             }
@@ -729,18 +740,40 @@ mod win_worker {
                     }
                     accepted = tcp4.accept() => on_tcp!(accepted),
                     accepted = tcp6.accept() => on_tcp!(accepted),
-                    datagram = async {
-                        match &udp4 {
-                            Some(sock) => sock.recv_from(&mut udp4_buf).await,
-                            None => std::future::pending().await,
+                    maybe_dgram = udp_rx.recv() => {
+                        let Some(dgram) = maybe_dgram else { break; };
+                        let session_key = UdpFlowKey::new(dgram.flow.orig_src, dgram.flow.orig_dst);
+                        let item = (dgram.payload, dgram.reply_addr);
+                        let item = if let Some(existing) = udp_sessions.read().get(&session_key).cloned() {
+                            match existing.tx.try_send(item) {
+                                // Backpressure drops the excess datagram rather than spawning duplicate tasks.
+                                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => continue,
+                                Err(mpsc::error::TrySendError::Closed(returned)) => returned,
+                            }
+                        } else {
+                            item
+                        };
+                        if udp_sessions.read().len() >= MAX_UDP_SESSIONS {
+                            continue;
                         }
-                    } => on_udp!(datagram, udp4, udp4_buf),
-                    datagram = async {
-                        match &udp6 {
-                            Some(sock) => sock.recv_from(&mut udp6_buf).await,
-                            None => std::future::pending().await,
-                        }
-                    } => on_udp!(datagram, udp6, udp6_buf),
+                        let (tx, rx_pkt) = mpsc::channel::<(Vec<u8>, WinDivertAddress)>(32);
+                        let _ = tx.try_send(item);
+                        let session_id = next_udp_session_id();
+                        udp_sessions.write().insert(
+                            session_key,
+                            UdpSessionEntry { id: session_id, tx },
+                        );
+                        let ctx = ctx_swap.load_full();
+                        let sessions_c = Arc::clone(&udp_sessions);
+                        let handle_c = Arc::clone(&handle);
+                        tokio::spawn(async move {
+                            let _ = handle_diverted_udp(handle_c, ctx, dgram.flow, rx_pkt).await;
+                            let mut guard = sessions_c.write();
+                            if guard.get(&session_key).is_some_and(|e| e.id == session_id) {
+                                guard.remove(&session_key);
+                            }
+                        });
+                    }
                 }
             }
         });
@@ -748,11 +781,10 @@ mod win_worker {
     }
 
     async fn handle_diverted_udp(
-        relay_sock: Arc<tokio::net::UdpSocket>,
-        client_peer: SocketAddr,
+        handle: Arc<WinDivertHandle>,
         ctx: Arc<EngineContext>,
         meta: DivertedFlow,
-        mut rx_from_client: mpsc::Receiver<Vec<u8>>,
+        mut rx_from_client: mpsc::Receiver<(Vec<u8>, WinDivertAddress)>,
     ) -> Result<()> {
         let node = match &meta.action {
             RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_proxy(id),
@@ -812,7 +844,7 @@ mod win_worker {
             meta.nic_missing_policy,
         )
         .await;
-        let (upstream, _ctl, socks5_framed) = match opened {
+        let (upstream, mut ctl, socks5_framed) = match opened {
             Ok(v) => v,
             Err(err) => {
                 flow.fail();
@@ -821,7 +853,13 @@ mod win_worker {
         };
         flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         let header = socks5_framed.then(|| wire::header(meta.orig_dst));
+        let expected_target = wire::Target {
+            host: meta.orig_dst.ip().to_canonical().to_string(),
+            port: meta.orig_dst.port(),
+        };
         let mut resp_buf = vec![0u8; 65_535];
+        let mut ctl_buf = [0u8; 16];
+        let mut last_reply_addr: Option<WinDivertAddress> = None;
         let deadline = tokio::time::sleep(idle);
         tokio::pin!(deadline);
 
@@ -829,8 +867,20 @@ mod win_worker {
             tokio::select! {
                 biased;
                 _ = &mut deadline => break,
+                ctl_closed = async {
+                    match ctl.as_mut() {
+                        Some(stream) => stream.read(&mut ctl_buf).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    match ctl_closed {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => continue,
+                    }
+                }
                 maybe_pkt = rx_from_client.recv() => {
-                    let Some(payload) = maybe_pkt else { break; };
+                    let Some((payload, reply_addr)) = maybe_pkt else { break; };
+                    last_reply_addr = Some(reply_addr);
                     deadline.as_mut().reset(tokio::time::Instant::now() + idle);
                     let send_res = if let Some(hdr) = &header {
                         let mut framed = Vec::with_capacity(hdr.len() + payload.len());
@@ -851,11 +901,18 @@ mod win_worker {
                     let raw = &resp_buf[..n];
                     let reply = if socks5_framed {
                         let Some(dgram) = wire::Datagram::parse(raw) else { continue; };
+                        if !expected_target.accepts_reply(&dgram.target) {
+                            continue;
+                        }
                         dgram.payload
                     } else {
                         raw
                     };
-                    if relay_sock.send_to(reply, client_peer).await.is_err() {
+                    let Some(mut reply_addr) = last_reply_addr else { continue; };
+                    let Some(mut packet) = build_udp_reply_packet(meta.orig_dst, meta.orig_src, reply) else {
+                        continue;
+                    };
+                    if handle.send(&mut packet, &mut reply_addr, true).is_err() {
                         break;
                     }
                     flow.add_bytes(0, reply.len() as u64);
@@ -1088,76 +1145,18 @@ mod win_worker {
                 )
                 .await?;
                 crate::chain::reach_exit(&mut stream, route).await?;
-                let proxy = &route.exit;
-                let connected: Result<TcpStream> = match proxy.protocol {
-                    ProxyProtocol::Http => {
-                        let target_auth = if dst.is_ipv6() {
-                            format!("[{}]:{}", dst.ip(), dst.port())
-                        } else {
-                            dst.to_string()
-                        };
-                        stream
-                            .write_all(
-                                format!(
-                                    "CONNECT {target_auth} HTTP/1.1\r\nHost: {target_auth}\r\n\r\n"
-                                )
-                                .as_bytes(),
-                            )
-                            .await?;
-                        let mut reader = BufReader::new(stream);
-                        let mut line = String::new();
-                        reader.read_line(&mut line).await?;
-                        ensure!(
-                            line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"),
-                            "上游 HTTP 代理拒绝 CONNECT: {}",
-                            line.trim()
-                        );
-                        loop {
-                            line.clear();
-                            let n = reader.read_line(&mut line).await?;
-                            if n == 0 || line == "\r\n" {
-                                break;
-                            }
-                        }
-                        Ok(reader.into_inner())
-                    }
-                    ProxyProtocol::Socks5 => {
-                        stream.write_all(&[5, 1, 0]).await?;
-                        let mut method = [0u8; 2];
-                        stream.read_exact(&mut method).await?;
-                        ensure!(method == [5, 0], "SOCKS5 上游拒绝无认证握手");
-                        let mut req = vec![5, 1, 0];
-                        match dst {
-                            SocketAddr::V4(v4) => {
-                                req.push(1);
-                                req.extend_from_slice(&v4.ip().octets());
-                            }
-                            SocketAddr::V6(v6) => {
-                                req.push(4);
-                                req.extend_from_slice(&v6.ip().octets());
-                            }
-                        }
-                        req.extend_from_slice(&dst.port().to_be_bytes());
-                        stream.write_all(&req).await?;
-                        let mut head = [0u8; 4];
-                        stream.read_exact(&mut head).await?;
-                        ensure!(head[0] == 5 && head[1] == 0, "SOCKS5 上游握手失败");
-                        let skip = match head[3] {
-                            1 => 6,
-                            4 => 18,
-                            3 => (stream.read_u8().await? as usize) + 2,
-                            _ => bail!("无效的 SOCKS5 地址类型"),
-                        };
-                        let mut skip_buf = vec![0u8; skip];
-                        stream.read_exact(&mut skip_buf).await?;
-                        Ok(stream)
-                    }
-                    _ => bail!("WinDivert 暂不支持此上游代理协议"),
-                };
-                let connected = connected?;
+                // Reuse the byte-by-byte bounded tunnel handshake (with HOP_TIMEOUT)
+                // so post-CONNECT server-first payload bytes are never dropped by BufReader.
+                crate::chain::tunnel(
+                    &mut stream,
+                    &route.exit,
+                    &dst.ip().to_canonical().to_string(),
+                    dst.port(),
+                )
+                .await?;
                 // Only the entry hop is dialed from this machine.
                 ctx.loop_guard.record_server(entry, hop.ip());
-                Ok(connected)
+                Ok(stream)
             }
             _ => bail!("不支持的 WinDivert 路由动作"),
         }

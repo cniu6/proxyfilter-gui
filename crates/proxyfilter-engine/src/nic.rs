@@ -4,6 +4,32 @@ use proxyfilter_core::{NetworkInterfaceInfo, NicMissingPolicy};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tokio::net::{TcpSocket, UdpSocket};
 
+/// The selected adapter is missing or disconnected (eligible for `FallbackDirect`).
+#[derive(Debug)]
+pub(crate) struct NicMissingOrOffline(pub &'static str);
+
+impl std::fmt::Display for NicMissingOrOffline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for NicMissingOrOffline {}
+
+/// The selected adapter is UP, but does not carry a compatible address for this
+/// target's IP family/scope (callers resolving dual-stack names should try another
+/// address instead of failing open onto a different interface).
+#[derive(Debug)]
+pub struct NicFamilyMismatch(pub &'static str);
+
+impl std::fmt::Display for NicFamilyMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for NicFamilyMismatch {}
+
 #[cfg(unix)]
 mod unix_nic;
 #[cfg(windows)]
@@ -46,15 +72,15 @@ pub async fn bind_tcp_interface(socket: &TcpSocket, target: SocketAddr, id: &str
     #[cfg(windows)]
     {
         let binding = windows_nic::select(target, id).await?;
-        binding.pin(socket)?;
         socket.bind(binding.source)?;
+        binding.pin(socket)?;
         Ok(())
     }
     #[cfg(unix)]
     {
         let binding = unix_nic::select(target, id).await?;
-        binding.pin(socket)?;
         socket.bind(binding.source)?;
+        binding.pin(socket)?;
         Ok(())
     }
     #[cfg(not(any(windows, unix)))]
@@ -98,7 +124,11 @@ pub async fn bind_tcp_interface_or_fallback(
 ) -> Result<bool> {
     match bind_tcp_interface(socket, target, id).await {
         Ok(()) => Ok(true),
-        Err(_) if policy == NicMissingPolicy::FallbackDirect => Ok(false),
+        Err(err)
+            if policy == NicMissingPolicy::FallbackDirect && err.is::<NicMissingOrOffline>() =>
+        {
+            Ok(false)
+        }
         Err(err) => Err(err),
     }
 }
@@ -112,7 +142,9 @@ pub async fn bind_udp_interface_or_fallback(
 ) -> Result<(UdpSocket, bool)> {
     match bind_udp_interface(target, id).await {
         Ok(sock) => Ok((sock, true)),
-        Err(_) if policy == NicMissingPolicy::FallbackDirect => {
+        Err(err)
+            if policy == NicMissingPolicy::FallbackDirect && err.is::<NicMissingOrOffline>() =>
+        {
             let local = match target {
                 SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),

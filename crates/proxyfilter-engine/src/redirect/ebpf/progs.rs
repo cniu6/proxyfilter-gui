@@ -8,14 +8,22 @@ use super::asm::*;
 const HELPER_LOOKUP: i32 = 1;
 const HELPER_UPDATE: i32 = 2;
 const HELPER_PID_TGID: i32 = 14;
+const HELPER_SOCKET_COOKIE: i32 = 46;
+const HELPER_NS_PID_TGID: i32 = 120;
 const HELPER_NETNS_COOKIE: i32 = 122;
+const BPF_ANY: i32 = 0;
 const NOEXIST: i32 = 1;
 const TCP: i32 = 6;
 const UDP: i32 = 17;
 /// The IPv4-mapped prefix word `00 00 ff ff`, as a little-endian load sees it.
-const MAPPED: u32 = 0xffff_0000;
+const MAPPED: u32 = u32::from_ne_bytes([0, 0, 0xff, 0xff]);
+/// Final 32-bit word of `::1` in memory order.
+const V6_LOOPBACK_LAST: u32 = u32::from_ne_bytes([0, 0, 0, 1]);
 /// Probes before a connect fails closed for want of a free slot.
 const PROBES: usize = 4;
+/// Native IPv6 UDP listener stripe count so one unconnected UDPv6 socket can
+/// talk to multiple distinct IPv6 destinations concurrently on `[::1]`.
+pub(crate) const UDP6_PORTS: usize = 4;
 
 // `struct bpf_sock_addr` offsets.
 const USER_IP4: i16 = 4;
@@ -23,20 +31,30 @@ const USER_IP6: i16 = 8;
 const USER_PORT: i16 = 24;
 const PROTOCOL: i16 = 36;
 
-// Stack layout: the 32-byte slot value at fp-32, the key at fp-36.
+// Stack layout: the 32-byte slot value at fp-32, the v4 key at fp-36, the 8-byte aligned v6 key at fp-40,
+// and the 8-byte `struct bpf_pidns_info { u32 pid; u32 tgid; }` scratch buffer at fp-48.
 const VALUE: i16 = -32;
 const KEY: i16 = -36;
+const KEY6: i16 = -40;
+const NSINFO: i16 = -48;
+const RESTORE_KEY6: i16 = -8;
 
 /// Facts baked into every program.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Params {
     pub map_fd: i32,
-    /// Our own process; its sockets are never redirected.
+    pub map6_fd: i32,
+    /// Kernel `(dev_t, ino)` of `/proc/self/ns/pid` (`pidns_ino == 0` falls back to root PID ns).
+    pub pidns_dev: u64,
+    pub pidns_ino: u64,
+    /// Our own process in our PID namespace; its sockets are never redirected.
     pub own_tgid: u32,
     /// Only sockets in our network namespace are redirected.
     pub netns: u64,
     pub tcp_port: u16,
     pub udp_port: u16,
+    pub tcp6_port: u16,
+    pub udp6_ports: [u16; UDP6_PORTS],
 }
 
 /// A port as `user_port` holds it: network order in the low 16 bits.
@@ -108,6 +126,55 @@ fn our_port(a: &mut Asm, p: &Params) {
     a.mov(R3, net_port(p.tcp_port)).bind(tcp);
 }
 
+/// `R7` = our `[::1]` port (in `user_port` network order) for protocol `R9`
+/// using the destination hash already in `R7`. Sets `R7 = 0` when IPv6 is off.
+fn our_port6_into_r7(a: &mut Asm, p: &Params) {
+    let udp = a.label();
+    let done = a.label();
+    a.jump(Cond::Ne, R9, TCP, udp);
+    a.mov(R7, net_port(p.tcp6_port)).goto(done);
+    a.bind(udp);
+    a.mov_reg(R3, R7)
+        .alu32(Op::Rsh, R3, 2)
+        .alu32_reg(Op::Xor, R7, R3)
+        .alu32(Op::And, R7, (UDP6_PORTS - 1) as i32);
+    for (idx, &port) in p.udp6_ports.iter().enumerate() {
+        let next = a.label();
+        if idx + 1 < UDP6_PORTS {
+            a.jump(Cond::Ne, R7, idx as i32, next);
+        }
+        a.mov(R7, net_port(port)).goto(done);
+        if idx + 1 < UDP6_PORTS {
+            a.bind(next);
+        }
+    }
+    a.bind(done);
+}
+
+/// Jump to `allow` unless `R7` (`user_port`) is one of our active `[::1]` ports
+/// for protocol `R9`.
+fn check_our_port6(a: &mut Asm, p: &Params, allow: Label) {
+    let udp = a.label();
+    let matched = a.label();
+    a.jump(Cond::Eq, R7, 0, allow);
+    a.jump(Cond::Ne, R9, TCP, udp);
+    if p.tcp6_port == 0 {
+        a.goto(allow);
+    } else {
+        a.jump(Cond::Eq, R7, net_port(p.tcp6_port), matched)
+            .goto(allow);
+    }
+    a.bind(udp);
+    a.jump(Cond::Ne, R9, UDP, allow);
+    for &port in &p.udp6_ports {
+        if port != 0 {
+            a.jump(Cond::Eq, R7, net_port(port), matched);
+        }
+    }
+    a.goto(allow);
+    a.bind(matched);
+}
+
 /// connect4/6 (TCP and connected UDP) or sendmsg4/6 (UDP) hook.
 pub(crate) fn rewrite(p: &Params, v6: bool, udp_only: bool) -> Vec<Insn> {
     let mut a = Asm::default();
@@ -126,9 +193,29 @@ pub(crate) fn rewrite(p: &Params, v6: bool, udp_only: bool) -> Vec<Insn> {
             .bind(known);
     }
     skip_other_netns(&mut a, p, allow);
-    a.call(HELPER_PID_TGID).alu64(Op::Rsh, R0, 32);
-    a.jump(Cond::Eq, R0, p.own_tgid as i32, allow)
-        .mov_reg(R8, R0);
+    if p.pidns_ino != 0 {
+        // Resolve the caller's TGID in our own PID namespace so self-exclusion
+        // (`own_tgid == std::process::id()`) and `/proc/<pid>` attribution work
+        // inside WSL2, containers and child PID namespaces. Tasks outside our
+        // PID namespace get `slot.pid = 0` so they can never collide with an
+        // unrelated local PID.
+        let outside_pidns = a.label();
+        a.store_imm(Size::DW, FP, NSINFO, 0);
+        a.load_imm64(R1, p.pidns_dev);
+        a.load_imm64(R2, p.pidns_ino);
+        a.mov_reg(R3, FP).alu64(Op::Add, R3, NSINFO.into());
+        a.mov(R4, 8);
+        a.call(HELPER_NS_PID_TGID);
+        a.mov(R8, 0).jump(Cond::Ne, R0, 0, outside_pidns);
+        a.load(Size::W, R8, FP, NSINFO + 4);
+        a.mov32(R3, p.own_tgid).jump_reg(Cond::Eq, R8, R3, allow);
+        a.bind(outside_pidns);
+    } else {
+        a.call(HELPER_PID_TGID).alu64(Op::Rsh, R0, 32);
+        a.mov32(R3, p.own_tgid)
+            .jump_reg(Cond::Eq, R0, R3, allow)
+            .mov_reg(R8, R0);
+    }
 
     // The value: ip[16], port (net order), family, pid, protocol, padding.
     for off in [0, 8, 16, 24] {
@@ -159,7 +246,8 @@ pub(crate) fn rewrite(p: &Params, v6: bool, udp_only: bool) -> Vec<Insn> {
         a.jump(Cond::Ne, R3, 0, global);
         a.load(Size::W, R3, R6, USER_IP6 + 12)
             .jump(Cond::Eq, R3, 0, allow);
-        a.mov32(R4, 0x0100_0000).jump_reg(Cond::Eq, R3, R4, allow);
+        a.mov32(R4, V6_LOOPBACK_LAST)
+            .jump_reg(Cond::Eq, R3, R4, allow);
         a.bind(global);
         for word in 0..4 {
             a.load(Size::W, R3, R6, USER_IP6 + 4 * word);
@@ -168,8 +256,36 @@ pub(crate) fn rewrite(p: &Params, v6: bool, udp_only: bool) -> Vec<Insn> {
                 a.alu32_reg(Op::Xor, R7, R3);
             }
         }
-        a.store_imm(Size::H, FP, VALUE + 18, libc::AF_INET6)
-            .goto(hashed);
+        a.store_imm(Size::H, FP, VALUE + 18, libc::AF_INET6);
+        // Native IPv6 destinations stay in AF_INET6 (`::1`) keyed by
+        // `(socket_cookie, our_port6)` so `IPV6_V6ONLY` and source-bound IPv6
+        // sockets never hit the kernel's IPv4-mapped address rejection.
+        a.load(Size::H, R3, FP, VALUE + 16)
+            .alu32_reg(Op::Xor, R7, R3);
+        our_port6_into_r7(&mut a, p);
+        a.jump(Cond::Eq, R7, 0, allow);
+        a.mov_reg(R1, R6).call(HELPER_SOCKET_COOKIE);
+        a.jump(Cond::Eq, R0, 0, allow);
+        a.mov_reg(R3, R7)
+            .alu64(Op::Lsh, R3, 48)
+            .alu64_reg(Op::Xor, R0, R3);
+        a.store(Size::DW, FP, KEY6, R0);
+        a.load_map(R1, p.map6_fd)
+            .mov_reg(R2, FP)
+            .alu64(Op::Add, R2, KEY6.into());
+        a.mov_reg(R3, FP)
+            .alu64(Op::Add, R3, VALUE.into())
+            .mov(R4, BPF_ANY);
+        let updated6 = a.label();
+        a.call(HELPER_UPDATE).jump(Cond::Eq, R0, 0, updated6).ret(0);
+        a.bind(updated6);
+        a.mov(R4, 0)
+            .store(Size::W, R6, USER_IP6, R4)
+            .store(Size::W, R6, USER_IP6 + 4, R4)
+            .store(Size::W, R6, USER_IP6 + 8, R4);
+        a.mov32(R4, V6_LOOPBACK_LAST)
+            .store(Size::W, R6, USER_IP6 + 12, R4);
+        a.store(Size::W, R6, USER_PORT, R7).ret(1);
     } else {
         a.load(Size::W, R7, R6, USER_IP4);
     }
@@ -255,50 +371,95 @@ pub(crate) fn restore(p: &Params, v6: bool) -> Vec<Insn> {
     let allow = a.label();
     a.mov_reg(R6, R1);
     a.load(Size::W, R9, R6, PROTOCOL);
-    our_port(&mut a, p);
-    a.load(Size::W, R2, R6, USER_PORT)
-        .jump_reg(Cond::Ne, R2, R3, allow);
     if v6 {
-        require_mapped(&mut a, allow);
+        let try_native = a.label();
+        require_mapped(&mut a, try_native);
+        our_port(&mut a, p);
+        a.load(Size::W, R2, R6, USER_PORT)
+            .jump_reg(Cond::Ne, R2, R3, allow);
         a.load(Size::W, R7, R6, USER_IP6 + 12);
-    } else {
-        a.load(Size::W, R7, R6, USER_IP4);
-    }
-    a.mov_reg(R3, R7)
-        .alu64(Op::And, R3, 0xff)
-        .jump(Cond::Ne, R3, 127, allow);
-    skip_other_netns(&mut a, p, allow);
-    ip_to_slot(&mut a);
-    a.store(Size::W, FP, -4, R2);
-    a.load_map(R1, p.map_fd)
-        .mov_reg(R2, FP)
-        .alu64(Op::Add, R2, -4);
-    a.call(HELPER_LOOKUP).jump(Cond::Eq, R0, 0, allow);
-    a.load(Size::W, R3, R0, 24)
-        .jump_reg(Cond::Ne, R3, R9, allow);
-    a.load(Size::H, R3, R0, 18);
-    if v6 {
-        let mapped = a.label();
-        let port = a.label();
-        a.jump(Cond::Eq, R3, libc::AF_INET, mapped);
-        for word in 0..4 {
-            a.load(Size::W, R2, R0, 4 * word);
-            a.store(Size::W, R6, USER_IP6 + 4 * word, R2);
-        }
-        a.goto(port).bind(mapped);
+        a.mov_reg(R3, R7)
+            .alu64(Op::And, R3, 0xff)
+            .jump(Cond::Ne, R3, 127, allow);
+        skip_other_netns(&mut a, p, allow);
+        ip_to_slot(&mut a);
+        a.store(Size::W, FP, -4, R2);
+        a.load_map(R1, p.map_fd)
+            .mov_reg(R2, FP)
+            .alu64(Op::Add, R2, -4);
+        a.call(HELPER_LOOKUP).jump(Cond::Eq, R0, 0, allow);
+        a.load(Size::W, R3, R0, 24)
+            .jump_reg(Cond::Ne, R3, R9, allow);
+        a.load(Size::H, R3, R0, 18)
+            .jump(Cond::Ne, R3, libc::AF_INET, allow);
         a.mov(R2, 0)
             .store(Size::W, R6, USER_IP6, R2)
             .store(Size::W, R6, USER_IP6 + 4, R2);
         a.mov32(R2, MAPPED).store(Size::W, R6, USER_IP6 + 8, R2);
         a.load(Size::W, R2, R0, 0)
             .store(Size::W, R6, USER_IP6 + 12, R2);
-        a.bind(port);
+        a.load(Size::H, R2, R0, 16)
+            .store(Size::W, R6, USER_PORT, R2)
+            .ret(1);
+
+        // Native IPv6 path (`[::1]:our_port6` -> original IPv6 address & port).
+        a.bind(try_native);
+        a.load(Size::W, R3, R6, USER_IP6)
+            .jump(Cond::Ne, R3, 0, allow);
+        a.load(Size::W, R3, R6, USER_IP6 + 4)
+            .jump(Cond::Ne, R3, 0, allow);
+        a.load(Size::W, R3, R6, USER_IP6 + 8)
+            .jump(Cond::Ne, R3, 0, allow);
+        a.load(Size::W, R3, R6, USER_IP6 + 12)
+            .mov32(R4, V6_LOOPBACK_LAST)
+            .jump_reg(Cond::Ne, R3, R4, allow);
+        a.load(Size::W, R7, R6, USER_PORT);
+        check_our_port6(&mut a, p, allow);
+        skip_other_netns(&mut a, p, allow);
+        a.mov_reg(R1, R6).call(HELPER_SOCKET_COOKIE);
+        a.jump(Cond::Eq, R0, 0, allow);
+        a.mov_reg(R3, R7)
+            .alu64(Op::Lsh, R3, 48)
+            .alu64_reg(Op::Xor, R0, R3);
+        a.store(Size::DW, FP, RESTORE_KEY6, R0);
+        a.load_map(R1, p.map6_fd)
+            .mov_reg(R2, FP)
+            .alu64(Op::Add, R2, RESTORE_KEY6.into());
+        a.call(HELPER_LOOKUP).jump(Cond::Eq, R0, 0, allow);
+        a.load(Size::W, R3, R0, 24)
+            .jump_reg(Cond::Ne, R3, R9, allow);
+        a.load(Size::H, R3, R0, 18)
+            .jump(Cond::Ne, R3, libc::AF_INET6, allow);
+        for word in 0..4 {
+            a.load(Size::W, R2, R0, 4 * word);
+            a.store(Size::W, R6, USER_IP6 + 4 * word, R2);
+        }
+        a.load(Size::H, R2, R0, 16)
+            .store(Size::W, R6, USER_PORT, R2)
+            .ret(1);
     } else {
-        a.jump(Cond::Ne, R3, libc::AF_INET, allow);
+        our_port(&mut a, p);
+        a.load(Size::W, R2, R6, USER_PORT)
+            .jump_reg(Cond::Ne, R2, R3, allow);
+        a.load(Size::W, R7, R6, USER_IP4);
+        a.mov_reg(R3, R7)
+            .alu64(Op::And, R3, 0xff)
+            .jump(Cond::Ne, R3, 127, allow);
+        skip_other_netns(&mut a, p, allow);
+        ip_to_slot(&mut a);
+        a.store(Size::W, FP, -4, R2);
+        a.load_map(R1, p.map_fd)
+            .mov_reg(R2, FP)
+            .alu64(Op::Add, R2, -4);
+        a.call(HELPER_LOOKUP).jump(Cond::Eq, R0, 0, allow);
+        a.load(Size::W, R3, R0, 24)
+            .jump_reg(Cond::Ne, R3, R9, allow);
+        a.load(Size::H, R3, R0, 18)
+            .jump(Cond::Ne, R3, libc::AF_INET, allow);
         a.load(Size::W, R2, R0, 0).store(Size::W, R6, USER_IP4, R2);
+        a.load(Size::H, R2, R0, 16)
+            .store(Size::W, R6, USER_PORT, R2);
     }
-    a.load(Size::H, R2, R0, 16)
-        .store(Size::W, R6, USER_PORT, R2);
     a.bind(allow).ret(1);
     a.finish()
 }

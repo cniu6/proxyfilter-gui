@@ -115,15 +115,72 @@ fn find_v6_pid(table: &[MIB_UDP6ROW_OWNER_PID], local: SocketAddrV6) -> Option<u
     }
 }
 
+fn find_v4_with_dual_stack(
+    v4_table: &[MIB_UDPROW_OWNER_PID],
+    v6_table: &[MIB_UDP6ROW_OWNER_PID],
+    local: SocketAddrV4,
+) -> Option<u32> {
+    let target_ip = local.ip().octets();
+    let mapped_ip = local.ip().to_ipv6_mapped().octets();
+    let target_port = local.port();
+    let mut exact = PidMatch::None;
+    let mut wildcard = PidMatch::None;
+    for row in v4_table {
+        if u16::from_be(row.dwLocalPort as u16) != target_port {
+            continue;
+        }
+        let addr = row.dwLocalAddr.to_ne_bytes();
+        if addr == target_ip {
+            exact.record(row.dwOwningPid);
+        } else if addr == [0, 0, 0, 0] {
+            wildcard.record(row.dwOwningPid);
+        }
+    }
+    for row in v6_table {
+        if u16::from_be(row.dwLocalPort as u16) != target_port {
+            continue;
+        }
+        if row.ucLocalAddr == mapped_ip {
+            exact.record(row.dwOwningPid);
+        } else if row.ucLocalAddr == [0; 16] {
+            wildcard.record(row.dwOwningPid);
+        }
+    }
+    match exact {
+        PidMatch::Unique(pid) => Some(pid),
+        PidMatch::Ambiguous => None,
+        PidMatch::None => wildcard.into_option(),
+    }
+}
+
 /// Identify the unambiguous owner of a local UDP socket endpoint.
 pub(super) fn lookup_udp_owner(local: SocketAddr) -> Option<RunningProcessInfo> {
     let pid = match local {
-        SocketAddr::V4(v4) => with_udp_table(AF_INET.0.into(), |data| {
-            let table = unsafe {
-                rows::<MIB_UDPROW_OWNER_PID>(data, offset_of!(MIB_UDPTABLE_OWNER_PID, table))?
-            };
-            find_v4_pid(table, v4)
-        })?,
+        SocketAddr::V4(v4) => {
+            // Dual-stack AF_INET6 UDP sockets (`[::]:port` / `[::ffff:ip]:port`)
+            // appear exclusively in the AF_INET6 table on Windows.
+            let v4_exact = with_udp_table(AF_INET.0.into(), |v4_data| {
+                let v4_rows = unsafe {
+                    rows::<MIB_UDPROW_OWNER_PID>(
+                        v4_data,
+                        offset_of!(MIB_UDPTABLE_OWNER_PID, table),
+                    )?
+                };
+                match with_udp_table(AF_INET6.0.into(), |v6_data| {
+                    let v6_rows = unsafe {
+                        rows::<MIB_UDP6ROW_OWNER_PID>(
+                            v6_data,
+                            offset_of!(MIB_UDP6TABLE_OWNER_PID, table),
+                        )?
+                    };
+                    Some(find_v4_with_dual_stack(v4_rows, v6_rows, v4))
+                }) {
+                    Some(result) => result,
+                    None => find_v4_pid(v4_rows, v4),
+                }
+            });
+            v4_exact?
+        }
         SocketAddr::V6(v6) => with_udp_table(AF_INET6.0.into(), |data| {
             let table = unsafe {
                 rows::<MIB_UDP6ROW_OWNER_PID>(data, offset_of!(MIB_UDP6TABLE_OWNER_PID, table))?
@@ -163,6 +220,21 @@ mod tests {
             v4_row(Ipv4Addr::UNSPECIFIED, 5300, 200),
             v4_row(Ipv4Addr::new(198, 18, 0, 1), 5300, 100),
         ];
+        assert_eq!(
+            find_v4_with_dual_stack(&[], &[v6_row(Ipv6Addr::UNSPECIFIED, 5300, 300)], query),
+            Some(300)
+        );
+        assert_eq!(
+            find_v4_with_dual_stack(
+                &[],
+                &[
+                    v6_row(Ipv6Addr::UNSPECIFIED, 5300, 300),
+                    v6_row(Ipv4Addr::new(198, 18, 0, 1).to_ipv6_mapped(), 5300, 400),
+                ],
+                query
+            ),
+            Some(400)
+        );
         assert_eq!(find_v4_pid(&exact_and_wildcard, query), Some(100));
 
         let single_wildcard = [

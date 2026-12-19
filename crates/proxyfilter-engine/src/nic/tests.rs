@@ -109,6 +109,16 @@ async fn local_exchange(bind: &str) {
         assert!(bind_udp_interface("192.0.2.1:9".parse().unwrap(), id)
             .await
             .is_err());
+        // Even with FallbackDirect, an UP adapter with no matching source scope/family
+        // must return NicFamilyMismatch instead of silently failing open to default egress.
+        let mismatch_err = bind_udp_interface_or_fallback(
+            "192.0.2.1:9".parse().unwrap(),
+            id,
+            NicMissingPolicy::FallbackDirect,
+        )
+        .await
+        .expect_err("UP adapter scope/family mismatch must not fail open");
+        assert!(mismatch_err.is::<NicFamilyMismatch>());
     })
     .await
     .expect("loopback timeout");

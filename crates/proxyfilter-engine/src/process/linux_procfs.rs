@@ -254,6 +254,11 @@ pub(crate) fn udp_rank(
     if row_local.ip() == local.ip() {
         Some(remote_rank)
     } else if row_local.ip().is_unspecified() {
+        // A dual-stack `[::]:port` socket may own an IPv4 flow, but an AF_INET
+        // `0.0.0.0:port` socket can never own a native IPv6 flow.
+        if row_local.is_ipv4() && local.is_ipv6() {
+            return None;
+        }
         Some(2 + remote_rank)
     } else {
         None
@@ -473,6 +478,16 @@ mod tests {
         assert_eq!(udp_rank("[::]:5000".parse().unwrap(), any, v6, v4), None);
         assert_eq!(udp_rank(v6, "[::]:0".parse().unwrap(), v4, v6), None);
         assert_eq!(udp_rank(v6, any, v6, v4), None);
+        // An AF_INET 0.0.0.0 wildcard socket can never own a native IPv6 flow.
+        assert_eq!(
+            udp_rank(
+                "0.0.0.0:5000".parse().unwrap(),
+                any,
+                v6,
+                "[2001:db8::1]:53".parse().unwrap()
+            ),
+            None
+        );
     }
 
     #[test]
