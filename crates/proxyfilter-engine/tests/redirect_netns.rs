@@ -196,7 +196,26 @@ fn ebpf_installed() -> bool {
         .args(["sockname", "203.0.113.5", "7"])
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim() == "127.0.0.1"
+    let hooked = String::from_utf8_lossy(&out.stdout).trim() == "127.0.0.1";
+    if ipv6() {
+        // IPv6 destinations use slot addresses that a local route gives to `lo`.
+        let route = Command::new("ip")
+            .args([
+                "-6",
+                "route",
+                "show",
+                "table",
+                "local",
+                "fd70:6672:6f78::7f00:0/104",
+            ])
+            .output()
+            .is_ok_and(|o| !o.stdout.is_empty());
+        assert_eq!(
+            hooked, route,
+            "hooks and slot route must come and go together"
+        );
+    }
+    hooked
 }
 
 #[test]

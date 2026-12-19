@@ -11,13 +11,19 @@
 //!
 //! The hooks are attached through bpf links held only by this process, so the
 //! kernel detaches them on stop and also if the process dies.
+//!
+//! A native IPv6 destination gets an IPv6 slot address `fd70:6672:6f78::7fab:cdef`
+//! instead: the kernel refuses an unconnected IPv6 UDP send that a hook
+//! rewrote to an IPv4-mapped address. A local route makes that prefix this
+//! host's on `lo` while the engine runs. Without IPv6, or if the route cannot
+//! be added, IPv6 destinations keep the IPv4-mapped slot address.
 
 mod asm;
 mod progs;
 mod slot;
 mod sys;
 
-use super::Active;
+use super::{cmd, Active};
 use crate::os_compat::cgroup2_root;
 use crate::transparent::linux_sock;
 use crate::transparent::runner::{self, Runner};
@@ -33,7 +39,7 @@ use slot::{identify, VALUE_SIZE};
 #[cfg(test)]
 use slot::{slot_of, Slot};
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Arc;
 use tokio::io::Interest;
@@ -61,6 +67,58 @@ struct Running {
     runner: Runner,
     /// Dropping these detaches the hooks; they go before the listeners close.
     links: Vec<OwnedFd>,
+    /// Removed last, once no hook hands out IPv6 slot addresses.
+    route: Option<SlotRoute>,
+}
+
+/// The local route that makes every IPv6 slot address this host's.
+const SLOT6_ROUTE: &str = "fd70:6672:6f78::7f00:0/104";
+
+/// Removes the slot route when dropped.
+struct SlotRoute;
+
+impl SlotRoute {
+    fn args(verb: &'static str) -> [&'static str; 9] {
+        [
+            "-6",
+            "route",
+            verb,
+            "local",
+            SLOT6_ROUTE,
+            "dev",
+            "lo",
+            "table",
+            "local",
+        ]
+    }
+
+    /// `replace` also takes over a route left behind by a crash.
+    fn install() -> Result<Self> {
+        cmd::run("ip", &Self::args("replace"))?;
+        Ok(Self)
+    }
+}
+
+impl Drop for SlotRoute {
+    fn drop(&mut self) {
+        let _ = cmd::run("ip", &Self::args("del"));
+    }
+}
+
+/// Listeners for IPv6 slot addresses, on the same port numbers as the IPv4
+/// ones, plus the route. `None` when the host has no IPv6 or a piece fails.
+fn ipv6_slots(
+    tcp_port: u16,
+    udp_port: u16,
+) -> Option<(std::net::TcpListener, UdpSocket, SlotRoute)> {
+    if !std::path::Path::new("/proc/sys/net/ipv6").exists() {
+        return None;
+    }
+    let tcp = linux_sock::device_tcp_listener(tcp_port, "lo", true).ok()?;
+    let udp = linux_sock::pktinfo_listener(udp_port, "lo", true).ok()?;
+    tcp.set_nonblocking(true).ok()?;
+    let route = SlotRoute::install().ok()?;
+    Some((tcp, udp, route))
 }
 
 pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
@@ -70,9 +128,16 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         .into();
     let netns =
         sys::netns_cookie().context("无法读取网络命名空间标识（需要 Linux 5.14 或更新）")?;
-    let tcp = linux_sock::device_tcp_listener(0, "lo").context("无法在 lo 上监听（需要 root）")?;
-    let udp = linux_sock::pktinfo_listener(0, "lo").context("无法在 lo 上创建 UDP 套接字")?;
+    let tcp =
+        linux_sock::device_tcp_listener(0, "lo", false).context("无法在 lo 上监听（需要 root）")?;
+    let udp =
+        linux_sock::pktinfo_listener(0, "lo", false).context("无法在 lo 上创建 UDP 套接字")?;
     tcp.set_nonblocking(true)?;
+    let (tcp_port, udp_port) = (tcp.local_addr()?.port(), udp.local_addr()?.port());
+    let (v6, route) = match ipv6_slots(tcp_port, udp_port) {
+        Some((tcp6, udp6, route)) => (Some((tcp6, udp6)), Some(route)),
+        None => (None, None),
+    };
     let map = Arc::new(
         sys::create_map(VALUE_SIZE as u32, SLOTS)
             .context("无法创建 eBPF map（需要 root 或 CAP_BPF）")?,
@@ -81,8 +146,9 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         map_fd: map.as_raw_fd(),
         own_tgid: std::process::id(),
         netns,
-        tcp_port: tcp.local_addr()?.port(),
-        udp_port: udp.local_addr()?.port(),
+        tcp_port,
+        udp_port,
+        v6_slots: v6.is_some(),
     };
     // Load everything before attaching anything, so a refusal changes nothing.
     let required = [
@@ -109,7 +175,16 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
 
     let serve_map = Arc::clone(&map);
     let runner = Runner::spawn("ebpf-redirect", ctx, move |ctx, stop, ready| async move {
-        let result = serve(tcp, udp, serve_map, ctx, stop.clone());
+        let mut result = serve(
+            tcp,
+            udp,
+            Arc::clone(&serve_map),
+            Arc::clone(&ctx),
+            stop.clone(),
+        );
+        if let (Ok(()), Some((tcp6, udp6))) = (&result, v6) {
+            result = serve(tcp6, udp6, serve_map, ctx, stop.clone());
+        }
         let ok = result.is_ok();
         let _ = ready.send(result);
         if ok {
@@ -132,7 +207,11 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
             }
         }
     }
-    Ok(Box::new(Running { runner, links }))
+    Ok(Box::new(Running {
+        runner,
+        links,
+        route,
+    }))
 }
 
 fn serve(
@@ -198,13 +277,13 @@ struct FromSlot(Arc<tokio::net::UdpSocket>);
 
 struct SlotSink {
     sock: Arc<tokio::net::UdpSocket>,
-    from: Ipv4Addr,
+    from: IpAddr,
     to: SocketAddr,
 }
 
 impl ReturnPath for FromSlot {
     fn open(&self, flow: &Intercepted) -> io::Result<Box<dyn ReturnSink>> {
-        let Some(SocketAddr::V4(local)) = flow.local else {
+        let Some(local) = flow.local else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "no slot address",
@@ -212,7 +291,7 @@ impl ReturnPath for FromSlot {
         };
         Ok(Box::new(SlotSink {
             sock: Arc::clone(&self.0),
-            from: *local.ip(),
+            from: local.ip(),
             to: flow.src,
         }))
     }
@@ -234,9 +313,15 @@ impl Active for Running {
     }
 
     fn stop(self: Box<Self>) -> Result<()> {
-        let Running { runner, links } = *self;
+        let Running {
+            runner,
+            links,
+            route,
+        } = *self;
         drop(links);
-        runner.stop()
+        let stopped = runner.stop();
+        drop(route);
+        stopped
     }
 }
 
@@ -251,6 +336,18 @@ mod tests {
         assert_eq!(slot_of("::ffff:127.0.0.9".parse().unwrap()), Some(9));
         assert_eq!(slot_of("10.1.2.3".parse().unwrap()), None);
         assert_eq!(slot_of("::1".parse().unwrap()), None);
+        // IPv6 slot addresses: the prefix, 0x7f, then the slot.
+        assert_eq!(
+            slot_of("fd70:6672:6f78::7f01:203".parse().unwrap()),
+            Some(0x010203)
+        );
+        assert_eq!(slot_of("fd70:6672:6f78::7e01:203".parse().unwrap()), None);
+        assert_eq!(slot_of("fd70:6672:6f79::7f01:203".parse().unwrap()), None);
+        // The route covers exactly the slot addresses.
+        let net: ipnet::Ipv6Net = SLOT6_ROUTE.parse().unwrap();
+        assert_eq!(net.prefix_len(), 104);
+        assert_eq!(net.network().octets()[..12], progs::SLOT6_PREFIX);
+        assert_eq!(net.network().octets()[12], 0x7f);
     }
 
     #[test]
@@ -281,24 +378,27 @@ mod tests {
             eprintln!("skipped: no permission to create eBPF maps");
             return;
         };
-        let p = progs::Params {
-            map_fd: map.as_raw_fd(),
-            own_tgid: std::process::id(),
-            netns: 1,
-            tcp_port: 40_000,
-            udp_port: 40_001,
-        };
-        for (insns, attach) in [
-            (progs::rewrite(&p, false, false), CONNECT4),
-            (progs::rewrite(&p, true, false), CONNECT6),
-            (progs::rewrite(&p, false, true), SENDMSG4),
-            (progs::rewrite(&p, true, true), SENDMSG6),
-            (progs::restore(&p, false), RECVMSG4),
-            (progs::restore(&p, true), RECVMSG6),
-            (progs::restore(&p, false), GETPEERNAME4),
-            (progs::restore(&p, true), GETPEERNAME6),
-        ] {
-            sys::load(&insns, attach).unwrap();
+        for v6_slots in [false, true] {
+            let p = progs::Params {
+                map_fd: map.as_raw_fd(),
+                own_tgid: std::process::id(),
+                netns: 1,
+                tcp_port: 40_000,
+                udp_port: 40_001,
+                v6_slots,
+            };
+            for (insns, attach) in [
+                (progs::rewrite(&p, false, false), CONNECT4),
+                (progs::rewrite(&p, true, false), CONNECT6),
+                (progs::rewrite(&p, false, true), SENDMSG4),
+                (progs::rewrite(&p, true, true), SENDMSG6),
+                (progs::restore(&p, false), RECVMSG4),
+                (progs::restore(&p, true), RECVMSG6),
+                (progs::restore(&p, false), GETPEERNAME4),
+                (progs::restore(&p, true), GETPEERNAME6),
+            ] {
+                sys::load(&insns, attach).unwrap();
+            }
         }
     }
 }

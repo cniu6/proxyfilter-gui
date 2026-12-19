@@ -203,13 +203,29 @@ pub(crate) fn tproxy_listener(bind_to: SocketAddr) -> io::Result<std::net::UdpSo
     Ok(std::net::UdpSocket::from(fd))
 }
 
+/// The wildcard address of one family; IPv6 sockets take only IPv6.
+fn wildcard(raw: RawFd, v6: bool, port: u16) -> io::Result<SocketAddr> {
+    if v6 {
+        set_int(raw, libc::SOL_IPV6, libc::IPV6_V6ONLY, 1)?;
+        Ok(SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port))
+    } else {
+        Ok(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port))
+    }
+}
+
 /// A TCP listener on the wildcard address of one interface, so it accepts
-/// connections to any address there (every 127.0.0.0/8 address on `lo`).
-pub(crate) fn device_tcp_listener(port: u16, device: &str) -> io::Result<std::net::TcpListener> {
+/// connections to any address there (every 127.0.0.0/8 address on `lo`, and
+/// every address of a local IPv6 route on it).
+pub(crate) fn device_tcp_listener(
+    port: u16,
+    device: &str,
+    v6: bool,
+) -> io::Result<std::net::TcpListener> {
+    let family = if v6 { libc::AF_INET6 } else { libc::AF_INET };
     // SAFETY: plain socket creation; the descriptor is owned right away.
     let fd = unsafe {
         OwnedFd::from_raw_fd(check(libc::socket(
-            libc::AF_INET,
+            family,
             libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
             0,
         ))?)
@@ -217,7 +233,7 @@ pub(crate) fn device_tcp_listener(port: u16, device: &str) -> io::Result<std::ne
     let raw = fd.as_raw_fd();
     set_int(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
     bind_device(raw, device)?;
-    bind(raw, SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port))?;
+    bind(raw, wildcard(raw, v6, port)?)?;
     // SAFETY: listen on a socket we own.
     check(unsafe { libc::listen(raw, 1024) })?;
     Ok(std::net::TcpListener::from(fd))
@@ -240,13 +256,24 @@ fn bind_device(raw: RawFd, device: &str) -> io::Result<()> {
 }
 
 /// A UDP socket bound to the wildcard address of one interface that reports the
-/// local address each datagram was sent to (`IP_PKTINFO`).
-pub(crate) fn pktinfo_listener(port: u16, device: &str) -> io::Result<std::net::UdpSocket> {
-    let fd = new_udp(libc::AF_INET)?;
+/// local address each datagram was sent to (`IP_PKTINFO` / `IPV6_RECVPKTINFO`).
+/// The IPv6 socket may also send from addresses a local route gives `lo`
+/// but no interface holds, which needs `IPV6_TRANSPARENT`.
+pub(crate) fn pktinfo_listener(
+    port: u16,
+    device: &str,
+    v6: bool,
+) -> io::Result<std::net::UdpSocket> {
+    let fd = new_udp(if v6 { libc::AF_INET6 } else { libc::AF_INET })?;
     let raw = fd.as_raw_fd();
     bind_device(raw, device)?;
-    set_int(raw, libc::SOL_IP, libc::IP_PKTINFO, 1)?;
-    bind(raw, SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port))?;
+    if v6 {
+        set_int(raw, libc::SOL_IPV6, libc::IPV6_RECVPKTINFO, 1)?;
+        transparent(raw, true)?;
+    } else {
+        set_int(raw, libc::SOL_IP, libc::IP_PKTINFO, 1)?;
+    }
+    bind(raw, wildcard(raw, v6, port)?)?;
     Ok(std::net::UdpSocket::from(fd))
 }
 
@@ -299,7 +326,7 @@ mod tests {
 
     #[test]
     fn pktinfo_reports_the_loopback_alias_a_datagram_was_sent_to() {
-        let listener = pktinfo_listener(0, "lo").unwrap();
+        let listener = pktinfo_listener(0, "lo", false).unwrap();
         let port = listener.local_addr().unwrap().port();
         let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         client.send_to(b"hi", ("127.9.8.7", port)).unwrap();
@@ -339,6 +366,37 @@ mod tests {
             .set_read_timeout(Some(std::time::Duration::from_secs(2)))
             .unwrap();
         let n = connected.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], b"ok");
+    }
+
+    #[test]
+    fn ipv6_pktinfo_reports_and_answers_from_the_local_address() {
+        // The IPv6 socket needs IPV6_TRANSPARENT (root) and a kernel with IPv6.
+        let Ok(listener) = pktinfo_listener(0, "lo", true) else {
+            eprintln!("skipped: no IPv6 or no privileges");
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let client = std::net::UdpSocket::bind("[::1]:0").unwrap();
+        client.connect(("::1", port)).unwrap();
+        client.send(b"v6").unwrap();
+        let mut buf = [0u8; 16];
+        let got = loop {
+            match recv(listener.as_raw_fd(), &mut buf) {
+                Ok(got) => break got,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        assert_eq!(&buf[..got.len], b"v6");
+        assert_eq!(got.local_ip, Some("::1".parse().unwrap()));
+        send_from(listener.as_raw_fd(), b"ok", got.src, "::1".parse().unwrap()).unwrap();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let n = client.recv(&mut buf).unwrap();
         assert_eq!(&buf[..n], b"ok");
     }
 }
