@@ -25,7 +25,7 @@ fn port_range(spec: &str) -> Result<RangeInclusive<u16>> {
 }
 
 #[derive(Debug)]
-enum Domain {
+pub(super) enum Domain {
     Exact(String),
     Suffix(String),
     Keyword(String),
@@ -234,7 +234,7 @@ fn address_nets(entry: &str) -> Result<Vec<IpNet>> {
 pub(super) struct Normalized {
     pub name: String,
     pub path: String,
-    domain: Option<String>,
+    pub domain: Option<String>,
 }
 
 impl Normalized {
@@ -317,6 +317,21 @@ impl Filters {
             ports,
             any_host: rule.match_any_host,
         })
+    }
+
+    /// Domain patterns, for the host index.
+    pub fn domain_patterns(&self) -> &[Domain] {
+        &self.domains
+    }
+
+    /// Expanded address prefixes, for the host index.
+    pub fn networks(&self) -> &[IpNet] {
+        &self.networks
+    }
+
+    /// Whether a domain *or* an address match is enough.
+    pub fn either_host(&self) -> bool {
+        self.any_host && !self.domains.is_empty() && !self.networks.is_empty()
     }
 
     pub fn matches(
