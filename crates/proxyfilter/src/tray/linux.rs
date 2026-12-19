@@ -243,6 +243,7 @@ pub(crate) struct TrayHandle {
     status: Arc<Mutex<TrayStatus>>,
     watcher_available: Arc<AtomicBool>,
     host_available: Arc<AtomicBool>,
+    host_checking: Arc<AtomicBool>,
     host_checked_at: Mutex<Instant>,
     service: Option<ksni::blocking::Handle<LinuxTray>>,
     stop: Arc<AtomicBool>,
@@ -284,6 +285,7 @@ impl TrayHandle {
             status,
             watcher_available,
             host_available,
+            host_checking: Arc::new(AtomicBool::new(false)),
             host_checked_at: Mutex::new(Instant::now()),
             service,
             stop,
@@ -293,11 +295,25 @@ impl TrayHandle {
     }
 
     pub(crate) fn visual(&self) -> bool {
+        // Never block the GPUI render thread with a synchronous D-Bus RPC:
+        // refresh the cached host availability asynchronously off-thread.
         if let Ok(mut checked_at) = self.host_checked_at.lock() {
-            if checked_at.elapsed() >= Duration::from_millis(500) {
+            if checked_at.elapsed() >= Duration::from_millis(500)
+                && !self.host_checking.swap(true, Ordering::AcqRel)
+            {
                 *checked_at = Instant::now();
-                self.host_available
-                    .store(status_notifier_host_present(), Ordering::Relaxed);
+                let host_available = Arc::clone(&self.host_available);
+                let host_checking = Arc::clone(&self.host_checking);
+                let spawn = std::thread::Builder::new()
+                    .name("proxyfilter-sni-probe".into())
+                    .spawn(move || {
+                        let present = status_notifier_host_present();
+                        host_available.store(present, Ordering::Relaxed);
+                        host_checking.store(false, Ordering::Release);
+                    });
+                if spawn.is_err() {
+                    self.host_checking.store(false, Ordering::Release);
+                }
             }
         }
         self.watcher_available.load(Ordering::Relaxed)

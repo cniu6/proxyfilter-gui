@@ -5,7 +5,8 @@
 //! indexes) and must not mutate config when acting on unknown or absent IDs.
 
 use super::batch::{
-    apply_enabled, apply_move, apply_move_to, apply_remove, row_key, BatchState, RowKey,
+    apply_drag_move_to, apply_enabled, apply_move, apply_move_to, apply_remove, row_key,
+    BatchState, RowKey,
 };
 use proxyfilter_core::{
     evaluation_order_with_default, AppConfig, Move, OrderEntry, RoutingRule, RuleAction,
@@ -324,6 +325,65 @@ fn apply_move_to_targets_a_row_outside_the_group() {
 }
 
 #[test]
+fn apply_drag_move_to_inserts_after_target_when_dragging_down_and_before_when_up() {
+    let mut cfg = config();
+    // Initial: [rule-browser, rule-editor, rule-media, rule-dns, rule-sync, __default__]
+    let top_two = ids_as_strings(&["rule-browser", "rule-editor"]);
+    // Adjacent downward drag onto `rule-media` must place `[rule-browser, rule-editor]`
+    // AFTER `rule-media` (where the bottom drop border renders), not no-op.
+    assert_eq!(
+        apply_drag_move_to(&mut cfg, "rule-browser", "rule-media", &top_two),
+        2
+    );
+    assert_eq!(
+        evaluation_ids(&cfg),
+        [
+            "rule-media",
+            "rule-browser",
+            "rule-editor",
+            "rule-dns",
+            "rule-sync",
+            DEFAULT_RULE_ID,
+        ]
+    );
+
+    // Dragging downward onto the last user rule (`rule-sync`) places them after `rule-sync`
+    // while keeping trailing `__default__` at the bottom.
+    assert_eq!(
+        apply_drag_move_to(&mut cfg, "rule-editor", "rule-sync", &top_two),
+        2
+    );
+    assert_eq!(
+        evaluation_ids(&cfg),
+        [
+            "rule-media",
+            "rule-dns",
+            "rule-sync",
+            "rule-browser",
+            "rule-editor",
+            DEFAULT_RULE_ID,
+        ]
+    );
+
+    // Dragging upward onto `rule-dns` places them BEFORE `rule-dns`.
+    assert_eq!(
+        apply_drag_move_to(&mut cfg, "rule-browser", "rule-dns", &top_two),
+        2
+    );
+    assert_eq!(
+        evaluation_ids(&cfg),
+        [
+            "rule-media",
+            "rule-browser",
+            "rule-editor",
+            "rule-dns",
+            "rule-sync",
+            DEFAULT_RULE_ID,
+        ]
+    );
+}
+
+#[test]
 fn one_step_batch_order_is_stable_and_never_hides_a_rule_below_fallback() {
     let mut cfg = config();
     let ids = ids_as_strings(&["rule-editor", "rule-media"]);
@@ -353,6 +413,15 @@ fn hidden_or_changed_selection_invalidates_pending_delete() {
     state.request_delete();
     state.toggle("rule-media", false, &ORDER, REVISION);
     assert!(state.take_delete().is_none());
+
+    // Shift-clicking across an elevated Default rule must never select DEFAULT_RULE_ID.
+    let with_default = ["rule-browser", DEFAULT_RULE_ID, "rule-editor"];
+    let mut range_state = BatchState::default();
+    range_state.toggle("rule-browser", false, &with_default, REVISION);
+    range_state.toggle("rule-editor", true, &with_default, REVISION);
+    assert!(range_state.selected.contains("rule-browser"));
+    assert!(range_state.selected.contains("rule-editor"));
+    assert!(!range_state.selected.contains(DEFAULT_RULE_ID));
 }
 
 #[test]

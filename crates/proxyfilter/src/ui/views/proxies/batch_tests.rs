@@ -387,6 +387,12 @@ fn probing_a_selection_measures_selected_chains_end_to_end() {
         expand_probe_targets(&cfg, &strings(&["grp-b", "ch"])),
         ["node-b", "ch"]
     );
+    // Chains nested inside a selected group must also be included as probe targets.
+    cfg.proxy_groups[1].members.push("ch".into());
+    assert_eq!(
+        expand_probe_targets(&cfg, &strings(&["grp-b"])),
+        ["node-b", "ch"]
+    );
 }
 
 #[test]
@@ -420,4 +426,18 @@ fn dropping_on_a_same_kind_row_reorders_and_carries_the_selection() {
     ));
     assert!(apply_move_to(&mut cfg, "grp-b", "grp-a", &[]));
     assert_eq!(cfg.proxy_groups[0].id, "grp-b");
+}
+
+#[test]
+fn repin_revision_keeps_selection_aligned_with_post_reorder_revision() {
+    let mut state = super::BatchState::default();
+    let ordered = strings(&["node-a", "node-b"]);
+    state.toggle("node-a", false, &ordered, 7);
+    assert_eq!(state.pinned_revision(), Some(7));
+    assert!(state.revision_mismatch(8));
+    state.repin_revision(8);
+    assert_eq!(state.pinned_revision(), Some(8));
+    assert!(!state.revision_mismatch(8));
+    assert!(!state.sync_revision(8));
+    assert!(state.is_selected("node-a"));
 }

@@ -86,7 +86,8 @@ pub(in crate::ui) fn adapter_card(
     if adapter.networks.is_empty() {
         card_body = card_body.child(hint(tr::no_saved_networks_hint(), cx));
     } else {
-        let priority_order = order(controller, &adapter.id);
+        let saved_ids: Vec<&str> = adapter.networks.iter().map(|n| n.id.as_str()).collect();
+        let priority_order = visible_priority_order(&order(controller, &adapter.id), &saved_ids);
         let mut networks: Vec<_> = adapter.networks.iter().collect();
         networks.sort_by_key(|net| {
             priority_order
@@ -262,6 +263,8 @@ fn network_row(
     let target = net.id.clone();
     let key_adapter = adapter.id.clone();
     let key_net = net.id.clone();
+    let saved_for_keys: Vec<String> = adapter.networks.iter().map(|n| n.id.clone()).collect();
+    let saved_for_drop = saved_for_keys.clone();
     // 只有已加入自动连接的网络有先后：这些行显示握把，可拖动，
     // 也可在获得焦点后按 Ctrl + ↑/↓ 移动一格。未加入的行留出同宽空位以对齐。
     let grip = reorder::grip(cx).when(!active, |g| g.opacity(0.));
@@ -281,7 +284,7 @@ fn network_row(
                         }
                         None => return,
                     };
-                    reorder(app, &key_adapter, &key_net, to, cx);
+                    reorder(app, &key_adapter, &key_net, to, &saved_for_keys, cx);
                     cx.stop_propagation();
                     window.prevent_default();
                     cx.notify();
@@ -300,7 +303,7 @@ fn network_row(
                 })
                 .on_drop::<Drag>(cx.listener(move |app, drag: &Drag, _, cx| {
                     if drag.adapter == adapter_key && drag.id != target {
-                        reorder(app, &adapter_key, &drag.id, at, cx);
+                        reorder(app, &adapter_key, &drag.id, at, &saved_for_drop, cx);
                     }
                 }))
         })
@@ -371,21 +374,68 @@ fn order(controller: &WifiController, adapter: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn visible_priority_order(stored: &[String], saved_ids: &[&str]) -> Vec<String> {
+    stored
+        .iter()
+        .filter(|id| saved_ids.contains(&id.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn reorder_visible_ids(
+    stored: &[String],
+    saved_ids: &[&str],
+    network: &str,
+    to: usize,
+) -> Vec<String> {
+    let mut visible = visible_priority_order(stored, saved_ids);
+    if let Some(from) = visible.iter().position(|id| id == network) {
+        let moved = visible.remove(from);
+        visible.insert(to.min(visible.len()), moved);
+    }
+    visible
+}
+
 fn reorder(
     app: &mut ProxyFilterApp,
     adapter: &str,
     network: &str,
     to: usize,
+    saved_ids: &[String],
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    let adapter = adapter.to_owned();
+    let adapter_id = adapter.to_owned();
     let network = network.to_owned();
+    let saved_ids = saved_ids.to_vec();
     app.save_wifi(cx, move |c| {
-        let mut ids = order(c, &adapter);
-        if let Some(from) = ids.iter().position(|id| id == &network) {
-            let moved = ids.remove(from);
-            ids.insert(to.min(ids.len()), moved);
-        }
-        c.set_networks(&adapter, ids)
+        let stored = order(c, &adapter_id);
+        let ids = if saved_ids.is_empty() {
+            let mut raw = stored;
+            if let Some(from) = raw.iter().position(|id| id == &network) {
+                let moved = raw.remove(from);
+                raw.insert(to.min(raw.len()), moved);
+            }
+            raw
+        } else {
+            let refs: Vec<&str> = saved_ids.iter().map(String::as_str).collect();
+            reorder_visible_ids(&stored, &refs, &network, to)
+        };
+        c.set_networks(&adapter_id, ids)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn forgotten_os_profiles_do_not_create_priority_gaps_or_noop_steps() {
+        let stored = vec!["A".to_owned(), "B_forgotten".to_owned(), "C".to_owned()];
+        let saved = ["A", "C"];
+        assert_eq!(visible_priority_order(&stored, &saved), vec!["A", "C"]);
+        // Ctrl+Down on `A` (`to = 1` in visible order) moves `A` past `C`.
+        assert_eq!(reorder_visible_ids(&stored, &saved, "A", 1), vec!["C", "A"]);
+        // Ctrl+Up on `C` (`to = 0` in visible order) moves `C` before `A`.
+        assert_eq!(reorder_visible_ids(&stored, &saved, "C", 0), vec!["C", "A"]);
+    }
 }

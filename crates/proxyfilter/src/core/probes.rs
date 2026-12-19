@@ -45,7 +45,7 @@ struct Endpoint {
 enum Target {
     Node(Endpoint),
     Chain {
-        hops: Vec<String>,
+        signature: Vec<chain::HopSpec>,
         local: SocketAddr,
         route: Option<UpstreamRoute>,
     },
@@ -59,10 +59,14 @@ impl Target {
             (Self::Node(a), Self::Node(b)) => a == b,
             (
                 Self::Chain {
-                    hops: a, local: la, ..
+                    signature: a,
+                    local: la,
+                    ..
                 },
                 Self::Chain {
-                    hops: b, local: lb, ..
+                    signature: b,
+                    local: lb,
+                    ..
                 },
             ) => a == b && la == lb,
             _ => false,
@@ -168,7 +172,7 @@ fn endpoint_for(id: &str, cfg: &AppConfig) -> Result<Endpoint> {
 fn target_for(id: &str, cfg: &AppConfig, policy: &LiveRules) -> Result<Target> {
     match cfg.proxy_chains.iter().find(|c| c.id == id) {
         Some(chain) => Ok(Target::Chain {
-            hops: chain.hops.clone(),
+            signature: chain::signature(&chain.hops, cfg),
             local: listener(cfg)?,
             route: policy.0.load().rules.snapshot().lookup_route(id),
         }),
@@ -180,7 +184,7 @@ fn target_for(id: &str, cfg: &AppConfig, policy: &LiveRules) -> Result<Target> {
 fn still_current(id: &str, cfg: &AppConfig, target: &Target) -> bool {
     let current = match cfg.proxy_chains.iter().find(|c| c.id == id) {
         Some(chain) => listener(cfg).map(|local| Target::Chain {
-            hops: chain.hops.clone(),
+            signature: chain::signature(&chain.hops, cfg),
             local,
             route: None,
         }),

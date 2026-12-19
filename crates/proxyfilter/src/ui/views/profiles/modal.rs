@@ -394,6 +394,20 @@ fn render_left_pane(
         })
         .cursor_pointer()
         .on_click(cx.listener(|this, _, window, cx| {
+            let Some(m) = &this.profile_modal else {
+                return;
+            };
+            if m.busy {
+                return;
+            }
+            if m.target == ModalTarget::LiveRouting && m.dirty {
+                return;
+            }
+            if m.dirty {
+                this.confirm = Some(Confirm::DiscardProfile(Some(ModalTarget::LiveRouting)));
+                cx.notify();
+                return;
+            }
             if let Ok(raw) = this.core.read_profile_toml(None) {
                 if let Some(modal) = &mut this.profile_modal {
                     modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
@@ -611,21 +625,28 @@ fn profile_list_row(
                 let id = id.clone();
                 let title = title.clone();
                 move |this, _, window, cx| {
-                    if corrupt {
+                    let Some(m) = &this.profile_modal else {
+                        return;
+                    };
+                    if corrupt || m.busy {
+                        return;
+                    }
+                    let next_target = ModalTarget::SavedProfile {
+                        id: id.clone(),
+                        name: title.clone(),
+                    };
+                    if m.target == next_target && m.dirty {
+                        return;
+                    }
+                    if m.dirty {
+                        this.confirm = Some(Confirm::DiscardProfile(Some(next_target)));
+                        cx.notify();
                         return;
                     }
                     match this.core.read_profile_toml(Some(&id)) {
                         Ok(raw) => {
                             if let Some(m) = &mut this.profile_modal {
-                                m.load_text(
-                                    ModalTarget::SavedProfile {
-                                        id: id.clone(),
-                                        name: title.clone(),
-                                    },
-                                    raw,
-                                    window,
-                                    cx,
-                                );
+                                m.load_text(next_target, raw, window, cx);
                             }
                         }
                         Err(err) => this.problem(&err),
@@ -646,6 +667,7 @@ fn profile_list_row(
                                     .id(("modal-prof-grip", index))
                                     .flex_shrink_0()
                                     .cursor_grab()
+                                    .on_click(|_, _, cx| cx.stop_propagation())
                                     .tooltip(|window, cx| {
                                         Tooltip::new(tr::drag_reorder_hint()).build(window, cx)
                                     })
@@ -883,20 +905,29 @@ fn render_right_pane(
                             .icon(AssetIcon::RefreshCw)
                             .text_label(tr::reload_toml()),
                         cx.listener(|this, _, window, cx| {
-                            let target = this.profile_modal.as_ref().map(|m| m.target.clone());
-                            if let Some(t) = target {
-                                let id_opt = match &t {
-                                    ModalTarget::LiveRouting => None,
-                                    ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
-                                };
-                                match this.core.read_profile_toml(id_opt) {
-                                    Ok(raw) => {
-                                        if let Some(m) = &mut this.profile_modal {
-                                            m.load_text(t, raw, window, cx);
-                                        }
+                            let Some(m) = &this.profile_modal else {
+                                return;
+                            };
+                            if m.busy {
+                                return;
+                            }
+                            let t = m.target.clone();
+                            if m.dirty {
+                                this.confirm = Some(Confirm::DiscardProfile(Some(t)));
+                                cx.notify();
+                                return;
+                            }
+                            let id_opt = match &t {
+                                ModalTarget::LiveRouting => None,
+                                ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
+                            };
+                            match this.core.read_profile_toml(id_opt) {
+                                Ok(raw) => {
+                                    if let Some(m) = &mut this.profile_modal {
+                                        m.load_text(t, raw, window, cx);
                                     }
-                                    Err(err) => this.problem(&err),
                                 }
+                                Err(err) => this.problem(&err),
                             }
                             cx.notify();
                         }),
@@ -1130,15 +1161,26 @@ fn save_editor_to_file(
 }
 
 fn save_editor_to_profile(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
+    if app.profiles_pending {
+        return;
+    }
     let Some(m) = &mut app.profile_modal else {
         return;
     };
+    if m.busy {
+        return;
+    }
     let ModalTarget::SavedProfile { id, .. } = &m.target else {
         return;
     };
     let id = id.clone();
+    let editor_id = m.editor.entity_id();
+    let expected_target = m.target.clone();
     let raw = m.editor.read(cx).value().to_string();
+    let saved_raw = raw.clone();
     m.busy = true;
+    app.profiles_pending = true;
+    app.gate.invalidate();
     let core = app.core.clone();
     let task = cx
         .background_executor()
@@ -1146,9 +1188,14 @@ fn save_editor_to_profile(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
     cx.spawn(async move |weak, cx| {
         let res: anyhow::Result<RoutingProfile> = task.await;
         let _ = weak.update(cx, |app, cx| {
+            app.profiles_pending = false;
+            app.gate.invalidate();
             if let Some(m) = &mut app.profile_modal {
                 m.busy = false;
-                if res.is_ok() {
+                let same_buffer = m.editor.entity_id() == editor_id
+                    && m.target == expected_target
+                    && m.editor.read(cx).value().as_ref() == saved_raw;
+                if res.is_ok() && same_buffer {
                     m.dirty = false;
                 }
             }
@@ -1156,8 +1203,10 @@ fn save_editor_to_profile(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
                 Ok(profile) => {
                     ops::refresh(app, cx);
                     if let Some(m) = &mut app.profile_modal {
-                        if let ModalTarget::SavedProfile { name, .. } = &mut m.target {
-                            *name = profile.name.clone();
+                        if m.editor.entity_id() == editor_id && m.target == expected_target {
+                            if let ModalTarget::SavedProfile { name, .. } = &mut m.target {
+                                *name = profile.name.clone();
+                            }
                         }
                     }
                     app.message(tr::saved_profile_file(profile.name));
@@ -1172,11 +1221,22 @@ fn save_editor_to_profile(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
 }
 
 fn create_new_from_editor(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
+    if app.profiles_pending {
+        return;
+    }
     let Some(m) = &mut app.profile_modal else {
         return;
     };
+    if m.busy {
+        return;
+    }
+    let editor_id = m.editor.entity_id();
+    let expected_target = m.target.clone();
     let raw = m.editor.read(cx).value().to_string();
+    let saved_raw = raw.clone();
     m.busy = true;
+    app.profiles_pending = true;
+    app.gate.invalidate();
     let core = app.core.clone();
     let stamp = chrono::Local::now().format("%m%d-%H%M").to_string();
     let fallback = format!("Profile-{stamp}");
@@ -1186,6 +1246,8 @@ fn create_new_from_editor(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
     cx.spawn(async move |weak, cx| {
         let res = task.await;
         let _ = weak.update(cx, |app, cx| {
+            app.profiles_pending = false;
+            app.gate.invalidate();
             if let Some(m) = &mut app.profile_modal {
                 m.busy = false;
             }
@@ -1193,11 +1255,16 @@ fn create_new_from_editor(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
                 Ok((new_id, profile)) => {
                     ops::refresh(app, cx);
                     if let Some(m) = &mut app.profile_modal {
-                        m.target = ModalTarget::SavedProfile {
-                            id: new_id,
-                            name: profile.name.clone(),
-                        };
-                        m.dirty = false;
+                        let same_buffer = m.editor.entity_id() == editor_id
+                            && m.target == expected_target
+                            && m.editor.read(cx).value().as_ref() == saved_raw;
+                        if same_buffer {
+                            m.target = ModalTarget::SavedProfile {
+                                id: new_id,
+                                name: profile.name.clone(),
+                            };
+                            m.dirty = false;
+                        }
                     }
                     app.message(tr::imported_as(profile.name));
                 }
@@ -1211,11 +1278,22 @@ fn create_new_from_editor(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilter
 }
 
 fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) {
+    if app.profiles_pending {
+        return;
+    }
     let Some(m) = &mut app.profile_modal else {
         return;
     };
+    if m.busy {
+        return;
+    }
+    let editor_id = m.editor.entity_id();
+    let expected_target = m.target.clone();
     let raw = m.editor.read(cx).value().to_string();
+    let saved_raw = raw.clone();
     m.busy = true;
+    app.profiles_pending = true;
+    app.gate.invalidate();
     let core = app.core.clone();
     let task = cx
         .background_executor()
@@ -1223,9 +1301,14 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
     cx.spawn(async move |weak, cx| {
         let res = task.await;
         let _ = weak.update(cx, |app, cx| {
+            app.profiles_pending = false;
+            app.gate.invalidate();
             if let Some(m) = &mut app.profile_modal {
                 m.busy = false;
-                if res.is_ok() {
+                let same_buffer = m.editor.entity_id() == editor_id
+                    && m.target == expected_target
+                    && m.editor.read(cx).value().as_ref() == saved_raw;
+                if res.is_ok() && same_buffer {
                     m.dirty = false;
                 }
             }

@@ -199,7 +199,38 @@ pub(super) fn draft_nic(rule: &RoutingRule) -> NicSel {
 /// UDP candidates must be unauthenticated SOCKS5 with UDP enabled; the engine
 /// cannot carry datagrams over any other upstream.
 pub fn udp_node_ok(node: &ProxyNode) -> bool {
-    node.protocol == ProxyProtocol::Socks5 && node.supports_udp
+    node.protocol == ProxyProtocol::Socks5
+        && node.supports_udp
+        && node.username.is_none()
+        && node.password.is_none()
+}
+
+#[cfg(test)]
+mod udp_tests {
+    use super::*;
+
+    #[test]
+    fn udp_node_ok_rejects_authenticated_socks5() {
+        let mut node = ProxyNode {
+            id: "s1".into(),
+            name: "s1".into(),
+            protocol: ProxyProtocol::Socks5,
+            host: "127.0.0.1".into(),
+            port: 1080,
+            username: None,
+            password: None,
+            supports_udp: true,
+            bind_nic_id: None,
+            latency_ms: None,
+            healthy: true,
+        };
+        assert!(udp_node_ok(&node));
+        node.username = Some("user".into());
+        assert!(!udp_node_ok(&node));
+        node.username = None;
+        node.password = Some("pass".into());
+        assert!(!udp_node_ok(&node));
+    }
 }
 
 /// Resolve both selectors into the stored triple `(action, udp_action,

@@ -200,6 +200,8 @@ impl ProxyFilterApp {
             || self.rule.as_ref().is_some_and(|d| d.is_dirty(cx))
             || self.node.as_ref().is_some_and(|d| d.is_dirty(cx))
             || self.group.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.chain.as_ref().is_some_and(|d| d.is_dirty(cx))
+            || self.profile_modal.as_ref().is_some_and(|m| m.dirty)
             || self.listener.text(cx) != self.core.config.read().mixed_listen_addr
     }
 

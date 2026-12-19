@@ -118,7 +118,7 @@ enum Confirm {
     DiscardNode,
     DiscardGroup,
     DiscardChain,
-    DiscardProfile,
+    DiscardProfile(Option<views::profiles::modal::ModalTarget>),
     ClearLogs,
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
@@ -713,7 +713,7 @@ impl ProxyFilterApp {
                 .filter(|e| {
                     let name = e.file_name();
                     let name = name.to_string_lossy();
-                    name.starts_with("panic-") && name.ends_with(".log")
+                    name.starts_with("proxyfilter-panic-") && name.ends_with(".log")
                 })
                 .count()
         });
@@ -843,7 +843,7 @@ impl ProxyFilterApp {
         self.save_ui_prefs();
     }
 
-    fn clear_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn clear_logs(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.clear_pending || self.busy().is_some() {
             return;
         }
@@ -853,9 +853,11 @@ impl ProxyFilterApp {
         let task = cx
             .background_executor()
             .spawn(async move { core.clear_logs() });
-        cx.spawn_in(window, async move |weak, cx| {
+        // Bind completion to the entity (not the window) so destroying the
+        // window on Wayland tray hide never leaves `clear_pending` stuck true.
+        cx.spawn(async move |weak, cx| {
             let result = task.await;
-            let _ = weak.update_in(cx, |app, _window, cx| {
+            let _ = weak.update(cx, |app, cx| {
                 app.clear_pending = false;
                 match result {
                     Ok(()) => {
@@ -892,17 +894,20 @@ impl ProxyFilterApp {
         }
         self.preferences_pending = true;
         self.gate.invalidate();
+        let window_handle = window.window_handle();
         let core = Arc::clone(&self.core);
         let task = cx
             .background_executor()
             .spawn(async move { core.save_preferences(preferences) });
-        cx.spawn_in(window, async move |weak, cx| {
+        // Always finish on the entity so Wayland tray hide cannot leave `preferences_pending` stuck.
+        cx.spawn(async move |weak, cx| {
             let result = task.await;
-            let _ = weak.update_in(cx, |app, window, cx| {
+            let mut succeeded = false;
+            let _ = weak.update(cx, |app, cx| {
                 app.preferences_pending = false;
                 match result {
                     Ok(()) => {
-                        app.activate_language(preferences.language, window, cx);
+                        succeeded = true;
                         app.success(crate::i18n::settings::saved());
                     }
                     Err(err) => app.problem(&err),
@@ -910,6 +915,13 @@ impl ProxyFilterApp {
                 cx.refresh_windows();
                 cx.notify();
             });
+            if succeeded {
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.activate_language(preferences.language, window, cx);
+                    });
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -1048,7 +1060,7 @@ impl ProxyFilterApp {
     pub(in crate::ui) fn request_close_profile_modal(&mut self, cx: &mut Context<Self>) {
         let dirty = self.profile_modal.as_ref().is_some_and(|m| m.dirty);
         if dirty {
-            self.confirm = Some(Confirm::DiscardProfile);
+            self.confirm = Some(Confirm::DiscardProfile(None));
         } else {
             self.profile_modal = None;
             self.profile_form = None;
@@ -1108,9 +1120,13 @@ impl ProxyFilterApp {
                 return;
             }
         };
-        cx.spawn_in(window, async move |weak, cx| {
+        let window_handle = window.window_handle();
+        // Always complete `gate.finish` on the entity even if the Wayland window
+        // was destroyed for tray hiding before the background transaction returned.
+        cx.spawn(async move |weak, cx| {
             let outcome = task.await;
-            let _ = weak.update_in(cx, |app, window, cx| {
+            let mut finished_ok: Option<bool> = None;
+            let _ = weak.update(cx, |app, cx| {
                 let Some(delivery) = app.gate.finish(
                     id,
                     app.core.command_state(),
@@ -1124,7 +1140,7 @@ impl ProxyFilterApp {
                     app.tester.result = None;
                 }
                 let ok = delivery.result.is_ok();
-                on_done(app, ok, window, cx);
+                finished_ok = Some(ok);
                 match delivery.result {
                     Ok(()) if delivery.same_visit && !success.is_empty() => app.success(success),
                     Err(error) if delivery.same_visit => app.problem(&error),
@@ -1136,6 +1152,14 @@ impl ProxyFilterApp {
                 }
                 cx.notify();
             });
+            if let Some(ok) = finished_ok {
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        on_done(app, ok, window, cx);
+                        cx.notify();
+                    });
+                });
+            }
         })
         .detach();
         cx.notify();
