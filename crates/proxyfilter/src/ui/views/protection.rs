@@ -7,6 +7,7 @@ use crate::ui::components::{card, hint, horizontal_rule, section_header};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{
     AdvancedProtectionConfig, DnsAndLeakConfig, Ipv6LeakPolicy, QuicFallbackPolicy, UdpPolicy,
@@ -156,15 +157,16 @@ fn detection(
             |cfg, on| cfg.dns_and_leak.auto_exempt_proxy_cores = on,
             cx,
         ))
-        .child(sep())
-        .child(toggle(
-            "sw-dnscache-loop",
-            tr::dnscache_loop(),
-            tr::dnscache_loop_detail(),
-            dns.prevent_dnscache_loop,
-            |cfg, on| cfg.dns_and_leak.prevent_dnscache_loop = on,
-            cx,
-        ))
+        .when(cfg!(windows), |col| {
+            col.child(sep()).child(toggle(
+                "sw-dnscache-loop",
+                tr::dnscache_loop(),
+                tr::dnscache_loop_detail(),
+                dns.prevent_dnscache_loop,
+                |cfg, on| cfg.dns_and_leak.prevent_dnscache_loop = on,
+                cx,
+            ))
+        })
         .child(hint(tr::dns_scope(), cx))
 }
 
@@ -173,8 +175,13 @@ fn routing(
     dns: &DnsAndLeakConfig,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let ipv6_guard =
-        adv.dns_ip_leak_protection && dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
+    let effective_ipv6 = if adv.dns_ip_leak_protection {
+        dns.ipv6_policy
+    } else if dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4 {
+        Ipv6LeakPolicy::DualStack
+    } else {
+        dns.ipv6_policy
+    };
     let sep = || horizontal_rule(cx);
     card(cx)
         .gap_2()
@@ -222,19 +229,26 @@ fn routing(
             cx,
         ))
         .child(sep())
-        .child(toggle(
-            "sw-ipv6-guard",
+        .child(dropdown(
+            "ipv6-pol",
             tr::ipv6(),
-            tr::ipv6_detail(),
-            ipv6_guard,
-            |cfg, on| {
-                cfg.advanced_protection.dns_ip_leak_protection = on;
-                if on {
-                    cfg.dns_and_leak.ipv6_policy = Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
-                }
+            effective_ipv6,
+            [
+                (Ipv6LeakPolicy::DualStack, tr::ipv6_policy_dual()),
+                (
+                    Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4,
+                    tr::ipv6_policy_block_v4(),
+                ),
+                (Ipv6LeakPolicy::DirectIpv6, tr::ipv6_policy_direct()),
+            ],
+            |cfg, value| {
+                cfg.dns_and_leak.ipv6_policy = value;
+                cfg.advanced_protection.dns_ip_leak_protection =
+                    value == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4;
             },
             cx,
         ))
+        .child(hint(tr::ipv6_detail(), cx))
         .child(sep())
         .child(choices(
             "flow-limit",

@@ -129,7 +129,8 @@ pub(super) fn percentage(bytes: u64, total: u64) -> u64 {
 impl Updates {
     fn status(&self, received: u64) -> String {
         match &self.phase {
-            Phase::Idle | Phase::Checking => tr::checking().into(),
+            Phase::Idle => String::new(),
+            Phase::Checking => tr::checking().into(),
             Phase::Unpublished => tr::unavailable().into(),
             Phase::Current(version) => tr::current(version),
             Phase::Available => self.release.as_ref().map_or_else(String::new, |release| {

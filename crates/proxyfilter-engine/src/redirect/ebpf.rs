@@ -207,6 +207,13 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
                     udp6_ports[idx] = sock.local_addr()?.port();
                 }
                 udp6 = bound;
+            } else {
+                ctx.telemetry.mem_logs().push(
+                    proxyfilter_core::MemLogLevel::Warn,
+                    proxyfilter_core::MemLogCategory::Engine,
+                    "ebpf-redirect",
+                    "Fallback [::1] IPv6 UDP listeners unavailable; native IPv6 UDP will bypass hooks",
+                );
             }
         }
     }

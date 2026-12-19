@@ -279,6 +279,10 @@ impl TrafficEngine for WinDivertEngine {
         {
             let guard = self.state.lock();
             let run = guard.as_ref().context("WinDivert 引擎尚未启动")?;
+            ensure!(
+                !run.packet_thread.is_finished() && !run.relay_thread.is_finished(),
+                "WinDivert 工作线程已退出"
+            );
             run.ctx_swap.store(ctx);
             run.bitmap.clear_direct();
             Ok(())
@@ -354,14 +358,19 @@ mod win_worker {
     };
     use std::collections::HashMap;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
     use tokio::io::AsyncReadExt;
     use tokio::net::{lookup_host, TcpSocket, TcpStream};
     use tokio::sync::{mpsc, watch};
 
-    const MAX_UDP_SESSIONS: usize = 512;
+    struct ActiveTcpGuard(Arc<AtomicUsize>);
+    impl Drop for ActiveTcpGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
 
     pub(crate) struct DivertedUdpDatagram {
         pub(crate) flow: DivertedFlow,
@@ -476,10 +485,12 @@ mod win_worker {
                 continue;
             }
 
-            // Never divert loopback or multicast/unspecified traffic.
+            // Never divert loopback, multicast, unspecified, link-local, or broadcast traffic.
+            let bypass_lan = ctx_swap.load().dns_cfg.load().bypass_lan_multicast;
             if meta.dst.ip().is_loopback()
                 || meta.dst.ip().is_multicast()
                 || meta.dst.ip().is_unspecified()
+                || (bypass_lan && proxyfilter_core::is_multicast_or_link_local(meta.dst.ip()))
             {
                 let _ = handle.send(pkt, &mut addr, false);
                 continue;
@@ -571,21 +582,9 @@ mod win_worker {
                 };
                 ctx.rules.evaluate(&query)
             };
-            // The same UDP and QUIC policy as TUN and the redirect relays.
-            if transport == TransportProtocol::Udp && outcome.rule_source != RuleSource::LoopGuard {
-                let proxied = matches!(outcome.action, RuleAction::Proxy(_));
-                if crate::tun::stack::udp_policy_rejects(
-                    &ctx.protection.load(),
-                    &dns,
-                    meta.dst.port(),
-                    proxied,
-                ) {
-                    outcome.action = RuleAction::Block;
-                }
-            }
-
             let protection = ctx.protection.load_full();
-            let udp_blocked = meta.proto == 17
+            // The same UDP and QUIC policy as TUN and the redirect relays.
+            let udp_blocked = transport == TransportProtocol::Udp
                 && outcome.rule_source != RuleSource::LoopGuard
                 && crate::tun::stack::udp_policy_rejects(
                     &protection,
@@ -593,13 +592,14 @@ mod win_worker {
                     meta.dst.port(),
                     matches!(outcome.action, RuleAction::Proxy(_)),
                 );
+            if udp_blocked {
+                outcome.action = RuleAction::Block;
+            }
             let ipv6_blocked = meta.is_ipv6
                 && outcome.rule_source != RuleSource::LoopGuard
                 && protection.dns_ip_leak_protection
                 && dns.ipv6_policy == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
-                && matches!(&outcome.action, RuleAction::Proxy(id) if ctx
-                .rules
-                .snapshot()
+                && matches!(&outcome.action, RuleAction::Proxy(id) if snapshot
                 .lookup_route(id)
                 .is_some_and(|route| {
                     crate::chain::bare_host(&route.entry().host)
@@ -672,6 +672,7 @@ mod win_worker {
                         process_name: proc_name,
                         process_path: proc_path,
                         rule_name: outcome.rule_name,
+                        rule_source: outcome.rule_source,
                         action: outcome.action,
                         via_nic: outcome.via_nic,
                         nic_missing_policy: outcome.nic_missing_policy,
@@ -738,6 +739,7 @@ mod win_worker {
             let _udp_keepalive = (relay.udp4, relay.udp6);
             let udp_sessions: Arc<RwLock<HashMap<UdpFlowKey, UdpSessionEntry>>> =
                 Arc::new(RwLock::new(HashMap::new()));
+            let active_tcp = Arc::new(AtomicUsize::new(0));
             let mut udp_policy: Option<(std::sync::Weak<EngineContext>, u64)> = None;
             let mut prune_tick = tokio::time::interval(Duration::from_secs(30));
 
@@ -756,8 +758,17 @@ mod win_worker {
                         continue;
                     };
                     let ctx = ctx_swap.load_full();
+                    let limit = crate::limits::flow_limit(&ctx);
+                    if active_tcp.load(Ordering::Relaxed) >= limit {
+                        crate::limits::note_limit_reached(&ctx, "WinDivert", limit);
+                        flows.mark_closed(&key, flow_id);
+                        continue;
+                    }
+                    active_tcp.fetch_add(1, Ordering::AcqRel);
+                    let tcp_guard = ActiveTcpGuard(Arc::clone(&active_tcp));
                     let flows_c = Arc::clone(&flows);
                     tokio::spawn(async move {
+                        let _tcp_guard = tcp_guard;
                         let _ = handle_diverted_tcp(client, ctx, flow_meta).await;
                         flows_c.mark_closed(&key, flow_id);
                     });
@@ -795,7 +806,9 @@ mod win_worker {
                         } else {
                             item
                         };
-                        if udp_sessions.read().len() >= MAX_UDP_SESSIONS {
+                        let limit = crate::limits::flow_limit(&ctx);
+                        if udp_sessions.read().len() >= limit {
+                            crate::limits::note_limit_reached(&ctx, "WinDivert", limit);
                             continue;
                         }
                         let (tx, rx_pkt) = mpsc::channel::<(Vec<u8>, WinDivertAddress)>(32);
@@ -827,8 +840,8 @@ mod win_worker {
         meta: DivertedFlow,
         mut rx_from_client: mpsc::Receiver<(Vec<u8>, WinDivertAddress)>,
     ) -> Result<()> {
-        let node = match &meta.action {
-            RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_proxy(id),
+        let route = match &meta.action {
+            RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_route(id),
             _ => None,
         };
         let nic = match &meta.action {
@@ -836,7 +849,7 @@ mod win_worker {
             _ => meta
                 .via_nic
                 .clone()
-                .or_else(|| node.as_ref().and_then(|n| n.bind_nic_id.clone())),
+                .or_else(|| route.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
         let record = ConnectionRecord {
             id: next_divert_conn_id(),
@@ -858,7 +871,7 @@ mod win_worker {
             dst_ip: Some(meta.orig_dst.ip()),
             dst_port: meta.orig_dst.port(),
             rule_name: meta.rule_name.clone(),
-            rule_source: RuleSource::User,
+            rule_source: meta.rule_source,
             action_label: meta.action.summary(),
             engine_used: EngineMode::WinDivert,
             nic_name: nic.clone().unwrap_or_else(|| "System".into()),
@@ -874,13 +887,14 @@ mod win_worker {
             &meta.action,
             ctx.protection.load().handle_direct_connections,
         );
-        let idle = Duration::from_secs(ctx.dns_cfg.load().udp_session_timeout_secs.clamp(5, 300));
+        let idle =
+            Duration::from_secs(ctx.dns_cfg.load().udp_session_timeout_secs.clamp(1, 86_400));
         let start = Instant::now();
         let opened = open_diverted_udp_upstream(
             &ctx,
             meta.orig_dst,
             &meta.action,
-            node.as_ref(),
+            route.as_ref().filter(|r| !r.is_chain()).map(|r| &r.exit),
             nic.as_deref(),
             meta.nic_missing_policy,
         )
@@ -888,6 +902,12 @@ mod win_worker {
         let (upstream, mut ctl, socks5_framed) = match opened {
             Ok(v) => v,
             Err(err) => {
+                ctx.telemetry.mem_logs().push(
+                    proxyfilter_core::MemLogLevel::Warn,
+                    proxyfilter_core::MemLogCategory::Error,
+                    "windivert",
+                    format!("UDP upstream open failed -> {}: {err}", meta.orig_dst),
+                );
                 flow.fail();
                 return Err(err);
             }
@@ -923,6 +943,24 @@ mod win_worker {
                     let Some((payload, reply_addr)) = maybe_pkt else { break; };
                     last_reply_addr = Some(reply_addr);
                     deadline.as_mut().reset(tokio::time::Instant::now() + idle);
+                    if meta.orig_dst.port() == 53 {
+                        let protection = ctx.protection.load_full();
+                        if let Some(reason) =
+                            ctx.loop_guard
+                                .check_dns_query(&payload, socks5_framed, &protection)
+                        {
+                            ctx.telemetry.mem_logs().push(
+                                proxyfilter_core::MemLogLevel::Warn,
+                                proxyfilter_core::MemLogCategory::Bypass,
+                                "dns-guard",
+                                format!(
+                                    "WinDivert blocked UDP DNS query -> {}: {reason:?}",
+                                    meta.orig_dst
+                                ),
+                            );
+                            continue;
+                        }
+                    }
                     let send_res = if let Some(hdr) = &header {
                         let mut framed = Vec::with_capacity(hdr.len() + payload.len());
                         framed.extend_from_slice(hdr);
@@ -1059,6 +1097,8 @@ mod win_worker {
                     hop.ip().to_canonical()
                 };
                 let relay = SocketAddr::new(relay_ip, bnd_port);
+                ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
+                ensure_upstream_not_loop(ctx, dst, relay)?;
                 sock.connect(relay).await?;
                 ctx.loop_guard.record_server(proxy, hop.ip());
                 ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
@@ -1108,7 +1148,7 @@ mod win_worker {
             dst_ip: Some(meta.orig_dst.ip()),
             dst_port: meta.orig_dst.port(),
             rule_name: meta.rule_name.clone(),
-            rule_source: RuleSource::User,
+            rule_source: meta.rule_source,
             action_label: meta.action.summary(),
             engine_used: EngineMode::WinDivert,
             nic_name: nic.clone().unwrap_or_else(|| "System".into()),
@@ -1138,11 +1178,74 @@ mod win_worker {
         {
             Ok(s) => s,
             Err(err) => {
+                ctx.telemetry.mem_logs().push(
+                    proxyfilter_core::MemLogLevel::Warn,
+                    proxyfilter_core::MemLogCategory::Error,
+                    "windivert",
+                    format!("TCP dial failed -> {}: {err}", meta.orig_dst),
+                );
                 flow.fail();
                 return Err(err);
             }
         };
         flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
+
+        if meta.orig_dst.port() == 53 {
+            use tokio::io::AsyncWriteExt;
+            let (mut cr, mut cw) = tokio::io::split(client);
+            let (mut ur, mut uw) = tokio::io::split(upstream);
+            let protection = ctx.protection.load_full();
+            let proxied = matches!(meta.action, RuleAction::Proxy(_));
+            let mut dns_frames = crate::loop_guard::DnsFrames::default();
+            let mut blocked_dns = false;
+            let up = async {
+                let mut buf = vec![0u8; 4096];
+                while let Ok(n) = cr.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    match dns_frames.push(&buf[..n], &ctx.loop_guard, &protection, proxied) {
+                        Ok(ready) => {
+                            if uw.write_all(&ready).await.is_err() {
+                                break;
+                            }
+                            flow.add_bytes(ready.len() as u64, 0);
+                        }
+                        Err(reason) => {
+                            blocked_dns = true;
+                            ctx.telemetry.mem_logs().push(
+                                proxyfilter_core::MemLogLevel::Warn,
+                                proxyfilter_core::MemLogCategory::Bypass,
+                                "dns-guard",
+                                format!(
+                                    "WinDivert blocked TCP DNS query -> {}: {reason:?}",
+                                    meta.orig_dst
+                                ),
+                            );
+                            break;
+                        }
+                    }
+                }
+                let _ = uw.shutdown().await;
+            };
+            let down = async {
+                let mut buf = vec![0u8; 16_384];
+                while let Ok(n) = ur.read(&mut buf).await {
+                    if n == 0 || cw.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                    flow.add_bytes(0, n as u64);
+                }
+                let _ = cw.shutdown().await;
+            };
+            tokio::join!(up, down);
+            if blocked_dns {
+                flow.block();
+            } else {
+                flow.close();
+            }
+            return Ok(());
+        }
 
         match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
             Ok((up, down)) => {

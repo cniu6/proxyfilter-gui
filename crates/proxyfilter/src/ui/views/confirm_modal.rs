@@ -661,7 +661,7 @@ fn modal_frame(
                 .dense()
                 .ghost()
                 .icon(IconName::Close)
-                .accessibility_label(eng_tr::cancelled())
+                .accessibility_label(common::close())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm = None;
                     this.gate.invalidate();

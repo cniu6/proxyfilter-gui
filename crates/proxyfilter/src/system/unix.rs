@@ -52,7 +52,17 @@ pub(crate) fn set_autostart(enabled: bool, data_dir: &Path) -> io::Result<()> {
         };
     }
     let exe = std::env::current_exe()?;
-    let args = super::entries::autostart_args(&exe, super::entries::custom_data_dir(data_dir));
+    let target = if cfg!(target_os = "linux") {
+        crate::core::update::install::appimage_file(
+            &exe,
+            std::env::var_os("APPIMAGE"),
+            std::env::var_os("APPDIR"),
+        )
+        .unwrap_or(exe)
+    } else {
+        exe
+    };
+    let args = super::entries::autostart_args(&target, super::entries::custom_data_dir(data_dir));
     let text = if cfg!(target_os = "macos") {
         super::entries::launch_agent_plist("com.proxyfiltergui.app", &args)
     } else {

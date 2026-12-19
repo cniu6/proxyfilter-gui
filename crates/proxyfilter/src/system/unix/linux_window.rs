@@ -72,8 +72,10 @@ pub(in crate::system) fn xft_dpi_configured(db: &x11rb::resource_manager::Databa
 /// scale through GPUI's documented override before the first window/thread
 /// is created. An explicit user override always wins.
 pub(crate) fn prepare_x11_scale_factor() {
+    let forced_x11 = std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("x11"))
+        || std::env::var("WINIT_UNIX_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("x11"));
     if std::env::var_os("GPUI_X11_SCALE_FACTOR").is_some()
-        || std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || (!forced_x11 && std::env::var_os("WAYLAND_DISPLAY").is_some())
         || std::env::var_os("DISPLAY").is_none()
     {
         return;

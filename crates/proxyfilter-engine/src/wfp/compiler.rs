@@ -152,6 +152,7 @@ fn concrete_app_path(pattern: &str) -> Option<String> {
 pub fn compile_wfp_specs(
     snapshot: &CompiledRuleSnapshot,
     dns: &DnsAndLeakConfig,
+    dns_ip_leak_protection: bool,
     self_exe: Option<&str>,
 ) -> WfpCompileReport {
     let mut report = WfpCompileReport::default();
@@ -209,7 +210,16 @@ pub fn compile_wfp_specs(
             continue;
         }
         if main_blocks {
-            compile_single_rule(rule, rule.protocol, &mut report);
+            let udp_override = matches!(
+                rule.udp_action,
+                Some(RuleAction::Direct | RuleAction::DirectNic(_) | RuleAction::Proxy(_))
+            );
+            let proto = match (rule.protocol, udp_override) {
+                (TransportProtocol::Any, true) => TransportProtocol::Tcp,
+                (TransportProtocol::Udp | TransportProtocol::Quic, true) => continue,
+                (p, _) => p,
+            };
+            compile_single_rule(rule, proto, &mut report);
         } else if udp_blocks {
             compile_single_rule(rule, TransportProtocol::Udp, &mut report);
         }
@@ -237,7 +247,7 @@ pub fn compile_wfp_specs(
         }
     }
 
-    if dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4 {
+    if dns_ip_leak_protection && dns.ipv6_policy == Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4 {
         push_bounded(
             &mut report,
             WfpFilterSpec {
@@ -281,8 +291,9 @@ fn compile_single_rule(
     protocol: TransportProtocol,
     report: &mut WfpCompileReport,
 ) {
-    // Pure domain rules cannot be enforced accurately in WFP ALE without DNS mapping.
-    if !rule.domains.is_empty() && rule.cidrs.is_empty() && !rule.match_any_host {
+    // Rules requiring domain matching (including domain+CIDR AND rules) cannot be
+    // enforced accurately at WFP ALE without DNS mapping; skipping avoids over-blocking.
+    if !rule.domains.is_empty() && !rule.match_any_host {
         report.skipped_domain_rules += 1;
         return;
     }
@@ -318,20 +329,23 @@ fn compile_single_rule(
         parsed
     };
 
-    let ports: Vec<Option<WfpPortMatch>> = if rule.ports.is_empty() {
-        vec![None]
-    } else {
-        let parsed: Vec<_> = rule
-            .ports
-            .iter()
-            .filter_map(|p| parse_port_spec(p))
-            .map(Some)
-            .collect();
-        if parsed.is_empty() {
-            return;
-        }
-        parsed
-    };
+    let ports: Vec<Option<WfpPortMatch>> =
+        if protocol == TransportProtocol::Quic && rule.ports.is_empty() {
+            vec![Some(WfpPortMatch::Exact(443))]
+        } else if rule.ports.is_empty() {
+            vec![None]
+        } else {
+            let parsed: Vec<_> = rule
+                .ports
+                .iter()
+                .filter_map(|p| parse_port_spec(p))
+                .map(Some)
+                .collect();
+            if parsed.is_empty() {
+                return;
+            }
+            parsed
+        };
 
     for app in &apps {
         for cidr in &cidrs {
@@ -406,7 +420,7 @@ mod tests {
             ..Default::default()
         };
 
-        let report = compile_wfp_specs(&snap, &dns, Some(r"C:\App\proxyfilter.exe"));
+        let report = compile_wfp_specs(&snap, &dns, true, Some(r"C:\App\proxyfilter.exe"));
         assert_eq!(report.skipped_domain_rules, 1);
         assert_eq!(report.skipped_wildcard_apps, 1);
         assert!(!report.truncated);
@@ -473,7 +487,7 @@ mod tests {
             ..Default::default()
         }];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), None);
+        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), true, None);
         let icmp_specs: Vec<_> = report
             .specs
             .iter()
@@ -487,5 +501,71 @@ mod tests {
             s.layer == WfpLayer::AleAuthConnectV6 && s.protocol == Some(WfpProtocol::IcmpV6)
         }));
         assert!(icmp_specs.iter().all(|s| s.protocol.is_some()));
+    }
+
+    #[test]
+    fn leak_guard_domain_and_quic_and_udp_override_behave_safely() {
+        let dns = DnsAndLeakConfig {
+            ipv6_policy: Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4,
+            ..Default::default()
+        };
+        let rules = vec![
+            RoutingRule {
+                id: "mixed".into(),
+                name: "DomainAndCidr".into(),
+                enabled: true,
+                domains: vec!["example.com".into()],
+                cidrs: vec!["1.2.3.0/24".into()],
+                action: RuleAction::Block,
+                ..Default::default()
+            },
+            RoutingRule {
+                id: "quic".into(),
+                name: "BlockQuic".into(),
+                enabled: true,
+                protocol: TransportProtocol::Quic,
+                action: RuleAction::Block,
+                ..Default::default()
+            },
+            RoutingRule {
+                id: "udp-direct".into(),
+                name: "BlockTcpKeepUdp".into(),
+                enabled: true,
+                protocol: TransportProtocol::Any,
+                action: RuleAction::Block,
+                udp_action: Some(RuleAction::Direct),
+                ..Default::default()
+            },
+        ];
+        let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
+        let report = compile_wfp_specs(&snap, &dns, false, None);
+        assert!(!report
+            .specs
+            .iter()
+            .any(|s| s.name.contains("IPv6 Leak Guard")));
+        assert_eq!(report.skipped_domain_rules, 1);
+        assert!(!report
+            .specs
+            .iter()
+            .any(|s| s.name.contains("DomainAndCidr")));
+        let quic_specs: Vec<_> = report
+            .specs
+            .iter()
+            .filter(|s| s.name.contains("BlockQuic"))
+            .collect();
+        assert_eq!(quic_specs.len(), 2);
+        assert!(quic_specs
+            .iter()
+            .all(|s| s.remote_port == Some(WfpPortMatch::Exact(443))
+                && s.protocol == Some(WfpProtocol::Udp)));
+        let udp_override: Vec<_> = report
+            .specs
+            .iter()
+            .filter(|s| s.name.contains("BlockTcpKeepUdp"))
+            .collect();
+        assert_eq!(udp_override.len(), 2);
+        assert!(udp_override
+            .iter()
+            .all(|s| s.protocol == Some(WfpProtocol::Tcp)));
     }
 }

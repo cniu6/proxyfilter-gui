@@ -410,7 +410,7 @@ fn decode_png_icon(bytes: &[u8]) -> Option<Arc<RenderImage>> {
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn macos_icon_target(path: &str) -> &str {
     let lower = path.to_ascii_lowercase();
-    if let Some(idx) = lower.find(".app/") {
+    if let Some(idx) = lower.rfind(".app/") {
         return &path[..idx + 4];
     }
     path

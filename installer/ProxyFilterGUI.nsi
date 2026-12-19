@@ -220,6 +220,13 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
+  ; Best-effort service cleanup when an elevated uninstall removes an installed service.
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
+  Pop $0
+  Pop $1
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" delete ProxyFilterService'
+  Pop $0
+  Pop $1
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\drivers\amd64\wintun.dll"
   Delete "$INSTDIR\drivers\amd64\WinDivert.dll"

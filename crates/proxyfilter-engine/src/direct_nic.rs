@@ -69,8 +69,12 @@ pub fn compile_direct_nic_routes(
         if !rule.enabled || rule.cidrs.is_empty() {
             continue;
         }
-        // Per-process/domain-only rules are handled by transparent socket capture, not pure IP routes.
-        if !rule.processes.is_empty() || !rule.domains.is_empty() || !rule.ports.is_empty() {
+        // Per-process/domain/port/single-protocol rules need transparent capture, not global IP routes.
+        if !rule.processes.is_empty()
+            || !rule.domains.is_empty()
+            || !rule.ports.is_empty()
+            || rule.protocol != proxyfilter_core::TransportProtocol::Any
+        {
             continue;
         }
         let RuleAction::DirectNic(nic_id) = &rule.action else {
@@ -113,7 +117,8 @@ fn has_app_scoped_nic_rules(snapshot: &CompiledRuleSnapshot) -> bool {
             && (!rule.processes.is_empty()
                 || !rule.domains.is_empty()
                 || !rule.ports.is_empty()
-                || rule.cidrs.is_empty())
+                || rule.cidrs.is_empty()
+                || rule.protocol != proxyfilter_core::TransportProtocol::Any)
     })
 }
 
@@ -228,22 +233,25 @@ impl DirectNicEngine {
         Ok(adapters)
     }
 
-    fn start_optional_delegate(ctx: &Arc<EngineContext>) -> TransparentDelegate {
+    fn start_optional_delegate(ctx: &Arc<EngineContext>) -> Result<TransparentDelegate> {
         let snapshot = ctx.rules.snapshot();
         if !has_app_scoped_nic_rules(&snapshot) {
-            return TransparentDelegate::None;
+            return Ok(TransparentDelegate::None);
         }
         let env = probe_host(None);
+        let mut last_err: Option<anyhow::Error> = None;
         if assess_engine(EngineMode::Tun, &env).level == ReadinessLevel::Ready {
             let tun = TunEngine::new();
-            if tun.start(Arc::clone(ctx)).is_ok() {
-                return TransparentDelegate::Tun(tun);
+            match tun.start(Arc::clone(ctx)) {
+                Ok(()) => return Ok(TransparentDelegate::Tun(tun)),
+                Err(err) => last_err = Some(err),
             }
         }
         if assess_engine(EngineMode::WinDivert, &env).level == ReadinessLevel::Ready {
             let divert = WinDivertEngine::new();
-            if divert.start(Arc::clone(ctx)).is_ok() {
-                return TransparentDelegate::WinDivert(divert);
+            match divert.start(Arc::clone(ctx)) {
+                Ok(()) => return Ok(TransparentDelegate::WinDivert(divert)),
+                Err(err) => last_err = Some(err),
             }
         }
         // Without TUN, the redirect engines capture per app just as well; the
@@ -257,12 +265,17 @@ impl DirectNicEngine {
                 continue;
             }
             if let Ok(engine) = crate::EngineRegistry::with_defaults().try_create(mode) {
-                if engine.start(Arc::clone(ctx)).is_ok() {
-                    return TransparentDelegate::Redirect(engine);
+                match engine.start(Arc::clone(ctx)) {
+                    Ok(()) => return Ok(TransparentDelegate::Redirect(engine)),
+                    Err(err) => last_err = Some(err),
                 }
             }
         }
-        TransparentDelegate::None
+        Err(last_err.unwrap_or_else(|| {
+            anyhow::anyhow!(
+                "当前规则包含按应用/域名/端口/协议的指定网卡出站，但没有就绪的透明接管引擎（TUN/WinDivert/eBPF/nft/pf）"
+            )
+        }))
     }
 }
 
@@ -323,7 +336,13 @@ impl TrafficEngine for DirectNicEngine {
         let mut routes = RouteTable::new();
         let installed_count = routes.apply(&specs)?;
 
-        let delegate = Self::start_optional_delegate(&ctx);
+        let delegate = match Self::start_optional_delegate(&ctx) {
+            Ok(delegate) => delegate,
+            Err(err) => {
+                routes.clear();
+                return Err(err);
+            }
+        };
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,
@@ -355,7 +374,7 @@ impl TrafficEngine for DirectNicEngine {
         if matches!(active.delegate, TransparentDelegate::None)
             && has_app_scoped_nic_rules(&snapshot)
         {
-            active.delegate = Self::start_optional_delegate(&ctx);
+            active.delegate = Self::start_optional_delegate(&ctx)?;
         } else {
             active.delegate.replace_context(Arc::clone(&ctx))?;
         }
@@ -382,7 +401,7 @@ impl TrafficEngine for DirectNicEngine {
         if matches!(active.delegate, TransparentDelegate::None)
             && has_app_scoped_nic_rules(&snapshot)
         {
-            active.delegate = Self::start_optional_delegate(&active.ctx);
+            active.delegate = Self::start_optional_delegate(&active.ctx)?;
         } else {
             active.delegate.on_rules_reloaded(rule_version)?;
         }
@@ -569,8 +588,15 @@ mod tests {
 
         // Process-scoped rule is delegated to transparent capture rather than global IP routes.
         rule.processes = vec!["curl.exe".into()];
-        let engine_app = RuleEngine::new(vec![rule], vec![], RuleAction::Direct);
+        let engine_app = RuleEngine::new(vec![rule.clone()], vec![], RuleAction::Direct);
         assert!(compile_direct_nic_routes(&engine_app.snapshot(), &adapters).is_empty());
         assert!(has_app_scoped_nic_rules(&engine_app.snapshot()));
+
+        // Protocol-scoped CIDR rule must not install an all-protocol IP route.
+        rule.processes.clear();
+        rule.protocol = proxyfilter_core::TransportProtocol::Tcp;
+        let engine_tcp = RuleEngine::new(vec![rule], vec![], RuleAction::Direct);
+        assert!(compile_direct_nic_routes(&engine_tcp.snapshot(), &adapters).is_empty());
+        assert!(has_app_scoped_nic_rules(&engine_tcp.snapshot()));
     }
 }

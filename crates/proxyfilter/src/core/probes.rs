@@ -501,6 +501,17 @@ impl UnifiedCore {
         }
     }
 
+    /// Whether any node or chain probe is currently queued or running.
+    #[cfg(feature = "desktop")]
+    pub fn any_probe_running(&self) -> bool {
+        self.lifecycle
+            .probes
+            .states
+            .read()
+            .values()
+            .any(|s| matches!(s, Status::Queued(_) | Status::Running(_)))
+    }
+
     /// A TCP connect result does not verify a proxy protocol or UDP capability.
     pub fn probe_status(&self, id: &str) -> Option<String> {
         Some(match self.lifecycle.probes.states.read().get(id)? {

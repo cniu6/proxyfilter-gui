@@ -374,6 +374,7 @@ pub struct TunStack {
     sockets: SocketSet<'static>,
     tcp_sessions: HashMap<(SocketAddr, SocketAddr), TcpBridge>,
     udp_sessions: HashMap<(SocketAddr, SocketAddr), UdpSessionEntry>,
+    udp_policy: Option<(usize, u64)>,
     udp_reply_tx: mpsc::Sender<Vec<u8>>,
     udp_reply_rx: mpsc::Receiver<Vec<u8>>,
     guard: OutboundGuard,
@@ -424,6 +425,7 @@ impl TunStack {
             sockets: SocketSet::new(vec![]),
             tcp_sessions: HashMap::new(),
             udp_sessions: HashMap::new(),
+            udp_policy: None,
             udp_reply_tx,
             udp_reply_rx,
             guard: cfg.outbound_guard,
@@ -574,6 +576,10 @@ impl TunStack {
             return;
         }
         if is_syn && !self.tcp_sessions.contains_key(&key) {
+            let dns = ctx.dns_cfg.load_full();
+            if dns.bypass_lan_multicast && is_multicast_or_link_local(dst.ip()) {
+                return;
+            }
             let limit = crate::limits::tun_tcp_limit(ctx);
             if self.tcp_sessions.len() + self.pending_tcp.len() >= limit {
                 crate::limits::note_limit_reached(ctx, "TUN", limit);
@@ -850,6 +856,13 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
+        let version = ctx.rules.version();
+        let ctx_ptr = Arc::as_ptr(ctx) as usize;
+        if self.udp_policy != Some((ctx_ptr, version)) {
+            self.udp_sessions.clear();
+            self.udp_refused.clear();
+            self.udp_policy = Some((ctx_ptr, version));
+        }
         let key = (src, dst);
         let payload = if let Some(existing) = self.udp_sessions.get_mut(&key) {
             existing.last_active = Instant::now();
@@ -917,12 +930,6 @@ impl TunStack {
             dst,
             TransportProtocol::Udp,
         );
-        if outcome.rule_source != RuleSource::LoopGuard
-            && dst.port() == 443
-            && dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp
-        {
-            return;
-        }
         let node = match &outcome.action {
             RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
@@ -1642,7 +1649,23 @@ mod tests {
         .unwrap();
         mock.inject_from_host(pkt);
         stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
-        assert_eq!(ctx.telemetry.snapshot(5).total_connections, 0);
+        let snap = ctx.telemetry.snapshot(5);
+        assert_eq!(snap.total_connections, 1);
+        assert_eq!(snap.blocked_connections, 1);
+        assert!(stack.udp_sessions.is_empty());
+        assert_eq!(stack.udp_refused.len(), 1);
+        assert!(mock.take_to_host().is_none());
+
+        // Subsequent datagrams on the refused UDP:443 flow are dropped without a new flow record.
+        let pkt2 = build_udp_packet(
+            SocketAddr::from(([198, 18, 0, 2], 40001)),
+            SocketAddr::from(([1, 1, 1, 1], 443)),
+            b"quic-retry",
+        )
+        .unwrap();
+        mock.inject_from_host(pkt2);
+        stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
+        assert_eq!(ctx.telemetry.snapshot(5).total_connections, 1);
     }
 
     #[tokio::test]

@@ -51,6 +51,9 @@ crate::i18n::catalog! {
     three_hundred;
     ipv6;
     ipv6_detail;
+    ipv6_policy_dual;
+    ipv6_policy_block_v4;
+    ipv6_policy_direct;
     direct_details;
     direct_details_detail;
     auto_exempt;

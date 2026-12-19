@@ -11,8 +11,8 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
 use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 #[cfg(feature = "desktop")]
@@ -31,6 +31,30 @@ impl Key {
         // SAFETY: `path` is NUL-terminated and `key` is a valid out pointer.
         let status =
             unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, access, &mut key) };
+        if status == ERROR_SUCCESS {
+            Ok(Self(key))
+        } else {
+            Err(io::Error::from_raw_os_error(status as i32))
+        }
+    }
+
+    fn create(access: u32) -> io::Result<Self> {
+        let mut key: HKEY = std::ptr::null_mut();
+        let path = wide(RUN_KEY);
+        // SAFETY: `path` is NUL-terminated and `key` is a valid out pointer.
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                path.as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                access,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            )
+        };
         if status == ERROR_SUCCESS {
             Ok(Self(key))
         } else {
@@ -67,7 +91,15 @@ pub(crate) fn autostart_enabled() -> bool {
 }
 
 pub(crate) fn set_autostart(enabled: bool, data_dir: &Path) -> io::Result<()> {
-    let key = Key::open(KEY_SET_VALUE)?;
+    let key = if enabled {
+        Key::create(KEY_SET_VALUE)?
+    } else {
+        match Key::open(KEY_SET_VALUE) {
+            Ok(key) => key,
+            Err(err) if err.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => return Ok(()),
+            Err(err) => return Err(err),
+        }
+    };
     let name = wide(AUTOSTART_VALUE);
     if enabled {
         let exe = std::env::current_exe()?;

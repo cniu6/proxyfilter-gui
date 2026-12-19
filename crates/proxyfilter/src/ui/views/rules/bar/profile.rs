@@ -88,31 +88,39 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
         .picker_menu(move |menu, _window, _cx| {
             let mut menu = menu;
             if entries.is_empty() {
-                return menu.item(control::menu_item(tr::no_profiles()).disabled(true));
-            }
-            for entry in entries.iter() {
-                menu = menu.item(match &entry.disabled_reason {
-                    Some(reason) => {
-                        control::menu_item(tr::profile_reason(&entry.label, reason)).disabled(true)
-                    }
-                    None => {
-                        let id = entry.id.clone();
-                        let app = entity.clone();
-                        control::menu_item(entry.label.clone())
-                            .checked(entry.active)
-                            .on_click(move |_, window, cx| {
-                                let _ = app.update(cx, |this, cx| {
-                                    ops::switch_profile(this, &id, window, cx);
-                                });
-                            })
-                    }
-                });
+                menu = menu
+                    .item(control::menu_item(tr::no_profiles()).disabled(true))
+                    .item(PopupMenuItem::separator());
+            } else {
+                for entry in entries.iter() {
+                    menu = menu.item(match &entry.disabled_reason {
+                        Some(reason) => {
+                            control::menu_item(tr::profile_reason(&entry.label, reason))
+                                .disabled(true)
+                        }
+                        None => {
+                            let id = entry.id.clone();
+                            let app = entity.clone();
+                            control::menu_item(entry.label.clone())
+                                .checked(entry.active)
+                                .on_click(move |_, window, cx| {
+                                    let _ = app.update(cx, |this, cx| {
+                                        ops::switch_profile(this, &id, window, cx);
+                                    });
+                                })
+                        }
+                    });
+                }
             }
             menu.item(control::menu_item(tr::save_as_profile()).on_click({
                 let app = entity.clone();
                 move |_, window, cx| {
                     let _ = app.update(cx, |this, cx| {
-                        if this.rule.is_some() || this.node.is_some() {
+                        if this.rule.is_some()
+                            || this.node.is_some()
+                            || this.group.is_some()
+                            || this.chain.is_some()
+                        {
                             this.message(tr::profile_save_hint());
                         } else {
                             ops::open_form(this, FormKind::SaveCurrent, "", window, cx);

@@ -124,6 +124,7 @@ pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &
             out[0].1 = shell::theme_auto();
             out.push((BackdropChoice::Acrylic, tr::backdrop_blur()));
         } else {
+            out[0].1 = shell::theme_auto();
             out.push((BackdropChoice::Acrylic, tr::backdrop_acrylic()));
         }
     } else {
@@ -338,7 +339,7 @@ pub(crate) fn apply_window_icon(window: &Window) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
-        LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, WM_SETICON,
+        LR_DEFAULTCOLOR, LR_SHARED, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, WM_SETICON,
     };
     let Some(hwnd) = win32_hwnd(window) else {
         return;
@@ -353,11 +354,12 @@ pub(crate) fn apply_window_icon(window: &Window) {
         // Win32 MAKEINTRESOURCEW(1) expects integer atom 1 cast to PCWSTR.
         #[allow(clippy::manual_dangling_ptr)]
         let icon_res = 1usize as *const u16;
-        let big = LoadImageW(module, icon_res, IMAGE_ICON, big_w, big_h, LR_DEFAULTCOLOR);
+        let flags = LR_DEFAULTCOLOR | LR_SHARED;
+        let big = LoadImageW(module, icon_res, IMAGE_ICON, big_w, big_h, flags);
         if !big.is_null() {
             SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big as isize);
         }
-        let small = LoadImageW(module, icon_res, IMAGE_ICON, sm_w, sm_h, LR_DEFAULTCOLOR);
+        let small = LoadImageW(module, icon_res, IMAGE_ICON, sm_w, sm_h, flags);
         if !small.is_null() {
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
         }

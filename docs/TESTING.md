@@ -6,7 +6,7 @@
 
 2026-12-19，基于 `main` 的 `5804241` 加三端一致性修改。Ubuntu 24.04.5，内核 6.18.44，4 核，rustc 1.97.0。全部在临时网络命名空间里运行，宿主路由、防火墙和 DNS 不变。
 
-**怎么跑。** 一条命令：`scripts/netns/run-all.sh`。它以当前用户编译 `redirect_netns` 与 `route_exits` 两个测试，再用 `sudo` 分别交给 [redirect-test.sh](../scripts/netns/redirect-test.sh) 和 [route-exits.sh](../scripts/netns/route-exits.sh)。需要 `python3`、`iproute2`、`nftables`，内核支持 TUN、nftables 和 cgroup v2 BPF 钩子。PR 检查的 `PR Linux data plane` 任务在 `ubuntu-24.04` 上跑同一条命令。
+**怎么跑。** 一条命令：`scripts/netns/run-all.sh`。它以当前用户编译 `redirect_netns` 与 `route_exits` 两个测试，再用 `sudo` 分别交给 [redirect-test.sh](../scripts/netns/redirect-test.sh) 和 [route-exits.sh](../scripts/netns/route-exits.sh)。需要 `python3`、`iproute2`、`nftables`，内核支持 TUN、nftables 和 cgroup v2 BPF 钩子。`PR Full Check`（需 `run-ci` 标签、定时或手动触发）里的 `Full Linux data plane` 任务在 `ubuntu-24.04` 上跑同一条命令。
 
 **出口实测（[route_exits](../crates/proxyfilter-engine/tests/route_exits.rs)）。** 应用侧命名空间有两块网卡：`veth-a`（默认路由）和 `veth-b`（第二条默认路由，度量更高）。服务器 `100.64.0.5` 在另一个命名空间，回报它看到的来源地址；两个假 SOCKS5 代理 A（只有 TCP）和 B（TCP 和 UDP）记下每个转发目标。应用是改名复制的 Python 解释器。代理进程单独运行，**没有任何规则豁免它**，引擎必须自己认出本机代理内核，否则会回环。每种模式核对 14 项：
 
@@ -310,7 +310,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 
 | 触发 | 检查 | 结果 |
 | --- | --- | --- |
-| 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证 | 不打包，无制品 |
+| 手动 `test`（默认） | 三平台无窗口和引擎特性。Windows 桌面格式、Clippy、工作区测试与版本核对。Ubuntu 22.04 x64、24.04 ARM64、macOS 15 Apple Silicon / Intel 原生桌面验证，以及 `dataplane`（Ubuntu 24.04 网络命名空间实测） | 不打包，无制品 |
 | 手动 `build` | 先执行相同检查，全部通过才打包六个目标 | 本次运行的 **Artifacts** 里有六个目标各自的制品和 `proxyfilter-sha256sums`，共 24 个安装版和便携版文件，清单见 [Unix 桌面打包](UNIX_PACKAGING.md#六个目标一起打包)。汇总时核对文件清单 |
 | 推送 `v*` 标签 | 与 `build` 相同 | 另外由 `draft-release` 任务把全部文件上传到同名草稿 Release。标签必须等于 `v` 加 `Cargo.toml` 的产品版本，否则失败 |
 
@@ -324,7 +324,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 | --- | --- |
 | 禁止删除、禁止强推（`deletion`、`non_fast_forward`） | `main` 不能被删除，历史不能被强制改写 |
 | 必须经 PR（`pull_request`） | 所有人（含管理员以外协作者）只能通过 PR 修改 `main`；合并前需 1 个批准，合并方式允许 merge、squash、rebase |
-| 必需状态检查（`required_status_checks`） | 仅要求 `PR Quick (ubuntu-latest)` 通过（需与远端规则集同步；迁移前规则集仍指向旧的 4 项检查名，见下） |
+| 必需状态检查（`required_status_checks`） | 仅要求 `PR Quick (ubuntu-latest)` 通过（已完成远端规则集切换） |
 | 分支必须最新（`strict_required_status_checks_policy`） | PR 分支必须先与最新 `main` 同步（无冲突、基于最新提交检查通过）才能合并，避免合并后才发现冲突 |
 | 绕过（`bypass_actors`） | 仓库管理员（RepositoryRole 5，`bypass_mode: always`）可绕过全部规则，用于紧急直推或自行合并 |
 

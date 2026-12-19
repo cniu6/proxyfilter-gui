@@ -70,7 +70,10 @@ pub(crate) fn show_hwnd(hwnd: isize) {
         // macOS "click wallpaper to reveal desktop" shoves the frame off
         // the screen; without a Dock tile there is no user path back, so
         // clamp the frame back into the visible area before showing.
-        if let Some(screen) = window.screen() {
+        let screen = window.screen().or_else(|| {
+            objc2::MainThreadMarker::new().and_then(objc2_app_kit::NSScreen::mainScreen)
+        });
+        if let Some(screen) = screen {
             let frame = window.frame();
             let visible = screen.visibleFrame();
             let ix = (frame.origin.x + frame.size.width).min(visible.origin.x + visible.size.width)

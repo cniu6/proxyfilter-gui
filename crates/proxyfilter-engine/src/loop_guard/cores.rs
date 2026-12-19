@@ -111,22 +111,7 @@ fn local_node_ports(guard: &LoopGuard, snapshot: &CompiledRuleSnapshot) -> Vec<u
 /// Owners of TCP listeners on `ports`. Unknown owners and our own process are
 /// left out; the latter is our Mixed port, never a separate core.
 fn listener_owners(ports: &[u16]) -> HashSet<u32> {
-    let Ok(table) = crate::connections::list_system_connections() else {
-        return HashSet::new();
-    };
-    let me = std::process::id();
-    table
-        .items
-        .iter()
-        .filter(|row| {
-            row.remote.is_none()
-                && row.pid != 0
-                && row.pid != me
-                && row.protocol == proxyfilter_core::TransportProtocol::Tcp
-                && ports.contains(&row.local.port())
-        })
-        .map(|row| row.pid)
-        .collect()
+    crate::connections::list_tcp_listener_owners(ports, std::process::id())
 }
 
 impl LoopGuard {

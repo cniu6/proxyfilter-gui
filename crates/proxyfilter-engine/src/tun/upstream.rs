@@ -108,13 +108,23 @@ pub(super) async fn run_tcp(
     let protection = req.ctx.protection.load_full();
     let proxied = matches!(req.action, RuleAction::Proxy(_));
     let mut dns = (req.dst.port() == 53).then(crate::loop_guard::DnsFrames::default);
+    let mut blocked_dns = false;
     let up = async {
         while let Some(chunk) = to_upstream.recv().await {
             let chunk = match dns.as_mut() {
                 Some(frames) => {
                     match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
                         Ok(ready) => ready,
-                        Err(_) => break,
+                        Err(reason) => {
+                            blocked_dns = true;
+                            req.ctx.telemetry.mem_logs().push(
+                                proxyfilter_core::MemLogLevel::Warn,
+                                proxyfilter_core::MemLogCategory::Bypass,
+                                "dns-guard",
+                                format!("Blocked TCP DNS query -> {}: {reason:?}", req.dst),
+                            );
+                            break;
+                        }
                     }
                 }
                 None => chunk,
@@ -145,7 +155,11 @@ pub(super) async fn run_tcp(
         drop(from_upstream);
     };
     let _ = tokio::join!(up, down);
-    req.flow.close();
+    if blocked_dns {
+        req.flow.block();
+    } else {
+        req.flow.close();
+    }
 }
 
 pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
@@ -210,15 +224,38 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             let route = req.node.as_ref().context("缺少代理节点")?;
             crate::chain::check_route(route)?;
             let entry = route.entry();
-            let hop = resolve_proxy_hop(entry).await?;
+            let hops = resolve_proxy_hops(entry).await?;
             let target_host = req
                 .domain
                 .as_deref()
                 .map(strip_brackets)
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| dst.ip().to_canonical().to_string());
-            ensure_no_upstream_loop_host(&req.ctx, &target_host, dst.port(), hop)?;
-            ensure_ipv6_guard(&req.ctx, dst, hop)?;
+            let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
+            let mut last_err = None;
+            let mut connected = None;
+            for hop in hops {
+                if let Err(err) =
+                    ensure_no_upstream_loop_host(&req.ctx, &target_host, dst.port(), hop)
+                {
+                    last_err = Some(err);
+                    continue;
+                }
+                if let Err(err) = ensure_ipv6_guard(&req.ctx, dst, hop) {
+                    last_err = Some(err);
+                    continue;
+                }
+                match dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await {
+                    Ok(stream) => {
+                        connected = Some((hop, stream));
+                        break;
+                    }
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            let (hop, mut stream) = connected.ok_or_else(|| {
+                last_err.unwrap_or_else(|| anyhow::anyhow!("无法解析代理节点地址"))
+            })?;
             for later in route.onward() {
                 if let Ok(ip) = crate::chain::bare_host(&later.host).parse::<IpAddr>() {
                     ensure_no_upstream_loop_host(
@@ -229,9 +266,6 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     )?;
                 }
             }
-            let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
-            let mut stream =
-                dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
             crate::chain::reach_exit(&mut stream, route).await?;
             // Reuse the byte-by-byte bounded tunnel handshake (with HOP_TIMEOUT)
             // so post-CONNECT server-first payload bytes are never dropped by BufReader.
@@ -245,16 +279,27 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
     }
 }
 
-async fn resolve_proxy_hop(proxy: &ProxyNode) -> Result<SocketAddr> {
+async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
     ensure!(
         proxy.username.is_none() && proxy.password.is_none(),
         "上游节点暂不支持认证"
     );
-    let addr = lookup_host((strip_brackets(&proxy.host), proxy.port))
+    let mut hops: Vec<SocketAddr> = lookup_host((strip_brackets(&proxy.host), proxy.port))
         .await?
+        .map(canonical)
+        .collect();
+    ensure!(!hops.is_empty(), "无法解析代理节点地址");
+    // Prefer IPv6 addresses before IPv4 when dual-stack proxies return both.
+    hops.sort_by_key(|a| a.is_ipv4());
+    Ok(hops)
+}
+
+async fn resolve_proxy_hop(proxy: &ProxyNode) -> Result<SocketAddr> {
+    resolve_proxy_hops(proxy)
+        .await?
+        .into_iter()
         .next()
-        .context("无法解析代理节点地址")?;
-    Ok(canonical(addr))
+        .context("无法解析代理节点地址")
 }
 
 async fn dial_raw(
@@ -448,10 +493,20 @@ pub(crate) async fn run_udp(
                 let Some(data) = maybe else { break; };
                 // Port 53 questions get the same checks as Mixed; a refused
                 // datagram is dropped, the session stays.
-                if dst.port() == 53
-                    && req.ctx.loop_guard.check_dns_query(&data, proxied, &protection).is_some()
-                {
-                    continue;
+                if dst.port() == 53 {
+                    if let Some(reason) =
+                        req.ctx
+                            .loop_guard
+                            .check_dns_query(&data, proxied, &protection)
+                    {
+                        req.ctx.telemetry.mem_logs().push(
+                            proxyfilter_core::MemLogLevel::Warn,
+                            proxyfilter_core::MemLogCategory::Bypass,
+                            "dns-guard",
+                            format!("Blocked UDP DNS query -> {dst}: {reason:?}"),
+                        );
+                        continue;
+                    }
                 }
                 let sent = match &hdr {
                     Some(h) => sock.send(&[h.as_slice(), &data].concat()).await,

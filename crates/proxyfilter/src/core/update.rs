@@ -1,5 +1,5 @@
 //! Desktop release checks are independent of the traffic engine and its routing policy.
-mod install;
+pub(crate) mod install;
 mod release;
 #[cfg(test)]
 mod tests;

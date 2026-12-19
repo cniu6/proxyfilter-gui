@@ -2,7 +2,7 @@
 
 [文档索引](INDEX.md) · [分流规则](ENGINES_AND_ROUTING.md) · [配置字段](../crates/proxyfilter-core/src/protection.rs)
 
-**作用范围是所有经本程序转发的流量**：Mixed 与手动 PAC、TUN、Linux nftables 与 eBPF 按程序重定向、macOS pf 与 Network Extension、Windows WinDivert。下文的 DNS 检查、IPv6 防泄漏、UDP/QUIC 策略和本机代理内核自动绕过在这些引擎里行为相同。WFP 防火墙只执行阻断规则、不转发流量，这些设置对它不适用。重复 TCP 连接检测只统计指向本机的连接，透明接管不会把这类连接交给本程序，所以实际只在 Mixed 中起作用。程序不读取加密 DNS 内容，不承诺消除所有循环或泄漏。
+**作用范围是所有经本程序转发的流量**：Mixed、TUN、Linux nftables 与 eBPF 按程序重定向、macOS pf 与 Network Extension、Windows WinDivert（手动 PAC 入口已移除，改由直连本机端口的系统代理替代）。下文的 DNS 检查、IPv6 防泄漏、UDP/QUIC 策略和本机代理内核自动绕过在这些引擎里行为相同。WFP 防火墙只执行阻断规则、不转发流量，这些设置对它不适用。重复 TCP 连接检测只统计指向本机的连接，透明接管不会把这类连接交给本程序，所以实际只在 Mixed 中起作用。程序不读取加密 DNS 内容，不承诺消除所有循环或泄漏。
 
 ## 如何识别循环
 

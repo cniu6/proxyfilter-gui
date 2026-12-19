@@ -141,17 +141,27 @@ impl TrafficEngine for WfpFirewallEngine {
             let mut session = windows_wfp::WfpSession::open()?;
             let snapshot = ctx.rules.snapshot();
             let dns = ctx.dns_cfg.load_full();
-            let report =
-                compiler::compile_wfp_specs(&snapshot, &dns, Self::self_exe_path().as_deref());
+            let protect = ctx.protection.load_full();
+            let report = compiler::compile_wfp_specs(
+                &snapshot,
+                &dns,
+                protect.dns_ip_leak_protection,
+                Self::self_exe_path().as_deref(),
+            );
             let installed = session.apply_specs(&report.specs)?;
 
+            let level = if report.truncated {
+                MemLogLevel::Warn
+            } else {
+                MemLogLevel::Info
+            };
             ctx.telemetry.mem_logs().push(
-                MemLogLevel::Info,
+                level,
                 MemLogCategory::Engine,
                 "wfp-firewall",
                 format!(
-                    "Started dynamic WFP BFE session: installed {installed} filters (skipped {} domain-only rules, {} wildcard apps)",
-                    report.skipped_domain_rules, report.skipped_wildcard_apps
+                    "Started dynamic WFP BFE session: installed {installed} filters (skipped {} domain-only/mixed rules, {} wildcard apps, truncated={})",
+                    report.skipped_domain_rules, report.skipped_wildcard_apps, report.truncated
                 ),
             );
             *guard = Some(ActiveWfp {
@@ -177,16 +187,28 @@ impl TrafficEngine for WfpFirewallEngine {
                 .ok_or_else(|| anyhow::anyhow!("WFP 防火墙会话尚未启动"))?;
             let snapshot = ctx.rules.snapshot();
             let dns = ctx.dns_cfg.load_full();
-            let report =
-                compiler::compile_wfp_specs(&snapshot, &dns, Self::self_exe_path().as_deref());
+            let protect = ctx.protection.load_full();
+            let report = compiler::compile_wfp_specs(
+                &snapshot,
+                &dns,
+                protect.dns_ip_leak_protection,
+                Self::self_exe_path().as_deref(),
+            );
             let installed = active.session.apply_specs(&report.specs)?;
             active.installed_filters = installed;
             active.ctx = ctx;
             active.ctx.telemetry.mem_logs().push(
-                MemLogLevel::Info,
+                if report.truncated {
+                    MemLogLevel::Warn
+                } else {
+                    MemLogLevel::Info
+                },
                 MemLogCategory::Engine,
                 "wfp-firewall",
-                format!("Atomically reloaded WFP filters: {installed} active"),
+                format!(
+                    "Atomically reloaded WFP filters: {installed} active (truncated={})",
+                    report.truncated
+                ),
             );
             Ok(())
         }
@@ -206,15 +228,27 @@ impl TrafficEngine for WfpFirewallEngine {
             };
             let snapshot = active.ctx.rules.snapshot();
             let dns = active.ctx.dns_cfg.load_full();
-            let report =
-                compiler::compile_wfp_specs(&snapshot, &dns, Self::self_exe_path().as_deref());
+            let protect = active.ctx.protection.load_full();
+            let report = compiler::compile_wfp_specs(
+                &snapshot,
+                &dns,
+                protect.dns_ip_leak_protection,
+                Self::self_exe_path().as_deref(),
+            );
             let installed = active.session.apply_specs(&report.specs)?;
             active.installed_filters = installed;
             active.ctx.telemetry.mem_logs().push(
-                MemLogLevel::Info,
+                if report.truncated {
+                    MemLogLevel::Warn
+                } else {
+                    MemLogLevel::Info
+                },
                 MemLogCategory::Engine,
                 "wfp-firewall",
-                format!("Hot-reloaded WFP BFE filters after rule change: {installed} active"),
+                format!(
+                    "Hot-reloaded WFP BFE filters after rule change: {installed} active (truncated={})",
+                    report.truncated
+                ),
             );
             Ok(())
         }

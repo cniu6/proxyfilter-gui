@@ -13,8 +13,8 @@ use proxyfilter_core::EngineMode;
 use proxyfilter_engine::{EngineDescriptor, EngineStatus};
 
 pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
-    let status = app.core.engine_status();
-    let running = status == EngineStatus::Running;
+    let status = app.core.display_status();
+    let running = matches!(status, EngineStatus::Running | EngineStatus::Degraded);
     let stage_real = {
         let cfg = app.core.config.read();
         app.descriptors
@@ -77,6 +77,13 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
         .tooltip(tr::switch_engine())
         .picker_menu(move |menu, _window, _cx| {
             let mut menu = menu;
+            if !modes.contains(&active) && !reserved.contains(&active) {
+                menu = menu.item(
+                    control::menu_item(mode_label(active))
+                        .checked(true)
+                        .disabled(true),
+                );
+            }
             for mode in &modes {
                 let mode = *mode;
                 let select = submit.clone();

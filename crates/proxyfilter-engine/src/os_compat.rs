@@ -400,7 +400,9 @@ mod windows_probe {
     use windows::core::{s, w};
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    };
 
     #[repr(C)]
     struct RtlOsVersionInfoW {
@@ -460,6 +462,44 @@ mod windows_probe {
         (status == ERROR_SUCCESS && size == size_of::<u32>() as u32).then_some(data)
     }
 
+    fn read_hklm_string(
+        subkey: windows::core::PCWSTR,
+        value: windows::core::PCWSTR,
+    ) -> Option<String> {
+        let mut size = 0u32;
+        let probe = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                subkey,
+                value,
+                RRF_RT_REG_SZ,
+                None,
+                None,
+                Some(&mut size),
+            )
+        };
+        if probe != ERROR_SUCCESS || size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                subkey,
+                value,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    }
+
     pub(super) fn probe(extra_data_dir: Option<&Path>) -> HostEnvironment {
         let (major, minor, build) = real_version();
         let is_elevated = is_process_elevated();
@@ -473,11 +513,14 @@ mod windows_probe {
             w!("Enabled"),
         )
         .map(|v| v != 0);
-        let test_signing = read_hklm_dword(
-            w!("SYSTEM\\CurrentControlSet\\Control\\CI\\Policy"),
-            w!("UpgradedSystem"),
+        let test_signing = read_hklm_string(
+            w!("SYSTEM\\CurrentControlSet\\Control"),
+            w!("SystemStartOptions"),
         )
-        .map(|_| false);
+        .map(|opts| {
+            opts.split_whitespace()
+                .any(|tok| tok.eq_ignore_ascii_case("TESTSIGNING"))
+        });
 
         HostEnvironment {
             os_family: "windows",
@@ -501,11 +544,23 @@ mod windows_probe {
 mod linux_probe {
     use super::*;
 
+    fn has_cap_net_admin(status_text: &str) -> bool {
+        status_text
+            .lines()
+            .find_map(|line| {
+                let hex = line.strip_prefix("CapEff:")?.trim();
+                u64::from_str_radix(hex, 16).ok()
+            })
+            .is_some_and(|mask| (mask & (1u64 << 12)) != 0)
+    }
+
     pub(super) fn probe() -> HostEnvironment {
         let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
             .map(|s| s.trim().to_owned())
             .unwrap_or_else(|_| "Linux".to_owned());
-        let is_elevated = unsafe { libc::geteuid() == 0 };
+        let is_elevated = unsafe { libc::geteuid() == 0 }
+            || std::fs::read_to_string("/proc/self/status")
+                .is_ok_and(|text| has_cap_net_admin(&text));
         HostEnvironment {
             os_family: "linux",
             arch: std::env::consts::ARCH,
