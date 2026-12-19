@@ -113,15 +113,33 @@ pub(crate) fn udp_rows(root: &Path) -> Vec<ProcRow> {
     rows
 }
 
+/// Processes that owned the most recent lookups. Apps that open one connection
+/// usually open more, so scanning them first often ends the scan early.
+static RECENT_OWNERS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+const RECENT_LIMIT: usize = 32;
+
+fn remember_owner(pid: u32) {
+    let Ok(mut recent) = RECENT_OWNERS.lock() else {
+        return;
+    };
+    recent.retain(|p| *p != pid);
+    recent.insert(0, pid);
+    recent.truncate(RECENT_LIMIT);
+}
+
 fn pids(root: &Path) -> Vec<u32> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
-    entries
+    let mut all: Vec<u32> = entries
         .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
         .filter(|pid| *pid != 0)
         .take(MAX_PIDS)
-        .collect()
+        .collect();
+    let recent = RECENT_OWNERS.lock().map(|r| r.clone()).unwrap_or_default();
+    // Stable partition: recent owners first, in recency order, then the rest.
+    all.sort_by_key(|pid| recent.iter().position(|r| r == pid).unwrap_or(usize::MAX));
+    all
 }
 
 fn socket_inode(link: &Path) -> Option<u64> {
@@ -162,6 +180,9 @@ pub(crate) fn inode_owners(
             };
             if wanted.is_none_or(|set| set.contains(&inode)) {
                 owners.entry(inode).or_insert(pid);
+                if wanted.is_some() {
+                    remember_owner(pid);
+                }
             }
         }
         if let Some(set) = wanted {
@@ -350,6 +371,75 @@ pub(crate) fn running_processes(root: &Path) -> Vec<RunningProcessInfo> {
         by_path.entry(key).or_insert(info);
     }
     by_path.into_values().collect()
+}
+
+/// Resolve many flows with one read of the socket tables and one process
+/// scan. Each answer matches what [`tcp_owner`] or [`udp_owner`] would give.
+pub(crate) fn owners_batch(
+    root: &Path,
+    flows: &[(TransportProtocol, SocketAddr, SocketAddr)],
+) -> Vec<Option<RunningProcessInfo>> {
+    let needs = |udp: bool| {
+        flows
+            .iter()
+            .any(|(p, ..)| (*p == TransportProtocol::Udp) == udp)
+    };
+    let tcp = if needs(false) {
+        tcp_rows(root)
+    } else {
+        Vec::new()
+    };
+    let udp = if needs(true) {
+        udp_rows(root)
+    } else {
+        Vec::new()
+    };
+    // Candidate socket rows per flow: one exact TCP row, or the best UDP tier.
+    let candidates: Vec<Vec<ProcRow>> = flows
+        .iter()
+        .map(|&(proto, local, remote)| {
+            let (local, remote) = (canonical(local), canonical(remote));
+            if proto == TransportProtocol::Udp {
+                select_udp_candidates(udp.clone(), local, remote)
+            } else {
+                tcp.iter()
+                    .find(|row| {
+                        row.state != 0x0A
+                            && canonical(row.local) == local
+                            && canonical(row.remote) == remote
+                    })
+                    .filter(|row| row.inode != 0)
+                    .cloned()
+                    .into_iter()
+                    .collect()
+            }
+        })
+        .collect();
+    let rows: Vec<&ProcRow> = candidates.iter().flatten().collect();
+    if rows.is_empty() {
+        return vec![None; flows.len()];
+    }
+    let wanted: HashSet<u64> = rows.iter().map(|r| r.inode).collect();
+    let uid = rows[0].uid;
+    let single_uid = rows.iter().all(|r| r.uid == uid).then_some(uid);
+    let mut owners = inode_owners(root, Some(&wanted), single_uid);
+    if single_uid.is_some() && wanted.iter().any(|i| !owners.contains_key(i)) {
+        owners = inode_owners(root, Some(&wanted), None);
+    }
+    candidates
+        .iter()
+        .map(|rows| {
+            let mut pid = None;
+            for row in rows {
+                let &owner = owners.get(&row.inode)?;
+                if owner == 0 || pid.is_some_and(|p| p != owner) {
+                    return None;
+                }
+                pid = Some(owner);
+            }
+            process(root, pid?)
+        })
+        .collect()
 }
 
 #[cfg(test)]

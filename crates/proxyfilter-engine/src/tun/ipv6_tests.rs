@@ -181,9 +181,7 @@ fn ipv6_proxy_target_is_preserved_in_records_and_socks5_udp_header() {
         &ctx.dns_cfg.load_full(),
         &snapshot,
         &ctx.loop_guard,
-        0,
-        "",
-        "",
+        (0, "", ""),
         target,
         TransportProtocol::Tcp,
     );

@@ -76,10 +76,9 @@ impl Relay {
         flow: &Intercepted,
         protocol: TransportProtocol,
     ) -> Option<Decision> {
-        let owner = flow.owner.clone().or_else(|| match protocol {
-            TransportProtocol::Udp => crate::process::lookup_udp_owner(flow.src, flow.dst),
-            _ => crate::process::lookup_tcp_owner(flow.src, flow.dst),
-        });
+        // Callers look the owner up beforehand, off this thread, when the
+        // hook did not supply it. `None` here means the app is unknown.
+        let owner = flow.owner.clone();
         let (pid, name, path) = owner.map(|p| (p.pid, p.name, p.path)).unwrap_or_default();
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
@@ -87,9 +86,7 @@ impl Relay {
             &dns,
             &snapshot,
             &ctx.loop_guard,
-            pid,
-            &name,
-            &path,
+            (pid, &name, &path),
             flow.dst,
             protocol,
         );
@@ -170,6 +167,12 @@ impl Relay {
 
     /// Decide and relay one redirected TCP connection until either side closes.
     pub(crate) async fn tcp(&self, ctx: Arc<EngineContext>, client: TcpStream, flow: Intercepted) {
+        let mut flow = flow;
+        if flow.owner.is_none() {
+            flow.owner =
+                crate::process::resolver::resolve((TransportProtocol::Tcp, flow.src, flow.dst))
+                    .await;
+        }
         let Some(decision) = self.decide(&ctx, &flow, TransportProtocol::Tcp) else {
             reset(&client);
             return;

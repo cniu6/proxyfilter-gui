@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 pub(crate) mod linux_procfs;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod macos_libproc;
+pub(crate) mod resolver;
 pub mod snapshot;
 #[cfg(windows)]
 mod windows_peer;
