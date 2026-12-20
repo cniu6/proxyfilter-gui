@@ -64,6 +64,8 @@
   "group_saved": "Proxy group saved.",
   "group_deleted": "Proxy group deleted.",
   "group_empty_err": "Select at least one member node for this group.",
+  "max_latency_error": "Max latency must be a positive integer in milliseconds.",
+  "tolerance_error": "Tolerance must be a non-negative integer in milliseconds.",
   "member_count": "{count} members",
   "latency_ms": "{ms} ms",
   "resolved_direct": "Direct fallback",

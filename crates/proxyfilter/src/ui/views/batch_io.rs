@@ -239,6 +239,7 @@ fn apply_import(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<
     };
     let kind = modal.kind;
     let mode = modal.mode;
+    let editor_id = modal.editor.entity_id();
     let raw = modal.editor.read(cx).value().to_string();
     let expected_tab = match kind {
         BatchIoKind::Rules => NavTab::Rules,
@@ -284,7 +285,13 @@ fn apply_import(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<
     };
     app.apply_async(frame, candidate, "", window, cx, move |app, ok, cx| {
         if ok {
-            app.batch_io = None;
+            if app
+                .batch_io
+                .as_ref()
+                .is_some_and(|m| m.editor.entity_id() == editor_id)
+            {
+                app.batch_io = None;
+            }
             app.rule_batch.clear();
             app.node_batch.clear();
             app.sync_rule_selection(cx);

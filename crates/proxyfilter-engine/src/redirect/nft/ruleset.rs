@@ -167,7 +167,7 @@ fn install_with(
     let pref = RULE_PREF.to_string();
     let mark = format!("{UDP_MARK:#x}");
     let mut installed = Installed::default();
-    let result = (|| {
+    let result: Result<()> = (|| {
         run("nft", &["-f", "-"], &script(ports))?;
         installed.record("nft", &["delete", "table", "inet", TABLE]);
         for family in families(ports) {
@@ -186,10 +186,13 @@ fn install_with(
         }
         Ok(())
     })();
-    if result.is_err() {
-        installed.stop(|bin, args| run(bin, args, ""))?;
+    if let Err(err) = result {
+        if let Err(rollback_err) = installed.stop(|bin, args| run(bin, args, "")) {
+            return Err(err.context(format!("nft ruleset rollback failed: {rollback_err:#}")));
+        }
+        return Err(err);
     }
-    result.map(|_| installed)
+    Ok(installed)
 }
 
 /// Whether our table is present, for tests and diagnostics.

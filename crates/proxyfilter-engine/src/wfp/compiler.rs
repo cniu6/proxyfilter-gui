@@ -291,9 +291,10 @@ fn compile_single_rule(
     protocol: TransportProtocol,
     report: &mut WfpCompileReport,
 ) {
-    // Rules requiring domain matching (including domain+CIDR AND rules) cannot be
-    // enforced accurately at WFP ALE without DNS mapping; skipping avoids over-blocking.
-    if !rule.domains.is_empty() && !rule.match_any_host {
+    // Rules requiring domain matching (including domain+CIDR AND rules, and
+    // match_any_host rules with no CIDRs to constrain ALE filtering) cannot be
+    // enforced safely at WFP ALE without DNS mapping; skipping avoids over-blocking.
+    if !rule.domains.is_empty() && (!rule.match_any_host || rule.cidrs.is_empty()) {
         report.skipped_domain_rules += 1;
         return;
     }
@@ -567,5 +568,27 @@ mod tests {
         assert!(udp_override
             .iter()
             .all(|s| s.protocol == Some(WfpProtocol::Tcp)));
+    }
+
+    #[test]
+    fn match_any_host_with_domains_and_no_cidrs_never_emits_wildcard_block() {
+        let rule = RoutingRule {
+            id: "bad-or".into(),
+            name: "DomainOnlyOr".into(),
+            enabled: true,
+            priority: 100,
+            domains: vec!["blocked.example".into()],
+            cidrs: vec![],
+            match_any_host: true,
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        let mut report = WfpCompileReport::default();
+        compile_single_rule(&rule, TransportProtocol::Any, &mut report);
+        assert_eq!(report.skipped_domain_rules, 1);
+        assert!(
+            report.specs.is_empty(),
+            "must never emit a wildcard block filter"
+        );
     }
 }

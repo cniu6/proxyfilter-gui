@@ -24,5 +24,6 @@
   "any_protocol": "任意",
   "close": "关闭",
   "drag_reorder": "按住左侧 ⋮⋮ 拖动调整顺序",
-  "remove": "移除"
+  "remove": "移除",
+  "tooltip_more": "……还有 {count} 项"
 }

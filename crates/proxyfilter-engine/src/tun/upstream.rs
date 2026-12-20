@@ -9,7 +9,8 @@ use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
-    NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol, UpstreamRoute,
+    FlowQuery, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol,
+    UpstreamRoute,
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -24,6 +25,8 @@ pub(crate) struct UpstreamTarget {
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
     pub domain: Option<String>,
+    pub process_name: String,
+    pub process_path: String,
     pub action: RuleAction,
     /// Upstream path for a proxied flow: one node, or every hop of a chain.
     pub node: Option<UpstreamRoute>,
@@ -31,6 +34,27 @@ pub(crate) struct UpstreamTarget {
     pub nic_missing_policy: NicMissingPolicy,
     pub guard: OutboundGuard,
     pub flow: FlowGuard,
+}
+
+fn direct_ip_allowed_by_rules(
+    req: &UpstreamTarget,
+    addr: SocketAddr,
+    protocol: TransportProtocol,
+) -> bool {
+    let snapshot = req.ctx.rules.snapshot();
+    let outcome = snapshot.preview(&FlowQuery {
+        process_name: &req.process_name,
+        process_path: &req.process_path,
+        dst_domain: req.domain.as_deref(),
+        dst_ip: Some(addr.ip().to_canonical()),
+        dst_port: addr.port(),
+        protocol,
+    });
+    match (&req.action, &outcome.action) {
+        (RuleAction::Direct, RuleAction::Direct) => true,
+        (RuleAction::DirectNic(want), RuleAction::DirectNic(got)) => want == got,
+        _ => false,
+    }
 }
 
 fn canonical(addr: SocketAddr) -> SocketAddr {
@@ -105,8 +129,7 @@ pub(super) async fn run_tcp(
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
     let (mut reader, mut writer) = tokio::io::split(upstream);
     let flow = &req.flow;
-    // TCP DNS gets the same per-question checks as Mixed.
-    let protection = req.ctx.protection.load_full();
+    // TCP DNS gets the same per-question checks as Mixed, reloading protection settings live.
     let proxied = matches!(req.action, RuleAction::Proxy(_));
     let mut dns = (req.dst.port() == 53).then(crate::loop_guard::DnsFrames::default);
     let mut blocked_dns = false;
@@ -114,6 +137,7 @@ pub(super) async fn run_tcp(
         let mut batch = Vec::new();
         while let Some(chunk) = to_upstream.recv().await {
             if let Some(frames) = dns.as_mut() {
+                let protection = req.ctx.protection.load_full();
                 let ready = match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
                     Ok(ready) => ready,
                     Err(reason) => {
@@ -227,6 +251,10 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                         last_err = Some(anyhow::anyhow!("目标域名解析至非单播地址"));
                         continue;
                     }
+                    if !direct_ip_allowed_by_rules(req, addr, TransportProtocol::Tcp) {
+                        last_err = Some(anyhow::anyhow!("目标域名解析地址不符合直连规则"));
+                        continue;
+                    }
                     match dial_raw(
                         &req.ctx,
                         addr,
@@ -263,6 +291,34 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                 .map(strip_brackets)
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| dst.ip().to_canonical().to_string());
+            // Check raw hostnames of every hop before dialing so domain-to-domain
+            // upstream self-loops are rejected even when resolved IPs differ.
+            ensure!(
+                req.ctx
+                    .loop_guard
+                    .check_upstream_loop(
+                        &target_host,
+                        dst.port(),
+                        crate::chain::bare_host(&entry.host),
+                        entry.port,
+                    )
+                    .is_none(),
+                "TUN 上游代理地址回环"
+            );
+            for later in route.onward() {
+                let later_host = crate::chain::bare_host(&later.host);
+                ensure!(
+                    !req.ctx.loop_guard.targets_listener(later_host, later.port),
+                    "TUN 上游指向本地代理端口"
+                );
+                ensure!(
+                    req.ctx
+                        .loop_guard
+                        .check_upstream_loop(&target_host, dst.port(), later_host, later.port)
+                        .is_none(),
+                    "TUN 上游代理地址回环"
+                );
+            }
             let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
             let mut last_err = None;
             let mut connected = None;
@@ -435,9 +491,28 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                     && proxy.auth_issue().is_none(),
                 "仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
             );
+            let proxy_host = crate::chain::bare_host(&proxy.host);
+            let target_host = req
+                .domain
+                .as_deref()
+                .map(strip_brackets)
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| dst.ip().to_canonical().to_string());
+            ensure!(
+                req.ctx
+                    .loop_guard
+                    .check_upstream_loop(&target_host, dst.port(), proxy_host, proxy.port)
+                    .is_none(),
+                "TUN 上游代理地址回环"
+            );
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
-            ensure_ipv6_guard(&req.ctx, dst, hop)?;
+            // FakeIPv6 placeholders resolve remotely on the proxy without leaking local IPv6.
+            let is_fake_domain =
+                req.domain.is_some() && crate::dns::current().is_some_and(|s| s.owns(dst.ip()));
+            if !is_fake_domain {
+                ensure_ipv6_guard(&req.ctx, dst, hop)?;
+            }
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
             if proxy.protocol == ProxyProtocol::Shadowsocks {
                 let ss = shadowsocks::UdpSession::from_node(proxy)?;
@@ -527,14 +602,28 @@ pub(crate) async fn run_udp(
     if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) =
         (fake_domain, &req.action)
     {
+        let dns = req.ctx.dns_cfg.load_full();
         let real = crate::dns::resolve_direct(domain, dst.port())
             .await
             .ok()
             .and_then(|all| {
-                all.into_iter().map(canonical).find(|a| {
-                    let ip = a.ip();
-                    !ip.is_unspecified() && !ip.is_multicast()
-                })
+                all.into_iter()
+                    .map(canonical)
+                    .filter(|a| {
+                        let ip = a.ip();
+                        a.port() != 0
+                            && !ip.is_unspecified()
+                            && !ip.is_multicast()
+                            && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+                    })
+                    .take(8)
+                    .find(|a| {
+                        let ip_str = a.ip().to_string();
+                        !req.ctx.loop_guard.targets_listener(&ip_str, a.port())
+                            && !(dns.bypass_lan_multicast
+                                && proxyfilter_core::is_multicast_or_link_local(a.ip()))
+                            && direct_ip_allowed_by_rules(&req, *a, TransportProtocol::Udp)
+                    })
             });
         let Some(real) = real else {
             req.flow.fail();
@@ -576,7 +665,6 @@ pub(crate) async fn run_udp(
         },
         _ => None,
     };
-    let protection = req.ctx.protection.load_full();
     let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
@@ -595,6 +683,7 @@ pub(crate) async fn run_udp(
                 // Port 53 questions get the same checks as Mixed; a refused
                 // datagram is dropped, the session stays.
                 if dst.port() == 53 {
+                    let protection = req.ctx.protection.load_full();
                     if let Some(reason) =
                         req.ctx
                             .loop_guard
@@ -626,7 +715,7 @@ pub(crate) async fn run_udp(
                     let owned_payload;
                     let payload = match (&peer, &target) {
                         (UdpPeer::Socks5(_), Some(expected)) => {
-                            let Some(f) = wire::Datagram::parse(&rbuf[..n]) else { continue; };
+                            let Some(f) = wire::Datagram::parse_raw(&rbuf[..n]) else { continue; };
                             if !expected.accepts_reply(&f.target) { continue; }
                             f.payload
                         }

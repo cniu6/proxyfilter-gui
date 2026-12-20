@@ -23,6 +23,11 @@ pub(super) fn parse_upstreams(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Parse the listener port strictly (`0..=65535`); blank or non-numeric input is rejected.
+pub(super) fn parse_listen_port(text: &str) -> Option<u16> {
+    text.trim().parse::<u16>().ok()
+}
+
 fn label(text: &'static str, cx: &App) -> Div {
     div()
         .text_size(tokens::BODY)
@@ -47,7 +52,6 @@ pub(super) fn render(
             || parse_upstreams(&upstreams) != server.upstreams
             || port.trim() != server.listen_port.to_string()
     };
-    let old_port = server.listen_port;
     let (reset_pool, reset_up, reset_port) = (
         server.fake_ip_pool_v4.clone(),
         server.upstreams.join(", "),
@@ -120,8 +124,12 @@ pub(super) fn render(
                                     let pool = app.fakeip_inputs.pool.text(cx).trim().to_owned();
                                     let upstreams =
                                         parse_upstreams(&app.fakeip_inputs.upstreams.text(cx));
-                                    let port = app.fakeip_inputs.port.text(cx);
-                                    let port = port.trim().parse::<u16>().ok();
+                                    let port_text = app.fakeip_inputs.port.text(cx);
+                                    let Some(port) = parse_listen_port(&port_text) else {
+                                        app.error(tr::invalid_port());
+                                        cx.notify();
+                                        return;
+                                    };
                                     app.change_config(
                                         common::saved(),
                                         window,
@@ -130,8 +138,7 @@ pub(super) fn render(
                                             let server = &mut cfg.dns_and_leak.server;
                                             server.fake_ip_pool_v4 = pool.clone();
                                             server.upstreams = upstreams.clone();
-                                            // An unparsable port keeps the saved one.
-                                            server.listen_port = port.unwrap_or(old_port);
+                                            server.listen_port = port;
                                         },
                                         |_, _, _| {},
                                     );
@@ -177,7 +184,7 @@ fn stats(cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_upstreams;
+    use super::{parse_listen_port, parse_upstreams};
 
     #[test]
     fn upstream_lists_split_on_common_separators() {
@@ -186,5 +193,16 @@ mod tests {
             vec!["1.1.1.1", "8.8.8.8:53", "[2606:4700::1111]", "9.9.9.9"]
         );
         assert!(parse_upstreams(" , ; ").is_empty());
+    }
+
+    #[test]
+    fn listen_port_validation_rejects_blank_or_out_of_range() {
+        assert_eq!(parse_listen_port("0"), Some(0));
+        assert_eq!(parse_listen_port(" 5300 "), Some(5300));
+        assert_eq!(parse_listen_port("65535"), Some(65535));
+        assert_eq!(parse_listen_port(""), None);
+        assert_eq!(parse_listen_port("abc"), None);
+        assert_eq!(parse_listen_port("65536"), None);
+        assert_eq!(parse_listen_port("-1"), None);
     }
 }

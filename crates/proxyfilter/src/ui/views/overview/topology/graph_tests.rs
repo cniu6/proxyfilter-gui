@@ -9,6 +9,7 @@ fn flow(app: &str, route: &str, kind: Kind, bytes: u64) -> FlowIn {
         route_label: route.into(),
         route: kind,
         bytes,
+        rate: bytes as f64 / 2.0,
         conns: 1,
         active: 0,
     }

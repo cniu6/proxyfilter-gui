@@ -436,7 +436,7 @@ impl ProxyFilterApp {
     #[cfg(windows)]
     pub(in crate::ui) fn refresh_service_state_async(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.service_pending {
@@ -452,9 +452,9 @@ impl ProxyFilterApp {
             }
             (crate::service::query_status(), crate::system::is_elevated())
         });
-        cx.spawn_in(window, async move |weak, cx| {
+        cx.spawn(async move |weak, cx| {
             let (state, elevated) = task.await;
-            let _ = weak.update_in(cx, |app, _window, cx| {
+            let _ = weak.update(cx, |app, cx| {
                 app.service_pending = false;
                 app.service_state = state;
                 app.elevated = elevated;
@@ -469,7 +469,7 @@ impl ProxyFilterApp {
     pub(in crate::ui) fn service_action(
         &mut self,
         op: ServiceOp,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.service_pending {
@@ -497,9 +497,9 @@ impl ProxyFilterApp {
             let state = crate::service::query_status();
             (result, state)
         });
-        cx.spawn_in(window, async move |weak, cx| {
+        cx.spawn(async move |weak, cx| {
             let (result, state) = task.await;
-            let _ = weak.update_in(cx, |app, _window, cx| {
+            let _ = weak.update(cx, |app, cx| {
                 app.service_pending = false;
                 app.service_state = state;
                 app.elevated = crate::system::is_elevated();
@@ -692,7 +692,7 @@ impl ProxyFilterApp {
     /// Download and SHA-256-verify official Wintun + WinDivert into `<data_dir>/drivers/<arch>/`.
     pub(in crate::ui) fn download_drivers_now(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.drivers_downloading {
@@ -704,7 +704,7 @@ impl ProxyFilterApp {
         let task = cx
             .background_executor()
             .spawn(async move { elevation::download_verified_drivers(&data_dir) });
-        cx.spawn_in(window, async move |weak, cx| {
+        cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |app, cx| {
                 app.drivers_downloading = false;

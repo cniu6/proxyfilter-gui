@@ -24,6 +24,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         .on_click(cx.listener(|this, _, _, cx| {
             let ids = visible_ids(this, cx);
             this.conn_batch.select_visible(&ids);
+            this.sync_conn_hold();
             cx.notify();
         }));
     let clear = Button::new("conn-batch-clear")
@@ -32,6 +33,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         .on_click(cx.listener(|this, _, _, cx| {
             this.conn_batch.clear();
             this.conn_selected = None;
+            this.sync_conn_hold();
             cx.notify();
         }));
     let copy = Button::new("conn-batch-copy")
@@ -65,7 +67,15 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
                         .text_color(cx.theme().muted_foreground)
                         .child(tr::batch_selected(count)),
                 )
-                .child(copy),
+                .child(copy)
+                .when(app.conn_held, |row| {
+                    row.child(
+                        div()
+                            .text_size(crate::ui::tokens::CAPTION)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr::batch_holding()),
+                    )
+                }),
         )
         .when(app.conn_logs, |bar| {
             bar.child(

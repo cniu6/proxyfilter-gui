@@ -1,7 +1,7 @@
 use super::*;
 
 /// One network service's exact proxy state, including the bypass domains.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ServiceProxySnapshot {
     pub service: String,
     pub web_enabled: bool,

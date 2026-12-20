@@ -35,6 +35,13 @@ pub(crate) fn new_token() -> std::io::Result<[u8; wire::TOKEN_LEN]> {
 #[cfg(target_os = "macos")]
 pub(crate) use running::start;
 
+/// Switch off a proxy that a killed run left on. At start nothing of ours
+/// runs yet, so a connected proxy points at a bridge that no longer exists.
+#[cfg(target_os = "macos")]
+pub(crate) fn stop_leftover() -> bool {
+    control::connected() && control::stop().is_ok()
+}
+
 #[cfg(target_os = "macos")]
 mod running {
     use super::{bridge, control, monitor, new_token, RELAY};

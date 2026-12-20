@@ -35,7 +35,8 @@ pub struct SystemProxyStatus {
 }
 
 /// Exact pre-activation OS proxy state captured so `restore()` leaves zero residue.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SystemProxySnapshot {
     pub enabled: bool,
     pub server: Option<String>,
@@ -99,7 +100,9 @@ pub fn split_host_port(server: &str) -> Result<(String, u16)> {
     }
 }
 
+mod journal;
 mod ownership;
+pub use journal::Recovery as SystemProxyRecovery;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -109,6 +112,8 @@ pub struct SystemProxyManager {
     state: Mutex<ownership::Ownership>,
     // Window rendering must never wait for a platform command.
     held: AtomicBool,
+    /// Backup on disk so a killed run is undone by the next start.
+    journal: Option<std::path::PathBuf>,
 }
 
 impl Default for SystemProxyManager {
@@ -122,6 +127,32 @@ impl SystemProxyManager {
         Self {
             state: Mutex::default(),
             held: AtomicBool::new(false),
+            journal: None,
+        }
+    }
+
+    /// Keep the backup in `path` as well, for [`Self::recover_leftover`].
+    pub fn with_journal(path: std::path::PathBuf) -> Self {
+        Self {
+            state: Mutex::default(),
+            held: AtomicBool::new(false),
+            journal: Some(path),
+        }
+    }
+
+    /// Put back the system proxy a previous run set and never restored,
+    /// unless someone has changed it since. Call before applying a new one.
+    pub fn recover_leftover(&self) -> Result<SystemProxyRecovery> {
+        let Some(path) = self.journal.as_deref() else {
+            return Ok(SystemProxyRecovery::Nothing);
+        };
+        let _guard = self.state.lock();
+        journal::recover(path, platform_capture_snapshot, platform_restore)
+    }
+
+    fn persist(&self, owner: &ownership::Ownership) {
+        if let Some(path) = &self.journal {
+            journal::save(path, owner);
         }
     }
 
@@ -148,6 +179,7 @@ impl SystemProxyManager {
             platform_restore,
         );
         self.held.store(guard.held(), Ordering::Release);
+        self.persist(&guard);
         result
     }
 
@@ -156,6 +188,7 @@ impl SystemProxyManager {
         let mut guard = self.state.lock();
         let result = guard.restore(platform_capture_snapshot, platform_restore);
         self.held.store(guard.held(), Ordering::Release);
+        self.persist(&guard);
         result
     }
 }

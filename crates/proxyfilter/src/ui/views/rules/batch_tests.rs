@@ -5,8 +5,9 @@
 //! indexes) and must not mutate config when acting on unknown or absent IDs.
 
 use super::batch::{
-    apply_assign_group, apply_drag_move_to, apply_enabled, apply_move, apply_move_to, apply_remove,
-    row_key, BatchState, RowKey,
+    apply_action, apply_assign_group, apply_dissolve_group, apply_drag_move_to, apply_enabled,
+    apply_move, apply_move_to, apply_protocol, apply_remove, apply_rename_group, apply_tags_edit,
+    apply_udp_action, row_key, BatchState, RowKey,
 };
 use proxyfilter_core::{
     evaluation_order_with_default, AppConfig, Move, OrderEntry, RoutingRule, RuleAction,
@@ -491,4 +492,78 @@ fn assign_group_updates_only_selected_real_rules() {
         .unwrap()
         .group
         .is_none());
+}
+
+#[test]
+fn batch_action_udp_protocol_tags_and_group_ops_preserve_invariants() {
+    let mut cfg = config();
+    let targets = ids_as_strings(&["rule-browser", "rule-editor", DEFAULT_RULE_ID]);
+    // Set via_nic on proxied rule; switching to Block must clear via_nic.
+    cfg.rules[0].action = RuleAction::Proxy("n1".into());
+    cfg.rules[0].via_nic = Some("nic-1".into());
+    cfg.rules[1].action = RuleAction::Proxy("n1".into());
+    cfg.rules[1].via_nic = Some("nic-1".into());
+    cfg.rules[1].udp_action = Some(RuleAction::Proxy("n2".into()));
+
+    assert_eq!(apply_action(&mut cfg, &targets, &RuleAction::Block), 2);
+    assert_eq!(cfg.rules[0].action, RuleAction::Block);
+    assert!(cfg.rules[0].via_nic.is_none());
+    // rule-editor still has a proxied udp_action, so via_nic stays valid.
+    assert_eq!(cfg.rules[1].via_nic.as_deref(), Some("nic-1"));
+
+    // Switching rule-editor to TCP clears udp_action and dangling via_nic.
+    assert_eq!(
+        apply_protocol(
+            &mut cfg,
+            &ids_as_strings(&["rule-editor"]),
+            TransportProtocol::Tcp
+        ),
+        1
+    );
+    assert!(cfg.rules[1].udp_action.is_none());
+    assert!(cfg.rules[1].via_nic.is_none());
+
+    // apply_udp_action skips non-Any rules cleanly.
+    let (changed, skipped) = apply_udp_action(
+        &mut cfg,
+        &ids_as_strings(&["rule-browser", "rule-editor"]),
+        Some(&RuleAction::Direct),
+    );
+    assert_eq!((changed, skipped), (1, 1));
+    assert_eq!(cfg.rules[0].udp_action, Some(RuleAction::Direct));
+
+    // Tags add/remove deduplicates case-insensitively and preserves existing tags.
+    cfg.rules[0].tags = vec!["AI".into(), "Keep".into()];
+    let (changed, skipped) = apply_tags_edit(
+        &mut cfg,
+        &ids_as_strings(&["rule-browser", "rule-media"]),
+        &["ai".into(), "Work".into()],
+        &["keep".into()],
+    );
+    assert_eq!((changed, skipped), (2, 0));
+    assert_eq!(cfg.rules[0].tags, vec!["AI", "Work"]);
+    assert_eq!(cfg.rules[2].tags, vec!["ai", "Work"]);
+
+    // Rename & dissolve group across all matching rules.
+    assert_eq!(
+        apply_assign_group(
+            &mut cfg,
+            &ids_as_strings(&["rule-browser", "rule-media"]),
+            Some("Old".into())
+        ),
+        2
+    );
+    assert_eq!(apply_rename_group(&mut cfg, "Old", " New "), 2);
+    assert_eq!(cfg.rules[0].group.as_deref(), Some("New"));
+    assert_eq!(cfg.rules[2].group.as_deref(), Some("New"));
+    assert_eq!(apply_dissolve_group(&mut cfg, "New"), 2);
+    assert!(cfg.rules[0].group.is_none() && cfg.rules[2].group.is_none());
+
+    // invert_visible flips only visible non-default rules.
+    let mut state = state_with(&["rule-browser"]);
+    state.invert_visible(&ORDER, REVISION);
+    assert_selection(
+        &state,
+        &["rule-editor", "rule-media", "rule-dns", "rule-sync"],
+    );
 }

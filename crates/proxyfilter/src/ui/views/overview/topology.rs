@@ -5,10 +5,11 @@
 //! heavy paths drawn stronger. Nodes are ordinary
 //! elements (icons, text, tooltips); only the ribbons are painted.
 mod graph;
+pub(in crate::ui) mod rates;
 
 use super::tr;
 use super::usage::app_label;
-use crate::format::format_bytes;
+use crate::format::{format_bps, format_bytes};
 use crate::ui::app_icons;
 use crate::ui::components::{card, hint, section_header};
 use crate::ui::palette;
@@ -26,9 +27,9 @@ const GAP: f32 = 10.;
 /// How far inside a node a ribbon starts and ends.
 const INSET: f32 = 5.;
 const MIN_RIBBON: f32 = 1.5;
-const APP_W: f32 = 196.;
+const APP_W: f32 = 212.;
 const ROUTE_W: f32 = 232.;
-const SINK_W: f32 = 150.;
+const SINK_W: f32 = 172.;
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     let flows = inputs(app, &app.snapshot.route_flows);
@@ -102,8 +103,24 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     )
 }
 
+fn flow_key(flow: &RouteFlowSummary) -> String {
+    format!(
+        "{}\u{0}{}\u{0}{}\u{0}{}",
+        flow.process_name, flow.process_path, flow.route_kind, flow.route_target
+    )
+}
+
 /// Label every flow the way the rest of the overview does.
 fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
+    let totals = flows
+        .iter()
+        .map(|f| (flow_key(f), f.up_bytes.saturating_add(f.down_bytes)))
+        .collect();
+    let rates = app
+        .topology_rates
+        .borrow_mut()
+        .sample(std::time::Instant::now(), totals)
+        .clone();
     let cfg = app.core.config.read();
     let name_of = |id: &str| -> String {
         cfg.proxy_groups
@@ -143,6 +160,7 @@ fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
                 route_label: label,
                 route,
                 bytes: flow.up_bytes.saturating_add(flow.down_bytes),
+                rate: rates.get(&flow_key(flow)).copied().unwrap_or(0.0),
                 conns: flow.total_conns,
                 active: flow.active_conns,
             }
@@ -163,12 +181,13 @@ fn color(kind: Kind, cx: &App) -> Hsla {
     }
 }
 
-/// What a node carried: bytes, or for the block, how many flows it stopped.
+/// A node's speed right now, or for the block, how many flows it stopped.
+/// The ribbons' width still shows the session's bytes.
 fn volume(n: &Node) -> SharedString {
     if n.kind == Kind::Block {
         tr::topology_flows(n.conns).into()
     } else {
-        format_bytes(n.bytes).into()
+        format_bps(n.rate.round() as u64).into()
     }
 }
 
@@ -194,8 +213,9 @@ fn column(key: &'static str, nodes: &[Node], slots: &[(f32, f32)], width: f32, c
         .map(|(i, (n, (top, h)))| {
             let accent = color(n.kind, cx);
             let tip = format!(
-                "{} · {} · {}",
+                "{} · {} · {} · {}",
                 n.label,
+                format_bps(n.rate.round() as u64),
                 format_bytes(n.bytes),
                 tr::topology_flows(n.conns)
             );

@@ -222,6 +222,25 @@ fn settle_legacy_dir(legacy: &Path, target: PathBuf) -> PathBuf {
     if target.exists() || !legacy.is_dir() || legacy == target {
         return target;
     }
+    let _migration_guard = target.parent().and_then(|parent| {
+        std::fs::create_dir_all(parent).ok()?;
+        let guard_path = parent.join(".proxyfilter-migrate.lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(guard_path)
+            .ok()?;
+        file.try_lock().ok()?;
+        Some(file)
+    });
+    if _migration_guard.is_none() {
+        return legacy.to_path_buf();
+    }
+    if target.exists() {
+        return target;
+    }
     let lock = legacy.join(".proxyfilter.lock");
     if lock.exists() {
         let free = std::fs::OpenOptions::new()
@@ -233,11 +252,7 @@ fn settle_legacy_dir(legacy: &Path, target: PathBuf) -> PathBuf {
             return legacy.to_path_buf();
         }
     }
-    let moved = target
-        .parent()
-        .is_none_or(|parent| std::fs::create_dir_all(parent).is_ok())
-        && std::fs::rename(legacy, &target).is_ok();
-    if moved {
+    if std::fs::rename(legacy, &target).is_ok() {
         target
     } else {
         legacy.to_path_buf()

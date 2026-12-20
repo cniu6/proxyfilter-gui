@@ -2,6 +2,7 @@
 //! traffic, and nothing loaded into the apps. See [`ruleset`] for the rules.
 
 pub(crate) mod ruleset;
+pub(crate) mod stale;
 
 use super::{cmd, Active};
 use crate::transparent::linux_sock;
@@ -87,6 +88,15 @@ struct Running {
 
 /// Bind, start the loops, then point the OS at them.
 pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
+    // A killed instance leaves a table that blackholes every TCP connection.
+    // Check before binding, so a reused port cannot look like a live owner.
+    match stale::reclaim(super::cmd::run, stale::listening) {
+        Ok(true) => {
+            tracing::warn!("removed nftables leftovers of an instance that did not stop cleanly")
+        }
+        Ok(false) => {}
+        Err(err) => tracing::debug!(%err, "nftables leftover check failed"),
+    }
     let sockets = Sockets::bind()?;
     let ports = sockets.ports()?;
     let runner = Runner::spawn("nft-redirect", ctx, move |ctx, stop, ready| async move {

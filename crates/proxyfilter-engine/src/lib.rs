@@ -6,6 +6,7 @@ pub mod dns;
 mod embedded_drivers;
 pub mod independent_nic;
 pub mod ipc;
+pub mod leftovers;
 pub mod limits;
 pub mod loop_guard;
 pub mod mixed;
@@ -53,7 +54,8 @@ pub use process::{
 };
 pub use registry::{EngineDescriptor, EngineRegistry};
 pub use system_proxy::{
-    SystemProxyManager, SystemProxySnapshot, SystemProxyStatus, SystemProxyTarget,
+    SystemProxyManager, SystemProxyRecovery, SystemProxySnapshot, SystemProxyStatus,
+    SystemProxyTarget,
 };
 
 /// Capabilities of this build for each registered routing engine.

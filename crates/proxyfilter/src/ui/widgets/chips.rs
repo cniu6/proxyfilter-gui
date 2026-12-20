@@ -3,7 +3,8 @@
 use crate::ui::app_icons;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION};
 use crate::ui::views::rules::{HostItem, HostKind};
-use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// One-character marker shown before the pattern so domains, ranges and
@@ -103,12 +104,45 @@ pub fn app_chip(app: &str, cx: &App) -> Div {
         )
 }
 
+/// Longest list a hover tooltip shows before it says how many are left.
+const TOOLTIP_ITEMS: usize = 40;
+
+/// A hover tooltip listing `items` one per line, wrapped to a readable width,
+/// so a long list never runs off the window as a single line.
+pub fn list_tooltip(items: Vec<String>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let items = items.clone();
+        Tooltip::element(move |_, cx| {
+            let more = items.len().saturating_sub(TOOLTIP_ITEMS);
+            v_flex()
+                .max_w(px(360.))
+                .gap_0p5()
+                .py_0p5()
+                .children(items.iter().take(TOOLTIP_ITEMS).map(|item| {
+                    div()
+                        .whitespace_normal()
+                        .text_size(CAPTION)
+                        .child(item.clone())
+                }))
+                .when(more > 0, |list| {
+                    list.child(
+                        div()
+                            .text_size(CAPTION)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(crate::i18n::common::tooltip_more(more)),
+                    )
+                })
+        })
+        .build(window, cx)
+    }
+}
+
 /// Compact single-line overflow pill (`… +N`) with full hover tooltip so table rows
 /// always maintain identical uniform height regardless of how many items a rule has.
 fn ellipsis_overflow_badge(
     id: SharedString,
     hidden: usize,
-    all_tooltip: String,
+    items: Vec<String>,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
@@ -124,7 +158,7 @@ fn ellipsis_overflow_badge(
         .border_color(theme.border)
         .text_size(BADGE_TEXT)
         .text_color(theme.muted_foreground)
-        .tooltip(move |window, cx| Tooltip::new(all_tooltip.clone()).build(window, cx))
+        .tooltip(list_tooltip(items))
         .child(format!("… +{hidden}"))
 }
 
@@ -146,7 +180,7 @@ pub fn app_chip_single_line(id: impl Into<SharedString>, items: &[String], cx: &
         row = row.child(ellipsis_overflow_badge(
             id.into(),
             hidden,
-            items.join(" · "),
+            items.to_vec(),
             cx,
         ));
     }
@@ -167,11 +201,7 @@ pub fn host_chip_single_line(id: impl Into<SharedString>, items: &[HostItem], cx
     }
     let hidden = overflow_count(items.len(), 1);
     if hidden > 0 {
-        let all: String = items
-            .iter()
-            .map(|h| h.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let all = items.iter().map(|h| h.text.clone()).collect();
         row = row.child(ellipsis_overflow_badge(id.into(), hidden, all, cx));
     }
     row

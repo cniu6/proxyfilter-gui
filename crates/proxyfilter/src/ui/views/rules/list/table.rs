@@ -6,9 +6,10 @@ mod cells;
 pub(super) use cells::preview_cell;
 
 use super::super::actions::open_default_editor;
-use super::super::filter;
-use super::super::rows::{self, RuleRow};
+use super::super::rows::{self, ActionKind, RuleRow};
+use super::super::{action_popover, batch_popovers, filter};
 use super::attach_rule_drag;
+use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
 use crate::ui::widgets::{
     control::ControlExt,
@@ -20,11 +21,14 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
+    h_flex,
+    switch::Switch,
     theme::ActiveTheme,
-    Disableable,
+    Disableable, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::collections::HashMap;
 
 /// Which cell a column holds; the wide and narrow layouts pick from these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,10 +87,14 @@ pub(in crate::ui::views::rules) fn visible(app: &ProxyFilterApp, cx: &App) -> Ve
         .as_deref()
         .map(rows::nic_names)
         .unwrap_or_default();
-    filter::visible_rows_with_default(
+    filter::visible_rows_with_extra(
         &cfg,
         app.rule_filter,
         app.rule_group_filter.as_deref(),
+        filter::ExtraFilters {
+            target: app.rule_screen.target_filter.as_deref(),
+            tag: app.rule_screen.tag_filter.as_deref(),
+        },
         app.rule_screen.proto,
         &search,
         &hits,
@@ -96,21 +104,46 @@ pub(in crate::ui::views::rules) fn visible(app: &ProxyFilterApp, cx: &App) -> Ve
 }
 
 #[derive(Clone)]
+struct GroupHeaderInfo {
+    name: String,
+    member_ids: Vec<String>,
+    all_group_ids: Vec<String>,
+    after_id: String,
+    all_enabled: bool,
+    common_action: Option<(ActionKind, String)>,
+}
+
+#[derive(Clone)]
 enum ListItem {
-    GroupHeader {
-        name: String,
-        member_ids: Vec<String>,
-        after_id: String,
-    },
-    Rule {
-        row: Box<RuleRow>,
-        edge: Edge,
-    },
+    GroupHeader(GroupHeaderInfo),
+    Rule { row: Box<RuleRow>, edge: Edge },
 }
 
 /// Group contiguous rules that share the same `group` name into dashed boxes
-/// without ever altering evaluation order.
+/// without ever altering evaluation order. Each header also tracks every
+/// visible member of its group so split groups select and batch-edit cleanly.
 fn group_entries(rows: Vec<RuleRow>) -> Vec<ListItem> {
+    let mut group_ids: HashMap<String, Vec<String>> = HashMap::new();
+    let mut group_enabled: HashMap<String, bool> = HashMap::new();
+    let mut group_action: HashMap<String, Option<(ActionKind, String)>> = HashMap::new();
+    for row in &rows {
+        if let Some(name) = &row.group {
+            group_ids
+                .entry(name.clone())
+                .or_default()
+                .push(row.id.clone());
+            *group_enabled.entry(name.clone()).or_insert(true) &= row.enabled;
+            let sig = (row.action.kind, row.action.label.clone());
+            group_action
+                .entry(name.clone())
+                .and_modify(|slot| {
+                    if slot.as_ref() != Some(&sig) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(sig));
+        }
+    }
     let mut out = Vec::with_capacity(rows.len());
     let mut i = 0;
     while i < rows.len() {
@@ -121,11 +154,17 @@ fn group_entries(rows: Vec<RuleRow>) -> Vec<ListItem> {
             }
             let member_ids: Vec<String> = rows[start..i].iter().map(|r| r.id.clone()).collect();
             let after_id = member_ids.last().cloned().unwrap_or_default();
-            out.push(ListItem::GroupHeader {
+            let all_group_ids = group_ids.get(&group_name).cloned().unwrap_or_default();
+            let all_enabled = group_enabled.get(&group_name).copied().unwrap_or(false);
+            let common_action = group_action.get(&group_name).cloned().flatten();
+            out.push(ListItem::GroupHeader(GroupHeaderInfo {
                 name: group_name,
                 member_ids,
+                all_group_ids,
                 after_id,
-            });
+                all_enabled,
+                common_action,
+            }));
             let run_len = i - start;
             for (offset, row) in rows[start..i].iter().cloned().enumerate() {
                 let edge = if offset + 1 == run_len {
@@ -194,12 +233,9 @@ pub(in crate::ui::views::rules) fn render(
                 range
                     .filter_map(|ix| items.get(ix).map(|item| (ix, item)))
                     .map(|(ix, item)| match item {
-                        ListItem::GroupHeader {
-                            name,
-                            member_ids,
-                            after_id,
-                        } => group_header_el(this, ix, name, member_ids, after_id, cx)
-                            .into_any_element(),
+                        ListItem::GroupHeader(info) => {
+                            group_header_el(this, ix, info, cx).into_any_element()
+                        }
                         ListItem::Rule { row, edge } => {
                             let inner = row_el(this, row, cx);
                             dashed_group::wrap(*edge, cx.theme().primary, inner).into_any_element()
@@ -210,14 +246,29 @@ pub(in crate::ui::views::rules) fn render(
         ))
     };
     let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(
+    let extra = filter::ExtraFilters {
+        target: app.rule_screen.target_filter.as_deref(),
+        tag: app.rule_screen.tag_filter.as_deref(),
+    };
+    let filtered = filter::has_active_filter(
         app.rule_filter,
         app.rule_group_filter.as_deref(),
+        extra,
         app.rule_screen.proto,
         &search,
-    ) && app.rule.is_none();
+    );
+    let reorder_ok = !filtered && app.rule.is_none();
+    let footer_left = if filtered {
+        format!(
+            "{} · {}",
+            tr::filtered_of_total(rows.len(), total),
+            tr::enabled_of_total(enabled, total)
+        )
+    } else {
+        tr::enabled_of_total(enabled, total)
+    };
     frame.child(dt::footer(
-        tr::enabled_of_total(enabled, total),
+        footer_left,
         if reorder_ok && total > 1 {
             crate::i18n::rules::drag_order_hint()
         } else {
@@ -230,48 +281,174 @@ pub(in crate::ui::views::rules) fn render(
 fn group_header_el(
     app: &ProxyFilterApp,
     ix: usize,
-    name: &str,
-    member_ids: &[String],
-    after_id: &str,
+    info: &GroupHeaderInfo,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let theme = cx.theme();
     let accent = theme.primary;
     let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(
+    let reorder_ok = filter::reorder_enabled_with(
         app.rule_filter,
         app.rule_group_filter.as_deref(),
+        filter::ExtraFilters {
+            target: app.rule_screen.target_filter.as_deref(),
+            tag: app.rule_screen.tag_filter.as_deref(),
+        },
         app.rule_screen.proto,
         &search,
     ) && app.rule.is_none();
-    let sel_ids = member_ids.to_vec();
+    let all_selected = !info.all_group_ids.is_empty()
+        && info
+            .all_group_ids
+            .iter()
+            .all(|id| app.rule_batch.is_selected(id));
+    let is_split = info.member_ids.len() < info.all_group_ids.len();
+    let is_filtered_to = app.rule_group_filter.as_deref() == Some(info.name.as_str());
+
+    let toggle_select_ids = info.all_group_ids.clone();
     let select_btn = super::shielded(
         Button::new(format!("rule-group-select-{ix}"))
             .dense()
-            .ghost()
-            .text_label(tr::select_group())
+            .when(all_selected, |b| b.primary())
+            .when(!all_selected, |b| b.ghost())
+            .text_label(if all_selected {
+                tr::group_selected()
+            } else {
+                tr::select_group()
+            })
             .disabled(app.rule.is_some())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.rule.is_some() {
                     return;
                 }
                 let revision = this.rule_revision();
-                let refs: Vec<&str> = sel_ids.iter().map(String::as_str).collect();
-                this.rule_batch.select_visible(&refs, revision);
+                let refs: Vec<&str> = toggle_select_ids.iter().map(String::as_str).collect();
+                if all_selected {
+                    this.rule_batch.clear_visible(&refs);
+                } else {
+                    this.rule_batch.select_visible(&refs, revision);
+                }
                 cx.notify();
             })),
     );
-    let drop_group = name.to_owned();
-    let drop_after = after_id.to_owned();
+
+    let (action_kind, action_label) = info.common_action.clone().unwrap_or_else(|| {
+        (
+            ActionKind::Adaptive,
+            rules_tr::group_mixed_action().to_owned(),
+        )
+    });
+    let action_pop = super::shielded(
+        action_popover::pill_trigger(
+            app,
+            format!("rule-group-action-{ix}"),
+            action_kind,
+            action_label,
+            rules_tr::group_action_tooltip(),
+            action_popover::PopoverTarget::Group {
+                header_ix: ix,
+                name: info.name.clone(),
+                ids: info.all_group_ids.clone(),
+            },
+            app.rule.is_some(),
+            cx,
+        )
+        .max_w(px(160.)),
+    );
+
+    let toggle_ids = info.all_group_ids.clone();
+    let group_switch = super::shielded(
+        Switch::new(format!("rule-group-enabled-{ix}"))
+            .checked(info.all_enabled)
+            .xsmall()
+            .tooltip(rules_tr::group_toggle_all())
+            .accessibility_label(format!("{} · {}", info.name, rules_tr::group_toggle_all()))
+            .on_change(cx.listener(move |this, val, window, cx| {
+                this.group_set_enabled(toggle_ids.clone(), *val, window, cx);
+            })),
+    );
+
+    let filter_name = info.name.clone();
+    let filter_btn = super::shielded(
+        dt::icon_action(
+            SharedString::from(format!("rule-group-filter-{ix}")),
+            AssetIcon::Funnel,
+            if is_filtered_to {
+                rules_tr::group_filter_clear()
+            } else {
+                rules_tr::group_filter_only()
+            },
+        )
+        .when(is_filtered_to, |b| b.primary())
+        .disabled(app.rule.is_some())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.rule_group_filter = if is_filtered_to {
+                None
+            } else {
+                Some(filter_name.clone())
+            };
+            this.rule_screen.popover = None;
+            this.rule_screen.scroll_to_top();
+            this.sync_rule_selection(cx);
+            cx.notify();
+        })),
+    );
+
+    let manage_btn = super::shielded(batch_popovers::group_manage_trigger(
+        app,
+        ix,
+        info.name.clone(),
+        dt::icon_action(
+            SharedString::from(format!("rule-group-manage-{ix}")),
+            AssetIcon::SquarePen,
+            rules_tr::group_manage_tooltip(),
+        )
+        .disabled(app.rule.is_some()),
+        app.rule.is_some(),
+        cx,
+    ));
+
+    let mut trailing = h_flex().items_center().gap_1().flex_shrink_0();
+    if is_split {
+        trailing = trailing.child(dt::muted(
+            rules_tr::group_split_hint(info.member_ids.len(), info.all_group_ids.len()),
+            cx,
+        ));
+    }
+    trailing = trailing
+        .child(action_pop)
+        .child(select_btn)
+        .child(filter_btn)
+        .child(manage_btn)
+        .child(group_switch);
+
+    let header_click_ids = info.all_group_ids.clone();
+    let drop_group = info.name.clone();
+    let drop_after = info.after_id.clone();
     let header = dashed_group::header_row(
-        SharedString::from(format!("rule-group-header-{ix}-{name}")),
+        SharedString::from(format!("rule-group-header-{ix}-{}", info.name)),
         AssetIcon::Layers,
-        name.to_owned(),
-        member_ids.len(),
+        info.name.clone(),
+        info.all_group_ids.len(),
         accent,
-        Some(select_btn.into_any_element()),
+        Some(trailing.into_any_element()),
         cx,
     )
+    .cursor_pointer()
+    .when(all_selected, |el| el.bg(accent.opacity(0.18)))
+    .on_click(cx.listener(move |this, _, _, cx| {
+        if this.rule.is_some() {
+            return;
+        }
+        let revision = this.rule_revision();
+        let refs: Vec<&str> = header_click_ids.iter().map(String::as_str).collect();
+        if all_selected {
+            this.rule_batch.clear_visible(&refs);
+        } else {
+            this.rule_batch.select_visible(&refs, revision);
+        }
+        cx.notify();
+    }))
     .when(reorder_ok, |el| {
         el.drag_over::<super::DragRule>(move |style, _, _, cx| {
             style
@@ -321,9 +498,13 @@ fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> 
         hit_id(app) == Some(row.id.as_str())
     };
     let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(
+    let reorder_ok = filter::reorder_enabled_with(
         app.rule_filter,
         app.rule_group_filter.as_deref(),
+        filter::ExtraFilters {
+            target: app.rule_screen.target_filter.as_deref(),
+            tag: app.rule_screen.tag_filter.as_deref(),
+        },
         app.rule_screen.proto,
         &search,
     );
@@ -426,7 +607,7 @@ fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> 
         draft: app.rule.is_some(),
     };
     for (field, col) in columns(app.compact) {
-        el = el.child(dt::cell(*col).child(cells::cell(row, *field, state, cx)));
+        el = el.child(dt::cell(*col).child(cells::cell(app, row, *field, state, cx)));
     }
     el
 }
@@ -472,13 +653,13 @@ mod tests {
         let items = group_entries(rows);
         assert_eq!(items.len(), 6);
         assert!(
-            matches!(&items[0], ListItem::GroupHeader { name, member_ids, .. } if name == "AI" && member_ids == &["a1", "a2"])
+            matches!(&items[0], ListItem::GroupHeader(info) if info.name == "AI" && info.member_ids == ["a1", "a2"] && info.all_group_ids == ["a1", "a2", "a3"])
         );
         assert!(matches!(&items[1], ListItem::Rule { row, edge: Edge::Middle } if row.id == "a1"));
         assert!(matches!(&items[2], ListItem::Rule { row, edge: Edge::Last } if row.id == "a2"));
         assert!(matches!(&items[3], ListItem::Rule { row, edge: Edge::None } if row.id == "mid"));
         assert!(
-            matches!(&items[4], ListItem::GroupHeader { name, member_ids, .. } if name == "AI" && member_ids == &["a3"])
+            matches!(&items[4], ListItem::GroupHeader(info) if info.name == "AI" && info.member_ids == ["a3"] && info.all_group_ids == ["a1", "a2", "a3"])
         );
         assert!(matches!(&items[5], ListItem::Rule { row, edge: Edge::Last } if row.id == "a3"));
     }

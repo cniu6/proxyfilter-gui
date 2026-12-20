@@ -6,6 +6,12 @@ mod chains_tests;
 #[cfg(test)]
 mod ext_tests;
 mod filters;
+
+/// Single-entry checks for importers that convert entry by entry and must
+/// drop an unsupported entry instead of failing a whole rule.
+pub(crate) mod terms {
+    pub(crate) use super::filters::{valid_address_term, valid_domain_term, valid_port_term};
+}
 #[cfg(test)]
 mod groups_tests;
 mod host_index;

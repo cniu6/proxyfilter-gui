@@ -80,6 +80,18 @@ pub(in crate::ui) fn action(row: &ConnectionRecord) -> String {
     }
 }
 
+/// The action with the proxy's name in place of its internal id, when the
+/// node, group or chain still exists.
+pub(in crate::ui) fn action_named(row: &ConnectionRecord, names: &ProxyNames) -> String {
+    crate::format::proxy_id(&row.action_label)
+        .and_then(|id| names.get(id))
+        .map(tr::via_proxy)
+        .unwrap_or_else(|| action(row))
+}
+
+/// Display names of proxies, groups and chains by id.
+pub(in crate::ui) type ProxyNames = std::collections::HashMap<String, String>;
+
 /// Only fields already represented by the table, with the precise timings.
 /// Never derive an error from a rule name or include a local source address.
 pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {

@@ -45,5 +45,7 @@
   "timeout": "TCP 檢測超時",
   "chain_reachable": "經代理鏈到達出口 · {ms} ms",
   "chain_unusable": "代理鏈中有一跳目前不可用",
-  "chain_hop_failed": "代理鏈中的某個代理拒絕或中斷了連線"
+  "chain_hop_failed": "代理鏈中的某個代理拒絕或中斷了連線",
+  "leftovers_cleared": "上次沒有正常退出，留下的網路規則已清理，網路已恢復。",
+  "system_proxy_recovered": "上次設定的系統代理沒有還原，已恢復為原來的設定。"
 }

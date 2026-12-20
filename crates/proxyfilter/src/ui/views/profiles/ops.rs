@@ -174,12 +174,21 @@ pub(in crate::ui) fn delete_profile(
     cx: &mut Context<ProxyFilterApp>,
 ) {
     let target = id.to_owned();
+    let deleted = target.clone();
     spawn_profile_op(
         app,
         window,
         cx,
         move |core| core.delete_profile(&target),
-        |app, _, _| {
+        move |app, _, _| {
+            if let Some(m) = &mut app.profile_modal {
+                if matches!(
+                    &m.target,
+                    super::modal::ModalTarget::SavedProfile { id, .. } if id == &deleted
+                ) {
+                    m.target = super::modal::ModalTarget::LiveRouting;
+                }
+            }
             app.confirm = None;
             app.message(tr::deleted());
         },

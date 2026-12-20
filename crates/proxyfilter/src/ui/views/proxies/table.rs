@@ -145,6 +145,19 @@ enum TableEntry {
     },
 }
 
+fn visual_ids(app: &ProxyFilterApp, rows: &[ProxyRow]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::with_capacity(rows.len());
+    let mut ids = Vec::with_capacity(rows.len());
+    for entry in build_entries(app, rows) {
+        if let TableEntry::Row { row, .. } = entry {
+            if seen.insert(row.id.clone()) {
+                ids.push(row.id);
+            }
+        }
+    }
+    ids
+}
+
 /// Shape flat proxy rows into dashed visual boxes in `All` mode (each
 /// `ProxyGroup` wraps its own members; chains and ungrouped nodes each get a
 /// box). Filtered views stay flat so global list reordering remains direct.
@@ -493,7 +506,11 @@ fn row_el(
         }
     }))
     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-        let ids = this.visible_ids();
+        let ids = if this.proxy_filter == ProxyKindFilter::All {
+            visual_ids(this, &visible(this))
+        } else {
+            this.visible_ids()
+        };
         this.node_batch.toggle(
             &id,
             event.modifiers().shift,
@@ -529,13 +546,21 @@ fn row_el(
         line = line.aria_label(format!("{aria} · {label}"));
     }
     let target = row.id.clone();
+    let target_over = target.clone();
     let target_group = member_of.map(str::to_owned);
     let target_group_over = target_group.clone();
     line = line
         .drag_over::<DragProxy>(move |style, dragged, _, cx| {
+            if dragged.id == target_over {
+                return style;
+            }
             let same_member_group = target_group_over.is_some()
                 && dragged.member_of.as_deref() == target_group_over.as_deref();
-            if same_member_group || (target_group_over.is_none() && dragged.kind == kind) {
+            if same_member_group
+                || (target_group_over.is_none()
+                    && dragged.member_of.is_none()
+                    && dragged.kind == kind)
+            {
                 reorder::drop_style(style, dragged.index, index, cx)
             } else if kind == Kind::Group || target_group_over.is_some() {
                 style
@@ -557,6 +582,7 @@ fn row_el(
                 if dragged.member_of.as_deref() == Some(gid) {
                     this.run_reorder_member(gid, &dragged.id, &target, window, cx);
                 } else {
+                    this.node_batch.sync_revision(this.core.config_revision());
                     let ids = if this.node_batch.is_selected(&dragged.id) {
                         this.node_batch.selected_ids()
                     } else {
@@ -929,7 +955,7 @@ fn member_picker(
     )
 }
 
-fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>) -> Div {
+fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
     let key = format!(
         "{}-{}-{}",
         match row.kind {
@@ -955,10 +981,12 @@ fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>
         Kind::Node => Confirm::DeleteNode(row.id.clone()),
     };
     h_flex()
+        .id(format!("proxy-actions-{key}"))
         .items_center()
         .justify_end()
         .gap_0p5()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             dt::icon_action(format!("probe-{key}"), AssetIcon::Activity, probe_tip)
                 .accessibility_label(format!("{probe_tip} · {}", row.name))

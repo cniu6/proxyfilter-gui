@@ -66,6 +66,8 @@ crate::i18n::catalog! {
     group_saved;
     group_deleted;
     group_empty_err;
+    max_latency_error;
+    tolerance_error;
     member_count(count);
     latency_ms(ms);
     resolved_direct;

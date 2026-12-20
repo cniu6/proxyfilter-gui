@@ -15,7 +15,7 @@ pub(crate) const KEYS: [&str; 7] = [
 const ABSENT: &str = "__proxyfilter_absent__";
 
 /// Each written key with its previous value; `None` means the key was absent.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KdeProxySnapshot {
     pub values: Vec<(String, Option<String>)>,
 }

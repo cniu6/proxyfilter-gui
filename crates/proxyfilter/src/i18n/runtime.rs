@@ -7,6 +7,8 @@ crate::i18n::catalog! {
     config_invalid;
     config_create;
     config_restored;
+    leftovers_cleared;
+    system_proxy_recovered;
     engine_unknown;
     runtime_start;
     stopping;

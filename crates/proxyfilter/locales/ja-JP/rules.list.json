@@ -37,5 +37,15 @@
   "select_group": "グループ選択",
   "all_groups": "すべてのグループ",
   "ungrouped": "未分類",
-  "filter_group_hint": "グループで絞り込み（照合順は変わりません）"
+  "filter_group_hint": "グループで絞り込み（照合順は変わりません）",
+  "group_selected": "選択中",
+  "all_targets": "すべての出口",
+  "missing_targets": "対象なし",
+  "adaptive_targets": "自動選択",
+  "filter_target_hint": "ノード・グループ・チェーン・対象なしで絞り込み",
+  "all_tags": "すべてのタグ",
+  "untagged": "タグなし",
+  "filter_tag_hint": "タグでルールを絞り込み",
+  "click_change_action": "クリックして出口/ノードをすぐ変更",
+  "filtered_of_total": "表示中 {shown} / 全 {total} 件"
 }

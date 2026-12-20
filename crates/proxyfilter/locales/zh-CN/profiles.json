@@ -55,5 +55,20 @@
   "delete_title": "删除此配置档案？",
   "confirm_delete_named": "确认删除配置档案「{name}」？删除后无法恢复。",
   "file_dialog_unavailable": "无法打开系统文件对话框，草稿已保留。可使用复制或粘贴操作。",
-  "file_dialog_stale": "选择文件期间编辑内容已变更，已保留当前草稿。请重新选择要导入的文件。"
+  "file_dialog_stale": "选择文件期间编辑内容已变更，已保留当前草稿。请重新选择要导入的文件。",
+  "ready_with_report": "配置已解析，有部分内容未导入或做了近似转换，请先看下方的导入报告再应用。",
+  "import_report": "导入报告：{not_imported} 项未导入，{changed} 项已转换但需留意",
+  "note_global_options": "全局选项（DNS 解析、UDP、防环等）属于本机设置，未导入，请在「高级防护」里设置",
+  "note_proxy_options": "节点 {proxies} 的附加选项已忽略",
+  "note_proxy_skipped": "节点 {proxy} 未导入：{reason}。使用它的规则也一并跳过",
+  "note_proxy_merged": "节点 {proxy} 与节点 {into} 完全相同，已合并",
+  "note_rule_skipped": "第 {rule} 条「{name}」未导入：{reason}",
+  "note_rule_widen": "第 {rule} 条「{name}」未导入：它的条件都无法转换，直接导入会匹配全部流量",
+  "note_entry_skipped": "第 {rule} 条「{name}」跳过了不支持的条件 {entry}，其余条件已导入",
+  "note_suffix_apex": "第 {rule} 条「{name}」：*.{domain} 也会匹配 {domain} 本身",
+  "note_adapter": "第 {rule} 条「{name}」绑定网卡 {adapter}。Windows 上直接按这个网卡出站；其他系统请在规则里重新选网卡，找不到网卡时会阻止连接",
+  "note_adapter_fallback": "第 {rule} 条「{name}」：网卡断开时改走系统默认出口（原配置是跳过此规则）",
+  "note_after_catch_all": "第 {rule} 条「{name}」在兜底规则之后，永远不会命中，已停用或省略",
+  "note_catch_all_default": "第 {rule} 条「{name}」没有条件，已作为默认规则",
+  "note_default_missing": "文件没有兜底规则，默认动作设为直连"
 }

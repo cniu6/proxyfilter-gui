@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::NicMissingPolicy;
 
 #[test]
 fn ppx_matches_real_ids_preserves_escaped_text_and_combined_filters() {
@@ -31,12 +32,11 @@ fn ppx_matches_real_ids_preserves_escaped_text_and_combined_filters() {
 }
 
 #[test]
-fn ambiguous_numeric_ppx_targets_cannot_fall_through_to_direct() {
+fn ambiguous_numeric_ppx_targets_skip_the_rule_instead_of_widening_it() {
     let raw = r#"<ProxifierProfile><ProxyList><Proxy id="1" type="SOCKS5"><Address>a.test</Address><Port>1080</Port></Proxy></ProxyList><RuleList>
-        <Rule enabled="true"><Applications>app.exe</Applications><Targets>target</Targets><Ports>443</Ports><Action type="Proxy">1</Action></Rule>
+        <Rule enabled="true"><Name>R</Name><Applications>app.exe</Applications><Targets>target</Targets><Ports>443</Ports><Action type="Proxy">1</Action></Rule>
         <Rule enabled="true"><Action type="Direct"/></Rule></RuleList></ProxifierProfile>"#;
     for target in [
-        "192.0.2.1-192.0.2.15",
         "192.0.2.1-15",
         "192.0.2.300",
         "192.0.2",
@@ -45,10 +45,20 @@ fn ambiguous_numeric_ppx_targets_cannot_fall_through_to_direct() {
         "3221225989",
         "192.0.2.5.",
     ] {
-        assert!(
-            import_config_from_str(&raw.replace("target", target), PPX).is_err(),
-            "{target}"
-        );
+        let (cfg, notes) =
+            import_routing_with_notes(&AppConfig::default(), &raw.replace("target", target), PPX)
+                .unwrap();
+        // Never imported as a domain and never as a rule without targets.
+        assert!(cfg.rules.is_empty(), "{target}");
+        assert!(notes.contains(&ImportNote::RuleWouldWiden {
+            rule: 1,
+            name: "R".into()
+        }));
+        assert!(notes.contains(&ImportNote::EntrySkipped {
+            rule: 1,
+            name: "R".into(),
+            entry: target.into()
+        }));
         let mut cfg = profile();
         cfg.rules[1].domains = vec![target.to_owned()];
         assert!(export_config_string(&cfg, PPX).is_err(), "{target}");
@@ -59,24 +69,45 @@ fn ambiguous_numeric_ppx_targets_cannot_fall_through_to_direct() {
         valid.rules[0].action,
         RuleAction::Proxy(valid.proxies[0].id.clone())
     );
+    // Ranges and wildcards are native address entries.
+    for (target, stored) in [
+        ("192.0.2.1-192.0.2.15", "192.0.2.1-192.0.2.15"),
+        ("10.2.102.*", "10.2.102.*"),
+        ("192.168.*.*", "192.168.*.*"),
+    ] {
+        let cfg = import_config_from_str(&raw.replace("target", target), PPX).unwrap();
+        assert_eq!(cfg.rules[0].cidrs, [stored]);
+        assert!(cfg.rules[0].domains.is_empty());
+    }
 }
 
 #[test]
-fn malformed_or_ambiguous_ppx_never_routes_direct_or_to_first_proxy() {
+fn broken_ppx_parts_fail_the_file_or_are_listed_never_rerouted() {
     let text = export_config_string(&profile(), PPX).unwrap();
+    // Structure errors still reject the whole file.
     for (before, after) in [
         ("id=\"101\"", "id=\"100\""),
-        (">101</Action>", ">99</Action>"),
-        (">101</Action>", "></Action>"),
-        ("type=\"Proxy\"", "type=\"Chain\""),
-        ("SOCKS5", "HTTPS+TLS"),
-        ("<Port>1080</Port>", "<Port>bad</Port>"),
         (
             "<ProxyList>",
             "<ProxyList><Password>private-value</Password>",
         ),
         ("<RuleList>", "<Unknown/><RuleList>"),
         ("<RuleList>", "<RuleList/><RuleList>"),
+        (
+            "<ProxifierProfile ",
+            "<!DOCTYPE ProxifierProfile [<!ENTITY a 'x'>]><ProxifierProfile ",
+        ),
+    ] {
+        let invalid = text.replacen(before, after, 1);
+        assert_ne!(text, invalid);
+        let err = import_config_from_str(&invalid, PPX).unwrap_err();
+        assert!(!format!("{err:#}").contains("private-value"));
+    }
+    // A broken rule is skipped and listed; the others keep their exact routes.
+    for (before, after) in [
+        (">101</Action>", ">99</Action>"),
+        (">101</Action>", "></Action>"),
+        ("type=\"Proxy\"", "type=\"Chain\""),
         (
             "<Applications>browser.exe</Applications>",
             "<Applications/>",
@@ -93,23 +124,129 @@ fn malformed_or_ambiguous_ppx_never_routes_direct_or_to_first_proxy() {
             "<Applications>browser.exe</Applications>",
             "<Applications>foo; !bar</Applications>",
         ),
-        (
-            "<Applications>browser.exe</Applications>",
-            "<Targets>*.domain.test</Targets>",
-        ),
-        (
-            "<Applications>browser.exe</Applications>",
-            "<Targets>host.test; 192.0.2.0/24</Targets>",
-        ),
-        ("<Name>Default</Name>", "<Ports>443</Ports>"),
-        (
-            "<ProxifierProfile ",
-            "<!DOCTYPE ProxifierProfile [<!ENTITY a 'x'>]><ProxifierProfile ",
-        ),
     ] {
         let invalid = text.replacen(before, after, 1);
         assert_ne!(text, invalid);
-        let err = import_config_from_str(&invalid, PPX).unwrap_err();
-        assert!(!format!("{err:#}").contains("private-value"));
+        let (cfg, notes) = import_routing_with_notes(&AppConfig::default(), &invalid, PPX).unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|n| matches!(n, ImportNote::RuleSkipped { .. })),
+            "{after}"
+        );
+        assert_eq!(cfg.rules.len(), 1, "{after}");
+        // The surviving rule and the default still point where the file says.
+        assert_eq!(
+            cfg.default_action,
+            RuleAction::Proxy(cfg.proxies[0].id.clone())
+        );
+        for r in &cfg.rules {
+            assert!(
+                matches!(&r.action, RuleAction::Block)
+                    || r.action == RuleAction::Proxy(cfg.proxies[1].id.clone())
+            );
+        }
+    }
+    // An unreadable proxy is listed, and every rule that uses it is skipped.
+    for (before, after) in [
+        ("SOCKS5", "HTTPS+TLS"),
+        ("<Port>1080</Port>", "<Port>bad</Port>"),
+    ] {
+        let invalid = text.replacen(before, after, 1);
+        let (cfg, notes) = import_routing_with_notes(&AppConfig::default(), &invalid, PPX).unwrap();
+        assert!(notes
+            .iter()
+            .any(|n| matches!(n, ImportNote::ProxySkipped { .. })));
+        assert!(cfg
+            .rules
+            .iter()
+            .all(|r| !matches!(&r.action, RuleAction::Proxy(id) if !cfg.proxies.iter().any(|p| &p.id == id))));
+    }
+}
+
+#[test]
+fn proxifier_layout_imports_rule_by_rule_with_a_report() {
+    let raw = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ProxifierProfile version="102" platform="Windows" product_id="0" product_minver="400">
+  <Options><Resolve><AutoModeDetection enabled="true"/></Resolve><Udp mode="mode_bypass"/></Options>
+  <ProxyList>
+    <Proxy id="100" type="SOCKS5"><Options>48</Options><Port>10808</Port><Address>127.0.0.1</Address></Proxy>
+    <Proxy id="101" type="SOCKS5"><Options>48</Options><Port>10808</Port><Address>127.0.0.1</Address></Proxy>
+  </ProxyList>
+  <ChainList/>
+  <RuleList>
+    <Rule enabled="true"><Action type="Direct"/><Targets>localhost; 127.0.0.1; %ComputerName%; ::1</Targets><Name>Localhost</Name></Rule>
+    <Rule enabled="true" interfaceId="{91CC51EB-D4B1-41F5-A758-3A8D9CC232C6}" skipIfInterfaceDown="false"><Action type="Direct"/><Applications>qq.exe;"lm studio.exe";</Applications><Name>Wired</Name></Rule>
+    <Rule enabled="true"><Action type="Proxy">101</Action><Targets>*.openai.com;10.2.102.*</Targets><Name>Sites</Name></Rule>
+    <Rule enabled="false"><Action type="Block"/><Name>------------</Name></Rule>
+    <Rule enabled="true"><Action type="Proxy">100</Action><Targets>accounts.google.com.*;*.google.co.*</Targets><Name>Odd</Name></Rule>
+    <Rule enabled="true" interfaceId="{FFF4C3DC-7FD4-4931-AAEB-83B8107F9054}" skipIfInterfaceDown="false"><Action type="Direct"/><Name>Fallback WIFI</Name></Rule>
+    <Rule enabled="true"><Action type="Direct"/><Targets>after.test</Targets><Name>After</Name></Rule>
+    <Rule enabled="true"><Action type="Direct"/><Name>Default</Name></Rule>
+  </RuleList>
+</ProxifierProfile>"#;
+    let (cfg, notes) = import_routing_with_notes(&AppConfig::default(), raw, PPX).unwrap();
+    assert_eq!(cfg.proxies.len(), 1, "identical proxies are merged");
+    let names: Vec<&str> = cfg.rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Localhost", "Wired", "Sites", "------------", "After"]
+    );
+    let local = &cfg.rules[0];
+    assert!(local.match_any_host);
+    assert_eq!(local.domains, ["localhost"]);
+    assert_eq!(local.cidrs, ["127.0.0.1/32", "::1/128"]);
+    let wired = &cfg.rules[1];
+    assert_eq!(wired.processes, ["qq.exe", "lm studio.exe"]);
+    assert_eq!(
+        wired.action,
+        RuleAction::DirectNic("{91CC51EB-D4B1-41F5-A758-3A8D9CC232C6}".into())
+    );
+    assert_eq!(wired.nic_missing_policy, NicMissingPolicy::Block);
+    let sites = &cfg.rules[2];
+    assert_eq!(sites.action, RuleAction::Proxy(cfg.proxies[0].id.clone()));
+    assert_eq!(sites.domains, [".openai.com"]);
+    assert_eq!(sites.cidrs, ["10.2.102.*"]);
+    assert!(!cfg.rules[3].enabled);
+    assert!(!cfg.rules[4].enabled, "unreachable after the catch-all");
+    assert_eq!(
+        cfg.default_action,
+        RuleAction::DirectNic("{FFF4C3DC-7FD4-4931-AAEB-83B8107F9054}".into())
+    );
+    for expected in [
+        ImportNote::GlobalOptionsSkipped,
+        ImportNote::ProxyOptionsIgnored { proxy: 100 },
+        ImportNote::ProxyMerged {
+            proxy: 101,
+            into: 100,
+        },
+        ImportNote::EntrySkipped {
+            rule: 1,
+            name: "Localhost".into(),
+            entry: "%ComputerName%".into(),
+        },
+        ImportNote::SuffixAddsApex {
+            rule: 3,
+            name: "Sites".into(),
+            domain: "openai.com".into(),
+        },
+        ImportNote::RuleWouldWiden {
+            rule: 5,
+            name: "Odd".into(),
+        },
+        ImportNote::CatchAllAsDefault {
+            rule: 6,
+            name: "Fallback WIFI".into(),
+        },
+        ImportNote::AfterCatchAll {
+            rule: 7,
+            name: "After".into(),
+        },
+        ImportNote::AfterCatchAll {
+            rule: 8,
+            name: "Default".into(),
+        },
+    ] {
+        assert!(notes.contains(&expected), "{expected:?} in {notes:?}");
     }
 }

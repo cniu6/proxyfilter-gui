@@ -37,5 +37,15 @@
   "select_group": "選本組",
   "all_groups": "全部分組",
   "ungrouped": "未分組",
-  "filter_group_hint": "依規則分組篩選列表（不影響實際匹配順序）"
+  "filter_group_hint": "依規則分組篩選列表（不影響實際匹配順序）",
+  "group_selected": "已選本組",
+  "all_targets": "全部出口",
+  "missing_targets": "目標缺失",
+  "adaptive_targets": "自適應",
+  "filter_target_hint": "依出口節點、代理組、代理鏈或缺失引用篩選",
+  "all_tags": "全部標籤",
+  "untagged": "無標籤",
+  "filter_tag_hint": "依規則標籤篩選列表",
+  "click_change_action": "點擊快速切換出口/節點（懸浮窗，無需打開編輯頁）",
+  "filtered_of_total": "目前匹配 {shown} / 共 {total} 項"
 }

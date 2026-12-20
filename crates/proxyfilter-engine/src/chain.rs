@@ -32,6 +32,14 @@ pub fn check_route(route: &UpstreamRoute) -> Result<()> {
             node.protocol.supports_mixed_tcp(),
             "unsupported upstream protocol"
         );
+        let host = bare_host(&node.host);
+        ensure!(
+            !host.is_empty()
+                && host.bytes().all(
+                    |b| b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#')
+                ),
+            "invalid upstream host"
+        );
         ensure!(node.port != 0, "missing upstream port");
         ensure!(
             node.auth_issue().is_none(),

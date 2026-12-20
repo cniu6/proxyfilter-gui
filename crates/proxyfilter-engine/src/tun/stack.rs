@@ -116,6 +116,11 @@ pub fn parse_ip_packet(pkt: &[u8]) -> Option<ParsedIpPacket<'_>> {
             if ihl < 20 || total_len < ihl || total_len > pkt.len() {
                 return None;
             }
+            // Never interpret IPv4 fragments (MF or non-zero offset) as L4 headers.
+            let frag = u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF;
+            if frag != 0 {
+                return None;
+            }
             let proto = pkt[9];
             let src_ip = IpAddr::V4(Ipv4Addr::new(pkt[12], pkt[13], pkt[14], pkt[15]));
             let dst_ip = IpAddr::V4(Ipv4Addr::new(pkt[16], pkt[17], pkt[18], pkt[19]));
@@ -561,6 +566,11 @@ impl TunStack {
             let _ = device.send(&pkt);
         }
         while let Ok(pkt) = self.udp_reply_rx.try_recv() {
+            if let Some(reply) = parse_ip_packet(&pkt) {
+                if let Some(session) = self.udp_sessions.get_mut(&(reply.dst, reply.src)) {
+                    session.last_active = Instant::now();
+                }
+            }
             let _ = device.send(&pkt);
         }
 
@@ -582,14 +592,15 @@ impl TunStack {
         let Some(parsed) = parse_ip_packet(&pkt) else {
             return;
         };
+        let dst_ip = parsed.dst.ip().to_canonical();
         // A v4-only configuration must never silently gain v6 interception.
         // Drop native v6 packets before they reach smoltcp regardless of its
         // `any_ip` setting or accidental host v6 traffic on the adapter.
-        if parsed.dst.ip().is_ipv6() && !self.ipv6_enabled {
+        if dst_ip.is_ipv6() && !self.ipv6_enabled {
             return;
         }
         // Never intercept multicast/broadcast/unspecified noise.
-        if parsed.dst.ip().is_multicast() || parsed.dst.ip().is_unspecified() {
+        if dst_ip.is_multicast() || dst_ip.is_unspecified() {
             return;
         }
         match parsed.proto {
@@ -799,6 +810,8 @@ impl TunStack {
                 ctx: Arc::clone(ctx),
                 dst,
                 domain,
+                process_name: proc_name,
+                process_path: proc_path,
                 action: outcome.action,
                 node,
                 nic,
@@ -1201,6 +1214,8 @@ impl TunStack {
             ctx: Arc::clone(ctx),
             dst,
             domain,
+            process_name: proc_name,
+            process_path: proc_path,
             action: outcome.action,
             node,
             nic,
@@ -2659,6 +2674,8 @@ mod tests {
             ctx: Arc::clone(&ctx),
             dst: peer_addr,
             domain: None,
+            process_name: String::new(),
+            process_path: String::new(),
             action: RuleAction::Direct,
             node: None,
             nic: None,

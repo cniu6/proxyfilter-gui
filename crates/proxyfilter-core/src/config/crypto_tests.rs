@@ -444,3 +444,101 @@ fn injected_failure_rolls_back_enable_change_and_disable_atomically() {
         "198.51.100.2"
     );
 }
+
+#[test]
+fn locked_store_refuses_to_overwrite_encrypted_backup_with_plaintext() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    store
+        .enable_encryption_with_params("pw-bak", fast_params())
+        .unwrap();
+    let encrypted_bak = fs::read(dir.path().join("config.toml")).unwrap();
+    fs::write(dir.path().join("config.toml.bak"), &encrypted_bak).unwrap();
+
+    // Replace primary with valid plaintext while creating a fresh locked store.
+    let plain = toml::to_string_pretty(&sample_config("198.51.100.2")).unwrap();
+    fs::write(dir.path().join("config.toml"), &plain).unwrap();
+    let locked = PersistenceStore::new(dir.path());
+    let err = locked
+        .save_config(&sample_config("198.51.100.3"))
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    assert_eq!(
+        fs::read(dir.path().join("config.toml.bak")).unwrap(),
+        encrypted_bak
+    );
+}
+
+#[test]
+fn pending_migration_marker_blocks_subsequent_migrations_and_clears_on_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+    let c1 = sample_config("198.51.100.10");
+    lib.create("OnlyProfile", &c1.routing_profile("OnlyProfile"))
+        .unwrap();
+
+    // No config.toml existed beforehand: injected failure at index 1 must remove
+    // the synthesized plaintext config.toml and clear the pending marker.
+    fail_next_migration_at(Some(1));
+    assert!(store
+        .enable_encryption_with_params("pw-marker", fast_params())
+        .is_err());
+    assert!(!dir.path().join("config.toml").exists());
+    assert!(!dir.path().join(".encryption-migration.pending").exists());
+
+    // A stale pending marker left by a crashed migration must block new migrations.
+    fs::write(
+        dir.path().join(".encryption-migration.pending"),
+        "op=rotate\n",
+    )
+    .unwrap();
+    let err = store
+        .enable_encryption_with_params("pw-marker", fast_params())
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::MigrationFailed)
+    );
+}
+
+#[test]
+fn unlock_falls_back_to_valid_encrypted_backup_on_invalid_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.5")).unwrap();
+    store
+        .enable_encryption_with_params("pw-hdr", fast_params())
+        .unwrap();
+    let good = fs::read(dir.path().join("config.toml")).unwrap();
+    fs::write(dir.path().join("config.toml.bak"), &good).unwrap();
+    // Truncate primary header so `unlock_from_bytes` returns InvalidHeader.
+    fs::write(dir.path().join("config.toml"), b"PFENC\0\x01").unwrap();
+
+    let fresh = PersistenceStore::new(dir.path());
+    fresh.unlock("pw-hdr").unwrap();
+    assert!(fresh.session_key().is_set());
+}
+
+#[test]
+fn argon2_params_enforce_combined_cost_ceiling() {
+    assert!(Argon2Params {
+        mem_kib: 524_288,
+        iterations: 64,
+        parallelism: 16,
+    }
+    .validate()
+    .is_err());
+    assert!(Argon2Params {
+        mem_kib: 262_144,
+        iterations: 8,
+        parallelism: 1,
+    }
+    .validate()
+    .is_err());
+    assert!(Argon2Params::DEFAULT.validate().is_ok());
+}

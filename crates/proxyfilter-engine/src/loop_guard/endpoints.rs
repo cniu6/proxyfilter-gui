@@ -61,6 +61,17 @@ impl LoopGuard {
         self.listeners.write().remove(&addr);
     }
 
+    fn matches_listener(&self, listener: SocketAddr, target: &Host, port: u16) -> bool {
+        if listener.port() != port {
+            return false;
+        }
+        let listener_ip = listener.ip().to_canonical();
+        if Host::from_ip(listener_ip) == *target {
+            return true;
+        }
+        listener_ip.is_unspecified() && self.is_this_host(target)
+    }
+
     pub(crate) fn targets_listener(&self, host: &str, port: u16) -> bool {
         let listeners = self.listeners.read();
         if !listeners.iter().any(|addr| addr.port() == port) {
@@ -69,7 +80,7 @@ impl LoopGuard {
         let target = Host::parse(host);
         listeners
             .iter()
-            .any(|addr| addr.port() == port && Host::from_ip(addr.ip()) == target)
+            .any(|addr| self.matches_listener(*addr, &target, port))
     }
 
     /// Retain a bounded, short-lived observation of a concrete outbound tuple.

@@ -10,7 +10,7 @@ use super::device::{OutboundGuard, TunConfig, TunDevice};
 use anyhow::{bail, ensure, Context, Result};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 #[cfg(target_os = "linux")]
-mod linux_policy;
+pub(crate) mod linux_policy;
 use std::time::Duration;
 
 /// Cross-Unix TUN device (Linux `/dev/net/tun` or macOS `utun`).

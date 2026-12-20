@@ -145,6 +145,7 @@ pub struct DivertedFlow {
 pub struct FlowKey {
     pub proto: u8,
     pub is_ipv6: bool,
+    pub src_ip: IpAddr,
     pub src_port: u16,
 }
 
@@ -154,11 +155,14 @@ impl FlowKey {
     /// Dual-stack Winsock sockets can report IPv4 peers as IPv4-mapped IPv6
     /// (`::ffff:a.b.c.d`). `SocketAddr::is_ipv6()` stays true for those, so
     /// the packet-side key (built from the real IP header version) would never
-    /// match. Canonicalizing first keeps both sides on the same address family.
+    /// match. Canonicalizing first keeps both sides on the same address family
+    /// and distinguishes different local interfaces sharing an ephemeral port.
     pub fn from_peer(proto: u8, peer: SocketAddr) -> Self {
+        let src_ip = peer.ip().to_canonical();
         Self {
             proto,
-            is_ipv6: peer.ip().to_canonical().is_ipv6(),
+            is_ipv6: src_ip.is_ipv6(),
+            src_ip,
             src_port: peer.port(),
         }
     }
@@ -363,6 +367,12 @@ pub fn inspect_packet(pkt: &[u8]) -> Option<PacketMeta> {
             let ihl = ((pkt[0] & 0x0F) as usize) * 4;
             let total_len = u16::from_be_bytes([pkt[2], pkt[3]]) as usize;
             if ihl < 20 || total_len < ihl || total_len > pkt.len() {
+                return None;
+            }
+            // Ignore IPv4 fragments (MF or non-zero fragment offset) so payload
+            // bytes are never parsed, rewritten, or checksummed as L4 headers.
+            let frag = u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF;
+            if frag != 0 {
                 return None;
             }
             let proto = pkt[9];
@@ -616,9 +626,12 @@ mod tests {
             FlowKey {
                 proto: 6,
                 is_ipv6: false,
+                src_ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
                 src_port: 55000
             }
         );
+        let other_nic: SocketAddr = "10.0.0.2:55000".parse().unwrap();
+        assert_ne!(key, FlowKey::from_peer(6, other_nic));
         let v6: SocketAddr = "[2001:db8::2]:55000".parse().unwrap();
         assert!(FlowKey::from_peer(17, v6).is_ipv6);
     }
@@ -822,6 +835,7 @@ mod tests {
         let key = FlowKey {
             proto: 6,
             is_ipv6: false,
+            src_ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
             src_port: 54321,
         };
         let old_time = Instant::now() - Duration::from_secs(600);
@@ -914,5 +928,19 @@ mod tests {
 
         // Family mismatch must be rejected cleanly.
         assert!(build_udp_reply_packet(d1, src6, payload).is_none());
+    }
+
+    #[test]
+    fn ipv4_fragments_are_ignored_instead_of_parsed_as_l4() {
+        let src: SocketAddr = "192.168.1.50:53000".parse().unwrap();
+        let dst: SocketAddr = "1.1.1.1:53".parse().unwrap();
+        let mut pkt = build_udp_reply_packet(dst, src, b"hello-udp").unwrap();
+        assert!(inspect_packet(&pkt).is_some());
+        pkt[6] = 0x20;
+        pkt[7] = 0x00;
+        assert!(inspect_packet(&pkt).is_none());
+        pkt[6] = 0x00;
+        pkt[7] = 0x01;
+        assert!(inspect_packet(&pkt).is_none());
     }
 }

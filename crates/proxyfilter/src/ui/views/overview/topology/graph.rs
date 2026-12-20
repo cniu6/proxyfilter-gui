@@ -30,6 +30,8 @@ pub(super) struct FlowIn {
     pub route_label: String,
     pub route: Kind,
     pub bytes: u64,
+    /// Bytes per second over the last sample, both directions.
+    pub rate: f64,
     pub conns: u64,
     pub active: u32,
 }
@@ -41,6 +43,7 @@ pub(super) struct Node {
     pub icon: Option<(String, String)>,
     pub value: f64,
     pub bytes: u64,
+    pub rate: f64,
     pub conns: u64,
     pub active: u32,
     /// The folded "other applications / other routes" bucket.
@@ -123,6 +126,7 @@ pub(super) fn build(
         for n in [&mut graph.apps[a], &mut graph.routes[r]] {
             n.value += w;
             n.bytes += flow.bytes;
+            n.rate += flow.rate;
             n.conns += flow.conns;
             n.active += flow.active;
         }
@@ -143,6 +147,7 @@ pub(super) fn build(
         let sink = &mut graph.sinks[0];
         sink.value += route.value;
         sink.bytes += route.bytes;
+        sink.rate += route.rate;
         sink.conns += route.conns;
         sink.active += route.active;
         *right.entry((r, 0)).or_default() += route.value;
@@ -158,6 +163,7 @@ fn node(label: &str, kind: Kind, icon: Option<(String, String)>) -> Node {
         icon,
         value: 0.0,
         bytes: 0,
+        rate: 0.0,
         conns: 0,
         active: 0,
         other: false,

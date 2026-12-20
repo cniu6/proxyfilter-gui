@@ -103,6 +103,7 @@ enum RuleFilter {
     Direct,
     DirectNic,
     Block,
+    Enabled,
     Disabled,
 }
 
@@ -203,7 +204,11 @@ pub struct ProxyFilterApp {
     conn_state_filter: views::connections::ConnStateFilter,
     conn_sort: views::connections::ConnSort,
     conn_sort_desc: bool,
+    /// Live speeds for the overview topology, measured between renders.
+    topology_rates: std::cell::RefCell<views::overview::topology::rates::Rates>,
     conn_paused: bool,
+    /// The pause was taken because rows are ticked, not by the user.
+    conn_held: bool,
     conn_frozen: Option<TelemetrySnapshot>,
     conn_search: Field,
     _conn_search_sub: Subscription,
@@ -435,7 +440,9 @@ impl ProxyFilterApp {
             conn_state_filter: views::connections::ConnStateFilter::default(),
             conn_sort: views::connections::ConnSort::default(),
             conn_sort_desc: true,
+            topology_rates: Default::default(),
             conn_paused: false,
+            conn_held: false,
             conn_frozen: None,
             conn_search,
             _conn_search_sub,
@@ -632,7 +639,10 @@ impl ProxyFilterApp {
                 NavTab::Ports => self.ports.leave(),
                 NavTab::Proxies => self.node_batch.clear(),
                 NavTab::Rules => self.rule_batch.clear(),
-                NavTab::Connections => self.conn_batch.clear(),
+                NavTab::Connections => {
+                    self.conn_batch.clear();
+                    self.sync_conn_hold();
+                }
                 _ => {}
             }
             self.gate.navigate();
@@ -1031,14 +1041,15 @@ impl ProxyFilterApp {
             return;
         }
         let mut cfg = self.core.config.read().clone();
-        if let Some(group) = cfg.proxy_groups.iter_mut().find(|g| g.id == group_id) {
-            if group.selected_member.as_deref() == Some(member_id.as_str()) {
-                return;
-            }
-            if group.members.contains(&member_id) {
-                group.selected_member = Some(member_id);
-            }
+        let Some(group) = cfg.proxy_groups.iter_mut().find(|g| g.id == group_id) else {
+            return;
+        };
+        if group.selected_member.as_deref() == Some(member_id.as_str())
+            || !group.members.contains(&member_id)
+        {
+            return;
         }
+        group.selected_member = Some(member_id);
         self.apply_async(
             frame,
             cfg,
@@ -1124,12 +1135,30 @@ impl ProxyFilterApp {
     /// Persist the rules-page style preference; failures only surface as a
     /// status message and never roll back the in-memory choice.
     pub(in crate::ui) fn toggle_conn_pause(&mut self) {
+        self.conn_held = false;
         if self.conn_paused {
             self.conn_paused = false;
             self.conn_frozen = None;
         } else {
             self.conn_paused = true;
             self.conn_frozen = Some(self.snapshot.clone());
+        }
+    }
+
+    /// Ticked rows freeze the table so they do not move or vanish under the
+    /// pointer; untick everything and live refresh resumes. A pause the user
+    /// chose stays as it is.
+    pub(in crate::ui) fn sync_conn_hold(&mut self) {
+        if !self.conn_batch.is_empty() {
+            if !self.conn_paused {
+                self.conn_paused = true;
+                self.conn_held = true;
+                self.conn_frozen = Some(self.snapshot.clone());
+            }
+        } else if self.conn_held {
+            self.conn_paused = false;
+            self.conn_held = false;
+            self.conn_frozen = None;
         }
     }
 

@@ -24,21 +24,25 @@ use windows_sys::Win32::Foundation::{
     GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER,
+    GetTokenInformation, TokenElevation, TokenUser, OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
     SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, WaitNamedPipeW, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+    WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::System::IO::CancelIoEx;
 
 const ERROR_OPERATION_ABORTED: i32 = 995;
@@ -238,53 +242,157 @@ impl Write for Conn {
     }
 }
 
+/// Convert a raw SID pointer to its string form (e.g. `S-1-5-18`).
+///
+/// # Safety
+/// `sid` must point to a valid Windows `SID`.
+unsafe fn sid_to_string(sid: *mut core::ffi::c_void) -> io::Result<String> {
+    let mut text: *mut u16 = null_mut();
+    if ConvertSidToStringSidW(sid, &mut text) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut len = 0;
+    while *text.add(len) != 0 {
+        len += 1;
+    }
+    let out = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+    LocalFree(text.cast());
+    Ok(out)
+}
+
+/// SID string of the user account a process handle runs as.
+///
+/// # Safety
+/// `process` must be a valid process handle with query permission.
+unsafe fn process_user_sid(process: HANDLE) -> io::Result<String> {
+    let mut token: HANDLE = null_mut();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token = OwnedHandle::from_raw_handle(token as RawHandle);
+    let raw = token.as_raw_handle() as HANDLE;
+    let mut needed = 0u32;
+    GetTokenInformation(raw, TokenUser, null_mut(), 0, &mut needed);
+    if needed == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // u64 storage keeps TOKEN_USER aligned.
+    let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
+    if GetTokenInformation(
+        raw,
+        TokenUser,
+        buffer.as_mut_ptr().cast(),
+        needed,
+        &mut needed,
+    ) == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
+    sid_to_string(user.User.Sid)
+}
+
 /// SID string of the account this process runs as.
 fn current_user_sid() -> io::Result<String> {
-    // SAFETY: standard two-call token query; every buffer outlives its use and
-    // the strings returned by the OS are released with `LocalFree`.
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for this process.
+    unsafe { process_user_sid(GetCurrentProcess()) }
+}
+
+/// Verify that a connected client pipe handle belongs to this user, `SYSTEM`,
+/// or an Administrators-owned server instance (never a squatting third party).
+fn verify_pipe_server(pipe: &File) -> Result<(), ClientError> {
+    let expected_user = current_user_sid().map_err(|_| ClientError::Rejected)?;
+    let raw = pipe.as_raw_handle() as HANDLE;
+    // SAFETY: `raw` is a live pipe handle owned by `pipe`.
+    unsafe {
+        let mut server_pid = 0u32;
+        if GetNamedPipeServerProcessId(raw, &mut server_pid) == 0 || server_pid == 0 {
+            return Err(ClientError::Rejected);
+        }
+        let proc_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid);
+        if !proc_handle.is_null() {
+            let proc_handle = OwnedHandle::from_raw_handle(proc_handle as RawHandle);
+            if let Ok(sid) = process_user_sid(proc_handle.as_raw_handle() as HANDLE) {
+                if sid == expected_user || sid == "S-1-5-18" {
+                    return Ok(());
+                }
+            }
+        }
+        // Fallback when querying an elevated server's token is denied: require
+        // the pipe object owner itself to be SYSTEM or Built-in Administrators.
+        let mut owner_sid: *mut core::ffi::c_void = null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+        let status = GetSecurityInfo(
+            raw,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner_sid,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        );
+        if status == 0 && !owner_sid.is_null() {
+            let owner = sid_to_string(owner_sid);
+            LocalFree(descriptor.cast());
+            if matches!(owner.as_deref(), Ok("S-1-5-18" | "S-1-5-32-544")) {
+                return Ok(());
+            }
+        } else if !descriptor.is_null() {
+            LocalFree(descriptor.cast());
+        }
+    }
+    Err(ClientError::Rejected)
+}
+
+/// Client pipe access mask excluding `FILE_CREATE_PIPE_INSTANCE` (`0x0004`):
+/// `FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_EA | FILE_WRITE_EA |
+/// FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE`.
+const CLIENT_PIPE_RIGHTS: u32 = 0x0012_019B;
+/// Server-tier mask adding `FILE_CREATE_PIPE_INSTANCE` (`0x0004`) so the server
+/// process itself can open additional concurrent pipe instances.
+const SERVER_PIPE_RIGHTS: u32 = CLIENT_PIPE_RIGHTS | 0x0004;
+
+/// Whether the current process token is elevated (UAC High/System integrity).
+fn current_process_is_elevated() -> bool {
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for this process.
     unsafe {
         let mut token: HANDLE = null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(io::Error::last_os_error());
+            return false;
         }
         let token = OwnedHandle::from_raw_handle(token as RawHandle);
-        let raw = token.as_raw_handle() as HANDLE;
-        let mut needed = 0u32;
-        GetTokenInformation(raw, TokenUser, null_mut(), 0, &mut needed);
-        if needed == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // u64 storage keeps TOKEN_USER aligned.
-        let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
-        if GetTokenInformation(
-            raw,
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            needed,
-            &mut needed,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
-        let mut text: *mut u16 = null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut len = 0;
-        while *text.add(len) != 0 {
-            len += 1;
-        }
-        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
-        LocalFree(text.cast());
-        Ok(sid)
+        let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut returned = 0u32;
+        GetTokenInformation(
+            token.as_raw_handle() as HANDLE,
+            TokenElevation,
+            (&mut elev as *mut TOKEN_ELEVATION).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        ) != 0
+            && elev.TokenIsElevated != 0
     }
 }
 
-/// Protected DACL: SYSTEM full control, Administrators and the owning user
-/// read/write. No Everyone, Authenticated Users, Network or Anonymous entry.
+/// Protected DACL scoped to the server's privilege tier so lower-privilege
+/// callers never receive `FILE_CREATE_PIPE_INSTANCE` (`0x0004`).
+pub(super) fn build_sddl_for(user_sid: &str, is_elevated: bool) -> String {
+    let is_system = user_sid == "S-1-5-18";
+    let (ba_mask, user_mask) = if is_system {
+        (CLIENT_PIPE_RIGHTS, CLIENT_PIPE_RIGHTS)
+    } else if is_elevated {
+        (SERVER_PIPE_RIGHTS, CLIENT_PIPE_RIGHTS)
+    } else {
+        (CLIENT_PIPE_RIGHTS, SERVER_PIPE_RIGHTS)
+    };
+    format!("D:P(A;;GA;;;SY)(A;;0x{ba_mask:08X};;;BA)(A;;0x{user_mask:08X};;;{user_sid})")
+}
+
+/// Strict least-privilege DACL (no `FILE_CREATE_PIPE_INSTANCE` for `BA` or user).
+#[cfg(test)]
 pub(super) fn build_sddl(user_sid: &str) -> String {
-    format!("D:P(A;;GA;;;SY)(A;;GRGW;;;BA)(A;;GRGW;;;{user_sid})")
+    build_sddl_for(user_sid, false)
 }
 
 fn cached_sddl() -> io::Result<&'static [u16]> {
@@ -292,7 +400,9 @@ fn cached_sddl() -> io::Result<&'static [u16]> {
     if let Some(sddl) = SDDL.get() {
         return Ok(sddl.as_slice());
     }
-    let built = wide(std::ffi::OsStr::new(&build_sddl(&current_user_sid()?)));
+    let user_sid = current_user_sid()?;
+    let elevated = current_process_is_elevated();
+    let built = wide(std::ffi::OsStr::new(&build_sddl_for(&user_sid, elevated)));
     Ok(SDDL.get_or_init(|| built).as_slice())
 }
 
@@ -465,7 +575,13 @@ pub(super) fn spawn_server(
                         let (lock, cvar) = &*pool;
                         let mut st = lock.lock();
                         st.live -= 1;
-                        cvar.notify_one();
+                        if st.live == 0 {
+                            // No worker exists to wake; drop the queued connection/slot
+                            // instead of leaking it permanently.
+                            let _ = st.queue.pop_back();
+                        } else {
+                            cvar.notify_one();
+                        }
                     }
                 }
             }
@@ -501,9 +617,9 @@ fn open_pipe(endpoint: &Endpoint, timeout: Duration) -> Result<File, ClientError
         };
         if handle != INVALID_HANDLE_VALUE {
             // SAFETY: valid handle owned by nobody else.
-            return Ok(File::from(unsafe {
-                OwnedHandle::from_raw_handle(handle as RawHandle)
-            }));
+            let file = File::from(unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) });
+            verify_pipe_server(&file)?;
+            return Ok(file);
         }
         match io::Error::last_os_error().raw_os_error().map(|c| c as u32) {
             Some(ERROR_FILE_NOT_FOUND) => return Err(ClientError::Unreachable),
@@ -548,13 +664,31 @@ mod tests {
 
     #[test]
     fn sddl_names_only_system_administrators_and_the_user() {
-        let sddl = build_sddl("S-1-5-21-1-2-3-1001");
+        let user = "S-1-5-21-1-2-3-1001";
+        let sys_sddl = build_sddl_for("S-1-5-18", true);
         assert_eq!(
-            sddl,
-            "D:P(A;;GA;;;SY)(A;;GRGW;;;BA)(A;;GRGW;;;S-1-5-21-1-2-3-1001)"
+            sys_sddl,
+            "D:P(A;;GA;;;SY)(A;;0x0012019B;;;BA)(A;;0x0012019B;;;S-1-5-18)"
         );
-        for broad in [";WD)", ";AU)", ";IU)", ";NU)", ";AN)", ";BU)"] {
-            assert!(!sddl.contains(broad), "{broad}");
+        let elev_sddl = build_sddl_for(user, true);
+        assert_eq!(
+            elev_sddl,
+            "D:P(A;;GA;;;SY)(A;;0x0012019F;;;BA)(A;;0x0012019B;;;S-1-5-21-1-2-3-1001)"
+        );
+        let user_sddl = build_sddl(user);
+        assert_eq!(
+            user_sddl,
+            "D:P(A;;GA;;;SY)(A;;0x0012019B;;;BA)(A;;0x0012019F;;;S-1-5-21-1-2-3-1001)"
+        );
+        assert_eq!(
+            CLIENT_PIPE_RIGHTS & 0x0004,
+            0,
+            "must exclude FILE_CREATE_PIPE_INSTANCE"
+        );
+        for sddl in [sys_sddl, elev_sddl, user_sddl] {
+            for broad in [";WD)", ";AU)", ";IU)", ";NU)", ";AN)", ";BU)"] {
+                assert!(!sddl.contains(broad), "{broad}");
+            }
         }
     }
 

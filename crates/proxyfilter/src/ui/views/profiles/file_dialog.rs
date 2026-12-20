@@ -257,9 +257,13 @@ mod win32 {
             let copy_len = init.len().min(file_buf.len() - 1);
             file_buf[..copy_len].copy_from_slice(&init[..copy_len]);
         }
+        // Never pass a main-UI-thread `HWND` to a comdlg32 modal dialog running
+        // on a worker thread: cross-thread modal disablement and message pumping
+        // can deadlock on focus, activation, or window close.
+        let _ = owner;
         let mut ofn = OpenFileNameW {
             l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
-            hwnd_owner: owner,
+            hwnd_owner: 0,
             h_instance: 0,
             lpstr_filter: filter_w.as_ptr(),
             lpstr_custom_filter: null_mut(),

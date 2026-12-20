@@ -112,8 +112,11 @@ impl UnifiedCore {
     /// Store an already-decoded routing snapshot under `name` without making
     /// it active. Used by profile import; returns the new profile ID.
     pub fn import_profile(&self, name: &str, profile: RoutingProfile) -> Result<String> {
-        self.profiles_ready()?;
-        self.lifecycle.profiles.create(name, &profile)
+        // Run under the session lock so shutdown cannot clear the encryption
+        // session key mid-create and leave a plaintext profile in an encrypted dir.
+        self.sync(CommandState::Applying, |state, _| {
+            state.profiles.create(name, &profile)
+        })
     }
 
     /// Serialize one snapshot. The active profile exports the live routing,
@@ -205,13 +208,14 @@ impl UnifiedCore {
         raw: &str,
         name_hint: &str,
     ) -> Result<(String, RoutingProfile)> {
-        self.profiles_ready()?;
-        let parsed = parse_canonical_or_config_toml(
-            raw,
-            (!name_hint.trim().is_empty()).then_some(name_hint),
-        )?;
-        let canonical = encode_profile_toml(&parsed)?;
-        self.lifecycle.profiles.create_from_toml(&canonical)
+        self.sync(CommandState::Applying, |state, _| {
+            let parsed = parse_canonical_or_config_toml(
+                raw,
+                (!name_hint.trim().is_empty()).then_some(name_hint),
+            )?;
+            let canonical = encode_profile_toml(&parsed)?;
+            state.profiles.create_from_toml(&canonical)
+        })
     }
 
     /// Switch the selected member of a `Manual` (or fallback-sticky) proxy group live.

@@ -40,4 +40,14 @@ crate::i18n::catalog! {
     all_groups;
     ungrouped;
     filter_group_hint;
+    group_selected;
+    all_targets;
+    missing_targets;
+    adaptive_targets;
+    filter_target_hint;
+    all_tags;
+    untagged;
+    filter_tag_hint;
+    click_change_action;
+    filtered_of_total(shown, total);
 }

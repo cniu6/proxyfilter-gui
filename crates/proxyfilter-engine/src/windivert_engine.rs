@@ -567,14 +567,25 @@ mod win_worker {
     ) {
         let mut buf = vec![0u8; 65_535];
         let mut addr = WinDivertAddress::default();
+        let mut consecutive_errors = 0u32;
 
         while running.load(Ordering::Acquire) {
             let Ok(len) = handle.recv(&mut buf, &mut addr) else {
                 if !running.load(Ordering::Acquire) {
                     break;
                 }
+                consecutive_errors = consecutive_errors.saturating_add(1);
+                if consecutive_errors >= 64 {
+                    tracing::warn!(
+                        errors = consecutive_errors,
+                        "WinDivert recv failed repeatedly; stopping packet loop"
+                    );
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
                 continue;
             };
+            consecutive_errors = 0;
             let pkt = &mut buf[..len];
             let Some(meta) = inspect_packet(pkt) else {
                 let _ = handle.send(pkt, &mut addr, false);
@@ -588,6 +599,7 @@ mod win_worker {
                 let key = FlowKey {
                     proto: meta.proto,
                     is_ipv6: meta.is_ipv6,
+                    src_ip: meta.dst.ip().to_canonical(),
                     src_port: meta.dst.port(),
                 };
                 if let Some(flow) = flows.get_and_touch(&key) {
@@ -631,6 +643,7 @@ mod win_worker {
                         flows.touch(&FlowKey {
                             proto: 6,
                             is_ipv6: meta.is_ipv6,
+                            src_ip: meta.src.ip().to_canonical(),
                             src_port: meta.src.port(),
                         });
                         if rewrite_outbound_to_relay(pkt, tcp_relay_port).is_some() {
@@ -822,6 +835,7 @@ mod win_worker {
                 flows.remove(&FlowKey {
                     proto: 6,
                     is_ipv6: meta.is_ipv6,
+                    src_ip: meta.src.ip().to_canonical(),
                     src_port: meta.src.port(),
                 });
             }
@@ -895,6 +909,7 @@ mod win_worker {
                     let key = FlowKey {
                         proto: 6,
                         is_ipv6: meta.is_ipv6,
+                        src_ip: meta.src.ip().to_canonical(),
                         src_port: meta.src.port(),
                     };
                     flows.insert(key, flow);

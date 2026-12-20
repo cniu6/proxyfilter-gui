@@ -48,23 +48,111 @@ fn available(rules: &str, routes: &str) -> bool {
         && !contains(routes, "table")
 }
 
+/// `ip rule del` arguments (without the family) for our own rules when our
+/// table has no route left, i.e. its device is gone. Rules with another
+/// signature at our preferences are never returned.
+fn stale_rules(rules: &str, routes: &str) -> Vec<Vec<String>> {
+    let table_used = routes
+        .split_whitespace()
+        .zip(routes.split_whitespace().skip(1))
+        .any(|(k, v)| k == "table" && v == TABLE);
+    if table_used {
+        return Vec::new();
+    }
+    let mark = format!("{MARK:#x}");
+    // `ip -N` prints the main table as its number, 254.
+    let keep = |main: &'static str| ["from", "all", "lookup", main, "suppress_prefixlength", "0"];
+    let capture = [
+        "not",
+        "from",
+        "all",
+        "fwmark",
+        mark.as_str(),
+        "lookup",
+        TABLE,
+    ];
+    let mut out = Vec::new();
+    for line in rules.lines() {
+        let Some((pref, rest)) = line.trim().split_once(':') else {
+            continue;
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if pref == KEEP_SPECIFIC && (fields == keep("main") || fields == keep("254")) {
+            out.push(
+                [
+                    "rule",
+                    "del",
+                    "pref",
+                    KEEP_SPECIFIC,
+                    "lookup",
+                    "main",
+                    "suppress_prefixlength",
+                    "0",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            );
+        } else if pref == CAPTURE && fields == capture {
+            out.push(
+                [
+                    "rule",
+                    "del",
+                    "pref",
+                    CAPTURE,
+                    "not",
+                    "fwmark",
+                    mark.as_str(),
+                    "lookup",
+                    TABLE,
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            );
+        }
+    }
+    out
+}
+
+fn read(family: &str, args: &[&str]) -> Result<String> {
+    let out = crate::unix_command::system_tool(
+        "ip",
+        ["-N", family].into_iter().chain(args.iter().copied()),
+        &[],
+    )?;
+    ensure!(out.status.success(), "无法核对 TUN 路由策略");
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// A killed instance leaves its two rules behind while the kernel drops its
+/// device and with it every route of our table. Remove only those exact
+/// rules, and only when our table is empty: a running instance keeps it.
+/// Returns whether anything was removed.
+pub(crate) fn reclaim(family: &str) -> Result<bool> {
+    let rules = read(family, &["rule", "show"])?;
+    let routes = read(family, &["route", "show", "table", "all"])?;
+    let stale = stale_rules(&rules, &routes);
+    for args in &stale {
+        let _ = crate::unix_command::system_tool(
+            "ip",
+            std::iter::once(family).chain(args.iter().map(String::as_str)),
+            &[],
+        );
+    }
+    if !stale.is_empty() {
+        tracing::warn!("removed TUN policy rules of an instance that did not stop cleanly");
+    }
+    Ok(!stale.is_empty())
+}
+
 /// Reject an occupied preference or table before making any changes. Looking at
 /// all tables also works when our table has never existed on this machine.
 pub(super) fn preflight(family: &str) -> Result<()> {
-    let read = |args: &[&str]| -> Result<String> {
-        let out = crate::unix_command::system_tool(
-            "ip",
-            ["-N", family].into_iter().chain(args.iter().copied()),
-            &[],
-        )?;
-        ensure!(out.status.success(), "无法核对 TUN 路由策略");
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-    let rules = read(&["rule", "show"])?;
-    let routes = read(&["route", "show", "table", "all"])?;
+    reclaim(family)?;
+    let rules = read(family, &["rule", "show"])?;
+    let routes = read(family, &["route", "show", "table", "all"])?;
     ensure!(available(&rules, &routes), "TUN 路由表或策略优先级已被占用");
     if family == "-6" {
-        let main = read(&["route", "show", "table", "main", "default"])?;
+        let main = read(family, &["route", "show", "table", "main", "default"])?;
         ensure!(
             main.lines().any(|line| line.starts_with("default ")
                 && line.contains(" dev ")

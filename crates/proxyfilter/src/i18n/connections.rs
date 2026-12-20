@@ -74,6 +74,7 @@ crate::i18n::catalog! {
     batch_copy;
     batch_copied(count);
     batch_summary(count);
+    batch_holding;
 }
 
 /// Re-render the decision in the selected language, without consulting current rules.

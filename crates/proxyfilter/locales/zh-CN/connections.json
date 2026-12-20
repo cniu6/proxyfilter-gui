@@ -68,5 +68,6 @@
   "batch_selected": "已选 {count} 条",
   "batch_copy": "复制脱敏摘要",
   "batch_copied": "已复制 {count} 条连接的脱敏摘要",
-  "batch_summary": "连接摘要（{count} 条）"
+  "batch_summary": "连接摘要（{count} 条）",
+  "batch_holding": "已暂停刷新，取消全部勾选后恢复"
 }

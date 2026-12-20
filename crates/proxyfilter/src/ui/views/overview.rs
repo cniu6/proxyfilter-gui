@@ -1,5 +1,5 @@
 //! Session rates, Argus-style vital sparkline cards, and cumulative route breakdowns.
-mod topology;
+pub(in crate::ui) mod topology;
 mod usage;
 
 use crate::format::{format_bps, format_bytes, format_duration_ns};

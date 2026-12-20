@@ -81,10 +81,9 @@ impl ProxyFilterApp {
         }
     }
 
-    fn update_failed(&mut self, fault: Fault, window: &mut Window, cx: &mut Context<Self>) {
+    fn record_update_failed(&mut self, fault: Fault) {
         self.core.journal().record(fault.code());
         self.updates.phase = Phase::Failed(fault);
-        window.close_dialog(cx);
         if matches!(fault, Fault::Network | Fault::Proxy) {
             self.updates.proxy_visible = true;
         }
@@ -111,10 +110,13 @@ impl ProxyFilterApp {
         self.updates.request = self.updates.request.wrapping_add(1);
         self.updates.phase = Phase::Checking;
         self.updates.release = None;
+        let window_handle = window.window_handle();
         let task = self.core.check_release(self.update_proxy_url(cx));
-        cx.spawn_in(window, async move |weak, cx| {
+        cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or(Err(Fault::Network));
-            let _ = weak.update_in(cx, |app, window, cx| {
+            let mut open_review = false;
+            let mut close_dialog = false;
+            let _ = weak.update(cx, |app, cx| {
                 if app.exiting {
                     return;
                 }
@@ -124,12 +126,26 @@ impl ProxyFilterApp {
                     Ok(Check::Available(release)) => {
                         app.updates.release = Some(release);
                         app.updates.phase = Phase::Available;
-                        app.review_update(window, cx);
+                        open_review = true;
                     }
-                    Err(fault) => app.update_failed(fault, window, cx),
+                    Err(fault) => {
+                        app.record_update_failed(fault);
+                        close_dialog = true;
+                    }
                 }
                 cx.notify();
             });
+            if open_review || close_dialog {
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        if close_dialog {
+                            window.close_dialog(cx);
+                        } else if open_review && !app.exiting {
+                            app.review_update(window, cx);
+                        }
+                    });
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -149,8 +165,9 @@ impl ProxyFilterApp {
         self.updates.phase = Phase::Downloading(count);
         self.updates.cancel = Some(task.abort_handle());
         self.show_downloading(window, cx);
+        let window_handle = window.window_handle();
         let request = self.updates.request;
-        cx.spawn_in(window, async move |weak, cx| {
+        cx.spawn(async move |weak, cx| {
             while !task.is_finished() {
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
@@ -170,7 +187,9 @@ impl ProxyFilterApp {
                 }
             }
             let result = task.await.unwrap_or(Err(Fault::Network));
-            let _ = weak.update_in(cx, |app, window, cx| {
+            let mut open_review = false;
+            let mut close_dialog = false;
+            let _ = weak.update(cx, |app, cx| {
                 if request != app.updates.request || app.exiting {
                     return;
                 }
@@ -178,15 +197,30 @@ impl ProxyFilterApp {
                 match result {
                     Ok(download) => {
                         app.updates.phase = Phase::Ready(download);
-                        // The progress dialog is still active; dismiss it first
-                        // so the review dialog opens instead of stacking on top.
-                        window.close_dialog(cx);
-                        app.review_update(window, cx);
+                        close_dialog = true;
+                        open_review = true;
                     }
-                    Err(fault) => app.update_failed(fault, window, cx),
+                    Err(fault) => {
+                        app.record_update_failed(fault);
+                        close_dialog = true;
+                    }
                 }
                 cx.notify();
             });
+            if open_review || close_dialog {
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        // The progress dialog is still active; dismiss it first
+                        // so the review dialog opens instead of stacking on top.
+                        if close_dialog {
+                            window.close_dialog(cx);
+                        }
+                        if open_review && request == app.updates.request && !app.exiting {
+                            app.review_update(window, cx);
+                        }
+                    });
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -226,17 +260,37 @@ impl ProxyFilterApp {
         else {
             return;
         };
+        let window_handle = window.window_handle();
         let task = self.core.install_release(download);
-        cx.spawn_in(window, async move |weak, cx| {
+        cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or(Err(Fault::Install));
-            let _ = weak.update_in(cx, |app, window, cx| {
+            let mut should_exit = false;
+            let mut close_dialog = false;
+            let _ = weak.update(cx, |app, cx| {
                 match result {
-                    Ok(()) if kind == Kind::Installer => app.exit_application(window, cx),
+                    Ok(()) if kind == Kind::Installer => {
+                        app.updates.phase = Phase::Replaced;
+                        should_exit = true;
+                    }
                     Ok(()) => app.updates.phase = Phase::Replaced,
-                    Err(fault) => app.update_failed(fault, window, cx),
+                    Err(fault) => {
+                        app.record_update_failed(fault);
+                        close_dialog = true;
+                    }
                 }
                 cx.notify();
             });
+            if should_exit || close_dialog {
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        if close_dialog {
+                            window.close_dialog(cx);
+                        } else if should_exit {
+                            app.exit_application(window, cx);
+                        }
+                    });
+                });
+            }
         })
         .detach();
         cx.notify();

@@ -37,5 +37,15 @@
   "select_group": "Select group",
   "all_groups": "All groups",
   "ungrouped": "Ungrouped",
-  "filter_group_hint": "Filter rules by group (does not change match order)"
+  "filter_group_hint": "Filter rules by group (does not change match order)",
+  "group_selected": "Selected",
+  "all_targets": "All exits",
+  "missing_targets": "Missing target",
+  "adaptive_targets": "Adaptive",
+  "filter_target_hint": "Filter by node, group, chain, or missing target",
+  "all_tags": "All tags",
+  "untagged": "Untagged",
+  "filter_tag_hint": "Filter rules by tag",
+  "click_change_action": "Click to switch exit/node in a floating popover",
+  "filtered_of_total": "Showing {shown} of {total}"
 }

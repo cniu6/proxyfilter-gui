@@ -109,7 +109,7 @@ fn ipv6_slots(
     tcp_port: u16,
     udp_port: u16,
 ) -> Option<(std::net::TcpListener, UdpSocket, SlotRoute)> {
-    if !std::path::Path::new("/proc/sys/net/ipv6").exists() {
+    if !host_has_ipv6() {
         return None;
     }
     let tcp = linux_sock::device_tcp_listener_v6(tcp_port, "lo").ok()?;
@@ -134,6 +134,14 @@ fn is_ipv6_unavailable(err: &io::Error) -> bool {
     )
 }
 
+fn host_has_ipv6() -> bool {
+    std::path::Path::new("/proc/sys/net/ipv6").exists()
+}
+
+fn is_v6_hook(attach: u32) -> bool {
+    matches!(attach, CONNECT6 | SENDMSG6 | RECVMSG6 | GETPEERNAME6)
+}
+
 fn load_programs(params: &progs::Params) -> Result<Vec<(OwnedFd, u32, bool)>> {
     let required = [
         (progs::rewrite(params, false, false), CONNECT4),
@@ -147,9 +155,16 @@ fn load_programs(params: &progs::Params) -> Result<Vec<(OwnedFd, u32, bool)>> {
         (progs::restore(params, false), GETPEERNAME4),
         (progs::restore(params, true), GETPEERNAME6),
     ];
+    // A kernel booted with `ipv6.disable=1` refuses the IPv6 hook types
+    // (EINVAL). There is no IPv6 traffic to catch, so the IPv4 hooks suffice.
+    let ipv6 = host_has_ipv6();
     let mut loaded = Vec::new();
     for (insns, attach) in &required {
-        loaded.push((sys::load(insns, *attach)?, *attach, true));
+        match sys::load(insns, *attach) {
+            Ok(fd) => loaded.push((fd, *attach, true)),
+            Err(_) if !ipv6 && is_v6_hook(*attach) => {}
+            Err(err) => return Err(err.context(format!("无法加载 eBPF 程序（挂载点 {attach}）"))),
+        }
     }
     for (insns, attach) in &optional {
         if let Ok(fd) = sys::load(insns, *attach) {
@@ -235,7 +250,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         ))
     };
     let (pidns_dev, pidns_ino) = sys::pidns_id().unwrap_or((0, 0));
-    let mut params = progs::Params {
+    let params = progs::Params {
         map_fd: map.as_raw_fd(),
         map6_fd: map6.as_ref().map_or(-1, |m| m.as_raw_fd()),
         pidns_dev,
@@ -250,16 +265,18 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     };
     // Load everything before attaching anything, so a refusal changes nothing.
     // Linux < 6.10 rejects helper #120 (`bpf_get_ns_current_pid_tgid`) on
-    // `BPF_PROG_TYPE_CGROUP_SOCK_ADDR`; fall back to helper #14 (`(0, 0)`).
-    let loaded = match load_programs(&params) {
-        Ok(loaded) => loaded,
-        Err(_) if params.pidns_ino != 0 => {
-            params.pidns_dev = 0;
-            params.pidns_ino = 0;
-            load_programs(&params)?
+    // `BPF_PROG_TYPE_CGROUP_SOCK_ADDR`; never silently fall back to helper #14
+    // when running inside a non-root PID namespace (self-exclusion and
+    // attribution would compare TGIDs from different namespaces).
+    let loaded = load_programs(&params).map_err(|err| {
+        if params.pidns_ino != 0 {
+            err.context(
+                "eBPF helper #120 (bpf_get_ns_current_pid_tgid) is required inside a non-root PID namespace",
+            )
+        } else {
+            err
         }
-        Err(err) => return Err(err),
-    };
+    })?;
 
     let serve_map = Arc::clone(&map);
     let serve_map6 = map6.clone();
@@ -474,19 +491,15 @@ async fn udp6_loop(
             let SocketAddr::V6(peer6) = peer else {
                 continue;
             };
-            let cookie = match linux_sock::cached_udp_socket_cookie_v6(peer6, local6) {
-                Some(cookie) => cookie,
-                None => {
-                    let Some(cookie) = tokio::task::spawn_blocking(move || {
-                        linux_sock::socket_cookie_v6(peer6, local6, libc::IPPROTO_UDP)
-                    })
-                    .await
-                    .ok()
-                    .flatten() else {
-                        continue;
-                    };
-                    cookie
-                }
+            // Query NETLINK_SOCK_DIAG fresh per datagram so a reused ephemeral
+            // port never inherits a previous socket's cookie/destination.
+            let Some(cookie) = tokio::task::spawn_blocking(move || {
+                linux_sock::socket_cookie_v6(peer6, local6, libc::IPPROTO_UDP)
+            })
+            .await
+            .ok()
+            .flatten() else {
+                continue;
             };
             let Some(flow) = identify_v6(&map6, cookie, peer, local, libc::IPPROTO_UDP as u32)
             else {

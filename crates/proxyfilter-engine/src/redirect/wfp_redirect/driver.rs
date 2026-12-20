@@ -14,9 +14,10 @@ use windows_sys::Win32::Networking::WinSock::{
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
 use windows_sys::Win32::System::Services::{
     ChangeServiceConfigW, CloseServiceHandle, CreateServiceW, OpenSCManagerW, OpenServiceW,
-    StartServiceW, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SERVICE_CHANGE_CONFIG,
-    SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, SERVICE_KERNEL_DRIVER, SERVICE_NO_CHANGE,
-    SERVICE_QUERY_STATUS, SERVICE_START,
+    QueryServiceConfigW, StartServiceW, QUERY_SERVICE_CONFIGW, SC_HANDLE, SC_MANAGER_CONNECT,
+    SC_MANAGER_CREATE_SERVICE, SERVICE_CHANGE_CONFIG, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
+    SERVICE_KERNEL_DRIVER, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    SERVICE_START,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
@@ -37,13 +38,51 @@ fn last_error() -> io::Error {
     io::Error::last_os_error()
 }
 
+fn query_service_image_path(svc: SC_HANDLE) -> Option<String> {
+    let mut needed = 0u32;
+    // SAFETY: probing required buffer size with null output pointer.
+    unsafe {
+        QueryServiceConfigW(svc, std::ptr::null_mut(), 0, &mut needed);
+    }
+    if needed == 0 || needed > 64 * 1024 {
+        return None;
+    }
+    let mut buf = vec![0u64; (needed as usize).div_ceil(std::mem::size_of::<u64>())];
+    // SAFETY: buffer is 8-byte aligned and at least `needed` bytes for QUERY_SERVICE_CONFIGW.
+    let ok = unsafe {
+        QueryServiceConfigW(
+            svc,
+            buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>(),
+            needed,
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: QueryServiceConfigW succeeded and populated lpBinaryPathName.
+    let cfg = unsafe { &*(buf.as_ptr().cast::<QUERY_SERVICE_CONFIGW>()) };
+    if cfg.lpBinaryPathName.is_null() {
+        return None;
+    }
+    let mut len = 0usize;
+    unsafe {
+        while *cfg.lpBinaryPathName.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(cfg.lpBinaryPathName, len);
+        Some(String::from_utf16_lossy(slice))
+    }
+}
+
 /// Register the driver as a demand-start kernel service pointing at the
 /// signed `.sys` next to the app, then start it. Idempotent.
 pub(super) fn ensure_service() -> Result<()> {
     let Some(sys) = locate_runtime_binary(WFP_REDIRECT_DRIVER, None) else {
         bail!("找不到 {WFP_REDIRECT_DRIVER}，请把签名后的驱动放在程序目录的 drivers 文件夹里");
     };
-    let path = wide(&sys.to_string_lossy());
+    let sys_text = sys.to_string_lossy();
+    let path = wide(&sys_text);
     let name = wide(abi::SERVICE_NAME);
     let display = wide("ProxyFilter Connect Redirect");
     // SAFETY: null strings open the local SCM database.
@@ -58,7 +97,9 @@ pub(super) fn ensure_service() -> Result<()> {
         return Err(last_error()).context("无法打开服务管理器（需要管理员权限）");
     }
     let scm = Sc(scm);
-    let access = SERVICE_START | SERVICE_QUERY_STATUS | SERVICE_CHANGE_CONFIG;
+    let access =
+        SERVICE_START | SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG;
+    let mut image_changed = false;
     // SAFETY: NUL-terminated UTF-16 strings and an open SCM handle.
     let mut svc = unsafe {
         CreateServiceW(
@@ -88,6 +129,10 @@ pub(super) fn ensure_service() -> Result<()> {
             return Err(last_error()).context("无法打开驱动服务");
         }
         // Point an existing registration at this copy of the driver.
+        let prev = query_service_image_path(svc);
+        image_changed = prev
+            .as_deref()
+            .is_some_and(|old| !old.eq_ignore_ascii_case(sys_text.as_ref()));
         // SAFETY: open service handle; null pointers leave other settings alone.
         let changed = unsafe {
             ChangeServiceConfigW(
@@ -119,6 +164,9 @@ pub(super) fn ensure_service() -> Result<()> {
             return Err(io::Error::from_raw_os_error(code as i32)).context(
                 "驱动加载失败。常见原因是驱动没有经过微软签名，或开启了内存完整性而驱动不兼容",
             );
+        }
+        if image_changed {
+            bail!("驱动服务路径已更新，但旧版驱动仍在内存中运行；请先停止或重启系统后再启用");
         }
     }
     Ok(())

@@ -154,10 +154,14 @@ impl UdpHub {
             flow.owner =
                 crate::process::resolver::resolve((TransportProtocol::Udp, flow.src, flow.dst))
                     .await;
-            let mut pending = pending.lock();
-            let buffered = std::mem::take(&mut pending.buffered);
-            pending.outcome = Some(open_session(relay, &path, &ctx, flow, buffered, &handle));
-            pending.since = Instant::now();
+            let mut guard = pending.lock();
+            if Arc::strong_count(&pending) <= 1 {
+                // Evicted by a policy reload or cap cleanup while owner lookup ran.
+                return;
+            }
+            let buffered = std::mem::take(&mut guard.buffered);
+            guard.outcome = Some(open_session(relay, &path, &ctx, flow, buffered, &handle));
+            guard.since = Instant::now();
         });
     }
 

@@ -14,6 +14,7 @@ crate::i18n::catalog! {
     upstreams_placeholder;
     listen_port;
     listen_port_placeholder;
+    invalid_port;
     apply_hint;
     how_to;
     stats_title;

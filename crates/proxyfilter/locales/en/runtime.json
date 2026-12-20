@@ -45,5 +45,7 @@
   "timeout": "TCP check timed out",
   "chain_reachable": "Reached the exit through the chain · {ms} ms",
   "chain_unusable": "A hop of this chain is unavailable right now.",
-  "chain_hop_failed": "A proxy in the chain refused or dropped the connection."
+  "chain_hop_failed": "A proxy in the chain refused or dropped the connection.",
+  "leftovers_cleared": "The last run did not stop cleanly. Its leftover network rules were removed and the network works again.",
+  "system_proxy_recovered": "The system proxy from the last run was not undone. Your previous proxy settings are back."
 }

@@ -69,3 +69,23 @@ fn existing_rules_and_tables_are_never_replaced() {
         ""
     ));
 }
+
+#[test]
+fn rules_of_a_killed_instance_are_reclaimed_only_when_our_table_is_empty() {
+    let rules = "0:\tfrom all lookup local\n1898:\tfrom all lookup main suppress_prefixlength 0\n1899:\tnot from all fwmark 0x1898 lookup 1898\n32766:\tfrom all lookup main\n";
+    let stale = stale_rules(rules, "local 127.0.0.1 dev lo table local\n");
+    assert_eq!(
+        stale.iter().map(|a| a.join(" ")).collect::<Vec<_>>(),
+        [
+            "rule del pref 1898 lookup main suppress_prefixlength 0",
+            "rule del pref 1899 not fwmark 0x1898 lookup 1898",
+        ]
+    );
+    // What `ip -N` prints on a real host: the main table as its number.
+    let numeric = "0:\tfrom all lookup 255\n1898:\tfrom all lookup 254 suppress_prefixlength 0\n1899:\tnot from all fwmark 0x1898 lookup 1898\n";
+    assert_eq!(stale_rules(numeric, "").len(), 2);
+    // A running instance still has its default route in table 1898.
+    assert!(stale_rules(rules, "default dev pf-tun0 table 1898 scope link\n").is_empty());
+    // Someone else's rule at our preference is not ours.
+    assert!(stale_rules("1899:\tfrom 10.0.0.0/8 lookup 1898\n", "").is_empty());
+}

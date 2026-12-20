@@ -55,5 +55,20 @@
   "delete_title": "このプロファイルを削除しますか？",
   "confirm_delete_named": "プロファイル「{name}」を削除しますか？この操作は元に戻せません。",
   "file_dialog_unavailable": "ファイル選択画面を開けません。下書きは保持されています。コピーまたは貼り付けをご利用ください。",
-  "file_dialog_stale": "ファイル選択中に内容が変わったため、現在の下書きを保持しました。もう一度ファイルを選択してください。"
+  "file_dialog_stale": "ファイル選択中に内容が変わったため、現在の下書きを保持しました。もう一度ファイルを選択してください。",
+  "ready_with_report": "解析しました。一部の項目はスキップまたは近似変換されています。適用前に下のインポートレポートを確認してください。",
+  "import_report": "インポートレポート：未インポート {not_imported} 件、注意付きで変換 {changed} 件",
+  "note_global_options": "グローバルオプション（DNS 解決、UDP、ループ検出など）はこの端末の設定のためインポートしていません。「保護」で設定してください",
+  "note_proxy_options": "プロキシ {proxies} の追加オプションは無視しました",
+  "note_proxy_skipped": "プロキシ {proxy} はインポートしていません：{reason}。これを使うルールもスキップしました",
+  "note_proxy_merged": "プロキシ {proxy} はプロキシ {into} と同一のため統合しました",
+  "note_rule_skipped": "ルール {rule}「{name}」はインポートしていません：{reason}",
+  "note_rule_widen": "ルール {rule}「{name}」はインポートしていません：条件をどれも変換できず、そのままだとすべての通信に一致してしまいます",
+  "note_entry_skipped": "ルール {rule}「{name}」：未対応の条件 {entry} をスキップし、残りはインポートしました",
+  "note_suffix_apex": "ルール {rule}「{name}」：*.{domain} は {domain} 自体にも一致します",
+  "note_adapter": "ルール {rule}「{name}」はアダプター {adapter} に固定されています。Windows ではそのまま使われます。他の OS ではルールでアダプターを選び直してください。見つからない場合は接続を遮断します",
+  "note_adapter_fallback": "ルール {rule}「{name}」：アダプターが切断されたときは既定の経路を使います（元の設定ではルールをスキップ）",
+  "note_after_catch_all": "ルール {rule}「{name}」は最終ルールの後にあり一致しないため、無効化または省略しました",
+  "note_catch_all_default": "ルール {rule}「{name}」は条件がないため既定ルールにしました",
+  "note_default_missing": "ファイルに最終ルールがないため、既定の動作を直接接続にしました"
 }

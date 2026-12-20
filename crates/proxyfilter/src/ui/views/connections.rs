@@ -172,6 +172,26 @@ pub(super) fn filter_and_sort_rows<'a>(
     rows
 }
 
+/// Names for every proxy id a record can carry.
+pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
+    let cfg = app.core.config.read();
+    cfg.proxies
+        .iter()
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .chain(
+            cfg.proxy_groups
+                .iter()
+                .map(|g| (g.id.clone(), g.name.clone())),
+        )
+        .chain(
+            cfg.proxy_chains
+                .iter()
+                .map(|c| (c.id.clone(), c.name.clone())),
+        )
+        .filter(|(_, name)| !name.trim().is_empty())
+        .collect()
+}
+
 fn matches_search(row: &ConnectionRecord, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
@@ -217,5 +237,6 @@ impl ProxyFilterApp {
         let ids = batch_bar::visible_ids(self, cx);
         self.conn_batch.retain_visible(&ids);
         self.conn_selected = self.conn_selected.filter(|id| ids.contains(id));
+        self.sync_conn_hold();
     }
 }

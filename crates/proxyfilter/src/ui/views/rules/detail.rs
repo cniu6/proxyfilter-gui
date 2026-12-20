@@ -3,14 +3,20 @@
 //! every action reachable. Buttons come from `actions.rs`, never duplicated.
 use super::nav_state::{ActionState, DEFAULT_RULE_ID};
 use super::rows::{self, HostLogic, RuleRow};
-use super::{actions, nav_state};
+use super::{action_popover, actions, nav_state};
 use crate::i18n::rules::{actions as a_tr, list as tr};
 use crate::ui::components::{card, hint};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::chips::{app_chip_list, chip_list, text_chip_list};
-use crate::ui::widgets::pill::{action_pill, tag_pill, TagTone};
+use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, IconName, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
@@ -86,7 +92,13 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                                 cx,
                             )),
                     )
-                    .child(actions::edit_default_action(cx)),
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(actions::edit_default_action(cx))
+                            .child(close_button(cx)),
+                    ),
             )
             .child(
                 v_flex()
@@ -100,7 +112,16 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                     .items_center()
                     .gap_2()
                     .child(tag_pill(tr::all(), TagTone::Neutral, cx))
-                    .child(action_pill(kind, label, cx)),
+                    .child(action_popover::pill_trigger(
+                        app,
+                        "detail-default-action-btn",
+                        kind,
+                        label,
+                        tr::click_change_action(),
+                        action_popover::PopoverTarget::Default,
+                        app.rule.is_some(),
+                        cx,
+                    )),
             );
     }
     let Some(row) = rows
@@ -164,15 +185,35 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                         .truncate(),
                     ),
             )
-            .child(if app.rule.is_some() {
-                hint(tr::editing(), cx)
-            } else {
-                row_actions(&state, &row.id, cx)
-            }),
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(if app.rule.is_some() {
+                        hint(tr::editing(), cx)
+                    } else {
+                        row_actions(&state, &row.id, cx)
+                    })
+                    .child(close_button(cx)),
+            ),
     );
     panel = panel.child(chips(row, cx));
-    panel = panel.child(action_line(row, cx));
+    panel = panel.child(action_line(app, row, cx));
     panel
+}
+
+/// Hide the detail bar so the list gets its full height back.
+fn close_button(cx: &Context<ProxyFilterApp>) -> Button {
+    Button::new("rule-detail-close")
+        .dense()
+        .ghost()
+        .icon(IconName::Close)
+        .accessibility_label(crate::i18n::common::close())
+        .tooltip(crate::i18n::common::close())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.rule_screen.selected = None;
+            cx.notify();
+        }))
 }
 
 fn proto_label(proto: TransportProtocol) -> &'static str {
@@ -237,17 +278,36 @@ fn chips(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
         .child(line(tr::port(), ports))
 }
 
-fn action_line(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
+fn action_line(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
     let mut line = h_flex()
         .items_center()
         .gap_2()
         .flex_wrap()
-        .child(action_pill(row.action.kind, row.action.label.clone(), cx));
+        .child(action_popover::pill_trigger(
+            app,
+            format!("detail-action-btn-{}", row.id),
+            row.action.kind,
+            row.action.label.clone(),
+            tr::click_change_action(),
+            action_popover::PopoverTarget::Rule(row.id.clone()),
+            app.rule.is_some(),
+            cx,
+        ));
     if let Some(nic) = &row.action.nic_label {
         line = line.child(tag_pill(tr::via(nic), TagTone::Neutral, cx));
     }
     if let Some(udp) = &row.action.udp_label {
-        line = line.child(tag_pill(udp.clone(), TagTone::Warning, cx));
+        let udp_kind = row.action.udp_kind.unwrap_or(row.action.kind);
+        line = line.child(action_popover::pill_trigger(
+            app,
+            format!("detail-udp-btn-{}", row.id),
+            udp_kind,
+            udp.clone(),
+            tr::click_change_action(),
+            action_popover::PopoverTarget::RuleUdp(row.id.clone()),
+            app.rule.is_some(),
+            cx,
+        ));
     }
     if row.action.kind == rows::ActionKind::DirectNic {
         if let Some(chip) = super::independent::chip(&row.id, cx) {

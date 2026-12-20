@@ -4,7 +4,7 @@
 //! Every action works on the stable IDs in `BatchState` and submits exactly
 //! one config transaction through the shared version-checked entry point.
 
-use super::{filter, list, nav_state, rows::RuleRow};
+use super::{action_popover, batch_popovers, filter, list, nav_state, rows::RuleRow};
 use crate::i18n::rules as tr;
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{components::card, ProxyFilterApp};
@@ -12,12 +12,11 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
-    menu::PopupMenuItem,
     theme::ActiveTheme,
     v_flex, Disableable, IconName,
 };
 use gpui_kit::*;
-use proxyfilter_core::Move;
+use proxyfilter_core::{Move, TransportProtocol};
 
 /// Visible IDs in evaluation order, including the Default rule row.
 pub(in crate::ui::views::rules) fn visible_ids(rows: &[RuleRow]) -> Vec<&str> {
@@ -63,19 +62,37 @@ pub(in crate::ui) fn render(
     let pending = state.pending_delete().map(<[String]>::to_vec);
     let is_default_only = ids.len() == 1 && ids[0] == nav_state::DEFAULT_RULE_ID;
     let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(
+    let reorder_ok = filter::reorder_enabled_with(
         app.rule_filter,
         app.rule_group_filter.as_deref(),
+        filter::ExtraFilters {
+            target: app.rule_screen.target_filter.as_deref(),
+            tag: app.rule_screen.tag_filter.as_deref(),
+        },
         app.rule_screen.proto,
         &search,
     );
 
     let select_all = select_all_button(rows, cx);
+    let selectable = rows.iter().any(|row| row.id != nav_state::DEFAULT_RULE_ID);
+    let invert = Button::new("rule-batch-invert")
+        .text_label(tr::batch_invert_visible())
+        .disabled(app.rule.is_some() || !selectable)
+        .on_click(cx.listener(|this, _, _, cx| {
+            if this.rule.is_some() || this.active_tab != crate::ui::NavTab::Rules {
+                return;
+            }
+            let revision = this.rule_revision();
+            this.rule_batch
+                .invert_visible(&visible_ids(&list::visible(this, cx)), revision);
+            cx.notify();
+        }));
     let clear = Button::new("rule-batch-clear")
         .text_label(tr::batch_clear_selected())
         .disabled(state.is_empty())
         .on_click(cx.listener(|this, _, _, cx| {
             this.rule_batch.clear();
+            this.rule_screen.popover = None;
             cx.notify();
         }));
     // Nothing selected? The strip stays hidden and the list toolbar carries
@@ -134,36 +151,52 @@ pub(in crate::ui) fn render(
         }
     })
     .collect();
-    let groups = filter::existing_groups(&app.core.config.read().rules);
-    let entity = cx.entity().downgrade();
-    let move_group = control::picker("rule-batch-group")
-        .text_label(tr::batch_move_group())
+    let change_action = action_popover::button_trigger(
+        app,
+        Button::new("rule-batch-action")
+            .text_label(tr::batch_change_action())
+            .disabled(app.rule.is_some() || is_default_only),
+        action_popover::PopoverTarget::Selection,
+        app.rule.is_some() || is_default_only,
+        cx,
+    );
+    let proto_entity = cx.entity().downgrade();
+    let change_proto = control::picker("rule-batch-proto")
+        .text_label(tr::batch_change_proto())
         .disabled(app.rule.is_some() || is_default_only)
         .picker_menu(move |menu, _, _| {
-            let mut menu = menu.item(control::menu_item(tr::batch_clear_group()).on_click({
-                let entity = entity.clone();
-                move |_, window, cx| {
+            let mut menu = menu;
+            for (proto, label) in [
+                (TransportProtocol::Any, "TCP+UDP"),
+                (TransportProtocol::Tcp, "TCP"),
+                (TransportProtocol::Udp, "UDP"),
+            ] {
+                let entity = proto_entity.clone();
+                menu = menu.item(control::menu_item(label).on_click(move |_, window, cx| {
                     let _ = entity.update(cx, |this, cx| {
-                        this.batch_set_group(None, window, cx);
+                        this.batch_set_protocol(proto, window, cx);
                     });
-                }
-            }));
-            if !groups.is_empty() {
-                menu = menu.item(PopupMenuItem::separator());
-                for name in &groups {
-                    let target = name.clone();
-                    let entity = entity.clone();
-                    menu = menu.item(control::menu_item(name.clone()).on_click(
-                        move |_, window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.batch_set_group(Some(target.clone()), window, cx);
-                            });
-                        },
-                    ));
-                }
+                }));
             }
             menu
         });
+    let move_group = batch_popovers::batch_group_trigger(
+        app,
+        Button::new("rule-batch-group")
+            .dropdown_caret(true)
+            .text_label(tr::batch_move_group())
+            .disabled(app.rule.is_some() || is_default_only),
+        app.rule.is_some() || is_default_only,
+        cx,
+    );
+    let manage_tags = batch_popovers::batch_tags_trigger(
+        app,
+        Button::new("rule-batch-tags")
+            .text_label(tr::batch_manage_tags())
+            .disabled(app.rule.is_some() || is_default_only),
+        app.rule.is_some() || is_default_only,
+        cx,
+    );
     let copy_selected = Button::new("rule-batch-copy")
         .icon(IconName::Copy)
         .text_label(crate::i18n::batch_io::copy_selected())
@@ -195,6 +228,7 @@ pub(in crate::ui) fn render(
             .gap_1()
             .flex_wrap()
             .child(select_all)
+            .child(invert)
             .child(clear)
             .child(
                 div()
@@ -202,9 +236,12 @@ pub(in crate::ui) fn render(
                     .text_color(cx.theme().muted_foreground)
                     .child(tr::batch_selected(count)),
             )
+            .child(change_action)
             .child(enable)
             .child(disable)
+            .child(change_proto)
             .child(move_group)
+            .child(manage_tags)
             .child(copy_selected)
             .child(delete)
             .children(moves),

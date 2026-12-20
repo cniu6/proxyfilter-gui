@@ -112,20 +112,34 @@ pub fn export_proxies_batch(
     Ok(text)
 }
 
+fn deserialize_strict<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<T> {
+    let mut has_unknown = false;
+    let value: T = serde_ignored::deserialize(de, |_| {
+        has_unknown = true;
+    })
+    .map_err(|_| anyhow!(Issue::InvalidFields))?;
+    ensure!(!has_unknown, Issue::InvalidFields);
+    Ok(value)
+}
+
 /// Parse pasted routing rules from strict TOML, JSON object, or JSON array.
 pub fn parse_rules_batch(raw: &str) -> Result<Vec<RoutingRule>> {
     let raw = check_size(raw)?.trim();
     ensure!(!raw.is_empty(), Issue::InvalidFields);
     let mut rules = if raw.starts_with('[') && !raw.starts_with("[[") {
-        serde_json::from_str::<Vec<RoutingRule>>(raw).map_err(|_| anyhow!(Issue::InvalidFields))?
+        let mut de = serde_json::Deserializer::from_str(raw);
+        let parsed: Vec<RoutingRule> = deserialize_strict(&mut de)?;
+        de.end().map_err(|_| anyhow!(Issue::InvalidFields))?;
+        parsed
     } else if raw.starts_with('{') {
-        serde_json::from_str::<RulesBatch>(raw)
-            .map(|b| b.rules)
-            .map_err(|_| anyhow!(Issue::InvalidFields))?
+        let mut de = serde_json::Deserializer::from_str(raw);
+        let parsed: RulesBatch = deserialize_strict(&mut de)?;
+        de.end().map_err(|_| anyhow!(Issue::InvalidFields))?;
+        parsed.rules
     } else {
-        toml::from_str::<RulesBatch>(raw)
-            .map(|b| b.rules)
-            .map_err(|_| anyhow!(Issue::InvalidFields))?
+        deserialize_strict::<RulesBatch, _>(toml::Deserializer::new(raw))?.rules
     };
     ensure!(!rules.is_empty(), Issue::InvalidFields);
     for rule in &mut rules {
@@ -139,15 +153,20 @@ pub fn parse_proxies_batch(raw: &str) -> Result<ProxiesBatch> {
     let raw = check_size(raw)?.trim();
     ensure!(!raw.is_empty(), Issue::InvalidFields);
     let mut batch = if raw.starts_with('[') && !raw.starts_with("[[") {
+        let mut de = serde_json::Deserializer::from_str(raw);
+        let proxies: Vec<ProxyNode> = deserialize_strict(&mut de)?;
+        de.end().map_err(|_| anyhow!(Issue::InvalidFields))?;
         ProxiesBatch {
-            proxies: serde_json::from_str::<Vec<ProxyNode>>(raw)
-                .map_err(|_| anyhow!(Issue::InvalidFields))?,
+            proxies,
             ..Default::default()
         }
     } else if raw.starts_with('{') {
-        serde_json::from_str::<ProxiesBatch>(raw).map_err(|_| anyhow!(Issue::InvalidFields))?
+        let mut de = serde_json::Deserializer::from_str(raw);
+        let parsed: ProxiesBatch = deserialize_strict(&mut de)?;
+        de.end().map_err(|_| anyhow!(Issue::InvalidFields))?;
+        parsed
     } else {
-        toml::from_str::<ProxiesBatch>(raw).map_err(|_| anyhow!(Issue::InvalidFields))?
+        deserialize_strict::<ProxiesBatch, _>(toml::Deserializer::new(raw))?
     };
     ensure!(
         !batch.proxies.is_empty()
@@ -205,18 +224,20 @@ pub fn apply_rules_batch(
                 Issue::RuleId
             );
             next.rules = imported;
+            next.default_rule_priority = None;
         }
         BatchImportMode::Append => {
             let mut taken: HashSet<String> = next.rules.iter().map(|r| r.id.clone()).collect();
             let mut seen_batch = HashSet::with_capacity(imported.len());
             for rule in &mut imported {
-                if !rule.id.is_empty() && !seen_batch.insert(rule.id.clone()) {
+                if rule.id.is_empty() || rule.id == DEFAULT_RULE_ID {
+                    rule.id = fresh_unique(&mut taken, "rule", &gen_id);
+                    continue;
+                }
+                if !seen_batch.insert(rule.id.clone()) {
                     return Err(anyhow!(Issue::RuleId));
                 }
-                if rule.id.is_empty()
-                    || rule.id == DEFAULT_RULE_ID
-                    || !taken.insert(rule.id.clone())
-                {
+                if !taken.insert(rule.id.clone()) {
                     rule.id = fresh_unique(&mut taken, "rule", &gen_id);
                 }
             }

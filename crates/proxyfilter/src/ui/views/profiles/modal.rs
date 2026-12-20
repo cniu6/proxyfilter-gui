@@ -59,6 +59,8 @@ pub(in crate::ui) struct ProfileModalState {
     pub dirty: bool,
     pub busy: bool,
     pub check: TomlCheck,
+    /// What the last foreign import could not carry over exactly.
+    pub import_notes: Vec<proxyfilter_core::ImportNote>,
     card_width: Rc<Cell<Pixels>>,
     _sub: Subscription,
 }
@@ -88,7 +90,13 @@ impl ProfileModalState {
             ModalTarget::LiveRouting => None,
             ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
         };
-        let raw = app.core.read_profile_toml(target_id).unwrap_or_default();
+        let raw = match app.core.read_profile_toml(target_id) {
+            Ok(raw) => raw,
+            Err(err) => {
+                app.problem(&err);
+                return;
+            }
+        };
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx).language("toml");
             state.set_value(raw.clone(), window, cx);
@@ -111,6 +119,7 @@ impl ProfileModalState {
             dirty: false,
             busy: false,
             check,
+            import_notes: Vec::new(),
             card_width: Rc::new(Cell::new(px(236.))),
             _sub: sub,
         });
@@ -126,6 +135,7 @@ impl ProfileModalState {
     ) {
         self.target = target;
         self.dirty = false;
+        self.import_notes.clear();
         self.check = check_toml(&raw);
         self.editor
             .update(cx, |ed, cx| ed.set_value(raw, window, cx));
@@ -196,15 +206,15 @@ fn import_any_to_toml(
     raw: &str,
     fmt_hint: Option<ExportFormat>,
     name_hint: &str,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, Vec<proxyfilter_core::ImportNote>)> {
     if fmt_hint.is_none_or(|f| f == ExportFormat::Toml) {
         if let Ok(p) = decode_profile_toml(raw) {
-            return encode_profile_toml(&p);
+            return Ok((encode_profile_toml(&p)?, Vec::new()));
         }
     }
     let fmt = fmt_hint.unwrap_or_else(|| sniff_clipboard_format(raw));
     let imported = import_profile_from_str(raw, fmt, name_hint)?;
-    encode_profile_toml(&imported.profile)
+    Ok((encode_profile_toml(&imported.profile)?, imported.notes))
 }
 
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
@@ -408,10 +418,13 @@ fn render_left_pane(
                 cx.notify();
                 return;
             }
-            if let Ok(raw) = this.core.read_profile_toml(None) {
-                if let Some(modal) = &mut this.profile_modal {
-                    modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
+            match this.core.read_profile_toml(None) {
+                Ok(raw) => {
+                    if let Some(modal) = &mut this.profile_modal {
+                        modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
+                    }
                 }
+                Err(err) => this.problem(&err),
             }
             cx.notify();
         }))
@@ -705,6 +718,7 @@ fn profile_list_row(
             ),
     );
 
+    let row_busy = modal.busy || app.profiles_pending;
     let mut ops_row = h_flex().gap_1().flex_wrap().items_center();
     if !corrupt {
         ops_row = ops_row
@@ -714,8 +728,14 @@ fn profile_list_row(
                     Button::new(("modal-switch", index))
                         .dense()
                         .primary()
+                        .disabled(row_busy)
                         .text_label(tr::switch())
                         .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.profiles_pending
+                                || this.profile_modal.as_ref().is_some_and(|m| m.busy)
+                            {
+                                return;
+                            }
                             ops::switch_profile(this, &id, window, cx);
                         })),
                 )
@@ -762,9 +782,14 @@ fn profile_list_row(
             Button::new(("modal-del", index))
                 .dense()
                 .ghost()
+                .disabled(row_busy)
                 .icon(AssetIcon::Trash)
                 .tooltip(common::delete())
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.profiles_pending || this.profile_modal.as_ref().is_some_and(|m| m.busy)
+                    {
+                        return;
+                    }
                     this.confirm = Some(Confirm::DeleteProfile(id.clone()));
                     cx.notify();
                 })),
@@ -847,15 +872,21 @@ fn render_right_pane(
                                 return;
                             };
                             match import_any_to_toml(&raw, None, "Clipboard") {
-                                Ok(toml_text) => {
+                                Ok((toml_text, notes)) => {
+                                    let report = !notes.is_empty();
                                     if let Some(m) = &mut this.profile_modal {
                                         m.editor.update(cx, |ed, cx| {
                                             ed.replace_all(toml_text.clone(), window, cx)
                                         });
                                         m.dirty = true;
                                         m.check = check_toml(&toml_text);
+                                        m.import_notes = notes;
                                     }
-                                    this.message(tr::ready());
+                                    if report {
+                                        this.message(tr::ready_with_report());
+                                    } else {
+                                        this.message(tr::ready());
+                                    }
                                 }
                                 Err(err) => this.problem(&err),
                             }
@@ -1011,7 +1042,12 @@ fn render_right_pane(
         .child(
             div()
                 .flex_1()
-                .min_h(px(260.))
+                // Leave room for the import report so the buttons stay on screen.
+                .min_h(px(if modal.import_notes.is_empty() {
+                    260.
+                } else {
+                    150.
+                }))
                 .w_full()
                 .on_mouse_down_out({
                     let ed = modal.editor.clone();
@@ -1033,6 +1069,7 @@ fn render_right_pane(
                 .border_color(theme.border)
                 .child(status_line),
         )
+        .children(super::import_report::render(&modal.import_notes, cx))
         .child(footer)
 }
 
@@ -1051,8 +1088,9 @@ fn open_file_into_editor(
     let target = m.target.clone();
     let before = m.editor.read(cx).value().to_string();
     m.busy = true;
+    let window_handle = window.window_handle();
     let pick = file_dialog::prompt_open_file(tr::open_file(), file_dialog::owner_of(window), cx);
-    cx.spawn_in(window, async move |weak, cx| {
+    cx.spawn(async move |weak, cx| {
         let res = match pick.await.into_path() {
             Ok(Some(path)) => {
                 cx.background_executor()
@@ -1079,7 +1117,8 @@ fn open_file_into_editor(
             Ok(None) => Ok(None),
             Err(err) => Err(err),
         };
-        let _ = weak.update_in(cx, |app, window, cx| {
+        let mut pending_load = None;
+        let _ = weak.update(cx, |app, cx| {
             let Some(m) = app
                 .profile_modal
                 .as_mut()
@@ -1089,15 +1128,11 @@ fn open_file_into_editor(
             };
             m.busy = false;
             match res {
-                Ok(Some((path, toml_text))) => {
+                Ok(Some((path, (toml_text, notes)))) => {
                     if m.target != target || m.editor.read(cx).value() != before {
                         app.message(tr::file_dialog_stale());
                     } else {
-                        m.check = check_toml(&toml_text);
-                        m.editor
-                            .update(cx, |ed, cx| ed.replace_all(toml_text, window, cx));
-                        m.dirty = true;
-                        app.message(tr::imported_file(path.display()));
+                        pending_load = Some((path, toml_text, notes));
                     }
                 }
                 Ok(None) => {}
@@ -1105,6 +1140,30 @@ fn open_file_into_editor(
             }
             cx.notify();
         });
+        if let Some((path, toml_text, notes)) = pending_load {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    let Some(m) = app
+                        .profile_modal
+                        .as_mut()
+                        .filter(|m| m.editor.entity_id() == editor)
+                    else {
+                        return;
+                    };
+                    if m.target != target || m.editor.read(cx).value() != before {
+                        app.message(tr::file_dialog_stale());
+                    } else {
+                        m.check = check_toml(&toml_text);
+                        m.editor
+                            .update(cx, |ed, cx| ed.replace_all(toml_text, window, cx));
+                        m.dirty = true;
+                        m.import_notes = notes;
+                        app.message(tr::imported_file(path.display()));
+                    }
+                    cx.notify();
+                });
+            });
+        }
     })
     .detach();
     cx.notify();
@@ -1138,7 +1197,7 @@ pub(in crate::ui) fn save_editor_to_file(
         file_dialog::owner_of(window),
         cx,
     );
-    cx.spawn_in(window, async move |weak, cx| {
+    cx.spawn(async move |weak, cx| {
         let res = match pick.await.into_path() {
             Ok(Some(path)) => {
                 cx.background_executor()
@@ -1151,7 +1210,7 @@ pub(in crate::ui) fn save_editor_to_file(
             Ok(None) => Ok(None),
             Err(err) => Err(err),
         };
-        let _ = weak.update_in(cx, |app, _window, cx| {
+        let _ = weak.update(cx, |app, cx| {
             let Some(m) = app
                 .profile_modal
                 .as_mut()
@@ -1293,6 +1352,12 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
     if app.profiles_pending || app.busy().is_some() {
         return;
     }
+    let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
+    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, false) {
+        app.error(crate::i18n::profiles::ops::switch_blocker_text());
+        cx.notify();
+        return;
+    }
     let Some(m) = &mut app.profile_modal else {
         return;
     };
@@ -1326,6 +1391,7 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
             }
             match res {
                 Ok(_) => {
+                    app.rule_group_filter = None;
                     app.rule_screen.reset_after_profile_switch();
                     app.rule_screen.scroll_to_top();
                     app.confirm = None;

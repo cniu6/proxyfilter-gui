@@ -38,7 +38,11 @@ fn same_family(prefix: &IpNet, gateway: Option<&str>) -> Option<String> {
     ok.then(|| gw.to_owned())
 }
 
-/// `ip -4 route add 10.20.0.0/16 via 192.168.42.1 dev wlan1 proto static metric 1`
+/// Route protocol number that marks a route as ours. No routing daemon uses
+/// it, so a later start can remove what a killed run left without a list.
+pub(crate) const LINUX_ROUTE_PROTO: &str = "152";
+
+/// `ip -4 route add 10.20.0.0/16 via 192.168.42.1 dev wlan1 proto 152 metric 1`
 /// and the identical `del`, so only this exact entry is removed later.
 pub(crate) fn linux_plan(prefix: &IpNet, if_name: &str, gateway: Option<&str>) -> RoutePlan {
     let mut tail = vec![prefix.trunc().to_string()];
@@ -49,7 +53,7 @@ pub(crate) fn linux_plan(prefix: &IpNet, if_name: &str, gateway: Option<&str>) -
         "dev".into(),
         if_name.into(),
         "proto".into(),
-        "static".into(),
+        LINUX_ROUTE_PROTO.into(),
         "metric".into(),
         "1".into(),
     ]);
@@ -155,19 +159,100 @@ mod runtime {
         }
     }
 
+    /// Name of the saved route list a killed run leaves for the next start.
+    const SAVED: &str = "directnic-routes";
+
+    fn plan_for(prefix: &IpNet, if_name: &str, gateway: Option<&str>) -> RoutePlan {
+        if cfg!(target_os = "linux") {
+            linux_plan(prefix, if_name, gateway)
+        } else {
+            macos_plan(prefix, if_name, gateway)
+        }
+    }
+
+    /// Interface names as the kernel allows them; nothing else reaches argv.
+    fn plain_if_name(name: &str) -> bool {
+        (1..=15).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    }
+
+    /// Delete the routes a previous run saved and never removed. A route that
+    /// is already gone fails to delete, which changes nothing.
+    pub(crate) fn undo_saved() -> bool {
+        let saved = crate::leftovers::routes::load(SAVED);
+        let mut removed = false;
+        for entry in &saved {
+            if !plain_if_name(&entry.nic) {
+                continue;
+            }
+            let gateway = entry.gateway.map(|g| g.to_string());
+            let plan = plan_for(&entry.prefix, &entry.nic, gateway.as_deref());
+            removed |= run(&plan.delete).is_ok_and(|out| out.status.success());
+        }
+        crate::leftovers::routes::record(SAVED, &[]);
+        removed
+    }
+
+    /// Linux: remove every route carrying our protocol number.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn flush_marked() -> bool {
+        let mut removed = false;
+        for family in ["-4", "-6"] {
+            let shown = system_tool(
+                "ip",
+                [
+                    "-N",
+                    family,
+                    "route",
+                    "show",
+                    "table",
+                    "all",
+                    "proto",
+                    LINUX_ROUTE_PROTO,
+                ],
+                &[],
+            );
+            let any =
+                shown.is_ok_and(|out| out.status.success() && !out.stdout.trim_ascii().is_empty());
+            if any {
+                let _ = system_tool(
+                    "ip",
+                    [
+                        family,
+                        "route",
+                        "flush",
+                        "table",
+                        "all",
+                        "proto",
+                        LINUX_ROUTE_PROTO,
+                    ],
+                    &[],
+                );
+                removed = true;
+            }
+        }
+        removed
+    }
+
     pub(in crate::direct_nic) struct RouteTable {
         /// Delete commands for routes this engine added, oldest first.
         installed: Vec<Vec<String>>,
+        /// The same routes as data, saved for the next start.
+        saved: Vec<crate::leftovers::RouteEntry>,
     }
 
     impl RouteTable {
         pub fn new() -> Self {
             Self {
                 installed: Vec::new(),
+                saved: Vec::new(),
             }
         }
 
         pub fn clear(&mut self) {
+            self.saved.clear();
             for delete in self.installed.drain(..).rev() {
                 match run(&delete) {
                     Ok(out) if out.status.success() => {}
@@ -181,6 +266,7 @@ mod runtime {
                     }
                 }
             }
+            crate::leftovers::routes::record(SAVED, &[]);
         }
 
         pub fn apply(&mut self, specs: &[DirectNicRouteSpec]) -> anyhow::Result<usize> {
@@ -191,13 +277,19 @@ mod runtime {
                     .gateway
                     .map(|g| g.to_string())
                     .or_else(|| gateway_of(&spec.nic_id, v6));
-                let plan = if cfg!(target_os = "linux") {
-                    linux_plan(&spec.prefix, &spec.nic_id, gateway.as_deref())
-                } else {
-                    macos_plan(&spec.prefix, &spec.nic_id, gateway.as_deref())
-                };
+                let plan = plan_for(&spec.prefix, &spec.nic_id, gateway.as_deref());
                 match run(&plan.add) {
-                    Ok(out) if out.status.success() => self.installed.push(plan.delete),
+                    Ok(out) if out.status.success() => {
+                        self.installed.push(plan.delete);
+                        self.saved.push(crate::leftovers::RouteEntry {
+                            prefix: spec.prefix,
+                            nic: spec.nic_id.clone(),
+                            gateway: gateway
+                                .as_deref()
+                                .and_then(|g| g.split('%').next()?.parse().ok()),
+                        });
+                        crate::leftovers::routes::record(SAVED, &self.saved);
+                    }
                     // Usually "File exists": someone else owns this prefix, so
                     // it is neither replaced nor deleted later.
                     Ok(out) => tracing::warn!(
@@ -225,6 +317,9 @@ mod runtime {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use runtime::flush_marked;
+pub(crate) use runtime::undo_saved;
 pub(super) use runtime::RouteTable;
 
 #[cfg(test)]
@@ -240,11 +335,11 @@ mod tests {
         let plan = linux_plan(&net("10.20.3.4/16"), "wlan1", Some("192.168.42.1"));
         assert_eq!(
             plan.add.join(" "),
-            "ip -4 route add 10.20.0.0/16 via 192.168.42.1 dev wlan1 proto static metric 1"
+            "ip -4 route add 10.20.0.0/16 via 192.168.42.1 dev wlan1 proto 152 metric 1"
         );
         assert_eq!(
             plan.delete.join(" "),
-            "ip -4 route del 10.20.0.0/16 via 192.168.42.1 dev wlan1 proto static metric 1"
+            "ip -4 route del 10.20.0.0/16 via 192.168.42.1 dev wlan1 proto 152 metric 1"
         );
     }
 
@@ -253,7 +348,7 @@ mod tests {
         let plan = linux_plan(&net("2001:db8::/32"), "eth1", Some("192.168.1.1"));
         assert_eq!(
             plan.add.join(" "),
-            "ip -6 route add 2001:db8::/32 dev eth1 proto static metric 1"
+            "ip -6 route add 2001:db8::/32 dev eth1 proto 152 metric 1"
         );
     }
 
