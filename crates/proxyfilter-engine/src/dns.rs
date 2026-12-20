@@ -39,7 +39,10 @@ pub fn restore(service: Option<&DnsService>, ip: IpAddr) -> FakeLookup {
 pub(crate) async fn resolve_direct(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     if let Some(service) = current() {
         if let Ok(ips) = service.resolve_real(host).await {
-            return Ok(ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect());
+            return Ok(ips
+                .into_iter()
+                .map(|ip| SocketAddr::new(ip, port))
+                .collect());
         }
         return Err(std::io::Error::other("built-in DNS could not resolve host"));
     }
@@ -63,7 +66,8 @@ impl DnsRuntime {
         guard: OutboundGuard,
         listen: Option<SocketAddr>,
     ) -> Result<Self> {
-        let mut runtime = Self::start_unpublished(cfg, ipv6, guard, listen, Duration::from_secs(4))?;
+        let mut runtime =
+            Self::start_unpublished(cfg, ipv6, guard, listen, Duration::from_secs(4))?;
         CURRENT.store(Some(Arc::clone(&runtime.service)));
         runtime.published = true;
         Ok(runtime)

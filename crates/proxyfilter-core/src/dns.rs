@@ -181,8 +181,8 @@ impl DnsServerConfig {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        self.pool_v4()?;
-        self.pool_v6()?;
+        let pool_v4 = self.pool_v4()?;
+        let pool_v6 = self.pool_v6()?;
         anyhow::ensure!(
             DNS_MAPPINGS_RANGE.contains(&self.max_mappings),
             "FakeIP 映射上限超出范围"
@@ -204,7 +204,11 @@ impl DnsServerConfig {
                 !(self.listen_port != 0 && ip.is_loopback() && addr.port() == self.listen_port),
                 "上游 DNS 不能指向内置解析器自身"
             );
-            anyhow::ensure!(!is_fake_ip(ip), "上游 DNS 不能位于 FakeIP 地址池");
+            let in_pool = match ip {
+                IpAddr::V4(v4) => pool_v4.contains(&v4),
+                IpAddr::V6(v6) => pool_v6.contains(&v6),
+            };
+            anyhow::ensure!(!in_pool, "上游 DNS 不能位于 FakeIP 地址池");
         }
         // Direct flows and Normal mode both need a resolver to ask.
         anyhow::ensure!(
@@ -480,7 +484,12 @@ mod tests {
             };
             assert!(cfg.validate().is_ok(), "{good}");
         }
-        for bad in ["2001:db8::/64", "fdfe:dcba:9876::/120", "fdfe:dcba:9876::1/64", "fd00::/32"] {
+        for bad in [
+            "2001:db8::/64",
+            "fdfe:dcba:9876::/120",
+            "fdfe:dcba:9876::1/64",
+            "fd00::/32",
+        ] {
             let cfg = DnsServerConfig {
                 fake_ip_pool_v6: bad.into(),
                 ..server()
@@ -496,9 +505,12 @@ mod tests {
             listen_port,
             ..server()
         };
-        assert!(with(&["1.1.1.1", "8.8.8.8:5353", "[2606:4700::1111]:53", "::1"], 0)
-            .validate()
-            .is_ok());
+        assert!(with(
+            &["1.1.1.1", "8.8.8.8:5353", "[2606:4700::1111]:53", "::1"],
+            0
+        )
+        .validate()
+        .is_ok());
         for bad in [
             &["not-an-ip"][..],
             &["0.0.0.0"],
@@ -517,18 +529,38 @@ mod tests {
         };
         assert!(off.validate().is_ok());
         // The resolver may not forward to its own loopback listener.
+        assert!(with(&["198.18.0.9"], 0).validate().is_err());
+        assert!(with(&["fdfe:dcba:9876::5"], 0).validate().is_err());
+        let custom_pool = DnsServerConfig {
+            fake_ip_pool_v4: "10.200.0.0/16".into(),
+            upstreams: vec!["10.200.0.5".into()],
+            ..server()
+        };
+        assert!(custom_pool.validate().is_err());
         assert!(with(&["127.0.0.1:5300"], 5300).validate().is_err());
         assert!(with(&["127.0.0.1:5301"], 5300).validate().is_ok());
         let many: Vec<&str> = vec!["1.1.1.1"; 9];
         assert!(with(&many, 0).validate().is_err());
         for bad in [
-            DnsServerConfig { max_mappings: 1, ..server() },
-            DnsServerConfig { max_mappings: 5_000_000, ..server() },
-            DnsServerConfig { mapping_ttl_secs: 1, ..server() },
+            DnsServerConfig {
+                max_mappings: 1,
+                ..server()
+            },
+            DnsServerConfig {
+                max_mappings: 5_000_000,
+                ..server()
+            },
+            DnsServerConfig {
+                mapping_ttl_secs: 1,
+                ..server()
+            },
         ] {
             assert!(bad.validate().is_err());
         }
-        assert_eq!(parse_resolver_addr(" 9.9.9.9 "), Some("9.9.9.9:53".parse().unwrap()));
+        assert_eq!(
+            parse_resolver_addr(" 9.9.9.9 "),
+            Some("9.9.9.9:53".parse().unwrap())
+        );
         assert_eq!(
             parse_resolver_addr("[2001:db8::1]"),
             Some("[2001:db8::1]:53".parse().unwrap())

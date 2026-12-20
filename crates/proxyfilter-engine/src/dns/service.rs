@@ -84,7 +84,7 @@ impl DnsService {
             .filter(|r| !pool.contains(r.ip()))
             .collect();
         ensure!(
-            cfg.mode == DnsServerMode::FakeIp && resolvers.is_empty() || !resolvers.is_empty(),
+            !resolvers.is_empty() || !cfg.enabled,
             "内置 DNS 没有可用的上游"
         );
         Ok(Self {
@@ -105,6 +105,11 @@ impl DnsService {
     /// Whether ip lies inside a FakeIP pool (mapped or not).
     pub fn owns(&self, ip: IpAddr) -> bool {
         self.mode == DnsServerMode::FakeIp && self.pool.contains(ip)
+    }
+
+    /// Whether `ip` is the pool's reserved TUN adapter address (`.1` / `::1`).
+    pub fn is_gateway(&self, ip: IpAddr) -> bool {
+        self.mode == DnsServerMode::FakeIp && self.pool.is_gateway(ip)
     }
 
     pub fn mode(&self) -> DnsServerMode {
@@ -181,7 +186,8 @@ impl DnsService {
             }
             wire::TYPE_PTR
                 if fake_mode
-                    && wire::ptr_ipv4(&query.name).is_some_and(|ip| self.pool.contains(ip.into())) =>
+                    && wire::ptr_ipv4(&query.name)
+                        .is_some_and(|ip| self.pool.contains(ip.into())) =>
             {
                 Some(self.answer(&query, wire::RCODE_NXDOMAIN, &[]))
             }
@@ -196,7 +202,9 @@ impl DnsService {
                 return resp;
             }
         }
-        self.counters.upstream_errors.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .upstream_errors
+            .fetch_add(1, Ordering::Relaxed);
         self.answer(query, wire::RCODE_SERVFAIL, &[])
     }
 
@@ -291,7 +299,9 @@ impl DnsService {
         stream.write_all(&framed).await?;
         let mut len_buf = [0u8; 2];
         stream.read_exact(&mut len_buf).await?;
-        let mut resp = vec![0u8; usize::from(u16::from_be_bytes(len_buf))];
+        let resp_len = usize::from(u16::from_be_bytes(len_buf));
+        ensure!(resp_len > 0, "上游 TCP 响应为空");
+        let mut resp = vec![0u8; resp_len];
         stream.read_exact(&mut resp).await?;
         if wire::response_id(&resp) != Some(id) || !wire::is_response(&resp) {
             bail!("上游 TCP 响应不匹配");
@@ -350,7 +360,10 @@ mod tests {
         assert!(ip.is_ipv4());
         assert_eq!(ask(&svc, "example.com", wire::TYPE_A).await.addrs, vec![ip]);
         assert_eq!(svc.classify(ip), FakeLookup::Domain("example.com".into()));
-        assert_eq!(svc.classify("8.8.8.8".parse().unwrap()), FakeLookup::NotFake);
+        assert_eq!(
+            svc.classify("8.8.8.8".parse().unwrap()),
+            FakeLookup::NotFake
+        );
         assert_eq!(svc.stats().fake_answers, 2);
     }
 

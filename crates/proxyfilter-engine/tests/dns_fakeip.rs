@@ -133,8 +133,8 @@ async fn fake_ip_listener_answers_udp_and_tcp_with_a_stable_mapping() {
 
         // HTTPS/SVCB: NODATA. AAAA with no v6 pool: NODATA.
         for ty in [wire::TYPE_HTTPS, wire::TYPE_AAAA] {
-            let answer = wire::parse_response_addrs(&udp_ask(server, "example.org", ty).await)
-                .unwrap();
+            let answer =
+                wire::parse_response_addrs(&udp_ask(server, "example.org", ty).await).unwrap();
             assert!(answer.addrs.is_empty() && answer.rcode == wire::RCODE_OK);
         }
         // A garbage datagram does not break the listener.
@@ -161,12 +161,14 @@ async fn normal_mode_forwards_to_the_upstream_and_fails_soft_when_it_is_gone() {
         let mock = mock_resolver(Ipv4Addr::new(10, 1, 2, 3)).await;
         let dns = runtime(DnsServerMode::Normal, mock.addr, false);
         let server = dns.listen_addr().unwrap();
-        let answer = wire::parse_response_addrs(&udp_ask(server, "forward.example", wire::TYPE_A).await)
-            .unwrap();
+        let answer =
+            wire::parse_response_addrs(&udp_ask(server, "forward.example", wire::TYPE_A).await)
+                .unwrap();
         assert_eq!(answer.addrs, vec![IpAddr::from(Ipv4Addr::new(10, 1, 2, 3))]);
         assert_eq!(mock.seen.load(Ordering::SeqCst), 1);
-        let over_tcp = wire::parse_response_addrs(&tcp_ask(server, "forward.example", wire::TYPE_A).await)
-            .unwrap();
+        let over_tcp =
+            wire::parse_response_addrs(&tcp_ask(server, "forward.example", wire::TYPE_A).await)
+                .unwrap();
         assert_eq!(over_tcp.addrs, answer.addrs);
         assert_eq!(
             dns.service().classify("198.18.0.9".parse().unwrap()),
@@ -199,6 +201,103 @@ fn listener_refuses_non_loopback_addresses() {
         Duration::from_secs(1),
     );
     assert!(err.is_err());
+}
+
+async fn bind_udp_tcp_pair() -> (UdpSocket, TcpListener, SocketAddr) {
+    let mut held = Vec::new();
+    for _ in 0..128 {
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        match UdpSocket::bind(addr).await {
+            Ok(udp) => return (udp, tcp, addr),
+            Err(_) => held.push(tcp),
+        }
+    }
+    panic!("could not bind matching loopback TCP/UDP pair");
+}
+
+#[tokio::test]
+async fn truncated_udp_upstream_retries_over_tcp() {
+    timeout(LIMIT, async {
+        let (udp, tcp, addr) = bind_udp_tcp_pair().await;
+        let answer = Ipv4Addr::new(192, 0, 2, 42);
+        let udp_hits = Arc::new(AtomicUsize::new(0));
+        let tcp_hits = Arc::new(AtomicUsize::new(0));
+        let u_counter = Arc::clone(&udp_hits);
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            if let Ok((n, peer)) = udp.recv_from(&mut buf).await {
+                if let Ok(query) = wire::parse_query(&buf[..n]) {
+                    u_counter.fetch_add(1, Ordering::SeqCst);
+                    let mut reply = wire::build_response(&query, wire::RCODE_OK, &[], 60);
+                    // Set TC (truncation) bit to force TCP retry.
+                    reply[2] |= 0x02;
+                    let _ = udp.send_to(&reply, peer).await;
+                }
+            }
+        });
+        let t_counter = Arc::clone(&tcp_hits);
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = tcp.accept().await {
+                let mut len = [0u8; 2];
+                if stream.read_exact(&mut len).await.is_ok() {
+                    let mut msg = vec![0u8; usize::from(u16::from_be_bytes(len))];
+                    if stream.read_exact(&mut msg).await.is_ok() {
+                        if let Ok(query) = wire::parse_query(&msg) {
+                            t_counter.fetch_add(1, Ordering::SeqCst);
+                            let reply =
+                                wire::build_response(&query, wire::RCODE_OK, &[answer.into()], 60);
+                            let mut framed = (reply.len() as u16).to_be_bytes().to_vec();
+                            framed.extend_from_slice(&reply);
+                            let _ = stream.write_all(&framed).await;
+                        }
+                    }
+                }
+            }
+        });
+        let dns = runtime(DnsServerMode::Normal, addr, false);
+        let resp = wire::parse_response_addrs(
+            &udp_ask(dns.listen_addr().unwrap(), "tc.example", wire::TYPE_A).await,
+        )
+        .unwrap();
+        assert_eq!(resp.addrs, vec![IpAddr::from(answer)]);
+        assert_eq!(udp_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(tcp_hits.load(Ordering::SeqCst), 1);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ipv6_ula_pool_allocates_aaaa_and_exposes_reserved_gateways() {
+    timeout(LIMIT, async {
+        let cfg = config(DnsServerMode::FakeIp, "127.0.0.1:9".parse().unwrap());
+        let dns = DnsRuntime::start_unpublished(
+            &cfg,
+            true,
+            OutboundGuard::None,
+            Some("127.0.0.1:0".parse().unwrap()),
+            Duration::from_millis(200),
+        )
+        .unwrap();
+        let svc = dns.service();
+        assert!(svc.is_gateway("198.18.0.1".parse().unwrap()));
+        assert!(svc.is_gateway("fdfe:dcba:9876::1".parse().unwrap()));
+        let server = dns.listen_addr().unwrap();
+        let ans =
+            wire::parse_response_addrs(&udp_ask(server, "v6only.example", wire::TYPE_AAAA).await)
+                .unwrap();
+        assert_eq!(ans.addrs.len(), 1);
+        let fake6 = ans.addrs[0];
+        assert!(fake6.is_ipv6());
+        assert!(!svc.is_gateway(fake6));
+        assert_eq!(
+            svc.classify(fake6),
+            FakeLookup::Domain("v6only.example".into())
+        );
+    })
+    .await
+    .unwrap();
 }
 
 fn context(addr: SocketAddr, rules: Vec<RoutingRule>) -> Arc<EngineContext> {
@@ -289,7 +388,9 @@ async fn mixed_restores_domain_for_rules_resolves_directly_and_fails_closed() {
         let mut head = [0u8; 12];
         denied.read_exact(&mut head).await.unwrap();
         assert_eq!(&head, b"HTTP/1.1 403");
-        assert!(timeout(Duration::from_millis(300), site.accept()).await.is_err());
+        assert!(timeout(Duration::from_millis(300), site.accept())
+            .await
+            .is_err());
 
         // A pool address nobody was ever given is refused and counted.
         let stray = "198.18.250.250";
@@ -297,7 +398,9 @@ async fn mixed_restores_domain_for_rules_resolves_directly_and_fails_closed() {
         let mut sink = Vec::new();
         let _ = timeout(Duration::from_secs(3), refused.read_to_end(&mut sink)).await;
         assert!(!sink.starts_with(b"HTTP/1.1 200"));
-        assert!(timeout(Duration::from_millis(300), site.accept()).await.is_err());
+        assert!(timeout(Duration::from_millis(300), site.accept())
+            .await
+            .is_err());
         assert_eq!(svc.stats().fail_closed, 1);
 
         stop.send(true).unwrap();

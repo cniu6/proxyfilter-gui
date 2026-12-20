@@ -64,7 +64,8 @@ pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) 
         let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
             continue;
         };
-        let (data, socket, service) = (buf[..n].to_vec(), Arc::clone(&socket), Arc::clone(&service));
+        let (data, socket, service) =
+            (buf[..n].to_vec(), Arc::clone(&socket), Arc::clone(&service));
         tokio::spawn(async move {
             if let Some(reply) = service.handle(&data).await {
                 let _ = socket.send_to(&reply, peer).await;
@@ -165,20 +166,28 @@ pub(super) fn bind_pair(
 ) -> anyhow::Result<(std::net::UdpSocket, std::net::TcpListener)> {
     use anyhow::Context;
     let mut last = None;
-    for _ in 0..16 {
-        let udp = std::net::UdpSocket::bind(requested)
-            .with_context(|| format!("内置 DNS 无法绑定 UDP {requested}"))?;
-        let bound = udp.local_addr()?;
-        match std::net::TcpListener::bind(bound) {
-            Ok(tcp) => {
+    let mut held = Vec::new();
+    // Port 0 on Windows can pick ports inside Hyper-V/WinNAT exclusion blocks,
+    // which return PermissionDenied (10013) rather than AddrInUse. Bind TCP
+    // first (respecting TCP exclusions) and hold rejected listeners while
+    // retrying so we advance past any 100-port UDP exclusion range.
+    let attempts = if requested.port() == 0 { 128 } else { 1 };
+    for _ in 0..attempts {
+        let tcp = std::net::TcpListener::bind(requested)
+            .with_context(|| format!("内置 DNS 无法绑定 TCP {requested}"))?;
+        let bound = tcp.local_addr()?;
+        match std::net::UdpSocket::bind(bound) {
+            Ok(udp) => {
                 udp.set_nonblocking(true)?;
                 tcp.set_nonblocking(true)?;
                 return Ok((udp, tcp));
             }
-            // Port 0 can land on a UDP port whose TCP twin is taken; retry.
-            Err(err) if requested.port() == 0 => last = Some(err),
+            Err(err) if requested.port() == 0 => {
+                last = Some(err);
+                held.push(tcp);
+            }
             Err(err) => {
-                return Err(err).with_context(|| format!("内置 DNS 无法绑定 TCP {requested}"))
+                return Err(err).with_context(|| format!("内置 DNS 无法绑定 UDP {requested}"))
             }
         }
     }

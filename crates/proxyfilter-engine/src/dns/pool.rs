@@ -105,6 +105,16 @@ impl FakePool {
         }
     }
 
+    /// Whether `ip` is the pool's first host address (reserved for the TUN adapter).
+    pub fn is_gateway(&self, ip: IpAddr) -> bool {
+        match ip.to_canonical() {
+            IpAddr::V4(v4) => u32::from(v4) == u32::from(self.v4.network()).wrapping_add(1),
+            IpAddr::V6(v6) => self
+                .v6
+                .is_some_and(|net| u128::from(v6) == u128::from(net.network()) + 1),
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.inner.lock().by_domain.len()
     }
@@ -130,9 +140,7 @@ impl FakePool {
                     return None;
                 }
             }
-            inner
-                .by_domain
-                .insert(domain.to_owned(), Entry::default());
+            inner.by_domain.insert(domain.to_owned(), Entry::default());
         }
         let existing = inner.by_domain.get(domain).and_then(|e| {
             if want_v6 {
@@ -248,7 +256,8 @@ impl FakePool {
             return Some(ip);
         }
         (inner.next_v4 <= self.v4_hosts + 1).then(|| {
-            let ip = Ipv4Addr::from(u32::from(self.v4.network()).wrapping_add(inner.next_v4 as u32));
+            let ip =
+                Ipv4Addr::from(u32::from(self.v4.network()).wrapping_add(inner.next_v4 as u32));
             inner.next_v4 += 1;
             ip
         })
@@ -292,6 +301,9 @@ mod tests {
         assert_eq!(p.lookup(b).as_deref(), Some("b.example"));
         assert!(p.contains(a) && !p.contains("198.20.0.1".parse().unwrap()));
         assert!(p.contains("::ffff:198.18.0.77".parse().unwrap()));
+        assert!(p.is_gateway("198.18.0.1".parse().unwrap()));
+        assert!(p.is_gateway("fdfe:dcba:9876::1".parse().unwrap()));
+        assert!(!p.is_gateway(a));
     }
 
     #[test]

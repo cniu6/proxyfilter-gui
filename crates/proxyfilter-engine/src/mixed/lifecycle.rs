@@ -101,13 +101,21 @@ fn start_dns(ctx: &EngineContext) -> Result<Option<crate::dns::DnsRuntime>> {
     }
     let listen = (cfg.server.listen_port != 0)
         .then(|| SocketAddr::from((Ipv4Addr::LOCALHOST, cfg.server.listen_port)));
-    let runtime =
-        crate::dns::DnsRuntime::start(&cfg.server, false, crate::tun::device::OutboundGuard::None, listen)?;
+    let runtime = crate::dns::DnsRuntime::start(
+        &cfg.server,
+        false,
+        crate::tun::device::OutboundGuard::None,
+        listen,
+    )?;
     ctx.telemetry.mem_logs().push(
         MemLogLevel::Info,
         MemLogCategory::Engine,
         "dns",
-        format!("Built-in DNS started ({:?}, listener {:?})", cfg.server.mode, runtime.listen_addr()),
+        format!(
+            "Built-in DNS started ({:?}, listener {:?})",
+            cfg.server.mode,
+            runtime.listen_addr()
+        ),
     );
     Ok(Some(runtime))
 }

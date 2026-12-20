@@ -38,7 +38,10 @@ impl Session {
                         MemLogLevel::Warn,
                         MemLogCategory::Bypass,
                         "fakeip",
-                        format!("Refused unmapped FakeIP destination {}:{}", target.host, target.port),
+                        format!(
+                            "Refused unmapped FakeIP destination {}:{}",
+                            target.host, target.port
+                        ),
                     );
                     return Err(super::Blocked("unmapped FakeIP destination").into());
                 }

@@ -150,21 +150,23 @@ fn stats(cx: &App) -> Div {
         None => v_flex().child(hint(tr::stats_idle(), cx)),
         Some(service) => {
             let s = service.stats();
-            v_flex().gap_1().children([
-                tr::stat_queries(s.queries),
-                tr::stat_fake(s.fake_answers),
-                tr::stat_forwarded(s.forwarded),
-                tr::stat_mappings(s.pool.mappings, s.pool.capacity),
-                tr::stat_closed(s.fail_closed),
-                tr::stat_errors(s.upstream_errors),
-            ]
-            .into_iter()
-            .map(|line| {
-                div()
-                    .text_size(tokens::BODY)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(line)
-            }))
+            v_flex().gap_1().children(
+                [
+                    tr::stat_queries(s.queries),
+                    tr::stat_fake(s.fake_answers),
+                    tr::stat_forwarded(s.forwarded),
+                    tr::stat_mappings(s.pool.mappings, s.pool.capacity),
+                    tr::stat_closed(s.fail_closed),
+                    tr::stat_errors(s.upstream_errors),
+                ]
+                .into_iter()
+                .map(|line| {
+                    div()
+                        .text_size(tokens::BODY)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(line)
+                }),
+            )
         }
     };
     v_flex()

@@ -243,14 +243,11 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     continue;
                 }
                 // A domain is resolved by the proxy, so no local IPv6 address leaks.
-                if let Err(err) = req
-                    .domain
-                    .is_none()
-                    .then(|| ensure_ipv6_guard(&req.ctx, dst, hop))
-                    .unwrap_or(Ok(()))
-                {
-                    last_err = Some(err);
-                    continue;
+                if req.domain.is_none() {
+                    if let Err(err) = ensure_ipv6_guard(&req.ctx, dst, hop) {
+                        last_err = Some(err);
+                        continue;
+                    }
                 }
                 match dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await {
                     Ok(stream) => {
@@ -296,7 +293,7 @@ async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
             .await?
             .into_iter()
             .map(canonical)
-        .collect();
+            .collect();
     ensure!(!hops.is_empty(), "无法解析代理节点地址");
     // Prefer IPv6 addresses before IPv4 when dual-stack proxies return both.
     hops.sort_by_key(|a| a.is_ipv4());
@@ -462,7 +459,9 @@ pub(crate) async fn run_udp(
         .as_deref()
         .filter(|_| crate::dns::current().is_some_and(|s| s.owns(dst.ip())));
     let mut upstream_dst = dst;
-    if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) = (fake_domain, &req.action) {
+    if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) =
+        (fake_domain, &req.action)
+    {
         let real = crate::dns::resolve_direct(domain, dst.port())
             .await
             .ok()

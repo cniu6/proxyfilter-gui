@@ -616,20 +616,33 @@ impl TunStack {
             let dns = ctx.dns_cfg.load_full();
             let snapshot = ctx.rules.snapshot();
             let dns_svc = crate::dns::current();
+            // A DNS query aimed at the pool's reserved adapter IP (.1 / ::1) is
+            // answered locally instead of failing closed as an unmapped FakeIP.
+            let is_dns_gateway =
+                dst.port() == 53 && dns_svc.as_ref().is_some_and(|s| s.is_gateway(dst.ip()));
             // A FakeIP destination is restored to its domain before the rules run;
             // an address from the pool without a mapping must never be dialed.
-            let domain = match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
-                crate::dns::FakeLookup::Domain(domain) => Some(domain),
-                crate::dns::FakeLookup::Unmapped => {
-                    ctx.telemetry.mem_logs().push(
-                        MemLogLevel::Warn,
-                        MemLogCategory::Bypass,
-                        "fakeip",
-                        format!("TUN TCP refused unmapped FakeIP -> {dst}"),
-                    );
-                    return false;
+            let domain = if is_dns_gateway {
+                None
+            } else {
+                match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
+                    crate::dns::FakeLookup::Domain(domain) => Some(domain),
+                    crate::dns::FakeLookup::Unmapped => {
+                        ctx.telemetry.mem_logs().push(
+                            MemLogLevel::Warn,
+                            MemLogCategory::Bypass,
+                            "fakeip",
+                            format!("TUN TCP refused unmapped FakeIP -> {dst}"),
+                        );
+                        return false;
+                    }
+                    crate::dns::FakeLookup::NotFake => None,
                 }
-                crate::dns::FakeLookup::NotFake => None,
+            };
+            let eval_dst = if domain.is_some() {
+                unspecified_peer(dst)
+            } else {
+                dst
             };
             let outcome = evaluate_flow_target(
                 &dns,
@@ -637,7 +650,7 @@ impl TunStack {
                 &ctx.loop_guard,
                 (proc_pid, &proc_name, &proc_path),
                 domain.as_deref(),
-                dst,
+                eval_dst,
                 TransportProtocol::Tcp,
             );
             let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
@@ -674,12 +687,14 @@ impl TunStack {
                 protection.handle_direct_connections,
             );
 
-            let missing_proxy =
-                hijack.is_none() && matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
+            let missing_proxy = hijack.is_none()
+                && matches!(outcome.action, RuleAction::Proxy(_))
+                && node.is_none();
             if matches!(
                 outcome.action,
                 RuleAction::Block | RuleAction::AdaptiveGroup { .. }
             ) || missing_proxy
+                || (is_dns_gateway && hijack.is_none())
             {
                 flow.block();
                 ctx.telemetry.mem_logs().push(
@@ -953,19 +968,30 @@ impl TunStack {
         let (proc_pid, proc_name, proc_path) = owner_fields(owner);
         let snapshot = ctx.rules.snapshot();
         let dns_svc = crate::dns::current();
-        let domain = match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
-            crate::dns::FakeLookup::Domain(domain) => Some(domain),
-            crate::dns::FakeLookup::Unmapped => {
-                ctx.telemetry.mem_logs().push(
-                    MemLogLevel::Warn,
-                    MemLogCategory::Bypass,
-                    "fakeip",
-                    format!("TUN UDP refused unmapped FakeIP -> {dst}"),
-                );
-                self.udp_refused.insert(key, Instant::now());
-                return;
+        let is_dns_gateway =
+            dst.port() == 53 && dns_svc.as_ref().is_some_and(|s| s.is_gateway(dst.ip()));
+        let domain = if is_dns_gateway {
+            None
+        } else {
+            match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
+                crate::dns::FakeLookup::Domain(domain) => Some(domain),
+                crate::dns::FakeLookup::Unmapped => {
+                    ctx.telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        "fakeip",
+                        format!("TUN UDP refused unmapped FakeIP -> {dst}"),
+                    );
+                    self.udp_refused.insert(key, Instant::now());
+                    return;
+                }
+                crate::dns::FakeLookup::NotFake => None,
             }
-            crate::dns::FakeLookup::NotFake => None,
+        };
+        let eval_dst = if domain.is_some() {
+            unspecified_peer(dst)
+        } else {
+            dst
         };
         let outcome = evaluate_flow_target(
             &dns,
@@ -973,7 +999,7 @@ impl TunStack {
             &ctx.loop_guard,
             (proc_pid, &proc_name, &proc_path),
             domain.as_deref(),
-            dst,
+            eval_dst,
             TransportProtocol::Udp,
         );
         let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
@@ -1017,7 +1043,8 @@ impl TunStack {
         if matches!(
             outcome.action,
             RuleAction::Block | RuleAction::AdaptiveGroup { .. }
-        ) {
+        ) || (is_dns_gateway && hijack.is_none())
+        {
             flow.block();
             self.udp_refused.insert(key, Instant::now());
             return;
@@ -1129,6 +1156,17 @@ fn dns_hijack_applies(outcome: &MatchOutcome, port: u16) -> bool {
             outcome.action,
             RuleAction::Block | RuleAction::AdaptiveGroup { .. }
         )
+}
+
+/// Mask out a FakeIP address while keeping the family and port so CIDR rules
+/// on the pool range do not shadow rules matching the restored domain.
+fn unspecified_peer(dst: SocketAddr) -> SocketAddr {
+    let ip = if dst.is_ipv6() {
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    SocketAddr::new(ip, dst.port())
 }
 
 pub(crate) fn udp_policy_rejects(
