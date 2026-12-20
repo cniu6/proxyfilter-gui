@@ -70,6 +70,7 @@ const TUN_HANDLES_PER_FLOW: u64 = 1;
 
 /// Flows a soft open-file limit can carry after the reserve, given how many
 /// descriptors each flow holds. Never below 32 so a tiny limit stays usable.
+#[cfg_attr(windows, allow(dead_code))]
 fn flows_for_soft_limit(soft: u64, reserved: u64, handles_per_flow: u64) -> usize {
     (soft.saturating_sub(reserved) / handles_per_flow.max(1)).max(32) as usize
 }
