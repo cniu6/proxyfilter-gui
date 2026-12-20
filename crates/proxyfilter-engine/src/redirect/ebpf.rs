@@ -109,7 +109,7 @@ fn ipv6_slots(
     tcp_port: u16,
     udp_port: u16,
 ) -> Option<(std::net::TcpListener, UdpSocket, SlotRoute)> {
-    if !std::path::Path::new("/proc/sys/net/ipv6").exists() {
+    if !host_has_ipv6() {
         return None;
     }
     let tcp = linux_sock::device_tcp_listener_v6(tcp_port, "lo").ok()?;
@@ -134,6 +134,14 @@ fn is_ipv6_unavailable(err: &io::Error) -> bool {
     )
 }
 
+fn host_has_ipv6() -> bool {
+    std::path::Path::new("/proc/sys/net/ipv6").exists()
+}
+
+fn is_v6_hook(attach: u32) -> bool {
+    matches!(attach, CONNECT6 | SENDMSG6 | RECVMSG6 | GETPEERNAME6)
+}
+
 fn load_programs(params: &progs::Params) -> Result<Vec<(OwnedFd, u32, bool)>> {
     let required = [
         (progs::rewrite(params, false, false), CONNECT4),
@@ -147,9 +155,16 @@ fn load_programs(params: &progs::Params) -> Result<Vec<(OwnedFd, u32, bool)>> {
         (progs::restore(params, false), GETPEERNAME4),
         (progs::restore(params, true), GETPEERNAME6),
     ];
+    // A kernel booted with `ipv6.disable=1` refuses the IPv6 hook types
+    // (EINVAL). There is no IPv6 traffic to catch, so the IPv4 hooks suffice.
+    let ipv6 = host_has_ipv6();
     let mut loaded = Vec::new();
     for (insns, attach) in &required {
-        loaded.push((sys::load(insns, *attach)?, *attach, true));
+        match sys::load(insns, *attach) {
+            Ok(fd) => loaded.push((fd, *attach, true)),
+            Err(_) if !ipv6 && is_v6_hook(*attach) => {}
+            Err(err) => return Err(err.context(format!("无法加载 eBPF 程序（挂载点 {attach}）"))),
+        }
     }
     for (insns, attach) in &optional {
         if let Ok(fd) = sys::load(insns, *attach) {
