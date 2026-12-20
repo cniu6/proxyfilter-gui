@@ -14,6 +14,7 @@ pub(crate) mod ports;
 mod preferences;
 mod probes;
 mod profiles;
+mod remote;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "desktop")]
@@ -107,6 +108,8 @@ pub struct UnifiedCore {
     recovery: Vec<Problem>,
     settings: LocalSettings,
     sampler: tokio::task::JoinHandle<()>,
+    /// Signalled by a remote shutdown request; `wait_for_exit` observes it.
+    exit: tokio::sync::Notify,
     runtime: Option<Runtime>,
 }
 
@@ -269,6 +272,7 @@ impl UnifiedCore {
             recovery,
             settings,
             sampler,
+            exit: tokio::sync::Notify::new(),
             runtime: Some(runtime),
         });
         core.lifecycle.boot_ports();

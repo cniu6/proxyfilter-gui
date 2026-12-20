@@ -2,6 +2,26 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 服务与无头实例控制通道 IPC（2026-12-20）
+
+分支 `feat/service-ipc`（基于检查点 `d04c0e3` 完成编译、lint 修复与验证）。测试全部使用临时目录、独立命名管道与回环端口，未安装或操作真实 Windows 服务及宿主配置。
+
+| 检查 / 测试 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`git diff --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -j 4 -- -D warnings` | 通过（修复了 `limits.rs` 中仅 Unix/测试调用的 `flows_for_soft_limit` 与 `ipc::tests::TestEndpoint::dir` 的 Windows `dead_code`，补齐 `ui/remote.rs` 缺失的 `ControlExt` / `Disableable` 导入，移除未使用的 `bind_failed` / `connecting` 目录键） |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -j 4 -- -D warnings` | 通过（为 `ipc::Failure::Remote::code` 与 `Failure::code` 补齐 `#[cfg_attr(not(feature = "desktop"), allow(dead_code))]`） |
+| `cargo test --locked --workspace --no-default-features -j 4` | 473 通过，0 失败（`proxyfilter` bin 102、`distribution` 9、`proxyfilter-core` 120、`proxyfilter-engine` lib 206、集成测试 `mixed_tcp` 19 / `proxy_chain` 4 / `udp_associate` 9 / `udp_limits` 4 / `redirect_netns` 0 / `route_exits` 0；含协议编解码边界、命名管道 SDDL 与实测 DACL、首实例防抢注、并发客户端、并发上限 `PF5212`、静默/截断连接、panic 隔离、核心命令/重载/方案/日志/连接/命中/关闭、退出码与四语目录校验及 `help_names_the_bundled_agent_guide_in_every_locale`） |
+| `cargo test --locked -p proxyfilter --bins -j 4` | 473 通过，0 失败（含 `help_names_the_bundled_agent_guide_in_every_locale`、`all_window_and_command_line_copy_uses_catalogs`、`i18n::ipc::catalog_pairs_are_complete` 与 `ipc::tests`） |
+| Linux 交叉 Clippy（`x86_64-unknown-linux-musl`，`proxyfilter-core` + `proxyfilter-engine` `--all-targets --no-default-features -D warnings`） | 通过（0 警告） |
+| macOS 交叉 Clippy（`aarch64-apple-darwin`，同参数） | IPC 模块无错误无警告；仅在既有 `crates/proxyfilter-engine/src/transparent/serve.rs:14` 的 `tcp_accept_loop` 触发 `dead_code`（未在本分支改动） |
+
+**未覆盖与诚实限制**：
+
+- 本机 WSL `kali-linux` 当前未安装 `cargo` / `rustc` / `rustup`，因此 Unix 域套接字的运行时测试（`0600` 权限、父目录校验、陈旧 socket 清理、活实例保护、`SO_PEERCRED` / `getpeereid` 对端 UID 校验）本轮仅完成 Linux / macOS 交叉 Clippy，未做 Unix 运行时实测。
+- 真实 Windows Session 0 系统服务与交互式桌面会话之间的跨会话联调尚未实测；保护型 DACL 故意仅授权 `SYSTEM`、`Administrators` 与当前进程所有者，非管理员交互会话连接 `LocalSystem` 服务管道将被拒绝（`PF5205`）。
+- 桌面端远程控制窗口仅通过编译与静态/单元测试，未做真实双进程窗口截图交互验收。
+
 ## Linux 数据面实测
 
 2026-12-19，基于 `main` 的 `5804241` 加三端一致性修改。Ubuntu 24.04.5，内核 6.18.44，4 核，rustc 1.97.0。全部在临时网络命名空间里运行，宿主路由、防火墙和 DNS 不变。

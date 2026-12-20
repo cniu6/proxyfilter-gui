@@ -14,6 +14,7 @@ mod node_draft;
 mod palette;
 pub(crate) mod prefs;
 mod profiles_cache;
+pub(crate) mod remote;
 mod rule_draft;
 mod shell;
 #[cfg(target_os = "linux")]

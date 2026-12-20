@@ -19,5 +19,5 @@
   "startup_copied": "診断サマリーをコピーしました",
   "startup_close": "閉じる",
   "window_error": "アプリケーションウィンドウを開けません。表示環境を確認して再試行してください。",
-  "help_text": "ProxyFilterGUI v{version}\nproxyfilter [--data-dir ディレクトリ] [--minimized] [--headless [--run-for 秒数]] [--service]\n--data-dir ディレクトリ  プロファイル、使用量、設定、ログに独立したフォルダーを使用する\n--minimized              ウィンドウを最小化して起動する（サインイン時の自動起動用）\n--headless               ウィンドウなしで実行する（コンソールで Ctrl+C を押して停止）\n--run-for 秒数           ウィンドウなしで 1〜86400 秒実行し、終了する\n--service                Windows サービスコントロールマネージャー配下で実行する\n-V, --version      リスナーを起動せずにバージョンを表示する\n-h, --help               リスナーを起動せずにこのヘルプを表示する\nこのビルドに同梱された自動化ガイド：{guide}"
+  "help_text": "ProxyFilterGUI v{version}\nproxyfilter [--data-dir ディレクトリ] [--minimized] [--headless [--run-for 秒数]] [--service] [--ipc-status]\n--data-dir ディレクトリ  プロファイル、使用量、設定、ログに独立したフォルダーを使用する\n--minimized              ウィンドウを最小化して起動する（サインイン時の自動起動用）\n--headless               ウィンドウなしで実行する（コンソールで Ctrl+C を押して停止）\n--run-for 秒数           ウィンドウなしで 1〜86400 秒実行し、終了する\n--service                Windows サービスコントロールマネージャー配下で実行する\n--ipc-status             実行中のバックグラウンドインスタンスに問い合わせ、JSON を 1 行出力して終了する\n-V, --version      リスナーを起動せずにバージョンを表示する\n-h, --help               リスナーを起動せずにこのヘルプを表示する\nこのビルドに同梱された自動化ガイド：{guide}"
 }

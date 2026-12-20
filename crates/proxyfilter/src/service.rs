@@ -381,12 +381,26 @@ mod imp {
         };
         set_state(handle, SERVICE_RUNNING, 0);
 
+        // A remote shutdown ends the service the same way a stop control does.
+        let server = crate::ipc::serve(
+            &core,
+            proxyfilter_core::ipc::RunMode::Service,
+            std::sync::Arc::new(|| {
+                if let Some(ctx) = DISPATCH.get() {
+                    ctx.stop_flag.store(true, Ordering::Release);
+                    let (lock, cv) = &ctx.pair;
+                    *lock.lock().unwrap() = true;
+                    cv.notify_all();
+                }
+            }),
+        );
         let (lock, cv) = &ctx.pair;
         let mut stopped = lock.lock().unwrap();
         while !*stopped && !ctx.stop_flag.load(Ordering::Acquire) {
             stopped = cv.wait(stopped).unwrap();
         }
         drop(stopped);
+        drop(server);
 
         let exit_code = u32::from(core.shutdown().is_err());
         set_state(handle, SERVICE_STOPPED, exit_code);

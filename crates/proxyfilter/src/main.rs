@@ -8,6 +8,7 @@ mod elevation;
 #[cfg(feature = "desktop")]
 mod format;
 mod i18n;
+mod ipc;
 mod journal;
 mod problem;
 mod service;
@@ -38,7 +39,7 @@ fn main() -> ExitCode {
             // The default Result termination handler would print the entire cause chain.
             let problem = Problem::from_error(&error);
             eprintln!("{problem} · {}", problem.code());
-            ExitCode::FAILURE
+            ExitCode::from(ipc::exit_status(problem.code()))
         }
     }
 }
@@ -47,7 +48,12 @@ fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
     if args.iter().any(|arg| {
-        arg == "--headless" || arg == "--help" || arg == "-h" || arg == "--version" || arg == "-V"
+        arg == "--headless"
+            || arg == "--ipc-status"
+            || arg == "--help"
+            || arg == "-h"
+            || arg == "--version"
+            || arg == "-V"
     }) {
         // GUI releases normally have no console. Piped and detached invocations can
         // legitimately lack one, so this is not a prerequisite to starting headless.
@@ -71,6 +77,10 @@ fn run() -> Result<()> {
         cli::Invocation::Run(options) => options,
     };
     let mut options = options;
+    if options.ipc_status {
+        // Read-only: no directory move, lock, journal or profile is opened.
+        return ipc::print_status(&options.data_dir);
+    }
     options.settle_data_dir();
     if options.service {
         return crate::service::run_dispatcher(options.data_dir);
@@ -151,7 +161,9 @@ fn run() -> Result<()> {
     };
     if options.headless {
         let core = boot?;
+        let server = ipc::serve_headless(&core);
         let result = core.wait_for_exit(options.run_for);
+        drop(server);
         core.shutdown()?;
         return result;
     }
@@ -166,6 +178,13 @@ fn run() -> Result<()> {
             core.shutdown()?;
         }
         Err(error) => {
+            if Problem::from_error(&error).code() == "PF1001" {
+                // Another instance owns the directory. If it answers on its
+                // control channel, attach to it instead of failing.
+                if let Ok(report) = ipc::status(&boot_data_dir, ipc::QUERY_TIMEOUT) {
+                    return desktop_remote(boot_data_dir, report);
+                }
+            }
             let detail = error
                 .chain()
                 .find_map(|e| e.downcast_ref::<proxyfilter_core::issue::ConfigDiagnostic>())
@@ -180,6 +199,67 @@ fn run() -> Result<()> {
                 None,
             )?;
         }
+    }
+    Ok(())
+}
+
+/// Remote control mode: the data directory belongs to a background instance
+/// that exposes the control channel, so this window only forwards commands.
+#[cfg(feature = "desktop")]
+fn desktop_remote(
+    data_dir: std::path::PathBuf,
+    report: proxyfilter_core::ipc::StatusReport,
+) -> Result<()> {
+    use gpui_kit::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // The directory is not ours to open, but its preferences are still readable.
+    let language = proxyfilter_core::PersistenceStore::new(&data_dir)
+        .load_preferences_with_warning()
+        .map(|(prefs, _)| prefs.language)
+        .unwrap_or(proxyfilter_core::Language::System);
+    i18n::activate(language);
+    let launch_error = Rc::new(RefCell::new(None));
+    let failure = Rc::clone(&launch_error);
+    let application = gpui_kit::application()
+        .with_assets(ui::assets::ProductAssets)
+        .with_quit_mode(gpui_kit::QuitMode::Explicit);
+    application.run(move |cx| {
+        gpui_kit::init(cx);
+        ui::appearance::install_surface(cx);
+        gpui_kit::component::set_locale(crate::i18n::current().tag());
+        let prefs = ui::prefs::UiPrefs {
+            backdrop: ui::prefs::BackdropChoice::Solid,
+            ..Default::default()
+        };
+        ui::appearance::apply(prefs.theme, None, cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let mut options = main_window_options(&prefs, cx);
+        options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+            ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
+            ui::appearance::frame(window, dark);
+            ui::appearance::apply_window_icon(window);
+            window.set_window_title(crate::i18n::ipc::window_title());
+            #[cfg(target_os = "linux")]
+            ui::claim_x11_frame(window, prefs.system_frame);
+            cx.new(|cx| ui::remote::RemoteView::new(data_dir, report, cx))
+        });
+        if opened.is_err() {
+            let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+            *failure.borrow_mut() = Some(anyhow::Error::new(problem));
+            cx.quit();
+        }
+    });
+    if let Some(error) = launch_error.take() {
+        return Err(error);
     }
     Ok(())
 }

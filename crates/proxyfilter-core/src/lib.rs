@@ -2,6 +2,7 @@ pub mod chain;
 pub mod config;
 pub mod dns;
 pub mod exchange;
+pub mod ipc;
 pub mod issue;
 pub mod mem_log;
 pub mod model;

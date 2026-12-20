@@ -74,6 +74,8 @@ fn known(word: &str) -> bool {
             | "version"
             | "minimized"
             | "service"
+            | "ipc"
+            | "status"
             | "Mica"
             | "Alt"
             | "Acrylic"

@@ -34,7 +34,7 @@
 
 - 设置页“开机自动启动”只写当前用户条目，不请求管理员权限：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（标签与 Bundle ID 相同，统一定义在 `installer/unix/identifiers.sh`；旧版写的 `com.proxyfiltergui.app.plist` 会被识别，在下次切换开关时自动清除并改写为新条目）。命令均带 `--minimized`。
 - 仅当使用自定义数据目录时附带 `--data-dir`；写入被策略拒绝时开关自动恢复并记录 `PF5301`。
-- 支持的命令行入口包括 `--minimized`、`--headless`、`--run-for <secs>` 与 `--service`（不可与 `--run-for` 同时使用，冲突返回 `PF1108`）。
+- 支持的命令行入口包括 `--minimized`、`--headless`、`--run-for <secs>`、`--service`（不可与 `--run-for` 同时使用，冲突返回 `PF1108`）与 `--ipc-status`（只读查询当前数据目录控制通道并输出单行 JSON，不打开锁或配置文件，不可与其他运行模式组合）。
 
 ## 首次运行引导
 
@@ -53,7 +53,12 @@
 - 通过 `--service --data-dir "..."` 启动 `UnifiedCore::boot_process`，响应 `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN` 优雅停机；安装阶段同时通过 `ChangeServiceConfig2W` 配置 `SERVICE_CONFIG_FAILURE_ACTIONS`（意外终止或被结束时按 `1s -> 5s -> 15s` 梯次自动重启恢复，24 小时重置计数器）与服务描述。
 - 设置页“后台服务”卡片（[settings/service.rs](../crates/proxyfilter/src/ui/views/settings/service.rs)）实时查询并展示服务状态（未安装 / 已停止 / 运行中 / 状态切换中 / 状态未知）和当前会话权限（管理员 / 标准用户）。
 - 严格遵守操作系统访问控制：**绝不自动提权或绕过 UAC**。标准用户可正常查看服务状态，执行安装/启动/停止/卸载且权限不足时安全提示 `PF5303`；若需安装控制服务，由用户主动以管理员身份运行后在设置页一键操作。
-- 注意：桌面端与 Session 0 系统服务之间尚未建立跨会话命名管道实时控制通道，服务模式目前适用于无窗口长期按已保存配置后台运行。
+- **控制通道与远程控制模式**：`--headless` 与 `--service` 默认监听每数据目录隔离的本地控制通道，传输层在 [proxyfilter-engine/src/ipc](../crates/proxyfilter-engine/src/ipc.rs)，协议定义在 [proxyfilter-core/src/ipc.rs](../crates/proxyfilter-core/src/ipc.rs)，核心映射与客户端在 [proxyfilter/src/ipc.rs](../crates/proxyfilter/src/ipc.rs)。
+  - Windows 使用命名管道 `\\.\pipe\ProxyFilterGUI-<数据目录哈希>`，保护型 DACL 仅授权 `SYSTEM`、`Administrators` 与当前进程所有者，开启 `PIPE_REJECT_REMOTE_CLIENTS`，首实例带 `FILE_FLAG_FIRST_PIPE_INSTANCE` 防止抢注。
+  - Unix（Linux / macOS / BSD）使用 `<数据目录>/proxyfilter.sock`（路径超过 100 字节时回退至 `$XDG_RUNTIME_DIR/proxyfilter-<哈希>.sock`），权限 `0600`，校验父目录归本用户且不对组/其他用户开放写权限，启动前仅清理本用户留下的陈旧 socket，双端校验对端 UID（Linux `SO_PEERCRED`，macOS/BSD `getpeereid`）。
+  - 报文为 4 字节大端长度前缀加带 `"v": 1` 的 JSON（请求上限 16 KiB，响应上限 4 MiB），闭合命令集覆盖 `ping`、`version`、`status`、启停/重启监听、重载配置、切换引擎/方案、方案列表、日志尾部、连接快照、规则命中计数与关闭；不接受任意命令或路径，状态响应不含凭据、节点地址或配置正文，错误码为 `PF52xx`（`--ipc-status` 按码族返回退出码 3–7）。
+  - 数据目录锁已被开启控制通道的后台实例占用时，再次启动桌面端会自动进入远程控制窗口（[ui/remote.rs](../crates/proxyfilter/src/ui/remote.rs)）；若控制通道不可达，则维持原有 `PF1001` 启动错误页。
+  - **限制**：真实 Session 0 系统服务与交互式桌面会话之间的跨会话联调尚未实测。因保护型 DACL 故意不包含 `Everyone` / `Authenticated Users` / `Interactive`，非管理员（未提权）交互会话无法连接 `LocalSystem` 服务的管道（会返回 `PF5205`）。
 
 ## 安装包（NSIS）
 
