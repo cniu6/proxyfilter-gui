@@ -83,7 +83,7 @@
 ### 三种选择器
 
 - **一次性静态进程快照弹窗**（`views/rules/proc_modal.rs` + `capture_app_snapshot`）：替换旧版内联列表，由工具栏或编辑器「应用程序」的「读取进程」打开居中大弹窗，打开瞬间抓取一次运行进程 + 内核连接端口/协议 + 绑定网卡名称 + 当前瞬时流量速率，**浏览过程中保持冻结不自动跳变，仅点击「重新读取」时全量替换快照**。列表始终按**实时流量速率 → 累计流量 → 活跃连接数**降序优先排列，带无限连续滚动条、实时关键词过滤、行复选、`Shift + 点击` 连续区间多选、`全选当前` / `清空已选` 按钮。从编辑器进入可将勾选进程追加至应用条件；从规则列表进入支持勾选「同时带入捕获到的目标端口」并一键创建「走代理 / 直连 / 阻断」顶部规则或带入编辑器自定义。
-- **连接选择器**（编辑器主机/端口字段旁）：两个页签——「最近连接」来自运行时快照，自身上限 64 行（`pickers/conn_data/recent.rs:70`）；「系统连接」读引擎内核表快照，引擎上限 `MAX_CONNECTIONS = 8192`（`proxyfilter-engine/src/connections.rs:50`），界面再限 4096 行（`conn_data/system.rs:8` `SYS_ROW_LIMIT`）。系统连接页签在 Windows、Linux、macOS 可用（`conn_rows.rs`、`conn_view.rs`、`connections.rs` 的 `cfg!(any(windows, target_os = "linux", target_os = "macos"))`，Linux 读 `/proc/net`，macOS 读 libproc），且只提供进程名等可填入字段。选择结果以 `;` 追加进字段并去重，字段已有无法解析的半成品文本时不覆盖（`rule_draft/terms.rs:77-87`）。
+- **连接选择器**（编辑器主机/端口字段旁）：两个页签——「最近连接」来自运行时快照，自身上限 64 行（`pickers/conn_data/recent.rs:70`）；「系统连接」读引擎内核表快照，引擎上限 `MAX_CONNECTIONS = 8192`（`proxyfilter-engine/src/connections.rs:50`），界面再限 4096 行（`conn_data/system.rs:8` `SYS_ROW_LIMIT`）。系统连接页签在 Windows、Linux、macOS 可用（`conn_rows.rs`、`conn_view.rs`、`connections.rs` 的 `cfg!(any(windows, target_os = "linux", target_os = "macos"))`，Linux 读 `/proc/net`，macOS 读 libproc），且只提供进程名等可填入字段。连接选择器（最近连接与系统连接两个页签）与编辑器里的代理节点选择（TCP/UDP 两侧）都是**有界高度的虚拟列表**（`uniform_list`，最多同时显示 8 行高度，更短的列表按行数收缩，`controls.rs` 的 `pick_list_height`），不再分页（旧版每页 12 项的翻页按钮已移除），数千行也只构建可见行；选中状态按节点 ID 或连接记录 ID/连接表索引（`PickedKey`）记录，与行位置、滚动位置无关，重读表时仍会清空选择，且每行按钮都带选中态与可访问性标签。选择结果以 `;` 追加进字段并去重，字段已有无法解析的半成品文本时不覆盖（`rule_draft/terms.rs:77-87`）。
 - **网卡选择器**（动作节「出口网卡」与节点编辑）：列出本机接口及实测速率；三端都能绑定，Linux 通常需要 root（[引擎与分流](ENGINES_AND_ROUTING.md)「三端的进程与接口」）。
 
 ### 模板

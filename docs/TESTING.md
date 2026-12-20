@@ -658,7 +658,6 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **测试**：`limits::tests::tun_holds_one_handle_per_flow_and_relays_two`、`tun_gets_twice_the_descriptor_budget_of_a_relay` 以及原有 4 项共 6 项通过。
 - **空闲连接缓冲**：仓库里 TUN 的 smoltcp 收发缓冲仍是 2×64 KiB（每流 128 KiB），没有改成更小的值。协作会话里提到过的各引擎空闲连接内存（Mixed 约 50→7 KB、nft 26→5 KB、eBPF 20→4 KB、TUN 35→25 KB）是当时的汇报数字，本仓库没有复测，不作为承诺。
 - **未覆盖**：高并发下的真实描述符耗尽、不同系统软上限（Windows、macOS 256、Linux 1024）下的实测。
-
 ## TUN 两层自适应缓冲与设置模态框（2026-12-20）
 
 分支 `feat/finish-duet-gaps`，Windows 开发机。

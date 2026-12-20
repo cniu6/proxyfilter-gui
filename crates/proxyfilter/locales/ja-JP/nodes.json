@@ -75,7 +75,6 @@
   "empty_title": "プロキシはまだありません",
   "table_summary": "グループ {groups} · ノード {nodes}（オンライン {online}）· 今回の通信 {total}",
   "table_hint": "ダブルクリックで編集。ドラッグで並べ替え、グループに重ねると追加。手動グループは対象列でメンバーを切り替え",
-  "page_summary": "合計: {total} 件 · {page} / {pages} ページ",
   "col_traffic": "今回の通信",
   "col_server": "サーバー IP",
   "server_v4": "IPv4 {address}",
