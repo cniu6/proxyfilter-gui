@@ -177,7 +177,6 @@ fn probe() -> RenderEnv {
 
 #[cfg(target_os = "linux")]
 fn probe() -> RenderEnv {
-    use x11rb::connection::Connection;
     use x11rb::protocol::xproto::ConnectionExt;
 
     let remote_session =
