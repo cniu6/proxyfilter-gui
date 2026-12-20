@@ -6,6 +6,7 @@
 
 use anyhow::{anyhow, Result};
 use proxyfilter_core::{CryptoError, MAX_PASSPHRASE_BYTES};
+#[cfg(not(unix))]
 use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;

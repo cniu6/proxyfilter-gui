@@ -8,9 +8,7 @@
 //! then verifies the elevated child's actual OS token (`TokenElevation`) before
 //! handing off the single-instance data-directory lock.
 
-#[cfg(any(windows, test))]
-use anyhow::Context;
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::EngineMode;
 use std::path::{Path, PathBuf};
 #[cfg(any(windows, test))]
