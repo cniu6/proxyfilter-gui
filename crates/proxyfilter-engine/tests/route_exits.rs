@@ -227,6 +227,8 @@ fn node(id: &str, addr: &str, udp: bool) -> ProxyNode {
         port: addr.port(),
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: udp,
         bind_nic_id: None,
         latency_ms: Some(1),

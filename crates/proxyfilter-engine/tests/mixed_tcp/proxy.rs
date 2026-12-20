@@ -101,6 +101,8 @@ async fn missing_unimplemented_authenticated_and_unbound_routes_cannot_silently_
             },
             ProxyNode {
                 password: Some("unused".into()),
+                cipher: None,
+                tls_skip_verify: false,
                 ..proxy_node.clone()
             },
             ProxyNode {

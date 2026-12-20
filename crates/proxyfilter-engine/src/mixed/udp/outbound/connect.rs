@@ -1,7 +1,8 @@
 //! Resolve only the immediate hop. A proxied target stays in the client's
 //! SOCKS5 datagram, including when the target is a remote DNS name.
 use super::{Policy, Session, Target};
-use crate::mixed::{socks, Blocked, Endpoint};
+use crate::mixed::{Blocked, Endpoint};
+use crate::upstream::{socks5, Credentials};
 use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
 use anyhow::{ensure, Context, Result};
 use proxyfilter_core::{NicMissingPolicy, ProxyNode, RuleAction};
@@ -122,8 +123,14 @@ async fn via_socks(
         )
     };
     let local = socket.local_addr()?;
-    let (host, port) =
-        socks::upstream(&mut control, 3, &local.ip().to_string(), local.port()).await?;
+    let (host, port) = socks5::request(
+        &mut control,
+        Credentials::of(node),
+        socks5::UDP_ASSOCIATE,
+        &local.ip().to_string(),
+        local.port(),
+    )
+    .await?;
     ensure!(port != 0, "SOCKS5 returned an invalid UDP port");
     // Unspecified BND.ADDR is commonly returned by wildcard listeners. Do not
     // allow a control peer to redirect datagrams to unrelated third parties.

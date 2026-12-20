@@ -978,8 +978,6 @@ impl TunStack {
                 !route.is_chain()
                     && n.protocol == ProxyProtocol::Socks5
                     && n.supports_udp
-                    && n.username.is_none()
-                    && n.password.is_none()
             });
             if !ok_socks5_udp {
                 flow.block();
@@ -988,7 +986,7 @@ impl TunStack {
                     MemLogLevel::Warn,
                     MemLogCategory::Bypass,
                     log_proc,
-                    format!("TUN UDP proxy rejected -> {dst} (requires authless SOCKS5 UDP)"),
+                    format!("TUN UDP proxy rejected -> {dst} (requires SOCKS5 UDP)"),
                 );
                 return;
             }
@@ -1441,6 +1439,8 @@ mod tests {
             port: addr.port(),
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             supports_udp,
             bind_nic_id: None,
             latency_ms: None,

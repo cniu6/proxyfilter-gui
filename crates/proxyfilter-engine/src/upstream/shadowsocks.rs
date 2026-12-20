@@ -1,0 +1,445 @@
+//! Shadowsocks AEAD (SIP004) client: `aes-128-gcm`, `aes-256-gcm` and
+//! `chacha20-ietf-poly1305`.
+//!
+//! * Master key: OpenSSL `EVP_BytesToKey` (MD5, no salt, one round) of the
+//!   password.
+//! * Per direction a random salt (key sized) opens the stream; the session
+//!   key is HKDF-SHA1(master, salt, info `ss-subkey`).
+//! * Stream payload is chunked: `[AEAD(2-byte big-endian length)][AEAD(data)]`
+//!   with data at most `0x3FFF` bytes; both seals use a 12-byte little-endian
+//!   counter nonce that increments after every seal/open.
+//! * The first plaintext bytes of the client stream are the target address:
+//!   `ATYP(1|3|4) ADDR PORT`.
+//! * UDP packets are `salt || AEAD(addr || data)` with a zero nonce and a fresh
+//!   salt per packet.
+//!
+//! Keys and passwords never appear in errors.
+
+use super::Io;
+use anyhow::{ensure, Result};
+use md5::{Digest, Md5};
+use proxyfilter_core::ShadowsocksCipher;
+use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::hkdf;
+use ring::rand::{SecureRandom, SystemRandom};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::pin::Pin;
+use std::task::{ready, Context, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
+
+/// Authentication tag appended by every supported AEAD.
+pub const TAG_LEN: usize = 16;
+/// Largest plaintext in one stream chunk.
+pub const MAX_CHUNK: usize = 0x3fff;
+
+/// `EVP_BytesToKey(MD5)` as used for Shadowsocks master keys.
+pub fn master_key(password: &str, len: usize) -> Vec<u8> {
+    let mut key = Vec::with_capacity(len + 16);
+    let mut previous: Vec<u8> = Vec::new();
+    while key.len() < len {
+        let mut hash = Md5::new();
+        hash.update(&previous);
+        hash.update(password.as_bytes());
+        previous = hash.finalize().to_vec();
+        key.extend_from_slice(&previous);
+    }
+    key.truncate(len);
+    key
+}
+
+struct KeyLen(usize);
+
+impl hkdf::KeyType for KeyLen {
+    fn len(&self) -> usize {
+        self.0
+    }
+}
+
+/// Session subkey for one direction.
+pub fn subkey(master: &[u8], salt: &[u8]) -> Vec<u8> {
+    let prk = hkdf::Salt::new(hkdf::HKDF_SHA1_FOR_LEGACY_USE_ONLY, salt).extract(master);
+    let mut out = vec![0u8; master.len()];
+    prk.expand(&[b"ss-subkey"], KeyLen(master.len()))
+        .and_then(|okm| okm.fill(&mut out))
+        .expect("HKDF-SHA1 can produce 16 or 32 bytes");
+    out
+}
+
+fn algorithm(cipher: ShadowsocksCipher) -> &'static aead::Algorithm {
+    match cipher {
+        ShadowsocksCipher::Aes128Gcm => &aead::AES_128_GCM,
+        ShadowsocksCipher::Aes256Gcm => &aead::AES_256_GCM,
+        ShadowsocksCipher::Chacha20IetfPoly1305 => &aead::CHACHA20_POLY1305,
+    }
+}
+
+fn key_for(cipher: ShadowsocksCipher, subkey: &[u8]) -> LessSafeKey {
+    LessSafeKey::new(
+        UnboundKey::new(algorithm(cipher), subkey).expect("subkey length matches the cipher"),
+    )
+}
+
+fn random_salt(len: usize) -> Vec<u8> {
+    let mut salt = vec![0u8; len];
+    SystemRandom::new()
+        .fill(&mut salt)
+        .expect("the system random source is available");
+    salt
+}
+
+fn bump(nonce: &mut [u8; 12]) {
+    for byte in nonce.iter_mut() {
+        *byte = byte.wrapping_add(1);
+        if *byte != 0 {
+            break;
+        }
+    }
+}
+
+fn auth_failed() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "Shadowsocks authentication failed (wrong password or cipher?)",
+    )
+}
+
+struct Sealer {
+    key: LessSafeKey,
+    nonce: [u8; 12],
+}
+
+impl Sealer {
+    fn new(cipher: ShadowsocksCipher, subkey: &[u8]) -> Self {
+        Self {
+            key: key_for(cipher, subkey),
+            nonce: [0; 12],
+        }
+    }
+
+    /// Append `ciphertext || tag` of `plain` to `out`.
+    fn seal(&mut self, plain: &[u8], out: &mut Vec<u8>) {
+        let start = out.len();
+        out.extend_from_slice(plain);
+        let tag = self
+            .key
+            .seal_in_place_separate_tag(
+                Nonce::assume_unique_for_key(self.nonce),
+                Aad::empty(),
+                &mut out[start..],
+            )
+            .expect("sealing a bounded chunk cannot fail");
+        out.extend_from_slice(tag.as_ref());
+        bump(&mut self.nonce);
+    }
+}
+
+struct Opener {
+    key: LessSafeKey,
+    nonce: [u8; 12],
+}
+
+impl Opener {
+    fn new(cipher: ShadowsocksCipher, subkey: &[u8]) -> Self {
+        Self {
+            key: key_for(cipher, subkey),
+            nonce: [0; 12],
+        }
+    }
+
+    /// Decrypt `ciphertext || tag` in place and return the plaintext prefix.
+    fn open<'a>(&mut self, data: &'a mut [u8]) -> io::Result<&'a mut [u8]> {
+        let plain = self
+            .key
+            .open_in_place(
+                Nonce::assume_unique_for_key(self.nonce),
+                Aad::empty(),
+                data,
+            )
+            .map_err(|_| auth_failed())?;
+        bump(&mut self.nonce);
+        Ok(plain)
+    }
+}
+
+/// `ATYP ADDR PORT` for `host:port`; names stay names for the server to resolve.
+pub fn encode_address(host: &str, port: u16) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(host.len() + 4);
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => {
+            out.push(1);
+            out.extend_from_slice(&ip.octets());
+        }
+        Ok(IpAddr::V6(ip)) => {
+            out.push(4);
+            out.extend_from_slice(&ip.octets());
+        }
+        Err(_) => {
+            ensure!(
+                !host.is_empty() && host.len() <= 255,
+                "invalid Shadowsocks target"
+            );
+            out.extend_from_slice(&[3, u8::try_from(host.len())?]);
+            out.extend_from_slice(host.as_bytes());
+        }
+    }
+    out.extend_from_slice(&port.to_be_bytes());
+    Ok(out)
+}
+
+/// Parse `ATYP ADDR PORT` from the front of `data`; returns the target and the
+/// number of bytes it occupied.
+pub fn decode_address(data: &[u8]) -> Option<((String, u16), usize)> {
+    let (host, used) = match *data.first()? {
+        1 => {
+            let b: [u8; 4] = data.get(1..5)?.try_into().ok()?;
+            (Ipv4Addr::from(b).to_string(), 5)
+        }
+        4 => {
+            let b: [u8; 16] = data.get(1..17)?.try_into().ok()?;
+            (Ipv6Addr::from(b).to_string(), 17)
+        }
+        3 => {
+            let len = usize::from(*data.get(1)?);
+            let name = std::str::from_utf8(data.get(2..2 + len)?).ok()?;
+            (name.to_owned(), 2 + len)
+        }
+        _ => return None,
+    };
+    let port = u16::from_be_bytes(data.get(used..used + 2)?.try_into().ok()?);
+    Some(((host, port), used + 2))
+}
+
+enum Stage {
+    Salt,
+    Length,
+    Payload(usize),
+}
+
+/// A Shadowsocks AEAD stream over `S`. The same type serves both directions
+/// of a connection: it seals what is written and opens what is read.
+pub struct ShadowsocksStream<S> {
+    inner: S,
+    cipher: ShadowsocksCipher,
+    key: Vec<u8>,
+    sealer: Option<Sealer>,
+    out: Vec<u8>,
+    out_pos: usize,
+    opener: Option<Opener>,
+    raw: Vec<u8>,
+    stage: Stage,
+    plain: Vec<u8>,
+    plain_pos: usize,
+}
+
+impl<S> ShadowsocksStream<S> {
+    /// Frame `inner` with a key derived from `password`.
+    pub fn new(inner: S, cipher: ShadowsocksCipher, password: &str) -> Self {
+        Self {
+            inner,
+            cipher,
+            key: master_key(password, cipher.key_len()),
+            sealer: None,
+            out: Vec::new(),
+            out_pos: 0,
+            opener: None,
+            raw: Vec::new(),
+            stage: Stage::Salt,
+            plain: Vec::new(),
+            plain_pos: 0,
+        }
+    }
+
+    fn seal_chunk(&mut self, plain: &[u8]) {
+        let sealer = match &mut self.sealer {
+            Some(sealer) => sealer,
+            none => {
+                let salt = random_salt(self.cipher.key_len());
+                self.out.extend_from_slice(&salt);
+                none.insert(Sealer::new(self.cipher, &subkey(&self.key, &salt)))
+            }
+        };
+        // `plain.len() <= MAX_CHUNK` always fits in the 2-byte length.
+        let length = (plain.len() as u16).to_be_bytes();
+        sealer.seal(&length, &mut self.out);
+        sealer.seal(plain, &mut self.out);
+    }
+}
+
+impl<S: AsyncWrite + Unpin> ShadowsocksStream<S> {
+    fn poll_drain(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        while self.out_pos < self.out.len() {
+            let n = ready!(Pin::new(&mut self.inner).poll_write(cx, &self.out[self.out_pos..]))?;
+            if n == 0 {
+                return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+            }
+            self.out_pos += n;
+        }
+        self.out.clear();
+        self.out_pos = 0;
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        loop {
+            if this.plain_pos < this.plain.len() {
+                let n = buf.remaining().min(this.plain.len() - this.plain_pos);
+                buf.put_slice(&this.plain[this.plain_pos..this.plain_pos + n]);
+                this.plain_pos += n;
+                if this.plain_pos == this.plain.len() {
+                    this.plain.clear();
+                    this.plain_pos = 0;
+                }
+                return Poll::Ready(Ok(()));
+            }
+            if buf.remaining() == 0 {
+                return Poll::Ready(Ok(()));
+            }
+            let need = match this.stage {
+                Stage::Salt => this.cipher.key_len(),
+                Stage::Length => 2 + TAG_LEN,
+                Stage::Payload(n) => n + TAG_LEN,
+            };
+            while this.raw.len() < need {
+                let mut tmp = [0u8; 4096];
+                let want = (need - this.raw.len()).min(tmp.len());
+                let mut read = ReadBuf::new(&mut tmp[..want]);
+                ready!(Pin::new(&mut this.inner).poll_read(cx, &mut read))?;
+                let got = read.filled();
+                if got.is_empty() {
+                    // Closing between chunks is a normal end of stream.
+                    let boundary = this.raw.is_empty()
+                        && matches!(this.stage, Stage::Salt | Stage::Length);
+                    return Poll::Ready(if boundary {
+                        Ok(())
+                    } else {
+                        Err(io::ErrorKind::UnexpectedEof.into())
+                    });
+                }
+                this.raw.extend_from_slice(got);
+            }
+            match this.stage {
+                Stage::Salt => {
+                    let key = subkey(&this.key, &this.raw);
+                    this.opener = Some(Opener::new(this.cipher, &key));
+                    this.raw.clear();
+                    this.stage = Stage::Length;
+                }
+                Stage::Length => {
+                    let opener = this.opener.as_mut().expect("salt precedes chunks");
+                    let plain = opener.open(&mut this.raw)?;
+                    let len = usize::from(u16::from_be_bytes([plain[0], plain[1]]));
+                    if len > MAX_CHUNK {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "Shadowsocks chunk too large",
+                        )));
+                    }
+                    this.raw.clear();
+                    this.stage = Stage::Payload(len);
+                }
+                Stage::Payload(_) => {
+                    let opener = this.opener.as_mut().expect("salt precedes chunks");
+                    let len = opener.open(&mut this.raw)?.len();
+                    this.raw.truncate(len);
+                    std::mem::swap(&mut this.plain, &mut this.raw);
+                    this.plain_pos = 0;
+                    this.raw.clear();
+                    this.stage = Stage::Length;
+                }
+            }
+        }
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for ShadowsocksStream<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        // Back-pressure: do not accept more until the previous chunk left.
+        ready!(this.poll_drain(cx))?;
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+        let take = &buf[..buf.len().min(MAX_CHUNK)];
+        this.seal_chunk(take);
+        // The bytes are accepted; a Pending drain is finished by the next call.
+        if let Poll::Ready(Err(err)) = this.poll_drain(cx) {
+            return Poll::Ready(Err(err));
+        }
+        Poll::Ready(Ok(take.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        ready!(this.poll_drain(cx))?;
+        Pin::new(&mut this.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        ready!(this.poll_drain(cx))?;
+        Pin::new(&mut this.inner).poll_shutdown(cx)
+    }
+}
+
+/// Wrap `io` for a Shadowsocks server and send the target address, so the
+/// returned stream is a tunnel to `host:port` (resolved by the server).
+pub async fn connect(
+    io: Box<dyn Io>,
+    cipher: ShadowsocksCipher,
+    password: &str,
+    host: &str,
+    port: u16,
+) -> Result<Box<dyn Io>> {
+    let header = encode_address(host, port)?;
+    let mut stream = ShadowsocksStream::new(io, cipher, password);
+    stream.write_all(&header).await?;
+    stream.flush().await?;
+    Ok(Box::new(stream))
+}
+
+/// Seal one UDP datagram for the server: `salt || AEAD(address || payload)`.
+pub fn seal_packet(
+    cipher: ShadowsocksCipher,
+    master: &[u8],
+    address: &[u8],
+    payload: &[u8],
+) -> Vec<u8> {
+    let salt = random_salt(cipher.key_len());
+    let mut packet = salt.clone();
+    let mut plain = Vec::with_capacity(address.len() + payload.len());
+    plain.extend_from_slice(address);
+    plain.extend_from_slice(payload);
+    Sealer::new(cipher, &subkey(master, &salt)).seal(&plain, &mut packet);
+    packet
+}
+
+/// Open one UDP datagram: the sender address header and the payload.
+pub fn open_packet(
+    cipher: ShadowsocksCipher,
+    master: &[u8],
+    packet: &[u8],
+) -> Option<((String, u16), Vec<u8>)> {
+    let salt_len = cipher.key_len();
+    if packet.len() < salt_len + TAG_LEN {
+        return None;
+    }
+    let (salt, sealed) = packet.split_at(salt_len);
+    let mut data = sealed.to_vec();
+    let plain = Opener::new(cipher, &subkey(master, salt))
+        .open(&mut data)
+        .ok()?;
+    let (address, used) = decode_address(plain)?;
+    Some((address, plain[used..].to_vec()))
+}

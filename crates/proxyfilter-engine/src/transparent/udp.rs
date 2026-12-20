@@ -237,8 +237,6 @@ fn open_session(
             !route.is_chain()
                 && n.protocol == ProxyProtocol::Socks5
                 && n.supports_udp
-                && n.username.is_none()
-                && n.password.is_none()
         });
         if !socks5_udp {
             req.flow.block();
@@ -247,7 +245,7 @@ fn open_session(
                 MemLogCategory::Bypass,
                 &decision.label,
                 format!(
-                    "{} UDP proxy rejected -> {} (requires authless SOCKS5 UDP)",
+                    "{} UDP proxy rejected -> {} (requires SOCKS5 UDP)",
                     relay.mode.short_name(),
                     flow.dst
                 ),

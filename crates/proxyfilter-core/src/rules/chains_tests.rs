@@ -22,6 +22,8 @@ fn node(id: &str, protocol: ProxyProtocol, port: u16) -> ProxyNode {
         port,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
         latency_ms: Some(10),
@@ -168,7 +170,7 @@ fn chain_target_resolves_ordered_route_for_tcp_only() {
 #[test]
 fn unusable_hop_blocks_chain_and_groups_skip_it() {
     let mut creds = node("b", ProxyProtocol::Socks5, 1002);
-    creds.username = Some("u".into());
+    creds.password = Some("u".into());
     let mut fallback = group("g", &["ch", "c"]);
     fallback.strategy = ProxyGroupStrategy::Failover;
     let tables = Tables {
@@ -181,7 +183,7 @@ fn unusable_hop_blocks_chain_and_groups_skip_it() {
         groups: vec![fallback],
         chains: vec![chain("ch", &["a", "b"])],
     };
-    // Credentials fail validation on save; the snapshot itself just refuses the hop.
+    // A password without a user name fails validation on save; the snapshot itself just refuses the hop.
     let snap = CompiledRuleSnapshot::compile_with_chains(
         1,
         tables.clone(),
@@ -210,7 +212,7 @@ fn group_hop_with_direct_fallback_does_not_shorten_chain() {
     let mut empty = group("g", &["c"]);
     empty.fallback_direct = true;
     let mut down = node("c", ProxyProtocol::Socks5, 1003);
-    down.username = Some("u".into());
+    down.password = Some("u".into());
     let engine = engine(
         vec![empty],
         vec![chain("ch", &["a", "g"])],

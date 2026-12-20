@@ -94,10 +94,9 @@ impl AppConfig {
             Issue::FlowLimit
         );
         for (i, node) in self.proxies.iter().enumerate() {
-            ensure!(
-                node.username.is_none() && node.password.is_none(),
-                Issue::Credentials.at(Position::Node(i + 1))
-            );
+            if let Some(issue) = node.auth_issue() {
+                return Err(issue.at(Position::Node(i + 1)));
+            }
             ensure!(
                 valid_text(&node.name) && valid_host(&node.host) && node.port > 0,
                 Issue::ProxyEndpoint.at(Position::Node(i + 1))

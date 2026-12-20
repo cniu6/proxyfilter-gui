@@ -1,16 +1,17 @@
 //! Resolve only the selected network hop. Never retry a failed route as Direct.
 
-use super::{http, socks, Blocked, Endpoint};
-use crate::{chain, nic::bind_tcp_interface_or_fallback, LoopGuard, OutboundFiveTuple};
+use super::{Blocked, Endpoint};
+use crate::{
+    chain, nic::bind_tcp_interface_or_fallback, upstream::UpstreamStream, LoopGuard,
+    OutboundFiveTuple,
+};
 use anyhow::{bail, Context, Result};
 use proxyfilter_core::{
     is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig,
-    FlowQuery, Ipv6LeakPolicy, NicMissingPolicy, ProxyProtocol, RuleAction, TransportProtocol,
-    UpstreamRoute,
+    FlowQuery, Ipv6LeakPolicy, NicMissingPolicy, RuleAction, TransportProtocol, UpstreamRoute,
 };
 use std::net::{IpAddr, SocketAddr};
-use tokio::io::BufReader;
-use tokio::net::{lookup_host, TcpSocket, TcpStream};
+use tokio::net::{lookup_host, TcpSocket};
 
 pub(super) struct Dial<'a> {
     pub target: &'a Endpoint,
@@ -30,7 +31,7 @@ impl Dial<'_> {
     pub(super) async fn connect(
         &self,
         route: Option<&UpstreamRoute>,
-    ) -> Result<BufReader<TcpStream>> {
+    ) -> Result<UpstreamStream> {
         let target = self.target;
         Blocked::check(self.guard.check_connection_loop(
             &target.host,
@@ -58,21 +59,13 @@ impl Dial<'_> {
                 let entry = route.entry();
                 let hop = Endpoint::new(chain::bare_host(&entry.host), entry.port)?;
                 self.check_proxy(&hop.host, hop.port)?;
-                let mut stream = self
+                let stream = self
                     .dial(&hop, self.via_nic.or(entry.bind_nic_id.as_deref()), true)
                     .await?;
-                // Raw socket reads: front hops must not buffer the exit's bytes.
-                chain::reach_exit(stream.get_mut(), route).await?;
-                let proxy = &route.exit;
-                match proxy.protocol {
-                    ProxyProtocol::Http => http::upstream(&mut stream, target).await?,
-                    ProxyProtocol::Socks5 => {
-                        socks::upstream(stream.get_mut(), 1, &target.host, target.port).await?;
-                    }
-                    _ => bail!("unsupported upstream protocol"),
-                }
-                self.guard
-                    .record_server(proxy, stream.get_ref().peer_addr()?.ip());
+                // Every hop speaks its own protocol (TLS, SOCKS, HTTP, Shadowsocks)
+                // and reads one byte at a time, so no exit byte is ever buffered.
+                let stream = chain::connect_route(stream, route, &target.host, target.port).await?;
+                self.guard.record_server(&route.exit, stream.peer_addr().ip());
                 Ok(stream)
             }
         }
@@ -93,7 +86,7 @@ impl Dial<'_> {
         hop: &Endpoint,
         nic: Option<&str>,
         proxy: bool,
-    ) -> Result<BufReader<TcpStream>> {
+    ) -> Result<UpstreamStream> {
         let resolved = lookup_host((hop.host.as_str(), hop.port)).await?;
         let mut last_error: Option<anyhow::Error> = None;
         let mut policy_denied = false;
@@ -169,7 +162,7 @@ impl Dial<'_> {
                         local: stream.local_addr()?,
                         remote: stream.peer_addr()?,
                     });
-                    return Ok(BufReader::new(stream));
+                    return Ok(UpstreamStream::new(stream)?);
                 }
                 Err(error) => last_error = Some(error.into()),
             }

@@ -2,8 +2,9 @@
 
 use super::device::OutboundGuard;
 use super::stack::build_udp_packet;
-use crate::mixed::{socks, udp::wire};
+use crate::mixed::udp::wire;
 use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+use crate::upstream::{socks5, Credentials, UpstreamStream};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
@@ -162,7 +163,10 @@ pub(super) async fn run_tcp(
     }
 }
 
-pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
+pub(crate) async fn connect_tcp(
+    req: &UpstreamTarget,
+    dst: SocketAddr,
+) -> Result<UpstreamStream> {
     match &req.action {
         RuleAction::Direct | RuleAction::DirectNic(_) => {
             if let Some(domain) = req.domain.as_deref() {
@@ -205,20 +209,21 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     )
                     .await
                     {
-                        Ok(stream) => return Ok(stream),
+                        Ok(stream) => return Ok(UpstreamStream::new(stream)?),
                         Err(err) => last_err = Some(err),
                     }
                 }
                 return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("无法连接目标域名")));
             }
-            dial_raw(
+            let stream = dial_raw(
                 &req.ctx,
                 dst,
                 req.nic.as_deref(),
                 req.nic_missing_policy,
                 req.guard,
             )
-            .await
+            .await?;
+            Ok(UpstreamStream::new(stream)?)
         }
         RuleAction::Proxy(_) => {
             let route = req.node.as_ref().context("缺少代理节点")?;
@@ -253,7 +258,7 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     Err(err) => last_err = Some(err),
                 }
             }
-            let (hop, mut stream) = connected.ok_or_else(|| {
+            let (hop, stream) = connected.ok_or_else(|| {
                 last_err.unwrap_or_else(|| anyhow::anyhow!("无法解析代理节点地址"))
             })?;
             for later in route.onward() {
@@ -266,10 +271,15 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     )?;
                 }
             }
-            crate::chain::reach_exit(&mut stream, route).await?;
-            // Reuse the byte-by-byte bounded tunnel handshake (with HOP_TIMEOUT)
-            // so post-CONNECT server-first payload bytes are never dropped by BufReader.
-            crate::chain::tunnel(&mut stream, &route.exit, &target_host, dst.port()).await?;
+            // Every hop (TLS, SOCKS, HTTP, Shadowsocks) uses the byte-by-byte bounded
+            // handshake (with HOP_TIMEOUT), so server-first payload bytes are never lost.
+            let stream = crate::chain::connect_route(
+                UpstreamStream::new(stream)?,
+                route,
+                &target_host,
+                dst.port(),
+            )
+            .await?;
             // Only the entry hop is dialed from this machine; later hops are
             // reached through it, so the entry is the server to remember.
             req.ctx.loop_guard.record_server(entry, hop.ip());
@@ -280,10 +290,6 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
 }
 
 async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
-    ensure!(
-        proxy.username.is_none() && proxy.password.is_none(),
-        "上游节点暂不支持认证"
-    );
     let mut hops: Vec<SocketAddr> = lookup_host((strip_brackets(&proxy.host), proxy.port))
         .await?
         .map(canonical)
@@ -403,7 +409,13 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             .await?;
             let local = canonical(sock.local_addr()?);
             let local_ip = local.ip().to_string();
-            let assoc = socks::upstream(&mut ctl, 3, &local_ip, local.port());
+            let assoc = socks5::request(
+                &mut ctl,
+                Credentials::of(proxy),
+                socks5::UDP_ASSOCIATE,
+                &local_ip,
+                local.port(),
+            );
             let (host, port) = tokio::time::timeout(CONNECT_TIMEOUT, assoc).await??;
             ensure!(port != 0, "SOCKS5 UDP 中继端口无效");
             let relay = SocketAddr::new(
@@ -582,6 +594,8 @@ mod tests {
             supports_udp: false,
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             bind_nic_id: None,
             latency_ms: None,
             healthy: true,

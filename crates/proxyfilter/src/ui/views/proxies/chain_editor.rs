@@ -279,6 +279,8 @@ mod tests {
             port: 1080,
             username: username.map(Into::into),
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             supports_udp: false,
             bind_nic_id: None,
             latency_ms: None,

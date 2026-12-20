@@ -11,6 +11,8 @@ fn proxy(addr: SocketAddr) -> ProxyNode {
         port: addr.port(),
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: false,
         bind_nic_id: None,
         latency_ms: Some(7),

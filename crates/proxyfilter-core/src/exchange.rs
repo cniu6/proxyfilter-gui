@@ -197,6 +197,8 @@ fn node(
         supports_udp,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,

@@ -172,8 +172,6 @@ fn classify_udp_domain(
             if route.is_chain()
                 || n.protocol != ProxyProtocol::Socks5
                 || !n.supports_udp
-                || n.username.is_some()
-                || n.password.is_some()
             {
                 return UdpDomainKind::Block;
             }

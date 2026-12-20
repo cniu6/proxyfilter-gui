@@ -444,8 +444,9 @@ mod win_worker {
         rewrite_outbound_to_relay, rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable,
         FlowKey, PortDecisionBitmap, UdpFlowKey,
     };
-    use crate::mixed::{socks, udp::wire};
+    use crate::mixed::udp::wire;
     use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+    use crate::upstream::{socks5, Credentials, UpstreamStream};
     use crate::{EngineContext, OutboundFiveTuple};
     use anyhow::{bail, ensure, Context, Result};
     use arc_swap::ArcSwap;
@@ -1252,11 +1253,8 @@ mod win_worker {
             RuleAction::Proxy(_) => {
                 let proxy = node.context("缺少上游代理节点")?;
                 ensure!(
-                    proxy.protocol == ProxyProtocol::Socks5
-                        && proxy.supports_udp
-                        && proxy.username.is_none()
-                        && proxy.password.is_none(),
-                    "WinDivert UDP 仅支持已启用 UDP 的无认证 SOCKS5 上游"
+                    proxy.protocol == ProxyProtocol::Socks5 && proxy.supports_udp,
+                    "WinDivert UDP 仅支持已启用 UDP 的 SOCKS5 上游"
                 );
                 let host = proxy
                     .host
@@ -1293,7 +1291,13 @@ mod win_worker {
                 let local = sock.local_addr()?;
                 let (bnd_host, bnd_port) = tokio::time::timeout(
                     Duration::from_secs(15),
-                    socks::upstream(&mut ctl, 3, &local.ip().to_string(), local.port()),
+                    socks5::request(
+                        &mut ctl,
+                        Credentials::of(proxy),
+                        socks5::UDP_ASSOCIATE,
+                        &local.ip().to_string(),
+                        local.port(),
+                    ),
                 )
                 .await??;
                 ensure!(bnd_port != 0, "SOCKS5 UDP 中继端口无效");
@@ -1481,11 +1485,11 @@ mod win_worker {
         route: Option<&UpstreamRoute>,
         nic: Option<&str>,
         nic_missing_policy: NicMissingPolicy,
-    ) -> Result<TcpStream> {
+    ) -> Result<UpstreamStream> {
         match action {
-            RuleAction::Direct | RuleAction::DirectNic(_) => {
-                dial_raw(ctx, dst, nic, nic_missing_policy).await
-            }
+            RuleAction::Direct | RuleAction::DirectNic(_) => Ok(UpstreamStream::new(
+                dial_raw(ctx, dst, nic, nic_missing_policy).await?,
+            )?),
             RuleAction::Proxy(_) => {
                 let route = route.context("缺少上游代理节点")?;
                 crate::chain::check_route(route)?;
@@ -1511,19 +1515,18 @@ mod win_worker {
                         ensure_upstream_not_loop(ctx, dst, SocketAddr::new(ip, later.port))?;
                     }
                 }
-                let mut stream = dial_raw(
+                let stream = dial_raw(
                     ctx,
                     hop,
                     nic.or(entry.bind_nic_id.as_deref()),
                     nic_missing_policy,
                 )
                 .await?;
-                crate::chain::reach_exit(&mut stream, route).await?;
-                // Reuse the byte-by-byte bounded tunnel handshake (with HOP_TIMEOUT)
-                // so post-CONNECT server-first payload bytes are never dropped by BufReader.
-                crate::chain::tunnel(
-                    &mut stream,
-                    &route.exit,
+                // Every hop (TLS, SOCKS, HTTP, Shadowsocks) uses the byte-by-byte bounded
+                // handshake (with HOP_TIMEOUT), so server-first payload bytes are kept.
+                let stream = crate::chain::connect_route(
+                    UpstreamStream::new(stream)?,
+                    route,
                     &dst.ip().to_canonical().to_string(),
                     dst.port(),
                 )

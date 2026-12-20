@@ -310,14 +310,10 @@ impl Route {
                 let Some(node) = policy.rules.lookup_proxy(id) else {
                     return blocked((RuleSource::UdpMissingProxy, "UDP 代理节点不存在"));
                 };
-                if node.protocol != ProxyProtocol::Socks5
-                    || !node.supports_udp
-                    || node.username.is_some()
-                    || node.password.is_some()
-                {
+                if node.protocol != ProxyProtocol::Socks5 || !node.supports_udp {
                     return blocked((
                         RuleSource::UdpUnsupportedProxy,
-                        "UDP 仅支持已启用 UDP 的无认证 SOCKS5 节点",
+                        "UDP 仅支持已启用 UDP 的 SOCKS5 节点",
                     ));
                 }
                 if let Some(reason) = session.loop_check(&node.host, node.port).or_else(|| {

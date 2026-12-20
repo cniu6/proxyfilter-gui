@@ -245,6 +245,8 @@ mod tests {
             supports_udp: false,
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             bind_nic_id: None,
             latency_ms: Some(12),
             healthy: true,
