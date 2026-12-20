@@ -721,3 +721,15 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **多语言与硬编码审计**（`cargo test --locked -p proxyfilter --bins i18n -j 4`）：38/38 通过（含 `i18n::directnic::catalog_pairs_are_complete` 与 `all_window_and_command_line_copy_uses_catalogs`；桌面端其余 424 项未在本次运行）。
 - **Linux 隔离 `netns` 实测**（WSL2，`scripts/netns/independent-nic-test.sh`）：发现 WSL2 `6.18.58` 内核未启用 `CONFIG_NFT_SOCKET`（`socket cgroupv2 level 2` 在 `nft -f -` 时报 `No such file or directory`，`meta skuid` 通过 `nft -c -f -`），但启用了 `CONFIG_NETFILTER_XT_MATCH_CGROUP=m`；据此补入 `nft -f -` 失败且存在 `cgroup` 与 `iptables` 时的自动回退。脚本使用双 veth 隔离命名空间验证 `iptables`/`ip6tables -m cgroup --path` + `fwmark 0x2e1c0001` / 表 `41001` / 优先级 `18001`：未标记流量走 `srv1:198.18.1.2` 与 `srv1:fd98:1::2`，进入临时 cgroup 后走 `srv2:198.18.2.2` 与 `srv2:fd98:2::2`（源地址已由 `MASQUERADE` 改写）；撤销后 `pf_direct_nic` 与临时 cgroup/表/规则清理干净，哨兵 TUN 规则 `1899/0x1898/1898` 完好保留，宿主无残留。
 - **未覆盖与限制**：WSL 未安装 `cargo`，未在 Linux 交叉或原生编译 Rust 测试二进制（`independent-nic-test.sh` 运行的是生成规则的等价 shell 命令）；未在 `CONFIG_NFT_SOCKET=y` 内核验证原生 `nft socket cgroupv2` 运行时；未在真实双物理网卡上验证长连接存活、主程序退出保持与严格 `rp_filter=1` / systemd cgroup 委派；未在 macOS 真机验证 `pf` 锚点（且 `pf` 按二进制规则明确报 `Unsupported`）；Windows 无可靠无驱动独立路径（明确报 `Unsupported` 并保留中转路径，测试未加载驱动）；`RoutingRule` 尚未向配置/UI 暴露 UID 字段（仅策略渲染层支持）。
+
+## 配置与档案静态加密验证（2026-12-20）
+
+分支 `feat/profile-encryption`，基于 `daaf471`，Windows 开发机，`$env:CARGO_TARGET_DIR='C:\pf-target-crypt'`。
+
+- **格式与安全边界**：版本化信封（魔法头 `PFENC\0` + 版本/算法/文档域 + 文件头内 Argon2id 参数 + 32 字节主盐 + 每写入随机 32 字节 `file_salt` + 24 字节随机 `nonce` + XChaCha20-Poly1305，整头作 AAD），经 HKDF-SHA256 派生每文件子密钥；内存只存 `Zeroizing` 派生主密钥并在退出/`clear()` 时清零，不保留明文口令。`config.toml`、`config.toml.bak` 与 `profiles/*.toml(.bak)` 全覆盖；`preferences.toml` 与 `ui_prefs.toml` 保持明文以供解锁前加载语言和主题。
+- **静态检查**：`cargo fmt --all`、`git diff --check`（退出码 `0`）以及 `cargo clippy --locked -j 4 -p proxyfilter-core -p proxyfilter --no-deps --all-targets -- -D warnings` 均零警告零错误通过；全工作区 clippy 另有一条既有无关警告 `crates/proxyfilter-engine/src/limits.rs:73`（Windows 下 `flows_for_soft_limit` 未使用，本分支未触及）。
+- **测试**：
+  - `cargo test --locked -j 4 --workspace --no-default-features`：**446** 通过 / 0 失败（`proxyfilter` 94、`distribution` 9、`proxyfilter-core` 117、`proxyfilter-engine` 190、`mixed_tcp` 19、`proxy_chain` 4、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --locked -j 4 -p proxyfilter --bins`：**465** 通过 / 0 失败（含四语种 `encryption` 词表完整性、硬编码文案审计、图标打包检查）。
+  - 新增专项测试：核心层 6 项（往返与随机盐/nonce 及文档域隔离、全段比特翻转与截断检测且原件无损、启用/停用/备份流且拒绝降级或覆盖、损坏加密主件仅从同密钥加密备份只读恢复、更改口令全量重加密含备份、注入故障回滚验证启用/更改/停用原子性）；应用层 3 项（`PROXYFILTER_PASSPHRASE_FILE` 解析与 `PF1046` 拒绝、`PF1048` 四语种一致、`UnifiedCore` 全生命周期启用/退出清零/PF1040/PF1041/重加密/停用）。
+- **未覆盖**：桌面端解锁窗口、设置页加密卡片/弹窗与导出明文确认框的真实窗口视觉截图复核；管理员 SCM 真实服务进程配合 `PROXYFILTER_PASSPHRASE_FILE` 启停；Unix/macOS 终端隐藏回显（`termios`）与跨平台编译；`--elevated-verify` 提权重启路径尚未自动接入 `PROXYFILTER_PASSPHRASE_FILE`（加密配置下会安全退回启动错误页）。

@@ -177,6 +177,10 @@ macro_rules! embed_locale_sections {
                 include_str!(concat!("../../locales/", $dir, "/cli.json")),
             ),
             (
+                "encryption",
+                include_str!(concat!("../../locales/", $dir, "/encryption.json")),
+            ),
+            (
                 "problem",
                 include_str!(concat!("../../locales/", $dir, "/problem.json")),
             ),
@@ -450,6 +454,7 @@ macro_rules! catalog {
 pub(crate) use catalog;
 
 pub(crate) mod cli;
+pub(crate) mod encryption;
 pub(crate) mod ipc;
 pub(crate) mod problem;
 pub(crate) mod runtime;

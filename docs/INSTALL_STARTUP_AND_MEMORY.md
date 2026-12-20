@@ -50,7 +50,7 @@
 
 [service.rs](../crates/proxyfilter/src/service.rs) 实现了标准 Windows Service Control Manager（服务名 `ProxyFilterService`）：
 
-- 通过 `--service --data-dir "..."` 启动 `UnifiedCore::boot_process`，响应 `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN` 优雅停机；安装阶段同时通过 `ChangeServiceConfig2W` 配置 `SERVICE_CONFIG_FAILURE_ACTIONS`（意外终止或被结束时按 `1s -> 5s -> 15s` 梯次自动重启恢复，24 小时重置计数器）与服务描述。
+- 通过 `--service --data-dir "..."` 启动 `UnifiedCore::boot_process_with_passphrase`，响应 `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN` 优雅停机；安装阶段同时通过 `ChangeServiceConfig2W` 配置 `SERVICE_CONFIG_FAILURE_ACTIONS`（意外终止或被结束时按 `1s -> 5s -> 15s` 梯次自动重启恢复，24 小时重置计数器）与服务描述。若数据目录已启用静态加密，服务进程与无窗口进程均通过环境变量 `PROXYFILTER_PASSPHRASE_FILE` 读取口令文件（绝不通过命令行传口令）；`--service` 在未提供该环境变量时立即以 `PF1048` 退出，`--headless` 在交互 TTY 下可隐藏回显提示输入，非交互下以 `PF1040` 退出。
 - 设置页“后台服务”卡片（[settings/service.rs](../crates/proxyfilter/src/ui/views/settings/service.rs)）实时查询并展示服务状态（未安装 / 已停止 / 运行中 / 状态切换中 / 状态未知）和当前会话权限（管理员 / 标准用户）。
 - 严格遵守操作系统访问控制：**绝不自动提权或绕过 UAC**。标准用户可正常查看服务状态，执行安装/启动/停止/卸载且权限不足时安全提示 `PF5303`；若需安装控制服务，由用户主动以管理员身份运行后在设置页一键操作。
 - **控制通道与远程控制模式**：`--headless` 与 `--service` 默认监听每数据目录隔离的本地控制通道，传输层在 [proxyfilter-engine/src/ipc](../crates/proxyfilter-engine/src/ipc.rs)，协议定义在 [proxyfilter-core/src/ipc.rs](../crates/proxyfilter-core/src/ipc.rs)，核心映射与客户端在 [proxyfilter/src/ipc.rs](../crates/proxyfilter/src/ipc.rs)。

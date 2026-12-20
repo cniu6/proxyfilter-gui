@@ -7,27 +7,81 @@ use super::{
     valid_profile_id, valid_profile_name, ProfileInfo, RoutingProfile, MAX_PROFILES,
     MAX_PROFILE_NAME_CHARS, PROFILE_VERSION,
 };
-use crate::config::{atomic_write, MAX_PROFILE_BYTES};
+use crate::config::{
+    atomic_write, decrypt_bytes, encrypt_bytes, is_encrypted_bytes, CryptoError, DocKind,
+    SessionKeyHandle, MAX_ENCRYPTED_BYTES, MAX_PROFILE_BYTES,
+};
 use anyhow::{anyhow, ensure, Context, Result};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 /// Serializes access to the profile directory for this process.
 static ACCESS: Mutex<()> = Mutex::new(());
 
+pub(crate) fn library_access_lock() -> MutexGuard<'static, ()> {
+    ACCESS.lock()
+}
+
 /// Directory-backed store for routing snapshots under `<data_dir>/profiles`.
 pub struct ProfileLibrary {
     dir: PathBuf,
+    session_key: SessionKeyHandle,
 }
 
 impl ProfileLibrary {
     /// Store profiles under `<data_dir>/profiles`.
     pub fn new(data_dir: impl AsRef<Path>) -> Self {
+        Self::with_session_key(data_dir, SessionKeyHandle::new())
+    }
+
+    /// Store profiles sharing the active in-memory session key with `PersistenceStore`.
+    pub fn with_session_key(data_dir: impl AsRef<Path>, session_key: SessionKeyHandle) -> Self {
         Self {
             dir: data_dir.as_ref().join("profiles"),
+            session_key,
         }
+    }
+
+    fn decode_stored(&self, bytes: &[u8]) -> Result<RoutingProfile> {
+        if is_encrypted_bytes(bytes) {
+            self.session_key.with_key(|key| {
+                let key = key.ok_or(CryptoError::Locked)?;
+                let plain = decrypt_bytes(bytes, DocKind::Profile, key)?;
+                decode_profile(&plain)
+            })
+        } else {
+            ensure!(bytes.len() <= MAX_PROFILE_BYTES, "档案文件超过 8 MiB");
+            decode_profile(bytes)
+        }
+    }
+
+    fn encode_for_storage(&self, profile: &RoutingProfile) -> Result<Zeroizing<Vec<u8>>> {
+        let text = Zeroizing::new(encode_profile(profile)?);
+        self.session_key.with_key(|key| match key {
+            Some(key) => Ok(Zeroizing::new(encrypt_bytes(
+                text.as_bytes(),
+                DocKind::Profile,
+                key,
+            )?)),
+            None => Ok(Zeroizing::new(text.as_bytes().to_vec())),
+        })
+    }
+
+    fn is_future_stored_version(&self, bytes: &[u8]) -> bool {
+        if is_encrypted_bytes(bytes) {
+            return self.session_key.with_key(|key| {
+                let Some(key) = key else {
+                    return false;
+                };
+                decrypt_bytes(bytes, DocKind::Profile, key)
+                    .ok()
+                    .is_some_and(|plain| is_future_profile_version(&plain))
+            });
+        }
+        is_future_profile_version(bytes)
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -72,7 +126,7 @@ impl ProfileLibrary {
         let mut out = Vec::new();
         for (id, path) in self.toms()? {
             if let Ok(Some(bytes)) = read_file(&path) {
-                if let Ok(profile) = decode_profile(&bytes) {
+                if let Ok(profile) = self.decode_stored(&bytes) {
                     out.push((id, profile.name));
                 }
             }
@@ -99,7 +153,7 @@ impl ProfileLibrary {
 
     fn load_inner(&self, id: &str) -> Result<RoutingProfile> {
         let bytes = read_file(&self.path(id))?.ok_or_else(|| anyhow!("档案不存在"))?;
-        decode_profile(&bytes)
+        self.decode_stored(&bytes)
     }
 
     /// List every profile file, sorted by display name then ID. Corrupt,
@@ -145,7 +199,7 @@ impl ProfileLibrary {
                 continue;
             }
             match read_file(&path)
-                .and_then(|bytes| bytes.map(|raw| decode_profile(&raw)).transpose())
+                .and_then(|bytes| bytes.map(|raw| self.decode_stored(&raw)).transpose())
             {
                 Ok(Some(profile)) => infos.push(ProfileInfo {
                     id,
@@ -205,7 +259,8 @@ impl ProfileLibrary {
         ensure!(valid_profile_id(id), "档案 ID 无效");
         let _guard = ACCESS.lock();
         let name = match read_file(&self.path(id)) {
-            Ok(Some(bytes)) => decode_profile(&bytes)
+            Ok(Some(bytes)) => self
+                .decode_stored(&bytes)
                 .map(|profile| profile.name)
                 .unwrap_or_else(|_| id.to_string()),
             _ => id.to_string(),
@@ -219,20 +274,32 @@ impl ProfileLibrary {
     /// Store a validated snapshot, optionally backing up the previous file.
     /// Caller must hold `ACCESS`.
     fn store(&self, id: &str, profile: &RoutingProfile, backup: bool) -> Result<()> {
-        let text = encode_profile(profile)?;
         if let Some(old) = read_file(&self.path(id))? {
-            if is_future_profile_version(&old) {
-                return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
-            }
-            if backup {
-                // Only a decodable previous file earns the single backup slot;
-                // keeping a corrupt one would preserve the wrong generation.
-                if decode_profile(&old).is_ok() {
+            if is_encrypted_bytes(&old) {
+                if !self.session_key.is_set() {
+                    return Err(CryptoError::Locked.into());
+                }
+                // Refuse to overwrite an encrypted profile that fails authentication
+                // with the active session key (wrong key or tampered file).
+                let decoded = self.decode_stored(&old)?;
+                if self.is_future_stored_version(&old) {
+                    return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
+                }
+                let _ = decoded;
+                if backup {
+                    atomic_write(&self.bak_path(id), &old).context("保存档案备份失败")?;
+                }
+            } else {
+                if self.is_future_stored_version(&old) {
+                    return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
+                }
+                if backup && self.decode_stored(&old).is_ok() {
                     atomic_write(&self.bak_path(id), &old).context("保存档案备份失败")?;
                 }
             }
         }
-        atomic_write(&self.path(id), text.as_bytes()).context("保存档案失败")
+        let encoded = self.encode_for_storage(profile)?;
+        atomic_write(&self.path(id), &encoded).context("保存档案失败")
     }
 
     /// Create a new profile from `profile`, assigning a fresh ID. `name` is
@@ -256,8 +323,8 @@ impl ProfileLibrary {
         owned.name = name.to_string();
         owned.validate()?;
         let id = self.fresh_id()?;
-        atomic_write(&self.path(&id), encode_profile(&owned)?.as_bytes())
-            .context("保存档案失败")?;
+        let encoded = self.encode_for_storage(&owned)?;
+        atomic_write(&self.path(&id), &encoded).context("保存档案失败")?;
         Ok(id)
     }
 
@@ -351,7 +418,7 @@ impl ProfileLibrary {
         ensure!(valid_profile_id(id), "档案 ID 无效");
         let _guard = ACCESS.lock();
         let bytes = read_file(&self.path(id))?.ok_or_else(|| anyhow!("档案不存在"))?;
-        let profile = decode_profile(&bytes)?;
+        let profile = self.decode_stored(&bytes)?;
         encode_profile(&profile)
     }
 
@@ -411,9 +478,13 @@ fn read_file(path: &Path) -> Result<Option<Vec<u8>>> {
     }
     let mut bytes = Vec::new();
     fs::File::open(path)?
-        .take(MAX_PROFILE_BYTES as u64 + 1)
+        .take(MAX_ENCRYPTED_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= MAX_PROFILE_BYTES, "档案文件超过 8 MiB");
+    if is_encrypted_bytes(&bytes) {
+        ensure!(bytes.len() <= MAX_ENCRYPTED_BYTES, "档案文件超过 8 MiB");
+    } else {
+        ensure!(bytes.len() <= MAX_PROFILE_BYTES, "档案文件超过 8 MiB");
+    }
     Ok(Some(bytes))
 }
 
