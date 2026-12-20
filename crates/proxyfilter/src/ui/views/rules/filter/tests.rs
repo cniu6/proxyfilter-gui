@@ -238,35 +238,37 @@ fn group_filter_and_search_match_groups_and_tags() {
 fn target_tag_enabled_filters_and_resolved_search_work_together() {
     use proxyfilter_core::{ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyProtocol};
 
-    let mut cfg = AppConfig::default();
-    cfg.proxies = vec![ProxyNode {
-        id: "n-hk".into(),
-        name: "香港专线".into(),
-        protocol: ProxyProtocol::Socks5,
-        host: "127.0.0.1".into(),
-        port: 1080,
-        username: None,
-        password: None,
-        cipher: None,
-        tls_skip_verify: false,
-        supports_udp: true,
-        bind_nic_id: None,
-        tags: vec![],
-        latency_ms: None,
-        healthy: true,
-    }];
-    cfg.proxy_groups = vec![ProxyGroup {
-        id: "g-ai".into(),
-        name: "AI 自动组".into(),
-        strategy: ProxyGroupStrategy::Manual,
-        members: vec!["n-hk".into()],
-        selected_member: Some("n-hk".into()),
-        max_latency_ms: 2000,
-        tolerance_ms: 0,
-        fallback_direct: false,
-        bind_nic_id: None,
-        notes: String::new(),
-    }];
+    let mut cfg = AppConfig {
+        proxies: vec![ProxyNode {
+            id: "n-hk".into(),
+            name: "香港专线".into(),
+            protocol: ProxyProtocol::Socks5,
+            host: "127.0.0.1".into(),
+            port: 1080,
+            username: None,
+            password: None,
+            cipher: None,
+            tls_skip_verify: false,
+            supports_udp: true,
+            bind_nic_id: None,
+            tags: vec![],
+            latency_ms: None,
+            healthy: true,
+        }],
+        proxy_groups: vec![ProxyGroup {
+            id: "g-ai".into(),
+            name: "AI 自动组".into(),
+            strategy: ProxyGroupStrategy::Manual,
+            members: vec!["n-hk".into()],
+            selected_member: Some("n-hk".into()),
+            max_latency_ms: 2000,
+            tolerance_ms: 0,
+            fallback_direct: false,
+            bind_nic_id: None,
+            notes: String::new(),
+        }],
+        ..AppConfig::default()
+    };
     let mut r_node = rule("r-node", RuleAction::Proxy("n-hk".into()));
     r_node.group = Some("Chat".into());
     r_node.tags = vec!["LLM".into(), "Fast".into()];
