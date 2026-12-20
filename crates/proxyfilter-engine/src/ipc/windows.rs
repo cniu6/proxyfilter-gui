@@ -167,8 +167,13 @@ fn current_user_sid() -> io::Result<String> {
         }
         // u64 storage keeps TOKEN_USER aligned.
         let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
-        if GetTokenInformation(raw, TokenUser, buffer.as_mut_ptr().cast(), needed, &mut needed)
-            == 0
+        if GetTokenInformation(
+            raw,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        ) == 0
         {
             return Err(io::Error::last_os_error());
         }
@@ -428,7 +433,6 @@ mod tests {
         assert_eq!(sddl.matches('(').count(), 3, "{sddl}");
         assert!(sddl.contains(";SY)") && sddl.contains(";BA)"), "{sddl}");
         // The account may print as its SID or a well-known alias (for example LA).
-        assert!(sddl.contains(";SY)") && sddl.contains(";BA)"), "{sddl}");
         for broad in [";WD)", ";AU)", ";IU)", ";NU)", ";AN)", ";BU)"] {
             assert!(!sddl.contains(broad), "{sddl}");
         }

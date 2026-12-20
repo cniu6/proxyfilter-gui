@@ -19,5 +19,5 @@
   "startup_copied": "已复制诊断摘要",
   "startup_close": "关闭窗口",
   "window_error": "无法打开应用窗口，请检查显示环境后重试。",
-  "help_text": "ProxyFilterGUI v{version}\nproxyfilter [--data-dir 目录] [--minimized] [--headless [--run-for 秒数]] [--service] [--ipc-status]\n--data-dir 目录    指定独立的配置、用量、偏好和日志目录\n--minimized        以最小化窗口启动（开机自启使用）\n--headless         无窗口运行，按 Ctrl+C 停止（需要控制台）\n--run-for 秒数     无窗口运行 1 至 86400 秒后退出\n--service          作为 Windows 服务在后台运行\n--ipc-status      向正在运行的后台实例查询并输出一行 JSON 后退出\n-V, --version      显示版本号，不启动监听\n-h, --help         显示帮助，不启动监听\n随包提供的自动化使用指南：{guide}"
+  "help_text": "ProxyFilterGUI v{version}\nproxyfilter [--data-dir 目录] [--minimized] [--headless [--run-for 秒数]] [--service] [--ipc-status]\n--data-dir 目录    指定独立的配置、用量、偏好和日志目录\n--minimized        以最小化窗口启动（开机自启使用）\n--headless         无窗口运行，按 Ctrl+C 停止（需要控制台）\n--run-for 秒数     无窗口运行 1 至 86400 秒后退出\n--service          作为 Windows 服务在后台运行\n--ipc-status       向正在运行的后台实例查询并输出一行 JSON 后退出\n-V, --version      显示版本号，不启动监听\n-h, --help         显示帮助，不启动监听\n随包提供的自动化使用指南：{guide}"
 }

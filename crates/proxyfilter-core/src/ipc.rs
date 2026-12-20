@@ -497,7 +497,11 @@ mod tests {
             br#"{"v":1,"cmd":"switch_profile"}"#,
             b"\xff\xfe",
         ] {
-            assert_eq!(decode_request(bytes), Err(ProtocolError::BadJson), "{bytes:?}");
+            assert_eq!(
+                decode_request(bytes),
+                Err(ProtocolError::BadJson),
+                "{bytes:?}"
+            );
         }
     }
 

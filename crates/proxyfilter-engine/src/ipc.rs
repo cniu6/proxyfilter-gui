@@ -265,6 +265,7 @@ mod tests {
     /// Unique endpoint; the directory (if any) lives as long as the guard.
     pub(super) struct TestEndpoint {
         pub(super) endpoint: Endpoint,
+        #[cfg_attr(not(unix), allow(dead_code))]
         pub(super) dir: tempfile::TempDir,
     }
 
@@ -537,10 +538,7 @@ mod tests {
         );
         let long = PathBuf::from(format!("/{}", "x".repeat(120)));
         assert_eq!(socket_path(&long, None, "ab"), None);
-        assert_eq!(
-            socket_path(&long, Some(Path::new("relative")), "ab"),
-            None
-        );
+        assert_eq!(socket_path(&long, Some(Path::new("relative")), "ab"), None);
         assert_eq!(
             socket_path(&long, Some(Path::new("/run/user/1000")), "ab"),
             Some(PathBuf::from("/run/user/1000").join("proxyfilter-ab.sock"))

@@ -341,7 +341,9 @@ mod tests {
     fn ipc_status_is_a_plain_flag_that_excludes_run_modes() {
         assert!(!parse(&[]).unwrap().unwrap().ipc_status);
         assert!(parse(&["--ipc-status"]).unwrap().unwrap().ipc_status);
-        let with_dir = parse(&["--ipc-status", "--data-dir", "x"]).unwrap().unwrap();
+        let with_dir = parse(&["--ipc-status", "--data-dir", "x"])
+            .unwrap()
+            .unwrap();
         assert!(with_dir.ipc_status);
         assert_eq!(with_dir.data_dir, PathBuf::from("x"));
         for args in [

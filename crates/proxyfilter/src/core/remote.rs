@@ -9,10 +9,9 @@ impl UnifiedCore {
     /// loads through the backup copy is refused, so a remote reload can never
     /// silently roll the profile back.
     pub(crate) fn reload_config(&self) -> Result<()> {
-        let (cfg, warning) =
-            PersistenceStore::new(&self.data_dir)
-                .load_config_with_warning()
-                .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
+        let (cfg, warning) = PersistenceStore::new(&self.data_dir)
+            .load_config_with_warning()
+            .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
         ensure!(warning.is_none(), notices::CONFIG_INVALID);
         self.apply_config(cfg).map(|_| ())
     }

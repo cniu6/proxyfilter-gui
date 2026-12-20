@@ -50,7 +50,10 @@ fn run() -> Result<()> {
     if args.iter().any(|arg| {
         arg == "--headless"
             || arg == "--ipc-status"
-            || arg == "--help" || arg == "-h" || arg == "--version" || arg == "-V"
+            || arg == "--help"
+            || arg == "-h"
+            || arg == "--version"
+            || arg == "-V"
     }) {
         // GUI releases normally have no console. Piped and detached invocations can
         // legitimately lack one, so this is not a prerequisite to starting headless.

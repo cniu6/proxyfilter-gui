@@ -19,5 +19,5 @@
   "startup_copied": "已複製診斷摘要",
   "startup_close": "關閉視窗",
   "window_error": "無法打開應用視窗，請檢查顯示環境後重試。",
-  "help_text": "ProxyFilterGUI v{version}\nproxyfilter [--data-dir 目錄] [--minimized] [--headless [--run-for 秒數]] [--service] [--ipc-status]\n--data-dir 目錄    指定獨立的設定、用量、偏好和記錄目錄\n--minimized        以最小化視窗啟動（開機自啟使用）\n--headless         無視窗執行，按 Ctrl+C 停止（需要主控臺）\n--run-for 秒數     無視窗執行 1 至 86400 秒後退出\n--service          作為 Windows 服務在背景執行\n--ipc-status      向執行中的背景執行個體查詢並輸出一行 JSON 後結束\n-V, --version      顯示版本號，不啟動監聽\n-h, --help         顯示幫助，不啟動監聽\n隨包提供的自動化使用指南：{guide}"
+  "help_text": "ProxyFilterGUI v{version}\nproxyfilter [--data-dir 目錄] [--minimized] [--headless [--run-for 秒數]] [--service] [--ipc-status]\n--data-dir 目錄    指定獨立的設定、用量、偏好和記錄目錄\n--minimized        以最小化視窗啟動（開機自啟使用）\n--headless         無視窗執行，按 Ctrl+C 停止（需要主控臺）\n--run-for 秒數     無視窗執行 1 至 86400 秒後退出\n--service          作為 Windows 服務在背景執行\n--ipc-status       向執行中的背景執行個體查詢並輸出一行 JSON 後結束\n-V, --version      顯示版本號，不啟動監聽\n-h, --help         顯示幫助，不啟動監聽\n隨包提供的自動化使用指南：{guide}"
 }

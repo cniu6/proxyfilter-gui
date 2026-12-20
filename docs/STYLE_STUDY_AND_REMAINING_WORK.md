@@ -28,5 +28,5 @@
 - [x] **设计令牌集中化**：已将中性/磨砂层颜色与动效常量集中至 `ui/theme_tokens.rs`（原 `resources/theme.json` 已并入 Rust 常量模块），保留对比度单测；后续如需用户导入自定义主题文件，可在现有结构上补充独立校验与回滚策略。
 - [x] **全 9 页、英文界面、窄窗、125% 缩放与同一进程托盘闭环实测**：已通过 Release 构建 DWM 屏幕合成截图与活跃回环代理验证（Windows 11 Build 26300）。
 - [ ] **Win10 / 高对比度 / 多屏 DPI / 输入法现场实测**：验证 Build `< 22621` 机器无空洞降级、高对比度 `SystemColors`、多显示器跨 DPI 拖动与中文 IME 候选框定位。
-- [ ] **真实网络环境端到端验证**：已完成 `[::1]` 监听 + IPv6 HTTP CONNECT / SOCKS5 上游回环集成回归；仍缺实际外部 IPv6 上游网络、跨会话 `--service` 管理员权限端到端生命周期实测与命名管道 IPC。
+- [ ] **真实网络环境端到端验证**：已完成 `[::1]` 监听 + IPv6 HTTP CONNECT / SOCKS5 上游回环集成回归，并已落地本地命名管道 / Unix socket 控制通道（`PF52xx`）、`--ipc-status` 与桌面端远程控制模式；仍缺实际外部 IPv6 上游网络以及跨会话 Session 0 `--service` 与交互桌面端的实机管理员联调（见 [TESTING](TESTING.md)）。
 - [ ] **NSIS 安装包 CI 产物实装测试**：本地缺少 `makensis`，需在 GitHub Actions 手动 `workflow_dispatch`（`build`）产出 `ProxyFilterGUI-*-windows-<x64|arm64>-setup.exe` 后在纯净测试机验证安装/自启/卸载完整流程。

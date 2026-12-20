@@ -9,7 +9,6 @@ crate::i18n::catalog! {
     peer_rejected;
     failed;
     busy;
-    bind_failed;
     banner_title;
     banner_body(mode);
     mode_service;
@@ -39,7 +38,6 @@ crate::i18n::catalog! {
     no_logs;
     no_profiles;
     hits_default(count);
-    connecting;
     lost(code);
     done;
     failed_with(code);

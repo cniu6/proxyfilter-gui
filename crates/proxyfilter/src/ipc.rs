@@ -163,9 +163,9 @@ pub(crate) fn handle(
             app_version: crate::VERSION.to_owned(),
             protocol: PROTOCOL_VERSION,
         }),
-        Request::Status => Response::ok(Reply::Status(Box::new(status_report(
-            core, started, mode,
-        )))),
+        Request::Status => {
+            Response::ok(Reply::Status(Box::new(status_report(core, started, mode))))
+        }
         Request::StartListener => done(core.start_engine()),
         Request::StopListener => done(core.stop_engine()),
         Request::RestartListener => done(core.stop_engine().and_then(|()| core.start_engine())),
@@ -187,10 +187,10 @@ pub(crate) fn handle(
             Err(error) => done(Err(error)),
         },
         Request::LogTail { limit } => {
-            let snapshot = core
-                .telemetry
-                .mem_logs()
-                .snapshot("", None, limit.clamp(1, MAX_LOG_ENTRIES));
+            let snapshot =
+                core.telemetry
+                    .mem_logs()
+                    .snapshot("", None, limit.clamp(1, MAX_LOG_ENTRIES));
             Response::ok(Reply::Logs {
                 entries: snapshot.entries,
                 total_recorded: snapshot.total_recorded,
@@ -227,6 +227,7 @@ pub(crate) enum Failure {
     Transport(ClientError),
     /// The instance answered with an error; `code` is its PF code.
     Remote {
+        #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
         code: String,
         kind: ErrorKind,
     },
@@ -234,6 +235,7 @@ pub(crate) enum Failure {
 
 impl Failure {
     /// The code to show or log. Remote failures keep the instance's own code.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) fn code(&self) -> String {
         match self {
             Self::Transport(error) => error.code().to_owned(),
@@ -266,7 +268,10 @@ pub(crate) fn send(
 ) -> Result<Reply, Failure> {
     let endpoint = Endpoint::for_data_dir(data_dir)
         .map_err(|_| Failure::Transport(ClientError::Unreachable))?;
-    match call(&endpoint, request, timeout).map_err(Failure::Transport)?.body {
+    match call(&endpoint, request, timeout)
+        .map_err(Failure::Transport)?
+        .body
+    {
         ResponseBody::Ok { data } => Ok(data),
         ResponseBody::Error { code, kind } => Err(Failure::Remote { code, kind }),
     }
@@ -302,7 +307,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn free_addr() -> std::net::SocketAddr {
-        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+        TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
     }
 
     /// An isolated profile whose control channel lives in its own temp dir.
@@ -446,8 +454,7 @@ mod tests {
             "test",
             "hello",
         );
-        let Ok(Reply::Logs { entries, .. }) = ask(dir.path(), Request::LogTail { limit: 5 })
-        else {
+        let Ok(Reply::Logs { entries, .. }) = ask(dir.path(), Request::LogTail { limit: 5 }) else {
             panic!("logs");
         };
         assert!(entries.len() <= 5 && entries.iter().any(|e| e.message == "hello"));
@@ -489,10 +496,7 @@ mod tests {
     fn shutdown_is_acknowledged_then_signalled() {
         let (dir, core, flag) = instance();
         let _server = started(&core, &flag);
-        assert!(matches!(
-            ask(dir.path(), Request::Shutdown),
-            Ok(Reply::Ack)
-        ));
+        assert!(matches!(ask(dir.path(), Request::Shutdown), Ok(Reply::Ack)));
         let deadline = Instant::now() + Duration::from_secs(5);
         while !flag.load(Ordering::Acquire) {
             assert!(Instant::now() < deadline, "shutdown callback never ran");

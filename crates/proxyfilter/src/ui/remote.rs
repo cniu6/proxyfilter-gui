@@ -4,6 +4,7 @@
 
 use super::shell::frame::TitleDrag;
 use super::startup_error::StartupErrorView;
+use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography};
 use crate::i18n::ipc as tr;
 use crate::ipc::{self, Failure, CONTROL_TIMEOUT, QUERY_TIMEOUT};
@@ -12,7 +13,7 @@ use gpui_kit::component::{
     h_flex,
     scroll::ScrollableElement,
     theme::ActiveTheme,
-    v_flex, StyledExt,
+    v_flex, Disableable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -101,11 +102,7 @@ impl TitleDrag for RemoteView {
 }
 
 impl RemoteView {
-    pub(crate) fn new(
-        data_dir: PathBuf,
-        status: StatusReport,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(data_dir: PathBuf, status: StatusReport, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |weak, cx| loop {
             let Ok(dir) = weak.update(cx, |this, _| this.data_dir.clone()) else {
                 return;
@@ -298,12 +295,7 @@ impl Render for RemoteView {
             .w_full()
             .flex_wrap()
             .gap_2()
-            .child(self.action(
-                "remote-start",
-                tr::btn_start(),
-                Request::StartListener,
-                cx,
-            ))
+            .child(self.action("remote-start", tr::btn_start(), Request::StartListener, cx))
             .child(self.action("remote-stop", tr::btn_stop(), Request::StopListener, cx))
             .child(self.action(
                 "remote-restart",
@@ -311,18 +303,8 @@ impl Render for RemoteView {
                 Request::RestartListener,
                 cx,
             ))
-            .child(self.action(
-                "remote-reload",
-                tr::btn_reload(),
-                Request::ReloadConfig,
-                cx,
-            ))
-            .child(self.action(
-                "remote-shutdown",
-                tr::btn_shutdown(),
-                Request::Shutdown,
-                cx,
-            ));
+            .child(self.action("remote-reload", tr::btn_reload(), Request::ReloadConfig, cx))
+            .child(self.action("remote-shutdown", tr::btn_shutdown(), Request::Shutdown, cx));
 
         let engines: Vec<EngineBrief> = status
             .engines
@@ -330,21 +312,22 @@ impl Render for RemoteView {
             .filter(|engine| engine.runnable)
             .cloned()
             .collect();
-        let engine_row = h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap_2()
-            .children(engines.into_iter().enumerate().map(|(index, engine)| {
-                let selected = engine.mode == status.engine;
-                let mode = engine.mode;
-                Button::new(("remote-engine", index))
-                    .text_label(engine.name)
-                    .when(selected, |button| button.primary())
-                    .disabled(self.pending || self.lost.is_some() || selected)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.command(Request::SwitchEngine { engine: mode }, cx);
-                    }))
-            }));
+        let engine_row =
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap_2()
+                .children(engines.into_iter().enumerate().map(|(index, engine)| {
+                    let selected = engine.mode == status.engine;
+                    let mode = engine.mode;
+                    Button::new(("remote-engine", index))
+                        .text_label(engine.name)
+                        .when(selected, |button| button.primary())
+                        .disabled(self.pending || self.lost.is_some() || selected)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.command(Request::SwitchEngine { engine: mode }, cx);
+                        }))
+                }));
 
         let profile_row = if self.profiles.is_empty() {
             h_flex().child(
@@ -354,12 +337,12 @@ impl Render for RemoteView {
                     .child(tr::no_profiles()),
             )
         } else {
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .gap_2()
-                .children(self.profiles.iter().cloned().enumerate().map(
-                    |(index, profile)| {
+            h_flex().w_full().flex_wrap().gap_2().children(
+                self.profiles
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(index, profile)| {
                         let selected = self.active_profile.as_deref() == Some(profile.id.as_str());
                         let id = profile.id;
                         Button::new(("remote-profile", index))
@@ -369,8 +352,8 @@ impl Render for RemoteView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.command(Request::SwitchProfile { id: id.clone() }, cx);
                             }))
-                    },
-                ))
+                    }),
+            )
         };
 
         let log_text: Vec<String> = self
@@ -410,9 +393,11 @@ impl Render for RemoteView {
                     .text_color(theme.muted_foreground)
                     .child(tr::hits_default(self.default_hits)),
             )
-            .children(self.hits.iter().map(|(id, count)| {
-                row_text(&theme, format!("{id}: {count}"))
-            }));
+            .children(
+                self.hits
+                    .iter()
+                    .map(|(id, count)| row_text(&theme, format!("{id}: {count}"))),
+            );
 
         let section = |title: &'static str| {
             div()
