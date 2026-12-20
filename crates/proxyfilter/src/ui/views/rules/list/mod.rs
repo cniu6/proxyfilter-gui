@@ -95,7 +95,10 @@ pub(super) fn attach_rule_drag(
 
 /// Read-only saved-rules panel shown beside the editor on wide windows.
 pub(super) fn context(app: &ProxyFilterApp, page: &model::Page, cx: &App) -> Div {
-    let selected = app.rule.as_ref().and_then(|draft| draft.original_id());
+    let selected = app
+        .rule
+        .as_ref()
+        .and_then(|draft| app.saved_original(draft));
     let editing_default = app.rule.as_ref().is_some_and(|draft| draft.is_default);
     // Unified evaluation order places Default at its true rank alongside user rules.
     let (entries, nodes, groups, chains, default_action, default_enabled) = {

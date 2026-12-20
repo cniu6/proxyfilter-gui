@@ -658,10 +658,12 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let batch = batch_bar::render(app, &all, cx);
     if batch.is_some() || app.rule_screen.selected.is_some() {
         view = view.child(
+            // Keep the batch bar (and its delete confirmation) whole up to a
+            // cap; the table gives way first, down to its own minimum.
             div()
                 .id("rules-below")
-                .flex_shrink(1.)
-                .min_h(px(64.))
+                .flex_shrink_0()
+                .max_h(relative(BELOW_MAX_SHARE))
                 .overflow_y_scroll()
                 .child(
                     v_flex()
@@ -676,7 +678,22 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     })
 }
 
+/// Share of the page the batch and detail bars take below the table before
+/// they scroll.
+const BELOW_MAX_SHARE: f32 = 0.45;
+
 impl ProxyFilterApp {
+    /// The id of the saved rule a draft edits. A clone carries a fresh id that
+    /// is not saved yet, so it has none.
+    pub(in crate::ui) fn saved_original<'a>(
+        &self,
+        draft: &'a crate::ui::rule_draft::RuleDraft,
+    ) -> Option<&'a str> {
+        draft
+            .original_id()
+            .filter(|id| self.core.config.read().rules.iter().any(|r| r.id == *id))
+    }
+
     /// The rules page fills the window (only the table scrolls) unless the
     /// editor, the preview or the connection picker adds content below.
     pub(in crate::ui) fn rules_fill_viewport(&self) -> bool {

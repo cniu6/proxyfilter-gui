@@ -106,3 +106,19 @@ fn restored_file_does_not_authorize_new_network_effects() {
     assert!(warning.is_some() && !restored.tun_ipv6 && !restored.proxy_ports[0].enabled);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "bad = [");
 }
+
+#[test]
+fn a_port_on_the_mixed_engine_address_names_the_clash() {
+    let mut cfg = crate::AppConfig {
+        active_engine: EngineMode::MixedInbound,
+        mixed_listen_addr: "127.0.0.1:17890".into(),
+        proxy_ports: vec![port("127.0.0.1:17890")],
+        ..Default::default()
+    };
+    let primary = cfg.listener().unwrap();
+    let err = cfg.validate_ports(primary).unwrap_err();
+    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::PortMixed));
+    // Any other engine leaves that address to the port.
+    cfg.active_engine = EngineMode::Tun;
+    assert!(cfg.validate_ports(primary).is_ok());
+}

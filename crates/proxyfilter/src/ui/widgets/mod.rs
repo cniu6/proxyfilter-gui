@@ -7,6 +7,7 @@ pub mod dense_table;
 pub mod label;
 pub mod live_path;
 pub mod pill;
+pub mod rate_chart;
 pub mod reorder;
 pub mod segmented;
 pub mod sparkline;

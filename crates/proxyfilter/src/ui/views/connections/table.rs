@@ -16,13 +16,13 @@ use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
 
 const COLS: [Col; 8] = [
-    Col::grow_by(128., 1.4),
-    Col::grow_by(116., 1.3),
+    Col::grow_by(140., 1.3),
+    Col::grow_by(104., 1.),
     Col::fixed(66.),
-    Col::grow(108.),
+    Col::grow_by(124., 1.4),
     Col::fixed(78.),
-    Col::fixed(80.).end(),
-    Col::fixed(80.).end(),
+    Col::fixed(76.).end(),
+    Col::fixed(76.).end(),
     Col::fixed(78.).end(),
 ];
 
@@ -113,9 +113,15 @@ fn record(
                 16.,
                 cx,
             ))
-            .child(clipped(display::process_name(row).to_owned()).font_medium())
+            // The name keeps its room; the PID gives way first.
+            .child(
+                clipped(display::process_name(row).to_owned())
+                    .flex_shrink_0()
+                    .max_w(px(150.))
+                    .font_medium(),
+            )
             .when(row.pid != 0, |cell| {
-                cell.child(dt::muted(format!("#{}", row.pid), cx).flex_shrink_0())
+                cell.child(dt::muted(format!("#{}", row.pid), cx))
             })
             .into_any_element(),
         clipped(display::endpoint(&row.dst_host, row.dst_port)).into_any_element(),

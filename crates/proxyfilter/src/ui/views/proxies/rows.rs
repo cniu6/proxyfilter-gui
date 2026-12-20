@@ -214,7 +214,7 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
                 Health::Unknown
             };
             let status = match (resolution.healthy, resolution.latency_ms) {
-                (true, Some(ms)) => tr::latency_ms(ms),
+                (true, Some(ms)) => tr::measured(ms),
                 (true, None) => tr::online().to_owned(),
                 _ => tr::not_probed().to_owned(),
             };
@@ -324,7 +324,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         (false, None) => Health::Unknown,
     };
     let status = match (&health, (ctx.probe)(&node.id)) {
-        (Health::Up(Some(ms)), _) => tr::latency_ms(*ms),
+        (Health::Up(Some(ms)), _) => tr::measured(*ms),
         (_, Some(label)) => label,
         (Health::Up(None), None) => tr::online().to_owned(),
         (Health::Down, None) => tr::unavailable().to_owned(),

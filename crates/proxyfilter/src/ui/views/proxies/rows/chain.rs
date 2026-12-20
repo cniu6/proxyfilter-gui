@@ -23,7 +23,7 @@ pub(super) fn row(chain: &ProxyChain, ctx: &Context<'_>) -> ProxyRow {
         (true, false, None) => Health::Unknown,
     };
     let status = match (&health, (ctx.probe)(&chain.id)) {
-        (Health::Up(Some(ms)), _) => node_tr::latency_ms(*ms),
+        (Health::Up(Some(ms)), _) => node_tr::measured(*ms),
         (_, Some(label)) if usable => label,
         (Health::Up(None), None) => node_tr::online().to_owned(),
         (Health::Down, _) => node_tr::unavailable().to_owned(),

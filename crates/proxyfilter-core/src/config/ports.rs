@@ -134,6 +134,10 @@ impl AppConfig {
                 Issue::PortIdentity
             );
             let (addr, _) = port.binding()?;
+            // Old headless profiles kept the Mixed engine on the address an
+            // independent port now uses; name that clash, not a generic one.
+            let mixed = self.active_engine == crate::EngineMode::MixedInbound && addr == primary;
+            ensure!(!mixed, Issue::PortMixed);
             ensure!(addrs.insert(addr), Issue::PortDuplicate);
             ensure!(
                 port.outbound_nic_id.as_deref().is_none_or(valid_id),

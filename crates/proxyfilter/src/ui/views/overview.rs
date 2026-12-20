@@ -16,7 +16,7 @@ use crate::ui::widgets::sparkline::sparkline;
 use crate::ui::{NavTab, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    button::Button, chart::AreaChart, h_flex, theme::ActiveTheme, v_flex, Icon, Sizable, StyledExt,
+    button::Button, h_flex, theme::ActiveTheme, v_flex, Icon, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -390,27 +390,59 @@ fn throughput(
         );
     }
     // Interpolate linearly. A smoothed curve can overshoot actual samples.
+    use crate::ui::widgets::rate_chart::{rate_chart, slot_at, Frame, Series};
+    let labels = points
+        .iter()
+        .map(|p| SharedString::from(p.tick_label.clone()))
+        .collect();
+    let series = vec![
+        Series {
+            name: common::direct().into(),
+            values: points.iter().map(|p| p.direct_kbps).collect(),
+            color: theme.chart_2,
+            fill_opacity: 0.18,
+        },
+        Series {
+            name: common::proxy().into(),
+            values: points.iter().map(|p| p.proxy_kbps).collect(),
+            color: theme.chart_1,
+            fill_opacity: 0.14,
+        },
+    ];
+    let frame = Frame {
+        grid: theme.border.opacity(0.7),
+        text: theme.muted_foreground,
+        panel: theme.popover,
+        border: theme.border,
+        label_size: CAPTION,
+    };
+    let len = points.len();
+    let hover_bounds = app.rate_bounds.clone();
     panel.child(
-        v_flex().h(CHART_HEIGHT).w_full().child(
-            AreaChart::new(points.to_vec())
-                .id("overview-throughput-chart")
-                .appear(false)
-                .x(|p| p.tick_label.clone())
-                .x_tick_count(4)
-                .y_axis(true)
-                .y_tick_format(chart_rate)
-                .y(|p| p.direct_kbps)
-                .name(common::direct())
-                .stroke(theme.chart_2)
-                .fill(theme.chart_2.opacity(0.18))
-                .linear()
-                .y(|p| p.proxy_kbps)
-                .name(common::proxy())
-                .stroke(theme.chart_1)
-                .fill(theme.chart_1.opacity(0.14))
-                .linear()
-                .tooltip_value(|_, _, value| chart_rate(value).into()),
-        ),
+        div()
+            .id("overview-throughput-chart")
+            .w_full()
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                let slot = slot_at(hover_bounds.get(), ev.position.x, len);
+                if this.rate_hover != slot {
+                    this.rate_hover = slot;
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered && this.rate_hover.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .child(rate_chart(
+                labels,
+                series,
+                chart_rate,
+                app.rate_hover,
+                app.rate_bounds.clone(),
+                frame,
+                CHART_HEIGHT,
+            )),
     )
 }
 

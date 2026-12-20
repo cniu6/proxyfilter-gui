@@ -156,7 +156,7 @@ pub(super) fn render(
     let mut panel = card(cx).child(top_bar(app, draft, cx));
     if app.compact {
         panel = panel.child(hint(
-            tr::draft_back(page.summary(app.rule_filter, draft.original_id())),
+            tr::draft_back(page.summary(app.rule_filter, app.saved_original(draft))),
             cx,
         ));
     }

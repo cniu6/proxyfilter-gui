@@ -13,13 +13,18 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
+use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::{
-    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
+    button::{Button, ButtonVariants},
+    h_flex,
+    scroll::ScrollableElement,
+    theme::ActiveTheme,
+    v_flex, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -112,7 +117,26 @@ impl ProxyFilterApp {
                         .border_1()
                         .border_color(cx.theme().border)
                         .gap_1()
-                        .child(notice(message.into(), cx)),
+                        .child(
+                            h_flex()
+                                .items_start()
+                                .gap_2()
+                                .child(notice(message.into(), cx).flex_1())
+                                .when(self.core.has_recovery_notice(), |row| {
+                                    row.child(
+                                        Button::new("dismiss-recovery-notice")
+                                            .ghost()
+                                            .dense()
+                                            .icon(IconName::Close)
+                                            .tooltip(crate::i18n::common::close())
+                                            .accessibility_label(crate::i18n::common::close())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.core.dismiss_recovery_notice();
+                                                cx.notify();
+                                            })),
+                                    )
+                                }),
+                        ),
                 )
             })
     }

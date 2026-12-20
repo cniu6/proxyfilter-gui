@@ -56,7 +56,7 @@ pub(super) fn cell(
             .when(row.hit_count > 0, |c| {
                 c.child(div().w(px(24.)).child(hit_bar(row.hit_ratio, cx)))
             })
-            .child(dt::muted(tr::count_times(row.hit_count), cx)),
+            .child(dt::muted(tr::count_times(row.hit_count), cx).flex_shrink_0()),
         Field::Edit => shielded(row_actions(row, ctx, cx)),
         Field::Enable => enable_control_small(row, cx),
     }
@@ -96,7 +96,7 @@ pub(in crate::ui::views::rules::list) fn preview_cell(
             .when(row.hit_count > 0, |c| {
                 c.child(div().w(px(24.)).child(hit_bar(row.hit_ratio, cx)))
             })
-            .child(dt::muted(tr::count_times(row.hit_count), cx)),
+            .child(dt::muted(tr::count_times(row.hit_count), cx).flex_shrink_0()),
         Field::Edit => {
             let slot = |icon: Icon| {
                 h_flex()

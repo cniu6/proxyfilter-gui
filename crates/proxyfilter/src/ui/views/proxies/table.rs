@@ -41,8 +41,8 @@ const WIDE: [(Field, Col); 9] = [
     (Field::Check, Col::fixed(46.)),
     (Field::Name, Col::grow_by(105., 1.5)),
     (Field::Type, Col::fixed(124.)),
-    (Field::Target, Col::grow_by(105., 1.3)),
-    (Field::Server, Col::grow(136.)),
+    (Field::Target, Col::grow_by(130., 1.3)),
+    (Field::Server, Col::grow(120.)),
     (Field::Exit, Col::grow(136.)),
     (Field::Status, Col::fixed(102.)),
     (Field::Traffic, Col::fixed(92.).end()),
@@ -50,11 +50,12 @@ const WIDE: [(Field, Col); 9] = [
 ];
 const MIDDLE: [(Field, Col); 8] = [
     (Field::Check, Col::fixed(46.)),
-    (Field::Name, Col::grow_by(98., 1.1)),
-    (Field::Type, Col::fixed(108.)),
-    (Field::Target, Col::grow(96.)),
-    (Field::Server, Col::grow(104.)),
-    (Field::Exit, Col::grow(104.)),
+    // Room for an IPv4 address with its port and the longest type badge.
+    (Field::Name, Col::grow_by(90., 1.)),
+    (Field::Type, Col::fixed(124.)),
+    (Field::Target, Col::grow_by(116., 1.4)),
+    (Field::Server, Col::grow(96.)),
+    (Field::Exit, Col::grow(84.)),
     (Field::Status, Col::fixed(90.)),
     (Field::Actions, Col::fixed(126.).end()),
 ];

@@ -24,6 +24,7 @@ crate::i18n::catalog! {
     port_bind;
     port_clients;
     port_duplicate;
+    port_mixed;
     port_proxy;
     ipv6_mtu;
     port_adapter;

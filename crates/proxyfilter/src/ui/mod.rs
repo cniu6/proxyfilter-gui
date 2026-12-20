@@ -180,6 +180,9 @@ pub struct ProxyFilterApp {
     nav_bounds: std::rc::Rc<std::cell::RefCell<shell::NavBounds>>,
     sparkline_hover: Option<usize>,
     sparkline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// Overview rate chart: the sample under the pointer and where it drew.
+    rate_hover: Option<usize>,
+    rate_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     page_scrolls: shell::PageScrolls,
     compact: bool,
     /// Window shorter than the dense pages need when their controls wrap.
@@ -426,6 +429,8 @@ impl ProxyFilterApp {
             nav_bounds: std::rc::Rc::new(std::cell::RefCell::new(shell::NavBounds::default())),
             sparkline_hover: None,
             sparkline_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
+            rate_hover: None,
+            rate_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
             short: false,

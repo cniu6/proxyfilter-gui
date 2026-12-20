@@ -178,6 +178,11 @@ impl RenderOnce for SlidingSegmented {
                 SegContent::Label(label) => segmented_accessible_name(label, active),
                 SegContent::Icon(_) => segmented_accessible_name(&tip, active),
             };
+            // A tooltip that repeats the visible label adds nothing.
+            let show_tip = match &item.content {
+                SegContent::Label(label) => *label != tip,
+                SegContent::Icon(_) => true,
+            };
 
             let mut btn = h_flex()
                 .id((self.id.clone(), index))
@@ -203,7 +208,9 @@ impl RenderOnce for SlidingSegmented {
                 .when(!active, |el| {
                     el.hover(move |s| s.bg(hover_bg).text_color(fg))
                 })
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .when(show_tip, |el| {
+                    el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
                 // GPUI delivers mouse, Enter, Space and AccessKit activation here.
                 .on_click(move |_, window, cx| {
                     if !active {

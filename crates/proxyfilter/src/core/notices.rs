@@ -41,14 +41,26 @@ pub(super) const LOGS_CLEAR: Problem = Problem::new(tr::logs_clear, "PF2004");
 pub(super) const LOGS_UNAVAILABLE: Problem = Problem::new(tr::logs_unavailable, "PF2005");
 
 impl super::UnifiedCore {
+    /// Whether a notice about the last run's cleanup is showing.
+    pub fn has_recovery_notice(&self) -> bool {
+        !self.recovery.lock().is_empty()
+    }
+
+    /// Hide the notices about the last run's cleanup; they report something
+    /// already fixed, so they need no action and should not stay on every page.
+    pub fn dismiss_recovery_notice(&self) {
+        self.recovery.lock().clear();
+    }
+
     /// Render current diagnostics at read time so changing languages never leaves stale text.
     pub fn diagnostic(&self) -> Option<String> {
         let unavailable =
             self.command_state() != super::CommandState::Closing && !self.journal().available();
         let messages: Vec<_> = self
             .recovery
-            .iter()
-            .copied()
+            .lock()
+            .clone()
+            .into_iter()
             .chain(*self.lifecycle.engine_error.read())
             .chain(
                 self.lifecycle
