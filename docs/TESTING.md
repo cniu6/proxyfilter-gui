@@ -649,3 +649,12 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - 打包：`installer/unix/check.sh` 与 `smoke-test.sh`（10 项，含真实 `dpkg-deb`、`rpmbuild`，macOS 便携 `.zip` 内的 `.app`）通过。用真实调试版程序打出 Linux x64 的 `.deb`、`.rpm`、`.tar.gz` 和原始文件，`.rpm` 依赖写入 `glibc >= 2.39`（本机构建），用 `rpm --root` 装进临时目录后文件与输入一致、卸载干净，解压后的便携程序 `--version` 正常。Linux 上的 `makensis` 能分别编出 x64 和 ARM64 安装包（用假程序），`ARCH=x86` 会被拒绝。`.pkg`、`.dmg`、Windows 真实安装包和手动工作流本身都没有运行。
 - **自绘外框实窗**（独立 `--data-dir`、`unshare -n`、假 `nmcli`）：X11 Xfwm4 开/关合成器、X11 Openbox 无合成器、Wayland 嵌套 Mutter 46.2、Weston 13、无头 Sway 下都只有应用自己的一套标题栏和三个按钮；Openbox 下 `_MOTIF_WM_HINTS=0x2,0,0,0,0`，拖动、边角缩放、最大化/还原、双击、最小化、关闭到托盘和唤醒均正常。设置“使用系统窗口外框”后重启，Xfwm4 画系统标题栏，应用不再画按钮。详见[实窗验收](R12_WINDOW_ACCEPTANCE.md#三端自绘窗口外框2026-12-18)。
 - **未覆盖**：Windows 贴靠布局与自绘按钮、macOS 红绿灯位置、KDE Plasma Wayland 与 GNOME 原生会话、`.pkg`/`.dmg`/NSIS 在真机上的安装与卸载、Windows ARM64 上的构建和 Wintun。
+
+## TUN 句柄预算与空闲连接缓冲（2026-12-20）
+
+分支 `feat/finish-duet-gaps`，Windows 开发机，只跑单元测试，未做真实流量压测。
+
+- **句柄口径**：中继类引擎（Mixed、nft、eBPF、pf、WinDivert）每条流同时占用「入站 + 出站」2 个文件句柄，TUN 的协议栈在进程内转发，每条流只占 1 个出站句柄。`max_concurrent_flows` 的实际上限现在按 `(软上限 - 保留) / 每流句柄数` 计算：中继 2，TUN 1，TUN 的 TCP 另受 4096 条内存上限约束，UDP 只受句柄预算约束。
+- **测试**：`limits::tests::tun_holds_one_handle_per_flow_and_relays_two`、`tun_gets_twice_the_descriptor_budget_of_a_relay` 以及原有 4 项共 6 项通过。
+- **空闲连接缓冲**：仓库里 TUN 的 smoltcp 收发缓冲仍是 2×64 KiB（每流 128 KiB），没有改成更小的值。协作会话里提到过的各引擎空闲连接内存（Mixed 约 50→7 KB、nft 26→5 KB、eBPF 20→4 KB、TUN 35→25 KB）是当时的汇报数字，本仓库没有复测，不作为承诺。
+- **未覆盖**：高并发下的真实描述符耗尽、不同系统软上限（Windows、macOS 256、Linux 1024）下的实测。
