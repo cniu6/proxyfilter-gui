@@ -62,8 +62,8 @@ impl Dial<'_> {
                 // Every hop speaks its own protocol (TLS, SOCKS, HTTP, Shadowsocks)
                 // and reads one byte at a time, so no exit byte is ever buffered.
                 let stream = chain::connect_route(stream, route, &target.host, target.port).await?;
-                self.guard
-                    .record_server(&route.exit, stream.peer_addr().ip());
+                // Only the entry hop is dialed from this machine; record it (never the exit).
+                self.guard.record_server(entry, stream.peer_addr().ip());
                 Ok(stream)
             }
         }

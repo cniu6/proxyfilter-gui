@@ -365,6 +365,12 @@ pub fn inspect_packet(pkt: &[u8]) -> Option<PacketMeta> {
             if ihl < 20 || total_len < ihl || total_len > pkt.len() {
                 return None;
             }
+            // Ignore IPv4 fragments (MF or non-zero fragment offset) so payload
+            // bytes are never parsed, rewritten, or checksummed as L4 headers.
+            let frag = u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF;
+            if frag != 0 {
+                return None;
+            }
             let proto = pkt[9];
             let src_ip = IpAddr::V4(Ipv4Addr::new(pkt[12], pkt[13], pkt[14], pkt[15]));
             let dst_ip = IpAddr::V4(Ipv4Addr::new(pkt[16], pkt[17], pkt[18], pkt[19]));
@@ -914,5 +920,19 @@ mod tests {
 
         // Family mismatch must be rejected cleanly.
         assert!(build_udp_reply_packet(d1, src6, payload).is_none());
+    }
+
+    #[test]
+    fn ipv4_fragments_are_ignored_instead_of_parsed_as_l4() {
+        let src: SocketAddr = "192.168.1.50:53000".parse().unwrap();
+        let dst: SocketAddr = "1.1.1.1:53".parse().unwrap();
+        let mut pkt = build_udp_reply_packet(dst, src, b"hello-udp").unwrap();
+        assert!(inspect_packet(&pkt).is_some());
+        pkt[6] = 0x20;
+        pkt[7] = 0x00;
+        assert!(inspect_packet(&pkt).is_none());
+        pkt[6] = 0x00;
+        pkt[7] = 0x01;
+        assert!(inspect_packet(&pkt).is_none());
     }
 }

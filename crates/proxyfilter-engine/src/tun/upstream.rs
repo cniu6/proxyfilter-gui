@@ -291,6 +291,34 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                 .map(strip_brackets)
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| dst.ip().to_canonical().to_string());
+            // Check raw hostnames of every hop before dialing so domain-to-domain
+            // upstream self-loops are rejected even when resolved IPs differ.
+            ensure!(
+                req.ctx
+                    .loop_guard
+                    .check_upstream_loop(
+                        &target_host,
+                        dst.port(),
+                        crate::chain::bare_host(&entry.host),
+                        entry.port,
+                    )
+                    .is_none(),
+                "TUN 上游代理地址回环"
+            );
+            for later in route.onward() {
+                let later_host = crate::chain::bare_host(&later.host);
+                ensure!(
+                    !req.ctx.loop_guard.targets_listener(later_host, later.port),
+                    "TUN 上游指向本地代理端口"
+                );
+                ensure!(
+                    req.ctx
+                        .loop_guard
+                        .check_upstream_loop(&target_host, dst.port(), later_host, later.port)
+                        .is_none(),
+                    "TUN 上游代理地址回环"
+                );
+            }
             let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
             let mut last_err = None;
             let mut connected = None;
@@ -462,6 +490,20 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                     && proxy.protocol.supports_mixed_udp()
                     && proxy.auth_issue().is_none(),
                 "仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
+            );
+            let proxy_host = crate::chain::bare_host(&proxy.host);
+            let target_host = req
+                .domain
+                .as_deref()
+                .map(strip_brackets)
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| dst.ip().to_canonical().to_string());
+            ensure!(
+                req.ctx
+                    .loop_guard
+                    .check_upstream_loop(&target_host, dst.port(), proxy_host, proxy.port)
+                    .is_none(),
+                "TUN 上游代理地址回环"
             );
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;

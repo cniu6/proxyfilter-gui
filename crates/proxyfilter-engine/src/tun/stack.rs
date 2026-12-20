@@ -116,6 +116,11 @@ pub fn parse_ip_packet(pkt: &[u8]) -> Option<ParsedIpPacket<'_>> {
             if ihl < 20 || total_len < ihl || total_len > pkt.len() {
                 return None;
             }
+            // Never interpret IPv4 fragments (MF or non-zero offset) as L4 headers.
+            let frag = u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF;
+            if frag != 0 {
+                return None;
+            }
             let proto = pkt[9];
             let src_ip = IpAddr::V4(Ipv4Addr::new(pkt[12], pkt[13], pkt[14], pkt[15]));
             let dst_ip = IpAddr::V4(Ipv4Addr::new(pkt[16], pkt[17], pkt[18], pkt[19]));
