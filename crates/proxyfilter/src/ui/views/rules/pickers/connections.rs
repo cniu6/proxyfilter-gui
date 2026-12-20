@@ -37,8 +37,9 @@ impl ConnPicker {
     ) -> Self {
         let search = Field::new("", tr::search_connections_placeholder, window, cx);
         let entity = search.entity();
-        let sub = cx.subscribe(&entity, |_, _, event: &InputEvent, cx| {
+        let sub = cx.subscribe(&entity, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.rule_screen.connections.scroll = UniformListScrollHandle::new();
                 cx.notify();
             }
         });

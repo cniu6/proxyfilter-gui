@@ -1,4 +1,4 @@
-//! 「系统连接」 rows from one kernel snapshot, filtered and paged purely.
+//! 「系统连接」 rows from one kernel snapshot, filtered and sliced purely.
 use super::{app_term, cap_name, PickedConn, PickedKey};
 use crate::i18n::rules::pickers as tr;
 use proxyfilter_engine::{ConnectionTable, SocketState, SystemConnection};
@@ -21,9 +21,9 @@ pub(in crate::ui::views::rules) struct SysRow {
     pub picked: PickedConn,
 }
 
-/// Filtered total, one page slice and the snapshot's own counters.
+/// Filtered total, one visible slice and the snapshot's own counters.
 pub(in crate::ui::views::rules) struct SysFilter {
-    /// Matches capped at `SYS_ROW_LIMIT`; drives the pager.
+    /// Matches capped at `SYS_ROW_LIMIT`; drives the virtual list height and count.
     pub total: usize,
     /// True when matches exceed the UI cap.
     pub capped: bool,

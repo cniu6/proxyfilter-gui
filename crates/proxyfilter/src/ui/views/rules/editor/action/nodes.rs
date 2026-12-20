@@ -194,6 +194,12 @@ fn node_button(
             .probe_status(&row.id)
             .unwrap_or_else(|| tr::unprobed().to_owned())
     };
+    let a11y = format!(
+        "{} · {} · {} · {status}",
+        row.name,
+        row.protocol,
+        if row.udp_capable { "TCP+UDP" } else { "TCP" },
+    );
     let inner = h_flex()
         .w_full()
         .items_center()
@@ -221,6 +227,8 @@ fn node_button(
     let mut button = Button::new(format!("node-row-{}-{}", side.key(), row.id))
         .w_full()
         .h(crate::ui::tokens::TABLE_ROW_H)
+        .toggled(picked_now)
+        .accessibility_label(a11y)
         .child(inner);
     if picked_now {
         let primary = cx.theme().primary;
