@@ -249,6 +249,7 @@ pub(crate) async fn pump(
     upload: bool,
     dns: DnsCheck<'_>,
 ) -> std::io::Result<()> {
+    const MAX_RELAY_BUF: usize = 128 * 1024;
     let mut buf = vec![0u8; 16 * 1024];
     let mut frames = crate::loop_guard::DnsFrames::default();
     loop {
@@ -256,6 +257,7 @@ pub(crate) async fn pump(
         if n == 0 {
             break;
         }
+        let was_full = dns.is_none() && n == buf.len();
         let ready;
         let out = match dns {
             Some((guard, protection, proxied)) => {
@@ -271,6 +273,9 @@ pub(crate) async fn pump(
             flow.add_bytes(out.len() as u64, 0);
         } else {
             flow.add_bytes(0, out.len() as u64);
+        }
+        if was_full && buf.len() < MAX_RELAY_BUF {
+            buf.resize((buf.len() * 2).min(MAX_RELAY_BUF), 0);
         }
     }
     output.shutdown().await

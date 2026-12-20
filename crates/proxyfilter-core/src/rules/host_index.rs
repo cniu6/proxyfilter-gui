@@ -9,13 +9,13 @@
 //! rule's full filter and taken in priority order, so the winner is the same
 //! one the linear scan would pick.
 
-use super::filters::{Domain, Filters, Normalized};
+use super::filters::{best_trigram, Domain, Filters, Normalized};
 use ipnet::IpNet;
 use std::collections::HashMap;
 use std::net::IpAddr;
 
 /// Ranks are positions in priority order; lists stay sorted and duplicate-free.
-fn push(list: &mut Vec<usize>, rank: usize) {
+pub(super) fn push(list: &mut Vec<usize>, rank: usize) {
     if list.last() != Some(&rank) {
         list.push(rank);
     }
@@ -24,13 +24,13 @@ fn push(list: &mut Vec<usize>, rank: usize) {
 /// Most keys name a single rule, so that case needs no extra allocation;
 /// a million-domain list would otherwise cost a heap block per domain.
 #[derive(Debug)]
-enum Ranks {
+pub(super) enum Ranks {
     One(usize),
     Many(Vec<usize>),
 }
 
 impl Ranks {
-    fn add(&mut self, rank: usize) {
+    pub fn add(&mut self, rank: usize) {
         match self {
             Self::One(first) if *first == rank => {}
             Self::One(first) => *self = Self::Many(vec![*first, rank]),
@@ -38,15 +38,23 @@ impl Ranks {
         }
     }
 
-    fn extend_into(&self, out: &mut Vec<usize>) {
+    #[inline]
+    pub fn as_slice(&self) -> &[usize] {
         match self {
-            Self::One(rank) => out.push(*rank),
-            Self::Many(list) => out.extend_from_slice(list),
+            Self::One(rank) => std::slice::from_ref(rank),
+            Self::Many(list) => list.as_slice(),
+        }
+    }
+
+    /// Shrink any multi-item vector to exact capacity once compilation finishes.
+    pub fn shrink(&mut self) {
+        if let Self::Many(list) = self {
+            list.shrink_to_fit();
         }
     }
 }
 
-fn file(map: &mut HashMap<Box<str>, Ranks>, key: &str, rank: usize) {
+pub(super) fn file_str(map: &mut HashMap<Box<str>, Ranks>, key: &str, rank: usize) {
     match map.get_mut(key) {
         Some(ranks) => ranks.add(rank),
         None => {
@@ -55,10 +63,19 @@ fn file(map: &mut HashMap<Box<str>, Ranks>, key: &str, rank: usize) {
     }
 }
 
+pub(super) fn file_trigram(map: &mut HashMap<[u8; 3], Ranks>, key: [u8; 3], rank: usize) {
+    match map.get_mut(&key) {
+        Some(ranks) => ranks.add(rank),
+        None => {
+            map.insert(key, Ranks::One(rank));
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Prefixes<K> {
-    /// Prefix length -> masked network -> ranks.
-    by_len: HashMap<u8, HashMap<K, Vec<usize>>>,
+    /// Prefix length -> masked network -> sorted ranks.
+    by_len: HashMap<u8, HashMap<K, Ranks>>,
     /// Lengths in use, longest first (order does not affect the result).
     lens: Vec<u8>,
 }
@@ -69,18 +86,33 @@ impl<K: std::hash::Hash + Eq + Copy> Prefixes<K> {
             self.lens.push(len);
             self.lens.sort_unstable_by(|a, b| b.cmp(a));
         }
-        push(
-            self.by_len.entry(len).or_default().entry(key).or_default(),
-            rank,
-        );
-    }
-
-    fn collect(&self, out: &mut Vec<usize>, key_for: impl Fn(u8) -> K) {
-        for &len in &self.lens {
-            if let Some(ranks) = self.by_len[&len].get(&key_for(len)) {
-                out.extend_from_slice(ranks);
+        let table = self.by_len.entry(len).or_default();
+        match table.get_mut(&key) {
+            Some(ranks) => ranks.add(rank),
+            None => {
+                table.insert(key, Ranks::One(rank));
             }
         }
+    }
+
+    #[inline]
+    fn visit(&self, key_for: impl Fn(u8) -> K, mut f: impl FnMut(&[usize])) {
+        for &len in &self.lens {
+            if let Some(ranks) = self.by_len[&len].get(&key_for(len)) {
+                f(ranks.as_slice());
+            }
+        }
+    }
+
+    fn shrink(&mut self) {
+        self.lens.shrink_to_fit();
+        for table in self.by_len.values_mut() {
+            for ranks in table.values_mut() {
+                ranks.shrink();
+            }
+            table.shrink_to_fit();
+        }
+        self.by_len.shrink_to_fit();
     }
 }
 
@@ -104,9 +136,10 @@ fn v6_mask(len: u8) -> u128 {
 pub(super) struct HostIndex {
     exact: HashMap<Box<str>, Ranks>,
     suffix: HashMap<Box<str>, Ranks>,
+    keywords: HashMap<[u8; 3], Ranks>,
     v4: Prefixes<u32>,
     v6: Prefixes<u128>,
-    /// Rules every flow must check: no destination condition, or a keyword.
+    /// Sorted ranks of rules with no destination condition or a `<3`-char/non-ASCII keyword.
     always: Vec<usize>,
 }
 
@@ -125,9 +158,12 @@ impl HostIndex {
         if by_domain {
             for domain in domains {
                 match domain {
-                    Domain::Exact(name) => file(&mut self.exact, name, rank),
-                    Domain::Suffix(name) => file(&mut self.suffix, name, rank),
-                    Domain::Keyword(_) => push(&mut self.always, rank),
+                    Domain::Exact(name) => file_str(&mut self.exact, name, rank),
+                    Domain::Suffix(name) => file_str(&mut self.suffix, name, rank),
+                    Domain::Keyword(kw) => match best_trigram(kw) {
+                        Some(tri) => file_trigram(&mut self.keywords, tri, rank),
+                        None => push(&mut self.always, rank),
+                    },
                 }
             }
         }
@@ -143,19 +179,39 @@ impl HostIndex {
         }
     }
 
-    /// Sorted, duplicate-free ranks of every rule this flow's host could match.
-    pub fn candidates(&self, norm: &Normalized, ip: Option<IpAddr>) -> Vec<usize> {
-        let mut out = self.always.clone();
+    pub fn shrink(&mut self) {
+        for r in self.exact.values_mut() {
+            r.shrink();
+        }
+        for r in self.suffix.values_mut() {
+            r.shrink();
+        }
+        for r in self.keywords.values_mut() {
+            r.shrink();
+        }
+        self.v4.shrink();
+        self.v6.shrink();
+        self.always.shrink_to_fit();
+    }
+
+    /// Visit every sorted candidate bucket this flow's destination could match,
+    /// with zero heap allocations and zero cloning of `self.always`.
+    #[inline]
+    pub fn visit_buckets(
+        &self,
+        norm: &Normalized<'_>,
+        ip: Option<IpAddr>,
+        mut visit: impl FnMut(&[usize]),
+    ) {
         if let Some(host) = norm.domain.as_deref() {
             if let Some(ranks) = self.exact.get(host) {
-                ranks.extend_into(&mut out);
+                visit(ranks.as_slice());
             }
             if !self.suffix.is_empty() {
-                // `a.b.c` can match suffixes `a.b.c`, `b.c` and `c`.
                 let mut rest = host;
                 loop {
                     if let Some(ranks) = self.suffix.get(rest) {
-                        ranks.extend_into(&mut out);
+                        visit(ranks.as_slice());
                     }
                     match rest.split_once('.') {
                         Some((_, tail)) => rest = tail,
@@ -163,19 +219,25 @@ impl HostIndex {
                     }
                 }
             }
+            if !self.keywords.is_empty() && host.len() >= 3 {
+                for win in host.as_bytes().windows(3) {
+                    if let Some(ranks) = self.keywords.get(win) {
+                        visit(ranks.as_slice());
+                    }
+                }
+            }
         }
         if let Some(ip) = ip {
-            // Rules may be written for the IPv4 form of a mapped address.
             let canonical = ip.to_canonical();
             for addr in [ip, canonical] {
                 match addr {
                     IpAddr::V4(v4) => {
                         let bits = u32::from(v4);
-                        self.v4.collect(&mut out, |len| bits & v4_mask(len));
+                        self.v4.visit(|len| bits & v4_mask(len), &mut visit);
                     }
                     IpAddr::V6(v6) => {
                         let bits = u128::from(v6);
-                        self.v6.collect(&mut out, |len| bits & v6_mask(len));
+                        self.v6.visit(|len| bits & v6_mask(len), &mut visit);
                     }
                 }
                 if canonical == ip {
@@ -183,8 +245,8 @@ impl HostIndex {
                 }
             }
         }
-        out.sort_unstable();
-        out.dedup();
-        out
+        if !self.always.is_empty() {
+            visit(&self.always);
+        }
     }
 }

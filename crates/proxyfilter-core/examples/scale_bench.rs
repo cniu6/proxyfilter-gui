@@ -442,7 +442,7 @@ fn main() -> Result<()> {
     bench_domain_scale(1_000_000, true);
     bench_cidr_scale(100_000);
     bench_mixed_rules(10_000, 100_000);
-    bench_mixed_rules(100_000, 5_000);
+    bench_mixed_rules(100_000, 100_000);
 
     bench_crypto()?;
     bench_ipc_framing();

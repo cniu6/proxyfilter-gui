@@ -2,8 +2,21 @@ use super::{FlowQuery, RoutingRule, TransportProtocol};
 use crate::issue::Issue;
 use anyhow::{ensure, Context, Result};
 use ipnet::{IpNet, Ipv4Subnets, Ipv6Subnets};
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr};
-use std::ops::RangeInclusive;
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PortRange {
+    start: u16,
+    end: u16,
+}
+
+impl PortRange {
+    #[inline]
+    fn contains(self, port: u16) -> bool {
+        port >= self.start && port <= self.end
+    }
+}
 
 fn port(text: &str) -> Result<u16> {
     let text = text.trim();
@@ -13,22 +26,25 @@ fn port(text: &str) -> Result<u16> {
     Ok(value)
 }
 
-fn port_range(spec: &str) -> Result<RangeInclusive<u16>> {
+fn port_range(spec: &str) -> Result<PortRange> {
     if let Some((a, b)) = spec.split_once('-') {
         let (start, end) = (port(a)?, port(b)?);
         ensure!(start <= end, Issue::ReversedPorts);
-        Ok(start..=end)
+        Ok(PortRange { start, end })
     } else {
         let value = port(spec)?;
-        Ok(value..=value)
+        Ok(PortRange {
+            start: value,
+            end: value,
+        })
     }
 }
 
 #[derive(Debug)]
 pub(super) enum Domain {
-    Exact(String),
-    Suffix(String),
-    Keyword(String),
+    Exact(Box<str>),
+    Suffix(Box<str>),
+    Keyword(Box<str>),
 }
 
 fn rootless(value: &str) -> &str {
@@ -52,7 +68,7 @@ impl Domain {
         let text = rootless(pattern.trim());
         if let Some(value) = text.strip_prefix("*.").or_else(|| text.strip_prefix('.')) {
             ensure!(valid_domain(value), Issue::DomainSuffix);
-            Ok(Self::Suffix(value.to_lowercase()))
+            Ok(Self::Suffix(value.to_lowercase().into_boxed_str()))
         } else if let Some(value) = text.strip_prefix('*').and_then(|s| s.strip_suffix('*')) {
             ensure!(
                 !value.is_empty()
@@ -62,20 +78,21 @@ impl Domain {
                     && value.chars().any(char::is_alphanumeric),
                 Issue::DomainKeyword
             );
-            Ok(Self::Keyword(value.to_lowercase()))
+            Ok(Self::Keyword(value.to_lowercase().into_boxed_str()))
         } else {
             ensure!(valid_domain(text), Issue::Domain);
-            Ok(Self::Exact(text.to_lowercase()))
+            Ok(Self::Exact(text.to_lowercase().into_boxed_str()))
         }
     }
 
+    #[inline]
     fn matches(&self, host: &str) -> bool {
         match self {
-            Self::Exact(value) => host == value,
+            Self::Exact(value) => host == &**value,
             Self::Suffix(value) => host
-                .strip_suffix(value)
+                .strip_suffix(&**value)
                 .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.')),
-            Self::Keyword(value) => host.contains(value),
+            Self::Keyword(value) => host.contains(&**value),
         }
     }
 }
@@ -231,47 +248,102 @@ fn address_nets(entry: &str) -> Result<Vec<IpNet>> {
     Err(invalid_address())
 }
 
-pub(super) struct Normalized {
-    pub name: String,
-    pub path: String,
-    pub domain: Option<String>,
+/// Pick the highest-selectivity 3-byte literal window from an ASCII glob or keyword.
+/// Every string matching `pattern` is guaranteed to contain these 3 contiguous bytes.
+pub(super) fn best_trigram(pattern: &str) -> Option<[u8; 3]> {
+    if !pattern.is_ascii() {
+        return None;
+    }
+    let mut best: Option<(u32, [u8; 3])> = None;
+    for seg in pattern.split(['*', '?']) {
+        if seg.len() < 3 {
+            continue;
+        }
+        for win in seg.as_bytes().windows(3) {
+            let tri = [win[0], win[1], win[2]];
+            let score = tri.iter().fold(0u32, |acc, &b| {
+                acc + match b {
+                    b'0'..=b'9' => 16,
+                    b'q' | b'x' | b'z' | b'j' | b'k' | b'v' => 8,
+                    b'-' | b'_' => 6,
+                    b'.' => 1,
+                    _ => 3,
+                }
+            });
+            if best.is_none_or(|(prev, _)| score >= prev) {
+                best = Some((score, tri));
+            }
+        }
+    }
+    best.map(|(_, tri)| tri)
 }
 
-impl Normalized {
-    pub fn new(query: &FlowQuery<'_>) -> Self {
-        let path = normalized_path(
-            if query.process_path.is_empty() && query.process_name.contains(['/', '\\']) {
-                query.process_name
-            } else {
-                query.process_path
-            },
-        );
-        let name = if query.process_name.is_empty() {
-            &path
+#[inline]
+fn cow_lowercase(value: &str) -> Cow<'_, str> {
+    let already_lower = if value.is_ascii() {
+        !value.bytes().any(|b| b.is_ascii_uppercase())
+    } else {
+        !value.chars().any(char::is_uppercase)
+    };
+    if already_lower {
+        Cow::Borrowed(value)
+    } else {
+        Cow::Owned(value.to_lowercase())
+    }
+}
+
+#[inline]
+fn cow_normalized_path(value: &str) -> Cow<'_, str> {
+    let already_clean = if value.is_ascii() {
+        !value.bytes().any(|b| b.is_ascii_uppercase() || b == b'\\')
+    } else {
+        !value.contains('\\') && !value.chars().any(char::is_uppercase)
+    };
+    if already_clean {
+        Cow::Borrowed(value)
+    } else {
+        Cow::Owned(normalized_path(value))
+    }
+}
+
+pub(super) struct Normalized<'a> {
+    pub name: Cow<'a, str>,
+    pub path: Cow<'a, str>,
+    pub domain: Option<Cow<'a, str>>,
+}
+
+impl<'a> Normalized<'a> {
+    pub fn new(query: &FlowQuery<'a>) -> Self {
+        let raw_path = if query.process_path.is_empty() && query.process_name.contains(['/', '\\'])
+        {
+            query.process_name
+        } else {
+            query.process_path
+        };
+        let path = cow_normalized_path(raw_path);
+        let name_source = if query.process_name.is_empty() {
+            raw_path
         } else {
             query.process_name
         };
-        let name = name
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or_default()
-            .to_lowercase();
+        let raw_name = name_source.rsplit(['/', '\\']).next().unwrap_or_default();
+        let name = cow_lowercase(raw_name);
         let domain = query
             .dst_domain
             .map(rootless)
             .filter(|d| valid_domain(d))
-            .map(str::to_lowercase);
+            .map(cow_lowercase);
         Self { name, path, domain }
     }
 }
 
 #[derive(Debug)]
 pub(super) struct Filters {
-    pub processes: Vec<String>,
+    pub processes: Box<[Box<str>]>,
+    domains: Box<[Domain]>,
+    networks: Box<[IpNet]>,
+    ports: Box<[PortRange]>,
     pub has_glob: bool,
-    domains: Vec<Domain>,
-    networks: Vec<IpNet>,
-    ports: Vec<RangeInclusive<u16>>,
     any_host: bool,
 }
 
@@ -288,14 +360,14 @@ impl Filters {
                 Issue::ProcessPattern
             );
             has_glob |= pattern.contains(['*', '?']);
-            processes.push(pattern);
+            processes.push(pattern.into_boxed_str());
         }
-        let ports = rule
+        let ports: Vec<PortRange> = rule
             .ports
             .iter()
             .map(|p| port_range(p))
             .collect::<Result<_>>()?;
-        let domains = rule
+        let domains: Vec<Domain> = rule
             .domains
             .iter()
             .map(|d| Domain::parse(d))
@@ -310,11 +382,11 @@ impl Filters {
             networks.extend(expanded);
         }
         Ok(Self {
-            processes,
+            processes: processes.into_boxed_slice(),
+            domains: domains.into_boxed_slice(),
+            networks: networks.into_boxed_slice(),
+            ports: ports.into_boxed_slice(),
             has_glob,
-            domains,
-            networks,
-            ports,
             any_host: rule.match_any_host,
         })
     }
@@ -338,19 +410,19 @@ impl Filters {
         &self,
         proto: TransportProtocol,
         query: &FlowQuery<'_>,
-        norm: &Normalized,
+        norm: &Normalized<'_>,
     ) -> bool {
         use TransportProtocol::{Any, Quic, Udp};
         if proto != Any && proto != query.protocol && !(proto == Udp && query.protocol == Quic) {
             return false;
         }
-        if !self.ports.is_empty() && !self.ports.iter().any(|p| p.contains(&query.dst_port)) {
+        if !self.ports.is_empty() && !self.ports.iter().any(|p| p.contains(query.dst_port)) {
             return false;
         }
         // Rules without globs have either no process filter or an exact index match.
         if self.has_glob
             && !self.processes.iter().any(|pattern| {
-                let value = if pattern.contains('/') {
+                let value: &str = if pattern.contains('/') {
                     &norm.path
                 } else {
                     &norm.name
@@ -367,9 +439,10 @@ impl Filters {
         };
         let ip_match = || {
             query.dst_ip.is_some_and(|ip| {
+                let canonical = ip.to_canonical();
                 self.networks
                     .iter()
-                    .any(|net| net.contains(&ip) || net.contains(&ip.to_canonical()))
+                    .any(|net| net.contains(&ip) || (canonical != ip && net.contains(&canonical)))
             })
         };
         if self.any_host && !self.domains.is_empty() && !self.networks.is_empty() {

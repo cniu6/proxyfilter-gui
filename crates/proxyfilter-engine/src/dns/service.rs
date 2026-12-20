@@ -68,6 +68,11 @@ fn fakeable(name: &str) -> bool {
         || matches!(last, "local" | "localhost" | "arpa" | "internal" | "lan"))
 }
 
+pub(super) enum LocalDecision {
+    Answered(Option<Vec<u8>>),
+    Forward(Query),
+}
+
 impl DnsService {
     pub fn new(cfg: &DnsServerConfig, ipv6: bool, guard: OutboundGuard) -> Result<Self> {
         cfg.validate()?;
@@ -155,47 +160,60 @@ impl DnsService {
         self.answer(query, wire::RCODE_OK, &[])
     }
 
-    /// Answer one DNS message. `None` means the datagram is dropped.
-    pub async fn handle(&self, packet: &[u8]) -> Option<Vec<u8>> {
+    /// Synchronous fast path for in-memory answers (FakeIP, NODATA, malformed,
+    /// non-IN, PTR-in-pool). Avoids spawning an async task per UDP datagram.
+    pub(super) fn handle_local(&self, packet: &[u8]) -> LocalDecision {
         self.counters.queries.fetch_add(1, Ordering::Relaxed);
         let query = match wire::parse_query(packet) {
             Ok(q) => q,
             Err(reject) => {
                 self.counters.malformed.fetch_add(1, Ordering::Relaxed);
-                return reject.id.map(|id| wire::error_response(id, reject.rcode));
+                return LocalDecision::Answered(
+                    reject.id.map(|id| wire::error_response(id, reject.rcode)),
+                );
             }
         };
         if query.qclass != wire::CLASS_IN {
-            return Some(self.answer(&query, wire::RCODE_REFUSED, &[]));
+            return LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_REFUSED, &[])));
         }
         let fake_mode = self.mode == DnsServerMode::FakeIp;
         match query.qtype {
-            wire::TYPE_HTTPS | wire::TYPE_SVCB => Some(self.nodata(&query)),
+            wire::TYPE_HTTPS | wire::TYPE_SVCB => {
+                LocalDecision::Answered(Some(self.nodata(&query)))
+            }
             wire::TYPE_A | wire::TYPE_AAAA if fake_mode && fakeable(&query.name) => {
                 let v6 = query.qtype == wire::TYPE_AAAA;
                 if v6 && !self.pool.has_v6() {
-                    return Some(self.nodata(&query));
+                    return LocalDecision::Answered(Some(self.nodata(&query)));
                 }
-                Some(match self.pool.map(&query.name, v6) {
+                LocalDecision::Answered(Some(match self.pool.map(&query.name, v6) {
                     Some(ip) => {
                         self.counters.fake_answers.fetch_add(1, Ordering::Relaxed);
                         self.answer(&query, wire::RCODE_OK, &[ip])
                     }
                     None => self.answer(&query, wire::RCODE_SERVFAIL, &[]),
-                })
+                }))
             }
             wire::TYPE_PTR
                 if fake_mode
                     && wire::ptr_ipv4(&query.name)
                         .is_some_and(|ip| self.pool.contains(ip.into())) =>
             {
-                Some(self.answer(&query, wire::RCODE_NXDOMAIN, &[]))
+                LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_NXDOMAIN, &[])))
             }
-            _ => Some(self.forward(packet, &query).await),
+            _ => LocalDecision::Forward(query),
         }
     }
 
-    async fn forward(&self, packet: &[u8], query: &Query) -> Vec<u8> {
+    /// Answer one DNS message. `None` means the datagram is dropped.
+    pub async fn handle(&self, packet: &[u8]) -> Option<Vec<u8>> {
+        match self.handle_local(packet) {
+            LocalDecision::Answered(reply) => reply,
+            LocalDecision::Forward(query) => Some(self.forward(packet, &query).await),
+        }
+    }
+
+    pub(super) async fn forward(&self, packet: &[u8], query: &Query) -> Vec<u8> {
         for &resolver in &self.resolvers {
             if let Ok(resp) = self.exchange(resolver, packet).await {
                 self.counters.forwarded.fetch_add(1, Ordering::Relaxed);

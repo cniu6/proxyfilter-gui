@@ -532,8 +532,8 @@ impl TunStack {
     ) -> usize {
         self.buffer_cfg = ResolvedTunBuffer::from(&ctx.protection.load().tun_buffer);
         let mut processed = self.take_owner_answers(ctx, rt);
-        // 1. Pull up to 64 inbound IP packets from the TUN device.
-        for _ in 0..64 {
+        // 1. Pull up to 256 inbound IP packets from the TUN device so large windows drain in one step.
+        for _ in 0..256 {
             match device.try_recv() {
                 Ok(Some(pkt)) => {
                     self.handle_inbound(pkt, ctx, rt);
@@ -543,18 +543,18 @@ impl TunStack {
             }
         }
 
-        // 2. Poll smoltcp so SYN -> SYN-ACK, ACKs, and segments advance.
+        // 2. Poll smoltcp and pump TCP bridges up to 3 rounds while bytes keep moving,
+        //    so freed receive windows and newly staged segments advance immediately.
         let now = self.smol_now();
         self.iface.poll(now, &mut self.phy, &mut self.sockets);
-
-        // 3. Pump bidirectional bytes between active smoltcp TCP sockets and Tokio upstream tasks.
-        if self.pump_tcp_bridges() {
+        for _ in 0..3 {
+            if !self.pump_tcp_bridges() {
+                break;
+            }
             processed += 1;
+            let now = self.smol_now();
+            self.iface.poll(now, &mut self.phy, &mut self.sockets);
         }
-
-        // 4. Poll again if writing from upstream queued fresh outbound TCP segments.
-        let now = self.smol_now();
-        self.iface.poll(now, &mut self.phy, &mut self.sockets);
 
         // 5. Flush smoltcp TX packets + UDP reply packets back into the TUN device.
         while let Some(pkt) = self.phy.tx_queue.pop_front() {
@@ -821,6 +821,11 @@ impl TunStack {
         for (&key, bridge) in &mut self.tcp_sessions {
             let sock = self.sockets.get_mut::<SmolTcpSocket>(bridge.handle);
             sock.set_nagle_enabled(!buf_cfg.tcp_nodelay);
+            sock.set_ack_delay(if buf_cfg.tcp_nodelay {
+                None
+            } else {
+                Some(smoltcp::time::Duration::from_millis(10))
+            });
 
             // 1. Flush any backpressured RX chunk first; while full, stop reading from
             //    smoltcp so its TCP receive window shrinks and applies real backpressure.
@@ -906,13 +911,15 @@ impl TunStack {
                     }
                 }
             }
-            if sock.can_send() && !bridge.pending_tx.is_empty() {
+            // Drain both slices of a wrapped VecDeque in the same step when socket buffer permits.
+            while sock.can_send() && !bridge.pending_tx.is_empty() {
                 let (head, _) = bridge.pending_tx.as_slices();
-                if let Ok(sent) = sock.send_slice(head) {
-                    bridge.pending_tx.drain_front(sent, now);
-                    if sent > 0 {
+                match sock.send_slice(head) {
+                    Ok(sent) if sent > 0 => {
+                        bridge.pending_tx.drain_front(sent, now);
                         moved = true;
                     }
+                    _ => break,
                 }
             }
             let _ = bridge.pending_tx.maybe_shrink(&buf_cfg, now);

@@ -1,5 +1,5 @@
-use super::filters::{Filters, Normalized};
-use super::host_index::HostIndex;
+use super::filters::{best_trigram, Filters, Normalized};
+use super::host_index::{file_str, file_trigram, push, HostIndex, Ranks};
 use super::{FlowQuery, RoutingRule};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
@@ -14,8 +14,12 @@ struct IndexedRule {
 #[derive(Debug, Default)]
 pub(super) struct RuleIndex {
     ranked: Vec<IndexedRule>,
-    by_process: HashMap<String, Vec<usize>>,
-    /// Rules not tied to one exact process name, filed by destination.
+    by_process: HashMap<Box<str>, Ranks>,
+    name_globs: HashMap<[u8; 3], Ranks>,
+    path_globs: HashMap<[u8; 3], Ranks>,
+    short_name_globs: Vec<usize>,
+    short_path_globs: Vec<usize>,
+    /// Rules with no process condition, filed by destination.
     global: HostIndex,
 }
 
@@ -49,18 +53,44 @@ impl RuleIndex {
                 continue;
             }
             let rank = index.ranked.len();
-            if filters.processes.is_empty() || filters.has_glob {
+            if filters.processes.is_empty() {
                 index.global.insert(rank, &filters);
-            } else {
+            } else if !filters.has_glob {
                 for process in std::mem::take(&mut filters.processes) {
-                    let bucket = index.by_process.entry(process).or_default();
-                    if bucket.last() != Some(&rank) {
-                        bucket.push(rank);
+                    file_str(&mut index.by_process, &process, rank);
+                }
+            } else {
+                for pattern in &filters.processes {
+                    if !pattern.contains(['*', '?']) {
+                        file_str(&mut index.by_process, pattern, rank);
+                    } else if pattern.contains('/') {
+                        match best_trigram(pattern) {
+                            Some(tri) => file_trigram(&mut index.path_globs, tri, rank),
+                            None => push(&mut index.short_path_globs, rank),
+                        }
+                    } else {
+                        match best_trigram(pattern) {
+                            Some(tri) => file_trigram(&mut index.name_globs, tri, rank),
+                            None => push(&mut index.short_name_globs, rank),
+                        }
                     }
                 }
             }
             index.ranked.push(IndexedRule { source, filters });
         }
+        index.ranked.shrink_to_fit();
+        for r in index.by_process.values_mut() {
+            r.shrink();
+        }
+        for r in index.name_globs.values_mut() {
+            r.shrink();
+        }
+        for r in index.path_globs.values_mut() {
+            r.shrink();
+        }
+        index.short_name_globs.shrink_to_fit();
+        index.short_path_globs.shrink_to_fit();
+        index.global.shrink();
         Ok(index)
     }
 
@@ -71,16 +101,8 @@ impl RuleIndex {
     ) -> Option<&'a RoutingRule> {
         let norm = Normalized::new(query);
         let mut best = self.ranked.len();
-        let global = self.global.candidates(&norm, query.dst_ip);
-        for bucket in [
-            self.by_process.get(&norm.name),
-            self.by_process.get(&norm.path),
-            Some(&global),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            for &rank in bucket {
+        let mut check_slice = |slice: &[usize]| {
+            for &rank in slice {
                 if rank >= best {
                     break;
                 }
@@ -93,7 +115,44 @@ impl RuleIndex {
                     break;
                 }
             }
+        };
+
+        if !norm.name.is_empty() {
+            if let Some(ranks) = self.by_process.get(norm.name.as_ref()) {
+                check_slice(ranks.as_slice());
+            }
         }
+        if !norm.path.is_empty() {
+            if let Some(ranks) = self.by_process.get(norm.path.as_ref()) {
+                check_slice(ranks.as_slice());
+            }
+        }
+        if !norm.name.is_empty() {
+            if !self.name_globs.is_empty() && norm.name.len() >= 3 {
+                for win in norm.name.as_bytes().windows(3) {
+                    if let Some(ranks) = self.name_globs.get(win) {
+                        check_slice(ranks.as_slice());
+                    }
+                }
+            }
+            if !self.short_name_globs.is_empty() {
+                check_slice(&self.short_name_globs);
+            }
+        }
+        if !norm.path.is_empty() {
+            if !self.path_globs.is_empty() && norm.path.len() >= 3 {
+                for win in norm.path.as_bytes().windows(3) {
+                    if let Some(ranks) = self.path_globs.get(win) {
+                        check_slice(ranks.as_slice());
+                    }
+                }
+            }
+            if !self.short_path_globs.is_empty() {
+                check_slice(&self.short_path_globs);
+            }
+        }
+        self.global
+            .visit_buckets(&norm, query.dst_ip, &mut check_slice);
         self.ranked.get(best).map(|item| &rules[item.source])
     }
 }
@@ -123,7 +182,7 @@ mod tests {
                         } else {
                             &norm.name
                         };
-                        !v.is_empty() && (f.has_glob || p == v)
+                        !v.is_empty() && (f.has_glob || **p == **v)
                     });
                 if f.has_glob {
                     f.processes = procs;
@@ -184,7 +243,16 @@ mod tests {
         "::ffff:10.1.2.3",
         "1.1.1.1",
     ];
-    const PROCS: &[&str] = &["curl", "firefox", "fire*", "/usr/bin/curl"];
+    const PROCS: &[&str] = &[
+        "curl",
+        "firefox",
+        "fire*",
+        "f*",
+        "*ox",
+        "worker-76-*.exe",
+        "/usr/bin/curl",
+        "/usr/*/curl",
+    ];
 
     #[test]
     fn index_picks_the_same_rule_as_a_priority_scan() {
@@ -222,7 +290,7 @@ mod tests {
                     if rng.next().is_multiple_of(3) {
                         r.ports.push(rng.pick(&["443", "80-90", "53"]).to_string());
                     }
-                    if rng.next().is_multiple_of(3) {
+                    for _ in 0..rng.next() % 3 {
                         r.processes.push(rng.pick(PROCS).to_string());
                     }
                     r
@@ -234,8 +302,8 @@ mod tests {
                     (!rng.next().is_multiple_of(4)).then(|| rng.pick(IPS).parse().unwrap());
                 let domain = (!rng.next().is_multiple_of(3)).then(|| *rng.pick(NAMES));
                 let query = FlowQuery {
-                    process_name: rng.pick(&["curl", "firefox", ""]),
-                    process_path: rng.pick(&["/usr/bin/curl", ""]),
+                    process_name: rng.pick(&["curl", "firefox", "worker-76-x64.exe", ""]),
+                    process_path: rng.pick(&["/usr/bin/curl", "/usr/local/curl", ""]),
                     dst_domain: domain,
                     dst_ip: ip,
                     dst_port: *rng.pick(&[443u16, 85, 53, 8080]),

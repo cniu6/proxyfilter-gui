@@ -6,15 +6,17 @@
 //! makes the server fail loudly instead of being talked to.
 
 use super::{busy_response, serve_connection, ClientError, Endpoint, Handler, Limits, WorkerSlot};
+use parking_lot::{Condvar, Mutex};
 use proxyfilter_core::ipc::{self as proto, ProtocolError};
+use std::cmp::Ordering as CmpOrdering;
+use std::collections::{BinaryHeap, VecDeque};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
@@ -46,42 +48,119 @@ fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-/// Cancels pending I/O on a handle when it expires; joined on drop so the
-/// handle can never be cancelled after it has been closed and reused.
-struct Watchdog {
-    disarm: Option<Sender<()>>,
-    thread: Option<JoinHandle<()>>,
+struct TimerEntry {
+    deadline: Instant,
+    seq: u64,
+    slot: Arc<Mutex<Option<isize>>>,
 }
 
-struct RawPipe(isize);
+impl PartialEq for TimerEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.deadline == other.deadline && self.seq == other.seq
+    }
+}
+
+impl Eq for TimerEntry {}
+
+impl PartialOrd for TimerEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for TimerEntry {
+    /// Min-heap ordering: earliest deadline (then lowest `seq`) pops first.
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        other
+            .deadline
+            .cmp(&self.deadline)
+            .then_with(|| other.seq.cmp(&self.seq))
+    }
+}
+
+struct WatchdogHub {
+    heap: Mutex<BinaryHeap<TimerEntry>>,
+    wake: Condvar,
+    next_seq: AtomicU64,
+}
+
+fn watchdog_hub() -> &'static WatchdogHub {
+    static HUB: OnceLock<WatchdogHub> = OnceLock::new();
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    let hub = HUB.get_or_init(|| WatchdogHub {
+        heap: Mutex::new(BinaryHeap::new()),
+        wake: Condvar::new(),
+        next_seq: AtomicU64::new(1),
+    });
+    STARTED.call_once(|| {
+        std::thread::Builder::new()
+            .name("proxyfilter-ipc-watchdog".into())
+            .spawn(move || watchdog_loop(hub))
+            .expect("spawn ipc watchdog timer");
+    });
+    hub
+}
+
+fn watchdog_loop(hub: &'static WatchdogHub) {
+    loop {
+        let expired = {
+            let mut heap = hub.heap.lock();
+            loop {
+                let now = Instant::now();
+                if heap.peek().is_some_and(|top| top.deadline <= now) {
+                    break heap.pop();
+                }
+                match heap.peek() {
+                    Some(top) => {
+                        let wait = top.deadline.saturating_duration_since(now);
+                        hub.wake.wait_for(&mut heap, wait);
+                    }
+                    None => hub.wake.wait(&mut heap),
+                }
+            }
+        };
+        if let Some(entry) = expired {
+            // Hold the slot mutex across CancelIoEx so Watchdog::drop cannot
+            // return (and allow CloseHandle / handle reuse) while cancellation runs.
+            let slot = entry.slot.lock();
+            if let Some(raw) = *slot {
+                // SAFETY: `raw` is live and exclusively guarded against close until `slot` unlocks.
+                unsafe { CancelIoEx(raw as HANDLE, null()) };
+            }
+        }
+    }
+}
+
+/// Cancels pending I/O on a handle when it expires; synchronized on drop so the
+/// handle can never be cancelled after it has been closed and reused.
+struct Watchdog {
+    slot: Arc<Mutex<Option<isize>>>,
+}
 
 impl Watchdog {
     fn start(handle: RawHandle, duration: Duration) -> Self {
-        let (tx, rx) = channel::<()>();
-        let raw = RawPipe(handle as isize);
-        let thread = std::thread::Builder::new()
-            .name("proxyfilter-ipc-watchdog".into())
-            .spawn(move || {
-                let raw = raw;
-                if let Err(RecvTimeoutError::Timeout) = rx.recv_timeout(duration) {
-                    // SAFETY: the owner joins this thread before closing the handle.
-                    unsafe { CancelIoEx(raw.0 as HANDLE, null()) };
-                }
-            })
-            .ok();
-        Self {
-            disarm: Some(tx),
-            thread,
+        let hub = watchdog_hub();
+        let slot = Arc::new(Mutex::new(Some(handle as isize)));
+        let deadline = Instant::now() + duration;
+        let seq = hub.next_seq.fetch_add(1, Ordering::Relaxed);
+        let mut heap = hub.heap.lock();
+        let should_wake = heap.peek().is_none_or(|top| deadline < top.deadline);
+        heap.push(TimerEntry {
+            deadline,
+            seq,
+            slot: Arc::clone(&slot),
+        });
+        if should_wake {
+            hub.wake.notify_one();
         }
+        drop(heap);
+        Self { slot }
     }
 }
 
 impl Drop for Watchdog {
     fn drop(&mut self) {
-        drop(self.disarm.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        *self.slot.lock() = None;
     }
 }
 
@@ -198,8 +277,17 @@ pub(super) fn build_sddl(user_sid: &str) -> String {
     format!("D:P(A;;GA;;;SY)(A;;GRGW;;;BA)(A;;GRGW;;;{user_sid})")
 }
 
+fn cached_sddl() -> io::Result<&'static [u16]> {
+    static SDDL: OnceLock<Vec<u16>> = OnceLock::new();
+    if let Some(sddl) = SDDL.get() {
+        return Ok(sddl.as_slice());
+    }
+    let built = wide(std::ffi::OsStr::new(&build_sddl(&current_user_sid()?)));
+    Ok(SDDL.get_or_init(|| built).as_slice())
+}
+
 fn create_instance(name: &[u16], first: bool) -> io::Result<File> {
-    let sddl = wide(std::ffi::OsStr::new(&build_sddl(&current_user_sid()?)));
+    let sddl = cached_sddl()?;
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: `sddl` is NUL terminated; `descriptor` is freed below.
     let converted = unsafe {
@@ -269,7 +357,22 @@ pub(super) fn spawn_server(
     std::thread::Builder::new()
         .name("proxyfilter-ipc".into())
         .spawn(move || {
+            struct Pool {
+                queue: VecDeque<(Conn, WorkerSlot)>,
+                idle: usize,
+                live: usize,
+                closed: bool,
+            }
             let workers = Arc::new(AtomicUsize::new(0));
+            let pool = Arc::new((
+                Mutex::new(Pool {
+                    queue: VecDeque::new(),
+                    idle: 0,
+                    live: 0,
+                    closed: false,
+                }),
+                Condvar::new(),
+            ));
             let mut next = Some(first);
             while !stop.load(Ordering::Acquire) {
                 let Some(pipe) = next.take() else {
@@ -292,15 +395,67 @@ pub(super) fn spawn_server(
                     conn.finish();
                     continue;
                 };
-                let handler = Arc::clone(&handler);
-                let spawned = std::thread::Builder::new()
-                    .name("proxyfilter-ipc-conn".into())
-                    .spawn(move || {
-                        let _slot = slot;
-                        serve_connection(&mut conn, &handler, limits);
-                    });
-                drop(spawned);
+                let mut need_worker = false;
+                {
+                    let (lock, cvar) = &*pool;
+                    let mut st = lock.lock();
+                    st.queue.push_back((conn, slot));
+                    if st.idle > 0 {
+                        cvar.notify_one();
+                    } else if st.live < limits.max_workers {
+                        st.live += 1;
+                        need_worker = true;
+                    }
+                }
+                if need_worker {
+                    let pool_ref = Arc::clone(&pool);
+                    let handler = Arc::clone(&handler);
+                    if std::thread::Builder::new()
+                        .name("proxyfilter-ipc-conn".into())
+                        .spawn(move || {
+                            let (lock, cvar) = &*pool_ref;
+                            loop {
+                                let job = {
+                                    let mut st = lock.lock();
+                                    loop {
+                                        if let Some(job) = st.queue.pop_front() {
+                                            break Some(job);
+                                        }
+                                        if st.closed {
+                                            st.live -= 1;
+                                            break None;
+                                        }
+                                        st.idle += 1;
+                                        let timed_out = cvar
+                                            .wait_for(&mut st, Duration::from_secs(2))
+                                            .timed_out();
+                                        st.idle -= 1;
+                                        if timed_out && st.queue.is_empty() {
+                                            st.live -= 1;
+                                            break None;
+                                        }
+                                    }
+                                };
+                                match job {
+                                    Some((mut c, _slot)) => {
+                                        serve_connection(&mut c, &handler, limits);
+                                    }
+                                    None => break,
+                                }
+                            }
+                        })
+                        .is_err()
+                    {
+                        let (lock, cvar) = &*pool;
+                        let mut st = lock.lock();
+                        st.live -= 1;
+                        cvar.notify_one();
+                    }
+                }
             }
+            let (lock, cvar) = &*pool;
+            lock.lock().closed = true;
+            cvar.notify_all();
         })
 }
 

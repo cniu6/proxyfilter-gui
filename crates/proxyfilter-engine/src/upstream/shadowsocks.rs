@@ -215,6 +215,11 @@ enum Stage {
     Payload(usize),
 }
 
+/// Maximum plaintext coalesced into one outbound TCP write (~64 KiB = 4 frames).
+const MAX_WRITE_BATCH: usize = 4 * MAX_CHUNK;
+const INITIAL_RX_BUF: usize = 20 * 1024;
+const MAX_RX_BUF: usize = 64 * 1024;
+
 /// A Shadowsocks AEAD stream over `S`. The same type serves both directions
 /// of a connection: it seals what is written and opens what is read.
 pub struct ShadowsocksStream<S> {
@@ -225,7 +230,9 @@ pub struct ShadowsocksStream<S> {
     out: Vec<u8>,
     out_pos: usize,
     opener: Option<Opener>,
-    raw: Vec<u8>,
+    rx: Vec<u8>,
+    rx_pos: usize,
+    rx_len: usize,
     stage: Stage,
     plain: Vec<u8>,
     plain_pos: usize,
@@ -242,7 +249,9 @@ impl<S> ShadowsocksStream<S> {
             out: Vec::new(),
             out_pos: 0,
             opener: None,
-            raw: Vec::new(),
+            rx: Vec::new(),
+            rx_pos: 0,
+            rx_len: 0,
             stage: Stage::Salt,
             plain: Vec::new(),
             plain_pos: 0,
@@ -287,6 +296,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        let start_filled = buf.filled().len();
         loop {
             if this.plain_pos < this.plain.len() {
                 let n = buf.remaining().min(this.plain.len() - this.plain_pos);
@@ -296,7 +306,9 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                     this.plain.clear();
                     this.plain_pos = 0;
                 }
-                return Poll::Ready(Ok(()));
+                if buf.remaining() == 0 {
+                    return Poll::Ready(Ok(()));
+                }
             }
             if buf.remaining() == 0 {
                 return Poll::Ready(Ok(()));
@@ -306,34 +318,59 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                 Stage::Length => 2 + TAG_LEN,
                 Stage::Payload(n) => n + TAG_LEN,
             };
-            while this.raw.len() < need {
-                let mut tmp = [0u8; 4096];
-                let want = (need - this.raw.len()).min(tmp.len());
-                let mut read = ReadBuf::new(&mut tmp[..want]);
+            while this.rx_len - this.rx_pos < need {
+                // Never stall already-decrypted plaintext waiting for a future frame.
+                if buf.filled().len() > start_filled {
+                    return Poll::Ready(Ok(()));
+                }
+                if this.rx_pos == this.rx_len {
+                    this.rx_pos = 0;
+                    this.rx_len = 0;
+                }
+                if this.rx.is_empty() {
+                    this.rx.resize(INITIAL_RX_BUF.max(need), 0);
+                } else {
+                    let buffered = this.rx_len - this.rx_pos;
+                    let missing = need - buffered;
+                    let min_tail = missing.max(16 * 1024).min(this.rx.len());
+                    if this.rx.len() - this.rx_len < min_tail && this.rx_pos > 0 {
+                        this.rx.copy_within(this.rx_pos..this.rx_len, 0);
+                        this.rx_len = buffered;
+                        this.rx_pos = 0;
+                    }
+                    if this.rx.len() < MAX_RX_BUF && this.rx.len() - this.rx_len < missing.max(4096)
+                    {
+                        this.rx.resize(MAX_RX_BUF.max(this.rx_len + missing), 0);
+                    }
+                }
+                let avail = this.rx.len() - this.rx_len;
+                let mut read = ReadBuf::new(&mut this.rx[this.rx_len..]);
                 ready!(Pin::new(&mut this.inner).poll_read(cx, &mut read))?;
-                let got = read.filled();
-                if got.is_empty() {
-                    // Closing between chunks is a normal end of stream.
-                    let boundary =
-                        this.raw.is_empty() && matches!(this.stage, Stage::Salt | Stage::Length);
+                let got = read.filled().len();
+                if got == 0 {
+                    let boundary = this.rx_pos == this.rx_len
+                        && matches!(this.stage, Stage::Salt | Stage::Length);
                     return Poll::Ready(if boundary {
                         Ok(())
                     } else {
                         Err(io::ErrorKind::UnexpectedEof.into())
                     });
                 }
-                this.raw.extend_from_slice(got);
+                this.rx_len += got;
+                if got == avail && this.rx.len() < MAX_RX_BUF {
+                    this.rx.resize(MAX_RX_BUF, 0);
+                }
             }
             match this.stage {
                 Stage::Salt => {
-                    let key = subkey(&this.key, &this.raw);
+                    let key = subkey(&this.key, &this.rx[this.rx_pos..this.rx_pos + need]);
                     this.opener = Some(Opener::new(this.cipher, &key));
-                    this.raw.clear();
+                    this.rx_pos += need;
                     this.stage = Stage::Length;
                 }
                 Stage::Length => {
                     let opener = this.opener.as_mut().expect("salt precedes chunks");
-                    let plain = opener.open(&mut this.raw)?;
+                    let plain = opener.open(&mut this.rx[this.rx_pos..this.rx_pos + need])?;
                     let len = usize::from(u16::from_be_bytes([plain[0], plain[1]]));
                     if len > MAX_CHUNK {
                         return Poll::Ready(Err(io::Error::new(
@@ -341,16 +378,22 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                             "Shadowsocks chunk too large",
                         )));
                     }
-                    this.raw.clear();
+                    this.rx_pos += need;
                     this.stage = Stage::Payload(len);
                 }
-                Stage::Payload(_) => {
+                Stage::Payload(len) => {
                     let opener = this.opener.as_mut().expect("salt precedes chunks");
-                    let len = opener.open(&mut this.raw)?.len();
-                    this.raw.truncate(len);
-                    std::mem::swap(&mut this.plain, &mut this.raw);
-                    this.plain_pos = 0;
-                    this.raw.clear();
+                    let dec_len = opener
+                        .open(&mut this.rx[this.rx_pos..this.rx_pos + need])?
+                        .len();
+                    debug_assert_eq!(dec_len, len);
+                    let plain_slice = &this.rx[this.rx_pos..this.rx_pos + dec_len];
+                    let copy_n = buf.remaining().min(dec_len);
+                    buf.put_slice(&plain_slice[..copy_n]);
+                    if copy_n < dec_len {
+                        this.plain.extend_from_slice(&plain_slice[copy_n..]);
+                    }
+                    this.rx_pos += need;
                     this.stage = Stage::Length;
                 }
             }
@@ -365,18 +408,25 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ShadowsocksStream<S> {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
-        // Back-pressure: do not accept more until the previous chunk left.
+        // Back-pressure: do not accept more until the previous batch left.
         ready!(this.poll_drain(cx))?;
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let take = &buf[..buf.len().min(MAX_CHUNK)];
-        this.seal_chunk(take);
+        let take_len = buf.len().min(MAX_WRITE_BATCH);
+        let frames = take_len.div_ceil(MAX_CHUNK);
+        let needed_cap = 32 + take_len + frames * (2 + TAG_LEN * 2);
+        if this.out.capacity() < needed_cap {
+            this.out.reserve(needed_cap - this.out.len());
+        }
+        for chunk in buf[..take_len].chunks(MAX_CHUNK) {
+            this.seal_chunk(chunk);
+        }
         // The bytes are accepted; a Pending drain is finished by the next call.
         if let Poll::Ready(Err(err)) = this.poll_drain(cx) {
             return Poll::Ready(Err(err));
         }
-        Poll::Ready(Ok(take.len()))
+        Poll::Ready(Ok(take_len))
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -415,12 +465,23 @@ pub fn seal_packet(
     address: &[u8],
     payload: &[u8],
 ) -> Vec<u8> {
-    let salt = random_salt(cipher.key_len());
-    let mut packet = salt.clone();
-    let mut plain = Vec::with_capacity(address.len() + payload.len());
-    plain.extend_from_slice(address);
-    plain.extend_from_slice(payload);
-    Sealer::new(cipher, &subkey(master, &salt)).seal(&plain, &mut packet);
+    let salt_len = cipher.key_len();
+    let mut packet = Vec::with_capacity(salt_len + address.len() + payload.len() + TAG_LEN);
+    packet.resize(salt_len, 0);
+    SystemRandom::new()
+        .fill(&mut packet[..salt_len])
+        .expect("the system random source is available");
+    let key = subkey(master, &packet[..salt_len]);
+    packet.extend_from_slice(address);
+    packet.extend_from_slice(payload);
+    let tag = key_for(cipher, &key)
+        .seal_in_place_separate_tag(
+            Nonce::assume_unique_for_key([0; 12]),
+            Aad::empty(),
+            &mut packet[salt_len..],
+        )
+        .expect("sealing a UDP datagram cannot fail");
+    packet.extend_from_slice(tag.as_ref());
     packet
 }
 

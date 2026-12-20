@@ -1,6 +1,6 @@
 //! Loopback UDP/TCP listeners and the TCP-in-channel bridge used by TUN.
 
-use super::service::DnsService;
+use super::service::{DnsService, LocalDecision};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,6 +52,14 @@ pub(crate) fn frame(message: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+async fn send_udp_reply(socket: &UdpSocket, reply: &[u8], peer: SocketAddr) {
+    if let Err(err) = socket.send_to(reply, peer).await {
+        if err.kind() == std::io::ErrorKind::ConnectionReset {
+            let _ = socket.send_to(reply, peer).await;
+        }
+    }
+}
+
 pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) {
     let slots = Arc::new(Semaphore::new(MAX_UDP_IN_FLIGHT));
     let mut buf = vec![0u8; 4096];
@@ -61,17 +69,27 @@ pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) 
             tokio::time::sleep(Duration::from_millis(20)).await;
             continue;
         };
-        let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
-            continue;
-        };
-        let (data, socket, service) =
-            (buf[..n].to_vec(), Arc::clone(&socket), Arc::clone(&service));
-        tokio::spawn(async move {
-            if let Some(reply) = service.handle(&data).await {
-                let _ = socket.send_to(&reply, peer).await;
+        match service.handle_local(&buf[..n]) {
+            LocalDecision::Answered(Some(reply)) => {
+                let socket = Arc::clone(&socket);
+                tokio::spawn(async move {
+                    send_udp_reply(&socket, &reply, peer).await;
+                });
             }
-            drop(permit);
-        });
+            LocalDecision::Answered(None) => {}
+            LocalDecision::Forward(query) => {
+                let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
+                    continue;
+                };
+                let (data, socket, service) =
+                    (buf[..n].to_vec(), Arc::clone(&socket), Arc::clone(&service));
+                tokio::spawn(async move {
+                    let reply = service.forward(&data, &query).await;
+                    send_udp_reply(&socket, &reply, peer).await;
+                    drop(permit);
+                });
+            }
+        }
     }
 }
 

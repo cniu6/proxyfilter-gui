@@ -798,3 +798,42 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 | `HighThroughput` | 8,388,608 / 8,388,608 | 0.05 s / 154.63 MiB/s | 5.49 ms | 128 KiB / 1024 KiB | **0 KiB** | 7 / 1 |
 
 - **未覆盖**：真实 WinDivert / Wintun / WFP / eBPF / pf / NetworkExtension 驱动数据面吞吐；跨公网或局域网独立物理机带宽与第三方 HTTPS / Shadowsocks 服务端；Linux / macOS 同套件 `--release` 基准；1 小时以上耐力压测与句柄耗尽测试。
+
+## 核心规则索引与全引擎数据面深度优化前后对比（2026-12-20）
+
+分支 `feat/perf-engine-opt`（基于 `2cd3da6`），同一台 Windows x86_64 开发机，`--release`（`debug_assertions=false`），全量 `proxyfilter-core`（145/145）与 `proxyfilter-engine` 单测及集成测试（`dns_fakeip` 6/6、`mixed_tcp` 19/19、`proxy_chain` 4/4、`udp_associate` 9/9、`udp_limits` 4/4）与 `clippy --all-targets -- -D warnings` 全部通过。
+
+### 优化要点
+
+1. **零分配规则判定与通配符三元组索引**（`rules/{filters,host_index,index}.rs`）：
+   - `Normalized` 改用 `Cow<'a, str>`，常规小写域名/进程名查询实现 **0 次堆分配**；`Filters` 改为紧凑 `Box<[_]>` + 4 字节 `PortRange` 并收缩 `Ranks`，100 万独立规则节省约 **138 MiB** 私有内存。
+   - 消除 `HostIndex::candidates()` 每次查询对 `always` 的整表克隆与 `sort_unstable()`，改为按已排序桶单调上界 `rank < best` 零分配归并剪枝；为进程通配符与域名 `*keyword*` 建立高区分度 ASCII 3 字节三元组（trigram）索引。
+2. **数据面低延迟与自适应大块转发**（`mixed*`、`transparent*`、`windivert_engine.rs`、`upstream/shadowsocks.rs`、`dns.rs`）：
+   - 全引擎接入与出站拨号开启 `TCP_NODELAY`；`dns::resolve_direct` 为纯 IP 字面量补齐免 `getaddrinfo` 直返快路径。
+   - `Mixed` 握手完成后剥离 `8 KiB BufReader`（完整保留流水线早期字节与 53 端口 DNS 帧校验），并将 `Mixed` / `transparent` / `Tun` / `WinDivert` 转发缓冲升级为 `16 KiB → 64/128 KiB` 零延迟动态自适应扩容。
+   - 重写 `ShadowsocksStream`：接收端从 `18 B / 4 KiB` 窄读改为 `0 → 64 KiB` 连续滑窗单次大读 + 原地解密直拷（已解密字节立即返回，不阻塞交互小包），发送端支持最多 4 帧（约 64 KiB）合并写，UDP `seal_packet` 合并为单次堆分配。
+3. **TUN 栈、内置 DNS 与 Windows 进程/IPC 瓶颈消除**（`tun/{stack,upstream}.rs`、`dns/{service,server}.rs`、`process/{windows_peer,resolver}.rs`、`ipc/windows.rs`）：
+   - `TunStack` 修复 `VecDeque` 环绕时单步仅发首片的截断，每步拉包上限提至 256 并执行最多 3 轮桥接推进；低延迟档禁用 `smoltcp` 10 ms 延迟 ACK；上行空闲单包零拷贝直写、多包自动合并至 64 KiB。
+   - 内置 DNS UDP 增加同步零克隆 `handle_local` 快路径并补齐 Windows `WSAECONNRESET` 补发保护。
+   - Windows 进程归属加入经 `GetProcessTimes` 创建时间戳校验的 `PID_CACHE`（防 PID 复用伪造）与单次 `GetExtendedTcpTable` 批量扫描；Windows 命名管道 IPC 将每次 `arm()` 创建并 `join` 4 个看门狗线程 + 每请求新建工作线程重构为全局单一定时器最小堆线程 + 原子 `Mutex/Condvar` 按需复用工作线程池，并缓存进程 SDDL。
+
+### 优化前后实测对照
+
+| 指标 | 优化前（`2cd3da6`） | 优化后（`feat/perf-engine-opt`） | 提升幅度 |
+| --- | --- | --- | --- |
+| `rule_bench` 1 万规则查询 p50 / p99 | 17.6 µs / 58.4 µs | **0.8 µs / 1.3 µs** | **p99 降低 45×**（动作热更 p99 10.34→5.50 ms） |
+| 10 万混合规则（含 1 万 glob）查找 | 965 次/s（p50 974.9 µs / p99 2.26 ms） | **1,200,136 次/s（p50 0.8 µs / p99 1.1 µs）** | **吞吐 1,244×，p99 降低 2,051×** |
+| 100 万精确域名规则查找 / 私有内存 | 1.71M/s（584 ns） / +923.4 MiB | **2.43M/s（411 ns，p99 0.6 µs） / +785.4 MiB** | **吞吐 +42%，省 138 MiB** |
+| 100 万后缀域名规则查找 / 私有内存 | 1.48M/s（674 ns） / +924.1 MiB | **2.01M/s（499 ns，p99 0.7 µs） / +785.5 MiB** | **吞吐 +36%，省 139 MiB** |
+| 10 万 IPv4 CIDR 规则查找 / 私有内存 | 2.13M/s（470 ns） / +79.2 MiB | **2.67M/s（374 ns，p99 0.6 µs） / +66.0 MiB** | **吞吐 +25%，省 13 MiB** |
+| Mixed HTTP 单流 / 8 并发（单向） | 118.4 / 614.7 MiB/s | **298.9 / 695.2–787.6 MiB/s**（双向最高 1,575 MiB/s ≈ 13.2 Gbps） | **单流 2.52×，ping p99 0.252→0.189 ms** |
+| Mixed SOCKS5 单流 / 8 并发（单向） | 122.1 MiB/s / 未单列 | **191.9–220.9 / 662.6–803.3 MiB/s**（双向最高 1,607 MiB/s ≈ 13.5 Gbps） | **单流 1.6–1.8×** |
+| Upstream SOCKS5+auth 单流（单向） | 149.6 MiB/s | **358.1 MiB/s**（双向 716.2 MiB/s ≈ 6.0 Gbps） | **2.39×** |
+| Upstream HTTP+Basic 单流（单向） | 133.1 MiB/s | **195.9–251.0 MiB/s**（双向最高 502 MiB/s） | **1.47–1.89×** |
+| Upstream HTTPS (TLS) 单流（单向） | 120.0 MiB/s | **255.3 MiB/s**（双向 510.7 MiB/s ≈ 4.28 Gbps） | **2.13×** |
+| Shadowsocks `Aes128Gcm` 单流 / 8 并发 | 126.3 MiB/s / 未单列 | **220.4 / 591.9–709.3 MiB/s**（8 流双向最高 1,419 MiB/s ≈ 11.9 Gbps） | **单流 1.75×** |
+| Shadowsocks `Aes256Gcm` / `Chacha20` 单流 | 113.3 / 116.5 MiB/s | **192.4 / 190.5–200.8 MiB/s** | **1.70× / 1.72×** |
+| 三跳 `HTTPS→S5→SS` 单流（单向） | 87.6 MiB/s（握手 p50 5.58 ms） | **168.8 MiB/s**（双向 337.6 MiB/s ≈ 2.83 Gbps，握手 p50 **4.80 ms**） | **1.93×** |
+| FakeIP DNS UDP 串行 p50 / 64 并发 QPS | 0.083 ms / 85,888 QPS | **0.062 ms（最快一轮 0.034 ms） / 92,183 QPS**（TCP 17,345 QPS） | **延迟降 25%，QPS +7%** |
+| Windows 命名管道 IPC 串行 p50 / 16 并发 | 0.546 ms（p99 0.827 ms） / 2,914 req/s | **0.070 ms（最快一轮 0.062 ms，p99 0.173 ms） / 10,211 req/s** | **延迟降 7.8×，吞吐 3.5×** |
+| 内存 `TunStack`（`LowMemory` / `Adaptive` / `HighThroughput`） | 172.7 / 162.0 / 154.6 MiB/s（8 MiB） | **419.3 / 323.3（8 MiB 轮 534.6） / 305.5 MiB/s**（32 MiB 零丢包，空闲 Stage 均回 **0 KiB**） | **约 2.0–3.3×** |

@@ -31,6 +31,7 @@ pub(crate) async fn tcp_accept_loop<F>(
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             continue;
         };
+        let _ = sock.set_nodelay(true);
         let Some(flow) = identify(&sock, peer) else {
             reset(&sock);
             continue;
@@ -75,6 +76,7 @@ pub(crate) async fn tcp_accept_loop_blocking<F>(
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             continue;
         };
+        let _ = sock.set_nodelay(true);
         let ctx = ctx.load_full();
         let limit = crate::limits::flow_limit(&ctx);
         let Some(slot) = slots.try_take(limit) else {

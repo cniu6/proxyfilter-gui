@@ -150,6 +150,7 @@ impl Dial<'_> {
             self.guard.socket_guard(bound).protect(&socket, address)?;
             match socket.connect(address).await {
                 Ok(stream) => {
+                    let _ = stream.set_nodelay(true);
                     self.guard.register_outbound_socket(OutboundFiveTuple {
                         proto: TransportProtocol::Tcp,
                         local: stream.local_addr()?,
