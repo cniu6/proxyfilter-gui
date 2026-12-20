@@ -31,6 +31,7 @@ pub(in crate::ui) use screen::Screen;
 
 use crate::i18n::rules as tr;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::tokens::{TABLE_HEADER_H, TABLE_ROW_H};
 use crate::ui::{components::card, fields, NavTab, ProxyFilterApp, RuleFilter};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
@@ -616,8 +617,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .min_h_0()
         .gap_2p5()
         .child(bar::render(app, cx))
-        .child(toolbar::render(app, &all, cx))
-        .children(batch_bar::render(app, &all, cx));
+        .child(toolbar::render(app, &all, cx));
     if let Some(picker) =
         proc_modal::inline_panel(app, proc_modal::ProcModalTarget::QuickCreate, cx)
     {
@@ -630,11 +630,15 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     // When the page scrolls as a whole (preview or picker open) the table
     // keeps a comfortable height of its own instead of filling the window.
     let table = if app.rules_fill_viewport() {
-        table
+        // Keep at least eight rows on screen whatever opens below the list.
+        table.min_h(TABLE_HEADER_H + TABLE_ROW_H * 8.)
     } else {
         table.flex_none().h(px(420.))
     };
     view = view.child(table);
+    // Below the list, so ticking the first box never moves the rows under
+    // the pointer (a following Shift-click then lands on the intended row).
+    view = view.children(batch_bar::render(app, &all, cx));
     if all.is_empty() {
         let reset = crate::ui::widgets::control::refresh_button(
             "reset-rule-filters-spin",
@@ -651,7 +655,15 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         );
         view = view.child(h_flex().justify_center().child(reset));
     }
-    view = view.child(detail::render(app, &all, cx));
+    // The detail bar scrolls inside a bounded height instead of squeezing the list.
+    view = view.child(
+        div()
+            .id("rule-detail")
+            .flex_none()
+            .max_h(px(208.))
+            .overflow_y_scroll()
+            .child(detail::render(app, &all, cx)),
+    );
     view.when(app.rule.is_none(), |view| {
         view.children(pickers::conn_view::panel(app, false, cx).map(|panel| card(cx).child(panel)))
     })

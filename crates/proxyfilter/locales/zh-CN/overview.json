@@ -31,7 +31,7 @@
   "rule_eval_kpi": "规则耗时",
   "rule_eval_blocked": "已拦截 {count}",
   "topology_title": "可视化分流拓扑",
-  "topology_subtitle": "本次启动后各应用经分流规则、节点/代理组或指定网卡通往互联网的实时路径",
+  "topology_subtitle": "方框显示各应用、节点和出口当前的实时速度，连线粗细表示本次启动以来的流量",
   "topology_empty": "本次启动尚无已分流连接",
   "topology_empty_hint": "应用程序 → 规则 / 环路防护 → 代理节点 / 指定网卡 / 直连 → 互联网",
   "topology_internet": "互联网",

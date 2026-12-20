@@ -24,5 +24,6 @@
   "any_protocol": "Any",
   "close": "Close",
   "drag_reorder": "Drag ⋮⋮ on the left to reorder",
-  "remove": "Remove"
+  "remove": "Remove",
+  "tooltip_more": "…and {count} more"
 }

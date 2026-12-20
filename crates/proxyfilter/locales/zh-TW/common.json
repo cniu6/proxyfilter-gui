@@ -24,5 +24,6 @@
   "any_protocol": "任意",
   "close": "關閉",
   "drag_reorder": "按住左側 ⋮⋮ 拖動調整順序",
-  "remove": "移除"
+  "remove": "移除",
+  "tooltip_more": "……還有 {count} 項"
 }

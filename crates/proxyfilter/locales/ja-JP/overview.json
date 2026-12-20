@@ -31,7 +31,7 @@
   "rule_eval_kpi": "ルール判定",
   "rule_eval_blocked": "ブロック {count}",
   "topology_title": "ルーティングトポロジー",
-  "topology_subtitle": "アプリからルール・ノード／アダプターを経由しインターネットへ至る今回の実経路",
+  "topology_subtitle": "ボックスは各アプリ・ノード・出口の現在の速度、帯の太さは今回の起動以降の通信量を示します",
   "topology_empty": "今回のセッションではまだルーティング経路がありません",
   "topology_empty_hint": "アプリ → ルール / ループ保護 → プロキシ / 指定NIC / 直接 → インターネット",
   "topology_internet": "インターネット",

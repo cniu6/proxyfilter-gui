@@ -68,5 +68,6 @@
   "batch_selected": "{count} selected",
   "batch_copy": "Copy summary",
   "batch_copied": "Copied summary for {count} connections",
-  "batch_summary": "Connection summary ({count})"
+  "batch_summary": "Connection summary ({count})",
+  "batch_holding": "Updates are paused while rows are ticked"
 }

@@ -80,11 +80,12 @@ pub(super) fn body(
 ) -> Div {
     dt::body("conn-rows", count, scroll, cx, |this, range, _, cx| {
         let rows = visible(this, cx);
+        let names = super::proxy_names(this);
         range
             .filter_map(|ix| rows.get(ix).copied())
             .map(|row| {
-                record(row, this.conn_batch.is_selected(row.id), this.compact, cx)
-                    .into_any_element()
+                let selected = this.conn_batch.is_selected(row.id);
+                record(row, selected, this.compact, &names, cx).into_any_element()
             })
             .collect()
     })
@@ -94,15 +95,18 @@ fn record(
     row: &ConnectionRecord,
     selected: bool,
     compact: bool,
+    names: &display::ProxyNames,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     let theme = cx.theme();
     let id = row.id;
+    let action = display::action_named(row, names);
     let cells: [AnyElement; 8] = [
         h_flex()
             .min_w_0()
             .items_center()
             .gap_1p5()
+            .child(tick_box(selected, cx))
             .child(app_icons::app_icon(
                 &row.process_path,
                 &row.process_name,
@@ -120,7 +124,7 @@ fn record(
             .min_w_0()
             .items_center()
             .gap_1()
-            .child(div().flex_shrink_0().child(display::action(row)))
+            .child(div().flex_shrink_0().child(action.clone()))
             .child(dt::muted(format!("· {}", display::rule(row)), cx))
             .into_any_element(),
         state_badge(row.state, cx).into_any_element(),
@@ -142,7 +146,7 @@ fn record(
             display::process_name(row),
             display::endpoint(&row.dst_host, row.dst_port),
             common::transport(row.protocol),
-            display::action(row),
+            action,
             display::state_label(row.state),
             format_bytes(row.down_bytes),
             format_bytes(row.up_bytes)
@@ -159,6 +163,7 @@ fn record(
             this.conn_batch
                 .toggle(id, event.modifiers().shift, &ordered);
             this.conn_selected = this.conn_batch.is_selected(id).then_some(id);
+            this.sync_conn_hold();
             cx.notify();
         }));
     for (col, cell) in columns(compact).iter().zip(cells) {
@@ -167,15 +172,45 @@ fn record(
     line
 }
 
+/// The row's selection state as a checkbox; the whole row is the click target.
+fn tick_box(selected: bool, cx: &Context<ProxyFilterApp>) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .map(|b| {
+            if selected {
+                b.bg(theme.primary)
+                    .border_color(theme.primary)
+                    .text_color(theme.primary_foreground)
+                    .child(Icon::new(IconName::Check).size(px(10.)))
+            } else {
+                b.border_color(theme.input)
+            }
+        })
+}
+
 /// Everything recorded about one connection. Beside the table on wide
 /// windows, below it (shorter, two columns) on narrow ones.
 pub(super) fn detail_panel(
     row: &ConnectionRecord,
     wide: bool,
+    names: &display::ProxyNames,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let theme = cx.theme();
+    let named = display::action_named(row, names);
     let fields = display::details(row).into_iter().map(|(label, value)| {
+        let value = if label == tr::action() {
+            named.clone()
+        } else {
+            value
+        };
         h_flex()
             .min_w_0()
             .items_start()

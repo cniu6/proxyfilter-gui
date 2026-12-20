@@ -60,14 +60,8 @@ fn stale_rules(rules: &str, routes: &str) -> Vec<Vec<String>> {
         return Vec::new();
     }
     let mark = format!("{MARK:#x}");
-    let keep = [
-        "from",
-        "all",
-        "lookup",
-        "main",
-        "suppress_prefixlength",
-        "0",
-    ];
+    // `ip -N` prints the main table as its number, 254.
+    let keep = |main: &'static str| ["from", "all", "lookup", main, "suppress_prefixlength", "0"];
     let capture = [
         "not",
         "from",
@@ -83,7 +77,7 @@ fn stale_rules(rules: &str, routes: &str) -> Vec<Vec<String>> {
             continue;
         };
         let fields: Vec<&str> = rest.split_whitespace().collect();
-        if pref == KEEP_SPECIFIC && fields == keep {
+        if pref == KEEP_SPECIFIC && (fields == keep("main") || fields == keep("254")) {
             out.push(
                 [
                     "rule",

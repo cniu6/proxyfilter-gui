@@ -24,5 +24,6 @@
   "any_protocol": "任意",
   "close": "閉じる",
   "drag_reorder": "左端の ⋮⋮ をドラッグして並べ替え",
-  "remove": "削除"
+  "remove": "削除",
+  "tooltip_more": "…ほか {count} 件"
 }

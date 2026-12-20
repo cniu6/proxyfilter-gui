@@ -31,7 +31,7 @@
   "rule_eval_kpi": "規則耗時",
   "rule_eval_blocked": "已封鎖 {count}",
   "topology_title": "視覺化分流拓撲",
-  "topology_subtitle": "本次啟動後各應用經分流規則、節點/代理群組或指定網路卡前往網際網路的即時路徑",
+  "topology_subtitle": "方框顯示各應用、節點和出口目前的即時速度，連線粗細表示本次啟動以來的流量",
   "topology_empty": "本次啟動尚無已分流連線",
   "topology_empty_hint": "應用程式 → 規則 / 迴路防護 → 代理節點 / 指定網路卡 / 直連 → 網際網路",
   "topology_internet": "網際網路",

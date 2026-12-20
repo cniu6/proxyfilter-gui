@@ -10,7 +10,13 @@ use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::chips::{app_chip_list, chip_list, text_chip_list};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
+use crate::ui::widgets::control::ControlExt;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, IconName, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
@@ -86,7 +92,13 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                                 cx,
                             )),
                     )
-                    .child(actions::edit_default_action(cx)),
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(actions::edit_default_action(cx))
+                            .child(close_button(cx)),
+                    ),
             )
             .child(
                 v_flex()
@@ -173,15 +185,35 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                         .truncate(),
                     ),
             )
-            .child(if app.rule.is_some() {
-                hint(tr::editing(), cx)
-            } else {
-                row_actions(&state, &row.id, cx)
-            }),
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(if app.rule.is_some() {
+                        hint(tr::editing(), cx)
+                    } else {
+                        row_actions(&state, &row.id, cx)
+                    })
+                    .child(close_button(cx)),
+            ),
     );
     panel = panel.child(chips(row, cx));
     panel = panel.child(action_line(app, row, cx));
     panel
+}
+
+/// Hide the detail bar so the list gets its full height back.
+fn close_button(cx: &Context<ProxyFilterApp>) -> Button {
+    Button::new("rule-detail-close")
+        .dense()
+        .ghost()
+        .icon(IconName::Close)
+        .accessibility_label(crate::i18n::common::close())
+        .tooltip(crate::i18n::common::close())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.rule_screen.selected = None;
+            cx.notify();
+        }))
 }
 
 fn proto_label(proto: TransportProtocol) -> &'static str {

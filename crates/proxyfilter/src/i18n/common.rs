@@ -19,6 +19,7 @@ crate::i18n::catalog! {
     profile_placeholder;
     theme_not_saved;
     chip_domain;
+    tooltip_more(count);
     chip_suffix;
     chip_keyword;
     chip_cidr;

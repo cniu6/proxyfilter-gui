@@ -94,10 +94,11 @@ pub(crate) fn reclaim(
             removed = true;
         }
         if let Ok(routes) = run("ip", &["-N", family, "route", "show", "table", &table]) {
-            if routes
-                .lines()
-                .any(|l| l.trim_start().starts_with("local default dev lo"))
-            {
+            // `-N` prints the route type as its number: 2 is `local`.
+            if routes.lines().any(|l| {
+                let l = l.trim_start();
+                l.starts_with("local default dev lo ") || l.starts_with("2 default dev lo ")
+            }) {
                 run(
                     "ip",
                     &[
@@ -184,7 +185,7 @@ mod tests {
             Self {
                 tables: "table inet proxyfilter\ntable ip other\n".into(),
                 rules4: "0:\tfrom all lookup local\n1897:\tfrom all fwmark 0x1897 lookup 1897\n32766:\tfrom all lookup main\n".into(),
-                routes4: "local default dev lo scope host\n".into(),
+                routes4: "2 default dev lo scope 254 \n".into(),
                 log: Vec::new(),
             }
         }

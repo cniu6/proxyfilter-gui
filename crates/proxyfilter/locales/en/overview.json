@@ -31,7 +31,7 @@
   "rule_eval_kpi": "Rule eval",
   "rule_eval_blocked": "Blocked {count}",
   "topology_title": "Visual Routing Pipeline",
-  "topology_subtitle": "Live session paths from applications through ProxyFilter rules and nodes to the Internet",
+  "topology_subtitle": "Boxes show the current speed of each app, node and exit; ribbon width shows this session's traffic",
   "topology_empty": "No routed flows in this session yet",
   "topology_empty_hint": "App → Matched Rule / Guard → Proxy Node / Direct NIC → Internet",
   "topology_internet": "Internet",

@@ -74,7 +74,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
     } else {
         let detail = selected
             .and_then(|id| rows.iter().find(|row| row.id == id))
-            .map(|row| table::detail_panel(row, app.wide, cx));
+            .map(|row| table::detail_panel(row, app.wide, &super::proxy_names(app), cx));
         let table = dense_table::frame(cx)
             .min_h(px(104.))
             .child(table::header(
@@ -161,6 +161,7 @@ fn toolbar(app: &ProxyFilterApp, direct_details: bool, cx: &Context<ProxyFilterA
             this.conn_state_filter = f;
             let ids = super::batch_bar::visible_ids(this, cx);
             this.conn_batch.retain_visible(&ids);
+            this.sync_conn_hold();
         },
         cx,
     );
@@ -262,6 +263,7 @@ fn protocols(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             this.proto_filter = filter;
             let ids = super::batch_bar::visible_ids(this, cx);
             this.conn_batch.retain_visible(&ids);
+            this.sync_conn_hold();
         },
         cx,
     )

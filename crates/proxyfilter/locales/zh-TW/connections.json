@@ -68,5 +68,6 @@
   "batch_selected": "已選 {count} 條",
   "batch_copy": "複製去識別化摘要",
   "batch_copied": "已複製 {count} 條連線的去識別化摘要",
-  "batch_summary": "連線摘要（{count} 條）"
+  "batch_summary": "連線摘要（{count} 條）",
+  "batch_holding": "已暫停刷新，取消全部勾選後恢復"
 }

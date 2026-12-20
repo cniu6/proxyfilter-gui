@@ -68,5 +68,6 @@
   "batch_selected": "{count} 件選択",
   "batch_copy": "要約をコピー",
   "batch_copied": "{count} 件の接続の要約をコピーしました",
-  "batch_summary": "接続の要約（{count} 件）"
+  "batch_summary": "接続の要約（{count} 件）",
+  "batch_holding": "選択中は更新を一時停止しています"
 }
