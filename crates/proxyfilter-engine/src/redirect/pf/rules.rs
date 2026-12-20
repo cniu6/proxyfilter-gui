@@ -24,25 +24,32 @@ pub(crate) struct Ports {
     pub tcp6: Option<u16>,
 }
 
-/// Destinations never redirected: every local host IP (`self`), link-local and multicast.
-const SKIP4: &str = "self, 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
-const SKIP6: &str = "self, ::, ::1, fe80::/10, ff00::/8";
+/// Destinations never redirected: link-local, loopback and multicast. Local
+/// interface addresses (`self`) are excluded directly in rules because macOS's
+/// `pfctl` parser rejects `self` inside `table` definitions.
+const SKIP4: &str = "0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
+const SKIP6: &str = "::, ::1, fe80::/10, ff00::/8";
 
 /// The anchor's whole ruleset, loaded atomically with `pfctl -a … -f -`.
 pub(crate) fn script(ports: Ports) -> String {
     let mut out = format!(
         "table <pf_skip4> const {{ {SKIP4} }}\n\
          table <pf_skip6> const {{ {SKIP6} }}\n\
+         no rdr on lo0 inet proto tcp from any to self\n\
          rdr pass on lo0 inet proto tcp from any to ! <pf_skip4> -> 127.0.0.1 port {}\n",
         ports.tcp4
     );
     if let Some(p) = ports.tcp6 {
-        out +=
-            &format!("rdr pass on lo0 inet6 proto tcp from any to ! <pf_skip6> -> ::1 port {p}\n");
+        out += &format!(
+            "no rdr on lo0 inet6 proto tcp from any to self\n\
+             rdr pass on lo0 inet6 proto tcp from any to ! <pf_skip6> -> ::1 port {p}\n"
+        );
     }
-    out += "pass out on ! lo0 route-to (lo0 127.0.0.1) inet proto tcp from any to ! <pf_skip4> user != 0 keep state\n";
+    out += "pass out on ! lo0 inet proto tcp from any to self keep state\n\
+            pass out on ! lo0 route-to (lo0 127.0.0.1) inet proto tcp from any to ! <pf_skip4> user != 0 keep state\n";
     if ports.tcp6.is_some() {
-        out += "pass out on ! lo0 route-to (lo0 ::1) inet6 proto tcp from any to ! <pf_skip6> user != 0 keep state\n";
+        out += "pass out on ! lo0 inet6 proto tcp from any to self keep state\n\
+                pass out on ! lo0 route-to (lo0 ::1) inet6 proto tcp from any to ! <pf_skip6> user != 0 keep state\n";
     }
     out
 }
@@ -75,14 +82,18 @@ pub(crate) fn install(ports: Ports) -> Result<String> {
     }
     cmd::run_with_input(PFCTL, &["-a", ANCHOR, "-f", "-"], &script(ports))
         .context("加载 pf 锚点失败")?;
-    match cmd::run(PFCTL, &["-E"])
-        .ok()
-        .and_then(|out| parse_token(&out))
-    {
+    let enabled = match cmd::run(PFCTL, &["-E"]) {
+        Ok(out) => out,
+        Err(err) => {
+            remove(None);
+            return Err(err.context("无法启用 pf"));
+        }
+    };
+    match parse_token(&enabled) {
         Some(token) => Ok(token),
         None => {
             remove(None);
-            bail!("无法启用 pf")
+            bail!("pfctl -E 已执行但未返回有效令牌，可能残留一条 pf 启用引用计数")
         }
     }
 }
@@ -107,8 +118,10 @@ mod tests {
             tcp4: 4001,
             tcp6: Some(4002),
         });
-        assert!(text.contains("table <pf_skip4> const { self, 0.0.0.0/8,"));
-        assert!(text.contains("table <pf_skip6> const { self, ::, ::1,"));
+        assert!(text.contains("table <pf_skip4> const { 0.0.0.0/8,"));
+        assert!(text.contains("table <pf_skip6> const { ::, ::1,"));
+        assert!(!text.contains("const { self"));
+        assert!(text.contains("no rdr on lo0 inet proto tcp from any to self"));
         assert!(text.contains(
             "rdr pass on lo0 inet proto tcp from any to ! <pf_skip4> -> 127.0.0.1 port 4001"
         ));

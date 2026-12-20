@@ -225,6 +225,8 @@ NTSTATUS PfrCalloutStart(_In_ UINT32 ProxyPid, _In_ UINT16 Port4, _In_ UINT16 Po
     status = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &session, &g_Engine);
     if (!NT_SUCCESS(status)) {
         g_Engine = NULL;
+        InterlockedExchange(&g_ProxyPid, 0);
+        InterlockedExchange(&g_Ports, 0);
         return status;
     }
     status = FwpmTransactionBegin0(g_Engine, 0);
@@ -262,16 +264,40 @@ VOID PfrCalloutStop(VOID)
 
 VOID PfrCalloutUninit(VOID)
 {
+    NTSTATUS status;
+    ULONG attempt;
+    LARGE_INTEGER delay;
+
     PfrCalloutStop();
+    delay.QuadPart = -10 * 1000 * 10; /* 10 ms relative */
     if (g_CalloutV4 != 0) {
-        FwpsCalloutUnregisterById0(g_CalloutV4);
-        g_CalloutV4 = 0;
+        status = STATUS_DEVICE_BUSY;
+        for (attempt = 0; attempt < 50; ++attempt) {
+            status = FwpsCalloutUnregisterById0(g_CalloutV4);
+            if (status != STATUS_DEVICE_BUSY) {
+                break;
+            }
+            KeDelayExecutionThread(KernelMode, FALSE, &delay);
+        }
+        if (NT_SUCCESS(status)) {
+            g_CalloutV4 = 0;
+        }
     }
     if (g_CalloutV6 != 0) {
-        FwpsCalloutUnregisterById0(g_CalloutV6);
-        g_CalloutV6 = 0;
+        status = STATUS_DEVICE_BUSY;
+        for (attempt = 0; attempt < 50; ++attempt) {
+            status = FwpsCalloutUnregisterById0(g_CalloutV6);
+            if (status != STATUS_DEVICE_BUSY) {
+                break;
+            }
+            KeDelayExecutionThread(KernelMode, FALSE, &delay);
+        }
+        if (NT_SUCCESS(status)) {
+            g_CalloutV6 = 0;
+        }
     }
-    if (g_RedirectHandle != NULL) {
+    /* Only destroy the redirect handle after both callouts are fully unregistered. */
+    if (g_CalloutV4 == 0 && g_CalloutV6 == 0 && g_RedirectHandle != NULL) {
         FwpsRedirectHandleDestroy0(g_RedirectHandle);
         g_RedirectHandle = NULL;
     }

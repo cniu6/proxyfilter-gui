@@ -144,6 +144,28 @@ pub(crate) fn is_valid_nonce(nonce: &str) -> bool {
 
 #[cfg(any(windows, test))]
 pub(crate) fn fresh_nonce() -> String {
+    let mut bytes = [0u8; 16];
+    #[cfg(windows)]
+    {
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn SystemFunction036(buffer: *mut u8, len: u32) -> u8;
+        }
+        // SAFETY: `bytes` is a valid mutable 16-byte buffer.
+        let ok = unsafe { SystemFunction036(bytes.as_mut_ptr(), bytes.len() as u32) };
+        if ok != 0 {
+            return bytes.iter().map(|b| format!("{b:02x}")).collect();
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            if f.read_exact(&mut bytes).is_ok() {
+                return bytes.iter().map(|b| format!("{b:02x}")).collect();
+            }
+        }
+    }
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -169,16 +191,38 @@ struct VerifyPayload {
     pid: u32,
 }
 
+fn write_new_regular(path: &Path, body: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts
+        .open(path)
+        .context("unable to create elevation verification file")?;
+    file.write_all(body)?;
+    Ok(())
+}
+
 /// Prepare a pending verification slot in `data_dir` before invoking UAC.
 #[cfg(any(windows, test))]
 pub(crate) fn init_verify_file(data_dir: &Path, nonce: &str) -> Result<PathBuf> {
     let path = verify_file_path(data_dir, nonce)?;
-    let body = serde_json::to_string(&VerifyPayload {
+    let body = serde_json::to_vec(&VerifyPayload {
         verified: false,
         is_elevated: false,
         pid: std::process::id(),
     })?;
-    std::fs::write(&path, body).context("unable to initialize elevation verification file")?;
+    write_new_regular(&path, &body)?;
     Ok(path)
 }
 
@@ -186,14 +230,17 @@ pub(crate) fn init_verify_file(data_dir: &Path, nonce: &str) -> Result<PathBuf> 
 pub(crate) fn write_verified_result(data_dir: &Path, nonce: &str, is_elevated: bool) -> Result<()> {
     let path = verify_file_path(data_dir, nonce)?;
     let tmp = path.with_extension("json.tmp");
-    let body = serde_json::to_string(&VerifyPayload {
+    let body = serde_json::to_vec(&VerifyPayload {
         verified: true,
         is_elevated,
         pid: std::process::id(),
     })?;
-    std::fs::write(&tmp, body)?;
-    let _ = std::fs::rename(&tmp, &path).or_else(|_| std::fs::write(&path, std::fs::read(&tmp)?));
     let _ = std::fs::remove_file(&tmp);
+    write_new_regular(&tmp, &body)?;
+    if let Err(err) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(anyhow::Error::new(err).context("unable to commit elevation verification"));
+    }
     Ok(())
 }
 
@@ -323,7 +370,7 @@ pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
         let target_dir = data_dir.join("drivers").join(arch);
         std::fs::create_dir_all(&target_dir).context("failed to create drivers directory")?;
 
-        let script = build_driver_download_script(&target_dir, arch);
+        let script = build_driver_download_script();
         let output = std::process::Command::new("powershell.exe")
             .args([
                 "-NoProfile",
@@ -331,8 +378,10 @@ pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
                 "-ExecutionPolicy",
                 "Bypass",
                 "-Command",
-                &script,
+                script,
             ])
+            .env("PF_DRIVER_OUT_DIR", &target_dir)
+            .env("PF_DRIVER_ARCH", arch)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .context("unable to invoke PowerShell for driver download")?;
@@ -359,73 +408,72 @@ pub(crate) fn download_verified_drivers(data_dir: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn build_driver_download_script(target_dir: &Path, arch: &str) -> String {
-    let escaped_dir = target_dir.to_string_lossy().replace('\'', "''");
-    format!(
-        r#"$ErrorActionPreference = 'Stop'
+fn build_driver_download_script() -> &'static str {
+    r#"$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$arch = '{arch}'
-$outDir = '{escaped_dir}'
+$arch = $env:PF_DRIVER_ARCH
+$outDir = $env:PF_DRIVER_OUT_DIR
+if ([string]::IsNullOrWhiteSpace($outDir) -or [string]::IsNullOrWhiteSpace($arch)) { throw 'Missing driver env vars' }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $tmp = Join-Path $env:TEMP ('pf-drv-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
-function Assert-Sha([string]$p, [string]$exp) {{
+function Assert-Sha([string]$p, [string]$exp) {
   $got = (Get-FileHash -Path $p -Algorithm SHA256).Hash.ToUpperInvariant()
-  if ($got -ne $exp.ToUpperInvariant()) {{ throw "SHA-256 mismatch for $p" }}
-}}
-function Fetch([string[]]$urls, [string]$dst, [string]$sha) {{
+  if ($got -ne $exp.ToUpperInvariant()) { throw "SHA-256 mismatch for $p" }
+}
+function Fetch([string[]]$urls, [string]$dst, [string]$sha) {
   $last = $null
-  foreach ($u in $urls) {{
-    try {{
+  foreach ($u in $urls) {
+    try {
       $curl = (Get-Command curl.exe -ErrorAction SilentlyContinue).Source
-      if ($curl) {{
+      if ($curl) {
         & $curl -fsSL --connect-timeout 15 --max-time 60 $u -o $dst
-        if ($LASTEXITCODE -ne 0) {{ throw "curl exit $LASTEXITCODE" }}
-      }} else {{
+        if ($LASTEXITCODE -ne 0) { throw "curl exit $LASTEXITCODE" }
+      } else {
         Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $dst
-      }}
+      }
       Assert-Sha $dst $sha
       return
-    }} catch {{
+    } catch {
       $last = $_
       Remove-Item -Force $dst -ErrorAction SilentlyContinue
-    }}
-  }}
+    }
+  }
   throw "Download failed: $last"
-}}
+}
 
-$wintunShas = @{{
+$wintunShas = @{
   amd64 = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
   arm64 = 'F7BA89005544BE9D85231A9E0D5F23B2D15B3311667E2DAD0DEBD344918A3F80'
   x86   = 'D694FA46AB4CFEBCB2632D094C7AA97278EEF2F8052438621766D863AE98A931'
-}}
-try {{
-  if ($wintunShas.ContainsKey($arch)) {{
+}
+try {
+  if ($wintunShas.ContainsKey($arch)) {
     $dstWintun = Join-Path $outDir 'wintun.dll'
     $need = $true
-    if (Test-Path $dstWintun) {{ try {{ Assert-Sha $dstWintun $wintunShas[$arch]; $need = $false }} catch {{}} }}
-    if ($need) {{
+    if (Test-Path $dstWintun) { try { Assert-Sha $dstWintun $wintunShas[$arch]; $need = $false } catch {} }
+    if ($need) {
       $zip = Join-Path $tmp 'wintun.zip'
       Fetch @('https://www.wintun.net/builds/wintun-0.14.1.zip') $zip '07C256185D6EE3652E09FA55C0B673E2624B565E02C4B9091C79CA7D2F24EF51'
       Expand-Archive -Force $zip (Join-Path $tmp 'wintun')
       $src = Join-Path $tmp "wintun\wintun\bin\$arch\wintun.dll"
       Assert-Sha $src $wintunShas[$arch]
       Copy-Item -Force $src $dstWintun
-    }}
-  }}
-  if ($arch -eq 'amd64' -or $arch -eq 'x86') {{
-    $sub = if ($arch -eq 'amd64') {{ 'x64' }} else {{ 'x86' }}
-    $sysName = if ($arch -eq 'amd64') {{ 'WinDivert64.sys' }} else {{ 'WinDivert32.sys' }}
-    $dllSha = if ($arch -eq 'amd64') {{ 'C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2' }} else {{ 'A321649090C21AAA7529CE5D019D242B1D5F2A2AFF04BC3224DB409641604A83' }}
-    $sysSha = if ($arch -eq 'amd64') {{ '8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2' }} else {{ '2F43F4251BE4D72DD56C91BF6CCE475D379EB9BA6C4DDA2BE3022EA633D5E807' }}
+    }
+  }
+  if ($arch -eq 'amd64' -or $arch -eq 'x86') {
+    $sub = if ($arch -eq 'amd64') { 'x64' } else { 'x86' }
+    $sysName = if ($arch -eq 'amd64') { 'WinDivert64.sys' } else { 'WinDivert32.sys' }
+    $dllSha = if ($arch -eq 'amd64') { 'C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2' } else { 'A321649090C21AAA7529CE5D019D242B1D5F2A2AFF04BC3224DB409641604A83' }
+    $sysSha = if ($arch -eq 'amd64') { '8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2' } else { '2F43F4251BE4D72DD56C91BF6CCE475D379EB9BA6C4DDA2BE3022EA633D5E807' }
     $dstDll = Join-Path $outDir 'WinDivert.dll'
     $dstSys = Join-Path $outDir $sysName
     $need = $true
-    if ((Test-Path $dstDll) -and (Test-Path $dstSys)) {{
-      try {{ Assert-Sha $dstDll $dllSha; Assert-Sha $dstSys $sysSha; $need = $false }} catch {{}}
-    }}
-    if ($need) {{
+    if ((Test-Path $dstDll) -and (Test-Path $dstSys)) {
+      try { Assert-Sha $dstDll $dllSha; Assert-Sha $dstSys $sysSha; $need = $false } catch {}
+    }
+    if ($need) {
       $zip = Join-Path $tmp 'windivert.zip'
       Fetch @(
         'https://reqrypt.org/download/WinDivert-2.2.2-A.zip',
@@ -438,13 +486,12 @@ try {{
       Assert-Sha $srcSys $sysSha
       Copy-Item -Force $srcDll $dstDll
       Copy-Item -Force $srcSys $dstSys
-    }}
-  }}
-}} finally {{
+    }
+  }
+} finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-}}
+}
 "#
-    )
 }
 
 #[cfg(test)]
