@@ -6,7 +6,6 @@
 
 use anyhow::{anyhow, Result};
 use proxyfilter_core::{CryptoError, MAX_PASSPHRASE_BYTES};
-use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -39,7 +38,7 @@ pub(crate) fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
         if !meta.is_file() {
             return Err(anyhow!(CryptoError::PassphraseFile));
         }
-        File::open(path).map_err(|_| anyhow!(CryptoError::PassphraseFile))?
+        std::fs::File::open(path).map_err(|_| anyhow!(CryptoError::PassphraseFile))?
     };
     let meta = file
         .metadata()

@@ -410,9 +410,13 @@ fn wrap_popover(
     let change_target = target.clone();
     let change_entity = entity.clone();
     let content_entity = entity;
+    let anchor = match &target {
+        PopoverTarget::Group { .. } => Anchor::TopRight,
+        _ => Anchor::TopLeft,
+    };
     div().min_w_0().max_w_full().child(
         Popover::new(popover_id)
-            .anchor(Anchor::TopLeft)
+            .anchor(anchor)
             .offset(px(4.))
             .overlay_closable(true)
             .open(is_open)
