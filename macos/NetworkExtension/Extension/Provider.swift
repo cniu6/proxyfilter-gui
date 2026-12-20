@@ -104,7 +104,7 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
             if current?.alive == true { return }
             os_log("bridge owner exited; stopping the proxy", log: log, type: .error)
             self.detach()
-            self.cancelTunnelWithError(nil)
+            self.cancelProxyWithError(nil)
         }
         relaysLock.lock()
         let old = watchdog
