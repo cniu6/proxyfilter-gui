@@ -54,6 +54,7 @@ fn serve(rx: mpsc::Receiver<(Query, Done)>) {
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 fn valid_peer_tuple(peer: SocketAddr, listener: SocketAddr) -> Option<(SocketAddr, SocketAddr)> {
     let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
     let listener = SocketAddr::new(listener.ip().to_canonical(), listener.port());

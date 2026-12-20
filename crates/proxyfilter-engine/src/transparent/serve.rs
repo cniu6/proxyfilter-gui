@@ -5,12 +5,16 @@ use super::{reset, runner, Intercepted, Relay, Slots};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
 use std::sync::Arc;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 /// Accept until shutdown. `identify` returns the original flow for one
 /// accepted connection, or `None` for a connection the OS did not redirect
 /// (for example a stray local connect to our port), which is closed at once.
+///
+/// Used by the Linux nft/eBPF and Windows WFP engines; macOS pf uses
+/// [`tcp_accept_loop_blocking`].
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) async fn tcp_accept_loop<F>(
     listener: TcpListener,
     ctx: Arc<ArcSwap<EngineContext>>,
@@ -18,7 +22,7 @@ pub(crate) async fn tcp_accept_loop<F>(
     mut stop: watch::Receiver<bool>,
     identify: F,
 ) where
-    F: Fn(&TcpStream, std::net::SocketAddr) -> Option<Intercepted> + Send + 'static,
+    F: Fn(&tokio::net::TcpStream, std::net::SocketAddr) -> Option<Intercepted> + Send + 'static,
 {
     let slots = Slots::new();
     loop {
@@ -50,7 +54,7 @@ pub(crate) async fn tcp_accept_loop<F>(
     }
 }
 
-/// Variant of [`tcp_accept_loop`] that runs blocking flow identification
+/// Variant of `tcp_accept_loop` that runs blocking flow identification
 /// (such as macOS `libproc` scans) off the accept loop and Tokio worker threads.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) async fn tcp_accept_loop_blocking<F>(
