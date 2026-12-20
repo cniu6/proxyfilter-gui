@@ -9,7 +9,8 @@ use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
-    NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol, UpstreamRoute,
+    FlowQuery, NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction, TransportProtocol,
+    UpstreamRoute,
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -24,6 +25,8 @@ pub(crate) struct UpstreamTarget {
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
     pub domain: Option<String>,
+    pub process_name: String,
+    pub process_path: String,
     pub action: RuleAction,
     /// Upstream path for a proxied flow: one node, or every hop of a chain.
     pub node: Option<UpstreamRoute>,
@@ -31,6 +34,27 @@ pub(crate) struct UpstreamTarget {
     pub nic_missing_policy: NicMissingPolicy,
     pub guard: OutboundGuard,
     pub flow: FlowGuard,
+}
+
+fn direct_ip_allowed_by_rules(
+    req: &UpstreamTarget,
+    addr: SocketAddr,
+    protocol: TransportProtocol,
+) -> bool {
+    let snapshot = req.ctx.rules.snapshot();
+    let outcome = snapshot.preview(&FlowQuery {
+        process_name: &req.process_name,
+        process_path: &req.process_path,
+        dst_domain: req.domain.as_deref(),
+        dst_ip: Some(addr.ip().to_canonical()),
+        dst_port: addr.port(),
+        protocol,
+    });
+    match (&req.action, &outcome.action) {
+        (RuleAction::Direct, RuleAction::Direct) => true,
+        (RuleAction::DirectNic(want), RuleAction::DirectNic(got)) => want == got,
+        _ => false,
+    }
 }
 
 fn canonical(addr: SocketAddr) -> SocketAddr {
@@ -225,6 +249,10 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                         && proxyfilter_core::is_multicast_or_link_local(addr.ip())
                     {
                         last_err = Some(anyhow::anyhow!("目标域名解析至非单播地址"));
+                        continue;
+                    }
+                    if !direct_ip_allowed_by_rules(req, addr, TransportProtocol::Tcp) {
+                        last_err = Some(anyhow::anyhow!("目标域名解析地址不符合直连规则"));
                         continue;
                     }
                     match dial_raw(
@@ -527,14 +555,28 @@ pub(crate) async fn run_udp(
     if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) =
         (fake_domain, &req.action)
     {
+        let dns = req.ctx.dns_cfg.load_full();
         let real = crate::dns::resolve_direct(domain, dst.port())
             .await
             .ok()
             .and_then(|all| {
-                all.into_iter().map(canonical).find(|a| {
-                    let ip = a.ip();
-                    !ip.is_unspecified() && !ip.is_multicast()
-                })
+                all.into_iter()
+                    .map(canonical)
+                    .filter(|a| {
+                        let ip = a.ip();
+                        a.port() != 0
+                            && !ip.is_unspecified()
+                            && !ip.is_multicast()
+                            && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+                    })
+                    .take(8)
+                    .find(|a| {
+                        let ip_str = a.ip().to_string();
+                        !req.ctx.loop_guard.targets_listener(&ip_str, a.port())
+                            && !(dns.bypass_lan_multicast
+                                && proxyfilter_core::is_multicast_or_link_local(a.ip()))
+                            && direct_ip_allowed_by_rules(&req, *a, TransportProtocol::Udp)
+                    })
             });
         let Some(real) = real else {
             req.flow.fail();

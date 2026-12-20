@@ -203,6 +203,8 @@ struct ActiveDirectNic {
     delegate: TransparentDelegate,
     /// Non-relay per-application path; only with `independent_nic_path`.
     independent: Option<crate::independent_nic::runtime::Controller>,
+    /// Set if a hot reload of the independent path failed and cleared rules.
+    independent_degraded: bool,
 }
 
 /// Starts the independent path when the setting is on. Failure is fatal for
@@ -264,15 +266,19 @@ impl DirectNicEngine {
         snapshot: &CompiledRuleSnapshot,
         adapters: &[NetworkInterfaceInfo],
     ) -> Result<()> {
-        if !crate::independent_nic::is_enabled() {
+        let res = if !crate::independent_nic::is_enabled() {
             active.independent = None;
             crate::independent_nic::publish_statuses(Vec::new());
+            Ok(())
         } else if let Some(c) = &active.independent {
-            c.reload(snapshot.rules(), adapters)?;
+            c.reload(snapshot.rules(), adapters)
         } else {
-            active.independent = start_independent(snapshot, adapters)?;
-        }
-        Ok(())
+            start_independent(snapshot, adapters).map(|c| {
+                active.independent = c;
+            })
+        };
+        active.independent_degraded = res.is_err();
+        res
     }
 
     fn start_optional_delegate(ctx: &Arc<EngineContext>) -> Result<TransparentDelegate> {
@@ -356,7 +362,9 @@ impl TrafficEngine for DirectNicEngine {
 
     fn status(&self) -> EngineStatus {
         match self.state.lock().as_ref() {
-            Some(active) if !active.delegate.status_ok() => EngineStatus::Degraded,
+            Some(active) if active.independent_degraded || !active.delegate.status_ok() => {
+                EngineStatus::Degraded
+            }
             Some(_) => EngineStatus::Running,
             None => EngineStatus::Stopped,
         }
@@ -423,6 +431,7 @@ impl TrafficEngine for DirectNicEngine {
             routes,
             delegate,
             independent,
+            independent_degraded: false,
         });
         Ok(())
     }
