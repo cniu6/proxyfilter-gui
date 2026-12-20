@@ -1,0 +1,7 @@
+{
+  "chip_active": "独立路径已生效",
+  "chip_pending": "独立路径待生效",
+  "chip_unsupported": "独立路径不支持",
+  "setting_title": "独立网卡路径（不经中转）",
+  "setting_note": "按应用的网卡规则会额外写入系统策略，让应用自己的数据包直接从该网卡发出。Linux 使用 nftables 与策略路由；macOS 无法按应用匹配；Windows 仍使用中转路径。引擎启动时生效。"
+}

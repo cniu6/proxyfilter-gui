@@ -94,6 +94,7 @@ fn context(
     telemetry: Arc<TelemetryStore>,
     loop_guard: Arc<LoopGuard>,
 ) -> EngineContext {
+    proxyfilter_engine::independent_nic::set_enabled(cfg.independent_nic_path);
     EngineContext {
         rules: Arc::new(rules),
         telemetry,

@@ -1,0 +1,7 @@
+{
+  "chip_active": "獨立路徑已生效",
+  "chip_pending": "獨立路徑待生效",
+  "chip_unsupported": "獨立路徑不支援",
+  "setting_title": "獨立網卡路徑（不經中轉）",
+  "setting_note": "依應用程式的網卡規則會額外寫入系統策略，讓應用程式自己的封包直接從該網卡送出。Linux 使用 nftables 與策略路由；macOS 無法依應用程式比對；Windows 仍使用中轉路徑。引擎啟動時生效。"
+}

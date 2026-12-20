@@ -4,6 +4,7 @@ pub mod direct_nic;
 pub mod dns;
 #[cfg(windows)]
 mod embedded_drivers;
+pub mod independent_nic;
 pub mod ipc;
 pub mod limits;
 pub mod loop_guard;
