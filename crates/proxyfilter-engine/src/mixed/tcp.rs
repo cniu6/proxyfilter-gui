@@ -160,6 +160,7 @@ impl Session {
             rtt_ms: 0,
             lifetime_ms: elapsed,
             state: ConnectionState::Active,
+            failure: None,
         };
         let flow = self
             .telemetry
@@ -183,6 +184,7 @@ impl Session {
             protection: &self.protection,
             dns: &self.dns,
         };
+        let proxied_route = matches!(outcome.action, RuleAction::Proxy(_));
         let start = Instant::now();
         let result = timeout(UPSTREAM_HANDSHAKE, dial.connect(node.as_ref()))
             .await
@@ -207,7 +209,7 @@ impl Session {
                     );
                     Reply::Denied
                 } else {
-                    flow.fail();
+                    flow.fail_with(crate::failure::classify(&error, proxied_route));
                     self.telemetry.mem_logs().push(
                         MemLogLevel::Error,
                         MemLogCategory::Error,
@@ -299,7 +301,7 @@ impl Session {
                         ),
                     );
                 } else {
-                    flow.fail();
+                    flow.end_relay(crate::failure::classify(&err, false));
                     self.telemetry.mem_logs().push(
                         MemLogLevel::Error,
                         MemLogCategory::Error,

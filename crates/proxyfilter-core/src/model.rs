@@ -597,6 +597,31 @@ pub struct ConnectionRecord {
     pub rtt_ms: u32,
     pub lifetime_ms: u64,
     pub state: ConnectionState,
+    /// Why a failed connection failed, when the engine could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<FailureReason>,
+}
+
+/// Coarse, user-facing cause of a failed connection. Never carries addresses
+/// or raw error text, so it is safe to show and to copy into diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FailureReason {
+    /// The rule's network adapter does not exist or is down on this machine.
+    NicMissing,
+    /// The adapter is up but has no address of the target's IP family.
+    NicFamily,
+    /// The destination or upstream proxy refused the connection.
+    Refused,
+    /// The destination or upstream proxy did not answer in time.
+    Timeout,
+    /// The connection was reset or aborted after it started.
+    Reset,
+    /// The target name could not be resolved.
+    Resolve,
+    /// The upstream proxy rejected the request or spoke an unexpected protocol.
+    ProxyRejected,
+    /// Any other cause.
+    Other,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

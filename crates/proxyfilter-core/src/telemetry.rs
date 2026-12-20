@@ -13,7 +13,8 @@ pub use log::{format_connection_log, ConnectionLogLabels};
 
 use crate::mem_log::MemoryLogRing;
 use crate::model::{
-    AppUsageSummary, ConnectionRecord, ConnectionState, RouteFlowSummary, TransportProtocol,
+    AppUsageSummary, ConnectionRecord, ConnectionState, EngineMode, RouteFlowSummary,
+    TransportProtocol,
 };
 use flow::Active;
 use parking_lot::Mutex;
@@ -134,6 +135,9 @@ struct State {
     chart: VecDeque<ThroughputPoint>,
     previous: Traffic,
     rate: Bytes,
+    /// Proxy node keys whose flow failed before any reply arrived since the last
+    /// `take_upstream_failures`. Bounded by the configured node count.
+    upstream_failures: std::collections::HashSet<String>,
 }
 
 impl State {
@@ -156,6 +160,9 @@ impl State {
 #[derive(Default)]
 pub struct TelemetryStore {
     state: Mutex<State>,
+    /// Engine that borrowed a capture engine (TUN, WinDivert, a redirect),
+    /// named on records instead of the borrowed one.
+    delegating: parking_lot::RwLock<Option<EngineMode>>,
     daemon_rss_kb: AtomicU64,
     logs: Arc<MemoryLogRing>,
 }
@@ -174,6 +181,36 @@ impl TelemetryStore {
     /// Publishes the process working set in KiB, or zero if unavailable.
     pub fn set_process_rss_kb(&self, rss_kb: u64) {
         self.daemon_rss_kb.store(rss_kb, Ordering::Relaxed);
+    }
+
+    /// Name `mode` on records of capture engines it borrows, or stop with `None`.
+    pub fn set_delegating_mode(&self, mode: Option<EngineMode>) {
+        *self.delegating.write() = mode;
+    }
+
+    pub(super) fn record_mode(&self, captured_by: EngineMode) -> EngineMode {
+        match *self.delegating.read() {
+            Some(owner)
+                if matches!(
+                    captured_by,
+                    EngineMode::Tun
+                        | EngineMode::WinDivert
+                        | EngineMode::EbpfRedirect
+                        | EngineMode::NftRedirect
+                        | EngineMode::PfRedirect
+                        | EngineMode::NetworkExtension
+                ) =>
+            {
+                owner
+            }
+            _ => captured_by,
+        }
+    }
+
+    /// Proxy nodes that failed a flow before any reply arrived, drained by the
+    /// health checker so a dead group member is re-probed without waiting.
+    pub fn take_upstream_failures(&self) -> Vec<String> {
+        self.state.lock().upstream_failures.drain().collect()
     }
 
     /// Clears usage and samples. Existing guards remain active and count future writes.

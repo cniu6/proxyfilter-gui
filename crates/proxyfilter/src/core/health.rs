@@ -1,0 +1,122 @@
+//! Keep automatic proxy groups honest without the user pressing "probe all".
+//!
+//! Failover, fastest and load-balanced groups pick members by their last TCP
+//! observation. Without fresh observations a dead member stays selected until
+//! someone probes by hand. This task re-checks the members of those groups on
+//! a fixed cadence while traffic can flow, and immediately when a flow through
+//! one of them fails before any reply arrived.
+
+use super::UnifiedCore;
+use proxyfilter_core::{AppConfig, ProxyGroupStrategy};
+use proxyfilter_engine::EngineStatus;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+use tokio::time::{interval, MissedTickBehavior};
+
+/// How often a failed flow is looked at. Small, because it only drains a set.
+const TICK: Duration = Duration::from_secs(2);
+/// Regular re-check of every automatic group member.
+const PERIOD: Duration = Duration::from_secs(30);
+/// A member that just failed is not probed again sooner than this.
+const RECHECK: Duration = Duration::from_secs(10);
+
+pub(super) fn spawn(core: &Arc<UnifiedCore>) {
+    let weak = Arc::downgrade(core);
+    core.runtime().spawn(run(weak));
+}
+
+async fn run(core: Weak<UnifiedCore>) {
+    let mut tick = interval(TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut last_round = Instant::now();
+    let mut last_probe: HashMap<String, Instant> = HashMap::new();
+    loop {
+        tick.tick().await;
+        let Some(core) = core.upgrade() else { return };
+        // Never wait on the session lock from a runtime worker: a command
+        // holding it only delays this round.
+        let closed = core
+            .lifecycle
+            .session
+            .try_lock()
+            .is_some_and(|session| session.as_ref().is_none_or(|s| s.closing));
+        if closed {
+            return;
+        }
+        let failed = core.telemetry.take_upstream_failures();
+        let live =
+            core.engine_status() == EngineStatus::Running || core.lifecycle.ports.any_running();
+        if !live {
+            continue;
+        }
+        let members = auto_members(&core.config.read());
+        if members.is_empty() {
+            continue;
+        }
+        let now = Instant::now();
+        let mut due: Vec<String> = if now.duration_since(last_round) >= PERIOD {
+            last_round = now;
+            members.iter().cloned().collect()
+        } else {
+            failed
+                .into_iter()
+                .filter(|id| members.contains(id))
+                .filter(|id| {
+                    last_probe
+                        .get(id)
+                        .is_none_or(|at| now.duration_since(*at) >= RECHECK)
+                })
+                .collect()
+        };
+        if due.is_empty() {
+            continue;
+        }
+        due.sort();
+        // Busy, closing or an already-running probe are all fine to skip:
+        // the next tick tries again.
+        if core.probe_all_nodes(&due).is_ok() {
+            for id in due {
+                last_probe.insert(id, now);
+            }
+        }
+        last_probe.retain(|id, _| members.contains(id));
+    }
+}
+
+/// Node and chain ids reachable through groups that choose members by health.
+/// Nested groups are followed; manual groups only count when nested inside an
+/// automatic one, because their own choice never depends on health.
+pub(super) fn auto_members(cfg: &AppConfig) -> HashSet<String> {
+    let groups: HashMap<&str, _> = cfg
+        .proxy_groups
+        .iter()
+        .map(|g| (g.id.as_str(), g))
+        .collect();
+    let mut out = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut stack: Vec<&str> = cfg
+        .proxy_groups
+        .iter()
+        .filter(|g| g.strategy != ProxyGroupStrategy::Manual)
+        .map(|g| g.id.as_str())
+        .collect();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(group) = groups.get(id) else {
+            continue;
+        };
+        for member in &group.members {
+            if groups.contains_key(member.as_str()) {
+                stack.push(member.as_str());
+            } else if cfg.proxies.iter().any(|p| &p.id == member)
+                || cfg.proxy_chains.iter().any(|c| &c.id == member)
+            {
+                out.insert(member.clone());
+            }
+        }
+    }
+    out
+}

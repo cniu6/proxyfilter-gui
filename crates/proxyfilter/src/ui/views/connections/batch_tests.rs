@@ -33,6 +33,7 @@ fn record(id: u64) -> ConnectionRecord {
         rtt_ms: 7,
         lifetime_ms: 65_000,
         state: ConnectionState::Active,
+        failure: None,
     }
 }
 

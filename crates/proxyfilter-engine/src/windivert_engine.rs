@@ -869,6 +869,7 @@ mod win_worker {
                 rtt_ms: 0,
                 lifetime_ms: 0,
                 state: ConnectionState::Blocked,
+                failure: None,
             };
             let flow = ctx.telemetry.begin_flow(
                 record,
@@ -1116,6 +1117,7 @@ mod win_worker {
             rtt_ms: 0,
             lifetime_ms: 0,
             state: ConnectionState::Active,
+            failure: None,
         };
         let flow = ctx.telemetry.begin_flow(
             record,
@@ -1144,7 +1146,10 @@ mod win_worker {
                     "windivert",
                     format!("UDP upstream open failed -> {}: {err}", meta.orig_dst),
                 );
-                flow.fail();
+                flow.fail_with(crate::failure::classify(
+                    &err,
+                    matches!(meta.action, RuleAction::Proxy(_)),
+                ));
                 return Err(err);
             }
         };
@@ -1444,6 +1449,7 @@ mod win_worker {
             rtt_ms: 0,
             lifetime_ms: 0,
             state: ConnectionState::Active,
+            failure: None,
         };
         let flow = ctx.telemetry.begin_flow(
             record,
@@ -1471,7 +1477,10 @@ mod win_worker {
                     "windivert",
                     format!("TCP dial failed -> {}: {err}", meta.orig_dst),
                 );
-                flow.fail();
+                flow.fail_with(crate::failure::classify(
+                    &err,
+                    matches!(meta.action, RuleAction::Proxy(_)),
+                ));
                 return Err(err);
             }
         };
@@ -1547,7 +1556,7 @@ mod win_worker {
                 Ok(())
             }
             Err(err) => {
-                flow.fail();
+                flow.end_relay(crate::failure::io_reason(err.kind()));
                 Err(err.into())
             }
         }

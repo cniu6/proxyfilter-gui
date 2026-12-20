@@ -6,6 +6,7 @@ mod encryption;
 mod exit;
 #[cfg(feature = "desktop")]
 mod exit_ip;
+mod health;
 #[cfg(feature = "desktop")]
 pub(crate) mod ip_info;
 mod lifecycle;
@@ -337,6 +338,9 @@ impl UnifiedCore {
             runtime: Some(runtime),
         });
         core.lifecycle.boot_ports();
+        if opts.process {
+            health::spawn(&core);
+        }
         if start_now {
             // A recoverable bind error is retained as a localized diagnostic by start_engine.
             let _ = core.start_engine();

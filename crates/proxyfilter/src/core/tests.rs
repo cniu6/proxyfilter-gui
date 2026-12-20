@@ -1,6 +1,7 @@
 mod command_races;
 mod commands;
 mod encryption;
+mod health;
 mod ports;
 mod preferences;
 mod probes;

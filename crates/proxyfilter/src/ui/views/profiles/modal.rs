@@ -1398,6 +1398,7 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
                     app.tester.result = None;
                     ops::refresh(app, cx);
                     app.message(tr::applied_live_toml());
+                    ops::warn_foreign_adapters(app);
                 }
                 Err(err) => app.problem(&err),
             }

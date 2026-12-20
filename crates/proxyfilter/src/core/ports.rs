@@ -43,6 +43,11 @@ type Table = HashMap<String, Entry>;
 pub(super) struct Ports(ArcSwap<Table>);
 
 impl Ports {
+    /// Whether any independent listener is currently accepting connections.
+    pub(super) fn any_running(&self) -> bool {
+        self.0.load().values().any(|entry| entry.running())
+    }
+
     pub(super) fn sample(&self, duration: Duration) {
         for entry in self.0.load().values() {
             entry.meter.sample(duration);

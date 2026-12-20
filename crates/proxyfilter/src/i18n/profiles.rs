@@ -38,6 +38,7 @@ crate::i18n::catalog! {
     switch_blocked;
     switched;
     switched_with_backup(name);
+    foreign_adapters(count);
     modal_title;
     open_file;
     save_file;

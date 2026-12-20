@@ -1483,6 +1483,7 @@ pub(crate) fn build_record_for_target(
         rtt_ms: 0,
         lifetime_ms: 0,
         state: ConnectionState::Active,
+        failure: None,
     }
 }
 

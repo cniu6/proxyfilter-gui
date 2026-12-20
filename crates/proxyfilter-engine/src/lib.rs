@@ -4,6 +4,7 @@ pub mod direct_nic;
 pub mod dns;
 #[cfg(windows)]
 mod embedded_drivers;
+pub(crate) mod failure;
 pub mod independent_nic;
 pub mod ipc;
 pub mod leftovers;
@@ -40,7 +41,8 @@ pub use connections::{
 };
 pub use loop_guard::{LoopGuard, OutboundFiveTuple};
 pub use nic::{
-    bind_tcp_interface, bind_udp_interface, list_system_interfaces, try_list_system_interfaces,
+    bind_tcp_interface, bind_udp_interface, is_foreign_adapter_id, list_system_interfaces,
+    try_list_system_interfaces,
 };
 pub use os_compat::{
     assess_engine, driver_arch_dir, locate_runtime_binary, probe_host, EngineReadiness,

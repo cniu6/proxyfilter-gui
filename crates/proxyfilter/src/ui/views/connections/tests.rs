@@ -30,6 +30,7 @@ fn row(id: u64) -> ConnectionRecord {
         rtt_ms: 0,
         lifetime_ms: 65_000,
         state: ConnectionState::Blocked,
+        failure: None,
     }
 }
 

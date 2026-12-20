@@ -363,6 +363,11 @@ fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
 }
 
 fn start(engine: &dyn TrafficEngine, ctx: Arc<EngineContext>) -> Result<()> {
+    // DirectNIC captures app-scoped flows by borrowing another engine; its
+    // records should name DirectNIC, which is what the user turned on.
+    ctx.telemetry.set_delegating_mode(
+        (engine.mode() == EngineMode::DirectNic).then_some(EngineMode::DirectNic),
+    );
     engine.start(ctx)?;
     ensure!(engine.status() == EngineStatus::Running, notices::START);
     Ok(())

@@ -162,6 +162,7 @@ pub(in crate::ui) fn switch_profile(
             app.confirm = None;
             app.tester.result = None;
             app.message(switched_text(report.backup_name.as_deref()));
+            warn_foreign_adapters(app);
         },
     );
 }
@@ -193,4 +194,65 @@ pub(in crate::ui) fn delete_profile(
             app.message(tr::deleted());
         },
     );
+}
+
+/// Warn once after a profile takes effect when it binds adapters that only
+/// exist on Windows: those flows go out directly here instead of failing.
+pub(in crate::ui) fn warn_foreign_adapters(app: &mut ProxyFilterApp) {
+    let count = foreign_adapter_refs(&app.core.config.read());
+    if count > 0 {
+        app.warn(crate::i18n::profiles::foreign_adapters(count));
+    }
+}
+
+/// Places in a profile that name an adapter this operating system cannot have.
+pub(in crate::ui) fn foreign_adapter_refs(cfg: &proxyfilter_core::AppConfig) -> usize {
+    use proxyfilter_core::RuleAction;
+    use proxyfilter_engine::is_foreign_adapter_id as foreign;
+    let action = |a: &RuleAction| matches!(a, RuleAction::DirectNic(id) if foreign(id));
+    let rules = cfg.rules.iter().filter(|r| r.enabled).map(|r| {
+        usize::from(action(&r.action))
+            + usize::from(r.udp_action.as_ref().is_some_and(action))
+            + usize::from(r.via_nic.as_deref().is_some_and(foreign))
+    });
+    let nodes = cfg
+        .proxies
+        .iter()
+        .filter(|p| p.bind_nic_id.as_deref().is_some_and(foreign))
+        .count();
+    let groups = cfg
+        .proxy_groups
+        .iter()
+        .filter(|g| g.bind_nic_id.as_deref().is_some_and(foreign))
+        .count();
+    rules.sum::<usize>() + nodes + groups + usize::from(action(&cfg.default_action))
+}
+
+#[cfg(test)]
+mod foreign_tests {
+    use super::foreign_adapter_refs;
+    use proxyfilter_core::{AppConfig, RoutingRule, RuleAction};
+
+    #[test]
+    fn counts_enabled_windows_adapter_bindings_only_off_windows() {
+        let guid = "{FFF4C3DC-7FD4-4931-AAEB-83B8107F9054}".to_owned();
+        let mut cfg = AppConfig::default();
+        cfg.default_action = RuleAction::DirectNic(guid.clone());
+        let mut on = RoutingRule {
+            id: "on".into(),
+            ..RoutingRule::default()
+        };
+        on.action = RuleAction::DirectNic(guid.clone());
+        on.via_nic = Some(guid.clone());
+        let mut off = on.clone();
+        off.enabled = false;
+        let mut local = RoutingRule {
+            id: "local".into(),
+            ..RoutingRule::default()
+        };
+        local.action = RuleAction::DirectNic("wlan0".into());
+        cfg.rules = vec![on, off, local];
+        let expected = if cfg!(windows) { 0 } else { 3 };
+        assert_eq!(foreign_adapter_refs(&cfg), expected);
+    }
 }

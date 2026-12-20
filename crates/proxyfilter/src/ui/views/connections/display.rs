@@ -2,7 +2,7 @@
 use super::{common, tr};
 use crate::ui::tokens::LOG_LINE_LIMIT;
 use proxyfilter_core::telemetry::{format_connection_log, ConnectionLogLabels, UNKNOWN_PROCESS};
-use proxyfilter_core::{ConnectionRecord, ConnectionState};
+use proxyfilter_core::{ConnectionRecord, ConnectionState, FailureReason};
 
 pub(in crate::ui) fn endpoint(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
@@ -108,20 +108,35 @@ pub(super) fn details(row: &ConnectionRecord) -> Vec<(&'static str, String)> {
         ),
         (tr::action(), action(row)),
         (tr::rule_or_policy(), rule(row)),
-        (
-            tr::duration(),
-            format!("{} {}", row.lifetime_ms, tr::milliseconds()),
-        ),
+        (tr::duration(), elapsed(row.lifetime_ms)),
         (tr::setup(), setup(row.rtt_ms)),
         (
             tr::traffic(),
-            format!("{} B / {} B", row.down_bytes, row.up_bytes),
+            format!(
+                "{} / {}",
+                crate::format::format_bytes(row.down_bytes),
+                crate::format::format_bytes(row.up_bytes)
+            ),
         ),
     ];
     if row.state == ConnectionState::Error {
-        fields.push((tr::error(), tr::unknown_reason().into()));
+        fields.push((tr::error(), failure(row.failure).into()));
     }
     fields
+}
+
+pub(in crate::ui) fn failure(reason: Option<FailureReason>) -> &'static str {
+    match reason {
+        None => tr::unknown_reason(),
+        Some(FailureReason::NicMissing) => tr::reason_nic_missing(),
+        Some(FailureReason::NicFamily) => tr::reason_nic_family(),
+        Some(FailureReason::Refused) => tr::reason_refused(),
+        Some(FailureReason::Timeout) => tr::reason_timeout(),
+        Some(FailureReason::Reset) => tr::reason_reset(),
+        Some(FailureReason::Resolve) => tr::reason_resolve(),
+        Some(FailureReason::ProxyRejected) => tr::reason_proxy(),
+        Some(FailureReason::Other) => tr::reason_other(),
+    }
 }
 
 /// Use exactly the same labels as the table and sanitize them before formatting.

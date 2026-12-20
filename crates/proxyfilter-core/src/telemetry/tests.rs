@@ -28,6 +28,7 @@ fn row() -> ConnectionRecord {
         rtt_ms: 0,
         lifetime_ms: 20,
         state: ConnectionState::Active,
+        failure: None,
     }
 }
 
@@ -158,4 +159,20 @@ fn old_rule_names_remain_literal_and_new_sources_round_trip() {
     let old: ConnectionRecord = serde_json::from_value(json).unwrap();
     assert_eq!(old.rule_source, crate::RuleSource::User);
     assert_eq!(old.rule_name, current.rule_name);
+}
+
+#[test]
+fn proxy_flows_failing_before_a_reply_are_reported_once_for_health_checks() {
+    let store = Arc::new(TelemetryStore::new());
+    let dead = RuleAction::Proxy("dead".to_owned());
+    let alive = RuleAction::Proxy("alive".to_owned());
+    store.begin_flow(row(), 1, &dead, true).fail();
+    store.begin_flow(row(), 1, &dead, true).fail();
+    let replied = store.begin_flow(row(), 1, &alive, true);
+    replied.add_bytes(1, 5);
+    replied.fail();
+    store.begin_flow(row(), 1, &alive, true).close();
+    store.begin_flow(row(), 1, &RuleAction::Direct, true).fail();
+    assert_eq!(store.take_upstream_failures(), vec!["dead".to_owned()]);
+    assert!(store.take_upstream_failures().is_empty());
 }

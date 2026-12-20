@@ -1,6 +1,6 @@
 use super::usage::{Bytes, Route, Usage};
 use super::{ConnectionRecord, ConnectionState, TelemetryStore, RING_CAPACITY};
-use crate::model::{RuleAction, TransportProtocol};
+use crate::model::{FailureReason, RuleAction, TransportProtocol};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
@@ -8,6 +8,8 @@ use std::time::Instant;
 struct Pending {
     up: AtomicU64,
     down: AtomicU64,
+    /// Whether any payload moved in either direction, kept after `collect`.
+    moved: std::sync::atomic::AtomicBool,
     rtt: AtomicU32,
     route: Route,
     proto: TransportProtocol,
@@ -62,6 +64,7 @@ pub struct FlowGuard {
     pending: Arc<Pending>,
     slot: Option<u64>,
     terminal: ConnectionState,
+    failure: Option<FailureReason>,
     port: Option<Arc<super::PortMeter>>,
 }
 
@@ -79,6 +82,9 @@ impl FlowGuard {
     pub fn add_bytes(&self, up: u64, down: u64) {
         if matches!(self.pending.route, Route::Denied) {
             return;
+        }
+        if up != 0 || down != 0 {
+            self.pending.moved.store(true, Relaxed);
         }
         if let Some(meter) = &self.port {
             meter.write(up, down);
@@ -115,6 +121,27 @@ impl FlowGuard {
         self.terminal = ConnectionState::Error;
     }
 
+    /// Marks a failed handshake or relay with a known cause.
+    pub fn fail_with(mut self, reason: FailureReason) {
+        self.terminal = ConnectionState::Error;
+        self.failure = Some(reason);
+    }
+
+    /// Ends a relay that stopped with an error. Once payload has moved, a reset
+    /// at the end is how many apps close, not a failed connection.
+    pub fn end_relay(self, reason: FailureReason) {
+        if self.pending.moved.load(Relaxed) {
+            self.close();
+        } else {
+            self.fail_with(reason);
+        }
+    }
+
+    /// Whether any payload has moved in either direction.
+    pub fn moved(&self) -> bool {
+        self.pending.moved.load(Relaxed)
+    }
+
     /// Marks a policy rejection during a flow, preserving any earlier writes.
     pub fn block(mut self) {
         self.terminal = ConnectionState::Blocked;
@@ -127,11 +154,24 @@ impl Drop for FlowGuard {
             meter.active.fetch_sub(1, Relaxed);
         }
         let mut state = self.store.state.lock();
+        let mut replied = false;
         if let Some(mut active) = self.slot.and_then(|slot| state.active.remove(&slot)) {
             active.collect(&mut state.usage);
             if let Some(mut record) = active.snapshot() {
+                replied = record.down_bytes > 0;
                 record.state = self.terminal;
+                if self.terminal == ConnectionState::Error {
+                    record.failure = self.failure;
+                }
                 state.remember(record);
+            }
+        }
+        if let Route::Proxy(node) = &self.pending.route {
+            if matches!(self.terminal, ConnectionState::Error)
+                && !replied
+                && state.upstream_failures.len() < RING_CAPACITY
+            {
+                state.upstream_failures.insert(node.clone());
             }
         }
         state.counts.finish(self.terminal, self.pending.proto);
@@ -157,6 +197,7 @@ impl TelemetryStore {
         record.up_bytes = 0;
         record.down_bytes = 0;
         record.state = ConnectionState::Active;
+        record.engine_used = self.record_mode(record.engine_used);
         let proto = record.protocol;
         let mut state = self.state.lock();
         state.counts.open(eval_ns, proto);
@@ -173,6 +214,7 @@ impl TelemetryStore {
         let pending = Arc::new(Pending {
             up: AtomicU64::default(),
             down: AtomicU64::default(),
+            moved: Default::default(),
             rtt: AtomicU32::new(record.rtt_ms),
             route,
             proto,
@@ -197,6 +239,7 @@ impl TelemetryStore {
             pending,
             slot,
             terminal: ConnectionState::Error,
+            failure: None,
             port: None,
         }
     }
