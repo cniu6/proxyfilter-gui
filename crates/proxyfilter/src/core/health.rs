@@ -29,7 +29,9 @@ pub(super) fn spawn(core: &Arc<UnifiedCore>) {
 async fn run(core: Weak<UnifiedCore>) {
     let mut tick = interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut last_round = Instant::now();
+    // None: check every member as soon as traffic can flow, so a member that
+    // died while the app was closed is not the first pick after a start.
+    let mut last_round: Option<Instant> = None;
     let mut last_probe: HashMap<String, Instant> = HashMap::new();
     loop {
         tick.tick().await;
@@ -48,6 +50,7 @@ async fn run(core: Weak<UnifiedCore>) {
         let live =
             core.engine_status() == EngineStatus::Running || core.lifecycle.ports.any_running();
         if !live {
+            last_round = None;
             continue;
         }
         let members = auto_members(&core.config.read());
@@ -55,8 +58,8 @@ async fn run(core: Weak<UnifiedCore>) {
             continue;
         }
         let now = Instant::now();
-        let mut due: Vec<String> = if now.duration_since(last_round) >= PERIOD {
-            last_round = now;
+        let mut due: Vec<String> = if last_round.is_none_or(|at| now.duration_since(at) >= PERIOD) {
+            last_round = Some(now);
             members.iter().cloned().collect()
         } else {
             failed

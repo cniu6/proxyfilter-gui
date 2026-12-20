@@ -339,3 +339,12 @@ fn text_log_names_the_node_instead_of_its_id() {
     assert!(line.contains("A-socks"), "{line}");
     assert!(!line.contains("node-18f2"), "{line}");
 }
+
+#[test]
+fn a_failed_log_line_says_why() {
+    let mut item = row(8);
+    item.state = ConnectionState::Error;
+    item.failure = Some(proxyfilter_core::FailureReason::Refused);
+    let line = &display::logs(&[&item], &Default::default())[0];
+    assert!(line.contains(display::failure(item.failure)), "{line}");
+}

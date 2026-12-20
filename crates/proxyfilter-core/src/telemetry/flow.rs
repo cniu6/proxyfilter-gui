@@ -150,12 +150,12 @@ impl FlowGuard {
     /// source and destination, so callers can skip logging it again.
     pub fn block(mut self) -> bool {
         self.terminal = ConnectionState::Blocked;
-        let state = self.store.state.lock();
-        self.retry = self
+        let mut state = self.store.state.lock();
+        let record = self
             .slot
             .and_then(|slot| state.active.get(&slot))
-            .and_then(|active| active.record.as_ref())
-            .is_some_and(|record| state.repeats_block(record));
+            .and_then(|active| active.record.clone());
+        self.retry = record.is_some_and(|record| state.repeats_block(&record));
         !self.retry
     }
 }

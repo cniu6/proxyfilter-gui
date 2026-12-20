@@ -51,13 +51,13 @@ const WIDE: [(Field, Col); 9] = [
 const MIDDLE: [(Field, Col); 8] = [
     (Field::Check, Col::fixed(46.)),
     // Room for an IPv4 address with its port and the longest type badge.
-    (Field::Name, Col::grow_by(92., 1.2)),
-    (Field::Type, Col::fixed(112.)),
-    (Field::Target, Col::grow_by(140., 1.2)),
-    (Field::Server, Col::grow(92.)),
-    (Field::Exit, Col::grow(70.)),
-    (Field::Status, Col::fixed(90.)),
-    (Field::Actions, Col::fixed(126.).end()),
+    (Field::Name, Col::grow_by(84., 1.)),
+    (Field::Type, Col::fixed(124.)),
+    (Field::Target, Col::grow_by(128., 1.)),
+    (Field::Server, Col::grow(108.)),
+    (Field::Exit, Col::grow(66.)),
+    (Field::Status, Col::fixed(100.)),
+    (Field::Actions, Col::fixed(120.).end()),
 ];
 const NARROW: [(Field, Col); 6] = [
     (Field::Check, Col::fixed(46.)),

@@ -195,12 +195,13 @@ fn a_resent_syn_is_one_blocked_attempt() {
             .block()
     };
     assert!(block(1_000, "10.0.0.2:40000"));
-    // The client's TCP stack resends the same SYN after 1 s and 3 s.
-    assert!(!block(2_000, "10.0.0.2:40000"));
-    assert!(!block(4_000, "10.0.0.2:40000"));
+    // The client's TCP stack resends the same SYN after 1, 3, 7, 15 and 31 s.
+    for at in [2_000, 4_000, 8_000, 16_000, 32_000] {
+        assert!(!block(at, "10.0.0.2:40000"));
+    }
     // A new socket is a new attempt, and so is the same one much later.
     assert!(block(4_500, "10.0.0.2:40001"));
-    assert!(block(30_000, "10.0.0.2:40000"));
+    assert!(block(120_000, "10.0.0.2:40000"));
     let snap = store.snapshot(10);
     assert_eq!(snap.blocked_connections, 3);
     assert_eq!(snap.recent_connections.len(), 3);

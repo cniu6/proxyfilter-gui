@@ -31,9 +31,10 @@ pub const UNKNOWN_PROCESS: &str = "<未知进程>";
 
 const RING_CAPACITY: usize = 2048;
 const CHART_POINTS: usize = 60;
-/// A TCP stack resends a refused SYN for several seconds before giving up.
-const BLOCK_RETRY_MS: u64 = 10_000;
-/// Records looked back through for a repeated rejection.
+/// Longest gap between two copies of one refused SYN; Linux waits up to
+/// 32 s before its last resend.
+const BLOCK_RETRY_MS: u64 = 35_000;
+/// Refused attempts remembered for folding resent SYNs.
 const BLOCK_RETRY_SCAN: usize = 64;
 
 /// One measured interval. Rates are KiB/s, with both directions combined per route.
@@ -137,6 +138,9 @@ struct State {
     next: u64,
     active: BTreeMap<u64, Active>,
     recent: VecDeque<ConnectionRecord>,
+    /// Recent refused TCP attempts (a hash of source, destination and rule)
+    /// with when their last SYN arrived, to fold resent SYNs.
+    blocked_attempts: VecDeque<(u64, u64)>,
     chart: VecDeque<ThroughputPoint>,
     previous: Traffic,
     rate: Bytes,
@@ -152,24 +156,43 @@ impl State {
         }
     }
 
-    /// Whether a blocked TCP record repeats one listed moments ago: the same
-    /// source address and port, destination and rule. A client's TCP stack
-    /// resends a refused SYN a few times; that is one attempt, not several.
-    /// Datagrams are left alone: an app that sends one again means it.
-    fn repeats_block(&self, record: &ConnectionRecord) -> bool {
+    /// Whether a blocked TCP record repeats an attempt already listed: the
+    /// same source address and port, destination and rule, within
+    /// `BLOCK_RETRY_MS` of its previous copy. A client's TCP stack resends a
+    /// refused SYN with growing gaps (1, 2, 4, 8, 16, 32 s); that is one
+    /// attempt, not several. Datagrams are left alone: an app that sends one
+    /// again means it.
+    fn repeats_block(&mut self, record: &ConnectionRecord) -> bool {
         if record.src_addr.is_empty() || record.protocol != TransportProtocol::Tcp {
             return false;
         }
-        self.recent.iter().rev().take(BLOCK_RETRY_SCAN).any(|seen| {
-            seen.state == ConnectionState::Blocked
-                && record.timestamp_ms.saturating_sub(seen.timestamp_ms) <= BLOCK_RETRY_MS
-                && seen.protocol == record.protocol
-                && seen.src_addr == record.src_addr
-                && seen.dst_port == record.dst_port
-                && seen.dst_ip == record.dst_ip
-                && seen.dst_host == record.dst_host
-                && seen.rule_name == record.rule_name
-        })
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (
+                &record.src_addr,
+                record.dst_port,
+                record.dst_ip,
+                &record.dst_host,
+                &record.rule_name,
+            )
+                .hash(&mut h);
+            h.finish()
+        };
+        let at = record.timestamp_ms;
+        if let Some(seen) = self.blocked_attempts.iter_mut().find(|(k, _)| *k == key) {
+            let repeat = at.saturating_sub(seen.1) <= BLOCK_RETRY_MS;
+            seen.1 = at;
+            if repeat {
+                return true;
+            }
+        } else {
+            if self.blocked_attempts.len() == BLOCK_RETRY_SCAN {
+                self.blocked_attempts.pop_front();
+            }
+            self.blocked_attempts.push_back((key, at));
+        }
+        false
     }
 
     fn remember(&mut self, record: ConnectionRecord) {
@@ -243,6 +266,7 @@ impl TelemetryStore {
         let mut state = self.state.lock();
         state.collect();
         state.recent.clear();
+        state.blocked_attempts.clear();
         state.chart.clear();
         state.counts = Counts {
             active: state.counts.active,

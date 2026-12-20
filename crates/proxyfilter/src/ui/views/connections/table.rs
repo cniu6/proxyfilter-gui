@@ -16,8 +16,8 @@ use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
 
 const COLS: [Col; 8] = [
-    Col::grow_by(140., 1.3),
-    Col::grow_by(104., 1.),
+    Col::grow_by(140., 1.),
+    Col::grow_by(104., 1.5),
     Col::fixed(66.),
     Col::grow_by(124., 1.4),
     Col::fixed(78.),

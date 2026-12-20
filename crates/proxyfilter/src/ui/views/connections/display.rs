@@ -146,12 +146,17 @@ pub(super) fn logs(rows: &[&ConnectionRecord], names: &ProxyNames) -> Vec<String
         .map(|&row| {
             let action = action_named(row, names);
             let rule = rule(row);
+            // A failed line says why, when the engine recorded it.
+            let state = match row.failure {
+                Some(reason) => format!("{} ({})", state_label(row.state), failure(Some(reason))),
+                None => state_label(row.state).to_owned(),
+            };
             format_connection_log(
                 row,
                 ConnectionLogLabels {
                     process: process_name(row),
                     protocol: common::transport(row.protocol),
-                    state: state_label(row.state),
+                    state: &state,
                     action: &action,
                     rule: &rule,
                     milliseconds: tr::milliseconds(),
