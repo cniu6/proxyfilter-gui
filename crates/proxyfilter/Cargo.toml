@@ -8,7 +8,7 @@ repository.workspace = true
 [features]
 default = ["desktop"]
 desktop = [
-    "dep:gpui-kit", "dep:image", "dep:ksni", "dep:libc", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
+    "dep:gpui-kit", "dep:image", "dep:ksni", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
     "dep:reqwest", "dep:semver", "dep:sha2", "dep:tempfile", "tokio/fs",
     "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tokio-rustls", "dep:webpki-roots", "dep:toml",
 ]
@@ -37,12 +37,15 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 sys-locale = "0.3.2"
+zeroize.workspace = true
 proxyfilter-core = { path = "../proxyfilter-core" }
 proxyfilter-engine = { path = "../proxyfilter-engine" }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.9", features = ["blocking"], optional = true }
-libc = { version = "0.2", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 x11rb = { version = "0.13", default-features = false, features = ["shape", "resource_manager"], optional = true }
 zbus = { version = "5.19", optional = true }
@@ -53,7 +56,6 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"], opt
 # Menu-bar tray, window hide/level and relaunch wake through AppKit. These
 # exact versions already ship inside gpui-fast-macos, so the lockfile adds no
 # new compiled crates.
-libc = { version = "0.2", optional = true }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
@@ -68,6 +70,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_Memory",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",

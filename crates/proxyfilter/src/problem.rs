@@ -4,10 +4,11 @@
 mod tests;
 mod validation;
 
-use crate::i18n::problem as tr;
+use crate::i18n::{encryption as enc_tr, problem as tr};
 use proxyfilter_core::{
     config::Corrupt,
     issue::{Issue, Position},
+    CryptoError,
 };
 use std::{fmt, io};
 
@@ -38,6 +39,8 @@ impl Problem {
             validation::describe(issue)
         } else if error.is::<Corrupt>() {
             Self::new(tr::corrupt, "PF3000")
+        } else if let Some(&crypto_err) = error.downcast_ref::<CryptoError>() {
+            Self::crypto(crypto_err)
         } else if let Some(io_error) = error.downcast_ref::<io::Error>() {
             Self::io(io_error.kind())
         } else {
@@ -48,6 +51,22 @@ impl Problem {
     }
 
     const UNKNOWN: Self = Self::new(tr::unclassified, "PF0000");
+
+    fn crypto(err: CryptoError) -> Self {
+        match err {
+            CryptoError::Locked => Self::new(enc_tr::err_locked, "PF1040"),
+            CryptoError::AuthFailed => Self::new(enc_tr::err_auth_failed, "PF1041"),
+            CryptoError::InvalidHeader => Self::new(enc_tr::err_invalid_header, "PF1042"),
+            CryptoError::AlreadyEncrypted => Self::new(enc_tr::err_already_encrypted, "PF1043"),
+            CryptoError::NotEncrypted => Self::new(enc_tr::err_not_encrypted, "PF1044"),
+            CryptoError::InvalidPassphrase => Self::new(enc_tr::err_invalid_passphrase, "PF1045"),
+            CryptoError::PassphraseFile => Self::new(enc_tr::err_passphrase_file, "PF1046"),
+            CryptoError::MigrationFailed => Self::new(enc_tr::err_migration_failed, "PF1047"),
+            CryptoError::ServiceNeedsPassphraseFile => {
+                Self::new(enc_tr::err_service_needs_passphrase_file, "PF1048")
+            }
+        }
+    }
 
     fn io(kind: io::ErrorKind) -> Self {
         use io::ErrorKind;

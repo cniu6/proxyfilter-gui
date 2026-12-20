@@ -2,6 +2,7 @@
 
 pub(crate) mod cli;
 mod commands;
+mod encryption;
 mod exit;
 #[cfg(feature = "desktop")]
 mod exit_ip;
@@ -9,11 +10,13 @@ mod exit_ip;
 pub(crate) mod ip_info;
 mod lifecycle;
 mod notices;
+pub(crate) mod passphrase;
 mod policy;
 pub(crate) mod ports;
 mod preferences;
 mod probes;
 mod profiles;
+mod remote;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "desktop")]
@@ -107,6 +110,8 @@ pub struct UnifiedCore {
     recovery: Vec<Problem>,
     settings: LocalSettings,
     sampler: tokio::task::JoinHandle<()>,
+    /// Signalled by a remote shutdown request; `wait_for_exit` observes it.
+    exit: tokio::sync::Notify,
     runtime: Option<Runtime>,
 }
 
@@ -132,11 +137,15 @@ impl UnifiedCore {
                 process: false,
                 respect_auto_start: false,
             },
+            None,
         )
     }
 
-    /// Headless/service runtime: starts the listener immediately.
-    pub(crate) fn boot_process(data_dir: PathBuf) -> Result<Arc<Self>> {
+    /// Headless/service runtime with an optional passphrase to unlock encrypted storage.
+    pub(crate) fn boot_process_with_passphrase(
+        data_dir: PathBuf,
+        passphrase: Option<&str>,
+    ) -> Result<Arc<Self>> {
         Self::initialize(
             data_dir,
             EngineRegistry::with_defaults(),
@@ -144,12 +153,22 @@ impl UnifiedCore {
                 process: true,
                 respect_auto_start: false,
             },
+            passphrase,
         )
     }
 
     /// Desktop runtime: keeps the listener off on launch unless `auto_start_listener` is enabled.
     #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) fn boot_desktop(data_dir: PathBuf) -> Result<Arc<Self>> {
+        Self::boot_desktop_with_passphrase(data_dir, None)
+    }
+
+    /// Desktop runtime with an optional passphrase to unlock encrypted storage.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn boot_desktop_with_passphrase(
+        data_dir: PathBuf,
+        passphrase: Option<&str>,
+    ) -> Result<Arc<Self>> {
         Self::initialize(
             data_dir,
             EngineRegistry::with_defaults(),
@@ -157,6 +176,7 @@ impl UnifiedCore {
                 process: true,
                 respect_auto_start: true,
             },
+            passphrase,
         )
     }
 
@@ -164,6 +184,7 @@ impl UnifiedCore {
         data_dir: PathBuf,
         registry: EngineRegistry,
         opts: BootOptions,
+        passphrase: Option<&str>,
     ) -> Result<Arc<Self>> {
         let lock = lock_directory(&data_dir).context(notices::DATA_LOCK)?;
         let persistence = Arc::new(PersistenceStore::new(&data_dir));
@@ -179,6 +200,20 @@ impl UnifiedCore {
         }
         // Keep the directory lock until startup errors have reached the writer.
         let load = || -> Result<_> {
+            if persistence
+                .is_encrypted()
+                .map_err(|e| notices::classify(e, notices::CONFIG_READ))?
+            {
+                let pw = passphrase.ok_or_else(|| {
+                    notices::classify(
+                        anyhow::Error::new(proxyfilter_core::CryptoError::Locked),
+                        notices::CONFIG_READ,
+                    )
+                })?;
+                persistence
+                    .unlock(pw)
+                    .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
+            }
             let (cfg, config_warning) = persistence
                 .load_config_with_warning()
                 .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
@@ -230,6 +265,7 @@ impl UnifiedCore {
         let ports = Arc::new(ports::Ports::default());
         let sampler = start_sampler(Arc::clone(&telemetry), ports.clone(), &runtime);
         let system_proxy = Arc::new(SystemProxyManager::new());
+        let session_key = persistence.session_key();
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),
             revision: AtomicU64::new(1),
@@ -248,7 +284,7 @@ impl UnifiedCore {
             }))),
             engine_error: RwLock::new(None),
             journal,
-            profiles: Arc::new(ProfileLibrary::new(&data_dir)),
+            profiles: Arc::new(ProfileLibrary::with_session_key(&data_dir, session_key)),
             profile_sync_error: RwLock::new(None),
             probes: Arc::new(Probes::default()),
             #[cfg(feature = "desktop")]
@@ -269,6 +305,7 @@ impl UnifiedCore {
             recovery,
             settings,
             sampler,
+            exit: tokio::sync::Notify::new(),
             runtime: Some(runtime),
         });
         core.lifecycle.boot_ports();

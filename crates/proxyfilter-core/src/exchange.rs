@@ -64,6 +64,7 @@ pub fn export_config_string(cfg: &AppConfig, format: ExportFormat) -> Result<Str
     local.active_profile = None;
     local.proxy_ports.clear();
     local.tun_ipv6 = false;
+    local.independent_nic_path = false;
     let text = match format {
         ExportFormat::Toml => {
             toml::to_string_pretty(&local).map_err(|_| anyhow!(Issue::TomlExport))?
@@ -99,6 +100,7 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
             cfg.active_profile = None;
             cfg.proxy_ports.clone_from(&base.proxy_ports);
             cfg.tun_ipv6 = base.tun_ipv6;
+            cfg.independent_nic_path = base.independent_nic_path;
             cfg.validate()?;
             return Ok(cfg);
         }
@@ -197,6 +199,8 @@ fn node(
         supports_udp,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         bind_nic_id: None,
         latency_ms: None,
         healthy: false,

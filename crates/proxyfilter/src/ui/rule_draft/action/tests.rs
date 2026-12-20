@@ -203,6 +203,8 @@ fn udp_candidates_require_socks5_with_udp() {
         port: 1,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: udp,
         bind_nic_id: None,
         latency_ms: None,

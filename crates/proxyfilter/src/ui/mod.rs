@@ -6,6 +6,7 @@ pub(crate) mod assets;
 mod chain_draft;
 mod components;
 mod controls;
+mod fakeip_inputs;
 mod fields;
 mod gate;
 mod lifecycle;
@@ -13,6 +14,7 @@ mod node_draft;
 mod palette;
 pub(crate) mod prefs;
 mod profiles_cache;
+pub(crate) mod remote;
 mod rule_draft;
 mod shell;
 #[cfg(target_os = "linux")]
@@ -24,6 +26,7 @@ pub(crate) mod startup_error;
 mod theme_tokens;
 mod tokens;
 mod typography;
+pub(crate) mod unlock;
 mod updates;
 mod views;
 mod welcome;
@@ -120,6 +123,8 @@ enum Confirm {
     DiscardChain,
     DiscardProfile(Option<views::profiles::modal::ModalTarget>),
     ClearLogs,
+    ExportPlaintextFile,
+    CopyPlaintextToml,
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
 }
@@ -214,10 +219,11 @@ pub struct ProxyFilterApp {
     tester: TestFlow,
     listener: Field,
     listener_failure: Option<Problem>,
-    tun_name_input: Field,
-    tun_mtu_input: Field,
+    tun_modal: Option<views::engines::TunModalState>,
     exempt_procs_input: Field,
+    fakeip_inputs: fakeip_inputs::FakeIpInputs,
     confirm: Option<Confirm>,
+    encryption_modal: Option<views::settings::EncryptionModal>,
     toasts: Vec<shell::ToastItem>,
     toast_seq: u64,
     toast_clock_running: bool,
@@ -347,15 +353,15 @@ impl ProxyFilterApp {
         } else {
             None
         };
-        let (addr, init_tun_name, init_tun_mtu, init_exempt_procs) = {
+        let (addr, init_exempt_procs) = {
             let cfg = core.config.read();
             (
                 cfg.mixed_listen_addr.clone(),
-                cfg.tun_name.clone(),
-                cfg.tun_mtu.to_string(),
                 cfg.dns_and_leak.exempt_process_names.join(", "),
             )
         };
+        let fakeip_inputs =
+            fakeip_inputs::FakeIpInputs::new(&core.config.read().dns_and_leak.server, window, cx);
         // Startup touches many one-off pages; settle, then release them.
         let first_trim = ui_prefs.trim_memory;
         if first_trim {
@@ -432,6 +438,7 @@ impl ProxyFilterApp {
             profiles_cache: profiles_cache::ProfilesCache::default(),
             profile_form: None,
             profile_modal: None,
+            tun_modal: None,
             profile_order,
             proc_modal: None,
             profile_name: Field::new("", common::profile_placeholder, window, cx),
@@ -443,25 +450,15 @@ impl ProxyFilterApp {
             tester: TestFlow::new(window, cx),
             listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
-            tun_name_input: Field::new(
-                init_tun_name,
-                crate::i18n::engines::tun_name_placeholder,
-                window,
-                cx,
-            ),
-            tun_mtu_input: Field::new(
-                init_tun_mtu,
-                crate::i18n::engines::tun_mtu_placeholder,
-                window,
-                cx,
-            ),
             exempt_procs_input: Field::new(
                 init_exempt_procs,
                 crate::i18n::protection::exempt_procs_placeholder,
                 window,
                 cx,
             ),
+            fakeip_inputs,
             confirm: None,
+            encryption_modal: None,
             toasts: Vec::new(),
             toast_seq: 0,
             toast_clock_running: false,
@@ -643,6 +640,7 @@ impl ProxyFilterApp {
             self.interfaces_pending = false;
             self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
             self.confirm = None;
+            self.encryption_modal = None;
             if next == NavTab::Settings {
                 self.autostart = crate::system::autostart_enabled();
                 self.refresh_service_state();
@@ -702,9 +700,11 @@ impl ProxyFilterApp {
             modal.refresh_language(window, cx);
         }
         self.listener.refresh(window, cx);
-        self.tun_name_input.refresh(window, cx);
-        self.tun_mtu_input.refresh(window, cx);
+        if let Some(m) = &self.tun_modal {
+            m.refresh_placeholders(window, cx);
+        }
         self.exempt_procs_input.refresh(window, cx);
+        self.fakeip_inputs.refresh(window, cx);
         self.ports.refresh(window, cx);
         self.wifi.refresh(window, cx);
         self.ip_info.refresh(window, cx);

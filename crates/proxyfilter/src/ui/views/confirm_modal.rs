@@ -350,6 +350,68 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
+        Some(Confirm::ExportPlaintextFile) => Some(modal_frame(
+            "confirm-export-plaintext-modal",
+            Tone::Warning,
+            crate::i18n::encryption::export_warning_title(),
+            crate::i18n::encryption::export_warning_body(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-export-plaintext-cancel")
+                        .text_label(crate::i18n::encryption::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-export-plaintext-yes")
+                        .primary()
+                        .text_label(crate::i18n::encryption::export_warning_confirm())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm = None;
+                            crate::ui::views::profiles::modal::save_editor_to_file(
+                                this, window, cx,
+                            );
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
+        Some(Confirm::CopyPlaintextToml) => Some(modal_frame(
+            "confirm-copy-plaintext-modal",
+            Tone::Warning,
+            crate::i18n::encryption::copy_warning_title(),
+            crate::i18n::encryption::copy_warning_body(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-copy-plaintext-cancel")
+                        .text_label(crate::i18n::encryption::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-copy-plaintext-yes")
+                        .primary()
+                        .text_label(crate::i18n::encryption::copy_warning_confirm())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            if let Some(m) = &this.profile_modal {
+                                let raw = m.editor.read(cx).value().to_string();
+                                this.copy_text(Ok(raw), prof_tr::copied(), cx);
+                            }
+                            cx.notify();
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
         Some(Confirm::Elevate(modal)) => Some(elevation_modal(modal, cx)),
         None => None,
     }

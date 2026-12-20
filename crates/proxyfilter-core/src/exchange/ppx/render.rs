@@ -93,13 +93,26 @@ pub(in crate::exchange) fn render(cfg: &AppConfig, rules: Vec<&RoutingRule>) -> 
     for (i, p) in cfg.proxies.iter().enumerate() {
         let protocol = match p.protocol {
             ProxyProtocol::Socks5 => "SOCKS5",
+            ProxyProtocol::Socks4a => "SOCKS4",
             ProxyProtocol::Http => "HTTPS",
+            // TLS-to-proxy and Shadowsocks have no Proxifier representation.
             _ => bail!(Issue::PpxExport),
         };
         ensure!(!p.supports_udp, Issue::PpxUdp);
         let id = i + 100;
         ids.insert(p.id.as_str(), id);
-        writeln!(out,"    <Proxy id=\"{id}\" type=\"{protocol}\">\n      <Address>{}</Address>\n      <Port>{}</Port>\n      <Label>{}</Label>\n    </Proxy>",escape(&p.host),p.port,escape(&p.name))?;
+        writeln!(out,"    <Proxy id=\"{id}\" type=\"{protocol}\">\n      <Address>{}</Address>\n      <Port>{}</Port>\n      <Label>{}</Label>",escape(&p.host),p.port,escape(&p.name))?;
+        if p.has_credentials() {
+            out.push_str("      <Authentication enabled=\"true\">\n");
+            if let Some(user) = &p.username {
+                writeln!(out, "        <Username>{}</Username>", escape(user))?;
+            }
+            if let Some(pass) = &p.password {
+                writeln!(out, "        <Password>{}</Password>", escape(pass))?;
+            }
+            out.push_str("      </Authentication>\n");
+        }
+        out.push_str("    </Proxy>\n");
     }
     out.push_str("  </ProxyList>\n  <RuleList>\n");
     for (i, r) in rules.iter().enumerate() {

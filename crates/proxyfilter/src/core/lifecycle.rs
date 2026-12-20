@@ -30,8 +30,7 @@ impl UnifiedCore {
         self.sync(CommandState::Starting, Lifecycle::start_engine)
     }
 
-    /// Synchronous stop for tests. Both desktop entry points submit AppCommand::Stop.
-    #[cfg(test)]
+    /// Stops the active engine; both desktop entry points submit AppCommand::Stop.
     pub fn stop_engine(&self) -> Result<()> {
         self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }
@@ -116,6 +115,7 @@ impl UnifiedCore {
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();
+        state.persistence.session_key().clear();
         self.sampler.abort();
         self.journal().close();
         session.take();

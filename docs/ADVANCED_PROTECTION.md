@@ -21,7 +21,7 @@
 
 ## 并发连接上限
 
-`max_concurrent_flows` 是每个引擎同时转发的连接数上限，TCP 和 UDP 分开计，默认 8192，可设 256 到 65,536（超出范围为 `PF3090`）。高级防护页提供 2048、8192、32768 三档。达到上限后新连接被拒绝，诊断区的“连接数达上限”计数加一，内存日志每 10 秒最多记一条。TUN 每个 TCP 连接约占 128 KB 缓冲，所以 TUN 的 TCP 连接另有 4096 的硬上限。程序启动时把本进程的打开文件数上限提到系统允许的最大值，实际可用数量还受这个值约束。
+`max_concurrent_flows` 是每个引擎同时转发的连接数上限，TCP 和 UDP 分开计，默认 8192，可设 256 到 65,536（超出范围为 `PF3090`）。高级防护页提供 2048、8192、32768 三档。达到上限后新连接被拒绝，诊断区的“连接数达上限”计数加一，内存日志每 10 秒最多记一条。实际上限还受本进程打开文件数约束，而每条连接占的句柄数因引擎而异：Mixed、nftables、eBPF、pf、Network Extension、WinDivert 要接受客户端连接再拨上游，每条占 **2 个**句柄；TUN 的客户端一侧在用户态协议栈里，每条只占上游 **1 个**句柄，所以同样的句柄预算下 TUN 能承载两倍的连接（UDP 会话同理）。TUN 现在采用两层自适应 TCP 缓冲（可在引擎页「TUN 设置」模态框里切换）：第一层 `smoltcp` 环形缓冲默认每方向 16 KiB（`Adaptive`，4096 条最坏 128 MiB，约为旧版固定 128 KiB/流的 1/4；`LowMemory` 档每方向 8 KiB，最坏 64 MiB；`HighThroughput` 档每方向 64 KiB），第二层弹性暂存缓冲闲置时占 0 字节、有突发时无损倍增并在闲置后自动收缩归零；TUN 的 TCP 连接仍保留 4096 的硬上限。程序启动时把本进程的打开文件数上限提到系统允许的最大值，实际可用数量还受这个值约束。
 
 ## DNS 与本地上游共存
 
@@ -33,7 +33,7 @@
    开启 **防止系统 DNS 客户端回环**（`prevent_dnscache_loop = true`）时，Windows DNS 客户端 `svchost.exe` 发往 53 端口的查询同样放行。进程归属查不到时不放行，按普通流量走规则。
 2. 区分域名交给代理解析和真正传入 53 端口的 DNS 请求。直连域名和上游主机名可能使用系统解析。经代理传递目标域名时，远端 DNS 行为取决于上游配置。
 3. 各转发引擎都检查发往 **目标端口 53** 的请求。TCP 按长度前缀读取完整查询，再决定是否转发该帧。UDP 按数据报检查。`block_non_a_aaaa_dns_over_proxy` 默认开启，仅对经代理的查询允许 A 和 AAAA。关闭此过滤后，独立的循环检测仍可拒绝重复或不合规问题。
-4. 结合诊断计数与应用实际重试记录复核。DoH、DoT、非标准端口及上游内部查询不在上述检查范围内。[FakeIP 地址池](../crates/proxyfilter-core/src/dns.rs)、引导解析及 DNS 模式字段不提供系统级 DNS 服务。
+4. 结合诊断计数与应用实际重试记录复核。DoH、DoT、非标准端口及上游内部查询不在上述检查范围内。内置 DNS 与 FakeIP 见下文[内置 DNS 与 FakeIP](#内置-dns-与-fakeip)：它只回答被明确指向它的客户端，不提供系统级 DNS 服务，也不会修改系统 DNS 设置。
 
 ## UDP 与 IPv6
 
@@ -41,9 +41,9 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 | `udp_policy` | 允许的范围 |
 | --- | --- |
-| `FollowRules`（默认） | 跟随命中规则放行直连或支持 UDP 的无认证 SOCKS5 代理，不强制全局拦截 |
+| `FollowRules`（默认） | 跟随命中规则放行直连或支持 UDP 且参数有效的 SOCKS5 / Shadowsocks 代理，不强制全局拦截 |
 | `BypassUdp` | 只允许已经选中 `Direct` 或 `DirectNic` 的 UDP |
-| `ProxyUdpViaSocks5` | 只允许选中支持 UDP 的无认证 SOCKS5 节点 |
+| `ProxyUdpViaSocks5` | 只允许选中支持 UDP 且参数有效的 SOCKS5 / Shadowsocks 节点 |
 | `BlockQuic443OnRuleMatch` | 拒绝 UDP 443，其他端口遵循规则 |
 | `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
 
@@ -55,4 +55,16 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 - `handle_direct_connections` 控制直连记录和应用归因。关闭后仍计入匿名总量。既有记录不会因此消失。
 - [平台接口](../crates/proxyfilter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
-- 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密或携带节点凭据的配置；FakeIP 虚拟池尚未启用。
+- 上游代理凭据、TLS 与多协议已支持并仅存于本地配置（与用户显式导出的配置文件），`Debug` 输出和错误日志会脱敏；`config.toml` 及 `profiles/*.toml`（含 `.bak` 备份）现已支持基于 Argon2id + XChaCha20-Poly1305 的静态加密存储（详见[设置 → 静态加密](../crates/proxyfilter-core/src/config/crypto.rs) 与 [agent-readme](../agent-readme.md#静态加密与-proxyfilter_passphrase_file)）；`preferences.toml` 与 `ui_prefs.toml` 保持明文以供解锁前显示语言和主题；FakeIP 与内置 DNS 默认关闭，需在防护页手动启用；HTTP 高级兼容选项为预留字段。
+
+## 内置 DNS 与 FakeIP
+
+配置位于 `dns_and_leak.server`（旧配置缺省为关闭，无需迁移），在防护页的“内置 DNS · FakeIP”卡片中编辑。实现见 [dns.rs](../crates/proxyfilter-engine/src/dns.rs)。
+
+- **应答范围**：UDP 与 TCP；A/AAAA 按模式处理，HTTPS/SVCB 一律返回 NODATA，其余类型转发给上游。格式错误的报文返回 FORMERR 或直接丢弃，不 panic；压缩指针必须向前、最多 16 跳。
+- **FakeIP 模式**：从保留地址池（默认 `198.18.0.0/15`；开启 TUN IPv6 时另有 ULA `fdfe:dcba:9876::/64`）为域名分配稳定地址，映射保存在内存，数量受限、按最近最少使用淘汰，闲置超过有效期即失效。池的第一个主机地址（如 `198.18.0.1`）保留给 TUN 网卡自身。单标签名、`.local`、`.localhost`、`.lan`、`.internal`、`.arpa` 与纯数字后缀的名字不伪造，照常转发。
+- **规则与上游**：引擎在评估规则前把目的 FakeIP 还原为原域名，域名规则因此照常生效；转发给上游代理时传递的是域名而不是假地址。直连流量通过配置的上游解析器取得真实地址，不使用系统解析器（系统 DNS 可能正指向本服务）。代理节点自身的主机名同样经上游解析器解析。
+- **失败即关闭**：目的地址落在池内却没有映射（从未分配、已过期或已淘汰）时，TUN 回应拒绝/丢弃，Mixed 拒绝连接，并计入“拒绝未映射”计数，绝不会把假地址当真地址拨出去。
+- **转发（普通模式及非地址类型）**：向配置的上游发送普通 UDP 查询，响应被截断时改用 TCP。TUN 下上游套接字带有出站防回环保护（Linux `SO_MARK`、macOS `IP_BOUND_IF`、Windows `IP_UNICAST_IF`），查询不会回到 TUN。
+- **接入方式**：TUN 引擎会自动应答被捕获的 UDP/TCP 53（豁免进程、自身进程与被规则阻止的 DNS 除外）。Mixed 引擎可选在 `127.0.0.1:端口` 提供回环 DNS 监听（端口为 0 表示关闭），需要用户自行把应用或系统 DNS 指向它。**软件不会自动修改系统 DNS、路由或系统代理。**
+- **范围与限制**：配置项在引擎重启后生效；Mixed 的 UDP 通过 FakeIP 访问时，发往上游 SOCKS5/Shadowsocks 代理的请求头已还原为域名（直连应答携带真实源地址，代理应答保留上游返回的地址头）；不支持 DoH/DoT 上游、EDNS 选项、DNSSEC 与 EDNS 客户端子网；映射仅在内存，重启后全部失效。

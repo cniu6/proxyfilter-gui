@@ -1,0 +1,445 @@
+use super::crypto::{
+    decrypt_bytes, encrypt_bytes, inspect_params, is_encrypted_bytes, unlock_from_bytes,
+    Argon2Params, CryptoError, DocKind, SessionKey, ENVELOPE_MAGIC,
+};
+use super::encryption::fail_next_migration_at;
+use super::{AppConfig, PersistenceStore};
+use crate::model::{ProxyNode, ProxyProtocol, RuleAction};
+use crate::profiles::ProfileLibrary;
+use std::fs;
+
+fn fast_params() -> Argon2Params {
+    Argon2Params {
+        mem_kib: 1024,
+        iterations: 1,
+        parallelism: 1,
+    }
+}
+
+fn sample_config(host: &str) -> AppConfig {
+    let mut cfg = AppConfig::default();
+    cfg.proxies.push(ProxyNode {
+        id: "n1".into(),
+        name: "Exit-One".into(),
+        protocol: ProxyProtocol::Socks5,
+        host: host.into(),
+        port: 1080,
+        username: None,
+        password: None,
+        cipher: None,
+        tls_skip_verify: false,
+        supports_udp: true,
+        bind_nic_id: None,
+        latency_ms: None,
+        healthy: false,
+    });
+    cfg.default_action = RuleAction::Proxy("n1".into());
+    cfg
+}
+
+#[test]
+fn envelope_roundtrip_random_salt_nonce_and_domain_separation() {
+    let key = SessionKey::generate("correct horse battery staple", fast_params()).unwrap();
+    assert_eq!(format!("{key:?}"), "SessionKey([REDACTED])");
+
+    let plain = b"schema_version = 5\n# secret comment\n";
+    let c1 = encrypt_bytes(plain, DocKind::Config, &key).unwrap();
+    let c2 = encrypt_bytes(plain, DocKind::Config, &key).unwrap();
+    assert!(is_encrypted_bytes(&c1));
+    assert!(is_encrypted_bytes(&c2));
+    assert_ne!(c1, c2, "each write must generate fresh file_salt and nonce");
+    assert_eq!(inspect_params(&c1).unwrap(), fast_params());
+
+    // Header bytes carry master_salt (28..60), file_salt (60..92), nonce (92..116).
+    assert_eq!(&c1[28..60], &c2[28..60]);
+    assert_ne!(&c1[60..92], &c2[60..92]);
+    assert_ne!(&c1[92..116], &c2[92..116]);
+
+    let d1 = decrypt_bytes(&c1, DocKind::Config, &key).unwrap();
+    let d2 = decrypt_bytes(&c2, DocKind::Config, &key).unwrap();
+    assert_eq!(&d1[..], plain);
+    assert_eq!(&d2[..], plain);
+
+    // Domain separation: Config envelope must not decrypt as Profile.
+    assert_eq!(
+        decrypt_bytes(&c1, DocKind::Profile, &key).unwrap_err(),
+        CryptoError::AuthFailed
+    );
+
+    // Self-describing unlock via passphrase only.
+    let (unlocked, derived) =
+        unlock_from_bytes(&c1, DocKind::Config, "correct horse battery staple").unwrap();
+    assert_eq!(&unlocked[..], plain);
+    assert_eq!(derived.params(), fast_params());
+    assert_eq!(
+        unlock_from_bytes(&c1, DocKind::Config, "wrong passphrase").unwrap_err(),
+        CryptoError::AuthFailed
+    );
+}
+
+#[test]
+fn bit_flip_and_truncation_are_rejected_without_touching_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.10")).unwrap();
+    store
+        .enable_encryption_with_params("my-strong-pw", fast_params())
+        .unwrap();
+
+    let cfg_path = dir.path().join("config.toml");
+    let original = fs::read(&cfg_path).unwrap();
+    assert!(original.starts_with(ENVELOPE_MAGIC));
+    assert!(
+        !original
+            .windows(b"198.51.100.10".len())
+            .any(|w| w == b"198.51.100.10"),
+        "ciphertext must not leak plaintext host"
+    );
+
+    // Flip every critical section (header flags, params, master_salt, file_salt, nonce, body, tag).
+    for idx in [6usize, 7, 8, 9, 13, 14, 28, 60, 92, 116, original.len() - 1] {
+        let mut tampered = original.clone();
+        tampered[idx] ^= 0x01;
+        let locked = store.session_key();
+        let res = locked.with_key(|k| decrypt_bytes(&tampered, DocKind::Config, k.unwrap()));
+        assert!(res.is_err(), "bit-flip at byte {idx} must fail");
+    }
+
+    // Truncate at multiple offsets.
+    for cut in [0usize, 3, 6, 20, 60, 116, original.len() - 1] {
+        let truncated = &original[..cut];
+        let res = unlock_from_bytes(truncated, DocKind::Config, "my-strong-pw");
+        assert!(res.is_err(), "truncation to {cut} bytes must fail");
+    }
+
+    // Write a bit-flipped copy to disk and confirm unlock/load rejects while leaving file intact.
+    let mut flipped = original.clone();
+    let last = flipped.len() - 1;
+    flipped[last] ^= 0x40;
+    fs::write(&cfg_path, &flipped).unwrap();
+
+    let fresh = PersistenceStore::new(dir.path());
+    assert!(fresh.unlock("my-strong-pw").is_err());
+    assert_eq!(fs::read(&cfg_path).unwrap(), flipped);
+}
+
+#[test]
+fn enable_disable_and_backup_flow_preserve_data_and_never_downgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+
+    // Create two revisions of config.toml so config.toml.bak exists.
+    let cfg_v1 = sample_config("198.51.100.1");
+    let cfg_v2 = sample_config("198.51.100.2");
+    store.save_config(&cfg_v1).unwrap();
+    store.save_config(&cfg_v2).unwrap();
+
+    // Create a profile with two revisions so profiles/<id>.toml.bak exists.
+    let profile_id = lib.create("Work", &cfg_v1.routing_profile("Work")).unwrap();
+    lib.save(&profile_id, &cfg_v2.routing_profile("Work"))
+        .unwrap();
+
+    let cfg_path = dir.path().join("config.toml");
+    let cfg_bak = dir.path().join("config.toml.bak");
+    let prof_path = dir
+        .path()
+        .join("profiles")
+        .join(format!("{profile_id}.toml"));
+    let prof_bak = dir
+        .path()
+        .join("profiles")
+        .join(format!("{profile_id}.toml.bak"));
+    let orig_cfg_plain = fs::read(&cfg_path).unwrap();
+    let orig_bak_plain = fs::read(&cfg_bak).unwrap();
+    let orig_prof_plain = fs::read(&prof_path).unwrap();
+    let orig_prof_bak_plain = fs::read(&prof_bak).unwrap();
+
+    store
+        .enable_encryption_with_params("vault-pass-1", fast_params())
+        .unwrap();
+    assert!(store.is_encrypted().unwrap());
+    for path in [&cfg_path, &cfg_bak, &prof_path, &prof_bak] {
+        let bytes = fs::read(path).unwrap();
+        assert!(
+            is_encrypted_bytes(&bytes),
+            "{} should be encrypted",
+            path.display()
+        );
+    }
+
+    // Fresh handle without key cannot read or overwrite encrypted files.
+    let locked = PersistenceStore::new(dir.path());
+    assert!(locked.is_encrypted().unwrap());
+    assert_eq!(
+        locked
+            .load_config_with_warning()
+            .unwrap_err()
+            .downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    assert_eq!(
+        locked
+            .save_config(&sample_config("203.0.113.99"))
+            .unwrap_err()
+            .downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    let enc_cfg_before = fs::read(&cfg_path).unwrap();
+    let enc_bak_before = fs::read(&cfg_bak).unwrap();
+
+    // Wrong passphrase leaves original and backup untouched.
+    assert_eq!(
+        locked
+            .unlock("wrong-pass")
+            .unwrap_err()
+            .downcast_ref::<CryptoError>(),
+        Some(&CryptoError::AuthFailed)
+    );
+    assert_eq!(
+        locked
+            .disable_encryption("wrong-pass")
+            .unwrap_err()
+            .downcast_ref::<CryptoError>(),
+        Some(&CryptoError::AuthFailed)
+    );
+    assert_eq!(fs::read(&cfg_path).unwrap(), enc_cfg_before);
+    assert_eq!(fs::read(&cfg_bak).unwrap(), enc_bak_before);
+
+    // Correct passphrase unlocks both config and profiles seamlessly.
+    let locked_lib = ProfileLibrary::with_session_key(dir.path(), locked.session_key());
+    assert!(locked_lib.load(&profile_id).is_err());
+    locked.unlock("vault-pass-1").unwrap();
+    let loaded_cfg = locked.load_or_default().unwrap();
+    assert_eq!(loaded_cfg.proxies[0].host, "198.51.100.2");
+    assert_eq!(locked_lib.load(&profile_id).unwrap().name, "Work");
+
+    // Saving while unlocked rotates encrypted previous config into encrypted .bak.
+    let cfg_v3 = sample_config("198.51.100.3");
+    locked.save_config(&cfg_v3).unwrap();
+    assert!(is_encrypted_bytes(&fs::read(&cfg_path).unwrap()));
+    assert_eq!(fs::read(&cfg_bak).unwrap(), enc_cfg_before);
+
+    // Restore v2 before testing exact disable roundtrip against original plaintext.
+    fs::write(&cfg_path, &enc_cfg_before).unwrap();
+    fs::write(&cfg_bak, &enc_bak_before).unwrap();
+    locked.disable_encryption("vault-pass-1").unwrap();
+    assert!(!locked.is_encrypted().unwrap());
+    assert!(!locked.session_key().is_set());
+    assert_eq!(fs::read(&cfg_path).unwrap(), orig_cfg_plain);
+    assert_eq!(fs::read(&cfg_bak).unwrap(), orig_bak_plain);
+    assert_eq!(fs::read(&prof_path).unwrap(), orig_prof_plain);
+    assert_eq!(fs::read(&prof_bak).unwrap(), orig_prof_bak_plain);
+}
+
+#[test]
+fn encrypted_primary_never_falls_back_to_plaintext_backup_or_wrong_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    store
+        .enable_encryption_with_params("pw-one", fast_params())
+        .unwrap();
+
+    // Plant a plaintext backup manually to simulate a downgrade attempt.
+    let cfg_bak = dir.path().join("config.toml.bak");
+    let plain_bak = toml::to_string_pretty(&sample_config("203.0.113.1")).unwrap();
+    fs::write(&cfg_bak, plain_bak.as_bytes()).unwrap();
+
+    // Locked read must fail with Locked (never read plaintext backup).
+    let fresh = PersistenceStore::new(dir.path());
+    assert_eq!(
+        fresh
+            .load_config_with_warning()
+            .unwrap_err()
+            .downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    // Tamper encrypted primary; even with a key, must NOT downgrade to plaintext backup.
+    let cfg_path = dir.path().join("config.toml");
+    let mut enc = fs::read(&cfg_path).unwrap();
+    let last = enc.len() - 1;
+    enc[last] ^= 0x80;
+    fs::write(&cfg_path, &enc).unwrap();
+    fresh
+        .session_key()
+        .set(SessionKey::generate("pw-one", fast_params()).unwrap());
+    assert!(fresh.load_config_with_warning().is_err());
+    assert_eq!(fs::read(&cfg_path).unwrap(), enc);
+}
+
+#[test]
+fn corrupted_encrypted_primary_recovers_from_valid_encrypted_backup_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    store.save_config(&sample_config("198.51.100.2")).unwrap();
+    store
+        .enable_encryption_with_params("pw-backup", fast_params())
+        .unwrap();
+
+    let cfg_path = dir.path().join("config.toml");
+    let mut broken = fs::read(&cfg_path).unwrap();
+    let last = broken.len() - 1;
+    broken[last] ^= 0x0f;
+    fs::write(&cfg_path, &broken).unwrap();
+
+    let fresh = PersistenceStore::new(dir.path());
+    fresh.unlock("pw-backup").unwrap();
+    let (cfg, warning) = fresh.load_config_with_warning().unwrap();
+    assert!(warning.is_some());
+    assert_eq!(cfg.proxies[0].host, "198.51.100.1");
+    // Original corrupted primary stays untouched.
+    assert_eq!(fs::read(&cfg_path).unwrap(), broken);
+}
+
+#[test]
+fn change_passphrase_reencrypts_all_profiles_and_backups_consistently() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+
+    let c1 = sample_config("198.51.100.11");
+    let c2 = sample_config("198.51.100.22");
+    store.save_config(&c1).unwrap();
+    store.save_config(&c2).unwrap();
+    let pid = lib.create("Travel", &c1.routing_profile("Travel")).unwrap();
+    lib.save(&pid, &c2.routing_profile("Travel")).unwrap();
+
+    store
+        .enable_encryption_with_params("old-pass", fast_params())
+        .unwrap();
+    let old_salt = fs::read(dir.path().join("config.toml")).unwrap()[28..60].to_vec();
+
+    // Wrong current passphrase fails without changing anything.
+    assert_eq!(
+        store
+            .change_passphrase_with_params("bad-old", "new-pass", fast_params())
+            .unwrap_err()
+            .downcast_ref::<CryptoError>(),
+        Some(&CryptoError::AuthFailed)
+    );
+    assert_eq!(
+        &fs::read(dir.path().join("config.toml")).unwrap()[28..60],
+        old_salt.as_slice()
+    );
+
+    store
+        .change_passphrase_with_params("old-pass", "new-pass", fast_params())
+        .unwrap();
+    let new_cfg_bytes = fs::read(dir.path().join("config.toml")).unwrap();
+    let new_bak_bytes = fs::read(dir.path().join("config.toml.bak")).unwrap();
+    let new_salt = new_cfg_bytes[28..60].to_vec();
+    assert_ne!(old_salt, new_salt);
+    assert_eq!(&new_bak_bytes[28..60], new_salt.as_slice());
+
+    // Old passphrase must fail; new passphrase unlocks everything including backups.
+    let fresh = PersistenceStore::new(dir.path());
+    assert!(fresh.unlock("old-pass").is_err());
+    fresh.unlock("new-pass").unwrap();
+    let fresh_lib = ProfileLibrary::with_session_key(dir.path(), fresh.session_key());
+    assert_eq!(
+        fresh.load_or_default().unwrap().proxies[0].host,
+        "198.51.100.22"
+    );
+    assert_eq!(
+        fresh_lib.load(&pid).unwrap().proxies[0].host,
+        "198.51.100.22"
+    );
+
+    // Verify encrypted backups also carry the new key.
+    let bak_plain = fresh
+        .session_key()
+        .with_key(|k| decrypt_bytes(&new_bak_bytes, DocKind::Config, k.unwrap()))
+        .unwrap();
+    assert!(std::str::from_utf8(&bak_plain)
+        .unwrap()
+        .contains("198.51.100.11"));
+    let prof_bak_bytes =
+        fs::read(dir.path().join("profiles").join(format!("{pid}.toml.bak"))).unwrap();
+    let prof_bak_plain = fresh
+        .session_key()
+        .with_key(|k| decrypt_bytes(&prof_bak_bytes, DocKind::Profile, k.unwrap()))
+        .unwrap();
+    assert!(std::str::from_utf8(&prof_bak_plain)
+        .unwrap()
+        .contains("198.51.100.11"));
+}
+
+#[test]
+fn injected_failure_rolls_back_enable_change_and_disable_atomically() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+
+    let c1 = sample_config("198.51.100.1");
+    let c2 = sample_config("198.51.100.2");
+    store.save_config(&c1).unwrap();
+    store.save_config(&c2).unwrap();
+    let pid = lib.create("Home", &c1.routing_profile("Home")).unwrap();
+    lib.save(&pid, &c2.routing_profile("Home")).unwrap();
+
+    let paths = [
+        dir.path().join("config.toml"),
+        dir.path().join("config.toml.bak"),
+        dir.path().join("profiles").join(format!("{pid}.toml")),
+        dir.path().join("profiles").join(format!("{pid}.toml.bak")),
+    ];
+    let plain_snapshot: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+
+    // Inject failure mid-way through enable (after config.toml and .bak were replaced).
+    fail_next_migration_at(Some(2));
+    assert!(store
+        .enable_encryption_with_params("pw-atomic", fast_params())
+        .is_err());
+    assert!(!store.is_encrypted().unwrap());
+    assert!(!store.session_key().is_set());
+    for (path, before) in paths.iter().zip(&plain_snapshot) {
+        assert_eq!(
+            &fs::read(path).unwrap(),
+            before,
+            "rollback mismatch for {}",
+            path.display()
+        );
+    }
+
+    // Enable for real, snapshot ciphertext, then fail mid-way through change_passphrase.
+    store
+        .enable_encryption_with_params("pw-atomic", fast_params())
+        .unwrap();
+    let enc_snapshot: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+    fail_next_migration_at(Some(2));
+    assert!(store
+        .change_passphrase_with_params("pw-atomic", "pw-next", fast_params())
+        .is_err());
+    for (path, before) in paths.iter().zip(&enc_snapshot) {
+        assert_eq!(
+            &fs::read(path).unwrap(),
+            before,
+            "change rollback mismatch for {}",
+            path.display()
+        );
+    }
+
+    // Fail mid-way through disable_encryption; all files must remain original ciphertext.
+    fail_next_migration_at(Some(3));
+    assert!(store.disable_encryption("pw-atomic").is_err());
+    assert!(store.is_encrypted().unwrap());
+    assert!(store.session_key().is_set());
+    for (path, before) in paths.iter().zip(&enc_snapshot) {
+        assert_eq!(
+            &fs::read(path).unwrap(),
+            before,
+            "disable rollback mismatch for {}",
+            path.display()
+        );
+    }
+
+    // Cleanly still unlockable with original passphrase.
+    let fresh = PersistenceStore::new(dir.path());
+    fresh.unlock("pw-atomic").unwrap();
+    assert_eq!(
+        fresh.load_or_default().unwrap().proxies[0].host,
+        "198.51.100.2"
+    );
+}

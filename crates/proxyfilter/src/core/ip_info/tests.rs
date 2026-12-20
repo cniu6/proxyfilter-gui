@@ -13,6 +13,8 @@ fn node(id: &str, host: &str, port: u16, nic: Option<&str>) -> ProxyNode {
         port,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: nic.map(str::to_owned),
         latency_ms: None,
@@ -214,6 +216,7 @@ fn queued_node_lookups_are_bounded_deduplicated_and_cancelled_on_shutdown() {
             process: false,
             respect_auto_start: true,
         },
+        None,
     )
     .unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

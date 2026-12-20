@@ -25,9 +25,29 @@ impl Session {
     ) -> Result<()> {
         let Request {
             command,
-            target,
+            mut target,
             initial_payload,
         } = request;
+        // A FakeIP destination is restored to its domain before any rule runs;
+        // one that is no longer mapped is refused instead of dialed.
+        if let Ok(ip) = target.host.parse::<IpAddr>() {
+            match crate::dns::restore(crate::dns::current().as_deref(), ip) {
+                crate::dns::FakeLookup::Domain(domain) => target.host = domain,
+                crate::dns::FakeLookup::Unmapped => {
+                    self.telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        "fakeip",
+                        format!(
+                            "Refused unmapped FakeIP destination {}:{}",
+                            target.host, target.port
+                        ),
+                    );
+                    return Err(super::Blocked("unmapped FakeIP destination").into());
+                }
+                crate::dns::FakeLookup::NotFake => {}
+            }
+        }
         let dst_ip = target.host.parse::<IpAddr>().ok();
         let query = FlowQuery {
             process_name: &process.name,
@@ -208,14 +228,14 @@ impl Session {
             }
         };
         flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-        let bound = upstream.get_ref().local_addr()?;
+        let bound = upstream.local_addr();
         command
             .reply(client.get_mut(), Reply::Connected(bound))
             .await?;
         if !initial_payload.is_empty() {
             let mut pending = initial_payload.as_slice();
             while !pending.is_empty() {
-                let n = upstream.get_mut().write(pending).await?;
+                let n = upstream.write(pending).await?;
                 if n == 0 {
                     return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
                 }

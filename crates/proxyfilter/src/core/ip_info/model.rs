@@ -81,12 +81,24 @@ pub(crate) struct NodeIps {
 }
 
 /// All fields that invalidate a cached exit when changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Endpoint {
     pub(super) protocol: ProxyProtocol,
     pub(super) host: String,
     pub(super) port: u16,
+    pub(super) username: Option<String>,
+    pub(super) password: Option<String>,
+    pub(super) cipher: Option<proxyfilter_core::ShadowsocksCipher>,
+    pub(super) tls_skip_verify: bool,
     pub(super) nic: Option<String>,
+}
+
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("protocol", &self.protocol)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Endpoint {
@@ -95,6 +107,10 @@ impl Endpoint {
             protocol: node.protocol,
             host: node.host.clone(),
             port: node.port,
+            username: node.username.clone(),
+            password: node.password.clone(),
+            cipher: node.cipher,
+            tls_skip_verify: node.tls_skip_verify,
             nic: node.bind_nic_id.clone(),
         }
     }

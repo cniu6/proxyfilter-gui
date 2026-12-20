@@ -2,6 +2,7 @@
 //! x64/ARM64/x86, `/dev/net/tun` on Linux, `utun` on macOS) + `smoltcp 0.14`
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
+pub mod buffer;
 pub mod device;
 #[cfg(test)]
 mod ipv6_tests;
@@ -92,6 +93,8 @@ struct RunningTun {
     shutdown: watch::Sender<bool>,
     thread: JoinHandle<()>,
     adapter_name: String,
+    /// Built-in resolver for DNS captured in the tunnel; unpublished on stop.
+    _dns: Option<crate::dns::DnsRuntime>,
 }
 
 /// Real Layer-3 virtual TUN engine with dynamic signed driver loading and `smoltcp 0.14`.
@@ -230,6 +233,7 @@ impl TrafficEngine for TunEngine {
         let bypass_ips = Self::collect_bypass_ips(&ctx);
         let mut cfg =
             TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips, ctx.tun_ipv6);
+        cfg.buffer = ctx.protection.load().tun_buffer.clone();
         debug_assert_eq!(
             ipv6_routes_requested(&cfg),
             ctx.tun_ipv6,
@@ -275,6 +279,29 @@ impl TrafficEngine for TunEngine {
 
         ready_rx.recv().context("TUN 协议栈线程初始化失败")??;
 
+        // Captured port-53 traffic is answered here. Published only now that the
+        // device is up; failure tears the adapter down through the worker's shutdown.
+        let dns = {
+            let dns_cfg = ctx.dns_cfg.load_full();
+            if dns_cfg.server.enabled {
+                match crate::dns::DnsRuntime::start(
+                    &dns_cfg.server,
+                    ctx.tun_ipv6,
+                    cfg.outbound_guard,
+                    None,
+                ) {
+                    Ok(runtime) => Some(runtime),
+                    Err(err) => {
+                        let _ = shutdown.send(true);
+                        let _ = thread.join();
+                        return Err(err);
+                    }
+                }
+            } else {
+                None
+            }
+        };
+
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,
@@ -293,6 +320,7 @@ impl TrafficEngine for TunEngine {
             shutdown,
             thread,
             adapter_name,
+            _dns: dns,
         });
         Ok(())
     }

@@ -472,7 +472,6 @@ fn cell(
                 TypeTone::Strategy => theme.primary,
                 TypeTone::Socks => palette::metric_colors(cx).down,
                 TypeTone::Http => palette::metric_colors(cx).up,
-                TypeTone::Other => theme.muted_foreground,
             };
             semantic_badge(row.type_label.clone(), color, cx)
                 .max_w_full()

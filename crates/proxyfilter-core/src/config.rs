@@ -2,8 +2,17 @@ use crate::chain::ProxyChain;
 use crate::dns::DnsAndLeakConfig;
 use crate::model::{EngineMode, ProxyGroup, ProxyNode, RoutingRule, RuleAction};
 use crate::protection::AdvancedProtectionConfig;
+mod crypto;
+#[cfg(test)]
+mod crypto_tests;
+mod encryption;
 mod native;
 mod ports;
+pub use crypto::{
+    decrypt_bytes, encrypt_bytes, is_encrypted_bytes, unlock_from_bytes, validate_passphrase,
+    Argon2Params, CryptoError, DocKind, SessionKey, SessionKeyHandle, ENVELOPE_MAGIC,
+    MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES,
+};
 pub use ports::{ProxyPort, MAX_PROXY_PORTS};
 mod storage;
 #[cfg(test)]
@@ -54,6 +63,10 @@ pub struct AppConfig {
     /// Explicit permission for the TUN engine to take over IPv6 routes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tun_ipv6: bool,
+    /// Opt-in: per-application `DirectNic` rules also install OS policy so the
+    /// app's own packets leave on the NIC without a relay. Machine-local.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub independent_nic_path: bool,
     pub tun_name: String,
     pub tun_mtu: u16,
     pub dns_and_leak: DnsAndLeakConfig,
@@ -91,6 +104,7 @@ impl Default for AppConfig {
             tun_name: "ProxyFilter-TUN".to_string(),
             tun_mtu: 1500,
             tun_ipv6: false,
+            independent_nic_path: false,
             proxy_ports: Vec::new(),
             dns_and_leak: DnsAndLeakConfig::default(),
             advanced_protection: AdvancedProtectionConfig::default(),

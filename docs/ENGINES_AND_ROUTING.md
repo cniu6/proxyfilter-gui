@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
 | L2 | 可选系统代理 | 需明确确认 | 指向已启动的本机回环入口，目标停止或程序退出时尝试还原 |
-| L4 | `DirectNic` | 已实装 | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。Linux 路由命令已在隔离网络命名空间核对，双网卡实机出口待验证 |
+| L4 | `DirectNic` | 已实装（独立路径为实验可选项） | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则默认交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。另提供默认关闭、仅限本机的 `independent_nic_path` 开关（[`independent_nic`](../crates/proxyfilter-engine/src/independent_nic/mod.rs)）：Linux 使用 cgroup v2 + `nftables`（`inet pf_direct_nic`，优先级 `-145`、跳过 `0x1898` 与本地/广播/组播、`nft` 缺失或 `CONFIG_NFT_SOCKET` 不可用时回退 `iptables`/`ip6tables -m cgroup --path`）配合 `fwmark 0x2e1c0001..`、路由表 `41001..` 与规则优先级 `18001..`（与 TUN/redirect 的 `0x1898`/`1897`/`1898` 完全隔离），按 `cgroup.procs` 轮询挂载并记录精确撤销步骤；macOS 仅在 `com.apple/proxyfilter-nic` 锚点安装按目的地/端口/协议（及策略层 `user`）的 `route-to` + `nat`，按程序/二进制路径规则如实报 `Unsupported`；Windows 无可靠无驱动方案，如实报 `Unsupported` 并保留中转路径。已在假命令单测与 WSL2 6.18.58 隔离双 veth `netns`（IPv4/IPv6，`iptables -m cgroup` 回退路径）核对，真实物理双网卡出口、含 `CONFIG_NFT_SOCKET=y` 的 `nft` 实机与 macOS `pf` 实机仍待验证 |
 | L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`；macOS 用分裂路由加 `IP_BOUND_IF`，macOS 26（Tahoe）起内核按最长前缀校验绑定连接的可达性，分裂路由会让绑定物理网卡的出站被判 ENETUNREACH，因此引擎为物理网卡补装同前缀的 `-ifscope` 作用域路由（网关指向真实默认网关），停止时与普通路由配对删除（macOS 26.2 实机 curl HTTP/HTTPS 200 与逐应用归属已验证）；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
 | L6 | `WfpCalloutRedirect` | 实验 | 内核驱动 [`proxyfilter_redirect.sys`](../windows/wfp-redirect/README.md) 在 `ALE_CONNECT_REDIRECT_V4/V6` 层把 TCP 连接改送本机回环监听，附上原目的地和发起进程号；用户态见 [wfp_redirect](../crates/proxyfilter-engine/src/redirect/wfp_redirect.rs)。需要管理员和微软签名的驱动，只管 TCP，尚未实机运行 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
@@ -30,7 +30,7 @@
 
 - **TCP** 客户端可用无认证 SOCKS5 CONNECT、HTTP/1.0 / HTTP/1.1 `CONNECT host:port`，或明文绝对 URI HTTP 代理请求（`GET`/`POST`/`PUT`/`DELETE`/`HEAD`/`PATCH`/`OPTIONS http://host[:port]/path`）。IPv6 地址带方括号。明文代理自动重写为源形式、剥离 `Proxy-*` 跳段头并强制 `Connection: close`。
 - **UDP** 客户端先通过 SOCKS5 TCP 控制连接建立 UDP ASSOCIATE，再向响应中的本机中继端口发送封装报文。仅允许控制连接对端的地址和指定 UDP 源端口。端口为零时锁定首个合法报文的源端口。忽略分片及畸形报文。关闭控制连接、停止或空闲到期后释放资源。
-- 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 代理只接受无认证的 HTTP CONNECT 或 SOCKS5 上游。UDP 代理只接受显式启用 UDP 且无认证的 SOCKS5 上游。返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、认证要求、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。
+- 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 上游支持 SOCKS5（无认证或 RFC 1929 用户名/密码）、SOCKS4/4a（可选用户标识，不支持 IPv6 目标）、HTTP CONNECT（可选 Basic 认证）、HTTPS（`rustls` TLS + `webpki-roots` 与系统根证书校验 SNI，`tls_skip_verify` 默认关闭并附风险提示）与 Shadowsocks AEAD（`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`），并支持多协议混合代理链。UDP 上游支持显式启用 UDP 且参数有效的 SOCKS5（含 RFC 1929 认证）与 Shadowsocks AEAD。SOCKS5 返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、凭据/加密/TLS 配置无效、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。凭据仅保存在本地配置（或用户显式导出的 YAML/PPX/原生档案）中，`ProxyNode` 的 `Debug` 输出与错误消息均不打印密码或密钥。
 
 ## 首次启动
 
@@ -43,7 +43,7 @@
 | 系统 | 方案 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 三端 | TUN 虚拟网卡 | 已实装，默认 | 建一块虚拟网卡把流量收进来，再按规则直连或走代理；按进程分流靠连接表反查。需要管理员或 root |
-| 三端 | 指定网卡出站（DirectNIC） | 已实装 | 只决定从哪块物理网卡出去，不开客户端代理端口 |
+| 三端 | 指定网卡出站（DirectNIC） | 已实装（独立路径实验可选） | 只决定从哪块物理网卡出去，不开客户端代理端口；`independent_nic_path`（默认关）在 Linux 尝试 cgroup v2 + 策略路由直出（不经本进程中转），macOS pf 不支持按二进制匹配、Windows 无可靠无驱动方案，两处均如实报告 `Unsupported` |
 | 三端 | 独立代理端口 | 已实装，可选 | 只处理主动接入的客户端流量 |
 | Windows | WinDivert 数据包拦截 | 已实装 | 用户态改包，不建虚拟网卡；需要管理员和签名驱动文件；参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 实现 |
 | Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发 |
@@ -73,6 +73,10 @@
 - 代理端口页独立管理各 Mixed 入口。系统代理只能指向运行中的回环地址。若端口被停用、删除或改为局域网入口，应用尝试恢复原系统代理。只想按应用设置时，在对应客户端填写本地端口即可。
 - 旧 Mixed 主监听的出口测试仍经本地规则使用 `api.ipify.org:80`，属于明文 HTTP 检测。新工具页可通过 HTTPS 分别查询两种地址族的本机和节点出口。见 [IP 信息](IP_INFO.md)。
 
+## 内置 DNS 与 FakeIP
+
+TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器应答；FakeIP 模式下，目的地址在池内的流量先还原为域名再评估规则，直连用上游解析器取得真实地址，代理节点收到域名。Mixed 引擎可额外提供回环 DNS 监听，并对 CONNECT/SOCKS5 目标中的 FakeIP 做同样还原。池内未映射的地址一律拒绝。详见[内置 DNS 与 FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)。
+
 ## 路由判定
 
 [规则引擎](../crates/proxyfilter-core/src/rules.rs)按优先级从大到小选择首个符合条件的启用规则。同优先级沿用配置顺序。同一字段内任一值匹配即可，不同字段必须同时满足。未匹配时用 `default_action`，新配置默认为 `Direct`。预览和实际匹配共用判定，只有实际匹配累计命中。全局规则按目的地建了[索引](../crates/proxyfilter-core/src/rules/host_index.rs)：精确域名、域名后缀、按前缀长度分组的 IPv4/IPv6 网段各一张表，没有主机条件的规则单列。每次只检查可能命中的规则，再按优先级取第一条，结果与逐条扫描相同（随机对比测试固定了这一点）。十万到一百万条规则时单次判定仍在 1 微秒内，一百万条域名规则约占 210 MB 内存。
@@ -90,7 +94,7 @@
 
 对于直连域名，[TCP](../crates/proxyfilter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfilter-engine/src/mixed/udp/outbound/connect.rs) 先用系统解析目标，再用同一规则快照复核本地候选地址。复核保留进程与域名条件，考虑 IPv4 映射 IPv6 地址，且不重复增加命中数。只有复核后动作相同（包括相同接口 ID）的地址才能用于原定直连。没有合适地址时不转发。
 
-`AdaptiveGroup` 按[候选策略](../crates/proxyfilter-core/src/rules/policy.rs)选择有成功探测记录、协议与 Mixed 相兼容（TCP 限无认证 HTTP CONNECT 或 SOCKS5，UDP/QUIC 限启用 UDP 且无认证的 SOCKS5）、耗时不超过阈值且耗时最低的节点。[手动探测](../crates/proxyfilter/src/core/probes.rs)只检查到节点的 TCP 连接，结果在会话内保留、没有自动过期机制，不能证明代理握手或 UDP 可用。
+`AdaptiveGroup` 按[候选策略](../crates/proxyfilter-core/src/rules/policy.rs)选择有成功探测记录、协议与引擎相兼容（TCP 支持五种上游协议且认证/加密/TLS 参数有效，UDP/QUIC 支持启用 UDP 且参数有效的 SOCKS5 或 Shadowsocks）、耗时不超过阈值且耗时最低的节点。[手动探测](../crates/proxyfilter/src/core/probes.rs)只检查到节点的 TCP 连接，结果在会话内保留、没有自动过期机制，不能证明代理握手或 UDP 可用。
 
 若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。同一节点解析到多个地址时，前一地址 TCP 拒绝、下一地址在连接前被本地策略拒绝，整次结果记为未知。单纯 TCP 拒绝仍计为有耗时的失败。两者对允许直连回退的区别见[回归测试](../crates/proxyfilter/src/core/tests/probes.rs)。选择代理后实际握手失败仍返回失败。
 

@@ -9,7 +9,6 @@ crate::i18n::catalog! {
     socks_udp;
     socks_tcp;
     http_tcp;
-    unsupported;
     not_probed;
     probe;
     editor;
@@ -78,7 +77,6 @@ crate::i18n::catalog! {
     empty_title;
     table_summary(groups, nodes, online, total);
     table_hint;
-    page_summary(total, page, pages);
     col_traffic;
     col_server;
     col_exit;
@@ -155,15 +153,13 @@ mod tests {
     }
 
     #[test]
-    fn node_placeholders_and_pager_resolve_on_each_render() {
+    fn node_placeholders_resolve_on_each_render() {
         let placeholder: fn() -> &'static str = host_placeholder;
         with_locale(Locale::En, || {
             assert!(placeholder().contains("Domain"));
-            assert_eq!(page_summary(31, 2, 3), "Total: 31 · Page 2 of 3");
         });
         with_locale(Locale::Zh, || {
             assert!(placeholder().contains("域名"));
-            assert_eq!(page_summary(31, 2, 3), "31 项 · 第 2 / 3 页");
         });
     }
 }

@@ -795,147 +795,154 @@ fn render_right_pane(
     let is_saved = matches!(modal.target, ModalTarget::SavedProfile { .. });
     let valid = matches!(modal.check, TomlCheck::Valid { .. });
 
-    let tools =
-        h_flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .flex_wrap()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(tokens::BODY)
-                            .font_semibold()
-                            .child(target_title),
-                    )
-                    .when(modal.dirty, |row| {
-                        row.child(badge_pill(
-                            tr::unsaved_changes(),
-                            theme.warning,
-                            theme.is_dark(),
-                        ))
-                    }),
-            )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_wrap()
-                    .child(
-                        Button::new("modal-open-file")
-                            .icon(IconName::FolderOpen)
-                            .text_label(tr::open_file())
-                            .disabled(modal.busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                open_file_into_editor(this, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("modal-paste-import")
-                            .text_label(tr::paste_clipboard())
-                            .disabled(modal.busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let Some(raw) = cx
-                                    .read_from_clipboard()
-                                    .and_then(|c| c.text())
-                                    .filter(|s| !s.trim().is_empty())
-                                else {
-                                    this.error(tr::empty_clipboard());
-                                    cx.notify();
-                                    return;
-                                };
-                                match import_any_to_toml(&raw, None, "Clipboard") {
-                                    Ok(toml_text) => {
-                                        if let Some(m) = &mut this.profile_modal {
-                                            m.editor.update(cx, |ed, cx| {
-                                                ed.replace_all(toml_text.clone(), window, cx)
-                                            });
-                                            m.dirty = true;
-                                            m.check = check_toml(&toml_text);
-                                        }
-                                        this.message(tr::ready());
-                                    }
-                                    Err(err) => this.problem(&err),
-                                }
+    let tools = h_flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .flex_wrap()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(tokens::BODY)
+                        .font_semibold()
+                        .child(target_title),
+                )
+                .when(modal.dirty, |row| {
+                    row.child(badge_pill(
+                        tr::unsaved_changes(),
+                        theme.warning,
+                        theme.is_dark(),
+                    ))
+                }),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap_1()
+                .flex_wrap()
+                .child(
+                    Button::new("modal-open-file")
+                        .icon(IconName::FolderOpen)
+                        .text_label(tr::open_file())
+                        .disabled(modal.busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            open_file_into_editor(this, window, cx)
+                        })),
+                )
+                .child(
+                    Button::new("modal-paste-import")
+                        .text_label(tr::paste_clipboard())
+                        .disabled(modal.busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let Some(raw) = cx
+                                .read_from_clipboard()
+                                .and_then(|c| c.text())
+                                .filter(|s| !s.trim().is_empty())
+                            else {
+                                this.error(tr::empty_clipboard());
                                 cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("modal-export-file")
-                            .text_label(tr::save_file())
-                            .disabled(modal.busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                save_editor_to_file(this, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("modal-copy-toml")
-                            .icon(IconName::Copy)
-                            .text_label(tr::copy())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(m) = &this.profile_modal {
-                                    let raw = m.editor.read(cx).value().to_string();
-                                    this.copy_text(Ok(raw), tr::copied(), cx);
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("modal-format-toml")
-                            .text_label(tr::format_toml())
-                            .disabled(!valid)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Some(m) = &mut this.profile_modal {
-                                    if let TomlCheck::Valid { canonical, .. } = &m.check {
-                                        let text = canonical.clone();
-                                        m.editor
-                                            .update(cx, |ed, cx| ed.replace_all(text, window, cx));
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(refresh_button(
-                        "modal-reload-toml-spin",
-                        Button::new("modal-reload-toml")
-                            .ghost()
-                            .icon(AssetIcon::RefreshCw)
-                            .text_label(tr::reload_toml()),
-                        cx.listener(|this, _, window, cx| {
-                            let Some(m) = &this.profile_modal else {
                                 return;
                             };
-                            if m.busy {
-                                return;
-                            }
-                            let t = m.target.clone();
-                            if m.dirty {
-                                this.confirm = Some(Confirm::DiscardProfile(Some(t)));
-                                cx.notify();
-                                return;
-                            }
-                            let id_opt = match &t {
-                                ModalTarget::LiveRouting => None,
-                                ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
-                            };
-                            match this.core.read_profile_toml(id_opt) {
-                                Ok(raw) => {
+                            match import_any_to_toml(&raw, None, "Clipboard") {
+                                Ok(toml_text) => {
                                     if let Some(m) = &mut this.profile_modal {
-                                        m.load_text(t, raw, window, cx);
+                                        m.editor.update(cx, |ed, cx| {
+                                            ed.replace_all(toml_text.clone(), window, cx)
+                                        });
+                                        m.dirty = true;
+                                        m.check = check_toml(&toml_text);
                                     }
+                                    this.message(tr::ready());
                                 }
                                 Err(err) => this.problem(&err),
                             }
                             cx.notify();
-                        }),
-                        AssetIcon::RefreshCw,
-                        modal.busy,
-                        cx,
-                    )),
-            );
+                        })),
+                )
+                .child(
+                    Button::new("modal-export-file")
+                        .text_label(tr::save_file())
+                        .disabled(modal.busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if this.core.is_encrypted() {
+                                this.confirm = Some(Confirm::ExportPlaintextFile);
+                                cx.notify();
+                            } else {
+                                save_editor_to_file(this, window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("modal-copy-toml")
+                        .icon(IconName::Copy)
+                        .text_label(tr::copy())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.core.is_encrypted() {
+                                this.confirm = Some(Confirm::CopyPlaintextToml);
+                                cx.notify();
+                            } else if let Some(m) = &this.profile_modal {
+                                let raw = m.editor.read(cx).value().to_string();
+                                this.copy_text(Ok(raw), tr::copied(), cx);
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("modal-format-toml")
+                        .text_label(tr::format_toml())
+                        .disabled(!valid)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(m) = &mut this.profile_modal {
+                                if let TomlCheck::Valid { canonical, .. } = &m.check {
+                                    let text = canonical.clone();
+                                    m.editor
+                                        .update(cx, |ed, cx| ed.replace_all(text, window, cx));
+                                }
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(refresh_button(
+                    "modal-reload-toml-spin",
+                    Button::new("modal-reload-toml")
+                        .ghost()
+                        .icon(AssetIcon::RefreshCw)
+                        .text_label(tr::reload_toml()),
+                    cx.listener(|this, _, window, cx| {
+                        let Some(m) = &this.profile_modal else {
+                            return;
+                        };
+                        if m.busy {
+                            return;
+                        }
+                        let t = m.target.clone();
+                        if m.dirty {
+                            this.confirm = Some(Confirm::DiscardProfile(Some(t)));
+                            cx.notify();
+                            return;
+                        }
+                        let id_opt = match &t {
+                            ModalTarget::LiveRouting => None,
+                            ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
+                        };
+                        match this.core.read_profile_toml(id_opt) {
+                            Ok(raw) => {
+                                if let Some(m) = &mut this.profile_modal {
+                                    m.load_text(t, raw, window, cx);
+                                }
+                            }
+                            Err(err) => this.problem(&err),
+                        }
+                        cx.notify();
+                    }),
+                    AssetIcon::RefreshCw,
+                    modal.busy,
+                    cx,
+                )),
+        );
 
     let status_line = match &modal.check {
         TomlCheck::Valid {
@@ -1103,7 +1110,7 @@ fn open_file_into_editor(
     cx.notify();
 }
 
-fn save_editor_to_file(
+pub(in crate::ui) fn save_editor_to_file(
     app: &mut ProxyFilterApp,
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,

@@ -2,8 +2,9 @@
 
 use super::device::OutboundGuard;
 use super::stack::build_udp_packet;
-use crate::mixed::{socks, udp::wire};
+use crate::mixed::udp::wire;
 use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
@@ -14,7 +15,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
+use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -162,16 +163,17 @@ pub(super) async fn run_tcp(
     }
 }
 
-pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<TcpStream> {
+pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result<UpstreamStream> {
     match &req.action {
         RuleAction::Direct | RuleAction::DirectNic(_) => {
             if let Some(domain) = req.domain.as_deref() {
                 let resolved: Vec<SocketAddr> = tokio::time::timeout(
                     CONNECT_TIMEOUT,
-                    lookup_host((strip_brackets(domain), dst.port())),
+                    crate::dns::resolve_direct(strip_brackets(domain), dst.port()),
                 )
                 .await
                 .context("域名解析超时")??
+                .into_iter()
                 .filter(|addr| {
                     let ip = addr.ip().to_canonical();
                     addr.port() != 0
@@ -205,20 +207,21 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     )
                     .await
                     {
-                        Ok(stream) => return Ok(stream),
+                        Ok(stream) => return Ok(UpstreamStream::new(stream)?),
                         Err(err) => last_err = Some(err),
                     }
                 }
                 return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("无法连接目标域名")));
             }
-            dial_raw(
+            let stream = dial_raw(
                 &req.ctx,
                 dst,
                 req.nic.as_deref(),
                 req.nic_missing_policy,
                 req.guard,
             )
-            .await
+            .await?;
+            Ok(UpstreamStream::new(stream)?)
         }
         RuleAction::Proxy(_) => {
             let route = req.node.as_ref().context("缺少代理节点")?;
@@ -241,9 +244,12 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     last_err = Some(err);
                     continue;
                 }
-                if let Err(err) = ensure_ipv6_guard(&req.ctx, dst, hop) {
-                    last_err = Some(err);
-                    continue;
+                // A domain is resolved by the proxy, so no local IPv6 address leaks.
+                if req.domain.is_none() {
+                    if let Err(err) = ensure_ipv6_guard(&req.ctx, dst, hop) {
+                        last_err = Some(err);
+                        continue;
+                    }
                 }
                 match dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await {
                     Ok(stream) => {
@@ -253,7 +259,7 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     Err(err) => last_err = Some(err),
                 }
             }
-            let (hop, mut stream) = connected.ok_or_else(|| {
+            let (hop, stream) = connected.ok_or_else(|| {
                 last_err.unwrap_or_else(|| anyhow::anyhow!("无法解析代理节点地址"))
             })?;
             for later in route.onward() {
@@ -266,10 +272,15 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     )?;
                 }
             }
-            crate::chain::reach_exit(&mut stream, route).await?;
-            // Reuse the byte-by-byte bounded tunnel handshake (with HOP_TIMEOUT)
-            // so post-CONNECT server-first payload bytes are never dropped by BufReader.
-            crate::chain::tunnel(&mut stream, &route.exit, &target_host, dst.port()).await?;
+            // Every hop (TLS, SOCKS, HTTP, Shadowsocks) uses the byte-by-byte bounded
+            // handshake (with HOP_TIMEOUT), so server-first payload bytes are never lost.
+            let stream = crate::chain::connect_route(
+                UpstreamStream::new(stream)?,
+                route,
+                &target_host,
+                dst.port(),
+            )
+            .await?;
             // Only the entry hop is dialed from this machine; later hops are
             // reached through it, so the entry is the server to remember.
             req.ctx.loop_guard.record_server(entry, hop.ip());
@@ -280,14 +291,12 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
 }
 
 async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
-    ensure!(
-        proxy.username.is_none() && proxy.password.is_none(),
-        "上游节点暂不支持认证"
-    );
-    let mut hops: Vec<SocketAddr> = lookup_host((strip_brackets(&proxy.host), proxy.port))
-        .await?
-        .map(canonical)
-        .collect();
+    let mut hops: Vec<SocketAddr> =
+        crate::dns::resolve_direct(strip_brackets(&proxy.host), proxy.port)
+            .await?
+            .into_iter()
+            .map(canonical)
+            .collect();
     ensure!(!hops.is_empty(), "无法解析代理节点地址");
     // Prefer IPv6 addresses before IPv4 when dual-stack proxies return both.
     hops.sort_by_key(|a| a.is_ipv4());
@@ -361,8 +370,14 @@ pub(super) fn validate_socks5_relay_host(bnd: &str, node: &str, hop: IpAddr) -> 
     Ok(hop)
 }
 
-async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, Option<TcpStream>)> {
-    let (sock, control, remote) = match &req.action {
+enum UdpPeer {
+    Direct,
+    Socks5(TcpStream),
+    Shadowsocks(shadowsocks::UdpSession),
+}
+
+async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, UdpPeer)> {
+    let (sock, peer, remote) = match &req.action {
         RuleAction::Direct | RuleAction::DirectNic(_) => {
             let any: IpAddr = if dst.is_ipv4() {
                 Ipv4Addr::UNSPECIFIED.into()
@@ -378,43 +393,69 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
             )
             .await?;
             sock.connect(dst).await?;
-            (sock, None, dst)
+            (sock, UdpPeer::Direct, dst)
         }
         RuleAction::Proxy(_) => {
             let route = req.node.as_ref().context("缺少代理节点")?;
             ensure!(!route.is_chain(), "代理链不承载 UDP");
             let proxy = &route.exit;
             ensure!(
-                proxy.protocol == ProxyProtocol::Socks5 && proxy.supports_udp,
-                "仅支持 SOCKS5 UDP"
+                proxy.supports_udp
+                    && proxy.protocol.supports_mixed_udp()
+                    && proxy.auth_issue().is_none(),
+                "仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
             );
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
             ensure_ipv6_guard(&req.ctx, dst, hop)?;
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
-            let mut ctl = dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
-            let sock = bind_udp(
-                hop,
-                ctl.local_addr()?.ip().to_canonical(),
-                nic,
-                req.nic_missing_policy,
-                req.guard,
-            )
-            .await?;
-            let local = canonical(sock.local_addr()?);
-            let local_ip = local.ip().to_string();
-            let assoc = socks::upstream(&mut ctl, 3, &local_ip, local.port());
-            let (host, port) = tokio::time::timeout(CONNECT_TIMEOUT, assoc).await??;
-            ensure!(port != 0, "SOCKS5 UDP 中继端口无效");
-            let relay = SocketAddr::new(
-                validate_socks5_relay_host(&host, &proxy.host, hop.ip())?,
-                port,
-            );
-            ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
-            ensure_no_upstream_loop(&req.ctx, dst, relay)?;
-            sock.connect(relay).await?;
-            req.ctx.loop_guard.record_server(proxy, hop.ip());
-            (sock, Some(ctl), relay)
+            if proxy.protocol == ProxyProtocol::Shadowsocks {
+                let ss = shadowsocks::UdpSession::from_node(proxy)?;
+                let any: IpAddr = if hop.is_ipv4() {
+                    Ipv4Addr::UNSPECIFIED.into()
+                } else {
+                    Ipv6Addr::UNSPECIFIED.into()
+                };
+                let sock = bind_udp(hop, any, nic, req.nic_missing_policy, req.guard).await?;
+                ensure!(
+                    canonical(sock.local_addr()?) != hop,
+                    "Shadowsocks UDP 地址回环"
+                );
+                sock.connect(hop).await?;
+                req.ctx.loop_guard.record_server(proxy, hop.ip());
+                (sock, UdpPeer::Shadowsocks(ss), hop)
+            } else {
+                let mut ctl =
+                    dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
+                let sock = bind_udp(
+                    hop,
+                    ctl.local_addr()?.ip().to_canonical(),
+                    nic,
+                    req.nic_missing_policy,
+                    req.guard,
+                )
+                .await?;
+                let local = canonical(sock.local_addr()?);
+                let local_ip = local.ip().to_string();
+                let assoc = socks5::request(
+                    &mut ctl,
+                    Credentials::of(proxy),
+                    socks5::UDP_ASSOCIATE,
+                    &local_ip,
+                    local.port(),
+                );
+                let (host, port) = tokio::time::timeout(CONNECT_TIMEOUT, assoc).await??;
+                ensure!(port != 0, "SOCKS5 UDP 中继端口无效");
+                let relay = SocketAddr::new(
+                    validate_socks5_relay_host(&host, &proxy.host, hop.ip())?,
+                    port,
+                );
+                ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
+                ensure_no_upstream_loop(&req.ctx, dst, relay)?;
+                sock.connect(relay).await?;
+                req.ctx.loop_guard.record_server(proxy, hop.ip());
+                (sock, UdpPeer::Socks5(ctl), relay)
+            }
         }
         _ => bail!("不支持的 TUN UDP 路由动作"),
     };
@@ -424,7 +465,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, O
         remote,
     };
     req.ctx.loop_guard.register_outbound_socket(tuple);
-    Ok((sock, control))
+    Ok((sock, peer))
 }
 
 /// Where the replies of one UDP session go.
@@ -445,14 +486,45 @@ pub(crate) async fn run_udp(
 ) {
     let start = Instant::now();
     let dst = canonical(req.dst);
-    let Ok((sock, mut control)) = open_udp(&req, dst).await else {
+    // A FakeIP destination carries its domain: direct flows go to the real
+    // address, proxied flows hand the domain to the SOCKS5/Shadowsocks relay.
+    // Replies keep the fake address the app sent to.
+    let fake_domain = req
+        .domain
+        .as_deref()
+        .filter(|_| crate::dns::current().is_some_and(|s| s.owns(dst.ip())));
+    let mut upstream_dst = dst;
+    if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) =
+        (fake_domain, &req.action)
+    {
+        let real = crate::dns::resolve_direct(domain, dst.port())
+            .await
+            .ok()
+            .and_then(|all| {
+                all.into_iter().map(canonical).find(|a| {
+                    let ip = a.ip();
+                    !ip.is_unspecified() && !ip.is_multicast()
+                })
+            });
+        let Some(real) = real else {
+            req.flow.fail();
+            return;
+        };
+        upstream_dst = real;
+    }
+    let Ok((sock, mut peer)) = open_udp(&req, upstream_dst).await else {
         req.flow.fail();
         return;
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-    let socks_target = control.is_some().then(|| {
-        if let Some(host) = req.domain.as_deref().filter(|_| dst.ip().is_unspecified()) {
+    let proxied = !matches!(peer, UdpPeer::Direct);
+    let target = proxied.then(|| {
+        if let Some(host) = req
+            .domain
+            .as_deref()
+            .filter(|_| dst.ip().is_unspecified() || fake_domain.is_some())
+        {
             wire::Target {
                 host: host.trim_end_matches('.').to_ascii_lowercase(),
                 port: dst.port(),
@@ -464,18 +536,17 @@ pub(crate) async fn run_udp(
             }
         }
     });
-    let hdr = match &socks_target {
-        Some(target) => match wire::target_header(target) {
+    let hdr = match (&peer, &target) {
+        (UdpPeer::Socks5(_), Some(target)) => match wire::target_header(target) {
             Some(h) => Some(h),
             None => {
                 req.flow.fail();
                 return;
             }
         },
-        None => None,
+        _ => None,
     };
     let protection = req.ctx.protection.load_full();
-    let proxied = control.is_some();
     let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
@@ -483,9 +554,9 @@ pub(crate) async fn run_udp(
         tokio::select! {
             biased;
             res = async {
-                match control.as_mut() {
-                    Some(ctl) => ctl.read(&mut ctl_buf).await,
-                    None => std::future::pending().await,
+                match &mut peer {
+                    UdpPeer::Socks5(ctl) => ctl.read(&mut ctl_buf).await,
+                    UdpPeer::Direct | UdpPeer::Shadowsocks(_) => std::future::pending().await,
                 }
             } => { failed = !matches!(res, Ok(0)); break; }
             _ = &mut deadline => break,
@@ -508,9 +579,13 @@ pub(crate) async fn run_udp(
                         continue;
                     }
                 }
-                let sent = match &hdr {
-                    Some(h) => sock.send(&[h.as_slice(), &data].concat()).await,
-                    None => sock.send(&data).await,
+                let sent = match (&peer, &hdr, &target) {
+                    (UdpPeer::Socks5(_), Some(h), _) => sock.send(&[h.as_slice(), &data].concat()).await,
+                    (UdpPeer::Shadowsocks(ss), _, Some(t)) => match ss.seal(&t.host, t.port, &data) {
+                        Ok(pkt) => sock.send(&pkt).await,
+                        Err(_) => { failed = true; break; }
+                    },
+                    _ => sock.send(&data).await,
                 };
                 if sent.is_err() { failed = true; break; }
                 req.flow.add_bytes(data.len() as u64, 0);
@@ -518,11 +593,21 @@ pub(crate) async fn run_udp(
             }
             recv = sock.recv(&mut rbuf) => match recv {
                 Ok(n) if n > 0 => {
-                    let payload = if let Some(expected) = &socks_target {
-                        let Some(f) = wire::Datagram::parse(&rbuf[..n]) else { continue; };
-                        if !expected.accepts_reply(&f.target) { continue; }
-                        f.payload
-                    } else { &rbuf[..n] };
+                    let owned_payload;
+                    let payload = match (&peer, &target) {
+                        (UdpPeer::Socks5(_), Some(expected)) => {
+                            let Some(f) = wire::Datagram::parse(&rbuf[..n]) else { continue; };
+                            if !expected.accepts_reply(&f.target) { continue; }
+                            f.payload
+                        }
+                        (UdpPeer::Shadowsocks(ss), Some(expected)) => {
+                            let Some(((host, port), data)) = ss.open(&rbuf[..n]) else { continue; };
+                            if !expected.accepts_reply(&wire::Target { host, port }) { continue; }
+                            owned_payload = data;
+                            &owned_payload
+                        }
+                        _ => &rbuf[..n],
+                    };
                     let payload_len = payload.len() as u64;
                     let delivered = match &reply {
                         UdpReply::IpPacket(tx) => {
@@ -572,7 +657,7 @@ mod tests {
             sock.shutdown().await.unwrap();
         });
 
-        let mut stream = TcpStream::connect(proxy_addr).await.unwrap();
+        let stream = TcpStream::connect(proxy_addr).await.unwrap();
         let proxy = ProxyNode {
             id: "http-p".into(),
             name: "http-p".into(),
@@ -582,13 +667,20 @@ mod tests {
             supports_udp: false,
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             bind_nic_id: None,
             latency_ms: None,
             healthy: true,
         };
-        crate::chain::tunnel(&mut stream, &proxy, "203.0.113.5", 22)
-            .await
-            .unwrap();
+        let mut stream = crate::chain::tunnel(
+            UpstreamStream::new(stream).unwrap(),
+            &proxy,
+            "203.0.113.5",
+            22,
+        )
+        .await
+        .unwrap();
         let mut banner = Vec::new();
         stream.read_to_end(&mut banner).await.unwrap();
         assert_eq!(banner, b"SSH-2.0-Test\r\n");

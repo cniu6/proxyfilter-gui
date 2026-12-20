@@ -1,6 +1,7 @@
 mod ext;
 mod identity;
 mod ppx;
+mod upstream_auth;
 
 use super::*;
 use ExportFormat::{ClashYaml as YAML, ProxifierPpx as PPX};
@@ -117,7 +118,7 @@ fn clash_rejects_unknown_targets_options_and_implicit_fallbacks() {
         "proxy-groups: []\nrules: ['MATCH,DIRECT']", "rules: ['MATCH,DIRECT']\nrules: ['MATCH,REJECT']",
         "rules: ['MATCH,DIRECT']\n---\nrules: ['MATCH,REJECT']",
         "proxies: [{name: A, type: socks5, server: a, port: 1, password: private-value}]\nrules: ['MATCH,A']",
-        "proxies: [{name: A, type: http, server: a, port: 1, tls: true}]\nrules: ['MATCH,A']",
+        "proxies: [{name: A, type: socks5, server: a, port: 1, tls: true}]\nrules: ['MATCH,A']",
         "proxies: [{name: A, type: ss, server: a, port: 1}]\nrules: ['MATCH,A']",
         "proxies: [{name: DIRECT, type: http, server: a, port: 1}]\nrules: ['MATCH,DIRECT']",
         "proxies: [{name: A, type: http, server: a, port: 1},{name: A,type: http,server: b,port: 2}]\nrules: ['MATCH,A']",
@@ -154,15 +155,14 @@ fn no_lossy_export_of_cross_field_rules_routes_or_unsupported_proxies() {
             )
             .is_err());
         }
-        for protocol in [
-            ProxyProtocol::Socks4a,
-            ProxyProtocol::Shadowsocks,
-            ProxyProtocol::Https,
-        ] {
-            let mut bad = profile();
-            bad.proxies[0].protocol = protocol;
-            assert!(export_config_string(&bad, format).is_err());
-        }
+        // A Shadowsocks node without a cipher and key is invalid in any format.
+        let mut bad = profile();
+        bad.proxies[0].protocol = ProxyProtocol::Shadowsocks;
+        assert!(export_config_string(&bad, format).is_err());
+        // Proxifier has no TLS-to-proxy transport; Clash does.
+        let mut tls = profile();
+        tls.proxies[0].protocol = ProxyProtocol::Https;
+        assert_eq!(export_config_string(&tls, format).is_ok(), format == YAML);
         let mut bad = profile();
         bad.proxies[0].bind_nic_id = Some("interface".into());
         assert!(export_config_string(&bad, format).is_err());
@@ -176,4 +176,27 @@ fn clash_rejects_multiplicative_target_expansion_before_rendering() {
     cfg.rules[1].domains = vec!["d.test".into(); 1025];
     let error = export_config_string(&cfg, YAML).unwrap_err();
     assert!(error.to_string().contains("展开"));
+}
+
+#[test]
+fn independent_nic_path_is_machine_local_across_export_and_import() {
+    let mut local = AppConfig {
+        independent_nic_path: true,
+        ..AppConfig::default()
+    };
+    let exported = export_config_string(&local, ExportFormat::Json).unwrap();
+    assert!(!exported.contains("independent_nic_path"));
+
+    let imported_into_on = import_routing_into(&local, &exported, ExportFormat::Json).unwrap();
+    assert!(imported_into_on.independent_nic_path);
+
+    let mut hostile: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    hostile
+        .as_object_mut()
+        .unwrap()
+        .insert("independent_nic_path".into(), serde_json::Value::Bool(true));
+    local.independent_nic_path = false;
+    let imported_into_off =
+        import_routing_into(&local, &hostile.to_string(), ExportFormat::Json).unwrap();
+    assert!(!imported_into_off.independent_nic_path);
 }

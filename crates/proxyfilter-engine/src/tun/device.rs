@@ -28,6 +28,8 @@ pub struct TunConfig {
     /// How the stack keeps its own outbound sockets off the TUN routes. Set
     /// from the opened device, never guessed before the routes exist.
     pub outbound_guard: OutboundGuard,
+    /// Two-tier adaptive TCP buffer sizing for the `smoltcp` stack.
+    pub buffer: proxyfilter_core::tun_tuning::TunBufferConfig,
 }
 
 /// Marks or pins the engine's own upstream sockets so the OS routes them
@@ -230,6 +232,7 @@ impl Default for TunConfig {
             ipv6_enabled: false,
             bypass_ips: Vec::new(),
             outbound_guard: OutboundGuard::None,
+            buffer: proxyfilter_core::tun_tuning::TunBufferConfig::default(),
         }
     }
 }

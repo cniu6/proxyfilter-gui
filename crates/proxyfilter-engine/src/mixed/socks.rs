@@ -89,35 +89,3 @@ pub(super) async fn reply(
     stream.write_all(&frame).await?;
     Ok(())
 }
-
-/// Exchange a complete CONNECT or UDP ASSOCIATE with a no-auth SOCKS5 upstream.
-pub(crate) async fn upstream(
-    stream: &mut TcpStream,
-    cmd: u8,
-    host: &str,
-    port: u16,
-) -> Result<(String, u16)> {
-    let mut frame = vec![5, cmd, 0];
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        append_ip(&mut frame, ip);
-    } else {
-        ensure!(!host.is_empty(), "empty SOCKS5 target");
-        frame.extend_from_slice(&[3, u8::try_from(host.len())?]);
-        frame.extend_from_slice(host.as_bytes());
-    }
-    frame.extend_from_slice(&port.to_be_bytes());
-    stream.write_all(&[5, 1, 0]).await?;
-    let mut method = [0; 2];
-    stream.read_exact(&mut method).await?;
-    ensure!(method == [5, 0], "SOCKS5 upstream rejected no-auth");
-    stream.write_all(&frame).await?;
-    let mut head = [0; 4];
-    stream.read_exact(&mut head).await?;
-    ensure!(head[0] == 5 && head[2] == 0, "invalid SOCKS5 reply");
-    ensure!(
-        head[1] == 0,
-        "SOCKS5 upstream refused request ({})",
-        head[1]
-    );
-    read_address(stream, head[3]).await
-}

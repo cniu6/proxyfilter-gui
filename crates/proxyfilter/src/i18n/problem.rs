@@ -39,6 +39,8 @@ crate::i18n::catalog! {
     datagram_timeout;
     flow_limit;
     credentials;
+    proxy_cipher;
+    proxy_tls;
     proxy_endpoint;
     proxy_udp;
     proxy_interface;

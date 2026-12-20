@@ -15,7 +15,7 @@
 - 虚拟协议栈按配置接收 IPv4 和 IPv6 基本首部的 TCP/UDP 报文。按连接端点查询发起程序，无法可靠归属时返回未知。规则、动作和上游选择共享快照。CONNECT 中的 IPv6 地址保留方括号，SOCKS5 以 IPv6 地址类型编码。
 - 仅支持无认证的 HTTP CONNECT 或 SOCKS5 上游。UDP 转发需选中支持 UDP 的 SOCKS5 节点。显式选择的代理无法使用时请求失败。连接记录保留目的 IP 和地址族。
 - TUN 的出站策略也用于独立端口、TCP 探测和节点出口隧道。明确指定的接口优先，Linux 同时在套接字设置标记，防止自身连接重新进入虚拟网卡。停止 TUN 时释放该运行策略。
-- 这里不修改系统 DNS，不提供 FakeIP 或内置 DNS 解析服务。IPv6 扩展首部、分片、ICMPv6 和其他透明引擎的能力不能由这些 TCP/UDP 测试推断。
+- 这里不修改系统 DNS。启用内置 DNS 后（见[内置 DNS 与 FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)），TUN IPv6 开启时 FakeIP 另从 ULA 池 `fdfe:dcba:9876::/64` 分配 AAAA 地址，关闭时 AAAA 查询返回 NODATA；该 AAAA 路径只有单元与回环测试，没有真实 IPv6 网络的实测。IPv6 扩展首部、分片、ICMPv6 和其他透明引擎的能力不能由这些 TCP/UDP 测试推断。
 
 ## 安装与撤销
 

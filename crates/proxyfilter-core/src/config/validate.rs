@@ -75,7 +75,10 @@ impl AppConfig {
         self.validate_ports(listener)?;
         ensure!(!self.tun_ipv6 || self.tun_mtu >= 1280, Issue::Ipv6Mtu);
         ensure!(
-            valid_text(&self.tun_name) && self.tun_mtu >= 576,
+            valid_text(&self.tun_name)
+                && self.tun_mtu >= crate::tun_tuning::TUN_MTU_MIN
+                && self.tun_mtu <= crate::tun_tuning::TUN_MTU_MAX
+                && self.advanced_protection.tun_buffer.is_valid(),
             Issue::InvalidTun
         );
         let detection = &self.advanced_protection.loop_detection;
@@ -88,16 +91,16 @@ impl AppConfig {
             (1..=86400).contains(&self.dns_and_leak.udp_session_timeout_secs),
             Issue::DatagramTimeout
         );
+        self.dns_and_leak.server.validate()?;
         ensure!(
             crate::protection::FLOW_LIMIT_RANGE
                 .contains(&self.advanced_protection.max_concurrent_flows),
             Issue::FlowLimit
         );
         for (i, node) in self.proxies.iter().enumerate() {
-            ensure!(
-                node.username.is_none() && node.password.is_none(),
-                Issue::Credentials.at(Position::Node(i + 1))
-            );
+            if let Some(issue) = node.auth_issue() {
+                return Err(issue.at(Position::Node(i + 1)));
+            }
             ensure!(
                 valid_text(&node.name) && valid_host(&node.host) && node.port > 0,
                 Issue::ProxyEndpoint.at(Position::Node(i + 1))

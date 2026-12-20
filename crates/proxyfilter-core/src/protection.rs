@@ -60,8 +60,15 @@ pub struct AdvancedProtectionConfig {
     pub loop_detection: LoopDetectionConfig,
     /// Most flows one engine relays at once (TCP and UDP counted separately).
     /// Engines also stay under what the open-file limit allows, and TUN under
-    /// [`TUN_FLOW_CAP`] because each of its TCP flows keeps 128 KiB of buffers.
+    /// [`TUN_FLOW_CAP`]; TUN's per-flow ring buffer sizing is configured in
+    /// [`Self::tun_buffer`].
     pub max_concurrent_flows: u32,
+    /// Two-tier adaptive TCP buffer settings for the `smoltcp` TUN stack.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tun_tuning::TunBufferConfig::is_default"
+    )]
+    pub tun_buffer: crate::tun_tuning::TunBufferConfig,
 }
 
 /// Accepted range for [`AdvancedProtectionConfig::max_concurrent_flows`].
@@ -80,6 +87,7 @@ impl Default for AdvancedProtectionConfig {
             block_non_a_aaaa_dns_over_proxy: true,
             loop_detection: LoopDetectionConfig::default(),
             max_concurrent_flows: DEFAULT_FLOW_LIMIT,
+            tun_buffer: crate::tun_tuning::TunBufferConfig::default(),
         }
     }
 }

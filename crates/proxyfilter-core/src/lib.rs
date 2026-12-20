@@ -2,6 +2,7 @@ pub mod chain;
 pub mod config;
 pub mod dns;
 pub mod exchange;
+pub mod ipc;
 pub mod issue;
 pub mod mem_log;
 pub mod model;
@@ -9,15 +10,18 @@ pub mod profiles;
 pub mod protection;
 pub mod rules;
 pub mod telemetry;
+pub mod tun_tuning;
 
 pub use chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 pub use config::{
-    AppConfig, Language, PersistenceStore, Preferences, ProxyPort, CURRENT_SCHEMA_VERSION,
-    DEFAULT_ENGINE, MAX_PROXY_PORTS,
+    is_encrypted_bytes, AppConfig, Argon2Params, CryptoError, DocKind, Language, PersistenceStore,
+    Preferences, ProxyPort, SessionKey, SessionKeyHandle, CURRENT_SCHEMA_VERSION, DEFAULT_ENGINE,
+    ENVELOPE_MAGIC, MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES, MAX_PROXY_PORTS,
 };
 pub use dns::{
-    is_fake_ip, is_multicast_or_link_local, same_program, AutoBypassReason, DnsAndLeakConfig,
-    Ipv6LeakPolicy, QuicFallbackPolicy, BUILTIN_PROXY_CORES,
+    is_fake_ip, is_multicast_or_link_local, parse_resolver_addr, same_program, AutoBypassReason,
+    DnsAndLeakConfig, DnsServerConfig, DnsServerMode, Ipv6LeakPolicy, QuicFallbackPolicy,
+    BUILTIN_PROXY_CORES,
 };
 pub use exchange::{
     export_config_string, export_profile_string, import_config_from_str, import_profile_from_str,
@@ -45,3 +49,4 @@ pub use rules::{
     DEFAULT_RULE_ID,
 };
 pub use telemetry::{TelemetrySnapshot, TelemetryStore, ThroughputPoint};
+pub use tun_tuning::{TunBufferConfig, TunStackProfile};

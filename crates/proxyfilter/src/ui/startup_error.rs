@@ -54,7 +54,10 @@ impl StartupErrorView {
 
     /// The window's own top row. Under a system title bar there is none: the
     /// system already names the window and owns its buttons.
-    fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn titlebar<V: TitleDrag>(
+        window: &Window,
+        cx: &mut Context<V>,
+    ) -> Option<Stateful<Div>> {
         let chrome = Chrome::for_window(window);
         if !chrome.owns_title_row() {
             return None;
@@ -528,7 +531,7 @@ impl Render for StartupErrorView {
             .text_size(tokens::BODY)
             .bg(palette::window_base(cx))
             .text_color(theme.foreground)
-            .children(self.titlebar(window, cx))
+            .children(Self::titlebar(window, cx))
             .child(
                 div()
                     .id("startup-error-scroll")

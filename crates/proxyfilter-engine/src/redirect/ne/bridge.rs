@@ -9,7 +9,7 @@ use crate::transparent::{reset, Intercepted, Relay, Slots};
 use crate::tun::stack::{preview_flow_target, udp_policy_rejects};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
-use proxyfilter_core::{ProxyProtocol, RuleAction, RuleSource, TransportProtocol};
+use proxyfilter_core::{RuleAction, RuleSource, TransportProtocol};
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -170,10 +170,9 @@ fn classify_udp_domain(
             };
             let n = &route.exit;
             if route.is_chain()
-                || n.protocol != ProxyProtocol::Socks5
                 || !n.supports_udp
-                || n.username.is_some()
-                || n.password.is_some()
+                || !n.protocol.supports_mixed_udp()
+                || n.auth_issue().is_some()
             {
                 return UdpDomainKind::Block;
             }

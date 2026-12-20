@@ -234,6 +234,11 @@ fn action_line(row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Div {
     if let Some(udp) = &row.action.udp_label {
         line = line.child(tag_pill(udp.clone(), TagTone::Warning, cx));
     }
+    if row.action.kind == rows::ActionKind::DirectNic {
+        if let Some(chip) = super::independent::chip(&row.id, cx) {
+            line = line.child(chip);
+        }
+    }
     line
 }
 

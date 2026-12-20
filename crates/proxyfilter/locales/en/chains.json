@@ -19,7 +19,7 @@
   "delete_title": "Delete proxy chain",
   "discard_title": "Discard changes to this chain?",
   "length_error": "A chain needs 2 to 8 hops.",
-  "hop_warning": "{name} uses a sign-in or a protocol a chain can't pass through, so the chain won't connect.",
+  "hop_warning": "{name} has invalid authentication, cipher or TLS settings for its protocol, so the chain won't connect.",
   "group_warning": "{name} is a group that holds a chain, so it can't be a hop.",
   "rows_empty": "No proxy chains yet. Add one to send traffic through several proxies in a row.",
   "table_summary": "{groups} groups · {chains} chains · {nodes} nodes ({online} online) · {total} this session"

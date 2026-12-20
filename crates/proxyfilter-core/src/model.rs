@@ -93,14 +93,92 @@ impl ProxyProtocol {
         matches!(self, Self::Socks5 | Self::Shadowsocks)
     }
 
-    /// Upstream TCP protocols supported by the active Mixed relay.
+    /// Upstream TCP protocols the engines can speak. Every variant is a TCP
+    /// tunnel: SOCKS4a, SOCKS5, HTTP CONNECT, HTTP CONNECT inside TLS, and
+    /// Shadowsocks AEAD.
     pub fn supports_mixed_tcp(&self) -> bool {
-        matches!(self, Self::Http | Self::Socks5)
+        matches!(
+            self,
+            Self::Http | Self::Https | Self::Socks5 | Self::Socks4a | Self::Shadowsocks
+        )
     }
 
-    /// Upstream UDP protocols supported by the active Mixed relay.
+    /// Upstream UDP protocols supported by the engines' UDP relays.
     pub fn supports_mixed_udp(&self) -> bool {
-        matches!(self, Self::Socks5)
+        matches!(self, Self::Socks5 | Self::Shadowsocks)
+    }
+
+    /// Whether the protocol can carry a username (SOCKS4a user id, SOCKS5
+    /// RFC 1929, HTTP Basic).
+    pub fn supports_username(&self) -> bool {
+        matches!(
+            self,
+            Self::Socks5 | Self::Socks4a | Self::Http | Self::Https
+        )
+    }
+
+    /// Whether the protocol carries a separate password. SOCKS4 has only a
+    /// user id; Shadowsocks uses the password as pre-shared key material.
+    pub fn supports_password(&self) -> bool {
+        matches!(
+            self,
+            Self::Socks5 | Self::Http | Self::Https | Self::Shadowsocks
+        )
+    }
+
+    /// Whether the connection to the proxy itself is wrapped in TLS.
+    pub fn uses_tls(&self) -> bool {
+        matches!(self, Self::Https)
+    }
+}
+
+impl std::fmt::Display for ProxyProtocol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// Shadowsocks AEAD cipher (SIP004). Stream ciphers are intentionally absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ShadowsocksCipher {
+    #[serde(rename = "aes-128-gcm")]
+    Aes128Gcm,
+    #[serde(rename = "aes-256-gcm")]
+    Aes256Gcm,
+    #[serde(rename = "chacha20-ietf-poly1305")]
+    Chacha20IetfPoly1305,
+}
+
+impl ShadowsocksCipher {
+    /// Every supported cipher, in UI order.
+    pub const ALL: [Self; 3] = [Self::Aes128Gcm, Self::Aes256Gcm, Self::Chacha20IetfPoly1305];
+
+    /// Canonical wire/config name (also the Clash `cipher` value).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Aes128Gcm => "aes-128-gcm",
+            Self::Aes256Gcm => "aes-256-gcm",
+            Self::Chacha20IetfPoly1305 => "chacha20-ietf-poly1305",
+        }
+    }
+
+    /// Parse a canonical cipher name; unknown or legacy stream ciphers fail.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.name() == name)
+    }
+
+    /// Key length in bytes; SIP004 salts are the same size.
+    pub fn key_len(&self) -> usize {
+        match self {
+            Self::Aes128Gcm => 16,
+            Self::Aes256Gcm | Self::Chacha20IetfPoly1305 => 32,
+        }
+    }
+}
+
+impl std::fmt::Display for ShadowsocksCipher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
     }
 }
 
@@ -114,6 +192,13 @@ pub struct ProxyNode {
     pub port: u16,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// Shadowsocks AEAD cipher. Required for, and only valid with, `Shadowsocks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cipher: Option<ShadowsocksCipher>,
+    /// Skip TLS certificate verification for `Https` nodes. Off by default; an
+    /// unverified proxy can read every credential and request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tls_skip_verify: bool,
     pub supports_udp: bool,
     pub bind_nic_id: Option<String>,
     /// Elapsed probe time. None means the current session has no observation.
@@ -122,6 +207,53 @@ pub struct ProxyNode {
     /// Probe outcome for this session. Ignore stale data in saved or imported profiles.
     #[serde(skip)]
     pub healthy: bool,
+}
+
+/// Longest username or password an RFC 1929 SOCKS5 request can carry.
+pub const MAX_CREDENTIAL_BYTES: usize = 255;
+
+fn valid_secret(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_CREDENTIAL_BYTES && !value.chars().any(char::is_control)
+}
+
+impl ProxyNode {
+    /// Whether any proxy-authentication secret or user id is configured.
+    pub fn has_credentials(&self) -> bool {
+        self.username.is_some() || self.password.is_some()
+    }
+
+    /// First structural problem in the node's authentication, cipher and TLS
+    /// options for its protocol, or `None` when they are consistent. Values are
+    /// never included in the result.
+    pub fn auth_issue(&self) -> Option<crate::issue::Issue> {
+        use crate::issue::Issue;
+        let user = self.username.as_deref();
+        let pass = self.password.as_deref();
+        if user.is_some_and(|u| !valid_secret(u)) || pass.is_some_and(|p| !valid_secret(p)) {
+            return Some(Issue::Credentials);
+        }
+        if self.protocol == ProxyProtocol::Shadowsocks {
+            // The password is the pre-shared key; there is no user name.
+            if user.is_some() || pass.is_none() || self.cipher.is_none() {
+                return Some(Issue::ProxyCipher);
+            }
+        } else if self.cipher.is_some() {
+            return Some(Issue::ProxyCipher);
+        } else if (user.is_some() && !self.protocol.supports_username())
+            || (pass.is_some() && !self.protocol.supports_password())
+            // A password without a user name has no wire representation.
+            || (pass.is_some() && user.is_none())
+            // HTTP Basic joins the two with ':'.
+            || (self.protocol == ProxyProtocol::Http || self.protocol == ProxyProtocol::Https)
+                && user.is_some_and(|u| u.contains(':'))
+        {
+            return Some(Issue::Credentials);
+        }
+        if self.tls_skip_verify && !self.protocol.uses_tls() {
+            return Some(Issue::ProxyTls);
+        }
+        None
+    }
 }
 
 impl std::fmt::Debug for ProxyNode {
@@ -376,7 +508,7 @@ pub enum RuleSource {
 }
 
 /// A bounded connection event. `rule_name` retains its original text for logs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionRecord {
     pub id: u64,
     pub timestamp_ms: u64,
@@ -429,3 +561,6 @@ pub struct RouteFlowSummary {
     pub up_bytes: u64,
     pub down_bytes: u64,
 }
+
+#[cfg(test)]
+mod tests;

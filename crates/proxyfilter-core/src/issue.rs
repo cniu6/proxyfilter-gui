@@ -70,8 +70,14 @@ pub enum Issue {
     DatagramTimeout,
     #[error("并发连接上限需要在 256 至 65536 之间")]
     FlowLimit,
-    #[error("当前版本不支持安全存储或导出代理凭据")]
+    #[error("代理凭据无效：用户名和密码需非空、不超过 255 字节、不含控制字符，且协议须支持")]
     Credentials,
+    #[error(
+        "Shadowsocks 节点需要受支持的 AEAD 加密方式和密码且不填用户名，其他协议不能设置加密方式"
+    )]
+    ProxyCipher,
+    #[error("仅 HTTPS 节点可设置 TLS 证书校验选项")]
+    ProxyTls,
     #[error("代理节点的名称、地址或端口无效")]
     ProxyEndpoint,
     #[error("节点协议不支持 UDP")]
@@ -158,7 +164,7 @@ pub enum Issue {
     PpxNumber,
     #[error("PPX 节点编号重复")]
     PpxDuplicate,
-    #[error("仅支持 PPX SOCKS5 与 HTTPS（HTTP CONNECT）节点")]
+    #[error("仅支持 PPX SOCKS5、SOCKS4 与 HTTPS（HTTP CONNECT）节点")]
     PpxProxy,
     #[error("无法转换 PPX 节点选项")]
     PpxOptions,
@@ -224,7 +230,7 @@ pub enum Issue {
     PpxName,
     #[error("PPX 子集无法表示域名关键字")]
     PpxKeyword,
-    #[error("仅支持导出 SOCKS5 与 HTTP CONNECT 节点到 PPX")]
+    #[error("仅支持导出 SOCKS5、SOCKS4 与 HTTP CONNECT 节点到 PPX")]
     PpxExport,
     #[error("PPX 子集不支持 UDP 节点，请使用原生格式")]
     PpxUdp,
@@ -236,11 +242,11 @@ pub enum Issue {
     ClashReference,
     #[error("Clash 子集不接受 YAML 锚点、别名、标签或通配符")]
     ClashSyntax,
-    #[error("Clash YAML 格式有误或含不支持的字段，仅支持无认证节点和规则列表")]
+    #[error("Clash YAML 格式有误或含不支持的字段，仅支持受支持类型的节点和规则列表")]
     ClashFormat,
     #[error("仅支持本机 Clash 规则模式")]
     ClashMode,
-    #[error("仅支持无认证的 Clash SOCKS5 和 HTTP 节点")]
+    #[error("仅支持 Clash socks5、socks4、http（可带 tls）和 ss（AEAD 加密）节点及对应的凭据字段")]
     ClashProtocol,
     #[error("MATCH 必须为 Clash 最后一条规则")]
     ClashOrder,
@@ -254,7 +260,7 @@ pub enum Issue {
     ClashTarget,
     #[error("Clash 子集不支持自适应组或指定网卡")]
     ClashRoute,
-    #[error("Clash 子集仅支持 SOCKS5 与 HTTP CONNECT 节点")]
+    #[error("Clash 子集仅支持 SOCKS5、SOCKS4、HTTP、HTTPS 与 Shadowsocks 节点")]
     ClashExport,
     #[error("Clash 规则展开超过 8 MiB")]
     ClashExpansion,

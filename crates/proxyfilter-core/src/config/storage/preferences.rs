@@ -111,7 +111,7 @@ impl PersistenceStore {
     /// incompatible settings or I/O errors must not prevent routing from starting.
     pub fn load_preferences_with_warning(&self) -> Result<(Preferences, Option<String>)> {
         let _guard = ACCESS.lock();
-        Ok(match self.preferences_document().load() {
+        Ok(match self.preferences_document().load(None) {
             Ok((value, None)) => (value, None),
             Ok((value, Some(_))) => (value, Some("偏好设置已从备份读取，原件未改动".into())),
             Err(_) => (

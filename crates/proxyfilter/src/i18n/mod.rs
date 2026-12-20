@@ -177,12 +177,20 @@ macro_rules! embed_locale_sections {
                 include_str!(concat!("../../locales/", $dir, "/cli.json")),
             ),
             (
+                "encryption",
+                include_str!(concat!("../../locales/", $dir, "/encryption.json")),
+            ),
+            (
                 "problem",
                 include_str!(concat!("../../locales/", $dir, "/problem.json")),
             ),
             (
                 "runtime",
                 include_str!(concat!("../../locales/", $dir, "/runtime.json")),
+            ),
+            (
+                "ipc",
+                include_str!(concat!("../../locales/", $dir, "/ipc.json")),
             ),
             #[cfg(any(feature = "desktop", test))]
             (
@@ -201,6 +209,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "directnic",
+                include_str!(concat!("../../locales/", $dir, "/directnic.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "engines",
                 include_str!(concat!("../../locales/", $dir, "/engines.json")),
             ),
@@ -208,6 +221,11 @@ macro_rules! embed_locale_sections {
             (
                 "nodes",
                 include_str!(concat!("../../locales/", $dir, "/nodes.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "upstream_auth",
+                include_str!(concat!("../../locales/", $dir, "/upstream_auth.json")),
             ),
             #[cfg(any(feature = "desktop", test))]
             (
@@ -266,6 +284,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "tun_modal",
+                include_str!(concat!("../../locales/", $dir, "/tun_modal.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "wifi",
                 include_str!(concat!("../../locales/", $dir, "/wifi.json")),
             ),
@@ -298,6 +321,11 @@ macro_rules! embed_locale_sections {
             (
                 "update",
                 include_str!(concat!("../../locales/", $dir, "/update.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "fakeip",
+                include_str!(concat!("../../locales/", $dir, "/fakeip.json")),
             ),
         ]
     }};
@@ -426,6 +454,8 @@ macro_rules! catalog {
 pub(crate) use catalog;
 
 pub(crate) mod cli;
+pub(crate) mod encryption;
+pub(crate) mod ipc;
 pub(crate) mod problem;
 pub(crate) mod runtime;
 
@@ -436,7 +466,11 @@ pub(crate) mod common;
 #[cfg(feature = "desktop")]
 pub(crate) mod connections;
 #[cfg(feature = "desktop")]
+pub(crate) mod directnic;
+#[cfg(feature = "desktop")]
 pub(crate) mod engines;
+#[cfg(feature = "desktop")]
+pub(crate) mod fakeip;
 #[cfg(feature = "desktop")]
 pub(crate) mod ip_info;
 #[cfg(feature = "desktop")]
@@ -460,7 +494,11 @@ pub(crate) mod settings;
 #[cfg(feature = "desktop")]
 pub(crate) mod shell;
 #[cfg(feature = "desktop")]
+pub(crate) mod tun_modal;
+#[cfg(feature = "desktop")]
 pub(crate) mod update;
+#[cfg(feature = "desktop")]
+pub(crate) mod upstream_auth;
 #[cfg(feature = "desktop")]
 pub(crate) mod wifi;
 

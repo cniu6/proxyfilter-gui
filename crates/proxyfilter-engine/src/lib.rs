@@ -1,8 +1,11 @@
 pub mod chain;
 pub mod connections;
 pub mod direct_nic;
+pub mod dns;
 #[cfg(windows)]
 mod embedded_drivers;
+pub mod independent_nic;
+pub mod ipc;
 pub mod limits;
 pub mod loop_guard;
 pub mod mixed;
@@ -17,6 +20,7 @@ pub(crate) mod transparent;
 pub mod tun;
 #[cfg(unix)]
 mod unix_command;
+pub mod upstream;
 pub mod wfp;
 pub mod wifi;
 pub mod windivert_engine;

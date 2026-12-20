@@ -31,6 +31,7 @@ fn isolated(ports: Vec<ProxyPort>) -> (TempDir, Arc<UnifiedCore>) {
             process: false,
             respect_auto_start: true,
         },
+        None,
     )
     .unwrap();
     assert_eq!(core.engine_status(), EngineStatus::Stopped);
@@ -144,6 +145,8 @@ fn pinned_proxy_group_never_uses_a_direct_socket_on_failure() {
         port: server.port(),
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: false,
         bind_nic_id: None,
         latency_ms: None,
@@ -172,6 +175,7 @@ fn pinned_proxy_group_never_uses_a_direct_socket_on_failure() {
         assert!(start.elapsed() < Duration::from_secs(5));
         thread::sleep(Duration::from_millis(10));
     };
+    hop.set_nonblocking(false).unwrap();
     hop.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let mut buf = [0; 512];
     let n = hop.read(&mut buf).unwrap();
@@ -257,6 +261,7 @@ fn headless_health_tracks_want_running_and_independent_ports() {
             process: false,
             respect_auto_start: true,
         },
+        None,
     )
     .unwrap();
     // Main listener intentionally off (even in MixedInbound) with a live port stays healthy.

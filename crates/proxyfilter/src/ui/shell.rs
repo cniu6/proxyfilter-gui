@@ -238,8 +238,14 @@ impl Render for ProxyFilterApp {
         // the last layer closes, including keyboard navigation from first launch.
         let confirm = views::confirm_modal::render(self, cx)
             .or_else(|| views::ports::render_confirmation(self, cx));
+        let encryption = views::settings::render_encryption_modal(self, cx);
         let profile = views::profiles::modal::render(self, cx);
-        let open = !self.onboarded || confirm.is_some() || profile.is_some();
+        let tun_modal = views::engines::tun_modal::render(self, cx);
+        let open = !self.onboarded
+            || confirm.is_some()
+            || encryption.is_some()
+            || profile.is_some()
+            || tun_modal.is_some();
         if open && !self.overlay_open {
             self.overlay_return = window.focused(cx);
             self.overlay_focus.focus(window, cx);
@@ -267,6 +273,28 @@ impl Render for ProxyFilterApp {
                     modal
                         .track_focus(&self.overlay_focus)
                         .focus_trap("profile-trap", &self.overlay_focus),
+                )
+            };
+        }
+        if let Some(modal) = encryption {
+            root = if confirm.is_some() {
+                root.child(modal)
+            } else {
+                root.child(
+                    modal
+                        .track_focus(&self.overlay_focus)
+                        .focus_trap("encryption-trap", &self.overlay_focus),
+                )
+            };
+        }
+        if let Some(modal) = tun_modal {
+            root = if confirm.is_some() {
+                root.child(modal)
+            } else {
+                root.child(
+                    modal
+                        .track_focus(&self.overlay_focus)
+                        .focus_trap("tun-settings-trap", &self.overlay_focus),
                 )
             };
         }

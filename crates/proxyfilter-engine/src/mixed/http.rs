@@ -3,7 +3,7 @@
 use super::{Command, Endpoint, Request};
 use anyhow::{bail, ensure, Context, Result};
 use std::net::Ipv6Addr;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::TcpStream;
 
 const HEAD_LIMIT: u64 = 16 * 1024;
@@ -46,10 +46,6 @@ async fn read_head_lines(stream: &mut BufReader<TcpStream>) -> Result<(String, V
             headers.push(std::str::from_utf8(&line)?.to_owned());
         }
     }
-}
-
-async fn read_head(stream: &mut BufReader<TcpStream>) -> Result<String> {
-    Ok(read_head_lines(stream).await?.0)
 }
 
 fn authority(value: &str) -> Result<Endpoint> {
@@ -224,34 +220,4 @@ pub(super) async fn request(stream: &mut BufReader<TcpStream>) -> Result<Request
         target,
         initial_payload,
     })
-}
-
-pub(super) async fn upstream(stream: &mut BufReader<TcpStream>, target: &Endpoint) -> Result<()> {
-    let authority = if target.host.contains(':') {
-        format!("[{}]:{}", target.host, target.port)
-    } else {
-        format!("{}:{}", target.host, target.port)
-    };
-    let request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
-    stream.write_all(request.as_bytes()).await?;
-    // Bound the number of informational responses independently of the dial timeout.
-    for _ in 0..5 {
-        let status = read_head(stream).await?;
-        let mut parts = status.splitn(3, ' ');
-        ensure!(
-            matches!(parts.next(), Some("HTTP/1.0" | "HTTP/1.1")),
-            "invalid upstream HTTP version"
-        );
-        let code = parts.next().context("missing HTTP status")?;
-        ensure!(
-            code.len() == 3 && code.bytes().all(|c| c.is_ascii_digit()),
-            "malformed HTTP status"
-        );
-        match code.parse::<u16>()? {
-            200..=299 => return Ok(()),
-            100 | 102 | 103 => continue,
-            code => bail!("HTTP proxy rejected CONNECT ({code})"),
-        }
-    }
-    bail!("too many interim responses from HTTP proxy")
 }

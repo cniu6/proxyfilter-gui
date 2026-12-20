@@ -3,13 +3,16 @@
 //! credentials are sent, and the exit itself gets no proxy request.
 
 use super::*;
-use proxyfilter_core::{ProxyGroup, ProxyGroupStrategy, ProxyNode, UpstreamRoute};
+use proxyfilter_core::{
+    ProxyGroup, ProxyGroupStrategy, ProxyNode, ShadowsocksCipher, UpstreamRoute,
+};
 use proxyfilter_engine::chain::{bare_host, check_route, reach_exit};
 use proxyfilter_engine::nic::NicFamilyMismatch;
+use proxyfilter_engine::upstream::UpstreamStream;
 
 /// Structural fingerprint of a chain hop (direct node or recursive proxy group)
 /// excluding runtime probe observations (`healthy` / `latency_ms`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum HopSpec {
     Node {
         id: String,
@@ -18,6 +21,8 @@ pub(super) enum HopSpec {
         protocol: ProxyProtocol,
         username: Option<String>,
         password: Option<String>,
+        cipher: Option<ShadowsocksCipher>,
+        tls_skip_verify: bool,
         bind_nic_id: Option<String>,
     },
     Group {
@@ -54,6 +59,8 @@ fn signature_in(hops: &[String], proxies: &[ProxyNode], groups: &[ProxyGroup]) -
                 protocol: node.protocol,
                 username: node.username.clone(),
                 password: node.password.clone(),
+                cipher: node.cipher,
+                tls_skip_verify: node.tls_skip_verify,
                 bind_nic_id: node.bind_nic_id.clone(),
             };
         }
@@ -210,11 +217,13 @@ pub(super) async fn measure_chain(
                 }
             }
         }
-        let Some(mut stream) = connected else {
+        let Some(stream) = connected else {
             return Err(last_err);
         };
-        reach_exit(&mut stream, &route)
+        let stream = UpstreamStream::new(stream).map_err(|_| Problem::new(tr::socket, "PF1206"))?;
+        reach_exit(stream, &route)
             .await
+            .map(|_| ())
             .map_err(|_| Problem::new(tr::chain_hop_failed, "PF1211"))
     })
     .await;
@@ -245,6 +254,8 @@ mod tests {
             supports_udp: false,
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             bind_nic_id: None,
             latency_ms: Some(12),
             healthy: true,

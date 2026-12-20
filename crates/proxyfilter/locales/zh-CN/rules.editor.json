@@ -47,7 +47,7 @@
   "no_upstreams": "暂无上游。可前往“代理节点”添加，返回时保留本次编辑。",
   "proxy_nodes": "代理节点",
   "udp_upstream_nodes": "UDP / QUIC 上游节点",
-  "udp_node_hint": "引擎只支持已启用 UDP 的无认证 SOCKS5 上游；灰显节点不可选。",
+  "udp_node_hint": "引擎只支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游；灰显节点不可选。",
   "unprobed": "未探测",
   "egress_nic": "出口网卡",
   "select_nic": "指定网卡",

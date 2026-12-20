@@ -2,6 +2,43 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 服务与无头实例控制通道 IPC（2026-12-20）
+
+分支 `feat/service-ipc`（基于检查点 `d04c0e3` 完成编译、lint 修复与验证）。测试全部使用临时目录、独立命名管道与回环端口，未安装或操作真实 Windows 服务及宿主配置。
+
+| 检查 / 测试 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`git diff --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -j 4 -- -D warnings` | 通过（修复了 `limits.rs` 中仅 Unix/测试调用的 `flows_for_soft_limit` 与 `ipc::tests::TestEndpoint::dir` 的 Windows `dead_code`，补齐 `ui/remote.rs` 缺失的 `ControlExt` / `Disableable` 导入，移除未使用的 `bind_failed` / `connecting` 目录键） |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -j 4 -- -D warnings` | 通过（为 `ipc::Failure::Remote::code` 与 `Failure::code` 补齐 `#[cfg_attr(not(feature = "desktop"), allow(dead_code))]`） |
+| `cargo test --locked --workspace --no-default-features -j 4` | 473 通过，0 失败（`proxyfilter` bin 102、`distribution` 9、`proxyfilter-core` 120、`proxyfilter-engine` lib 206、集成测试 `mixed_tcp` 19 / `proxy_chain` 4 / `udp_associate` 9 / `udp_limits` 4 / `redirect_netns` 0 / `route_exits` 0；含协议编解码边界、命名管道 SDDL 与实测 DACL、首实例防抢注、并发客户端、并发上限 `PF5212`、静默/截断连接、panic 隔离、核心命令/重载/方案/日志/连接/命中/关闭、退出码与四语目录校验及 `help_names_the_bundled_agent_guide_in_every_locale`） |
+| `cargo test --locked -p proxyfilter --bins -j 4` | 473 通过，0 失败（含 `help_names_the_bundled_agent_guide_in_every_locale`、`all_window_and_command_line_copy_uses_catalogs`、`i18n::ipc::catalog_pairs_are_complete` 与 `ipc::tests`） |
+| Linux 交叉 Clippy（`x86_64-unknown-linux-musl`，`proxyfilter-core` + `proxyfilter-engine` `--all-targets --no-default-features -D warnings`） | 通过（0 警告） |
+| macOS 交叉 Clippy（`aarch64-apple-darwin`，同参数） | IPC 模块无错误无警告；仅在既有 `crates/proxyfilter-engine/src/transparent/serve.rs:14` 的 `tcp_accept_loop` 触发 `dead_code`（未在本分支改动） |
+
+**未覆盖与诚实限制**：
+
+- 本机 WSL `kali-linux` 当前未安装 `cargo` / `rustc` / `rustup`，因此 Unix 域套接字的运行时测试（`0600` 权限、父目录校验、陈旧 socket 清理、活实例保护、`SO_PEERCRED` / `getpeereid` 对端 UID 校验）本轮仅完成 Linux / macOS 交叉 Clippy，未做 Unix 运行时实测。
+- 真实 Windows Session 0 系统服务与交互式桌面会话之间的跨会话联调尚未实测；保护型 DACL 故意仅授权 `SYSTEM`、`Administrators` 与当前进程所有者，非管理员交互会话连接 `LocalSystem` 服务管道将被拒绝（`PF5205`）。
+- 桌面端远程控制窗口仅通过编译与静态/单元测试，未做真实双进程窗口截图交互验收。
+
+## 上游代理认证、TLS 与多协议（2026-12-20）
+
+分支 `feat/upstream-protocols`（基于检查点 `58221af` 继续完成）。Windows，rustc 1.99.0 / cargo 1.99.0，构建目录 `C:\pf-target-upstream`，`-j 4`。所有网络测试仅使用回环地址与临时端口，不修改宿主路由、DNS、系统代理或驱动。
+
+| 检查 / 测试 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -j 4 -- -D warnings` | 通过（随后仅改测试并复跑 `proxyfilter-core`、`proxyfilter-engine` 严格 Clippy 均通过） |
+| `cargo test --locked --workspace --no-default-features -j 4` | 通过：`proxyfilter` 90/90、`distribution` 9/9、`proxyfilter-core` 122/122、`proxyfilter-engine` 库 197/197、`mixed_tcp` 19/19、`proxy_chain` 4/4、`udp_associate` 9/9、`udp_limits` 4/4 |
+| `cargo test --locked -p proxyfilter-engine -j 4` | 通过（库 197、集成测试 19 + 4 + 9 + 4，`redirect_netns` 与 `route_exits` 在 Windows 上为 0 项） |
+| `cargo test --locked -p proxyfilter-core -j 4` | 通过（122/122） |
+| `git diff --check` | 通过 |
+
+回环模拟测试位于 `crates/proxyfilter-engine/src/upstream/tests.rs`，覆盖：SOCKS5 RFC 1929 正确/错误密码及服务端选无认证时不发凭据、SOCKS4a 域名与用户标识（含拒绝 IPv6 与错误脱敏）、HTTP Basic 认证与 407 脱敏及首包保留、HTTPS（`rustls` + 测试根证书校验 SNI、域名不匹配拒绝、未信任证书默认拒绝、显式 `tls_skip_verify` 放行）、Shadowsocks AEAD TCP（三种加密方式跨分片回显与错误密码拒绝）、Shadowsocks AEAD UDP（收发与篡改丢弃）以及 `HTTPS -> SOCKS5 -> Shadowsocks` 混合协议代理链。
+
+**未覆盖。** 未对接真实第三方 HTTPS 代理或 Shadowsocks 服务器；未在桌面模式启动实窗或运行默认桌面特性测试（仅用全目标 Clippy 覆盖桌面代码编译，并由无窗口测试验证 4 语种 `upstream_auth` 与字面量守卫）；未实现操作系统凭据库或配置文件静态加密；未运行特权 `redirect_netns`、`route_exits` 与 WinDivert 驱动实测。
+
 ## Linux 数据面实测
 
 2026-12-19，基于 `main` 的 `5804241` 加三端一致性修改。Ubuntu 24.04.5，内核 6.18.44，4 核，rustc 1.97.0。全部在临时网络命名空间里运行，宿主路由、防火墙和 DNS 不变。
@@ -581,7 +618,7 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **未覆盖项**：
   - 管理员提权下加载真实签名 `wintun.dll` 与 `WinDivert.dll`/`WinDivert64.sys` 的实机抓包端到端验收（所有本地单测均使用隔离回环或 `MockTunDevice`，未修改宿主机路由表、系统代理或加载驱动）；
   - Linux 与 macOS 真实宿主机及 GitHub Actions 远程 `workflow_dispatch` 运行（本次新增的 1 项 Linux 与 1 项 macOS 平台专项测试未在对应系统实跑）；
-  - L8 WinDivert 的独立 UDP 中继与 IPv6 中继监听尚未实现；TUN IPv6、FakeIP DNS 应答与真实双物理网卡出口未覆盖。
+  - L8 WinDivert 的独立 UDP 中继与 IPv6 中继监听尚未实现；TUN IPv6 与真实双物理网卡出口未覆盖；FakeIP DNS 应答见文末“内置 DNS 与 FakeIP 验证（2026-12-20）”。
 
 ## 默认 TUN、按系统列模式与合并 PR #1 验证（2026-12-16）
 
@@ -649,3 +686,50 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - 打包：`installer/unix/check.sh` 与 `smoke-test.sh`（10 项，含真实 `dpkg-deb`、`rpmbuild`，macOS 便携 `.zip` 内的 `.app`）通过。用真实调试版程序打出 Linux x64 的 `.deb`、`.rpm`、`.tar.gz` 和原始文件，`.rpm` 依赖写入 `glibc >= 2.39`（本机构建），用 `rpm --root` 装进临时目录后文件与输入一致、卸载干净，解压后的便携程序 `--version` 正常。Linux 上的 `makensis` 能分别编出 x64 和 ARM64 安装包（用假程序），`ARCH=x86` 会被拒绝。`.pkg`、`.dmg`、Windows 真实安装包和手动工作流本身都没有运行。
 - **自绘外框实窗**（独立 `--data-dir`、`unshare -n`、假 `nmcli`）：X11 Xfwm4 开/关合成器、X11 Openbox 无合成器、Wayland 嵌套 Mutter 46.2、Weston 13、无头 Sway 下都只有应用自己的一套标题栏和三个按钮；Openbox 下 `_MOTIF_WM_HINTS=0x2,0,0,0,0`，拖动、边角缩放、最大化/还原、双击、最小化、关闭到托盘和唤醒均正常。设置“使用系统窗口外框”后重启，Xfwm4 画系统标题栏，应用不再画按钮。详见[实窗验收](R12_WINDOW_ACCEPTANCE.md#三端自绘窗口外框2026-12-18)。
 - **未覆盖**：Windows 贴靠布局与自绘按钮、macOS 红绿灯位置、KDE Plasma Wayland 与 GNOME 原生会话、`.pkg`/`.dmg`/NSIS 在真机上的安装与卸载、Windows ARM64 上的构建和 Wintun。
+
+## TUN 句柄预算与空闲连接缓冲（2026-12-20）
+
+分支 `feat/finish-duet-gaps`，Windows 开发机，只跑单元测试，未做真实流量压测。
+
+- **句柄口径**：中继类引擎（Mixed、nft、eBPF、pf、WinDivert）每条流同时占用「入站 + 出站」2 个文件句柄，TUN 的协议栈在进程内转发，每条流只占 1 个出站句柄。`max_concurrent_flows` 的实际上限现在按 `(软上限 - 保留) / 每流句柄数` 计算：中继 2，TUN 1，TUN 的 TCP 另受 4096 条内存上限约束，UDP 只受句柄预算约束。
+- **测试**：`limits::tests::tun_holds_one_handle_per_flow_and_relays_two`、`tun_gets_twice_the_descriptor_budget_of_a_relay` 以及原有 4 项共 6 项通过。
+- **空闲连接缓冲**：仓库里 TUN 的 smoltcp 收发缓冲仍是 2×64 KiB（每流 128 KiB），没有改成更小的值。协作会话里提到过的各引擎空闲连接内存（Mixed 约 50→7 KB、nft 26→5 KB、eBPF 20→4 KB、TUN 35→25 KB）是当时的汇报数字，本仓库没有复测，不作为承诺。
+- **未覆盖**：高并发下的真实描述符耗尽、不同系统软上限（Windows、macOS 256、Linux 1024）下的实测。
+## TUN 两层自适应缓冲与设置模态框（2026-12-20）
+
+分支 `feat/finish-duet-gaps`，Windows 开发机。
+
+- **两层无损缓冲**：第一层 `smoltcp` 环形缓冲默认从每方向 64 KiB 改为 16 KiB（`Adaptive` 档，4096 条并发 TCP 最坏 128 MiB，约为旧版 512 MiB 的 1/4；`LowMemory` 档 8 KiB / 64 MiB；`HighThroughput` 档 64 KiB / 512 MiB；`Custom` 档 4–256 KiB）。第二层 `AdaptiveStagingBuffer` 闲置时占 0 字节，突发时按需倍增至上限（达到上限后通过通道背压不丢字节），闲置到期后自动归零或无损减半。
+- **低延迟与减分配**：共享 32 KiB 接收暂存缓冲并按实际长度拷贝，避免小包固定占 16 KiB；默认开启低延迟模式（关闭 `smoltcp` Nagle 算法）；存在活跃 TCP 流时 `run_stack_loop` 空闲唤醒间隔由 5 ms 降为 1 ms。
+- **设置模态框**：引擎页 TUN 卡片新增「TUN 设置」模态框（参考 Clash Verge / Mihomo，仅暴露实际生效项：网卡名、MTU 及 1280/1400/1500/9000 快捷按钮、IPv6 接管、绕过局域网与组播、缓冲档位、低延迟模式、自定义上下限与收缩延迟、并发流上限、最坏环形缓冲内存对比），接入四语言 `tun_modal` 目录。
+- **测试**：`cargo fmt --all`、`cargo clippy --locked --workspace --all-targets -- -D warnings` 0 警告；`proxyfilter-core` + `proxyfilter-engine`（193 项通过，含 3 项新增 `AdaptiveStagingBuffer` 无损/缩容/回环测试与原有 `tcp_backpressure_delivers_all_bytes_and_fin_without_drops`）；无界面 `proxyfilter` 90 项通过；桌面端 `proxyfilter --bins` 462 项通过（含全部四语言 `i18n` 校验）。
+- **未覆盖**：真实虚拟网卡（Wintun/utun/Linux tun）高带宽吞吐与内存驻留曲线压测、实窗下模态框视觉与读屏焦点的手工验收。
+
+## 内置 DNS 与 FakeIP 验证（2026-12-20）
+
+测试只使用回环套接字，上游解析器是进程内 `127.0.0.1:0` 的模拟服务；没有修改任何主机路由、DNS、系统代理或驱动。
+
+- **已验证（单元与回环）**：DNS 报文解析与构造（压缩指针、指针环/前向指针、超长/非法标签、截断、非零 opcode、响应位、多问题）；地址池分配、同域名稳定、v4/v6 共用一个映射、LRU 淘汰与地址回收、容量钳制与不重复、闲置过期；TUN 地址保留；A/AAAA/HTTPS/SVCB/PTR 应答；UDP 与 TCP（含流水线）回环监听；普通模式转发与上游不可达时的 SERVFAIL；直连流量经上游解析真实地址；Mixed 中域名规则对 FakeIP 目的地生效（命中阻止规则、允许规则直连到模拟站点）；池内未映射地址被拒绝且计数；配置校验与旧配置兼容。
+- **未验证**：真实 TUN 设备上的 53 端口劫持抓包、IPv6 ULA 路由、Windows/macOS/Linux 的出站防回环对上游查询的实际效果、浏览器/系统解析器的真实行为、DoH/DoT 客户端、长时间运行与大规模映射的内存表现。TUN 的 TCP/UDP 53 劫持和 FakeIP 还原写在数据面代码中，只有函数级单元测试，没有真实网卡验证。
+
+## 独立 DirectNic 路径验证（2026-12-20）
+
+分支 `feat/direct-nic-independent`（基于 `5c374fc`，保留前序提交 `cb608d7`、`ba5e296`）。宿主机 Windows（`rustc/cargo 1.99.0`，`CARGO_TARGET_DIR=C:\pf-target-nic`，`-j 4`），外加 WSL2 Kali Linux（内核 `6.18.58.1-microsoft-standard-WSL2`，`nftables v1.1.7`，`iptables v1.8.13 (nf_tables)`，未安装 `cargo`）。未修改宿主机路由、DNS、系统代理或驱动，未在单元测试中执行真实 `ip`/`nft`/`pfctl`。
+
+- **代码与检查**：`cargo fmt --all` 与 `git diff --check` 通过；`cargo clippy --locked --workspace --all-targets -j 4 -- -D warnings` 零警告通过。
+- **Windows 无窗口工作区测试**（`cargo test --locked --workspace --no-default-features -j 4`）：`proxyfilter` 90/90、`distribution` 9/9、`proxyfilter-core` 111/111（含新增 `independent_nic_path` 导出剥离与导入保留测试）、`proxyfilter-engine` 库 218/218（含 `independent_nic` 假命令单测、`PF_ANCHOR` 统一、`0x1898` 旁路与 `local/broadcast/multicast` 跳过、`meta skuid`/`--uid-owner`/`user` 渲染、`nft -> iptables` 运行时回退、退出 PID 裁剪与 `has_relay_only_nic_rules`）、`mixed_tcp` 19/19、`proxy_chain` 4/4、`udp_associate` 9/9 通过；`redirect_netns` 与 `route_exits` 为 Linux 忽略项（各 0 执行）。**既有失败**：`udp_limits` 3 通过 / 1 失败（`udp_unavailable_nic_does_not_fall_back_or_log_private_direct_data` 第 241 行 `blocked_connections` 为 `0` 而非 `1`，复跑仍复现；本分支未改动 `mixed/udp` 或 `telemetry`，未越界修改）。
+- **多语言与硬编码审计**（`cargo test --locked -p proxyfilter --bins i18n -j 4`）：38/38 通过（含 `i18n::directnic::catalog_pairs_are_complete` 与 `all_window_and_command_line_copy_uses_catalogs`；桌面端其余 424 项未在本次运行）。
+- **Linux 隔离 `netns` 实测**（WSL2，`scripts/netns/independent-nic-test.sh`）：发现 WSL2 `6.18.58` 内核未启用 `CONFIG_NFT_SOCKET`（`socket cgroupv2 level 2` 在 `nft -f -` 时报 `No such file or directory`，`meta skuid` 通过 `nft -c -f -`），但启用了 `CONFIG_NETFILTER_XT_MATCH_CGROUP=m`；据此补入 `nft -f -` 失败且存在 `cgroup` 与 `iptables` 时的自动回退。脚本使用双 veth 隔离命名空间验证 `iptables`/`ip6tables -m cgroup --path` + `fwmark 0x2e1c0001` / 表 `41001` / 优先级 `18001`：未标记流量走 `srv1:198.18.1.2` 与 `srv1:fd98:1::2`，进入临时 cgroup 后走 `srv2:198.18.2.2` 与 `srv2:fd98:2::2`（源地址已由 `MASQUERADE` 改写）；撤销后 `pf_direct_nic` 与临时 cgroup/表/规则清理干净，哨兵 TUN 规则 `1899/0x1898/1898` 完好保留，宿主无残留。
+- **未覆盖与限制**：WSL 未安装 `cargo`，未在 Linux 交叉或原生编译 Rust 测试二进制（`independent-nic-test.sh` 运行的是生成规则的等价 shell 命令）；未在 `CONFIG_NFT_SOCKET=y` 内核验证原生 `nft socket cgroupv2` 运行时；未在真实双物理网卡上验证长连接存活、主程序退出保持与严格 `rp_filter=1` / systemd cgroup 委派；未在 macOS 真机验证 `pf` 锚点（且 `pf` 按二进制规则明确报 `Unsupported`）；Windows 无可靠无驱动独立路径（明确报 `Unsupported` 并保留中转路径，测试未加载驱动）；`RoutingRule` 尚未向配置/UI 暴露 UID 字段（仅策略渲染层支持）。
+
+## 配置与档案静态加密验证（2026-12-20）
+
+分支 `feat/profile-encryption`，基于 `daaf471`，Windows 开发机，`$env:CARGO_TARGET_DIR='C:\pf-target-crypt'`。
+
+- **格式与安全边界**：版本化信封（魔法头 `PFENC\0` + 版本/算法/文档域 + 文件头内 Argon2id 参数 + 32 字节主盐 + 每写入随机 32 字节 `file_salt` + 24 字节随机 `nonce` + XChaCha20-Poly1305，整头作 AAD），经 HKDF-SHA256 派生每文件子密钥；内存只存 `Zeroizing` 派生主密钥并在退出/`clear()` 时清零，不保留明文口令。`config.toml`、`config.toml.bak` 与 `profiles/*.toml(.bak)` 全覆盖；`preferences.toml` 与 `ui_prefs.toml` 保持明文以供解锁前加载语言和主题。
+- **静态检查**：`cargo fmt --all`、`git diff --check`（退出码 `0`）以及 `cargo clippy --locked -j 4 -p proxyfilter-core -p proxyfilter --no-deps --all-targets -- -D warnings` 均零警告零错误通过；全工作区 clippy 另有一条既有无关警告 `crates/proxyfilter-engine/src/limits.rs:73`（Windows 下 `flows_for_soft_limit` 未使用，本分支未触及）。
+- **测试**：
+  - `cargo test --locked -j 4 --workspace --no-default-features`：**446** 通过 / 0 失败（`proxyfilter` 94、`distribution` 9、`proxyfilter-core` 117、`proxyfilter-engine` 190、`mixed_tcp` 19、`proxy_chain` 4、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --locked -j 4 -p proxyfilter --bins`：**465** 通过 / 0 失败（含四语种 `encryption` 词表完整性、硬编码文案审计、图标打包检查）。
+  - 新增专项测试：核心层 6 项（往返与随机盐/nonce 及文档域隔离、全段比特翻转与截断检测且原件无损、启用/停用/备份流且拒绝降级或覆盖、损坏加密主件仅从同密钥加密备份只读恢复、更改口令全量重加密含备份、注入故障回滚验证启用/更改/停用原子性）；应用层 3 项（`PROXYFILTER_PASSPHRASE_FILE` 解析与 `PF1046` 拒绝、`PF1048` 四语种一致、`UnifiedCore` 全生命周期启用/退出清零/PF1040/PF1041/重加密/停用）。
+- **未覆盖**：桌面端解锁窗口、设置页加密卡片/弹窗与导出明文确认框的真实窗口视觉截图复核；管理员 SCM 真实服务进程配合 `PROXYFILTER_PASSPHRASE_FILE` 启停；Unix/macOS 终端隐藏回显（`termios`）与跨平台编译；`--elevated-verify` 提权重启路径尚未自动接入 `PROXYFILTER_PASSPHRASE_FILE`（加密配置下会安全退回启动错误页）。
