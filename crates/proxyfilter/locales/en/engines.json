@@ -130,5 +130,12 @@
   "nft_use": "Linux only. Needs root and the nft command. Use it to split traffic by app without a virtual adapter. Handles both TCP and UDP.",
   "ebpf_use": "Linux only. Needs root, cgroup v2 and Linux 5.14 or newer. Works like the nftables mode but leaves the firewall alone and stops working by itself when ProxyFilter exits.",
   "pf_use": "macOS only. Needs root. Use it when you only need per-app proxying for TCP and do not want to install a system extension.",
-  "ne_use": "macOS 11 or newer. The most complete per-app takeover: handles TCP and UDP and needs no root. Needs the signed app bundle; the first time, allow the system extension and the network configuration in System Settings."
+  "ne_use": "macOS 11 or newer. The most complete per-app takeover: handles TCP and UDP and needs no root. Needs the signed app bundle; the first time, allow the system extension and the network configuration in System Settings.",
+  "tun_name_label": "TUN adapter name",
+  "tun_name_placeholder": "e.g. ProxyFilter-TUN",
+  "tun_mtu_label": "TUN MTU",
+  "tun_mtu_placeholder": "1500 (576-65535)",
+  "tun_invalid_name": "Adapter name cannot be empty or contain control characters.",
+  "tun_invalid_mtu": "MTU must be an integer between 576 and 65535.",
+  "tun_invalid_ipv6_mtu": "IPv6 TUN requires an MTU of at least 1280."
 }

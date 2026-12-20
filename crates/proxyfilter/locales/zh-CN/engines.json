@@ -130,5 +130,12 @@
   "nft_use": "仅限 Linux，需要 root 和 nft 命令。想按程序分流又不想建虚拟网卡时用它。TCP 和 UDP 都管。",
   "ebpf_use": "仅限 Linux，需要 root、cgroup v2 和 Linux 5.14 或更新。效果和 nftables 方式相近，但不动防火墙，ProxyFilter 退出后自动失效。",
   "pf_use": "仅限 macOS，需要 root。只需要按程序代理 TCP、又不想装系统扩展时用它。",
-  "ne_use": "需要 macOS 11 或更新。按程序接管最完整的方式，TCP 和 UDP 都管，不需要 root。需要签名好的应用包，第一次启用时在系统设置里允许系统扩展和网络配置。"
+  "ne_use": "需要 macOS 11 或更新。按程序接管最完整的方式，TCP 和 UDP 都管，不需要 root。需要签名好的应用包，第一次启用时在系统设置里允许系统扩展和网络配置。",
+  "tun_name_label": "TUN 网卡名称",
+  "tun_name_placeholder": "例如 ProxyFilter-TUN",
+  "tun_mtu_label": "TUN MTU 大小",
+  "tun_mtu_placeholder": "1500（576-65535）",
+  "tun_invalid_name": "网卡名称不能为空或包含控制字符。",
+  "tun_invalid_mtu": "MTU 必须为 576 至 65535 之间的整数。",
+  "tun_invalid_ipv6_mtu": "开启 IPv6 接管时 MTU 不能小于 1280。"
 }

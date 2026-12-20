@@ -4,9 +4,15 @@ mod controls;
 use self::controls::{choices, dropdown, toggle};
 use crate::i18n::protection as tr;
 use crate::ui::components::{card, hint, horizontal_rule, section_header};
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
-use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex};
+use crate::ui::{tokens, ProxyFilterApp};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    theme::ActiveTheme,
+    v_flex, Disableable, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{
@@ -20,7 +26,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
     let (left, right) = {
         let cfg = app.core.config.read();
         (
-            detection(&cfg.advanced_protection, &cfg.dns_and_leak, cx),
+            detection(app, &cfg.advanced_protection, &cfg.dns_and_leak, cx),
             routing(&cfg.advanced_protection, &cfg.dns_and_leak, cx),
         )
     };
@@ -71,12 +77,29 @@ fn diagnostics(app: &ProxyFilterApp, cx: &App) -> Div {
         )
 }
 
+fn parse_exempt_processes(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for part in raw.split([',', ';', '\n', '\r']) {
+        let name = part.trim();
+        if !name.is_empty() && seen.insert(name.to_ascii_lowercase()) {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+
 fn detection(
+    app: &ProxyFilterApp,
     adv: &AdvancedProtectionConfig,
     dns: &DnsAndLeakConfig,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let limits = &adv.loop_detection;
+    let saved_exempt = dns.exempt_process_names.join(", ");
+    let exempt_text = app.exempt_procs_input.text(cx);
+    let exempt_dirty = exempt_text != saved_exempt;
+    let reset_exempt = saved_exempt.clone();
     let sep = || horizontal_rule(cx);
     card(cx)
         .gap_2()
@@ -167,6 +190,73 @@ fn detection(
                 cx,
             ))
         })
+        .child(sep())
+        .child(toggle(
+            "sw-bypass-lan-multicast",
+            tr::bypass_lan_multicast(),
+            tr::bypass_lan_multicast_detail(),
+            dns.bypass_lan_multicast,
+            |cfg, on| cfg.dns_and_leak.bypass_lan_multicast = on,
+            cx,
+        ))
+        .child(sep())
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_size(tokens::BODY)
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
+                        .child(tr::exempt_procs_title()),
+                )
+                .child(hint(tr::exempt_procs_detail(), cx))
+                .child(
+                    h_flex()
+                        .when(app.compact, |row| row.flex_wrap())
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w(px(180.)).child(control::input(
+                            &app.exempt_procs_input.entity(),
+                            tr::exempt_procs_placeholder(),
+                        )))
+                        .when(exempt_dirty, |row| {
+                            row.child(
+                                Button::new("revert-exempt-procs")
+                                    .ghost()
+                                    .text_label(tr::discard())
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.exempt_procs_input.set_text(
+                                            reset_exempt.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("save-exempt-procs")
+                                .text_label(tr::save())
+                                .disabled(!exempt_dirty)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    let parsed =
+                                        parse_exempt_processes(&app.exempt_procs_input.text(cx));
+                                    let normalized = parsed.join(", ");
+                                    app.exempt_procs_input.set_text(normalized, window, cx);
+                                    app.change_config(
+                                        tr::saved(),
+                                        window,
+                                        cx,
+                                        move |cfg| {
+                                            cfg.dns_and_leak.exempt_process_names = parsed.clone()
+                                        },
+                                        |_, _, _| {},
+                                    );
+                                })),
+                        ),
+                ),
+        )
         .child(hint(tr::dns_scope(), cx))
 }
 
@@ -272,4 +362,16 @@ fn routing(
             |cfg, on| cfg.advanced_protection.handle_direct_connections = on,
             cx,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn exempt_process_list_trims_splits_and_deduplicates() {
+        assert_eq!(
+            super::parse_exempt_processes(" clash , xray.exe; Clash\n\nsing-box "),
+            vec!["clash", "xray.exe", "sing-box"]
+        );
+        assert!(super::parse_exempt_processes(" , ; \n ").is_empty());
+    }
 }

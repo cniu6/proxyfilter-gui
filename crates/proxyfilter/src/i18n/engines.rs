@@ -133,6 +133,13 @@ crate::i18n::catalog! {
     drivers_download_fail(reason);
     elevate_auto_activated(target);
     elevate_err_no_token;
+    tun_name_label;
+    tun_name_placeholder;
+    tun_mtu_label;
+    tun_mtu_placeholder;
+    tun_invalid_name;
+    tun_invalid_mtu;
+    tun_invalid_ipv6_mtu;
     #[cfg(windows)]
     elevate_err_exited;
     #[cfg(windows)]

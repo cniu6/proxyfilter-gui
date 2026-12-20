@@ -130,5 +130,12 @@
   "nft_use": "Linux のみ。root と nft コマンドが必要です。仮想アダプターなしでアプリ別に振り分けたいときに使います。TCP と UDP の両方を扱います。",
   "ebpf_use": "Linux のみ。root、cgroup v2、Linux 5.14 以降が必要です。nftables 方式と似ていますが、ファイアウォールには触れず、ProxyFilter の終了とともに自動で無効になります。",
   "pf_use": "macOS のみ。root が必要です。TCP だけアプリ別にプロキシできればよく、システム拡張を入れたくないときに使います。",
-  "ne_use": "macOS 11 以降。最も完全なアプリ別の引き受け方式で、TCP と UDP を扱い、root は不要です。署名済みのアプリバンドルが必要で、初回はシステム設定でシステム拡張とネットワーク構成を許可します。"
+  "ne_use": "macOS 11 以降。最も完全なアプリ別の引き受け方式で、TCP と UDP を扱い、root は不要です。署名済みのアプリバンドルが必要で、初回はシステム設定でシステム拡張とネットワーク構成を許可します。",
+  "tun_name_label": "TUN アダプター名",
+  "tun_name_placeholder": "例: ProxyFilter-TUN",
+  "tun_mtu_label": "TUN MTU サイズ",
+  "tun_mtu_placeholder": "1500（576-65535）",
+  "tun_invalid_name": "アダプター名は空にできず、制御文字を含められません。",
+  "tun_invalid_mtu": "MTU は 576 から 65535 の整数で指定してください。",
+  "tun_invalid_ipv6_mtu": "IPv6 有効時の TUN MTU は 1280 以上にしてください。"
 }
