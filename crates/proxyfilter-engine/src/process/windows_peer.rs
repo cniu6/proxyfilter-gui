@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::mem::{offset_of, size_of, size_of_val};
 use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use windows::core::{Owned, PWSTR};
-use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
     MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_SYN_SENT,
@@ -14,8 +14,12 @@ use windows::Win32::NetworkManagement::IpHelper::{
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
+
+const MAX_PID_CACHE: usize = 1024;
+static PID_CACHE: Mutex<Option<HashMap<u32, (u64, RunningProcessInfo)>>> = Mutex::new(None);
 
 fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
     if pid == 0 {
@@ -24,6 +28,28 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
     // Only image metadata is needed. The handle is owned even on query failure.
     let handle =
         unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?) };
+    // Verify the exact 64-bit process creation timestamp so PID reuse can never
+    // return stale metadata from a previous short-lived process.
+    let mut created = FILETIME::default();
+    let mut exited = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    let stamp = unsafe {
+        GetProcessTimes(*handle, &mut created, &mut exited, &mut kernel, &mut user)
+            .ok()
+            .map(|()| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+            .unwrap_or(0)
+    };
+    if stamp != 0 {
+        let guard = PID_CACHE.lock();
+        if let Some(map) = guard.as_ref() {
+            if let Some((cached_stamp, info)) = map.get(&pid) {
+                if *cached_stamp == stamp {
+                    return Some(info.clone());
+                }
+            }
+        }
+    }
     let mut len = path.len() as u32;
     unsafe {
         QueryFullProcessImageNameW(
@@ -34,7 +60,16 @@ fn query(pid: u32, path: &mut [u16]) -> Option<RunningProcessInfo> {
         )
         .ok()?;
     }
-    process_info(pid, String::from_utf16(path.get(..len as usize)?).ok()?)
+    let info = process_info(pid, String::from_utf16(path.get(..len as usize)?).ok()?)?;
+    if stamp != 0 {
+        let mut guard = PID_CACHE.lock();
+        let map = guard.get_or_insert_with(|| HashMap::with_capacity(64));
+        if map.len() >= MAX_PID_CACHE {
+            map.clear();
+        }
+        map.insert(pid, (stamp, info.clone()));
+    }
+    Some(info)
 }
 
 pub(super) fn list() -> Option<Vec<RunningProcessInfo>> {
@@ -211,6 +246,55 @@ pub(super) fn lookup(peer: SocketAddr, listener: SocketAddr) -> Option<RunningPr
 /// `SYN_SENT` and `ESTAB` sockets on non-loopback or loopback tuples.
 pub(super) fn lookup_owner(local: SocketAddr, remote: SocketAddr) -> Option<RunningProcessInfo> {
     query_pid(find_pid(local, remote, true)?)
+}
+
+/// Answer a batch of `(local, remote, allow_syn_sent)` TCP lookups using at most
+/// one IPv4 and one IPv6 `GetExtendedTcpTable` kernel snapshot for the whole batch.
+pub(crate) fn lookup_tcp_batch(
+    queries: &[(SocketAddr, SocketAddr, bool)],
+) -> Vec<Option<RunningProcessInfo>> {
+    let mut pids = vec![None; queries.len()];
+    let any_v4 = queries
+        .iter()
+        .any(|(l, r, _)| matches!((l, r), (SocketAddr::V4(_), SocketAddr::V4(_))));
+    let any_v6 = queries
+        .iter()
+        .any(|(l, r, _)| matches!((l, r), (SocketAddr::V6(_), SocketAddr::V6(_))));
+    if any_v4 {
+        let _ = with_table(AF_INET.0.into(), |data| {
+            let rows = unsafe {
+                rows::<MIB_TCPROW_OWNER_PID>(data, offset_of!(MIB_TCPTABLE_OWNER_PID, table))?
+            };
+            for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
+                if let (SocketAddr::V4(c), SocketAddr::V4(s)) = (local, remote) {
+                    *slot = rows
+                        .iter()
+                        .find(|row| matches_v4(row, c, s, allow_syn))
+                        .map(|row| row.dwOwningPid);
+                }
+            }
+            Some(())
+        });
+    }
+    if any_v6 {
+        let _ = with_table(AF_INET6.0.into(), |data| {
+            let rows = unsafe {
+                rows::<MIB_TCP6ROW_OWNER_PID>(data, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))?
+            };
+            for (slot, &(local, remote, allow_syn)) in pids.iter_mut().zip(queries) {
+                if let (SocketAddr::V6(c), SocketAddr::V6(s)) = (local, remote) {
+                    *slot = rows
+                        .iter()
+                        .find(|row| matches_v6(row, c, s, allow_syn))
+                        .map(|row| row.dwOwningPid);
+                }
+            }
+            Some(())
+        });
+    }
+    pids.into_iter()
+        .map(|pid| pid.and_then(query_pid))
+        .collect()
 }
 
 #[cfg(test)]

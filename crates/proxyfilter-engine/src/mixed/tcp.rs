@@ -232,6 +232,10 @@ impl Session {
         command
             .reply(client.get_mut(), Reply::Connected(bound))
             .await?;
+        // Unwrap the 8 KiB handshake BufReader so steady-state relaying copies
+        // directly from the kernel socket into the adaptive pump buffer.
+        let early_tunnel_bytes = client.buffer().to_vec();
+        let client = client.into_inner();
         if !initial_payload.is_empty() {
             let mut pending = initial_payload.as_slice();
             while !pending.is_empty() {
@@ -246,18 +250,32 @@ impl Session {
         let check_dns = target.port == 53
             && (self.protection.loop_detection.infinite_dns_loop_detection
                 || (node.is_some() && self.protection.block_non_a_aaaa_dns_over_proxy));
+        if !check_dns && !early_tunnel_bytes.is_empty() {
+            let mut pending = early_tunnel_bytes.as_slice();
+            while !pending.is_empty() {
+                let n = upstream.write(pending).await?;
+                if n == 0 {
+                    return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+                }
+                flow.add_bytes(n as u64, 0);
+                pending = &pending[n..];
+            }
+        }
         let (client_in, client_out) = split(client);
         let (upstream_in, upstream_out) = split(upstream);
-        let transfer = tokio::try_join!(
-            pump(
-                client_in,
-                upstream_out,
-                &flow,
-                true,
-                check_dns.then_some((&self.loop_guard, &self.protection, node.is_some()))
-            ),
-            pump(upstream_in, client_out, &flow, false, None),
-        );
+        let dns_arg = check_dns.then_some((&*self.loop_guard, &*self.protection, node.is_some()));
+        let transfer = if check_dns && !early_tunnel_bytes.is_empty() {
+            let chained = std::io::Cursor::new(early_tunnel_bytes).chain(client_in);
+            tokio::try_join!(
+                pump(chained, upstream_out, &flow, true, dns_arg),
+                pump(upstream_in, client_out, &flow, false, None),
+            )
+        } else {
+            tokio::try_join!(
+                pump(client_in, upstream_out, &flow, true, dns_arg),
+                pump(upstream_in, client_out, &flow, false, None),
+            )
+        };
         match transfer {
             Ok(_) => {
                 flow.close();
@@ -298,6 +316,9 @@ impl Session {
     }
 }
 
+const MIN_PUMP_BUF: usize = 16 * 1024;
+const MAX_PUMP_BUF: usize = 128 * 1024;
+
 async fn pump(
     mut input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
@@ -305,7 +326,7 @@ async fn pump(
     upload: bool,
     dns: Option<(&LoopGuard, &AdvancedProtectionConfig, bool)>,
 ) -> Result<()> {
-    let mut buf = vec![0; 16 * 1024];
+    let mut buf = vec![0; MIN_PUMP_BUF];
     loop {
         let n = if let Some((guard, protection, proxied)) = dns {
             if input.read(&mut buf[..1]).await? == 0 {
@@ -331,20 +352,46 @@ async fn pump(
         if n == 0 {
             break;
         }
+        let was_full = dns.is_none() && n == buf.len();
         let mut pending = &buf[..n];
+        let mut chunk_written = 0u64;
         while !pending.is_empty() {
-            let sent = output.write(pending).await?;
-            if sent == 0 {
-                return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+            match output.write(pending).await {
+                Ok(0) => {
+                    if chunk_written > 0 {
+                        if upload {
+                            flow.add_bytes(chunk_written, 0);
+                        } else {
+                            flow.add_bytes(0, chunk_written);
+                        }
+                    }
+                    return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+                }
+                Ok(sent) => {
+                    chunk_written += sent as u64;
+                    pending = &pending[sent..];
+                }
+                Err(err) => {
+                    if chunk_written > 0 {
+                        if upload {
+                            flow.add_bytes(chunk_written, 0);
+                        } else {
+                            flow.add_bytes(0, chunk_written);
+                        }
+                    }
+                    return Err(err.into());
+                }
             }
-            // Account partial writes immediately, including early bytes preserved by each codec.
-            let count = sent as u64;
-            if upload {
-                flow.add_bytes(count, 0);
-            } else {
-                flow.add_bytes(0, count);
-            }
-            pending = &pending[sent..];
+        }
+        if upload {
+            flow.add_bytes(chunk_written, 0);
+        } else {
+            flow.add_bytes(0, chunk_written);
+        }
+        // Zero-delay adaptive upsizing: idle/chatty streams stay at 16 KiB,
+        // while saturated streams immediately double up to 128 KiB.
+        if was_full && buf.len() < MAX_PUMP_BUF {
+            buf.resize((buf.len() * 2).min(MAX_PUMP_BUF), 0);
         }
     }
     // Preserve TCP half-close semantics so the other direction can drain.

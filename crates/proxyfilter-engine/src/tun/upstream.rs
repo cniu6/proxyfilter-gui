@@ -111,29 +111,54 @@ pub(super) async fn run_tcp(
     let mut dns = (req.dst.port() == 53).then(crate::loop_guard::DnsFrames::default);
     let mut blocked_dns = false;
     let up = async {
+        let mut batch = Vec::new();
         while let Some(chunk) = to_upstream.recv().await {
-            let chunk = match dns.as_mut() {
-                Some(frames) => {
-                    match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
-                        Ok(ready) => ready,
-                        Err(reason) => {
-                            blocked_dns = true;
-                            req.ctx.telemetry.mem_logs().push(
-                                proxyfilter_core::MemLogLevel::Warn,
-                                proxyfilter_core::MemLogCategory::Bypass,
-                                "dns-guard",
-                                format!("Blocked TCP DNS query -> {}: {reason:?}", req.dst),
-                            );
-                            break;
-                        }
+            if let Some(frames) = dns.as_mut() {
+                let ready = match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
+                    Ok(ready) => ready,
+                    Err(reason) => {
+                        blocked_dns = true;
+                        req.ctx.telemetry.mem_logs().push(
+                            proxyfilter_core::MemLogLevel::Warn,
+                            proxyfilter_core::MemLogCategory::Bypass,
+                            "dns-guard",
+                            format!("Blocked TCP DNS query -> {}: {reason:?}", req.dst),
+                        );
+                        break;
                     }
+                };
+                if writer.write_all(&ready).await.is_err() {
+                    break;
                 }
-                None => chunk,
-            };
-            if writer.write_all(&chunk).await.is_err() {
-                break;
+                flow.add_bytes(ready.len() as u64, 0);
+                continue;
             }
-            flow.add_bytes(chunk.len() as u64, 0);
+            // Fast path: if no second chunk is queued, write `chunk` directly with zero copy;
+            // otherwise coalesce consecutive ready chunks up to 64 KiB into one write syscall.
+            match to_upstream.try_recv() {
+                Err(_) => {
+                    if writer.write_all(&chunk).await.is_err() {
+                        break;
+                    }
+                    flow.add_bytes(chunk.len() as u64, 0);
+                }
+                Ok(second) => {
+                    batch.clear();
+                    batch.reserve(65_536.max(chunk.len() + second.len()));
+                    batch.extend_from_slice(&chunk);
+                    batch.extend_from_slice(&second);
+                    while batch.len() < 65_536 {
+                        let Ok(more) = to_upstream.try_recv() else {
+                            break;
+                        };
+                        batch.extend_from_slice(&more);
+                    }
+                    if writer.write_all(&batch).await.is_err() {
+                        break;
+                    }
+                    flow.add_bytes(batch.len() as u64, 0);
+                }
+            }
         }
         let _ = writer.shutdown().await;
     };
@@ -148,10 +173,14 @@ pub(super) async fn run_tcp(
                     Ok(n) => n,
                 },
             };
+            let was_full = n == buf.len();
             if from_upstream.send(buf[..n].to_vec()).await.is_err() {
                 break;
             }
             flow.add_bytes(0, n as u64);
+            if was_full && buf.len() < 65_536 {
+                buf.resize((buf.len() * 2).min(65_536), 0);
+            }
         }
         drop(from_upstream);
     };
@@ -333,6 +362,7 @@ async fn dial_raw(
         guard.protect(&sock, target).context("TUN 出站防回环失败")?;
     }
     let stream = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(target)).await??;
+    let _ = stream.set_nodelay(true);
     let tuple = OutboundFiveTuple {
         proto: TransportProtocol::Tcp,
         local: stream.local_addr()?,

@@ -73,10 +73,13 @@ async fn client_process(peer: SocketAddr, listener: SocketAddr) -> ClientProcess
     if !cfg!(any(windows, target_os = "linux", target_os = "macos")) {
         return ClientProcess::default();
     }
-    let lookup =
-        tokio::task::spawn_blocking(move || crate::process::lookup_tcp_peer(peer, listener));
-    match timeout(Duration::from_secs(2), lookup).await {
-        Ok(Ok(Some(process))) => ClientProcess {
+    match timeout(
+        Duration::from_secs(2),
+        crate::process::resolver::resolve_peer(peer, listener),
+    )
+    .await
+    {
+        Ok(Some(process)) => ClientProcess {
             pid: process.pid,
             name: process.name,
             path: process.path,
@@ -204,6 +207,7 @@ async fn serve(
             }
             connection = listener.accept() => match connection {
                 Ok((stream, peer)) => {
+                    let _ = stream.set_nodelay(true);
                     // Do not queue tasks waiting on a permit: a burst of half-open
                     // HTTP/SOCKS handshakes must consume bounded memory and sockets.
                     let current=context.load_full();
