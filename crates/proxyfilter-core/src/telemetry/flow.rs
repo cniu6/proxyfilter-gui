@@ -66,6 +66,9 @@ pub struct FlowGuard {
     terminal: ConnectionState,
     failure: Option<FailureReason>,
     port: Option<Arc<super::PortMeter>>,
+    /// A rejection of the same attempt seconds ago (a TCP SYN or datagram the
+    /// client sent again); it is neither listed nor counted a second time.
+    retry: bool,
 }
 
 impl FlowGuard {
@@ -143,8 +146,17 @@ impl FlowGuard {
     }
 
     /// Marks a policy rejection during a flow, preserving any earlier writes.
-    pub fn block(mut self) {
+    /// Returns false when this repeats a rejection just recorded for the same
+    /// source and destination, so callers can skip logging it again.
+    pub fn block(mut self) -> bool {
         self.terminal = ConnectionState::Blocked;
+        let state = self.store.state.lock();
+        self.retry = self
+            .slot
+            .and_then(|slot| state.active.get(&slot))
+            .and_then(|active| active.record.as_ref())
+            .is_some_and(|record| state.repeats_block(record));
+        !self.retry
     }
 }
 
@@ -157,7 +169,7 @@ impl Drop for FlowGuard {
         let mut replied = false;
         if let Some(mut active) = self.slot.and_then(|slot| state.active.remove(&slot)) {
             active.collect(&mut state.usage);
-            if let Some(mut record) = active.snapshot() {
+            if let Some(mut record) = active.snapshot().filter(|_| !self.retry) {
                 replied = record.down_bytes > 0;
                 record.state = self.terminal;
                 if self.terminal == ConnectionState::Error {
@@ -174,7 +186,13 @@ impl Drop for FlowGuard {
                 state.upstream_failures.insert(node.clone());
             }
         }
-        state.counts.finish(self.terminal, self.pending.proto);
+        state
+            .counts
+            .finish(self.terminal, self.pending.proto, self.retry);
+        if self.retry {
+            let (app, flow) = (self.pending.app.as_deref(), self.pending.flow.as_deref());
+            state.usage.uncount(app, flow);
+        }
         if let Some(name) = &self.pending.app {
             state.usage.close(name);
         }
@@ -241,6 +259,7 @@ impl TelemetryStore {
             terminal: ConnectionState::Error,
             failure: None,
             port: None,
+            retry: false,
         }
     }
 }

@@ -751,7 +751,10 @@ impl TunStack {
             ) || missing_proxy
                 || (is_dns_gateway && hijack.is_none())
             {
-                flow.block();
+                if !flow.block() {
+                    // A resent SYN of an attempt already logged.
+                    return false;
+                }
                 ctx.telemetry.mem_logs().push(
                     MemLogLevel::Warn,
                     MemLogCategory::Bypass,

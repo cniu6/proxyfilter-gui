@@ -138,7 +138,10 @@ impl Relay {
                 RuleAction::Block | RuleAction::AdaptiveGroup { .. }
             )
         {
-            guard.block();
+            if !guard.block() {
+                // A resent SYN or datagram of an attempt already logged.
+                return None;
+            }
             let shown_dst = match flow.domain.as_deref() {
                 Some(host) => format!("{host}:{}", flow.dst.port()),
                 None => flow.dst.to_string(),

@@ -176,3 +176,35 @@ fn proxy_flows_failing_before_a_reply_are_reported_once_for_health_checks() {
     assert_eq!(store.take_upstream_failures(), vec!["dead".to_owned()]);
     assert!(store.take_upstream_failures().is_empty());
 }
+
+#[test]
+fn a_resent_syn_is_one_blocked_attempt() {
+    let store = Arc::new(TelemetryStore::new());
+    let block = |at: u64, src: &str| {
+        store
+            .begin_flow(
+                ConnectionRecord {
+                    timestamp_ms: at,
+                    src_addr: src.into(),
+                    ..row()
+                },
+                1,
+                &RuleAction::Block,
+                true,
+            )
+            .block()
+    };
+    assert!(block(1_000, "10.0.0.2:40000"));
+    // The client's TCP stack resends the same SYN after 1 s and 3 s.
+    assert!(!block(2_000, "10.0.0.2:40000"));
+    assert!(!block(4_000, "10.0.0.2:40000"));
+    // A new socket is a new attempt, and so is the same one much later.
+    assert!(block(4_500, "10.0.0.2:40001"));
+    assert!(block(30_000, "10.0.0.2:40000"));
+    let snap = store.snapshot(10);
+    assert_eq!(snap.blocked_connections, 3);
+    assert_eq!(snap.recent_connections.len(), 3);
+    assert_eq!(snap.active_connections, 0);
+    assert_eq!(snap.total_connections, 3);
+    assert_eq!(snap.route_flows[0].total_conns, 3);
+}

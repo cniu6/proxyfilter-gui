@@ -31,6 +31,10 @@ pub const UNKNOWN_PROCESS: &str = "<未知进程>";
 
 const RING_CAPACITY: usize = 2048;
 const CHART_POINTS: usize = 60;
+/// A TCP stack resends a refused SYN for several seconds before giving up.
+const BLOCK_RETRY_MS: u64 = 10_000;
+/// Records looked back through for a repeated rejection.
+const BLOCK_RETRY_SCAN: usize = 64;
 
 /// One measured interval. Rates are KiB/s, with both directions combined per route.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -106,7 +110,7 @@ impl Counts {
         }
     }
 
-    fn finish(&mut self, state: ConnectionState, proto: TransportProtocol) {
+    fn finish(&mut self, state: ConnectionState, proto: TransportProtocol, retry: bool) {
         self.active -= 1;
         match proto {
             TransportProtocol::Tcp => self.active_tcp = self.active_tcp.saturating_sub(1),
@@ -117,6 +121,7 @@ impl Counts {
         }
         match state {
             ConnectionState::Closed => self.closed += 1,
+            ConnectionState::Blocked if retry => {}
             ConnectionState::Blocked => self.blocked += 1,
             ConnectionState::Error => self.failed += 1,
             ConnectionState::Active => unreachable!("terminal state required"),
@@ -145,6 +150,25 @@ impl State {
         for flow in self.active.values_mut() {
             flow.collect(&mut self.usage);
         }
+    }
+
+    /// Whether a blocked record repeats one listed moments ago: the same
+    /// source address and port, destination and rule. Clients resend a refused
+    /// TCP SYN or a datagram a few times; that is one attempt, not several.
+    fn repeats_block(&self, record: &ConnectionRecord) -> bool {
+        if record.src_addr.is_empty() {
+            return false;
+        }
+        self.recent.iter().rev().take(BLOCK_RETRY_SCAN).any(|seen| {
+            seen.state == ConnectionState::Blocked
+                && record.timestamp_ms.saturating_sub(seen.timestamp_ms) <= BLOCK_RETRY_MS
+                && seen.protocol == record.protocol
+                && seen.src_addr == record.src_addr
+                && seen.dst_port == record.dst_port
+                && seen.dst_ip == record.dst_ip
+                && seen.dst_host == record.dst_host
+                && seen.rule_name == record.rule_name
+        })
     }
 
     fn remember(&mut self, record: ConnectionRecord) {
