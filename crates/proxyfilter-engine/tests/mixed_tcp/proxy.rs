@@ -76,7 +76,7 @@ async fn socks_tunnel_handles_pipelining_and_pins_rule_and_proxy_at_accept() {
 }
 
 #[tokio::test]
-async fn missing_unimplemented_authenticated_and_unbound_routes_cannot_silently_connect() {
+async fn missing_invalid_auth_and_unbound_routes_cannot_silently_connect() {
     timeout(LIMIT, async {
         let target = local().await;
         let proxy = local().await;
@@ -87,16 +87,21 @@ async fn missing_unimplemented_authenticated_and_unbound_routes_cannot_silently_
             (RuleAction::DirectNic("missing-nic".into()), vec![]),
             (RuleAction::Block, vec![]),
         ];
-        for protocol in [
-            ProxyProtocol::Socks4a,
-            ProxyProtocol::Https,
-            ProxyProtocol::Shadowsocks,
-        ] {
-            cases.push((proxy_action.clone(), vec![node(&proxy, protocol)]));
-        }
+        // Structurally invalid protocol/credential/TLS/cipher combinations must
+        // fail closed before dialing anything.
         for config in [
             ProxyNode {
-                username: Some("unused".into()),
+                protocol: ProxyProtocol::Shadowsocks,
+                ..proxy_node.clone()
+            },
+            ProxyNode {
+                protocol: ProxyProtocol::Socks4a,
+                username: Some("u".into()),
+                password: Some("p".into()),
+                ..proxy_node.clone()
+            },
+            ProxyNode {
+                tls_skip_verify: true,
                 ..proxy_node.clone()
             },
             ProxyNode {

@@ -20,7 +20,7 @@ fn node(protocol: ProxyProtocol) -> ProxyNode {
 }
 
 #[test]
-fn every_protocol_is_a_tcp_tunnel_and_only_socks5_relays_udp() {
+fn every_protocol_is_a_tcp_tunnel_and_socks5_and_ss_relay_udp() {
     for p in [
         ProxyProtocol::Socks5,
         ProxyProtocol::Socks4a,
@@ -29,7 +29,10 @@ fn every_protocol_is_a_tcp_tunnel_and_only_socks5_relays_udp() {
         ProxyProtocol::Shadowsocks,
     ] {
         assert!(p.supports_mixed_tcp(), "{p}");
-        assert_eq!(p.supports_mixed_udp(), p == ProxyProtocol::Socks5);
+        assert_eq!(
+            p.supports_mixed_udp(),
+            matches!(p, ProxyProtocol::Socks5 | ProxyProtocol::Shadowsocks)
+        );
         assert!(!p.to_string().is_empty());
     }
     assert!(ProxyProtocol::Https.uses_tls());

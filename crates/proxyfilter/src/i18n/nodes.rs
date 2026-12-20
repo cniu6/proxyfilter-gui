@@ -9,7 +9,6 @@ crate::i18n::catalog! {
     socks_udp;
     socks_tcp;
     http_tcp;
-    unsupported;
     not_probed;
     probe;
     editor;

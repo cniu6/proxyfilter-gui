@@ -4,7 +4,9 @@
 //! block ignores the nic, and no nic leaves every field `None`.
 use super::validation::{Cause, Issue, Slot};
 use crate::i18n::rule_editor as tr;
-use proxyfilter_core::{ProxyNode, ProxyProtocol, RoutingRule, RuleAction};
+#[cfg(test)]
+use proxyfilter_core::ProxyProtocol;
+use proxyfilter_core::{ProxyNode, RoutingRule, RuleAction};
 
 /// The four action kinds the segmented control offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,21 +198,19 @@ pub(super) fn draft_nic(rule: &RoutingRule) -> NicSel {
     NicSel::Any
 }
 
-/// UDP candidates must be unauthenticated SOCKS5 with UDP enabled; the engine
-/// cannot carry datagrams over any other upstream.
+/// UDP candidates must have UDP enabled on a supported UDP relay protocol
+/// with valid credentials and cipher settings.
 pub fn udp_node_ok(node: &ProxyNode) -> bool {
-    node.protocol == ProxyProtocol::Socks5
-        && node.supports_udp
-        && node.username.is_none()
-        && node.password.is_none()
+    node.supports_udp && node.protocol.supports_mixed_udp() && node.auth_issue().is_none()
 }
 
 #[cfg(test)]
 mod udp_tests {
     use super::*;
+    use proxyfilter_core::ShadowsocksCipher;
 
     #[test]
-    fn udp_node_ok_rejects_authenticated_socks5() {
+    fn udp_node_ok_accepts_valid_socks5_and_shadowsocks_only() {
         let mut node = ProxyNode {
             id: "s1".into(),
             name: "s1".into(),
@@ -228,9 +228,16 @@ mod udp_tests {
         };
         assert!(udp_node_ok(&node));
         node.username = Some("user".into());
-        assert!(!udp_node_ok(&node));
-        node.username = None;
+        assert!(udp_node_ok(&node));
         node.password = Some("pass".into());
+        assert!(udp_node_ok(&node));
+        node.username = None;
+        assert!(!udp_node_ok(&node));
+        node.protocol = ProxyProtocol::Shadowsocks;
+        assert!(!udp_node_ok(&node));
+        node.cipher = Some(ShadowsocksCipher::Aes256Gcm);
+        assert!(udp_node_ok(&node));
+        node.supports_udp = false;
         assert!(!udp_node_ok(&node));
     }
 }

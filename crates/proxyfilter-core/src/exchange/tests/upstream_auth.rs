@@ -93,11 +93,7 @@ fn yaml_indicators_are_rejected_unless_quoted_inside_a_scalar() {
     for bad in ["&x plain", "*x", "!!str x", "it's &x", "'ok' &x"] {
         assert!(import_config_from_str(&proxy(bad), YAML).is_err(), "{bad}");
     }
-    assert!(import_config_from_str(
-        "proxies: &p []\nrules: ['MATCH,DIRECT']",
-        YAML
-    )
-    .is_err());
+    assert!(import_config_from_str("proxies: &p []\nrules: ['MATCH,DIRECT']", YAML).is_err());
 }
 
 #[test]

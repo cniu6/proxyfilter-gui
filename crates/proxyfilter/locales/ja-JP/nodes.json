@@ -1,7 +1,7 @@
 {
   "add_node": "ノードを追加",
   "upstreams": "アップストリームプロキシ",
-  "upstream_hint": "認証なしの SOCKS5 および HTTP CONNECT に対応しています。TCP プローブはポートの疎通のみを確認します。",
+  "upstream_hint": "SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）、Shadowsocks AEAD に対応しています。TCP プローブはポートの疎通のみを確認します。",
   "no_nodes": "ノードがまだありません。アップストリームを追加し、アプリや接続先のルールで選択してください。",
   "socks_udp": "SOCKS5 · TCP および UDP",
   "socks_tcp": "SOCKS5 · TCP のみ",
@@ -21,7 +21,7 @@
   "saved": "ノードを保存しました。使用するにはルーティングルールでこのノードを選択してください。",
   "name_error": "制御文字を含まないノード名を入力してください。",
   "host_error": "スキーム、資格情報、ポートを含まないドメインまたは IP アドレスを入力してください。",
-  "protocol_error": "SOCKS5 または HTTP CONNECT を選択してください。",
+  "protocol_error": "SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS、または Shadowsocks を選択してください。",
   "missing_node": "このノードはすでに存在しません。変更を破棄して別のノードを選択してください。",
   "confirm_delete": "削除を確定",
   "node_deleted": "ノードを削除しました。",

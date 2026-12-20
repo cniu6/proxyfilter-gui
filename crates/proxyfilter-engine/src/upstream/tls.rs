@@ -13,9 +13,7 @@ use tokio_rustls::rustls::crypto::{
     verify_tls12_signature, verify_tls13_signature, CryptoProvider,
 };
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use tokio_rustls::rustls::{
-    ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
-};
+use tokio_rustls::rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use tokio_rustls::TlsConnector;
 
 fn provider() -> Arc<CryptoProvider> {
@@ -28,8 +26,8 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(provider)
 }
 
-fn builder() -> tokio_rustls::rustls::ConfigBuilder<ClientConfig, tokio_rustls::rustls::WantsVerifier>
-{
+fn builder(
+) -> tokio_rustls::rustls::ConfigBuilder<ClientConfig, tokio_rustls::rustls::WantsVerifier> {
     ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .expect("ring supports the configured rustls protocol versions")
@@ -60,12 +58,20 @@ fn roots() -> RootCertStore {
 fn verified_config() -> Arc<ClientConfig> {
     // Tests add roots at run time, so they build a fresh store every time.
     #[cfg(test)]
-    return Arc::new(builder().with_root_certificates(roots()).with_no_client_auth());
+    return Arc::new(
+        builder()
+            .with_root_certificates(roots())
+            .with_no_client_auth(),
+    );
     #[cfg(not(test))]
     {
         static CONFIG: std::sync::OnceLock<Arc<ClientConfig>> = std::sync::OnceLock::new();
         Arc::clone(CONFIG.get_or_init(|| {
-            Arc::new(builder().with_root_certificates(roots()).with_no_client_auth())
+            Arc::new(
+                builder()
+                    .with_root_certificates(roots())
+                    .with_no_client_auth(),
+            )
         }))
     }
 }

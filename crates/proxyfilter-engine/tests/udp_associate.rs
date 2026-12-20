@@ -376,9 +376,9 @@ async fn udp_unsupported_or_failed_proxy_never_sends_direct() {
         unsupported.protocol = ProxyProtocol::Http;
         let mut disabled = node(&upstream);
         disabled.supports_udp = false;
-        let mut auth = node(&upstream);
-        auth.username = Some("not-sent".into());
-        for proxy in [unsupported, disabled, auth] {
+        let mut invalid_auth = node(&upstream);
+        invalid_auth.password = Some("orphan-secret".into());
+        for proxy in [unsupported, disabled, invalid_auth] {
             route_proxy(&server, proxy);
             client.send_to(&request, relay).await.unwrap();
             assert!(timeout(SILENCE, upstream.accept()).await.is_err());

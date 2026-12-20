@@ -428,12 +428,28 @@ fn adaptive_group_skips_incompatible_nodes_for_tcp_and_udp() {
     // Once it is complete it is the fastest usable candidate.
     ss.cipher = Some(ShadowsocksCipher::Aes256Gcm);
     ss.password = Some("key".into());
-    let engine = RuleEngine::new(vec![r], vec![ss, s4, http], RuleAction::Block);
+    let engine = RuleEngine::new(
+        vec![r.clone()],
+        vec![ss.clone(), s4.clone(), http.clone()],
+        RuleAction::Block,
+    );
     assert_eq!(
         engine.preview(&query()).action,
         RuleAction::Proxy("ss".into())
     );
-    // No compatible measured UDP node in the group means no direct fallback is authorized.
+    // A valid Shadowsocks node with `supports_udp = true` carries UDP too.
+    assert_eq!(
+        engine
+            .preview(&FlowQuery {
+                protocol: TransportProtocol::Udp,
+                ..query()
+            })
+            .action,
+        RuleAction::Proxy("ss".into())
+    );
+    // With UDP disabled on it, no compatible measured UDP node remains and no direct fallback is authorized.
+    ss.supports_udp = false;
+    let engine = RuleEngine::new(vec![r], vec![ss, s4, http], RuleAction::Block);
     assert_eq!(
         engine
             .preview(&FlowQuery {

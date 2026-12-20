@@ -41,9 +41,9 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 | `udp_policy` | 允许的范围 |
 | --- | --- |
-| `FollowRules`（默认） | 跟随命中规则放行直连或支持 UDP 的无认证 SOCKS5 代理，不强制全局拦截 |
+| `FollowRules`（默认） | 跟随命中规则放行直连或支持 UDP 且参数有效的 SOCKS5 / Shadowsocks 代理，不强制全局拦截 |
 | `BypassUdp` | 只允许已经选中 `Direct` 或 `DirectNic` 的 UDP |
-| `ProxyUdpViaSocks5` | 只允许选中支持 UDP 的无认证 SOCKS5 节点 |
+| `ProxyUdpViaSocks5` | 只允许选中支持 UDP 且参数有效的 SOCKS5 / Shadowsocks 节点 |
 | `BlockQuic443OnRuleMatch` | 拒绝 UDP 443，其他端口遵循规则 |
 | `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
 
@@ -55,4 +55,4 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 - `handle_direct_connections` 控制直连记录和应用归因。关闭后仍计入匿名总量。既有记录不会因此消失。
 - [平台接口](../crates/proxyfilter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
-- 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密或携带节点凭据的配置；FakeIP 虚拟池尚未启用。
+- 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密；上游代理凭据已支持并仅存于本地配置（与用户显式导出的配置文件），`Debug` 输出和错误日志会脱敏，静态落盘加密（操作系统凭据库/配置加密）尚未实现；FakeIP 虚拟池尚未启用。

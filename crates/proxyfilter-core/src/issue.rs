@@ -72,7 +72,9 @@ pub enum Issue {
     FlowLimit,
     #[error("代理凭据无效：用户名和密码需非空、不超过 255 字节、不含控制字符，且协议须支持")]
     Credentials,
-    #[error("Shadowsocks 节点需要受支持的 AEAD 加密方式和密码且不填用户名，其他协议不能设置加密方式")]
+    #[error(
+        "Shadowsocks 节点需要受支持的 AEAD 加密方式和密码且不填用户名，其他协议不能设置加密方式"
+    )]
     ProxyCipher,
     #[error("仅 HTTPS 节点可设置 TLS 证书校验选项")]
     ProxyTls,

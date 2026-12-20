@@ -45,7 +45,10 @@ pub fn check_route(route: &UpstreamRoute) -> Result<()> {
 /// hop until it is a tunnel to the exit node's own address. The caller then
 /// runs the exit's handshake with [`tunnel`]. A route with no front hops
 /// returns the stream unchanged.
-pub async fn reach_exit(mut stream: UpstreamStream, route: &UpstreamRoute) -> Result<UpstreamStream> {
+pub async fn reach_exit(
+    mut stream: UpstreamStream,
+    route: &UpstreamRoute,
+) -> Result<UpstreamStream> {
     let mut current = route.entry();
     for next in route.onward() {
         stream = tunnel(stream, current, bare_host(&next.host), next.port).await?;

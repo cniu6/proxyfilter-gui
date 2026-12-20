@@ -210,9 +210,9 @@ fn chains_show_their_path_and_have_their_own_filter() {
         .iter()
         .all(|r| r.kind == Kind::Group));
 
-    // A hop that carries credentials leaves the chain down before any probe.
+    // A hop with invalid authentication/cipher/TLS settings leaves the chain down before any probe.
     let mut locked = nodes.clone();
-    locked[0].username = Some("user".into());
+    locked[0].password = Some("pass-without-user".into());
     let down = build_all(
         &locked,
         &groups,

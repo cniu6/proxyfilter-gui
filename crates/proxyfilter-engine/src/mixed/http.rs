@@ -48,10 +48,6 @@ async fn read_head_lines(stream: &mut BufReader<TcpStream>) -> Result<(String, V
     }
 }
 
-async fn read_head(stream: &mut BufReader<TcpStream>) -> Result<String> {
-    Ok(read_head_lines(stream).await?.0)
-}
-
 fn authority(value: &str) -> Result<Endpoint> {
     let (host, port) = value
         .rsplit_once(':')

@@ -9,6 +9,7 @@ use proxyfilter_core::{
 };
 use proxyfilter_engine::chain;
 use proxyfilter_engine::mixed::serve_listener;
+use proxyfilter_engine::upstream::UpstreamStream;
 use proxyfilter_engine::{EngineContext, LoopGuard};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -155,7 +156,7 @@ fn route(nodes: Vec<ProxyNode>) -> UpstreamRoute {
     UpstreamRoute { via: nodes, exit }
 }
 
-async fn ping(stream: &mut TcpStream) {
+async fn ping<S: AsyncReadExt + AsyncWriteExt + Unpin>(stream: &mut S) {
     stream.write_all(b"ping").await.unwrap();
     let mut got = [0u8; 4];
     timeout(LIMIT, stream.read_exact(&mut got))
@@ -182,10 +183,10 @@ async fn three_hop_chain_asks_each_proxy_for_the_next_hop_only() {
         node("c", &c, ProxyProtocol::Http),
     ]);
     chain::check_route(&path).unwrap();
-    let mut stream = TcpStream::connect(a.addr).await.unwrap();
-    chain::reach_exit(&mut stream, &path).await.unwrap();
+    let stream = UpstreamStream::new(TcpStream::connect(a.addr).await.unwrap()).unwrap();
+    let stream = chain::reach_exit(stream, &path).await.unwrap();
     let exit = &path.exit;
-    chain::tunnel(&mut stream, exit, &dst.ip().to_string(), dst.port())
+    let mut stream = chain::tunnel(stream, exit, &dst.ip().to_string(), dst.port())
         .await
         .unwrap();
     ping(&mut stream).await;
@@ -206,8 +207,8 @@ async fn refused_or_oversized_hop_fails_the_whole_chain() {
             node("a", &a, ProxyProtocol::Http),
             node("c", &c, ProxyProtocol::Http),
         ]);
-        let mut stream = TcpStream::connect(a.addr).await.unwrap();
-        let result = timeout(LIMIT, chain::reach_exit(&mut stream, &path))
+        let stream = UpstreamStream::new(TcpStream::connect(a.addr).await.unwrap()).unwrap();
+        let result = timeout(LIMIT, chain::reach_exit(stream, &path))
             .await
             .unwrap();
         assert!(result.is_err());
@@ -216,15 +217,18 @@ async fn refused_or_oversized_hop_fails_the_whole_chain() {
 }
 
 #[tokio::test]
-async fn credentials_or_unsupported_protocol_are_rejected_before_dialing() {
+async fn invalid_credentials_or_missing_cipher_are_rejected_before_dialing() {
     let a = fixture(Mode::Http).await;
-    let mut with_creds = node("a", &a, ProxyProtocol::Http);
-    with_creds.password = Some("x".into());
+    let mut bad_creds = node("a", &a, ProxyProtocol::Http);
+    bad_creds.password = Some("x".into());
     let ok = node("b", &a, ProxyProtocol::Socks5);
-    assert!(chain::check_route(&route(vec![with_creds, ok.clone()])).is_err());
-    let mut other = ok.clone();
-    other.protocol = ProxyProtocol::Shadowsocks;
-    assert!(chain::check_route(&route(vec![ok, other])).is_err());
+    assert!(chain::check_route(&route(vec![bad_creds, ok.clone()])).is_err());
+    let mut bad_ss = ok.clone();
+    bad_ss.protocol = ProxyProtocol::Shadowsocks;
+    assert!(chain::check_route(&route(vec![ok.clone(), bad_ss])).is_err());
+    let mut bad_tls = ok.clone();
+    bad_tls.tls_skip_verify = true;
+    assert!(chain::check_route(&route(vec![ok, bad_tls])).is_err());
 }
 
 #[tokio::test]

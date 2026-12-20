@@ -1,8 +1,8 @@
 //! A routing subset with no DNS, TUN, listener policy, remote providers or groups.
 mod selectors;
 use super::{node, rule, AppConfig, ProxyProtocol, RoutingRule, RuleAction};
-use crate::model::ShadowsocksCipher;
 use crate::issue::{Issue, Position};
+use crate::model::ShadowsocksCipher;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

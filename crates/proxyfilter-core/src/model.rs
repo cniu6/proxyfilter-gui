@@ -105,7 +105,7 @@ impl ProxyProtocol {
 
     /// Upstream UDP protocols supported by the engines' UDP relays.
     pub fn supports_mixed_udp(&self) -> bool {
-        matches!(self, Self::Socks5)
+        matches!(self, Self::Socks5 | Self::Shadowsocks)
     }
 
     /// Whether the protocol can carry a username (SOCKS4a user id, SOCKS5
@@ -151,11 +151,7 @@ pub enum ShadowsocksCipher {
 
 impl ShadowsocksCipher {
     /// Every supported cipher, in UI order.
-    pub const ALL: [Self; 3] = [
-        Self::Aes128Gcm,
-        Self::Aes256Gcm,
-        Self::Chacha20IetfPoly1305,
-    ];
+    pub const ALL: [Self; 3] = [Self::Aes128Gcm, Self::Aes256Gcm, Self::Chacha20IetfPoly1305];
 
     /// Canonical wire/config name (also the Clash `cipher` value).
     pub fn name(&self) -> &'static str {
@@ -217,9 +213,7 @@ pub struct ProxyNode {
 pub const MAX_CREDENTIAL_BYTES: usize = 255;
 
 fn valid_secret(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_CREDENTIAL_BYTES
-        && !value.chars().any(char::is_control)
+    !value.is_empty() && value.len() <= MAX_CREDENTIAL_BYTES && !value.chars().any(char::is_control)
 }
 
 impl ProxyNode {
@@ -570,4 +564,3 @@ pub struct RouteFlowSummary {
 
 #[cfg(test)]
 mod tests;
-

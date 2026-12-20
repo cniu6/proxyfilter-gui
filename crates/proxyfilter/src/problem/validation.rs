@@ -27,6 +27,8 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::DatagramTimeout => Problem::new(tr::datagram_timeout, "PF3016"),
         Issue::FlowLimit => Problem::new(tr::flow_limit, "PF3090"),
         Issue::Credentials => Problem::new(tr::credentials, "PF3019"),
+        Issue::ProxyCipher => Problem::new(tr::proxy_cipher, "PF3024"),
+        Issue::ProxyTls => Problem::new(tr::proxy_tls, "PF3025"),
         Issue::ProxyEndpoint => Problem::new(tr::proxy_endpoint, "PF3020"),
         Issue::ProxyUdp => Problem::new(tr::proxy_udp, "PF3021"),
         Issue::ProxyInterface => Problem::new(tr::proxy_interface, "PF3022"),

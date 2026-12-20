@@ -151,11 +151,7 @@ impl Opener {
     fn open<'a>(&mut self, data: &'a mut [u8]) -> io::Result<&'a mut [u8]> {
         let plain = self
             .key
-            .open_in_place(
-                Nonce::assume_unique_for_key(self.nonce),
-                Aad::empty(),
-                data,
-            )
+            .open_in_place(Nonce::assume_unique_for_key(self.nonce), Aad::empty(), data)
             .map_err(|_| auth_failed())?;
         bump(&mut self.nonce);
         Ok(plain)
@@ -201,6 +197,9 @@ pub fn decode_address(data: &[u8]) -> Option<((String, u16), usize)> {
         }
         3 => {
             let len = usize::from(*data.get(1)?);
+            if len == 0 {
+                return None;
+            }
             let name = std::str::from_utf8(data.get(2..2 + len)?).ok()?;
             (name.to_owned(), 2 + len)
         }
@@ -315,8 +314,8 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                 let got = read.filled();
                 if got.is_empty() {
                     // Closing between chunks is a normal end of stream.
-                    let boundary = this.raw.is_empty()
-                        && matches!(this.stage, Stage::Salt | Stage::Length);
+                    let boundary =
+                        this.raw.is_empty() && matches!(this.stage, Stage::Salt | Stage::Length);
                     return Poll::Ready(if boundary {
                         Ok(())
                     } else {
@@ -442,4 +441,42 @@ pub fn open_packet(
         .ok()?;
     let (address, used) = decode_address(plain)?;
     Some((address, plain[used..].to_vec()))
+}
+
+/// Reusable Shadowsocks AEAD UDP context derived from a node's cipher and key.
+pub struct UdpSession {
+    cipher: ShadowsocksCipher,
+    master: Vec<u8>,
+}
+
+impl std::fmt::Debug for UdpSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UdpSession")
+            .field("cipher", &self.cipher)
+            .finish_non_exhaustive()
+    }
+}
+
+impl UdpSession {
+    /// Build a UDP session for a Shadowsocks node with a valid cipher and key.
+    pub fn from_node(node: &proxyfilter_core::ProxyNode) -> Result<Self> {
+        let (Some(cipher), Some(password)) = (node.cipher, node.password.as_deref()) else {
+            anyhow::bail!("Shadowsocks node needs a cipher and password");
+        };
+        Ok(Self {
+            cipher,
+            master: master_key(password, cipher.key_len()),
+        })
+    }
+
+    /// Seal one UDP payload addressed to `host:port`.
+    pub fn seal(&self, host: &str, port: u16, payload: &[u8]) -> Result<Vec<u8>> {
+        let addr = encode_address(host, port)?;
+        Ok(seal_packet(self.cipher, &self.master, &addr, payload))
+    }
+
+    /// Decrypt and parse one UDP datagram from the server.
+    pub fn open(&self, packet: &[u8]) -> Option<((String, u16), Vec<u8>)> {
+        open_packet(self.cipher, &self.master, packet)
+    }
 }

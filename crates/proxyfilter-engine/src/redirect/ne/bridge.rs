@@ -170,8 +170,9 @@ fn classify_udp_domain(
             };
             let n = &route.exit;
             if route.is_chain()
-                || n.protocol != ProxyProtocol::Socks5
                 || !n.supports_udp
+                || !n.protocol.supports_mixed_udp()
+                || n.auth_issue().is_some()
             {
                 return UdpDomainKind::Block;
             }

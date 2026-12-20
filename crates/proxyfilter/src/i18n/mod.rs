@@ -211,6 +211,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "upstream_auth",
+                include_str!(concat!("../../locales/", $dir, "/upstream_auth.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "overview",
                 include_str!(concat!("../../locales/", $dir, "/overview.json")),
             ),
@@ -461,6 +466,8 @@ pub(crate) mod settings;
 pub(crate) mod shell;
 #[cfg(feature = "desktop")]
 pub(crate) mod update;
+#[cfg(feature = "desktop")]
+pub(crate) mod upstream_auth;
 #[cfg(feature = "desktop")]
 pub(crate) mod wifi;
 

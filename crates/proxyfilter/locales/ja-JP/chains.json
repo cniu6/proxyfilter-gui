@@ -19,7 +19,7 @@
   "delete_title": "プロキシチェーンを削除",
   "discard_title": "このチェーンの変更を破棄しますか？",
   "length_error": "チェーンには 2〜8 個のホップが必要です。",
-  "hop_warning": "{name} は認証付きか、チェーンで通せないプロトコルのため、このチェーンは接続できません。",
+  "hop_warning": "{name} は認証、暗号方式、または TLS 設定が無効なため、このチェーンは接続できません。",
   "group_warning": "{name} はチェーンを含むグループのため、ホップにできません。",
   "rows_empty": "プロキシチェーンはまだありません。追加すると複数のプロキシを順に経由できます。",
   "table_summary": "グループ {groups} · チェーン {chains} · ノード {nodes}（オンライン {online}）· 今回の通信 {total}"

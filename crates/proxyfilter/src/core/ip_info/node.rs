@@ -134,7 +134,7 @@ pub(super) async fn exit_through_node(
     providers: &ProviderState,
     guard: &LoopGuard,
 ) -> Result<NodeIps, Problem> {
-    if !node.protocol.supports_mixed_tcp() || node.username.is_some() || node.password.is_some() {
+    if !node.protocol.supports_mixed_tcp() || node.auth_issue().is_some() {
         return Err(Problem::new(tr::err_node_unsupported_plain, "PF7005"));
     }
     let (v4, v6) = tokio::join!(

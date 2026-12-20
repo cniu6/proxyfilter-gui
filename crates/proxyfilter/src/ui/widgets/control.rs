@@ -166,6 +166,7 @@ pub(crate) struct ManagedInput {
     state: Entity<InputState>,
     label: SharedString,
     search: bool,
+    secret: bool,
 }
 
 fn show_ring(focused: bool, hovered: bool, keyboard: bool) -> bool {
@@ -221,6 +222,9 @@ impl RenderOnce for ManagedInput {
                     .pt(INPUT_PREFIX_NUDGE)
                     .child(Icon::new(IconName::Search)),
             );
+        }
+        if self.secret {
+            field = field.mask_toggle();
         }
         let click_state = self.state.clone();
         let blur_scope = scope.clone();
@@ -278,6 +282,20 @@ pub(crate) fn input(state: &Entity<InputState>, label: impl Into<SharedString>) 
         state: state.clone(),
         label: label.into(),
         search: false,
+        secret: false,
+    }
+}
+
+/// Masked single-line password/key input with a visibility toggle.
+pub(crate) fn secret_input(
+    state: &Entity<InputState>,
+    label: impl Into<SharedString>,
+) -> ManagedInput {
+    ManagedInput {
+        state: state.clone(),
+        label: label.into(),
+        search: false,
+        secret: true,
     }
 }
 
@@ -291,6 +309,7 @@ pub(crate) fn search_input(
         state: state.clone(),
         label: label.into(),
         search: true,
+        secret: false,
     }
 }
 

@@ -2,12 +2,18 @@
 //! SOCKS5 datagram, including when the target is a remote DNS name.
 use super::{Policy, Session, Target};
 use crate::mixed::{Blocked, Endpoint};
-use crate::upstream::{socks5, Credentials};
 use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
-use anyhow::{ensure, Context, Result};
-use proxyfilter_core::{NicMissingPolicy, ProxyNode, RuleAction};
+use crate::upstream::{shadowsocks, socks5, Credentials};
+use anyhow::{bail, ensure, Context, Result};
+use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
+
+pub(super) enum Relay {
+    Direct,
+    Socks5(TcpStream),
+    Shadowsocks(shadowsocks::UdpSession),
+}
 
 pub(super) async fn open(
     session: &Session,
@@ -17,7 +23,7 @@ pub(super) async fn open(
     node: Option<&ProxyNode>,
     via_nic: Option<&str>,
     nic_missing_policy: NicMissingPolicy,
-) -> Result<(UdpSocket, Option<TcpStream>)> {
+) -> Result<(UdpSocket, Relay)> {
     if let Some(node) = node {
         let host = node
             .host
@@ -30,7 +36,17 @@ pub(super) async fn open(
         })
         .await?;
         check_proxy_target(session, target, upstream)?;
-        return via_socks(session, target, node, upstream, via_nic, nic_missing_policy).await;
+        return match node.protocol {
+            ProxyProtocol::Socks5 => {
+                let (socket, control) =
+                    via_socks(session, target, node, upstream, via_nic, nic_missing_policy).await?;
+                Ok((socket, Relay::Socks5(control)))
+            }
+            ProxyProtocol::Shadowsocks => {
+                via_shadowsocks(session, node, upstream, via_nic, nic_missing_policy).await
+            }
+            _ => bail!("UDP requires a usable selected route"),
+        };
     }
     let direct = resolve(session, policy, &target.host, target.port, |ip| {
         policy.permits_resolved(session, target, ip, action)
@@ -57,7 +73,7 @@ pub(super) async fn open(
         .protect(&socket, direct)?;
     socket.connect(direct).await?;
     ensure!(socket.local_addr()? != direct, "UDP socket loop");
-    Ok((socket, None))
+    Ok((socket, Relay::Direct))
 }
 
 async fn resolve(
@@ -91,6 +107,33 @@ fn check_proxy_target(session: &Session, target: &Target, upstream: SocketAddr) 
     ))
 }
 
+async fn via_shadowsocks(
+    session: &Session,
+    node: &ProxyNode,
+    upstream: SocketAddr,
+    via_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
+) -> Result<(UdpSocket, Relay)> {
+    let ss = shadowsocks::UdpSession::from_node(node)?;
+    let nic = via_nic.or(node.bind_nic_id.as_deref());
+    let (socket, bound) = match nic {
+        Some(id) => bind_udp_interface_or_fallback(upstream, id, nic_missing_policy).await?,
+        None => {
+            let local = match upstream {
+                SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            };
+            (UdpSocket::bind((local, 0)).await?, false)
+        }
+    };
+    let guard = &session.published.ctx.loop_guard;
+    guard.socket_guard(bound).protect(&socket, upstream)?;
+    socket.connect(upstream).await?;
+    ensure!(socket.local_addr()? != upstream, "UDP socket loop");
+    guard.record_server(node, upstream.ip());
+    Ok((socket, Relay::Shadowsocks(ss)))
+}
+
 async fn via_socks(
     session: &Session,
     target: &Target,
@@ -98,7 +141,7 @@ async fn via_socks(
     upstream: SocketAddr,
     via_nic: Option<&str>,
     nic_missing_policy: NicMissingPolicy,
-) -> Result<(UdpSocket, Option<TcpStream>)> {
+) -> Result<(UdpSocket, TcpStream)> {
     // A rule-level egress override wins over the node's own binding.
     let nic = via_nic.or(node.bind_nic_id.as_deref());
     let tcp = if upstream.is_ipv4() {
@@ -154,5 +197,5 @@ async fn via_socks(
     guard.socket_guard(bound).protect(&socket, relay)?;
     socket.connect(relay).await?;
     guard.record_server(node, upstream.ip());
-    Ok((socket, Some(control)))
+    Ok((socket, control))
 }

@@ -59,6 +59,7 @@ pub async fn node_tunnel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proxyfilter_core::ProxyProtocol;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
