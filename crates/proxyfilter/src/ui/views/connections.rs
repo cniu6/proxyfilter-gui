@@ -178,8 +178,16 @@ pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
     cfg.proxies
         .iter()
         .map(|p| (p.id.clone(), p.name.clone()))
-        .chain(cfg.proxy_groups.iter().map(|g| (g.id.clone(), g.name.clone())))
-        .chain(cfg.proxy_chains.iter().map(|c| (c.id.clone(), c.name.clone())))
+        .chain(
+            cfg.proxy_groups
+                .iter()
+                .map(|g| (g.id.clone(), g.name.clone())),
+        )
+        .chain(
+            cfg.proxy_chains
+                .iter()
+                .map(|c| (c.id.clone(), c.name.clone())),
+        )
         .filter(|(_, name)| !name.trim().is_empty())
         .collect()
 }

@@ -61,7 +61,10 @@ mod tests {
         let t0 = Instant::now();
         assert!(rates.sample(t0, totals(&[("a", 1000)])).is_empty());
         let r = rates
-            .sample(t0 + Duration::from_secs(2), totals(&[("a", 5000), ("b", 600)]))
+            .sample(
+                t0 + Duration::from_secs(2),
+                totals(&[("a", 5000), ("b", 600)]),
+            )
             .clone();
         assert_eq!(r["a"], 2000.0);
         assert_eq!(r["b"], 300.0);
@@ -69,7 +72,10 @@ mod tests {
         let held = rates.sample(t0 + Duration::from_millis(2100), totals(&[("a", 9999)]));
         assert_eq!(held["a"], 2000.0);
         // An idle flow reads zero; a counter that went back never goes negative.
-        let r = rates.sample(t0 + Duration::from_secs(3), totals(&[("a", 5000), ("b", 10)]));
+        let r = rates.sample(
+            t0 + Duration::from_secs(3),
+            totals(&[("a", 5000), ("b", 10)]),
+        );
         assert_eq!(r["a"], 0.0);
         assert_eq!(r["b"], 0.0);
         // After a long gap (window hidden) there is no fair speed yet.

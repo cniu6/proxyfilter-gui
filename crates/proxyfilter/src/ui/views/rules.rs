@@ -30,8 +30,8 @@ pub(in crate::ui) use rows::{classify_host, ActionKind, HostItem, HostKind};
 pub(in crate::ui) use screen::Screen;
 
 use crate::i18n::rules as tr;
-use crate::ui::widgets::control::ControlExt;
 use crate::ui::tokens::{TABLE_HEADER_H, TABLE_ROW_H};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::{components::card, fields, NavTab, ProxyFilterApp, RuleFilter};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, v_flex};

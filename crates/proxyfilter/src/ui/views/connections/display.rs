@@ -85,7 +85,7 @@ pub(in crate::ui) fn action(row: &ConnectionRecord) -> String {
 pub(in crate::ui) fn action_named(row: &ConnectionRecord, names: &ProxyNames) -> String {
     crate::format::proxy_id(&row.action_label)
         .and_then(|id| names.get(id))
-        .map(|name| tr::via_proxy(name))
+        .map(tr::via_proxy)
         .unwrap_or_else(|| action(row))
 }
 

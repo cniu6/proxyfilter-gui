@@ -47,7 +47,9 @@ pub fn action_label(label: &str) -> String {
 /// The proxy id inside a recorded `Proxy` action label, if it is one.
 pub fn proxy_id(label: &str) -> Option<&str> {
     static PROXY: LazyLock<String> = LazyLock::new(|| RuleAction::Proxy(String::new()).summary());
-    label.strip_prefix(PROXY.as_str()).filter(|id| !id.is_empty())
+    label
+        .strip_prefix(PROXY.as_str())
+        .filter(|id| !id.is_empty())
 }
 
 /// Human-readable payload byte total, with IEC units from KiB onward.

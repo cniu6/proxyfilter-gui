@@ -8,9 +8,9 @@ use crate::i18n::rules::{actions as a_tr, list as tr};
 use crate::ui::components::{card, hint};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::chips::{app_chip_list, chip_list, text_chip_list};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
-use crate::ui::widgets::control::ControlExt;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,

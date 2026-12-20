@@ -4,6 +4,7 @@ use crate::ui::app_icons;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION};
 use crate::ui::views::rules::{HostItem, HostKind};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// One-character marker shown before the pattern so domains, ranges and
@@ -176,7 +177,12 @@ pub fn app_chip_single_line(id: impl Into<SharedString>, items: &[String], cx: &
     }
     let hidden = overflow_count(items.len(), 1);
     if hidden > 0 {
-        row = row.child(ellipsis_overflow_badge(id.into(), hidden, items.to_vec(), cx));
+        row = row.child(ellipsis_overflow_badge(
+            id.into(),
+            hidden,
+            items.to_vec(),
+            cx,
+        ));
     }
     row
 }

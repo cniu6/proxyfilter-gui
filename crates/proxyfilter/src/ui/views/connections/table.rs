@@ -10,7 +10,7 @@ use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, SIDE_PANEL_W, TABLE_TEXT};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName, StyledExt};
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
@@ -188,7 +188,7 @@ fn tick_box(selected: bool, cx: &Context<ProxyFilterApp>) -> Div {
                 b.bg(theme.primary)
                     .border_color(theme.primary)
                     .text_color(theme.primary_foreground)
-                    .child(Icon::new(IconName::Check).size(px(10.)))
+                    .child(Icon::new(IconName::Check).with_size(px(10.)))
             } else {
                 b.border_color(theme.input)
             }
