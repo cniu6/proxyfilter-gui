@@ -164,10 +164,18 @@ fn position_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFil
     block
 }
 
+/// What a priority preset does: an explicit weight, or "follow the chosen
+/// placement" (new rules) / "keep the saved weight" (existing rules).
+#[derive(Clone)]
+enum Preset {
+    Weight(String),
+    Follow(String),
+}
+
 fn priority_preset(
     id: &'static str,
     label: &'static str,
-    value: &'static str,
+    preset: Preset,
     active: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Button {
@@ -178,16 +186,58 @@ fn priority_preset(
     btn.text_label(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             if let Some(d) = &mut this.rule {
-                d.priority.set_text(value, window, cx);
-                d.priority_custom = true;
+                match &preset {
+                    Preset::Weight(value) => {
+                        d.priority.set_text(value, window, cx);
+                        d.priority_custom = true;
+                        d.priority_follow = None;
+                    }
+                    Preset::Follow(value) => {
+                        d.priority.set_text(value, window, cx);
+                        d.priority_custom = false;
+                        d.priority_follow = Some(value.clone());
+                    }
+                }
                 d.issue = None;
             }
             cx.notify();
         }))
 }
 
+/// Weights for the presets, relative to the other rules: "high" lands above
+/// every rule, "low" below every rule but never under an enabled Default
+/// rule, which would leave it unreachable.
+fn preset_weights(app: &ProxyFilterApp, draft: &RuleDraft) -> (i32, i32) {
+    let cfg = app.core.config.read();
+    let own = draft.original_id();
+    let others = || {
+        cfg.rules
+            .iter()
+            .filter(move |r| Some(r.id.as_str()) != own)
+            .map(|r| r.priority)
+    };
+    let high = others().max().map_or(100, |top| top.saturating_add(100));
+    let mut low = others()
+        .min()
+        .map_or(-100, |bottom| bottom.saturating_sub(100));
+    if cfg.default_rule_enabled {
+        if let Some(default) = cfg.default_rule_priority {
+            // User rules win ties with the Default rule.
+            low = low.max(default);
+        }
+    }
+    (high, low)
+}
+
 fn priority_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let current_val = draft.priority.text(cx);
+    let (high, low) = preset_weights(app, draft);
+    let (high, low) = (high.to_string(), low.to_string());
+    let follow = draft
+        .original_priority()
+        .map_or_else(|| "0".to_owned(), |p| p.to_string());
+    let following =
+        !draft.priority_custom || current_val == follow && draft.original_id().is_some();
     let presets = h_flex()
         .gap_1()
         .items_center()
@@ -195,22 +245,22 @@ fn priority_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFil
         .child(priority_preset(
             "prio-high",
             tr::priority_high(),
-            "100",
-            current_val == "100",
+            Preset::Weight(high.clone()),
+            !following && current_val == high,
             cx,
         ))
         .child(priority_preset(
             "prio-normal",
             tr::priority_normal(),
-            "0",
-            current_val == "0",
+            Preset::Follow(follow),
+            following,
             cx,
         ))
         .child(priority_preset(
             "prio-low",
             tr::priority_low(),
-            "-100",
-            current_val == "-100",
+            Preset::Weight(low.clone()),
+            !following && current_val == low,
             cx,
         ));
     let mut block = v_flex().gap_1().child(annotate(

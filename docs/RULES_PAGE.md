@@ -24,7 +24,7 @@
 - 引擎评估顺序 = **优先级权重（`priority: i32`）从大到小**，同优先级按**配置中的存储顺序**打破平局（`crates/proxyfilter-core/src/rules/order.rs`，`evaluation_order`）。列表自上而下显示的顺序就是评估顺序。
 - **两套协同排序机制**：
   1. 拖动、工具栏置顶 / 置底调用 `move_entry_to` / `move_entry`，重排后将可见列表的 `priority` 统一归一化为 `(总数 − 位置) × 10`（`normalized_priority`）。
-  2. 规则编辑器「基本」节支持显式输入整数 **`priority` 权重** 或选用快捷预设（`高优 +100` / `默认 0` / `兜底 -100`），通过 `sort_preserving_priorities` 与 `set_rule_priority` 保存并重排，**不覆盖其他规则的自定义数值**；新建未改权重的新规则沿用 `insert_rule` 与插入位置 `PlaceChoice`。
+  2. 规则编辑器「基本」节支持显式输入整数 **`priority` 权重** 或选用快捷预设：`最高 (+100)` 取其他规则最高权重再加 100（排到最前），`最低 (−100)` 取最低权重再减 100（但不低于已启用的默认规则，以免被它遮蔽），`按插入位置` 取消自定义权重、按「置顶/置底」放置（编辑已有规则时恢复原权重）；通过 `sort_preserving_priorities` 与 `set_rule_priority` 保存并重排，**不覆盖其他规则的自定义数值**；新建未改权重的新规则沿用 `insert_rule` 与插入位置 `PlaceChoice`。
 - **遮蔽警告（`shadowed_by`）**：对于已启用的规则，若评估序在先且启用的规则覆盖其所有协议/进程/端口/主机维度，将在规则列表四套样式与编辑器内高亮显示「`被 #K 遮蔽`」预警提示；在编辑器内实时调高权重即可即时消警。
 - **新建规则**默认插入位置为置顶（`PlaceChoice::Top`，`rule_draft/draft.rs`；模板与选择器填入同此默认，`templates.rs:50`、`pickers/conn_data/mod.rs:79`）。**克隆**默认紧随原规则（`PlaceChoice::After(id)`）。
 - 存在筛选或搜索时工具栏排序入口禁用（原因「请清除筛选与搜索后调序」），因为此时可见顺序不等于真实评估顺序（`nav_state.rs:59`）。
