@@ -88,6 +88,8 @@ fn base_rule(i: usize, priority: i32) -> RoutingRule {
         udp_action: None,
         match_any_host: false,
         hit_count: 0,
+        group: None,
+        tags: Vec::new(),
     }
 }
 
