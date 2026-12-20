@@ -145,6 +145,7 @@ pub struct DivertedFlow {
 pub struct FlowKey {
     pub proto: u8,
     pub is_ipv6: bool,
+    pub src_ip: IpAddr,
     pub src_port: u16,
 }
 
@@ -154,11 +155,14 @@ impl FlowKey {
     /// Dual-stack Winsock sockets can report IPv4 peers as IPv4-mapped IPv6
     /// (`::ffff:a.b.c.d`). `SocketAddr::is_ipv6()` stays true for those, so
     /// the packet-side key (built from the real IP header version) would never
-    /// match. Canonicalizing first keeps both sides on the same address family.
+    /// match. Canonicalizing first keeps both sides on the same address family
+    /// and distinguishes different local interfaces sharing an ephemeral port.
     pub fn from_peer(proto: u8, peer: SocketAddr) -> Self {
+        let src_ip = peer.ip().to_canonical();
         Self {
             proto,
-            is_ipv6: peer.ip().to_canonical().is_ipv6(),
+            is_ipv6: src_ip.is_ipv6(),
+            src_ip,
             src_port: peer.port(),
         }
     }
@@ -622,9 +626,12 @@ mod tests {
             FlowKey {
                 proto: 6,
                 is_ipv6: false,
+                src_ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
                 src_port: 55000
             }
         );
+        let other_nic: SocketAddr = "10.0.0.2:55000".parse().unwrap();
+        assert_ne!(key, FlowKey::from_peer(6, other_nic));
         let v6: SocketAddr = "[2001:db8::2]:55000".parse().unwrap();
         assert!(FlowKey::from_peer(17, v6).is_ipv6);
     }
@@ -828,6 +835,7 @@ mod tests {
         let key = FlowKey {
             proto: 6,
             is_ipv6: false,
+            src_ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
             src_port: 54321,
         };
         let old_time = Instant::now() - Duration::from_secs(600);

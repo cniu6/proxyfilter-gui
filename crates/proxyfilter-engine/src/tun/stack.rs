@@ -566,6 +566,11 @@ impl TunStack {
             let _ = device.send(&pkt);
         }
         while let Ok(pkt) = self.udp_reply_rx.try_recv() {
+            if let Some(reply) = parse_ip_packet(&pkt) {
+                if let Some(session) = self.udp_sessions.get_mut(&(reply.dst, reply.src)) {
+                    session.last_active = Instant::now();
+                }
+            }
             let _ = device.send(&pkt);
         }
 
@@ -587,14 +592,15 @@ impl TunStack {
         let Some(parsed) = parse_ip_packet(&pkt) else {
             return;
         };
+        let dst_ip = parsed.dst.ip().to_canonical();
         // A v4-only configuration must never silently gain v6 interception.
         // Drop native v6 packets before they reach smoltcp regardless of its
         // `any_ip` setting or accidental host v6 traffic on the adapter.
-        if parsed.dst.ip().is_ipv6() && !self.ipv6_enabled {
+        if dst_ip.is_ipv6() && !self.ipv6_enabled {
             return;
         }
         // Never intercept multicast/broadcast/unspecified noise.
-        if parsed.dst.ip().is_multicast() || parsed.dst.ip().is_unspecified() {
+        if dst_ip.is_multicast() || dst_ip.is_unspecified() {
             return;
         }
         match parsed.proto {

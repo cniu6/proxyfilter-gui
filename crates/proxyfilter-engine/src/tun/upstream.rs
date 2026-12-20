@@ -129,8 +129,7 @@ pub(super) async fn run_tcp(
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
     let (mut reader, mut writer) = tokio::io::split(upstream);
     let flow = &req.flow;
-    // TCP DNS gets the same per-question checks as Mixed.
-    let protection = req.ctx.protection.load_full();
+    // TCP DNS gets the same per-question checks as Mixed, reloading protection settings live.
     let proxied = matches!(req.action, RuleAction::Proxy(_));
     let mut dns = (req.dst.port() == 53).then(crate::loop_guard::DnsFrames::default);
     let mut blocked_dns = false;
@@ -138,6 +137,7 @@ pub(super) async fn run_tcp(
         let mut batch = Vec::new();
         while let Some(chunk) = to_upstream.recv().await {
             if let Some(frames) = dns.as_mut() {
+                let protection = req.ctx.protection.load_full();
                 let ready = match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
                     Ok(ready) => ready,
                     Err(reason) => {
@@ -665,7 +665,6 @@ pub(crate) async fn run_udp(
         },
         _ => None,
     };
-    let protection = req.ctx.protection.load_full();
     let (mut rbuf, mut ctl_buf, mut failed) = (vec![0u8; 65_535], [0u8; 1], false);
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
@@ -684,6 +683,7 @@ pub(crate) async fn run_udp(
                 // Port 53 questions get the same checks as Mixed; a refused
                 // datagram is dropped, the session stays.
                 if dst.port() == 53 {
+                    let protection = req.ctx.protection.load_full();
                     if let Some(reason) =
                         req.ctx
                             .loop_guard
@@ -715,7 +715,7 @@ pub(crate) async fn run_udp(
                     let owned_payload;
                     let payload = match (&peer, &target) {
                         (UdpPeer::Socks5(_), Some(expected)) => {
-                            let Some(f) = wire::Datagram::parse(&rbuf[..n]) else { continue; };
+                            let Some(f) = wire::Datagram::parse_raw(&rbuf[..n]) else { continue; };
                             if !expected.accepts_reply(&f.target) { continue; }
                             f.payload
                         }

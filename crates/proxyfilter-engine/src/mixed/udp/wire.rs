@@ -25,7 +25,30 @@ pub(crate) struct Datagram<'a> {
 }
 
 impl<'a> Datagram<'a> {
+    /// Parse a client-facing SOCKS5 UDP datagram and restore any FakeIP target
+    /// back to its mapped domain (dropping unmapped FakeIP addresses).
     pub fn parse(raw: &'a [u8]) -> Option<Self> {
+        let parsed = Self::parse_raw(raw)?;
+        // FakeIP destinations are restored to their domain; unmapped ones are dropped.
+        let host = match parsed.target.host.parse::<IpAddr>() {
+            Ok(ip) => match crate::dns::restore(crate::dns::current().as_deref(), ip) {
+                crate::dns::FakeLookup::Domain(domain) => domain,
+                crate::dns::FakeLookup::Unmapped => return None,
+                crate::dns::FakeLookup::NotFake => parsed.target.host,
+            },
+            Err(_) => parsed.target.host,
+        };
+        Some(Self {
+            target: Target {
+                host,
+                port: parsed.target.port,
+            },
+            payload: parsed.payload,
+        })
+    }
+
+    /// Parse a SOCKS5 UDP datagram without FakeIP reverse lookup (for upstream replies).
+    pub fn parse_raw(raw: &'a [u8]) -> Option<Self> {
         // RFC 1928 §7: drop any nonzero FRAG when reassembly isn't supported.
         let (host, tail) = match raw.strip_prefix(&[0, 0, 0])? {
             [1, a, b, c, d, rest @ ..] => (Ipv4Addr::new(*a, *b, *c, *d).to_string(), rest),
@@ -48,15 +71,6 @@ impl<'a> Datagram<'a> {
             return None;
         };
         let port = u16::from_be_bytes([*hi, *lo]);
-        // FakeIP destinations are restored to their domain; unmapped ones are dropped.
-        let host = match host.parse::<IpAddr>() {
-            Ok(ip) => match crate::dns::restore(crate::dns::current().as_deref(), ip) {
-                crate::dns::FakeLookup::Domain(domain) => domain,
-                crate::dns::FakeLookup::Unmapped => return None,
-                crate::dns::FakeLookup::NotFake => host,
-            },
-            Err(_) => host,
-        };
         (port != 0).then_some(Self {
             target: Target { host, port },
             payload,

@@ -599,6 +599,7 @@ mod win_worker {
                 let key = FlowKey {
                     proto: meta.proto,
                     is_ipv6: meta.is_ipv6,
+                    src_ip: meta.dst.ip().to_canonical(),
                     src_port: meta.dst.port(),
                 };
                 if let Some(flow) = flows.get_and_touch(&key) {
@@ -642,6 +643,7 @@ mod win_worker {
                         flows.touch(&FlowKey {
                             proto: 6,
                             is_ipv6: meta.is_ipv6,
+                            src_ip: meta.src.ip().to_canonical(),
                             src_port: meta.src.port(),
                         });
                         if rewrite_outbound_to_relay(pkt, tcp_relay_port).is_some() {
@@ -833,6 +835,7 @@ mod win_worker {
                 flows.remove(&FlowKey {
                     proto: 6,
                     is_ipv6: meta.is_ipv6,
+                    src_ip: meta.src.ip().to_canonical(),
                     src_port: meta.src.port(),
                 });
             }
@@ -906,6 +909,7 @@ mod win_worker {
                     let key = FlowKey {
                         proto: 6,
                         is_ipv6: meta.is_ipv6,
+                        src_ip: meta.src.ip().to_canonical(),
                         src_port: meta.src.port(),
                     };
                     flows.insert(key, flow);
