@@ -25,7 +25,9 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
                 NSLocalizedDescriptionKey: "桥接配置无效，请从应用重新启动 / Invalid bridge configuration. Restart the proxy from the app.",
             ]))
         }
+        relaysLock.lock()
         bridge = config
+        relaysLock.unlock()
         let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         settings.includedNetworkRules = [
             NENetworkRule(remoteNetwork: nil, remotePrefix: 0, localNetwork: nil, localPrefix: 0,
@@ -57,8 +59,8 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     }
 
     override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        bridge = nil
         relaysLock.lock()
+        bridge = nil
         let active = Array(relays.values)
         relays.removeAll()
         relaysLock.unlock()
@@ -69,7 +71,10 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     }
 
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
-        guard let bridge, let app = identity(of: flow) else { return false }
+        relaysLock.lock()
+        let currentBridge = bridge
+        relaysLock.unlock()
+        guard let bridge = currentBridge, let app = identity(of: flow) else { return false }
         // The ProxyFilter app's own upstream connections go straight out.
         if app.pid == bridge.ownerPid { return false }
         if let tcp = flow as? NEAppProxyTCPFlow {

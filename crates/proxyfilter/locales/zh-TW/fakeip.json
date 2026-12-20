@@ -12,6 +12,7 @@
   "upstreams_placeholder": "例如 1.1.1.1, 8.8.8.8:53",
   "listen_port": "Mixed 監聽連接埠（0 為關閉）",
   "listen_port_placeholder": "例如 5300",
+  "invalid_port": "監聽連接埠無效，請輸入 0 到 65535 之間的整數。",
   "apply_hint": "位址池、上游與連接埠在引擎重新啟動後生效，無效的值會被拒絕。",
   "how_to": "Mixed：請自行把應用程式或系統指向 127.0.0.1 與此連接埠。TUN：進入隧道的 DNS 會被自動應答。ProxyFilter 絕不會修改系統 DNS。",
   "stats_title": "解析器計數",

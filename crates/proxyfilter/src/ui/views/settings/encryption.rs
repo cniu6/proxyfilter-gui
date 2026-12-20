@@ -230,12 +230,17 @@ fn submit(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyF
         drop(new_pw);
         res
     });
-    cx.spawn_in(window, async move |weak, cx| {
+    let weak_window = window.window_handle();
+    // Spawn on the app entity (not the window) so closing/hiding the window
+    // mid-migration cannot wedge `modal.busy` permanently.
+    cx.spawn(async move |weak, cx| {
         let outcome = task.await;
-        let _ = weak.update_in(cx, |this, window, cx| match outcome {
+        let _ = weak.update(cx, |this, cx| match outcome {
             Ok(()) => {
                 if let Some(modal) = this.encryption_modal.take() {
-                    modal.clear_inputs(window, cx);
+                    let _ = cx.update_window(weak_window, |_, window, cx| {
+                        modal.clear_inputs(window, cx);
+                    });
                 }
                 let msg = match op {
                     EncryptionOp::Enable => tr::enabled_toast(),

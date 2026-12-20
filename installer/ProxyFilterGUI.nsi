@@ -165,6 +165,14 @@ Function .onInit
 FunctionEnd
 
 Function un.onInit
+  ; Stop the background service before checking for running proxyfilter.exe
+  ; instances so the service (same executable image) does not block uninstall.
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    Sleep 1000
+  ${EndIf}
   !insertmacro RefuseIfRunning
 FunctionEnd
 
