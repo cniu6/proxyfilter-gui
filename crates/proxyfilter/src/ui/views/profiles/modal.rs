@@ -59,6 +59,8 @@ pub(in crate::ui) struct ProfileModalState {
     pub dirty: bool,
     pub busy: bool,
     pub check: TomlCheck,
+    /// What the last foreign import could not carry over exactly.
+    pub import_notes: Vec<proxyfilter_core::ImportNote>,
     card_width: Rc<Cell<Pixels>>,
     _sub: Subscription,
 }
@@ -117,6 +119,7 @@ impl ProfileModalState {
             dirty: false,
             busy: false,
             check,
+            import_notes: Vec::new(),
             card_width: Rc::new(Cell::new(px(236.))),
             _sub: sub,
         });
@@ -132,6 +135,7 @@ impl ProfileModalState {
     ) {
         self.target = target;
         self.dirty = false;
+        self.import_notes.clear();
         self.check = check_toml(&raw);
         self.editor
             .update(cx, |ed, cx| ed.set_value(raw, window, cx));
@@ -202,15 +206,15 @@ fn import_any_to_toml(
     raw: &str,
     fmt_hint: Option<ExportFormat>,
     name_hint: &str,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, Vec<proxyfilter_core::ImportNote>)> {
     if fmt_hint.is_none_or(|f| f == ExportFormat::Toml) {
         if let Ok(p) = decode_profile_toml(raw) {
-            return encode_profile_toml(&p);
+            return Ok((encode_profile_toml(&p)?, Vec::new()));
         }
     }
     let fmt = fmt_hint.unwrap_or_else(|| sniff_clipboard_format(raw));
     let imported = import_profile_from_str(raw, fmt, name_hint)?;
-    encode_profile_toml(&imported.profile)
+    Ok((encode_profile_toml(&imported.profile)?, imported.notes))
 }
 
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
@@ -868,15 +872,21 @@ fn render_right_pane(
                                 return;
                             };
                             match import_any_to_toml(&raw, None, "Clipboard") {
-                                Ok(toml_text) => {
+                                Ok((toml_text, notes)) => {
+                                    let report = !notes.is_empty();
                                     if let Some(m) = &mut this.profile_modal {
                                         m.editor.update(cx, |ed, cx| {
                                             ed.replace_all(toml_text.clone(), window, cx)
                                         });
                                         m.dirty = true;
                                         m.check = check_toml(&toml_text);
+                                        m.import_notes = notes;
                                     }
-                                    this.message(tr::ready());
+                                    if report {
+                                        this.message(tr::ready_with_report());
+                                    } else {
+                                        this.message(tr::ready());
+                                    }
                                 }
                                 Err(err) => this.problem(&err),
                             }
@@ -1054,6 +1064,7 @@ fn render_right_pane(
                 .border_color(theme.border)
                 .child(status_line),
         )
+        .children(super::import_report::render(&modal.import_notes, cx))
         .child(footer)
 }
 
@@ -1112,11 +1123,11 @@ fn open_file_into_editor(
             };
             m.busy = false;
             match res {
-                Ok(Some((path, toml_text))) => {
+                Ok(Some((path, (toml_text, notes)))) => {
                     if m.target != target || m.editor.read(cx).value() != before {
                         app.message(tr::file_dialog_stale());
                     } else {
-                        pending_load = Some((path, toml_text));
+                        pending_load = Some((path, toml_text, notes));
                     }
                 }
                 Ok(None) => {}
@@ -1124,7 +1135,7 @@ fn open_file_into_editor(
             }
             cx.notify();
         });
-        if let Some((path, toml_text)) = pending_load {
+        if let Some((path, toml_text, notes)) = pending_load {
             let _ = window_handle.update(cx, |_, window, cx| {
                 let _ = weak.update(cx, |app, cx| {
                     let Some(m) = app
@@ -1141,6 +1152,7 @@ fn open_file_into_editor(
                         m.editor
                             .update(cx, |ed, cx| ed.replace_all(toml_text, window, cx));
                         m.dirty = true;
+                        m.import_notes = notes;
                         app.message(tr::imported_file(path.display()));
                     }
                     cx.notify();

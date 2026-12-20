@@ -64,4 +64,19 @@ crate::i18n::catalog! {
     confirm_delete_named(name);
     file_dialog_unavailable;
     file_dialog_stale;
+    ready_with_report;
+    import_report(not_imported, changed);
+    note_global_options;
+    note_proxy_options(proxies);
+    note_proxy_skipped(proxy, reason);
+    note_proxy_merged(proxy, into);
+    note_rule_skipped(rule, name, reason);
+    note_rule_widen(rule, name);
+    note_entry_skipped(rule, name, entry);
+    note_suffix_apex(rule, name, domain);
+    note_adapter(rule, name, adapter);
+    note_adapter_fallback(rule, name);
+    note_after_catch_all(rule, name);
+    note_catch_all_default(rule, name);
+    note_default_missing;
 }

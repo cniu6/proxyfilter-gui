@@ -55,5 +55,20 @@
   "delete_title": "Delete profile?",
   "confirm_delete_named": "Delete profile \"{name}\"? This cannot be undone.",
   "file_dialog_unavailable": "The file dialog could not open. Your draft is unchanged. You can copy or paste the text instead.",
-  "file_dialog_stale": "The editor changed while you were choosing a file. Your edits were kept. Open the file again to import it."
+  "file_dialog_stale": "The editor changed while you were choosing a file. Your edits were kept. Open the file again to import it.",
+  "ready_with_report": "Parsed. Some entries were skipped or converted approximately; review the import report below before applying.",
+  "import_report": "Import report: {not_imported} not imported, {changed} converted with a note",
+  "note_global_options": "Global options (DNS resolution, UDP, loop detection) are local settings and were not imported; set them under Protection",
+  "note_proxy_options": "Extra options of proxies {proxies} were ignored",
+  "note_proxy_skipped": "Proxy {proxy} not imported: {reason}. Rules that use it were skipped too",
+  "note_proxy_merged": "Proxy {proxy} is identical to proxy {into} and was merged into it",
+  "note_rule_skipped": "Rule {rule} “{name}” not imported: {reason}",
+  "note_rule_widen": "Rule {rule} “{name}” not imported: none of its conditions could be converted, so it would match all traffic",
+  "note_entry_skipped": "Rule {rule} “{name}”: unsupported entry {entry} was skipped; the rest was imported",
+  "note_suffix_apex": "Rule {rule} “{name}”: *.{domain} now also matches {domain} itself",
+  "note_adapter": "Rule {rule} “{name}” is bound to adapter {adapter}. Windows uses that adapter directly; on other systems choose the adapter again in the rule, otherwise its connections are blocked",
+  "note_adapter_fallback": "Rule {rule} “{name}”: when the adapter is down, connections use the default route (the original skipped the rule)",
+  "note_after_catch_all": "Rule {rule} “{name}” comes after the catch-all rule and can never match; it was disabled or left out",
+  "note_catch_all_default": "Rule {rule} “{name}” has no conditions and became the default rule",
+  "note_default_missing": "The file has no catch-all rule; the default action is Direct"
 }

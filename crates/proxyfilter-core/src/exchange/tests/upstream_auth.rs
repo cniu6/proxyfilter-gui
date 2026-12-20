@@ -122,6 +122,16 @@ fn ppx_authentication_is_strict_and_disabled_blocks_carry_nothing() {
         "<Authentication enabled=\"true\"><Password>only</Password></Authentication>",
         "<Authentication enabled=\"true\"><Username></Username></Authentication>",
     ] {
-        assert!(import_config_from_str(&doc(bad), PPX).is_err(), "{bad}");
+        // The proxy is skipped and listed; no rule may point at it.
+        let (cfg, notes) =
+            import_routing_with_notes(&AppConfig::default(), &doc(bad), PPX).unwrap();
+        assert!(cfg.proxies.is_empty(), "{bad}");
+        assert!(cfg.rules.is_empty(), "{bad}");
+        assert!(
+            notes
+                .iter()
+                .any(|n| matches!(n, ImportNote::ProxySkipped { proxy: 1, .. })),
+            "{bad}"
+        );
     }
 }

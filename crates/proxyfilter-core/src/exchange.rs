@@ -91,9 +91,73 @@ pub fn import_config_from_str(raw: &str, format: ExportFormat) -> Result<AppConf
     import_routing_into(&AppConfig::default(), raw, format)
 }
 
+/// One item of a foreign file that was not carried over exactly. The importer
+/// converts what it can and lists the rest, so one unsupported entry never
+/// discards a whole file. Names and entries come from the user's own file and
+/// are shown only in the local import review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportNote {
+    /// Global options (DNS resolution, UDP, leak and loop settings) are local
+    /// settings here and were not imported.
+    GlobalOptionsSkipped,
+    /// Per-proxy option flags were ignored.
+    ProxyOptionsIgnored { proxy: u32 },
+    /// A proxy entry could not be read; rules that use it are skipped too.
+    ProxySkipped { proxy: u32, issue: Issue },
+    /// A proxy identical to an earlier one was merged into it.
+    ProxyMerged { proxy: u32, into: u32 },
+    /// A whole rule was not imported.
+    RuleSkipped {
+        rule: usize,
+        name: String,
+        issue: Issue,
+    },
+    /// Every target or application of a rule was unsupported; importing it
+    /// without them would match everything, so the rule was skipped.
+    RuleWouldWiden { rule: usize, name: String },
+    /// One entry of a rule was dropped; the rest of the rule was kept.
+    EntrySkipped {
+        rule: usize,
+        name: String,
+        entry: String,
+    },
+    /// `*.x` without `x`: imported as a suffix that also matches `x` itself.
+    SuffixAddsApex {
+        rule: usize,
+        name: String,
+        domain: String,
+    },
+    /// The rule is bound to a network adapter by its Windows ID. Windows
+    /// matches it directly; on other systems choose the adapter again.
+    AdapterBound {
+        rule: usize,
+        name: String,
+        adapter: String,
+    },
+    /// "Skip if interface is down" has no exact equivalent: when the adapter
+    /// is missing the connection now goes out through the default route.
+    AdapterFallback { rule: usize, name: String },
+    /// The rule follows a catch-all rule and could never match; imported off.
+    AfterCatchAll { rule: usize, name: String },
+    /// An enabled rule without conditions became the default action.
+    CatchAllAsDefault { rule: usize, name: String },
+    /// No catch-all rule: the default action is Direct.
+    DefaultMissing,
+}
+
 /// Native profiles replace the whole configuration. External routing subsets keep
 /// local listener, protection, engine, autostart and interface preferences intact.
 pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) -> Result<AppConfig> {
+    import_routing_with_notes(base, raw, format).map(|(cfg, _)| cfg)
+}
+
+/// [`import_routing_into`], also returning what was not carried over exactly.
+pub fn import_routing_with_notes(
+    base: &AppConfig,
+    raw: &str,
+    format: ExportFormat,
+) -> Result<(AppConfig, Vec<ImportNote>)> {
+    let mut notes = Vec::new();
     ensure!(raw.len() <= MAX_PROFILE_BYTES, Issue::ProfileSize);
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let mut result = match format {
@@ -109,7 +173,7 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
             cfg.tun_ipv6 = base.tun_ipv6;
             cfg.independent_nic_path = base.independent_nic_path;
             cfg.validate()?;
-            return Ok(cfg);
+            return Ok((cfg, notes));
         }
         _ => base.clone(),
     };
@@ -120,14 +184,14 @@ pub fn import_routing_into(base: &AppConfig, raw: &str, format: ExportFormat) ->
     result.default_rule_enabled = true;
     result.default_rule_priority = None;
     result.default_action = if format == ExportFormat::ProxifierPpx {
-        ppx::parse(raw, &mut result)?
+        ppx::parse(raw, &mut result, &mut notes)?
     } else {
         clash::parse(raw, &mut result)?
     };
     identity::reconcile(&base.proxies, &mut result)?;
     result.active_profile = None;
     result.validate()?;
-    Ok(result)
+    Ok((result, notes))
 }
 
 /// What a profile import discarded, so the UI can warn before applying it.
@@ -137,6 +201,8 @@ pub struct ProfileImport {
     pub profile: RoutingProfile,
     /// Native files carry a full local-settings section that is dropped here.
     pub dropped_local_settings: bool,
+    /// Entries of a foreign file that were not carried over exactly.
+    pub notes: Vec<ImportNote>,
 }
 
 /// Export one saved routing snapshot. Native formats emit a complete config
@@ -154,11 +220,12 @@ pub fn import_profile_from_str(
     format: ExportFormat,
     name: &str,
 ) -> Result<ProfileImport> {
-    let cfg = import_routing_into(&AppConfig::default(), raw, format)?;
+    let (cfg, notes) = import_routing_with_notes(&AppConfig::default(), raw, format)?;
     let native = matches!(format, ExportFormat::Toml | ExportFormat::Json);
     Ok(ProfileImport {
         profile: cfg.routing_profile(name),
         dropped_local_settings: native,
+        notes,
     })
 }
 

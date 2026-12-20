@@ -26,9 +26,9 @@ pub use dns::{
 pub use exchange::{
     apply_proxies_batch, apply_rules_batch, export_config_string, export_profile_string,
     export_proxies_batch, export_rules_batch, import_config_from_str, import_profile_from_str,
-    parse_proxies_batch, parse_rules_batch, summarize_proxies_batch, summarize_rules_batch,
-    BatchImportMode, ExportFormat, ProfileImport, ProxiesBatch, ProxiesBatchSummary, RulesBatch,
-    RulesBatchSummary,
+    import_routing_with_notes, parse_proxies_batch, parse_rules_batch, summarize_proxies_batch,
+    summarize_rules_batch, BatchImportMode, ExportFormat, ImportNote, ProfileImport, ProxiesBatch,
+    ProxiesBatchSummary, RulesBatch, RulesBatchSummary,
 };
 pub use mem_log::{
     MemLogCategory, MemLogLevel, MemoryLogEntry, MemoryLogRing, MemoryLogSnapshot,

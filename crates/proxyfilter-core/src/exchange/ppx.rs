@@ -1,8 +1,14 @@
-//! Proxifier XML route subset. Do not infer a protocol or proxy from label text.
+//! Proxifier XML routing import and export.
+//!
+//! Import converts entry by entry: a rule or entry this program cannot express
+//! is skipped and listed in [`ImportNote`]s, never silently widened, and never
+//! makes the whole file fail. Do not infer a protocol or proxy from label text.
 mod render;
 mod xml;
-use super::{node, rule, AppConfig, ProxyProtocol, RoutingRule, RuleAction};
-use crate::issue::{Issue, Position};
+use super::{node, rule, AppConfig, ImportNote, ProxyProtocol, RoutingRule, RuleAction};
+use crate::issue::Issue;
+use crate::model::NicMissingPolicy;
+use crate::rules::terms;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 pub(super) use render::render;
 use roxmltree::{Document, Node, ParsingOptions};
@@ -46,44 +52,103 @@ fn authentication(p: Node<'_, '_>) -> Result<(Option<String>, Option<String>)> {
     }
 }
 
-fn proxies(list: Node<'_, '_>, cfg: &mut AppConfig) -> Result<HashMap<u32, String>> {
-    container(list, &[], &["Proxy"])?;
-    let mut ids = HashMap::new();
-    for p in list.children().filter(Node::is_element) {
-        container(
-            p,
-            &["id", "type"],
-            &["Address", "Port", "Label", "Options", "Authentication"],
-        )?;
-        let number = proxy_id(p.attribute("id").context(Issue::PpxNumber)?)?;
-        let id = format!("ppx-proxy-{number}");
+fn issue_of(err: &anyhow::Error) -> Issue {
+    err.chain()
+        .find_map(|e| e.downcast_ref::<Issue>().copied())
+        .unwrap_or(Issue::PpxFields)
+}
+
+/// One `<Proxy>`; `None` id is reported by the caller.
+fn proxy(p: Node<'_, '_>, number: u32) -> Result<(crate::model::ProxyNode, bool)> {
+    container(
+        p,
+        &["id", "type"],
+        &["Address", "Port", "Label", "Options", "Authentication"],
+    )?;
+    let protocol = match p.attribute("type") {
+        Some("SOCKS5") => ProxyProtocol::Socks5,
+        // SOCKS4 has no password; a name is sent to the proxy (SOCKS4a).
+        Some("SOCKS4") => ProxyProtocol::Socks4a,
+        // Proxifier's HTTPS type denotes an HTTP CONNECT proxy. It does
+        // not request a TLS transport to the proxy server itself.
+        Some("HTTPS") => ProxyProtocol::Http,
+        _ => bail!(Issue::PpxProxy),
+    };
+    let options = field(p, "Options")?;
+    if let Some(options) = &options {
         ensure!(
-            ids.insert(number, id.clone()).is_none(),
-            Issue::PpxDuplicate
+            options.bytes().all(|c| c.is_ascii_digit()),
+            Issue::PpxOptions
         );
-        let protocol = match p.attribute("type") {
-            Some("SOCKS5") => ProxyProtocol::Socks5,
-            // SOCKS4 has no password; a name is sent to the proxy (SOCKS4a).
-            Some("SOCKS4") => ProxyProtocol::Socks4a,
-            // Proxifier's HTTPS type denotes an HTTP CONNECT proxy. It does
-            // not request a TLS transport to the proxy server itself.
-            Some("HTTPS") => ProxyProtocol::Http,
-            _ => bail!(Issue::PpxProxy),
+    }
+    let host = field(p, "Address")?.context(Issue::PpxHost)?;
+    let port = field(p, "Port")?
+        .context(Issue::PpxPort)?
+        .parse::<u16>()
+        .context(Issue::PpxPort)?;
+    // Unlabelled PPX servers must keep the same identity after renumbering.
+    let label = field(p, "Label")?.unwrap_or_else(|| format!("PPX {host}:{port}"));
+    let (username, password) = authentication(p)?;
+    let mut imported = node(
+        format!("ppx-proxy-{number}"),
+        label,
+        host,
+        port,
+        protocol,
+        false,
+    );
+    imported.username = username;
+    imported.password = password;
+    if let Some(issue) = imported.auth_issue() {
+        bail!(issue);
+    }
+    Ok((imported, options.is_some_and(|o| o != "0")))
+}
+
+fn same_server(a: &crate::model::ProxyNode, b: &crate::model::ProxyNode) -> bool {
+    a.name == b.name
+        && a.host.eq_ignore_ascii_case(&b.host)
+        && a.port == b.port
+        && a.protocol == b.protocol
+        && a.username == b.username
+        && a.password == b.password
+}
+
+fn proxies(
+    list: Node<'_, '_>,
+    cfg: &mut AppConfig,
+    notes: &mut Vec<ImportNote>,
+) -> Result<HashMap<u32, String>> {
+    container(list, &[], &["Proxy"])?;
+    let mut ids: HashMap<u32, String> = HashMap::new();
+    let mut numbers: HashMap<String, u32> = HashMap::new();
+    for p in list.children().filter(Node::is_element) {
+        let number = proxy_id(p.attribute("id").unwrap_or_default())?;
+        ensure!(!ids.contains_key(&number), Issue::PpxDuplicate);
+        let (imported, options) = match proxy(p, number) {
+            Ok(found) => found,
+            Err(err) => {
+                notes.push(ImportNote::ProxySkipped {
+                    proxy: number,
+                    issue: issue_of(&err),
+                });
+                continue;
+            }
         };
-        if let Some(options) = field(p, "Options")? {
-            ensure!(options == "0", Issue::PpxOptions);
+        if options {
+            notes.push(ImportNote::ProxyOptionsIgnored { proxy: number });
         }
-        let host = field(p, "Address")?.context(Issue::PpxHost)?;
-        let port = field(p, "Port")?
-            .context(Issue::PpxPort)?
-            .parse::<u16>()
-            .context(Issue::PpxPort)?;
-        // Unlabelled PPX servers must keep the same identity after renumbering.
-        let label = field(p, "Label")?.unwrap_or_else(|| format!("PPX {host}:{port}"));
-        let (username, password) = authentication(p)?;
-        let mut imported = node(id, label, host, port, protocol, false);
-        imported.username = username;
-        imported.password = password;
+        // Proxifier allows the same server twice; usage could not be told apart here.
+        if let Some(existing) = cfg.proxies.iter().find(|n| same_server(n, &imported)) {
+            notes.push(ImportNote::ProxyMerged {
+                proxy: number,
+                into: numbers[&existing.id],
+            });
+            ids.insert(number, existing.id.clone());
+            continue;
+        }
+        numbers.insert(imported.id.clone(), number);
+        ids.insert(number, imported.id.clone());
         cfg.proxies.push(imported);
     }
     Ok(ids)
@@ -104,73 +169,131 @@ fn action(elem: Node<'_, '_>, ids: &HashMap<u32, String>) -> Result<RuleAction> 
     }
 }
 
-fn selectors(elem: Node<'_, '_>, tag: &str) -> Result<Vec<String>> {
+/// Split a `;` list. Proxifier quotes names with spaces and tolerates empty
+/// items (a trailing `;`); both are normalised here.
+fn entries(elem: Node<'_, '_>, tag: &str) -> Result<Option<Vec<String>>> {
     let Some(text) = field(elem, tag)? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    text.split(';')
-        .map(|item| {
-            let value = item.trim();
-            ensure!(
-                !value.is_empty()
-                    && !value.contains([',', '!', '"'])
-                    && !value.chars().any(char::is_control),
-                Issue::PpxTerms
-            );
-            Ok(value.to_string())
-        })
-        .collect()
+    Ok(Some(
+        text.split(';')
+            .map(|item| {
+                let item = item.trim();
+                item.strip_prefix('"')
+                    .and_then(|i| i.strip_suffix('"'))
+                    .unwrap_or(item)
+                    .trim()
+                    .to_owned()
+            })
+            .filter(|item| !item.is_empty())
+            .collect::<Vec<_>>(),
+    ))
+    .and_then(|list| {
+        // An exclusion narrows the rule; dropping it would widen it. Skip the rule.
+        ensure!(
+            list.as_ref()
+                .is_none_or(|l| l.iter().all(|i| !i.starts_with('!'))),
+            Issue::PpxTerms
+        );
+        Ok(list)
+    })
 }
 
-// PPX supports ranges like 192.0.2.1-192.0.2.15. The same text also passes
-// DNS label validation. Never interpret an unsupported address as a domain.
-fn check_domain(target: &str) -> Result<()> {
-    let numeric = target.split(['.', '-']).all(|part| {
+fn plain(entry: &str) -> bool {
+    !entry.contains([',', '!', '"', '%']) && !entry.chars().any(char::is_control)
+}
+
+fn numeric(target: &str) -> bool {
+    target.split(['.', '-', '*']).all(|part| {
         part.bytes().all(|b| b.is_ascii_digit())
             || part
                 .strip_prefix("0x")
                 .or_else(|| part.strip_prefix("0X"))
                 .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
-    });
-    ensure!(!numeric, Issue::PpxAddress);
-    Ok(())
+    })
 }
 
-fn targets(rule: &mut RoutingRule, items: Vec<String>) -> Result<()> {
-    let all: HashSet<_> = items.iter().map(String::as_str).collect();
-    for t in &items {
-        if let Ok(ip) = t.parse::<IpAddr>() {
+/// Context for notes about one rule.
+struct At<'a> {
+    rule: usize,
+    name: &'a str,
+}
+
+impl At<'_> {
+    fn skip(&self, entry: &str) -> ImportNote {
+        ImportNote::EntrySkipped {
+            rule: self.rule,
+            name: self.name.to_owned(),
+            entry: entry.to_owned(),
+        }
+    }
+}
+
+fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Vec<ImportNote>) {
+    let all: HashSet<&str> = items.iter().map(String::as_str).collect();
+    for t in items {
+        if !plain(t) {
+            notes.push(at.skip(t));
+        } else if let Ok(ip) = t.parse::<IpAddr>() {
             rule.cidrs
                 .push(format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 }));
-        } else if t.contains('/') {
+        } else if (t.contains('/') || numeric(t)) && terms::valid_address_term(t) {
+            // CIDR, `a-b` ranges and `10.2.*.*` wildcards are native address entries.
             rule.cidrs.push(t.clone());
         } else if let Some(suffix) = t.strip_prefix("*.") {
-            // Native suffix selectors include the apex. A lone '*.x' must not acquire it.
-            ensure!(all.contains(suffix), Issue::PpxApex);
-            check_domain(suffix)?;
-            rule.domains.push(format!(".{suffix}"));
-        } else {
-            ensure!(
-                !t.starts_with('.') && !t.contains(['*', '?']),
-                Issue::PpxWildcard
-            );
-            check_domain(t)?;
+            if numeric(suffix) || !terms::valid_domain_term(t) {
+                notes.push(at.skip(t));
+                continue;
+            }
+            let entry = format!(".{suffix}");
+            if rule.domains.contains(&entry) {
+                continue;
+            }
+            // Native suffixes include the apex; Proxifier's `*.x` does not.
+            if !all.contains(suffix) {
+                notes.push(ImportNote::SuffixAddsApex {
+                    rule: at.rule,
+                    name: at.name.to_owned(),
+                    domain: suffix.to_owned(),
+                });
+            }
+            rule.domains.push(entry);
+        } else if !numeric(t) && terms::valid_domain_term(t) {
+            // An apex also listed as `*.x` is covered by that suffix.
             if !all.contains(format!("*.{t}").as_str()) {
                 rule.domains.push(t.clone());
             }
+        } else {
+            notes.push(at.skip(t));
         }
     }
-    ensure!(
-        rule.cidrs.is_empty() || rule.domains.is_empty(),
-        Issue::PpxAlternatives
-    );
-    Ok(())
+    let mut seen = HashSet::new();
+    rule.domains.retain(|d| seen.insert(d.clone()));
+    seen.clear();
+    rule.cidrs.retain(|c| seen.insert(c.clone()));
+    // Proxifier matches any listed target.
+    rule.match_any_host = !rule.domains.is_empty() && !rule.cidrs.is_empty();
 }
 
-fn parse_rule(elem: Node<'_, '_>, idx: usize, ids: &HashMap<u32, String>) -> Result<RoutingRule> {
+/// Name text of a rule even when the rest of it cannot be read.
+fn rule_name(elem: Node<'_, '_>) -> String {
+    elem.children()
+        .find(|c| c.has_tag_name("Name"))
+        .and_then(|n| n.text())
+        .map(|t| t.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Parse one rule. `Ok(None)` means it was skipped and a note says why.
+fn parse_rule(
+    elem: Node<'_, '_>,
+    idx: usize,
+    ids: &HashMap<u32, String>,
+    notes: &mut Vec<ImportNote>,
+) -> Result<Option<RoutingRule>> {
     container(
         elem,
-        &["enabled"],
+        &["enabled", "interfaceId", "skipIfInterfaceDown"],
         &["Name", "Applications", "Targets", "Ports", "Action"],
     )?;
     let mut r = rule("ppx", idx, action(required(elem, "Action")?, ids)?);
@@ -182,13 +305,97 @@ fn parse_rule(elem: Node<'_, '_>, idx: usize, ids: &HashMap<u32, String>) -> Res
     if let Some(name) = field(elem, "Name")? {
         r.name = name;
     }
-    r.processes = selectors(elem, "Applications")?;
-    r.ports = selectors(elem, "Ports")?;
-    targets(&mut r, selectors(elem, "Targets")?)?;
-    Ok(r)
+    let name = r.name.clone();
+    let at = At {
+        rule: idx + 1,
+        name: &name,
+    };
+    let mut local = Vec::new();
+    if let Some(apps) = entries(elem, "Applications")? {
+        for app in apps {
+            if plain(&app) {
+                r.processes.push(app);
+            } else {
+                local.push(at.skip(&app));
+            }
+        }
+        if r.processes.is_empty() {
+            notes.push(ImportNote::RuleWouldWiden {
+                rule: at.rule,
+                name,
+            });
+            return Ok(None);
+        }
+    }
+    if let Some(ports) = entries(elem, "Ports")? {
+        for port in ports {
+            if terms::valid_port_term(&port) {
+                r.ports.push(port);
+            } else {
+                local.push(at.skip(&port));
+            }
+        }
+        if r.ports.is_empty() {
+            notes.push(ImportNote::RuleWouldWiden {
+                rule: at.rule,
+                name,
+            });
+            return Ok(None);
+        }
+    }
+    if let Some(items) = entries(elem, "Targets")? {
+        targets(&mut r, &items, &at, &mut local);
+        if r.domains.is_empty() && r.cidrs.is_empty() {
+            notes.append(&mut local);
+            notes.push(ImportNote::RuleWouldWiden {
+                rule: at.rule,
+                name,
+            });
+            return Ok(None);
+        }
+    }
+    notes.append(&mut local);
+    if let Some(adapter) = elem.attribute("interfaceId") {
+        let adapter = adapter.trim();
+        ensure!(
+            !adapter.is_empty() && plain(adapter) && adapter.len() <= 128,
+            Issue::PpxValue
+        );
+        match &r.action {
+            RuleAction::Direct => r.action = RuleAction::DirectNic(adapter.to_owned()),
+            RuleAction::Proxy(_) => r.via_nic = Some(adapter.to_owned()),
+            _ => {}
+        }
+        if !matches!(r.action, RuleAction::Block) {
+            notes.push(ImportNote::AdapterBound {
+                rule: at.rule,
+                name: name.clone(),
+                adapter: adapter.to_owned(),
+            });
+            if elem.attribute("skipIfInterfaceDown") == Some("true") {
+                r.nic_missing_policy = NicMissingPolicy::FallbackDirect;
+                notes.push(ImportNote::AdapterFallback {
+                    rule: at.rule,
+                    name,
+                });
+            } else {
+                // The rule still applies while the adapter is down: fail closed.
+                r.nic_missing_policy = NicMissingPolicy::Block;
+            }
+        }
+    }
+    Ok(Some(r))
 }
 
-pub(super) fn parse(raw: &str, cfg: &mut AppConfig) -> Result<RuleAction> {
+fn catch_all(r: &RoutingRule) -> bool {
+    r.processes.is_empty() && r.ports.is_empty() && r.cidrs.is_empty() && r.domains.is_empty()
+}
+
+pub(super) fn parse(
+    raw: &str,
+    cfg: &mut AppConfig,
+    notes: &mut Vec<ImportNote>,
+) -> Result<RuleAction> {
     let options = ParsingOptions {
         allow_dtd: false,
         nodes_limit: 200_000,
@@ -200,35 +407,74 @@ pub(super) fn parse(raw: &str, cfg: &mut AppConfig) -> Result<RuleAction> {
     container(
         root,
         &["version", "platform", "product_id", "product_minver"],
-        &["ProxyList", "RuleList", "ChainList"],
+        &["Options", "ProxyList", "RuleList", "ChainList"],
     )?;
     ensure!(
         matches!(root.attribute("version"), None | Some("102")),
         Issue::PpxVersion
     );
+    if optional(root, "Options")?.is_some() {
+        notes.push(ImportNote::GlobalOptionsSkipped);
+    }
     if let Some(chains) = optional(root, "ChainList")? {
-        container(chains, &[], &[])?;
+        container(chains, &[], &["Chain"])?;
     }
     let ids = optional(root, "ProxyList")?
-        .map(|list| proxies(list, cfg))
+        .map(|list| proxies(list, cfg, notes))
         .transpose()?
         .unwrap_or_default();
     let list = required(root, "RuleList")?;
     container(list, &[], &["Rule"])?;
-    let mut default = None;
+    let mut default: Option<RuleAction> = None;
     for (i, elem) in list.children().filter(Node::is_element).enumerate() {
-        ensure!(default.is_none(), Issue::PpxOrder);
-        let r = parse_rule(elem, i, &ids).context(Position::Rule(i + 1))?;
-        if r.enabled
-            && r.processes.is_empty()
-            && r.ports.is_empty()
-            && r.cidrs.is_empty()
-            && r.domains.is_empty()
-        {
+        let r = match parse_rule(elem, i, &ids, notes) {
+            Ok(Some(r)) => r,
+            Ok(None) => continue,
+            Err(err) => {
+                notes.push(ImportNote::RuleSkipped {
+                    rule: i + 1,
+                    name: rule_name(elem),
+                    issue: issue_of(&err),
+                });
+                continue;
+            }
+        };
+        if default.is_some() {
+            // Proxifier is first-match: nothing after a catch-all ever matches.
+            if r.enabled {
+                notes.push(ImportNote::AfterCatchAll {
+                    rule: i + 1,
+                    name: r.name.clone(),
+                });
+            }
+            if !catch_all(&r) {
+                cfg.rules.push(RoutingRule {
+                    enabled: false,
+                    ..r
+                });
+            }
+        } else if r.enabled && catch_all(&r) {
+            if r.name != "Default" {
+                notes.push(ImportNote::CatchAllAsDefault {
+                    rule: i + 1,
+                    name: r.name.clone(),
+                });
+            }
             default = Some(r.action);
         } else {
+            // Disabled catch-alls are Proxifier's separators; they stay as off rules.
             cfg.rules.push(r);
         }
     }
-    default.context(Issue::PpxDefault)
+    Ok(default.unwrap_or_else(|| {
+        notes.push(ImportNote::DefaultMissing);
+        RuleAction::Direct
+    }))
+}
+
+// PPX supports ranges like 192.0.2.1-192.0.2.15. The same text also passes
+// DNS label validation. Never export an address as a domain.
+fn check_domain(target: &str) -> Result<()> {
+    ensure!(!numeric(target), Issue::PpxAddress);
+    Ok(())
 }

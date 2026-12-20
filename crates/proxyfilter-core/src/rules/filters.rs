@@ -248,6 +248,21 @@ fn address_nets(entry: &str) -> Result<Vec<IpNet>> {
     Err(invalid_address())
 }
 
+/// Whether one target entry is a valid domain pattern on its own.
+pub(crate) fn valid_domain_term(text: &str) -> bool {
+    Domain::parse(text).is_ok()
+}
+
+/// Whether one target entry is a valid address, prefix, range or wildcard.
+pub(crate) fn valid_address_term(text: &str) -> bool {
+    address_nets(text).is_ok()
+}
+
+/// Whether one port entry (single or `a-b`) is valid.
+pub(crate) fn valid_port_term(text: &str) -> bool {
+    port_range(text).is_ok()
+}
+
 /// Pick the highest-selectivity 3-byte literal window from an ASCII glob or keyword.
 /// Every string matching `pattern` is guaranteed to contain these 3 contiguous bytes.
 pub(super) fn best_trigram(pattern: &str) -> Option<[u8; 3]> {

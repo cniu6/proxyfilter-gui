@@ -72,5 +72,10 @@ fn unlabelled_ppx_nodes_keep_history_after_renumbering() {
     assert_eq!(first.proxies[0].id, second.proxies[0].id);
     assert_eq!(first.proxies[1].id, second.proxies[1].id);
     assert_eq!(first.default_action, second.default_action);
-    assert!(import_config_from_str(&raw.replace("b.test", "a.test"), PPX).is_err());
+    // Proxifier allows the same server twice; both ids route to one node.
+    let (same, notes) =
+        import_routing_with_notes(&AppConfig::default(), &raw.replace("b.test", "a.test"), PPX)
+            .unwrap();
+    assert_eq!(same.proxies.len(), 1);
+    assert!(notes.contains(&ImportNote::ProxyMerged { proxy: 2, into: 1 }));
 }
