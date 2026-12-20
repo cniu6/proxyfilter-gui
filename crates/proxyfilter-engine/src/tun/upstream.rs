@@ -465,7 +465,12 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
             );
             let hop = resolve_proxy_hop(proxy).await?;
             ensure_no_upstream_loop(&req.ctx, dst, hop)?;
-            ensure_ipv6_guard(&req.ctx, dst, hop)?;
+            // FakeIPv6 placeholders resolve remotely on the proxy without leaking local IPv6.
+            let is_fake_domain =
+                req.domain.is_some() && crate::dns::current().is_some_and(|s| s.owns(dst.ip()));
+            if !is_fake_domain {
+                ensure_ipv6_guard(&req.ctx, dst, hop)?;
+            }
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
             if proxy.protocol == ProxyProtocol::Shadowsocks {
                 let ss = shadowsocks::UdpSession::from_node(proxy)?;

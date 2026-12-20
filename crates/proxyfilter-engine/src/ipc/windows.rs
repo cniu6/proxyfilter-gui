@@ -575,7 +575,13 @@ pub(super) fn spawn_server(
                         let (lock, cvar) = &*pool;
                         let mut st = lock.lock();
                         st.live -= 1;
-                        cvar.notify_one();
+                        if st.live == 0 {
+                            // No worker exists to wake; drop the queued connection/slot
+                            // instead of leaking it permanently.
+                            let _ = st.queue.pop_back();
+                        } else {
+                            cvar.notify_one();
+                        }
                     }
                 }
             }
