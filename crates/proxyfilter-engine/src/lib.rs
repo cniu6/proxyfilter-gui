@@ -1,5 +1,6 @@
 pub mod chain;
 pub mod connections;
+pub mod dns;
 pub mod direct_nic;
 #[cfg(windows)]
 mod embedded_drivers;

@@ -31,6 +31,8 @@ pub struct DnsAndLeakConfig {
     pub udp_session_timeout_secs: u64,
     pub ipv6_policy: Ipv6LeakPolicy,
     pub quic_policy: QuicFallbackPolicy,
+    /// Built-in DNS resolver / FakeIP. Old profiles load with the resolver off.
+    pub server: DnsServerConfig,
 }
 
 impl Default for DnsAndLeakConfig {
@@ -58,10 +60,160 @@ impl Default for DnsAndLeakConfig {
             udp_session_timeout_secs: 180,
             ipv6_policy: Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4,
             quic_policy: QuicFallbackPolicy::FollowRules,
+            server: DnsServerConfig::default(),
         }
     }
 }
 
+/// How the built-in resolver answers address queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum DnsServerMode {
+    /// Allocate reserved addresses and remember the domain behind each.
+    #[default]
+    FakeIp,
+    /// Forward A/AAAA to the configured upstream resolvers.
+    Normal,
+}
+
+/// Built-in DNS resolver. It never edits the host's DNS settings; users (or
+/// the TUN engine) point clients at it explicitly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DnsServerConfig {
+    pub enabled: bool,
+    pub mode: DnsServerMode,
+    /// IPv4 FakeIP pool (CIDR). Default `198.18.0.0/15`.
+    pub fake_ip_pool_v4: String,
+    /// IPv6 FakeIP pool (CIDR, ULA). Used only when TUN IPv6 is on.
+    pub fake_ip_pool_v6: String,
+    /// Upstream resolvers as `ip` or `ip:port` (plain UDP, TCP on truncation).
+    pub upstreams: Vec<String>,
+    /// Loopback UDP+TCP listener for Mixed mode; 0 disables the listener.
+    pub listen_port: u16,
+    /// Bound on remembered domain<->address mappings (LRU eviction).
+    pub max_mappings: u32,
+    /// Idle lifetime of a mapping in seconds.
+    pub mapping_ttl_secs: u32,
+}
+
+pub const FAKE_IP_V4_DEFAULT: &str = "198.18.0.0/15";
+pub const FAKE_IP_V6_DEFAULT: &str = "fdfe:dcba:9876::/64";
+pub const DNS_MAPPINGS_RANGE: std::ops::RangeInclusive<u32> = 64..=1_000_000;
+pub const DNS_MAPPING_TTL_RANGE: std::ops::RangeInclusive<u32> = 30..=86_400;
+
+impl Default for DnsServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: DnsServerMode::FakeIp,
+            fake_ip_pool_v4: FAKE_IP_V4_DEFAULT.into(),
+            fake_ip_pool_v6: FAKE_IP_V6_DEFAULT.into(),
+            upstreams: vec!["1.1.1.1".into(), "8.8.8.8".into()],
+            listen_port: 0,
+            max_mappings: 65_536,
+            mapping_ttl_secs: 3_600,
+        }
+    }
+}
+
+/// Parse `ip` or `ip:port` / `[v6]:port` (default port 53).
+pub fn parse_resolver_addr(text: &str) -> Option<std::net::SocketAddr> {
+    let text = text.trim();
+    if let Ok(sa) = text.parse::<std::net::SocketAddr>() {
+        return Some(sa);
+    }
+    let bare = text
+        .strip_prefix('[')
+        .and_then(|t| t.strip_suffix(']'))
+        .unwrap_or(text);
+    bare.parse::<IpAddr>()
+        .ok()
+        .map(|ip| std::net::SocketAddr::new(ip, 53))
+}
+
+impl DnsServerConfig {
+    pub fn pool_v4(&self) -> anyhow::Result<ipnet::Ipv4Net> {
+        let net: ipnet::Ipv4Net = self
+            .fake_ip_pool_v4
+            .trim()
+            .parse()
+            .map_err(|_| anyhow::anyhow!("FakeIP IPv4 地址池不是有效的 CIDR"))?;
+        let ip = net.network();
+        anyhow::ensure!(
+            (8..=24).contains(&net.prefix_len()),
+            "FakeIP IPv4 地址池前缀须在 /8 到 /24 之间"
+        );
+        anyhow::ensure!(
+            net.network() == net.addr()
+                && !ip.is_loopback()
+                && !ip.is_multicast()
+                && !ip.is_link_local()
+                && !ip.is_unspecified()
+                && ip.octets()[0] < 224,
+            "FakeIP IPv4 地址池必须是对齐的保留网段"
+        );
+        Ok(net)
+    }
+
+    pub fn pool_v6(&self) -> anyhow::Result<ipnet::Ipv6Net> {
+        let net: ipnet::Ipv6Net = self
+            .fake_ip_pool_v6
+            .trim()
+            .parse()
+            .map_err(|_| anyhow::anyhow!("FakeIP IPv6 地址池不是有效的 CIDR"))?;
+        anyhow::ensure!(
+            (48..=112).contains(&net.prefix_len()),
+            "FakeIP IPv6 地址池前缀须在 /48 到 /112 之间"
+        );
+        anyhow::ensure!(
+            net.network() == net.addr() && (net.network().segments()[0] & 0xfe00) == 0xfc00,
+            "FakeIP IPv6 地址池必须是对齐的 ULA（fc00::/7）网段"
+        );
+        Ok(net)
+    }
+
+    pub fn resolvers(&self) -> Vec<std::net::SocketAddr> {
+        self.upstreams
+            .iter()
+            .filter_map(|u| parse_resolver_addr(u))
+            .collect()
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        self.pool_v4()?;
+        self.pool_v6()?;
+        anyhow::ensure!(
+            DNS_MAPPINGS_RANGE.contains(&self.max_mappings),
+            "FakeIP 映射上限超出范围"
+        );
+        anyhow::ensure!(
+            DNS_MAPPING_TTL_RANGE.contains(&self.mapping_ttl_secs),
+            "FakeIP 映射有效期超出范围"
+        );
+        anyhow::ensure!(self.upstreams.len() <= 8, "上游 DNS 数量过多");
+        for upstream in &self.upstreams {
+            let addr = parse_resolver_addr(upstream)
+                .ok_or_else(|| anyhow::anyhow!("上游 DNS 地址无效"))?;
+            let ip = addr.ip().to_canonical();
+            anyhow::ensure!(
+                addr.port() != 0 && !ip.is_unspecified() && !ip.is_multicast(),
+                "上游 DNS 地址无效"
+            );
+            anyhow::ensure!(
+                !(self.listen_port != 0 && ip.is_loopback() && addr.port() == self.listen_port),
+                "上游 DNS 不能指向内置解析器自身"
+            );
+            anyhow::ensure!(!is_fake_ip(ip), "上游 DNS 不能位于 FakeIP 地址池");
+        }
+        // Direct flows and Normal mode both need a resolver to ask.
+        anyhow::ensure!(
+            !self.enabled || !self.resolvers().is_empty(),
+            "启用内置 DNS 需要至少一个上游 DNS"
+        );
+        Ok(())
+    }
+}
 /// Reason why a local flow was automatically bypassed to Direct without recursing into upstream proxies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoBypassReason {
@@ -276,5 +428,111 @@ mod tests {
         };
         assert_eq!(disabled.check_auto_bypass("FlClash.exe", "", 443), None);
         assert_eq!(disabled.check_auto_bypass("svchost.exe", "", 53), None);
+    }
+
+    fn server() -> DnsServerConfig {
+        DnsServerConfig {
+            enabled: true,
+            ..DnsServerConfig::default()
+        }
+    }
+
+    #[test]
+    fn server_defaults_validate_and_old_profiles_load_with_it_off() {
+        server().validate().unwrap();
+        let old: DnsAndLeakConfig =
+            serde_json::from_str(r#"{"auto_exempt_proxy_cores":false}"#).unwrap();
+        assert!(!old.server.enabled);
+        assert_eq!(old.server, DnsServerConfig::default());
+        assert!(old.server.validate().is_ok());
+        let partial: DnsAndLeakConfig =
+            serde_json::from_str(r#"{"server":{"enabled":true,"mode":"normal"}}"#).unwrap();
+        assert!(partial.server.enabled && partial.server.mode == DnsServerMode::Normal);
+        assert_eq!(partial.server.fake_ip_pool_v4, FAKE_IP_V4_DEFAULT);
+        let round: DnsAndLeakConfig =
+            serde_json::from_str(&serde_json::to_string(&partial).unwrap()).unwrap();
+        assert_eq!(round.server, partial.server);
+    }
+
+    #[test]
+    fn server_pools_are_validated() {
+        for bad in [
+            "198.18.0.0/25", // smaller than a /24
+            "198.18.0.0/7",  // larger than a /8
+            "198.18.0.5/24", // not aligned
+            "127.0.0.0/24",  // loopback
+            "224.0.0.0/24",  // multicast
+            "0.0.0.0/8",     // unspecified
+            "169.254.0.0/16",
+            "nonsense",
+            "",
+        ] {
+            let cfg = DnsServerConfig {
+                fake_ip_pool_v4: bad.into(),
+                ..server()
+            };
+            assert!(cfg.validate().is_err(), "{bad}");
+        }
+        for good in ["198.18.0.0/15", "10.200.0.0/16", "100.64.0.0/24"] {
+            let cfg = DnsServerConfig {
+                fake_ip_pool_v4: good.into(),
+                ..server()
+            };
+            assert!(cfg.validate().is_ok(), "{good}");
+        }
+        for bad in ["2001:db8::/64", "fdfe:dcba:9876::/120", "fdfe:dcba:9876::1/64", "fd00::/32"] {
+            let cfg = DnsServerConfig {
+                fake_ip_pool_v6: bad.into(),
+                ..server()
+            };
+            assert!(cfg.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn server_upstreams_limits_and_listener_are_validated() {
+        let with = |upstreams: &[&str], listen_port: u16| DnsServerConfig {
+            upstreams: upstreams.iter().map(|s| s.to_string()).collect(),
+            listen_port,
+            ..server()
+        };
+        assert!(with(&["1.1.1.1", "8.8.8.8:5353", "[2606:4700::1111]:53", "::1"], 0)
+            .validate()
+            .is_ok());
+        for bad in [
+            &["not-an-ip"][..],
+            &["0.0.0.0"],
+            &["224.0.0.1"],
+            &["1.1.1.1:0"],
+            &["198.18.0.9"],
+            &[],
+        ] {
+            assert!(with(bad, 0).validate().is_err(), "{bad:?}");
+        }
+        // Disabled configs may keep an empty list while the user edits it.
+        let off = DnsServerConfig {
+            enabled: false,
+            upstreams: vec![],
+            ..server()
+        };
+        assert!(off.validate().is_ok());
+        // The resolver may not forward to its own loopback listener.
+        assert!(with(&["127.0.0.1:5300"], 5300).validate().is_err());
+        assert!(with(&["127.0.0.1:5301"], 5300).validate().is_ok());
+        let many: Vec<&str> = vec!["1.1.1.1"; 9];
+        assert!(with(&many, 0).validate().is_err());
+        for bad in [
+            DnsServerConfig { max_mappings: 1, ..server() },
+            DnsServerConfig { max_mappings: 5_000_000, ..server() },
+            DnsServerConfig { mapping_ttl_secs: 1, ..server() },
+        ] {
+            assert!(bad.validate().is_err());
+        }
+        assert_eq!(parse_resolver_addr(" 9.9.9.9 "), Some("9.9.9.9:53".parse().unwrap()));
+        assert_eq!(
+            parse_resolver_addr("[2001:db8::1]"),
+            Some("[2001:db8::1]:53".parse().unwrap())
+        );
+        assert_eq!(parse_resolver_addr("example.com"), None);
     }
 }

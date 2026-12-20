@@ -92,6 +92,8 @@ struct RunningTun {
     shutdown: watch::Sender<bool>,
     thread: JoinHandle<()>,
     adapter_name: String,
+    /// Built-in resolver for DNS captured in the tunnel; unpublished on stop.
+    _dns: Option<crate::dns::DnsRuntime>,
 }
 
 /// Real Layer-3 virtual TUN engine with dynamic signed driver loading and `smoltcp 0.14`.
@@ -275,6 +277,29 @@ impl TrafficEngine for TunEngine {
 
         ready_rx.recv().context("TUN 协议栈线程初始化失败")??;
 
+        // Captured port-53 traffic is answered here. Published only now that the
+        // device is up; failure tears the adapter down through the worker's shutdown.
+        let dns = {
+            let dns_cfg = ctx.dns_cfg.load_full();
+            if dns_cfg.server.enabled {
+                match crate::dns::DnsRuntime::start(
+                    &dns_cfg.server,
+                    ctx.tun_ipv6,
+                    cfg.outbound_guard,
+                    None,
+                ) {
+                    Ok(runtime) => Some(runtime),
+                    Err(err) => {
+                        let _ = shutdown.send(true);
+                        let _ = thread.join();
+                        return Err(err);
+                    }
+                }
+            } else {
+                None
+            }
+        };
+
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,
@@ -293,6 +318,7 @@ impl TrafficEngine for TunEngine {
             shutdown,
             thread,
             adapter_name,
+            _dns: dns,
         });
         Ok(())
     }

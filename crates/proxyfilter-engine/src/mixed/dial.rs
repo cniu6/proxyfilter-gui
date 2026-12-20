@@ -10,7 +10,7 @@ use proxyfilter_core::{
 };
 use std::net::{IpAddr, SocketAddr};
 use tokio::io::BufReader;
-use tokio::net::{lookup_host, TcpSocket, TcpStream};
+use tokio::net::{TcpSocket, TcpStream};
 
 pub(super) struct Dial<'a> {
     pub target: &'a Endpoint,
@@ -94,10 +94,10 @@ impl Dial<'_> {
         nic: Option<&str>,
         proxy: bool,
     ) -> Result<BufReader<TcpStream>> {
-        let resolved = lookup_host((hop.host.as_str(), hop.port)).await?;
+        let resolved = crate::dns::resolve_direct(&hop.host, hop.port).await?;
         let mut last_error: Option<anyhow::Error> = None;
         let mut policy_denied = false;
-        for address in resolved.take(16) {
+        for address in resolved.into_iter().take(16) {
             let ip = address.ip().to_canonical();
             if proxy {
                 self.check_proxy(&ip.to_string(), address.port())?;

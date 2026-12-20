@@ -16,7 +16,7 @@ pub use config::{
     DEFAULT_ENGINE, MAX_PROXY_PORTS,
 };
 pub use dns::{
-    is_fake_ip, is_multicast_or_link_local, same_program, AutoBypassReason, DnsAndLeakConfig,
+    is_fake_ip, is_multicast_or_link_local, parse_resolver_addr, DnsServerConfig, DnsServerMode, same_program, AutoBypassReason, DnsAndLeakConfig,
     Ipv6LeakPolicy, QuicFallbackPolicy, BUILTIN_PROXY_CORES,
 };
 pub use exchange::{

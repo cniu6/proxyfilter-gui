@@ -615,14 +615,32 @@ impl TunStack {
             let (proc_pid, proc_name, proc_path) = owner_fields(owner);
             let dns = ctx.dns_cfg.load_full();
             let snapshot = ctx.rules.snapshot();
-            let outcome = evaluate_flow(
+            let dns_svc = crate::dns::current();
+            // A FakeIP destination is restored to its domain before the rules run;
+            // an address from the pool without a mapping must never be dialed.
+            let domain = match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
+                crate::dns::FakeLookup::Domain(domain) => Some(domain),
+                crate::dns::FakeLookup::Unmapped => {
+                    ctx.telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        "fakeip",
+                        format!("TUN TCP refused unmapped FakeIP -> {dst}"),
+                    );
+                    return false;
+                }
+                crate::dns::FakeLookup::NotFake => None,
+            };
+            let outcome = evaluate_flow_target(
                 &dns,
                 &snapshot,
                 &ctx.loop_guard,
                 (proc_pid, &proc_name, &proc_path),
+                domain.as_deref(),
                 dst,
                 TransportProtocol::Tcp,
             );
+            let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
             let node = match &outcome.action {
                 RuleAction::Proxy(id) => snapshot.lookup_route(id),
                 _ => None,
@@ -635,12 +653,15 @@ impl TunStack {
                     .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
             };
 
-            let record = build_record(
+            let record = build_record_for_target(
+                EngineMode::Tun,
+                "tun-client",
                 proc_pid,
                 &proc_name,
                 &proc_path,
                 TransportProtocol::Tcp,
                 src,
+                domain.as_deref(),
                 dst,
                 &outcome,
                 nic.as_deref(),
@@ -653,7 +674,8 @@ impl TunStack {
                 protection.handle_direct_connections,
             );
 
-            let missing_proxy = matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
+            let missing_proxy =
+                hijack.is_none() && matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
             if matches!(
                 outcome.action,
                 RuleAction::Block | RuleAction::AdaptiveGroup { .. }
@@ -703,10 +725,18 @@ impl TunStack {
                 },
             );
 
+            if let Some(service) = hijack {
+                // DNS sent into the tunnel is answered here, never forwarded.
+                rt.spawn(async move {
+                    crate::dns::serve_bridge(service, to_up_rx, from_up_tx).await;
+                    flow.close();
+                });
+                return true;
+            }
             let req = UpstreamTarget {
                 ctx: Arc::clone(ctx),
                 dst,
-                domain: None,
+                domain,
                 action: outcome.action,
                 node,
                 nic,
@@ -922,14 +952,31 @@ impl TunStack {
         let dns = ctx.dns_cfg.load_full();
         let (proc_pid, proc_name, proc_path) = owner_fields(owner);
         let snapshot = ctx.rules.snapshot();
-        let outcome = evaluate_flow(
+        let dns_svc = crate::dns::current();
+        let domain = match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
+            crate::dns::FakeLookup::Domain(domain) => Some(domain),
+            crate::dns::FakeLookup::Unmapped => {
+                ctx.telemetry.mem_logs().push(
+                    MemLogLevel::Warn,
+                    MemLogCategory::Bypass,
+                    "fakeip",
+                    format!("TUN UDP refused unmapped FakeIP -> {dst}"),
+                );
+                self.udp_refused.insert(key, Instant::now());
+                return;
+            }
+            crate::dns::FakeLookup::NotFake => None,
+        };
+        let outcome = evaluate_flow_target(
             &dns,
             &snapshot,
             &ctx.loop_guard,
             (proc_pid, &proc_name, &proc_path),
+            domain.as_deref(),
             dst,
             TransportProtocol::Udp,
         );
+        let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
         let node = match &outcome.action {
             RuleAction::Proxy(id) => snapshot.lookup_route(id),
             _ => None,
@@ -942,12 +989,15 @@ impl TunStack {
                 .clone()
                 .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
-        let record = build_record(
+        let record = build_record_for_target(
+            EngineMode::Tun,
+            "tun-client",
             proc_pid,
             &proc_name,
             &proc_path,
             TransportProtocol::Udp,
             src,
+            domain.as_deref(),
             dst,
             &outcome,
             nic.as_deref(),
@@ -970,6 +1020,30 @@ impl TunStack {
         ) {
             flow.block();
             self.udp_refused.insert(key, Instant::now());
+            return;
+        }
+        if let Some(service) = hijack {
+            let idle_timeout = Duration::from_secs(dns.udp_session_timeout_secs.clamp(1, 86_400));
+            let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
+            for payload in payloads {
+                let _ = tx.try_send(payload);
+            }
+            self.udp_sessions.insert(
+                key,
+                UdpSessionEntry {
+                    tx,
+                    last_active: Instant::now(),
+                    idle_timeout,
+                },
+            );
+            let reply_tx = self.udp_reply_tx.clone();
+            rt.spawn(async move {
+                crate::dns::serve_datagrams(service, rx, idle_timeout, reply_tx, move |reply| {
+                    build_udp_packet(dst, src, reply)
+                })
+                .await;
+                flow.close();
+            });
             return;
         }
         if matches!(outcome.action, RuleAction::Proxy(_)) {
@@ -1025,7 +1099,7 @@ impl TunStack {
         let req = UpstreamTarget {
             ctx: Arc::clone(ctx),
             dst,
-            domain: None,
+            domain,
             action: outcome.action,
             node,
             nic,
@@ -1044,6 +1118,17 @@ impl TunStack {
             .await;
         });
     }
+}
+
+/// DNS sent into the tunnel is answered by the built-in resolver unless a rule
+/// blocks it or the sender is exempt (proxy cores, our own process).
+fn dns_hijack_applies(outcome: &MatchOutcome, port: u16) -> bool {
+    port == 53
+        && outcome.rule_source != RuleSource::LoopGuard
+        && !matches!(
+            outcome.action,
+            RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+        )
 }
 
 pub(crate) fn udp_policy_rejects(
@@ -1077,6 +1162,7 @@ fn owner_fields(owner: Option<crate::process::RunningProcessInfo>) -> (u32, Stri
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn evaluate_flow(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
@@ -1170,6 +1256,7 @@ fn eval_flow_target(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(windows, allow(dead_code))]
 fn build_record(
     pid: u32,
     proc_name: &str,
@@ -1196,6 +1283,7 @@ fn build_record(
 
 /// One connection record for any engine that sees the app's own endpoints.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn build_record_for(
     mode: EngineMode,
     unknown_name: &str,

@@ -48,6 +48,15 @@ impl<'a> Datagram<'a> {
             return None;
         };
         let port = u16::from_be_bytes([*hi, *lo]);
+        // FakeIP destinations are restored to their domain; unmapped ones are dropped.
+        let host = match host.parse::<IpAddr>() {
+            Ok(ip) => match crate::dns::restore(crate::dns::current().as_deref(), ip) {
+                crate::dns::FakeLookup::Domain(domain) => domain,
+                crate::dns::FakeLookup::Unmapped => return None,
+                crate::dns::FakeLookup::NotFake => host,
+            },
+            Err(_) => host,
+        };
         (port != 0).then_some(Self {
             target: Target { host, port },
             payload,
