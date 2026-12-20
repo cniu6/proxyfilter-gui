@@ -382,11 +382,17 @@ pub(super) fn spawn_server(
                     }
                     continue;
                 };
-                if wait_for_client(&pipe).is_err() || stop.load(Ordering::Acquire) {
+                let connected = wait_for_client(&pipe);
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                // Listen again before handling or dropping `pipe`, so a client
+                // that hangs up before `ConnectNamedPipe` finishes never leaves
+                // zero instances alive (ERROR_FILE_NOT_FOUND).
+                next = create_instance(&name, false).ok();
+                if connected.is_err() {
                     continue;
                 }
-                // Listen again before serving, so clients never see no pipe.
-                next = create_instance(&name, false).ok();
                 let mut conn = Conn::new(pipe, true);
                 let Some(slot) = WorkerSlot::acquire(&workers, limits.max_workers) else {
                     conn.arm(Duration::from_millis(500));
