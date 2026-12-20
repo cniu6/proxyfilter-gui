@@ -505,3 +505,40 @@ fn pending_migration_marker_blocks_subsequent_migrations_and_clears_on_rollback(
         Some(&CryptoError::MigrationFailed)
     );
 }
+
+#[test]
+fn unlock_falls_back_to_valid_encrypted_backup_on_invalid_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.5")).unwrap();
+    store
+        .enable_encryption_with_params("pw-hdr", fast_params())
+        .unwrap();
+    let good = fs::read(dir.path().join("config.toml")).unwrap();
+    fs::write(dir.path().join("config.toml.bak"), &good).unwrap();
+    // Truncate primary header so `unlock_from_bytes` returns InvalidHeader.
+    fs::write(dir.path().join("config.toml"), b"PFENC\0\x01").unwrap();
+
+    let fresh = PersistenceStore::new(dir.path());
+    fresh.unlock("pw-hdr").unwrap();
+    assert!(fresh.session_key().is_set());
+}
+
+#[test]
+fn argon2_params_enforce_combined_cost_ceiling() {
+    assert!(Argon2Params {
+        mem_kib: 524_288,
+        iterations: 64,
+        parallelism: 16,
+    }
+    .validate()
+    .is_err());
+    assert!(Argon2Params {
+        mem_kib: 262_144,
+        iterations: 8,
+        parallelism: 1,
+    }
+    .validate()
+    .is_err());
+    assert!(Argon2Params::DEFAULT.validate().is_ok());
+}

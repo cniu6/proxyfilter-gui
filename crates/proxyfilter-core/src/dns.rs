@@ -117,11 +117,12 @@ impl Default for DnsServerConfig {
     }
 }
 
-/// Parse `ip` or `ip:port` / `[v6]:port` (default port 53).
+/// Parse `ip` or `ip:port` / `[v6]:port` (default port 53), canonicalizing
+/// IPv4-mapped IPv6 addresses to plain IPv4 so socket families match.
 pub fn parse_resolver_addr(text: &str) -> Option<std::net::SocketAddr> {
     let text = text.trim();
     if let Ok(sa) = text.parse::<std::net::SocketAddr>() {
-        return Some(sa);
+        return Some(std::net::SocketAddr::new(sa.ip().to_canonical(), sa.port()));
     }
     let bare = text
         .strip_prefix('[')
@@ -129,7 +130,21 @@ pub fn parse_resolver_addr(text: &str) -> Option<std::net::SocketAddr> {
         .unwrap_or(text);
     bare.parse::<IpAddr>()
         .ok()
-        .map(|ip| std::net::SocketAddr::new(ip, 53))
+        .map(|ip| std::net::SocketAddr::new(ip.to_canonical(), 53))
+}
+
+fn is_reserved_fake_v4_pool(net: ipnet::Ipv4Net) -> bool {
+    use std::net::Ipv4Addr;
+    const BENCHMARK: ipnet::Ipv4Net = ipnet::Ipv4Net::new_assert(Ipv4Addr::new(198, 18, 0, 0), 15);
+    const CGNAT: ipnet::Ipv4Net = ipnet::Ipv4Net::new_assert(Ipv4Addr::new(100, 64, 0, 0), 10);
+    const RFC1918_10: ipnet::Ipv4Net = ipnet::Ipv4Net::new_assert(Ipv4Addr::new(10, 0, 0, 0), 8);
+    const RFC1918_172: ipnet::Ipv4Net =
+        ipnet::Ipv4Net::new_assert(Ipv4Addr::new(172, 16, 0, 0), 12);
+    const RFC1918_192: ipnet::Ipv4Net =
+        ipnet::Ipv4Net::new_assert(Ipv4Addr::new(192, 168, 0, 0), 16);
+    [BENCHMARK, CGNAT, RFC1918_10, RFC1918_172, RFC1918_192]
+        .iter()
+        .any(|allowed| allowed.contains(&net))
 }
 
 impl DnsServerConfig {
@@ -139,18 +154,12 @@ impl DnsServerConfig {
             .trim()
             .parse()
             .map_err(|_| anyhow::anyhow!("FakeIP IPv4 地址池不是有效的 CIDR"))?;
-        let ip = net.network();
         anyhow::ensure!(
             (8..=24).contains(&net.prefix_len()),
             "FakeIP IPv4 地址池前缀须在 /8 到 /24 之间"
         );
         anyhow::ensure!(
-            net.network() == net.addr()
-                && !ip.is_loopback()
-                && !ip.is_multicast()
-                && !ip.is_link_local()
-                && !ip.is_unspecified()
-                && ip.octets()[0] < 224,
+            net.network() == net.addr() && is_reserved_fake_v4_pool(net),
             "FakeIP IPv4 地址池必须是对齐的保留网段"
         );
         Ok(net)
@@ -197,7 +206,10 @@ impl DnsServerConfig {
                 .ok_or_else(|| anyhow::anyhow!("上游 DNS 地址无效"))?;
             let ip = addr.ip().to_canonical();
             anyhow::ensure!(
-                addr.port() != 0 && !ip.is_unspecified() && !ip.is_multicast(),
+                addr.port() != 0
+                    && !ip.is_unspecified()
+                    && !ip.is_multicast()
+                    && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast()),
                 "上游 DNS 地址无效"
             );
             anyhow::ensure!(
@@ -468,6 +480,8 @@ mod tests {
             "224.0.0.0/24",  // multicast
             "0.0.0.0/8",     // unspecified
             "169.254.0.0/16",
+            "1.1.1.0/24",
+            "8.8.8.0/24",
             "nonsense",
             "",
         ] {

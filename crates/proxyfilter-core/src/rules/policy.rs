@@ -75,31 +75,43 @@ fn validate_extensions(
     Ok(())
 }
 
+/// Maximum proxy-group nesting depth matching `resolve_target`'s runtime cap.
+const MAX_GROUP_DEPTH: usize = 8;
+
 fn check_group_cycles(groups: &[ProxyGroup], map: &HashMap<&str, usize>) -> Result<()> {
     fn visit(
         idx: usize,
         groups: &[ProxyGroup],
         map: &HashMap<&str, usize>,
         marks: &mut [u8],
-    ) -> Result<()> {
+        memo_depth: &mut [usize],
+    ) -> Result<usize> {
         match marks[idx] {
-            2 => return Ok(()),
+            2 => return Ok(memo_depth[idx]),
             1 => return Err(Issue::GroupMember.at(Position::Group(idx + 1))),
             _ => {}
         }
         marks[idx] = 1;
+        let mut max_child = 0usize;
         for m in &groups[idx].members {
             if let Some(&sub) = map.get(m.as_str()) {
-                visit(sub, groups, map, marks).context(Position::Group(idx + 1))?;
+                let d =
+                    visit(sub, groups, map, marks, memo_depth).context(Position::Group(idx + 1))?;
+                max_child = max_child.max(d + 1);
             }
         }
+        if max_child >= MAX_GROUP_DEPTH {
+            return Err(Issue::GroupMember.at(Position::Group(idx + 1)));
+        }
         marks[idx] = 2;
-        Ok(())
+        memo_depth[idx] = max_child;
+        Ok(max_child)
     }
     let mut marks = vec![0u8; groups.len()];
+    let mut memo_depth = vec![0usize; groups.len()];
     for i in 0..groups.len() {
         if marks[i] == 0 {
-            visit(i, groups, map, &mut marks)?;
+            visit(i, groups, map, &mut marks, &mut memo_depth)?;
         }
     }
     Ok(())

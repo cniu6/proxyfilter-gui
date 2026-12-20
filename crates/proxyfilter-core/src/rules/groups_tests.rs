@@ -410,3 +410,24 @@ fn fallback_direct_group_blocks_when_no_compatible_candidates_exist() {
     };
     assert_eq!(engine.preview(&udp_q).action, RuleAction::Block);
 }
+
+#[test]
+fn group_validation_rejects_nesting_deeper_than_runtime_cap() {
+    let proxies = vec![node("n1", Some(10), true)];
+    let mut groups = Vec::new();
+    for i in 0..9 {
+        let member = if i == 8 {
+            "n1".to_owned()
+        } else {
+            format!("g{}", i + 1)
+        };
+        groups.push(ProxyGroup {
+            id: format!("g{i}"),
+            name: format!("g{i}"),
+            strategy: ProxyGroupStrategy::Manual,
+            members: vec![member],
+            ..Default::default()
+        });
+    }
+    assert!(validate_routing(&[], &proxies, &groups, &RuleAction::Direct).is_err());
+}

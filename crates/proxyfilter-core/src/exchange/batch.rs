@@ -224,18 +224,20 @@ pub fn apply_rules_batch(
                 Issue::RuleId
             );
             next.rules = imported;
+            next.default_rule_priority = None;
         }
         BatchImportMode::Append => {
             let mut taken: HashSet<String> = next.rules.iter().map(|r| r.id.clone()).collect();
             let mut seen_batch = HashSet::with_capacity(imported.len());
             for rule in &mut imported {
-                if !rule.id.is_empty() && !seen_batch.insert(rule.id.clone()) {
+                if rule.id.is_empty() || rule.id == DEFAULT_RULE_ID {
+                    rule.id = fresh_unique(&mut taken, "rule", &gen_id);
+                    continue;
+                }
+                if !seen_batch.insert(rule.id.clone()) {
                     return Err(anyhow!(Issue::RuleId));
                 }
-                if rule.id.is_empty()
-                    || rule.id == DEFAULT_RULE_ID
-                    || !taken.insert(rule.id.clone())
-                {
+                if !taken.insert(rule.id.clone()) {
                     rule.id = fresh_unique(&mut taken, "rule", &gen_id);
                 }
             }

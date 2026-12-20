@@ -294,3 +294,25 @@ tls_skip_verfy = true
 "#;
     assert!(parse_proxies_batch(bad_proxy_toml).is_err());
 }
+
+#[test]
+fn replace_clears_elevated_default_priority_and_append_remaps_multiple_defaults() {
+    let mut cfg = AppConfig {
+        default_rule_priority: Some(20),
+        ..Default::default()
+    };
+    let imported = vec![sample_rule("r1", "Low", None, &[])];
+    apply_rules_batch(&mut cfg, imported, BatchImportMode::Replace, gen()).unwrap();
+    assert_eq!(cfg.default_rule_priority, None);
+
+    let defaults = vec![
+        sample_rule(DEFAULT_RULE_ID, "D1", None, &[]),
+        sample_rule(DEFAULT_RULE_ID, "D2", None, &[]),
+    ];
+    assert_eq!(
+        apply_rules_batch(&mut cfg, defaults, BatchImportMode::Append, gen()).unwrap(),
+        2
+    );
+    assert_eq!(cfg.rules.len(), 3);
+    assert!(cfg.rules.iter().all(|r| r.id != DEFAULT_RULE_ID));
+}

@@ -274,9 +274,9 @@ impl PersistenceStore {
                         self.session_key.set(key);
                         return Ok(());
                     }
-                    Err(CryptoError::AuthFailed) => {
+                    Err(CryptoError::AuthFailed | CryptoError::InvalidHeader) => {
                         // Also try an encrypted backup with the same passphrase in case
-                        // primary was corrupted on disk; a wrong passphrase fails both.
+                        // primary was corrupted or truncated on disk; a wrong passphrase fails both.
                         if let Some(bak) =
                             read(&backup_path(&self.config_path), MAX_ENCRYPTED_BYTES)?
                         {
@@ -480,7 +480,7 @@ fn verify_passphrase_against_targets(
     if let Some(target) = primary {
         match unlock_from_bytes(&target.payload, DocKind::Config, passphrase) {
             Ok((_, key)) => return Ok(key),
-            Err(CryptoError::AuthFailed) => {
+            Err(CryptoError::AuthFailed | CryptoError::InvalidHeader) => {
                 if let Some(b) = targets
                     .iter()
                     .find(|t| t.path == bak && is_encrypted_bytes(&t.payload))
