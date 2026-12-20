@@ -38,23 +38,13 @@
 
 ## Screenshots
 
-### Windows (real window, live sample traffic)
+### Windows core views
 
 <table>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/overview-dark.png" alt="Overview (dark)" /><br />
-      <sub><b>Overview · Dark</b> — live rates, dual-line chart, per-app / per-node totals, routing topology</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-light.png" alt="Overview (light)" /><br />
-      <sub><b>Overview · Light</b> — adaptive day theme and sidebar mini traffic chart</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/connections-dark.png" alt="Connections" /><br />
-      <sub><b>Connections</b> — compact table with process, target, matched rule, route and bytes</sub>
+      <sub><b>Overview</b> — live rates, dual-line chart, per-app / per-node totals, routing topology</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/rules-dark.png" alt="Routing rules" /><br />
@@ -64,83 +54,41 @@
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/proxies-dark.png" alt="Proxies and groups" /><br />
-      <sub><b>Proxies &amp; groups</b> — HTTP CONNECT / SOCKS5, auto-select, failover, load balance</sub>
+      <sub><b>Proxies &amp; groups</b> — HTTP CONNECT / SOCKS5, auto-select and traffic totals</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/engines-dark.png" alt="Engines" /><br />
-      <sub><b>Engines</b> — <code>wintun.dll</code> / <code>WinDivert</code> readiness, port status, takeover layers</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/protection-dark.png" alt="Protection" /><br />
-      <sub><b>Advanced protection</b> — loop / DNS-loop guard, proxy-core bypass, UDP/QUIC policy</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/settings-dark.png" alt="Settings" /><br />
-      <sub><b>Settings</b> — tri-state theme with ripple, Mica backdrop, languages, in-memory log</sub>
+      <sub><b>Engines</b> — driver readiness, port status and takeover layers</sub>
     </td>
   </tr>
 </table>
 
-### macOS Screenshots (PR #2 Tray & Dual-Theme Overview)
-
-> Captured from PR #2 with an isolated data directory and loopback port; hardware verification for the latest 0.01 changes and Network Extension is still pending.
+### macOS &amp; Linux previews
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS Overview (dark)" /><br />
-      <sub><b>Dark overview</b> — traffic lights, adaptive fork mark, sidebar mini sparkline</sub>
-    </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS Overview (light)" /><br />
-      <sub><b>Light overview</b> — aligned title band and light sidebar</sub>
+      <sub><b>macOS light overview</b> — traffic lights and light sidebar (PR #2)</sub>
     </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS dark menu-bar icon" /><br />
-      <sub><b>Dark menu bar</b> — pale adaptive tile</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS light menu-bar icon" /><br />
-      <sub><b>Light menu bar</b> — dark adaptive tile</sub>
-    </td>
-    <td width="34%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS tray menu" /><br />
-      <sub><b>Tray menu</b> — Open / Hide / Exit</sub>
-    </td>
-  </tr>
-</table>
-
-### Linux Desktop Screenshots
-
-<table>
-  <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE overview" /><br />
-      <sub><b>KDE Plasma overview</b> — isolated desktop session</sub>
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS tray menu" /><br />
+      <sub><b>macOS tray menu</b> — adaptive menu-bar icon · Open / Hide / Exit</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME (Mutter)" /><br />
-      <sub><b>Wayland · GNOME (Mutter 46.2, nested)</b> — client-side titlebar and window buttons</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 with compositor" /><br />
-      <sub><b>X11 · Xfwm4 (compositor on)</b> — client frame and shadow</sub>
+      <sub><b>Linux Wayland · GNOME</b> — nested Mutter 46.2 window with client-side titlebar</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier tray" /><br />
-      <sub><b>KDE StatusNotifier tray</b> — icon and menu</sub>
+      <sub><b>Linux KDE tray</b> — StatusNotifier icon and menu</sub>
     </td>
   </tr>
 </table>
+
+> More screenshots live in [`docs/screenshots/`](docs/screenshots/) (light overview, connections, protection, settings) and [`docs/acceptance/`](docs/acceptance/) (Linux X11/KDE, macOS dark/light tray icons). Hardware verification for 0.01 macOS changes and Network Extension is still pending.
 
 Additional 0.01 isolated X11 captures: [port selection](docs/acceptance/linux-001-ports.png), [compact dark mode](docs/acceptance/linux-001-ports-compact.png), and [requirements check](docs/acceptance/linux-001-requirements.png). Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
 
