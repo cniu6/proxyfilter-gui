@@ -47,7 +47,7 @@ pub(super) enum Field {
 
 const WIDE: [(Field, Col); 10] = [
     (Field::Position, Col::fixed(58.)),
-    (Field::Name, Col::grow_by(150., 2.)),
+    (Field::Name, Col::grow_by(128., 2.)),
     (Field::Apps, Col::grow_by(100., 1.1)),
     // An address chip such as "IP 100.64.0.5" stays readable.
     (Field::Hosts, Col::grow_by(118., 1.3)),

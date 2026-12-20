@@ -33,6 +33,7 @@ async fn run(core: Weak<UnifiedCore>) {
     // died while the app was closed is not the first pick after a start.
     let mut last_round: Option<Instant> = None;
     let mut last_probe: HashMap<String, Instant> = HashMap::new();
+    let mut pending: HashSet<String> = HashSet::new();
     loop {
         tick.tick().await;
         let Some(core) = core.upgrade() else { return };
@@ -46,7 +47,8 @@ async fn run(core: Weak<UnifiedCore>) {
         if closed {
             return;
         }
-        let failed = core.telemetry.take_upstream_failures();
+        // Failures wait here until a probe actually runs for them.
+        pending.extend(core.telemetry.take_upstream_failures());
         let live =
             core.engine_status() == EngineStatus::Running || core.lifecycle.ports.any_running();
         if !live {
@@ -54,22 +56,23 @@ async fn run(core: Weak<UnifiedCore>) {
             continue;
         }
         let members = auto_members(&core.config.read());
+        pending.retain(|id| members.contains(id));
         if members.is_empty() {
             continue;
         }
         let now = Instant::now();
-        let mut due: Vec<String> = if last_round.is_none_or(|at| now.duration_since(at) >= PERIOD) {
-            last_round = Some(now);
+        let full = last_round.is_none_or(|at| now.duration_since(at) >= PERIOD);
+        let mut due: Vec<String> = if full {
             members.iter().cloned().collect()
         } else {
-            failed
-                .into_iter()
-                .filter(|id| members.contains(id))
+            pending
+                .iter()
                 .filter(|id| {
                     last_probe
-                        .get(id)
+                        .get(*id)
                         .is_none_or(|at| now.duration_since(*at) >= RECHECK)
                 })
+                .cloned()
                 .collect()
         };
         if due.is_empty() {
@@ -77,9 +80,13 @@ async fn run(core: Weak<UnifiedCore>) {
         }
         due.sort();
         // Busy, closing or an already-running probe are all fine to skip:
-        // the next tick tries again.
+        // nothing is marked done, so the next tick tries again.
         if core.probe_all_nodes(&due).is_ok() {
+            if full {
+                last_round = Some(now);
+            }
             for id in due {
+                pending.remove(&id);
                 last_probe.insert(id, now);
             }
         }

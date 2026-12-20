@@ -26,10 +26,19 @@ const COLS: [Col; 8] = [
     Col::fixed(78.).end(),
 ];
 
-// Keep byte counts and lifetime in the details when only five columns fit.
+/// Five narrower columns for a small window; byte counts and lifetime move
+/// to the details.
+const COMPACT: [Col; 5] = [
+    Col::grow_by(112., 1.),
+    Col::grow_by(96., 1.4),
+    Col::fixed(60.),
+    Col::grow_by(104., 1.3),
+    Col::fixed(78.),
+];
+
 pub(super) fn columns(compact: bool) -> &'static [Col] {
     if compact {
-        &COLS[..5]
+        &COMPACT
     } else {
         &COLS
     }
@@ -113,11 +122,11 @@ fn record(
                 16.,
                 cx,
             ))
-            // The name keeps its room; the PID gives way first.
+            // The name keeps most of the cell; the PID gives way first.
             .child(
                 clipped(display::process_name(row).to_owned())
                     .flex_shrink_0()
-                    .max_w(px(150.))
+                    .max_w(relative(0.7))
                     .font_medium(),
             )
             .when(row.pid != 0, |cell| {

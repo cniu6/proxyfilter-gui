@@ -59,13 +59,14 @@ const MIDDLE: [(Field, Col); 8] = [
     (Field::Status, Col::fixed(100.)),
     (Field::Actions, Col::fixed(120.).end()),
 ];
-const NARROW: [(Field, Col); 6] = [
+// A small window keeps the row actions in view; the exit IP waits for a
+// wider one.
+const NARROW: [(Field, Col); 5] = [
     (Field::Check, Col::fixed(46.)),
-    (Field::Name, Col::grow_by(98., 1.3)),
-    (Field::Server, Col::grow(112.)),
-    (Field::Exit, Col::grow(108.)),
-    (Field::Status, Col::fixed(90.)),
-    (Field::Actions, Col::fixed(126.).end()),
+    (Field::Name, Col::grow_by(96., 1.3)),
+    (Field::Server, Col::grow(104.)),
+    (Field::Status, Col::fixed(96.)),
+    (Field::Actions, Col::fixed(120.).end()),
 ];
 
 fn columns(app: &ProxyFilterApp) -> &'static [(Field, Col)] {
