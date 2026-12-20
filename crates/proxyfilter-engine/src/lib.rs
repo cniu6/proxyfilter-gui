@@ -1,6 +1,7 @@
 pub mod chain;
 pub mod connections;
 pub mod direct_nic;
+pub mod ipc;
 #[cfg(windows)]
 mod embedded_drivers;
 pub mod limits;

@@ -376,7 +376,7 @@ pub enum RuleSource {
 }
 
 /// A bounded connection event. `rule_name` retains its original text for logs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionRecord {
     pub id: u64,
     pub timestamp_ms: u64,

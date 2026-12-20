@@ -49,6 +49,7 @@ impl UnifiedCore {
                         result.map_err(|_| anyhow!(notices::SIGNAL))?;
                     }
                     () = deadline(run_for) => (),
+                    () = self.exit.notified() => (),
                     result = monitor => result?,
                 }
                 Ok(())

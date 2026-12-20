@@ -14,6 +14,7 @@ mod palette;
 pub(crate) mod prefs;
 mod profiles_cache;
 mod rule_draft;
+pub(crate) mod remote;
 mod shell;
 #[cfg(target_os = "linux")]
 pub(crate) use shell::frame::claim_x11_frame;

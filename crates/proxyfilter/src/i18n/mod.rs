@@ -184,6 +184,10 @@ macro_rules! embed_locale_sections {
                 "runtime",
                 include_str!(concat!("../../locales/", $dir, "/runtime.json")),
             ),
+            (
+                "ipc",
+                include_str!(concat!("../../locales/", $dir, "/ipc.json")),
+            ),
             #[cfg(any(feature = "desktop", test))]
             (
                 "chains",
@@ -426,6 +430,7 @@ macro_rules! catalog {
 pub(crate) use catalog;
 
 pub(crate) mod cli;
+pub(crate) mod ipc;
 pub(crate) mod problem;
 pub(crate) mod runtime;
 

@@ -41,6 +41,8 @@ pub(crate) struct Options {
     #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) auto_activate: Option<crate::elevation::ElevationTarget>,
     pub(crate) run_for: Option<Duration>,
+    /// Query a running background instance over its control channel and exit.
+    pub(crate) ipc_status: bool,
     data_dir_given: bool,
 }
 
@@ -73,12 +75,14 @@ impl Options {
         let mut elevated_verify = None;
         let mut auto_activate = None;
         let mut run_for = None;
+        let mut ipc_status = false;
         while let Some(flag) = args.next() {
             match flag.to_str() {
                 Some("-h" | "--help") => return Ok(Invocation::Help),
                 Some("-V" | "--version") => return Ok(Invocation::Version),
                 Some("--headless") => headless = true,
                 Some("--minimized") => minimized = true,
+                Some("--ipc-status") => ipc_status = true,
                 Some("--service") => {
                     headless = true;
                     service = true;
@@ -134,6 +138,15 @@ impl Options {
             !service || run_for.is_none(),
             Problem::new(tr::service_no_duration, "PF1108")
         );
+        ensure!(
+            !ipc_status
+                || !(service
+                    || run_for.is_some()
+                    || elevated_verify.is_some()
+                    || auto_activate.is_some()
+                    || minimized),
+            Problem::new(tr::unknown_option, "PF1105")
+        );
         Ok(Invocation::Run(Self {
             data_dir_given: data_dir.is_some(),
             data_dir: data_dir.unwrap_or_else(default_data_dir),
@@ -143,6 +156,7 @@ impl Options {
             elevated_verify,
             auto_activate,
             run_for,
+            ipc_status,
         }))
     }
 }
@@ -313,6 +327,7 @@ mod tests {
                 "--headless",
                 "--run-for",
                 "--service",
+                "--ipc-status",
                 "--help",
             ] {
                 assert!(text.contains(option), "help in {locale:?} misses {option}");
@@ -320,6 +335,23 @@ mod tests {
         }
         let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent-readme.md");
         assert!(bundled.is_file(), "repo-root agent guide is missing");
+    }
+
+    #[test]
+    fn ipc_status_is_a_plain_flag_that_excludes_run_modes() {
+        assert!(!parse(&[]).unwrap().unwrap().ipc_status);
+        assert!(parse(&["--ipc-status"]).unwrap().unwrap().ipc_status);
+        let with_dir = parse(&["--ipc-status", "--data-dir", "x"]).unwrap().unwrap();
+        assert!(with_dir.ipc_status);
+        assert_eq!(with_dir.data_dir, PathBuf::from("x"));
+        for args in [
+            &["--ipc-status", "--service"][..],
+            &["--ipc-status", "--headless", "--run-for", "3"],
+            &["--ipc-status", "--minimized"],
+        ] {
+            let error = parse(args).err().unwrap();
+            assert_eq!(Problem::from_error(&error).code(), "PF1105");
+        }
     }
 
     #[test]
