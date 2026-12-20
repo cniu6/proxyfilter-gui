@@ -6,6 +6,8 @@ crate::i18n::catalog! {
     upstreams;
     upstream_hint;
     no_nodes;
+    type_ss;
+    type_ss_udp;
     not_probed;
     probe;
     editor;

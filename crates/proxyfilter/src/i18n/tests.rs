@@ -37,6 +37,8 @@ fn known(word: &str) -> bool {
             | "FakeIP"
             | "Fake"
             | "Shadowsocks"
+            | "SS"
+            | "UDP"
             | "WinTun"
             | "Callout"
             | "DoH"

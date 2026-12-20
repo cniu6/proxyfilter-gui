@@ -314,8 +314,10 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         ProxyProtocol::Socks4a => ("SOCKS4a", TypeTone::Socks),
         ProxyProtocol::Http => ("HTTP", TypeTone::Http),
         ProxyProtocol::Https => ("HTTPS", TypeTone::Http),
-        ProxyProtocol::Shadowsocks if node.supports_udp => ("SS + UDP", TypeTone::Shadowsocks),
-        ProxyProtocol::Shadowsocks => ("SS", TypeTone::Shadowsocks),
+        ProxyProtocol::Shadowsocks if node.supports_udp => {
+            (tr::type_ss_udp(), TypeTone::Shadowsocks)
+        }
+        ProxyProtocol::Shadowsocks => (tr::type_ss(), TypeTone::Shadowsocks),
     };
     let health = match (node.healthy, node.latency_ms) {
         (true, ms) => Health::Up(ms),
