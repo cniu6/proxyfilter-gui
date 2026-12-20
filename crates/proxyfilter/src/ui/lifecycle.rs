@@ -73,6 +73,8 @@ impl ProxyFilterApp {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if weak
                 .update_in(cx, |app, window, cx| {
+                    #[cfg(target_os = "linux")]
+                    app.sync_portal_accent(cx);
                     app.tick_wifi(window, cx);
                     // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
                     if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
@@ -102,6 +104,18 @@ impl ProxyFilterApp {
             }
         })
         .detach();
+    }
+
+    /// Re-apply the palette when the desktop portal reports a new accent
+    /// colour, so a change in system settings shows without a restart.
+    #[cfg(target_os = "linux")]
+    fn sync_portal_accent(&mut self, cx: &mut Context<Self>) {
+        let generation = crate::system::portal::generation();
+        if generation != self.portal_generation {
+            self.portal_generation = generation;
+            super::palette::apply(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn spawn_tray(&mut self, _window: &mut Window, cx: &mut Context<Self>) {

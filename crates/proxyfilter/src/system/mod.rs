@@ -5,6 +5,8 @@ use std::io;
 use std::path::Path;
 
 pub(crate) mod entries;
+#[cfg(target_os = "linux")]
+pub(crate) mod portal;
 #[cfg(not(windows))]
 mod unix;
 #[cfg(windows)]
@@ -121,6 +123,29 @@ pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
         .arg(path)
         .spawn()
         .map(|_| ())
+}
+
+/// Open the OS page that grants location access, which Wi-Fi scans need on
+/// Windows and macOS. Other systems have no such page.
+pub(crate) fn open_location_privacy() -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg("ms-settings:privacy-location")
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 /// Strictly allow `https://` URLs without whitespace, control characters or shell metacharacters.
@@ -261,9 +286,32 @@ mod tests {
     }
 
     #[test]
+    fn launch_agent_label_matches_the_shared_bundle_identifier() {
+        let shared = include_str!("../../../../installer/unix/identifiers.sh");
+        let value = |name: &str| {
+            shared
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{name}=")))
+                .map(str::trim)
+                .unwrap_or_else(|| panic!("{name} missing from identifiers.sh"))
+        };
+        assert_eq!(value("PF_LAUNCH_AGENT_LABEL"), LAUNCH_AGENT_LABEL);
+        assert_eq!(value("PF_BUNDLE_ID"), LAUNCH_AGENT_LABEL);
+        assert_eq!(
+            value("PF_LEGACY_LAUNCH_AGENT_LABEL"),
+            LEGACY_LAUNCH_AGENT_LABEL
+        );
+        assert_eq!(
+            value("PF_EXTENSION_ID"),
+            format!("{LAUNCH_AGENT_LABEL}.proxy")
+        );
+        assert_ne!(LAUNCH_AGENT_LABEL, LEGACY_LAUNCH_AGENT_LABEL);
+    }
+
+    #[test]
     fn macos_launch_agent_lists_each_argument() {
         let args = autostart_args(&PathBuf::from("/Applications/A&B.app/x"), None);
-        let plist = launch_agent_plist("com.proxyfiltergui.app", &args);
+        let plist = launch_agent_plist(LAUNCH_AGENT_LABEL, &args);
         assert!(plist.contains("<string>/Applications/A&amp;B.app/x</string>"));
         assert!(plist.contains("<string>--minimized</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>"));

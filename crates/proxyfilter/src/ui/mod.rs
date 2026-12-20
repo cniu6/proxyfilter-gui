@@ -271,6 +271,9 @@ pub struct ProxyFilterApp {
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
     _activation_observer: Option<Subscription>,
+    /// Last desktop-portal appearance generation the palette was built from.
+    #[cfg(target_os = "linux")]
+    portal_generation: u64,
 }
 
 /// Keeps the application content alive while its Wayland window is hidden in
@@ -506,6 +509,8 @@ impl ProxyFilterApp {
             tray: None,
             _appearance_observer: None,
             _activation_observer: None,
+            #[cfg(target_os = "linux")]
+            portal_generation: 0,
         };
         app.attach_window(window, cx);
         app.spawn_tray(window, cx);
