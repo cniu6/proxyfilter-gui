@@ -733,3 +733,68 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
   - `cargo test --locked -j 4 -p proxyfilter --bins`：**465** 通过 / 0 失败（含四语种 `encryption` 词表完整性、硬编码文案审计、图标打包检查）。
   - 新增专项测试：核心层 6 项（往返与随机盐/nonce 及文档域隔离、全段比特翻转与截断检测且原件无损、启用/停用/备份流且拒绝降级或覆盖、损坏加密主件仅从同密钥加密备份只读恢复、更改口令全量重加密含备份、注入故障回滚验证启用/更改/停用原子性）；应用层 3 项（`PROXYFILTER_PASSPHRASE_FILE` 解析与 `PF1046` 拒绝、`PF1048` 四语种一致、`UnifiedCore` 全生命周期启用/退出清零/PF1040/PF1041/重加密/停用）。
 - **未覆盖**：桌面端解锁窗口、设置页加密卡片/弹窗与导出明文确认框的真实窗口视觉截图复核；管理员 SCM 真实服务进程配合 `PROXYFILTER_PASSPHRASE_FILE` 启停；Unix/macOS 终端隐藏回显（`termios`）与跨平台编译；`--elevated-verify` 提权重启路径尚未自动接入 `PROXYFILTER_PASSPHRASE_FILE`（加密配置下会安全退回启动错误页）。
+
+## 全引擎、协议与百万级规模 Release 基准（2026-12-20）
+
+分支 `feat/perf-and-engine-bench`（基于 `1028c34`），Windows x86_64，`--release`，`debug_assertions=false`。仅使用 `127.0.0.1:0`、临时目录与内存 `TunDevice`，未修改宿主机路由、DNS、系统代理、驱动或服务。
+
+复现命令：
+
+```sh
+cargo run --locked --release -p proxyfilter-core --example rule_bench -- --check
+cargo run --locked --release -p proxyfilter-core --example scale_bench
+cargo run --locked --release -p proxyfilter-engine --example engine_bench
+```
+
+### 1. 规则引擎、百万级查找与核心组件（`rule_bench` + `scale_bench`）
+
+- **`rule_bench -- --check`（9 组均通过 `p99 <= 100 ms`）**：100 条规则动作更新/端口重建/查询 p99 为 0.109 / 0.379 / 0.002 ms；1,000 条为 1.699 / 3.448 / 0.009 ms；10,000 条为 10.342 / 24.473 / 0.058 ms（对比旧基线 `8bb9fda` 的 21.37 / 42.88 / 1.80 ms，查询 p99 约快 30 倍）。
+- **百万级索引查找与内存**（每组执行 1,000,000 次 `preview()` 判定，含命中与未命中；10 万混合规则限 5,000 次以控制耗时）：
+
+| 规模与分布 | 构建耗时 | 吞吐（次/s） | 平均 / p50 / p99 / max | 进程增量（WS / Private） |
+| --- | --- | --- | --- | --- |
+| 精确域名 10,000 | 0.01 s | 1.68M | 594 ns / 0.6 µs / 1.1 µs / 108.9 µs | +9.2 / +9.2 MiB |
+| 精确域名 100,000 | 0.12 s | 1.72M | 582 ns / 0.6 µs / 0.9 µs / 42.6 µs | +84.7 / +86.4 MiB |
+| 精确域名 1,000,000 | 1.91 s | 1.71M | 584 ns / 0.6 µs / 0.8 µs / 59.8 µs | +905.1 / +923.4 MiB |
+| 后缀域名 100,000 | 0.12 s | 1.49M | 671 ns / 0.7 µs / 1.1 µs / 23.9 µs | +84.9 / +87.5 MiB |
+| 后缀域名 1,000,000 | 2.14 s | 1.48M | 674 ns / 0.7 µs / 1.1 µs / 140.3 µs | +903.9 / +924.1 MiB |
+| IPv4 CIDR 100,000 | 0.11 s | 2.13M | 470 ns / 0.5 µs / 0.7 µs / 149.8 µs | +75.8 / +79.2 MiB |
+| 混合含 10% glob 10,000 | 0.017 s | 44,107 | p50 16.2 µs / p99 67.3 µs / max 1.07 ms | 未单列 |
+| 混合含 10% glob 100,000 | 0.236 s | 965 | p50 974.9 µs / p99 2.26 ms / max 2.74 ms | 未单列 |
+
+> 注：100 万条独立 `RoutingRule` 结构体（各自携带 `id`、字段 `Vec` 与索引）实占约 924 MiB 私有内存；与 [ENGINES_AND_ROUTING.md](ENGINES_AND_ROUTING.md) 中早先记录的紧凑域名列表口径（约 210 MB）不同。另含 10% 无主机条件进程通配符（`worker-*-*.exe`）的规则无法进精确索引，会进入 `HostIndex::always` 线性扫描，10 万规模下查询 p99 升至 2.26 ms。此外构造时发现 `RuleEngine::new` 若遇到非法 CIDR（例如 `10.256.x.0/24`）会静默回退，已在基准内修正网段并补全 `rule_id` 断言。
+
+- **配置加密**（`Argon2id` `64 MiB / 3 / 1` + `HKDF-SHA256` + `XChaCha20-Poly1305`）：`SessionKey::generate`（n=5）p50 **219.5 ms** / max **222.2 ms**；`PersistenceStore` 全链路保存（含 TOML 序列化 + 加密 + 原子写盘与备份）与读取（解密 + 反序列化）均值：100 条（18 KiB）保存 22.97 ms / 读取 3.37 ms；1,000 条（174 KiB）保存 90.24 ms / 读取 33.76 ms；10,000 条（1.76 MiB）保存 805.40 ms（2.1 MiB/s）/ 读取 340.66 ms（4.9 MiB/s）。
+- **IPC 帧编解码**：`encode_request`/`decode_request`/`encode_response`/`decode_response`（Ping/Pong）1,000,000 次往返耗时 **2.828 s**（0.35M rt/s，2,828 ns/rt）。
+
+### 2. 全引擎可用性与回环吞吐/延迟（`engine_bench`）
+
+- **10 种注册引擎状态（Windows x86_64 非提权）**：`MixedInbound` 为 `Real / Ready`；`WinDivert`、`Tun`、`WfpCalloutRedirect`、`WfpFirewall`、`DirectNic` 为 `NeedsElevation`（`Tun` 的进程内 `TunStack` 已用内存 `TunDevice` 实测）；`NftRedirect`、`EbpfRedirect`、`PfRedirect`、`NetworkExtension` 为 `UnsupportedOs`（已在 GitHub Actions 的 Linux netns / macOS 编译测试中覆盖正确性）。
+- **TCP/UDP 与上游协议回环成绩**（回显双向各传指定 MiB；表格同时列单向与双向速率）：
+
+| 链路 | 握手 / RTT（p50 / p95 / p99 / max） | 吞吐（单向 / 双向） |
+| --- | --- | --- |
+| Direct TCP 基线 | 64 B ping：0.071 / 0.103 / 0.132 / 0.214 ms | 1 流 64 MiB：106.6 / 213.3 MiB/s；8 流 128 MiB：1,781.7 / 3,563.4 MiB/s |
+| Mixed HTTP CONNECT | 握手：2.405 / 3.309 / 14.054 / 22.432 ms；ping：0.129 / 0.194 / 0.252 / 0.517 ms | 1 流 64 MiB：118.4 / 236.8 MiB/s；8 流 128 MiB：614.7 / 1,229.5 MiB/s |
+| Mixed SOCKS5 TCP | 握手：2.324 / 3.188 / 21.358 / 24.675 ms | 1 流 64 MiB：122.1 / 244.1 MiB/s |
+| Mixed SOCKS5 UDP | 512 B RTT：0.136 / 0.204 / 0.299 / 0.730 ms | — |
+| Upstream SOCKS4a | 握手：0.866 / 11.301 / 21.074 / 22.867 ms | 1 流 64 MiB：146.1 / 292.3 MiB/s |
+| Upstream SOCKS5+auth | 握手：1.032 / 15.215 / 18.814 / 26.149 ms | 1 流 64 MiB：149.6 / 299.3 MiB/s |
+| Upstream HTTP+Basic | 握手：0.770 / 1.156 / 1.292 / 24.018 ms | 1 流 64 MiB：133.1 / 266.1 MiB/s |
+| Upstream HTTPS (TLS) | 握手：3.687 / 23.417 / 28.796 / 28.796 ms（n=50，回环测试证书） | 1 流 64 MiB：120.0 / 240.1 MiB/s |
+| SS `Aes128Gcm` | UDP 512 B：0.098 / 0.158 / 0.205 / 0.303 ms | TCP 64 MiB：126.3 / 252.6 MiB/s |
+| SS `Aes256Gcm` | UDP 512 B：0.106 / 0.160 / 0.200 / 0.291 ms | TCP 64 MiB：113.3 / 226.7 MiB/s |
+| SS `Chacha20IetfPoly1305` | UDP 512 B：0.106 / 0.161 / 0.207 / 0.313 ms | TCP 64 MiB：116.5 / 233.0 MiB/s |
+| 三跳 `HTTPS→S5→SS` | 握手：5.577 / 27.644 / 32.569 / 32.569 ms（n=30） | 1 流 32 MiB：87.6 / 175.2 MiB/s |
+
+- **FakeIP 与内置 DNS**：`198.18.0.0/15` 实际可用容量按协议保留规则钳制为 `131,069`；1,000,000 次 `map+lookup`（含 119,699 次 LRU 淘汰）耗时 **1.319 s**（**0.76M ops/s**）。UDP 串行 RTT（n=1,000）p50 **0.083 ms** / p95 **0.120 ms** / p99 **0.160 ms** / max **0.406 ms**；UDP 64 并发 32,000 次查询耗时 0.373 s（**85,888 QPS**）；TCP 串行 1,000 次查询耗时 0.060 s（**16,624 QPS**）。
+- **服务 IPC（真实 Windows 命名管道）**：`Ping` 串行 RTT（n=500）p50 **0.546 ms** / p95 **0.699 ms** / p99 **0.827 ms** / max **1.432 ms**；16 客户端并发 4,000 次耗时 1.373 s（**2,914 req/s**）。
+- **内存 `TunStack` 两层自适应缓冲（8 MiB 完整回显，零丢包）**：
+
+| 档位 | 传输字节 | 耗时 / 单向吞吐 | 首字节延迟 | 峰值 Ring / Stage | 空闲收缩后 Stage | grow / shrink |
+| --- | --- | --- | --- | --- | --- | --- |
+| `LowMemory` | 8,388,608 / 8,388,608 | 0.05 s / 172.71 MiB/s | 6.49 ms | 16 KiB / 128 KiB | **0 KiB** | 4 / 1 |
+| `Adaptive` | 8,388,608 / 8,388,608 | 0.05 s / 161.97 MiB/s | 3.19 ms | 32 KiB / 256 KiB | **0 KiB** | 5 / 1 |
+| `HighThroughput` | 8,388,608 / 8,388,608 | 0.05 s / 154.63 MiB/s | 5.49 ms | 128 KiB / 1024 KiB | **0 KiB** | 7 / 1 |
+
+- **未覆盖**：真实 WinDivert / Wintun / WFP / eBPF / pf / NetworkExtension 驱动数据面吞吐；跨公网或局域网独立物理机带宽与第三方 HTTPS / Shadowsocks 服务端；Linux / macOS 同套件 `--release` 基准；1 小时以上耐力压测与句柄耗尽测试。
