@@ -349,19 +349,18 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
             (Vec::new(), Vec::new())
         };
         let networks = intersect_saved_with_visible(&saved, &visible);
-        let connected = if powered {
-            unsafe { ns_string(objc_msgSend(interface, sel(c"ssid"))) }
+        let connected_ssid = if powered {
+            unsafe { ns_string(objc_msgSend(interface, sel(c"ssid"))) }.filter(|s| !s.is_empty())
         } else {
             None
         };
         let state = if !powered {
             AdapterState::Unavailable(UnavailableReason::AdapterDisabled)
-        } else if connected.is_some() {
+        } else if connected_ssid.is_some() {
             AdapterState::Connected
         } else {
             AdapterState::Disconnected
         };
-        let connected_ssid = connected.filter(|s| !s.is_empty());
         let visible_networks = if powered {
             visible_network_rows(&saved, &visible, connected_ssid.as_deref())
         } else {

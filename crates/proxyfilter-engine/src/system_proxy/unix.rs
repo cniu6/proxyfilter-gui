@@ -217,7 +217,33 @@ fn parse_gvariant_list(raw: &str) -> Vec<String> {
     if inner.trim().is_empty() {
         return Vec::new();
     }
-    inner.split(',').filter_map(parse_gvariant_string).collect()
+    let mut items = Vec::new();
+    let mut start = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) if ch == '\\' => escaped = true,
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None if ch == ',' => {
+                if let Some(item) = parse_gvariant_string(&inner[start..idx]) {
+                    items.push(item);
+                }
+                start = idx + 1;
+            }
+            None => {}
+        }
+    }
+    if let Some(item) = parse_gvariant_string(&inner[start..]) {
+        items.push(item);
+    }
+    items
 }
 
 fn format_server(host: &str, port: u16) -> String {

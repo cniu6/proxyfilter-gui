@@ -3,13 +3,13 @@ use super::*;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
 use windows::Win32::Networking::WinInet::{
     InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_SZ, REG_VALUE_TYPE,
+    HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
 };
 
 const INTERNET_SETTINGS_SUBKEY: &str =
@@ -83,27 +83,34 @@ fn query_string(hkey: HKEY, name: &str) -> Option<String> {
             Some(&mut bytes),
         )
     };
-    if probe != ERROR_SUCCESS || bytes < 2 || kind != REG_SZ {
+    if probe != ERROR_SUCCESS || bytes < 2 || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
         return None;
     }
-    let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
-    let err = unsafe {
-        RegQueryValueExW(
-            hkey,
-            PCWSTR(wname.as_ptr()),
-            None,
-            Some(&mut kind),
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut bytes),
-        )
-    };
-    if err != ERROR_SUCCESS {
-        return None;
+    for _ in 0..4 {
+        let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
+        let err = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(wname.as_ptr()),
+                None,
+                Some(&mut kind),
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+        };
+        if err == ERROR_MORE_DATA {
+            continue;
+        }
+        if err != ERROR_SUCCESS || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
+            return None;
+        }
+        buf.truncate((bytes as usize) / 2);
+        while buf.last() == Some(&0) {
+            buf.pop();
+        }
+        return Some(String::from_utf16_lossy(&buf));
     }
-    while buf.last() == Some(&0) {
-        buf.pop();
-    }
-    Some(String::from_utf16_lossy(&buf))
+    None
 }
 
 fn set_dword(hkey: HKEY, name: &str, value: u32) -> Result<()> {
