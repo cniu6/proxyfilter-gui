@@ -1,19 +1,20 @@
 //! Operations a remote controller (the IPC server) needs from the owner.
 
-use super::{notices, UnifiedCore};
+use super::{notices, CommandState, UnifiedCore};
 use anyhow::{ensure, Result};
-use proxyfilter_core::PersistenceStore;
 
 impl UnifiedCore {
-    /// Re-read `config.toml` and apply it as one commit. A file that only
-    /// loads through the backup copy is refused, so a remote reload can never
-    /// silently roll the profile back.
+    /// Re-read `config.toml` and apply it as one commit inside the session lock
+    /// so encrypted stores reuse the active session key and concurrent saves never race.
     pub(crate) fn reload_config(&self) -> Result<()> {
-        let (cfg, warning) = PersistenceStore::new(&self.data_dir)
-            .load_config_with_warning()
-            .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
-        ensure!(warning.is_none(), notices::CONFIG_INVALID);
-        self.apply_config(cfg).map(|_| ())
+        self.sync(CommandState::Applying, |state, session| {
+            let (cfg, warning) = state
+                .persistence
+                .load_config_with_warning()
+                .map_err(|e| notices::classify(e, notices::CONFIG_READ))?;
+            ensure!(warning.is_none(), notices::CONFIG_INVALID);
+            state.commit(session, cfg).map(|_| ())
+        })
     }
 
     /// Stable code of the last listener failure, if any.

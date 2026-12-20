@@ -49,10 +49,6 @@ impl Ports {
         }
     }
 
-    pub(super) fn has_running(&self) -> bool {
-        self.0.load().values().any(Entry::running)
-    }
-
     pub(super) fn degraded(&self) -> bool {
         self.0
             .load()

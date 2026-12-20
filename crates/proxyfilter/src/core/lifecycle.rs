@@ -35,6 +35,13 @@ impl UnifiedCore {
         self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }
 
+    pub fn restart_engine(&self) -> Result<()> {
+        self.sync(CommandState::Applying, |state, session| {
+            state.stop_engine(session)?;
+            state.start_engine(session)
+        })
+    }
+
     /// Attach the OS proxy only to an explicitly chosen, currently live loopback listener.
     #[cfg(feature = "desktop")]
     pub(crate) fn select_system_proxy(
