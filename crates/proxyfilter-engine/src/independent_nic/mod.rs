@@ -52,8 +52,10 @@ pub const MARK_BASE: u32 = 0x2e1c_0000;
 pub const TABLE_BASE: u32 = 41_000;
 pub const PREF_BASE: u32 = 18_000;
 pub const MAX_NICS: u32 = 200;
-/// pf anchor on macOS.
-pub const PF_ANCHOR: &str = "com.proxyfilter/direct-nic";
+/// TUN/redirect bypass mark; skipped by this path and disjoint from `MARK_BASE`.
+pub const TUN_BYPASS_MARK: u32 = 0x1898;
+/// pf anchor on macOS, nested under the stock `com.apple/*` hook.
+pub const PF_ANCHOR: &str = "com.apple/proxyfilter-nic";
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STATUSES: Mutex<Vec<RuleStatus>> = Mutex::new(Vec::new());
@@ -153,6 +155,9 @@ pub struct Selector {
     /// cgroup directory name below [`CGROUP_DIR`]; `None` when the rule has no
     /// process condition.
     pub cgroup: Option<String>,
+    /// Optional owner UID filter (`meta skuid` / `--uid-owner` / pf `user`).
+    /// `RoutingRule` does not expose a UID field yet, so [`compile_plan`] sets `None`.
+    pub uid: Option<u32>,
     pub protocol: TransportProtocol,
     pub ports: Vec<(u16, u16)>,
     pub v4: Vec<IpNet>,
@@ -585,6 +590,7 @@ pub fn compile_plan(
         plan.selectors.push(Selector {
             rule_id: rule.id.clone(),
             cgroup,
+            uid: None,
             protocol: rule.protocol,
             ports,
             v4,
@@ -796,7 +802,11 @@ mod tests {
             (MARK_BASE + 1, TABLE_BASE + 1, PREF_BASE + 1)
         );
         assert_eq!(wlan.mark, MARK_BASE + 2);
-        assert_ne!(eth1.mark, 0x1898);
+        assert_ne!(eth1.mark, TUN_BYPASS_MARK);
+        assert!(!(MARK_BASE + 1..=MARK_BASE + MAX_NICS).contains(&TUN_BYPASS_MARK));
+        assert!(!(TABLE_BASE + 1..=TABLE_BASE + MAX_NICS).contains(&1897));
+        assert!(!(TABLE_BASE + 1..=TABLE_BASE + MAX_NICS).contains(&1898));
+        assert!(!(PREF_BASE + 1..=PREF_BASE + MAX_NICS).contains(&1899));
         assert!(eth1.has4 && !eth1.has6);
         assert!(plan.statuses.iter().all(|s| s.rule_id != "c"));
     }

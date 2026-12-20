@@ -122,6 +122,16 @@ fn has_app_scoped_nic_rules(snapshot: &CompiledRuleSnapshot) -> bool {
     })
 }
 
+/// Rules that cannot be served by the OS independent path alone (domain match
+/// needs DNS resolution; `via_nic` applies to proxy upstreams).
+fn has_relay_only_nic_rules(snapshot: &CompiledRuleSnapshot) -> bool {
+    snapshot.rules().iter().any(|rule| {
+        rule.enabled
+            && (rule.via_nic.is_some()
+                || (matches!(rule.action, RuleAction::DirectNic(_)) && !rule.domains.is_empty()))
+    })
+}
+
 enum TransparentDelegate {
     None,
     Tun(TunEngine),
@@ -377,9 +387,12 @@ impl TrafficEngine for DirectNicEngine {
         };
         let delegate = match Self::start_optional_delegate(&ctx) {
             Ok(delegate) => delegate,
-            // The independent path already serves the per-app rules; a missing
-            // relay delegate is then not fatal.
-            Err(err) if independent.as_ref().is_some_and(|c| c.is_active()) => {
+            // The independent path already serves non-domain per-app rules; a
+            // missing relay delegate is only non-fatal when nothing else needs it.
+            Err(err)
+                if independent.as_ref().is_some_and(|c| c.is_active())
+                    && !has_relay_only_nic_rules(&snapshot) =>
+            {
                 tracing::warn!(%err, "DirectNIC relay delegate unavailable; independent path only");
                 TransparentDelegate::None
             }
@@ -388,12 +401,19 @@ impl TrafficEngine for DirectNicEngine {
                 return Err(err);
             }
         };
+        let ind_label = if independent.as_ref().is_some_and(|c| c.is_active()) {
+            "active"
+        } else if independent.is_some() {
+            "standby"
+        } else {
+            "off"
+        };
         ctx.telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,
             "direct-nic",
             format!(
-                "Started zero-port DirectNIC engine: {installed_count} OS CIDR route(s), mode={}",
+                "Started zero-port DirectNIC engine: {installed_count} OS CIDR route(s), mode={}, independent={ind_label}",
                 delegate.label()
             ),
         );
@@ -420,7 +440,8 @@ impl TrafficEngine for DirectNicEngine {
         Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
             && has_app_scoped_nic_rules(&snapshot)
-            && active.independent.is_none()
+            && (!active.independent.as_ref().is_some_and(|c| c.is_active())
+                || has_relay_only_nic_rules(&snapshot))
         {
             active.delegate = Self::start_optional_delegate(&ctx)?;
         } else {
@@ -449,7 +470,8 @@ impl TrafficEngine for DirectNicEngine {
         Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
             && has_app_scoped_nic_rules(&snapshot)
-            && active.independent.is_none()
+            && (!active.independent.as_ref().is_some_and(|c| c.is_active())
+                || has_relay_only_nic_rules(&snapshot))
         {
             active.delegate = Self::start_optional_delegate(&active.ctx)?;
         } else {
@@ -645,8 +667,14 @@ mod tests {
         // Protocol-scoped CIDR rule must not install an all-protocol IP route.
         rule.processes.clear();
         rule.protocol = proxyfilter_core::TransportProtocol::Tcp;
-        let engine_tcp = RuleEngine::new(vec![rule], vec![], RuleAction::Direct);
+        let engine_tcp = RuleEngine::new(vec![rule.clone()], vec![], RuleAction::Direct);
         assert!(compile_direct_nic_routes(&engine_tcp.snapshot(), &adapters).is_empty());
         assert!(has_app_scoped_nic_rules(&engine_tcp.snapshot()));
+        assert!(!has_relay_only_nic_rules(&engine_tcp.snapshot()));
+
+        // Domain DirectNic rule or proxy via_nic still requires the relay delegate.
+        rule.domains = vec!["example.org".into()];
+        let engine_dom = RuleEngine::new(vec![rule], vec![], RuleAction::Direct);
+        assert!(has_relay_only_nic_rules(&engine_dom.snapshot()));
     }
 }

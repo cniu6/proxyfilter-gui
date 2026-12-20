@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
 | L2 | 可选系统代理 | 需明确确认 | 指向已启动的本机回环入口，目标停止或程序退出时尝试还原 |
-| L4 | `DirectNic` | 已实装 | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。Linux 路由命令已在隔离网络命名空间核对，双网卡实机出口待验证 |
+| L4 | `DirectNic` | 已实装（独立路径为实验可选项） | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则默认交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。另提供默认关闭、仅限本机的 `independent_nic_path` 开关（[`independent_nic`](../crates/proxyfilter-engine/src/independent_nic/mod.rs)）：Linux 使用 cgroup v2 + `nftables`（`inet pf_direct_nic`，优先级 `-145`、跳过 `0x1898` 与本地/广播/组播、`nft` 缺失或 `CONFIG_NFT_SOCKET` 不可用时回退 `iptables`/`ip6tables -m cgroup --path`）配合 `fwmark 0x2e1c0001..`、路由表 `41001..` 与规则优先级 `18001..`（与 TUN/redirect 的 `0x1898`/`1897`/`1898` 完全隔离），按 `cgroup.procs` 轮询挂载并记录精确撤销步骤；macOS 仅在 `com.apple/proxyfilter-nic` 锚点安装按目的地/端口/协议（及策略层 `user`）的 `route-to` + `nat`，按程序/二进制路径规则如实报 `Unsupported`；Windows 无可靠无驱动方案，如实报 `Unsupported` 并保留中转路径。已在假命令单测与 WSL2 6.18.58 隔离双 veth `netns`（IPv4/IPv6，`iptables -m cgroup` 回退路径）核对，真实物理双网卡出口、含 `CONFIG_NFT_SOCKET=y` 的 `nft` 实机与 macOS `pf` 实机仍待验证 |
 | L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`；macOS 用分裂路由加 `IP_BOUND_IF`，macOS 26（Tahoe）起内核按最长前缀校验绑定连接的可达性，分裂路由会让绑定物理网卡的出站被判 ENETUNREACH，因此引擎为物理网卡补装同前缀的 `-ifscope` 作用域路由（网关指向真实默认网关），停止时与普通路由配对删除（macOS 26.2 实机 curl HTTP/HTTPS 200 与逐应用归属已验证）；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
 | L6 | `WfpCalloutRedirect` | 实验 | 内核驱动 [`proxyfilter_redirect.sys`](../windows/wfp-redirect/README.md) 在 `ALE_CONNECT_REDIRECT_V4/V6` 层把 TCP 连接改送本机回环监听，附上原目的地和发起进程号；用户态见 [wfp_redirect](../crates/proxyfilter-engine/src/redirect/wfp_redirect.rs)。需要管理员和微软签名的驱动，只管 TCP，尚未实机运行 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
@@ -43,7 +43,7 @@
 | 系统 | 方案 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 三端 | TUN 虚拟网卡 | 已实装，默认 | 建一块虚拟网卡把流量收进来，再按规则直连或走代理；按进程分流靠连接表反查。需要管理员或 root |
-| 三端 | 指定网卡出站（DirectNIC） | 已实装 | 只决定从哪块物理网卡出去，不开客户端代理端口 |
+| 三端 | 指定网卡出站（DirectNIC） | 已实装（独立路径实验可选） | 只决定从哪块物理网卡出去，不开客户端代理端口；`independent_nic_path`（默认关）在 Linux 尝试 cgroup v2 + 策略路由直出（不经本进程中转），macOS pf 不支持按二进制匹配、Windows 无可靠无驱动方案，两处均如实报告 `Unsupported` |
 | 三端 | 独立代理端口 | 已实装，可选 | 只处理主动接入的客户端流量 |
 | Windows | WinDivert 数据包拦截 | 已实装 | 用户态改包，不建虚拟网卡；需要管理员和签名驱动文件；参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 实现 |
 | Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发 |

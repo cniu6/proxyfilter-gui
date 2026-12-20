@@ -10,7 +10,10 @@ use crate::redirect::pf::rules::{hooks_present, parse_token, PFCTL};
 use anyhow::{bail, Context, Result};
 
 /// Inside the stock `com.apple/*` hook, separate from the redirect engine's anchor.
-pub const ANCHOR: &str = "com.apple/proxyfilter-nic";
+pub const ANCHOR: &str = PF_ANCHOR;
+
+const SKIP4: &str = "self, 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
+const SKIP6: &str = "self, ::, ::1, fe80::/10, ff00::/8";
 
 fn pf_ports(ports: &[(u16, u16)]) -> String {
     let list = ports
@@ -43,9 +46,13 @@ fn l4_clause(sel: &Selector) -> (String, String) {
     (proto.to_owned(), port)
 }
 
-fn dest(nets: &[IpNet]) -> String {
+fn dest(nets: &[IpNet], v6: bool) -> String {
     if nets.is_empty() {
-        "any".to_owned()
+        if v6 {
+            "! <pf_nic_skip6>".to_owned()
+        } else {
+            "! <pf_nic_skip4>".to_owned()
+        }
     } else {
         format!(
             "{{ {} }}",
@@ -73,15 +80,28 @@ fn selector_families(sel: &Selector) -> Vec<(bool, &[IpNet])> {
     }
 }
 
-/// The anchor's whole ruleset, translation lines first as pf requires.
+/// The anchor's whole ruleset, tables and translation lines first as pf requires.
 pub fn pf_script(plan: &Plan) -> String {
+    let mut need_skip4 = false;
+    let mut need_skip6 = false;
     let mut nat = String::new();
     let mut filter = String::new();
     for sel in &plan.selectors {
         let (proto, port) = l4_clause(sel);
+        let user_clause = sel
+            .uid
+            .map(|uid| format!(" user {uid}"))
+            .unwrap_or_default();
         for (v6, nets) in selector_families(sel) {
+            if nets.is_empty() {
+                if v6 {
+                    need_skip6 = true;
+                } else {
+                    need_skip4 = true;
+                }
+            }
             let inet = if v6 { "inet6" } else { "inet" };
-            let to = dest(nets);
+            let to = dest(nets, v6);
             let nic = match sel.action {
                 SelAction::Mark(k) => Some(&plan.nics[k]),
                 SelAction::Drop => None,
@@ -97,22 +117,30 @@ pub fn pf_script(plan: &Plan) -> String {
                         Some(g) => format!("({} {g})", n.if_name),
                         None => n.if_name.clone(),
                     };
+                    // `user` is valid only on pf filter lines, never on `nat`.
                     nat.push_str(&format!(
                         "nat on {if_} {inet} {proto}from ! ({if_}) to {to}{port} -> ({if_})\n",
                         if_ = n.if_name
                     ));
                     filter.push_str(&format!(
-                        "pass out quick on ! {} route-to {hop} {inet} {proto}from any to {to}{port} keep state\n",
+                        "pass out quick on ! {} route-to {hop} {inet} {proto}from any to {to}{port}{user_clause} keep state\n",
                         n.if_name
                     ));
                 }
                 None => filter.push_str(&format!(
-                    "block drop out quick {inet} {proto}from any to {to}{port}\n"
+                    "block drop out quick {inet} {proto}from any to {to}{port}{user_clause}\n"
                 )),
             }
         }
     }
-    nat + &filter
+    let mut tables = String::new();
+    if need_skip4 {
+        tables.push_str(&format!("table <pf_nic_skip4> const {{ {SKIP4} }}\n"));
+    }
+    if need_skip6 {
+        tables.push_str(&format!("table <pf_nic_skip6> const {{ {SKIP6} }}\n"));
+    }
+    tables + &nat + &filter
 }
 
 pub struct MacOsIndependentNic<H: HostOps> {
@@ -276,12 +304,32 @@ mod tests {
         r.ports = vec!["53".into()];
         let p = plan_for(r, adapter("utun5", "10.8.0.2", false));
         let s = pf_script(&p);
+        assert!(s.contains("table <pf_nic_skip4> const { self, 0.0.0.0/8, 127.0.0.0/8,"));
+        assert!(s.contains("table <pf_nic_skip6> const { self, ::, ::1,"));
         assert!(s.contains(
-            "route-to utun5 inet proto { tcp, udp } from any to any port { 53 } keep state"
+            "route-to utun5 inet proto { tcp, udp } from any to ! <pf_nic_skip4> port { 53 } keep state"
         ));
-        assert!(
-            s.contains("block drop out quick inet6 proto { tcp, udp } from any to any port { 53 }")
-        );
+        assert!(s.contains(
+            "block drop out quick inet6 proto { tcp, udp } from any to ! <pf_nic_skip6> port { 53 }"
+        ));
+    }
+
+    #[test]
+    fn uid_selector_applies_to_filter_only_not_nat() {
+        let mut r = RoutingRule {
+            id: "a".into(),
+            ..RoutingRule::default()
+        };
+        r.ports = vec!["443".into()];
+        let mut p = plan_for(r, adapter("en1", "192.168.5.9", false));
+        p.selectors[0].uid = Some(501);
+        let s = pf_script(&p);
+        let nat_line = s.lines().find(|l| l.starts_with("nat ")).unwrap();
+        let pass_line = s.lines().find(|l| l.starts_with("pass ")).unwrap();
+        let block_line = s.lines().find(|l| l.starts_with("block ")).unwrap();
+        assert!(!nat_line.contains("user "));
+        assert!(pass_line.contains("user 501 keep state"));
+        assert!(block_line.ends_with("user 501"));
     }
 
     #[test]

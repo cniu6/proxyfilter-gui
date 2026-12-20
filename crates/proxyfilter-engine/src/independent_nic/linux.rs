@@ -126,13 +126,22 @@ fn family_usable(plan: &Plan, sel: &Selector, v6: bool) -> Option<usize> {
 /// applies it atomically.
 pub fn nft_script(plan: &Plan) -> String {
     let mut out = format!("table inet {NFT_TABLE} {{\n\tchain output {{\n");
-    out.push_str("\t\ttype route hook output priority mangle; policy accept;\n");
-    out.push_str("\t\tfib daddr type local return\n");
+    // Priority -145 orders cleanly after redirect's mark_out (-150) and still
+    // precedes the kernel reroute check on the OUTPUT route hook.
+    out.push_str("\t\ttype route hook output priority -145; policy accept;\n");
+    out.push_str(&format!(
+        "\t\tmeta mark {} return\n",
+        hex_mark(TUN_BYPASS_MARK)
+    ));
+    out.push_str("\t\tfib daddr type { local, broadcast, multicast } return\n");
     for sel in &plan.selectors {
         for (v6, nets) in families(sel) {
             let mut line = String::from("\t\t");
             if let Some(cg) = &sel.cgroup {
                 line.push_str(&format!("socket cgroupv2 level 2 \"{}\" ", cgroup_path(cg)));
+            }
+            if let Some(uid) = sel.uid {
+                line.push_str(&format!("meta skuid {uid} "));
             }
             line.push_str(if v6 {
                 "meta nfproto ipv6 "
@@ -161,11 +170,20 @@ pub fn nft_script(plan: &Plan) -> String {
     out.push_str("\t}\n\tchain postrouting {\n");
     out.push_str("\t\ttype nat hook postrouting priority srcnat; policy accept;\n");
     for nic in &plan.nics {
-        out.push_str(&format!(
-            "\t\tmeta mark {} oifname \"{}\" masquerade\n",
-            hex_mark(nic.mark),
-            nic.if_name
-        ));
+        if nic.has4 {
+            out.push_str(&format!(
+                "\t\tmeta nfproto ipv4 meta mark {} oifname \"{}\" masquerade\n",
+                hex_mark(nic.mark),
+                nic.if_name
+            ));
+        }
+        if nic.has6 {
+            out.push_str(&format!(
+                "\t\tmeta nfproto ipv6 meta mark {} oifname \"{}\" masquerade\n",
+                hex_mark(nic.mark),
+                nic.if_name
+            ));
+        }
     }
     out.push_str("\t}\n}\n");
     out
@@ -176,6 +194,9 @@ pub fn iptables_rules(plan: &Plan, sel: &Selector, v6: bool, nets: &[IpNet]) -> 
     let mut base: Vec<String> = Vec::new();
     if let Some(cg) = &sel.cgroup {
         base.extend(argv(&["-m", "cgroup", "--path", &cgroup_path(cg)]));
+    }
+    if let Some(uid) = sel.uid {
+        base.extend(argv(&["-m", "owner", "--uid-owner", &uid.to_string()]));
     }
     if !nets.is_empty() {
         base.extend([
@@ -243,6 +264,40 @@ pub fn iptables_steps(plan: &Plan, v6: bool) -> Vec<Reversible> {
         forward: t("mangle", &s(&["-N", IPT_MANGLE_CHAIN])),
         undo: t("mangle", &s(&["-X", IPT_MANGLE_CHAIN])),
     });
+    let bypass_mark = hex_mark(TUN_BYPASS_MARK);
+    let mut skips: Vec<Vec<String>> = vec![
+        s(&["-m", "mark", "--mark", &bypass_mark, "-j", "RETURN"]),
+        s(&["-m", "addrtype", "--dst-type", "LOCAL", "-j", "RETURN"]),
+    ];
+    // ip6tables has no BROADCAST address type.
+    if !v6 {
+        skips.push(s(&[
+            "-m",
+            "addrtype",
+            "--dst-type",
+            "BROADCAST",
+            "-j",
+            "RETURN",
+        ]));
+    }
+    skips.push(s(&[
+        "-m",
+        "addrtype",
+        "--dst-type",
+        "MULTICAST",
+        "-j",
+        "RETURN",
+    ]));
+    for body in skips {
+        let mut add = s(&["-A", IPT_MANGLE_CHAIN]);
+        let mut del = s(&["-D", IPT_MANGLE_CHAIN]);
+        add.extend(body.iter().cloned());
+        del.extend(body);
+        out.push(Reversible {
+            forward: t("mangle", &add),
+            undo: t("mangle", &del),
+        });
+    }
     for sel in &plan.selectors {
         for (is_v6, nets) in families(sel) {
             if is_v6 != v6 {
@@ -264,34 +319,41 @@ pub fn iptables_steps(plan: &Plan, v6: bool) -> Vec<Reversible> {
         forward: t("mangle", &s(&["-I", "OUTPUT", "1", "-j", IPT_MANGLE_CHAIN])),
         undo: t("mangle", &s(&["-D", "OUTPUT", "-j", IPT_MANGLE_CHAIN])),
     });
-    out.push(Reversible {
-        forward: t("nat", &s(&["-N", IPT_NAT_CHAIN])),
-        undo: t("nat", &s(&["-X", IPT_NAT_CHAIN])),
-    });
-    for nic in &plan.nics {
-        let body = s(&[
-            "-m",
-            "mark",
-            "--mark",
-            &hex_mark(nic.mark),
-            "-o",
-            &nic.if_name,
-            "-j",
-            "MASQUERADE",
-        ]);
-        let mut add = s(&["-A", IPT_NAT_CHAIN]);
-        let mut del = s(&["-D", IPT_NAT_CHAIN]);
-        add.extend(body.iter().cloned());
-        del.extend(body);
+    let nat_nics: Vec<&NicRoute> = plan
+        .nics
+        .iter()
+        .filter(|n| if v6 { n.has6 } else { n.has4 })
+        .collect();
+    if !nat_nics.is_empty() {
         out.push(Reversible {
-            forward: t("nat", &add),
-            undo: t("nat", &del),
+            forward: t("nat", &s(&["-N", IPT_NAT_CHAIN])),
+            undo: t("nat", &s(&["-X", IPT_NAT_CHAIN])),
+        });
+        for nic in nat_nics {
+            let body = s(&[
+                "-m",
+                "mark",
+                "--mark",
+                &hex_mark(nic.mark),
+                "-o",
+                &nic.if_name,
+                "-j",
+                "MASQUERADE",
+            ]);
+            let mut add = s(&["-A", IPT_NAT_CHAIN]);
+            let mut del = s(&["-D", IPT_NAT_CHAIN]);
+            add.extend(body.iter().cloned());
+            del.extend(body);
+            out.push(Reversible {
+                forward: t("nat", &add),
+                undo: t("nat", &del),
+            });
+        }
+        out.push(Reversible {
+            forward: t("nat", &s(&["-I", "POSTROUTING", "1", "-j", IPT_NAT_CHAIN])),
+            undo: t("nat", &s(&["-D", "POSTROUTING", "-j", IPT_NAT_CHAIN])),
         });
     }
-    out.push(Reversible {
-        forward: t("nat", &s(&["-I", "POSTROUTING", "1", "-j", IPT_NAT_CHAIN])),
-        undo: t("nat", &s(&["-D", "POSTROUTING", "-j", IPT_NAT_CHAIN])),
-    });
     out
 }
 
@@ -408,6 +470,23 @@ impl<H: HostOps> LinuxIndependentNic<H> {
         }
     }
 
+    fn install_iptables(&mut self, plan: &Plan) -> Result<()> {
+        for v6 in [false, true] {
+            if v6
+                && !self
+                    .host
+                    .run(&argv(&["ip6tables", "--version"]), None)
+                    .is_ok_and(|o| o.ok())
+            {
+                continue;
+            }
+            for step in iptables_steps(plan, v6) {
+                self.journal.exec(&self.host, step)?;
+            }
+        }
+        Ok(())
+    }
+
     fn install(&mut self, plan: &Plan, procs: &[ProcLite]) -> Result<()> {
         let backend = self.backend()?;
         for nic in &plan.nics {
@@ -441,37 +520,61 @@ impl<H: HostOps> LinuxIndependentNic<H> {
             }
         }
         match backend {
-            Backend::Nft => self.journal.exec(
-                &self.host,
-                Reversible {
-                    forward: Step::cmd_stdin(&["nft", "-f", "-"], nft_script(plan)),
-                    undo: Step::cmd(&["nft", "delete", "table", "inet", NFT_TABLE]),
-                },
-            )?,
-            Backend::Iptables => {
-                for v6 in [false, true] {
-                    if v6
-                        && !self
-                            .host
-                            .run(&argv(&["ip6tables", "--version"]), None)
-                            .is_ok_and(|o| o.ok())
-                    {
-                        continue;
-                    }
-                    for step in iptables_steps(plan, v6) {
-                        self.journal.exec(&self.host, step)?;
+            Backend::Nft => {
+                let res = self.journal.exec(
+                    &self.host,
+                    Reversible {
+                        forward: Step::cmd_stdin(&["nft", "-f", "-"], nft_script(plan)),
+                        undo: Step::cmd(&["nft", "delete", "table", "inet", NFT_TABLE]),
+                    },
+                );
+                if let Err(nft_err) = res {
+                    let has_iptables = self
+                        .host
+                        .run(&argv(&["iptables", "--version"]), None)
+                        .is_ok_and(|o| o.ok());
+                    // Atomic `nft -f -` leaves no partial table; kernels without
+                    // CONFIG_NFT_SOCKET (e.g. WSL2 6.18) still support xt_cgroup.
+                    if !cgroups.is_empty() && has_iptables {
+                        tracing::warn!(
+                            err = %nft_err,
+                            "nftables ruleset failed; falling back to iptables"
+                        );
+                        self.install_iptables(plan)?;
+                    } else {
+                        return Err(nft_err);
                     }
                 }
             }
+            Backend::Iptables => self.install_iptables(plan)?,
         }
         self.plan = plan.clone();
         self.refresh_pids(procs);
         Ok(())
     }
 
-    /// Attaches newly started matching processes. Cheap enough to poll every
-    /// couple of seconds. Returns how many processes joined a group.
+    /// Attaches newly started matching processes and prunes exited or reused
+    /// ones. Cheap enough to poll every couple of seconds. Returns how many
+    /// processes joined a group.
     pub fn refresh_pids(&mut self, procs: &[ProcLite]) -> usize {
+        // Drop exited PIDs (or PIDs reused by another binary) so status flips
+        // back to Pending and a future PID reuse is never skipped.
+        if !procs.is_empty() {
+            let live: BTreeMap<u32, &ProcLite> = procs.iter().map(|p| (p.pid, p)).collect();
+            for (cg, pids) in &mut self.moved {
+                let owner_procs = self
+                    .plan
+                    .owners
+                    .iter()
+                    .find(|o| o.cgroup.as_deref() == Some(cg.as_str()))
+                    .map(|o| o.processes.as_slice());
+                pids.retain(|pid| {
+                    live.get(pid).is_some_and(|p| {
+                        owner_procs.is_none_or(|pats| any_process_matches(pats, p))
+                    })
+                });
+            }
+        }
         let mut joined = 0;
         for (cg, pids) in assign_pids(&self.plan.owners, procs, self.self_pid) {
             for pid in pids {
@@ -610,9 +713,11 @@ mod tests {
         assert!(s.contains(
             "meta nfproto ipv6 tcp dport { 443, 8000-8100 } meta mark set 0x2e1c0001 accept"
         ));
-        assert!(s.contains("meta mark 0x2e1c0001 oifname \"eth1\" masquerade"));
-        assert!(s.contains("type route hook output priority mangle"));
-        assert!(!s.contains("0x00001898"));
+        assert!(s.contains("meta nfproto ipv4 meta mark 0x2e1c0001 oifname \"eth1\" masquerade"));
+        assert!(s.contains("meta nfproto ipv6 meta mark 0x2e1c0001 oifname \"eth1\" masquerade"));
+        assert!(s.contains("type route hook output priority -145; policy accept;"));
+        assert!(s.contains("meta mark 0x00001898 return"));
+        assert!(s.contains("fib daddr type { local, broadcast, multicast } return"));
     }
 
     #[test]
@@ -622,6 +727,22 @@ mod tests {
         let s = nft_script(&plan);
         assert!(s.contains("meta nfproto ipv4 meta mark set 0x2e1c0001 accept"));
         assert!(s.contains("meta nfproto ipv6 drop"));
+        assert!(s.contains("meta nfproto ipv4 meta mark 0x2e1c0001 oifname \"eth1\" masquerade"));
+        assert!(!s.contains("meta nfproto ipv6 meta mark"));
+    }
+
+    #[test]
+    fn uid_selector_renders_in_nft_and_iptables() {
+        let mut plan = sample_plan();
+        plan.selectors[0].cgroup = None;
+        plan.selectors[0].uid = Some(1000);
+        let nft = nft_script(&plan);
+        assert!(nft.contains("meta skuid 1000 meta nfproto ipv4"));
+        let ipt = iptables_rules(&plan, &plan.selectors[0], false, &[]);
+        assert!(ipt[0]
+            .windows(3)
+            .any(|w| w == ["-m", "owner", "--uid-owner"]));
+        assert!(ipt[0].contains(&"1000".to_owned()));
     }
 
     #[test]
@@ -685,20 +806,46 @@ mod tests {
             })
             .collect();
         assert_eq!(f[0], "iptables -t mangle -N PF_NIC_MARK");
-        assert_eq!(
-            f[1],
-            "iptables -t mangle -A PF_NIC_MARK -m cgroup --path proxyfilter-nic/r1-web -p tcp -m multiport --dports 443,8000:8100 -j MARK --set-mark 0x2e1c0001"
-        );
-        assert_eq!(f[2], "iptables -t mangle -I OUTPUT 1 -j PF_NIC_MARK");
+        assert!(f.contains(
+            &"iptables -t mangle -A PF_NIC_MARK -m mark --mark 0x00001898 -j RETURN".to_owned()
+        ));
+        assert!(f.contains(
+            &"iptables -t mangle -A PF_NIC_MARK -m addrtype --dst-type BROADCAST -j RETURN"
+                .to_owned()
+        ));
+        let rule_idx = f
+            .iter()
+            .position(|l| {
+                l == "iptables -t mangle -A PF_NIC_MARK -m cgroup --path proxyfilter-nic/r1-web -p tcp -m multiport --dports 443,8000:8100 -j MARK --set-mark 0x2e1c0001"
+            })
+            .expect("mark rule");
+        assert!(f.contains(&"iptables -t mangle -I OUTPUT 1 -j PF_NIC_MARK".to_owned()));
         assert!(f.contains(
             &"iptables -t nat -A PF_NIC_SNAT -m mark --mark 0x2e1c0001 -o eth1 -j MASQUERADE"
                 .to_owned()
         ));
-        let undo1 = match &steps[1].undo {
+        let undo = match &steps[rule_idx].undo {
             Step::Cmd { argv, .. } => argv.join(" "),
             _ => String::new(),
         };
-        assert!(undo1.starts_with("iptables -t mangle -D PF_NIC_MARK -m cgroup"));
+        assert!(undo.starts_with("iptables -t mangle -D PF_NIC_MARK -m cgroup"));
+
+        // IPv4-only NIC skips ip6tables nat chain and BROADCAST match while keeping DROP.
+        let v4_only = compile_plan(
+            TargetOs::Linux,
+            &[rule("a", &["curl"], "eth1")],
+            &[adapter("eth1", "10.1.0.5", false)],
+        );
+        let f6: Vec<String> = iptables_steps(&v4_only, true)
+            .iter()
+            .map(|r| match &r.forward {
+                Step::Cmd { argv, .. } => argv.join(" "),
+                _ => String::new(),
+            })
+            .collect();
+        assert!(!f6.iter().any(|l| l.contains("BROADCAST")));
+        assert!(!f6.iter().any(|l| l.contains(" -t nat ")));
+        assert!(f6.iter().any(|l| l.ends_with("-j DROP")));
     }
 
     #[test]
@@ -756,6 +903,7 @@ mod tests {
     fn failed_apply_rolls_back_and_reports_pending() {
         let host = FakeHost::default();
         host.fail("nft -f -", "Error: socket cgroupv2 unsupported");
+        host.fail("iptables --version", "not found");
         let mut p = LinuxIndependentNic::new(host, 1);
         let err = p.apply(&sample_plan(), &[proc(50, "curl")]).unwrap_err();
         assert!(format!("{err:#}").contains("cgroupv2 unsupported"));
@@ -766,6 +914,30 @@ mod tests {
         assert!(!all.iter().any(|l| l.starts_with("#write")));
         assert_eq!(p.status()[0].state, PathState::Pending);
         assert!(p.status()[0].detail.contains("apply failed"));
+    }
+
+    #[test]
+    fn nft_failure_with_cgroup_falls_back_to_iptables() {
+        let host = FakeHost::default();
+        host.fail(
+            "nft list table inet pf_direct_nic",
+            "No such file or directory",
+        );
+        host.fail(
+            "nft -f -",
+            "Error: Could not process rule: No such file or directory",
+        );
+        let mut p = LinuxIndependentNic::new(host, 1);
+        p.apply(&sample_plan(), &[proc(50, "curl")]).unwrap();
+        let all = p.host().commands();
+        assert!(all.iter().any(|l| l == "nft -f -"));
+        assert!(all
+            .iter()
+            .any(|l| l.starts_with("iptables -t mangle -A PF_NIC_MARK")));
+        assert!(!all
+            .iter()
+            .any(|l| l == "nft delete table inet pf_direct_nic"));
+        assert_eq!(p.status()[0].state, PathState::Active);
     }
 
     #[test]
@@ -809,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_attaches_only_new_processes() {
+    fn refresh_attaches_only_new_processes_and_prunes_exited() {
         let host = FakeHost::default();
         let mut p = LinuxIndependentNic::new(host, 1);
         p.apply(&sample_plan(), &[]).unwrap();
@@ -817,6 +989,9 @@ mod tests {
         assert_eq!(p.refresh_pids(&[proc(60, "curl")]), 1);
         assert_eq!(p.refresh_pids(&[proc(60, "curl"), proc(61, "curl")]), 1);
         assert_eq!(p.status()[0].state, PathState::Active);
+        // Once matching processes exit (or PID is reused by another binary), flip back to Pending.
+        assert_eq!(p.refresh_pids(&[proc(60, "bash")]), 0);
+        assert_eq!(p.status()[0].state, PathState::Pending);
     }
 
     #[test]

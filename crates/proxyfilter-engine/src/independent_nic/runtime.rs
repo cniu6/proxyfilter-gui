@@ -71,8 +71,11 @@ impl Controller {
                         }
                         let procs = snapshot_processes();
                         let mut p = policy.lock();
-                        if p.refresh(&procs) > 0 {
-                            publish_statuses(p.status());
+                        let prev = p.status();
+                        let joined = p.refresh(&procs);
+                        let next = p.status();
+                        if joined > 0 || prev != next {
+                            publish_statuses(next);
                         }
                     }
                 })

@@ -7,10 +7,12 @@
 //! keeps the first NIC's source address, so a sound version also needs a
 //! stateful NAT for replies (rewrite inbound destination back, fix checksums,
 //! TCP/UDP/ICMP state, fragmentation, MTU differences) living in a loaded
-//! kernel driver. That is a second data plane that cannot be verified without
-//! a dual-NIC machine, and loading drivers is outside this feature. So the
-//! only honest Windows behaviour is: report `Unsupported` and leave the
-//! relay path (which binds sockets with `IP_UNICAST_IF`) untouched.
+//! kernel driver. Likewise, WFP ALE/connect-redirect cannot rewrite egress
+//! interface without a callout/NAT driver, and `IP_UNICAST_IF` covers only
+//! sockets owned by this process. That is a second data plane that cannot be
+//! verified without a dual-NIC machine, and loading drivers is outside this
+//! feature. So the only honest Windows behaviour is: report `Unsupported` and
+//! leave the relay path (which binds sockets with `IP_UNICAST_IF`) untouched.
 
 use super::*;
 
