@@ -103,6 +103,7 @@ enum RuleFilter {
     Direct,
     DirectNic,
     Block,
+    Enabled,
     Disabled,
 }
 

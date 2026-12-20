@@ -39,9 +39,13 @@ impl ActionState {
         Self {
             selected: position.is_some(),
             draft: app.rule.is_some(),
-            reorder_ok: filter::reorder_enabled(
+            reorder_ok: filter::reorder_enabled_with(
                 app.rule_filter,
                 app.rule_group_filter.as_deref(),
+                filter::ExtraFilters {
+                    target: app.rule_screen.target_filter.as_deref(),
+                    tag: app.rule_screen.tag_filter.as_deref(),
+                },
                 app.rule_screen.proto,
                 search,
             ),

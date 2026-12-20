@@ -5,8 +5,11 @@
 //! only touch rules the user can currently see, and the built-in Default
 //! rule may be reordered but never removed as if it were a saved rule.
 
-use proxyfilter_core::{AppConfig, Move, DEFAULT_RULE_ID};
-use std::collections::BTreeSet;
+use proxyfilter_core::{
+    model::{normalize_tags, valid_group, valid_tags},
+    AppConfig, Move, RuleAction, TransportProtocol, DEFAULT_RULE_ID,
+};
+use std::collections::{BTreeSet, HashSet};
 
 /// Selection and shift-anchor for batch actions on the rules page.
 #[derive(Debug, Clone, Default)]
@@ -67,12 +70,36 @@ impl BatchState {
     }
 
     /// Remove the currently listed IDs from the selection.
-    #[cfg(test)]
     pub(in crate::ui) fn clear_visible(&mut self, ordered: &[&str]) {
         for id in ordered {
             self.selected.remove(*id);
         }
         if self.anchor.as_deref().is_some_and(|a| ordered.contains(&a)) {
+            self.anchor = None;
+        }
+        self.cancel_delete();
+    }
+
+    /// Flip selection state for every visible non-default rule.
+    pub(in crate::ui) fn invert_visible(&mut self, ordered: &[&str], revision: u64) {
+        if self.revision != revision {
+            self.clear();
+            self.revision = revision;
+        }
+        self.cancel_delete();
+        for id in ordered {
+            if *id == DEFAULT_RULE_ID {
+                continue;
+            }
+            if !self.selected.remove(*id) {
+                self.selected.insert((*id).to_owned());
+            }
+        }
+        if self
+            .anchor
+            .as_deref()
+            .is_some_and(|a| !self.selected.contains(a))
+        {
             self.anchor = None;
         }
     }
@@ -150,16 +177,215 @@ impl BatchState {
 }
 
 /// Assign or clear the visual `group` on every listed non-default rule.
+/// Invalid non-empty group names leave the configuration untouched.
 pub(in crate::ui) fn apply_assign_group(
     cfg: &mut AppConfig,
     ids: &[String],
     group: Option<String>,
 ) -> usize {
-    let selected: std::collections::HashSet<_> = ids.iter().collect();
+    let normalized = match group {
+        Some(raw) => {
+            let trimmed = raw.trim().to_owned();
+            if trimmed.is_empty() {
+                None
+            } else if !valid_group(&trimmed) {
+                return 0;
+            } else {
+                Some(trimmed)
+            }
+        }
+        None => None,
+    };
+    let selected: HashSet<_> = ids.iter().collect();
     let mut changed = 0;
     for rule in &mut cfg.rules {
-        if rule.id != DEFAULT_RULE_ID && selected.contains(&rule.id) && rule.group != group {
-            rule.group.clone_from(&group);
+        if rule.id != DEFAULT_RULE_ID && selected.contains(&rule.id) && rule.group != normalized {
+            rule.group.clone_from(&normalized);
+            changed += 1;
+        }
+    }
+    changed
+}
+
+fn is_proxied(action: &RuleAction) -> bool {
+    matches!(
+        action,
+        RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. }
+    )
+}
+
+/// Apply a primary exit action to every listed non-default rule, clearing
+/// `via_nic` whenever neither TCP nor UDP action remains proxied so the
+/// resulting profile stays valid.
+pub(in crate::ui) fn apply_action(cfg: &mut AppConfig, ids: &[String], action: &RuleAction) -> usize {
+    let selected: HashSet<_> = ids.iter().collect();
+    let mut changed = 0;
+    for rule in &mut cfg.rules {
+        if rule.id == DEFAULT_RULE_ID || !selected.contains(&rule.id) {
+            continue;
+        }
+        let mut updated = false;
+        if &rule.action != action {
+            rule.action = action.clone();
+            updated = true;
+        }
+        if rule.via_nic.is_some()
+            && !is_proxied(&rule.action)
+            && !rule.udp_action.as_ref().is_some_and(is_proxied)
+        {
+            rule.via_nic = None;
+            updated = true;
+        }
+        if updated {
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Apply or clear `udp_action` on every listed non-default rule that uses
+/// `TransportProtocol::Any`. Returns `(changed, skipped_non_any)`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(in crate::ui) fn apply_udp_action(
+    cfg: &mut AppConfig,
+    ids: &[String],
+    udp_action: Option<&RuleAction>,
+) -> (usize, usize) {
+    let selected: HashSet<_> = ids.iter().collect();
+    let mut changed = 0;
+    let mut skipped = 0;
+    for rule in &mut cfg.rules {
+        if rule.id == DEFAULT_RULE_ID || !selected.contains(&rule.id) {
+            continue;
+        }
+        if rule.protocol != TransportProtocol::Any {
+            skipped += 1;
+            continue;
+        }
+        let mut updated = false;
+        if rule.udp_action.as_ref() != udp_action {
+            rule.udp_action = udp_action.cloned();
+            updated = true;
+        }
+        if rule.via_nic.is_some()
+            && !is_proxied(&rule.action)
+            && !rule.udp_action.as_ref().is_some_and(is_proxied)
+        {
+            rule.via_nic = None;
+            updated = true;
+        }
+        if updated {
+            changed += 1;
+        }
+    }
+    (changed, skipped)
+}
+
+/// Change transport protocol across selected non-default rules. Switching away
+/// from `Any` clears any per-rule `udp_action` (and dangling `via_nic`) so the
+/// config invariant holds.
+pub(in crate::ui) fn apply_protocol(
+    cfg: &mut AppConfig,
+    ids: &[String],
+    protocol: TransportProtocol,
+) -> usize {
+    let selected: HashSet<_> = ids.iter().collect();
+    let mut changed = 0;
+    for rule in &mut cfg.rules {
+        if rule.id == DEFAULT_RULE_ID || !selected.contains(&rule.id) {
+            continue;
+        }
+        let mut updated = false;
+        if rule.protocol != protocol {
+            rule.protocol = protocol;
+            updated = true;
+        }
+        if protocol != TransportProtocol::Any && rule.udp_action.is_some() {
+            rule.udp_action = None;
+            updated = true;
+        }
+        if rule.via_nic.is_some()
+            && !is_proxied(&rule.action)
+            && !rule.udp_action.as_ref().is_some_and(is_proxied)
+        {
+            rule.via_nic = None;
+            updated = true;
+        }
+        if updated {
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Add and/or remove tags across selected non-default rules, normalizing and
+/// keeping case-insensitive uniqueness. Returns `(changed, skipped_invalid)`.
+pub(in crate::ui) fn apply_tags_edit(
+    cfg: &mut AppConfig,
+    ids: &[String],
+    add: &[String],
+    remove: &[String],
+) -> (usize, usize) {
+    let selected: HashSet<_> = ids.iter().collect();
+    let add_norm = normalize_tags(add.iter().cloned());
+    let remove_keys: HashSet<String> = remove
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut changed = 0;
+    let mut skipped = 0;
+    for rule in &mut cfg.rules {
+        if rule.id == DEFAULT_RULE_ID || !selected.contains(&rule.id) {
+            continue;
+        }
+        let mut next: Vec<String> = rule
+            .tags
+            .iter()
+            .filter(|t| !remove_keys.contains(&t.to_lowercase()))
+            .cloned()
+            .collect();
+        next.extend(add_norm.iter().cloned());
+        let next = normalize_tags(next);
+        if !valid_tags(&next) {
+            skipped += 1;
+            continue;
+        }
+        if next != rule.tags {
+            rule.tags = next;
+            changed += 1;
+        }
+    }
+    (changed, skipped)
+}
+
+/// Rename a group across all rules belonging to `old_name`.
+pub(in crate::ui) fn apply_rename_group(
+    cfg: &mut AppConfig,
+    old_name: &str,
+    new_name: &str,
+) -> usize {
+    let target = new_name.trim();
+    if old_name == target || !valid_group(target) {
+        return 0;
+    }
+    let mut changed = 0;
+    for rule in &mut cfg.rules {
+        if rule.id != DEFAULT_RULE_ID && rule.group.as_deref() == Some(old_name) {
+            rule.group = Some(target.to_owned());
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Remove the group label from all rules belonging to `group_name` without
+/// deleting any rule.
+pub(in crate::ui) fn apply_dissolve_group(cfg: &mut AppConfig, group_name: &str) -> usize {
+    let mut changed = 0;
+    for rule in &mut cfg.rules {
+        if rule.id != DEFAULT_RULE_ID && rule.group.as_deref() == Some(group_name) {
+            rule.group = None;
             changed += 1;
         }
     }

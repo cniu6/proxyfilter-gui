@@ -233,3 +233,158 @@ fn group_filter_and_search_match_groups_and_tags() {
         ["r1"]
     );
 }
+
+#[test]
+fn target_tag_enabled_filters_and_resolved_search_work_together() {
+    use proxyfilter_core::{ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyProtocol};
+
+    let mut cfg = AppConfig::default();
+    cfg.proxies = vec![ProxyNode {
+        id: "n-hk".into(),
+        name: "香港专线".into(),
+        protocol: ProxyProtocol::Socks5,
+        host: "127.0.0.1".into(),
+        port: 1080,
+        username: None,
+        password: None,
+        cipher: None,
+        tls_skip_verify: false,
+        supports_udp: true,
+        bind_nic_id: None,
+        tags: vec![],
+        latency_ms: None,
+        healthy: true,
+    }];
+    cfg.proxy_groups = vec![ProxyGroup {
+        id: "g-ai".into(),
+        name: "AI 自动组".into(),
+        strategy: ProxyGroupStrategy::Manual,
+        members: vec!["n-hk".into()],
+        selected_member: Some("n-hk".into()),
+        max_latency_ms: 2000,
+        tolerance_ms: 0,
+        fallback_direct: false,
+        bind_nic_id: None,
+        notes: String::new(),
+    }];
+    let mut r_node = rule("r-node", RuleAction::Proxy("n-hk".into()));
+    r_node.group = Some("Chat".into());
+    r_node.tags = vec!["LLM".into(), "Fast".into()];
+    let mut r_group = rule("r-group", RuleAction::Proxy("g-ai".into()));
+    r_group.enabled = false;
+    r_group.tags = vec!["llm".into()];
+    let mut r_missing = rule("r-missing", RuleAction::Proxy("gone-id".into()));
+    r_missing.udp_action = Some(RuleAction::Proxy("n-hk".into()));
+    let mut r_adapt = rule(
+        "r-adapt",
+        RuleAction::AdaptiveGroup {
+            candidates: vec!["n-hk".into()],
+            max_latency_ms: 300,
+            fallback_direct: false,
+        },
+    );
+    r_adapt.tags = vec![];
+    cfg.rules = vec![r_node, r_group, r_missing, r_adapt];
+
+    let summary = target_summary(&cfg);
+    assert_eq!(summary.missing, 1);
+    assert_eq!(summary.adaptive, 1);
+    assert_eq!(summary.targets.get("n-hk").copied(), Some(3));
+    assert_eq!(summary.targets.get("g-ai").copied(), Some(1));
+
+    let (untagged, tags) = tag_counts(&cfg.rules);
+    assert_eq!(untagged, 2);
+    assert_eq!(tags, vec![("Fast".into(), 1), ("LLM".into(), 2)]);
+
+    let (ungrouped, groups) = group_counts(&cfg);
+    assert_eq!(ungrouped, 4); // 3 ungrouped rules + built-in default
+    assert_eq!(groups, vec![("Chat".into(), 1)]);
+
+    let visible_ids = |f, g, extra, p, q| -> Vec<String> {
+        visible_rows_with_extra(&cfg, f, g, extra, p, q, &HashMap::new(), 0, &HashMap::new())
+            .into_iter()
+            .map(|r| r.id)
+            .collect()
+    };
+
+    assert_eq!(
+        visible_ids(
+            RuleFilter::All,
+            None,
+            ExtraFilters {
+                target: Some(TARGET_FILTER_MISSING),
+                tag: None
+            },
+            TransportProtocol::Any,
+            ""
+        ),
+        ["r-missing"]
+    );
+    assert_eq!(
+        visible_ids(
+            RuleFilter::All,
+            None,
+            ExtraFilters {
+                target: Some(TARGET_FILTER_ADAPTIVE),
+                tag: None
+            },
+            TransportProtocol::Any,
+            ""
+        ),
+        ["r-adapt"]
+    );
+    assert_eq!(
+        visible_ids(
+            RuleFilter::Enabled,
+            None,
+            ExtraFilters {
+                target: Some("n-hk"),
+                tag: Some("llm")
+            },
+            TransportProtocol::Any,
+            ""
+        ),
+        ["r-node"]
+    );
+    // Multi-term search resolves proxy node name and group name cleanly.
+    assert_eq!(
+        visible_ids(
+            RuleFilter::All,
+            None,
+            ExtraFilters::default(),
+            TransportProtocol::Any,
+            "chat 香港专线"
+        ),
+        ["r-node"]
+    );
+    assert_eq!(
+        visible_ids(
+            RuleFilter::All,
+            None,
+            ExtraFilters::default(),
+            TransportProtocol::Any,
+            "ai 自动组"
+        ),
+        ["r-group"]
+    );
+    assert!(has_active_filter(
+        RuleFilter::All,
+        None,
+        ExtraFilters {
+            target: Some("n-hk"),
+            tag: None
+        },
+        TransportProtocol::Any,
+        ""
+    ));
+    assert!(!reorder_enabled_with(
+        RuleFilter::All,
+        None,
+        ExtraFilters {
+            target: None,
+            tag: Some("llm")
+        },
+        TransportProtocol::Any,
+        ""
+    ));
+}

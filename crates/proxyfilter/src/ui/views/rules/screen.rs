@@ -1,7 +1,7 @@
 //! Rule-list screen state: selection, expansion, pickers and the table's
 //! scroll position. Fields are `pub(super)` so every `rules::*` sibling keeps
 //! the access it had when the struct lived in `rules.rs`.
-use super::{model, pickers};
+use super::{action_popover, batch_popovers, model, pickers};
 use crate::i18n::rules as tr;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
@@ -9,6 +9,25 @@ use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 use std::cell::Cell;
 use std::rc::Rc;
+
+/// At most one floating popover may be open on the rules page at any moment.
+pub(super) enum RulePopover {
+    Action(action_popover::State),
+    BatchGroup(batch_popovers::GroupState),
+    BatchTags(batch_popovers::TagsState),
+    GroupManage(batch_popovers::ManageState),
+}
+
+impl RulePopover {
+    fn refresh_language(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Action(s) => s.refresh_language(window, cx),
+            Self::BatchGroup(s) => s.refresh_language(window, cx),
+            Self::BatchTags(s) => s.refresh_language(window, cx),
+            Self::GroupManage(s) => s.refresh_language(window, cx),
+        }
+    }
+}
 
 /// The visible surface can change without dropping any draft or field entities.
 pub(in crate::ui) struct Screen {
@@ -23,6 +42,9 @@ pub(in crate::ui) struct Screen {
     pub(super) table_width: Rc<Cell<Pixels>>,
     pub(super) selected: Option<String>,
     pub(super) proto: TransportProtocol,
+    pub(super) target_filter: Option<String>,
+    pub(super) tag_filter: Option<String>,
+    pub(super) popover: Option<RulePopover>,
     pub(super) search: Field,
     _search_sub: Subscription,
 }
@@ -45,6 +67,9 @@ impl Screen {
             table_width: Rc::new(Cell::new(px(0.))),
             selected: None,
             proto: TransportProtocol::Any,
+            target_filter: None,
+            tag_filter: None,
+            popover: None,
             search,
             _search_sub,
         }
@@ -59,6 +84,7 @@ impl Screen {
     /// the page, opening or closing the editor all land here.
     pub(in crate::ui) fn clear_pickers(&mut self) {
         self.connections.dismiss();
+        self.popover = None;
     }
 
     pub(in crate::ui) fn forget(&mut self, id: &str) {
@@ -76,11 +102,17 @@ impl Screen {
 
     pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
         self.search.refresh(window, cx);
+        if let Some(popover) = &self.popover {
+            popover.refresh_language(window, cx);
+        }
     }
 
     pub(in crate::ui) fn reset_after_profile_switch(&mut self) {
         self.selected = None;
         self.preview = false;
+        self.target_filter = None;
+        self.tag_filter = None;
+        self.popover = None;
         self.connections.dismiss();
     }
 }

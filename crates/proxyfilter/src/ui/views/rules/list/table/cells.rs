@@ -1,5 +1,6 @@
 //! Cells of the rules table and the pinned fallback row. Controls sit inside
 //! `shielded`, so pressing them never selects or starts dragging the row.
+use super::super::super::action_popover;
 use super::super::super::actions::{edit_rule_icon, open_default_editor};
 use super::super::super::rows::{HostLogic, RuleRow};
 use super::super::{drag_grip, enable_control_small, hit_bar, shielded};
@@ -22,7 +23,13 @@ pub(super) struct Ctx {
     pub draft: bool,
 }
 
-pub(super) fn cell(row: &RuleRow, field: Field, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
+pub(super) fn cell(
+    app: &ProxyFilterApp,
+    row: &RuleRow,
+    field: Field,
+    ctx: Ctx,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     match field {
         Field::Position => h_flex()
             .items_center()
@@ -40,7 +47,7 @@ pub(super) fn cell(row: &RuleRow, field: Field, ctx: Ctx, cx: &Context<ProxyFilt
             .text_ellipsis_middle()
             .child(row.ports.join("; ")),
         Field::Proto => proto(row.protocol, cx),
-        Field::Action => action(row, cx),
+        Field::Action => shielded(interactive_action(app, row, ctx.draft, cx)),
         Field::Hits => h_flex()
             .w_full()
             .items_center()
@@ -190,6 +197,47 @@ fn hosts_for(id: String, row: &RuleRow, cx: &App) -> Div {
         HostLogic::Single => {}
     }
     chips.child(host_chip_single_line(id, &row.hosts, cx))
+}
+
+fn interactive_action(
+    app: &ProxyFilterApp,
+    row: &RuleRow,
+    draft: bool,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let target = if row.is_default {
+        action_popover::PopoverTarget::Default
+    } else {
+        action_popover::PopoverTarget::Rule(row.id.clone())
+    };
+    let pill = action_popover::pill_trigger(
+        app,
+        format!("rule-action-btn-{}", row.id),
+        row.action.kind,
+        row.action.label.clone(),
+        tr::click_change_action(),
+        target,
+        draft,
+        cx,
+    );
+    h_flex()
+        .min_w_0()
+        .items_center()
+        .gap_1()
+        .overflow_hidden()
+        .child(pill)
+        .when_some(row.action.udp_label.clone(), |c, udp| {
+            c.child(dt::muted(udp, cx))
+        })
+        .when_some(row.action.nic_label.clone(), |c, nic| {
+            c.child(dt::muted(tr::via(&nic), cx))
+        })
+        .when_some(
+            (row.action.kind == super::super::super::rows::ActionKind::DirectNic)
+                .then(|| super::super::super::independent::chip(&row.id, cx))
+                .flatten(),
+            |c, chip| c.child(chip),
+        )
 }
 
 fn action(row: &RuleRow, cx: &App) -> Div {

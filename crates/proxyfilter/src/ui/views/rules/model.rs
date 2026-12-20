@@ -16,9 +16,12 @@ fn matches(rule: &RoutingRule, filter: RuleFilter) -> bool {
     if filter == RuleFilter::Disabled {
         return !rule.enabled;
     }
+    if filter == RuleFilter::Enabled {
+        return rule.enabled;
+    }
     let action = &rule.action;
     match filter {
-        RuleFilter::All | RuleFilter::Disabled => true,
+        RuleFilter::All | RuleFilter::Enabled | RuleFilter::Disabled => true,
         RuleFilter::Direct => *action == RuleAction::Direct,
         RuleFilter::Proxy => matches!(
             action,
