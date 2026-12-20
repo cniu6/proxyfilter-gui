@@ -88,7 +88,13 @@ impl ProfileModalState {
             ModalTarget::LiveRouting => None,
             ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
         };
-        let raw = app.core.read_profile_toml(target_id).unwrap_or_default();
+        let raw = match app.core.read_profile_toml(target_id) {
+            Ok(raw) => raw,
+            Err(err) => {
+                app.problem(&err);
+                return;
+            }
+        };
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx).language("toml");
             state.set_value(raw.clone(), window, cx);
@@ -408,10 +414,13 @@ fn render_left_pane(
                 cx.notify();
                 return;
             }
-            if let Ok(raw) = this.core.read_profile_toml(None) {
-                if let Some(modal) = &mut this.profile_modal {
-                    modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
+            match this.core.read_profile_toml(None) {
+                Ok(raw) => {
+                    if let Some(modal) = &mut this.profile_modal {
+                        modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
+                    }
                 }
+                Err(err) => this.problem(&err),
             }
             cx.notify();
         }))

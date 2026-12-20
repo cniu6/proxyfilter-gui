@@ -65,6 +65,7 @@ struct ActionState {
 
 struct Inner {
     store: store::WifiStore,
+    config_write: Mutex<()>,
     config: Mutex<WifiConfig>,
     snapshot: Mutex<WifiSnapshot>,
     /// Per-adapter cooldown after a failed association, monotonic instant.
@@ -249,6 +250,7 @@ impl WifiController {
         Self {
             inner: Arc::new(Inner {
                 store,
+                config_write: Mutex::new(()),
                 config: Mutex::new(config),
                 snapshot: Mutex::new(WifiSnapshot::default()),
                 excluded: Mutex::new(HashMap::new()),
@@ -301,6 +303,7 @@ impl WifiController {
     /// Enable or disable the monitor. Disabling invalidates all in-flight work
     /// and stops future reconnects; saved networks and OS policy are untouched.
     pub fn set_enabled(&self, enabled: bool) -> Result<(), SaveError> {
+        let _write = self.inner.config_write.lock();
         let mut cfg = self.inner.config.lock().clone();
         cfg.enabled = enabled;
         self.persist(&cfg)?;
@@ -312,6 +315,7 @@ impl WifiController {
 
     /// Adjust the poll period within [MIN_POLL_SECS, MAX_POLL_SECS].
     pub fn set_poll_secs(&self, secs: u16) -> Result<(), SaveError> {
+        let _write = self.inner.config_write.lock();
         let mut cfg = self.inner.config.lock().clone();
         cfg.poll_secs = secs;
         cfg.normalize();
@@ -320,6 +324,7 @@ impl WifiController {
 
     /// Reorder saved networks (earlier = higher priority) for one adapter.
     pub fn set_networks(&self, adapter_id: &str, networks: Vec<String>) -> Result<(), SaveError> {
+        let _write = self.inner.config_write.lock();
         let mut cfg = self.inner.config.lock().clone();
         cfg.set_networks(adapter_id, networks);
         self.persist(&cfg)?;

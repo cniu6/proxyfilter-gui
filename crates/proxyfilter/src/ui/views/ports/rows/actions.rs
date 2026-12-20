@@ -153,17 +153,14 @@ fn toggle(
     window: &mut Window,
     cx: &mut Context<ProxyFilterApp>,
 ) {
-    let (_, mut cfg) = this.core.config_snapshot();
+    let (revision, mut cfg) = this.core.config_snapshot();
     let Some(port) = cfg.proxy_ports.iter_mut().find(|p| p.id == id) else {
         return;
     };
     port.enabled = !running;
     if super::super::model::needs_nonloopback_confirmation(port) && !running {
         let ids = [id.to_owned()].into_iter().collect();
-        this.ports.pending = Some(Pending::Start {
-            ids,
-            revision: this.core.config_revision(),
-        });
+        this.ports.pending = Some(Pending::Start { ids, revision });
         cx.notify();
         return;
     }

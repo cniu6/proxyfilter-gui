@@ -380,6 +380,9 @@ impl ProxyFilterApp {
         match intent {
             batch::RowKey::None => return,
             batch::RowKey::Toggle => {
+                if id == DEFAULT_RULE_ID {
+                    return;
+                }
                 let revision = self.rule_revision();
                 let rows = list::visible(self, cx);
                 let ids = batch_bar::visible_ids(&rows);
