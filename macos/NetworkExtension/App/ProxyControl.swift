@@ -7,7 +7,7 @@ import SystemExtensions
 final class ProxyControl: NSObject, OSSystemExtensionRequestDelegate {
     /// The extension's bundle identifier, written into Info.plist by build.sh.
     static let extensionID: String = Bundle.main.object(forInfoDictionaryKey: "PFExtensionIdentifier") as? String
-        ?? "\(Bundle.main.bundleIdentifier ?? "com.proxyfilter.gui").proxy"
+        ?? "\(Bundle.main.bundleIdentifier ?? "com.proxyfiltergui.desktop").proxy"
 
     private var afterActivation: (() -> Void)?
     private var uninstalling = false

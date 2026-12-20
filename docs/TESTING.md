@@ -293,7 +293,7 @@ Windows 11 26300、96 DPI、深色 1200×780，使用独立目录、无节点或
 - **macOS 按应用（新增，待实机）。** 新增 `process/macos_libproc.rs`，用 `proc_listallpids`、`PROC_PIDLISTFDS`、`PROC_PIDFDSOCKETINFO` 读每个进程的套接字（和 `lsof -i` 同一来源）。`libc` 没有这些结构体，按 XNU `sys/proc_info.h` 手写，并用单元测试固定字段偏移。Mixed、TUN、直连网卡的进程识别和系统连接页签在 macOS 上一并打开。
 - **TUN 的 UDP 也能按应用分流（三端）。** 以前 UDP 流不查进程，按进程写的规则对 UDP 无效。新增 `lookup_udp_owner`：已连接且四元组一致的套接字优先，其次同地址未连接的，最后是同端口通配绑定。Linux 读 `/proc/net/udp{,6}`，Windows 读 `GetExtendedUdpTable`，macOS 读 libproc。
 - **KDE 系统代理（新增）。** KDE Plasma 会话（`XDG_CURRENT_DESKTOP` 含 KDE 或 `KDE_FULL_SESSION=true`）改写 `kioslaverc` 的 `[Proxy Settings]`，用 `kwriteconfig6`/`kwriteconfig5`，写完读回 `ProxyType` 核对，并通知 KIO 重新读取。备份记下 7 个键原来的值，原本没有的键还原时删除。其他桌面仍走 GNOME `gsettings`。
-- **Linux / macOS 开机自启（新增）。** Linux 写 `~/.config/autostart/proxyfilter-gui.desktop`（遵守 `XDG_CONFIG_HOME`），macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.app.plist`；都只动当前用户。默认数据目录的判断改为和启动参数共用一个函数，不再只看 `LOCALAPPDATA`。
+- **Linux / macOS 开机自启（新增）。** Linux 写 `~/.config/autostart/proxyfilter-gui.desktop`（遵守 `XDG_CONFIG_HOME`），macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（早期版本用 `com.proxyfiltergui.app.plist`，现已统一并自动迁移）；都只动当前用户。默认数据目录的判断改为和启动参数共用一个函数，不再只看 `LOCALAPPDATA`。
 - **文案。** “随 Windows 启动”、主题跟随、内存归还、关于页简介、网卡提示和系统连接提示改成不限定 Windows 的说法，四种语言同步。
 
 验证：

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Package prebuilt proxyfilter binaries for Linux/macOS. Bash 3.2 compatible.
 # No cargo, no execution, no install, no system configuration, no upload,
-# no signing. Every target gets an installer and a portable build:
+# no upload, and no signing unless asked (--sign-identity, below). Every target
+# gets an installer and a portable build:
 #   Linux:  .deb and .rpm; portable .tar.gz, plus an .AppImage when
 #           --appimage-tool and --appimage-runtime are given
 #   macOS:  .pkg and .dmg; portable .zip holding ProxyFilterGUI.app
@@ -12,8 +13,15 @@
 # installer/unix/fetch-appimage-tools.sh downloaded and checked.
 # Usage: installer/build-unix.sh --target linux-x64 --binary-dir BIN --out OUT [--build-only]
 #          [--appimage-tool TOOL --appimage-runtime RUNTIME]
+#          [--sign-identity ID [--installer-identity ID [--notary-profile NAME]]]   (macOS)
 #        installer/build-unix.sh --check --target linux-x64 [--binary-dir BIN]
 #        BIN/<target>/proxyfilter or BIN/<triple>/proxyfilter must exist.
+# macOS signing (opt-in; run on a Mac with your own Apple Developer account):
+#   --sign-identity       "Developer ID Application: ..."  signs the .app (hardened
+#                         runtime) and the .dmg   [env PF_SIGN_IDENTITY]
+#   --installer-identity  "Developer ID Installer: ..."    signs the .pkg [env PF_INSTALLER_IDENTITY]
+#   --notary-profile      notarytool keychain profile; notarizes and staples the
+#                         .pkg and .dmg           [env PF_NOTARY_PROFILE]
 set -euf -o pipefail
 umask 022
 
@@ -28,6 +36,9 @@ targets=
 work=
 appimage_tool=
 appimage_runtime=
+sign_identity=${PF_SIGN_IDENTITY:-}
+installer_identity=${PF_INSTALLER_IDENTITY:-}
+notary_profile=${PF_NOTARY_PROFILE:-}
 
 die() { printf 'build-unix.sh: %s\n' "$*" >&2; exit 64; }
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -44,6 +55,9 @@ while [ "$#" -gt 0 ]; do
       shift 2 ;;
     --appimage-tool) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--appimage-tool needs a value"; appimage_tool=$2; shift 2 ;;
     --appimage-runtime) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--appimage-runtime needs a value"; appimage_runtime=$2; shift 2 ;;
+    --sign-identity) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--sign-identity needs a value"; sign_identity=$2; shift 2 ;;
+    --installer-identity) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--installer-identity needs a value"; installer_identity=$2; shift 2 ;;
+    --notary-profile) [ "$#" -ge 2 ] && [ -n "$2" ] || die "--notary-profile needs a value"; notary_profile=$2; shift 2 ;;
     --check) check_only=1; shift ;;
     --build-only) build_only=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -59,6 +73,8 @@ license="$root/LICENSE"
 [ -f "$guide" ] && [ -f "$license" ] || die "agent-readme.md and LICENSE are required in repo root"
 
 source "$here/unix/version.sh"
+source "$here/unix/identifiers.sh"
+source "$here/unix/linux/icons.sh"
 if [ "$version_set" -eq 0 ]; then
   proxyfilter_versions "$root/Cargo.toml" || die "invalid workspace version"
 else
@@ -81,6 +97,27 @@ if [ -n "$appimage_tool$appimage_runtime" ]; then
   [ -f "$appimage_runtime" ] && [ ! -L "$appimage_runtime" ] || die "--appimage-runtime must be a regular file"
   appimage_tool=$(cd -- "$(dirname -- "$appimage_tool")" && pwd -P)/${appimage_tool##*/}
   appimage_runtime=$(cd -- "$(dirname -- "$appimage_runtime")" && pwd -P)/${appimage_runtime##*/}
+fi
+
+# Signing is opt-in and macOS only; reject combinations that cannot work before
+# anything is written.
+if [ -n "$sign_identity$installer_identity$notary_profile" ]; then
+  case " $targets " in *" macos-"*) ;; *) die "signing options apply to macOS targets only" ;; esac
+  if [ -n "$installer_identity" ]; then
+    [ -n "$sign_identity" ] || die "--installer-identity needs --sign-identity"
+    [ "$build_only" -eq 0 ] || die "--installer-identity signs the .pkg, which --build-only does not create"
+  fi
+  if [ -n "$notary_profile" ]; then
+    [ -n "$sign_identity" ] && [ -n "$installer_identity" ] \
+      || die "--notary-profile needs --sign-identity and --installer-identity"
+    [ "$build_only" -eq 0 ] || die "--notary-profile cannot be combined with --build-only"
+  fi
+  if [ "$check_only" -eq 0 ]; then
+    command -v codesign >/dev/null 2>&1 || die "codesign (macOS) is required for signing"
+    if [ -n "$notary_profile" ]; then
+      command -v xcrun >/dev/null 2>&1 || die "xcrun (Xcode command line tools) is required to notarize"
+    fi
+  fi
 fi
 
 # tool target os arch triple deb_arch
@@ -114,7 +151,10 @@ check_binary() { # file target triple
   esac
 }
 
-fill() { sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$PF_NUMERIC_VERSION/g" "$1"; }
+fill() {
+  sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$PF_NUMERIC_VERSION/g" \
+    -e "s/__APP_ID__/$PF_BUNDLE_ID/g" "$1"
+}
 
 binary_for() {
   for candidate in "$bindir/$1/proxyfilter" "$bindir/$2/proxyfilter"; do
@@ -168,6 +208,22 @@ make_app() { # parent binary
   find "$appbundle" -type f -exec chmod 0644 {} +
   chmod 0755 "$appbundle/Contents/MacOS/proxyfilter"
   if command -v plutil >/dev/null 2>&1; then plutil -lint "$appbundle/Contents/Info.plist"; fi
+  if [ -n "$sign_identity" ]; then
+    codesign --force --options runtime --timestamp --sign "$sign_identity" \
+      "$appbundle/Contents/MacOS/proxyfilter"
+    codesign --force --options runtime --timestamp --sign "$sign_identity" "$appbundle"
+    codesign --verify --strict --deep "$appbundle"
+  fi
+}
+
+# Submit one signed artifact to Apple's notary service and staple the ticket.
+notarize() { # artifact
+  local log
+  log=$(xcrun notarytool submit "$1" --keychain-profile "$notary_profile" --wait 2>&1) \
+    || { printf '%s\n' "$log" >&2; die "notarization failed for ${1##*/}"; }
+  printf '%s\n' "$log" | grep -q 'status: Accepted' \
+    || { printf '%s\n' "$log" >&2; die "notarization was not accepted for ${1##*/}"; }
+  xcrun stapler staple "$1" >/dev/null
 }
 
 zip_app() { # parent archive
@@ -215,7 +271,7 @@ for t in $targets; do
     deb_arch=$(target_info "$t" | sed -n '4p')
     pkg="$work/deb-$t"
     mkdir -p -- "$pkg/DEBIAN" "$pkg/opt/proxyfiltergui" \
-      "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/128x128/apps" \
+      "$pkg/usr/share/applications" \
       "$pkg/usr/share/doc/proxyfiltergui"
     # The builder may be newer than the distribution receiving this package.
     command -v readelf >/dev/null 2>&1 || die "readelf (binutils) required for package metadata"
@@ -230,7 +286,7 @@ for t in $targets; do
     cp -- "$license" "$pkg/opt/proxyfiltergui/LICENSE"
     cp -- "$license" "$pkg/usr/share/doc/proxyfiltergui/copyright"
     cp -- "$here/unix/linux/ProxyFilterGUI.desktop" "$pkg/usr/share/applications/proxyfiltergui.desktop"
-    cp -- "$root/crates/proxyfilter/resources/icons/logo-128.png" "$pkg/usr/share/icons/hicolor/128x128/apps/proxyfiltergui.png"
+    proxyfilter_linux_icons "$root" "$pkg/usr/share/icons/hicolor" || die "icon set incomplete"
     find "$pkg" -type f -exec chmod 0644 {} +
     (cd -- "$pkg" && find opt usr -type f -print | LC_ALL=C sort | xargs md5sum) > "$pkg/DEBIAN/md5sums"
     chmod 0755 "$pkg/opt/proxyfiltergui/proxyfilter"
@@ -257,8 +313,7 @@ for t in $targets; do
     # .tar.gz; the AppImage adds only the desktop entry and icon.
     if [ -n "$appimage_tool" ]; then
       appdir="$work/appimage-$t/ProxyFilterGUI.AppDir"
-      mkdir -p -- "$appdir/usr/bin" "$appdir/usr/share/applications" \
-        "$appdir/usr/share/icons/hicolor/128x128/apps"
+      mkdir -p -- "$appdir/usr/bin" "$appdir/usr/share/applications"
       cp -- "$bin" "$appdir/usr/bin/proxyfilter"
       cp -- "$guide" "$appdir/usr/bin/agent-readme.md"
       cp -- "$license" "$appdir/usr/bin/LICENSE"
@@ -266,9 +321,10 @@ for t in $targets; do
       sed -e '/^TryExec=/d' -e 's|^Exec=.*|Exec=proxyfilter|' \
         "$here/unix/linux/ProxyFilterGUI.desktop" > "$appdir/proxyfiltergui.desktop"
       cp -- "$appdir/proxyfiltergui.desktop" "$appdir/usr/share/applications/proxyfiltergui.desktop"
-      icon="$root/crates/proxyfilter/resources/icons/logo-128.png"
+      icon="$root/crates/proxyfilter/resources/icons/hicolor/256x256/apps/proxyfiltergui.png"
+      [ -f "$icon" ] || die "missing $icon (run scripts/render-icons.py)"
       cp -- "$icon" "$appdir/proxyfiltergui.png"
-      cp -- "$icon" "$appdir/usr/share/icons/hicolor/128x128/apps/proxyfiltergui.png"
+      proxyfilter_linux_icons "$root" "$appdir/usr/share/icons/hicolor" || die "icon set incomplete"
       cp -- "$icon" "$appdir/.DirIcon"
       ln -s usr/bin/proxyfilter "$appdir/AppRun"
       find "$appdir" -type f -exec chmod 0644 {} +
@@ -287,16 +343,27 @@ for t in $targets; do
     payload="$work/$t/Applications"
     mkdir -p -- "$payload"
     make_app "$payload" "$bin"
-    pkgbuild --root "$payload" --identifier com.proxyfiltergui.desktop \
+    pkg_sign=()
+    if [ -n "$installer_identity" ]; then pkg_sign=(--sign "$installer_identity"); fi
+    pkgfile="$out/$app-$version-macos-$arch.pkg"
+    dmgfile="$out/$app-$version-macos-$arch.dmg"
+    pkgbuild --root "$payload" --identifier "$PF_BUNDLE_ID" \
       --version "$version" --install-location /Applications \
-      "$out/$app-$version-macos-$arch.pkg"
+      ${pkg_sign[@]+"${pkg_sign[@]}"} "$pkgfile"
     # Drag-to-install disk image: the app beside a link to /Applications.
     dmgroot="$work/dmg-$t"
     mkdir -p -- "$dmgroot"
     cp -R -- "$payload/ProxyFilterGUI.app" "$dmgroot/"
     ln -s /Applications "$dmgroot/Applications"
     hdiutil create -quiet -volname "$app" -srcfolder "$dmgroot" -fs HFS+ -format UDZO \
-      -ov "$out/$app-$version-macos-$arch.dmg"
+      -ov "$dmgfile"
+    if [ -n "$sign_identity" ]; then
+      codesign --force --timestamp --sign "$sign_identity" "$dmgfile"
+    fi
+    if [ -n "$notary_profile" ]; then
+      notarize "$pkgfile"
+      notarize "$dmgfile"
+    fi
   fi
 done
 

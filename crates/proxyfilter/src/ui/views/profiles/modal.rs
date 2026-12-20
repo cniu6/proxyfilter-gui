@@ -1044,7 +1044,7 @@ fn open_file_into_editor(
     let target = m.target.clone();
     let before = m.editor.read(cx).value().to_string();
     m.busy = true;
-    let pick = file_dialog::prompt_open_file(tr::open_file(), cx);
+    let pick = file_dialog::prompt_open_file(tr::open_file(), file_dialog::owner_of(window), cx);
     cx.spawn_in(window, async move |weak, cx| {
         let res = match pick.await.into_path() {
             Ok(Some(path)) => {
@@ -1125,7 +1125,12 @@ fn save_editor_to_file(
     };
     let editor = m.editor.entity_id();
     m.busy = true;
-    let pick = file_dialog::prompt_save_toml_file(app.core.data_dir.clone(), default_name, cx);
+    let pick = file_dialog::prompt_save_toml_file(
+        app.core.data_dir.clone(),
+        default_name,
+        file_dialog::owner_of(window),
+        cx,
+    );
     cx.spawn_in(window, async move |weak, cx| {
         let res = match pick.await.into_path() {
             Ok(Some(path)) => {

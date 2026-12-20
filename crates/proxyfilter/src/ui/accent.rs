@@ -153,6 +153,11 @@ pub(super) fn system(_dark: bool) -> Option<u32> {
 
 #[cfg(target_os = "linux")]
 pub(super) fn system(_dark: bool) -> Option<u32> {
+    // The desktop portal covers GNOME 47+, KDE 6 and others, and also reports
+    // live changes; KDE's own config file remains the fallback for older Plasma.
+    if let Some(accent) = crate::system::portal::cached_accent() {
+        return Some(accent);
+    }
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())

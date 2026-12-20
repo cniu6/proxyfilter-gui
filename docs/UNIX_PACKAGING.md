@@ -77,6 +77,23 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist
 
 Linux 的 `.deb` 根据实际 ELF 的版本符号写入 `libc6` 最低版本要求，`.rpm` 同样写入 `glibc` 最低版本，其余共享库依赖由 `rpmbuild` 自动生成。Debian 包版本使用产品标识 `0.01`。Debian 会按数字比较版本，较早的本地开发包 `0.1.0` 会被视作更高版本。便携程序也使用系统动态库。面向多个发行版时，建议在要支持的最旧发行版上构建，并在目标系统验证依赖。
 
+## 图标、标识符与签名
+
+**图标只有一份矢量源**：[`logo.svg`](../crates/proxyfilter/resources/logo.svg)。`scripts/render-icons.py`（需要 `resvg` 或 `rsvg-convert`）把它渲染成 `resources/icons/logo-1024.png` 和 Linux 图标主题尺寸 `resources/icons/hicolor/{16,24,32,48,64,128,256,512}x*/apps/proxyfiltergui.png`，`--check` 只核对文件与尺寸，已接入 `scripts/check-build-metadata.py`。`.deb`、`.rpm` 和 AppImage 都安装全部尺寸再加上 `scalable/apps/proxyfiltergui.svg`（就是 `logo.svg` 本身）。macOS 的 `.icns` 从同一份矢量生成：构建机装有 `rsvg-convert` 或 `resvg` 就现场渲染 1024 px 母版，否则用提交在仓库里的 `logo-1024.png`，再由 `sips`、`iconutil` 缩放打包。
+
+**macOS 标识符只定义一次**：[`installer/unix/identifiers.sh`](../installer/unix/identifiers.sh)。Bundle ID `com.proxyfiltergui.desktop`、系统扩展 `com.proxyfiltergui.desktop.proxy`、登录项标签（与 Bundle ID 相同）、应用包名 `ProxyFilterGUI.app` 由安装脚本、Network Extension 构建脚本、`Info.plist` 模板、`scripts/check-build-metadata.py` 和应用里的一条单测共同使用，任何一处改动而其他地方没跟上都会在检查里失败。早期版本用过的登录项标签 `com.proxyfiltergui.app` 仍能被识别，下次切换“开机自动启动”时自动改写为新条目，不会同时启动两份。
+
+**macOS 签名与公证默认关闭，需要你自己的苹果开发者账号，在 Mac 上运行**：
+
+```bash
+installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
+  --sign-identity "Developer ID Application: Your Name (ABCDE12345)" \
+  --installer-identity "Developer ID Installer: Your Name (ABCDE12345)" \
+  --notary-profile proxyfilter-notary
+```
+
+`--sign-identity` 用硬化运行时签 `.app` 和 `.dmg`；`--installer-identity` 签 `.pkg`（需要同时给 `--sign-identity`，不能与 `--build-only` 合用）；`--notary-profile` 调用 `notarytool` 提交 `.pkg` 和 `.dmg`、等待结果并贴上票据（需要前两个身份）。三项也可用环境变量 `PF_SIGN_IDENTITY`、`PF_INSTALLER_IDENTITY`、`PF_NOTARY_PROFILE`。只给 Linux 目标时这些选项被拒绝。带 Network Extension 的完整签名流程见 [`macos/NetworkExtension/README.md`](../macos/NetworkExtension/README.md)。这些步骤需要真实证书，目前只经过参数校验，未在实机上签名公证过。
+
 ## 安装位置与边界
 
 | | Linux | macOS |

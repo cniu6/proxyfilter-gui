@@ -123,8 +123,8 @@ pub(super) fn is_installed_path(
         "windows" => exe.ends_with("proxyfilter.exe") && has_win_uninstaller,
         "macos" => {
             // The portable build is the same app bundle unpacked anywhere else;
-            // copies in /Applications (either ProxyFilterGUI.app or the signed
-            // NetworkExtension ProxyFilter.app) and any bundle carrying a signed
+            // copies in /Applications (ProxyFilterGUI.app, or the legacy name of the
+            // signed NetworkExtension build, ProxyFilter.app) and any bundle carrying a signed
             // SystemExtension must never have Contents/MacOS/proxyfilter replaced
             // in-place by an unsigned raw binary.
             has_mac_sysx

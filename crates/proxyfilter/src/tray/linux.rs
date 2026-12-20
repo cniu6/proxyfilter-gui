@@ -107,22 +107,6 @@ fn status_notifier_host_present() -> bool {
     })
 }
 
-fn extract_portal_u32(val: &zbus::zvariant::Value<'_>) -> Option<u32> {
-    match val {
-        zbus::zvariant::Value::U32(n) => Some(*n),
-        zbus::zvariant::Value::Value(inner) => extract_portal_u32(inner),
-        _ => None,
-    }
-}
-
-fn parse_portal_color_scheme(code: u32) -> Option<bool> {
-    match code {
-        1 => Some(true),  // prefer-dark
-        2 => Some(false), // prefer-light
-        _ => None,        // 0 = no preference
-    }
-}
-
 fn parse_gtk_theme_darkness(theme: &str) -> Option<bool> {
     let lower = theme.to_ascii_lowercase();
     if lower.is_empty() {
@@ -136,23 +120,8 @@ fn parse_gtk_theme_darkness(theme: &str) -> Option<bool> {
     )
 }
 
-fn portal_color_scheme() -> Option<u32> {
-    let connection = zbus::blocking::Connection::session().ok()?;
-    let reply = connection
-        .call_method(
-            Some("org.freedesktop.portal.Desktop"),
-            "/org/freedesktop/portal/desktop",
-            Some("org.freedesktop.portal.Settings"),
-            "Read",
-            &("org.freedesktop.appearance", "color-scheme"),
-        )
-        .ok()?;
-    let outer: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
-    extract_portal_u32(&outer)
-}
-
 fn detect_dark_bar() -> bool {
-    if let Some(dark) = portal_color_scheme().and_then(parse_portal_color_scheme) {
+    if let Some(dark) = crate::system::portal::read_dark() {
         return dark;
     }
     std::env::var("GTK_THEME")
@@ -308,6 +277,8 @@ pub(crate) struct TrayHandle {
     host_checking: Arc<AtomicBool>,
     host_checked_at: Mutex<Instant>,
     service: Option<ksni::blocking::Handle<LinuxTray>>,
+    /// Live `SettingChanged` feed from the desktop portal; dropped with the tray.
+    _portal: Option<crate::system::portal::Subscription>,
     stop: Arc<AtomicBool>,
     wake_tag: String,
     wake_thread: Option<JoinHandle<()>>,
@@ -350,6 +321,23 @@ impl TrayHandle {
         if service.is_none() && wake_thread.is_none() {
             return None;
         }
+        // Follow the desktop's light/dark switch the moment the portal reports
+        // it, instead of waiting for the next window repaint.
+        let portal = service.clone().map(|service| {
+            let dark_bar = Arc::clone(&dark_bar);
+            let service = Mutex::new(service);
+            crate::system::portal::subscribe(move |change| {
+                if !matches!(change, crate::system::portal::Change::Dark(_)) {
+                    return;
+                }
+                let next = detect_dark_bar();
+                if dark_bar.swap(next, Ordering::Relaxed) != next {
+                    if let Ok(service) = service.lock() {
+                        let _ = service.update(|_| {});
+                    }
+                }
+            })
+        });
         let handle = Self {
             labels,
             status,
@@ -360,6 +348,7 @@ impl TrayHandle {
             host_checking: Arc::new(AtomicBool::new(false)),
             host_checked_at: Mutex::new(Instant::now()),
             service,
+            _portal: portal,
             stop,
             wake_tag: tag,
             wake_thread,
@@ -547,10 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_portal_and_gtk_theme_darkness() {
-        assert_eq!(super::parse_portal_color_scheme(1), Some(true));
-        assert_eq!(super::parse_portal_color_scheme(2), Some(false));
-        assert_eq!(super::parse_portal_color_scheme(0), None);
+    fn parse_gtk_theme_darkness_matches_common_suffixes() {
         assert_eq!(super::parse_gtk_theme_darkness("Adwaita:dark"), Some(true));
         assert_eq!(super::parse_gtk_theme_darkness("Breeze-Dark"), Some(true));
         assert_eq!(super::parse_gtk_theme_darkness("BreezeDark"), Some(true));

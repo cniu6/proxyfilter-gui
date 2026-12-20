@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build, assemble and (optionally) sign and notarize ProxyFilter.app with its
+# Build, assemble and (optionally) sign and notarize ProxyFilterGUI.app with its
 # Network Extension. Runs on macOS with the Xcode command line tools.
 #
 #   ./build.sh                       unsigned bundle for a quick structure check
@@ -12,13 +12,14 @@
 #   PF_APP_PROFILE      Developer ID provisioning profile for the app
 #   PF_EXT_PROFILE      Developer ID provisioning profile for the extension
 #   PF_NOTARY_PROFILE   notarytool keychain profile (only with --notarize)
-# Optional: PF_APP_ID (default com.proxyfilter.gui), PF_VERSION, PF_BUILD.
+# Optional: PF_APP_ID (default: PF_BUNDLE_ID from installer/unix/identifiers.sh), PF_VERSION, PF_BUILD.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 out="${PF_OUT:-$root/target/macos}"
-app_id="${PF_APP_ID:-com.proxyfilter.gui}"
+source "$root/installer/unix/identifiers.sh"
+app_id="${PF_APP_ID:-$PF_BUNDLE_ID}"
 ext_id="$app_id.proxy"
 team="${PF_TEAM_ID:-NOTEAM0000}"
 source "$root/installer/unix/version.sh"
@@ -98,7 +99,7 @@ done
 mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
 case "$out" in /|"$root"|"${HOME:-}") printf 'Unsafe output directory\n' >&2; exit 64 ;; esac
-app="$out/ProxyFilter.app"
+app="$out/$PF_APP_BUNDLE_NAME"
 if [[ -e "$app" || -L "$app" ]]; then
     printf 'Output exists. Choose a new PF_OUT directory to keep the previous app.\n' >&2
     exit 64
@@ -145,8 +146,8 @@ codesign --verify --deep --strict --verbose=2 "$app"
 if [[ $notarize == 1 ]]; then
     : "${PF_NOTARY_PROFILE:?set PF_NOTARY_PROFILE}"
     echo "==> notarizing"
-    ditto -c -k --keepParent "$app" "$out/ProxyFilter.zip"
-    xcrun notarytool submit "$out/ProxyFilter.zip" --keychain-profile "$PF_NOTARY_PROFILE" --wait
+    ditto -c -k --keepParent "$app" "$out/ProxyFilterGUI.zip"
+    xcrun notarytool submit "$out/ProxyFilterGUI.zip" --keychain-profile "$PF_NOTARY_PROFILE" --wait
     xcrun stapler staple "$app"
     spctl --assess --type execute --verbose "$app"
 fi

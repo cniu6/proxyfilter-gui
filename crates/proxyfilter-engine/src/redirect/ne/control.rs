@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// `CFBundleExecutable` of ProxyFilter.app; the Rust GUI sits next to it.
+/// `CFBundleExecutable` of ProxyFilterGUI.app; the Rust GUI sits next to it.
 pub(crate) const LAUNCHER: &str = "ProxyFilterApp";
 
 fn launcher() -> Result<PathBuf> {
@@ -16,7 +16,7 @@ fn launcher() -> Result<PathBuf> {
     let path = exe.parent().context("找不到程序目录")?.join(LAUNCHER);
     if !path.is_file() {
         bail!(
-            "没有在 ProxyFilter.app 里找到 {LAUNCHER} 启动器；Network Extension 只能从打包签名后的 App 使用，\
+            "没有在 ProxyFilterGUI.app 里找到 {LAUNCHER} 启动器；Network Extension 只能从打包签名后的 App 使用，\
              见 macos/NetworkExtension/README.md"
         );
     }

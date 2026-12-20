@@ -7,6 +7,16 @@ use std::path::Path;
 #[cfg(windows)]
 pub(crate) const AUTOSTART_VALUE: &str = "ProxyFilterGUI";
 
+/// macOS LaunchAgent label. It equals the app's bundle identifier, which is
+/// defined once in `installer/unix/identifiers.sh`; a test keeps them equal.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) const LAUNCH_AGENT_LABEL: &str = "com.proxyfiltergui.desktop";
+
+/// The label earlier builds used. An existing entry under it is still
+/// recognised and replaced the next time the switch is toggled.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) const LEGACY_LAUNCH_AGENT_LABEL: &str = "com.proxyfiltergui.app";
+
 #[cfg(all(test, windows))]
 mod win_quote_tests {
     use super::*;

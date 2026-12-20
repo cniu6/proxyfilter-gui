@@ -24,7 +24,7 @@
 
 - **最小化/托盘静默**：窗口处于最小化或隐藏到托盘（`hidden_in_tray`）期间，1 秒 UI 遥测快照刷新与重绘自动跳过（源码见 [ui/mod.rs](../crates/proxyfilter/src/ui/mod.rs) 与 [ui/lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs)），代理转发与核心采样在独立运行时线程不受影响。
 - **按需内存裁剪**：开启设置项“后台时释放内存”（`ui_prefs.toml` 的 `trim_memory`，默认开启）后，启动 8 秒、失焦 4 秒或隐藏至托盘时执行 `HeapCompact` 与 `K32EmptyWorkingSet`（见 [system/mod.rs](../crates/proxyfilter/src/system/mod.rs)）。
-- **系统托盘、壳重启恢复与单实例唤醒**：托盘代码按平台拆分在 [tray/](../crates/proxyfilter/src/tray/mod.rs)（Windows 为 [win.rs](../crates/proxyfilter/src/tray/win.rs)，macOS 为 [mac.rs](../crates/proxyfilter/src/tray/mac.rs)，Linux 为 [linux.rs](../crates/proxyfilter/src/tray/linux.rs)），共享程序化抗锯齿图标渲染。Windows 在独立 Win32 消息线程创建托盘图标并提供多语言右键菜单（打开、隐藏到托盘、退出），注册 `TaskbarCreated` 消息在 Explorer 重启后自动重添托盘图标；macOS 以 `NSStatusItem` 在菜单栏提供同样的三项菜单；Linux 通过 D-Bus StatusNotifierItem 提供同一菜单，图标按 ARGB32 网络字节序交给 KDE/GNOME 托盘宿主。三平台均按隔离数据目录哈希标记实例（不泄露路径）：Windows 用窗口标记，macOS 用 `/tmp/<哈希>.sock`，Linux 用抽象 Unix socket（不落盘、无陈旧文件），同目录二次启动唤醒已有实例而非新建监听，第二进程静默退出。macOS 的 Dock 点击重新打开（`applicationShouldHandleReopen`）同样把隐藏窗口召回前台。设置项“关闭窗口时最小化到托盘”（`close_to_tray`）开启时拦截关闭事件并释放瞬态页面状态：Windows 隐藏窗口，macOS 对红绿灯关闭执行 `orderOut`；X11/Linux 最小化同一窗口并设置 `_NET_WM_STATE_SKIP_TASKBAR`，托盘激活或二次启动时恢复聚焦并清除该状态，进程与代理转发保持运行。窗口位置与尺寸持久化在 `ui_prefs.toml` 的 `window_geometry`，重启后按最佳相交显示器校验并夹取恢复，无效值回落为居中默认 1200×780。
+- **系统托盘、壳重启恢复与单实例唤醒**：托盘代码按平台拆分在 [tray/](../crates/proxyfilter/src/tray/mod.rs)（Windows 为 [win.rs](../crates/proxyfilter/src/tray/win.rs)，macOS 为 [mac.rs](../crates/proxyfilter/src/tray/mac.rs)，Linux 为 [linux.rs](../crates/proxyfilter/src/tray/linux.rs)），共享程序化抗锯齿图标渲染。Windows 在独立 Win32 消息线程创建托盘图标并提供多语言右键菜单（打开、隐藏到托盘、退出），注册 `TaskbarCreated` 消息在 Explorer 重启后自动重添托盘图标；macOS 以 `NSStatusItem` 在菜单栏提供同样的三项菜单；Linux 通过 D-Bus StatusNotifierItem 提供同一菜单，图标按 ARGB32 网络字节序交给 KDE/GNOME 托盘宿主，并订阅 XDG Desktop Portal 的 `org.freedesktop.portal.Settings.SettingChanged`（`color-scheme`、`accent-color`），系统切换深浅色或强调色时托盘图标和界面强调色立即跟随（没有 Portal 时回退到 `GTK_THEME` 与 KDE 的 `kdeglobals`）。三平台均按隔离数据目录哈希标记实例（不泄露路径）：Windows 用窗口标记，macOS 用 `/tmp/<哈希>.sock`，Linux 用抽象 Unix socket（不落盘、无陈旧文件），同目录二次启动唤醒已有实例而非新建监听，第二进程静默退出。macOS 的 Dock 点击重新打开（`applicationShouldHandleReopen`）同样把隐藏窗口召回前台。设置项“关闭窗口时最小化到托盘”（`close_to_tray`）开启时拦截关闭事件并释放瞬态页面状态：Windows 隐藏窗口，macOS 对红绿灯关闭执行 `orderOut`；X11/Linux 最小化同一窗口并设置 `_NET_WM_STATE_SKIP_TASKBAR`，托盘激活或二次启动时恢复聚焦并清除该状态，进程与代理转发保持运行。窗口位置与尺寸持久化在 `ui_prefs.toml` 的 `window_geometry`，重启后按最佳相交显示器校验并夹取恢复，无效值回落为居中默认 1200×780。
 
 ## 分发与维护
 
@@ -32,7 +32,7 @@
 
 ## 开机启动与命令行标志
 
-- 设置页“开机自动启动”只写当前用户条目，不请求管理员权限：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.app.plist`。命令均带 `--minimized`。
+- 设置页“开机自动启动”只写当前用户条目，不请求管理员权限：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyFilterGUI`；Linux 写 `$XDG_CONFIG_HOME/autostart/proxyfilter-gui.desktop`（默认 `~/.config/autostart/`）；macOS 写 `~/Library/LaunchAgents/com.proxyfiltergui.desktop.plist`（标签与 Bundle ID 相同，统一定义在 `installer/unix/identifiers.sh`；旧版写的 `com.proxyfiltergui.app.plist` 会被识别，在下次切换开关时自动清除并改写为新条目）。命令均带 `--minimized`。
 - 仅当使用自定义数据目录时附带 `--data-dir`；写入被策略拒绝时开关自动恢复并记录 `PF5301`。
 - 支持的命令行入口包括 `--minimized`、`--headless`、`--run-for <secs>` 与 `--service`（不可与 `--run-for` 同时使用，冲突返回 `PF1108`）。
 
