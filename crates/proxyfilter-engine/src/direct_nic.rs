@@ -191,6 +191,21 @@ struct ActiveDirectNic {
     ctx: Arc<EngineContext>,
     routes: RouteTable,
     delegate: TransparentDelegate,
+    /// Non-relay per-application path; only with `independent_nic_path`.
+    independent: Option<crate::independent_nic::runtime::Controller>,
+}
+
+/// Starts the independent path when the setting is on. Failure is fatal for
+/// the engine: a rule that promised a NIC must not silently use the default.
+fn start_independent(
+    snapshot: &CompiledRuleSnapshot,
+    adapters: &[NetworkInterfaceInfo],
+) -> Result<Option<crate::independent_nic::runtime::Controller>> {
+    if !crate::independent_nic::is_enabled() {
+        crate::independent_nic::publish_statuses(Vec::new());
+        return Ok(None);
+    }
+    crate::independent_nic::runtime::Controller::start(snapshot.rules(), adapters)
 }
 
 impl Drop for ActiveDirectNic {
@@ -231,6 +246,23 @@ impl DirectNicEngine {
             .any(|nic| nic.is_up && (!nic.ipv4.is_empty() || !nic.ipv6.is_empty()));
         ensure!(has_active, "未检测到处于连接状态的活动网络接口");
         Ok(adapters)
+    }
+
+    /// Follows the live setting: start, re-plan or stop the independent path.
+    fn reload_independent(
+        active: &mut ActiveDirectNic,
+        snapshot: &CompiledRuleSnapshot,
+        adapters: &[NetworkInterfaceInfo],
+    ) -> Result<()> {
+        if !crate::independent_nic::is_enabled() {
+            active.independent = None;
+            crate::independent_nic::publish_statuses(Vec::new());
+        } else if let Some(c) = &active.independent {
+            c.reload(snapshot.rules(), adapters)?;
+        } else {
+            active.independent = start_independent(snapshot, adapters)?;
+        }
+        Ok(())
     }
 
     fn start_optional_delegate(ctx: &Arc<EngineContext>) -> Result<TransparentDelegate> {
@@ -336,8 +368,21 @@ impl TrafficEngine for DirectNicEngine {
         let mut routes = RouteTable::new();
         let installed_count = routes.apply(&specs)?;
 
+        let independent = match start_independent(&snapshot, &adapters) {
+            Ok(c) => c,
+            Err(err) => {
+                routes.clear();
+                return Err(err);
+            }
+        };
         let delegate = match Self::start_optional_delegate(&ctx) {
             Ok(delegate) => delegate,
+            // The independent path already serves the per-app rules; a missing
+            // relay delegate is then not fatal.
+            Err(err) if independent.as_ref().is_some_and(|c| c.is_active()) => {
+                tracing::warn!(%err, "DirectNIC relay delegate unavailable; independent path only");
+                TransparentDelegate::None
+            }
             Err(err) => {
                 routes.clear();
                 return Err(err);
@@ -357,6 +402,7 @@ impl TrafficEngine for DirectNicEngine {
             ctx,
             routes,
             delegate,
+            independent,
         });
         Ok(())
     }
@@ -371,8 +417,10 @@ impl TrafficEngine for DirectNicEngine {
         let snapshot = ctx.rules.snapshot();
         let specs = compile_direct_nic_routes(&snapshot, &adapters);
         let count = active.routes.apply(&specs)?;
+        Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
             && has_app_scoped_nic_rules(&snapshot)
+            && active.independent.is_none()
         {
             active.delegate = Self::start_optional_delegate(&ctx)?;
         } else {
@@ -398,8 +446,10 @@ impl TrafficEngine for DirectNicEngine {
         let snapshot = active.ctx.rules.snapshot();
         let specs = compile_direct_nic_routes(&snapshot, &adapters);
         let count = active.routes.apply(&specs)?;
+        Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
             && has_app_scoped_nic_rules(&snapshot)
+            && active.independent.is_none()
         {
             active.delegate = Self::start_optional_delegate(&active.ctx)?;
         } else {

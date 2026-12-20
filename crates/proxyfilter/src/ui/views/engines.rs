@@ -4,6 +4,7 @@
 //! switches, and a guide to which mode to use here.
 mod commands;
 mod descriptor;
+mod independent;
 mod listener;
 #[cfg(test)]
 mod localization;
@@ -218,6 +219,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         })
         .when(mode == EngineMode::Tun, |page| {
             page.child(ipv6_control(app, view, cx))
+        })
+        .when(mode == EngineMode::DirectNic, |page| {
+            page.child(independent::render(app, view, cx))
         })
         .child(layers(app, view, cx))
         .child(matrix::render(app, cx))

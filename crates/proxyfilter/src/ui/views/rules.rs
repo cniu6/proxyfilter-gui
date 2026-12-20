@@ -9,6 +9,7 @@ mod decision;
 mod detail;
 mod editor;
 mod filter;
+mod independent;
 mod list;
 mod model;
 mod nav_state;

@@ -1,0 +1,7 @@
+{
+  "chip_active": "Independent path active",
+  "chip_pending": "Independent path pending",
+  "chip_unsupported": "Independent path unsupported",
+  "setting_title": "Independent NIC path (no relay)",
+  "setting_note": "Per-app NIC rules also install OS policy so the app's own packets leave on that NIC. Linux uses nftables and policy routing; macOS cannot match apps; Windows keeps the relay path. Takes effect when the engine starts."
+}

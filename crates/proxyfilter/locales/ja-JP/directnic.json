@@ -1,0 +1,7 @@
+{
+  "chip_active": "独立経路 有効",
+  "chip_pending": "独立経路 待機中",
+  "chip_unsupported": "独立経路 非対応",
+  "setting_title": "独立NIC経路（中継なし）",
+  "setting_note": "アプリ別のNICルールに加えてOSのポリシーを設定し、アプリ自身のパケットを指定NICから直接送出します。Linuxはnftablesとポリシールーティング、macOSはアプリ単位の一致不可、Windowsは従来の中継経路を使用します。エンジン開始時に反映されます。"
+}

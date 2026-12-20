@@ -563,6 +563,10 @@ impl<H: HostOps> IndependentNicPolicy for LinuxIndependentNic<H> {
     fn status(&self) -> Vec<RuleStatus> {
         self.statuses.clone()
     }
+
+    fn refresh(&mut self, procs: &[ProcLite]) -> usize {
+        self.refresh_pids(procs)
+    }
 }
 
 #[cfg(test)]

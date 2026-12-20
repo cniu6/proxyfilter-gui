@@ -20,6 +20,7 @@
 pub mod linux;
 #[cfg(any(target_os = "macos", test))]
 pub mod macos;
+pub mod runtime;
 pub mod windows;
 
 #[cfg(test)]
@@ -193,6 +194,10 @@ pub trait IndependentNicPolicy {
     /// Removes exactly what this instance (or a crashed predecessor, by tag) created.
     fn revert(&mut self) -> Vec<String>;
     fn status(&self) -> Vec<RuleStatus>;
+    /// Attach newly started matching processes; returns how many joined.
+    fn refresh(&mut self, _procs: &[ProcLite]) -> usize {
+        0
+    }
 }
 
 /// Output of one host command.

@@ -197,6 +197,12 @@ fn action(row: &RuleRow, cx: &App) -> Div {
         .when_some(row.action.nic_label.clone(), |c, nic| {
             c.child(dt::muted(tr::via(&nic), cx))
         })
+        .when_some(
+            (row.action.kind == super::super::super::rows::ActionKind::DirectNic)
+                .then(|| super::super::super::independent::chip(&row.id, cx))
+                .flatten(),
+            |c, chip| c.child(chip),
+        )
 }
 
 /// Only the edit pen: order is changed by dragging the row, never by arrows.
