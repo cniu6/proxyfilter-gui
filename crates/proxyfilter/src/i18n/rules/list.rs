@@ -35,4 +35,9 @@ crate::i18n::catalog! {
     order_hint;
     col_enabled;
     edit_default;
+    matched_badge;
+    select_group;
+    all_groups;
+    ungrouped;
+    filter_group_hint;
 }

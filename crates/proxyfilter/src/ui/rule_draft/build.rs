@@ -22,9 +22,11 @@ impl RuleDraft {
         cx: &mut Context<crate::ui::ProxyFilterApp>,
     ) -> Self {
         let values = original.as_ref().map(validation::values_from_rule);
-        let (name, priority, apps, hosts, ports, protocol, enabled) = match &values {
+        let (name, group, tags, priority, apps, hosts, ports, protocol, enabled) = match &values {
             Some(v) => (
                 v.name.clone(),
+                v.group.clone(),
+                v.tags.clone(),
                 v.priority.clone(),
                 v.apps.clone(),
                 v.hosts.clone(),
@@ -34,6 +36,8 @@ impl RuleDraft {
             ),
             None => (
                 process.clone(),
+                String::new(),
+                String::new(),
                 "0".to_owned(),
                 process,
                 String::new(),
@@ -42,9 +46,11 @@ impl RuleDraft {
                 true,
             ),
         };
-        Self::assemble(
+        Self::assemble_with_meta(
             original,
             name,
+            group,
+            tags,
             priority,
             apps,
             hosts,
@@ -58,9 +64,6 @@ impl RuleDraft {
         )
     }
 
-    /// Shared tail of `build`/`build_seeded`: the four text fields, the
-    /// action/UDP/nic drafts and the live-preview subscriptions. `action`
-    /// and `place` only apply without a saved rule; stored values win.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn assemble(
         original: Option<RoutingRule>,
@@ -76,10 +79,40 @@ impl RuleDraft {
         window: &mut Window,
         cx: &mut Context<crate::ui::ProxyFilterApp>,
     ) -> Self {
-        let (name_f, priority_f, apps_f, hosts_f, ports_f) = {
+        let (group, tags) = original
+            .as_ref()
+            .map(|r| (r.group.clone().unwrap_or_default(), r.tags.join("; ")))
+            .unwrap_or_default();
+        Self::assemble_with_meta(
+            original, name, group, tags, priority, apps, hosts, ports, protocol, enabled, action,
+            place, window, cx,
+        )
+    }
+
+    /// Shared tail of `build`/`build_seeded`: text fields, action/UDP/nic drafts and subscriptions.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn assemble_with_meta(
+        original: Option<RoutingRule>,
+        name: String,
+        group: String,
+        tags: String,
+        priority: String,
+        apps: String,
+        hosts: String,
+        ports: String,
+        protocol: TransportProtocol,
+        enabled: bool,
+        action: RuleAction,
+        place: PlaceChoice,
+        window: &mut Window,
+        cx: &mut Context<crate::ui::ProxyFilterApp>,
+    ) -> Self {
+        let (name_f, group_f, tags_f, priority_f, apps_f, hosts_f, ports_f) = {
             let mut field = |s: String, hint: fn() -> &'static str| Field::new(s, hint, window, cx);
             (
                 field(name, tr::name_placeholder),
+                field(group, editor_tr::group_placeholder),
+                field(tags, editor_tr::tags_placeholder),
                 field(priority, editor_tr::priority_placeholder),
                 field(apps, tr::processes_placeholder),
                 field(hosts, tr::hosts_label),
@@ -132,6 +165,8 @@ impl RuleDraft {
             };
         let initial = validation::Values {
             name: name_f.text(cx),
+            group: group_f.text(cx),
+            tags: tags_f.text(cx),
             priority: priority_f.text(cx),
             enabled,
             apps: apps_f.text(cx),
@@ -151,6 +186,8 @@ impl RuleDraft {
             is_default: false,
             place,
             name: name_f,
+            group: group_f,
+            tags: tags_f,
             priority: priority_f,
             priority_custom: false,
             enabled,
@@ -171,6 +208,8 @@ impl RuleDraft {
         };
         let mut subs = Vec::new();
         watch(&draft.name, &mut subs, cx);
+        watch(&draft.group, &mut subs, cx);
+        watch(&draft.tags, &mut subs, cx);
         let p_entity = draft.priority.entity();
         subs.push(cx.subscribe(
             &p_entity,

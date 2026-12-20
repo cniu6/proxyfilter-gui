@@ -178,6 +178,11 @@ pub(super) fn validate_actions(
             valid_id(&rule.id) && ids.insert(&rule.id),
             Issue::RuleId.at(Position::Rule(i + 1))
         );
+        ensure!(
+            rule.group.as_deref().is_none_or(crate::model::valid_group)
+                && crate::model::valid_tags(&rule.tags),
+            Issue::InvalidFields.at(Position::Rule(i + 1))
+        );
         validate_action(&rule.action, &nodes, &targets).context(Position::Rule(i + 1))?;
         validate_extensions(rule, &nodes, &targets).context(Position::Rule(i + 1))?;
     }

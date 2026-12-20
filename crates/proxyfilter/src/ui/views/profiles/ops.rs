@@ -156,6 +156,7 @@ pub(in crate::ui) fn switch_profile(
         cx,
         move |core| core.switch_profile(&target),
         |app, report, _| {
+            app.rule_group_filter = None;
             app.rule_screen.reset_after_profile_switch();
             app.rule_screen.scroll_to_top();
             app.confirm = None;

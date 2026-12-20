@@ -61,13 +61,19 @@ pub(super) fn form_ref(draft: &RuleDraft, side: Side) -> Option<&ActionDraft> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetKind {
+    Group,
+    Chain,
+    Node,
+}
+
 /// Display fields only; node ids never reach a label.
 struct NodeRow {
     id: String,
     name: String,
     protocol: String,
-    is_group: bool,
-    is_chain: bool,
+    kind: TargetKind,
     udp_capable: bool,
     udp_eligible: bool,
 }
@@ -103,8 +109,7 @@ fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
                 id: group.id.clone(),
                 name: group.name.clone(),
                 protocol: tr::group_kind_tag(strat),
-                is_group: true,
-                is_chain: false,
+                kind: TargetKind::Group,
                 udp_capable: udp_ok,
                 udp_eligible: udp_ok,
             });
@@ -117,8 +122,7 @@ fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
                 id: chain.id.clone(),
                 name: chain.name.clone(),
                 protocol: crate::i18n::chains::type_label(chain.hops.len()),
-                is_group: true,
-                is_chain: true,
+                kind: TargetKind::Chain,
                 udp_capable: false,
                 udp_eligible: false,
             });
@@ -129,8 +133,7 @@ fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
             id: node.id.clone(),
             name: node.name.clone(),
             protocol: node.protocol.label().to_owned(),
-            is_group: false,
-            is_chain: false,
+            kind: TargetKind::Node,
             udp_capable: node.supports_udp,
             udp_eligible: udp_node_ok(node),
         });
@@ -155,44 +158,46 @@ fn node_button(
     cx: &Context<ProxyFilterApp>,
 ) -> Button {
     let id = row.id.clone();
-    let status = if row.is_chain {
-        app.core
+    let status = match row.kind {
+        TargetKind::Chain => app
+            .core
             .probe_status(&row.id)
-            .unwrap_or_else(|| tr::unprobed().to_owned())
-    } else if row.is_group {
-        let cfg = app.core.config.read();
-        let res = preview_group_resolution_with_chains(
-            &row.id,
-            if side.is_udp() {
-                TransportProtocol::Udp
-            } else {
-                TransportProtocol::Tcp
-            },
-            &cfg.proxies,
-            &cfg.proxy_groups,
-            &cfg.proxy_chains,
-        );
-        match res.resolved_node_id {
-            // A group may resolve to one of its chains as well as a node.
-            Some(nid) => cfg
-                .proxies
-                .iter()
-                .find(|n| n.id == nid)
-                .map(|n| n.name.clone())
-                .or_else(|| {
-                    cfg.proxy_chains
-                        .iter()
-                        .find(|c| c.id == nid)
-                        .map(|c| c.name.clone())
-                })
-                .unwrap_or_else(|| tr::unprobed().to_owned()),
-            None if res.fallback_direct => n_tr::resolved_direct().to_owned(),
-            None => n_tr::resolved_none().to_owned(),
+            .unwrap_or_else(|| tr::unprobed().to_owned()),
+        TargetKind::Group => {
+            let cfg = app.core.config.read();
+            let res = preview_group_resolution_with_chains(
+                &row.id,
+                if side.is_udp() {
+                    TransportProtocol::Udp
+                } else {
+                    TransportProtocol::Tcp
+                },
+                &cfg.proxies,
+                &cfg.proxy_groups,
+                &cfg.proxy_chains,
+            );
+            match res.resolved_node_id {
+                // A group may resolve to one of its chains as well as a node.
+                Some(nid) => cfg
+                    .proxies
+                    .iter()
+                    .find(|n| n.id == nid)
+                    .map(|n| n.name.clone())
+                    .or_else(|| {
+                        cfg.proxy_chains
+                            .iter()
+                            .find(|c| c.id == nid)
+                            .map(|c| c.name.clone())
+                    })
+                    .unwrap_or_else(|| tr::unprobed().to_owned()),
+                None if res.fallback_direct => n_tr::resolved_direct().to_owned(),
+                None => n_tr::resolved_none().to_owned(),
+            }
         }
-    } else {
-        app.core
+        TargetKind::Node => app
+            .core
             .probe_status(&row.id)
-            .unwrap_or_else(|| tr::unprobed().to_owned())
+            .unwrap_or_else(|| tr::unprobed().to_owned()),
     };
     let a11y = format!(
         "{} · {} · {} · {status}",
@@ -216,7 +221,7 @@ fn node_button(
         .child(hint(row.protocol.clone(), cx))
         .child(tag_pill(
             if row.udp_capable { "TCP+UDP" } else { "TCP" },
-            if row.is_group {
+            if row.kind != TargetKind::Node {
                 TagTone::Accent
             } else {
                 TagTone::Neutral

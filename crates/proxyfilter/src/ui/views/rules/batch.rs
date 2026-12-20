@@ -149,6 +149,23 @@ impl BatchState {
     }
 }
 
+/// Assign or clear the visual `group` on every listed non-default rule.
+pub(in crate::ui) fn apply_assign_group(
+    cfg: &mut AppConfig,
+    ids: &[String],
+    group: Option<String>,
+) -> usize {
+    let selected: std::collections::HashSet<_> = ids.iter().collect();
+    let mut changed = 0;
+    for rule in &mut cfg.rules {
+        if rule.id != DEFAULT_RULE_ID && selected.contains(&rule.id) && rule.group != group {
+            rule.group.clone_from(&group);
+            changed += 1;
+        }
+    }
+    changed
+}
+
 /// Set `enabled` on every listed ID that is a real rule. Returns how many
 /// rules actually changed; unknown IDs and the Default rule are ignored.
 pub(in crate::ui) fn apply_enabled(cfg: &mut AppConfig, ids: &[String], enabled: bool) -> usize {

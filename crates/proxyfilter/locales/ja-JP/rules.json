@@ -27,9 +27,9 @@
   "add_rule": "追加",
   "select_adapter": "アダプターを選択",
   "clone_suffix": "コピー · {name}",
-  "proxy_node_missing": "プロキシ · ノードが見つかりません",
+  "proxy_node_missing": "プロキシ · 対象が見つかりません",
   "search_rules": "ルールを検索",
-  "search_all": "名前、ドメイン、プロセス、ポートを検索…",
+  "search_all": "名前、グループ、タグ、ドメイン、プロセス、ポートを検索…",
   "move_top": "先頭へ移動",
   "move_bottom": "末尾へ移動",
   "shadowed_badge": "#{pos} で無効化",
@@ -67,5 +67,7 @@
   "batch_top": "選択項目を先頭へ",
   "batch_bottom": "選択項目を末尾へ",
   "batch_move_hint": "並び替えにはフィルターを解除してください",
-  "batch_default_immutable": "既定ルールは削除できません"
+  "batch_default_immutable": "既定ルールは削除できません",
+  "batch_move_group": "グループへ移動",
+  "batch_clear_group": "グループ解除"
 }

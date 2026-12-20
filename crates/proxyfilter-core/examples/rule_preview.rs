@@ -26,6 +26,8 @@ fn fixture() -> RuleEngine {
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     };
     RuleEngine::new(vec![rule], vec![], RuleAction::Direct)

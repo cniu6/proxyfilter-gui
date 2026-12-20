@@ -79,4 +79,8 @@ crate::i18n::catalog! {
     udp_preset_block_quic;
     udp_preset_direct;
     udp_no_cap_warn;
+    group_label;
+    group_placeholder;
+    tags_label;
+    tags_placeholder;
 }

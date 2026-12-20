@@ -2,6 +2,7 @@
 //! the quick bar: semantic pills, condition chips and the segmented control.
 pub mod chips;
 pub mod control;
+pub mod dashed_group;
 pub mod dense_table;
 pub mod label;
 pub mod pill;

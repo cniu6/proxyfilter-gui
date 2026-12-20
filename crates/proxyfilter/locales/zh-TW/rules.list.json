@@ -27,10 +27,15 @@
   "need_draft": "請先保存或放棄當前草稿",
   "clear_filter": "請清除篩選與搜索後調序",
   "no_matching_rules": "沒有符合當前篩選的規則。",
-  "default_rule_title": "預設保底規則",
-  "default_immutable": "內建預設保底規則可開關和調整優先權，不可刪除或複製",
+  "default_rule_title": "預設規則",
+  "default_immutable": "內建預設規則可開關和調整優先權，不可刪除或複製",
   "enabled_of_total": "已啟用 {enabled} / 共 {total} 項",
-  "order_hint": "由上到下依序比對，未命中走預設保底規則",
+  "order_hint": "由上到下依序比對，未命中走預設規則",
   "col_enabled": "啟用",
-  "edit_default": "編輯預設保底規則"
+  "edit_default": "編輯預設規則",
+  "matched_badge": "匹配",
+  "select_group": "選本組",
+  "all_groups": "全部分組",
+  "ungrouped": "未分組",
+  "filter_group_hint": "依規則分組篩選列表（不影響實際匹配順序）"
 }

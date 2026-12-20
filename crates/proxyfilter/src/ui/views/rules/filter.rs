@@ -53,11 +53,32 @@ pub fn visible_rows_with_groups(
     rows_at_with_groups(rules, &picks, nodes, groups, hits, nics)
 }
 
+/// Sorted unique group names defined across saved rules.
+pub fn existing_groups(rules: &[RoutingRule]) -> Vec<String> {
+    let mut groups: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for rule in rules {
+        if let Some(group) = &rule.group {
+            groups.insert(group.clone());
+        }
+    }
+    groups.into_iter().collect()
+}
+
+fn group_matches(group_filter: Option<&str>, rule_group: Option<&str>) -> bool {
+    match group_filter {
+        None => true,
+        Some("") => rule_group.is_none(),
+        Some(target) => rule_group == Some(target),
+    }
+}
+
 /// Unified visible rows combining user rules and the built-in Default rule
 /// at its actual evaluation priority position.
+#[allow(clippy::too_many_arguments)]
 pub fn visible_rows_with_default(
     cfg: &AppConfig,
     filter: RuleFilter,
+    group_filter: Option<&str>,
     proto: TransportProtocol,
     search: &str,
     hits: &HashMap<String, u64>,
@@ -83,6 +104,7 @@ pub fn visible_rows_with_default(
             OrderEntry::Rule(i) => {
                 if let Some(rule) = cfg.rules.get(i) {
                     if status_matches(filter, rule)
+                        && group_matches(group_filter, rule.group.as_deref())
                         && proto_matches(proto, rule)
                         && search_matches_rule(rule, search)
                     {
@@ -101,7 +123,10 @@ pub fn visible_rows_with_default(
                 }
             }
             OrderEntry::Default => {
-                if default_matches_filter(filter, cfg) && search_matches_default(search) {
+                if default_matches_filter(filter, cfg)
+                    && group_matches(group_filter, None)
+                    && search_matches_default(search)
+                {
                     out.push(default_row_view(cfg, pos + 1, default_hits, top_hits, nics));
                 }
             }
@@ -171,7 +196,17 @@ fn search_matches_rule(rule: &RoutingRule, query: &str) -> bool {
         return true;
     }
     let mut hay = format!("{} {} {}", rule.id, rule.name, rule.protocol.label());
-    for list in [&rule.processes, &rule.domains, &rule.cidrs, &rule.ports] {
+    if let Some(group) = &rule.group {
+        hay.push(' ');
+        hay.push_str(group);
+    }
+    for list in [
+        &rule.tags,
+        &rule.processes,
+        &rule.domains,
+        &rule.cidrs,
+        &rule.ports,
+    ] {
         for item in list {
             hay.push(' ');
             hay.push_str(item);
@@ -181,8 +216,16 @@ fn search_matches_rule(rule: &RoutingRule, query: &str) -> bool {
 }
 
 /// Reordering is only safe on the full, unfiltered evaluation order.
-pub fn reorder_enabled(filter: RuleFilter, proto: TransportProtocol, search: &str) -> bool {
-    filter == RuleFilter::All && proto == TransportProtocol::Any && search.trim().is_empty()
+pub fn reorder_enabled(
+    filter: RuleFilter,
+    group_filter: Option<&str>,
+    proto: TransportProtocol,
+    search: &str,
+) -> bool {
+    filter == RuleFilter::All
+        && group_filter.is_none()
+        && proto == TransportProtocol::Any
+        && search.trim().is_empty()
 }
 
 #[cfg(test)]

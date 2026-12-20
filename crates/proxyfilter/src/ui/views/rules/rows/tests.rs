@@ -20,6 +20,8 @@ fn rule(id: &str, priority: i32, action: RuleAction) -> RoutingRule {
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     }
 }
@@ -37,6 +39,7 @@ fn nodes() -> Vec<ProxyNode> {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: true,
     }]
@@ -77,7 +80,7 @@ fn action_labels_never_leak_identifiers() {
     assert_eq!(rows[0].action.label, "指定网卡直连");
     assert_eq!(
         rows[0].action.udp_label.as_deref(),
-        Some("UDP: 代理 · 节点缺失")
+        Some("UDP: 代理 · 目标缺失")
     );
     for text in [
         rows[0].action.label.as_str(),
@@ -265,7 +268,7 @@ fn hit_ratio_is_safe_for_zero_single_and_overflow() {
     let mut disabled = rule("off", 0, RuleAction::Proxy("gone".into()));
     disabled.enabled = false;
     let rows = build_rows(&[disabled], &[0], &[], &HashMap::new(), &HashMap::new());
-    assert!(!rows[0].enabled && rows[0].action.label.contains("节点缺失"));
+    assert!(!rows[0].enabled && rows[0].action.label.contains("目标缺失"));
 }
 
 #[test]

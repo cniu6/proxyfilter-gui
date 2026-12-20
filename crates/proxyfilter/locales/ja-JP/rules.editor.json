@@ -76,5 +76,9 @@
   "group_kind_tag": "グループ · {strategy}",
   "udp_preset_block_quic": "UDP をブロック (QUIC 対策)",
   "udp_preset_direct": "UDP を直接接続",
-  "udp_no_cap_warn": "選択中のプロキシは UDP 非対応です。下の個別設定でブロックまたは直接接続を選択できます。"
+  "udp_no_cap_warn": "選択中のプロキシは UDP 非対応です。下の個別設定でブロックまたは直接接続を選択できます。",
+  "group_label": "ルールグループ（任意）",
+  "group_placeholder": "例: 仕事、動画、直結",
+  "tags_label": "タグ（任意、; または , 区切り）",
+  "tags_placeholder": "例: 社内; 低遅延"
 }

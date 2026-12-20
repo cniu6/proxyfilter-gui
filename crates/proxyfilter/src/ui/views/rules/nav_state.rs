@@ -39,7 +39,12 @@ impl ActionState {
         Self {
             selected: position.is_some(),
             draft: app.rule.is_some(),
-            reorder_ok: filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, search),
+            reorder_ok: filter::reorder_enabled(
+                app.rule_filter,
+                app.rule_group_filter.as_deref(),
+                app.rule_screen.proto,
+                search,
+            ),
             first: position == Some(0),
             last: position.is_some_and(|pos| pos + 1 == total),
         }
@@ -160,21 +165,31 @@ mod tests {
     fn reorder_enabled_covers_filter_proto_and_search() {
         assert!(filter::reorder_enabled(
             RuleFilter::All,
+            None,
             TransportProtocol::Any,
             ""
         ));
         assert!(!filter::reorder_enabled(
             RuleFilter::Proxy,
+            None,
             TransportProtocol::Any,
             ""
         ));
         assert!(!filter::reorder_enabled(
             RuleFilter::All,
+            Some("AI"),
+            TransportProtocol::Any,
+            ""
+        ));
+        assert!(!filter::reorder_enabled(
+            RuleFilter::All,
+            None,
             TransportProtocol::Tcp,
             ""
         ));
         assert!(!filter::reorder_enabled(
             RuleFilter::All,
+            None,
             TransportProtocol::Any,
             " x "
         ));

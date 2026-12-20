@@ -32,6 +32,8 @@ pub struct RuleRow {
     pub id: String,
     pub is_default: bool,
     pub name: String,
+    pub group: Option<String>,
+    pub tags: Vec<String>,
     pub enabled: bool,
     /// 1-based position in evaluation order (highest priority first).
     pub position: usize,
@@ -158,6 +160,8 @@ pub(super) fn row_of(
         } else {
             rule.name.clone()
         },
+        group: rule.group.clone(),
+        tags: rule.tags.clone(),
         enabled: rule.enabled,
         position,
         shadowed_by,
@@ -203,6 +207,8 @@ pub(super) fn default_row_view(
         id: proxyfilter_core::DEFAULT_RULE_ID.to_owned(),
         is_default: true,
         name: crate::i18n::rules::list::default_rule_title().to_owned(),
+        group: None,
+        tags: Vec::new(),
         enabled: cfg.default_rule_enabled,
         position,
         shadowed_by: None,

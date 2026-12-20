@@ -1,8 +1,8 @@
 //! List toolbar: add, the selection actions the rows don't carry (clone,
 //! remove, top, bottom) and the page tools on the first line; search and the
-//! status/protocol chips on the second. Editing and one-step moves live on
-//! every row (pen, ↑↓), so they are not repeated here. Availability comes
-//! from `nav_state::disabled_reason`, shared with the in-row arrows.
+//! status/protocol/group chips on the second. Editing lives on every row
+//! (pen) and reordering uses drag-and-drop grips or Ctrl+Up/Down. Availability
+//! comes from `nav_state::disabled_reason`.
 mod filters;
 pub(super) mod template;
 
@@ -146,6 +146,31 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
             h_flex()
                 .items_center()
                 .gap_1()
+                .flex_wrap()
+                .child(
+                    Button::new("rules-copy-export")
+                        .icon(IconName::Copy)
+                        .text_label(crate::i18n::batch_io::copy_export())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            crate::ui::views::batch_io::request_copy(
+                                this,
+                                crate::ui::views::batch_io::BatchIoKind::Rules,
+                                cx,
+                            );
+                        })),
+                )
+                .child(
+                    Button::new("rules-paste-import")
+                        .text_label(crate::i18n::batch_io::paste_import())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            crate::ui::views::batch_io::open(
+                                this,
+                                crate::ui::views::batch_io::BatchIoKind::Rules,
+                                window,
+                                cx,
+                            );
+                        })),
+                )
                 .child(template::menu(app, cx))
                 .child(preview)
                 .child(processes::read_button_for(

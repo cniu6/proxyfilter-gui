@@ -10,10 +10,19 @@ use super::super::filter;
 use super::super::rows::{self, RuleRow};
 use super::attach_rule_drag;
 use crate::i18n::rules::list as tr;
-use crate::ui::widgets::dense_table::{self as dt, Col};
+use crate::ui::widgets::{
+    control::ControlExt,
+    dashed_group::{self, Edge},
+    dense_table::{self as dt, Col},
+};
 use crate::ui::ProxyFilterApp;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::ElementExt;
-use gpui_kit::component::theme::ActiveTheme;
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    theme::ActiveTheme,
+    Disableable,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -77,12 +86,67 @@ pub(in crate::ui::views::rules) fn visible(app: &ProxyFilterApp, cx: &App) -> Ve
     filter::visible_rows_with_default(
         &cfg,
         app.rule_filter,
+        app.rule_group_filter.as_deref(),
         app.rule_screen.proto,
         &search,
         &hits,
         default_hits,
         &nics,
     )
+}
+
+#[derive(Clone)]
+enum ListItem {
+    GroupHeader {
+        name: String,
+        member_ids: Vec<String>,
+        after_id: String,
+    },
+    Rule {
+        row: Box<RuleRow>,
+        edge: Edge,
+    },
+}
+
+/// Group contiguous rules that share the same `group` name into dashed boxes
+/// without ever altering evaluation order.
+fn group_entries(rows: Vec<RuleRow>) -> Vec<ListItem> {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        if let Some(group_name) = rows[i].group.clone() {
+            let start = i;
+            while i < rows.len() && rows[i].group.as_deref() == Some(group_name.as_str()) {
+                i += 1;
+            }
+            let member_ids: Vec<String> = rows[start..i].iter().map(|r| r.id.clone()).collect();
+            let after_id = member_ids.last().cloned().unwrap_or_default();
+            out.push(ListItem::GroupHeader {
+                name: group_name,
+                member_ids,
+                after_id,
+            });
+            let run_len = i - start;
+            for (offset, row) in rows[start..i].iter().cloned().enumerate() {
+                let edge = if offset + 1 == run_len {
+                    Edge::Last
+                } else {
+                    Edge::Middle
+                };
+                out.push(ListItem::Rule {
+                    row: Box::new(row),
+                    edge,
+                });
+            }
+        } else {
+            out.push(ListItem::Rule {
+                row: Box::new(rows[i].clone()),
+                edge: Edge::None,
+            });
+            i += 1;
+        }
+    }
+    out
 }
 
 pub(in crate::ui::views::rules) fn render(
@@ -104,11 +168,14 @@ pub(in crate::ui::views::rules) fn render(
         .collect();
     let widths: Vec<Col> = cols.iter().map(|(_, col)| *col).collect();
     let table_width = app.rule_screen.table_width.clone();
+    let items = group_entries(rows.to_vec());
     let frame = dt::frame(cx).min_h(px(160.)).child(
-        dt::header(&widths, labels, cx)
-            .on_prepaint(move |bounds, _, _| table_width.set(bounds.size.width)),
+        div().px(dashed_group::table_inset()).child(
+            dt::header(&widths, labels, cx)
+                .on_prepaint(move |bounds, _, _| table_width.set(bounds.size.width)),
+        ),
     );
-    let frame = if rows.is_empty() {
+    let frame = if items.is_empty() {
         frame.child(dt::empty(
             tr::no_matching_rules(),
             crate::i18n::rules::no_matches_hint(),
@@ -116,23 +183,39 @@ pub(in crate::ui::views::rules) fn render(
             cx,
         ))
     } else {
+        let count = items.len();
         frame.child(dt::body(
             "rule-rows",
-            rows.len(),
+            count,
             &app.rule_screen.scroll,
             cx,
             move |this, range, _, cx| {
-                let rows = visible(this, cx);
+                let items = group_entries(visible(this, cx));
                 range
-                    .filter_map(|ix| rows.get(ix))
-                    .map(|row| row_el(this, row, cx).into_any_element())
+                    .filter_map(|ix| items.get(ix).map(|item| (ix, item)))
+                    .map(|(ix, item)| match item {
+                        ListItem::GroupHeader {
+                            name,
+                            member_ids,
+                            after_id,
+                        } => group_header_el(this, ix, name, member_ids, after_id, cx)
+                            .into_any_element(),
+                        ListItem::Rule { row, edge } => {
+                            let inner = row_el(this, row, cx);
+                            dashed_group::wrap(*edge, cx.theme().primary, inner).into_any_element()
+                        }
+                    })
                     .collect()
             },
         ))
     };
     let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search)
-        && app.rule.is_none();
+    let reorder_ok = filter::reorder_enabled(
+        app.rule_filter,
+        app.rule_group_filter.as_deref(),
+        app.rule_screen.proto,
+        &search,
+    ) && app.rule.is_none();
     frame.child(dt::footer(
         tr::enabled_of_total(enabled, total),
         if reorder_ok && total > 1 {
@@ -142,6 +225,67 @@ pub(in crate::ui::views::rules) fn render(
         },
         cx,
     ))
+}
+
+fn group_header_el(
+    app: &ProxyFilterApp,
+    ix: usize,
+    name: &str,
+    member_ids: &[String],
+    after_id: &str,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let theme = cx.theme();
+    let accent = theme.primary;
+    let search = app.rule_screen.search.text(cx);
+    let reorder_ok = filter::reorder_enabled(
+        app.rule_filter,
+        app.rule_group_filter.as_deref(),
+        app.rule_screen.proto,
+        &search,
+    ) && app.rule.is_none();
+    let sel_ids = member_ids.to_vec();
+    let select_btn = super::shielded(
+        Button::new(format!("rule-group-select-{ix}"))
+            .dense()
+            .ghost()
+            .text_label(tr::select_group())
+            .disabled(app.rule.is_some())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.rule.is_some() {
+                    return;
+                }
+                let revision = this.rule_revision();
+                let refs: Vec<&str> = sel_ids.iter().map(String::as_str).collect();
+                this.rule_batch.select_visible(&refs, revision);
+                cx.notify();
+            })),
+    );
+    let drop_group = name.to_owned();
+    let drop_after = after_id.to_owned();
+    let header = dashed_group::header_row(
+        SharedString::from(format!("rule-group-header-{ix}-{name}")),
+        AssetIcon::Layers,
+        name.to_owned(),
+        member_ids.len(),
+        accent,
+        Some(select_btn.into_any_element()),
+        cx,
+    )
+    .when(reorder_ok, |el| {
+        el.drag_over::<super::DragRule>(move |style, _, _, cx| {
+            style
+                .border_2()
+                .border_color(cx.theme().primary)
+                .bg(cx.theme().primary.opacity(0.14))
+        })
+        .on_drop::<super::DragRule>(cx.listener(
+            move |this, dragged: &super::DragRule, window, cx| {
+                this.drop_rule_into_group(&dragged.id, &drop_group, &drop_after, window, cx);
+            },
+        ))
+    });
+    dashed_group::wrap(Edge::First, accent, header)
 }
 
 fn header(field: Field) -> &'static str {
@@ -177,7 +321,12 @@ fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> 
         hit_id(app) == Some(row.id.as_str())
     };
     let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search);
+    let reorder_ok = filter::reorder_enabled(
+        app.rule_filter,
+        app.rule_group_filter.as_deref(),
+        app.rule_screen.proto,
+        &search,
+    );
     let can_drag = reorder_ok && app.rule.is_none();
     let id = row.id.clone();
     let is_default = row.is_default;

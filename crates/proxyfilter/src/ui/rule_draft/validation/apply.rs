@@ -12,6 +12,8 @@ use proxyfilter_core::{NicMissingPolicy, RoutingRule, TransportProtocol};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ui) struct Values {
     pub name: String,
+    pub group: String,
+    pub tags: String,
     pub priority: String,
     pub enabled: bool,
     pub apps: String,
@@ -34,6 +36,8 @@ pub(in crate::ui) fn values_from_rule(rule: &RoutingRule) -> Values {
     let nic = super::super::action::draft_nic(rule);
     Values {
         name: rule.name.trim().to_owned(),
+        group: rule.group.clone().unwrap_or_default(),
+        tags: rule.tags.join("; "),
         priority: rule.priority.to_string(),
         enabled: rule.enabled,
         apps: join_terms(&rule.processes).trim().to_owned(),
@@ -69,6 +73,16 @@ impl Values {
         if self.name != rule.name.trim() {
             rule.name = self.name;
         }
+        let group = proxyfilter_core::normalize_group(&self.group);
+        if !group.as_deref().is_none_or(proxyfilter_core::valid_group) {
+            return Err(Slot::Group.issue(tr::reason_group));
+        }
+        let tags = proxyfilter_core::parse_tags(&self.tags);
+        if !proxyfilter_core::valid_tags(&tags) {
+            return Err(Slot::Tags.issue(tr::reason_tags));
+        }
+        rule.group = group;
+        rule.tags = tags;
         let priority = self
             .priority
             .trim()

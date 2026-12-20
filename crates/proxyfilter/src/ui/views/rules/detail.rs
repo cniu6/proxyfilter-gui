@@ -11,6 +11,7 @@ use crate::ui::widgets::chips::{app_chip_list, chip_list, text_chip_list};
 use crate::ui::widgets::pill::{action_pill, tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
@@ -127,11 +128,25 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                     .min_w_0()
                     .gap_0p5()
                     .child(
-                        div()
-                            .text_size(BODY)
-                            .font_semibold()
-                            .truncate()
-                            .child(tr::rule_position(row.position, &row.name)),
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_size(BODY)
+                                    .font_semibold()
+                                    .truncate()
+                                    .child(tr::rule_position(row.position, &row.name)),
+                            )
+                            .when_some(row.group.clone(), |h, group| {
+                                h.child(tag_pill(group, TagTone::Accent, cx))
+                            })
+                            .children(
+                                row.tags
+                                    .iter()
+                                    .map(|tag| tag_pill(tag.clone(), TagTone::Neutral, cx)),
+                            ),
                     )
                     .child(
                         hint(

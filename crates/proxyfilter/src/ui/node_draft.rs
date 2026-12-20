@@ -11,6 +11,7 @@ use proxyfilter_core::{
 pub(super) struct NodeDraft {
     original: Option<ProxyNode>,
     pub name: Field,
+    pub tags: Field,
     pub host: Field,
     pub port: Field,
     pub username: Field,
@@ -40,6 +41,12 @@ impl NodeDraft {
             name: Field::new(
                 node.map(|n| n.name.clone()).unwrap_or_default(),
                 tr::name_placeholder,
+                window,
+                cx,
+            ),
+            tags: Field::new(
+                node.map(|n| n.tags.join("; ")).unwrap_or_default(),
+                tr::tags_placeholder,
                 window,
                 cx,
             ),
@@ -116,6 +123,7 @@ impl NodeDraft {
     pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
         for field in [
             &self.name,
+            &self.tags,
             &self.host,
             &self.port,
             &self.username,
@@ -132,9 +140,11 @@ impl NodeDraft {
         let eff_pass = (self.protocol.supports_password() && !pass.is_empty()).then_some(pass);
         let eff_cipher = (self.protocol == ProxyProtocol::Shadowsocks).then_some(self.cipher);
         let eff_skip = self.protocol.uses_tls() && self.tls_skip_verify;
+        let eff_tags = proxyfilter_core::parse_tags(&self.tags.text(cx));
         match &self.original {
             Some(node) => {
                 self.name.text(cx) != node.name.trim()
+                    || eff_tags != node.tags
                     || self.host.text(cx) != node.host.trim()
                     || self.port.text(cx) != node.port.to_string()
                     || self.protocol != node.protocol
@@ -147,6 +157,7 @@ impl NodeDraft {
             }
             None => {
                 !self.name.text(cx).is_empty()
+                    || !eff_tags.is_empty()
                     || !self.host.text(cx).is_empty()
                     || !self.port.text(cx).is_empty()
                     || eff_user.is_some()
@@ -177,10 +188,17 @@ impl NodeDraft {
             tls_skip_verify: false,
             supports_udp: false,
             bind_nic_id: None,
+            tags: vec![],
             latency_ms: None,
             healthy: false,
         });
         node.name = name;
+        let tags = proxyfilter_core::parse_tags(&self.tags.text(cx));
+        anyhow::ensure!(
+            proxyfilter_core::valid_tags(&tags),
+            Problem::new(tr::tags_error, "PF5008")
+        );
+        node.tags = tags;
         node.host = bare_host(&host).to_owned();
         node.port = port(&self.port.text(cx))?;
         node.protocol = self.protocol;

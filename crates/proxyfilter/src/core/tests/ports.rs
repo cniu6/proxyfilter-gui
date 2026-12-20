@@ -149,6 +149,7 @@ fn pinned_proxy_group_never_uses_a_direct_socket_on_failure() {
         tls_skip_verify: false,
         supports_udp: false,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: false,
     });

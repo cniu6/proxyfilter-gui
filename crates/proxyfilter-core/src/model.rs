@@ -182,6 +182,60 @@ impl std::fmt::Display for ShadowsocksCipher {
     }
 }
 
+/// Longest organizational group name (in Unicode scalar values).
+pub const MAX_GROUP_NAME_CHARS: usize = 48;
+/// Longest organizational tag label (in Unicode scalar values).
+pub const MAX_TAG_CHARS: usize = 32;
+/// Most organizational tags attached to a single rule or node.
+pub const MAX_TAGS_PER_ITEM: usize = 16;
+
+/// Trim an optional group name, returning `None` when blank.
+pub fn normalize_group(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Trim, drop empties, and deduplicate tags case-insensitively while preserving order.
+pub fn normalize_tags(raw: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in raw {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out
+}
+
+/// Split a `;` or `,`-delimited tag string into normalized tags.
+pub fn parse_tags(raw: &str) -> Vec<String> {
+    normalize_tags(raw.split([';', ',', '；', '，']).map(str::to_owned))
+}
+
+/// Whether a stored group name is valid (trimmed, bounded, no control chars).
+pub fn valid_group(group: &str) -> bool {
+    !group.is_empty()
+        && group.trim() == group
+        && group.chars().count() <= MAX_GROUP_NAME_CHARS
+        && !group.chars().any(char::is_control)
+}
+
+/// Whether stored tags are valid (bounded count/length, trimmed, unique case-insensitively).
+pub fn valid_tags(tags: &[String]) -> bool {
+    if tags.len() > MAX_TAGS_PER_ITEM {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::with_capacity(tags.len());
+    tags.iter().all(|tag| {
+        !tag.is_empty()
+            && tag.trim() == tag
+            && tag.chars().count() <= MAX_TAG_CHARS
+            && !tag.chars().any(char::is_control)
+            && seen.insert(tag.to_lowercase())
+    })
+}
+
 /// Configured upstream. Debug output omits addresses, labels and credentials.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ProxyNode {
@@ -201,6 +255,9 @@ pub struct ProxyNode {
     pub tls_skip_verify: bool,
     pub supports_udp: bool,
     pub bind_nic_id: Option<String>,
+    /// Optional organizational labels/tags (independent from `ProxyGroup` routing membership).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Elapsed probe time. None means the current session has no observation.
     #[serde(skip)]
     pub latency_ms: Option<u32>,
@@ -432,6 +489,12 @@ pub struct RoutingRule {
     /// With both `domains` and `cidrs` set: true = domain OR address match, false = both required.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub match_any_host: bool,
+    /// Optional organizational group name. Visual grouping only; never alters matching order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Optional organizational labels/tags for filtering and display.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Initial in-memory count. Profile imports must not manufacture live hits.
     #[serde(skip)]
     pub hit_count: u64,
@@ -454,6 +517,8 @@ impl Default for RoutingRule {
             nic_missing_policy: NicMissingPolicy::Block,
             udp_action: None,
             match_any_host: false,
+            group: None,
+            tags: Vec::new(),
             hit_count: 0,
         }
     }

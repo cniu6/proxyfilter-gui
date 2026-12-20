@@ -10,7 +10,7 @@
   "host_hint": "域名或 IP/網段，; 分隔；域名與地址任一命中即匹配。",
   "port_hint": "連接埠或範圍如 8000-9000，; 分隔；留空匹配任意連接埠。",
   "protocol_hint": "選擇匹配的傳輸協議與流量去向；可按 TCP/UDP 分別處理。",
-  "default_action_hint": "沒有規則命中時執行此動作。預設動作的代理出口請在節點裡設定。",
+  "default_action_hint": "沒有規則命中時執行此動作。預設動作的代理出口請在代理頁設定。",
   "rule_name": "規則名稱",
   "enabled_switch": "啟用此規則",
   "disabled_hint": "關閉後規則保留在列表中但不參與匹配。",
@@ -76,5 +76,9 @@
   "group_kind_tag": "組 · {strategy}",
   "udp_preset_block_quic": "一鍵封鎖 UDP (防 QUIC)",
   "udp_preset_direct": "一鍵 UDP 直連",
-  "udp_no_cap_warn": "目前所選代理不支援 UDP，建議開啟「單獨指定 UDP」以封鎖或直連 UDP。"
+  "udp_no_cap_warn": "目前所選代理不支援 UDP，建議開啟「單獨指定 UDP」以封鎖或直連 UDP。",
+  "group_label": "規則分組（選填）",
+  "group_placeholder": "例如：辦公、遊戲、直連",
+  "tags_label": "標籤（選填，; 或 , 分隔）",
+  "tags_placeholder": "例如：內網; 低延遲"
 }

@@ -6,14 +6,15 @@
 
 use super::{filter, list, nav_state, rows::RuleRow};
 use crate::i18n::rules as tr;
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{components::card, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
+    menu::PopupMenuItem,
     theme::ActiveTheme,
-    v_flex, Disableable,
+    v_flex, Disableable, IconName,
 };
 use gpui_kit::*;
 use proxyfilter_core::Move;
@@ -62,7 +63,12 @@ pub(in crate::ui) fn render(
     let pending = state.pending_delete().map(<[String]>::to_vec);
     let is_default_only = ids.len() == 1 && ids[0] == nav_state::DEFAULT_RULE_ID;
     let search = app.rule_screen.search.text(cx);
-    let reorder_ok = filter::reorder_enabled(app.rule_filter, app.rule_screen.proto, &search);
+    let reorder_ok = filter::reorder_enabled(
+        app.rule_filter,
+        app.rule_group_filter.as_deref(),
+        app.rule_screen.proto,
+        &search,
+    );
 
     let select_all = select_all_button(rows, cx);
     let clear = Button::new("rule-batch-clear")
@@ -128,6 +134,47 @@ pub(in crate::ui) fn render(
         }
     })
     .collect();
+    let groups = filter::existing_groups(&app.core.config.read().rules);
+    let entity = cx.entity().downgrade();
+    let move_group = control::picker("rule-batch-group")
+        .text_label(tr::batch_move_group())
+        .disabled(app.rule.is_some() || is_default_only)
+        .picker_menu(move |menu, _, _| {
+            let mut menu = menu.item(control::menu_item(tr::batch_clear_group()).on_click({
+                let entity = entity.clone();
+                move |_, window, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.batch_set_group(None, window, cx);
+                    });
+                }
+            }));
+            if !groups.is_empty() {
+                menu = menu.item(PopupMenuItem::separator());
+                for name in &groups {
+                    let target = name.clone();
+                    let entity = entity.clone();
+                    menu = menu.item(control::menu_item(name.clone()).on_click(
+                        move |_, window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.batch_set_group(Some(target.clone()), window, cx);
+                            });
+                        },
+                    ));
+                }
+            }
+            menu
+        });
+    let copy_selected = Button::new("rule-batch-copy")
+        .icon(IconName::Copy)
+        .text_label(crate::i18n::batch_io::copy_selected())
+        .disabled(app.rule.is_some() || is_default_only)
+        .on_click(cx.listener(|this, _, _, cx| {
+            crate::ui::views::batch_io::request_copy(
+                this,
+                crate::ui::views::batch_io::BatchIoKind::Rules,
+                cx,
+            );
+        }));
     let delete = Button::new("rule-batch-delete")
         .danger()
         .text_label(tr::batch_delete())
@@ -157,6 +204,8 @@ pub(in crate::ui) fn render(
             )
             .child(enable)
             .child(disable)
+            .child(move_group)
+            .child(copy_selected)
             .child(delete)
             .children(moves),
     );

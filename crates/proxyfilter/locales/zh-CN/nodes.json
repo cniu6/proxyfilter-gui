@@ -109,7 +109,7 @@
   "blocked_rule": "规则「{name}」正在使用",
   "blocked_default": "默认动作正在使用",
   "blocked_group": "代理组「{name}」将其列为成员",
-  "blocked_port": "固定代理端口「{id}」指向它",
+  "blocked_port": "固定代理端口「{name}」正在使用",
   "blocked_chain": "代理链「{name}」把它用作一跳",
   "confirm_batch_delete": "确认删除已选的 {count} 项？删除后无法恢复。",
   "batch_deleted": "已删除 {count} 项",
@@ -127,5 +127,9 @@
   "selection_stale": "配置已变化，已清空选择，请重新勾选。",
   "col_exit": "出口 IP",
   "refresh_servers": "探测已选服务器，未选择时探测当前筛选中的服务器",
-  "refresh_visible_exits": "刷新已选节点出口，未选择时刷新当前筛选中的节点"
+  "refresh_visible_exits": "刷新已选节点出口，未选择时刷新当前筛选中的节点",
+  "tags_label": "标签（可选，; 或 , 分隔）",
+  "tags_placeholder": "例如：专线; 低延迟",
+  "tags_error": "最多 16 个标签，每个不超过 32 个字符，且不含控制字符。",
+  "ungrouped_nodes": "未分组节点"
 }

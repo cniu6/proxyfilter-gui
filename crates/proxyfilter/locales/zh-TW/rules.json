@@ -27,9 +27,9 @@
   "add_rule": "添加",
   "select_adapter": "指定網路卡",
   "clone_suffix": "副本 · {name}",
-  "proxy_node_missing": "代理 · 節點缺失",
+  "proxy_node_missing": "代理 · 目標缺失",
   "search_rules": "搜索規則",
-  "search_all": "搜索名稱、域名、進程、連接埠…",
+  "search_all": "搜索名稱、分組、標籤、域名、進程、連接埠…",
   "move_top": "移到最前",
   "move_bottom": "移到最後",
   "shadowed_badge": "被 #{pos} 遮蔽",
@@ -67,5 +67,7 @@
   "batch_top": "選取項移到最前",
   "batch_bottom": "選取項移到最後",
   "batch_move_hint": "請先清除篩選再排序",
-  "batch_default_immutable": "預設規則不可刪除"
+  "batch_default_immutable": "預設規則不可刪除",
+  "batch_move_group": "移到分組",
+  "batch_clear_group": "清除分組"
 }

@@ -139,6 +139,7 @@ fn bare_node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
         bind_nic_id: None,
         latency_ms: None,
         healthy: true,
+        tags: vec![],
     }
 }
 
@@ -414,6 +415,8 @@ async fn spawn_mixed(echo_ip: IpAddr) -> (SocketAddr, watch::Sender<bool>) {
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     };
     let mut protection = AdvancedProtectionConfig::default();
@@ -1102,6 +1105,8 @@ fn bench_tun_stack_profile(
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     };
     let protection = AdvancedProtectionConfig {

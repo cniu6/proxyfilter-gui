@@ -107,6 +107,8 @@ mod tests {
                 nic_missing_policy: Default::default(),
                 udp_action: None,
                 match_any_host: false,
+                group: None,
+                tags: vec![],
                 hit_count: 7,
             }],
             vec![],
@@ -170,6 +172,7 @@ mod tests {
             tls_skip_verify: false,
             supports_udp: true,
             bind_nic_id: Some("private-adapter".into()),
+            tags: vec![],
             latency_ms: None,
             healthy: false,
         };

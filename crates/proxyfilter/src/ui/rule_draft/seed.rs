@@ -56,6 +56,8 @@ impl RuleDraft {
 pub(in crate::ui) fn rule_from_seed(seed: &RuleSeed) -> RoutingRule {
     Values {
         name: seed.name.clone(),
+        group: String::new(),
+        tags: String::new(),
         priority: "0".into(),
         enabled: true,
         apps: seed.apps.clone(),

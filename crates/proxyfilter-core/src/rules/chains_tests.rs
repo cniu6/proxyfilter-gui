@@ -26,6 +26,7 @@ fn node(id: &str, protocol: ProxyProtocol, port: u16) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: Some(10),
         healthy: true,
     }

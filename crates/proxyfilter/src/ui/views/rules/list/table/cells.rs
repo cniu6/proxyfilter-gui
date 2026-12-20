@@ -135,7 +135,7 @@ fn any(cx: &App) -> Div {
 
 fn proto(protocol: TransportProtocol, cx: &App) -> Div {
     let label = if protocol == TransportProtocol::Any {
-        tr::all()
+        tr::any()
     } else {
         protocol.label()
     };
@@ -143,6 +143,8 @@ fn proto(protocol: TransportProtocol, cx: &App) -> Div {
 }
 
 fn name(row: &RuleRow, hit: bool, cx: &App) -> Div {
+    let shown_tags = row.tags.iter().take(2);
+    let extra_tags = row.tags.len().saturating_sub(2);
     h_flex()
         .min_w_0()
         .w_full()
@@ -159,6 +161,10 @@ fn name(row: &RuleRow, hit: bool, cx: &App) -> Div {
                 .when(row.is_default, |d| d.font_medium())
                 .child(row.name.clone()),
         )
+        .children(shown_tags.map(|tag| tag_pill(tag.clone(), TagTone::Neutral, cx)))
+        .when(extra_tags > 0, |r| {
+            r.child(tag_pill(format!("+{extra_tags}"), TagTone::Neutral, cx))
+        })
         .when_some(row.shadowed_by, |r, pos| {
             r.child(tag_pill(
                 crate::i18n::rules::shadowed_badge(pos),
@@ -166,7 +172,9 @@ fn name(row: &RuleRow, hit: bool, cx: &App) -> Div {
                 cx,
             ))
         })
-        .when(hit, |r| r.child(tag_pill(tr::hits(), TagTone::Accent, cx)))
+        .when(hit, |r| {
+            r.child(tag_pill(tr::matched_badge(), TagTone::Accent, cx))
+        })
 }
 
 fn hosts(row: &RuleRow, cx: &App) -> Div {

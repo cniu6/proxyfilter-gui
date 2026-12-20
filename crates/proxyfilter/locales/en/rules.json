@@ -27,9 +27,9 @@
   "add_rule": "Add",
   "select_adapter": "Select adapter",
   "clone_suffix": "Copy · {name}",
-  "proxy_node_missing": "Proxy · node missing",
+  "proxy_node_missing": "Proxy · target missing",
   "search_rules": "Search rules",
-  "search_all": "Search names, domains, processes, ports…",
+  "search_all": "Search names, groups, tags, domains, processes, ports…",
   "move_top": "Move to the front",
   "move_bottom": "Move to the end",
   "shadowed_badge": "Shadowed #{pos}",
@@ -67,5 +67,7 @@
   "batch_top": "Move selected to top",
   "batch_bottom": "Move selected to bottom",
   "batch_move_hint": "Clear filters to reorder",
-  "batch_default_immutable": "Default rule cannot be deleted"
+  "batch_default_immutable": "Default rule cannot be deleted",
+  "batch_move_group": "Move to group",
+  "batch_clear_group": "Clear group"
 }

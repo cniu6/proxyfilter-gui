@@ -279,6 +279,8 @@ mod tests {
                         nic_missing_policy: Default::default(),
                         udp_action: None,
                         match_any_host: rng.next().is_multiple_of(3),
+                        group: None,
+                        tags: vec![],
                         hit_count: 0,
                     };
                     for _ in 0..rng.next() % 3 {
