@@ -37,7 +37,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{copy_bidirectional, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{
+    copy_bidirectional_with_sizes, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
+};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::watch;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -215,7 +217,7 @@ async fn read_socks5_addr<S: AsyncRead + Unpin>(s: &mut S) -> (String, u16) {
 async fn relay_tcp<A: AsyncRead + AsyncWrite + Unpin>(mut a: A, target: SocketAddr) {
     if let Ok(mut b) = TcpStream::connect(target).await {
         let _ = b.set_nodelay(true);
-        let _ = copy_bidirectional(&mut a, &mut b).await;
+        let _ = copy_bidirectional_with_sizes(&mut a, &mut b, CHUNK, CHUNK).await;
     }
 }
 
@@ -544,6 +546,33 @@ async fn bench_direct_and_mixed(echo_tcp: SocketAddr, echo_udp: SocketAddr) {
     echo_roundtrip(s, BULK_1).await.unwrap();
     report_bw("Mixed SOCKS5 1-stream", BULK_1, t0.elapsed());
 
+    let t0 = Instant::now();
+    let mut futs = Vec::new();
+    for _ in 0..BULK_PAR_STREAMS {
+        futs.push(tokio::spawn(async move {
+            let mut s = TcpStream::connect(mixed_addr).await.unwrap();
+            s.set_nodelay(true).unwrap();
+            socks5::request(
+                &mut s,
+                None,
+                socks5::CONNECT,
+                &echo_tcp.ip().to_string(),
+                echo_tcp.port(),
+            )
+            .await
+            .unwrap();
+            echo_roundtrip(s, BULK_PAR_EACH).await.unwrap();
+        }));
+    }
+    for f in futs {
+        f.await.unwrap();
+    }
+    report_bw(
+        "Mixed SOCKS5 8-stream",
+        BULK_PAR_STREAMS * BULK_PAR_EACH,
+        t0.elapsed(),
+    );
+
     // 4. MixedInbound SOCKS5 UDP relay
     let mut ctrl = TcpStream::connect(mixed_addr).await.unwrap();
     ctrl.write_all(&[5, 1, 0]).await.unwrap();
@@ -697,6 +726,31 @@ async fn bench_upstreams_and_chain(echo_tcp: SocketAddr) {
         let t0 = Instant::now();
         echo_roundtrip(ss, BULK_1).await.unwrap();
         report_bw(&format!("SS {cipher:?} TCP"), BULK_1, t0.elapsed());
+
+        if cipher == ShadowsocksCipher::Aes128Gcm {
+            let t0 = Instant::now();
+            let mut futs = Vec::new();
+            for _ in 0..BULK_PAR_STREAMS {
+                let target_ip = target_ip.clone();
+                futs.push(tokio::spawn(async move {
+                    let raw = TcpStream::connect(ss_tcp).await.unwrap();
+                    raw.set_nodelay(true).unwrap();
+                    let ss =
+                        shadowsocks::connect(Box::new(raw), cipher, pass, &target_ip, target_port)
+                            .await
+                            .unwrap();
+                    echo_roundtrip(ss, BULK_PAR_EACH).await.unwrap();
+                }));
+            }
+            for f in futs {
+                f.await.unwrap();
+            }
+            report_bw(
+                "SS Aes128Gcm TCP 8-stream",
+                BULK_PAR_STREAMS * BULK_PAR_EACH,
+                t0.elapsed(),
+            );
+        }
 
         // SS UDP roundtrip RTT
         let mut ss_node = bare_node(ss_udp, ProxyProtocol::Shadowsocks);
@@ -1088,10 +1142,11 @@ fn bench_tun_stack_profile(
         .add_default_ipv4_route(Ipv4Address::new(198, 18, 0, 1));
     let mut csocks = SocketSet::new(vec![]);
     let mut sock = TcpSocket::new(
-        SocketBuffer::new(vec![0u8; 64 * 1024]),
-        SocketBuffer::new(vec![0u8; 64 * 1024]),
+        SocketBuffer::new(vec![0u8; 128 * 1024]),
+        SocketBuffer::new(vec![0u8; 128 * 1024]),
     );
     sock.set_nagle_enabled(false);
+    sock.set_ack_delay(None);
     let handle = csocks.add(sock);
     let IpAddr::V4(v4) = echo_tcp.ip() else {
         unreachable!()
@@ -1105,7 +1160,7 @@ fn bench_tun_stack_profile(
         )
         .unwrap();
 
-    let total_bytes = 8 * 1024 * 1024; // 8 MiB echo through full smoltcp -> TunStack -> TCP loopback echo
+    let total_bytes = 32 * 1024 * 1024; // 32 MiB echo through full smoltcp -> TunStack -> TCP loopback echo
     let send_buf = vec![0x55u8; 32 * 1024];
     let mut recv_buf = vec![0u8; 32 * 1024];
     let mut sent = 0usize;
@@ -1230,7 +1285,7 @@ fn main() -> Result<()> {
 
     bench_ipc();
 
-    println!("\n=== In-Memory TunStack (Two-Tier Adaptive TCP Buffer, 8 MiB Echo) ===");
+    println!("\n=== In-Memory TunStack (Two-Tier Adaptive TCP Buffer, 32 MiB Echo) ===");
     let echo_tcp = rt.block_on(spawn_echo_tcp());
     for profile in [
         TunStackProfile::LowMemory,

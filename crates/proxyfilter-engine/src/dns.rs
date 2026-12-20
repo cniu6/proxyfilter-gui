@@ -37,6 +37,9 @@ pub fn restore(service: Option<&DnsService>, ip: IpAddr) -> FakeLookup {
 /// Addresses for a direct connection to `host`. A literal IP is returned as is;
 /// a name goes to the built-in resolver when it runs, otherwise to the system.
 pub(crate) async fn resolve_direct(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
     if let Some(service) = current() {
         if let Ok(ips) = service.resolve_real(host).await {
             return Ok(ips

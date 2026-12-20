@@ -1507,6 +1507,9 @@ mod win_worker {
                         break;
                     }
                     flow.add_bytes(0, n as u64);
+                    if n == buf.len() && buf.len() < 65_536 {
+                        buf.resize((buf.len() * 2).min(65_536), 0);
+                    }
                 }
                 let _ = cw.shutdown().await;
             };
@@ -1519,7 +1522,10 @@ mod win_worker {
             return Ok(());
         }
 
-        match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
+        let _ = client.set_nodelay(true);
+        match tokio::io::copy_bidirectional_with_sizes(&mut client, &mut upstream, 65_536, 65_536)
+            .await
+        {
             Ok((up, down)) => {
                 flow.add_bytes(up, down);
                 flow.close();
