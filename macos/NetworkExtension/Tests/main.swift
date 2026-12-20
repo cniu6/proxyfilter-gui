@@ -43,4 +43,9 @@ for invalid in [0, -1, 65536, 65537] {
 }
 precondition(BridgeConfig(options: ["token": key, "port": 1234, "pid": 42]) != nil)
 precondition(BridgeConfig(options: ["token": key, "port": 1234, "pid": 0]) == nil)
+// The owner check: this process is alive, a pid with no process is not.
+let me = OwnerProcess.current(getpid())
+precondition(me != nil && me!.alive)
+precondition(OwnerProcess.current(0) == nil)
+precondition(OwnerProcess(pid: getpid(), seconds: 1, micros: 0).alive == false)
 print("PASS Network Extension wire format")

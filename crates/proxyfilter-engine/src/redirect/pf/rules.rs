@@ -69,6 +69,37 @@ pub(crate) fn hooks_present(nat: &str, filter: &str) -> bool {
     nat.contains("rdr-anchor \"com.apple/*\"") && filter.contains("anchor \"com.apple/*\"")
 }
 
+/// Listener ports our anchor's `rdr` rules point at, with whether each is the
+/// IPv6 one, from `pfctl -a … -s nat` output.
+pub(crate) fn rdr_targets(nat: &str) -> Vec<(u16, bool)> {
+    nat.lines()
+        .filter(|line| line.trim_start().starts_with("rdr "))
+        .filter_map(|line| {
+            let (_, to) = line.rsplit_once("->")?;
+            let mut words = to.split_whitespace();
+            let host = words.next()?;
+            (words.next()? == "port").then_some(())?;
+            let port = words.next()?.parse().ok()?;
+            Some((port, host.contains(':')))
+        })
+        .collect()
+}
+
+/// A killed run leaves the anchor routing every app's TCP to a port nobody
+/// listens on, which cuts the machine off. Flush it when none of its
+/// listeners is alive. The run's pf enable reference cannot be released
+/// without its token; pf staying on with an empty anchor changes nothing.
+#[cfg(target_os = "macos")]
+pub(crate) fn reclaim(listening: impl Fn(u16, bool) -> bool) -> Result<bool> {
+    let nat = cmd::run(PFCTL, &["-a", ANCHOR, "-s", "nat"])?;
+    let targets = rdr_targets(&nat);
+    if targets.is_empty() || targets.iter().any(|&(port, v6)| listening(port, v6)) {
+        return Ok(false);
+    }
+    remove(None);
+    Ok(true)
+}
+
 /// Load the anchor and take a pf enable reference. Returns the token.
 #[cfg(target_os = "macos")]
 pub(crate) fn install(ports: Ports) -> Result<String> {
@@ -136,6 +167,20 @@ mod tests {
             tcp6: None,
         });
         assert!(!v4.contains("inet6"));
+    }
+
+    #[test]
+    fn rdr_targets_are_read_back_from_pfctl_output() {
+        let shown = "no rdr on lo0 inet proto tcp from any to (self) port = 0\n\
+            rdr pass on lo0 inet proto tcp from any to ! <pf_skip4> -> 127.0.0.1 port 4001\n\
+            rdr pass on lo0 inet6 proto tcp from any to ! <pf_skip6> -> ::1 port 4002\n";
+        assert_eq!(rdr_targets(shown), vec![(4001, false), (4002, true)]);
+        assert!(rdr_targets("").is_empty());
+        let ours = script(Ports {
+            tcp4: 7,
+            tcp6: None,
+        });
+        assert_eq!(rdr_targets(&ours), vec![(7, false)]);
     }
 
     #[test]

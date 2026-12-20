@@ -76,3 +76,34 @@ async fn terminate() -> std::io::Result<()> {
 async fn terminate() -> std::io::Result<()> {
     std::future::pending().await
 }
+
+impl UnifiedCore {
+    /// Stop engines and restore system settings when the desktop app is told
+    /// to end by a signal (logout, `kill`, a service manager, a closed
+    /// terminal). Without this the process dies before any undo list runs and
+    /// leaves the host's traffic redirected to ports nobody listens on.
+    #[cfg(all(unix, feature = "desktop"))]
+    pub fn stop_on_signal(self: &std::sync::Arc<Self>) {
+        use tokio::signal::unix::{signal, SignalKind};
+        let core = std::sync::Arc::clone(self);
+        self.runtime().spawn(async move {
+            let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
+                signal(SignalKind::terminate()),
+                signal(SignalKind::interrupt()),
+                signal(SignalKind::hangup()),
+            ) else {
+                return;
+            };
+            tokio::select! {
+                _ = term.recv() => (),
+                _ = int.recv() => (),
+                _ = hup.recv() => (),
+            }
+            // `shutdown` drives the runtime itself, so leave the worker first.
+            std::thread::spawn(move || {
+                let code = i32::from(core.shutdown().is_err());
+                std::process::exit(code);
+            });
+        });
+    }
+}

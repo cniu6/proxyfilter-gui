@@ -14,6 +14,20 @@ impl Ownership {
         self.original.is_some()
     }
 
+    /// What a later run needs to undo our write: the backup and our readback.
+    pub(super) fn record(&self) -> Option<(Snapshot, Option<Snapshot>)> {
+        Some((self.original.clone()?, self.written.clone()))
+    }
+
+    /// Ownership left by a run that never restored.
+    pub(super) fn resumed(original: Snapshot, written: Option<Snapshot>) -> Self {
+        Self {
+            original: Some(original),
+            written,
+            recovery_pending: false,
+        }
+    }
+
     /// The platform writes against the very snapshot we checked and returns
     /// the verified readback. A later independent read could adopt another app's settings.
     pub(super) fn apply(

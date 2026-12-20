@@ -14,6 +14,8 @@ private let log = OSLog(subsystem: "proxyfilter.ne", category: "provider")
 @objc(TransparentProxyProvider)
 final class TransparentProxyProvider: NETransparentProxyProvider {
     private var bridge: BridgeConfig?
+    private var owner: OwnerProcess?
+    private var watchdog: DispatchSourceTimer?
     // Retain active relays until they close so `[weak self]` handlers stay alive.
     private var relays: [ObjectIdentifier: ManagedRelay] = [:]
     private let relaysLock = NSLock()
@@ -25,9 +27,19 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
                 NSLocalizedDescriptionKey: "桥接配置无效，请从应用重新启动 / Invalid bridge configuration. Restart the proxy from the app.",
             ]))
         }
+        // Options saved by an app that is no longer running would send every
+        // flow to a closed port; refuse them so the system stays direct.
+        guard let running = OwnerProcess.current(pid_t(bitPattern: config.ownerPid)) else {
+            os_log("bridge owner is not running", log: log, type: .error)
+            return completionHandler(NSError(domain: "proxyfilter.ne", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "ProxyFilter 未在运行，请从应用重新启动 / ProxyFilter is not running. Start the proxy from the app.",
+            ]))
+        }
         relaysLock.lock()
         bridge = config
+        owner = running
         relaysLock.unlock()
+        startWatchdog()
         let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         settings.includedNetworkRules = [
             NENetworkRule(remoteNetwork: nil, remotePrefix: 0, localNetwork: nil, localPrefix: 0,
@@ -59,21 +71,56 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     }
 
     override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        detach()
+        completionHandler()
+    }
+
+    /// Forget the bridge and close every relay; new flows then go direct.
+    private func detach() {
         relaysLock.lock()
         bridge = nil
+        owner = nil
+        let timer = watchdog
+        watchdog = nil
         let active = Array(relays.values)
         relays.removeAll()
         relaysLock.unlock()
+        timer?.cancel()
         for relay in active {
             relay.cancel()
         }
-        completionHandler()
+    }
+
+    /// When the app is killed, logged out or crashes it cannot stop us, so we
+    /// stop ourselves instead of holding every app's traffic.
+    private func startWatchdog() {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            self.relaysLock.lock()
+            let current = self.owner
+            self.relaysLock.unlock()
+            if current?.alive == true { return }
+            os_log("bridge owner exited; stopping the proxy", log: log, type: .error)
+            self.detach()
+            self.cancelTunnelWithError(nil)
+        }
+        relaysLock.lock()
+        let old = watchdog
+        watchdog = timer
+        relaysLock.unlock()
+        old?.cancel()
+        timer.resume()
     }
 
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
         relaysLock.lock()
         let currentBridge = bridge
+        let currentOwner = owner
         relaysLock.unlock()
+        // Between the app's exit and the watchdog, flows still go direct.
+        guard currentOwner?.alive == true else { return false }
         guard let bridge = currentBridge, let app = identity(of: flow) else { return false }
         // The ProxyFilter app's own upstream connections go straight out.
         if app.pid == bridge.ownerPid { return false }

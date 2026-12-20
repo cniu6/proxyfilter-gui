@@ -31,6 +31,8 @@ pub(crate) mod unix_routes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use unix_routes::RouteTable;
 #[cfg(windows)]
+pub(crate) use windows_routes::undo_saved as undo_saved_windows_routes;
+#[cfg(windows)]
 use windows_routes::RouteTable;
 
 /// Platforms without a route backend keep no routes; readiness already
@@ -514,7 +516,7 @@ impl TrafficEngine for DirectNicEngine {
 }
 
 #[cfg(windows)]
-mod windows_routes {
+pub(crate) mod windows_routes {
     use super::DirectNicRouteSpec;
     use anyhow::Result;
     use ipnet::IpNet;
@@ -529,7 +531,7 @@ mod windows_routes {
         SOCKADDR_IN6_0, SOCKADDR_INET,
     };
 
-    fn sockaddr_v4(ip: Ipv4Addr) -> SOCKADDR_INET {
+    pub(crate) fn sockaddr_v4(ip: Ipv4Addr) -> SOCKADDR_INET {
         let mut addr = SOCKADDR_INET::default();
         addr.Ipv4 = SOCKADDR_IN {
             sin_family: AF_INET,
@@ -544,7 +546,7 @@ mod windows_routes {
         addr
     }
 
-    fn sockaddr_v6(ip: Ipv6Addr) -> SOCKADDR_INET {
+    pub(crate) fn sockaddr_v6(ip: Ipv6Addr) -> SOCKADDR_INET {
         let mut addr = SOCKADDR_INET::default();
         addr.Ipv6 = SOCKADDR_IN6 {
             sin6_family: AF_INET6,
@@ -558,14 +560,61 @@ mod windows_routes {
         addr
     }
 
+    const SAVED: &str = "directnic-routes";
+
+    /// The route row that `entry` describes, with the key fields a delete matches.
+    pub(crate) fn row_of(entry: &crate::leftovers::RouteEntry) -> Option<MIB_IPFORWARD_ROW2> {
+        let luid: u64 = entry.nic.parse().ok().filter(|&l| l != 0)?;
+        let mut row = MIB_IPFORWARD_ROW2::default();
+        unsafe { InitializeIpForwardEntry(&mut row) };
+        row.InterfaceLuid = NET_LUID_LH { Value: luid };
+        match entry.prefix {
+            IpNet::V4(v4) => {
+                row.DestinationPrefix.Prefix = sockaddr_v4(v4.network());
+                row.DestinationPrefix.PrefixLength = v4.prefix_len();
+                row.NextHop = sockaddr_v4(match entry.gateway {
+                    Some(IpAddr::V4(gw)) => gw,
+                    _ => Ipv4Addr::UNSPECIFIED,
+                });
+            }
+            IpNet::V6(v6) => {
+                row.DestinationPrefix.Prefix = sockaddr_v6(v6.network());
+                row.DestinationPrefix.PrefixLength = v6.prefix_len();
+                row.NextHop = sockaddr_v6(match entry.gateway {
+                    Some(IpAddr::V6(gw)) => gw,
+                    _ => Ipv6Addr::UNSPECIFIED,
+                });
+            }
+        }
+        Some(row)
+    }
+
+    /// Delete the routes of list `name` that a previous run never removed.
+    pub(crate) fn undo_list(name: &str) -> bool {
+        let mut removed = false;
+        for entry in crate::leftovers::routes::load(name) {
+            if let Some(row) = row_of(&entry) {
+                removed |= unsafe { DeleteIpForwardEntry2(&row) } == ERROR_SUCCESS;
+            }
+        }
+        crate::leftovers::routes::record(name, &[]);
+        removed
+    }
+
+    pub(crate) fn undo_saved() -> bool {
+        undo_list(SAVED)
+    }
+
     pub(super) struct RouteTable {
         installed: Vec<MIB_IPFORWARD_ROW2>,
+        saved: Vec<crate::leftovers::RouteEntry>,
     }
 
     impl RouteTable {
         pub fn new() -> Self {
             Self {
                 installed: Vec::new(),
+                saved: Vec::new(),
             }
         }
 
@@ -575,41 +624,27 @@ mod windows_routes {
                     let _ = DeleteIpForwardEntry2(&row);
                 }
             }
+            self.saved.clear();
+            crate::leftovers::routes::record(SAVED, &[]);
         }
 
         pub fn apply(&mut self, specs: &[DirectNicRouteSpec]) -> Result<usize> {
             self.clear();
             for spec in specs {
-                if spec.luid == 0 {
+                let entry = crate::leftovers::RouteEntry {
+                    prefix: spec.prefix,
+                    nic: spec.luid.to_string(),
+                    gateway: spec.gateway,
+                };
+                let Some(mut row) = row_of(&entry) else {
                     continue;
-                }
-                let mut row = MIB_IPFORWARD_ROW2::default();
-                unsafe { InitializeIpForwardEntry(&mut row) };
-                row.InterfaceLuid = NET_LUID_LH { Value: spec.luid };
-                match spec.prefix {
-                    IpNet::V4(v4) => {
-                        row.DestinationPrefix.Prefix = sockaddr_v4(v4.network());
-                        row.DestinationPrefix.PrefixLength = v4.prefix_len();
-                        let nh = match spec.gateway {
-                            Some(IpAddr::V4(gw)) => gw,
-                            _ => Ipv4Addr::UNSPECIFIED,
-                        };
-                        row.NextHop = sockaddr_v4(nh);
-                    }
-                    IpNet::V6(v6) => {
-                        row.DestinationPrefix.Prefix = sockaddr_v6(v6.network());
-                        row.DestinationPrefix.PrefixLength = v6.prefix_len();
-                        let nh = match spec.gateway {
-                            Some(IpAddr::V6(gw)) => gw,
-                            _ => Ipv6Addr::UNSPECIFIED,
-                        };
-                        row.NextHop = sockaddr_v6(nh);
-                    }
-                }
+                };
                 row.Metric = 1;
                 let rc = unsafe { CreateIpForwardEntry2(&row) };
                 if rc == ERROR_SUCCESS {
                     self.installed.push(row);
+                    self.saved.push(entry);
+                    crate::leftovers::routes::record(SAVED, &self.saved);
                 } else if rc != ERROR_OBJECT_ALREADY_EXISTS {
                     tracing::warn!(
                         rule = %spec.rule_id,

@@ -8,10 +8,16 @@ pub mod device;
 mod ipv6_tests;
 pub mod stack;
 #[cfg(unix)]
-mod unix_tun;
+pub(crate) mod unix_tun;
 pub(crate) mod upstream;
 #[cfg(windows)]
 mod windows_wintun;
+
+/// Delete the proxy bypass routes a killed Windows TUN run left.
+#[cfg(windows)]
+pub(crate) fn undo_saved_bypass_routes() -> bool {
+    crate::direct_nic::windows_routes::undo_list(windows_wintun::SAVED_BYPASS)
+}
 
 use crate::os_compat::{assess_engine, probe_host, ReadinessLevel};
 use crate::{EngineCapabilities, EngineContext, EngineStatus, TrafficEngine};

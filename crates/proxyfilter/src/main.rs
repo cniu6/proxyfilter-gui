@@ -488,6 +488,10 @@ fn open_main_window(
 ) -> gpui_kit::Result<()> {
     use gpui_kit::*;
     use ui::ProxyFilterApp;
+    #[cfg(unix)]
+    core.stop_on_signal();
+    #[cfg(windows)]
+    core.stop_on_session_end();
     let on_quit = std::sync::Arc::clone(&core);
     cx.on_app_quit(move |_| {
         let _ = on_quit.shutdown();

@@ -122,6 +122,33 @@ enum Wire {
 
 enum WireError: Error { case badFrame }
 
+/// The app that started the proxy, known by pid and start time so a reused
+/// pid never passes for it. When it is gone the bridge is gone with it.
+struct OwnerProcess {
+    let pid: pid_t
+    let seconds: Int
+    let micros: Int32
+
+    /// The running process `pid`, or nil when there is none.
+    static func current(_ pid: pid_t) -> OwnerProcess? {
+        guard pid > 0 else { return nil }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0,
+              size == MemoryLayout<kinfo_proc>.stride,
+              info.kp_proc.p_pid == pid else { return nil }
+        let started = info.kp_proc.p_un.__p_starttime
+        return OwnerProcess(pid: pid, seconds: Int(started.tv_sec), micros: Int32(started.tv_usec))
+    }
+
+    /// Whether that same process still runs.
+    var alive: Bool {
+        guard let now = OwnerProcess.current(pid) else { return false }
+        return now.seconds == seconds && now.micros == micros
+    }
+}
+
 /// Where the bridge is and who we must leave alone, from the start options.
 struct BridgeConfig {
     let port: Network.NWEndpoint.Port

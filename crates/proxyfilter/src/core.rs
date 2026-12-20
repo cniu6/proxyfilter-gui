@@ -17,6 +17,8 @@ mod preferences;
 mod probes;
 mod profiles;
 mod remote;
+#[cfg(all(windows, feature = "desktop"))]
+mod session_end;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "desktop")]
@@ -198,6 +200,30 @@ impl UnifiedCore {
         if let Some(warning) = settings.warning() {
             journal.record(warning.code());
         }
+        // We hold the directory lock, so nothing of ours runs for this data
+        // directory: undo what a killed, logged-out or powered-off run left.
+        let system_proxy = Arc::new(if opts.process {
+            SystemProxyManager::with_journal(data_dir.join("leftovers").join("system-proxy.json"))
+        } else {
+            SystemProxyManager::new()
+        });
+        let mut cleared = Vec::new();
+        if opts.process {
+            proxyfilter_engine::leftovers::init(&data_dir);
+            if !proxyfilter_engine::leftovers::sweep().is_empty() {
+                cleared.push(notices::LEFTOVERS_CLEARED);
+            }
+            match system_proxy.recover_leftover() {
+                Ok(proxyfilter_engine::SystemProxyRecovery::Restored) => {
+                    cleared.push(notices::SYSTEM_PROXY_RECOVERED);
+                }
+                Ok(_) => {}
+                Err(err) => tracing::warn!(%err, "system proxy of the last run not restored"),
+            }
+            for notice in &cleared {
+                journal.record(notice.code());
+            }
+        }
         // Keep the directory lock until startup errors have reached the writer.
         let load = || -> Result<_> {
             if persistence
@@ -229,13 +255,14 @@ impl UnifiedCore {
                     .save_config(&cfg)
                     .context(notices::CONFIG_CREATE)?;
             }
-            let recovery: Vec<_> = config_warning
+            let restored: Vec<_> = config_warning
                 .map(|_| notices::CONFIG_RESTORED)
                 .into_iter()
                 .collect();
-            for warning in &recovery {
+            for warning in &restored {
                 journal.record(warning.code());
             }
+            let recovery: Vec<_> = cleared.iter().copied().chain(restored).collect();
             let engine = registry
                 .try_create(cfg.active_engine)
                 .context(notices::ENGINE_UNKNOWN)?;
@@ -264,7 +291,6 @@ impl UnifiedCore {
         let rule_engine = LiveRules::new(&cfg, Arc::clone(&telemetry), Arc::clone(&loop_guard));
         let ports = Arc::new(ports::Ports::default());
         let sampler = start_sampler(Arc::clone(&telemetry), ports.clone(), &runtime);
-        let system_proxy = Arc::new(SystemProxyManager::new());
         let session_key = persistence.session_key();
         let lifecycle = Arc::new(Lifecycle {
             config: ConfigView(Arc::new(RwLock::new(cfg))),

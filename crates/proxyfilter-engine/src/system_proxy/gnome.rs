@@ -2,7 +2,7 @@
 use super::*;
 
 /// All GNOME keys this module writes or restores.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GnomeProxySnapshot {
     pub mode: String,
     pub http_host: String,

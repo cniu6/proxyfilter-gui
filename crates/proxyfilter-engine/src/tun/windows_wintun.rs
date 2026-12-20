@@ -179,8 +179,24 @@ fn resolve_route_index(route: &MIB_IPFORWARD_ROW2, adapter_luid: u64) -> Option<
     accept_physical_route(route.Loopback, raw_luid, adapter_luid, if_index)
 }
 
+/// Saved list of the proxy bypass routes on the physical interface. Routes
+/// on the Wintun adapter go away with it; these would not.
+pub(crate) const SAVED_BYPASS: &str = "tun-bypass-routes";
+
+fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
+    // SAFETY: the family field is shared by every member of the union.
+    unsafe {
+        match addr.si_family {
+            AF_INET => Some(IpAddr::from(addr.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes())),
+            AF_INET6 => Some(IpAddr::from(addr.Ipv6.sin6_addr.u.Byte)),
+            _ => None,
+        }
+    }
+}
+
 struct RouteGuard {
     installed: Vec<MIB_IPFORWARD_ROW2>,
+    saved: Vec<crate::leftovers::RouteEntry>,
     /// Addresses this run added. IPv4 is left untouched because old configs
     /// relied on the adapter keeping its address; a pre-existing ULA address
     /// is not ours to delete even when the opt-in is enabled.
@@ -228,6 +244,7 @@ impl RouteGuard {
 
         let mut guard = Self {
             installed: Vec::new(),
+            saved: Vec::new(),
             addresses: Vec::new(),
         };
 
@@ -259,6 +276,7 @@ impl RouteGuard {
                         ));
                     }
                     if rc == ERROR_SUCCESS {
+                        guard.remember_bypass(&row, ip);
                         guard.installed.push(row);
                     }
                 }
@@ -284,6 +302,7 @@ impl RouteGuard {
                         ));
                     }
                     if rc == ERROR_SUCCESS {
+                        guard.remember_bypass(&row, ip);
                         guard.installed.push(row);
                     }
                 }
@@ -361,8 +380,21 @@ impl RouteGuard {
     }
 }
 
+impl RouteGuard {
+    fn remember_bypass(&mut self, row: &MIB_IPFORWARD_ROW2, ip: IpAddr) {
+        self.saved.push(crate::leftovers::RouteEntry {
+            prefix: ipnet::IpNet::from(ip),
+            nic: unsafe { row.InterfaceLuid.Value }.to_string(),
+            gateway: sockaddr_ip(&row.NextHop),
+        });
+        crate::leftovers::routes::record(SAVED_BYPASS, &self.saved);
+    }
+}
+
 impl Drop for RouteGuard {
     fn drop(&mut self) {
+        self.saved.clear();
+        crate::leftovers::routes::record(SAVED_BYPASS, &[]);
         for row in self.installed.drain(..).rev() {
             unsafe {
                 let _ = DeleteIpForwardEntry2(&row);
