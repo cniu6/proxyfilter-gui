@@ -210,6 +210,9 @@ pub struct ProxyFilterApp {
     conn_sort_desc: bool,
     /// Live speeds for the overview topology, measured between renders.
     topology_rates: std::cell::RefCell<views::overview::topology::rates::Rates>,
+    /// Every proxy, group and chain name seen this run, so records from a
+    /// profile that was switched away still show names, not internal ids.
+    seen_proxy_names: std::cell::RefCell<views::connections::display::ProxyNames>,
     conn_paused: bool,
     /// The pause was taken because rows are ticked, not by the user.
     conn_held: bool,
@@ -447,6 +450,7 @@ impl ProxyFilterApp {
             conn_sort: views::connections::ConnSort::default(),
             conn_sort_desc: true,
             topology_rates: Default::default(),
+            seen_proxy_names: Default::default(),
             conn_paused: false,
             conn_held: false,
             conn_frozen: None,

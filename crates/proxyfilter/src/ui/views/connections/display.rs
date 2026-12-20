@@ -140,11 +140,11 @@ pub(in crate::ui) fn failure(reason: Option<FailureReason>) -> &'static str {
 }
 
 /// Use exactly the same labels as the table and sanitize them before formatting.
-pub(super) fn logs(rows: &[&ConnectionRecord]) -> Vec<String> {
+pub(super) fn logs(rows: &[&ConnectionRecord], names: &ProxyNames) -> Vec<String> {
     rows.iter()
         .take(LOG_LINE_LIMIT)
         .map(|&row| {
-            let action = action(row);
+            let action = action_named(row, names);
             let rule = rule(row);
             format_connection_log(
                 row,

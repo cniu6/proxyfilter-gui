@@ -58,6 +58,8 @@ crate::i18n::catalog! {
     unsaved_changes;
     ext_convert_hint;
     default_config;
+    live_follows(name);
+    unsaved_config;
     drag_reorder_hint;
     discard_title;
     discard_warning;

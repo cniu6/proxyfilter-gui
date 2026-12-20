@@ -142,28 +142,18 @@ pub(super) fn rankings(app: &ProxyFilterApp, cx: &App) -> Div {
         .filter(|(_, bytes)| **bytes > 0)
         .collect();
     by_node.sort_unstable_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
-    let (nodes, direct_details) = {
-        let cfg = app.core.config.read();
-        let entries = by_node
-            .into_iter()
-            .take(RANK_LIMIT)
-            .map(|(id, &bytes)| {
-                node_entry(id, bytes, |key| {
-                    cfg.proxies
-                        .iter()
-                        .find(|node| node.id == key)
-                        .map(|node| node.name.as_str())
-                        .or_else(|| {
-                            cfg.proxy_chains
-                                .iter()
-                                .find(|chain| chain.id == key)
-                                .map(|chain| chain.name.as_str())
-                        })
-                })
-            })
-            .collect();
-        (entries, cfg.advanced_protection.handle_direct_connections)
-    };
+    let names = crate::ui::views::connections::proxy_names(app);
+    let nodes = by_node
+        .into_iter()
+        .take(RANK_LIMIT)
+        .map(|(id, &bytes)| node_entry(id, bytes, |key| names.get(key).map(String::as_str)))
+        .collect();
+    let direct_details = app
+        .core
+        .config
+        .read()
+        .advanced_protection
+        .handle_direct_connections;
     let mut app_card = ranking(tr::apps(), tr::no_app_usage(), apps, cx);
     if !direct_details {
         app_card = app_card.child(hint(tr::direct_privacy(), cx));

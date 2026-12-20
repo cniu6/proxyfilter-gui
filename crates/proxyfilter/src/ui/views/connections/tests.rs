@@ -72,7 +72,7 @@ fn logs_are_bounded_and_process_normalization_leaves_the_rule_intact() {
     let mut item = row(1);
     for name in ["mixed-client", "", "<未知进程>"] {
         item.process_name = name.into();
-        let logs = display::logs(&[&item; LOG_LINE_LIMIT + 1]);
+        let logs = display::logs(&[&item; LOG_LINE_LIMIT + 1], &Default::default());
         assert_eq!(logs.len(), LOG_LINE_LIMIT);
         let line = &logs[0];
         assert!(line.starts_with("[00:01:05] 未识别进程 · UDP [::1]:443"));
@@ -84,7 +84,7 @@ fn logs_are_bounded_and_process_normalization_leaves_the_rule_intact() {
     item.process_name = "mixed-client".into();
     assert_eq!(display::process(&item), "mixed-client · PID 42");
     item.rule_name = "规则\r\n追加行".into();
-    assert!(!display::logs(&[&item])[0].contains(['\n', '\r']));
+    assert!(!display::logs(&[&item], &Default::default())[0].contains(['\n', '\r']));
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn adapter_action_is_private_even_when_the_engine_includes_its_id() {
     assert!(!fields
         .iter()
         .any(|(_, value)| value.contains("QA-NIC-ONLY")));
-    let lines = display::logs(&[&item]);
+    let lines = display::logs(&[&item], &Default::default());
     assert!(!lines[0].contains("private/"));
     assert!(!lines[0].contains("QA-NIC-ONLY"));
     assert!(lines[0].contains("指定网卡直连 [指定网卡直连 -> 策略说明]"));
@@ -129,7 +129,8 @@ fn adapter_action_is_private_even_when_the_engine_includes_its_id() {
         item.action_label = RuleAction::DirectNic(id).summary();
         item.action_label.truncate(512);
         assert_eq!(display::action(&item), "指定网卡直连");
-        assert!(display::logs(&[&item])[0].contains("指定网卡直连 [指定网卡直连 -> 策略说明]"));
+        assert!(display::logs(&[&item], &Default::default())[0]
+            .contains("指定网卡直连 [指定网卡直连 -> 策略说明]"));
     }
 }
 
@@ -153,7 +154,7 @@ fn non_adapter_actions_keep_the_original_summary() {
         assert!(display::details(&item)
             .iter()
             .any(|(label, value)| *label == "动作" && *value == item.action_label));
-        let lines = display::logs(&[&item]);
+        let lines = display::logs(&[&item], &Default::default());
         assert!(lines[0].contains(&item.action_label));
         assert!(!lines[0].contains("QA-NIC-ONLY"));
     }
@@ -175,7 +176,7 @@ fn switching_locale_relabels_existing_records_but_never_user_content() {
         assert_eq!(display::elapsed(86_400_000), "1d 00h");
         assert_eq!(display::process(&item), "默认兜底策略");
         assert_eq!(display::rule(&item), "DNS 重复查询");
-        let line = &display::logs(&[&item])[0];
+        let line = &display::logs(&[&item], &Default::default())[0];
         assert!(line.contains("Blocked · Direct via interface [DNS 重复查询]"));
         assert!(line.ends_with("65000 ms"));
         assert!(!line.contains("QA-NIC-ONLY"));
@@ -203,7 +204,7 @@ fn localized_log_cleans_each_field_and_preserves_proxy_ids() {
         item.rule_name = "my\r\nrule\u{2028}name".into();
         item.dst_host = "target\u{2029}host".into();
         item.action_label = RuleAction::Proxy("指定网卡直连 -> 自定义".to_owned()).summary();
-        let line = &display::logs(&[&item])[0];
+        let line = &display::logs(&[&item], &Default::default())[0];
         assert!(!line.contains(['\n', '\r', '\u{2028}', '\u{2029}']));
         assert!(line.contains("Unknown process"));
         assert!(line.contains("Proxy → 指定网卡直连 -> 自定义 [my  rule name]"));
@@ -325,4 +326,16 @@ fn connection_columns_fit_the_narrow_window_and_wide_side_panel() {
         assert!(width + 2. <= available);
         assert_eq!(columns.len(), if compact { 5 } else { 8 });
     }
+}
+
+#[test]
+fn text_log_names_the_node_instead_of_its_id() {
+    let mut item = row(7);
+    item.action_label = RuleAction::Proxy("node-18f2".into()).summary();
+    let names = [("node-18f2".to_owned(), "A-socks".to_owned())]
+        .into_iter()
+        .collect();
+    let line = &display::logs(&[&item], &names)[0];
+    assert!(line.contains("A-socks"), "{line}");
+    assert!(!line.contains("node-18f2"), "{line}");
 }

@@ -342,6 +342,15 @@ fn render_left_pane(
     let theme = cx.theme();
     let is_live = modal.target == ModalTarget::LiveRouting;
     let unarchived = app.profiles_cache.list().is_some() && app.profiles_cache.active().is_none();
+    // Write-through keeps the active profile in step with the live config, so
+    // say which one this card is; otherwise it reads like a fixed default.
+    let follows = app.profiles_cache.active().and_then(|id| {
+        app.profiles_cache
+            .list()?
+            .iter()
+            .find(|p| p.id == id && !p.name.is_empty())
+            .map(|p| tr::live_follows(&p.name))
+    });
 
     let top_actions = h_flex()
         .gap_1()
@@ -447,7 +456,8 @@ fn render_left_pane(
                     ))
                 }),
         )
-        .child(hint(live_summary, cx));
+        .child(hint(live_summary, cx))
+        .when_some(follows, |card, text| card.child(hint(text, cx)));
 
     v_flex()
         .w(px(320.))
@@ -1372,6 +1382,7 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
     app.profiles_pending = true;
     app.gate.invalidate();
     let core = app.core.clone();
+    crate::ui::views::connections::proxy_names(app);
     let task = cx
         .background_executor()
         .spawn(async move { core.apply_profile_toml(&raw) });

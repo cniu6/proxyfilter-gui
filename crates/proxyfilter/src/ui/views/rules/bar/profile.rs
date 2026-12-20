@@ -79,7 +79,7 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
         .iter()
         .find(|e| e.active)
         .map(|e| e.label.clone())
-        .unwrap_or_else(|| prof_tr::default_config().to_owned());
+        .unwrap_or_else(|| prof_tr::unsaved_config().to_owned());
     let entity = cx.entity().downgrade();
     control::picker("quick-profile-button")
         .icon(AssetIcon::Layers)

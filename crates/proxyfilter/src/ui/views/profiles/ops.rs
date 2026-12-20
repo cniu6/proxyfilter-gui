@@ -149,6 +149,8 @@ pub(in crate::ui) fn switch_profile(
         cx.notify();
         return;
     }
+    // Keep the outgoing names, so this run's records still read as names.
+    crate::ui::views::connections::proxy_names(app);
     let target = id.to_owned();
     spawn_profile_op(
         app,

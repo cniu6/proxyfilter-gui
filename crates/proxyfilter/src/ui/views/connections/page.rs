@@ -47,7 +47,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
     );
 
     let body = if app.conn_logs {
-        let lines = display::logs(&rows);
+        let lines = display::logs(&rows, &super::proxy_names(app));
         card(cx)
             .flex_1()
             .min_h_0()

@@ -700,13 +700,14 @@ fn cell(
                 )
                 .child(
                     div()
-                        .min_w_0()
+                        .flex_shrink_0()
+                        .max_w(px(220.))
                         .truncate()
                         .when(row.kind == Kind::Group, |d| d.font_medium())
                         .child(row.name.clone()),
                 )
                 .when(!row.detail.is_empty(), |c| {
-                    c.child(dt::muted(row.detail.clone(), cx).flex_shrink_0())
+                    c.child(dt::muted(row.detail.clone(), cx).min_w_0().truncate())
                 })
                 .children(
                     shown_groups
