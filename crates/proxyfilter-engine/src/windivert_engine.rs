@@ -444,8 +444,9 @@ mod win_worker {
         rewrite_outbound_to_relay, rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable,
         FlowKey, PortDecisionBitmap, UdpFlowKey,
     };
-    use crate::mixed::{socks, udp::wire};
+    use crate::mixed::udp::wire;
     use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+    use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
     use crate::{EngineContext, OutboundFiveTuple};
     use anyhow::{bail, ensure, Context, Result};
     use arc_swap::ArcSwap;
@@ -1048,6 +1049,12 @@ mod win_worker {
         rt.shutdown_timeout(Duration::from_secs(1));
     }
 
+    enum UdpPeer {
+        Direct,
+        Socks5(TcpStream),
+        Shadowsocks(shadowsocks::UdpSession),
+    }
+
     async fn handle_diverted_udp(
         handle: Arc<WinDivertHandle>,
         ctx: Arc<EngineContext>,
@@ -1113,7 +1120,7 @@ mod win_worker {
             meta.nic_missing_policy,
         )
         .await;
-        let (upstream, mut ctl, socks5_framed) = match opened {
+        let (upstream, mut peer) = match opened {
             Ok(v) => v,
             Err(err) => {
                 ctx.telemetry.mem_logs().push(
@@ -1127,7 +1134,8 @@ mod win_worker {
             }
         };
         flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-        let header = socks5_framed.then(|| wire::header(meta.orig_dst));
+        let proxied = !matches!(peer, UdpPeer::Direct);
+        let header = matches!(peer, UdpPeer::Socks5(_)).then(|| wire::header(meta.orig_dst));
         let expected_target = wire::Target {
             host: meta.orig_dst.ip().to_canonical().to_string(),
             port: meta.orig_dst.port(),
@@ -1143,9 +1151,9 @@ mod win_worker {
                 biased;
                 _ = &mut deadline => break,
                 ctl_closed = async {
-                    match ctl.as_mut() {
-                        Some(stream) => stream.read(&mut ctl_buf).await,
-                        None => std::future::pending().await,
+                    match &mut peer {
+                        UdpPeer::Socks5(stream) => stream.read(&mut ctl_buf).await,
+                        UdpPeer::Direct | UdpPeer::Shadowsocks(_) => std::future::pending().await,
                     }
                 } => {
                     match ctl_closed {
@@ -1161,7 +1169,7 @@ mod win_worker {
                         let protection = ctx.protection.load_full();
                         if let Some(reason) =
                             ctx.loop_guard
-                                .check_dns_query(&payload, socks5_framed, &protection)
+                                .check_dns_query(&payload, proxied, &protection)
                         {
                             ctx.telemetry.mem_logs().push(
                                 proxyfilter_core::MemLogLevel::Warn,
@@ -1175,13 +1183,20 @@ mod win_worker {
                             continue;
                         }
                     }
-                    let send_res = if let Some(hdr) = &header {
-                        let mut framed = Vec::with_capacity(hdr.len() + payload.len());
-                        framed.extend_from_slice(hdr);
-                        framed.extend_from_slice(&payload);
-                        upstream.send(&framed).await
-                    } else {
-                        upstream.send(&payload).await
+                    let send_res = match (&peer, &header) {
+                        (UdpPeer::Socks5(_), Some(hdr)) => {
+                            let mut framed = Vec::with_capacity(hdr.len() + payload.len());
+                            framed.extend_from_slice(hdr);
+                            framed.extend_from_slice(&payload);
+                            upstream.send(&framed).await
+                        }
+                        (UdpPeer::Shadowsocks(ss), _) => {
+                            match ss.seal(&expected_target.host, expected_target.port, &payload) {
+                                Ok(framed) => upstream.send(&framed).await,
+                                Err(_) => break,
+                            }
+                        }
+                        _ => upstream.send(&payload).await,
                     };
                     if send_res.is_err() {
                         break;
@@ -1192,14 +1207,24 @@ mod win_worker {
                     let Ok(n) = recv_res else { break; };
                     deadline.as_mut().reset(tokio::time::Instant::now() + idle);
                     let raw = &resp_buf[..n];
-                    let reply = if socks5_framed {
-                        let Some(dgram) = wire::Datagram::parse(raw) else { continue; };
-                        if !expected_target.accepts_reply(&dgram.target) {
-                            continue;
+                    let owned_reply;
+                    let reply = match &peer {
+                        UdpPeer::Socks5(_) => {
+                            let Some(dgram) = wire::Datagram::parse(raw) else { continue; };
+                            if !expected_target.accepts_reply(&dgram.target) {
+                                continue;
+                            }
+                            dgram.payload
                         }
-                        dgram.payload
-                    } else {
-                        raw
+                        UdpPeer::Shadowsocks(ss) => {
+                            let Some(((host, port), data)) = ss.open(raw) else { continue; };
+                            if !expected_target.accepts_reply(&wire::Target { host, port }) {
+                                continue;
+                            }
+                            owned_reply = data;
+                            &owned_reply
+                        }
+                        UdpPeer::Direct => raw,
                     };
                     let Some(mut reply_addr) = last_reply_addr else { continue; };
                     let Some(mut packet) = build_udp_reply_packet(meta.orig_dst, meta.orig_src, reply) else {
@@ -1223,7 +1248,7 @@ mod win_worker {
         node: Option<&ProxyNode>,
         nic: Option<&str>,
         nic_missing_policy: NicMissingPolicy,
-    ) -> Result<(tokio::net::UdpSocket, Option<TcpStream>, bool)> {
+    ) -> Result<(tokio::net::UdpSocket, UdpPeer)> {
         match action {
             RuleAction::Direct | RuleAction::DirectNic(_) => {
                 let sock = match nic {
@@ -1247,16 +1272,15 @@ mod win_worker {
                     local: sock.local_addr()?,
                     remote: dst,
                 });
-                Ok((sock, None, false))
+                Ok((sock, UdpPeer::Direct))
             }
             RuleAction::Proxy(_) => {
                 let proxy = node.context("缺少上游代理节点")?;
                 ensure!(
-                    proxy.protocol == ProxyProtocol::Socks5
-                        && proxy.supports_udp
-                        && proxy.username.is_none()
-                        && proxy.password.is_none(),
-                    "WinDivert UDP 仅支持已启用 UDP 的无认证 SOCKS5 上游"
+                    proxy.supports_udp
+                        && proxy.protocol.supports_mixed_udp()
+                        && proxy.auth_issue().is_none(),
+                    "WinDivert UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
                 );
                 let host = proxy
                     .host
@@ -1278,6 +1302,34 @@ mod win_worker {
                 }
                 ensure_upstream_not_loop(ctx, dst, hop)?;
                 let eff_nic = nic.or(proxy.bind_nic_id.as_deref());
+                if proxy.protocol == ProxyProtocol::Shadowsocks {
+                    let ss = shadowsocks::UdpSession::from_node(proxy)?;
+                    let sock = match eff_nic {
+                        Some(id) => {
+                            bind_udp_interface_or_fallback(hop, id, nic_missing_policy)
+                                .await?
+                                .0
+                        }
+                        None => {
+                            let any: IpAddr = if hop.is_ipv4() {
+                                Ipv4Addr::UNSPECIFIED.into()
+                            } else {
+                                Ipv6Addr::UNSPECIFIED.into()
+                            };
+                            tokio::net::UdpSocket::bind((any, 0)).await?
+                        }
+                    };
+                    let local = sock.local_addr()?;
+                    ensure!(local != hop, "Shadowsocks UDP 地址回环");
+                    sock.connect(hop).await?;
+                    ctx.loop_guard.record_server(proxy, hop.ip());
+                    ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
+                        proto: TransportProtocol::Udp,
+                        local,
+                        remote: hop,
+                    });
+                    return Ok((sock, UdpPeer::Shadowsocks(ss)));
+                }
                 let mut ctl = dial_raw(ctx, hop, eff_nic, nic_missing_policy).await?;
                 let sock = match eff_nic {
                     Some(id) => {
@@ -1293,7 +1345,13 @@ mod win_worker {
                 let local = sock.local_addr()?;
                 let (bnd_host, bnd_port) = tokio::time::timeout(
                     Duration::from_secs(15),
-                    socks::upstream(&mut ctl, 3, &local.ip().to_string(), local.port()),
+                    socks5::request(
+                        &mut ctl,
+                        Credentials::of(proxy),
+                        socks5::UDP_ASSOCIATE,
+                        &local.ip().to_string(),
+                        local.port(),
+                    ),
                 )
                 .await??;
                 ensure!(bnd_port != 0, "SOCKS5 UDP 中继端口无效");
@@ -1320,7 +1378,7 @@ mod win_worker {
                     local,
                     remote: relay,
                 });
-                Ok((sock, Some(ctl), true))
+                Ok((sock, UdpPeer::Socks5(ctl)))
             }
             _ => bail!("不支持的 WinDivert UDP 路由动作"),
         }
@@ -1481,11 +1539,11 @@ mod win_worker {
         route: Option<&UpstreamRoute>,
         nic: Option<&str>,
         nic_missing_policy: NicMissingPolicy,
-    ) -> Result<TcpStream> {
+    ) -> Result<UpstreamStream> {
         match action {
-            RuleAction::Direct | RuleAction::DirectNic(_) => {
-                dial_raw(ctx, dst, nic, nic_missing_policy).await
-            }
+            RuleAction::Direct | RuleAction::DirectNic(_) => Ok(UpstreamStream::new(
+                dial_raw(ctx, dst, nic, nic_missing_policy).await?,
+            )?),
             RuleAction::Proxy(_) => {
                 let route = route.context("缺少上游代理节点")?;
                 crate::chain::check_route(route)?;
@@ -1511,19 +1569,18 @@ mod win_worker {
                         ensure_upstream_not_loop(ctx, dst, SocketAddr::new(ip, later.port))?;
                     }
                 }
-                let mut stream = dial_raw(
+                let stream = dial_raw(
                     ctx,
                     hop,
                     nic.or(entry.bind_nic_id.as_deref()),
                     nic_missing_policy,
                 )
                 .await?;
-                crate::chain::reach_exit(&mut stream, route).await?;
-                // Reuse the byte-by-byte bounded tunnel handshake (with HOP_TIMEOUT)
-                // so post-CONNECT server-first payload bytes are never dropped by BufReader.
-                crate::chain::tunnel(
-                    &mut stream,
-                    &route.exit,
+                // Every hop (TLS, SOCKS, HTTP, Shadowsocks) uses the byte-by-byte bounded
+                // handshake (with HOP_TIMEOUT), so server-first payload bytes are kept.
+                let stream = crate::chain::connect_route(
+                    UpstreamStream::new(stream)?,
+                    route,
                     &dst.ip().to_canonical().to_string(),
                     dst.port(),
                 )

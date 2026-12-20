@@ -17,11 +17,44 @@ fn proxy_id(text: &str) -> Result<u32> {
     Ok(id)
 }
 
+/// A credential keeps its exact characters; only the XML itself is decoded.
+fn credential(auth: Node<'_, '_>, tag: &str) -> Result<Option<String>> {
+    let Some(elem) = optional(auth, tag)? else {
+        return Ok(None);
+    };
+    ensure!(elem.attributes().len() == 0, Issue::PpxUnknown);
+    ensure!(
+        elem.children().all(|n| n.is_text()) && elem.children().count() <= 1,
+        Issue::PpxValue
+    );
+    let value = elem.text().unwrap_or_default();
+    ensure!(!value.is_empty(), Issue::PpxEmpty);
+    Ok(Some(value.to_owned()))
+}
+
+/// Proxifier's per-proxy `<Authentication enabled=..>`. A disabled block
+/// carries no credentials.
+fn authentication(p: Node<'_, '_>) -> Result<(Option<String>, Option<String>)> {
+    let Some(auth) = optional(p, "Authentication")? else {
+        return Ok((None, None));
+    };
+    container(auth, &["enabled"], &["Username", "Password"])?;
+    match auth.attribute("enabled") {
+        Some("true") => Ok((credential(auth, "Username")?, credential(auth, "Password")?)),
+        Some("false") => Ok((None, None)),
+        _ => bail!(Issue::PpxEnabled),
+    }
+}
+
 fn proxies(list: Node<'_, '_>, cfg: &mut AppConfig) -> Result<HashMap<u32, String>> {
     container(list, &[], &["Proxy"])?;
     let mut ids = HashMap::new();
     for p in list.children().filter(Node::is_element) {
-        container(p, &["id", "type"], &["Address", "Port", "Label", "Options"])?;
+        container(
+            p,
+            &["id", "type"],
+            &["Address", "Port", "Label", "Options", "Authentication"],
+        )?;
         let number = proxy_id(p.attribute("id").context(Issue::PpxNumber)?)?;
         let id = format!("ppx-proxy-{number}");
         ensure!(
@@ -30,6 +63,8 @@ fn proxies(list: Node<'_, '_>, cfg: &mut AppConfig) -> Result<HashMap<u32, Strin
         );
         let protocol = match p.attribute("type") {
             Some("SOCKS5") => ProxyProtocol::Socks5,
+            // SOCKS4 has no password; a name is sent to the proxy (SOCKS4a).
+            Some("SOCKS4") => ProxyProtocol::Socks4a,
             // Proxifier's HTTPS type denotes an HTTP CONNECT proxy. It does
             // not request a TLS transport to the proxy server itself.
             Some("HTTPS") => ProxyProtocol::Http,
@@ -45,8 +80,11 @@ fn proxies(list: Node<'_, '_>, cfg: &mut AppConfig) -> Result<HashMap<u32, Strin
             .context(Issue::PpxPort)?;
         // Unlabelled PPX servers must keep the same identity after renumbering.
         let label = field(p, "Label")?.unwrap_or_else(|| format!("PPX {host}:{port}"));
-        cfg.proxies
-            .push(node(id, label, host, port, protocol, false));
+        let (username, password) = authentication(p)?;
+        let mut imported = node(id, label, host, port, protocol, false);
+        imported.username = username;
+        imported.password = password;
+        cfg.proxies.push(imported);
     }
     Ok(ids)
 }

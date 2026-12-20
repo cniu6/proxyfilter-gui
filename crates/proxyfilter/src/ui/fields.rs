@@ -40,11 +40,41 @@ impl Field {
         )
     }
 
+    pub(super) fn new_secret(
+        value: impl Into<SharedString>,
+        placeholder: fn() -> &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self(
+            cx.new(|cx| {
+                let mut state = InputState::new(window, cx)
+                    .default_value(value)
+                    .placeholder(placeholder());
+                state.set_masked(true, window, cx);
+                state
+            }),
+            OnceCell::new(),
+            placeholder,
+        )
+    }
+
     /// Repaint hints in place; the value, selection, undo stack and IME belong to the input.
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |input, cx| {
             input.set_placeholder((self.2)(), window, cx);
         });
+    }
+
+    /// Update the placeholder function (for example when switching protocol).
+    pub(in crate::ui) fn set_placeholder(
+        &mut self,
+        placeholder: fn() -> &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.2 = placeholder;
+        self.refresh(window, cx);
     }
 
     /// Subscribe only when an input first participates in a reviewed command.
@@ -74,6 +104,11 @@ impl Field {
 
     pub(super) fn text(&self, cx: &App) -> String {
         self.0.read(cx).value().trim().to_owned()
+    }
+
+    /// Exact input text without trimming, for passwords and pre-shared keys.
+    pub(super) fn raw_text(&self, cx: &App) -> String {
+        self.0.read(cx).value().to_string()
     }
 
     /// The underlying input entity, for change subscriptions.
@@ -131,6 +166,15 @@ impl Field {
             .gap_1()
             .child(hint(label, cx))
             .child(crate::ui::widgets::control::input(&self.0, label))
+    }
+
+    pub(super) fn render_secret(&self, label: &'static str, cx: &App) -> Div {
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(hint(label, cx))
+            .child(crate::ui::widgets::control::secret_input(&self.0, label))
     }
 }
 

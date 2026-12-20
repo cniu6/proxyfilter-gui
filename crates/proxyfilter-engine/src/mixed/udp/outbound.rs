@@ -14,7 +14,7 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::Poll;
 use tokio::io::{AsyncRead, ReadBuf};
-use tokio::net::{TcpStream, UdpSocket};
+use tokio::net::UdpSocket;
 use tokio::time::{timeout, Instant};
 
 pub(super) struct Flow {
@@ -22,7 +22,7 @@ pub(super) struct Flow {
     pub action: RuleAction,
     pub expires: Instant,
     socket: UdpSocket,
-    control: Option<TcpStream>,
+    relay: connect::Relay,
     guard: Option<FlowGuard>,
 }
 
@@ -55,7 +55,7 @@ impl Flow {
             route.outcome.nic_missing_policy,
         )
         .await;
-        let (socket, control) = match result {
+        let (socket, relay) = match result {
             Err(error) if error.is::<Blocked>() => {
                 guard.block();
                 return Err(error);
@@ -77,39 +77,45 @@ impl Flow {
             action: route.outcome.action,
             expires: start + policy.idle(),
             socket,
-            control,
+            relay,
             guard: Some(guard),
         })
     }
 
     pub fn proxied(&self) -> bool {
-        self.control.is_some()
+        !matches!(self.relay, connect::Relay::Direct)
     }
 
     pub async fn send(&self, raw: &[u8], payload: &[u8]) -> Result<()> {
         let rebuilt;
-        let bytes = if self.proxied() {
-            // A FakeIP destination was restored to a domain; send ATYP=DOMAIN
-            // upstream instead of leaking the synthetic address from `raw`.
-            if self.target.ip().is_none() && raw.get(3).is_some_and(|&atyp| atyp != 3) {
-                let Some(mut hdr) = wire::target_header(&self.target) else {
-                    anyhow::bail!("invalid SOCKS5 UDP domain target");
-                };
-                hdr.extend_from_slice(payload);
-                rebuilt = hdr;
-                rebuilt.as_slice()
-            } else {
-                raw
+        let sealed;
+        let bytes = match &self.relay {
+            connect::Relay::Direct => payload,
+            connect::Relay::Socks5(_) => {
+                // A FakeIP destination was restored to a domain; send ATYP=DOMAIN
+                // upstream instead of leaking the synthetic address from `raw`.
+                if self.target.ip().is_none() && raw.get(3).is_some_and(|&atyp| atyp != 3) {
+                    let Some(mut hdr) = wire::target_header(&self.target) else {
+                        anyhow::bail!("invalid SOCKS5 UDP domain target");
+                    };
+                    hdr.extend_from_slice(payload);
+                    rebuilt = hdr;
+                    rebuilt.as_slice()
+                } else {
+                    raw
+                }
             }
-        } else {
-            payload
+            connect::Relay::Shadowsocks(ss) => {
+                sealed = ss.seal(&self.target.host, self.target.port, payload)?;
+                &sealed
+            }
         };
         loop {
             self.socket.writable().await?;
             // The client branch may have won the receive race against a
             // simultaneous control EOF. Recheck before every write attempt,
             // including the first send after the ASSOCIATE handshake.
-            if let Some(control) = &self.control {
+            if let connect::Relay::Socks5(control) = &self.relay {
                 match control.try_read(&mut [0]) {
                     Err(e) if e.kind() == ErrorKind::WouldBlock => (),
                     Err(e) => return Err(e.into()),
@@ -134,19 +140,38 @@ impl Flow {
         client: SocketAddr,
         raw: &[u8],
     ) -> Result<()> {
-        let mut direct;
-        let (frame, n) = if self.proxied() {
-            let Some(reply) = Datagram::parse(raw) else {
-                return Ok(());
-            };
-            if !self.target.accepts_reply(&reply.target) {
-                return Ok(());
+        let mut owned;
+        let (frame, n) = match &self.relay {
+            connect::Relay::Socks5(_) => {
+                let Some(reply) = Datagram::parse(raw) else {
+                    return Ok(());
+                };
+                if !self.target.accepts_reply(&reply.target) {
+                    return Ok(());
+                }
+                (raw, reply.payload.len())
             }
-            (raw, reply.payload.len())
-        } else {
-            direct = wire::header(self.socket.peer_addr()?);
-            direct.extend_from_slice(raw);
-            (direct.as_slice(), raw.len())
+            connect::Relay::Shadowsocks(ss) => {
+                let Some(((host, port), payload)) = ss.open(raw) else {
+                    return Ok(());
+                };
+                let target = Target { host, port };
+                if !self.target.accepts_reply(&target) {
+                    return Ok(());
+                }
+                let Some(mut hdr) = wire::target_header(&target) else {
+                    return Ok(());
+                };
+                let len = payload.len();
+                hdr.extend_from_slice(&payload);
+                owned = hdr;
+                (owned.as_slice(), len)
+            }
+            connect::Relay::Direct => {
+                owned = wire::header(self.socket.peer_addr()?);
+                owned.extend_from_slice(raw);
+                (owned.as_slice(), raw.len())
+            }
         };
         // Adding the SOCKS header can push a valid direct response beyond the
         // local UDP payload limit. Do not split it into unsupported fragments.
@@ -186,7 +211,7 @@ pub(super) async fn next_reply(
 ) -> (usize, std::io::Result<Option<usize>>) {
     poll_fn(|cx| {
         for (i, flow) in flows.iter_mut().enumerate() {
-            if let Some(control) = &mut flow.control {
+            if let connect::Relay::Socks5(control) = &mut flow.relay {
                 let mut byte = [0];
                 let mut probe = ReadBuf::new(&mut byte);
                 if let Poll::Ready(read) = Pin::new(control).poll_read(cx, &mut probe) {

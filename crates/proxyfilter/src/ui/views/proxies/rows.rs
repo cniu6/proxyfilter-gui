@@ -1,7 +1,7 @@
 //! Flattened view model of the proxies table: groups first, then chains, then
 //! nodes, one row each. Built from a config snapshot so the table never holds a lock
 //! while it renders, and so the shaping is testable without a window.
-use crate::i18n::nodes as tr;
+use crate::i18n::{nodes as tr, upstream_auth as auth_tr};
 use crate::ui::ProxyKindFilter;
 use proxyfilter_core::{
     preview_group_resolution_with_chains, ProxyChain, ProxyGroup, ProxyGroupStrategy, ProxyNode,
@@ -23,7 +23,6 @@ pub(super) enum TypeTone {
     Strategy,
     Socks,
     Http,
-    Other,
 }
 
 /// One state per row, read the same way for nodes and groups.
@@ -301,8 +300,11 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
     let (type_label, tone) = match node.protocol {
         ProxyProtocol::Socks5 if node.supports_udp => (tr::socks_udp(), TypeTone::Socks),
         ProxyProtocol::Socks5 => (tr::socks_tcp(), TypeTone::Socks),
+        ProxyProtocol::Socks4a => (auth_tr::socks4a_tcp(), TypeTone::Socks),
         ProxyProtocol::Http => (tr::http_tcp(), TypeTone::Http),
-        _ => (tr::unsupported(), TypeTone::Other),
+        ProxyProtocol::Https => (auth_tr::https_tcp(), TypeTone::Http),
+        ProxyProtocol::Shadowsocks if node.supports_udp => (auth_tr::ss_udp(), TypeTone::Strategy),
+        ProxyProtocol::Shadowsocks => (auth_tr::ss_tcp(), TypeTone::Strategy),
     };
     let health = match (node.healthy, node.latency_ms) {
         (true, ms) => Health::Up(ms),
@@ -322,6 +324,19 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         .filter(|g| g.members.contains(&node.id))
         .map(|g| g.name.as_str())
         .collect();
+    let mut detail = used_by.join(" · ");
+    if node.has_credentials() && node.protocol != ProxyProtocol::Shadowsocks {
+        if !detail.is_empty() {
+            detail.push_str(" · ");
+        }
+        detail.push_str(auth_tr::auth_badge());
+    }
+    if node.protocol.uses_tls() && node.tls_skip_verify {
+        if !detail.is_empty() {
+            detail.push_str(" · ");
+        }
+        detail.push_str(auth_tr::insecure_tls_badge());
+    }
     let target = if node.host.contains(':') {
         format!("[{}]:{}", node.host, node.port)
     } else {
@@ -333,7 +348,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         kind: Kind::Node,
         id: node.id.clone(),
         name: node.name.clone(),
-        detail: used_by.join(" · "),
+        detail,
         type_label: type_label.to_owned(),
         tone,
         target,

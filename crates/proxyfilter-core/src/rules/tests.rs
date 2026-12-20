@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::ProxyProtocol;
+use crate::model::{ProxyProtocol, ShadowsocksCipher};
 
 fn query() -> FlowQuery<'static> {
     FlowQuery {
@@ -41,6 +41,8 @@ fn node(id: &str, latency_ms: Option<u32>) -> ProxyNode {
         port: 1080,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
         latency_ms,
@@ -397,7 +399,7 @@ fn adaptive_group_selects_first_fastest_capable_measured_node() {
 }
 
 #[test]
-fn adaptive_group_skips_unimplemented_protocols_for_tcp_and_udp() {
+fn adaptive_group_skips_incompatible_nodes_for_tcp_and_udp() {
     let mut r = rule("group-compat");
     r.action = RuleAction::AdaptiveGroup {
         candidates: vec!["ss".into(), "s4".into(), "http".into()],
@@ -412,12 +414,42 @@ fn adaptive_group_skips_unimplemented_protocols_for_tcp_and_udp() {
     http.protocol = ProxyProtocol::Http;
     http.supports_udp = false;
 
-    let engine = RuleEngine::new(vec![r], vec![ss, s4, http], RuleAction::Block);
+    // A Shadowsocks node with no cipher or key can never be dialed correctly,
+    // so the faster SOCKS4a node wins over it for TCP.
+    let engine = RuleEngine::new(
+        vec![r.clone()],
+        vec![ss.clone(), s4.clone(), http.clone()],
+        RuleAction::Block,
+    );
     assert_eq!(
         engine.preview(&query()).action,
-        RuleAction::Proxy("http".into())
+        RuleAction::Proxy("s4".into())
     );
-    // No compatible measured UDP node in the group means no direct fallback is authorized.
+    // Once it is complete it is the fastest usable candidate.
+    ss.cipher = Some(ShadowsocksCipher::Aes256Gcm);
+    ss.password = Some("key".into());
+    let engine = RuleEngine::new(
+        vec![r.clone()],
+        vec![ss.clone(), s4.clone(), http.clone()],
+        RuleAction::Block,
+    );
+    assert_eq!(
+        engine.preview(&query()).action,
+        RuleAction::Proxy("ss".into())
+    );
+    // A valid Shadowsocks node with `supports_udp = true` carries UDP too.
+    assert_eq!(
+        engine
+            .preview(&FlowQuery {
+                protocol: TransportProtocol::Udp,
+                ..query()
+            })
+            .action,
+        RuleAction::Proxy("ss".into())
+    );
+    // With UDP disabled on it, no compatible measured UDP node remains and no direct fallback is authorized.
+    ss.supports_udp = false;
+    let engine = RuleEngine::new(vec![r], vec![ss, s4, http], RuleAction::Block);
     assert_eq!(
         engine
             .preview(&FlowQuery {

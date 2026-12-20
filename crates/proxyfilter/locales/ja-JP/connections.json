@@ -46,7 +46,7 @@
   "udp_non_unicast": "ユニキャストポリシーにより UDP 送信先が拒否されました",
   "udp_no_candidate": "UDP 用のノードが選択されていません",
   "udp_missing_proxy": "UDP プロキシノードが見つかりません",
-  "udp_unsupported_proxy": "UDP には、UDP が有効で認証なしの SOCKS5 ノードが必要です",
+  "udp_unsupported_proxy": "UDP には、UDP が有効な SOCKS5 または Shadowsocks ノードが必要です",
   "udp_policy": "UDP / QUIC ポリシーによりブロックされました",
   "udp_limit": "UDP 送信先数の上限に達しました",
   "udp_guard": "UDP 保護によりブロックされました",

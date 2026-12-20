@@ -13,8 +13,7 @@ use arc_swap::ArcSwap;
 use proxyfilter_core::{
     is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
     ConnectionState, DnsAndLeakConfig, EngineMode, FlowQuery, MatchOutcome, MemLogCategory,
-    MemLogLevel, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
-    UdpPolicy,
+    MemLogLevel, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol, UdpPolicy,
 };
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -1143,22 +1142,21 @@ impl TunStack {
             return;
         }
         if matches!(outcome.action, RuleAction::Proxy(_)) {
-            let ok_socks5_udp = node.as_ref().is_some_and(|route| {
+            let ok_udp = node.as_ref().is_some_and(|route| {
                 let n = &route.exit;
                 !route.is_chain()
-                    && n.protocol == ProxyProtocol::Socks5
                     && n.supports_udp
-                    && n.username.is_none()
-                    && n.password.is_none()
+                    && n.protocol.supports_mixed_udp()
+                    && n.auth_issue().is_none()
             });
-            if !ok_socks5_udp {
+            if !ok_udp {
                 flow.block();
                 self.udp_refused.insert(key, Instant::now());
                 ctx.telemetry.mem_logs().push(
                     MemLogLevel::Warn,
                     MemLogCategory::Bypass,
                     log_proc,
-                    format!("TUN UDP proxy rejected -> {dst} (requires authless SOCKS5 UDP)"),
+                    format!("TUN UDP proxy rejected -> {dst} (requires SOCKS5/Shadowsocks UDP)"),
                 );
                 return;
             }
@@ -1593,6 +1591,7 @@ mod tests {
     use crate::mixed::udp::wire;
     use crate::tun::device::MockTunDevice;
     use crate::LoopGuard;
+    use proxyfilter_core::ProxyProtocol;
     use proxyfilter_core::{ProxyNode, RuleEngine, TelemetryStore};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, UdpSocket};
@@ -1640,6 +1639,8 @@ mod tests {
             port: addr.port(),
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             supports_udp,
             bind_nic_id: None,
             latency_ms: None,

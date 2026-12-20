@@ -228,14 +228,14 @@ impl Session {
             }
         };
         flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-        let bound = upstream.get_ref().local_addr()?;
+        let bound = upstream.local_addr();
         command
             .reply(client.get_mut(), Reply::Connected(bound))
             .await?;
         if !initial_payload.is_empty() {
             let mut pending = initial_payload.as_slice();
             while !pending.is_empty() {
-                let n = upstream.get_mut().write(pending).await?;
+                let n = upstream.write(pending).await?;
                 if n == 0 {
                     return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
                 }

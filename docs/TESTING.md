@@ -22,6 +22,23 @@
 - 真实 Windows Session 0 系统服务与交互式桌面会话之间的跨会话联调尚未实测；保护型 DACL 故意仅授权 `SYSTEM`、`Administrators` 与当前进程所有者，非管理员交互会话连接 `LocalSystem` 服务管道将被拒绝（`PF5205`）。
 - 桌面端远程控制窗口仅通过编译与静态/单元测试，未做真实双进程窗口截图交互验收。
 
+## 上游代理认证、TLS 与多协议（2026-12-20）
+
+分支 `feat/upstream-protocols`（基于检查点 `58221af` 继续完成）。Windows，rustc 1.99.0 / cargo 1.99.0，构建目录 `C:\pf-target-upstream`，`-j 4`。所有网络测试仅使用回环地址与临时端口，不修改宿主路由、DNS、系统代理或驱动。
+
+| 检查 / 测试 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -j 4 -- -D warnings` | 通过（随后仅改测试并复跑 `proxyfilter-core`、`proxyfilter-engine` 严格 Clippy 均通过） |
+| `cargo test --locked --workspace --no-default-features -j 4` | 通过：`proxyfilter` 90/90、`distribution` 9/9、`proxyfilter-core` 122/122、`proxyfilter-engine` 库 197/197、`mixed_tcp` 19/19、`proxy_chain` 4/4、`udp_associate` 9/9、`udp_limits` 4/4 |
+| `cargo test --locked -p proxyfilter-engine -j 4` | 通过（库 197、集成测试 19 + 4 + 9 + 4，`redirect_netns` 与 `route_exits` 在 Windows 上为 0 项） |
+| `cargo test --locked -p proxyfilter-core -j 4` | 通过（122/122） |
+| `git diff --check` | 通过 |
+
+回环模拟测试位于 `crates/proxyfilter-engine/src/upstream/tests.rs`，覆盖：SOCKS5 RFC 1929 正确/错误密码及服务端选无认证时不发凭据、SOCKS4a 域名与用户标识（含拒绝 IPv6 与错误脱敏）、HTTP Basic 认证与 407 脱敏及首包保留、HTTPS（`rustls` + 测试根证书校验 SNI、域名不匹配拒绝、未信任证书默认拒绝、显式 `tls_skip_verify` 放行）、Shadowsocks AEAD TCP（三种加密方式跨分片回显与错误密码拒绝）、Shadowsocks AEAD UDP（收发与篡改丢弃）以及 `HTTPS -> SOCKS5 -> Shadowsocks` 混合协议代理链。
+
+**未覆盖。** 未对接真实第三方 HTTPS 代理或 Shadowsocks 服务器；未在桌面模式启动实窗或运行默认桌面特性测试（仅用全目标 Clippy 覆盖桌面代码编译，并由无窗口测试验证 4 语种 `upstream_auth` 与字面量守卫）；未实现操作系统凭据库或配置文件静态加密；未运行特权 `redirect_netns`、`route_exits` 与 WinDivert 驱动实测。
+
 ## Linux 数据面实测
 
 2026-12-19，基于 `main` 的 `5804241` 加三端一致性修改。Ubuntu 24.04.5，内核 6.18.44，4 核，rustc 1.97.0。全部在临时网络命名空间里运行，宿主路由、防火墙和 DNS 不变。

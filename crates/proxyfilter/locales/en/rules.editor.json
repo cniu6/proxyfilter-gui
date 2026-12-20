@@ -47,7 +47,7 @@
   "no_upstreams": "No upstreams yet. Add one on the Proxies page, then return to keep this draft.",
   "proxy_nodes": "Proxy nodes",
   "udp_upstream_nodes": "UDP / QUIC upstream nodes",
-  "udp_node_hint": "Only unauthenticated SOCKS5 upstreams with UDP enabled are supported; greyed nodes are unavailable.",
+  "udp_node_hint": "Only SOCKS5 or Shadowsocks upstreams with UDP enabled are supported; greyed nodes are unavailable.",
   "unprobed": "Unprobed",
   "egress_nic": "Egress adapter",
   "select_nic": "Select adapter",

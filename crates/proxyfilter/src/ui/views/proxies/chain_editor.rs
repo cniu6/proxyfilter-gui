@@ -19,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{ProxyChain, ProxyGroup, ProxyNode, ProxyProtocol, MAX_CHAIN_HOPS};
+use proxyfilter_core::{ProxyChain, ProxyGroup, ProxyNode, MAX_CHAIN_HOPS};
 use std::collections::HashSet;
 
 /// Why a hop would keep the chain from connecting, in words for the editor.
@@ -30,9 +30,7 @@ fn hop_warning(
     chains: &[ProxyChain],
 ) -> Option<String> {
     if let Some(node) = nodes.iter().find(|n| n.id == id) {
-        let usable = node.username.is_none()
-            && node.password.is_none()
-            && matches!(node.protocol, ProxyProtocol::Http | ProxyProtocol::Socks5);
+        let usable = node.protocol.supports_mixed_tcp() && node.auth_issue().is_none();
         return (!usable).then(|| tr::hop_warning(&node.name));
     }
     let group = groups.iter().find(|g| g.id == id)?;
@@ -279,13 +277,16 @@ mod tests {
             port: 1080,
             username: username.map(Into::into),
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             supports_udp: false,
             bind_nic_id: None,
             latency_ms: None,
             healthy: false,
         };
-        let plain = node("a", "Plain", ProxyProtocol::Socks5, None);
-        let locked = node("b", "Locked", ProxyProtocol::Http, Some("u"));
+        let plain = node("a", "Plain", ProxyProtocol::Socks5, Some("u"));
+        let mut invalid = node("b", "Invalid", ProxyProtocol::Shadowsocks, None);
+        invalid.cipher = None;
         let chain = ProxyChain {
             id: "c".into(),
             hops: vec!["a".into(), "b".into()],
@@ -303,13 +304,13 @@ mod tests {
             members: vec!["c".into()],
             ..Default::default()
         };
-        let nodes = [plain, locked];
+        let nodes = [plain, invalid];
         let groups = [outer, inner];
         let chains = [chain];
         assert!(hop_warning("a", &nodes, &groups, &chains).is_none());
         assert!(hop_warning("b", &nodes, &groups, &chains)
             .unwrap()
-            .contains("Locked"));
+            .contains("Invalid"));
         assert!(hop_warning("g2", &nodes, &groups, &chains)
             .unwrap()
             .contains("Outer"));

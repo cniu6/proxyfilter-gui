@@ -1,17 +1,23 @@
 //! A node draft never mutates a profile or publishes synthetic health.
 use super::fields::{fresh_id, port, Field};
 use super::ProxyFilterApp;
-use crate::i18n::nodes as tr;
+use crate::i18n::{nodes as tr, upstream_auth as auth_tr};
 use crate::problem::Problem;
 use gpui_kit::*;
-use proxyfilter_core::{ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyProtocol};
+use proxyfilter_core::{
+    issue::Issue, ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyProtocol, ShadowsocksCipher,
+};
 
 pub(super) struct NodeDraft {
     original: Option<ProxyNode>,
     pub name: Field,
     pub host: Field,
     pub port: Field,
+    pub username: Field,
+    pub password: Field,
     pub protocol: ProxyProtocol,
+    pub cipher: ShadowsocksCipher,
+    pub tls_skip_verify: bool,
     pub udp: bool,
     pub interface: Option<String>,
 }
@@ -19,6 +25,17 @@ pub(super) struct NodeDraft {
 impl NodeDraft {
     pub(super) fn new(source: Option<ProxyNode>, window: &mut Window, cx: &mut App) -> Self {
         let node = source.as_ref();
+        let protocol = node.map_or(ProxyProtocol::Socks5, |n| n.protocol);
+        let user_ph = if protocol == ProxyProtocol::Socks4a {
+            auth_tr::userid_placeholder
+        } else {
+            auth_tr::username_placeholder
+        };
+        let pass_ph = if protocol == ProxyProtocol::Shadowsocks {
+            auth_tr::secret_key_placeholder
+        } else {
+            auth_tr::password_placeholder
+        };
         Self {
             name: Field::new(
                 node.map(|n| n.name.clone()).unwrap_or_default(),
@@ -38,34 +55,103 @@ impl NodeDraft {
                 window,
                 cx,
             ),
-            protocol: node.map_or(ProxyProtocol::Socks5, |n| n.protocol),
+            username: Field::new(
+                node.and_then(|n| n.username.clone()).unwrap_or_default(),
+                user_ph,
+                window,
+                cx,
+            ),
+            password: Field::new_secret(
+                node.and_then(|n| n.password.clone()).unwrap_or_default(),
+                pass_ph,
+                window,
+                cx,
+            ),
+            protocol,
+            cipher: node
+                .and_then(|n| n.cipher)
+                .unwrap_or(ShadowsocksCipher::Aes256Gcm),
+            tls_skip_verify: node.is_some_and(|n| n.tls_skip_verify),
             udp: node.is_some_and(|n| n.supports_udp),
             interface: node.and_then(|n| n.bind_nic_id.clone()),
             original: source,
         }
     }
 
+    /// Switch protocol and update protocol-specific defaults and placeholders.
+    pub(in crate::ui) fn set_protocol(
+        &mut self,
+        protocol: ProxyProtocol,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.protocol = protocol;
+        if !protocol.uses_tls() {
+            self.tls_skip_verify = false;
+        }
+        if !protocol.supports_mixed_udp() {
+            self.udp = false;
+        }
+        self.username.set_placeholder(
+            if protocol == ProxyProtocol::Socks4a {
+                auth_tr::userid_placeholder
+            } else {
+                auth_tr::username_placeholder
+            },
+            window,
+            cx,
+        );
+        self.password.set_placeholder(
+            if protocol == ProxyProtocol::Shadowsocks {
+                auth_tr::secret_key_placeholder
+            } else {
+                auth_tr::password_placeholder
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Update placeholders in place without resetting user input, focus or IME state.
     pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
-        for field in [&self.name, &self.host, &self.port] {
+        for field in [
+            &self.name,
+            &self.host,
+            &self.port,
+            &self.username,
+            &self.password,
+        ] {
             field.refresh(window, cx);
         }
     }
 
     pub(in crate::ui) fn is_dirty(&self, cx: &App) -> bool {
+        let user = self.username.text(cx);
+        let pass = self.password.raw_text(cx);
+        let eff_user = (self.protocol.supports_username() && !user.is_empty()).then_some(user);
+        let eff_pass = (self.protocol.supports_password() && !pass.is_empty()).then_some(pass);
+        let eff_cipher = (self.protocol == ProxyProtocol::Shadowsocks).then_some(self.cipher);
+        let eff_skip = self.protocol.uses_tls() && self.tls_skip_verify;
         match &self.original {
             Some(node) => {
                 self.name.text(cx) != node.name.trim()
                     || self.host.text(cx) != node.host.trim()
                     || self.port.text(cx) != node.port.to_string()
                     || self.protocol != node.protocol
-                    || self.udp != node.supports_udp
+                    || eff_user != node.username
+                    || eff_pass != node.password
+                    || eff_cipher != node.cipher
+                    || eff_skip != node.tls_skip_verify
+                    || (self.protocol.supports_mixed_udp() && self.udp) != node.supports_udp
                     || self.interface != node.bind_nic_id
             }
             None => {
                 !self.name.text(cx).is_empty()
                     || !self.host.text(cx).is_empty()
                     || !self.port.text(cx).is_empty()
+                    || eff_user.is_some()
+                    || eff_pass.is_some()
+                    || eff_skip
                     || self.protocol != ProxyProtocol::Socks5
                     || self.udp
                     || self.interface.is_some()
@@ -77,6 +163,8 @@ impl NodeDraft {
         let name = self.name.text(cx);
         let host = self.host.text(cx);
         validate_fields(&name, &host, self.protocol)?;
+        let username = self.username.text(cx);
+        let password = self.password.raw_text(cx);
         let mut node = self.original.clone().unwrap_or_else(|| ProxyNode {
             id: fresh_id("node"),
             name: String::new(),
@@ -85,6 +173,8 @@ impl NodeDraft {
             port: 0,
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             supports_udp: false,
             bind_nic_id: None,
             latency_ms: None,
@@ -94,9 +184,23 @@ impl NodeDraft {
         node.host = bare_host(&host).to_owned();
         node.port = port(&self.port.text(cx))?;
         node.protocol = self.protocol;
-        node.supports_udp = self.protocol == ProxyProtocol::Socks5 && self.udp;
+        node.username =
+            (self.protocol.supports_username() && !username.is_empty()).then_some(username);
+        node.password =
+            (self.protocol.supports_password() && !password.is_empty()).then_some(password);
+        node.cipher = (self.protocol == ProxyProtocol::Shadowsocks).then_some(self.cipher);
+        node.tls_skip_verify = self.protocol.uses_tls() && self.tls_skip_verify;
+        node.supports_udp = self.protocol.supports_mixed_udp() && self.udp;
         node.bind_nic_id.clone_from(&self.interface);
-        Ok(node)
+        match node.auth_issue() {
+            None => Ok(node),
+            Some(Issue::Credentials) => Err(Problem::new(auth_tr::auth_error, "PF5004").into()),
+            Some(Issue::ProxyCipher) => Err(Problem::new(auth_tr::cipher_error, "PF5006").into()),
+            Some(Issue::ProxyTls) => {
+                Err(Problem::new(auth_tr::tls_skip_verify_warning, "PF5007").into())
+            }
+            Some(_) => Err(Problem::new(auth_tr::auth_error, "PF5004").into()),
+        }
     }
 }
 
@@ -123,7 +227,7 @@ fn validate_fields(name: &str, host: &str, protocol: ProxyProtocol) -> anyhow::R
         Problem::new(tr::host_error, "PF5002")
     );
     anyhow::ensure!(
-        matches!(protocol, ProxyProtocol::Http | ProxyProtocol::Socks5),
+        protocol.supports_mixed_tcp(),
         Problem::new(tr::protocol_error, "PF5003")
     );
     Ok(())
@@ -340,5 +444,8 @@ mod tests {
         assert_eq!(bare_host("::1"), "::1");
         assert_eq!(bare_host("[::1"), "[::1");
         assert!(validate_fields("local", "localhost", ProxyProtocol::Http).is_ok());
+        assert!(validate_fields("local", "localhost", ProxyProtocol::Https).is_ok());
+        assert!(validate_fields("local", "localhost", ProxyProtocol::Socks4a).is_ok());
+        assert!(validate_fields("local", "localhost", ProxyProtocol::Shadowsocks).is_ok());
     }
 }

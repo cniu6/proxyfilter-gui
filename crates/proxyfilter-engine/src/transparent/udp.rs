@@ -6,9 +6,7 @@ use crate::tun::stack::udp_policy_rejects;
 use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
 use parking_lot::Mutex;
-use proxyfilter_core::{
-    MemLogCategory, MemLogLevel, ProxyProtocol, RuleAction, RuleSource, TransportProtocol,
-};
+use proxyfilter_core::{MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol};
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
@@ -232,22 +230,21 @@ fn open_session(
     let req = decision.target;
     let proxied = matches!(req.action, RuleAction::Proxy(_));
     if proxied {
-        let socks5_udp = req.node.as_ref().is_some_and(|route| {
+        let udp_ok = req.node.as_ref().is_some_and(|route| {
             let n = &route.exit;
             !route.is_chain()
-                && n.protocol == ProxyProtocol::Socks5
                 && n.supports_udp
-                && n.username.is_none()
-                && n.password.is_none()
+                && n.protocol.supports_mixed_udp()
+                && n.auth_issue().is_none()
         });
-        if !socks5_udp {
+        if !udp_ok {
             req.flow.block();
             ctx.telemetry.mem_logs().push(
                 MemLogLevel::Warn,
                 MemLogCategory::Bypass,
                 &decision.label,
                 format!(
-                    "{} UDP proxy rejected -> {} (requires authless SOCKS5 UDP)",
+                    "{} UDP proxy rejected -> {} (requires SOCKS5/Shadowsocks UDP)",
                     relay.mode.short_name(),
                     flow.dst
                 ),

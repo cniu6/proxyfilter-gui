@@ -1,6 +1,7 @@
 //! The selected adapter is retained when the picker is collapsed.
-use crate::i18n::{common, nodes as tr};
-use crate::ui::widgets::control::ControlExt;
+use crate::i18n::{common, nodes as tr, upstream_auth as auth_tr};
+use crate::ui::tokens::CAPTION;
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     controls::interface_toggle,
@@ -12,16 +13,22 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    IconName,
+    v_flex, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::ProxyProtocol;
+use proxyfilter_core::{ProxyProtocol, ShadowsocksCipher};
+
 pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let protocols = [
         (ProxyProtocol::Socks5, "SOCKS5"),
-        (ProxyProtocol::Http, "HTTP CONNECT"),
+        (ProxyProtocol::Socks4a, "SOCKS4a"),
+        (ProxyProtocol::Http, "HTTP"),
+        (ProxyProtocol::Https, "HTTPS"),
+        (ProxyProtocol::Shadowsocks, "Shadowsocks"),
     ];
+    let entity = cx.entity().downgrade();
+    let current_cipher = draft.cipher;
     let close_btn = Button::new("close-node-editor")
         .dense()
         .ghost()
@@ -38,13 +45,13 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
             Some(close_btn.into_any_element()),
             cx,
         ))
-        .child(crate::ui::widgets::segmented::segmented(
+        .child(crate::ui::widgets::segmented::segmented_wrap(
             "node-protocol",
             &protocols,
             draft.protocol,
-            |this, p, _, _| {
+            |this, p, window, cx| {
                 if let Some(d) = &mut this.node {
-                    d.protocol = p;
+                    d.set_protocol(p, window, cx);
                 }
             },
             cx,
@@ -56,7 +63,106 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                 .child(draft.host.render(common::hostname(), cx))
                 .child(draft.port.render(common::port(), cx)),
         )
-        .when(draft.protocol == ProxyProtocol::Socks5, |view| {
+        .when(draft.protocol == ProxyProtocol::Shadowsocks, |view| {
+            let handle = entity.clone();
+            view.child(
+                v_flex().gap_1().child(hint(auth_tr::cipher(), cx)).child(
+                    control::picker("node-ss-cipher")
+                        .text_label(current_cipher.name())
+                        .picker_menu(move |mut menu, _, _| {
+                            for cipher in ShadowsocksCipher::ALL {
+                                let target = handle.clone();
+                                menu = menu.item(
+                                    control::menu_item(cipher.name())
+                                        .checked(current_cipher == cipher)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = target.update(cx, |this, cx| {
+                                                if let Some(d) = &mut this.node {
+                                                    d.cipher = cipher;
+                                                }
+                                                cx.notify();
+                                            });
+                                        }),
+                                );
+                            }
+                            menu
+                        }),
+                ),
+            )
+        })
+        .when(
+            draft.protocol.supports_username() || draft.protocol.supports_password(),
+            |view| {
+                let user_label = if draft.protocol == ProxyProtocol::Socks4a {
+                    auth_tr::userid()
+                } else {
+                    auth_tr::username()
+                };
+                let pass_label = if draft.protocol == ProxyProtocol::Shadowsocks {
+                    auth_tr::secret_key()
+                } else {
+                    auth_tr::password()
+                };
+                view.child(
+                    h_flex()
+                        .gap_3()
+                        .when(draft.protocol.supports_username(), |row| {
+                            row.child(draft.username.render(user_label, cx))
+                        })
+                        .when(draft.protocol.supports_password(), |row| {
+                            row.child(draft.password.render_secret(pass_label, cx))
+                        }),
+                )
+                .child(hint(auth_tr::auth_hint_creds(), cx))
+            },
+        )
+        .when(
+            matches!(draft.protocol, ProxyProtocol::Http | ProxyProtocol::Https),
+            |view| {
+                view.child(setting_switch_row(
+                    "node-tls",
+                    auth_tr::tls_label(),
+                    auth_tr::tls_hint(),
+                    draft.protocol == ProxyProtocol::Https,
+                    cx.listener(|this, value, _, cx| {
+                        if let Some(d) = &mut this.node {
+                            d.protocol = if *value {
+                                ProxyProtocol::Https
+                            } else {
+                                d.tls_skip_verify = false;
+                                ProxyProtocol::Http
+                            };
+                        }
+                        cx.notify();
+                    }),
+                    cx,
+                ))
+            },
+        )
+        .when(draft.protocol == ProxyProtocol::Https, |view| {
+            view.child(setting_switch_row(
+                "node-tls-skip-verify",
+                auth_tr::tls_skip_verify(),
+                auth_tr::tls_skip_verify_warning(),
+                draft.tls_skip_verify,
+                cx.listener(|this, value, _, cx| {
+                    if let Some(d) = &mut this.node {
+                        d.tls_skip_verify = *value;
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .when(draft.tls_skip_verify, |view| {
+                view.child(
+                    div()
+                        .text_size(CAPTION)
+                        .text_color(cx.theme().warning)
+                        .child(auth_tr::tls_skip_verify_warning()),
+                )
+            })
+        })
+        .when(draft.protocol.supports_mixed_udp(), |view| {
             view.child(setting_switch_row(
                 "udp-node",
                 tr::supports_udp(),

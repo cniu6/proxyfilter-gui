@@ -1,14 +1,11 @@
 //! Open one diagnostic tunnel using the same family-specific binding and
 //! handshakes as the Mixed relay. No listener, global proxy change or fallback.
-use super::{http, socks, Endpoint};
-use crate::{bind_tcp_interface, LoopGuard};
+use super::Endpoint;
+use crate::{bind_tcp_interface, chain, upstream::UpstreamStream, LoopGuard};
 use anyhow::{ensure, Result};
-use proxyfilter_core::{ProxyNode, ProxyProtocol};
+use proxyfilter_core::{ProxyNode, UpstreamRoute};
 use std::net::SocketAddr;
-use tokio::{
-    io::BufReader,
-    net::{TcpSocket, TcpStream},
-};
+use tokio::net::TcpSocket;
 
 /// Connect an IP echo request to `host:443` through a configured upstream only.
 /// The caller supplies the end-to-end TLS layer and enforces the overall deadline.
@@ -16,11 +13,9 @@ pub async fn node_tunnel(
     node: &ProxyNode,
     host: &str,
     guard: &LoopGuard,
-) -> Result<BufReader<TcpStream>> {
-    ensure!(
-        node.protocol.supports_mixed_tcp() && node.username.is_none() && node.password.is_none(),
-        "unsupported proxy"
-    );
+) -> Result<UpstreamStream> {
+    let route = UpstreamRoute::direct(node.clone());
+    ensure!(chain::check_route(&route).is_ok(), "unsupported proxy");
     let target = Endpoint::new(host, 443)?;
     let upstream = Endpoint::new(&node.host, node.port)?;
     let addrs = crate::dns::resolve_direct(&upstream.host, upstream.port).await?;
@@ -48,14 +43,13 @@ pub async fn node_tunnel(
         let Ok(stream) = socket.connect(address).await else {
             continue;
         };
-        let mut stream = BufReader::new(stream);
-        match node.protocol {
-            ProxyProtocol::Socks5 => {
-                socks::upstream(stream.get_mut(), 1, &target.host, target.port).await?;
-            }
-            ProxyProtocol::Http => http::upstream(&mut stream, &target).await?,
-            _ => anyhow::bail!("unsupported proxy"),
-        }
+        let stream = chain::tunnel(
+            UpstreamStream::new(stream)?,
+            node,
+            &target.host,
+            target.port,
+        )
+        .await?;
         guard.record_server(node, address.ip());
         return Ok(stream);
     }
@@ -65,6 +59,7 @@ pub async fn node_tunnel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proxyfilter_core::ProxyProtocol;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -81,6 +76,8 @@ mod tests {
             bind_nic_id: Some("missing-fixture".into()),
             username: None,
             password: None,
+            cipher: None,
+            tls_skip_verify: false,
             supports_udp: false,
             healthy: false,
             latency_ms: None,

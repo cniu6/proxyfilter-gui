@@ -190,7 +190,10 @@ async fn socks_upstream_exact_frame_preserves_early_data_for_all_bound_address_t
                     .await
                     .unwrap();
             };
-            let (_, result) = tokio::join!(peer, socks::upstream(&mut receiver, 1, "::1", 80));
+            let (_, result) = tokio::join!(
+                peer,
+                crate::upstream::socks5::request(&mut receiver, None, 1, "::1", 80)
+            );
             assert_eq!(result.unwrap().1, 1);
             assert_eq!(receiver.read_u8().await.unwrap(), 42);
         }
@@ -223,7 +226,10 @@ async fn upstream_http_checks_status_line_and_preserves_buffered_tail() {
                     .await
                     .unwrap();
             };
-            let (_, reply) = tokio::join!(peer, http::upstream(&mut stream, &target));
+            let (_, reply) = tokio::join!(
+                peer,
+                crate::upstream::http::connect(&mut stream, None, &target.host, target.port)
+            );
             assert_eq!(reply.is_ok(), accepted);
             if accepted {
                 assert_eq!(stream.read_u8().await.unwrap(), b'!');

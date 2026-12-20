@@ -47,7 +47,7 @@
   "no_upstreams": "アップストリームがありません。「プロキシ」ページで追加すると、戻った際にこの下書きが保持されます。",
   "proxy_nodes": "プロキシノード",
   "udp_upstream_nodes": "UDP / QUIC アップストリームノード",
-  "udp_node_hint": "UDP が有効な認証なし SOCKS5 アップストリームのみサポートされます。グレー表示のノードは選択できません。",
+  "udp_node_hint": "UDP が有効な SOCKS5 または Shadowsocks アップストリームのみサポートされます。グレー表示のノードは選択できません。",
   "unprobed": "未計測",
   "egress_nic": "出力アダプター",
   "select_nic": "アダプターを指定",

@@ -13,6 +13,8 @@ fn node(id: &str, host: &str, port: u16, nic: Option<&str>) -> ProxyNode {
         port,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: nic.map(str::to_owned),
         latency_ms: None,

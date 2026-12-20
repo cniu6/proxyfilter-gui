@@ -329,7 +329,9 @@ fn node_compatible(node: &ProxyNode, proto: TransportProtocol) -> bool {
     } else {
         node.protocol.supports_mixed_tcp()
     };
-    proto_ok && node.username.is_none() && node.password.is_none()
+    // Credentials, TLS and cipher settings are applied by the engines' dial path;
+    // a structurally invalid combination can never be dialed correctly.
+    proto_ok && node.auth_issue().is_none()
 }
 
 pub(super) fn resolve_target(

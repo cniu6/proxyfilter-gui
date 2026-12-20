@@ -30,7 +30,7 @@
 
 - **TCP** 客户端可用无认证 SOCKS5 CONNECT、HTTP/1.0 / HTTP/1.1 `CONNECT host:port`，或明文绝对 URI HTTP 代理请求（`GET`/`POST`/`PUT`/`DELETE`/`HEAD`/`PATCH`/`OPTIONS http://host[:port]/path`）。IPv6 地址带方括号。明文代理自动重写为源形式、剥离 `Proxy-*` 跳段头并强制 `Connection: close`。
 - **UDP** 客户端先通过 SOCKS5 TCP 控制连接建立 UDP ASSOCIATE，再向响应中的本机中继端口发送封装报文。仅允许控制连接对端的地址和指定 UDP 源端口。端口为零时锁定首个合法报文的源端口。忽略分片及畸形报文。关闭控制连接、停止或空闲到期后释放资源。
-- 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 代理只接受无认证的 HTTP CONNECT 或 SOCKS5 上游。UDP 代理只接受显式启用 UDP 且无认证的 SOCKS5 上游。返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、认证要求、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。
+- 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 上游支持 SOCKS5（无认证或 RFC 1929 用户名/密码）、SOCKS4/4a（可选用户标识，不支持 IPv6 目标）、HTTP CONNECT（可选 Basic 认证）、HTTPS（`rustls` TLS + `webpki-roots` 与系统根证书校验 SNI，`tls_skip_verify` 默认关闭并附风险提示）与 Shadowsocks AEAD（`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`），并支持多协议混合代理链。UDP 上游支持显式启用 UDP 且参数有效的 SOCKS5（含 RFC 1929 认证）与 Shadowsocks AEAD。SOCKS5 返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、凭据/加密/TLS 配置无效、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。凭据仅保存在本地配置（或用户显式导出的 YAML/PPX/原生档案）中，`ProxyNode` 的 `Debug` 输出与错误消息均不打印密码或密钥。
 
 ## 首次启动
 
@@ -94,7 +94,7 @@ TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器�
 
 对于直连域名，[TCP](../crates/proxyfilter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfilter-engine/src/mixed/udp/outbound/connect.rs) 先用系统解析目标，再用同一规则快照复核本地候选地址。复核保留进程与域名条件，考虑 IPv4 映射 IPv6 地址，且不重复增加命中数。只有复核后动作相同（包括相同接口 ID）的地址才能用于原定直连。没有合适地址时不转发。
 
-`AdaptiveGroup` 按[候选策略](../crates/proxyfilter-core/src/rules/policy.rs)选择有成功探测记录、协议与 Mixed 相兼容（TCP 限无认证 HTTP CONNECT 或 SOCKS5，UDP/QUIC 限启用 UDP 且无认证的 SOCKS5）、耗时不超过阈值且耗时最低的节点。[手动探测](../crates/proxyfilter/src/core/probes.rs)只检查到节点的 TCP 连接，结果在会话内保留、没有自动过期机制，不能证明代理握手或 UDP 可用。
+`AdaptiveGroup` 按[候选策略](../crates/proxyfilter-core/src/rules/policy.rs)选择有成功探测记录、协议与引擎相兼容（TCP 支持五种上游协议且认证/加密/TLS 参数有效，UDP/QUIC 支持启用 UDP 且参数有效的 SOCKS5 或 Shadowsocks）、耗时不超过阈值且耗时最低的节点。[手动探测](../crates/proxyfilter/src/core/probes.rs)只检查到节点的 TCP 连接，结果在会话内保留、没有自动过期机制，不能证明代理握手或 UDP 可用。
 
 若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。同一节点解析到多个地址时，前一地址 TCP 拒绝、下一地址在连接前被本地策略拒绝，整次结果记为未知。单纯 TCP 拒绝仍计为有耗时的失败。两者对允许直连回退的区别见[回归测试](../crates/proxyfilter/src/core/tests/probes.rs)。选择代理后实际握手失败仍返回失败。
 

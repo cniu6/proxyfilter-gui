@@ -1,7 +1,7 @@
 {
   "add_node": "添加節點",
   "upstreams": "上游代理",
-  "upstream_hint": "支援無認證 SOCKS5 和 HTTP CONNECT。TCP 探測只檢查節點連接埠。",
+  "upstream_hint": "支援 SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）與 Shadowsocks AEAD。TCP 探測只檢查節點連接埠。",
   "no_nodes": "尚未設定節點。先添加上游，再為應用或目標選擇分流規則。",
   "socks_udp": "SOCKS5 · TCP 和 UDP",
   "socks_tcp": "SOCKS5 · 僅 TCP",
@@ -21,7 +21,7 @@
   "saved": "節點已保存。需要代理的流量請在分流規則中指定此節點。",
   "name_error": "請填寫節點名稱，不要包含控制字元。",
   "host_error": "請填寫域名或 IP 地址，不要包含協議、認證資訊或連接埠。",
-  "protocol_error": "請選擇 SOCKS5 或 HTTP CONNECT 協議。",
+  "protocol_error": "請選擇 SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS 或 Shadowsocks 協定。",
   "missing_node": "原節點已不存在，請取消編輯並重新選擇。",
   "confirm_delete": "確認刪除",
   "node_deleted": "節點已刪除",

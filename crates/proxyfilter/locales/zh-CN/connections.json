@@ -46,7 +46,7 @@
   "udp_non_unicast": "UDP 目标不符合单播地址策略",
   "udp_no_candidate": "UDP 分组未选出节点",
   "udp_missing_proxy": "UDP 代理节点不存在",
-  "udp_unsupported_proxy": "UDP 仅支持已启用 UDP 的无认证 SOCKS5 节点",
+  "udp_unsupported_proxy": "UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 节点",
   "udp_policy": "UDP / QUIC 策略限制",
   "udp_limit": "UDP 目标数达到上限",
   "udp_guard": "UDP 防护已阻断",

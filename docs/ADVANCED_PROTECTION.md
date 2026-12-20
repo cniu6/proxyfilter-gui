@@ -41,9 +41,9 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 | `udp_policy` | 允许的范围 |
 | --- | --- |
-| `FollowRules`（默认） | 跟随命中规则放行直连或支持 UDP 的无认证 SOCKS5 代理，不强制全局拦截 |
+| `FollowRules`（默认） | 跟随命中规则放行直连或支持 UDP 且参数有效的 SOCKS5 / Shadowsocks 代理，不强制全局拦截 |
 | `BypassUdp` | 只允许已经选中 `Direct` 或 `DirectNic` 的 UDP |
-| `ProxyUdpViaSocks5` | 只允许选中支持 UDP 的无认证 SOCKS5 节点 |
+| `ProxyUdpViaSocks5` | 只允许选中支持 UDP 且参数有效的 SOCKS5 / Shadowsocks 节点 |
 | `BlockQuic443OnRuleMatch` | 拒绝 UDP 443，其他端口遵循规则 |
 | `BlockAllUdpOnRuleMatch` | 拒绝所有 UDP |
 
@@ -55,7 +55,7 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 - `handle_direct_connections` 控制直连记录和应用归因。关闭后仍计入匿名总量。既有记录不会因此消失。
 - [平台接口](../crates/proxyfilter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
-- 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密或携带节点凭据的配置；FakeIP 与内置 DNS 默认关闭，需在防护页手动启用。
+- 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密；上游代理凭据已支持并仅存于本地配置（与用户显式导出的配置文件），`Debug` 输出和错误日志会脱敏；FakeIP 与内置 DNS 默认关闭，需在防护页手动启用。
 
 ## 内置 DNS 与 FakeIP
 
@@ -67,4 +67,4 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 - **失败即关闭**：目的地址落在池内却没有映射（从未分配、已过期或已淘汰）时，TUN 回应拒绝/丢弃，Mixed 拒绝连接，并计入“拒绝未映射”计数，绝不会把假地址当真地址拨出去。
 - **转发（普通模式及非地址类型）**：向配置的上游发送普通 UDP 查询，响应被截断时改用 TCP。TUN 下上游套接字带有出站防回环保护（Linux `SO_MARK`、macOS `IP_BOUND_IF`、Windows `IP_UNICAST_IF`），查询不会回到 TUN。
 - **接入方式**：TUN 引擎会自动应答被捕获的 UDP/TCP 53（豁免进程、自身进程与被规则阻止的 DNS 除外）。Mixed 引擎可选在 `127.0.0.1:端口` 提供回环 DNS 监听（端口为 0 表示关闭），需要用户自行把应用或系统 DNS 指向它。**软件不会自动修改系统 DNS、路由或系统代理。**
-- **范围与限制**：配置项在引擎重启后生效；Mixed 的 UDP 通过 FakeIP 访问时，发往上游 SOCKS5 代理的请求头已还原为域名（直连应答携带真实源地址，代理应答保留上游返回的地址头）；不支持 DoH/DoT 上游、EDNS 选项、DNSSEC 与 EDNS 客户端子网；映射仅在内存，重启后全部失效。
+- **范围与限制**：配置项在引擎重启后生效；Mixed 的 UDP 通过 FakeIP 访问时，发往上游 SOCKS5/Shadowsocks 代理的请求头已还原为域名（直连应答携带真实源地址，代理应答保留上游返回的地址头）；不支持 DoH/DoT 上游、EDNS 选项、DNSSEC 与 EDNS 客户端子网；映射仅在内存，重启后全部失效。

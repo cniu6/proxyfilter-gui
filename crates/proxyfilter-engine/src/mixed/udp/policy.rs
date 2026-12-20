@@ -8,8 +8,8 @@ use crate::EngineContext;
 use proxyfilter_core::{
     is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, ConnectionRecord,
     ConnectionState, DnsAndLeakConfig, FlowQuery, Ipv6LeakPolicy, MatchOutcome, MemLogCategory,
-    MemLogLevel, ProxyNode, ProxyProtocol, QuicFallbackPolicy, RuleAction, RuleSource,
-    TransportProtocol, UdpPolicy,
+    MemLogLevel, ProxyNode, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
+    UdpPolicy,
 };
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -310,14 +310,13 @@ impl Route {
                 let Some(node) = policy.rules.lookup_proxy(id) else {
                     return blocked((RuleSource::UdpMissingProxy, "UDP 代理节点不存在"));
                 };
-                if node.protocol != ProxyProtocol::Socks5
-                    || !node.supports_udp
-                    || node.username.is_some()
-                    || node.password.is_some()
+                if !node.supports_udp
+                    || !node.protocol.supports_mixed_udp()
+                    || node.auth_issue().is_some()
                 {
                     return blocked((
                         RuleSource::UdpUnsupportedProxy,
-                        "UDP 仅支持已启用 UDP 的无认证 SOCKS5 节点",
+                        "UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 节点",
                     ));
                 }
                 if let Some(reason) = session.loop_check(&node.host, node.port).or_else(|| {
