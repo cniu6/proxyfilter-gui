@@ -208,3 +208,22 @@ fn a_resent_syn_is_one_blocked_attempt() {
     assert_eq!(snap.total_connections, 3);
     assert_eq!(snap.route_flows[0].total_conns, 3);
 }
+
+#[test]
+fn a_resent_datagram_still_counts() {
+    let store = Arc::new(TelemetryStore::new());
+    for _ in 0..2 {
+        assert!(store
+            .begin_flow(
+                ConnectionRecord {
+                    protocol: TransportProtocol::Udp,
+                    ..row()
+                },
+                1,
+                &RuleAction::Block,
+                true,
+            )
+            .block());
+    }
+    assert_eq!(store.snapshot(10).blocked_connections, 2);
+}

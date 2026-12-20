@@ -33,18 +33,20 @@ fn group(id: &str, strategy: ProxyGroupStrategy, members: &[&str]) -> ProxyGroup
 
 #[test]
 fn only_members_of_health_driven_groups_are_rechecked() {
-    let mut cfg = AppConfig::default();
-    cfg.proxies = ["a", "b", "c", "d", "e"].map(node).to_vec();
-    cfg.proxy_groups = vec![
-        group("manual", ProxyGroupStrategy::Manual, &["a"]),
-        group(
-            "fail",
-            ProxyGroupStrategy::Failover,
-            &["b", "inner", "ghost"],
-        ),
-        group("inner", ProxyGroupStrategy::Manual, &["c", "fail"]),
-        group("fast", ProxyGroupStrategy::AutoFastest, &["d"]),
-    ];
+    let cfg = AppConfig {
+        proxies: ["a", "b", "c", "d", "e"].map(node).to_vec(),
+        proxy_groups: vec![
+            group("manual", ProxyGroupStrategy::Manual, &["a"]),
+            group(
+                "fail",
+                ProxyGroupStrategy::Failover,
+                &["b", "inner", "ghost"],
+            ),
+            group("inner", ProxyGroupStrategy::Manual, &["c", "fail"]),
+            group("fast", ProxyGroupStrategy::AutoFastest, &["d"]),
+        ],
+        ..AppConfig::default()
+    };
     let expected: HashSet<String> = ["b", "c", "d"].map(String::from).into();
     assert_eq!(auto_members(&cfg), expected);
 }

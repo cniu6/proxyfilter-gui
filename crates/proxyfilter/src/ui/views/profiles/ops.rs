@@ -238,8 +238,10 @@ mod foreign_tests {
     #[test]
     fn counts_enabled_windows_adapter_bindings_only_off_windows() {
         let guid = "{FFF4C3DC-7FD4-4931-AAEB-83B8107F9054}".to_owned();
-        let mut cfg = AppConfig::default();
-        cfg.default_action = RuleAction::DirectNic(guid.clone());
+        let mut cfg = AppConfig {
+            default_action: RuleAction::DirectNic(guid.clone()),
+            ..AppConfig::default()
+        };
         let mut on = RoutingRule {
             id: "on".into(),
             ..RoutingRule::default()

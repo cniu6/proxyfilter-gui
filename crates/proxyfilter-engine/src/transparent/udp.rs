@@ -266,7 +266,7 @@ fn open_session(
     let mut sink = match path.open(&flow) {
         Ok(sink) => sink,
         Err(err) => {
-            req.flow.fail();
+            req.flow.fail_with(crate::failure::io_reason(err.kind()));
             ctx.telemetry.mem_logs().push(
                 MemLogLevel::Error,
                 MemLogCategory::Error,

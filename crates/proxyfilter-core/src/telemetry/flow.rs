@@ -66,8 +66,8 @@ pub struct FlowGuard {
     terminal: ConnectionState,
     failure: Option<FailureReason>,
     port: Option<Arc<super::PortMeter>>,
-    /// A rejection of the same attempt seconds ago (a TCP SYN or datagram the
-    /// client sent again); it is neither listed nor counted a second time.
+    /// A rejection of the same attempt seconds ago (a TCP SYN the client sent
+    /// again); it is neither listed nor counted a second time.
     retry: bool,
 }
 

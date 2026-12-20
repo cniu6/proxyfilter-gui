@@ -630,7 +630,7 @@ pub(crate) async fn run_udp(
                     })
             });
         let Some(real) = real else {
-            req.flow.fail();
+            req.flow.fail_with(proxyfilter_core::FailureReason::Resolve);
             return;
         };
         upstream_dst = real;
@@ -757,7 +757,7 @@ pub(crate) async fn run_udp(
         }
     }
     if failed {
-        req.flow.fail();
+        req.flow.end_relay(proxyfilter_core::FailureReason::Other);
     } else {
         req.flow.close();
     }

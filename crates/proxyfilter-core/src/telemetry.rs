@@ -152,11 +152,12 @@ impl State {
         }
     }
 
-    /// Whether a blocked record repeats one listed moments ago: the same
-    /// source address and port, destination and rule. Clients resend a refused
-    /// TCP SYN or a datagram a few times; that is one attempt, not several.
+    /// Whether a blocked TCP record repeats one listed moments ago: the same
+    /// source address and port, destination and rule. A client's TCP stack
+    /// resends a refused SYN a few times; that is one attempt, not several.
+    /// Datagrams are left alone: an app that sends one again means it.
     fn repeats_block(&self, record: &ConnectionRecord) -> bool {
-        if record.src_addr.is_empty() {
+        if record.src_addr.is_empty() || record.protocol != TransportProtocol::Tcp {
             return false;
         }
         self.recent.iter().rev().take(BLOCK_RETRY_SCAN).any(|seen| {
