@@ -69,6 +69,7 @@ impl ProxyFilterApp {
             };
             entity.update(cx, |app, cx| app.close_window_or_tray(window, cx))
         });
+        let mut unfocused_ticks = 0u8;
         cx.spawn_in(window, async move |weak, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if weak
@@ -79,6 +80,16 @@ impl ProxyFilterApp {
                     // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
                     if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
                         return;
+                    }
+                    // On remote/software renderers, cut unfocused repaints from 1 Hz to 0.25 Hz;
+                    // core sampling continues independently and focus restores immediate updates.
+                    if super::render_env::low_overhead() && !window.is_window_active() {
+                        unfocused_ticks = unfocused_ticks.wrapping_add(1);
+                        if !unfocused_ticks.is_multiple_of(4) {
+                            return;
+                        }
+                    } else {
+                        unfocused_ticks = 0;
                     }
                     // The snapshot itself takes a mutex. Core sampling continues independently.
                     if app.busy().is_none() {

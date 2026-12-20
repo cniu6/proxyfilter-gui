@@ -9,6 +9,11 @@ pub(crate) fn help() -> String {
     help_text(AGENT_GUIDE, crate::VERSION)
 }
 
+#[cfg(feature = "desktop")]
+pub(crate) fn graphics_error_body() -> String {
+    graphics_error_body_text("DirectX 11", "Windows")
+}
+
 crate::i18n::catalog! {
     namespace = "cli";
     help_text(guide, version);
@@ -45,4 +50,11 @@ crate::i18n::catalog! {
     startup_close;
     #[cfg(feature = "desktop")]
     window_error;
+    #[cfg(feature = "desktop")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    no_display;
+    #[cfg(feature = "desktop")]
+    graphics_error_title;
+    #[cfg(feature = "desktop")]
+    graphics_error_body_text(api, os);
 }

@@ -6,6 +6,7 @@ pub(crate) mod assets;
 mod chain_draft;
 mod components;
 mod controls;
+pub(crate) mod d3d_guard;
 mod fakeip_inputs;
 mod fields;
 mod gate;
@@ -15,6 +16,7 @@ mod palette;
 pub(crate) mod prefs;
 mod profiles_cache;
 pub(crate) mod remote;
+pub(crate) mod render_env;
 mod rule_draft;
 mod shell;
 #[cfg(target_os = "linux")]
@@ -62,6 +64,8 @@ static ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn animations_enabled() -> bool {
     ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+        && !render_env::low_overhead()
+        && !render_env::system_reduce_motion()
 }
 
 pub(crate) fn sync_animations(enabled: bool) {
@@ -815,7 +819,7 @@ impl ProxyFilterApp {
 
         self.end_ripple(window);
         // Polarity unchanged (e.g. Dark -> Auto on a dark system): nothing to reveal.
-        let animate = currently_dark != target_dark && self.animations && !cx.reduce_motion();
+        let animate = currently_dark != target_dark && animations_enabled() && !cx.reduce_motion();
         let origin = window.mouse_position();
         let max_radius = ripple_radius(origin, window.viewport_size());
         // Must happen before the theme changes: the screen still shows the old look.

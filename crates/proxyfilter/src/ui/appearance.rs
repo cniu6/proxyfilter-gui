@@ -60,31 +60,52 @@ pub(crate) fn supports_system_backdrop() -> bool {
     os_build().is_some_and(|build| build >= 22621)
 }
 
-/// Windows 10 1809+ (build 17763+) supports `SetWindowCompositionAttribute` blur,
-/// and macOS supports native `NSVisualEffectView` window blur via GPUI.
+/// Windows 10 1809–2004/22H2 (17763..22000) and Windows 11 22H2+ (22621+)
+/// support blur/acrylic; build 22000 leaves transparent swapchains unfilled.
+/// macOS supports native `NSVisualEffectView` window blur via GPUI.
 pub(crate) fn supports_acrylic_blur() -> bool {
-    cfg!(target_os = "macos") || os_build().is_some_and(|build| build >= 17763)
+    cfg!(target_os = "macos")
+        || os_build().is_some_and(|build| (17763..22000).contains(&build) || build >= 22621)
 }
 
-/// Resolve `Auto` cleanly according to OS capabilities.
+/// Resolve `Auto` cleanly according to OS capabilities and runtime environment
+/// (RDP, software renderer, missing compositor, or OS Reduce Transparency).
 pub(crate) fn resolve_backdrop(choice: BackdropChoice) -> BackdropChoice {
+    resolve_backdrop_for(
+        choice,
+        supports_system_backdrop(),
+        supports_acrylic_blur(),
+        super::render_env::low_overhead(),
+        super::render_env::current().reduce_transparency,
+    )
+}
+
+fn resolve_backdrop_for(
+    choice: BackdropChoice,
+    system_backdrop: bool,
+    acrylic_blur: bool,
+    low_overhead: bool,
+    reduce_transparency: bool,
+) -> BackdropChoice {
     match choice {
         BackdropChoice::Auto => {
-            if supports_system_backdrop() {
+            if !low_overhead && system_backdrop {
                 BackdropChoice::Mica
             } else {
                 BackdropChoice::Solid
             }
         }
         BackdropChoice::Mica | BackdropChoice::MicaAlt => {
-            if supports_system_backdrop() {
+            if system_backdrop {
                 choice
             } else {
                 BackdropChoice::Solid
             }
         }
         BackdropChoice::Acrylic => {
-            if supports_system_backdrop() || supports_acrylic_blur() {
+            if cfg!(target_os = "macos") && reduce_transparency {
+                BackdropChoice::Solid
+            } else if system_backdrop || acrylic_blur {
                 BackdropChoice::Acrylic
             } else {
                 BackdropChoice::Solid
@@ -310,22 +331,29 @@ pub(crate) fn frame(window: &Window, dark: bool) {
     let Some(hwnd) = win32_hwnd(window) else {
         return;
     };
+    let build = os_build().unwrap_or(0);
     let dark: i32 = i32::from(dark);
     let corners = DWMWCP_ROUND;
     // SAFETY: `hwnd` belongs to this window and both attributes expect 4-byte integers.
     unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-            (&dark as *const i32).cast(),
-            4,
-        );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            (&corners as *const i32).cast(),
-            4,
-        );
+        // DWMWA_USE_IMMERSIVE_DARK_MODE (20) is supported on build 18985+.
+        if build >= 18985 {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&dark as *const i32).cast(),
+                4,
+            );
+        }
+        // Rounded window corners exist on Windows 11 (build 22000+).
+        if build >= 22000 {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                (&corners as *const i32).cast(),
+                4,
+            );
+        }
     }
 }
 
@@ -409,5 +437,47 @@ impl gpui_kit::base::RootPlugin for ProductSurface {
                 .style()
                 .refine(&StyleRefinement::default().bg(transparent_black()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_backdrop_respects_os_capabilities_and_low_overhead() {
+        // Normal Win11 22H2+ keeps Mica for Auto.
+        assert_eq!(
+            resolve_backdrop_for(BackdropChoice::Auto, true, true, false, false),
+            BackdropChoice::Mica
+        );
+        // Low-overhead environments (RDP / software GPU / no compositor / reduce transparency)
+        // fall back Auto -> Solid without removing explicit user choices on Windows.
+        assert_eq!(
+            resolve_backdrop_for(BackdropChoice::Auto, true, true, true, false),
+            BackdropChoice::Solid
+        );
+        assert_eq!(
+            resolve_backdrop_for(BackdropChoice::Mica, true, true, true, false),
+            BackdropChoice::Mica
+        );
+        // Win10 / Win11 21H2 (22000) / Linux without system backdrop resolves Auto -> Solid.
+        assert_eq!(
+            resolve_backdrop_for(BackdropChoice::Auto, false, true, false, false),
+            BackdropChoice::Solid
+        );
+        assert_eq!(
+            resolve_backdrop_for(BackdropChoice::Mica, false, false, false, false),
+            BackdropChoice::Solid
+        );
+        assert_eq!(
+            resolve_backdrop_for(BackdropChoice::Acrylic, false, false, false, false),
+            BackdropChoice::Solid
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            resolve_backdrop_for(BackdropChoice::Acrylic, false, true, true, true),
+            BackdropChoice::Solid
+        );
     }
 }

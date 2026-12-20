@@ -53,6 +53,9 @@ pub(super) fn window_base(cx: &App) -> Background {
         g.acrylic_canvas.hsla().into()
     } else if appearance::backdrop_active() {
         transparent_black().into()
+    } else if super::render_env::low_overhead() {
+        // Flat solid fill cuts software-renderer pixel work and improves RDP/VNC compression.
+        color(p.sidebar).into()
     } else {
         linear_gradient(
             135.,

@@ -6,7 +6,13 @@
 
 [外观模块](../crates/proxyfilter/src/ui/appearance.rs)与[调色板](../crates/proxyfilter/src/ui/palette.rs)共同实现原生 Windows 11/10 自适应磨砂玻璃材质（支持 **Auto / Mica / Mica Alt / Acrylic / Solid**，持久化于 `ui_prefs.toml` 的 `backdrop`）：
 
-- **版本探测与安全回退**：通过 `RtlGetVersion` 获取真实系统内部版本号。仅当 Build `>= 22621`（Windows 11 22H2+）时请求 `DWMWA_SYSTEMBACKDROP_TYPE`（`DWMSBT_MAINWINDOW = 2` 云母、`DWMSBT_TABBEDWINDOW = 4` 深色云母、`DWMSBT_TRANSIENTWINDOW = 3` 亚克力、`DWMSBT_NONE = 1` 纯色）；Build `>= 17763`（Windows 10 1809+）保留亚克力模糊选项；更低版本或 `Auto` 不支持时回落到 `Solid`，避免透明交换链出现未填充黑块。
+- **版本探测与安全回退**：通过 `RtlGetVersion` 获取真实系统内部版本号。仅当 Build `>= 22621`（Windows 11 22H2+）时请求 `DWMWA_SYSTEMBACKDROP_TYPE`（`DWMSBT_MAINWINDOW = 2` 云母、`DWMSBT_TABBEDWINDOW = 4` 深色云母、`DWMSBT_TRANSIENTWINDOW = 3` 亚克力、`DWMSBT_NONE = 1` 纯色）；Build `17763..22000`（Windows 10 1809–22H2）及 `>= 22621` 保留亚克力模糊选项，**显式排除 Build `22000`（Windows 11 21H2，透明交换链会未填充）**；更低版本或 `Auto` 不支持时回落到 `Solid`。
+- **三端运行环境自适应低开销模式**（[render_env.rs](../crates/proxyfilter/src/ui/render_env.rs)）：正常本地 GPU 桌面保持全部材质、渐变与动效；仅在受限环境下自动把 `Auto` 解析为 `Solid`、将 `window_base` 改为纯色（省掉 135° 渐变并改善 RDP/VNC 帧压缩）、关闭主题切换全屏截帧扩散（`BitBlt`）与 `update_glow` 四层模糊阴影、暂停 Toast 动画，并把无焦点后台 UI 遥测重绘从 1 Hz 降为 0.25 Hz（后台核心采样不停，获焦立即刷新）：
+  - **Windows**：检测到 RDP（`SM_REMOTESESSION` / `SESSIONNAME=RDP-*`）、基础/软件显卡（`Microsoft Basic Display/Render`、`Remote Display`、`Hyper-V Video`）、或系统关闭“透明效果”（`UISettings::AdvancedEffectsEnabled == false`）；系统“动画效果”关闭（`UISettings::AnimationsEnabled` / `SPI_GETCLIENTAREAANIMATION`）时联动关闭非必要动效。
+  - **Linux**：无 `/dev/dri/renderD*` 渲染节点、软件渲染环境变量（`LIBGL_ALWAYS_SOFTWARE=1`、`MESA_LOADER_DRIVER_OVERRIDE` / `GALLIUM_DRIVER` 为 `llvmpipe`/`softpipe`/`swrast`/`lavapipe`）、SSH X11 转发（`SSH_CONNECTION`/`SSH_CLIENT`），或 X11 无 `_NET_WM_CM_S*` 合成器；另在 `main.rs` 检查若 `DISPLAY` 与 `WAYLAND_DISPLAY` 均未设置则直接提示改用 `--headless`。
+  - **macOS**：读取 `NSWorkspace.accessibilityDisplayShouldReduceTransparency`（同时让 `Acrylic` 回退 `Solid`）与 `accessibilityDisplayShouldReduceMotion`，以及 SSH 会话环境变量。
+  - **手动覆盖**：环境变量 `PROXYFILTER_LOW_OVERHEAD=1` 可强制开启低开销模式，`=0` 可强制恢复完整特效。
+- **DirectX 11 / DXGI 初始化失败兜底**（[d3d_guard.rs](../crates/proxyfilter/src/ui/d3d_guard.rs)）：`gpui-fast-windows` 在 `DirectXDevices::new()` 失败时会直接 `panic!`，且 Release GUI 启用了 `windows_subsystem = "windows"` 无控制台输出。桌面端三个入口（主窗口、解锁窗、远程控制窗）现已包裹 `run_with_graphics_guard`，捕获 DirectX/DXGI 初始化 panic 或 `open_window()` 返回的 `PF1107` 后弹出单次原生 Win32 `MessageBoxW`（四语 `cli::graphics_error_*`），提示无 GPU VPS / 受限 RDP 改用 `--headless` 或 `--service` 并返回 `PF1107`；无关 panic 继续原样传播。
 - **根表面透明插件**：启动前通过 `Root::register_plugin` 注册 `ProductSurface`，在启用系统材质时把 GPUI `Root` 背景设为 `transparent_black()`，并统一注入字体栈、等宽数字（`tnum`）、1.4 倍行高和动态 `rem_size` 界面缩放。
 - **分层玻璃表面**：启用磨砂材质时，深色侧栏与卡片使用低透明白色叠加（卡片 `rgba(255,255,255,0.042)`、悬停 `0.055`、选中 `0.125`），浅色侧栏与卡片使用半透白色磨砂（卡片 `0.72`、抬起 `0.88`）；当选择 **Acrylic** 时，窗口画布额外叠加 WinUI 风格亮度遮罩（浅色 `rgba(248,249,252,0.86)`、深色 `rgba(18,20,26,0.36)`）并微调浅色细节字 `#3e4250`，保证即使在深色窗口或多彩壁纸之上，浅色模式标题栏、底栏与禁用按钮依然保持清晰对比度。
 
@@ -34,7 +40,7 @@
     - Wayland：GNOME（Mutter）、Weston 不提供服务端边框，始终由应用画；KWin、Sway 等支持 `xdg-decoration` 的合成器会接受应用要求的客户端边框。合成器坚持服务端边框时跟随合成器，不会出现两套按钮。
     - 设置页“使用系统窗口外框”（仅 Linux，`UiPrefs::system_frame`，默认关闭）：打开后请求服务端边框（`Chrome::System`），由窗口管理器画标题栏和三个按钮，应用不再画按钮。和 Zed 的 `window_decorations` 设置一样，重启程序后生效，因为 Xfwm4 等窗口管理器不会给已经打开的窗口加上或去掉外框。
 - **应用条与底栏**（[shell/titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：应用条就是标题行，居中显示监听状态与实时速率胶囊，右侧是置顶 Pin。品牌图标和名称在系统外框和 macOS 下放在侧栏顶部，只有 Linux 客户端边框时才放在应用条左侧。底部是 26 px 遥测与语言状态栏。
-- **原生 DWM 属性**：通过 `DwmSetWindowAttribute` 同步 `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`。
+- **原生 DWM 属性**：通过 `DwmSetWindowAttribute` 在 Build `>= 18985` 同步 `DWMWA_USE_IMMERSIVE_DARK_MODE`，仅在 Build `>= 22000`（Windows 11+）设置 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`。
 - **界面动效与开关**：
   - 侧栏 `3×16 px` 强调色指示条通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`167 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；
   - 页面切换带方向感应 `EffectTransition` 滑动+淡入（`185 ms`、`cubic_bezier(0.1, 0.9, 0.2, 1)`）；
@@ -57,4 +63,4 @@
 ## 验证情况与未覆盖范围
 
 - **已在本机实机（Windows 11 Build 26300）验证**：通过 DWM 桌面屏幕合成截图（`CopyFromScreen`）覆盖 **Dark Acrylic**、**Dark Mica**、**Light Acrylic**、**Light Mica** 下的全 9 页、总览 4 卡 `Sparkline` 曲线、26 px 底栏、品牌 PNG 图标、设置页与首次引导弹窗，所有页面字体对比度、控件统一性、标题栏按钮与滚动条表现正常。
-- **未覆盖 / 后续范围**：Windows 10（Build < 22621）实体机回退效果、系统高对比度主题、多显示器跨屏高 DPI 缩放，以及中文输入法候选框定位。
+- **未覆盖 / 后续范围**：真实无 GPU Windows VPS + RDP 会话开窗/断线重连压测、Windows 10（Build < 22621）与 Windows 11 21H2（22000）实体机回退效果、Linux 无 `/dev/dri` VPS 与 macOS 减弱透明度/减弱动态效果真机复验、系统高对比度主题、多显示器跨屏高 DPI 缩放，以及中文输入法候选框定位。
