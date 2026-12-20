@@ -889,7 +889,7 @@ impl TunStack {
         {
             return;
         }
-        let limit = crate::limits::flow_limit(ctx);
+        let limit = crate::limits::tun_udp_limit(ctx);
         if self.udp_sessions.len() + self.pending_udp.len() >= limit {
             crate::limits::note_limit_reached(ctx, "TUN", limit);
             return;

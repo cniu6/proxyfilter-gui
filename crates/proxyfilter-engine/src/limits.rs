@@ -1,9 +1,12 @@
 //! One concurrency limit for every engine.
 //!
-//! The user picks how many flows an engine may relay at once. Each relayed
-//! flow holds two sockets, so the open-file limit of this process caps the
-//! number too; and TUN keeps 128 KiB of stack buffers per TCP flow, so it has
-//! its own ceiling. When a limit is reached the new flow is refused and the
+//! The user picks how many flows an engine may relay at once. The open-file
+//! limit of this process caps the number too, and how far it stretches depends
+//! on the engine: a relay that accepts the client's connection and dials an
+//! upstream holds two sockets per flow, while TUN terminates the client side in
+//! its own user-space stack and holds only the upstream socket (one handle per
+//! flow). TUN also keeps 128 KiB of stack buffers per TCP flow, so it has its
+//! own memory ceiling. When a limit is reached the new flow is refused and the
 //! event is counted and logged, never silently dropped.
 
 use crate::EngineContext;
@@ -58,8 +61,21 @@ pub fn raise_open_file_limit() -> Option<(u64, u64)> {
     None
 }
 
-/// Flows the current open-file limit can carry, two sockets each.
-fn file_budget() -> usize {
+/// Descriptors a flow holds in a relaying engine: the accepted client socket
+/// and the dialled upstream socket.
+const RELAY_HANDLES_PER_FLOW: u64 = 2;
+/// Descriptors a TUN flow holds: the client side lives in the user-space
+/// stack, so only the upstream socket is a real handle.
+const TUN_HANDLES_PER_FLOW: u64 = 1;
+
+/// Flows a soft open-file limit can carry after the reserve, given how many
+/// descriptors each flow holds. Never below 32 so a tiny limit stays usable.
+fn flows_for_soft_limit(soft: u64, reserved: u64, handles_per_flow: u64) -> usize {
+    (soft.saturating_sub(reserved) / handles_per_flow.max(1)).max(32) as usize
+}
+
+/// Flows the current open-file limit can carry at `handles_per_flow` each.
+fn file_budget_for(handles_per_flow: u64) -> usize {
     #[cfg(unix)]
     {
         let mut lim = libc::rlimit {
@@ -71,25 +87,40 @@ fn file_budget() -> usize {
             && lim.rlim_cur != libc::RLIM_INFINITY
         {
             let soft: u64 = lim.rlim_cur;
-            return (soft.saturating_sub(RESERVED_FILES) / 2).max(32) as usize;
+            return flows_for_soft_limit(soft, RESERVED_FILES, handles_per_flow);
         }
     }
+    let _ = handles_per_flow;
     usize::MAX
+}
+
+/// Flows a relaying engine can carry (two sockets each).
+fn file_budget() -> usize {
+    file_budget_for(RELAY_HANDLES_PER_FLOW)
+}
+
+fn wanted_flows(ctx: &EngineContext) -> usize {
+    ctx.protection
+        .load()
+        .max_concurrent_flows
+        .clamp(*FLOW_LIMIT_RANGE.start(), *FLOW_LIMIT_RANGE.end()) as usize
 }
 
 /// Concurrent flows (per protocol) one engine may relay right now.
 pub(crate) fn flow_limit(ctx: &EngineContext) -> usize {
-    let wanted = ctx
-        .protection
-        .load()
-        .max_concurrent_flows
-        .clamp(*FLOW_LIMIT_RANGE.start(), *FLOW_LIMIT_RANGE.end()) as usize;
-    wanted.min(file_budget())
+    wanted_flows(ctx).min(file_budget())
 }
 
-/// TUN's TCP limit, which also respects the stack-buffer ceiling.
+/// TUN's UDP limit: one upstream socket per session.
+pub(crate) fn tun_udp_limit(ctx: &EngineContext) -> usize {
+    wanted_flows(ctx).min(file_budget_for(TUN_HANDLES_PER_FLOW))
+}
+
+/// TUN's TCP limit: one handle per flow, and still under the stack-buffer ceiling.
 pub(crate) fn tun_tcp_limit(ctx: &EngineContext) -> usize {
-    flow_limit(ctx).min(TUN_FLOW_CAP as usize)
+    wanted_flows(ctx)
+        .min(file_budget_for(TUN_HANDLES_PER_FLOW))
+        .min(TUN_FLOW_CAP as usize)
 }
 
 /// Count a refused flow and log it at most once every ten seconds.
@@ -150,6 +181,29 @@ mod tests {
         assert_eq!(flow_limit(&ctx(1)), 256.min(budget));
         assert!(flow_limit(&ctx(u32::MAX)) <= 65_536);
         assert!(tun_tcp_limit(&ctx(65_536)) <= TUN_FLOW_CAP as usize);
+    }
+
+    #[test]
+    fn tun_holds_one_handle_per_flow_and_relays_two() {
+        // 10 240 descriptors, 256 reserved: 9 984 usable.
+        assert_eq!(flows_for_soft_limit(10_240, 256, 2), 4_992);
+        assert_eq!(flows_for_soft_limit(10_240, 256, 1), 9_984);
+        // A tiny or inverted limit never collapses to zero flows.
+        assert_eq!(flows_for_soft_limit(100, 256, 2), 32);
+        assert_eq!(flows_for_soft_limit(0, 256, 1), 32);
+        // A zero divisor is treated as one handle, never a panic.
+        assert_eq!(flows_for_soft_limit(1_256, 256, 0), 1_000);
+    }
+
+    #[test]
+    fn tun_gets_twice_the_descriptor_budget_of_a_relay() {
+        raise_open_file_limit();
+        assert!(file_budget_for(TUN_HANDLES_PER_FLOW) >= file_budget());
+        // The memory ceiling still applies to TUN's TCP flows, not its UDP sessions.
+        let c = ctx(65_536);
+        assert!(tun_tcp_limit(&c) <= TUN_FLOW_CAP as usize);
+        assert!(tun_udp_limit(&c) >= tun_tcp_limit(&c));
+        assert!(tun_udp_limit(&c) >= flow_limit(&c));
     }
 
     #[test]
