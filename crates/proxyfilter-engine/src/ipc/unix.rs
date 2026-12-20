@@ -263,11 +263,24 @@ pub(super) fn cleanup(endpoint: &Endpoint) {
 }
 
 pub(super) fn connect(endpoint: &Endpoint, _timeout: Duration) -> Result<Conn, ClientError> {
-    let stream = UnixStream::connect(endpoint.name()).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ClientError::Unreachable,
-        io::ErrorKind::PermissionDenied => ClientError::Rejected,
-        io::ErrorKind::TimedOut => ClientError::Protocol(ProtocolError::Timeout),
-        _ => ClientError::Unreachable,
+    let stream = UnixStream::connect(endpoint.name()).map_err(|error| {
+        #[cfg(target_os = "macos")]
+        {
+            let p = Path::new(endpoint.name());
+            let sock_meta = fs::symlink_metadata(p).ok();
+            let dir_meta = p.parent().and_then(|d| fs::symlink_metadata(d).ok());
+            let _ = writeln!(
+                io::stderr(),
+                "IPC_MAC_CONNECT_ERR path={p:?} raw={:?} err={error:?} sock_meta={sock_meta:?} dir_meta={dir_meta:?}",
+                error.raw_os_error()
+            );
+        }
+        match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ClientError::Unreachable,
+            io::ErrorKind::PermissionDenied => ClientError::Rejected,
+            io::ErrorKind::TimedOut => ClientError::Protocol(ProtocolError::Timeout),
+            _ => ClientError::Unreachable,
+        }
     })?;
     // The server must be the same user or root, or it could harvest requests.
     if !peer_ok(&stream) {

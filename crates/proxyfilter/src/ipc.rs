@@ -276,8 +276,18 @@ pub(crate) fn send(
     request: &Request,
     timeout: Duration,
 ) -> Result<Reply, Failure> {
-    let endpoint = Endpoint::for_data_dir(data_dir)
-        .map_err(|_| Failure::Transport(ClientError::Unreachable))?;
+    let endpoint = Endpoint::for_data_dir(data_dir).map_err(|err| {
+        #[cfg(target_os = "macos")]
+        {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "IPC_MAC_ENDPOINT_ERR dir={} err={err:?}",
+                data_dir.display()
+            );
+        }
+        Failure::Transport(ClientError::Unreachable)
+    })?;
     match call(&endpoint, request, timeout)
         .map_err(Failure::Transport)?
         .body
@@ -373,8 +383,10 @@ mod tests {
     fn ask(dir: &Path, request: Request) -> Result<Reply, Failure> {
         let res = send(dir, &request, Duration::from_secs(20));
         if let Err(ref err) = res {
-            use std::io::Write;
-            let _ = writeln!(std::io::stderr(), "IPC_DIAG ask err={:?}", err.code());
+            if err.code().starts_with("PF52") {
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr(), "IPC_DIAG ask err={:?}", err.code());
+            }
         }
         res
     }

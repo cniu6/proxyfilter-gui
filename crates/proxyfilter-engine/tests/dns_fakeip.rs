@@ -148,8 +148,23 @@ async fn fake_ip_listener_answers_udp_and_tcp_with_a_stable_mapping() {
         let real = dns.service().resolve_real("example.org").await.unwrap();
         assert_eq!(real, vec![IpAddr::from(Ipv4Addr::new(93, 184, 216, 34))]);
         assert!(mock.seen.load(Ordering::SeqCst) >= 1);
-        let stats = dns.service().stats();
-        assert!(stats.fake_answers >= 3 && stats.malformed == 1);
+        // `serve_udp` handles each datagram in its own task, so wait briefly for
+        // the malformed-datagram counter to observe the junk packet.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let stats = loop {
+            let s = dns.service().stats();
+            if (s.fake_answers >= 3 && s.malformed == 1) || tokio::time::Instant::now() >= deadline
+            {
+                break s;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert!(
+            stats.fake_answers >= 3 && stats.malformed == 1,
+            "unexpected dns stats: fake_answers={} malformed={}",
+            stats.fake_answers,
+            stats.malformed
+        );
     })
     .await
     .unwrap();
