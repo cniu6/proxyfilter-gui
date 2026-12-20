@@ -59,5 +59,12 @@
   "dnscache_loop": "防止系统 DNS 客户端回环查询",
   "dnscache_loop_detail": "自动直连放行 svchost.exe 访问 53 端口的查询，避免与代理内置 DNS 形成死循环。",
   "saved": "已保存高级设置",
-  "updated": "已更新防护策略"
+  "updated": "已更新防护策略",
+  "bypass_lan_multicast": "绕过局域网链路本地与多播流量",
+  "bypass_lan_multicast_detail": "将链路本地、广播与多播地址直接放行，不经由代理转发。",
+  "exempt_procs_title": "额外豁免的代理进程名",
+  "exempt_procs_detail": "逗号分隔，与内置常见代理内核一起始终直连放行（忽略大小写，可不带 .exe）。",
+  "exempt_procs_placeholder": "例如 Clash, Xray.exe, sing-box",
+  "save": "保存",
+  "discard": "放弃"
 }

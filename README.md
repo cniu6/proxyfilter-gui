@@ -38,126 +38,57 @@
 
 ## 界面预览
 
-### Windows 端实机截图（含实时示例流量与分流数据）
-
-#### 1. 流量总览（深色 / 浅色自适应 + 实时速率曲线 + 可视化分流拓扑）
+### Windows 核心界面
 
 <table>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/overview-dark.png" alt="Windows 流量总览（深色主题）" /><br />
-      <sub><b>深色主题 · 流量总览</b>（实时下行/上行、双线速率曲线、应用/节点累计与分流拓扑）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-light.png" alt="Windows 流量总览（浅色主题）" /><br />
-      <sub><b>浅色主题 · 流量总览</b>（自适应日间图标、侧边栏迷你流量图与 Fluent 亮色卡片）</sub>
-    </td>
-  </tr>
-</table>
-
-#### 2. 连接记录与分流规则（实时连接追踪 + 拖拽优先级 + 命中统计）
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/connections-dark.png" alt="Windows 连接记录" /><br />
-      <sub><b>连接记录</b>（紧凑表格视图、进程与目标匹配规则、实时上下行与延迟统计）</sub>
+      <sub><b>流量总览</b>（实时速率、双线曲线、应用/节点累计与分流拓扑）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/rules-dark.png" alt="Windows 分流规则" /><br />
-      <sub><b>分流规则</b>（整行拖拽排序、内置不可删默认保底规则、命中计数条与弹窗配置管理）</sub>
+      <sub><b>分流规则</b>（整行拖拽排序、不可删默认规则与命中统计）</sub>
     </td>
   </tr>
-</table>
-
-#### 3. 代理节点、代理组与分流引擎
-
-<table>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/proxies-dark.png" alt="Windows 代理节点与代理组" /><br />
-      <sub><b>代理节点与代理组</b>（HTTP CONNECT / SOCKS5 节点、自动选路策略与本次流量统计）</sub>
+      <sub><b>代理节点与代理组</b>（HTTP CONNECT / SOCKS5、自动选路与流量统计）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/engines-dark.png" alt="Windows 代理分流引擎" /><br />
-      <sub><b>代理分流引擎</b>（<code>wintun.dll</code> / <code>WinDivert</code> 驱动就绪检测、端口状态与接管层级）</sub>
+      <sub><b>代理分流引擎</b>（驱动就绪检测、端口状态与接管层级）</sub>
     </td>
   </tr>
 </table>
 
-#### 4. 高级防护与系统设置
+### macOS 与 Linux 实窗预览
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/protection-dark.png" alt="Windows 高级防护" /><br />
-      <sub><b>高级防护</b>（循环连接/DNS 防环、代理核心自绕过与 UDP/QUIC 策略）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/settings-dark.png" alt="Windows 设置与内存日志" /><br />
-      <sub><b>常规设置</b>（三态主题涟漪切换、Windows 磨砂材质、多语言与 10 MiB 纯内存日志）</sub>
-    </td>
-  </tr>
-</table>
-
-### macOS 实窗截图（PR #2 托盘与双主题总览）
-
-> 以下 5 张为 PR #2 在隔离目录 + 回环端口录制的 macOS 实窗截图；0.01 最新改动与系统扩展仍待 macOS 真机复验。
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS 流量总览（深色主题）" /><br />
-      <sub><b>深色总览</b>（原生彩色交通灯、自适应分流标志与底部迷你流量区）</sub>
-    </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 流量总览（浅色主题）" /><br />
-      <sub><b>浅色总览</b>（顶部基线对齐横带与亮色侧栏）</sub>
+      <sub><b>macOS 浅色总览</b>（原生红黄绿按钮与亮色侧栏，PR #2 实窗）</sub>
     </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS 深色菜单栏托盘图标" /><br />
-      <sub><b>深色菜单栏图标</b>（浅色底自适应）</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS 浅色菜单栏托盘图标" /><br />
-      <sub><b>浅色菜单栏图标</b>（深色底自适应）</sub>
-    </td>
-    <td width="34%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盘中文菜单" /><br />
-      <sub><b>托盘三项菜单</b>（打开 / 隐藏 / 退出）</sub>
-    </td>
-  </tr>
-</table>
-
-### Linux 桌面实窗截图
-
-<table>
-  <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE 流量总览" /><br />
-      <sub><b>KDE Plasma 总览</b>（独立桌面会话渲染）</sub>
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盘中文菜单" /><br />
+      <sub><b>macOS 托盘菜单</b>（自适应菜单栏图标 · 打开 / 隐藏 / 退出）</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
-      <sub><b>Wayland · GNOME（Mutter 46.2，嵌套）</b>（自绘标题栏与三键）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 合成器窗口" /><br />
-      <sub><b>X11 · Xfwm4（开启合成器）</b>（客户端边框与阴影）</sub>
+      <sub><b>Linux Wayland · GNOME</b>（Mutter 46.2 嵌套实窗，自绘标题栏）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盘菜单" /><br />
-      <sub><b>KDE StatusNotifier 托盘</b>（图标与菜单）</sub>
+      <sub><b>Linux KDE 托盘</b>（StatusNotifier 图标与菜单）</sub>
     </td>
   </tr>
 </table>
+
+> 更多页面截图见 [`docs/screenshots/`](docs/screenshots/)（浅色总览、连接记录、高级防护、设置）与 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 双色图标等）。macOS 最新 0.01 改动与系统扩展仍待真机复验。
 
 更多 0.01 独立 X11 虚拟屏幕验收图：[端口多选](docs/acceptance/linux-001-ports.png)、[窄窗深色端口页](docs/acceptance/linux-001-ports-compact.png)和[依赖检查](docs/acceptance/linux-001-requirements.png)。使用临时回环端口，未接管宿主网络。[实窗范围与限制](docs/R12_WINDOW_ACCEPTANCE.md#版本-001-实窗)。
 

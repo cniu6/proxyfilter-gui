@@ -16,9 +16,9 @@ use self::{
     state::{Action, View},
 };
 use crate::i18n::{common, engines as tr, shell};
-use crate::ui::widgets::control::{refresh_button, ControlExt};
+use crate::ui::widgets::control::{self, refresh_button, ControlExt};
 use crate::ui::{
-    components::{card, hint},
+    components::{card, hint, horizontal_rule},
     palette, tokens,
     widgets::pill::semantic_badge,
     ProxyFilterApp,
@@ -239,31 +239,172 @@ pub(in crate::ui) fn legacy_port(app: &ProxyFilterApp, cx: &mut Context<ProxyFil
     )
 }
 
+fn parse_tun_mtu(raw: &str, ipv6: bool) -> Result<u16, &'static str> {
+    let mtu = raw
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|&v| v >= 576)
+        .ok_or_else(tr::tun_invalid_mtu)?;
+    if ipv6 && mtu < 1280 {
+        return Err(tr::tun_invalid_ipv6_mtu());
+    }
+    Ok(mtu)
+}
+
 fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) -> Div {
     use crate::i18n::shell as text;
-    let enabled = app.core.config.read().tun_ipv6;
-    card(cx).child(crate::ui::components::setting_icon_row(
-        AssetIcon::Network,
-        text::ipv6_capture(),
-        text::ipv6_note(),
-        Switch::new("capture-ipv6")
-            .checked(enabled)
-            .accessibility_label(text::ipv6_capture())
-            .disabled(view.status != EngineStatus::Stopped)
-            .on_change(cx.listener(move |app, value: &bool, window, cx| {
-                if app.allows(view.frame) && app.core.engine_status() == EngineStatus::Stopped {
-                    let selected = *value;
-                    app.change_config(
-                        tr::saved(),
-                        window,
-                        cx,
-                        move |cfg| cfg.tun_ipv6 = selected,
-                        |_, _, _| {},
-                    );
-                }
-            })),
-        cx,
-    ))
+    let stopped = view.status == EngineStatus::Stopped;
+    let (enabled, saved_name, saved_mtu) = {
+        let cfg = app.core.config.read();
+        (cfg.tun_ipv6, cfg.tun_name.clone(), cfg.tun_mtu)
+    };
+    let name_text = app.tun_name_input.text(cx);
+    let mtu_text = app.tun_mtu_input.text(cx);
+    let name_dirty = name_text != saved_name;
+    let saved_mtu_str = saved_mtu.to_string();
+    let mtu_dirty = mtu_text != saved_mtu_str;
+    let reset_name = saved_name.clone();
+    let reset_mtu = saved_mtu_str.clone();
+    let theme = cx.theme();
+    card(cx)
+        .gap_2()
+        .child(crate::ui::components::setting_icon_row(
+            AssetIcon::Network,
+            text::ipv6_capture(),
+            text::ipv6_note(),
+            Switch::new("capture-ipv6")
+                .checked(enabled)
+                .accessibility_label(text::ipv6_capture())
+                .disabled(!stopped)
+                .on_change(cx.listener(move |app, value: &bool, window, cx| {
+                    if app.allows(view.frame) && app.core.engine_status() == EngineStatus::Stopped {
+                        let selected = *value;
+                        app.change_config(
+                            tr::saved(),
+                            window,
+                            cx,
+                            move |cfg| cfg.tun_ipv6 = selected,
+                            |_, _, _| {},
+                        );
+                    }
+                })),
+            cx,
+        ))
+        .child(horizontal_rule(cx))
+        .child(
+            h_flex()
+                .when(app.compact, |row| row.flex_wrap())
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(140.))
+                        .flex_shrink_0()
+                        .text_size(tokens::BODY)
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(tr::tun_name_label()),
+                )
+                .child(div().flex_1().min_w(px(180.)).child(control::input(
+                    &app.tun_name_input.entity(),
+                    tr::tun_name_placeholder(),
+                )))
+                .when(name_dirty && stopped, |row| {
+                    row.child(
+                        Button::new("revert-tun-name")
+                            .ghost()
+                            .text_label(tr::discard())
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.tun_name_input.set_text(reset_name.clone(), window, cx);
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("save-tun-name")
+                        .text_label(tr::save())
+                        .disabled(!stopped || !name_dirty)
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            if !app.allows(view.frame)
+                                || app.core.engine_status() != EngineStatus::Stopped
+                            {
+                                return;
+                            }
+                            let next = app.tun_name_input.text(cx);
+                            if next.trim().is_empty() || next.chars().any(char::is_control) {
+                                app.message(tr::tun_invalid_name());
+                                cx.notify();
+                                return;
+                            }
+                            app.change_config(
+                                tr::saved(),
+                                window,
+                                cx,
+                                move |cfg| cfg.tun_name = next.clone(),
+                                |_, _, _| {},
+                            );
+                        })),
+                ),
+        )
+        .child(
+            h_flex()
+                .when(app.compact, |row| row.flex_wrap())
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(140.))
+                        .flex_shrink_0()
+                        .text_size(tokens::BODY)
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(tr::tun_mtu_label()),
+                )
+                .child(div().flex_1().min_w(px(120.)).child(control::input(
+                    &app.tun_mtu_input.entity(),
+                    tr::tun_mtu_placeholder(),
+                )))
+                .when(mtu_dirty && stopped, |row| {
+                    row.child(
+                        Button::new("revert-tun-mtu")
+                            .ghost()
+                            .text_label(tr::discard())
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.tun_mtu_input.set_text(reset_mtu.clone(), window, cx);
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("save-tun-mtu")
+                        .text_label(tr::save())
+                        .disabled(!stopped || !mtu_dirty)
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            if !app.allows(view.frame)
+                                || app.core.engine_status() != EngineStatus::Stopped
+                            {
+                                return;
+                            }
+                            let ipv6 = app.core.config.read().tun_ipv6;
+                            let mtu = match parse_tun_mtu(&app.tun_mtu_input.text(cx), ipv6) {
+                                Ok(v) => v,
+                                Err(msg) => {
+                                    app.message(msg);
+                                    cx.notify();
+                                    return;
+                                }
+                            };
+                            app.change_config(
+                                tr::saved(),
+                                window,
+                                cx,
+                                move |cfg| cfg.tun_mtu = mtu,
+                                |_, _, _| {},
+                            );
+                        })),
+                ),
+        )
 }
 
 /// Whether a mode's switch is on, and whether the user can flip it.
@@ -592,5 +733,15 @@ mod tests {
             layer_switch(mixed, Real, view(mixed), mixed),
             LayerSwitch::Default
         );
+    }
+
+    #[test]
+    fn tun_mtu_validation_matches_core_bounds() {
+        assert_eq!(super::parse_tun_mtu("1500", false), Ok(1500));
+        assert_eq!(super::parse_tun_mtu("576", false), Ok(576));
+        assert!(super::parse_tun_mtu("575", false).is_err());
+        assert!(super::parse_tun_mtu("abc", false).is_err());
+        assert!(super::parse_tun_mtu("1279", true).is_err());
+        assert_eq!(super::parse_tun_mtu("1280", true), Ok(1280));
     }
 }

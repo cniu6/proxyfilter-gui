@@ -38,109 +38,57 @@
 
 ## 介面預覽
 
-### Windows 實機截圖（含即時範例流量）
+### Windows 核心介面
 
 <table>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/overview-dark.png" alt="流量總覽（深色）" /><br />
-      <sub><b>深色 · 流量總覽</b>（即時速率、雙線曲線、應用/節點累計與分流拓撲）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-light.png" alt="流量總覽（淺色）" /><br />
-      <sub><b>淺色 · 流量總覽</b>（自適應日間主題與側邊欄迷你流量圖）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/connections-dark.png" alt="連線記錄" /><br />
-      <sub><b>連線記錄</b>（緊湊表格：程序、目標、命中規則、去向與流量）</sub>
+      <sub><b>流量總覽</b>（即時速率、雙線曲線、應用/節點累計與分流拓撲）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/rules-dark.png" alt="分流規則" /><br />
-      <sub><b>分流規則</b>（整列拖曳排序、不可刪預設規則、命中計數）</sub>
+      <sub><b>分流規則</b>（整列拖曳排序、不可刪預設規則與命中計數）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/proxies-dark.png" alt="代理節點與代理組" /><br />
-      <sub><b>代理節點與代理組</b>（HTTP CONNECT / SOCKS5、自動選路、故障轉移、負載均衡）</sub>
+      <sub><b>代理節點與代理組</b>（HTTP CONNECT / SOCKS5、自動選路與流量統計）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/engines-dark.png" alt="代理分流引擎" /><br />
-      <sub><b>代理分流引擎</b>（<code>wintun.dll</code> / <code>WinDivert</code> 就緒檢測與接管層級）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/protection-dark.png" alt="進階防護" /><br />
-      <sub><b>進階防護</b>（連線/DNS 防環、代理核心自繞過、UDP/QUIC 策略）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/settings-dark.png" alt="設定" /><br />
-      <sub><b>設定</b>（三態主題漣漪切換、Mica 材質、多語言、純記憶體日誌）</sub>
+      <sub><b>代理分流引擎</b>（驅動就緒檢測、連接埠狀態與接管層級）</sub>
     </td>
   </tr>
 </table>
 
-### macOS 實窗截圖（PR #2 托盤與雙主題總覽）
-
-> 以下 5 張為 PR #2 在隔離目錄 + 迴環連接埠錄製的 macOS 實窗截圖；0.01 最新改動與系統擴充功能仍待 macOS 實機複驗。
+### macOS 與 Linux 實窗預覽
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS 流量總覽（深色）" /><br />
-      <sub><b>深色總覽</b>（原生紅黃綠按鈕、自適應標誌與底部迷你流量區）</sub>
-    </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 流量總覽（淺色）" /><br />
-      <sub><b>淺色總覽</b>（頂部對齊橫帶與亮色側欄）</sub>
+      <sub><b>macOS 淺色總覽</b>（原生紅黃綠按鈕與亮色側欄，PR #2 實窗）</sub>
     </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS 深色選單列圖示" /><br />
-      <sub><b>深色選單列圖示</b>（淺底自適應）</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS 淺色選單列圖示" /><br />
-      <sub><b>淺色選單列圖示</b>（深底自適應）</sub>
-    </td>
-    <td width="34%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盤選單" /><br />
-      <sub><b>托盤三項選單</b>（開啟 / 隱藏 / 結束）</sub>
-    </td>
-  </tr>
-</table>
-
-### Linux 桌面實窗截圖
-
-<table>
-  <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE 流量總覽" /><br />
-      <sub><b>KDE Plasma 總覽</b>（獨立桌面工作階段）</sub>
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盤選單" /><br />
+      <sub><b>macOS 托盤選單</b>（自適應選單列圖示 · 開啟 / 隱藏 / 結束）</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
-      <sub><b>Wayland · GNOME（Mutter 46.2，巢狀）</b>（自繪標題列與三鍵）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 合成器視窗" /><br />
-      <sub><b>X11 · Xfwm4（開啟合成器）</b>（用戶端邊框與陰影）</sub>
+      <sub><b>Linux Wayland · GNOME</b>（Mutter 46.2 巢狀實窗，自繪標題列）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盤" /><br />
-      <sub><b>KDE StatusNotifier 托盤</b>（圖示與選單）</sub>
+      <sub><b>Linux KDE 托盤</b>（StatusNotifier 圖示與選單）</sub>
     </td>
   </tr>
 </table>
+
+> 更多截圖見 [`docs/screenshots/`](docs/screenshots/)（淺色總覽、連線記錄、進階防護、設定）與 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 雙色圖示等）。macOS 最新 0.01 改動與系統擴充功能仍待實機複驗。
 
 更多 0.01 獨立 X11 畫面：[連接埠多選](docs/acceptance/linux-001-ports.png)、[窄視窗深色模式](docs/acceptance/linux-001-ports-compact.png)與[相依性檢查](docs/acceptance/linux-001-requirements.png)。兩個平台均可執行 `bash scripts/check-unix-desktop.sh` 驗證本機建置，不會打包。
 

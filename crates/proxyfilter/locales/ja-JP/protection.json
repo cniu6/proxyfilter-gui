@@ -59,5 +59,12 @@
   "dnscache_loop": "Windows Dnscache ループを防止",
   "dnscache_loop_detail": "svchost.exe からのポート 53 クエリを直接バイパスし、内蔵 DNS の無限ループを防ぎます。",
   "saved": "詳細設定を保存しました",
-  "updated": "保護ポリシーを更新しました"
+  "updated": "保護ポリシーを更新しました",
+  "bypass_lan_multicast": "LAN リンクローカル・マルチキャストをバイパス",
+  "bypass_lan_multicast_detail": "リンクローカル、ブロードキャスト、マルチキャスト宛てをプロキシ経由にせず直接通過させます。",
+  "exempt_procs_title": "追加の除外プロセス名",
+  "exempt_procs_detail": "カンマ区切りで指定。組み込みコアと併せて常に直接接続します（大文字小文字不問、.exe 省略可）。",
+  "exempt_procs_placeholder": "例: Clash, Xray.exe, sing-box",
+  "save": "保存",
+  "discard": "破棄"
 }

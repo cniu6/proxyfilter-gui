@@ -59,5 +59,12 @@
   "dnscache_loop": "Prevent Windows Dnscache DNS loops",
   "dnscache_loop_detail": "Bypass svchost.exe port-53 lookups directly so built-in proxy DNS cannot loop back.",
   "saved": "Advanced settings saved",
-  "updated": "Protection policy updated"
+  "updated": "Protection policy updated",
+  "bypass_lan_multicast": "Bypass LAN link-local and multicast",
+  "bypass_lan_multicast_detail": "Send link-local, broadcast, and multicast destinations directly instead of routing through a proxy.",
+  "exempt_procs_title": "Extra exempt process names",
+  "exempt_procs_detail": "Comma-separated process names always routed directly (case-insensitive, .exe optional) alongside built-in proxy cores.",
+  "exempt_procs_placeholder": "e.g. Clash, Xray.exe, sing-box",
+  "save": "Save",
+  "discard": "Discard"
 }

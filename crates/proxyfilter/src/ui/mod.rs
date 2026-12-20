@@ -214,6 +214,9 @@ pub struct ProxyFilterApp {
     tester: TestFlow,
     listener: Field,
     listener_failure: Option<Problem>,
+    tun_name_input: Field,
+    tun_mtu_input: Field,
+    exempt_procs_input: Field,
     confirm: Option<Confirm>,
     toasts: Vec<shell::ToastItem>,
     toast_seq: u64,
@@ -341,7 +344,15 @@ impl ProxyFilterApp {
         } else {
             None
         };
-        let addr = core.config.read().mixed_listen_addr.clone();
+        let (addr, init_tun_name, init_tun_mtu, init_exempt_procs) = {
+            let cfg = core.config.read();
+            (
+                cfg.mixed_listen_addr.clone(),
+                cfg.tun_name.clone(),
+                cfg.tun_mtu.to_string(),
+                cfg.dns_and_leak.exempt_process_names.join(", "),
+            )
+        };
         // Startup touches many one-off pages; settle, then release them.
         let first_trim = ui_prefs.trim_memory;
         if first_trim {
@@ -429,6 +440,24 @@ impl ProxyFilterApp {
             tester: TestFlow::new(window, cx),
             listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
+            tun_name_input: Field::new(
+                init_tun_name,
+                crate::i18n::engines::tun_name_placeholder,
+                window,
+                cx,
+            ),
+            tun_mtu_input: Field::new(
+                init_tun_mtu,
+                crate::i18n::engines::tun_mtu_placeholder,
+                window,
+                cx,
+            ),
+            exempt_procs_input: Field::new(
+                init_exempt_procs,
+                crate::i18n::protection::exempt_procs_placeholder,
+                window,
+                cx,
+            ),
             confirm: None,
             toasts: Vec::new(),
             toast_seq: 0,
@@ -668,6 +697,9 @@ impl ProxyFilterApp {
             modal.refresh_language(window, cx);
         }
         self.listener.refresh(window, cx);
+        self.tun_name_input.refresh(window, cx);
+        self.tun_mtu_input.refresh(window, cx);
+        self.exempt_procs_input.refresh(window, cx);
         self.ports.refresh(window, cx);
         self.wifi.refresh(window, cx);
         self.ip_info.refresh(window, cx);

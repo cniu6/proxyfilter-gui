@@ -59,5 +59,12 @@
   "dnscache_loop": "防止系統 DNS 用戶端迴路查詢",
   "dnscache_loop_detail": "自動直連放行 svchost.exe 存取 53 連接埠的查詢，避免與代理內建 DNS 形成死循環。",
   "saved": "已保存高級設定",
-  "updated": "已更新防護策略"
+  "updated": "已更新防護策略",
+  "bypass_lan_multicast": "繞過區域網路鏈路本地與群播流量",
+  "bypass_lan_multicast_detail": "將鏈路本地、廣播與群播位址直接放行，不經由代理轉送。",
+  "exempt_procs_title": "額外豁免的代理處理程序名稱",
+  "exempt_procs_detail": "逗號分隔，與內建常見代理核心一同始終直連放行（忽略大小寫，可不帶 .exe）。",
+  "exempt_procs_placeholder": "例如 Clash, Xray.exe, sing-box",
+  "save": "儲存",
+  "discard": "放棄"
 }

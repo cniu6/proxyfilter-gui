@@ -38,23 +38,13 @@
 
 ## スクリーンショット
 
-### Windows（実機・サンプルトラフィック表示）
+### Windows コア画面
 
 <table>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/overview-dark.png" alt="概要（ダーク）" /><br />
-      <sub><b>ダーク · 概要</b>（リアルタイム速度、2 本線グラフ、アプリ/ノード累計、振り分けトポロジー）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-light.png" alt="概要（ライト）" /><br />
-      <sub><b>ライト · 概要</b>（昼間テーマ対応とサイドバーのミニグラフ）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/connections-dark.png" alt="接続ログ" /><br />
-      <sub><b>接続ログ</b>（コンパクトな表: プロセス・宛先・一致ルール・経路・転送量）</sub>
+      <sub><b>概要</b>（リアルタイム速度、2 本線グラフ、アプリ/ノード累計、トポロジー）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/rules-dark.png" alt="振り分けルール" /><br />
@@ -64,83 +54,41 @@
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/proxies-dark.png" alt="プロキシとグループ" /><br />
-      <sub><b>プロキシ / グループ</b>（HTTP CONNECT・SOCKS5、自動選択、フェイルオーバー、負荷分散）</sub>
+      <sub><b>プロキシ / グループ</b>（HTTP CONNECT・SOCKS5、自動選択、転送量統計）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/engines-dark.png" alt="エンジン" /><br />
-      <sub><b>エンジン</b>（<code>wintun.dll</code> / <code>WinDivert</code> の準備状況とキャプチャ層）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/protection-dark.png" alt="高度な保護" /><br />
-      <sub><b>高度な保護</b>（接続/DNS ループ防止、プロキシコア自動除外、UDP/QUIC ポリシー）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/settings-dark.png" alt="設定" /><br />
-      <sub><b>設定</b>（3 状態テーマと波紋切替、Mica、多言語、メモリ内ログ）</sub>
+      <sub><b>エンジン</b>（ドライバー準備状況、ポート状態、キャプチャ層）</sub>
     </td>
   </tr>
 </table>
 
-### macOS 実ウィンドウ スクリーンショット（PR #2 トレイ・両テーマ概要）
-
-> 以下の 5 枚は PR #2 で隔離ディレクトリ + ループバックポートにて撮影した macOS 実画面です。0.01 の最新変更およびシステム拡張の実機検証は未実施です。
+### macOS・Linux プレビュー
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-dark.png" alt="macOS 概要（ダーク）" /><br />
-      <sub><b>ダーク概要</b>（信号ボタン・適応ロゴ・サイドバー下部のミニグラフ）</sub>
-    </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 概要（ライト）" /><br />
-      <sub><b>ライト概要</b>（ベースライン揃いのタイトル帯とライトサイドバー）</sub>
+      <sub><b>macOS ライト概要</b>（信号ボタン・ライトサイドバー、PR #2）</sub>
     </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-dark-menubar.png" alt="macOS ダーク メニューバー アイコン" /><br />
-      <sub><b>ダーク メニューバー</b>（明色タイル適応）</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/acceptance/macos-tray/icon-light-menubar.png" alt="macOS ライト メニューバー アイコン" /><br />
-      <sub><b>ライト メニューバー</b>（暗色タイル適応）</sub>
-    </td>
-    <td width="34%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS トレイメニュー" /><br />
-      <sub><b>トレイメニュー</b>（開く / 非表示 / 終了）</sub>
-    </td>
-  </tr>
-</table>
-
-### Linux デスクトップ スクリーンショット
-
-<table>
-  <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-overview.png" alt="Linux KDE 概要" /><br />
-      <sub><b>KDE Plasma 概要</b>（隔離デスクトップセッション）</sub>
+      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS トレイメニュー" /><br />
+      <sub><b>macOS トレイメニュー</b>（適応アイコン・開く / 非表示 / 終了）</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
-      <sub><b>Wayland · GNOME（Mutter 46.2、ネスト）</b>（自前タイトルバーと 3 ボタン）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-x11-xfwm4-compositor.png" alt="Linux X11 Xfwm4 コンポジタ" /><br />
-      <sub><b>X11 · Xfwm4（コンポジタ有効）</b>（クライアント枠と影）</sub>
+      <sub><b>Linux Wayland · GNOME</b>（ネスト Mutter 46.2・自前タイトルバー）</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier トレイ" /><br />
-      <sub><b>KDE StatusNotifier トレイ</b>（アイコンとメニュー）</sub>
+      <sub><b>Linux KDE トレイ</b>（StatusNotifier アイコンとメニュー）</sub>
     </td>
   </tr>
 </table>
+
+> その他の画面は [`docs/screenshots/`](docs/screenshots/)（ライト概要、接続ログ、高度な保護、設定）および [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 両色アイコン等）を参照してください。0.01 の macOS 最新変更・システム拡張の実機検証は未実施です。
 
 その他の 0.01 隔離 X11 画面: [ポート選択](docs/acceptance/linux-001-ports.png)、[小さなウィンドウのダーク表示](docs/acceptance/linux-001-ports-compact.png)、[依存関係チェック](docs/acceptance/linux-001-requirements.png)。両 OS で `bash scripts/check-unix-desktop.sh` を実行すると、パッケージを作成せずに検証できます。
 

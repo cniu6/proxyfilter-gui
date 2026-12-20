@@ -60,6 +60,13 @@ crate::i18n::catalog! {
     auto_exempt_detail;
     dnscache_loop;
     dnscache_loop_detail;
+    bypass_lan_multicast;
+    bypass_lan_multicast_detail;
+    exempt_procs_title;
+    exempt_procs_detail;
+    exempt_procs_placeholder;
+    save;
+    discard;
     saved;
     updated;
 }
