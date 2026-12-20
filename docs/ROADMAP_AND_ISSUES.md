@@ -42,7 +42,7 @@
 ## P2 · 未实现，先评审再立项
 
 - [ ] **凭据与 TLS（R3、R7，配置与引擎）**。先选定安全凭据存储及撤销方式，再分别验证代理认证和客户端到代理的 TLS。错误凭据、证书无效及存储不可用时拒绝连接，不降级为明文或直连。日志、备份和剪贴板不得含口令。
-- [ ] **配置文件加密（R7，配置）**。当前仅有预留字段，尚未实现文件加解密，启用加密的配置会被拒绝。独立设计口令保护与旧版迁移流程。验证正确口令可恢复原配置，错误口令或迁移失败时不覆盖原件和有效备份，不写出明文副本。
+- [x] **配置文件加密（R7，配置）**。已实现基于版本化信封（魔法头 `PFENC\0` + 文件头内 Argon2id 参数 + HKDF-SHA256 每文件随机盐子密钥 + XChaCha20-Poly1305 192 位随机 nonce 与整头 AAD）的静态加密存储，覆盖 `config.toml`、`config.toml.bak` 与 `profiles/*.toml(.bak)`，派生会话密钥仅存内存并 `zeroize`。支持桌面启动解锁门、设置页启用/更改口令/停用（含原子暂存、写前解密自检与失败回滚）、导出/复制明文前二次确认，以及无头/服务模式 `PROXYFILTER_PASSPHRASE_FILE`（与 `--headless` 交互 TTY 提示、`--service` 强制文件与 `PF1040`–`PF1048` 错误码）。仍未覆盖：真机桌面解锁窗口视觉截图复核与管理员 SCM 下配合口令文件启动。
 - [x] **托盘与恢复（R1、R8，桌面与运行时）**。已在 [托盘模块](../crates/proxyfilter/src/tray/mod.rs)、[lifecycle.rs](../crates/proxyfilter/src/ui/lifecycle.rs) 与 [main.rs](../crates/proxyfilter/src/main.rs) 落地关闭最小化托盘、内存裁剪、DPI 自适应多状态托盘图标、`TaskbarCreated` 壳重启自动恢复、同数据目录二次启动唤醒已有窗口及退出释放端口。最新同进程 Release 实测（随机端口持续 HTTP CONNECT 回显）：关窗前 WS `71.48 MB` → 托盘隐藏 WS `3.36 MB`（转发持续）→ 同目录唤醒恢复 WS `26.09 MB`（转发持续）→ 托盘退出返回 0 并立即释放监听端口。仍缺真实 `explorer.exe` 进程重启的手动桌面操作记录。
 - [ ] **系统集成（R1、R11，平台）**。登录自启、服务及系统代理写入分别审批。依赖明确授权和变更前状态记录。验收取消、权限拒绝、异常终止、卸载及还原，不覆盖用户后续修改。保存偏好和手动 PAC 均不算系统接管。
 - [ ] **TUN 与 DNS（R3、R4，网络后端）**。TUN 数据面（Linux 策略路由 + `SO_MARK`、macOS `IP_BOUND_IF`、Windows `OutboundGuard::WindowsUnicastIf` + TCP/UDP 进程归属 + SOCKS5 `UDP ASSOCIATE` fail-closed + TCP 背压）已在代码与模拟/回环单测落地，macOS 26.2 实机已验证直连与逐应用归属，Linux 在隔离网络命名空间实测了五种模式的真实出口（见[Linux 数据面实测](TESTING.md#linux-数据面实测)）；仍缺 Windows 管理员 `wintun.dll` 实机抓包、TUN IPv6 数据面实测（Linux 测试内核未开 IPv6）、休眠恢复、异常退出路由还原及 FakeIP/内置 DNS 应答（现有地址池不提供 DNS 应答）。

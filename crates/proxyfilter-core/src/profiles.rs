@@ -10,6 +10,7 @@ mod library;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use library::library_access_lock;
 pub use library::ProfileLibrary;
 
 use crate::chain::ProxyChain;

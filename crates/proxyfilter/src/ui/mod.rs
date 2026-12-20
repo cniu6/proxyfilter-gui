@@ -24,6 +24,7 @@ pub(crate) mod startup_error;
 mod theme_tokens;
 mod tokens;
 mod typography;
+pub(crate) mod unlock;
 mod updates;
 mod views;
 mod welcome;
@@ -120,6 +121,8 @@ enum Confirm {
     DiscardChain,
     DiscardProfile(Option<views::profiles::modal::ModalTarget>),
     ClearLogs,
+    ExportPlaintextFile,
+    CopyPlaintextToml,
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
 }
@@ -218,6 +221,7 @@ pub struct ProxyFilterApp {
     tun_mtu_input: Field,
     exempt_procs_input: Field,
     confirm: Option<Confirm>,
+    encryption_modal: Option<views::settings::EncryptionModal>,
     toasts: Vec<shell::ToastItem>,
     toast_seq: u64,
     toast_clock_running: bool,
@@ -462,6 +466,7 @@ impl ProxyFilterApp {
                 cx,
             ),
             confirm: None,
+            encryption_modal: None,
             toasts: Vec::new(),
             toast_seq: 0,
             toast_clock_running: false,
@@ -643,6 +648,7 @@ impl ProxyFilterApp {
             self.interfaces_pending = false;
             self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
             self.confirm = None;
+            self.encryption_modal = None;
             if next == NavTab::Settings {
                 self.autostart = crate::system::autostart_enabled();
                 self.refresh_service_state();

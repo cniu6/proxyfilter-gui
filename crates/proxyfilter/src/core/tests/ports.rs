@@ -31,6 +31,7 @@ fn isolated(ports: Vec<ProxyPort>) -> (TempDir, Arc<UnifiedCore>) {
             process: false,
             respect_auto_start: true,
         },
+        None,
     )
     .unwrap();
     assert_eq!(core.engine_status(), EngineStatus::Stopped);
@@ -257,6 +258,7 @@ fn headless_health_tracks_want_running_and_independent_ports() {
             process: false,
             respect_auto_start: true,
         },
+        None,
     )
     .unwrap();
     // Main listener intentionally off (even in MixedInbound) with a live port stays healthy.

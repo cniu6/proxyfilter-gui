@@ -12,8 +12,9 @@ pub mod telemetry;
 
 pub use chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 pub use config::{
-    AppConfig, Language, PersistenceStore, Preferences, ProxyPort, CURRENT_SCHEMA_VERSION,
-    DEFAULT_ENGINE, MAX_PROXY_PORTS,
+    is_encrypted_bytes, AppConfig, Argon2Params, CryptoError, DocKind, Language, PersistenceStore,
+    Preferences, ProxyPort, SessionKey, SessionKeyHandle, CURRENT_SCHEMA_VERSION, DEFAULT_ENGINE,
+    ENVELOPE_MAGIC, MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES, MAX_PROXY_PORTS,
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, same_program, AutoBypassReason, DnsAndLeakConfig,

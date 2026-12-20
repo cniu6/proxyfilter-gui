@@ -116,6 +116,7 @@ impl UnifiedCore {
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();
+        state.persistence.session_key().clear();
         self.sampler.abort();
         self.journal().close();
         session.take();

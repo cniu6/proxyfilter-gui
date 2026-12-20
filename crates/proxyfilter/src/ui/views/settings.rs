@@ -2,11 +2,13 @@
 //! appearance/backdrop, startup & tray memory, Windows SCM background service,
 //! diagnostics/panic logs, and app metadata.
 mod about;
+mod encryption;
 mod logs;
 #[cfg(windows)]
 mod service;
 
 pub(in crate::ui) use about::AboutNotice;
+pub(in crate::ui) use encryption::{render_modal as render_encryption_modal, EncryptionModal};
 #[cfg(windows)]
 pub(crate) use service::ServiceOp;
 
@@ -369,6 +371,11 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     ));
     page.child(group(
+        crate::i18n::encryption::section_title(),
+        vec![encryption::row(app, cx)],
+        cx,
+    ))
+    .child(group(
         tr::diagnostics(),
         vec![diagnostics_row, retention_row],
         cx,

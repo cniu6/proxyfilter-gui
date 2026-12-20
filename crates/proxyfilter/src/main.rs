@@ -73,7 +73,15 @@ fn run() -> Result<()> {
     let mut options = options;
     options.settle_data_dir();
     if options.service {
-        return crate::service::run_dispatcher(options.data_dir);
+        let passphrase = if proxyfilter_core::PersistenceStore::new(&options.data_dir)
+            .is_encrypted()
+            .unwrap_or(false)
+        {
+            Some(crate::core::passphrase::resolve_cli_passphrase(true)?)
+        } else {
+            None
+        };
+        return crate::service::run_dispatcher(options.data_dir, passphrase);
     }
     if let Some(nonce) = options.elevated_verify.as_deref() {
         let is_admin = proxyfilter_engine::probe_host(Some(&options.data_dir)).is_elevated;
@@ -144,17 +152,63 @@ fn run() -> Result<()> {
     if !options.headless {
         crate::system::prepare_x11_scale_factor();
     }
-    let boot = if options.headless {
-        UnifiedCore::boot_process(options.data_dir)
-    } else {
-        UnifiedCore::boot_desktop(options.data_dir)
-    };
     if options.headless {
+        let passphrase = if proxyfilter_core::PersistenceStore::new(&options.data_dir)
+            .is_encrypted()
+            .unwrap_or(false)
+        {
+            Some(crate::core::passphrase::resolve_cli_passphrase(false)?)
+        } else {
+            None
+        };
+        let boot = UnifiedCore::boot_process_with_passphrase(
+            options.data_dir,
+            passphrase.as_deref().map(String::as_str),
+        );
+        drop(passphrase);
         let core = boot?;
         let result = core.wait_for_exit(options.run_for);
         core.shutdown()?;
         return result;
     }
+    #[cfg(feature = "desktop")]
+    if proxyfilter_core::PersistenceStore::new(&options.data_dir)
+        .is_encrypted()
+        .unwrap_or(false)
+        && crate::core::passphrase::env_passphrase_file().is_none()
+    {
+        return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
+    }
+    #[cfg(feature = "desktop")]
+    let desktop_passphrase = if proxyfilter_core::PersistenceStore::new(&options.data_dir)
+        .is_encrypted()
+        .unwrap_or(false)
+    {
+        match crate::core::passphrase::resolve_cli_passphrase(false) {
+            Ok(pw) => Some(pw),
+            Err(error) => {
+                desktop(
+                    Err(ui::startup_error::StartupFailure {
+                        problem: Problem::from_error(&error),
+                        detail: None,
+                        data_dir: boot_data_dir,
+                    }),
+                    false,
+                    None,
+                )?;
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(feature = "desktop")]
+    let boot = UnifiedCore::boot_desktop_with_passphrase(
+        options.data_dir,
+        desktop_passphrase.as_deref().map(String::as_str),
+    );
+    #[cfg(feature = "desktop")]
+    drop(desktop_passphrase);
     #[cfg(feature = "desktop")]
     match boot {
         Ok(core) => {
@@ -320,6 +374,161 @@ fn startup_error_window_bounds(cx: &gpui_kit::App) -> gpui_kit::Bounds<gpui_kit:
 }
 
 #[cfg(feature = "desktop")]
+fn unlock_window_bounds(cx: &gpui_kit::App) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    use gpui_kit::{px, size, Bounds};
+    let primary = cx
+        .primary_display()
+        .or_else(|| cx.displays().first().cloned());
+    let (sw, sh) = primary
+        .as_ref()
+        .map(|d| {
+            let b = d.bounds();
+            (f32::from(b.size.width), f32::from(b.size.height))
+        })
+        .unwrap_or((1920., 1080.));
+    let w = 600.0_f32.min((sw - 48.).max(360.));
+    let h = 440.0_f32.min((sh - 64.).max(300.));
+    Bounds::centered(None, size(px(w), px(h)), cx)
+}
+
+#[cfg(feature = "desktop")]
+fn open_main_window(
+    core: std::sync::Arc<UnifiedCore>,
+    prefs: ui::prefs::UiPrefs,
+    minimized: bool,
+    auto_activate: Option<crate::elevation::ElevationTarget>,
+    cx: &mut gpui_kit::App,
+) -> gpui_kit::Result<()> {
+    use gpui_kit::*;
+    use ui::ProxyFilterApp;
+    let on_quit = std::sync::Arc::clone(&core);
+    cx.on_app_quit(move |_| {
+        let _ = on_quit.shutdown();
+        std::future::ready(())
+    })
+    .detach();
+    let options = main_window_options(&prefs, cx);
+    let title = "ProxyFilterGUI";
+    let opened_window = gpui_kit::open_window(options, cx, move |window, cx| {
+        let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+        ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
+        ui::appearance::frame(window, dark);
+        ui::appearance::apply_window_icon(window);
+        ui::appearance::always_on_top(window, prefs.always_on_top);
+        ui::appearance::apply_scale(prefs.ui_scale, window, cx);
+        window.set_window_title(title);
+        #[cfg(target_os = "linux")]
+        ui::claim_x11_frame(window, prefs.system_frame);
+        if minimized {
+            window.minimize_window();
+        } else {
+            #[cfg(all(feature = "desktop", target_os = "macos"))]
+            crate::system::activate_app();
+        }
+        cx.new(|cx| ProxyFilterApp::new(core, auto_activate, window, cx))
+    });
+    if let Ok((_, entity)) = &opened_window {
+        cx.default_global::<ui::MainWindowState>().entity = Some(entity.clone());
+    }
+    opened_window.map(|_| ())
+}
+
+#[cfg(feature = "desktop")]
+fn desktop_unlock(
+    data_dir: std::path::PathBuf,
+    minimized: bool,
+    auto_activate: Option<crate::elevation::ElevationTarget>,
+) -> Result<()> {
+    use gpui_kit::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let launch_error = Rc::new(RefCell::new(None));
+    let failure = Rc::clone(&launch_error);
+    let unlocked_core: Rc<RefCell<Option<std::sync::Arc<UnifiedCore>>>> =
+        Rc::new(RefCell::new(None));
+    let unlocked_slot = Rc::clone(&unlocked_core);
+    let application = gpui_kit::application()
+        .with_assets(ui::assets::ProductAssets)
+        .with_quit_mode(gpui_kit::QuitMode::Explicit);
+    application.on_reopen(|_| crate::tray::request_show());
+    application.run(move |cx| {
+        gpui_kit::init(cx);
+        ui::appearance::install_surface(cx);
+        if let Ok((lang_prefs, _)) =
+            proxyfilter_core::PersistenceStore::new(&data_dir).load_preferences_with_warning()
+        {
+            i18n::activate(lang_prefs.language);
+        }
+        gpui_kit::component::set_locale(crate::i18n::current().tag());
+        let prefs = ui::prefs::UiPrefs::load(&data_dir);
+        ui::appearance::apply(prefs.theme, None, cx);
+        cx.on_window_closed(|cx, _| {
+            let hidden_in_tray = cx
+                .try_global::<ui::MainWindowState>()
+                .is_some_and(|state| state.hidden_window);
+            if cx.windows().is_empty() && !hidden_in_tray {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        let title = "ProxyFilterGUI";
+        let mut options = main_window_options(&prefs, cx);
+        options.window_bounds = Some(WindowBounds::Windowed(unlock_window_bounds(cx)));
+        options.window_min_size = Some(size(px(460.), px(360.)));
+        let view_prefs = prefs.clone();
+        let view_dir = data_dir.clone();
+        let slot = Rc::clone(&unlocked_slot);
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let dark = ui::appearance::apply(view_prefs.theme, Some(window), cx);
+            ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
+            ui::appearance::frame(window, dark);
+            ui::appearance::apply_window_icon(window);
+            window.set_window_title(title);
+            #[cfg(target_os = "linux")]
+            ui::claim_x11_frame(window, view_prefs.system_frame);
+            let main_prefs = view_prefs.clone();
+            cx.new(|cx| {
+                ui::unlock::UnlockView::new(
+                    view_dir,
+                    view_prefs,
+                    window,
+                    cx,
+                    move |core, win, cx| {
+                        *slot.borrow_mut() = Some(std::sync::Arc::clone(&core));
+                        let opened_main = open_main_window(
+                            core,
+                            main_prefs.clone(),
+                            minimized,
+                            auto_activate,
+                            cx,
+                        );
+                        if opened_main.is_ok() {
+                            win.remove_window();
+                        }
+                    },
+                )
+            })
+        });
+        if opened.is_err() {
+            *failure.borrow_mut() = Some(anyhow::Error::new(Problem::new(
+                crate::i18n::cli::window_error,
+                "PF1107",
+            )));
+            cx.quit();
+        }
+    });
+    if let Some(core) = unlocked_core.take() {
+        core.shutdown()?;
+    }
+    if let Some(error) = launch_error.take() {
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "desktop")]
 fn desktop(
     boot: Result<std::sync::Arc<UnifiedCore>, ui::startup_error::StartupFailure>,
     minimized: bool,
@@ -328,7 +537,6 @@ fn desktop(
     use gpui_kit::*;
     use std::cell::RefCell;
     use std::rc::Rc;
-    use ui::ProxyFilterApp;
 
     let launch_error = Rc::new(RefCell::new(None));
     let failure = Rc::clone(&launch_error);
@@ -384,40 +592,7 @@ fn desktop(
         }
         let owner = boot.as_ref().ok().cloned();
         let opened = match boot {
-            Ok(core) => {
-                let on_quit = std::sync::Arc::clone(&core);
-                cx.on_app_quit(move |_| {
-                    // Shutdown records failures under the directory lock. The owner
-                    // retries after the event loop and reports a safe diagnostic.
-                    let _ = on_quit.shutdown();
-                    std::future::ready(())
-                })
-                .detach();
-                let opened_window = gpui_kit::open_window(options, cx, move |window, cx| {
-                    let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
-                    ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
-                    ui::appearance::frame(window, dark);
-                    ui::appearance::apply_window_icon(window);
-                    ui::appearance::always_on_top(window, prefs.always_on_top);
-                    ui::appearance::apply_scale(prefs.ui_scale, window, cx);
-                    window.set_window_title(title);
-                    #[cfg(target_os = "linux")]
-                    ui::claim_x11_frame(window, prefs.system_frame);
-                    if minimized {
-                        window.minimize_window();
-                    } else {
-                        // Foreground the freshly opened window; `--minimized`
-                        // stays in the background on purpose.
-                        #[cfg(all(feature = "desktop", target_os = "macos"))]
-                        crate::system::activate_app();
-                    }
-                    cx.new(|cx| ProxyFilterApp::new(core, auto_activate, window, cx))
-                });
-                if let Ok((_, entity)) = &opened_window {
-                    cx.default_global::<ui::MainWindowState>().entity = Some(entity.clone());
-                }
-                opened_window.map(|_| ())
-            }
+            Ok(core) => open_main_window(core, prefs, minimized, auto_activate, cx),
             Err(failure) => gpui_kit::open_window(options, cx, move |window, cx| {
                 let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                 ui::appearance::apply_backdrop(window, prefs.backdrop, cx);

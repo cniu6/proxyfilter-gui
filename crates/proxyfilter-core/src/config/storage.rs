@@ -1,6 +1,10 @@
 mod preferences;
 pub use preferences::{Language, Preferences};
 
+use super::crypto::{
+    decrypt_bytes, encrypt_bytes, is_encrypted_bytes, CryptoError, DocKind, SessionKey,
+    SessionKeyHandle, MAX_ENCRYPTED_BYTES,
+};
 use super::native::{decode_toml, Corrupt};
 use super::AppConfig;
 use anyhow::{anyhow, ensure, Context, Result};
@@ -9,18 +13,20 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
+use zeroize::Zeroizing;
 
 pub const MAX_PROFILE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Serialize read/rotate/replace across handles in this single-process application.
-static ACCESS: Mutex<()> = Mutex::new(());
+pub(super) static ACCESS: Mutex<()> = Mutex::new(());
 
 /// Low-frequency profile persistence under one application data directory.
 pub struct PersistenceStore {
-    config_path: PathBuf,
+    pub(super) config_path: PathBuf,
+    pub(super) session_key: SessionKeyHandle,
 }
 
-fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
+pub(super) fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
     match path.symlink_metadata() {
         Ok(meta) => ensure!(meta.is_file(), "数据路径不是普通文件"),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -50,7 +56,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn backup_path(path: &Path) -> PathBuf {
+pub(super) fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".bak");
     PathBuf::from(name)
@@ -67,19 +73,59 @@ impl<T: Default> Document<T> {
         (self.decode)(std::str::from_utf8(raw).map_err(|_| Corrupt("UTF-8"))?)
     }
 
-    fn load(&self) -> Result<(T, Option<String>)> {
-        let main = read(&self.path, self.limit)?;
+    fn parse_with_key(&self, raw: &[u8], key: Option<&SessionKey>) -> Result<T> {
+        if is_encrypted_bytes(raw) {
+            let key = key.ok_or(CryptoError::Locked)?;
+            let plain = decrypt_bytes(raw, DocKind::Config, key)?;
+            self.parse(&plain)
+        } else {
+            ensure!(raw.len() <= self.limit, "文件过大，拒绝读写");
+            self.parse(raw)
+        }
+    }
+
+    fn load(&self, key: Option<&SessionKey>) -> Result<(T, Option<String>)> {
+        let backup = backup_path(&self.path);
+        let main = read(&self.path, MAX_ENCRYPTED_BYTES)?;
+        let main_encrypted = main.as_deref().is_some_and(is_encrypted_bytes);
         let problem = match main {
-            Some(ref bytes) => match self.parse(bytes) {
+            Some(ref bytes) => match self.parse_with_key(bytes, key) {
                 Ok(value) => return Ok((value, None)),
                 Err(err) if err.is::<Corrupt>() => Some(err),
+                Err(err) if main_encrypted => {
+                    // Never fall back from an encrypted primary to a missing key or
+                    // a plaintext backup; only recover from a valid encrypted backup
+                    // that decrypts under the exact same session key.
+                    if let Some(crypto_err) = err.downcast_ref::<CryptoError>().copied() {
+                        if crypto_err == CryptoError::Locked {
+                            return Err(err);
+                        }
+                        if let Some(bak_bytes) = read(&backup, MAX_ENCRYPTED_BYTES)? {
+                            if is_encrypted_bytes(&bak_bytes) {
+                                if let Ok(value) = self.parse_with_key(&bak_bytes, key) {
+                                    return Ok((
+                                        value,
+                                        Some(format!(
+                                            "{} 缺失或损坏，已读取上一次有效备份，原文件未改动",
+                                            self.path
+                                                .file_name()
+                                                .unwrap_or_default()
+                                                .to_string_lossy()
+                                        )),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    return Err(err);
+                }
                 Err(err) => return Err(err),
             },
             None => None,
         };
-        if let Some(bytes) = read(&backup_path(&self.path), self.limit)? {
+        if let Some(bytes) = read(&backup, MAX_ENCRYPTED_BYTES)? {
             return Ok((
-                self.parse(&bytes).context("备份不可用")?,
+                self.parse_with_key(&bytes, key).context("备份不可用")?,
                 Some(format!(
                     "{} 缺失或损坏，已读取上一次有效备份，原文件未改动",
                     self.path.file_name().unwrap_or_default().to_string_lossy()
@@ -92,17 +138,20 @@ impl<T: Default> Document<T> {
         }
     }
 
-    fn replace(&self, text: &str, rotate: bool) -> Result<()> {
+    fn replace(&self, text: &str, rotate: bool, key: Option<&SessionKey>) -> Result<()> {
         ensure!(text.len() <= self.limit, "保存内容过大");
         // Re-read before every write. Do not overwrite an unsupported future file,
-        // or replace a good backup with a primary that failed to parse.
+        // an encrypted file while locked, or replace a good backup with a corrupt primary.
         let backup = backup_path(&self.path);
-        if let Some(bytes) = read(&self.path, self.limit)? {
-            match self.parse(&bytes) {
+        if let Some(bytes) = read(&self.path, MAX_ENCRYPTED_BYTES)? {
+            if is_encrypted_bytes(&bytes) && key.is_none() {
+                return Err(CryptoError::Locked.into());
+            }
+            match self.parse_with_key(&bytes, key) {
                 Ok(_) if rotate => {
-                    if let Some(old) = read(&backup, self.limit)? {
-                        if let Err(err) = self.parse(&old) {
-                            if !err.is::<Corrupt>() {
+                    if let Some(old) = read(&backup, MAX_ENCRYPTED_BYTES)? {
+                        if let Err(err) = self.parse_with_key(&old, key) {
+                            if !err.is::<Corrupt>() && !err.is::<CryptoError>() {
                                 return Err(err);
                             }
                         }
@@ -110,17 +159,32 @@ impl<T: Default> Document<T> {
                     atomic_write(&backup, &bytes).context("保存备份失败")?;
                 }
                 Ok(_) => (),
-                Err(err) if err.is::<Corrupt>() => {
-                    let previous = read(&backup, self.limit)?.ok_or(err)?;
-                    self.parse(&previous)
+                Err(err) if err.is::<Corrupt>() || err.is::<CryptoError>() => {
+                    if err.downcast_ref::<CryptoError>() == Some(&CryptoError::Locked) {
+                        return Err(err);
+                    }
+                    let previous = read(&backup, MAX_ENCRYPTED_BYTES)?.ok_or(err)?;
+                    if is_encrypted_bytes(&bytes) && !is_encrypted_bytes(&previous) {
+                        return Err(CryptoError::AuthFailed.into());
+                    }
+                    self.parse_with_key(&previous, key)
                         .context("没有可用备份，已保留原文件")?;
                 }
                 Err(err) => return Err(err),
             }
-        } else if let Some(bytes) = read(&backup, self.limit)? {
-            self.parse(&bytes).context("备份不可用，已保留原文件")?;
+        } else if let Some(bytes) = read(&backup, MAX_ENCRYPTED_BYTES)? {
+            if is_encrypted_bytes(&bytes) && key.is_none() {
+                return Err(CryptoError::Locked.into());
+            }
+            self.parse_with_key(&bytes, key)
+                .context("备份不可用，已保留原文件")?;
         }
-        atomic_write(&self.path, text.as_bytes())
+        let payload = if let Some(key) = key {
+            Zeroizing::new(encrypt_bytes(text.as_bytes(), DocKind::Config, key)?)
+        } else {
+            Zeroizing::new(text.as_bytes().to_vec())
+        };
+        atomic_write(&self.path, &payload)
     }
 }
 
@@ -129,7 +193,14 @@ impl PersistenceStore {
     pub fn new(base_dir: impl AsRef<Path>) -> Self {
         Self {
             config_path: base_dir.as_ref().join("config.toml"),
+            session_key: SessionKeyHandle::new(),
         }
+    }
+
+    /// Return the shared in-memory session key handle so `ProfileLibrary`
+    /// stays synchronized across unlock, enable, disable, and key rotation.
+    pub fn session_key(&self) -> SessionKeyHandle {
+        self.session_key.clone()
     }
 
     fn config(&self) -> Document<AppConfig> {
@@ -143,7 +214,7 @@ impl PersistenceStore {
     /// Read validated settings, preserving the original bytes until a validated edit is saved.
     pub fn load_config_with_warning(&self) -> Result<(AppConfig, Option<String>)> {
         let _guard = ACCESS.lock();
-        let (mut cfg, warning) = self.config().load()?;
+        let (mut cfg, warning) = self.session_key.with_key(|key| self.config().load(key))?;
         if warning.is_some() {
             cfg.suspend_network_additions();
         }
@@ -157,9 +228,12 @@ impl PersistenceStore {
 
     fn write_config(&self, cfg: &AppConfig, rotate: bool) -> Result<()> {
         cfg.validate()?;
-        let text = toml::to_string_pretty(cfg).map_err(|_| anyhow!("配置无法保存为 TOML"))?;
+        let text = Zeroizing::new(
+            toml::to_string_pretty(cfg).map_err(|_| anyhow!("配置无法保存为 TOML"))?,
+        );
         let _guard = ACCESS.lock();
-        self.config().replace(&text, rotate)
+        self.session_key
+            .with_key(|key| self.config().replace(&text, rotate, key))
     }
 
     /// Save only valid, current profiles and retain the last readable profile.

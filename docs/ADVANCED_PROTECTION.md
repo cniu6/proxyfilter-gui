@@ -55,4 +55,4 @@ UDP 策略同样适用于默认动作。先按规则确定出口，再与下表�
 
 - `handle_direct_connections` 控制直连记录和应用归因。关闭后仍计入匿名总量。既有记录不会因此消失。
 - [平台接口](../crates/proxyfilter-engine/src/platform.rs)在 Windows 上可只读查询进程提升状态和当前用户 Run 中指向本程序的同名注册值。托盘常驻（`tray.rs`）、当前用户开机自启（`--minimized`）与 Windows 后台服务（`service.rs` `--service`）已实现并严格遵守系统权限边界；系统代理自动写入及其他用户会话接管仍未实现。
-- 加密配置与 HTTP 高级兼容选项为预留字段，当前版本拒绝启用配置加密或携带节点凭据的配置；FakeIP 虚拟池尚未启用。
+- HTTP 高级兼容选项与节点凭据仍为预留/拒绝项；FakeIP 虚拟池尚未启用。`config.toml` 及 `profiles/*.toml`（含 `.bak` 备份）现已支持基于 Argon2id + XChaCha20-Poly1305 的静态加密存储（详见[设置 → 静态加密](../crates/proxyfilter-core/src/config/crypto.rs) 与 [agent-readme](../agent-readme.md#静态加密与-proxyfilter_passphrase_file)）；`preferences.toml` 与 `ui_prefs.toml` 保持明文以供解锁前显示语言和主题。

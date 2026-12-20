@@ -7,6 +7,7 @@ use std::io;
 #[cfg(windows)]
 use std::path::Path;
 use std::path::PathBuf;
+use zeroize::Zeroizing;
 
 #[cfg(windows)]
 pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
@@ -99,6 +100,7 @@ mod imp {
         SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOP,
         SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
     };
+    use zeroize::Zeroizing;
 
     use crate::wide;
 
@@ -314,6 +316,7 @@ mod imp {
 
     struct DispatchContext {
         data_dir: PathBuf,
+        passphrase: Mutex<Option<Zeroizing<String>>>,
         stop_flag: AtomicBool,
         pair: (Mutex<bool>, Condvar),
     }
@@ -375,7 +378,13 @@ mod imp {
             return;
         };
 
-        let Ok(core) = UnifiedCore::boot_process(ctx.data_dir.clone()) else {
+        let passphrase = ctx.passphrase.lock().unwrap().take();
+        let boot = UnifiedCore::boot_process_with_passphrase(
+            ctx.data_dir.clone(),
+            passphrase.as_deref().map(String::as_str),
+        );
+        drop(passphrase);
+        let Ok(core) = boot else {
             set_state(handle, SERVICE_STOPPED, 1);
             return;
         };
@@ -392,9 +401,13 @@ mod imp {
         set_state(handle, SERVICE_STOPPED, exit_code);
     }
 
-    pub(crate) fn run_dispatcher(data_dir: PathBuf) -> anyhow::Result<()> {
+    pub(crate) fn run_dispatcher(
+        data_dir: PathBuf,
+        passphrase: Option<zeroize::Zeroizing<String>>,
+    ) -> anyhow::Result<()> {
         let _ = DISPATCH.set(DispatchContext {
             data_dir,
+            passphrase: Mutex::new(passphrase),
             stop_flag: AtomicBool::new(false),
             pair: (Mutex::new(false), Condvar::new()),
         });
@@ -426,7 +439,10 @@ mod imp {
     pub(crate) fn query_status() -> ServiceState {
         ServiceState::NotInstalled
     }
-    pub(crate) fn run_dispatcher(_: PathBuf) -> anyhow::Result<()> {
+    pub(crate) fn run_dispatcher(
+        _: PathBuf,
+        _: Option<zeroize::Zeroizing<String>>,
+    ) -> anyhow::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported).into())
     }
 }
@@ -450,8 +466,11 @@ pub(crate) fn stop() -> Result<(), ServiceError> {
 pub(crate) fn uninstall() -> Result<(), ServiceError> {
     imp::uninstall()
 }
-pub(crate) fn run_dispatcher(data_dir: PathBuf) -> anyhow::Result<()> {
-    imp::run_dispatcher(data_dir)
+pub(crate) fn run_dispatcher(
+    data_dir: PathBuf,
+    passphrase: Option<Zeroizing<String>>,
+) -> anyhow::Result<()> {
+    imp::run_dispatcher(data_dir, passphrase)
 }
 
 #[cfg(all(test, windows))]

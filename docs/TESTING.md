@@ -658,3 +658,15 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **测试**：`limits::tests::tun_holds_one_handle_per_flow_and_relays_two`、`tun_gets_twice_the_descriptor_budget_of_a_relay` 以及原有 4 项共 6 项通过。
 - **空闲连接缓冲**：仓库里 TUN 的 smoltcp 收发缓冲仍是 2×64 KiB（每流 128 KiB），没有改成更小的值。协作会话里提到过的各引擎空闲连接内存（Mixed 约 50→7 KB、nft 26→5 KB、eBPF 20→4 KB、TUN 35→25 KB）是当时的汇报数字，本仓库没有复测，不作为承诺。
 - **未覆盖**：高并发下的真实描述符耗尽、不同系统软上限（Windows、macOS 256、Linux 1024）下的实测。
+
+## 配置与档案静态加密验证（2026-12-20）
+
+分支 `feat/profile-encryption`，基于 `daaf471`，Windows 开发机，`$env:CARGO_TARGET_DIR='C:\pf-target-crypt'`。
+
+- **格式与安全边界**：版本化信封（魔法头 `PFENC\0` + 版本/算法/文档域 + 文件头内 Argon2id 参数 + 32 字节主盐 + 每写入随机 32 字节 `file_salt` + 24 字节随机 `nonce` + XChaCha20-Poly1305，整头作 AAD），经 HKDF-SHA256 派生每文件子密钥；内存只存 `Zeroizing` 派生主密钥并在退出/`clear()` 时清零，不保留明文口令。`config.toml`、`config.toml.bak` 与 `profiles/*.toml(.bak)` 全覆盖；`preferences.toml` 与 `ui_prefs.toml` 保持明文以供解锁前加载语言和主题。
+- **静态检查**：`cargo fmt --all`、`git diff --check`（退出码 `0`）以及 `cargo clippy --locked -j 4 -p proxyfilter-core -p proxyfilter --no-deps --all-targets -- -D warnings` 均零警告零错误通过；全工作区 clippy 另有一条既有无关警告 `crates/proxyfilter-engine/src/limits.rs:73`（Windows 下 `flows_for_soft_limit` 未使用，本分支未触及）。
+- **测试**：
+  - `cargo test --locked -j 4 --workspace --no-default-features`：**446** 通过 / 0 失败（`proxyfilter` 94、`distribution` 9、`proxyfilter-core` 117、`proxyfilter-engine` 190、`mixed_tcp` 19、`proxy_chain` 4、`udp_associate` 9、`udp_limits` 4）；
+  - `cargo test --locked -j 4 -p proxyfilter --bins`：**465** 通过 / 0 失败（含四语种 `encryption` 词表完整性、硬编码文案审计、图标打包检查）。
+  - 新增专项测试：核心层 6 项（往返与随机盐/nonce 及文档域隔离、全段比特翻转与截断检测且原件无损、启用/停用/备份流且拒绝降级或覆盖、损坏加密主件仅从同密钥加密备份只读恢复、更改口令全量重加密含备份、注入故障回滚验证启用/更改/停用原子性）；应用层 3 项（`PROXYFILTER_PASSPHRASE_FILE` 解析与 `PF1046` 拒绝、`PF1048` 四语种一致、`UnifiedCore` 全生命周期启用/退出清零/PF1040/PF1041/重加密/停用）。
+- **未覆盖**：桌面端解锁窗口、设置页加密卡片/弹窗与导出明文确认框的真实窗口视觉截图复核；管理员 SCM 真实服务进程配合 `PROXYFILTER_PASSPHRASE_FILE` 启停；Unix/macOS 终端隐藏回显（`termios`）与跨平台编译；`--elevated-verify` 提权重启路径尚未自动接入 `PROXYFILTER_PASSPHRASE_FILE`（加密配置下会安全退回启动错误页）。
