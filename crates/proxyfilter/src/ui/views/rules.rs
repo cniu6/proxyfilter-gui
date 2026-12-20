@@ -636,9 +636,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         table.flex_none().h(px(420.))
     };
     view = view.child(table);
-    // Below the list, so ticking the first box never moves the rows under
-    // the pointer (a following Shift-click then lands on the intended row).
-    view = view.children(batch_bar::render(app, &all, cx));
     if all.is_empty() {
         let reset = crate::ui::widgets::control::refresh_button(
             "reset-rule-filters-spin",
@@ -655,15 +652,25 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         );
         view = view.child(h_flex().justify_center().child(reset));
     }
-    // The detail bar scrolls inside a bounded height instead of squeezing the list.
-    view = view.child(
-        div()
-            .id("rule-detail")
-            .flex_none()
-            .max_h(px(208.))
-            .overflow_y_scroll()
-            .child(detail::render(app, &all, cx)),
-    );
+    // Below the list, so ticking the first box never moves the rows under the
+    // pointer (a following Shift-click lands on the intended row). The batch
+    // and detail bars share what the list leaves and scroll inside it.
+    let batch = batch_bar::render(app, &all, cx);
+    if batch.is_some() || app.rule_screen.selected.is_some() {
+        view = view.child(
+            div()
+                .id("rules-below")
+                .flex_shrink(1.)
+                .min_h(px(64.))
+                .overflow_y_scroll()
+                .child(
+                    v_flex()
+                        .gap_2p5()
+                        .children(batch)
+                        .child(detail::render(app, &all, cx)),
+                ),
+        );
+    }
     view.when(app.rule.is_none(), |view| {
         view.children(pickers::conn_view::panel(app, false, cx).map(|panel| card(cx).child(panel)))
     })

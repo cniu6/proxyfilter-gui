@@ -27,9 +27,9 @@ const GAP: f32 = 10.;
 /// How far inside a node a ribbon starts and ends.
 const INSET: f32 = 5.;
 const MIN_RIBBON: f32 = 1.5;
-const APP_W: f32 = 196.;
+const APP_W: f32 = 212.;
 const ROUTE_W: f32 = 232.;
-const SINK_W: f32 = 150.;
+const SINK_W: f32 = 172.;
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     let flows = inputs(app, &app.snapshot.route_flows);

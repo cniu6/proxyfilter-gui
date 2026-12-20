@@ -202,13 +202,15 @@ impl UnifiedCore {
         }
         // We hold the directory lock, so nothing of ours runs for this data
         // directory: undo what a killed, logged-out or powered-off run left.
-        let system_proxy = Arc::new(if opts.process {
+        // Unit tests boot desktop cores too; they must never touch the host.
+        let host = opts.process && !cfg!(test);
+        let system_proxy = Arc::new(if host {
             SystemProxyManager::with_journal(data_dir.join("leftovers").join("system-proxy.json"))
         } else {
             SystemProxyManager::new()
         });
         let mut cleared = Vec::new();
-        if opts.process {
+        if host {
             proxyfilter_engine::leftovers::init(&data_dir);
             if !proxyfilter_engine::leftovers::sweep().is_empty() {
                 cleared.push(notices::LEFTOVERS_CLEARED);

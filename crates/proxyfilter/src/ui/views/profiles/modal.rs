@@ -1042,7 +1042,12 @@ fn render_right_pane(
         .child(
             div()
                 .flex_1()
-                .min_h(px(260.))
+                // Leave room for the import report so the buttons stay on screen.
+                .min_h(px(if modal.import_notes.is_empty() {
+                    260.
+                } else {
+                    150.
+                }))
                 .w_full()
                 .on_mouse_down_out({
                     let ed = modal.editor.clone();
