@@ -15,10 +15,6 @@
   "auth_hint_creds": "Credentials are stored in your local profile and never written to logs.",
   "auth_error": "Check the credentials: non-empty, up to 255 bytes, no control characters, password needs a username (no ':' for HTTP).",
   "cipher_error": "Shadowsocks requires a supported AEAD cipher and password, with no username.",
-  "socks4a_tcp": "SOCKS4a · TCP only",
-  "https_tcp": "HTTPS · TLS TCP only",
-  "ss_udp": "Shadowsocks · TCP and UDP",
-  "ss_tcp": "Shadowsocks · TCP only",
   "auth_badge": "Auth",
   "insecure_tls_badge": "Unverified TLS"
 }

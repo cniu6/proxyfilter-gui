@@ -6,9 +6,6 @@ crate::i18n::catalog! {
     upstreams;
     upstream_hint;
     no_nodes;
-    socks_udp;
-    socks_tcp;
-    http_tcp;
     not_probed;
     probe;
     editor;

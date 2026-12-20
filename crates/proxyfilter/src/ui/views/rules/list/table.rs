@@ -47,15 +47,15 @@ pub(super) enum Field {
 
 const WIDE: [(Field, Col); 10] = [
     (Field::Position, Col::fixed(58.)),
-    (Field::Name, Col::grow_by(160., 2.)),
-    (Field::Apps, Col::grow_by(110., 1.1)),
+    (Field::Name, Col::grow_by(150., 2.)),
+    (Field::Apps, Col::grow_by(100., 1.1)),
     // An address chip such as "IP 100.64.0.5" stays readable.
-    (Field::Hosts, Col::grow_by(124., 1.3)),
-    (Field::Ports, Col::grow_by(48., 0.45)),
+    (Field::Hosts, Col::grow_by(118., 1.3)),
+    (Field::Ports, Col::grow_by(56., 0.45)),
     (Field::Proto, Col::fixed(68.)),
     (Field::Action, Col::grow_by(108., 1.15)),
     // The usage bar plus a four-digit count.
-    (Field::Hits, Col::fixed(100.).end()),
+    (Field::Hits, Col::fixed(90.).end()),
     (Field::Edit, Col::fixed(40.).end()),
     (Field::Enable, Col::fixed(50.).end()),
 ];
@@ -64,7 +64,7 @@ const NARROW: [(Field, Col); 6] = [
     (Field::Position, Col::fixed(58.)),
     (Field::Name, Col::grow_by(120., 1.4)),
     (Field::Action, Col::grow_by(110., 1.2)),
-    (Field::Hits, Col::fixed(100.).end()),
+    (Field::Hits, Col::fixed(90.).end()),
     (Field::Edit, Col::fixed(40.).end()),
     (Field::Enable, Col::fixed(50.).end()),
 ];

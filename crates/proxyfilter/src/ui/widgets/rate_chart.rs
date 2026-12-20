@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 /// Width kept for the value labels left of the plot.
-pub(in crate::ui) const AXIS_W: f32 = 76.;
+pub(in crate::ui) const AXIS_W: f32 = 84.;
 /// Height kept for the time labels under the plot.
 const TIME_H: f32 = 20.;
 /// Value gridlines, including the baseline.
@@ -39,11 +39,21 @@ pub(in crate::ui) struct Frame {
     pub label_size: Pixels,
 }
 
-/// A round top for the value axis: 1, 2, 2.5 or 5 times a power of ten.
+/// A round top for the value axis: 1, 2, 2.5 or 5 times a power of ten of
+/// the unit the labels use. Rates step up by 1024, so the top is picked in
+/// that unit and "2 MiB/s" does not come out as "2000 KiB/s".
 pub(in crate::ui) fn nice_top(peak: f64) -> f64 {
     if !peak.is_finite() || peak <= 0. {
         return 1.;
     }
+    let mut unit = 1.;
+    while peak / unit >= 1024. {
+        unit *= 1024.;
+    }
+    decimal_top(peak / unit) * unit
+}
+
+fn decimal_top(peak: f64) -> f64 {
     let step = peak / ROWS as f64;
     let magnitude = 10f64.powf(step.log10().floor());
     let nice = [1., 2., 2.5, 5., 10.]
@@ -102,6 +112,7 @@ pub(in crate::ui) fn rate_chart(
                 .top(relative(frac * plot_bottom))
                 .mt(px(-7.))
                 .text_right()
+                .whitespace_nowrap()
                 .text_size(frame.label_size)
                 .text_color(frame.text)
                 .child(format(value)),
@@ -285,6 +296,8 @@ mod tests {
         assert_eq!(nice_top(0.), 1.);
         assert_eq!(nice_top(589.3), 800.);
         assert_eq!(nice_top(350.), 400.);
+        // 1.03 MiB/s in KiB/s tops out at 2 MiB/s, not 2000 KiB/s.
+        assert_eq!(nice_top(1060.), 2048.);
         assert_eq!(nice_top(9.), 10.);
         assert!(nice_top(1234.) >= 1234.);
     }

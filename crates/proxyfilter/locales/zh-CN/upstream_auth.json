@@ -15,10 +15,6 @@
   "auth_hint_creds": "凭据仅保存在本地配置中，不会写入日志。",
   "auth_error": "请检查凭据：非空、不超过 255 字节、不含控制字符；填写密码时需同时填写用户名，HTTP 用户名不能含冒号。",
   "cipher_error": "Shadowsocks 需要受支持的 AEAD 加密方式和密码，且不能填写用户名。",
-  "socks4a_tcp": "SOCKS4a · 仅 TCP",
-  "https_tcp": "HTTPS · 仅 TLS TCP",
-  "ss_udp": "Shadowsocks · TCP 和 UDP",
-  "ss_tcp": "Shadowsocks · 仅 TCP",
   "auth_badge": "认证",
   "insecure_tls_badge": "未校验证书"
 }

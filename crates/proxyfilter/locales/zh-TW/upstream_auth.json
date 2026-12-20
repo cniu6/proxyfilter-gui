@@ -15,10 +15,6 @@
   "auth_hint_creds": "憑證僅保存在本機設定中，不會寫入日誌。",
   "auth_error": "請檢查憑證：非空、不超過 255 位元組、不含控制字元；填寫密碼時需同時填寫使用者名稱，HTTP 使用者名稱不能含冒號。",
   "cipher_error": "Shadowsocks 需要受支援的 AEAD 加密方式與密碼，且不能填寫使用者名稱。",
-  "socks4a_tcp": "SOCKS4a · 僅 TCP",
-  "https_tcp": "HTTPS · 僅 TLS TCP",
-  "ss_udp": "Shadowsocks · TCP 與 UDP",
-  "ss_tcp": "Shadowsocks · 僅 TCP",
   "auth_badge": "認證",
   "insecure_tls_badge": "未驗證憑證"
 }
