@@ -1267,7 +1267,7 @@ fn owner_fields(owner: Option<crate::process::RunningProcessInfo>) -> (u32, Stri
     }
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn evaluate_flow(
     dns: &DnsAndLeakConfig,
     snapshot: &CompiledRuleSnapshot,
@@ -1361,7 +1361,7 @@ fn eval_flow_target(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 fn build_record(
     pid: u32,
     proc_name: &str,
@@ -1388,7 +1388,7 @@ fn build_record(
 
 /// One connection record for any engine that sees the app's own endpoints.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_record_for(
     mode: EngineMode,
     unknown_name: &str,

@@ -60,18 +60,28 @@ pub(crate) fn serve(
     mode: RunMode,
     shutdown: Arc<dyn Fn() + Send + Sync>,
 ) -> Option<IpcServer> {
-    let endpoint = Endpoint::for_data_dir(&core.data_dir).ok();
+    match try_serve(core, mode, shutdown) {
+        Ok(server) => Some(server),
+        Err(_) => {
+            core.journal().record(codes::BIND_FAILED);
+            None
+        }
+    }
+}
+
+fn try_serve(
+    core: &Arc<UnifiedCore>,
+    mode: RunMode,
+    shutdown: Arc<dyn Fn() + Send + Sync>,
+) -> std::io::Result<IpcServer> {
+    let endpoint = Endpoint::for_data_dir(&core.data_dir)?;
     let started = Instant::now();
     let weak: Weak<UnifiedCore> = Arc::downgrade(core);
     let handler: Handler = Arc::new(move |request| match weak.upgrade() {
         Some(core) => handle(&core, started, mode, &shutdown, request),
         None => Response::error(codes::COMMAND_FAILED, ErrorKind::Failed),
     });
-    let server = endpoint.and_then(|endpoint| IpcServer::start(endpoint, handler).ok());
-    if server.is_none() {
-        core.journal().record(codes::BIND_FAILED);
-    }
-    server
+    IpcServer::start(endpoint, handler)
 }
 
 /// Handler used by headless runs: a remote shutdown wakes `wait_for_exit`.
@@ -341,12 +351,17 @@ mod tests {
 
     fn started(core: &Arc<UnifiedCore>, flag: &Arc<AtomicBool>) -> IpcServer {
         let flag = Arc::clone(flag);
-        serve(
+        try_serve(
             core,
             RunMode::Headless,
             Arc::new(move || flag.store(true, Ordering::Release)),
         )
-        .expect("control channel binds in a private temp dir")
+        .unwrap_or_else(|err| {
+            panic!(
+                "control channel bind failed for {}: {err:?}",
+                core.data_dir.display()
+            )
+        })
     }
 
     fn ask(dir: &Path, request: Request) -> Result<Reply, Failure> {
