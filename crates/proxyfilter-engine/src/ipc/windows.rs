@@ -192,12 +192,22 @@ impl Conn {
     /// Waits for the client to read the response and hang up; disconnecting
     /// earlier would discard unread data.
     pub(super) fn finish(&mut self) {
+        self.finish_with(Duration::from_secs(5));
+    }
+
+    fn finish_with(&mut self, wait: Duration) {
         if !self.server_side {
             return;
         }
-        self.arm(Duration::from_secs(5));
-        let mut byte = [0u8; 1];
-        let _ = self.pipe.read(&mut byte);
+        self.arm(wait);
+        let mut sink = [0u8; 256];
+        let mut drained = 0usize;
+        while drained < 64 * 1024 {
+            match self.pipe.read(&mut sink) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => drained += n,
+            }
+        }
         self.disarm();
         // SAFETY: the handle is a connected pipe instance owned by `self`.
         unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
@@ -398,7 +408,7 @@ pub(super) fn spawn_server(
                     conn.arm(Duration::from_millis(500));
                     let _ =
                         proto::write_frame(&mut conn, &busy_response(), proto::MAX_RESPONSE_BYTES);
-                    conn.finish();
+                    conn.finish_with(Duration::from_millis(500));
                     continue;
                 };
                 let mut need_worker = false;
