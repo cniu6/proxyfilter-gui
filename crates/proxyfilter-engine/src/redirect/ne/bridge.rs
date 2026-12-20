@@ -9,7 +9,7 @@ use crate::transparent::{reset, Intercepted, Relay, Slots};
 use crate::tun::stack::{preview_flow_target, udp_policy_rejects};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
-use proxyfilter_core::{ProxyProtocol, RuleAction, RuleSource, TransportProtocol};
+use proxyfilter_core::{RuleAction, RuleSource, TransportProtocol};
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
