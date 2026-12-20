@@ -14,6 +14,7 @@ use proxyfilter_core::{
     SessionKey, TransportProtocol,
 };
 use std::hint::black_box;
+#[cfg(windows)]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
