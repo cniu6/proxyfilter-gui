@@ -108,7 +108,9 @@ fn authority_default_http(value: &str) -> Result<Endpoint> {
 
 fn parse_plain_http_uri(raw: &str) -> Result<(Endpoint, String)> {
     ensure!(
-        raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("http://"),
+        raw.as_bytes()
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"http://")),
         "plain HTTP proxy requires absolute http:// URI"
     );
     let rest = &raw[7..];
@@ -220,4 +222,14 @@ pub(super) async fn request(stream: &mut BufReader<TcpStream>) -> Result<Request
         target,
         initial_payload,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_plain_http_uri;
+
+    #[test]
+    fn plain_http_uri_rejects_multibyte_utf8_at_byte_7_without_panicking() {
+        assert!(parse_plain_http_uri("abcdef\u{00e9}").is_err());
+    }
 }

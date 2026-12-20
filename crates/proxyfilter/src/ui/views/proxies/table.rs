@@ -546,13 +546,21 @@ fn row_el(
         line = line.aria_label(format!("{aria} · {label}"));
     }
     let target = row.id.clone();
+    let target_over = target.clone();
     let target_group = member_of.map(str::to_owned);
     let target_group_over = target_group.clone();
     line = line
         .drag_over::<DragProxy>(move |style, dragged, _, cx| {
+            if dragged.id == target_over {
+                return style;
+            }
             let same_member_group = target_group_over.is_some()
                 && dragged.member_of.as_deref() == target_group_over.as_deref();
-            if same_member_group || (target_group_over.is_none() && dragged.kind == kind) {
+            if same_member_group
+                || (target_group_over.is_none()
+                    && dragged.member_of.is_none()
+                    && dragged.kind == kind)
+            {
                 reorder::drop_style(style, dragged.index, index, cx)
             } else if kind == Kind::Group || target_group_over.is_some() {
                 style
@@ -947,7 +955,7 @@ fn member_picker(
     )
 }
 
-fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>) -> Div {
+fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
     let key = format!(
         "{}-{}-{}",
         match row.kind {
@@ -973,10 +981,12 @@ fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>
         Kind::Node => Confirm::DeleteNode(row.id.clone()),
     };
     h_flex()
+        .id(format!("proxy-actions-{key}"))
         .items_center()
         .justify_end()
         .gap_0p5()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             dt::icon_action(format!("probe-{key}"), AssetIcon::Activity, probe_tip)
                 .accessibility_label(format!("{probe_tip} · {}", row.name))

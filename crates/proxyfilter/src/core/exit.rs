@@ -17,8 +17,8 @@ impl UnifiedCore {
         if want_running {
             status == proxyfilter_engine::EngineStatus::Running
         } else {
+            // An explicit StopListener over IPC must not kill the headless daemon.
             status != proxyfilter_engine::EngineStatus::Degraded
-                && self.lifecycle.ports.has_running()
         }
     }
 

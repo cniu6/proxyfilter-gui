@@ -12,8 +12,9 @@ use anyhow::{bail, Context, Result};
 /// Inside the stock `com.apple/*` hook, separate from the redirect engine's anchor.
 pub const ANCHOR: &str = PF_ANCHOR;
 
-const SKIP4: &str = "self, 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
-const SKIP6: &str = "self, ::, ::1, fe80::/10, ff00::/8";
+// macOS `pfctl` rejects `self` inside `table` definitions; exclude `self` in rules.
+const SKIP4: &str = "0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
+const SKIP6: &str = "::, ::1, fe80::/10, ff00::/8";
 
 fn pf_ports(ports: &[(u16, u16)]) -> String {
     let list = ports
@@ -134,13 +135,16 @@ pub fn pf_script(plan: &Plan) -> String {
         }
     }
     let mut tables = String::new();
+    let mut self_bypass = String::new();
     if need_skip4 {
         tables.push_str(&format!("table <pf_nic_skip4> const {{ {SKIP4} }}\n"));
+        self_bypass.push_str("pass out quick inet from any to self keep state\n");
     }
     if need_skip6 {
         tables.push_str(&format!("table <pf_nic_skip6> const {{ {SKIP6} }}\n"));
+        self_bypass.push_str("pass out quick inet6 from any to self keep state\n");
     }
-    tables + &nat + &filter
+    tables + &nat + &self_bypass + &filter
 }
 
 pub struct MacOsIndependentNic<H: HostOps> {
@@ -195,8 +199,11 @@ impl<H: HostOps> MacOsIndependentNic<H> {
     fn install(&mut self, plan: &Plan) -> Result<()> {
         let nat = self.pfctl(&["-s", "nat"])?;
         let filter = self.pfctl(&["-s", "rules"])?;
-        if !hooks_present(&nat.stdout, &filter.stdout) {
-            bail!("pf main ruleset has no com.apple anchors; restore /etc/pf.conf first");
+        let has_nat_anchor = nat.stdout.contains("nat-anchor \"com.apple/*\"");
+        if !has_nat_anchor || !hooks_present(&nat.stdout, &filter.stdout) {
+            bail!(
+                "pf main ruleset has no com.apple nat/filter anchors; restore /etc/pf.conf first"
+            );
         }
         let anchor = Step::cmd_stdin(&[PFCTL, "-a", ANCHOR, "-f", "-"], pf_script(plan));
         self.journal.exec(
@@ -207,8 +214,9 @@ impl<H: HostOps> MacOsIndependentNic<H> {
             },
         )?;
         let enabled = self.pfctl(&["-E"])?;
-        let token = parse_token(&format!("{}{}", enabled.stdout, enabled.stderr))
-            .context("pfctl -E gave no enable token")?;
+        let Some(token) = parse_token(&format!("{}{}", enabled.stdout, enabled.stderr)) else {
+            bail!("pfctl -E succeeded but gave no enable token; a pf enable reference may remain");
+        };
         self.journal.record(Step::cmd(&[PFCTL, "-X", &token]));
         Ok(())
     }
@@ -304,8 +312,11 @@ mod tests {
         r.ports = vec!["53".into()];
         let p = plan_for(r, adapter("utun5", "10.8.0.2", false));
         let s = pf_script(&p);
-        assert!(s.contains("table <pf_nic_skip4> const { self, 0.0.0.0/8, 127.0.0.0/8,"));
-        assert!(s.contains("table <pf_nic_skip6> const { self, ::, ::1,"));
+        assert!(s.contains("table <pf_nic_skip4> const { 0.0.0.0/8, 127.0.0.0/8,"));
+        assert!(s.contains("table <pf_nic_skip6> const { ::, ::1,"));
+        assert!(!s.contains("const { self"));
+        assert!(s.contains("pass out quick inet from any to self keep state"));
+        assert!(s.contains("pass out quick inet6 from any to self keep state"));
         assert!(s.contains(
             "route-to utun5 inet proto { tcp, udp } from any to ! <pf_nic_skip4> port { 53 } keep state"
         ));
@@ -325,7 +336,10 @@ mod tests {
         p.selectors[0].uid = Some(501);
         let s = pf_script(&p);
         let nat_line = s.lines().find(|l| l.starts_with("nat ")).unwrap();
-        let pass_line = s.lines().find(|l| l.starts_with("pass ")).unwrap();
+        let pass_line = s
+            .lines()
+            .find(|l| l.starts_with("pass ") && !l.contains("to self"))
+            .unwrap();
         let block_line = s.lines().find(|l| l.starts_with("block ")).unwrap();
         assert!(!nat_line.contains("user "));
         assert!(pass_line.contains("user 501 keep state"));
@@ -349,7 +363,10 @@ mod tests {
 
     fn pf_host() -> FakeHost {
         let host = FakeHost::default();
-        host.output("/sbin/pfctl -s nat", "rdr-anchor \"com.apple/*\" all\n");
+        host.output(
+            "/sbin/pfctl -s nat",
+            "nat-anchor \"com.apple/*\" all\nrdr-anchor \"com.apple/*\" all\n",
+        );
         host.output("/sbin/pfctl -s rules", "anchor \"com.apple/*\" all\n");
         host.output("/sbin/pfctl -E", "Token : 777\n");
         host

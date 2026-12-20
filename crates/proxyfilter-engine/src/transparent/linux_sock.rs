@@ -386,22 +386,15 @@ struct InetDiagMsg {
 struct SockDiagState {
     fd: Option<OwnedFd>,
     seq: u32,
-    udp_cache: std::collections::HashMap<(SocketAddrV6, SocketAddrV6), (u64, std::time::Instant)>,
 }
 
 impl SockDiagState {
     fn new() -> Self {
-        Self {
-            fd: None,
-            seq: 0,
-            udp_cache: std::collections::HashMap::new(),
-        }
+        Self { fd: None, seq: 0 }
     }
 }
 
 static SOCK_DIAG: std::sync::Mutex<Option<SockDiagState>> = std::sync::Mutex::new(None);
-const UDP_COOKIE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
-const UDP_COOKIE_CACHE_MAX: usize = 4096;
 
 fn open_sock_diag_fd() -> Option<OwnedFd> {
     // SAFETY: plain AF_NETLINK socket creation; owned by `OwnedFd`.
@@ -536,17 +529,6 @@ pub(crate) fn udp6_diag_available() -> bool {
     drain_dump(nl.as_raw_fd(), &mut buf).unwrap_or(false)
 }
 
-/// Fast-path lookup for a cached IPv6 UDP socket cookie without entering netlink.
-pub(crate) fn cached_udp_socket_cookie_v6(peer: SocketAddrV6, local: SocketAddrV6) -> Option<u64> {
-    let guard = SOCK_DIAG.lock().ok()?;
-    let state = guard.as_ref()?;
-    let now = std::time::Instant::now();
-    state
-        .udp_cache
-        .get(&(peer, local))
-        .and_then(|(cookie, exp)| (*exp > now).then_some(*cookie))
-}
-
 /// Query the Linux kernel's 64-bit socket cookie (`bpf_get_socket_cookie`) for
 /// the client IPv6 socket at `peer` talking to our `[::1]` listener `local`.
 pub(crate) fn socket_cookie_v6(
@@ -556,14 +538,6 @@ pub(crate) fn socket_cookie_v6(
 ) -> Option<u64> {
     let mut guard = SOCK_DIAG.lock().ok()?;
     let state = guard.get_or_insert_with(SockDiagState::new);
-    let now = std::time::Instant::now();
-    if protocol == libc::IPPROTO_UDP {
-        if let Some((cookie, exp)) = state.udp_cache.get(&(peer, local)) {
-            if *exp > now {
-                return Some(*cookie);
-            }
-        }
-    }
     if state.fd.is_none() {
         state.fd = open_sock_diag_fd();
     }
@@ -700,19 +674,7 @@ pub(crate) fn socket_cookie_v6(
     if broken_socket {
         state.fd = None;
     }
-    let cookie = best.map(|(_, c)| c)?;
-    if protocol == libc::IPPROTO_UDP {
-        if state.udp_cache.len() >= UDP_COOKIE_CACHE_MAX {
-            state.udp_cache.retain(|_, (_, exp)| *exp > now);
-            if state.udp_cache.len() >= UDP_COOKIE_CACHE_MAX {
-                state.udp_cache.clear();
-            }
-        }
-        state
-            .udp_cache
-            .insert((peer, local), (cookie, now + UDP_COOKIE_TTL));
-    }
-    Some(cookie)
+    best.map(|(_, c)| c)
 }
 
 /// A socket that sends replies which appear to come from `from`, the app's

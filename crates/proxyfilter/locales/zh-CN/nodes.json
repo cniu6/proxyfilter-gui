@@ -64,6 +64,8 @@
   "group_saved": "代理组已保存",
   "group_deleted": "代理组已删除",
   "group_empty_err": "请至少添加一个成员节点。",
+  "max_latency_error": "最大延迟必须是大于 0 的整数（毫秒）。",
+  "tolerance_error": "容差必须是大于或等于 0 的整数（毫秒）。",
   "member_count": "{count} 个成员",
   "latency_ms": "{ms} ms",
   "resolved_direct": "回退直连",

@@ -1032,14 +1032,15 @@ impl ProxyFilterApp {
             return;
         }
         let mut cfg = self.core.config.read().clone();
-        if let Some(group) = cfg.proxy_groups.iter_mut().find(|g| g.id == group_id) {
-            if group.selected_member.as_deref() == Some(member_id.as_str()) {
-                return;
-            }
-            if group.members.contains(&member_id) {
-                group.selected_member = Some(member_id);
-            }
+        let Some(group) = cfg.proxy_groups.iter_mut().find(|g| g.id == group_id) else {
+            return;
+        };
+        if group.selected_member.as_deref() == Some(member_id.as_str())
+            || !group.members.contains(&member_id)
+        {
+            return;
         }
+        group.selected_member = Some(member_id);
         self.apply_async(
             frame,
             cfg,

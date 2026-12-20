@@ -495,6 +495,10 @@ impl ProxyFilterApp {
         if self.rule.is_some() || from_id.is_empty() || from_id == DEFAULT_RULE_ID {
             return;
         }
+        let revision = self.rule_revision();
+        let rows = list::visible(self, cx);
+        self.rule_batch
+            .retain_visible(&batch_bar::visible_ids(&rows));
         let ids = if self.rule_batch.is_selected(from_id) && self.rule_batch.len() > 1 {
             self.rule_batch.selected_ids()
         } else {
@@ -520,8 +524,8 @@ impl ProxyFilterApp {
             tr::updated(),
             window,
             cx,
-            |app, ok, cx| {
-                if ok {
+            move |app, ok, cx| {
+                if ok && app.rule_batch.revision == revision {
                     app.rule_batch.clear_selection();
                     app.rule_batch.revision = app.core.config_revision();
                     app.sync_rule_selection(cx);
@@ -570,6 +574,9 @@ impl ProxyFilterApp {
         match intent {
             batch::RowKey::None => return,
             batch::RowKey::Toggle => {
+                if id == DEFAULT_RULE_ID {
+                    return;
+                }
                 let revision = self.rule_revision();
                 let rows = list::visible(self, cx);
                 let ids = batch_bar::visible_ids(&rows);

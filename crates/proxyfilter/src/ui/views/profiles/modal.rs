@@ -88,7 +88,13 @@ impl ProfileModalState {
             ModalTarget::LiveRouting => None,
             ModalTarget::SavedProfile { id, .. } => Some(id.as_str()),
         };
-        let raw = app.core.read_profile_toml(target_id).unwrap_or_default();
+        let raw = match app.core.read_profile_toml(target_id) {
+            Ok(raw) => raw,
+            Err(err) => {
+                app.problem(&err);
+                return;
+            }
+        };
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx).language("toml");
             state.set_value(raw.clone(), window, cx);
@@ -408,10 +414,13 @@ fn render_left_pane(
                 cx.notify();
                 return;
             }
-            if let Ok(raw) = this.core.read_profile_toml(None) {
-                if let Some(modal) = &mut this.profile_modal {
-                    modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
+            match this.core.read_profile_toml(None) {
+                Ok(raw) => {
+                    if let Some(modal) = &mut this.profile_modal {
+                        modal.load_text(ModalTarget::LiveRouting, raw, window, cx);
+                    }
                 }
+                Err(err) => this.problem(&err),
             }
             cx.notify();
         }))
@@ -705,6 +714,7 @@ fn profile_list_row(
             ),
     );
 
+    let row_busy = modal.busy || app.profiles_pending;
     let mut ops_row = h_flex().gap_1().flex_wrap().items_center();
     if !corrupt {
         ops_row = ops_row
@@ -714,8 +724,14 @@ fn profile_list_row(
                     Button::new(("modal-switch", index))
                         .dense()
                         .primary()
+                        .disabled(row_busy)
                         .text_label(tr::switch())
                         .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.profiles_pending
+                                || this.profile_modal.as_ref().is_some_and(|m| m.busy)
+                            {
+                                return;
+                            }
                             ops::switch_profile(this, &id, window, cx);
                         })),
                 )
@@ -762,9 +778,14 @@ fn profile_list_row(
             Button::new(("modal-del", index))
                 .dense()
                 .ghost()
+                .disabled(row_busy)
                 .icon(AssetIcon::Trash)
                 .tooltip(common::delete())
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.profiles_pending || this.profile_modal.as_ref().is_some_and(|m| m.busy)
+                    {
+                        return;
+                    }
                     this.confirm = Some(Confirm::DeleteProfile(id.clone()));
                     cx.notify();
                 })),
@@ -1051,8 +1072,9 @@ fn open_file_into_editor(
     let target = m.target.clone();
     let before = m.editor.read(cx).value().to_string();
     m.busy = true;
+    let window_handle = window.window_handle();
     let pick = file_dialog::prompt_open_file(tr::open_file(), file_dialog::owner_of(window), cx);
-    cx.spawn_in(window, async move |weak, cx| {
+    cx.spawn(async move |weak, cx| {
         let res = match pick.await.into_path() {
             Ok(Some(path)) => {
                 cx.background_executor()
@@ -1079,7 +1101,8 @@ fn open_file_into_editor(
             Ok(None) => Ok(None),
             Err(err) => Err(err),
         };
-        let _ = weak.update_in(cx, |app, window, cx| {
+        let mut pending_load = None;
+        let _ = weak.update(cx, |app, cx| {
             let Some(m) = app
                 .profile_modal
                 .as_mut()
@@ -1093,11 +1116,7 @@ fn open_file_into_editor(
                     if m.target != target || m.editor.read(cx).value() != before {
                         app.message(tr::file_dialog_stale());
                     } else {
-                        m.check = check_toml(&toml_text);
-                        m.editor
-                            .update(cx, |ed, cx| ed.replace_all(toml_text, window, cx));
-                        m.dirty = true;
-                        app.message(tr::imported_file(path.display()));
+                        pending_load = Some((path, toml_text));
                     }
                 }
                 Ok(None) => {}
@@ -1105,6 +1124,29 @@ fn open_file_into_editor(
             }
             cx.notify();
         });
+        if let Some((path, toml_text)) = pending_load {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    let Some(m) = app
+                        .profile_modal
+                        .as_mut()
+                        .filter(|m| m.editor.entity_id() == editor)
+                    else {
+                        return;
+                    };
+                    if m.target != target || m.editor.read(cx).value() != before {
+                        app.message(tr::file_dialog_stale());
+                    } else {
+                        m.check = check_toml(&toml_text);
+                        m.editor
+                            .update(cx, |ed, cx| ed.replace_all(toml_text, window, cx));
+                        m.dirty = true;
+                        app.message(tr::imported_file(path.display()));
+                    }
+                    cx.notify();
+                });
+            });
+        }
     })
     .detach();
     cx.notify();
@@ -1138,7 +1180,7 @@ pub(in crate::ui) fn save_editor_to_file(
         file_dialog::owner_of(window),
         cx,
     );
-    cx.spawn_in(window, async move |weak, cx| {
+    cx.spawn(async move |weak, cx| {
         let res = match pick.await.into_path() {
             Ok(Some(path)) => {
                 cx.background_executor()
@@ -1151,7 +1193,7 @@ pub(in crate::ui) fn save_editor_to_file(
             Ok(None) => Ok(None),
             Err(err) => Err(err),
         };
-        let _ = weak.update_in(cx, |app, _window, cx| {
+        let _ = weak.update(cx, |app, cx| {
             let Some(m) = app
                 .profile_modal
                 .as_mut()
@@ -1293,6 +1335,12 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
     if app.profiles_pending || app.busy().is_some() {
         return;
     }
+    let has_proxy_draft = app.node.is_some() || app.group.is_some() || app.chain.is_some();
+    if model::switch_blocker(app.rule.is_some(), has_proxy_draft, false) {
+        app.error(crate::i18n::profiles::ops::switch_blocker_text());
+        cx.notify();
+        return;
+    }
     let Some(m) = &mut app.profile_modal else {
         return;
     };
@@ -1326,6 +1374,7 @@ fn apply_editor_live(app: &mut ProxyFilterApp, cx: &mut Context<ProxyFilterApp>)
             }
             match res {
                 Ok(_) => {
+                    app.rule_group_filter = None;
                     app.rule_screen.reset_after_profile_switch();
                     app.rule_screen.scroll_to_top();
                     app.confirm = None;

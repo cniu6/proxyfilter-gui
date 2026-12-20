@@ -178,7 +178,7 @@ pub(crate) fn handle(
         }
         Request::StartListener => done(core.start_engine()),
         Request::StopListener => done(core.stop_engine()),
-        Request::RestartListener => done(core.stop_engine().and_then(|()| core.start_engine())),
+        Request::RestartListener => done(core.restart_engine()),
         Request::ReloadConfig => done(core.reload_config()),
         Request::SwitchEngine { engine } => done(core.switch_engine(engine)),
         Request::SwitchProfile { id } => done(core.switch_profile(&id).map(|_| ())),

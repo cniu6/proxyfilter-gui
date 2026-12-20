@@ -275,7 +275,7 @@ impl State {
 /// Request adapter enumeration off the UI thread; results are epoch-checked.
 pub(in crate::ui) fn spawn_nic_refresh(
     state: &mut State,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<crate::ui::ProxyFilterApp>,
 ) {
     if state.refreshing {
@@ -288,9 +288,9 @@ pub(in crate::ui) fn spawn_nic_refresh(
     let task = cx
         .background_executor()
         .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
-    cx.spawn_in(window, async move |weak, cx| {
+    cx.spawn(async move |weak, cx| {
         let result = task.await;
-        let _ = weak.update_in(cx, |app, _window, cx| {
+        let _ = weak.update(cx, |app, cx| {
             let ports = &mut app.ports;
             if ports.nic_epoch != epoch {
                 return;

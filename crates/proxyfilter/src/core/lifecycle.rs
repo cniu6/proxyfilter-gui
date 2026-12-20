@@ -35,6 +35,13 @@ impl UnifiedCore {
         self.sync(CommandState::Stopping, Lifecycle::stop_engine)
     }
 
+    pub fn restart_engine(&self) -> Result<()> {
+        self.sync(CommandState::Applying, |state, session| {
+            state.stop_engine(session)?;
+            state.start_engine(session)
+        })
+    }
+
     /// Attach the OS proxy only to an explicitly chosen, currently live loopback listener.
     #[cfg(feature = "desktop")]
     pub(crate) fn select_system_proxy(
@@ -104,14 +111,21 @@ impl UnifiedCore {
         };
         let _entered = self.runtime().enter();
         let _ = self.system_proxy.restore();
-        state
+        let mut first_error = None;
+        if let Err(error) = state
             .ports
             .stop()
-            .inspect_err(|error| notices::record(self.journal(), error))?;
+            .inspect_err(|error| notices::record(self.journal(), error))
+        {
+            first_error.get_or_insert(error);
+        }
         #[cfg(feature = "desktop")]
         state.ip_info.cancel_all();
-        stop(&**state.active_engine.read())
-            .inspect_err(|error| notices::record(self.journal(), error))?;
+        if let Err(error) = stop(&**state.active_engine.read())
+            .inspect_err(|error| notices::record(self.journal(), error))
+        {
+            first_error.get_or_insert(error);
+        }
         current.closing = true;
         current.want_running = false;
         state.probes.cancel_all();
@@ -119,7 +133,10 @@ impl UnifiedCore {
         self.sampler.abort();
         self.journal().close();
         session.take();
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 
@@ -253,6 +270,7 @@ impl Lifecycle {
         let new_addr = cfg.mixed_listen_addr.clone();
         let mut committed = self.config.0.write();
         self.probes.retain(&unchanged);
+        proxyfilter_engine::independent_nic::set_enabled(cfg.independent_nic_path);
         self.rule_engine.0.store(candidate);
         *self.active_engine.write() = next;
         *committed = cfg;

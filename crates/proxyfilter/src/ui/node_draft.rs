@@ -404,14 +404,8 @@ impl GroupDraft {
             !self.members.is_empty(),
             Problem::new(tr::group_empty_err, "PF5012")
         );
-        let max_latency_ms = self
-            .max_latency
-            .text(cx)
-            .parse::<u32>()
-            .ok()
-            .filter(|v| *v > 0)
-            .unwrap_or(2500);
-        let tolerance_ms = self.tolerance.text(cx).parse::<u32>().unwrap_or(30);
+        let (max_latency_ms, tolerance_ms) =
+            parse_group_timing(&self.max_latency.text(cx), &self.tolerance.text(cx))?;
         let selected_member = self
             .selected_member
             .as_ref()
@@ -435,9 +429,24 @@ impl GroupDraft {
     }
 }
 
+fn parse_group_timing(max_latency: &str, tolerance: &str) -> anyhow::Result<(u32, u32)> {
+    let max_latency_ms = max_latency
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|v| *v > 0)
+        .ok_or_else(|| Problem::new(tr::max_latency_error, "PF5014"))?;
+    let tolerance_ms = tolerance
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .ok_or_else(|| Problem::new(tr::tolerance_error, "PF5015"))?;
+    Ok((max_latency_ms, tolerance_ms))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{bare_host, validate_fields};
+    use super::{bare_host, parse_group_timing, validate_fields};
     use crate::i18n::{with_locale, Locale};
     use crate::problem::Problem;
     use proxyfilter_core::ProxyProtocol;
@@ -465,5 +474,19 @@ mod tests {
         assert!(validate_fields("local", "localhost", ProxyProtocol::Https).is_ok());
         assert!(validate_fields("local", "localhost", ProxyProtocol::Socks4a).is_ok());
         assert!(validate_fields("local", "localhost", ProxyProtocol::Shadowsocks).is_ok());
+    }
+
+    #[test]
+    fn group_timing_rejects_invalid_or_non_positive_max_latency() {
+        assert_eq!(parse_group_timing("2500", "30").unwrap(), (2500, 30));
+        assert_eq!(parse_group_timing(" 1 ", " 0 ").unwrap(), (1, 0));
+        for bad in ["", "0", "-10", "abc", "4294967296"] {
+            let err = parse_group_timing(bad, "30").unwrap_err();
+            assert_eq!(Problem::from_error(&err).code(), "PF5014");
+        }
+        for bad in ["", "-1", "abc", "4294967296"] {
+            let err = parse_group_timing("2500", bad).unwrap_err();
+            assert_eq!(Problem::from_error(&err).code(), "PF5015");
+        }
     }
 }

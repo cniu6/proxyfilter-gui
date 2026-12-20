@@ -48,6 +48,9 @@ impl BatchState {
                 }
             }
         }
+        if id == DEFAULT_RULE_ID {
+            return;
+        }
         if !self.selected.remove(id) {
             self.selected.insert(id.to_owned());
         }

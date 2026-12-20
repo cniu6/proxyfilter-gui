@@ -51,28 +51,104 @@ impl Drop for DriverLibrary {
 struct RuntimeFiles {
     dll: PathBuf,
     // Drop read locks before the private directory. Rust does not drop statics on exit.
-    #[cfg(any(test, proxyfilter_embedded_drivers))]
     _locks: Vec<std::fs::File>,
     #[cfg(any(test, proxyfilter_embedded_drivers))]
     _dir: Option<tempfile::TempDir>,
 }
 
+/// Pinned SHA-256 digests for supported signed Windows runtime binaries.
+#[cfg(not(proxyfilter_embedded_drivers))]
+fn pinned_driver_sha256(arch: &str, filename: &str) -> Option<&'static str> {
+    match (arch, filename) {
+        ("amd64", "wintun.dll") => {
+            Some("E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE")
+        }
+        ("arm64", "wintun.dll") => {
+            Some("F7BA89005544BE9D85231A9E0D5F23B2D15B3311667E2DAD0DEBD344918A3F80")
+        }
+        ("x86", "wintun.dll") => {
+            Some("D694FA46AB4CFEBCB2632D094C7AA97278EEF2F8052438621766D863AE98A931")
+        }
+        ("amd64", "WinDivert.dll") => {
+            Some("C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2")
+        }
+        ("amd64", "WinDivert64.sys") => {
+            Some("8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2")
+        }
+        ("x86", "WinDivert.dll") => {
+            Some("A321649090C21AAA7529CE5D019D242B1D5F2A2AFF04BC3224DB409641604A83")
+        }
+        ("x86", "WinDivert32.sys") => {
+            Some("2F43F4251BE4D72DD56C91BF6CCE475D379EB9BA6C4DDA2BE3022EA633D5E807")
+        }
+        _ => None,
+    }
+}
+
+/// Open `path` without following reparse points, hold a read-only share lock so
+/// it cannot be replaced before `LoadLibraryExW`, and verify its pinned SHA-256.
+#[cfg(not(proxyfilter_embedded_drivers))]
+fn open_and_verify_pinned(
+    path: &std::path::Path,
+    expected_hex: &str,
+) -> anyhow::Result<std::fs::File> {
+    use anyhow::ensure;
+    use std::fs::OpenOptions;
+    use std::io::Read;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0,
+        "driver path must be a regular non-reparse file"
+    );
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+    }
+    let digest = ctx.finish();
+    let actual: String = digest.as_ref().iter().map(|b| format!("{b:02X}")).collect();
+    ensure!(
+        actual.eq_ignore_ascii_case(expected_hex),
+        "driver SHA-256 verification failed"
+    );
+    Ok(file)
+}
+
 impl RuntimeFiles {
     #[cfg(not(proxyfilter_embedded_drivers))]
     fn open(name: &str) -> anyhow::Result<Self> {
-        use crate::os_compat::{locate_runtime_binary, windivert_sys_name};
+        use crate::os_compat::{driver_arch_dir, locate_runtime_binary, windivert_sys_name};
         use anyhow::{ensure, Context};
+        let arch = driver_arch_dir();
+        let expected_dll = pinned_driver_sha256(arch, name).context("unsupported driver binary")?;
         let dll = locate_runtime_binary(name, None).context("missing driver")?;
+        let dll = std::path::absolute(dll)?;
+        let mut locks = Vec::new();
+        locks.push(open_and_verify_pinned(&dll, expected_dll)?);
         if name == "WinDivert.dll" {
-            ensure!(
-                dll.with_file_name(windivert_sys_name()).is_file(),
-                "missing companion driver"
-            );
+            let sys_name = windivert_sys_name();
+            let expected_sys =
+                pinned_driver_sha256(arch, sys_name).context("unsupported companion driver")?;
+            let sys_path = dll.with_file_name(sys_name);
+            ensure!(sys_path.is_file(), "missing companion driver");
+            locks.push(open_and_verify_pinned(&sys_path, expected_sys)?);
         }
         Ok(Self {
-            dll: std::path::absolute(dll)?,
-            #[cfg(test)]
-            _locks: Vec::new(),
+            dll,
+            _locks: locks,
             #[cfg(test)]
             _dir: None,
         })

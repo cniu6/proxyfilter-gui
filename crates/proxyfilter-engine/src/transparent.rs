@@ -212,10 +212,9 @@ impl Relay {
             .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
         let (client_in, client_out) = tokio::io::split(client);
         let (up_in, up_out) = tokio::io::split(upstream);
-        let protection = ctx.protection.load_full();
         let dns = (req.dst.port() == 53).then(|| {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
-            (&*ctx.loop_guard, &*protection, proxied)
+            (&*ctx.loop_guard, &*ctx.protection, proxied)
         });
         let result = tokio::try_join!(
             pump(client_in, up_out, &req.flow, true, dns),
@@ -235,11 +234,11 @@ pub(crate) fn reset(stream: &TcpStream) {
     let _ = stream.set_linger(Some(std::time::Duration::ZERO));
 }
 
-/// Port-53 checks for an upload direction: the guard, the protection
+/// Port-53 checks for an upload direction: the guard, live protection
 /// settings and whether the flow is proxied.
 pub(crate) type DnsCheck<'a> = Option<(
     &'a crate::LoopGuard,
-    &'a proxyfilter_core::AdvancedProtectionConfig,
+    &'a arc_swap::ArcSwap<proxyfilter_core::AdvancedProtectionConfig>,
     bool,
 )>;
 
@@ -264,8 +263,9 @@ pub(crate) async fn pump(
         let ready;
         let out = match dns {
             Some((guard, protection, proxied)) => {
+                let current = protection.load_full();
                 ready = frames
-                    .push(&buf[..n], guard, protection, proxied)
+                    .push(&buf[..n], guard, &current, proxied)
                     .map_err(std::io::Error::other)?;
                 &ready[..]
             }
