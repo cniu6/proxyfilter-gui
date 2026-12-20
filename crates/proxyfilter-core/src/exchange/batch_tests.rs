@@ -260,3 +260,37 @@ fn batch_parsers_reject_corrupt_toml_duplicate_ids_and_bad_group_tags() {
     assert!(apply_rules_batch(&mut cfg, parsed_bad_tags, BatchImportMode::Append, gen()).is_err());
     assert!(cfg.rules.is_empty());
 }
+
+#[test]
+fn batch_parsers_reject_unknown_inner_fields() {
+    let bad_rule_json = r#"[{"id":"r1","name":"Bad","enabled":true,"priority":1,"action":"Direct","udp_acton":"Block"}]"#;
+    assert!(parse_rules_batch(bad_rule_json).is_err());
+
+    let bad_rule_obj = r#"{"rules":[{"id":"r1","name":"Bad","enabled":true,"priority":1,"action":"Direct","unknown_flag":true}]}"#;
+    assert!(parse_rules_batch(bad_rule_obj).is_err());
+
+    let bad_rule_toml = r#"
+[[rules]]
+id = "r1"
+name = "Bad"
+enabled = true
+priority = 1
+action = "Direct"
+match_any_hosts = true
+"#;
+    assert!(parse_rules_batch(bad_rule_toml).is_err());
+
+    let bad_proxy_json = r#"[{"id":"n1","name":"Bad","protocol":"https","host":"127.0.0.1","port":443,"tls_skip_verfy":true}]"#;
+    assert!(parse_proxies_batch(bad_proxy_json).is_err());
+
+    let bad_proxy_toml = r#"
+[[proxies]]
+id = "n1"
+name = "Bad"
+protocol = "https"
+host = "127.0.0.1"
+port = 443
+tls_skip_verfy = true
+"#;
+    assert!(parse_proxies_batch(bad_proxy_toml).is_err());
+}

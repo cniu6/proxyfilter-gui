@@ -52,23 +52,57 @@ fn check_injected_failure(index: usize) -> Result<()> {
 struct TargetFile {
     path: PathBuf,
     kind: DocKind,
-    original: Zeroizing<Vec<u8>>,
+    /// Original file bytes on disk, or `None` for a newly synthesized default file.
+    original: Option<Zeroizing<Vec<u8>>>,
+    payload: Zeroizing<Vec<u8>>,
 }
 
 struct StagedFile {
     path: PathBuf,
     temp: NamedTempFile,
-    original: Zeroizing<Vec<u8>>,
+    original: Option<Zeroizing<Vec<u8>>>,
+}
+
+fn migration_marker_path(config_path: &Path) -> PathBuf {
+    config_path.with_file_name(".encryption-migration.pending")
+}
+
+fn sync_parent_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::File::open(dir)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn ensure_no_pending_migration(config_path: &Path) -> Result<()> {
+    if migration_marker_path(config_path).exists() {
+        return Err(
+            anyhow!("检测到未完成或回滚失败的加密迁移标记，请先人工核验配置文件后再试")
+                .context(CryptoError::MigrationFailed),
+        );
+    }
+    Ok(())
 }
 
 fn collect_targets(config_path: &Path) -> Result<Vec<TargetFile>> {
     let mut targets = Vec::new();
     for path in [config_path.to_path_buf(), backup_path(config_path)] {
         if let Some(bytes) = read(&path, MAX_ENCRYPTED_BYTES)? {
+            let payload = Zeroizing::new(bytes);
             targets.push(TargetFile {
                 path,
                 kind: DocKind::Config,
-                original: Zeroizing::new(bytes),
+                original: Some(payload.clone()),
+                payload,
             });
         }
     }
@@ -98,10 +132,12 @@ fn collect_targets(config_path: &Path) -> Result<Vec<TargetFile>> {
     profile_paths.sort();
     for path in profile_paths {
         if let Some(bytes) = read(&path, MAX_ENCRYPTED_BYTES)? {
+            let payload = Zeroizing::new(bytes);
             targets.push(TargetFile {
                 path,
                 kind: DocKind::Profile,
-                original: Zeroizing::new(bytes),
+                original: Some(payload.clone()),
+                payload,
             });
         }
     }
@@ -121,10 +157,17 @@ fn stage_file(path: &Path, new_bytes: &[u8]) -> Result<NamedTempFile> {
     Ok(temp)
 }
 
-/// Persist staged temp files; if any persist fails, restore every file that was
-/// already replaced back to its exact original bytes.
-fn commit_staged(staged: Vec<StagedFile>) -> Result<()> {
-    let mut replaced: Vec<(PathBuf, Zeroizing<Vec<u8>>)> = Vec::new();
+/// Persist staged temp files with a crash-detection marker and parent-dir fsync;
+/// if any persist fails, restore every replaced file (or remove newly created ones)
+/// and surface any rollback failure explicitly.
+fn commit_staged(config_path: &Path, op: &str, staged: Vec<StagedFile>) -> Result<()> {
+    ensure_no_pending_migration(config_path)?;
+    let marker = migration_marker_path(config_path);
+    let marker_body = format!("op={op}\ncount={}\n", staged.len());
+    atomic_write(&marker, marker_body.as_bytes()).context(CryptoError::MigrationFailed)?;
+    let _ = sync_parent_dir(&marker);
+
+    let mut replaced: Vec<(PathBuf, Option<Zeroizing<Vec<u8>>>)> = Vec::new();
     for (idx, item) in staged.into_iter().enumerate() {
         let StagedFile {
             path,
@@ -133,15 +176,56 @@ fn commit_staged(staged: Vec<StagedFile>) -> Result<()> {
         } = item;
         if let Err(err) = check_injected_failure(idx).and_then(|()| {
             temp.persist(&path).map_err(|e| anyhow!(e.error))?;
+            sync_parent_dir(&path)?;
             Ok(())
         }) {
+            let mut rollback_failures = Vec::new();
             for (prev_path, prev_bytes) in replaced.into_iter().rev() {
-                let _ = atomic_write(&prev_path, &prev_bytes);
+                let res = match prev_bytes {
+                    Some(bytes) => {
+                        atomic_write(&prev_path, &bytes).and_then(|()| sync_parent_dir(&prev_path))
+                    }
+                    None => match fs::remove_file(&prev_path) {
+                        Ok(()) => sync_parent_dir(&prev_path),
+                        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+                        Err(e) => Err(e.into()),
+                    },
+                };
+                if let Err(rb_err) = res {
+                    rollback_failures.push(format!("{}: {rb_err}", prev_path.display()));
+                }
             }
-            return Err(err.context(CryptoError::MigrationFailed));
+            if rollback_failures.is_empty() {
+                if let Err(rm_err) = fs::remove_file(&marker) {
+                    if rm_err.kind() != ErrorKind::NotFound {
+                        return Err(err
+                            .context(format!(
+                                "rollback succeeded but failed to clear migration marker: {rm_err}"
+                            ))
+                            .context(CryptoError::MigrationFailed));
+                    }
+                }
+                let _ = sync_parent_dir(&marker);
+                return Err(err.context(CryptoError::MigrationFailed));
+            }
+            // Keep the pending marker on disk so subsequent migrations refuse to
+            // overwrite a partially rolled-back directory.
+            return Err(err
+                .context(format!(
+                    "rollback failed for {} file(s): {}",
+                    rollback_failures.len(),
+                    rollback_failures.join("; ")
+                ))
+                .context(CryptoError::MigrationFailed));
         }
         replaced.push((path, original));
     }
+    if let Err(err) = fs::remove_file(&marker) {
+        if err.kind() != ErrorKind::NotFound {
+            return Err(anyhow!(err).context(CryptoError::MigrationFailed));
+        }
+    }
+    sync_parent_dir(&marker).context(CryptoError::MigrationFailed)?;
     Ok(())
 }
 
@@ -239,19 +323,21 @@ impl PersistenceStore {
         params.validate()?;
         let _cfg_guard = ACCESS.lock();
         let _prof_guard = library_access_lock();
+        ensure_no_pending_migration(&self.config_path)?;
         if self.is_encrypted_locked()? {
             return Err(CryptoError::AlreadyEncrypted.into());
         }
         let mut targets = collect_targets(&self.config_path)?;
-        if targets.iter().any(|t| is_encrypted_bytes(&t.original)) {
+        if targets.iter().any(|t| is_encrypted_bytes(&t.payload)) {
             return Err(CryptoError::AlreadyEncrypted.into());
         }
-        // Validate primary config if present so corrupt plaintext is not sealed over.
-        if let Some(primary) = targets.iter().find(|t| t.path == self.config_path) {
-            let text =
-                std::str::from_utf8(&primary.original).map_err(|_| CryptoError::MigrationFailed)?;
+        // Validate existing config files so corrupt plaintext is not sealed over.
+        for cfg_target in targets.iter().filter(|t| t.kind == DocKind::Config) {
+            let text = std::str::from_utf8(&cfg_target.payload)
+                .map_err(|_| CryptoError::MigrationFailed)?;
             decode_toml(text)?;
-        } else if targets.iter().all(|t| t.kind != DocKind::Config) {
+        }
+        if targets.iter().all(|t| t.kind != DocKind::Config) {
             let default_text = toml::to_string_pretty(&AppConfig::default())
                 .map_err(|_| anyhow!("配置无法保存为 TOML"))?;
             targets.insert(
@@ -259,12 +345,13 @@ impl PersistenceStore {
                 TargetFile {
                     path: self.config_path.clone(),
                     kind: DocKind::Config,
-                    original: Zeroizing::new(default_text.into_bytes()),
+                    original: None,
+                    payload: Zeroizing::new(default_text.into_bytes()),
                 },
             );
         }
         for target in &targets {
-            if target.original.len() > MAX_PROFILE_BYTES {
+            if target.payload.len() > MAX_PROFILE_BYTES {
                 return Err(CryptoError::MigrationFailed.into());
             }
         }
@@ -272,7 +359,7 @@ impl PersistenceStore {
         let new_key = SessionKey::generate(passphrase, params)?;
         let mut staged = Vec::with_capacity(targets.len());
         for target in targets {
-            let ciphertext = encrypt_and_verify(&target.original, target.kind, &new_key)?;
+            let ciphertext = encrypt_and_verify(&target.payload, target.kind, &new_key)?;
             let temp =
                 stage_file(&target.path, &ciphertext).context(CryptoError::MigrationFailed)?;
             staged.push(StagedFile {
@@ -281,7 +368,7 @@ impl PersistenceStore {
                 original: target.original,
             });
         }
-        commit_staged(staged)?;
+        commit_staged(&self.config_path, "enable", staged)?;
         self.session_key.set(new_key);
         Ok(())
     }
@@ -292,6 +379,7 @@ impl PersistenceStore {
         validate_passphrase(current_passphrase)?;
         let _cfg_guard = ACCESS.lock();
         let _prof_guard = library_access_lock();
+        ensure_no_pending_migration(&self.config_path)?;
         if !self.is_encrypted_locked()? {
             return Err(CryptoError::NotEncrypted.into());
         }
@@ -300,10 +388,10 @@ impl PersistenceStore {
             verify_passphrase_against_targets(&targets, &self.config_path, current_passphrase)?;
         let mut staged = Vec::with_capacity(targets.len());
         for target in targets {
-            if !is_encrypted_bytes(&target.original) {
+            if !is_encrypted_bytes(&target.payload) {
                 continue;
             }
-            let plaintext = decrypt_bytes(&target.original, target.kind, &verified_key)?;
+            let plaintext = decrypt_bytes(&target.payload, target.kind, &verified_key)?;
             let temp =
                 stage_file(&target.path, &plaintext).context(CryptoError::MigrationFailed)?;
             staged.push(StagedFile {
@@ -312,7 +400,7 @@ impl PersistenceStore {
                 original: target.original,
             });
         }
-        commit_staged(staged)?;
+        commit_staged(&self.config_path, "disable", staged)?;
         self.session_key.clear();
         Ok(())
     }
@@ -340,6 +428,7 @@ impl PersistenceStore {
         new_params.validate()?;
         let _cfg_guard = ACCESS.lock();
         let _prof_guard = library_access_lock();
+        ensure_no_pending_migration(&self.config_path)?;
         if !self.is_encrypted_locked()? {
             return Err(CryptoError::NotEncrypted.into());
         }
@@ -350,13 +439,13 @@ impl PersistenceStore {
         // Decrypt every file before deriving the new key or staging any writes.
         let mut decrypted = Vec::with_capacity(targets.len());
         for target in targets {
-            let plain = if is_encrypted_bytes(&target.original) {
-                decrypt_bytes(&target.original, target.kind, &old_key)?
+            let plain = if is_encrypted_bytes(&target.payload) {
+                decrypt_bytes(&target.payload, target.kind, &old_key)?
             } else {
-                if target.original.len() > MAX_PROFILE_BYTES {
+                if target.payload.len() > MAX_PROFILE_BYTES {
                     return Err(CryptoError::MigrationFailed.into());
                 }
-                Zeroizing::new(target.original.to_vec())
+                Zeroizing::new(target.payload.to_vec())
             };
             decrypted.push((target, plain));
         }
@@ -373,7 +462,7 @@ impl PersistenceStore {
                 original: target.original,
             });
         }
-        commit_staged(staged)?;
+        commit_staged(&self.config_path, "rotate", staged)?;
         self.session_key.set(new_key);
         Ok(())
     }
@@ -387,17 +476,16 @@ fn verify_passphrase_against_targets(
     let bak = backup_path(config_path);
     let primary = targets
         .iter()
-        .find(|t| t.path == config_path && is_encrypted_bytes(&t.original));
+        .find(|t| t.path == config_path && is_encrypted_bytes(&t.payload));
     if let Some(target) = primary {
-        match unlock_from_bytes(&target.original, DocKind::Config, passphrase) {
+        match unlock_from_bytes(&target.payload, DocKind::Config, passphrase) {
             Ok((_, key)) => return Ok(key),
             Err(CryptoError::AuthFailed) => {
                 if let Some(b) = targets
                     .iter()
-                    .find(|t| t.path == bak && is_encrypted_bytes(&t.original))
+                    .find(|t| t.path == bak && is_encrypted_bytes(&t.payload))
                 {
-                    if let Ok((_, key)) =
-                        unlock_from_bytes(&b.original, DocKind::Config, passphrase)
+                    if let Ok((_, key)) = unlock_from_bytes(&b.payload, DocKind::Config, passphrase)
                     {
                         return Ok(key);
                     }
@@ -409,9 +497,9 @@ fn verify_passphrase_against_targets(
     }
     if let Some(b) = targets
         .iter()
-        .find(|t| t.path == bak && is_encrypted_bytes(&t.original))
+        .find(|t| t.path == bak && is_encrypted_bytes(&t.payload))
     {
-        let (_, key) = unlock_from_bytes(&b.original, DocKind::Config, passphrase)?;
+        let (_, key) = unlock_from_bytes(&b.payload, DocKind::Config, passphrase)?;
         return Ok(key);
     }
     Err(CryptoError::NotEncrypted.into())

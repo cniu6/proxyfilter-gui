@@ -383,12 +383,9 @@ pub(super) fn resolve_target(
     }
 
     if candidates.is_empty() {
+        // Without any compatible/resolvable candidate, never fail open to Direct.
         return Some(ResolvedRoute {
-            action: if group.fallback_direct {
-                RuleAction::Direct
-            } else {
-                RuleAction::Block
-            },
+            action: RuleAction::Block,
             via_nic: group.bind_nic_id.clone(),
             latency_ms: None,
             healthy: false,

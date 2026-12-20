@@ -200,3 +200,19 @@ fn independent_nic_path_is_machine_local_across_export_and_import() {
         import_routing_into(&local, &hostile.to_string(), ExportFormat::Json).unwrap();
     assert!(!imported_into_off.independent_nic_path);
 }
+
+#[test]
+fn clash_rejects_block_scalar_quote_bypass_for_anchors() {
+    let yaml = r#"mode: rule
+proxies:
+  - name: p
+    type: http
+    server: example.com
+    port: 80
+    password: |
+      "
+rules: &a
+  - *a
+"#;
+    assert!(import_config_from_str(yaml, YAML).is_err());
+}
