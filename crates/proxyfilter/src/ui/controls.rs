@@ -142,7 +142,7 @@ pub(super) fn interface_toggle(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp
 
 impl ProxyFilterApp {
     /// Explicitly refresh the local adapter picker off the UI thread; never enumerate from render.
-    pub(super) fn refresh_interfaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn refresh_interfaces(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.interfaces_pending {
             return;
         }
@@ -153,9 +153,9 @@ impl ProxyFilterApp {
         let task = cx
             .background_executor()
             .spawn(async { proxyfilter_engine::try_list_system_interfaces() });
-        cx.spawn_in(window, async move |weak, cx| {
+        cx.spawn(async move |weak, cx| {
             let result = task.await;
-            let _ = weak.update_in(cx, |app, _window, cx| {
+            let _ = weak.update(cx, |app, cx| {
                 if app.interfaces_epoch != epoch {
                     return;
                 }

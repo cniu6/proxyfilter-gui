@@ -64,6 +64,8 @@
   "group_saved": "プロキシグループを保存しました。",
   "group_deleted": "プロキシグループを削除しました。",
   "group_empty_err": "メンバーノードを 1 つ以上選択してください。",
+  "max_latency_error": "最大遅延は 0 より大きい整数（ミリ秒）で指定してください。",
+  "tolerance_error": "許容差は 0 以上の整数（ミリ秒）で指定してください。",
   "member_count": "{count} メンバー",
   "latency_ms": "{ms} ms",
   "resolved_direct": "直接接続フォールバック",

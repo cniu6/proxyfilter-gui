@@ -142,16 +142,16 @@ impl ProxyFilterApp {
 
     /// Reap expired toasts and start the lightweight self-stopping clock while
     /// at least one toast is mounted.
-    pub(super) fn tick_toasts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tick_toasts(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let animate = crate::ui::animations_enabled() && !cx.reduce_motion();
         reap(&mut self.toasts, Instant::now(), animate);
         if self.toasts.is_empty() || self.toast_clock_running {
             return;
         }
         self.toast_clock_running = true;
-        cx.spawn_in(window, async move |weak, cx| loop {
+        cx.spawn(async move |weak, cx| loop {
             cx.background_executor().timer(TICK_INTERVAL).await;
-            let keep_going = weak.update_in(cx, |app, _window, cx| {
+            let keep_going = weak.update(cx, |app, cx| {
                 let animate = crate::ui::animations_enabled() && !cx.reduce_motion();
                 let changed = reap(&mut app.toasts, Instant::now(), animate);
                 if changed {
