@@ -197,16 +197,17 @@ pub fn apply_rules_batch(
     gen_id: impl Fn(&str) -> String,
 ) -> Result<usize> {
     let count = imported.len();
+    let mut next = cfg.clone();
     match mode {
         BatchImportMode::Replace => {
             ensure!(
                 imported.iter().all(|r| r.id != DEFAULT_RULE_ID),
                 Issue::RuleId
             );
-            cfg.rules = imported;
+            next.rules = imported;
         }
         BatchImportMode::Append => {
-            let mut taken: HashSet<String> = cfg.rules.iter().map(|r| r.id.clone()).collect();
+            let mut taken: HashSet<String> = next.rules.iter().map(|r| r.id.clone()).collect();
             let mut seen_batch = HashSet::with_capacity(imported.len());
             for rule in &mut imported {
                 if !rule.id.is_empty() && !seen_batch.insert(rule.id.clone()) {
@@ -219,8 +220,8 @@ pub fn apply_rules_batch(
                     rule.id = fresh_unique(&mut taken, "rule", &gen_id);
                 }
             }
-            let existing = evaluation_order_with_default(&cfg.rules, cfg.default_rule_priority);
-            let mut slots: Vec<Option<RoutingRule>> = std::mem::take(&mut cfg.rules)
+            let existing = evaluation_order_with_default(&next.rules, next.default_rule_priority);
+            let mut slots: Vec<Option<RoutingRule>> = std::mem::take(&mut next.rules)
                 .into_iter()
                 .map(Some)
                 .collect();
@@ -233,23 +234,23 @@ pub fn apply_rules_batch(
             };
             for entry in existing.into_iter().take(insert_at) {
                 if let OrderEntry::Rule(i) = entry {
-                    combined.push(OrderEntry::Rule(cfg.rules.len()));
-                    cfg.rules.push(slots[i].take().expect("rule exists"));
+                    combined.push(OrderEntry::Rule(next.rules.len()));
+                    next.rules.push(slots[i].take().expect("rule exists"));
                 } else {
                     combined.push(OrderEntry::Default);
                 }
             }
             for rule in imported {
-                combined.push(OrderEntry::Rule(cfg.rules.len()));
-                cfg.rules.push(rule);
+                combined.push(OrderEntry::Rule(next.rules.len()));
+                next.rules.push(rule);
             }
             if trailing_default {
                 combined.push(OrderEntry::Default);
             }
             let total = combined.len();
             let mut next_default = None;
-            let mut next_rules = Vec::with_capacity(cfg.rules.len());
-            let mut rslots: Vec<Option<RoutingRule>> = std::mem::take(&mut cfg.rules)
+            let mut next_rules = Vec::with_capacity(next.rules.len());
+            let mut rslots: Vec<Option<RoutingRule>> = std::mem::take(&mut next.rules)
                 .into_iter()
                 .map(Some)
                 .collect();
@@ -267,11 +268,12 @@ pub fn apply_rules_batch(
                     }
                 }
             }
-            cfg.rules = next_rules;
-            cfg.default_rule_priority = next_default;
+            next.rules = next_rules;
+            next.default_rule_priority = next_default;
         }
     }
-    cfg.validate()?;
+    next.validate()?;
+    *cfg = next;
     Ok(count)
 }
 
@@ -284,19 +286,20 @@ pub fn apply_proxies_batch(
     gen_id: impl Fn(&str) -> String,
 ) -> Result<usize> {
     let count = imported.proxies.len() + imported.proxy_groups.len() + imported.proxy_chains.len();
+    let mut next = cfg.clone();
     match mode {
         BatchImportMode::Replace => {
-            cfg.proxies = imported.proxies;
-            cfg.proxy_groups = imported.proxy_groups;
-            cfg.proxy_chains = imported.proxy_chains;
+            next.proxies = imported.proxies;
+            next.proxy_groups = imported.proxy_groups;
+            next.proxy_chains = imported.proxy_chains;
         }
         BatchImportMode::Append => {
-            let mut taken: HashSet<String> = cfg
+            let mut taken: HashSet<String> = next
                 .proxies
                 .iter()
                 .map(|n| n.id.clone())
-                .chain(cfg.proxy_groups.iter().map(|g| g.id.clone()))
-                .chain(cfg.proxy_chains.iter().map(|c| c.id.clone()))
+                .chain(next.proxy_groups.iter().map(|g| g.id.clone()))
+                .chain(next.proxy_chains.iter().map(|c| c.id.clone()))
                 .collect();
             let mut seen_batch = HashSet::new();
             let mut remap: HashMap<String, String> = HashMap::new();
@@ -342,12 +345,13 @@ pub fn apply_proxies_batch(
                     }
                 }
             }
-            cfg.proxies.extend(imported.proxies);
-            cfg.proxy_groups.extend(imported.proxy_groups);
-            cfg.proxy_chains.extend(imported.proxy_chains);
+            next.proxies.extend(imported.proxies);
+            next.proxy_groups.extend(imported.proxy_groups);
+            next.proxy_chains.extend(imported.proxy_chains);
         }
     }
-    cfg.validate()?;
+    next.validate()?;
+    *cfg = next;
     Ok(count)
 }
 
