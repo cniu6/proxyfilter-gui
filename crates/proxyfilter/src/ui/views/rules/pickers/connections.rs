@@ -23,7 +23,7 @@ pub(in crate::ui::views::rules) struct ConnPicker {
     worker: Option<u64>,
     pub batch: Option<ConnectionTable>,
     pub read_error: Option<String>,
-    pub page: usize,
+    pub scroll: UniformListScrollHandle,
     pub established_only: bool,
     pub exclude_loopback: bool,
     pub selected: Option<PickedConn>,
@@ -51,7 +51,7 @@ impl ConnPicker {
             worker: None,
             batch: None,
             read_error: None,
-            page: 0,
+            scroll: UniformListScrollHandle::new(),
             established_only: false,
             exclude_loopback: false,
             selected: None,
@@ -83,7 +83,7 @@ impl ConnPicker {
     pub fn dismiss(&mut self) {
         self.open = false;
         self.generation = self.generation.wrapping_add(1);
-        self.page = 0;
+        self.scroll = UniformListScrollHandle::new();
         self.batch = None;
         self.read_error = None;
         self.selected = None;
@@ -99,7 +99,7 @@ impl ConnPicker {
         }
         self.generation = self.generation.wrapping_add(1);
         self.worker = Some(self.generation);
-        self.page = 0;
+        self.scroll = UniformListScrollHandle::new();
         self.batch = None;
         self.read_error = None;
         self.selected = None;
@@ -157,7 +157,7 @@ impl ProxyFilterApp {
             conn.open = true;
             if conn.tab != tab {
                 conn.tab = tab;
-                conn.page = 0;
+                conn.scroll = UniformListScrollHandle::new();
                 conn.selected = None;
                 conn.cond = CondFlags::new();
             }

@@ -6,8 +6,6 @@ crate::i18n::catalog! {
     cancel;
     delete;
     edit;
-    previous;
-    next;
     all;
     direct;
     block;

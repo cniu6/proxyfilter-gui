@@ -75,7 +75,6 @@
   "empty_title": "尚無代理",
   "table_summary": "代理組 {groups} · 節點 {nodes}（線上 {online}）· 本次流量 {total}",
   "table_hint": "雙擊編輯；拖曳排序，拖到代理群組上即加入該組；手動組在目標欄切換成員",
-  "page_summary": "{total} 項 · 第 {page} / {pages} 頁",
   "col_traffic": "本次流量",
   "col_server": "伺服器 IP",
   "server_v4": "IPv4 {address}",

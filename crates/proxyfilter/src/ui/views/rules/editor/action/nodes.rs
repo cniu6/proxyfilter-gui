@@ -5,11 +5,12 @@ use crate::i18n::{nodes as n_tr, rules::editor as tr};
 use crate::ui::tokens::BODY;
 use crate::ui::{
     components::hint,
-    controls::{pager, PAGE_SIZE},
+    controls::{pick_list_height, PICK_ROW_H},
     rule_draft::{udp_node_ok, ActionDraft, RuleDraft, Slot},
     widgets::pill::{tag_pill, TagTone},
     ProxyFilterApp,
 };
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable};
 use gpui_kit::*;
 use proxyfilter_core::{
@@ -60,23 +61,6 @@ pub(super) fn form_ref(draft: &RuleDraft, side: Side) -> Option<&ActionDraft> {
     }
 }
 
-fn set_page(side: Side) -> fn(&mut ProxyFilterApp, usize) {
-    match side {
-        Side::Tcp => |app, index| {
-            if let Some(d) = &mut app.rule {
-                d.action.page = index;
-            }
-        },
-        Side::Udp => |app, index| {
-            if let Some(d) = &mut app.rule {
-                if let Some(udp) = &mut d.udp {
-                    udp.page = index;
-                }
-            }
-        },
-    }
-}
-
 /// Display fields only; node ids never reach a label.
 struct NodeRow {
     id: String,
@@ -88,7 +72,7 @@ struct NodeRow {
     udp_eligible: bool,
 }
 
-fn node_rows(app: &ProxyFilterApp, page: usize, include_groups: bool) -> (usize, Vec<NodeRow>) {
+fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
     let cfg = app.core.config.read();
     let mut all = Vec::with_capacity(
         cfg.proxies.len()
@@ -151,10 +135,7 @@ fn node_rows(app: &ProxyFilterApp, page: usize, include_groups: bool) -> (usize,
             udp_eligible: udp_node_ok(node),
         });
     }
-    let total = all.len();
-    let start = page.min(total.saturating_sub(1) / PAGE_SIZE) * PAGE_SIZE;
-    let rows = all.into_iter().skip(start).take(PAGE_SIZE).collect();
-    (total, rows)
+    all
 }
 
 fn picked(form: &ActionDraft, row: &NodeRow, multi: bool) -> bool {
@@ -169,7 +150,6 @@ fn node_button(
     app: &ProxyFilterApp,
     side: Side,
     row: &NodeRow,
-    index: usize,
     multi: bool,
     picked_now: bool,
     cx: &Context<ProxyFilterApp>,
@@ -238,8 +218,9 @@ fn node_button(
             cx,
         ))
         .child(hint(status, cx));
-    let mut button = Button::new(format!("node-row-{}-{index}", side.key()))
+    let mut button = Button::new(format!("node-row-{}-{}", side.key(), row.id))
         .w_full()
+        .h(crate::ui::tokens::TABLE_ROW_H)
         .child(inner);
     if picked_now {
         let primary = cx.theme().primary;
@@ -278,7 +259,8 @@ pub(super) fn node_list(
     let Some(form) = form_ref(draft, side) else {
         return v_flex();
     };
-    let (total, rows) = node_rows(app, form.page, !multi);
+    let rows = std::rc::Rc::new(node_rows(app, !multi));
+    let total = rows.len();
     let mut body = v_flex().gap_1();
     if side.is_udp() {
         body = body.child(hint(tr::udp_node_hint(), cx));
@@ -286,27 +268,46 @@ pub(super) fn node_list(
     if total == 0 {
         return body.child(hint(tr::no_upstreams(), cx));
     }
-    body =
-        body.child(v_flex().gap_1().children(
-            rows.iter().enumerate().map(|(i, row)| {
-                node_button(app, side, row, i, multi, picked(form, row, multi), cx)
-            }),
-        ));
-    if total > PAGE_SIZE {
-        body = body.child(pager(
-            match side {
-                Side::Tcp => "node-pager-tcp",
-                Side::Udp => "node-pager-udp",
+    // Virtual list: only rows inside the bounded viewport are built, and the
+    // selection lives in the draft by node id, never by row index.
+    let list_id = match side {
+        Side::Tcp => "node-list-tcp",
+        Side::Udp => "node-list-udp",
+    };
+    let list = uniform_list(
+        list_id,
+        total,
+        cx.processor(
+            move |this: &mut ProxyFilterApp, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|i| rows.get(i))
+                    .map(|row| {
+                        let now = this
+                            .rule
+                            .as_ref()
+                            .and_then(|d| form_ref(d, side))
+                            .is_some_and(|f| picked(f, row, multi));
+                        div()
+                            .h(PICK_ROW_H)
+                            .py(px(2.))
+                            .child(node_button(this, side, row, multi, now, cx))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
             },
-            total,
-            form.page,
-            set_page(side),
-            cx,
-        ));
-    }
-    body
+        ),
+    )
+    .track_scroll(&form.scroll)
+    .size_full();
+    body.child(
+        div()
+            .relative()
+            .w_full()
+            .h(pick_list_height(total))
+            .child(list)
+            .vertical_scrollbar(&form.scroll),
+    )
 }
-
 /// Single-select proxy node list for one action kind.
 pub(super) fn proxy_picker(
     app: &ProxyFilterApp,

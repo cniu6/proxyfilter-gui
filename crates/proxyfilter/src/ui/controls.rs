@@ -1,53 +1,23 @@
 //! Shared interaction patterns for long lists and confirmations.
 use super::widgets::dense_table::icon_action;
-use super::{components::hint, Confirm, ProxyFilterApp};
+use super::{Confirm, ProxyFilterApp};
 use crate::i18n::{common, nodes as tr};
 use crate::problem::Problem;
 use crate::ui::widgets::control::ControlExt;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-pub(super) const PAGE_SIZE: usize = 12;
+/// Row stride of a dialog picker list (30 px row plus 2 px breathing room each side).
+pub(super) const PICK_ROW_H: Pixels = px(34.);
+/// Rows visible before a picker list starts scrolling.
+pub(super) const PICK_VISIBLE_ROWS: usize = 8;
 
-/// Render a bounded page so a large profile doesn't create thousands of GPUI inputs.
-pub(super) fn pager(
-    label: &'static str,
-    total: usize,
-    index: usize,
-    set: fn(&mut ProxyFilterApp, usize),
-    cx: &Context<ProxyFilterApp>,
-) -> Div {
-    let pages = total.div_ceil(PAGE_SIZE).max(1);
-    let index = index.min(pages - 1);
-    h_flex()
-        .items_center()
-        .gap_2()
-        .flex_wrap()
-        .child(hint(tr::page_summary(total, index + 1, pages), cx))
-        .when(index > 0, |row| {
-            row.child(
-                Button::new((label, 0usize))
-                    .text_label(common::previous())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        set(this, index - 1);
-                        cx.notify();
-                    })),
-            )
-        })
-        .when(index + 1 < pages, |row| {
-            row.child(
-                Button::new((label, 1usize))
-                    .text_label(common::next())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        set(this, index + 1);
-                        cx.notify();
-                    })),
-            )
-        })
+/// Bounded viewport height for a virtual picker list: it shrinks for short
+/// lists and never grows past `PICK_VISIBLE_ROWS` rows however long the data.
+pub(super) fn pick_list_height(count: usize) -> Pixels {
+    PICK_ROW_H * count.clamp(1, PICK_VISIBLE_ROWS) as f32
 }
-
 /// Dense table delete trigger: opens the centered confirmation modal rather
 /// than cramming inline red confirm buttons into a 30 px row.
 pub(super) fn deletion_icon(
@@ -226,5 +196,17 @@ impl ProxyFilterApp {
             Some(nic) => tr::bound_visible(&nic.friendly_name, clear_label),
             None => tr::bound_missing(clear_label),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pick_list_height, PICK_ROW_H, PICK_VISIBLE_ROWS};
+
+    #[test]
+    fn pick_list_height_is_bounded() {
+        assert_eq!(pick_list_height(0), PICK_ROW_H);
+        assert_eq!(pick_list_height(3), PICK_ROW_H * 3.0);
+        assert_eq!(pick_list_height(5000), pick_list_height(PICK_VISIBLE_ROWS));
     }
 }

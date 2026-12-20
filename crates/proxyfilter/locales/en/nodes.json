@@ -75,7 +75,6 @@
   "empty_title": "No proxies yet",
   "table_summary": "{groups} groups · {nodes} nodes ({online} online) · {total} this session",
   "table_hint": "Double-click to edit; drag to reorder, or onto a group to add it; manual groups switch members in the Target column",
-  "page_summary": "Total: {total} · Page {page} of {pages}",
   "col_traffic": "This session",
   "col_server": "Server IP",
   "server_v4": "IPv4 {address}",
