@@ -23,6 +23,7 @@ pub(super) enum TypeTone {
     Strategy,
     Socks,
     Http,
+    Shadowsocks,
 }
 
 /// One state per row, read the same way for nodes and groups.
@@ -43,9 +44,14 @@ pub(super) struct ProxyRow {
     pub kind: Kind,
     pub id: String,
     pub name: String,
-    /// Secondary text after the name: member count for a group, the groups
-    /// that use a node.
+    /// Secondary text after the name: member count and latency bounds for a group.
     pub detail: String,
+    /// Names of proxy groups that include this node (shown in flat node lists).
+    pub group_badges: Vec<String>,
+    /// User-defined organizational tags attached to a node.
+    pub tags: Vec<String>,
+    pub has_auth: bool,
+    pub insecure_tls: bool,
     pub type_label: String,
     pub tone: TypeTone,
     /// Node address, or the member a group resolves to right now.
@@ -267,6 +273,10 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
         id: group.id.clone(),
         name: group.name.clone(),
         detail,
+        group_badges: Vec::new(),
+        tags: Vec::new(),
+        has_auth: false,
+        insecure_tls: false,
         type_label: super::group_editor::strategy_label(group.strategy).to_owned(),
         tone: TypeTone::Strategy,
         target,
@@ -303,8 +313,10 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         ProxyProtocol::Socks4a => (auth_tr::socks4a_tcp(), TypeTone::Socks),
         ProxyProtocol::Http => (tr::http_tcp(), TypeTone::Http),
         ProxyProtocol::Https => (auth_tr::https_tcp(), TypeTone::Http),
-        ProxyProtocol::Shadowsocks if node.supports_udp => (auth_tr::ss_udp(), TypeTone::Strategy),
-        ProxyProtocol::Shadowsocks => (auth_tr::ss_tcp(), TypeTone::Strategy),
+        ProxyProtocol::Shadowsocks if node.supports_udp => {
+            (auth_tr::ss_udp(), TypeTone::Shadowsocks)
+        }
+        ProxyProtocol::Shadowsocks => (auth_tr::ss_tcp(), TypeTone::Shadowsocks),
     };
     let health = match (node.healthy, node.latency_ms) {
         (true, ms) => Health::Up(ms),
@@ -318,25 +330,14 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         (Health::Down, None) => tr::unavailable().to_owned(),
         _ => tr::not_probed().to_owned(),
     };
-    let used_by: Vec<&str> = ctx
+    let used_by: Vec<String> = ctx
         .groups
         .iter()
         .filter(|g| g.members.contains(&node.id))
-        .map(|g| g.name.as_str())
+        .map(|g| g.name.clone())
         .collect();
-    let mut detail = used_by.join(" · ");
-    if node.has_credentials() && node.protocol != ProxyProtocol::Shadowsocks {
-        if !detail.is_empty() {
-            detail.push_str(" · ");
-        }
-        detail.push_str(auth_tr::auth_badge());
-    }
-    if node.protocol.uses_tls() && node.tls_skip_verify {
-        if !detail.is_empty() {
-            detail.push_str(" · ");
-        }
-        detail.push_str(auth_tr::insecure_tls_badge());
-    }
+    let has_auth = node.has_credentials() && node.protocol != ProxyProtocol::Shadowsocks;
+    let insecure_tls = node.protocol.uses_tls() && node.tls_skip_verify;
     let target = if node.host.contains(':') {
         format!("[{}]:{}", node.host, node.port)
     } else {
@@ -348,7 +349,11 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         kind: Kind::Node,
         id: node.id.clone(),
         name: node.name.clone(),
-        detail,
+        detail: String::new(),
+        group_badges: used_by,
+        tags: node.tags.clone(),
+        has_auth,
+        insecure_tls,
         type_label: type_label.to_owned(),
         tone,
         target,

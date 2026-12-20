@@ -77,4 +77,6 @@ crate::i18n::catalog! {
     batch_bottom;
     batch_move_hint;
     batch_default_immutable;
+    batch_move_group;
+    batch_clear_group;
 }

@@ -79,6 +79,7 @@ mod tests {
             cipher: None,
             tls_skip_verify: false,
             supports_udp: false,
+            tags: vec![],
             healthy: false,
             latency_ms: None,
         };

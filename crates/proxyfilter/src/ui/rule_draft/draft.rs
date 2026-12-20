@@ -119,6 +119,8 @@ pub struct RuleDraft {
     pub is_default: bool,
     pub place: PlaceChoice,
     pub name: Field,
+    pub group: Field,
+    pub tags: Field,
     pub priority: Field,
     pub priority_custom: bool,
     pub enabled: bool,
@@ -183,6 +185,8 @@ impl RuleDraft {
     /// are untouched, so switching language never clears an edit.
     pub(in crate::ui) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
         self.name.refresh(window, cx);
+        self.group.refresh(window, cx);
+        self.tags.refresh(window, cx);
         self.priority.refresh(window, cx);
         self.apps.refresh(window, cx);
         self.hosts.refresh(window, cx);
@@ -224,6 +228,8 @@ impl RuleDraft {
     pub(super) fn values(&self, cx: &App) -> Values {
         Values {
             name: self.name.text(cx),
+            group: self.group.text(cx),
+            tags: self.tags.text(cx),
             priority: self.priority.text(cx),
             enabled: self.enabled,
             apps: self.apps.text(cx),

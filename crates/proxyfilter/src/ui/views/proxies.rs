@@ -62,6 +62,30 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 })),
         )
         .child(
+            Button::new("proxies-copy-export")
+                .icon(IconName::Copy)
+                .text_label(crate::i18n::batch_io::copy_export())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::ui::views::batch_io::request_copy(
+                        this,
+                        crate::ui::views::batch_io::BatchIoKind::Proxies,
+                        cx,
+                    );
+                })),
+        )
+        .child(
+            Button::new("proxies-paste-import")
+                .text_label(crate::i18n::batch_io::paste_import())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    crate::ui::views::batch_io::open(
+                        this,
+                        crate::ui::views::batch_io::BatchIoKind::Proxies,
+                        window,
+                        cx,
+                    );
+                })),
+        )
+        .child(
             Button::new("new-proxy-group")
                 .icon(AssetIcon::Layers)
                 .text_label(tr::add_group())
@@ -196,6 +220,18 @@ fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFi
                 })),
         )
         .child(group_picker(app, selected, cx))
+        .child(
+            Button::new("proxy-copy-selected")
+                .icon(IconName::Copy)
+                .text_label(crate::i18n::batch_io::copy_selected())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::ui::views::batch_io::request_copy(
+                        this,
+                        crate::ui::views::batch_io::BatchIoKind::Proxies,
+                        cx,
+                    );
+                })),
+        )
         .child(control::refresh_button(
             "proxy-refresh-ips-spin",
             Button::new("proxy-refresh-ips")
@@ -313,6 +349,37 @@ impl ProxyFilterApp {
         };
         let mut candidate = self.core.config.read().clone();
         if !batch::apply_move_to(&mut candidate, dragged, target, &selected) {
+            return;
+        }
+        self.apply_async(
+            frame,
+            candidate,
+            tr::batch_applied(),
+            window,
+            cx,
+            move |app, ok, _| {
+                if ok && app.node_batch.pinned_revision() == Some(revision) {
+                    app.node_batch.repin_revision(app.core.config_revision());
+                }
+            },
+        );
+    }
+
+    pub(in crate::ui) fn run_reorder_member(
+        &mut self,
+        group_id: &str,
+        from_id: &str,
+        to_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = self.core.config_revision();
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let mut candidate = self.core.config.read().clone();
+        if !batch::apply_reorder_member(&mut candidate, group_id, from_id, to_id) {
             return;
         }
         self.apply_async(

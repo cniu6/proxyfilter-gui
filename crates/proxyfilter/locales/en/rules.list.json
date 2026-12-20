@@ -27,10 +27,15 @@
   "need_draft": "Save or discard the current draft first",
   "clear_filter": "Clear the filter and search before reordering",
   "no_matching_rules": "No rules match the current filter.",
-  "default_rule_title": "Default (Fallback)",
+  "default_rule_title": "Default rule",
   "default_immutable": "Built-in default rule can be toggled and reordered, but cannot be cloned or deleted",
   "enabled_of_total": "{enabled} of {total} enabled",
-  "order_hint": "Rules match top to bottom; anything unmatched uses Default",
+  "order_hint": "Rules match top to bottom; anything unmatched uses Default rule",
   "col_enabled": "On",
-  "edit_default": "Edit the Default rule"
+  "edit_default": "Edit the Default rule",
+  "matched_badge": "Matched",
+  "select_group": "Select group",
+  "all_groups": "All groups",
+  "ungrouped": "Ungrouped",
+  "filter_group_hint": "Filter rules by group (does not change match order)"
 }

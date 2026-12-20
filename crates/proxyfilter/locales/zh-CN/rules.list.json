@@ -27,10 +27,15 @@
   "need_draft": "请先保存或放弃当前草稿",
   "clear_filter": "请清除筛选与搜索后调序",
   "no_matching_rules": "没有符合当前筛选的规则。",
-  "default_rule_title": "默认保底规则",
-  "default_immutable": "内置默认保底规则可开关和调整优先级，不可删除或克隆",
+  "default_rule_title": "默认规则",
+  "default_immutable": "内置默认规则可开关和调整优先级，不可删除或克隆",
   "enabled_of_total": "已启用 {enabled} / 共 {total} 项",
-  "order_hint": "从上到下依次匹配，未命中走默认保底规则",
+  "order_hint": "从上到下依次匹配，未命中走默认规则",
   "col_enabled": "启用",
-  "edit_default": "编辑默认保底规则"
+  "edit_default": "编辑默认规则",
+  "matched_badge": "匹配",
+  "select_group": "选本组",
+  "all_groups": "全部分组",
+  "ungrouped": "未分组",
+  "filter_group_hint": "按规则分组筛选列表（不影响实际匹配顺序）"
 }

@@ -1652,6 +1652,7 @@ mod tests {
             bind_nic_id: None,
             latency_ms: None,
             healthy: true,
+            tags: vec![],
         }
     }
 

@@ -30,6 +30,7 @@ fn node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: false,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: false,
     }

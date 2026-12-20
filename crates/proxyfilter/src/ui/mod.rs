@@ -129,6 +129,7 @@ enum Confirm {
     ClearLogs,
     ExportPlaintextFile,
     CopyPlaintextToml,
+    CopyPlaintextBatch(views::batch_io::BatchIoKind),
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
 }
@@ -208,10 +209,12 @@ pub struct ProxyFilterApp {
     _conn_search_sub: Subscription,
     proxy_filter: ProxyKindFilter,
     rule_filter: RuleFilter,
+    rule_group_filter: Option<String>,
     rule_screen: views::rules::Screen,
     profiles_cache: profiles_cache::ProfilesCache,
     profile_form: Option<views::profiles::ProfileForm>,
     profile_modal: Option<views::profiles::ProfileModalState>,
+    batch_io: Option<views::batch_io::BatchIoModal>,
     profile_order: Vec<String>,
     proc_modal: Option<views::rules::proc_modal::ProcModalState>,
     profile_name: Field,
@@ -438,10 +441,12 @@ impl ProxyFilterApp {
             _conn_search_sub,
             proxy_filter: ProxyKindFilter::All,
             rule_filter: RuleFilter::All,
+            rule_group_filter: None,
             rule_screen: views::rules::Screen::new(window, cx),
             profiles_cache: profiles_cache::ProfilesCache::default(),
             profile_form: None,
             profile_modal: None,
+            batch_io: None,
             tun_modal: None,
             profile_order,
             proc_modal: None,
@@ -653,6 +658,7 @@ impl ProxyFilterApp {
             }
             self.profile_form = None;
             self.profile_modal = None;
+            self.batch_io = None;
             self.proc_modal = None;
         }
     }

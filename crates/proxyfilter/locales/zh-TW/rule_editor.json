@@ -1,6 +1,6 @@
 {
   "name_placeholder": "規則名稱",
-  "default_title": "預設動作",
+  "default_title": "預設規則",
   "back_list": "返回列表",
   "keep_draft": "收起並保留草稿",
   "save_apply": "保存並應用",
@@ -56,5 +56,7 @@
   "draft_name_seed": "草稿規則",
   "reason_insert": "插入位置無效，規則未保存。",
   "reason_priority": "請輸入整數優先級權重（如 500、100、0、-100）。",
+  "reason_group": "分組名稱需不超過 48 個字元，且不含控制字元。",
+  "reason_tags": "最多 16 個標籤，每個不超過 32 個字元，且不含控制字元。",
   "discard_title": "放棄未儲存的規則修改？"
 }

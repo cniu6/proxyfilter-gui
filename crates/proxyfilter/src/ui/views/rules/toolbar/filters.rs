@@ -1,10 +1,10 @@
 //! Toolbar row 2: rule search box plus status and protocol filter chips.
-use super::super::FILTERS;
+use super::super::{filter, FILTERS};
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
-use crate::ui::widgets::control::search_input;
+use crate::ui::widgets::control::{self, search_input, ControlExt};
 use crate::ui::{widgets::segmented, ProxyFilterApp};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{h_flex, menu::PopupMenuItem, v_flex};
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
@@ -47,6 +47,73 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         },
         cx,
     );
+    let groups = filter::existing_groups(&app.core.config.read().rules);
+    let current_group = app.rule_group_filter.clone();
+    let group_label = match current_group.as_deref() {
+        None => tr::all_groups().to_owned(),
+        Some("") => tr::ungrouped().to_owned(),
+        Some(name) => name.to_owned(),
+    };
+    let entity = cx.entity().downgrade();
+    let group_picker = control::picker("rule-filter-group")
+        .text_label(group_label)
+        .tooltip(tr::filter_group_hint())
+        .picker_menu(move |menu, _, _| {
+            let mut menu = menu
+                .item(
+                    control::menu_item(tr::all_groups())
+                        .checked(current_group.is_none())
+                        .on_click({
+                            let entity = entity.clone();
+                            move |_, _, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.rule_group_filter = None;
+                                    this.rule_screen.scroll_to_top();
+                                    this.rule_screen.selected = None;
+                                    this.sync_rule_selection(cx);
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                )
+                .item(
+                    control::menu_item(tr::ungrouped())
+                        .checked(current_group.as_deref() == Some(""))
+                        .on_click({
+                            let entity = entity.clone();
+                            move |_, _, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.rule_group_filter = Some(String::new());
+                                    this.rule_screen.scroll_to_top();
+                                    this.rule_screen.selected = None;
+                                    this.sync_rule_selection(cx);
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                );
+            if !groups.is_empty() {
+                menu = menu.item(PopupMenuItem::separator());
+                for name in &groups {
+                    let chosen = name.clone();
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        control::menu_item(name.clone())
+                            .checked(current_group.as_deref() == Some(name.as_str()))
+                            .on_click(move |_, _, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.rule_group_filter = Some(chosen.clone());
+                                    this.rule_screen.scroll_to_top();
+                                    this.rule_screen.selected = None;
+                                    this.sync_rule_selection(cx);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+            }
+            menu
+        });
     h_flex()
         .items_center()
         .gap_2()
@@ -57,4 +124,5 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         )))
         .child(status)
         .child(proto_chips)
+        .child(group_picker)
 }

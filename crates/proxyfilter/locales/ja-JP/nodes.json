@@ -109,7 +109,7 @@
   "blocked_rule": "ルール「{name}」が使用中",
   "blocked_default": "デフォルト動作が使用中",
   "blocked_group": "グループ「{name}」のメンバーです",
-  "blocked_port": "固定プロキシポート「{id}」が参照しています",
+  "blocked_port": "固定プロキシポート「{name}」が使用中",
   "blocked_chain": "プロキシチェーン「{name}」の経由先です",
   "confirm_batch_delete": "選択した {count} 件を削除しますか？元に戻せません。",
   "batch_deleted": "{count} 件を削除しました",
@@ -127,5 +127,9 @@
   "selection_stale": "設定が変更されたため選択をクリアしました。もう一度選択してください。",
   "col_exit": "出口 IP",
   "refresh_servers": "選択したサーバーを確認。選択がなければ表示中の全件が対象",
-  "refresh_visible_exits": "選択したノードの出口を確認。選択がなければ表示中の全件が対象"
+  "refresh_visible_exits": "選択したノードの出口を確認。選択がなければ表示中の全件が対象",
+  "tags_label": "タグ（任意、; または , 区切り）",
+  "tags_placeholder": "例: 専用線; 低遅延",
+  "tags_error": "タグは最大 16 個、各 32 文字以内（制御文字不可）にしてください。",
+  "ungrouped_nodes": "未グループ化ノード"
 }

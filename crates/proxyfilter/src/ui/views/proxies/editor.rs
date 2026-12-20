@@ -57,6 +57,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
             cx,
         ))
         .child(draft.name.render(tr::display_name(), cx))
+        .child(draft.tags.render(tr::tags_label(), cx))
         .child(
             h_flex()
                 .gap_3()

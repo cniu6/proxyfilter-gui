@@ -1,0 +1,21 @@
+{
+  "copy_export": "複製匯出",
+  "copy_selected": "複製已選",
+  "paste_import": "貼上匯入",
+  "title_rules": "批次貼上匯入規則",
+  "title_proxies": "批次貼上匯入代理",
+  "paste_clipboard": "讀取剪貼簿",
+  "clear": "清空",
+  "mode_append": "附加合併",
+  "mode_replace": "取代全部",
+  "paste_hint": "貼上或讀取 TOML / JSON 文字。預覽僅顯示數量，不回顯位址或憑證。",
+  "clipboard_empty": "剪貼簿為空或不含文字",
+  "nothing_to_copy": "目前沒有可複製的項目",
+  "apply": "確認匯入",
+  "copied_rules": "已複製 {count} 條規則（TOML）",
+  "copied_proxies": "已複製 {count} 項代理設定（TOML）",
+  "imported_rules": "已匯入 {count} 條規則",
+  "imported_proxies": "已匯入 {count} 項代理設定",
+  "summary_rules": "驗證通過：{rules} 條規則 · {groups} 個分組 · {tags} 個標籤",
+  "summary_proxies": "驗證通過：{nodes} 個節點 · {groups} 個代理組 · {chains} 條代理鏈"
+}

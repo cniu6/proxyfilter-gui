@@ -148,6 +148,8 @@ async fn direct_resolution_cannot_override_cidr_policies_or_duplicate_hits() {
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
+            group: None,
+            tags: vec![],
             hit_count: 0,
         };
         let fallback = RoutingRule {
@@ -239,6 +241,8 @@ async fn rule_level_via_nic_failure_never_reaches_the_upstream() {
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
+            group: None,
+            tags: vec![],
             hit_count: 0,
         };
         mixed
@@ -285,6 +289,8 @@ async fn attributed_client_can_match_a_process_block_rule() {
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
+            group: None,
+            tags: vec![],
             hit_count: 0,
         };
         mixed
@@ -330,6 +336,7 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
             tls_skip_verify: false,
             supports_udp: false,
             bind_nic_id: None,
+            tags: vec![],
             latency_ms: Some(1),
             healthy: true,
         };
@@ -345,6 +352,7 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
             tls_skip_verify: false,
             supports_udp: false,
             bind_nic_id: None,
+            tags: vec![],
             latency_ms: Some(1),
             healthy: true,
         };
@@ -388,6 +396,7 @@ async fn ipv6_listener_and_ipv6_upstream_forward_http_and_socks5_when_available(
                 tls_skip_verify: false,
                 supports_udp: false,
                 bind_nic_id: None,
+                tags: vec![],
                 latency_ms: Some(1),
                 healthy: true,
             }],

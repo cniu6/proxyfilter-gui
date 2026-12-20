@@ -231,6 +231,7 @@ fn node(id: &str, addr: &str, udp: bool) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: udp,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: Some(1),
         healthy: true,
     }
@@ -262,6 +263,8 @@ fn rule(
         nic_missing_policy: NicMissingPolicy::Block,
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     }
 }

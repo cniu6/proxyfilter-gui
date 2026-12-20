@@ -109,7 +109,7 @@
   "blocked_rule": "Rule \"{name}\" uses it",
   "blocked_default": "The Default action uses it",
   "blocked_group": "Group \"{name}\" lists it as a member",
-  "blocked_port": "Fixed proxy port for \"{id}\" uses it",
+  "blocked_port": "Fixed proxy port \"{name}\" uses it",
   "blocked_chain": "Chain \"{name}\" uses it as a hop",
   "confirm_batch_delete": "Delete {count} selected entries? This cannot be undone.",
   "batch_deleted": "Deleted {count} entries",
@@ -127,5 +127,9 @@
   "selection_stale": "Configuration changed; selection was cleared. Choose rows again.",
   "col_exit": "Exit IP",
   "refresh_servers": "Probe selected servers, or all shown if none are selected",
-  "refresh_visible_exits": "Check exits through selected nodes, or all shown if none are selected"
+  "refresh_visible_exits": "Check exits through selected nodes, or all shown if none are selected",
+  "tags_label": "Tags (optional, ; or , separated)",
+  "tags_placeholder": "e.g. residential; low-latency",
+  "tags_error": "Up to 16 tags, each at most 32 characters without control characters.",
+  "ungrouped_nodes": "Ungrouped nodes"
 }

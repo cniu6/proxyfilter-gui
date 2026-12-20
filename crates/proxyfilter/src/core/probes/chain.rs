@@ -257,6 +257,7 @@ mod tests {
             cipher: None,
             tls_skip_verify: false,
             bind_nic_id: None,
+            tags: vec![],
             latency_ms: Some(12),
             healthy: true,
         }

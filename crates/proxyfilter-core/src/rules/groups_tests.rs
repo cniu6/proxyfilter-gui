@@ -25,6 +25,7 @@ fn node(id: &str, latency_ms: Option<u32>, udp: bool) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: udp,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms,
         healthy: latency_ms.is_some(),
     }
@@ -275,6 +276,7 @@ fn group_direct_fallback_preserves_nic_and_outer_no_fallback_is_not_poisoned() {
         tls_skip_verify: false,
         supports_udp: false,
         bind_nic_id: Some("wan-node".into()),
+        tags: vec![],
         latency_ms: Some(20),
         healthy: true,
     };

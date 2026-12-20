@@ -194,6 +194,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "batch_io",
+                include_str!(concat!("../../locales/", $dir, "/batch_io.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "chains",
                 include_str!(concat!("../../locales/", $dir, "/chains.json")),
             ),
@@ -459,6 +464,8 @@ pub(crate) mod ipc;
 pub(crate) mod problem;
 pub(crate) mod runtime;
 
+#[cfg(feature = "desktop")]
+pub(crate) mod batch_io;
 #[cfg(feature = "desktop")]
 pub(crate) mod chains;
 #[cfg(feature = "desktop")]

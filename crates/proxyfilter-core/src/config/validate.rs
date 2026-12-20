@@ -113,6 +113,10 @@ impl AppConfig {
                 node.bind_nic_id.as_deref().is_none_or(valid_text),
                 Issue::ProxyInterface.at(Position::Node(i + 1))
             );
+            ensure!(
+                crate::model::valid_tags(&node.tags),
+                Issue::InvalidFields.at(Position::Node(i + 1))
+            );
             let self_host = node
                 .host
                 .trim_end_matches('.')

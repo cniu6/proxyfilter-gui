@@ -1,0 +1,21 @@
+{
+  "copy_export": "复制导出",
+  "copy_selected": "复制已选",
+  "paste_import": "粘贴导入",
+  "title_rules": "批量粘贴导入规则",
+  "title_proxies": "批量粘贴导入代理",
+  "paste_clipboard": "读取剪贴板",
+  "clear": "清空",
+  "mode_append": "追加合并",
+  "mode_replace": "替换全部",
+  "paste_hint": "粘贴或读取 TOML / JSON 文本（支持直接粘贴剪贴板内容）。预览仅显示数量，不回显地址或凭据。",
+  "clipboard_empty": "剪贴板为空或不含文本",
+  "nothing_to_copy": "当前没有可复制的条目",
+  "apply": "确认导入",
+  "copied_rules": "已复制 {count} 条规则（TOML）",
+  "copied_proxies": "已复制 {count} 项代理配置（TOML）",
+  "imported_rules": "已导入 {count} 条规则",
+  "imported_proxies": "已导入 {count} 项代理配置",
+  "summary_rules": "校验通过：{rules} 条规则 · {groups} 个分组 · {tags} 个标签",
+  "summary_proxies": "校验通过：{nodes} 个节点 · {groups} 个代理组 · {chains} 条代理链"
+}

@@ -1,6 +1,6 @@
 {
   "name_placeholder": "Rule name",
-  "default_title": "Default action",
+  "default_title": "Default rule",
   "back_list": "Back to list",
   "keep_draft": "Collapse and keep draft",
   "save_apply": "Save and apply",
@@ -56,5 +56,7 @@
   "draft_name_seed": "Draft rule",
   "reason_insert": "The insertion position is invalid. The rule was not saved.",
   "reason_priority": "Enter an integer priority (e.g. 500, 100, 0, -100).",
+  "reason_group": "Group name must be at most 48 characters without control characters.",
+  "reason_tags": "Up to 16 tags, each at most 32 characters without control characters.",
   "discard_title": "Discard unsaved rule?"
 }

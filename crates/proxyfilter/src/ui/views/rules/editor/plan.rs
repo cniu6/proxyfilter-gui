@@ -99,7 +99,7 @@ mod tests {
             let (title, subtitle) = heading(*section, false);
             assert!(!title.is_empty() && !subtitle.is_empty());
         }
-        assert!(heading(Section::Action, true).1.contains("节点里设置"));
+        assert!(heading(Section::Action, true).1.contains("代理页设置"));
     }
 
     #[test]

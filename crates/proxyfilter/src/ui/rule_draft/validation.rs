@@ -16,6 +16,8 @@ pub(super) use apply::{values_from_rule, Values};
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(in crate::ui) enum Slot {
     Name,
+    Group,
+    Tags,
     Priority,
     Apps,
     Hosts,
@@ -112,6 +114,8 @@ pub(super) fn blank(id: String) -> RoutingRule {
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     }
 }

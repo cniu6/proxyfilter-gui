@@ -1,6 +1,6 @@
 {
   "name_placeholder": "规则名称",
-  "default_title": "默认动作",
+  "default_title": "默认规则",
   "back_list": "返回列表",
   "keep_draft": "收起并保留草稿",
   "save_apply": "保存并应用",
@@ -56,5 +56,7 @@
   "draft_name_seed": "草稿规则",
   "reason_insert": "插入位置无效，规则未保存。",
   "reason_priority": "请输入整数优先级权重（如 500、100、0、-100）。",
+  "reason_group": "分组名称需不超过 48 个字符，且不含控制字符。",
+  "reason_tags": "最多 16 个标签，每个不超过 32 个字符，且不含控制字符。",
   "discard_title": "放弃未保存的规则修改？"
 }

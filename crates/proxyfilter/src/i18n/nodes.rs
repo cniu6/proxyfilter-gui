@@ -114,7 +114,7 @@ crate::i18n::catalog! {
     blocked_rule(name);
     blocked_default;
     blocked_group(name);
-    blocked_port(id);
+    blocked_port(name);
     blocked_chain(name);
     confirm_batch_delete(count);
     batch_deleted(count);
@@ -130,6 +130,10 @@ crate::i18n::catalog! {
     refresh_ips_a11y(name);
     group_drop_a11y(name);
     select_row_a11y(name, kind, state);
+    tags_label;
+    tags_placeholder;
+    tags_error;
+    ungrouped_nodes;
 }
 
 #[cfg(test)]

@@ -32,27 +32,80 @@ fn saved_position(app: &ProxyFilterApp, id: &str) -> Option<(usize, usize)> {
 
 pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
     let (title, subtitle) = plan::heading(plan::Section::Basic, draft.is_default);
-    let mut body = v_flex()
-        .gap_2()
-        .child(annotate(
-            draft.name.render(tr::rule_name(), cx),
+    let existing_groups = {
+        let cfg = app.core.config.read();
+        super::super::filter::existing_groups(&cfg.rules)
+    };
+    let mut body = v_flex().gap_2().child(annotate(
+        draft.name.render(tr::rule_name(), cx),
+        draft,
+        Slot::Name,
+        cx,
+    ));
+    if !draft.is_default {
+        let mut group_col = v_flex().flex_1().min_w(px(180.)).gap_1().child(annotate(
+            draft.group.render(tr::group_label(), cx),
             draft,
-            Slot::Name,
-            cx,
-        ))
-        .child(setting_switch_row(
-            "rule-enabled-draft",
-            tr::enabled_switch(),
-            tr::disabled_hint(),
-            draft.enabled,
-            cx.listener(|this, next: &bool, _, cx| {
-                if let Some(d) = &mut this.rule {
-                    d.enabled = *next;
-                }
-                cx.notify();
-            }),
+            Slot::Group,
             cx,
         ));
+        if !existing_groups.is_empty() {
+            let current = draft.group.text(cx);
+            let chips = existing_groups.into_iter().enumerate().fold(
+                h_flex().gap_1().flex_wrap(),
+                |row, (i, name)| {
+                    let active = current == name;
+                    let fill = name.clone();
+                    let mut btn = Button::new(("rule-group-chip", i)).dense();
+                    if active {
+                        btn = btn.primary();
+                    }
+                    row.child(btn.text_label(name).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            if let Some(d) = &mut this.rule {
+                                let next = if d.group.text(cx) == fill {
+                                    ""
+                                } else {
+                                    fill.as_str()
+                                };
+                                d.group.set_text(next, window, cx);
+                                d.issue = None;
+                            }
+                            cx.notify();
+                        },
+                    )))
+                },
+            );
+            group_col = group_col.child(chips);
+        }
+        let tags_col = v_flex().flex_1().min_w(px(180.)).child(annotate(
+            draft.tags.render(tr::tags_label(), cx),
+            draft,
+            Slot::Tags,
+            cx,
+        ));
+        body = body.child(
+            h_flex()
+                .items_start()
+                .gap_2()
+                .flex_wrap()
+                .child(group_col)
+                .child(tags_col),
+        );
+    }
+    body = body.child(setting_switch_row(
+        "rule-enabled-draft",
+        tr::enabled_switch(),
+        tr::disabled_hint(),
+        draft.enabled,
+        cx.listener(|this, next: &bool, _, cx| {
+            if let Some(d) = &mut this.rule {
+                d.enabled = *next;
+            }
+            cx.notify();
+        }),
+        cx,
+    ));
     body = body.child(position_block(app, draft, cx));
     if !draft.is_default {
         body = body.child(priority_block(app, draft, cx));

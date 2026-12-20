@@ -76,5 +76,9 @@
   "group_kind_tag": "Group · {strategy}",
   "udp_preset_block_quic": "Block UDP (Stop QUIC leak)",
   "udp_preset_direct": "Direct UDP (Low latency)",
-  "udp_no_cap_warn": "Selected TCP upstream does not support UDP; enable Separate UDP to block or send UDP Direct."
+  "udp_no_cap_warn": "Selected TCP upstream does not support UDP; enable Separate UDP to block or send UDP Direct.",
+  "group_label": "Rule group (optional)",
+  "group_placeholder": "e.g. Work, Streaming, Direct",
+  "tags_label": "Tags (optional, ; or , separated)",
+  "tags_placeholder": "e.g. lan; low-latency"
 }

@@ -31,6 +31,12 @@ pub(super) fn banner(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     .find(|group| group.id == id)
                     .map(|group| group.name.clone())
             })
+            .or_else(|| {
+                cfg.proxy_chains
+                    .iter()
+                    .find(|chain| chain.id == id)
+                    .map(|chain| chain.name.clone())
+            })
             .unwrap_or_else(|| id.to_owned())
     };
     let names: Vec<String> = ids.iter().map(|id| label_of(id)).collect();

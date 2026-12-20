@@ -22,6 +22,7 @@ fn node(id: &str) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: false,
     }
@@ -43,6 +44,8 @@ fn rule(id: &str, action: RuleAction) -> RoutingRule {
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     }
 }

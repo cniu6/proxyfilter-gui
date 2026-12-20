@@ -2,8 +2,8 @@
 //! No network, no config files and no window are used.
 
 use super::{
-    apply_add_to_group, apply_move, apply_move_to, delete_blockers, expand_probe_targets,
-    BatchState, DeleteBlocker, Move,
+    apply_add_to_group, apply_move, apply_move_to, apply_reorder_member, delete_blockers,
+    expand_probe_targets, BatchState, DeleteBlocker, Move,
 };
 use proxyfilter_core::{
     AppConfig, ProxyChain, ProxyGroup, ProxyGroupStrategy, ProxyNode, ProxyPort, ProxyProtocol,
@@ -29,6 +29,7 @@ fn node(id: &str) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: false,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: false,
     }
@@ -442,4 +443,23 @@ fn repin_revision_keeps_selection_aligned_with_post_reorder_revision() {
     assert!(!state.revision_mismatch(8));
     assert!(!state.sync_revision(8));
     assert!(state.is_selected("node-a"));
+}
+
+#[test]
+fn reorder_member_moves_member_inside_its_group() {
+    let mut cfg = config();
+    cfg.proxy_groups[0].members.push("node-c".into());
+    assert!(apply_reorder_member(&mut cfg, "grp-a", "node-c", "node-a"));
+    assert_eq!(
+        cfg.proxy_groups
+            .iter()
+            .find(|g| g.id == "grp-a")
+            .unwrap()
+            .members,
+        vec!["node-c", "node-a"]
+    );
+    assert!(!apply_reorder_member(&mut cfg, "grp-a", "node-a", "node-a"));
+    assert!(!apply_reorder_member(
+        &mut cfg, "missing", "node-a", "node-c"
+    ));
 }

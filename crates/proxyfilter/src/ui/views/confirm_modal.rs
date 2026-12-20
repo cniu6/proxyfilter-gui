@@ -412,6 +412,37 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             dismiss_backdrop(cx),
             cx,
         )),
+        Some(Confirm::CopyPlaintextBatch(kind)) => {
+            let kind = *kind;
+            Some(modal_frame(
+                "confirm-copy-plaintext-batch-modal",
+                Tone::Warning,
+                crate::i18n::encryption::copy_warning_title(),
+                crate::i18n::encryption::copy_warning_body(),
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("confirm-copy-plaintext-batch-cancel")
+                            .text_label(crate::i18n::encryption::cancel())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("confirm-copy-plaintext-batch-yes")
+                            .primary()
+                            .text_label(crate::i18n::encryption::copy_warning_confirm())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.confirm = None;
+                                super::batch_io::copy_now(this, kind, cx);
+                            })),
+                    ),
+                dismiss_backdrop(cx),
+                cx,
+            ))
+        }
         Some(Confirm::Elevate(modal)) => Some(elevation_modal(modal, cx)),
         None => None,
     }

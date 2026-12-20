@@ -194,6 +194,8 @@ async fn blocked_domain_matches_domain_rule_without_local_dns_lookup() {
         udp_action: None,
         match_any_host: false,
         hit_count: 0,
+        group: None,
+        tags: vec![],
     };
     let engine_ctx = Arc::new(EngineContext {
         rules: Arc::new(RuleEngine::new(vec![rule], vec![], RuleAction::Direct)),
@@ -269,6 +271,7 @@ async fn proxied_domain_forwards_unresolvable_hostname_to_socks5_upstream() {
         cipher: None,
         tls_skip_verify: false,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: true,
     };
@@ -288,6 +291,8 @@ async fn proxied_domain_forwards_unresolvable_hostname_to_socks5_upstream() {
         udp_action: None,
         match_any_host: false,
         hit_count: 0,
+        group: None,
+        tags: vec![],
     };
     let engine_ctx = Arc::new(EngineContext {
         rules: Arc::new(RuleEngine::new(vec![rule], vec![node], RuleAction::Block)),
@@ -368,6 +373,7 @@ async fn udp_proxied_domain_uses_socks5_atyp3_and_reply_round_trips() {
         cipher: None,
         tls_skip_verify: false,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: true,
     };
@@ -387,6 +393,8 @@ async fn udp_proxied_domain_uses_socks5_atyp3_and_reply_round_trips() {
         udp_action: None,
         match_any_host: false,
         hit_count: 0,
+        group: None,
+        tags: vec![],
     };
     let engine_ctx = Arc::new(EngineContext {
         rules: Arc::new(RuleEngine::new(vec![rule], vec![node], RuleAction::Block)),
@@ -475,6 +483,8 @@ async fn bracketed_invalid_ip_literals_are_rejected_and_resolved_domain_matches_
         udp_action: None,
         match_any_host: false,
         hit_count: 0,
+        group: None,
+        tags: vec![],
     };
     let engine = RuleEngine::new(vec![cidr_rule], vec![], RuleAction::Direct);
     let snap = engine.snapshot();

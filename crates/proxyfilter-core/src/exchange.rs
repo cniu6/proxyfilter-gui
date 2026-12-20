@@ -1,9 +1,16 @@
 //! Full native profiles and deliberately limited, explicit routing conversions.
+mod batch;
 mod clash;
 mod identity;
 mod ppx;
 #[cfg(test)]
 mod tests;
+
+pub use batch::{
+    apply_proxies_batch, apply_rules_batch, export_proxies_batch, export_rules_batch,
+    parse_proxies_batch, parse_rules_batch, summarize_proxies_batch, summarize_rules_batch,
+    BatchImportMode, ProxiesBatch, ProxiesBatchSummary, RulesBatch, RulesBatchSummary,
+};
 
 use crate::config::{decode_json, decode_toml, AppConfig, MAX_PROFILE_BYTES};
 use crate::issue::Issue;
@@ -202,6 +209,7 @@ fn node(
         cipher: None,
         tls_skip_verify: false,
         bind_nic_id: None,
+        tags: Vec::new(),
         latency_ms: None,
         healthy: false,
     }
@@ -224,6 +232,8 @@ fn rule(origin: &str, index: usize, action: RuleAction) -> RoutingRule {
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: Vec::new(),
         hit_count: 0,
     }
 }

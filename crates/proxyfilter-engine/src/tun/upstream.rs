@@ -702,6 +702,7 @@ mod tests {
             bind_nic_id: None,
             latency_ms: None,
             healthy: true,
+            tags: vec![],
         };
         let mut stream = crate::chain::tunnel(
             UpstreamStream::new(stream).unwrap(),

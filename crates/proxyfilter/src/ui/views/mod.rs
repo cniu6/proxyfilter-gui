@@ -1,3 +1,4 @@
+pub mod batch_io;
 pub mod confirm_modal;
 pub mod connections;
 pub mod engines;

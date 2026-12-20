@@ -32,6 +32,7 @@ fn node(id: &str, healthy: bool, latency: Option<u32>) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: false,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: latency,
         healthy,
     }
@@ -119,7 +120,7 @@ fn node_health_reads_latency_probe_and_membership() {
         );
         assert_eq!(rows[0].health, Health::Up(Some(40)));
         assert!(rows[0].status.contains("40"));
-        assert_eq!(rows[0].detail, "Group g");
+        assert_eq!(rows[0].group_badges, vec!["Group g"]);
         assert_eq!(rows[1].health, Health::Down);
         assert_eq!(rows[1].status, "不可用");
         assert_eq!(

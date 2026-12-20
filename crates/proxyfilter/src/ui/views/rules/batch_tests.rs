@@ -5,8 +5,8 @@
 //! indexes) and must not mutate config when acting on unknown or absent IDs.
 
 use super::batch::{
-    apply_drag_move_to, apply_enabled, apply_move, apply_move_to, apply_remove, row_key,
-    BatchState, RowKey,
+    apply_assign_group, apply_drag_move_to, apply_enabled, apply_move, apply_move_to, apply_remove,
+    row_key, BatchState, RowKey,
 };
 use proxyfilter_core::{
     evaluation_order_with_default, AppConfig, Move, OrderEntry, RoutingRule, RuleAction,
@@ -41,6 +41,8 @@ fn rule(id: &str) -> RoutingRule {
         nic_missing_policy: Default::default(),
         udp_action: None,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     }
 }
@@ -459,4 +461,34 @@ fn selecting_an_id_rejects_selection_from_another_config_revision() {
     state.toggle("rule-editor", false, &ORDER, REVISION + 1);
     assert_selection(&state, &["rule-editor"]);
     assert_eq!(state.revision, REVISION + 1);
+}
+
+#[test]
+fn assign_group_updates_only_selected_real_rules() {
+    let mut cfg = config();
+    let changed = apply_assign_group(
+        &mut cfg,
+        &[
+            "rule-media".to_owned(),
+            proxyfilter_core::DEFAULT_RULE_ID.to_owned(),
+        ],
+        Some("Media".into()),
+    );
+    assert_eq!(changed, 1);
+    assert_eq!(
+        cfg.rules
+            .iter()
+            .find(|r| r.id == "rule-media")
+            .and_then(|r| r.group.as_deref()),
+        Some("Media")
+    );
+    let cleared = apply_assign_group(&mut cfg, &["rule-media".to_owned()], None);
+    assert_eq!(cleared, 1);
+    assert!(cfg
+        .rules
+        .iter()
+        .find(|r| r.id == "rule-media")
+        .unwrap()
+        .group
+        .is_none());
 }

@@ -70,6 +70,7 @@ impl ProxyFilterApp {
             && self.busy().is_none()
             && self.confirm.is_none()
             && self.profile_modal.is_none()
+            && self.batch_io.is_none()
             && self.proc_modal.is_none()
     }
 

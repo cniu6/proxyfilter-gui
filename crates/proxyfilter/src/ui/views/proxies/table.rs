@@ -11,13 +11,14 @@ use crate::ui::chain_draft::ChainDraft;
 use crate::ui::controls::deletion_icon;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::dashed_group::{self, Edge};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::widgets::reorder;
-use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
+use crate::ui::{palette, tokens, Confirm, ProxyFilterApp, ProxyKindFilter};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
-    h_flex, theme::ActiveTheme, tooltip::Tooltip, Disableable, Icon, IconName, Sizable,
+    h_flex, theme::ActiveTheme, tooltip::Tooltip, Disableable, Icon, IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -47,13 +48,14 @@ const WIDE: [(Field, Col); 9] = [
     (Field::Traffic, Col::fixed(92.).end()),
     (Field::Actions, Col::fixed(126.).end()),
 ];
-const MIDDLE: [(Field, Col); 7] = [
+const MIDDLE: [(Field, Col); 8] = [
     (Field::Check, Col::fixed(46.)),
     (Field::Name, Col::grow_by(98., 1.1)),
-    (Field::Target, Col::grow(100.)),
-    (Field::Server, Col::grow(121.)),
-    (Field::Exit, Col::grow(115.)),
-    (Field::Status, Col::fixed(98.)),
+    (Field::Type, Col::fixed(108.)),
+    (Field::Target, Col::grow(96.)),
+    (Field::Server, Col::grow(104.)),
+    (Field::Exit, Col::grow(104.)),
+    (Field::Status, Col::fixed(90.)),
     (Field::Actions, Col::fixed(126.).end()),
 ];
 const NARROW: [(Field, Col); 6] = [
@@ -122,9 +124,138 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
 struct DragProxy {
     revision: u64,
     kind: Kind,
+    member_of: Option<String>,
     index: usize,
     id: String,
     name: String,
+}
+
+#[derive(Clone)]
+enum TableEntry {
+    SectionHeader {
+        title: String,
+        icon: AssetIcon,
+        count: usize,
+    },
+    Row {
+        row: Box<ProxyRow>,
+        edge: Edge,
+        member_of: Option<String>,
+        accent_group: bool,
+    },
+}
+
+/// Shape flat proxy rows into dashed visual boxes in `All` mode (each
+/// `ProxyGroup` wraps its own members; chains and ungrouped nodes each get a
+/// box). Filtered views stay flat so global list reordering remains direct.
+fn build_entries(app: &ProxyFilterApp, rows: &[ProxyRow]) -> Vec<TableEntry> {
+    if app.proxy_filter != ProxyKindFilter::All {
+        return rows
+            .iter()
+            .cloned()
+            .map(|row| TableEntry::Row {
+                row: Box::new(row),
+                edge: Edge::None,
+                member_of: None,
+                accent_group: false,
+            })
+            .collect();
+    }
+    let cfg = app.core.config.read();
+    let by_id: HashMap<&str, &ProxyRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
+    let mut grouped_ids = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(rows.len() + cfg.proxy_groups.len() + 2);
+    for group in &cfg.proxy_groups {
+        let Some(&g_row) = by_id.get(group.id.as_str()) else {
+            continue;
+        };
+        let members: Vec<ProxyRow> = group
+            .members
+            .iter()
+            .filter_map(|mid| {
+                grouped_ids.insert(mid.as_str());
+                by_id.get(mid.as_str()).map(|r| (*r).clone())
+            })
+            .collect();
+        let g_edge = if members.is_empty() {
+            Edge::Only
+        } else {
+            Edge::First
+        };
+        out.push(TableEntry::Row {
+            row: Box::new(g_row.clone()),
+            edge: g_edge,
+            member_of: None,
+            accent_group: true,
+        });
+        let m_len = members.len();
+        for (i, member) in members.into_iter().enumerate() {
+            let edge = if i + 1 == m_len {
+                Edge::Last
+            } else {
+                Edge::Middle
+            };
+            out.push(TableEntry::Row {
+                row: Box::new(member),
+                edge,
+                member_of: Some(group.id.clone()),
+                accent_group: true,
+            });
+        }
+    }
+    let chains: Vec<ProxyRow> = rows
+        .iter()
+        .filter(|r| r.kind == Kind::Chain)
+        .cloned()
+        .collect();
+    if !chains.is_empty() {
+        out.push(TableEntry::SectionHeader {
+            title: crate::i18n::chains::filter_chains().to_owned(),
+            icon: AssetIcon::Link,
+            count: chains.len(),
+        });
+        let c_len = chains.len();
+        for (i, chain) in chains.into_iter().enumerate() {
+            let edge = if i + 1 == c_len {
+                Edge::Last
+            } else {
+                Edge::Middle
+            };
+            out.push(TableEntry::Row {
+                row: Box::new(chain),
+                edge,
+                member_of: None,
+                accent_group: false,
+            });
+        }
+    }
+    let ungrouped: Vec<ProxyRow> = rows
+        .iter()
+        .filter(|r| r.kind == Kind::Node && !grouped_ids.contains(r.id.as_str()))
+        .cloned()
+        .collect();
+    if !ungrouped.is_empty() {
+        out.push(TableEntry::SectionHeader {
+            title: tr::ungrouped_nodes().to_owned(),
+            icon: AssetIcon::Server,
+            count: ungrouped.len(),
+        });
+        let u_len = ungrouped.len();
+        for (i, node) in ungrouped.into_iter().enumerate() {
+            let edge = if i + 1 == u_len {
+                Edge::Last
+            } else {
+                Edge::Middle
+            };
+            out.push(TableEntry::Row {
+                row: Box::new(node),
+                edge,
+                member_of: None,
+                accent_group: false,
+            });
+        }
+    }
+    out
 }
 
 struct DraggedProxy(DragProxy);
@@ -222,9 +353,11 @@ pub(super) fn render(
         })
         .collect();
     let plain: Vec<Col> = cols.iter().map(|(_, c)| *c).collect();
-    let frame = dt::frame(cx)
-        .min_h(px(132.))
-        .child(dt::header(&plain, labels, cx));
+    let frame = dt::frame(cx).min_h(px(132.)).child(
+        div()
+            .px(dashed_group::table_inset())
+            .child(dt::header(&plain, labels, cx)),
+    );
     if rows.is_empty() {
         let (title, detail) = if app.core.config.read().proxies.is_empty()
             && app.core.config.read().proxy_groups.is_empty()
@@ -248,17 +381,48 @@ pub(super) fn render(
         .filter(|r| matches!(r.health, Health::Up(_)))
         .count();
     let total = format_bytes(node_rows().map(|r| r.bytes).sum());
-    let rows = std::rc::Rc::new(rows);
+    let entries = std::rc::Rc::new(build_entries(app, &rows));
+    let show_group_badges = app.proxy_filter != ProxyKindFilter::All;
     frame
         .child(dt::body(
             "proxy-rows",
-            rows.len(),
+            entries.len(),
             &app.proxy_scroll,
             cx,
             move |this, range, _, cx| {
+                let theme = cx.theme();
                 range
-                    .filter_map(|ix| rows.get(ix).map(|row| (ix, row)))
-                    .map(|(ix, row)| row_el(this, row, ix, cx).into_any_element())
+                    .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
+                    .map(|(ix, entry)| match entry {
+                        TableEntry::SectionHeader { title, icon, count } => {
+                            let accent = theme.muted_foreground;
+                            let hdr = dashed_group::header_row(
+                                SharedString::from(format!("proxy-section-{ix}-{title}")),
+                                *icon,
+                                title.clone(),
+                                *count,
+                                accent,
+                                None,
+                                cx,
+                            );
+                            dashed_group::wrap(Edge::First, accent, hdr).into_any_element()
+                        }
+                        TableEntry::Row {
+                            row,
+                            edge,
+                            member_of,
+                            accent_group,
+                        } => {
+                            let accent = if *accent_group {
+                                theme.primary
+                            } else {
+                                theme.muted_foreground
+                            };
+                            let inner =
+                                row_el(this, row, ix, member_of.as_deref(), show_group_badges, cx);
+                            dashed_group::wrap(*edge, accent, inner).into_any_element()
+                        }
+                    })
                     .collect()
             },
         ))
@@ -277,6 +441,8 @@ fn row_el(
     app: &ProxyFilterApp,
     row: &ProxyRow,
     index: usize,
+    member_of: Option<&str>,
+    show_group_badges: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     let theme = cx.theme().clone();
@@ -303,48 +469,55 @@ fn row_el(
         addresses(row, true)
     );
     let key_id = row.id.clone();
-    let mut line = dt::row(("proxy-row", hash(&row.id, kind)), selected, false, cx)
-        .role(Role::CheckBox)
-        .aria_label(aria.clone())
-        .aria_toggled(Toggled::from(selected))
-        .tab_index(0)
-        .cursor_pointer()
-        .focus_visible(|style| style.border_1().border_color(theme.primary))
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-            if let Some(step) = reorder::step_from(event, cx) {
-                let how = match step {
-                    reorder::Step::Up => batch::Move::Up,
-                    reorder::Step::Down => batch::Move::Down,
-                };
-                this.run_move_for(std::slice::from_ref(&key_id), how, window, cx);
-                cx.stop_propagation();
-                window.prevent_default();
-            }
-        }))
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            let ids = this.visible_ids();
-            this.node_batch.toggle(
-                &id,
-                event.modifiers().shift,
-                &ids,
-                this.core.config_revision(),
-            );
-            cx.notify();
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                if event.click_count >= 2 {
-                    open_editor(this, kind, &dblclick_id, window, cx);
-                }
-            }),
+    let mut line = dt::row(
+        ("proxy-row", hash(&row.id, kind, member_of)),
+        selected,
+        false,
+        cx,
+    )
+    .role(Role::CheckBox)
+    .aria_label(aria.clone())
+    .aria_toggled(Toggled::from(selected))
+    .tab_index(0)
+    .cursor_pointer()
+    .focus_visible(|style| style.border_1().border_color(theme.primary))
+    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+        if let Some(step) = reorder::step_from(event, cx) {
+            let how = match step {
+                reorder::Step::Up => batch::Move::Up,
+                reorder::Step::Down => batch::Move::Down,
+            };
+            this.run_move_for(std::slice::from_ref(&key_id), how, window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    }))
+    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+        let ids = this.visible_ids();
+        this.node_batch.toggle(
+            &id,
+            event.modifiers().shift,
+            &ids,
+            this.core.config_revision(),
         );
+        cx.notify();
+    }))
+    .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            if event.click_count >= 2 {
+                open_editor(this, kind, &dblclick_id, window, cx);
+            }
+        }),
+    );
     // 每行都能拖：落在同类行上是排序（与其他列表同样的上下落点线），
     // 节点或代理链落在代理组上是加入该组（整行描边，表示“放进去”）。
+    let member_of_drag = member_of.map(str::to_owned);
     line = line.on_drag(
         DragProxy {
             revision: app.core.config_revision(),
             kind,
+            member_of: member_of_drag.clone(),
             index,
             id: row.id.clone(),
             name: row.name.clone(),
@@ -356,11 +529,15 @@ fn row_el(
         line = line.aria_label(format!("{aria} · {label}"));
     }
     let target = row.id.clone();
+    let target_group = member_of.map(str::to_owned);
+    let target_group_over = target_group.clone();
     line = line
         .drag_over::<DragProxy>(move |style, dragged, _, cx| {
-            if dragged.kind == kind {
+            let same_member_group = target_group_over.is_some()
+                && dragged.member_of.as_deref() == target_group_over.as_deref();
+            if same_member_group || (target_group_over.is_none() && dragged.kind == kind) {
                 reorder::drop_style(style, dragged.index, index, cx)
-            } else if kind == Kind::Group {
+            } else if kind == Kind::Group || target_group_over.is_some() {
                 style
                     .border_2()
                     .border_color(cx.theme().primary)
@@ -376,7 +553,18 @@ fn row_el(
             {
                 return;
             }
-            if dragged.kind == kind {
+            if let Some(gid) = target_group.as_deref() {
+                if dragged.member_of.as_deref() == Some(gid) {
+                    this.run_reorder_member(gid, &dragged.id, &target, window, cx);
+                } else {
+                    let ids = if this.node_batch.is_selected(&dragged.id) {
+                        this.node_batch.selected_ids()
+                    } else {
+                        vec![dragged.id.clone()]
+                    };
+                    this.add_ids_to_group(&ids, gid, window, cx);
+                }
+            } else if dragged.kind == kind && dragged.member_of.is_none() {
                 this.run_move_to(&dragged.id, &target, window, cx);
             } else if kind == Kind::Group {
                 this.node_batch.sync_revision(this.core.config_revision());
@@ -388,16 +576,25 @@ fn row_el(
                 this.add_ids_to_group(&ids, &target, window, cx);
             }
         }));
+    let is_member = member_of.is_some();
     for (field, col) in columns(app) {
-        line = line.child(dt::cell(*col).child(cell(app, row, *field, cx)));
+        line = line.child(dt::cell(*col).child(cell(
+            app,
+            row,
+            *field,
+            member_of,
+            is_member,
+            show_group_badges,
+            cx,
+        )));
     }
     line
 }
 
-fn hash(id: &str, kind: Kind) -> usize {
+fn hash(id: &str, kind: Kind, member_of: Option<&str>) -> usize {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (id, kind as u8).hash(&mut h);
+    (id, kind as u8, member_of).hash(&mut h);
     h.finish() as usize
 }
 
@@ -432,6 +629,9 @@ fn cell(
     app: &ProxyFilterApp,
     row: &ProxyRow,
     field: Field,
+    member_of: Option<&str>,
+    is_member: bool,
+    show_group_badges: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -448,19 +648,66 @@ fn cell(
                 Kind::Chain => (AssetIcon::Link, theme.primary),
                 Kind::Node => (AssetIcon::Server, theme.muted_foreground),
             };
+            let shown_groups = if show_group_badges {
+                row.group_badges.as_slice()
+            } else {
+                &[]
+            };
+            let shown_tags = &row.tags[..row.tags.len().min(2)];
+            let extra_tags = row.tags.len().saturating_sub(2);
             h_flex()
                 .min_w_0()
+                .w_full()
                 .items_center()
-                .gap_2()
+                .gap_1p5()
+                .when(is_member, |c| c.pl_3())
                 .child(
                     Icon::new(icon)
                         .with_size(px(14.))
                         .text_color(tint)
                         .flex_shrink_0(),
                 )
-                .child(div().flex_shrink_0().child(row.name.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(row.kind == Kind::Group, |d| d.font_medium())
+                        .child(row.name.clone()),
+                )
                 .when(!row.detail.is_empty(), |c| {
-                    c.child(dt::muted(row.detail.clone(), cx))
+                    c.child(dt::muted(row.detail.clone(), cx).flex_shrink_0())
+                })
+                .children(
+                    shown_groups
+                        .iter()
+                        .take(2)
+                        .map(|g| semantic_badge(g.clone(), theme.muted_foreground, cx)),
+                )
+                .children(
+                    shown_tags
+                        .iter()
+                        .map(|t| semantic_badge(t.clone(), theme.link, cx)),
+                )
+                .when(extra_tags > 0, |c| {
+                    c.child(semantic_badge(
+                        format!("+{extra_tags}"),
+                        theme.muted_foreground,
+                        cx,
+                    ))
+                })
+                .when(row.has_auth, |c| {
+                    c.child(semantic_badge(
+                        crate::i18n::upstream_auth::auth_badge(),
+                        theme.warning,
+                        cx,
+                    ))
+                })
+                .when(row.insecure_tls, |c| {
+                    c.child(semantic_badge(
+                        crate::i18n::upstream_auth::insecure_tls_badge(),
+                        theme.danger,
+                        cx,
+                    ))
                 })
                 .when_some(row.nic.clone(), |c, nic| {
                     c.child(semantic_badge(nic, theme.link, cx))
@@ -472,12 +719,15 @@ fn cell(
                 TypeTone::Strategy => theme.primary,
                 TypeTone::Socks => palette::metric_colors(cx).down,
                 TypeTone::Http => palette::metric_colors(cx).up,
+                TypeTone::Shadowsocks => theme.chart_2,
             };
             semantic_badge(row.type_label.clone(), color, cx)
                 .max_w_full()
                 .into_any_element()
         }
-        Field::Target if !row.choices.is_empty() => member_picker(row, cx).into_any_element(),
+        Field::Target if !row.choices.is_empty() => {
+            member_picker(row, member_of, cx).into_any_element()
+        }
         Field::Target if row.kind != Kind::Group => div()
             .min_w_0()
             .truncate()
@@ -490,14 +740,14 @@ fn cell(
             .truncate()
             .child(row.target.clone())
             .into_any_element(),
-        Field::Server => address_cell(row, false, cx).into_any_element(),
-        Field::Exit => address_cell(row, true, cx).into_any_element(),
+        Field::Server => address_cell(row, false, member_of, cx).into_any_element(),
+        Field::Exit => address_cell(row, true, member_of, cx).into_any_element(),
         Field::Status => status(row, cx).into_any_element(),
         Field::Traffic => div()
             .when(row.bytes == 0, |d| d.text_color(theme.muted_foreground))
             .child(format_bytes(row.bytes))
             .into_any_element(),
-        Field::Actions => actions(row, cx).into_any_element(),
+        Field::Actions => actions(row, member_of, cx).into_any_element(),
     }
 }
 
@@ -568,7 +818,7 @@ fn addresses(row: &ProxyRow, exits: bool) -> String {
     parts.join(" · ")
 }
 
-fn address_cell(row: &ProxyRow, exits: bool, cx: &App) -> Stateful<Div> {
+fn address_cell(row: &ProxyRow, exits: bool, member_of: Option<&str>, cx: &App) -> Stateful<Div> {
     let full = addresses(row, exits);
     let label = if exits {
         tr::col_exit()
@@ -593,7 +843,8 @@ fn address_cell(row: &ProxyRow, exits: bool, cx: &App) -> Stateful<Div> {
     };
     div()
         .id(SharedString::from(format!(
-            "proxy-address-{exits}-{}",
+            "proxy-address-{exits}-{}-{}",
+            member_of.unwrap_or(""),
             row.id
         )))
         .role(Role::Label)
@@ -634,7 +885,11 @@ fn status(row: &ProxyRow, cx: &App) -> Div {
 
 /// Manual groups: the member is chosen right in the row, from a dropdown
 /// that matches every other picker in the app.
-fn member_picker(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> impl IntoElement {
+fn member_picker(
+    row: &ProxyRow,
+    member_of: Option<&str>,
+    cx: &Context<ProxyFilterApp>,
+) -> impl IntoElement {
     let label = row
         .chosen
         .as_ref()
@@ -645,44 +900,44 @@ fn member_picker(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> impl IntoEleme
     let group_id = row.id.clone();
     let entity = cx.entity().downgrade();
     div().min_w_0().child(
-        control::picker(format!("proxy-member-{}", row.id))
-            .dense()
-            .text_label(label)
-            .tooltip(tr::set_active())
-            .picker_menu(move |menu, _, _| {
-                let mut menu = menu;
-                for (member, label) in &choices {
-                    let member = member.clone();
-                    let gid = group_id.clone();
-                    let entity = entity.clone();
-                    menu = menu.item(
-                        control::menu_item(label.clone())
-                            .checked(chosen.as_deref() == Some(member.as_str()))
-                            .on_click(move |_, window, cx| {
-                                let _ = entity.update(cx, |this, cx| {
-                                    this.select_group_member(
-                                        gid.clone(),
-                                        member.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            }),
-                    );
-                }
-                menu
-            }),
+        control::picker(format!(
+            "proxy-member-{}-{}",
+            member_of.unwrap_or("root"),
+            row.id
+        ))
+        .dense()
+        .text_label(label)
+        .tooltip(tr::set_active())
+        .picker_menu(move |menu, _, _| {
+            let mut menu = menu;
+            for (member, label) in &choices {
+                let member = member.clone();
+                let gid = group_id.clone();
+                let entity = entity.clone();
+                menu = menu.item(
+                    control::menu_item(label.clone())
+                        .checked(chosen.as_deref() == Some(member.as_str()))
+                        .on_click(move |_, window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.select_group_member(gid.clone(), member.clone(), window, cx);
+                            });
+                        }),
+                );
+            }
+            menu
+        }),
     )
 }
 
-fn actions(row: &ProxyRow, cx: &Context<ProxyFilterApp>) -> Div {
+fn actions(row: &ProxyRow, member_of: Option<&str>, cx: &Context<ProxyFilterApp>) -> Div {
     let key = format!(
-        "{}-{}",
+        "{}-{}-{}",
         match row.kind {
             Kind::Group => "g",
             Kind::Chain => "c",
             Kind::Node => "n",
         },
+        member_of.unwrap_or("root"),
         row.id
     );
     let probe_id = row.id.clone();

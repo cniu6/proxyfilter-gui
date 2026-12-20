@@ -224,6 +224,8 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
                 nic_missing_policy: Default::default(),
                 udp_action: None,
                 match_any_host: false,
+                group: None,
+                tags: vec![],
                 hit_count: 0,
             }],
             vec![],
@@ -274,6 +276,7 @@ fn node(upstream: &TcpListener) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        tags: vec![],
         latency_ms: None,
         healthy: false,
     }
@@ -461,6 +464,8 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
             nic_missing_policy: Default::default(),
             udp_action: None,
             match_any_host: false,
+            group: None,
+            tags: vec![],
             hit_count: 0,
         };
         let by_name = RoutingRule {
@@ -549,6 +554,8 @@ fn extended_rule(id: &str, action: RuleAction, udp_action: Option<RuleAction>) -
         nic_missing_policy: Default::default(),
         udp_action,
         match_any_host: false,
+        group: None,
+        tags: vec![],
         hit_count: 0,
     }
 }

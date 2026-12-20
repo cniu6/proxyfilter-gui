@@ -1,0 +1,21 @@
+{
+  "copy_export": "Copy export",
+  "copy_selected": "Copy selected",
+  "paste_import": "Paste import",
+  "title_rules": "Batch paste rules",
+  "title_proxies": "Batch paste proxies",
+  "paste_clipboard": "Paste clipboard",
+  "clear": "Clear",
+  "mode_append": "Append",
+  "mode_replace": "Replace all",
+  "paste_hint": "Paste TOML or JSON text here. Previews show counts only and never echo addresses or credentials.",
+  "clipboard_empty": "Clipboard is empty or has no text.",
+  "nothing_to_copy": "Nothing to copy.",
+  "apply": "Import",
+  "copied_rules": "Copied {count} rule(s) as TOML.",
+  "copied_proxies": "Copied {count} proxy item(s) as TOML.",
+  "imported_rules": "Imported {count} rule(s).",
+  "imported_proxies": "Imported {count} proxy item(s).",
+  "summary_rules": "Valid: {rules} rules · {groups} groups · {tags} tags",
+  "summary_proxies": "Valid: {nodes} nodes · {groups} groups · {chains} chains"
+}

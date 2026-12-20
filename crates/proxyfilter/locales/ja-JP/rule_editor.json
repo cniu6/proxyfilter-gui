@@ -1,6 +1,6 @@
 {
   "name_placeholder": "ルール名",
-  "default_title": "デフォルト動作",
+  "default_title": "デフォルトルール",
   "back_list": "一覧に戻る",
   "keep_draft": "折りたたんで下書きを保持",
   "save_apply": "保存して適用",
@@ -56,5 +56,7 @@
   "draft_name_seed": "下書きルール",
   "reason_insert": "挿入位置が無効なため、ルールは保存されませんでした。",
   "reason_priority": "優先度には整数（例: 500、100、0、-100）を入力してください。",
+  "reason_group": "グループ名は制御文字を含まず 48 文字以内にしてください。",
+  "reason_tags": "タグは最大 16 個、各 32 文字以内（制御文字不可）にしてください。",
   "discard_title": "未保存のルール変更を破棄しますか？"
 }

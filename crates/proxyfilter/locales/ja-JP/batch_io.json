@@ -1,0 +1,21 @@
+{
+  "copy_export": "コピー出力",
+  "copy_selected": "選択をコピー",
+  "paste_import": "貼り付け取込",
+  "title_rules": "ルールの一括貼り付けインポート",
+  "title_proxies": "プロキシの一括貼り付けインポート",
+  "paste_clipboard": "クリップボードから読込",
+  "clear": "クリア",
+  "mode_append": "追加マージ",
+  "mode_replace": "すべて置換",
+  "paste_hint": "TOML または JSON テキストを貼り付けてください。プレビューは件数のみ表示し、アドレスや認証情報は表示しません。",
+  "clipboard_empty": "クリップボードが空か、テキストがありません。",
+  "nothing_to_copy": "コピーする項目がありません。",
+  "apply": "インポート",
+  "copied_rules": "{count} 件のルールをコピーしました（TOML）。",
+  "copied_proxies": "{count} 件のプロキシ設定をコピーしました（TOML）。",
+  "imported_rules": "{count} 件のルールをインポートしました。",
+  "imported_proxies": "{count} 件のプロキシ設定をインポートしました。",
+  "summary_rules": "検証 OK：{rules} ルール · {groups} グループ · {tags} タグ",
+  "summary_proxies": "検証 OK：{nodes} ノード · {groups} グループ · {chains} チェーン"
+}

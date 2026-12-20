@@ -291,6 +291,30 @@ pub(in crate::ui) fn apply_move(cfg: &mut AppConfig, ids: &[String], how: Move) 
     moved
 }
 
+/// Reorder a member inside a single proxy group's member list.
+pub(in crate::ui) fn apply_reorder_member(
+    cfg: &mut AppConfig,
+    group_id: &str,
+    from_id: &str,
+    to_id: &str,
+) -> bool {
+    if from_id == to_id {
+        return false;
+    }
+    let Some(group) = cfg.proxy_groups.iter_mut().find(|g| g.id == group_id) else {
+        return false;
+    };
+    let Some(from) = group.members.iter().position(|id| id == from_id) else {
+        return false;
+    };
+    let Some(to) = group.members.iter().position(|id| id == to_id) else {
+        return false;
+    };
+    let item = group.members.remove(from);
+    group.members.insert(to, item);
+    true
+}
+
 /// Drag reorder: move `dragged` (and, when it is part of `selected`, every
 /// selected entry of the same kind) to `target`'s slot. The two ids must be
 /// in the same list; anything else is a no-op.

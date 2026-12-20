@@ -49,6 +49,13 @@ pub(super) const FILTERS: [(RuleFilter, FilterLabel); 6] = [
     (RuleFilter::Disabled, tr::disabled),
 ];
 
+pub(in crate::ui::views) fn visible_rule_rows(
+    app: &ProxyFilterApp,
+    cx: &App,
+) -> Vec<rows::RuleRow> {
+    list::visible(app, cx)
+}
+
 impl ProxyFilterApp {
     pub(in crate::ui) fn open_rule_editor(&mut self) {
         self.rule_screen.clear_pickers();
@@ -274,6 +281,63 @@ impl ProxyFilterApp {
         });
     }
 
+    pub(super) fn batch_set_group(
+        &mut self,
+        group: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_selected_rules(window, cx, move |cfg, ids| {
+            batch::apply_assign_group(cfg, ids, group)
+        });
+    }
+
+    pub(super) fn drop_rule_into_group(
+        &mut self,
+        from_id: &str,
+        group_name: &str,
+        after_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.rule.is_some() || from_id.is_empty() || from_id == DEFAULT_RULE_ID {
+            return;
+        }
+        let ids = if self.rule_batch.is_selected(from_id) && self.rule_batch.len() > 1 {
+            self.rule_batch.selected_ids()
+        } else {
+            vec![from_id.to_owned()]
+        };
+        let frame = self.frame();
+        if !self.allows(frame) {
+            return;
+        }
+        let mut candidate = self.core.config.read().clone();
+        let changed = batch::apply_assign_group(&mut candidate, &ids, Some(group_name.to_owned()));
+        let moved = if !after_id.is_empty() && !ids.iter().any(|id| id == after_id) {
+            batch::apply_drag_move_to(&mut candidate, from_id, after_id, &ids)
+        } else {
+            0
+        };
+        if changed == 0 && moved == 0 {
+            return;
+        }
+        self.apply_async(
+            frame,
+            candidate,
+            tr::updated(),
+            window,
+            cx,
+            |app, ok, cx| {
+                if ok {
+                    app.rule_batch.clear_selection();
+                    app.rule_batch.revision = app.core.config_revision();
+                    app.sync_rule_selection(cx);
+                }
+            },
+        );
+    }
+
     fn batch_move(
         &mut self,
         how: proxyfilter_core::Move,
@@ -323,6 +387,7 @@ impl ProxyFilterApp {
             }
             batch::RowKey::ClearFilterAndMove(how) => {
                 self.rule_filter = RuleFilter::All;
+                self.rule_group_filter = None;
                 self.rule_screen.proto = TransportProtocol::Any;
                 self.rule_screen.search.set_text("", window, cx);
                 self.reveal_saved_rule(id);
@@ -380,6 +445,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 .text_label(tr::empty_hero_clear_filter()),
             cx.listener(|this, _, window, cx| {
                 this.rule_filter = RuleFilter::All;
+                this.rule_group_filter = None;
                 this.rule_screen.proto = TransportProtocol::Any;
                 this.rule_screen.search.set_text("", window, cx);
                 cx.notify();
