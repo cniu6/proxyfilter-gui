@@ -447,4 +447,47 @@ mod tests {
         assert_eq!(svc.stats().upstream_errors, 1);
         assert!(svc.resolve_real("example.com").await.is_err());
     }
+
+    #[test]
+    fn handle_local_fast_path_classifies_all_local_decisions_without_forwarding() {
+        let fake = service(DnsServerMode::FakeIp, false);
+        let a_q = wire::build_query(10, "fast.example", wire::TYPE_A).unwrap();
+        assert!(matches!(
+            fake.handle_local(&a_q),
+            LocalDecision::Answered(Some(ref r)) if (r[3] & 0xF) == wire::RCODE_OK
+        ));
+        let https_q = wire::build_query(11, "fast.example", wire::TYPE_HTTPS).unwrap();
+        assert!(matches!(
+            fake.handle_local(&https_q),
+            LocalDecision::Answered(Some(_))
+        ));
+        let mut ch_q = a_q.clone();
+        // Flip QCLASS (last 2 bytes) from IN (1) to CH (3).
+        let len = ch_q.len();
+        ch_q[len - 1] = 3;
+        assert!(matches!(
+            fake.handle_local(&ch_q),
+            LocalDecision::Answered(Some(ref r)) if (r[3] & 0xF) == wire::RCODE_REFUSED
+        ));
+        let ptr_q = wire::build_query(12, "5.0.18.198.in-addr.arpa", wire::TYPE_PTR).unwrap();
+        assert!(matches!(
+            fake.handle_local(&ptr_q),
+            LocalDecision::Answered(Some(ref r)) if (r[3] & 0xF) == wire::RCODE_NXDOMAIN
+        ));
+        assert!(matches!(
+            fake.handle_local(&[]),
+            LocalDecision::Answered(None)
+        ));
+        let local_q = wire::build_query(13, "nas.local", wire::TYPE_A).unwrap();
+        assert!(matches!(
+            fake.handle_local(&local_q),
+            LocalDecision::Forward(_)
+        ));
+
+        let normal = service(DnsServerMode::Normal, false);
+        assert!(matches!(
+            normal.handle_local(&a_q),
+            LocalDecision::Forward(_)
+        ));
+    }
 }

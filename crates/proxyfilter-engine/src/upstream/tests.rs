@@ -613,3 +613,114 @@ async fn mixed_protocol_chain_https_socks5_shadowsocks_reaches_echo_target() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn shadowsocks_stream_handles_one_byte_fragments_and_large_coalesced_payloads() {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+    struct TrickleStream {
+        inner: TcpStream,
+        step: usize,
+    }
+    impl AsyncRead for TrickleStream {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            let cap = buf.remaining().min((self.step % 7) + 1);
+            let mut limited = [0u8; 7];
+            let mut sub = ReadBuf::new(&mut limited[..cap]);
+            match Pin::new(&mut self.inner).poll_read(cx, &mut sub) {
+                Poll::Ready(Ok(())) => {
+                    self.step = self.step.wrapping_add(1);
+                    buf.put_slice(sub.filled());
+                    Poll::Ready(Ok(()))
+                }
+                other => other,
+            }
+        }
+    }
+    impl AsyncWrite for TrickleStream {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Pin::new(&mut self.inner).poll_write(cx, buf)
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    timeout(LIMIT, async {
+        // 256 KiB spans >16 AEAD chunks (4-frame TX coalescing + 0->64 KiB RX sliding window).
+        let payload: Vec<u8> = (0..(256 * 1024))
+            .map(|i| ((i * 31 + 17) & 0xff) as u8)
+            .collect();
+        for cipher in [
+            ShadowsocksCipher::Aes128Gcm,
+            ShadowsocksCipher::Chacha20IetfPoly1305,
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (s, _) = listener.accept().await.unwrap();
+                let mut ss = shadowsocks::ShadowsocksStream::new(
+                    TrickleStream { inner: s, step: 0 },
+                    cipher,
+                    "frag-secret",
+                );
+                let mut buf = vec![0u8; 256 * 1024];
+                ss.read_exact(&mut buf).await.unwrap();
+                ss.write_all(&buf).await.unwrap();
+                ss.flush().await.unwrap();
+                ss.shutdown().await.unwrap();
+            });
+            let c = TcpStream::connect(addr).await.unwrap();
+            let mut client = shadowsocks::ShadowsocksStream::new(
+                TrickleStream { inner: c, step: 3 },
+                cipher,
+                "frag-secret",
+            );
+            client.write_all(&payload).await.unwrap();
+            client.flush().await.unwrap();
+            let mut echoed = vec![0u8; payload.len()];
+            client.read_exact(&mut echoed).await.unwrap();
+            assert_eq!(echoed, payload, "mismatch for {cipher:?}");
+            server.await.unwrap();
+        }
+
+        // Single flipped bit inside ciphertext must fail decryption cleanly.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 1024];
+            let n = s.read(&mut buf).await.unwrap();
+            let last = n - 1;
+            buf[last] ^= 1;
+            let _ = s.write_all(&buf[..n]).await;
+            let _ = s.shutdown().await;
+        });
+        let c = TcpStream::connect(addr).await.unwrap();
+        let mut client =
+            shadowsocks::ShadowsocksStream::new(c, ShadowsocksCipher::Aes128Gcm, "tamper-key");
+        client.write_all(b"hello-world").await.unwrap();
+        client.flush().await.unwrap();
+        let mut out = [0u8; 16];
+        assert!(client.read(&mut out).await.is_err());
+        server.await.unwrap();
+    })
+    .await
+    .unwrap();
+}

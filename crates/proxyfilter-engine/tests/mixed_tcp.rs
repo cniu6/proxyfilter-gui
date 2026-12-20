@@ -213,3 +213,58 @@ fn lifecycle_reserves_loopback_and_reports_bind_failure_even_without_a_runtime()
         assert!(MixedInboundEngine::new().start(invalid).is_err());
     }
 }
+
+#[tokio::test]
+async fn adaptive_pump_streams_large_bidirectional_payload_intact_across_resize() {
+    timeout(LIMIT, async {
+        // 512 KiB per direction drives MIN_PUMP_BUF (16 KiB) -> 32 -> 64 -> 128 KiB.
+        const SIZE: usize = 512 * 1024;
+        let up_data: Vec<u8> = (0..SIZE).map(|i| ((i * 13 + 3) & 0xff) as u8).collect();
+        let down_data: Vec<u8> = (0..SIZE).map(|i| ((i * 29 + 7) & 0xff) as u8).collect();
+        let target = local().await;
+        let mixed = Mixed::new(RuleAction::Direct, vec![]).await;
+        let mut client = mixed.client().await;
+        connect(
+            &mut client,
+            &target.local_addr().unwrap().to_string(),
+            &up_data[..16],
+        )
+        .await;
+        let (server, _) = target.accept().await.unwrap();
+        expect(&mut client, OK).await;
+
+        let up_tx = up_data.clone();
+        let down_tx = down_data.clone();
+        let (mut c_read, mut c_write) = client.into_split();
+        let (mut s_read, mut s_write) = server.into_split();
+        let c_send = tokio::spawn(async move {
+            c_write.write_all(&up_tx[16..]).await.unwrap();
+            c_write.shutdown().await.unwrap();
+        });
+        let s_send = tokio::spawn(async move {
+            s_write.write_all(&down_tx).await.unwrap();
+            s_write.shutdown().await.unwrap();
+        });
+        let mut s_got = Vec::with_capacity(SIZE);
+        let mut c_got = Vec::with_capacity(SIZE);
+        let (r1, r2) = tokio::join!(
+            s_read.read_to_end(&mut s_got),
+            c_read.read_to_end(&mut c_got)
+        );
+        r1.unwrap();
+        r2.unwrap();
+        c_send.await.unwrap();
+        s_send.await.unwrap();
+
+        assert_eq!(s_got, up_data);
+        assert_eq!(c_got, down_data);
+        let snap = mixed.ctx.telemetry.snapshot(4);
+        assert_eq!(
+            (snap.total_up_bytes, snap.total_down_bytes),
+            (SIZE as u64, SIZE as u64)
+        );
+        mixed.stop().await;
+    })
+    .await
+    .unwrap();
+}

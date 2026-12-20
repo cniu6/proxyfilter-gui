@@ -161,3 +161,102 @@ fn batch_rejects_empty_unknown_fields_and_dangling_replace() {
     };
     assert!(apply_proxies_batch(&mut cfg, replacement, BatchImportMode::Replace, gen()).is_err());
 }
+
+#[test]
+fn rules_batch_replace_preserves_order_and_rejects_invalid_without_mutation() {
+    let mut cfg = AppConfig::default();
+    cfg.rules
+        .push(sample_rule("old", "Old", Some("Legacy"), &["keep"]));
+    let snapshot = serde_json::to_value(&cfg.rules).unwrap();
+
+    let bad = vec![sample_rule("b1", "BadGroup", Some(" leading"), &[])];
+    assert!(apply_rules_batch(&mut cfg, bad, BatchImportMode::Replace, gen()).is_err());
+    assert_eq!(serde_json::to_value(&cfg.rules).unwrap(), snapshot);
+
+    let next = vec![
+        sample_rule("r1", "First", Some("AI"), &["fast"]),
+        sample_rule("r2", "Second", Some("AI"), &["tls"]),
+    ];
+    let count = apply_rules_batch(&mut cfg, next, BatchImportMode::Replace, gen()).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(
+        cfg.rules
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["First", "Second"]
+    );
+}
+
+#[test]
+fn proxies_batch_replace_validates_refs_and_toml_roundtrips_tags() {
+    let n1 = sample_node("n1", "HK");
+    let g1 = ProxyGroup {
+        id: "g1".into(),
+        name: "Auto".into(),
+        strategy: ProxyGroupStrategy::Manual,
+        members: vec!["n1".into()],
+        selected_member: Some("n1".into()),
+        ..Default::default()
+    };
+    let toml_text =
+        export_proxies_batch(std::slice::from_ref(&n1), std::slice::from_ref(&g1), &[]).unwrap();
+    let parsed = parse_proxies_batch(&toml_text).unwrap();
+    assert_eq!(parsed.proxies[0].tags, vec!["lan", "fast"]);
+    assert_eq!(parsed.proxy_groups[0].members, vec!["n1"]);
+
+    let mut cfg = AppConfig::default();
+    cfg.proxies.push(n1);
+    let bad_group = ProxyGroup {
+        id: "g-bad".into(),
+        name: "Broken".into(),
+        members: vec!["missing-node".into()],
+        ..Default::default()
+    };
+    let before = serde_json::to_value(&cfg.proxies).unwrap();
+    assert!(apply_proxies_batch(
+        &mut cfg,
+        ProxiesBatch {
+            proxies: vec![sample_node("n2", "JP")],
+            proxy_groups: vec![bad_group],
+            ..Default::default()
+        },
+        BatchImportMode::Replace,
+        gen(),
+    )
+    .is_err());
+    assert_eq!(serde_json::to_value(&cfg.proxies).unwrap(), before);
+
+    let count = apply_proxies_batch(&mut cfg, parsed, BatchImportMode::Replace, gen()).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(cfg.proxies[0].name, "HK");
+    assert_eq!(cfg.proxy_groups[0].name, "Auto");
+}
+
+#[test]
+fn batch_parsers_reject_corrupt_toml_duplicate_ids_and_bad_group_tags() {
+    assert!(parse_rules_batch("[[rules]\nbroken = [").is_err());
+    assert!(parse_proxies_batch("[[proxies]\nbroken = [").is_err());
+
+    let dup_rules = vec![
+        sample_rule("dup", "One", None, &[]),
+        sample_rule("dup", "Two", None, &[]),
+    ];
+    let dup_text = export_rules_batch(&dup_rules).unwrap();
+    let parsed_dup = parse_rules_batch(&dup_text).unwrap();
+    let mut cfg = AppConfig::default();
+    assert!(apply_rules_batch(&mut cfg, parsed_dup, BatchImportMode::Append, gen()).is_err());
+    assert!(cfg.rules.is_empty());
+
+    let bad_group_json =
+        serde_json::to_string(&[sample_rule("g", "Bad", Some("a\nb"), &[])]).unwrap();
+    let parsed_bad_group = parse_rules_batch(&bad_group_json).unwrap();
+    assert!(apply_rules_batch(&mut cfg, parsed_bad_group, BatchImportMode::Append, gen()).is_err());
+    assert!(cfg.rules.is_empty());
+
+    let bad_tags_json =
+        serde_json::to_string(&[sample_rule("t", "Bad", None, &["dup", "DUP"])]).unwrap();
+    let parsed_bad_tags = parse_rules_batch(&bad_tags_json).unwrap();
+    assert!(apply_rules_batch(&mut cfg, parsed_bad_tags, BatchImportMode::Append, gen()).is_err());
+    assert!(cfg.rules.is_empty());
+}

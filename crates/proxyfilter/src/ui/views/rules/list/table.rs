@@ -430,3 +430,56 @@ fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> 
     }
     el
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{group_entries, rows, Edge, ListItem};
+    use proxyfilter_core::{RoutingRule, RuleAction, TransportProtocol};
+    use std::collections::HashMap;
+
+    fn sample(id: &str, priority: i32, group: Option<&str>) -> RoutingRule {
+        RoutingRule {
+            id: id.into(),
+            name: id.into(),
+            enabled: true,
+            priority,
+            processes: vec![],
+            domains: vec![format!("{id}.example.test")],
+            cidrs: vec![],
+            ports: vec![],
+            protocol: TransportProtocol::Any,
+            action: RuleAction::Direct,
+            via_nic: None,
+            nic_missing_policy: Default::default(),
+            udp_action: None,
+            match_any_host: false,
+            group: group.map(str::to_owned),
+            tags: vec![],
+            hit_count: 0,
+        }
+    }
+
+    #[test]
+    fn group_entries_wraps_contiguous_runs_without_reordering() {
+        let rules = vec![
+            sample("a1", 40, Some("AI")),
+            sample("a2", 30, Some("AI")),
+            sample("mid", 20, None),
+            sample("a3", 10, Some("AI")),
+        ];
+        let order: Vec<usize> = (0..rules.len()).collect();
+        let rows = rows::build_rows(&rules, &order, &[], &HashMap::new(), &HashMap::new());
+        let items = group_entries(rows);
+        assert_eq!(items.len(), 6);
+        assert!(
+            matches!(&items[0], ListItem::GroupHeader { name, member_ids, .. } if name == "AI" && member_ids == &["a1", "a2"])
+        );
+        assert!(matches!(&items[1], ListItem::Rule { row, edge: Edge::Middle } if row.id == "a1"));
+        assert!(matches!(&items[2], ListItem::Rule { row, edge: Edge::Last } if row.id == "a2"));
+        assert!(matches!(&items[3], ListItem::Rule { row, edge: Edge::None } if row.id == "mid"));
+        assert!(
+            matches!(&items[4], ListItem::GroupHeader { name, member_ids, .. } if name == "AI" && member_ids == &["a3"])
+        );
+        assert!(matches!(&items[5], ListItem::Rule { row, edge: Edge::Last } if row.id == "a3"));
+    }
+}

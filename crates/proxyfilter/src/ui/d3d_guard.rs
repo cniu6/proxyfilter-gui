@@ -131,4 +131,23 @@ mod tests {
             });
         }
     }
+
+    #[test]
+    fn run_with_graphics_guard_passes_ok_and_resumes_unrelated_panic() {
+        assert!(run_with_graphics_guard(|| ()).is_ok());
+        let caught = std::panic::catch_unwind(|| {
+            let _ = run_with_graphics_guard(|| panic!("unrelated logic bug"));
+        });
+        assert!(caught.is_err());
+        let msg = panic_message(&*caught.unwrap_err());
+        assert_eq!(msg, "unrelated logic bug");
+    }
+
+    #[test]
+    fn notify_window_error_ignores_non_pf1107_errors() {
+        let before = DIALOG_SHOWN.load(Ordering::Acquire);
+        let other = anyhow::Error::new(Problem::new(crate::i18n::cli::window_error, "PF9999"));
+        notify_window_error(&other);
+        assert_eq!(DIALOG_SHOWN.load(Ordering::Acquire), before);
+    }
 }

@@ -319,4 +319,91 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn trigram_index_matches_short_utf8_multi_star_and_bucket_ties() {
+        let mk = |id: &str, priority: i32, processes: &[&str], domains: &[&str]| RoutingRule {
+            id: id.into(),
+            name: id.into(),
+            enabled: true,
+            priority,
+            processes: processes.iter().map(|s| (*s).to_owned()).collect(),
+            domains: domains.iter().map(|s| (*s).to_owned()).collect(),
+            cidrs: vec![],
+            ports: vec![],
+            protocol: TransportProtocol::Any,
+            action: RuleAction::Direct,
+            via_nic: None,
+            nic_missing_policy: Default::default(),
+            udp_action: None,
+            match_any_host: false,
+            group: None,
+            tags: vec![],
+            hit_count: 0,
+        };
+        let rules = vec![
+            mk("short", 10, &["*x*"], &[]),
+            mk("utf8-proc", 10, &["*微信*"], &[]),
+            mk("multi-star", 10, &["*wk*76*exe"], &[]),
+            mk("kw-tie-first", 20, &[], &["*api-99*"]),
+            mk("exact-tie-second", 20, &[], &["v1.api-99.example.test"]),
+            mk("utf8-dom", 15, &[], &["*中文*"]),
+        ];
+        let index = RuleIndex::compile(&rules).unwrap();
+        let queries = [
+            FlowQuery {
+                process_name: "fox.exe",
+                process_path: "",
+                dst_domain: None,
+                dst_ip: None,
+                dst_port: 443,
+                protocol: TransportProtocol::Tcp,
+            },
+            FlowQuery {
+                process_name: "微信.exe",
+                process_path: "",
+                dst_domain: None,
+                dst_ip: None,
+                dst_port: 443,
+                protocol: TransportProtocol::Tcp,
+            },
+            FlowQuery {
+                process_name: "my-wk-node-76-x64.exe",
+                process_path: "",
+                dst_domain: None,
+                dst_ip: None,
+                dst_port: 443,
+                protocol: TransportProtocol::Tcp,
+            },
+            FlowQuery {
+                process_name: "app",
+                process_path: "",
+                dst_domain: Some("v1.api-99.example.test"),
+                dst_ip: None,
+                dst_port: 443,
+                protocol: TransportProtocol::Tcp,
+            },
+            FlowQuery {
+                process_name: "app",
+                process_path: "",
+                dst_domain: Some("sub.中文.example.test"),
+                dst_ip: None,
+                dst_port: 443,
+                protocol: TransportProtocol::Tcp,
+            },
+        ];
+        for q in &queries {
+            assert_eq!(
+                index.winner(&rules, q).map(|r| r.id.as_str()),
+                linear(&rules, q).map(|r| r.id.as_str()),
+                "mismatch for {q:?}"
+            );
+        }
+        // Earlier rule in the same priority bucket must win tie-breaks even when
+        // another bucket (exact domain) also matches at the same priority.
+        assert_eq!(
+            index.winner(&rules, &queries[3]).map(|r| r.id.as_str()),
+            Some("kw-tie-first")
+        );
+    }
 }

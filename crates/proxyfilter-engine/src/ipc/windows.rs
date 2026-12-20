@@ -617,4 +617,68 @@ mod tests {
         let _again = IpcServer::start(t.endpoint.clone(), handler()).unwrap();
         assert!(is_reachable(&t.endpoint, WAIT));
     }
+
+    #[test]
+    fn rapid_connect_write_hangup_burst_never_drops_pipe_listener() {
+        let t = test_endpoint();
+        let _server = IpcServer::start_with(
+            t.endpoint.clone(),
+            handler(),
+            Limits {
+                read: Duration::from_millis(300),
+                write: Duration::from_millis(300),
+                max_workers: 8,
+            },
+        )
+        .unwrap();
+        for i in 0..40 {
+            {
+                let mut conn = connect(&t.endpoint, WAIT).unwrap();
+                conn.arm(WAIT);
+                let _ = conn.write_all(&128u32.to_be_bytes());
+                let _ = conn.write_all(br#"{"v":1"#);
+            }
+            assert!(
+                is_reachable(&t.endpoint, WAIT),
+                "server became unreachable on iteration {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn watchdog_disarm_prevents_cancel_and_pool_reuses_workers() {
+        let t = test_endpoint();
+        let _server = IpcServer::start_with(
+            t.endpoint.clone(),
+            handler(),
+            Limits {
+                read: Duration::from_secs(2),
+                write: Duration::from_secs(2),
+                max_workers: 2,
+            },
+        )
+        .unwrap();
+        // Arm and disarm quickly, then sleep past the old deadline to ensure
+        // the watchdog hub ignores cancelled entries without firing CancelIoEx.
+        let mut conn = connect(&t.endpoint, WAIT).unwrap();
+        conn.arm(Duration::from_millis(40));
+        conn.disarm();
+        std::thread::sleep(Duration::from_millis(120));
+        proto::write_frame(
+            &mut conn,
+            &proto::encode_request(&proxyfilter_core::ipc::Request::Ping),
+            proto::MAX_REQUEST_BYTES,
+        )
+        .unwrap();
+        let reply = proto::read_frame(&mut conn, proto::MAX_RESPONSE_BYTES).unwrap();
+        assert!(matches!(
+            proto::decode_response(&reply).unwrap().body,
+            proxyfilter_core::ipc::ResponseBody::Ok { .. }
+        ));
+        drop(conn);
+        // Sequential requests exceed max_workers=2 and confirm pool reuse.
+        for _ in 0..12 {
+            assert!(is_reachable(&t.endpoint, WAIT));
+        }
+    }
 }
