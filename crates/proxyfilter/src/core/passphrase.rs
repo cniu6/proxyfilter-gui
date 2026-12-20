@@ -22,13 +22,31 @@ pub(crate) fn env_passphrase_file() -> Option<std::ffi::OsString> {
 /// Read a single passphrase from `path` (regular file only, bounded read,
 /// strips at most one trailing `\r\n` or `\n`).
 pub(crate) fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>> {
-    let meta = path
-        .symlink_metadata()
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|_| anyhow!(CryptoError::PassphraseFile))?
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let meta = path
+            .symlink_metadata()
+            .map_err(|_| anyhow!(CryptoError::PassphraseFile))?;
+        if !meta.is_file() {
+            return Err(anyhow!(CryptoError::PassphraseFile));
+        }
+        File::open(path).map_err(|_| anyhow!(CryptoError::PassphraseFile))?
+    };
+    let meta = file
+        .metadata()
         .map_err(|_| anyhow!(CryptoError::PassphraseFile))?;
     if !meta.is_file() {
         return Err(anyhow!(CryptoError::PassphraseFile));
     }
-    let file = File::open(path).map_err(|_| anyhow!(CryptoError::PassphraseFile))?;
     let mut raw = Zeroizing::new(Vec::new());
     file.take((MAX_PASSPHRASE_BYTES + 3) as u64)
         .read_to_end(&mut raw)

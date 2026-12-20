@@ -145,6 +145,19 @@ enum TableEntry {
     },
 }
 
+fn visual_ids(app: &ProxyFilterApp, rows: &[ProxyRow]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::with_capacity(rows.len());
+    let mut ids = Vec::with_capacity(rows.len());
+    for entry in build_entries(app, rows) {
+        if let TableEntry::Row { row, .. } = entry {
+            if seen.insert(row.id.clone()) {
+                ids.push(row.id);
+            }
+        }
+    }
+    ids
+}
+
 /// Shape flat proxy rows into dashed visual boxes in `All` mode (each
 /// `ProxyGroup` wraps its own members; chains and ungrouped nodes each get a
 /// box). Filtered views stay flat so global list reordering remains direct.
@@ -493,7 +506,11 @@ fn row_el(
         }
     }))
     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-        let ids = this.visible_ids();
+        let ids = if this.proxy_filter == ProxyKindFilter::All {
+            visual_ids(this, &visible(this))
+        } else {
+            this.visible_ids()
+        };
         this.node_batch.toggle(
             &id,
             event.modifiers().shift,
@@ -557,6 +574,7 @@ fn row_el(
                 if dragged.member_of.as_deref() == Some(gid) {
                     this.run_reorder_member(gid, &dragged.id, &target, window, cx);
                 } else {
+                    this.node_batch.sync_revision(this.core.config_revision());
                     let ids = if this.node_batch.is_selected(&dragged.id) {
                         this.node_batch.selected_ids()
                     } else {

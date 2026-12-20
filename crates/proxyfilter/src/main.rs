@@ -568,6 +568,7 @@ fn desktop_unlock(
             let view_prefs = prefs.clone();
             let view_dir = data_dir.clone();
             let slot = Rc::clone(&unlocked_slot);
+            let unlock_failure = Rc::clone(&failure);
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 let dark = ui::appearance::apply(view_prefs.theme, Some(window), cx);
                 ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
@@ -584,16 +585,23 @@ fn desktop_unlock(
                         window,
                         cx,
                         move |core, win, cx| {
-                            *slot.borrow_mut() = Some(std::sync::Arc::clone(&core));
                             let opened_main = open_main_window(
-                                core,
+                                std::sync::Arc::clone(&core),
                                 main_prefs.clone(),
                                 minimized,
                                 auto_activate,
                                 cx,
                             );
                             if opened_main.is_ok() {
+                                *slot.borrow_mut() = Some(core);
                                 win.remove_window();
+                            } else {
+                                // Drop `core` immediately so the data-dir lock is released
+                                // and surface the window-creation failure.
+                                *unlock_failure.borrow_mut() = Some(anyhow::Error::new(
+                                    Problem::new(crate::i18n::cli::window_error, "PF1107"),
+                                ));
+                                cx.quit();
                             }
                         },
                     )
