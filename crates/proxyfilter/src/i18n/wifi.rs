@@ -35,6 +35,9 @@ crate::i18n::catalog! {
     connected_yes;
     permission_hint;
     service_hint;
+    access_hint;
+    open_privacy_settings;
+    privacy_settings_failed;
     priority;
     priority_hint;
     signal;

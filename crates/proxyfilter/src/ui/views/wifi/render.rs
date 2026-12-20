@@ -36,9 +36,32 @@ pub(in crate::ui) fn reason_text(reason: UnavailableReason) -> &'static str {
 fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
     match reason {
         UnavailableReason::PermissionDenied => Some(tr::permission_hint()),
+        UnavailableReason::AccessDenied if cfg!(target_os = "macos") => Some(tr::access_hint()),
         UnavailableReason::ServiceNotActive => Some(tr::service_hint()),
         _ => None,
     }
+}
+
+/// 只在系统确有对应设置页的原因上提供一键跳转：Windows 的位置隐私设置，
+/// 以及 macOS 的定位服务。其余平台和原因不显示，避免指向不存在的页面。
+fn offers_privacy_settings(reason: UnavailableReason) -> bool {
+    match reason {
+        UnavailableReason::PermissionDenied => cfg!(windows),
+        UnavailableReason::AccessDenied => cfg!(target_os = "macos"),
+        _ => false,
+    }
+}
+
+fn privacy_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
+    Button::new(id)
+        .icon(IconName::Settings)
+        .text_label(tr::open_privacy_settings())
+        .on_click(cx.listener(|app, _, _, cx| {
+            if crate::system::open_location_privacy().is_err() {
+                app.message(tr::privacy_settings_failed());
+            }
+            cx.notify();
+        }))
 }
 
 /// 最近一次异步操作的稳定文案。只表达系统是否受理，不谎报已连接。
@@ -149,7 +172,10 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                         .child(tr::unavailable_title()),
                 )
                 .child(hint(reason_text(reason), cx))
-                .when_some(action_hint(reason), |card, text| card.child(hint(text, cx))),
+                .when_some(action_hint(reason), |card, text| card.child(hint(text, cx)))
+                .when(offers_privacy_settings(reason), |card| {
+                    card.child(privacy_button("wifi-privacy-error", cx))
+                }),
         );
     }
 
@@ -169,7 +195,10 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                             .child(tr::unavailable_title()),
                     )
                     .child(hint(reason_text(reason), cx))
-                    .when_some(action_hint(reason), |card, text| card.child(hint(text, cx))),
+                    .when_some(action_hint(reason), |card, text| card.child(hint(text, cx)))
+                    .when(offers_privacy_settings(reason), |card| {
+                        card.child(privacy_button("wifi-privacy-empty", cx))
+                    }),
             ),
         );
     } else {

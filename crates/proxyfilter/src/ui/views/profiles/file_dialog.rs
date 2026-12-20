@@ -27,21 +27,57 @@ impl DialogOutcome {
     }
 }
 
+/// The native window handle the Windows dialogs are owned by (0 elsewhere).
+/// An owned dialog stays above the app window and disables it while open, so
+/// the profile editor cannot be changed underneath a pending import or export.
+pub(super) fn owner_of(window: &gpui_kit::Window) -> isize {
+    #[cfg(windows)]
+    {
+        crate::ui::appearance::win32_hwnd(window).map_or(0, |hwnd| hwnd as isize)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        0
+    }
+}
+
+/// Map the raw result of a comdlg32 call. A refusal with error code 0 is the
+/// user cancelling; any other code (bad flags, path longer than the buffer) is
+/// a dialog failure that must not look like a cancel.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn classify_common_dialog(
+    accepted: bool,
+    extended_error: u32,
+    path: Option<PathBuf>,
+) -> DialogOutcome {
+    match (accepted, extended_error, path) {
+        (true, _, Some(path)) => DialogOutcome::Selected(path),
+        (true, _, None) | (false, 0, _) => DialogOutcome::Cancelled,
+        (false, _, _) => DialogOutcome::Unavailable,
+    }
+}
+
 /// Prompt the user to choose a profile file to import.
-pub(super) fn prompt_open_file(prompt: &'static str, cx: &App) -> Task<DialogOutcome> {
+pub(super) fn prompt_open_file(
+    prompt: &'static str,
+    owner: isize,
+    cx: &App,
+) -> Task<DialogOutcome> {
     #[cfg(windows)]
     {
         let _ = prompt;
-        cx.background_executor().spawn(async {
+        cx.background_executor().spawn(async move {
             let filter = format!(
                 "TOML (*.toml)\0*.toml\0JSON (*.json)\0*.json\0{} (*.yaml;*.yml)\0*.yaml;*.yml\0{} (*.ppx)\0*.ppx\0*.*\0*.*\0\0",
                 "Clash YAML", "Proxifier PPX"
             );
-            win32::open_dialog(&filter, "toml")
+            win32::open_dialog(owner, &filter, "toml")
         })
     }
     #[cfg(not(windows))]
     {
+        let _ = owner;
         let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
@@ -65,6 +101,7 @@ pub(super) fn prompt_open_file(prompt: &'static str, cx: &App) -> Task<DialogOut
 pub(super) fn prompt_save_toml_file(
     initial_dir: PathBuf,
     default_name: String,
+    owner: isize,
     cx: &App,
 ) -> Task<DialogOutcome> {
     #[cfg(windows)]
@@ -72,11 +109,12 @@ pub(super) fn prompt_save_toml_file(
         let _ = initial_dir;
         cx.background_executor().spawn(async move {
             let filter = "TOML (*.toml)\0*.toml\0*.*\0*.*\0\0";
-            win32::save_dialog(filter, "toml", &default_name)
+            win32::save_dialog(owner, filter, "toml", &default_name)
         })
     }
     #[cfg(not(windows))]
     {
+        let _ = owner;
         let rx = cx.prompt_for_new_path(&initial_dir, Some(&default_name));
         cx.background_executor().spawn(async move {
             match rx.await {
@@ -124,6 +162,7 @@ mod win32 {
     }
 
     type ComdlgFn = unsafe extern "system" fn(*mut OpenFileNameW) -> i32;
+    type ErrorFn = unsafe extern "system" fn() -> u32;
 
     const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
     const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
@@ -154,23 +193,37 @@ mod win32 {
         }
     }
 
-    pub(super) fn open_dialog(filter: &str, def_ext: &str) -> super::DialogOutcome {
+    fn load_error_proc() -> Option<ErrorFn> {
+        let lib = wide_z("comdlg32.dll");
+        unsafe {
+            let module = LoadLibraryW(lib.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            let proc = GetProcAddress(module, c"CommDlgExtendedError".as_ptr().cast())?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                ErrorFn,
+            >(proc))
+        }
+    }
+
+    pub(super) fn open_dialog(owner: isize, filter: &str, def_ext: &str) -> super::DialogOutcome {
         let Some(proc) = load_proc(b"GetOpenFileNameW\0") else {
             return super::DialogOutcome::Unavailable;
         };
-        match run_dialog(
+        run_dialog(
             proc,
+            owner,
             filter,
             def_ext,
             "",
             OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
-        ) {
-            Some(path) => super::DialogOutcome::Selected(path),
-            None => super::DialogOutcome::Cancelled,
-        }
+        )
     }
 
     pub(super) fn save_dialog(
+        owner: isize,
         filter: &str,
         def_ext: &str,
         default_name: &str,
@@ -178,25 +231,24 @@ mod win32 {
         let Some(proc) = load_proc(b"GetSaveFileNameW\0") else {
             return super::DialogOutcome::Unavailable;
         };
-        match run_dialog(
+        run_dialog(
             proc,
+            owner,
             filter,
             def_ext,
             default_name,
             OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR,
-        ) {
-            Some(path) => super::DialogOutcome::Selected(path),
-            None => super::DialogOutcome::Cancelled,
-        }
+        )
     }
 
     fn run_dialog(
         func: ComdlgFn,
+        owner: isize,
         filter: &str,
         def_ext: &str,
         initial_file: &str,
         flags: u32,
-    ) -> Option<PathBuf> {
+    ) -> super::DialogOutcome {
         let filter_w: Vec<u16> = std::ffi::OsStr::new(filter).encode_wide().collect();
         let def_w = wide_z(def_ext);
         let mut file_buf = vec![0u16; 32768];
@@ -207,7 +259,7 @@ mod win32 {
         }
         let mut ofn = OpenFileNameW {
             l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
-            hwnd_owner: 0,
+            hwnd_owner: owner,
             h_instance: 0,
             lpstr_filter: filter_w.as_ptr(),
             lpstr_custom_filter: null_mut(),
@@ -230,22 +282,45 @@ mod win32 {
             dw_reserved: 0,
             flags_ex: 0,
         };
-        let ok = unsafe { func(&mut ofn) };
-        if ok == 0 {
-            return None;
-        }
+        let accepted = unsafe { func(&mut ofn) } != 0;
+        // 0 means the user cancelled; anything else is a real dialog failure.
+        let extended_error = if accepted {
+            0
+        } else {
+            load_error_proc().map_or(0, |error| unsafe { error() })
+        };
         let nul = file_buf.iter().position(|&c| c == 0).unwrap_or(0);
-        if nul == 0 {
-            return None;
-        }
-        Some(PathBuf::from(OsString::from_wide(&file_buf[..nul])))
+        let path = (nul != 0).then(|| PathBuf::from(OsString::from_wide(&file_buf[..nul])));
+        super::classify_common_dialog(accepted, extended_error, path)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::DialogOutcome;
+    use super::{classify_common_dialog, DialogOutcome};
     use crate::problem::Problem;
+
+    #[test]
+    fn a_refused_common_dialog_is_a_cancel_only_without_an_error_code() {
+        let path = std::path::PathBuf::from("a.toml");
+        assert!(matches!(
+            classify_common_dialog(true, 0, Some(path.clone())),
+            DialogOutcome::Selected(p) if p == path
+        ));
+        assert!(matches!(
+            classify_common_dialog(false, 0, None),
+            DialogOutcome::Cancelled
+        ));
+        // FNERR_BUFFERTOOSMALL and friends must surface as a failure.
+        assert!(matches!(
+            classify_common_dialog(false, 0x3003, None),
+            DialogOutcome::Unavailable
+        ));
+        assert!(matches!(
+            classify_common_dialog(true, 0, None),
+            DialogOutcome::Cancelled
+        ));
+    }
 
     #[test]
     fn only_a_user_selection_can_provide_a_path() {

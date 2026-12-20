@@ -1,0 +1,37 @@
+# CodeRabbit pull request review settings.
+#
+# These take effect only after the repository owner installs the CodeRabbit
+# GitHub App from the Marketplace (free for public repositories). Nothing here
+# runs in Actions or needs a secret.
+language: "zh-CN"
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+  path_filters:
+    - "!target/**"
+    - "!dist/**"
+    - "!**/*.png"
+    - "!**/*.ico"
+    - "!Cargo.lock"
+  path_instructions:
+    - path: "crates/proxyfilter-engine/**"
+      instructions: >
+        这是流量转发和系统路由代码。重点检查：失败时是否仍然回退直连（必须 fail-closed）、
+        是否残留路由或防火墙规则、是否在收包热路径上做阻塞调用、是否有未设上限的队列。
+    - path: "crates/proxyfilter/locales/**"
+      instructions: >
+        四种语言（en、zh-CN、zh-TW、ja-JP）的键必须一致，占位符 {name} 必须完全相同。
+    - path: "installer/**"
+      instructions: >
+        安装与打包脚本必须兼容 bash 3.2（macOS），不得在没有明确参数时签名、上传或改动系统。
+chat:
+  auto_reply: true
