@@ -160,6 +160,9 @@ fn run() -> Result<()> {
     let boot_data_dir = options.data_dir.clone();
     #[cfg(all(feature = "desktop", target_os = "linux"))]
     if !options.headless {
+        if !ui::render_env::has_linux_display() {
+            anyhow::bail!("{}", crate::i18n::cli::no_display());
+        }
         crate::system::prepare_x11_scale_factor();
     }
     if options.headless {
@@ -279,40 +282,44 @@ fn desktop_remote(
     let application = gpui_kit::application()
         .with_assets(ui::assets::ProductAssets)
         .with_quit_mode(gpui_kit::QuitMode::Explicit);
-    application.run(move |cx| {
-        gpui_kit::init(cx);
-        ui::appearance::install_surface(cx);
-        gpui_kit::component::set_locale(crate::i18n::current().tag());
-        let prefs = ui::prefs::UiPrefs {
-            backdrop: ui::prefs::BackdropChoice::Solid,
-            ..Default::default()
-        };
-        ui::appearance::apply(prefs.theme, None, cx);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+    let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
+        application.run(move |cx| {
+            gpui_kit::init(cx);
+            ui::appearance::install_surface(cx);
+            gpui_kit::component::set_locale(crate::i18n::current().tag());
+            let prefs = ui::prefs::UiPrefs {
+                backdrop: ui::prefs::BackdropChoice::Solid,
+                ..Default::default()
+            };
+            ui::appearance::apply(prefs.theme, None, cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let mut options = main_window_options(&prefs, cx);
+            options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
+            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+                ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
+                ui::appearance::frame(window, dark);
+                ui::appearance::apply_window_icon(window);
+                window.set_window_title(crate::i18n::ipc::window_title());
+                #[cfg(target_os = "linux")]
+                ui::claim_x11_frame(window, prefs.system_frame);
+                cx.new(|cx| ui::remote::RemoteView::new(data_dir, report, cx))
+            });
+            if opened.is_err() {
+                let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+                *failure.borrow_mut() = Some(anyhow::Error::new(problem));
                 cx.quit();
             }
-        })
-        .detach();
-        let mut options = main_window_options(&prefs, cx);
-        options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
-        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-            let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
-            ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
-            ui::appearance::frame(window, dark);
-            ui::appearance::apply_window_icon(window);
-            window.set_window_title(crate::i18n::ipc::window_title());
-            #[cfg(target_os = "linux")]
-            ui::claim_x11_frame(window, prefs.system_frame);
-            cx.new(|cx| ui::remote::RemoteView::new(data_dir, report, cx))
         });
-        if opened.is_err() {
-            let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
-            *failure.borrow_mut() = Some(anyhow::Error::new(problem));
-            cx.quit();
-        }
     });
+    run_result?;
     if let Some(error) = launch_error.take() {
+        ui::d3d_guard::notify_window_error(&error);
         return Err(error);
     }
     Ok(())
@@ -532,77 +539,81 @@ fn desktop_unlock(
         .with_assets(ui::assets::ProductAssets)
         .with_quit_mode(gpui_kit::QuitMode::Explicit);
     application.on_reopen(|_| crate::tray::request_show());
-    application.run(move |cx| {
-        gpui_kit::init(cx);
-        ui::appearance::install_surface(cx);
-        if let Ok((lang_prefs, _)) =
-            proxyfilter_core::PersistenceStore::new(&data_dir).load_preferences_with_warning()
-        {
-            i18n::activate(lang_prefs.language);
-        }
-        gpui_kit::component::set_locale(crate::i18n::current().tag());
-        let prefs = ui::prefs::UiPrefs::load(&data_dir);
-        ui::appearance::apply(prefs.theme, None, cx);
-        cx.on_window_closed(|cx, _| {
-            let hidden_in_tray = cx
-                .try_global::<ui::MainWindowState>()
-                .is_some_and(|state| state.hidden_window);
-            if cx.windows().is_empty() && !hidden_in_tray {
+    let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
+        application.run(move |cx| {
+            gpui_kit::init(cx);
+            ui::appearance::install_surface(cx);
+            if let Ok((lang_prefs, _)) =
+                proxyfilter_core::PersistenceStore::new(&data_dir).load_preferences_with_warning()
+            {
+                i18n::activate(lang_prefs.language);
+            }
+            gpui_kit::component::set_locale(crate::i18n::current().tag());
+            let prefs = ui::prefs::UiPrefs::load(&data_dir);
+            ui::appearance::apply(prefs.theme, None, cx);
+            cx.on_window_closed(|cx, _| {
+                let hidden_in_tray = cx
+                    .try_global::<ui::MainWindowState>()
+                    .is_some_and(|state| state.hidden_window);
+                if cx.windows().is_empty() && !hidden_in_tray {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            let title = "ProxyFilterGUI";
+            let mut options = main_window_options(&prefs, cx);
+            options.window_bounds = Some(WindowBounds::Windowed(unlock_window_bounds(cx)));
+            options.window_min_size = Some(size(px(460.), px(360.)));
+            let view_prefs = prefs.clone();
+            let view_dir = data_dir.clone();
+            let slot = Rc::clone(&unlocked_slot);
+            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                let dark = ui::appearance::apply(view_prefs.theme, Some(window), cx);
+                ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
+                ui::appearance::frame(window, dark);
+                ui::appearance::apply_window_icon(window);
+                window.set_window_title(title);
+                #[cfg(target_os = "linux")]
+                ui::claim_x11_frame(window, view_prefs.system_frame);
+                let main_prefs = view_prefs.clone();
+                cx.new(|cx| {
+                    ui::unlock::UnlockView::new(
+                        view_dir,
+                        view_prefs,
+                        window,
+                        cx,
+                        move |core, win, cx| {
+                            *slot.borrow_mut() = Some(std::sync::Arc::clone(&core));
+                            let opened_main = open_main_window(
+                                core,
+                                main_prefs.clone(),
+                                minimized,
+                                auto_activate,
+                                cx,
+                            );
+                            if opened_main.is_ok() {
+                                win.remove_window();
+                            }
+                        },
+                    )
+                })
+            });
+            if opened.is_err() {
+                *failure.borrow_mut() = Some(anyhow::Error::new(Problem::new(
+                    crate::i18n::cli::window_error,
+                    "PF1107",
+                )));
                 cx.quit();
             }
-        })
-        .detach();
-
-        let title = "ProxyFilterGUI";
-        let mut options = main_window_options(&prefs, cx);
-        options.window_bounds = Some(WindowBounds::Windowed(unlock_window_bounds(cx)));
-        options.window_min_size = Some(size(px(460.), px(360.)));
-        let view_prefs = prefs.clone();
-        let view_dir = data_dir.clone();
-        let slot = Rc::clone(&unlocked_slot);
-        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-            let dark = ui::appearance::apply(view_prefs.theme, Some(window), cx);
-            ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
-            ui::appearance::frame(window, dark);
-            ui::appearance::apply_window_icon(window);
-            window.set_window_title(title);
-            #[cfg(target_os = "linux")]
-            ui::claim_x11_frame(window, view_prefs.system_frame);
-            let main_prefs = view_prefs.clone();
-            cx.new(|cx| {
-                ui::unlock::UnlockView::new(
-                    view_dir,
-                    view_prefs,
-                    window,
-                    cx,
-                    move |core, win, cx| {
-                        *slot.borrow_mut() = Some(std::sync::Arc::clone(&core));
-                        let opened_main = open_main_window(
-                            core,
-                            main_prefs.clone(),
-                            minimized,
-                            auto_activate,
-                            cx,
-                        );
-                        if opened_main.is_ok() {
-                            win.remove_window();
-                        }
-                    },
-                )
-            })
         });
-        if opened.is_err() {
-            *failure.borrow_mut() = Some(anyhow::Error::new(Problem::new(
-                crate::i18n::cli::window_error,
-                "PF1107",
-            )));
-            cx.quit();
-        }
     });
     if let Some(core) = unlocked_core.take() {
         core.shutdown()?;
     }
+    run_result?;
     if let Some(error) = launch_error.take() {
+        ui::d3d_guard::notify_window_error(&error);
         return Err(error);
     }
     Ok(())
@@ -626,75 +637,80 @@ fn desktop(
     // Dock icon / relaunch with no visible windows brings the window back from
     // the tray instead of doing nothing; the ping rides the tray event channel.
     application.on_reopen(|_| crate::tray::request_show());
-    application.run(move |cx| {
-        gpui_kit::init(cx);
-        // macOS citizenship: a real application menu so Cmd+Q works and the
-        // menu bar shows this app instead of the previous frontmost one.
-        // Quit rides the tray drain so preferences save before teardown.
-        #[cfg(target_os = "macos")]
-        {
-            gpui_kit::actions!(desktop_menu, [QuitApplication]);
-            cx.bind_keys([gpui_kit::KeyBinding::new("cmd-q", QuitApplication, None)]);
-            cx.on_action(|_: &QuitApplication, cx| {
-                if !crate::tray::request_exit() {
+    let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
+        application.run(move |cx| {
+            gpui_kit::init(cx);
+            // macOS citizenship: a real application menu so Cmd+Q works and the
+            // menu bar shows this app instead of the previous frontmost one.
+            // Quit rides the tray drain so preferences save before teardown.
+            #[cfg(target_os = "macos")]
+            {
+                gpui_kit::actions!(desktop_menu, [QuitApplication]);
+                cx.bind_keys([gpui_kit::KeyBinding::new("cmd-q", QuitApplication, None)]);
+                cx.on_action(|_: &QuitApplication, cx| {
+                    if !crate::tray::request_exit() {
+                        cx.quit();
+                    }
+                });
+                cx.set_menus([gpui_kit::Menu::new("ProxyFilterGUI").items([
+                    gpui_kit::MenuItem::action(crate::i18n::shell::tray_exit(), QuitApplication),
+                ])]);
+            }
+            ui::appearance::install_surface(cx);
+            gpui_kit::component::set_locale(crate::i18n::current().tag());
+            let prefs = boot
+                .as_ref()
+                .ok()
+                .map(|core| ui::initial_prefs(core))
+                .unwrap_or_else(|| ui::prefs::UiPrefs {
+                    backdrop: ui::prefs::BackdropChoice::Solid,
+                    ..Default::default()
+                });
+            ui::appearance::apply(prefs.theme, None, cx);
+            cx.on_window_closed(|cx, _| {
+                let hidden_in_tray = cx
+                    .try_global::<ui::MainWindowState>()
+                    .is_some_and(|state| state.hidden_window);
+                if cx.windows().is_empty() && !hidden_in_tray {
                     cx.quit();
                 }
-            });
-            cx.set_menus([gpui_kit::Menu::new("ProxyFilterGUI").items([
-                gpui_kit::MenuItem::action(crate::i18n::shell::tray_exit(), QuitApplication),
-            ])]);
-        }
-        ui::appearance::install_surface(cx);
-        gpui_kit::component::set_locale(crate::i18n::current().tag());
-        let prefs = boot
-            .as_ref()
-            .ok()
-            .map(|core| ui::initial_prefs(core))
-            .unwrap_or_else(|| ui::prefs::UiPrefs {
-                backdrop: ui::prefs::BackdropChoice::Solid,
-                ..Default::default()
-            });
-        ui::appearance::apply(prefs.theme, None, cx);
-        cx.on_window_closed(|cx, _| {
-            let hidden_in_tray = cx
-                .try_global::<ui::MainWindowState>()
-                .is_some_and(|state| state.hidden_window);
-            if cx.windows().is_empty() && !hidden_in_tray {
+            })
+            .detach();
+
+            let title = "ProxyFilterGUI";
+            let mut options = main_window_options(&prefs, cx);
+            if boot.is_err() {
+                options.window_bounds =
+                    Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
+            }
+            let owner = boot.as_ref().ok().cloned();
+            let opened = match boot {
+                Ok(core) => open_main_window(core, prefs, minimized, auto_activate, cx),
+                Err(failure) => gpui_kit::open_window(options, cx, move |window, cx| {
+                    let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+                    ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
+                    ui::appearance::frame(window, dark);
+                    ui::appearance::apply_window_icon(window);
+                    window.set_window_title(title);
+                    #[cfg(target_os = "linux")]
+                    ui::claim_x11_frame(window, prefs.system_frame);
+                    cx.new(|_| ui::startup_error::StartupErrorView::new(failure))
+                })
+                .map(|_| ()),
+            };
+            if opened.is_err() {
+                let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+                if let Some(core) = owner {
+                    core.journal().record(problem.code());
+                }
+                *failure.borrow_mut() = Some(anyhow::Error::new(problem));
                 cx.quit();
             }
-        })
-        .detach();
-
-        let title = "ProxyFilterGUI";
-        let mut options = main_window_options(&prefs, cx);
-        if boot.is_err() {
-            options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
-        }
-        let owner = boot.as_ref().ok().cloned();
-        let opened = match boot {
-            Ok(core) => open_main_window(core, prefs, minimized, auto_activate, cx),
-            Err(failure) => gpui_kit::open_window(options, cx, move |window, cx| {
-                let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
-                ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
-                ui::appearance::frame(window, dark);
-                ui::appearance::apply_window_icon(window);
-                window.set_window_title(title);
-                #[cfg(target_os = "linux")]
-                ui::claim_x11_frame(window, prefs.system_frame);
-                cx.new(|_| ui::startup_error::StartupErrorView::new(failure))
-            })
-            .map(|_| ()),
-        };
-        if opened.is_err() {
-            let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
-            if let Some(core) = owner {
-                core.journal().record(problem.code());
-            }
-            *failure.borrow_mut() = Some(anyhow::Error::new(problem));
-            cx.quit();
-        }
+        });
     });
+    run_result?;
     if let Some(error) = launch_error.take() {
+        ui::d3d_guard::notify_window_error(&error);
         return Err(error);
     }
     Ok(())

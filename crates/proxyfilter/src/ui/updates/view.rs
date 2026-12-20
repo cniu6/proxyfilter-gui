@@ -115,6 +115,9 @@ pub(in crate::ui) fn update_glow(content: impl IntoElement, cx: &mut App) -> Any
                 },
             )
             .into_any_element()
+    } else if super::super::render_env::low_overhead() {
+        // Skip four Gaussian blur shadow passes on software/remote renderers.
+        shell.into_any_element()
     } else {
         shell.shadow(halo(1.)).into_any_element()
     }
