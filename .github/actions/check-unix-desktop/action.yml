@@ -22,8 +22,12 @@ runs:
           xcodebuild -downloadComponent MetalToolchain
         fi
     - name: Select stable Rust for the job
-      shell: bash
-      run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
+      uses: ./.github/actions/setup-rust-cached
+      with:
+        components: clippy
+        cache-key: unix-desktop
+        extra-key: ${{ env.PF_MAX_GLIBC || runner.os }}
+        save-cache: ${{ github.event_name != 'push' }}
     - name: Check native desktop, version and loopback traffic
       shell: bash
       env:

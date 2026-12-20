@@ -371,17 +371,23 @@ PR 检查分为轻、重两个只读工作流（均 `contents: read`，不构建
 
 | 检查名 | 运行环境 | 内容 |
 | --- | --- | --- |
-| `PR Quick (ubuntu-latest)` | Ubuntu | 先对比变更文件：仅改动 `docs/`、`*.md`、`LICENSE` 或图片时几秒内直接通过（避免必需检查因未触发而挂起）；否则运行 `cargo fmt --all -- --check`、`cargo test --locked --workspace --no-default-features`、引擎特性检查和 `python3 -I scripts/check-build-metadata.py` |
+| `PR Quick (ubuntu-latest)` | Ubuntu | 先对比变更文件：仅改动 `docs/`、`*.md`、`LICENSE` 或图片时几秒内直接通过；仅改动非 `distribution.rs` 关联的 `.github/` 或辅助脚本时跳过 Rust 编译与测试；仅改平台/打包元数据时只跑 `python3 -I scripts/check-build-metadata.py`；涉及 Rust/`Cargo.*` 或受守卫工作流时复用共享缓存与 `cargo-nextest`，运行 `cargo fmt --all -- --check`、`cargo nextest run`、`cargo test --doc`、引擎特性检查及元数据核对 |
 
-2. **[PR Full Check](../.github/workflows/pr-full.yml)**：平时不对普通 PR 启动（job 级跳过，不占机器），仅在给非草稿 PR 加上 `run-ci` 标签（及后续推送/重开/转为就绪，忽略其他无关标签）、每晚定时（UTC `19:23`）或手动 `workflow_dispatch` 时运行：
+2. **[PR Full Check](../.github/workflows/pr-full.yml)**：平时不对普通 PR 启动（job 级跳过，不占机器），仅在给非草稿 PR 加上 `run-ci` 标签（及后续推送/重开/转为就绪，忽略其他无关标签）、每晚定时（UTC `19:23`）或手动 `workflow_dispatch` 时运行；PR 阶段先由轻量 `changes` 任务（`dorny/paths-filter`）生成动态平台矩阵，仅启动受改动影响的系统 runner：
 
 | 检查名 | 运行环境 | 内容 |
 | --- | --- | --- |
+| `Detect affected platforms` | Ubuntu | PR 上按改动路径输出受影响的矩阵与任务开关（`schedule` / `workflow_dispatch` 全量运行） |
 | `Full Headless (ubuntu-latest)` | Ubuntu | 仅定时或手动触发时运行（PR 阶段已由 `PR Quick` 覆盖） |
-| `Full Headless (macos-latest)` / `(windows-latest)` | macOS / Windows | `cargo test --locked --workspace --no-default-features` 与引擎特性检查 |
+| `Full Headless (macos-latest)` / `(windows-latest)` | macOS / Windows | 复用共享缓存与 `cargo-nextest`，运行 `nextest`、`--doc` 与引擎特性检查 |
 | `Full Linux data plane` | Ubuntu 24.04 | 用 [run-all.sh](../scripts/netns/run-all.sh) 在临时网络命名空间里跑真实分流与出口实测（见[Linux 数据面实测](#linux-数据面实测)） |
-| `Full Windows desktop` | Windows | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` 与版本元数据核对 |
-| `Full desktop (ubuntu-22.04)` / `(macos-15)` | Ubuntu / macOS | 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)检查 Unix 原生桌面构建、版本与双栈回环 |
+| `Full Windows desktop` | Windows | 复用共享缓存与 `cargo-nextest`，运行 `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`nextest`、`--doc` 与版本元数据核对 |
+| `Full desktop (ubuntu-22.04)` / `(macos-15)` | Ubuntu / macOS | 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)（复用 `setup-rust-cached`）检查 Unix 原生桌面构建、版本与双栈回环 |
+
+3. **辅助工作流（共享复合动作与安全/稳定性守卫，所有第三方 Action 均锁定 40 位 commit SHA）**：
+   - **[setup-rust-cached](../.github/actions/setup-rust-cached/action.yml)**：统一安装 Rust stable、`Swatinem/rust-cache` 缓存和可选 `cargo-nextest`；`ci.yml` 的 `v*` 标签运行仅恢复 `main` 缓存而不保存新缓存（避免浪费上传时间）。
+   - **[CI Retry](../.github/workflows/ci-retry.yml)**：监听 `ProxyFilterGUI` 完成事件，仅在 `run_attempt == 1` 且全部失败任务均为 macOS 任务、失败日志匹配已知瞬时故障（如 `MetalToolchain` 下载失败、网络超时、50x、未来 `CloudKit`/`stapler` 掉线等）时自动 `gh run rerun --failed` 一次；编译或测试失败不重试。
+   - **[Security](../.github/workflows/security.yml)**：基于公开仓库免费的 GitHub Advanced Security，按改动路径与频率分层触发（忽略文档/图片；`zizmor` 和 `CodeQL (actions)` 仅在 `.github/**` 变更、每周定时或手动时运行；`dependency-review` 仅在 PR 改动 `Cargo.toml`/`Cargo.lock` 时运行；`CodeQL (rust, build-mode: none)` 仅在 `push main`、每周定时、手动或带 `run-ci` 标签的非草稿 PR 上运行；`gitleaks` 在 PR、`push main` 与手动时扫描提交）。
 
 维护提示：
 

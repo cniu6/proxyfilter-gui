@@ -1,0 +1,63 @@
+name: Set up Rust with cache
+description: Install stable Rust toolchain, restore/save Swatinem/rust-cache, and optionally install cargo-nextest.
+inputs:
+  components:
+    description: Comma-separated rustup components to install (for example rustfmt,clippy).
+    default: ''
+  cache-key:
+    description: Logical cache bucket name shared across runs for this job class.
+    required: true
+  extra-key:
+    description: Optional extra key suffix (for example target triple, arch, or max glibc).
+    default: ''
+  save-cache:
+    description: Whether to save updated cache entries at job end (set false on v* tag runs).
+    default: 'true'
+  nextest:
+    description: Whether to install cargo-nextest via taiki-e/install-action.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install stable Rust toolchain (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        args=(toolchain install stable --profile minimal --no-self-update)
+        if [ -n "$COMPONENTS" ]; then
+          IFS=',' read -ra comps <<< "$COMPONENTS"
+          for comp in "${comps[@]}"; do
+            comp="${comp// /}"
+            [ -n "$comp" ] && args+=(--component "$comp")
+          done
+        fi
+        rustup "${args[@]}"
+    - name: Install stable Rust toolchain (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        $args = @('toolchain', 'install', 'stable', '--profile', 'minimal', '--no-self-update')
+        if (-not [string]::IsNullOrWhiteSpace($env:COMPONENTS)) {
+          foreach ($comp in ($env:COMPONENTS -split ',')) {
+            $trimmed = $comp.Trim()
+            if ($trimmed) { $args += @('--component', $trimmed) }
+          }
+        }
+        & rustup @args
+        if ($LASTEXITCODE -ne 0) { throw "rustup failed with exit code $LASTEXITCODE" }
+    - name: Cache Cargo registry and build targets
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        prefix-key: ${{ inputs.extra-key != '' && format('v0-rust-{0}', inputs.extra-key) || 'v0-rust' }}
+        cache-targets: true
+        save-if: ${{ inputs.save-cache == 'true' }}
+    - name: Install cargo-nextest
+      if: inputs.nextest == 'true'
+      uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+      with:
+        tool: cargo-nextest
