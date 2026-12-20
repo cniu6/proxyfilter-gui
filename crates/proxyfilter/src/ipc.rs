@@ -276,18 +276,8 @@ pub(crate) fn send(
     request: &Request,
     timeout: Duration,
 ) -> Result<Reply, Failure> {
-    let endpoint = Endpoint::for_data_dir(data_dir).map_err(|err| {
-        #[cfg(target_os = "macos")]
-        {
-            use std::io::Write;
-            let _ = writeln!(
-                std::io::stderr(),
-                "IPC_MAC_ENDPOINT_ERR dir={} err={err:?}",
-                data_dir.display()
-            );
-        }
-        Failure::Transport(ClientError::Unreachable)
-    })?;
+    let endpoint = Endpoint::for_data_dir(data_dir)
+        .map_err(|_| Failure::Transport(ClientError::Unreachable))?;
     match call(&endpoint, request, timeout)
         .map_err(Failure::Transport)?
         .body
@@ -361,48 +351,23 @@ mod tests {
 
     fn started(core: &Arc<UnifiedCore>, flag: &Arc<AtomicBool>) -> IpcServer {
         let flag = Arc::clone(flag);
-        match try_serve(
+        try_serve(
             core,
             RunMode::Headless,
             Arc::new(move || flag.store(true, Ordering::Release)),
-        ) {
-            Ok(server) => server,
-            Err(err) => {
-                use std::io::Write;
-                let dir_meta = std::fs::symlink_metadata(&core.data_dir).ok();
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "IPC_DIAG bind failed dir={} meta={dir_meta:?} err={err:?}",
-                    core.data_dir.display()
-                );
-                panic!("control channel bind failed: {err:?}");
-            }
-        }
+        )
+        .expect("control channel must bind")
     }
 
     fn ask(dir: &Path, request: Request) -> Result<Reply, Failure> {
-        let res = send(dir, &request, Duration::from_secs(20));
-        if let Err(ref err) = res {
-            if err.code().starts_with("PF52") {
-                use std::io::Write;
-                let _ = writeln!(std::io::stderr(), "IPC_DIAG ask err={:?}", err.code());
-            }
-        }
-        res
+        send(dir, &request, Duration::from_secs(20))
     }
 
     #[test]
     fn status_reports_live_state_without_secrets() {
         let (dir, core, flag) = instance();
         let _server = started(&core, &flag);
-        let report = match status(dir.path(), QUERY_TIMEOUT) {
-            Ok(r) => r,
-            Err(err) => {
-                use std::io::Write;
-                let _ = writeln!(std::io::stderr(), "IPC_DIAG status err={}", err.code());
-                panic!("status failed: {}", err.code());
-            }
-        };
+        let report = status(dir.path(), QUERY_TIMEOUT).unwrap();
         assert_eq!(report.listener, ListenerState::Running);
         assert_eq!(report.engine, EngineMode::MixedInbound);
         assert_eq!(report.protocol, PROTOCOL_VERSION);

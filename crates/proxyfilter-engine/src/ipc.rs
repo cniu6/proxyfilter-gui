@@ -190,25 +190,8 @@ pub fn call_raw(
 }
 
 fn exchange(conn: &mut imp::Conn, payload: &[u8]) -> Result<Response, ClientError> {
-    if let Err(err) = proto::write_frame(conn, payload, proto::MAX_REQUEST_BYTES) {
-        #[cfg(target_os = "macos")]
-        {
-            use std::io::Write;
-            let _ = writeln!(io::stderr(), "IPC_MAC_EXCH_WRITE err={err:?}");
-        }
-        return Err(err.into());
-    }
-    let bytes = match proto::read_frame(conn, proto::MAX_RESPONSE_BYTES) {
-        Ok(b) => b,
-        Err(err) => {
-            #[cfg(target_os = "macos")]
-            {
-                use std::io::Write;
-                let _ = writeln!(io::stderr(), "IPC_MAC_EXCH_READ err={err:?}");
-            }
-            return Err(err.into());
-        }
-    };
+    proto::write_frame(conn, payload, proto::MAX_REQUEST_BYTES)?;
+    let bytes = proto::read_frame(conn, proto::MAX_RESPONSE_BYTES)?;
     Ok(proto::decode_response(&bytes)?)
 }
 
@@ -254,35 +237,15 @@ fn serve_connection(conn: &mut imp::Conn, handler: &Handler, limits: Limits) {
             catch_unwind(AssertUnwindSafe(|| handler(request)))
                 .unwrap_or_else(|_| Response::error(codes::COMMAND_FAILED, ErrorKind::Failed))
         }
-        Err(ProtocolError::Closed) => {
-            #[cfg(target_os = "macos")]
-            {
-                use std::io::Write;
-                let _ = writeln!(io::stderr(), "IPC_MAC_SRV_READ Closed");
-            }
-            return;
-        }
-        Err(error) => {
-            #[cfg(target_os = "macos")]
-            {
-                use std::io::Write;
-                let _ = writeln!(io::stderr(), "IPC_MAC_SRV_READ err={error:?}");
-            }
-            error.to_response()
-        }
+        Err(ProtocolError::Closed) => return,
+        Err(error) => error.to_response(),
     };
     let mut bytes = proto::encode_response(&response);
     if bytes.len() > proto::MAX_RESPONSE_BYTES {
         bytes = proto::encode_response(&Response::error(codes::COMMAND_FAILED, ErrorKind::Failed));
     }
     conn.arm(limits.write);
-    if let Err(_err) = proto::write_frame(conn, &bytes, proto::MAX_RESPONSE_BYTES) {
-        #[cfg(target_os = "macos")]
-        {
-            use std::io::Write;
-            let _ = writeln!(io::stderr(), "IPC_MAC_SRV_WRITE err={_err:?}");
-        }
-    }
+    let _ = proto::write_frame(conn, &bytes, proto::MAX_RESPONSE_BYTES);
     conn.finish();
 }
 

@@ -19,11 +19,12 @@ pub(super) struct Conn {
 }
 
 impl Conn {
-    fn new(stream: UnixStream) -> Self {
-        Self {
+    fn new(stream: UnixStream) -> io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        Ok(Self {
             stream,
             deadline: None,
-        }
+        })
     }
 
     pub(super) fn arm(&mut self, duration: Duration) {
@@ -32,23 +33,42 @@ impl Conn {
 
     pub(super) fn disarm(&mut self) {
         self.deadline = None;
-        let _ = self.stream.set_read_timeout(None);
-        let _ = self.stream.set_write_timeout(None);
     }
 
     /// Nothing to wait for: the kernel keeps unread data after close.
     pub(super) fn finish(&mut self) {}
 
-    fn remaining(&self) -> io::Result<Option<Duration>> {
-        match self.deadline {
-            None => Ok(None),
-            Some(deadline) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    Err(io::ErrorKind::TimedOut.into())
-                } else {
-                    Ok(Some(left))
+    /// Wait with `poll` rather than calling `setsockopt(SO_RCVTIMEO)` before
+    /// every read: macOS/XNU rejects `SO_RCVTIMEO` with `EINVAL` on a Unix
+    /// socket once the peer has closed, even while response bytes are queued.
+    fn wait(&self, events: libc::c_short) -> io::Result<()> {
+        loop {
+            let timeout_ms = match self.deadline {
+                None => -1,
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int
                 }
+            };
+            let mut pfd = libc::pollfd {
+                fd: self.stream.as_raw_fd(),
+                events,
+                revents: 0,
+            };
+            // SAFETY: `pfd` is valid for one entry for the duration of the call.
+            let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+            if rc > 0 {
+                return Ok(());
+            }
+            if rc == 0 {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
             }
         }
     }
@@ -56,15 +76,29 @@ impl Conn {
 
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.stream.set_read_timeout(self.remaining()?)?;
-        self.stream.read(buf)
+        loop {
+            match self.stream.read(buf) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    self.wait(libc::POLLIN)?
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                other => return other,
+            }
+        }
     }
 }
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.stream.set_write_timeout(self.remaining()?)?;
-        self.stream.write(buf)
+        loop {
+            match self.stream.write(buf) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    self.wait(libc::POLLOUT)?
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                other => return other,
+            }
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -236,22 +270,12 @@ pub(super) fn spawn_server(
 }
 
 fn accept(stream: UnixStream, handler: &Handler, limits: Limits, workers: &Arc<AtomicUsize>) {
-    if let Err(error) = stream.set_nonblocking(false) {
-        #[cfg(target_os = "macos")]
-        let _ = writeln!(io::stderr(), "IPC_MAC_ACCEPT_NONBLOCK err={error:?}");
-        return;
-    }
     if !peer_ok(&stream) {
-        #[cfg(target_os = "macos")]
-        let _ = writeln!(
-            io::stderr(),
-            "IPC_MAC_ACCEPT_PEER uid={:?} own={}",
-            peer_uid(&stream),
-            own_uid()
-        );
         return;
     }
-    let mut conn = Conn::new(stream);
+    let Ok(mut conn) = Conn::new(stream) else {
+        return;
+    };
     let Some(slot) = WorkerSlot::acquire(workers, limits.max_workers) else {
         conn.arm(Duration::from_millis(200));
         let _ = proto::write_frame(&mut conn, &busy_response(), proto::MAX_RESPONSE_BYTES);
@@ -275,30 +299,17 @@ pub(super) fn cleanup(endpoint: &Endpoint) {
 }
 
 pub(super) fn connect(endpoint: &Endpoint, _timeout: Duration) -> Result<Conn, ClientError> {
-    let stream = UnixStream::connect(endpoint.name()).map_err(|error| {
-        #[cfg(target_os = "macos")]
-        if error.raw_os_error() != Some(libc::ENOENT) {
-            let p = Path::new(endpoint.name());
-            let sock_meta = fs::symlink_metadata(p).ok();
-            let dir_meta = p.parent().and_then(|d| fs::symlink_metadata(d).ok());
-            let _ = writeln!(
-                io::stderr(),
-                "IPC_MAC_CONNECT_ERR path={p:?} raw={:?} err={error:?} sock_meta={sock_meta:?} dir_meta={dir_meta:?}",
-                error.raw_os_error()
-            );
-        }
-        match error.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ClientError::Unreachable,
-            io::ErrorKind::PermissionDenied => ClientError::Rejected,
-            io::ErrorKind::TimedOut => ClientError::Protocol(ProtocolError::Timeout),
-            _ => ClientError::Unreachable,
-        }
+    let stream = UnixStream::connect(endpoint.name()).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ClientError::Unreachable,
+        io::ErrorKind::PermissionDenied => ClientError::Rejected,
+        io::ErrorKind::TimedOut => ClientError::Protocol(ProtocolError::Timeout),
+        _ => ClientError::Unreachable,
     })?;
     // The server must be the same user or root, or it could harvest requests.
     if !peer_ok(&stream) {
         return Err(ClientError::Rejected);
     }
-    Ok(Conn::new(stream))
+    Conn::new(stream).map_err(|error| ClientError::Protocol(ProtocolError::Io(error.kind())))
 }
 
 #[cfg(test)]
