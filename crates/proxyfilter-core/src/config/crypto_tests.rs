@@ -26,6 +26,8 @@ fn sample_config(host: &str) -> AppConfig {
         port: 1080,
         username: None,
         password: None,
+        cipher: None,
+        tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
         latency_ms: None,

@@ -13,15 +13,14 @@ type SharedPolicy = Arc<Mutex<Box<dyn IndependentNicPolicy + Send>>>;
 
 fn new_policy() -> Option<Box<dyn IndependentNicPolicy + Send>> {
     match TargetOs::current()? {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         TargetOs::Linux => Some(Box::new(linux::LinuxIndependentNic::new(
             SystemHost,
             std::process::id(),
         ))),
-        #[cfg(unix)]
+        #[cfg(target_os = "macos")]
         TargetOs::MacOs => Some(Box::new(macos::MacOsIndependentNic::new(SystemHost))),
         TargetOs::Windows => Some(Box::new(windows::WindowsIndependentNic::default())),
-        #[cfg(not(unix))]
         _ => None,
     }
 }
