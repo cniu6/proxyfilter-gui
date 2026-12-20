@@ -133,7 +133,7 @@ fn record(
                 cell.child(dt::muted(format!("#{}", row.pid), cx))
             })
             .into_any_element(),
-        clipped(display::endpoint(&row.dst_host, row.dst_port)).into_any_element(),
+        endpoint_cell(&display::endpoint(&row.dst_host, row.dst_port)).into_any_element(),
         proto_badge(row.protocol, cx).into_any_element(),
         h_flex()
             .min_w_0()
@@ -357,6 +357,26 @@ pub(in crate::ui) fn flexible() -> Div {
 
 pub(in crate::ui) fn fixed(width: Pixels) -> Div {
     v_flex().gap_0p5().w(width).flex_shrink_0()
+}
+
+/// An address with its port: when space runs out the host is shortened and
+/// the port stays whole, so two nodes on one host remain distinguishable.
+pub(in crate::ui) fn endpoint_cell(text: &str) -> Div {
+    let split = text.rsplit_once(':').filter(|(host, port)| {
+        !host.is_empty()
+            && !port.is_empty()
+            && port.len() <= 5
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && (!host.contains(':') || host.ends_with(']'))
+    });
+    match split {
+        Some((host, port)) => div()
+            .flex()
+            .min_w_0()
+            .child(clipped(host.to_owned()))
+            .child(div().flex_shrink_0().child(format!(":{port}"))),
+        None => clipped(text.to_owned()),
+    }
 }
 
 pub(in crate::ui) fn clipped(value: impl Into<SharedString>) -> Div {

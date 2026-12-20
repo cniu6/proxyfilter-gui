@@ -51,11 +51,12 @@ const WIDE: [(Field, Col); 9] = [
 const MIDDLE: [(Field, Col); 8] = [
     (Field::Check, Col::fixed(46.)),
     // Room for an IPv4 address with its port and the longest type badge.
-    (Field::Name, Col::grow_by(84., 1.)),
+    (Field::Name, Col::grow_by(96., 1.)),
     (Field::Type, Col::fixed(124.)),
-    (Field::Target, Col::grow_by(128., 1.)),
-    (Field::Server, Col::grow(108.)),
-    (Field::Exit, Col::grow(66.)),
+    // The port stays whole however short the host gets.
+    (Field::Target, Col::grow_by(120., 1.8)),
+    (Field::Server, Col::grow(100.)),
+    (Field::Exit, Col::grow(70.)),
     (Field::Status, Col::fixed(100.)),
     (Field::Actions, Col::fixed(120.).end()),
 ];
@@ -761,6 +762,11 @@ fn cell(
         }
         Field::Target if !row.choices.is_empty() => {
             member_picker(row, member_of, cx).into_any_element()
+        }
+        Field::Target if row.kind == Kind::Node => {
+            crate::ui::views::connections::table::endpoint_cell(&row.target)
+                .text_color(theme.muted_foreground)
+                .into_any_element()
         }
         Field::Target if row.kind != Kind::Group => div()
             .min_w_0()
