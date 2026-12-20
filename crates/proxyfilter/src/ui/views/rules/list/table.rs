@@ -116,10 +116,7 @@ struct GroupHeaderInfo {
 #[derive(Clone)]
 enum ListItem {
     GroupHeader(GroupHeaderInfo),
-    Rule {
-        row: Box<RuleRow>,
-        edge: Edge,
-    },
+    Rule { row: Box<RuleRow>, edge: Edge },
 }
 
 /// Group contiguous rules that share the same `group` name into dashed boxes
@@ -131,7 +128,10 @@ fn group_entries(rows: Vec<RuleRow>) -> Vec<ListItem> {
     let mut group_action: HashMap<String, Option<(ActionKind, String)>> = HashMap::new();
     for row in &rows {
         if let Some(name) = &row.group {
-            group_ids.entry(name.clone()).or_default().push(row.id.clone());
+            group_ids
+                .entry(name.clone())
+                .or_default()
+                .push(row.id.clone());
             *group_enabled.entry(name.clone()).or_insert(true) &= row.enabled;
             let sig = (row.action.kind, row.action.label.clone());
             group_action
@@ -332,10 +332,12 @@ fn group_header_el(
             })),
     );
 
-    let (action_kind, action_label) = info
-        .common_action
-        .clone()
-        .unwrap_or_else(|| (ActionKind::Adaptive, rules_tr::group_mixed_action().to_owned()));
+    let (action_kind, action_label) = info.common_action.clone().unwrap_or_else(|| {
+        (
+            ActionKind::Adaptive,
+            rules_tr::group_mixed_action().to_owned(),
+        )
+    });
     let action_pop = super::shielded(
         action_popover::pill_trigger(
             app,

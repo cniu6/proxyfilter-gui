@@ -217,7 +217,11 @@ fn is_proxied(action: &RuleAction) -> bool {
 /// Apply a primary exit action to every listed non-default rule, clearing
 /// `via_nic` whenever neither TCP nor UDP action remains proxied so the
 /// resulting profile stays valid.
-pub(in crate::ui) fn apply_action(cfg: &mut AppConfig, ids: &[String], action: &RuleAction) -> usize {
+pub(in crate::ui) fn apply_action(
+    cfg: &mut AppConfig,
+    ids: &[String],
+    action: &RuleAction,
+) -> usize {
     let selected: HashSet<_> = ids.iter().collect();
     let mut changed = 0;
     for rule in &mut cfg.rules {

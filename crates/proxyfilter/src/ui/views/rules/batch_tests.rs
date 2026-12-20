@@ -513,7 +513,11 @@ fn batch_action_udp_protocol_tags_and_group_ops_preserve_invariants() {
 
     // Switching rule-editor to TCP clears udp_action and dangling via_nic.
     assert_eq!(
-        apply_protocol(&mut cfg, &ids_as_strings(&["rule-editor"]), TransportProtocol::Tcp),
+        apply_protocol(
+            &mut cfg,
+            &ids_as_strings(&["rule-editor"]),
+            TransportProtocol::Tcp
+        ),
         1
     );
     assert!(cfg.rules[1].udp_action.is_none());
@@ -542,7 +546,11 @@ fn batch_action_udp_protocol_tags_and_group_ops_preserve_invariants() {
 
     // Rename & dissolve group across all matching rules.
     assert_eq!(
-        apply_assign_group(&mut cfg, &ids_as_strings(&["rule-browser", "rule-media"]), Some("Old".into())),
+        apply_assign_group(
+            &mut cfg,
+            &ids_as_strings(&["rule-browser", "rule-media"]),
+            Some("Old".into())
+        ),
         2
     );
     assert_eq!(apply_rename_group(&mut cfg, "Old", " New "), 2);
@@ -554,5 +562,8 @@ fn batch_action_udp_protocol_tags_and_group_ops_preserve_invariants() {
     // invert_visible flips only visible non-default rules.
     let mut state = state_with(&["rule-browser"]);
     state.invert_visible(&ORDER, REVISION);
-    assert_selection(&state, &["rule-editor", "rule-media", "rule-dns", "rule-sync"]);
+    assert_selection(
+        &state,
+        &["rule-editor", "rule-media", "rule-dns", "rule-sync"],
+    );
 }

@@ -280,22 +280,15 @@ impl ProxyFilterApp {
         if edit(&mut candidate, &ids) == 0 {
             return;
         }
-        self.apply_async(
-            frame,
-            candidate,
-            success,
-            window,
-            cx,
-            move |app, ok, cx| {
-                if ok && app.rule_batch.revision == revision {
-                    if clear_after {
-                        app.rule_batch.clear_selection();
-                    }
-                    app.rule_batch.revision = app.core.config_revision();
-                    app.sync_rule_selection(cx);
+        self.apply_async(frame, candidate, success, window, cx, move |app, ok, cx| {
+            if ok && app.rule_batch.revision == revision {
+                if clear_after {
+                    app.rule_batch.clear_selection();
                 }
-            },
-        );
+                app.rule_batch.revision = app.core.config_revision();
+                app.sync_rule_selection(cx);
+            }
+        });
     }
 
     fn batch_set_enabled(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -343,9 +336,13 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.apply_selected_rules(window, cx, tr::batch_proto_updated(), false, move |cfg, ids| {
-            batch::apply_protocol(cfg, ids, proto)
-        });
+        self.apply_selected_rules(
+            window,
+            cx,
+            tr::batch_proto_updated(),
+            false,
+            move |cfg, ids| batch::apply_protocol(cfg, ids, proto),
+        );
     }
 
     pub(super) fn batch_set_group(
@@ -354,9 +351,13 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.apply_selected_rules(window, cx, tr::batch_group_updated(), false, move |cfg, ids| {
-            batch::apply_assign_group(cfg, ids, group)
-        });
+        self.apply_selected_rules(
+            window,
+            cx,
+            tr::batch_group_updated(),
+            false,
+            move |cfg, ids| batch::apply_assign_group(cfg, ids, group),
+        );
     }
 
     pub(super) fn batch_edit_tags(

@@ -119,7 +119,11 @@ pub fn tag_counts(rules: &[RoutingRule]) -> (usize, Vec<(String, usize)>) {
         }
     }
     let mut list: Vec<(String, usize)> = map.into_values().collect();
-    list.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then(a.0.cmp(&b.0)));
+    list.sort_by(|a, b| {
+        a.0.to_lowercase()
+            .cmp(&b.0.to_lowercase())
+            .then(a.0.cmp(&b.0))
+    });
     (untagged, list)
 }
 
@@ -135,11 +139,7 @@ fn known_ids(cfg: &AppConfig) -> (HashSet<&str>, HashSet<&str>) {
     (nodes, targets)
 }
 
-fn action_has_missing(
-    action: &RuleAction,
-    nodes: &HashSet<&str>,
-    targets: &HashSet<&str>,
-) -> bool {
+fn action_has_missing(action: &RuleAction, nodes: &HashSet<&str>, targets: &HashSet<&str>) -> bool {
     match action {
         RuleAction::Proxy(id) => !targets.contains(id.as_str()),
         RuleAction::AdaptiveGroup { candidates, .. } => {
@@ -344,11 +344,7 @@ pub fn visible_rows_with_extra(
                         &known_nodes,
                         &known_targets,
                     )
-                    && search_matches_default_resolved(
-                        cfg,
-                        search,
-                        nics,
-                    )
+                    && search_matches_default_resolved(cfg, search, nics)
                 {
                     out.push(default_row_view(cfg, pos + 1, default_hits, top_hits, nics));
                 }

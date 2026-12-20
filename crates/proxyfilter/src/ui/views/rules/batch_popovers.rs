@@ -58,11 +58,14 @@ impl ManageState {
 
 fn watch(field: &Field, cx: &mut Context<ProxyFilterApp>) -> Subscription {
     let entity = field.entity();
-    cx.subscribe(&entity, |_, _, event: &gpui_kit::component::input::InputEvent, cx| {
-        if matches!(event, gpui_kit::component::input::InputEvent::Change) {
-            cx.notify();
-        }
-    })
+    cx.subscribe(
+        &entity,
+        |_, _, event: &gpui_kit::component::input::InputEvent, cx| {
+            if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                cx.notify();
+            }
+        },
+    )
 }
 
 pub(super) fn batch_group_trigger(
@@ -167,48 +170,49 @@ fn render_batch_group(
     }
     let clear_e = entity.clone();
     let confirm_e = entity;
-    panel.child(
-        h_flex()
-            .pt_1()
-            .border_t_1()
-            .border_color(theme.border)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                Button::new("bg-clear")
-                    .ghost()
-                    .text_label(tr::batch_clear_group())
-                    .on_click(move |_, window, cx| {
-                        let _ = clear_e.update(cx, |this, cx| {
-                            this.rule_screen.popover = None;
-                            this.batch_set_group(None, window, cx);
-                        });
-                    }),
-            )
-            .child(
-                Button::new("bg-confirm")
-                    .primary()
-                    .text_label(tr::popover_confirm())
-                    .disabled(!valid)
-                    .on_click(move |_, window, cx| {
-                        let _ = confirm_e.update(cx, |this, cx| {
-                            let name = match &this.rule_screen.popover {
-                                Some(RulePopover::BatchGroup(s)) => {
-                                    s.name.text(cx).trim().to_owned()
+    panel
+        .child(
+            h_flex()
+                .pt_1()
+                .border_t_1()
+                .border_color(theme.border)
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    Button::new("bg-clear")
+                        .ghost()
+                        .text_label(tr::batch_clear_group())
+                        .on_click(move |_, window, cx| {
+                            let _ = clear_e.update(cx, |this, cx| {
+                                this.rule_screen.popover = None;
+                                this.batch_set_group(None, window, cx);
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("bg-confirm")
+                        .primary()
+                        .text_label(tr::popover_confirm())
+                        .disabled(!valid)
+                        .on_click(move |_, window, cx| {
+                            let _ = confirm_e.update(cx, |this, cx| {
+                                let name = match &this.rule_screen.popover {
+                                    Some(RulePopover::BatchGroup(s)) => {
+                                        s.name.text(cx).trim().to_owned()
+                                    }
+                                    _ => return,
+                                };
+                                if !valid_group(&name) {
+                                    return;
                                 }
-                                _ => return,
-                            };
-                            if !valid_group(&name) {
-                                return;
-                            }
-                            this.rule_screen.popover = None;
-                            this.batch_set_group(Some(name), window, cx);
-                        });
-                    }),
-            ),
-    )
-    .into()
+                                this.rule_screen.popover = None;
+                                this.batch_set_group(Some(name), window, cx);
+                            });
+                        }),
+                ),
+        )
+        .into()
 }
 
 pub(super) fn batch_tags_trigger(
@@ -276,26 +280,28 @@ fn render_batch_tags(
         (TagMode::Add, tr::batch_tags_add()),
         (TagMode::Remove, tr::batch_tags_remove()),
     ];
-    let mode_switch = h_flex().gap_1().children(mode_options.into_iter().map(|(m, label)| {
-        let e = mode_e.clone();
-        let mut b = Button::new(if m == TagMode::Add {
-            "bt-mode-add"
-        } else {
-            "bt-mode-remove"
-        })
-        .dense();
-        if mode == m {
-            b = b.primary();
-        }
-        b.text_label(label).on_click(move |_, _, cx| {
-            let _ = e.update(cx, |this, cx| {
-                if let Some(RulePopover::BatchTags(s)) = &mut this.rule_screen.popover {
-                    s.mode = m;
-                }
-                cx.notify();
-            });
-        })
-    }));
+    let mode_switch = h_flex()
+        .gap_1()
+        .children(mode_options.into_iter().map(|(m, label)| {
+            let e = mode_e.clone();
+            let mut b = Button::new(if m == TagMode::Add {
+                "bt-mode-add"
+            } else {
+                "bt-mode-remove"
+            })
+            .dense();
+            if mode == m {
+                b = b.primary();
+            }
+            b.text_label(label).on_click(move |_, _, cx| {
+                let _ = e.update(cx, |this, cx| {
+                    if let Some(RulePopover::BatchTags(s)) = &mut this.rule_screen.popover {
+                        s.mode = m;
+                    }
+                    cx.notify();
+                });
+            })
+        }));
 
     let mut panel = v_flex()
         .w_full()
@@ -334,46 +340,47 @@ fn render_batch_tags(
     }
 
     let confirm_e = entity;
-    panel.child(
-        h_flex()
-            .pt_1()
-            .border_t_1()
-            .border_color(theme.border)
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(CAPTION)
-                    .text_color(theme.muted_foreground)
-                    .child(tr::popover_hint()),
-            )
-            .child(
-                Button::new("bt-confirm")
-                    .primary()
-                    .text_label(tr::popover_confirm())
-                    .disabled(parsed.is_empty())
-                    .on_click(move |_, window, cx| {
-                        let _ = confirm_e.update(cx, |this, cx| {
-                            let (mode, tags) = match &this.rule_screen.popover {
-                                Some(RulePopover::BatchTags(s)) => {
-                                    (s.mode, parse_tags(&s.text.text(cx)))
+    panel
+        .child(
+            h_flex()
+                .pt_1()
+                .border_t_1()
+                .border_color(theme.border)
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(CAPTION)
+                        .text_color(theme.muted_foreground)
+                        .child(tr::popover_hint()),
+                )
+                .child(
+                    Button::new("bt-confirm")
+                        .primary()
+                        .text_label(tr::popover_confirm())
+                        .disabled(parsed.is_empty())
+                        .on_click(move |_, window, cx| {
+                            let _ = confirm_e.update(cx, |this, cx| {
+                                let (mode, tags) = match &this.rule_screen.popover {
+                                    Some(RulePopover::BatchTags(s)) => {
+                                        (s.mode, parse_tags(&s.text.text(cx)))
+                                    }
+                                    _ => return,
+                                };
+                                if tags.is_empty() {
+                                    return;
                                 }
-                                _ => return,
-                            };
-                            if tags.is_empty() {
-                                return;
-                            }
-                            this.rule_screen.popover = None;
-                            let (add, remove) = match mode {
-                                TagMode::Add => (tags, Vec::new()),
-                                TagMode::Remove => (Vec::new(), tags),
-                            };
-                            this.batch_edit_tags(add, remove, window, cx);
-                        });
-                    }),
-            ),
-    )
-    .into()
+                                this.rule_screen.popover = None;
+                                let (add, remove) = match mode {
+                                    TagMode::Add => (tags, Vec::new()),
+                                    TagMode::Remove => (Vec::new(), tags),
+                                };
+                                this.batch_edit_tags(add, remove, window, cx);
+                            });
+                        }),
+                ),
+        )
+        .into()
 }
 
 pub(super) fn group_manage_trigger(
@@ -471,7 +478,10 @@ fn render_group_manage(
                         .child(tr::group_rename_hint()),
                 ),
         )
-        .child(input(&state.new_name.entity(), tr::batch_group_placeholder()));
+        .child(input(
+            &state.new_name.entity(),
+            tr::batch_group_placeholder(),
+        ));
     if invalid {
         panel = panel.child(
             div()
@@ -480,44 +490,45 @@ fn render_group_manage(
                 .child(tr::batch_group_invalid()),
         );
     }
-    panel.child(
-        h_flex()
-            .pt_1()
-            .border_t_1()
-            .border_color(theme.border)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                Button::new("gm-dissolve")
-                    .ghost()
-                    .text_label(tr::group_dissolve())
-                    .on_click(move |_, window, cx| {
-                        let group_name = old_for_dissolve.clone();
-                        let _ = dissolve_e.update(cx, |this, cx| {
-                            this.rule_screen.popover = None;
-                            this.dissolve_rule_group(&group_name, window, cx);
-                        });
-                    }),
-            )
-            .child(
-                Button::new("gm-confirm")
-                    .primary()
-                    .text_label(tr::popover_confirm())
-                    .disabled(!valid)
-                    .on_click(move |_, window, cx| {
-                        let _ = confirm_e.update(cx, |this, cx| {
-                            let (old_name, new_name) = match &this.rule_screen.popover {
-                                Some(RulePopover::GroupManage(s)) => {
-                                    (s.old_name.clone(), s.new_name.text(cx).trim().to_owned())
-                                }
-                                _ => return,
-                            };
-                            this.rule_screen.popover = None;
-                            this.rename_rule_group(&old_name, &new_name, window, cx);
-                        });
-                    }),
-            ),
-    )
-    .into()
+    panel
+        .child(
+            h_flex()
+                .pt_1()
+                .border_t_1()
+                .border_color(theme.border)
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    Button::new("gm-dissolve")
+                        .ghost()
+                        .text_label(tr::group_dissolve())
+                        .on_click(move |_, window, cx| {
+                            let group_name = old_for_dissolve.clone();
+                            let _ = dissolve_e.update(cx, |this, cx| {
+                                this.rule_screen.popover = None;
+                                this.dissolve_rule_group(&group_name, window, cx);
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("gm-confirm")
+                        .primary()
+                        .text_label(tr::popover_confirm())
+                        .disabled(!valid)
+                        .on_click(move |_, window, cx| {
+                            let _ = confirm_e.update(cx, |this, cx| {
+                                let (old_name, new_name) = match &this.rule_screen.popover {
+                                    Some(RulePopover::GroupManage(s)) => {
+                                        (s.old_name.clone(), s.new_name.text(cx).trim().to_owned())
+                                    }
+                                    _ => return,
+                                };
+                                this.rule_screen.popover = None;
+                                this.rename_rule_group(&old_name, &new_name, window, cx);
+                            });
+                        }),
+                ),
+        )
+        .into()
 }

@@ -110,11 +110,14 @@ pub(super) fn open(
 ) {
     let search = Field::new("", tr::popover_search_target, window, cx);
     let entity = search.entity();
-    let sub = cx.subscribe(&entity, |_, _, event: &gpui_kit::component::input::InputEvent, cx| {
-        if matches!(event, gpui_kit::component::input::InputEvent::Change) {
-            cx.notify();
-        }
-    });
+    let sub = cx.subscribe(
+        &entity,
+        |_, _, event: &gpui_kit::component::input::InputEvent, cx| {
+            if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                cx.notify();
+            }
+        },
+    );
     let (title, initial, has_via_nic, has_udp_override) = {
         let cfg = app.core.config.read();
         match &target {
@@ -169,7 +172,12 @@ pub(super) fn open(
             }
             PopoverTarget::Group { name, ids, .. } => {
                 let init = common_action(&cfg, ids)
-                    .filter(|a| matches!(a, RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_)))
+                    .filter(|a| {
+                        matches!(
+                            a,
+                            RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_)
+                        )
+                    })
                     .map(ActionChoice::Action)
                     .unwrap_or(ActionChoice::KeepCurrent);
                 let set: HashSet<&str> = ids.iter().map(String::as_str).collect();
@@ -194,7 +202,12 @@ pub(super) fn open(
                     return;
                 }
                 let init = common_action(&cfg, &ids)
-                    .filter(|a| matches!(a, RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_)))
+                    .filter(|a| {
+                        matches!(
+                            a,
+                            RuleAction::Direct | RuleAction::Block | RuleAction::Proxy(_)
+                        )
+                    })
                     .map(ActionChoice::Action)
                     .unwrap_or(ActionChoice::KeepCurrent);
                 let set: HashSet<&str> = ids.iter().map(String::as_str).collect();
@@ -228,7 +241,11 @@ pub(super) fn open(
     cx.notify();
 }
 
-pub(super) fn confirm(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyFilterApp>) {
+pub(super) fn confirm(
+    app: &mut ProxyFilterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
     let Some(RulePopover::Action(state)) = &app.rule_screen.popover else {
         return;
     };
@@ -251,9 +268,10 @@ pub(super) fn confirm(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Co
                 (1, false)
             }
         }
-        (PopoverTarget::Rule(id), ActionChoice::Action(action)) => {
-            (batch::apply_action(&mut candidate, std::slice::from_ref(id), &action), false)
-        }
+        (PopoverTarget::Rule(id), ActionChoice::Action(action)) => (
+            batch::apply_action(&mut candidate, std::slice::from_ref(id), &action),
+            false,
+        ),
         (PopoverTarget::RuleUdp(id), ActionChoice::FollowTcp) => (
             batch::apply_udp_action(&mut candidate, std::slice::from_ref(id), None).0,
             false,
@@ -276,7 +294,10 @@ pub(super) fn confirm(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Co
         cx.notify();
         return;
     }
-    let msg = if matches!(target, PopoverTarget::Group { .. } | PopoverTarget::Selection) {
+    let msg = if matches!(
+        target,
+        PopoverTarget::Group { .. } | PopoverTarget::Selection
+    ) {
         tr::batch_action_updated()
     } else {
         tr::updated()
@@ -380,7 +401,9 @@ fn wrap_popover(
         PopoverTarget::Rule(id) => format!("act-pop-rule-{id}"),
         PopoverTarget::Default => "act-pop-default".to_owned(),
         PopoverTarget::RuleUdp(id) => format!("act-pop-udp-{id}"),
-        PopoverTarget::Group { header_ix, name, .. } => format!("act-pop-grp-{header_ix}-{name}"),
+        PopoverTarget::Group {
+            header_ix, name, ..
+        } => format!("act-pop-grp-{header_ix}-{name}"),
         PopoverTarget::Selection => "act-pop-sel".to_owned(),
     };
     let entity = cx.entity().downgrade();
@@ -493,7 +516,12 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
                 .iter()
                 .find(|n| n.id == *nid)
                 .map(|n| n.name.clone())
-                .or_else(|| cfg.proxy_chains.iter().find(|c| c.id == *nid).map(|c| c.name.clone()))
+                .or_else(|| {
+                    cfg.proxy_chains
+                        .iter()
+                        .find(|c| c.id == *nid)
+                        .map(|c| c.name.clone())
+                })
                 .unwrap_or_else(|| e_tr::unprobed().to_owned()),
             None if res.fallback_direct => n_tr::resolved_direct().to_owned(),
             None => n_tr::resolved_none().to_owned(),
@@ -572,11 +600,7 @@ fn choice_label(cfg: &AppConfig, choice: &ActionChoice) -> String {
     }
 }
 
-fn render_panel(
-    app: &ProxyFilterApp,
-    entity: WeakEntity<ProxyFilterApp>,
-    cx: &App,
-) -> Option<Div> {
+fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &App) -> Option<Div> {
     let RulePopover::Action(state) = app.rule_screen.popover.as_ref()? else {
         return None;
     };
@@ -590,8 +614,8 @@ fn render_panel(
         let cfg = app.core.config.read();
         choice_label(&cfg, &current_choice)
     };
-    let show_nic_warn = state.has_via_nic
-        && matches!(&current_choice, ActionChoice::Action(a) if !is_proxied(a));
+    let show_nic_warn =
+        state.has_via_nic && matches!(&current_choice, ActionChoice::Action(a) if !is_proxied(a));
     let show_udp_note = state.has_udp_override && !is_udp;
 
     let quick_btn = |id: &'static str, label: &'static str, choice: ActionChoice| {

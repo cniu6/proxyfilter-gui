@@ -6,12 +6,7 @@ use crate::i18n::rules::list as tr;
 use crate::ui::widgets::control::{self, search_input, ControlExt};
 use crate::ui::{widgets::segmented, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::Button,
-    h_flex,
-    menu::PopupMenuItem,
-    v_flex,
-};
+use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, v_flex};
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
@@ -61,7 +56,16 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         },
         cx,
     );
-    let (ungrouped_count, groups, target_summary, group_items, chain_items, node_items, untagged_count, tags) = {
+    let (
+        ungrouped_count,
+        groups,
+        target_summary,
+        group_items,
+        chain_items,
+        node_items,
+        untagged_count,
+        tags,
+    ) = {
         let cfg = app.core.config.read();
         let (ungrouped, groups) = filter::group_counts(&cfg);
         let target_summary = filter::target_summary(&cfg);
@@ -219,19 +223,22 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             if target_summary.adaptive > 0 {
                 let entity = target_entity.clone();
                 menu = menu.item(
-                    control::menu_item(count_label(tr::adaptive_targets(), target_summary.adaptive))
-                        .checked(current_target.as_deref() == Some(filter::TARGET_FILTER_ADAPTIVE))
-                        .on_click(move |_, _, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.rule_screen.target_filter =
-                                    Some(filter::TARGET_FILTER_ADAPTIVE.to_owned());
-                                this.rule_screen.popover = None;
-                                this.rule_screen.scroll_to_top();
-                                this.rule_screen.selected = None;
-                                this.sync_rule_selection(cx);
-                                cx.notify();
-                            });
-                        }),
+                    control::menu_item(count_label(
+                        tr::adaptive_targets(),
+                        target_summary.adaptive,
+                    ))
+                    .checked(current_target.as_deref() == Some(filter::TARGET_FILTER_ADAPTIVE))
+                    .on_click(move |_, _, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.rule_screen.target_filter =
+                                Some(filter::TARGET_FILTER_ADAPTIVE.to_owned());
+                            this.rule_screen.popover = None;
+                            this.rule_screen.scroll_to_top();
+                            this.rule_screen.selected = None;
+                            this.sync_rule_selection(cx);
+                            cx.notify();
+                        });
+                    }),
                 );
             }
             for section in [&group_items, &chain_items, &node_items] {
