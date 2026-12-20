@@ -14,7 +14,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
+use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -168,10 +168,11 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
             if let Some(domain) = req.domain.as_deref() {
                 let resolved: Vec<SocketAddr> = tokio::time::timeout(
                     CONNECT_TIMEOUT,
-                    lookup_host((strip_brackets(domain), dst.port())),
+                    crate::dns::resolve_direct(strip_brackets(domain), dst.port()),
                 )
                 .await
                 .context("域名解析超时")??
+                .into_iter()
                 .filter(|addr| {
                     let ip = addr.ip().to_canonical();
                     addr.port() != 0
@@ -241,9 +242,12 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     last_err = Some(err);
                     continue;
                 }
-                if let Err(err) = ensure_ipv6_guard(&req.ctx, dst, hop) {
-                    last_err = Some(err);
-                    continue;
+                // A domain is resolved by the proxy, so no local IPv6 address leaks.
+                if req.domain.is_none() {
+                    if let Err(err) = ensure_ipv6_guard(&req.ctx, dst, hop) {
+                        last_err = Some(err);
+                        continue;
+                    }
                 }
                 match dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await {
                     Ok(stream) => {
@@ -284,10 +288,12 @@ async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
         proxy.username.is_none() && proxy.password.is_none(),
         "上游节点暂不支持认证"
     );
-    let mut hops: Vec<SocketAddr> = lookup_host((strip_brackets(&proxy.host), proxy.port))
-        .await?
-        .map(canonical)
-        .collect();
+    let mut hops: Vec<SocketAddr> =
+        crate::dns::resolve_direct(strip_brackets(&proxy.host), proxy.port)
+            .await?
+            .into_iter()
+            .map(canonical)
+            .collect();
     ensure!(!hops.is_empty(), "无法解析代理节点地址");
     // Prefer IPv6 addresses before IPv4 when dual-stack proxies return both.
     hops.sort_by_key(|a| a.is_ipv4());
@@ -445,14 +451,44 @@ pub(crate) async fn run_udp(
 ) {
     let start = Instant::now();
     let dst = canonical(req.dst);
-    let Ok((sock, mut control)) = open_udp(&req, dst).await else {
+    // A FakeIP destination carries its domain: direct flows go to the real
+    // address, proxied flows hand the domain to the SOCKS5 relay. Replies
+    // keep the fake address the app sent to.
+    let fake_domain = req
+        .domain
+        .as_deref()
+        .filter(|_| crate::dns::current().is_some_and(|s| s.owns(dst.ip())));
+    let mut upstream_dst = dst;
+    if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) =
+        (fake_domain, &req.action)
+    {
+        let real = crate::dns::resolve_direct(domain, dst.port())
+            .await
+            .ok()
+            .and_then(|all| {
+                all.into_iter().map(canonical).find(|a| {
+                    let ip = a.ip();
+                    !ip.is_unspecified() && !ip.is_multicast()
+                })
+            });
+        let Some(real) = real else {
+            req.flow.fail();
+            return;
+        };
+        upstream_dst = real;
+    }
+    let Ok((sock, mut control)) = open_udp(&req, upstream_dst).await else {
         req.flow.fail();
         return;
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
     let socks_target = control.is_some().then(|| {
-        if let Some(host) = req.domain.as_deref().filter(|_| dst.ip().is_unspecified()) {
+        if let Some(host) = req
+            .domain
+            .as_deref()
+            .filter(|_| dst.ip().is_unspecified() || fake_domain.is_some())
+        {
             wire::Target {
                 host: host.trim_end_matches('.').to_ascii_lowercase(),
                 port: dst.port(),

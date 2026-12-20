@@ -581,7 +581,7 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **未覆盖项**：
   - 管理员提权下加载真实签名 `wintun.dll` 与 `WinDivert.dll`/`WinDivert64.sys` 的实机抓包端到端验收（所有本地单测均使用隔离回环或 `MockTunDevice`，未修改宿主机路由表、系统代理或加载驱动）；
   - Linux 与 macOS 真实宿主机及 GitHub Actions 远程 `workflow_dispatch` 运行（本次新增的 1 项 Linux 与 1 项 macOS 平台专项测试未在对应系统实跑）；
-  - L8 WinDivert 的独立 UDP 中继与 IPv6 中继监听尚未实现；TUN IPv6、FakeIP DNS 应答与真实双物理网卡出口未覆盖。
+  - L8 WinDivert 的独立 UDP 中继与 IPv6 中继监听尚未实现；TUN IPv6 与真实双物理网卡出口未覆盖；FakeIP DNS 应答见文末“内置 DNS 与 FakeIP 验证（2026-12-20）”。
 
 ## 默认 TUN、按系统列模式与合并 PR #1 验证（2026-12-16）
 
@@ -667,3 +667,10 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **设置模态框**：引擎页 TUN 卡片新增「TUN 设置」模态框（参考 Clash Verge / Mihomo，仅暴露实际生效项：网卡名、MTU 及 1280/1400/1500/9000 快捷按钮、IPv6 接管、绕过局域网与组播、缓冲档位、低延迟模式、自定义上下限与收缩延迟、并发流上限、最坏环形缓冲内存对比），接入四语言 `tun_modal` 目录。
 - **测试**：`cargo fmt --all`、`cargo clippy --locked --workspace --all-targets -- -D warnings` 0 警告；`proxyfilter-core` + `proxyfilter-engine`（193 项通过，含 3 项新增 `AdaptiveStagingBuffer` 无损/缩容/回环测试与原有 `tcp_backpressure_delivers_all_bytes_and_fin_without_drops`）；无界面 `proxyfilter` 90 项通过；桌面端 `proxyfilter --bins` 462 项通过（含全部四语言 `i18n` 校验）。
 - **未覆盖**：真实虚拟网卡（Wintun/utun/Linux tun）高带宽吞吐与内存驻留曲线压测、实窗下模态框视觉与读屏焦点的手工验收。
+
+## 内置 DNS 与 FakeIP 验证（2026-12-20）
+
+测试只使用回环套接字，上游解析器是进程内 `127.0.0.1:0` 的模拟服务；没有修改任何主机路由、DNS、系统代理或驱动。
+
+- **已验证（单元与回环）**：DNS 报文解析与构造（压缩指针、指针环/前向指针、超长/非法标签、截断、非零 opcode、响应位、多问题）；地址池分配、同域名稳定、v4/v6 共用一个映射、LRU 淘汰与地址回收、容量钳制与不重复、闲置过期；TUN 地址保留；A/AAAA/HTTPS/SVCB/PTR 应答；UDP 与 TCP（含流水线）回环监听；普通模式转发与上游不可达时的 SERVFAIL；直连流量经上游解析真实地址；Mixed 中域名规则对 FakeIP 目的地生效（命中阻止规则、允许规则直连到模拟站点）；池内未映射地址被拒绝且计数；配置校验与旧配置兼容。
+- **未验证**：真实 TUN 设备上的 53 端口劫持抓包、IPv6 ULA 路由、Windows/macOS/Linux 的出站防回环对上游查询的实际效果、浏览器/系统解析器的真实行为、DoH/DoT 客户端、长时间运行与大规模映射的内存表现。TUN 的 TCP/UDP 53 劫持和 FakeIP 还原写在数据面代码中，只有函数级单元测试，没有真实网卡验证。

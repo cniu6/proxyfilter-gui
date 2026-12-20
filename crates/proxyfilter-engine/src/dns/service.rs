@@ -1,0 +1,432 @@
+//! DNS answering logic: FakeIP allocation, forwarding and real resolution.
+
+use super::pool::{FakePool, PoolStats};
+use super::wire::{self, Query};
+use crate::tun::device::OutboundGuard;
+use anyhow::{bail, ensure, Context, Result};
+use proxyfilter_core::{DnsServerConfig, DnsServerMode};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpSocket, UdpSocket};
+
+/// TTL placed on FakeIP answers. Short so clients re-ask and refresh the mapping.
+const FAKE_TTL: u32 = 30;
+const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(4);
+
+#[derive(Default)]
+struct Counters {
+    queries: AtomicU64,
+    fake_answers: AtomicU64,
+    forwarded: AtomicU64,
+    nodata: AtomicU64,
+    malformed: AtomicU64,
+    upstream_errors: AtomicU64,
+    fail_closed: AtomicU64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DnsStats {
+    pub queries: u64,
+    pub fake_answers: u64,
+    pub forwarded: u64,
+    pub nodata: u64,
+    pub malformed: u64,
+    pub upstream_errors: u64,
+    /// Flows refused because their fake address had no live mapping.
+    pub fail_closed: u64,
+    pub pool: PoolStats,
+}
+
+/// What a flow's destination address means to the resolver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FakeLookup {
+    /// Not a FakeIP address; route by IP as usual.
+    NotFake,
+    /// Restored original domain; rules and upstream proxies use this.
+    Domain(String),
+    /// Inside the pool but unmapped or expired: drop, never leak.
+    Unmapped,
+}
+
+pub struct DnsService {
+    mode: DnsServerMode,
+    pool: FakePool,
+    resolvers: Vec<SocketAddr>,
+    guard: OutboundGuard,
+    timeout: Duration,
+    counters: Counters,
+}
+
+/// Names that must keep resolving for real even in FakeIP mode.
+fn fakeable(name: &str) -> bool {
+    let Some((_, last)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !(last.bytes().all(|b| b.is_ascii_digit())
+        || matches!(last, "local" | "localhost" | "arpa" | "internal" | "lan"))
+}
+
+impl DnsService {
+    pub fn new(cfg: &DnsServerConfig, ipv6: bool, guard: OutboundGuard) -> Result<Self> {
+        cfg.validate()?;
+        let v6 = ipv6.then(|| cfg.pool_v6()).transpose()?;
+        let pool = FakePool::new(
+            cfg.pool_v4()?,
+            v6,
+            cfg.max_mappings as usize,
+            Duration::from_secs(u64::from(cfg.mapping_ttl_secs)),
+        )?;
+        let resolvers: Vec<SocketAddr> = cfg
+            .resolvers()
+            .into_iter()
+            .filter(|r| !pool.contains(r.ip()))
+            .collect();
+        ensure!(
+            !resolvers.is_empty() || !cfg.enabled,
+            "内置 DNS 没有可用的上游"
+        );
+        Ok(Self {
+            mode: cfg.mode,
+            pool,
+            resolvers,
+            guard,
+            timeout: UPSTREAM_TIMEOUT,
+            counters: Counters::default(),
+        })
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Whether ip lies inside a FakeIP pool (mapped or not).
+    pub fn owns(&self, ip: IpAddr) -> bool {
+        self.mode == DnsServerMode::FakeIp && self.pool.contains(ip)
+    }
+
+    /// Whether `ip` is the pool's reserved TUN adapter address (`.1` / `::1`).
+    pub fn is_gateway(&self, ip: IpAddr) -> bool {
+        self.mode == DnsServerMode::FakeIp && self.pool.is_gateway(ip)
+    }
+
+    pub fn mode(&self) -> DnsServerMode {
+        self.mode
+    }
+
+    pub fn stats(&self) -> DnsStats {
+        let c = &self.counters;
+        let get = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        DnsStats {
+            queries: get(&c.queries),
+            fake_answers: get(&c.fake_answers),
+            forwarded: get(&c.forwarded),
+            nodata: get(&c.nodata),
+            malformed: get(&c.malformed),
+            upstream_errors: get(&c.upstream_errors),
+            fail_closed: get(&c.fail_closed),
+            pool: self.pool.stats(),
+        }
+    }
+
+    /// Classify a flow destination. Unmapped addresses inside the pool are
+    /// counted as fail-closed refusals.
+    pub fn classify(&self, ip: IpAddr) -> FakeLookup {
+        if self.mode != DnsServerMode::FakeIp || !self.pool.contains(ip) {
+            return FakeLookup::NotFake;
+        }
+        match self.pool.lookup(ip) {
+            Some(domain) => FakeLookup::Domain(domain),
+            None => {
+                self.counters.fail_closed.fetch_add(1, Ordering::Relaxed);
+                FakeLookup::Unmapped
+            }
+        }
+    }
+
+    fn answer(&self, query: &Query, rcode: u8, ips: &[IpAddr]) -> Vec<u8> {
+        wire::build_response(query, rcode, ips, FAKE_TTL)
+    }
+
+    fn nodata(&self, query: &Query) -> Vec<u8> {
+        self.counters.nodata.fetch_add(1, Ordering::Relaxed);
+        self.answer(query, wire::RCODE_OK, &[])
+    }
+
+    /// Answer one DNS message. `None` means the datagram is dropped.
+    pub async fn handle(&self, packet: &[u8]) -> Option<Vec<u8>> {
+        self.counters.queries.fetch_add(1, Ordering::Relaxed);
+        let query = match wire::parse_query(packet) {
+            Ok(q) => q,
+            Err(reject) => {
+                self.counters.malformed.fetch_add(1, Ordering::Relaxed);
+                return reject.id.map(|id| wire::error_response(id, reject.rcode));
+            }
+        };
+        if query.qclass != wire::CLASS_IN {
+            return Some(self.answer(&query, wire::RCODE_REFUSED, &[]));
+        }
+        let fake_mode = self.mode == DnsServerMode::FakeIp;
+        match query.qtype {
+            wire::TYPE_HTTPS | wire::TYPE_SVCB => Some(self.nodata(&query)),
+            wire::TYPE_A | wire::TYPE_AAAA if fake_mode && fakeable(&query.name) => {
+                let v6 = query.qtype == wire::TYPE_AAAA;
+                if v6 && !self.pool.has_v6() {
+                    return Some(self.nodata(&query));
+                }
+                Some(match self.pool.map(&query.name, v6) {
+                    Some(ip) => {
+                        self.counters.fake_answers.fetch_add(1, Ordering::Relaxed);
+                        self.answer(&query, wire::RCODE_OK, &[ip])
+                    }
+                    None => self.answer(&query, wire::RCODE_SERVFAIL, &[]),
+                })
+            }
+            wire::TYPE_PTR
+                if fake_mode
+                    && wire::ptr_ipv4(&query.name)
+                        .is_some_and(|ip| self.pool.contains(ip.into())) =>
+            {
+                Some(self.answer(&query, wire::RCODE_NXDOMAIN, &[]))
+            }
+            _ => Some(self.forward(packet, &query).await),
+        }
+    }
+
+    async fn forward(&self, packet: &[u8], query: &Query) -> Vec<u8> {
+        for &resolver in &self.resolvers {
+            if let Ok(resp) = self.exchange(resolver, packet).await {
+                self.counters.forwarded.fetch_add(1, Ordering::Relaxed);
+                return resp;
+            }
+        }
+        self.counters
+            .upstream_errors
+            .fetch_add(1, Ordering::Relaxed);
+        self.answer(query, wire::RCODE_SERVFAIL, &[])
+    }
+
+    /// Real addresses for a direct flow, asked of the configured resolvers
+    /// (never the system resolver, which may point back at this service).
+    pub async fn resolve_real(&self, name: &str) -> Result<Vec<IpAddr>> {
+        if let Ok(ip) = name.parse::<IpAddr>() {
+            return Ok(vec![ip]);
+        }
+        let (a, aaaa) = tokio::join!(
+            self.lookup_family(name, wire::TYPE_A),
+            self.lookup_family(name, wire::TYPE_AAAA)
+        );
+        let mut out: Vec<IpAddr> = Vec::new();
+        for ip in a.into_iter().chain(aaaa).flatten() {
+            if !self.pool.contains(ip) && !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+        ensure!(!out.is_empty(), "内置 DNS 无法解析目标域名");
+        Ok(out)
+    }
+
+    async fn lookup_family(&self, name: &str, qtype: u16) -> Result<Vec<IpAddr>> {
+        let packet = wire::build_query(next_id(), name, qtype).context("域名无法编码")?;
+        let mut last = None;
+        for &resolver in &self.resolvers {
+            match self.exchange(resolver, &packet).await {
+                Ok(resp) => {
+                    let parsed = wire::parse_response_addrs(&resp)
+                        .map_err(|e| anyhow::anyhow!("上游响应无效: {e:?}"))?;
+                    ensure!(
+                        parsed.rcode == wire::RCODE_OK,
+                        "上游返回错误码 {}",
+                        parsed.rcode
+                    );
+                    return Ok(parsed.addrs);
+                }
+                Err(err) => last = Some(err),
+            }
+        }
+        Err(last.unwrap_or_else(|| anyhow::anyhow!("没有可用的上游 DNS")))
+    }
+
+    async fn exchange(&self, resolver: SocketAddr, packet: &[u8]) -> Result<Vec<u8>> {
+        let id = wire::response_id(packet).context("查询过短")?;
+        let work = async {
+            let resp = self.udp_exchange(resolver, packet, id).await?;
+            if wire::is_truncated(&resp) {
+                if let Ok(full) = self.tcp_exchange(resolver, packet, id).await {
+                    return Ok(full);
+                }
+            }
+            Ok::<_, anyhow::Error>(resp)
+        };
+        tokio::time::timeout(self.timeout, work)
+            .await
+            .context("上游 DNS 超时")?
+    }
+
+    async fn udp_exchange(&self, resolver: SocketAddr, packet: &[u8], id: u16) -> Result<Vec<u8>> {
+        let bind: SocketAddr = if resolver.is_ipv4() {
+            ([0, 0, 0, 0], 0).into()
+        } else {
+            ([0u16; 8], 0).into()
+        };
+        let socket = UdpSocket::bind(bind).await?;
+        self.guard.protect(&socket, resolver)?;
+        socket.connect(resolver).await?;
+        socket.send(packet).await?;
+        let mut buf = vec![0u8; 4096];
+        loop {
+            let n = socket.recv(&mut buf).await?;
+            let resp = &buf[..n];
+            if wire::response_id(resp) == Some(id) && wire::is_response(resp) {
+                return Ok(resp.to_vec());
+            }
+        }
+    }
+
+    async fn tcp_exchange(&self, resolver: SocketAddr, packet: &[u8], id: u16) -> Result<Vec<u8>> {
+        let socket = if resolver.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
+        self.guard.protect(&socket, resolver)?;
+        let mut stream = socket.connect(resolver).await?;
+        let len = u16::try_from(packet.len()).context("查询过长")?;
+        let mut framed = len.to_be_bytes().to_vec();
+        framed.extend_from_slice(packet);
+        stream.write_all(&framed).await?;
+        let mut len_buf = [0u8; 2];
+        stream.read_exact(&mut len_buf).await?;
+        let resp_len = usize::from(u16::from_be_bytes(len_buf));
+        ensure!(resp_len > 0, "上游 TCP 响应为空");
+        let mut resp = vec![0u8; resp_len];
+        stream.read_exact(&mut resp).await?;
+        if wire::response_id(&resp) != Some(id) || !wire::is_response(&resp) {
+            bail!("上游 TCP 响应不匹配");
+        }
+        Ok(resp)
+    }
+}
+
+fn next_id() -> u16 {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let mix = u64::from(nanos)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(SEQ.fetch_add(1, Ordering::Relaxed).wrapping_mul(40_503));
+    (mix >> 40) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(mode: DnsServerMode, upstreams: Vec<String>) -> DnsServerConfig {
+        DnsServerConfig {
+            enabled: true,
+            mode,
+            upstreams,
+            ..DnsServerConfig::default()
+        }
+    }
+
+    fn service(mode: DnsServerMode, ipv6: bool) -> DnsService {
+        DnsService::new(
+            &cfg(mode, vec!["127.0.0.1:9".into()]),
+            ipv6,
+            OutboundGuard::None,
+        )
+        .unwrap()
+        .with_timeout(Duration::from_millis(200))
+    }
+
+    async fn ask(svc: &DnsService, name: &str, qtype: u16) -> wire::Answers {
+        let q = wire::build_query(7, name, qtype).unwrap();
+        let resp = svc.handle(&q).await.unwrap();
+        assert_eq!(wire::response_id(&resp), Some(7));
+        wire::parse_response_addrs(&resp).unwrap()
+    }
+
+    #[tokio::test]
+    async fn fake_mode_answers_a_and_restores_domain_case_insensitively() {
+        let svc = service(DnsServerMode::FakeIp, false);
+        let first = ask(&svc, "Example.COM", wire::TYPE_A).await;
+        assert_eq!(first.addrs.len(), 1);
+        let ip = first.addrs[0];
+        assert!(ip.is_ipv4());
+        assert_eq!(ask(&svc, "example.com", wire::TYPE_A).await.addrs, vec![ip]);
+        assert_eq!(svc.classify(ip), FakeLookup::Domain("example.com".into()));
+        assert_eq!(
+            svc.classify("8.8.8.8".parse().unwrap()),
+            FakeLookup::NotFake
+        );
+        assert_eq!(svc.stats().fake_answers, 2);
+    }
+
+    #[tokio::test]
+    async fn unmapped_pool_address_is_unmapped_and_counted() {
+        let svc = service(DnsServerMode::FakeIp, false);
+        let stray: IpAddr = "198.18.200.200".parse().unwrap();
+        assert_eq!(svc.classify(stray), FakeLookup::Unmapped);
+        assert_eq!(svc.stats().fail_closed, 1);
+    }
+
+    #[tokio::test]
+    async fn aaaa_is_nodata_without_v6_pool_and_answered_with_it() {
+        let v4_only = service(DnsServerMode::FakeIp, false);
+        let none = ask(&v4_only, "v6.example", wire::TYPE_AAAA).await;
+        assert!(none.addrs.is_empty() && none.rcode == wire::RCODE_OK);
+        let dual = service(DnsServerMode::FakeIp, true);
+        let a6 = ask(&dual, "v6.example", wire::TYPE_AAAA).await;
+        assert!(matches!(a6.addrs[..], [IpAddr::V6(_)]));
+        assert_eq!(
+            dual.classify(a6.addrs[0]),
+            FakeLookup::Domain("v6.example".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn https_svcb_are_nodata_in_both_modes() {
+        for mode in [DnsServerMode::FakeIp, DnsServerMode::Normal] {
+            let svc = service(mode, false);
+            for ty in [wire::TYPE_HTTPS, wire::TYPE_SVCB] {
+                let ans = ask(&svc, "example.com", ty).await;
+                assert!(ans.addrs.is_empty() && ans.rcode == wire::RCODE_OK);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn local_and_numeric_names_are_not_faked() {
+        assert!(!fakeable("printer"));
+        assert!(!fakeable("nas.local"));
+        assert!(!fakeable("1.2.3.4"));
+        assert!(!fakeable("5.0.18.198.in-addr.arpa"));
+        assert!(fakeable("example.org"));
+    }
+
+    #[tokio::test]
+    async fn ptr_for_pool_address_is_nxdomain_and_garbage_is_handled() {
+        let svc = service(DnsServerMode::FakeIp, false);
+        let q = wire::build_query(1, "5.0.18.198.in-addr.arpa", wire::TYPE_PTR).unwrap();
+        let resp = svc.handle(&q).await.unwrap();
+        assert_eq!(resp[3] & 0xF, wire::RCODE_NXDOMAIN);
+        assert!(svc.handle(&[]).await.is_none());
+        let bad = svc.handle(&[0, 9, 0, 0, 0, 7]).await.unwrap();
+        assert_eq!(bad[3] & 0xF, wire::RCODE_FORMERR);
+        assert_eq!(svc.stats().malformed, 2);
+    }
+
+    #[tokio::test]
+    async fn unreachable_upstream_yields_servfail_not_a_hang() {
+        let svc = service(DnsServerMode::Normal, false);
+        let ans = ask(&svc, "example.com", wire::TYPE_A).await;
+        assert_eq!(ans.rcode, wire::RCODE_SERVFAIL);
+        assert_eq!(svc.stats().upstream_errors, 1);
+        assert!(svc.resolve_real("example.com").await.is_err());
+    }
+}

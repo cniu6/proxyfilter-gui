@@ -7,7 +7,7 @@ use proxyfilter_core::{ProxyNode, ProxyProtocol};
 use std::net::SocketAddr;
 use tokio::{
     io::BufReader,
-    net::{lookup_host, TcpSocket, TcpStream},
+    net::{TcpSocket, TcpStream},
 };
 
 /// Connect an IP echo request to `host:443` through a configured upstream only.
@@ -23,8 +23,8 @@ pub async fn node_tunnel(
     );
     let target = Endpoint::new(host, 443)?;
     let upstream = Endpoint::new(&node.host, node.port)?;
-    let addrs = lookup_host((upstream.host.as_str(), upstream.port)).await?;
-    for address in addrs.take(16) {
+    let addrs = crate::dns::resolve_direct(&upstream.host, upstream.port).await?;
+    for address in addrs.into_iter().take(16) {
         let address = SocketAddr::new(address.ip().to_canonical(), address.port());
         if address.ip().is_multicast()
             || address.ip().is_unspecified()

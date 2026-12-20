@@ -23,6 +23,8 @@ struct State {
     mode: EngineMode,
     reservation: Option<(SocketAddr, TcpListener)>,
     worker: Option<Worker>,
+    /// Built-in resolver (and optional loopback listener) while Mixed runs.
+    dns: Option<crate::dns::DnsRuntime>,
 }
 
 pub(super) fn listen_address(configured: &str) -> Result<SocketAddr> {
@@ -90,6 +92,34 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
     })
 }
 
+/// Start the built-in resolver when enabled. Mixed never takes over DNS: clients
+/// opt in by pointing at the optional loopback listener.
+fn start_dns(ctx: &EngineContext) -> Result<Option<crate::dns::DnsRuntime>> {
+    let cfg = ctx.dns_cfg.load_full();
+    if !cfg.server.enabled {
+        return Ok(None);
+    }
+    let listen = (cfg.server.listen_port != 0)
+        .then(|| SocketAddr::from((Ipv4Addr::LOCALHOST, cfg.server.listen_port)));
+    let runtime = crate::dns::DnsRuntime::start(
+        &cfg.server,
+        false,
+        crate::tun::device::OutboundGuard::None,
+        listen,
+    )?;
+    ctx.telemetry.mem_logs().push(
+        MemLogLevel::Info,
+        MemLogCategory::Engine,
+        "dns",
+        format!(
+            "Built-in DNS started ({:?}, listener {:?})",
+            cfg.server.mode,
+            runtime.listen_addr()
+        ),
+    );
+    Ok(Some(runtime))
+}
+
 /// Explicit loopback HTTP CONNECT and SOCKS5 proxy listener.
 pub struct MixedInboundEngine {
     state: Mutex<State>,
@@ -102,6 +132,7 @@ impl Default for MixedInboundEngine {
                 mode: EngineMode::MixedInbound,
                 reservation: None,
                 worker: None,
+                dns: None,
             }),
         }
     }
@@ -192,10 +223,12 @@ impl TrafficEngine for MixedInboundEngine {
                 bind(address)?
             }
         };
+        let dns = start_dns(&ctx)?;
         let listen_addr = ctx.mixed_listen_addr.clone();
         let mode = state.mode;
         let telemetry = ctx.telemetry.clone();
         state.worker = Some(start_worker(listener, Published { mode, ctx })?);
+        state.dns = dns;
         telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,
@@ -216,6 +249,7 @@ impl TrafficEngine for MixedInboundEngine {
     fn stop(&self) -> Result<()> {
         let mut state = self.state.lock();
         state.reservation = None;
+        state.dns = None;
         if let Some(worker) = state.worker.take() {
             let published = worker.context.load_full();
             let mode = published.mode;

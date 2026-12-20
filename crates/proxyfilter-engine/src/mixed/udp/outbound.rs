@@ -87,7 +87,23 @@ impl Flow {
     }
 
     pub async fn send(&self, raw: &[u8], payload: &[u8]) -> Result<()> {
-        let bytes = if self.proxied() { raw } else { payload };
+        let rebuilt;
+        let bytes = if self.proxied() {
+            // A FakeIP destination was restored to a domain; send ATYP=DOMAIN
+            // upstream instead of leaking the synthetic address from `raw`.
+            if self.target.ip().is_none() && raw.get(3).is_some_and(|&atyp| atyp != 3) {
+                let Some(mut hdr) = wire::target_header(&self.target) else {
+                    anyhow::bail!("invalid SOCKS5 UDP domain target");
+                };
+                hdr.extend_from_slice(payload);
+                rebuilt = hdr;
+                rebuilt.as_slice()
+            } else {
+                raw
+            }
+        } else {
+            payload
+        };
         loop {
             self.socket.writable().await?;
             // The client branch may have won the receive race against a

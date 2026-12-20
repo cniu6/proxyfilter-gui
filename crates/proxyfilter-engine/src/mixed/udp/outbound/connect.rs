@@ -6,7 +6,7 @@ use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback}
 use anyhow::{ensure, Context, Result};
 use proxyfilter_core::{NicMissingPolicy, ProxyNode, RuleAction};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use tokio::net::{lookup_host, TcpSocket, TcpStream, UdpSocket};
+use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 
 pub(super) async fn open(
     session: &Session,
@@ -68,7 +68,11 @@ async fn resolve(
 ) -> Result<SocketAddr> {
     ensure!(port != 0, "invalid UDP destination port");
     let mut rejected = None;
-    for addr in lookup_host((host, port)).await?.take(16) {
+    for addr in crate::dns::resolve_direct(host, port)
+        .await?
+        .into_iter()
+        .take(16)
+    {
         let ip = addr.ip().to_canonical();
         if let Some(reason) = session.loop_check(&ip.to_string(), port) {
             rejected = Some(Blocked(reason));

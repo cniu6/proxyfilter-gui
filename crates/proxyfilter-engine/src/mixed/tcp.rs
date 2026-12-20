@@ -25,9 +25,29 @@ impl Session {
     ) -> Result<()> {
         let Request {
             command,
-            target,
+            mut target,
             initial_payload,
         } = request;
+        // A FakeIP destination is restored to its domain before any rule runs;
+        // one that is no longer mapped is refused instead of dialed.
+        if let Ok(ip) = target.host.parse::<IpAddr>() {
+            match crate::dns::restore(crate::dns::current().as_deref(), ip) {
+                crate::dns::FakeLookup::Domain(domain) => target.host = domain,
+                crate::dns::FakeLookup::Unmapped => {
+                    self.telemetry.mem_logs().push(
+                        MemLogLevel::Warn,
+                        MemLogCategory::Bypass,
+                        "fakeip",
+                        format!(
+                            "Refused unmapped FakeIP destination {}:{}",
+                            target.host, target.port
+                        ),
+                    );
+                    return Err(super::Blocked("unmapped FakeIP destination").into());
+                }
+                crate::dns::FakeLookup::NotFake => {}
+            }
+        }
         let dst_ip = target.host.parse::<IpAddr>().ok();
         let query = FlowQuery {
             process_name: &process.name,

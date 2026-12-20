@@ -6,6 +6,7 @@ pub(crate) mod assets;
 mod chain_draft;
 mod components;
 mod controls;
+mod fakeip_inputs;
 mod fields;
 mod gate;
 mod lifecycle;
@@ -216,6 +217,7 @@ pub struct ProxyFilterApp {
     listener_failure: Option<Problem>,
     tun_modal: Option<views::engines::TunModalState>,
     exempt_procs_input: Field,
+    fakeip_inputs: fakeip_inputs::FakeIpInputs,
     confirm: Option<Confirm>,
     toasts: Vec<shell::ToastItem>,
     toast_seq: u64,
@@ -353,6 +355,8 @@ impl ProxyFilterApp {
                 cfg.dns_and_leak.exempt_process_names.join(", "),
             )
         };
+        let fakeip_inputs =
+            fakeip_inputs::FakeIpInputs::new(&core.config.read().dns_and_leak.server, window, cx);
         // Startup touches many one-off pages; settle, then release them.
         let first_trim = ui_prefs.trim_memory;
         if first_trim {
@@ -447,6 +451,7 @@ impl ProxyFilterApp {
                 window,
                 cx,
             ),
+            fakeip_inputs,
             confirm: None,
             toasts: Vec::new(),
             toast_seq: 0,
@@ -692,6 +697,7 @@ impl ProxyFilterApp {
             m.refresh_placeholders(window, cx);
         }
         self.exempt_procs_input.refresh(window, cx);
+        self.fakeip_inputs.refresh(window, cx);
         self.ports.refresh(window, cx);
         self.wifi.refresh(window, cx);
         self.ip_info.refresh(window, cx);

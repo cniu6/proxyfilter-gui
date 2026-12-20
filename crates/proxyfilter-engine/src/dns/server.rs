@@ -1,0 +1,221 @@
+//! Loopback UDP/TCP listeners and the TCP-in-channel bridge used by TUN.
+
+use super::service::DnsService;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UdpSocket};
+use tokio::sync::{mpsc, Semaphore};
+
+const MAX_UDP_IN_FLIGHT: usize = 256;
+const MAX_TCP_CONNECTIONS: usize = 64;
+const TCP_IDLE: Duration = Duration::from_secs(10);
+
+/// Reassembles RFC 1035 §4.2.2 length-prefixed messages.
+#[derive(Default)]
+pub(crate) struct TcpFramer {
+    buf: Vec<u8>,
+}
+
+impl TcpFramer {
+    /// Complete messages in arrival order. `Err` means a zero-length frame:
+    /// the peer is misbehaving and the connection should close.
+    pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<Vec<u8>>, ()> {
+        self.buf.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        loop {
+            if self.buf.len() < 2 {
+                break;
+            }
+            let len = usize::from(u16::from_be_bytes([self.buf[0], self.buf[1]]));
+            if len == 0 {
+                return Err(());
+            }
+            if self.buf.len() < 2 + len {
+                break;
+            }
+            out.push(self.buf[2..2 + len].to_vec());
+            self.buf.drain(..2 + len);
+            if out.len() >= 32 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+}
+
+pub(crate) fn frame(message: &[u8]) -> Option<Vec<u8>> {
+    let len = u16::try_from(message.len()).ok()?;
+    let mut out = len.to_be_bytes().to_vec();
+    out.extend_from_slice(message);
+    Some(out)
+}
+
+pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) {
+    let slots = Arc::new(Semaphore::new(MAX_UDP_IN_FLIGHT));
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let Ok((n, peer)) = socket.recv_from(&mut buf).await else {
+            // A reset from an unreachable peer must not end the listener.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        };
+        let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
+            continue;
+        };
+        let (data, socket, service) =
+            (buf[..n].to_vec(), Arc::clone(&socket), Arc::clone(&service));
+        tokio::spawn(async move {
+            if let Some(reply) = service.handle(&data).await {
+                let _ = socket.send_to(&reply, peer).await;
+            }
+            drop(permit);
+        });
+    }
+}
+
+pub(super) async fn serve_tcp(listener: TcpListener, service: Arc<DnsService>) {
+    let slots = Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS));
+    loop {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        };
+        let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
+            continue;
+        };
+        let service = Arc::clone(&service);
+        tokio::spawn(async move {
+            let mut framer = TcpFramer::default();
+            let mut buf = vec![0u8; 4096];
+            'conn: loop {
+                let n = match tokio::time::timeout(TCP_IDLE, stream.read(&mut buf)).await {
+                    Ok(Ok(n)) if n > 0 => n,
+                    _ => break,
+                };
+                let Ok(messages) = framer.push(&buf[..n]) else {
+                    break;
+                };
+                for message in messages {
+                    let Some(reply) = service.handle(&message).await else {
+                        break 'conn;
+                    };
+                    let Some(framed) = frame(&reply) else {
+                        break 'conn;
+                    };
+                    if stream.write_all(&framed).await.is_err() {
+                        break 'conn;
+                    }
+                }
+            }
+            drop(permit);
+        });
+    }
+}
+
+/// Serve a TCP DNS conversation carried over the TUN stack's byte channels.
+/// Returning drops `to_client`, which closes the guest connection.
+pub(crate) async fn serve_bridge(
+    service: Arc<DnsService>,
+    mut from_client: mpsc::Receiver<Vec<u8>>,
+    to_client: mpsc::Sender<Vec<u8>>,
+) {
+    let mut framer = TcpFramer::default();
+    while let Ok(Some(chunk)) = tokio::time::timeout(TCP_IDLE, from_client.recv()).await {
+        let Ok(messages) = framer.push(&chunk) else {
+            return;
+        };
+        for message in messages {
+            let Some(reply) = service.handle(&message).await else {
+                return;
+            };
+            let Some(framed) = frame(&reply) else {
+                return;
+            };
+            if to_client.send(framed).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Serve one captured UDP flow: every datagram is answered locally and the
+/// reply is wrapped by wrap into whatever the caller's return path expects.
+pub(crate) async fn serve_datagrams(
+    service: Arc<DnsService>,
+    mut from_client: mpsc::Receiver<Vec<u8>>,
+    idle: Duration,
+    to_client: mpsc::Sender<Vec<u8>>,
+    wrap: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) {
+    while let Ok(Some(data)) = tokio::time::timeout(idle, from_client.recv()).await {
+        let Some(reply) = service.handle(&data).await else {
+            continue;
+        };
+        if let Some(packet) = wrap(&reply) {
+            if to_client.send(packet).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+pub(super) fn bind_pair(
+    requested: SocketAddr,
+) -> anyhow::Result<(std::net::UdpSocket, std::net::TcpListener)> {
+    use anyhow::Context;
+    let mut last = None;
+    let mut held = Vec::new();
+    // Port 0 on Windows can pick ports inside Hyper-V/WinNAT exclusion blocks,
+    // which return PermissionDenied (10013) rather than AddrInUse. Bind TCP
+    // first (respecting TCP exclusions) and hold rejected listeners while
+    // retrying so we advance past any 100-port UDP exclusion range.
+    let attempts = if requested.port() == 0 { 128 } else { 1 };
+    for _ in 0..attempts {
+        let tcp = std::net::TcpListener::bind(requested)
+            .with_context(|| format!("内置 DNS 无法绑定 TCP {requested}"))?;
+        let bound = tcp.local_addr()?;
+        match std::net::UdpSocket::bind(bound) {
+            Ok(udp) => {
+                udp.set_nonblocking(true)?;
+                tcp.set_nonblocking(true)?;
+                return Ok((udp, tcp));
+            }
+            Err(err) if requested.port() == 0 => {
+                last = Some(err);
+                held.push(tcp);
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("内置 DNS 无法绑定 UDP {requested}"))
+            }
+        }
+    }
+    Err(last.map_or_else(
+        || anyhow::anyhow!("内置 DNS 无法绑定端口"),
+        anyhow::Error::from,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framer_reassembles_split_and_coalesced_messages() {
+        let mut f = TcpFramer::default();
+        let a = frame(&[1, 2, 3]).unwrap();
+        let b = frame(&[9; 5]).unwrap();
+        let joined: Vec<u8> = a.iter().chain(&b).copied().collect();
+        assert!(f.push(&joined[..1]).unwrap().is_empty());
+        assert!(f.push(&joined[1..4]).unwrap().is_empty());
+        let out = f.push(&joined[4..]).unwrap();
+        assert_eq!(out, vec![vec![1, 2, 3], vec![9; 5]]);
+        assert_eq!(f.push(&[0, 0]), Err(()));
+    }
+
+    #[test]
+    fn frame_rejects_oversized() {
+        assert!(frame(&vec![0; 70_000]).is_none());
+    }
+}

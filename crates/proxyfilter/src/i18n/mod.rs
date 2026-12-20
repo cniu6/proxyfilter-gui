@@ -304,6 +304,11 @@ macro_rules! embed_locale_sections {
                 "update",
                 include_str!(concat!("../../locales/", $dir, "/update.json")),
             ),
+            #[cfg(any(feature = "desktop", test))]
+            (
+                "fakeip",
+                include_str!(concat!("../../locales/", $dir, "/fakeip.json")),
+            ),
         ]
     }};
 }
@@ -442,6 +447,8 @@ pub(crate) mod common;
 pub(crate) mod connections;
 #[cfg(feature = "desktop")]
 pub(crate) mod engines;
+#[cfg(feature = "desktop")]
+pub(crate) mod fakeip;
 #[cfg(feature = "desktop")]
 pub(crate) mod ip_info;
 #[cfg(feature = "desktop")]

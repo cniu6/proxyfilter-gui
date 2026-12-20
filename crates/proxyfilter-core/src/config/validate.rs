@@ -91,6 +91,7 @@ impl AppConfig {
             (1..=86400).contains(&self.dns_and_leak.udp_session_timeout_secs),
             Issue::DatagramTimeout
         );
+        self.dns_and_leak.server.validate()?;
         ensure!(
             crate::protection::FLOW_LIMIT_RANGE
                 .contains(&self.advanced_protection.max_concurrent_flows),

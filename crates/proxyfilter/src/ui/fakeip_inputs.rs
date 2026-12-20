@@ -1,0 +1,41 @@
+//! Text inputs of the built-in DNS card, kept apart from the main app struct.
+use super::fields::Field;
+use gpui_kit::*;
+use proxyfilter_core::DnsServerConfig;
+
+pub(super) struct FakeIpInputs {
+    pub(super) pool: Field,
+    pub(super) upstreams: Field,
+    pub(super) port: Field,
+}
+
+impl FakeIpInputs {
+    pub(super) fn new(cfg: &DnsServerConfig, window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            pool: Field::new(
+                cfg.fake_ip_pool_v4.clone(),
+                crate::i18n::fakeip::pool_placeholder,
+                window,
+                cx,
+            ),
+            upstreams: Field::new(
+                cfg.upstreams.join(", "),
+                crate::i18n::fakeip::upstreams_placeholder,
+                window,
+                cx,
+            ),
+            port: Field::new(
+                cfg.listen_port.to_string(),
+                crate::i18n::fakeip::listen_port_placeholder,
+                window,
+                cx,
+            ),
+        }
+    }
+
+    pub(super) fn refresh(&self, window: &mut Window, cx: &mut App) {
+        self.pool.refresh(window, cx);
+        self.upstreams.refresh(window, cx);
+        self.port.refresh(window, cx);
+    }
+}
