@@ -71,12 +71,22 @@ impl NavTab {
 impl ProxyFilterApp {
     /// Pages whose main content is a dense table own their scrolling.
     fn fills_viewport(&self) -> bool {
+        if !self.tables_fill() {
+            return false;
+        }
         match self.active_tab {
             NavTab::Connections => true,
             NavTab::Rules => self.rules_fill_viewport(),
             NavTab::Proxies => self.node.is_none() && self.group.is_none() && self.chain.is_none(),
             _ => false,
         }
+    }
+
+    /// Dense tables fill the window unless it is both narrow and short: there
+    /// their wrapped filters leave no room, so the page scrolls instead and
+    /// each table keeps a fixed, readable height.
+    pub(in crate::ui) fn tables_fill(&self) -> bool {
+        !(self.compact && self.short)
     }
 
     /// Translucent notice strip; the page title lives in the top band aligned
@@ -124,6 +134,8 @@ impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_width = window.viewport_size().width;
         self.compact = viewport_width < tokens::COMPACT_BELOW;
+        self.short = window.viewport_size().height < tokens::SHORT_BELOW;
+        self.cramped = window.viewport_size().height < tokens::CRAMPED_BELOW;
         self.nav_icon_only = viewport_width < tokens::ULTRA_COMPACT_BELOW;
         self.wide = viewport_width >= tokens::WIDE_FROM;
         self.track_window_geometry(window);

@@ -182,6 +182,10 @@ pub struct ProxyFilterApp {
     sparkline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     page_scrolls: shell::PageScrolls,
     compact: bool,
+    /// Window shorter than the dense pages need when their controls wrap.
+    short: bool,
+    /// Window too short for the sidebar's traffic chart and every nav item.
+    cramped: bool,
     nav_icon_only: bool,
     wide: bool,
     snapshot: TelemetrySnapshot,
@@ -421,6 +425,8 @@ impl ProxyFilterApp {
             sparkline_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
+            short: false,
+            cramped: false,
             nav_icon_only: false,
             wide: false,
             interfaces: None,

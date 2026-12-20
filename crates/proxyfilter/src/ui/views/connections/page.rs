@@ -77,6 +77,9 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
             .map(|row| table::detail_panel(row, app.wide, &super::proxy_names(app), cx));
         let table = dense_table::frame(cx)
             .min_h(px(104.))
+            .when(!app.tables_fill(), |t| {
+                t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
+            })
             .child(table::header(
                 app.conn_sort,
                 app.conn_sort_desc,

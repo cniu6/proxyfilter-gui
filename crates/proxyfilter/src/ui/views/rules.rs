@@ -680,7 +680,8 @@ impl ProxyFilterApp {
     /// The rules page fills the window (only the table scrolls) unless the
     /// editor, the preview or the connection picker adds content below.
     pub(in crate::ui) fn rules_fill_viewport(&self) -> bool {
-        self.rule_screen.editor.is_none()
+        self.tables_fill()
+            && self.rule_screen.editor.is_none()
             && !self.rule_screen.preview
             && !self.rule_screen.connections.open
             && self.proc_modal.is_none()

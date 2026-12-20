@@ -366,11 +366,16 @@ pub(super) fn render(
         })
         .collect();
     let plain: Vec<Col> = cols.iter().map(|(_, c)| *c).collect();
-    let frame = dt::frame(cx).min_h(px(132.)).child(
-        div()
-            .px(dashed_group::table_inset())
-            .child(dt::header(&plain, labels, cx)),
-    );
+    let frame = dt::frame(cx)
+        .min_h(px(132.))
+        .when(!app.tables_fill(), |t| {
+            t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
+        })
+        .child(
+            div()
+                .px(dashed_group::table_inset())
+                .child(dt::header(&plain, labels, cx)),
+        );
     if rows.is_empty() {
         let (title, detail) = if app.core.config.read().proxies.is_empty()
             && app.core.config.read().proxy_groups.is_empty()
