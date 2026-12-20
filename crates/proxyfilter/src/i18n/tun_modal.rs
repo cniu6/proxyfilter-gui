@@ -1,0 +1,45 @@
+//! Clash-style TUN mode configuration modal and adaptive buffer tuning strings.
+crate::i18n::catalog! {
+    namespace = "tun_modal";
+    open_btn;
+    summary_line(name, mtu, profile, peak);
+    modal_title;
+    modal_subtitle;
+    running_notice;
+    section_interface;
+    adapter_name_hint;
+    mtu_hint;
+    ipv6_label;
+    ipv6_hint;
+    bypass_lan_label;
+    bypass_lan_hint;
+    section_stack;
+    stack_honest_note;
+    profile_label;
+    profile_adaptive;
+    profile_low_memory;
+    profile_high_throughput;
+    profile_custom;
+    profile_desc_adaptive;
+    profile_desc_low_memory;
+    profile_desc_high_throughput;
+    profile_desc_custom;
+    nodelay_label;
+    nodelay_hint;
+    ring_kb_label;
+    adaptive_min_kb_label;
+    adaptive_max_kb_label;
+    idle_shrink_ms_label;
+    max_flows_label;
+    max_flows_hint;
+    memory_title;
+    memory_compare(flows, current, legacy, saved);
+    reset_defaults;
+    save_apply;
+    saved;
+    invalid_ring;
+    invalid_min;
+    invalid_max;
+    invalid_idle;
+    invalid_flows;
+}

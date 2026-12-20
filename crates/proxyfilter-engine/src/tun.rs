@@ -2,6 +2,7 @@
 //! x64/ARM64/x86, `/dev/net/tun` on Linux, `utun` on macOS) + `smoltcp 0.14`
 //! user-space IPv4/IPv6 TCP+UDP stack.
 
+pub mod buffer;
 pub mod device;
 #[cfg(test)]
 mod ipv6_tests;
@@ -230,6 +231,7 @@ impl TrafficEngine for TunEngine {
         let bypass_ips = Self::collect_bypass_ips(&ctx);
         let mut cfg =
             TunConfig::from_engine_params(&ctx.tun_name, ctx.tun_mtu, bypass_ips, ctx.tun_ipv6);
+        cfg.buffer = ctx.protection.load().tun_buffer.clone();
         debug_assert_eq!(
             ipv6_routes_requested(&cfg),
             ctx.tun_ipv6,

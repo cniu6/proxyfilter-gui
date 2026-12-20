@@ -5,6 +5,7 @@
 //! and `AdvancedProtectionConfig`, relays allowed flows to direct sockets,
 //! pinned NICs, or HTTP/SOCKS5 upstreams, and accounts telemetry live.
 
+use super::buffer::{self, AdaptiveStagingBuffer, ResolvedTunBuffer, TunBufferStats};
 use super::device::{OutboundGuard, TunConfig, TunDevice};
 use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
@@ -31,6 +32,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
+const RX_SCRATCH_MAX: usize = 32_768;
+#[cfg(test)]
 const TCP_BUF_SIZE: usize = 65_536;
 const MAX_RX_CHUNKS_PER_STEP: usize = 4;
 const TCP_SOCKET_TIMEOUT: SmolDuration = SmolDuration::from_secs(60);
@@ -350,7 +353,7 @@ struct TcpBridge {
     to_upstream: Option<mpsc::Sender<Vec<u8>>>,
     pending_rx: Option<Vec<u8>>,
     from_upstream: mpsc::Receiver<Vec<u8>>,
-    pending_tx: VecDeque<u8>,
+    pending_tx: AdaptiveStagingBuffer,
     upstream_closed: bool,
     created_at: Instant,
     closed_at: Option<Instant>,
@@ -378,6 +381,10 @@ pub struct TunStack {
     udp_reply_tx: mpsc::Sender<Vec<u8>>,
     udp_reply_rx: mpsc::Receiver<Vec<u8>>,
     guard: OutboundGuard,
+    buffer_cfg: ResolvedTunBuffer,
+    rx_scratch: Vec<u8>,
+    closed_grow_events: u64,
+    closed_shrink_events: u64,
     /// New flows waiting for the lookup thread to name their app. The stack
     /// keeps moving every other flow meanwhile.
     pending_tcp: HashMap<FlowKey, Vec<Vec<u8>>>,
@@ -429,6 +436,10 @@ impl TunStack {
             udp_reply_tx,
             udp_reply_rx,
             guard: cfg.outbound_guard,
+            buffer_cfg: ResolvedTunBuffer::from(&cfg.buffer),
+            rx_scratch: vec![0u8; RX_SCRATCH_MAX],
+            closed_grow_events: 0,
+            closed_shrink_events: 0,
             pending_tcp: HashMap::new(),
             pending_udp: HashMap::new(),
             udp_refused: HashMap::new(),
@@ -441,6 +452,37 @@ impl TunStack {
     /// Whether flows are waiting for their app to be identified.
     pub fn has_pending(&self) -> bool {
         !self.pending_tcp.is_empty() || !self.pending_udp.is_empty()
+    }
+
+    /// Whether any TCP bridge is currently open (enables 1 ms wake polling).
+    pub fn has_active_tcp(&self) -> bool {
+        !self.tcp_sessions.is_empty()
+    }
+
+    /// Live snapshot of Tier-1 ring and Tier-2 adaptive staging memory usage.
+    pub fn buffer_stats(&self) -> TunBufferStats {
+        let mut staging_bytes_allocated = 0usize;
+        let mut staging_bytes_buffered = 0usize;
+        let mut grow_events = self.closed_grow_events;
+        let mut shrink_events = self.closed_shrink_events;
+        for bridge in self.tcp_sessions.values() {
+            staging_bytes_allocated =
+                staging_bytes_allocated.saturating_add(bridge.pending_tx.capacity());
+            staging_bytes_buffered = staging_bytes_buffered.saturating_add(bridge.pending_tx.len());
+            grow_events = grow_events.saturating_add(bridge.pending_tx.grow_events);
+            shrink_events = shrink_events.saturating_add(bridge.pending_tx.shrink_events);
+        }
+        TunBufferStats {
+            active_tcp_flows: self.tcp_sessions.len(),
+            ring_bytes_total: self
+                .tcp_sessions
+                .len()
+                .saturating_mul(self.buffer_cfg.ring_bytes.saturating_mul(2)),
+            staging_bytes_allocated,
+            staging_bytes_buffered,
+            grow_events,
+            shrink_events,
+        }
     }
 
     #[cfg(test)]
@@ -489,6 +531,7 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) -> usize {
+        self.buffer_cfg = ResolvedTunBuffer::from(&ctx.protection.load().tun_buffer);
         let mut processed = self.take_owner_answers(ctx, rt);
         // 1. Pull up to 64 inbound IP packets from the TUN device.
         for _ in 0..64 {
@@ -506,7 +549,9 @@ impl TunStack {
         self.iface.poll(now, &mut self.phy, &mut self.sockets);
 
         // 3. Pump bidirectional bytes between active smoltcp TCP sockets and Tokio upstream tasks.
-        self.pump_tcp_bridges();
+        if self.pump_tcp_bridges() {
+            processed += 1;
+        }
 
         // 4. Poll again if writing from upstream queued fresh outbound TCP segments.
         let now = self.smol_now();
@@ -673,11 +718,13 @@ impl TunStack {
                 return false;
             }
 
-            // Open a dedicated smoltcp TCP listener for this intercepted destination endpoint.
+            // Open a dedicated smoltcp TCP listener using the active profile's ring size.
+            let ring_bytes = self.buffer_cfg.ring_bytes;
             let mut sock = SmolTcpSocket::new(
-                SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
-                SmolTcpBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+                SmolTcpBuffer::new(vec![0u8; ring_bytes]),
+                SmolTcpBuffer::new(vec![0u8; ring_bytes]),
             );
+            sock.set_nagle_enabled(!self.buffer_cfg.tcp_nodelay);
             sock.set_timeout(Some(TCP_SOCKET_TIMEOUT));
             sock.set_keep_alive(Some(TCP_KEEP_ALIVE));
             let endpoint = IpEndpoint::new(dst.ip().into(), dst.port());
@@ -688,6 +735,7 @@ impl TunStack {
             let handle = self.sockets.add(sock);
             let (to_up_tx, to_up_rx) = mpsc::channel::<Vec<u8>>(64);
             let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(64);
+            let now = Instant::now();
 
             self.tcp_sessions.insert(
                 key,
@@ -696,9 +744,9 @@ impl TunStack {
                     to_upstream: Some(to_up_tx),
                     pending_rx: None,
                     from_upstream: from_up_rx,
-                    pending_tx: VecDeque::new(),
+                    pending_tx: AdaptiveStagingBuffer::new(now),
                     upstream_closed: false,
-                    created_at: Instant::now(),
+                    created_at: now,
                     closed_at: None,
                 },
             );
@@ -721,16 +769,20 @@ impl TunStack {
         true
     }
 
-    fn pump_tcp_bridges(&mut self) {
+    fn pump_tcp_bridges(&mut self) -> bool {
         let mut dead = Vec::new();
+        let mut moved = false;
+        let now = Instant::now();
+        let buf_cfg = self.buffer_cfg;
         for (&key, bridge) in &mut self.tcp_sessions {
             let sock = self.sockets.get_mut::<SmolTcpSocket>(bridge.handle);
+            sock.set_nagle_enabled(!buf_cfg.tcp_nodelay);
 
             // 1. Flush any backpressured RX chunk first; while full, stop reading from
             //    smoltcp so its TCP receive window shrinks and applies real backpressure.
             if let Some(chunk) = bridge.pending_rx.take() {
                 match bridge.to_upstream.as_ref().map(|tx| tx.try_send(chunk)) {
-                    Some(Ok(())) => {}
+                    Some(Ok(())) => moved = true,
                     Some(Err(mpsc::error::TrySendError::Full(chunk))) => {
                         bridge.pending_rx = Some(chunk);
                     }
@@ -741,7 +793,8 @@ impl TunStack {
                 }
             }
 
-            // 2. Drain smoltcp RX into upstream channel only when capacity is available.
+            // 2. Drain smoltcp RX into upstream channel using a shared scratch buffer
+            //    and exact-sized allocations so tiny packets never pin 16 KiB each.
             if bridge.pending_rx.is_none() {
                 let mut closed = false;
                 if let Some(tx) = bridge.to_upstream.as_ref() {
@@ -753,15 +806,17 @@ impl TunStack {
                         if !sock.can_recv() || tx.capacity() == 0 {
                             break;
                         }
-                        let mut buf = vec![0u8; 16_384];
-                        let Ok(n) = sock.recv_slice(&mut buf) else {
+                        let read_len =
+                            buffer::adaptive_rx_read_len(sock.recv_queue(), self.rx_scratch.len());
+                        let Ok(n) = sock.recv_slice(&mut self.rx_scratch[..read_len]) else {
                             break;
                         };
                         if n == 0 {
                             break;
                         }
-                        buf.truncate(n);
-                        match tx.try_send(buf) {
+                        let chunk = self.rx_scratch[..n].to_vec();
+                        moved = true;
+                        match tx.try_send(chunk) {
                             Ok(()) => {}
                             Err(mpsc::error::TrySendError::Full(chunk)) => {
                                 bridge.pending_rx = Some(chunk);
@@ -793,10 +848,13 @@ impl TunStack {
                 bridge.to_upstream = None;
             }
 
-            // 4. Upstream channel -> smoltcp TX
-            while bridge.pending_tx.len() < TCP_BUF_SIZE {
+            // 4. Upstream channel -> elastic Tier-2 staging -> smoltcp TX
+            while bridge.pending_tx.can_accept(&buf_cfg) {
                 match bridge.from_upstream.try_recv() {
-                    Ok(chunk) => bridge.pending_tx.extend(chunk),
+                    Ok(chunk) => {
+                        bridge.pending_tx.push(&chunk, &buf_cfg, now);
+                        moved = true;
+                    }
                     Err(mpsc::error::TryRecvError::Empty) => break,
                     Err(mpsc::error::TryRecvError::Disconnected) => {
                         bridge.upstream_closed = true;
@@ -807,9 +865,13 @@ impl TunStack {
             if sock.can_send() && !bridge.pending_tx.is_empty() {
                 let (head, _) = bridge.pending_tx.as_slices();
                 if let Ok(sent) = sock.send_slice(head) {
-                    bridge.pending_tx.drain(..sent);
+                    bridge.pending_tx.drain_front(sent, now);
+                    if sent > 0 {
+                        moved = true;
+                    }
                 }
             }
+            let _ = bridge.pending_tx.maybe_shrink(&buf_cfg, now);
             if sock.state() == TcpState::Listen && bridge.created_at.elapsed() >= TCP_LISTEN_GRACE {
                 sock.abort();
                 dead.push(key);
@@ -843,9 +905,16 @@ impl TunStack {
 
         for key in dead {
             if let Some(bridge) = self.tcp_sessions.remove(&key) {
+                self.closed_grow_events = self
+                    .closed_grow_events
+                    .saturating_add(bridge.pending_tx.grow_events);
+                self.closed_shrink_events = self
+                    .closed_shrink_events
+                    .saturating_add(bridge.pending_tx.shrink_events);
                 self.sockets.remove(bridge.handle);
             }
         }
+        moved
     }
 
     fn handle_udp_packet(
@@ -1284,9 +1353,13 @@ pub fn run_stack_loop(
         let ctx = ctx_swap.load_full();
         let count = stack.step(device.as_ref(), &ctx, &rt);
         if count == 0 {
-            // Answers from the lookup thread arrive outside the device; poll
-            // more often while flows wait for them.
-            let wait = if stack.has_pending() { 1 } else { 5 };
+            // Answers from the lookup thread or upstream TCP workers arrive outside
+            // the device; poll every 1 ms while flows are active to keep latency low.
+            let wait = if stack.has_pending() || stack.has_active_tcp() {
+                1
+            } else {
+                5
+            };
             device.wait_readable(Duration::from_millis(wait));
         }
     }
@@ -1971,7 +2044,7 @@ mod tests {
                 to_upstream: Some(to_up_tx),
                 pending_rx: None,
                 from_upstream: from_up_rx,
-                pending_tx: VecDeque::new(),
+                pending_tx: AdaptiveStagingBuffer::new(Instant::now()),
                 upstream_closed: false,
                 created_at: Instant::now(),
                 closed_at: None,
@@ -2243,7 +2316,7 @@ mod tests {
                 to_upstream: Some(to_up_tx),
                 pending_rx: Some(chunk1),
                 from_upstream: from_up_rx,
-                pending_tx: VecDeque::new(),
+                pending_tx: AdaptiveStagingBuffer::new(Instant::now()),
                 upstream_closed: false,
                 created_at: Instant::now(),
                 closed_at: None,
@@ -2392,7 +2465,7 @@ mod tests {
                 to_upstream: Some(to_up_tx),
                 pending_rx: None,
                 from_upstream: from_up_rx,
-                pending_tx: VecDeque::new(),
+                pending_tx: AdaptiveStagingBuffer::new(Instant::now()),
                 upstream_closed: false,
                 created_at: Instant::now(),
                 closed_at: None,

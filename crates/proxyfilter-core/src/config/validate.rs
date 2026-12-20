@@ -75,7 +75,10 @@ impl AppConfig {
         self.validate_ports(listener)?;
         ensure!(!self.tun_ipv6 || self.tun_mtu >= 1280, Issue::Ipv6Mtu);
         ensure!(
-            valid_text(&self.tun_name) && self.tun_mtu >= 576,
+            valid_text(&self.tun_name)
+                && self.tun_mtu >= crate::tun_tuning::TUN_MTU_MIN
+                && self.tun_mtu <= crate::tun_tuning::TUN_MTU_MAX
+                && self.advanced_protection.tun_buffer.is_valid(),
             Issue::InvalidTun
         );
         let detection = &self.advanced_protection.loop_detection;

@@ -658,3 +658,13 @@ cargo run -p proxyfilter -- --data-dir <独立临时目录>
 - **测试**：`limits::tests::tun_holds_one_handle_per_flow_and_relays_two`、`tun_gets_twice_the_descriptor_budget_of_a_relay` 以及原有 4 项共 6 项通过。
 - **空闲连接缓冲**：仓库里 TUN 的 smoltcp 收发缓冲仍是 2×64 KiB（每流 128 KiB），没有改成更小的值。协作会话里提到过的各引擎空闲连接内存（Mixed 约 50→7 KB、nft 26→5 KB、eBPF 20→4 KB、TUN 35→25 KB）是当时的汇报数字，本仓库没有复测，不作为承诺。
 - **未覆盖**：高并发下的真实描述符耗尽、不同系统软上限（Windows、macOS 256、Linux 1024）下的实测。
+
+## TUN 两层自适应缓冲与设置模态框（2026-12-20）
+
+分支 `feat/finish-duet-gaps`，Windows 开发机。
+
+- **两层无损缓冲**：第一层 `smoltcp` 环形缓冲默认从每方向 64 KiB 改为 16 KiB（`Adaptive` 档，4096 条并发 TCP 最坏 128 MiB，约为旧版 512 MiB 的 1/4；`LowMemory` 档 8 KiB / 64 MiB；`HighThroughput` 档 64 KiB / 512 MiB；`Custom` 档 4–256 KiB）。第二层 `AdaptiveStagingBuffer` 闲置时占 0 字节，突发时按需倍增至上限（达到上限后通过通道背压不丢字节），闲置到期后自动归零或无损减半。
+- **低延迟与减分配**：共享 32 KiB 接收暂存缓冲并按实际长度拷贝，避免小包固定占 16 KiB；默认开启低延迟模式（关闭 `smoltcp` Nagle 算法）；存在活跃 TCP 流时 `run_stack_loop` 空闲唤醒间隔由 5 ms 降为 1 ms。
+- **设置模态框**：引擎页 TUN 卡片新增「TUN 设置」模态框（参考 Clash Verge / Mihomo，仅暴露实际生效项：网卡名、MTU 及 1280/1400/1500/9000 快捷按钮、IPv6 接管、绕过局域网与组播、缓冲档位、低延迟模式、自定义上下限与收缩延迟、并发流上限、最坏环形缓冲内存对比），接入四语言 `tun_modal` 目录。
+- **测试**：`cargo fmt --all`、`cargo clippy --locked --workspace --all-targets -- -D warnings` 0 警告；`proxyfilter-core` + `proxyfilter-engine`（193 项通过，含 3 项新增 `AdaptiveStagingBuffer` 无损/缩容/回环测试与原有 `tcp_backpressure_delivers_all_bytes_and_fin_without_drops`）；无界面 `proxyfilter` 90 项通过；桌面端 `proxyfilter --bins` 462 项通过（含全部四语言 `i18n` 校验）。
+- **未覆盖**：真实虚拟网卡（Wintun/utun/Linux tun）高带宽吞吐与内存驻留曲线压测、实窗下模态框视觉与读屏焦点的手工验收。

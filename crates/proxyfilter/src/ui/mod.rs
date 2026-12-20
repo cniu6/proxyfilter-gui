@@ -214,8 +214,7 @@ pub struct ProxyFilterApp {
     tester: TestFlow,
     listener: Field,
     listener_failure: Option<Problem>,
-    tun_name_input: Field,
-    tun_mtu_input: Field,
+    tun_modal: Option<views::engines::TunModalState>,
     exempt_procs_input: Field,
     confirm: Option<Confirm>,
     toasts: Vec<shell::ToastItem>,
@@ -347,12 +346,10 @@ impl ProxyFilterApp {
         } else {
             None
         };
-        let (addr, init_tun_name, init_tun_mtu, init_exempt_procs) = {
+        let (addr, init_exempt_procs) = {
             let cfg = core.config.read();
             (
                 cfg.mixed_listen_addr.clone(),
-                cfg.tun_name.clone(),
-                cfg.tun_mtu.to_string(),
                 cfg.dns_and_leak.exempt_process_names.join(", "),
             )
         };
@@ -432,6 +429,7 @@ impl ProxyFilterApp {
             profiles_cache: profiles_cache::ProfilesCache::default(),
             profile_form: None,
             profile_modal: None,
+            tun_modal: None,
             profile_order,
             proc_modal: None,
             profile_name: Field::new("", common::profile_placeholder, window, cx),
@@ -443,18 +441,6 @@ impl ProxyFilterApp {
             tester: TestFlow::new(window, cx),
             listener: Field::new(addr, common::listener_placeholder, window, cx),
             listener_failure: None,
-            tun_name_input: Field::new(
-                init_tun_name,
-                crate::i18n::engines::tun_name_placeholder,
-                window,
-                cx,
-            ),
-            tun_mtu_input: Field::new(
-                init_tun_mtu,
-                crate::i18n::engines::tun_mtu_placeholder,
-                window,
-                cx,
-            ),
             exempt_procs_input: Field::new(
                 init_exempt_procs,
                 crate::i18n::protection::exempt_procs_placeholder,
@@ -702,8 +688,9 @@ impl ProxyFilterApp {
             modal.refresh_language(window, cx);
         }
         self.listener.refresh(window, cx);
-        self.tun_name_input.refresh(window, cx);
-        self.tun_mtu_input.refresh(window, cx);
+        if let Some(m) = &self.tun_modal {
+            m.refresh_placeholders(window, cx);
+        }
         self.exempt_procs_input.refresh(window, cx);
         self.ports.refresh(window, cx);
         self.wifi.refresh(window, cx);

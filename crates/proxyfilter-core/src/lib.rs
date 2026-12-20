@@ -9,6 +9,7 @@ pub mod profiles;
 pub mod protection;
 pub mod rules;
 pub mod telemetry;
+pub mod tun_tuning;
 
 pub use chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 pub use config::{
@@ -45,3 +46,4 @@ pub use rules::{
     DEFAULT_RULE_ID,
 };
 pub use telemetry::{TelemetrySnapshot, TelemetryStore, ThroughputPoint};
+pub use tun_tuning::{TunBufferConfig, TunStackProfile};

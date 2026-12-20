@@ -10,13 +10,14 @@ mod localization;
 mod matrix;
 mod platform;
 mod state;
+pub(crate) mod tun_modal;
 
 use self::{
     commands::{click, toggle, Event},
     state::{Action, View},
 };
 use crate::i18n::{common, engines as tr, shell};
-use crate::ui::widgets::control::{self, refresh_button, ControlExt};
+use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::{
     components::{card, hint, horizontal_rule},
     palette, tokens,
@@ -36,6 +37,7 @@ use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
 use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
 pub(in crate::ui) use state::Review;
+pub(in crate::ui) use tun_modal::TunModalState;
 
 pub(in crate::ui) use commands::quick_action;
 
@@ -239,34 +241,45 @@ pub(in crate::ui) fn legacy_port(app: &ProxyFilterApp, cx: &mut Context<ProxyFil
     )
 }
 
-fn parse_tun_mtu(raw: &str, ipv6: bool) -> Result<u16, &'static str> {
+pub(super) fn parse_tun_mtu(raw: &str, ipv6: bool) -> Result<u16, &'static str> {
+    use proxyfilter_core::tun_tuning::{TUN_MTU_IPV6_MIN, TUN_MTU_MAX, TUN_MTU_MIN};
     let mtu = raw
         .trim()
         .parse::<u16>()
         .ok()
-        .filter(|&v| v >= 576)
+        .filter(|&v| (TUN_MTU_MIN..=TUN_MTU_MAX).contains(&v))
         .ok_or_else(tr::tun_invalid_mtu)?;
-    if ipv6 && mtu < 1280 {
+    if ipv6 && mtu < TUN_MTU_IPV6_MIN {
         return Err(tr::tun_invalid_ipv6_mtu());
     }
     Ok(mtu)
 }
 
 fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) -> Div {
-    use crate::i18n::shell as text;
+    use crate::i18n::{shell as text, tun_modal as modal_tr};
     let stopped = view.status == EngineStatus::Stopped;
-    let (enabled, saved_name, saved_mtu) = {
+    let (enabled, saved_name, saved_mtu, profile, peak_bytes) = {
         let cfg = app.core.config.read();
-        (cfg.tun_ipv6, cfg.tun_name.clone(), cfg.tun_mtu)
+        let buf = &cfg.advanced_protection.tun_buffer;
+        let flows = cfg
+            .advanced_protection
+            .max_concurrent_flows
+            .min(proxyfilter_core::protection::TUN_FLOW_CAP);
+        (
+            cfg.tun_ipv6,
+            cfg.tun_name.clone(),
+            cfg.tun_mtu,
+            buf.profile,
+            buf.estimate_peak_ring_bytes(flows),
+        )
     };
-    let name_text = app.tun_name_input.text(cx);
-    let mtu_text = app.tun_mtu_input.text(cx);
-    let name_dirty = name_text != saved_name;
-    let saved_mtu_str = saved_mtu.to_string();
-    let mtu_dirty = mtu_text != saved_mtu_str;
-    let reset_name = saved_name.clone();
-    let reset_mtu = saved_mtu_str.clone();
-    let theme = cx.theme();
+    let peak_mib = format!("{:.0} MiB", peak_bytes as f64 / (1024.0 * 1024.0));
+    let summary = modal_tr::summary_line(
+        saved_name,
+        saved_mtu,
+        tun_modal::profile_label(profile),
+        peak_mib,
+    );
     card(cx)
         .gap_2()
         .child(crate::ui::components::setting_icon_row(
@@ -296,112 +309,16 @@ fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) 
             h_flex()
                 .when(app.compact, |row| row.flex_wrap())
                 .items_center()
+                .justify_between()
                 .gap_2()
+                .child(hint(summary, cx).flex_1().min_w_0())
                 .child(
-                    div()
-                        .w(px(140.))
-                        .flex_shrink_0()
-                        .text_size(tokens::BODY)
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .child(tr::tun_name_label()),
-                )
-                .child(div().flex_1().min_w(px(180.)).child(control::input(
-                    &app.tun_name_input.entity(),
-                    tr::tun_name_placeholder(),
-                )))
-                .when(name_dirty && stopped, |row| {
-                    row.child(
-                        Button::new("revert-tun-name")
-                            .ghost()
-                            .text_label(tr::discard())
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.tun_name_input.set_text(reset_name.clone(), window, cx);
-                                cx.notify();
-                            })),
-                    )
-                })
-                .child(
-                    Button::new("save-tun-name")
-                        .text_label(tr::save())
-                        .disabled(!stopped || !name_dirty)
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            if !app.allows(view.frame)
-                                || app.core.engine_status() != EngineStatus::Stopped
-                            {
-                                return;
-                            }
-                            let next = app.tun_name_input.text(cx);
-                            if next.trim().is_empty() || next.chars().any(char::is_control) {
-                                app.message(tr::tun_invalid_name());
-                                cx.notify();
-                                return;
-                            }
-                            app.change_config(
-                                tr::saved(),
-                                window,
-                                cx,
-                                move |cfg| cfg.tun_name = next.clone(),
-                                |_, _, _| {},
-                            );
-                        })),
-                ),
-        )
-        .child(
-            h_flex()
-                .when(app.compact, |row| row.flex_wrap())
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(140.))
-                        .flex_shrink_0()
-                        .text_size(tokens::BODY)
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .child(tr::tun_mtu_label()),
-                )
-                .child(div().flex_1().min_w(px(120.)).child(control::input(
-                    &app.tun_mtu_input.entity(),
-                    tr::tun_mtu_placeholder(),
-                )))
-                .when(mtu_dirty && stopped, |row| {
-                    row.child(
-                        Button::new("revert-tun-mtu")
-                            .ghost()
-                            .text_label(tr::discard())
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.tun_mtu_input.set_text(reset_mtu.clone(), window, cx);
-                                cx.notify();
-                            })),
-                    )
-                })
-                .child(
-                    Button::new("save-tun-mtu")
-                        .text_label(tr::save())
-                        .disabled(!stopped || !mtu_dirty)
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            if !app.allows(view.frame)
-                                || app.core.engine_status() != EngineStatus::Stopped
-                            {
-                                return;
-                            }
-                            let ipv6 = app.core.config.read().tun_ipv6;
-                            let mtu = match parse_tun_mtu(&app.tun_mtu_input.text(cx), ipv6) {
-                                Ok(v) => v,
-                                Err(msg) => {
-                                    app.message(msg);
-                                    cx.notify();
-                                    return;
-                                }
-                            };
-                            app.change_config(
-                                tr::saved(),
-                                window,
-                                cx,
-                                move |cfg| cfg.tun_mtu = mtu,
-                                |_, _, _| {},
-                            );
+                    Button::new("open-tun-modal")
+                        .icon(AssetIcon::SlidersHorizontal)
+                        .text_label(modal_tr::open_btn())
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.tun_modal = Some(TunModalState::from_app(app, window, cx));
+                            cx.notify();
                         })),
                 ),
         )

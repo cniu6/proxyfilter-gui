@@ -266,6 +266,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "tun_modal",
+                include_str!(concat!("../../locales/", $dir, "/tun_modal.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "wifi",
                 include_str!(concat!("../../locales/", $dir, "/wifi.json")),
             ),
@@ -459,6 +464,8 @@ pub(crate) mod rules;
 pub(crate) mod settings;
 #[cfg(feature = "desktop")]
 pub(crate) mod shell;
+#[cfg(feature = "desktop")]
+pub(crate) mod tun_modal;
 #[cfg(feature = "desktop")]
 pub(crate) mod update;
 #[cfg(feature = "desktop")]
