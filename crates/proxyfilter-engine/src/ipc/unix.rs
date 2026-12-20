@@ -236,7 +236,19 @@ pub(super) fn spawn_server(
 }
 
 fn accept(stream: UnixStream, handler: &Handler, limits: Limits, workers: &Arc<AtomicUsize>) {
-    if stream.set_nonblocking(false).is_err() || !peer_ok(&stream) {
+    if let Err(error) = stream.set_nonblocking(false) {
+        #[cfg(target_os = "macos")]
+        let _ = writeln!(io::stderr(), "IPC_MAC_ACCEPT_NONBLOCK err={error:?}");
+        return;
+    }
+    if !peer_ok(&stream) {
+        #[cfg(target_os = "macos")]
+        let _ = writeln!(
+            io::stderr(),
+            "IPC_MAC_ACCEPT_PEER uid={:?} own={}",
+            peer_uid(&stream),
+            own_uid()
+        );
         return;
     }
     let mut conn = Conn::new(stream);
@@ -265,7 +277,7 @@ pub(super) fn cleanup(endpoint: &Endpoint) {
 pub(super) fn connect(endpoint: &Endpoint, _timeout: Duration) -> Result<Conn, ClientError> {
     let stream = UnixStream::connect(endpoint.name()).map_err(|error| {
         #[cfg(target_os = "macos")]
-        {
+        if error.raw_os_error() != Some(libc::ENOENT) {
             let p = Path::new(endpoint.name());
             let sock_meta = fs::symlink_metadata(p).ok();
             let dir_meta = p.parent().and_then(|d| fs::symlink_metadata(d).ok());
