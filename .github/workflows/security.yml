@@ -1,0 +1,212 @@
+name: Security
+
+# Free GitHub Advanced Security scanning for public repositories, gated to avoid
+# unnecessary runner usage:
+#   - Docs/media-only changes are ignored at workflow level.
+#   - Zizmor and CodeQL (actions) only run when .github/** changed.
+#   - Dependency Review only runs on PRs that touch Cargo.toml / Cargo.lock.
+#   - CodeQL (rust, build-mode: none) runs on push to main, weekly schedule,
+#     manual dispatch, or non-draft PRs carrying the run-ci label.
+'on':
+  push:
+    branches: [main]
+    paths-ignore: &docs
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '**.png'
+      - '**.jpg'
+      - '**.jpeg'
+      - '**.gif'
+      - '**.svg'
+      - '**.webp'
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths-ignore: *docs
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  changes:
+    name: Detect security scan scope
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.action != 'labeled' ||
+      github.event.label.name == 'run-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      workflows: ${{ steps.plan.outputs.workflows }}
+      deps: ${{ steps.plan.outputs.deps }}
+      codeql_any: ${{ steps.plan.outputs.codeql_any }}
+      codeql_matrix: ${{ steps.plan.outputs.codeql_matrix }}
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            workflows:
+              - '.github/**'
+            deps:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '**/*.rs'
+      - id: plan
+        name: Build security job plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          HAS_RUN_CI: ${{ contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+          F_WF: ${{ steps.filter.outputs.workflows }}
+          F_DEPS: ${{ steps.filter.outputs.deps }}
+          F_RUST: ${{ steps.filter.outputs.rust }}
+        run: |
+          if [ "$EVENT" = "schedule" ] || [ "$EVENT" = "workflow_dispatch" ]; then
+            wf=true
+            deps=false
+            rust=true
+          elif [ "$EVENT" = "push" ]; then
+            deps=false
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git fetch --no-tags --depth=1 origin "$BEFORE"; then
+              wf=true
+              rust=true
+            else
+              changed=$(git diff --name-only "$BEFORE" HEAD || true)
+              if [ -z "$changed" ]; then
+                wf=true
+                rust=true
+              else
+                wf=$(printf '%s\n' "$changed" | grep -qE '^\.github/' && echo true || echo false)
+                rust=$(printf '%s\n' "$changed" | grep -qE '^(Cargo\.(toml|lock)$|.*\.rs$)' && echo true || echo false)
+              fi
+            fi
+          else
+            wf="${F_WF:-false}"
+            deps="${F_DEPS:-false}"
+            if [ "$F_RUST" = "true" ] && [ "$HAS_RUN_CI" = "true" ] && [ "$PR_DRAFT" != "true" ]; then
+              rust=true
+            else
+              rust=false
+            fi
+          fi
+          matrix='[]'
+          [ "$wf" = "true" ] && matrix=$(jq -c '. + [{"language":"actions","build-mode":"none"}]' <<< "$matrix")
+          [ "$rust" = "true" ] && matrix=$(jq -c '. + [{"language":"rust","build-mode":"none"}]' <<< "$matrix")
+          {
+            echo "workflows=$wf"
+            echo "deps=$deps"
+            echo "codeql_any=$([ "$matrix" != "[]" ] && echo true || echo false)"
+            echo "codeql_matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
+
+  zizmor:
+    name: Workflow Audit (Zizmor)
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit GitHub Actions workflows
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          persona: regular
+          min-severity: medium
+          advanced-security: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+
+  gitleaks:
+    name: Secret Scan (Gitleaks)
+    if: >-
+      github.event_name != 'schedule' &&
+      (github.event_name != 'pull_request' || github.event.action != 'labeled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan commits for leaked secrets
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_SUMMARY: 'true'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
+
+  dependency-review:
+    name: PR Dependency Review
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.deps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    needs: changes
+    if: needs.changes.outputs.codeql_any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.codeql_matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: '/language:${{ matrix.language }}'

@@ -5,6 +5,7 @@ run-name: PR Full Check ${{ github.event.pull_request.number || github.ref_name 
 #   1. 给非草稿 PR 加上 run-ci 标签（以及带标签 PR 的后续推送/重开/转为就绪）；
 #   2. 每晚定时任务（UTC 19:23，约北京时间 03:23）；
 #   3. 在 Actions 页手动触发（workflow_dispatch）。
+# PR 触发时先用轻量 changes 任务过滤受影响的平台和矩阵，避免未改动平台启动机器。
 # 只读，不打包也不发布制品。
 'on':
   pull_request:
@@ -27,57 +28,184 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
 
 jobs:
+  changes:
+    name: Detect affected platforms
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
+       !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      portable_any: ${{ steps.plan.outputs.portable_any }}
+      portable_matrix: ${{ steps.plan.outputs.portable_matrix }}
+      dataplane: ${{ steps.plan.outputs.dataplane }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      unix_any: ${{ steps.plan.outputs.unix_any }}
+      unix_matrix: ${{ steps.plan.outputs.unix_matrix }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            windows:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**'
+              - 'windows/**'
+              - 'installer/build.ps1'
+              - 'installer/ProxyFilterGUI.nsi'
+              - 'scripts/check-build-metadata.py'
+              - 'scripts/render-icons.py'
+              - '.github/workflows/pr-full.yml'
+              - '.github/actions/setup-rust-cached/**'
+            macos:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**'
+              - 'macos/**'
+              - 'installer/unix/**'
+              - 'installer/build-unix.sh'
+              - 'scripts/check-unix-desktop.sh'
+              - 'scripts/check-macos-ne.sh'
+              - 'scripts/check-build-metadata.py'
+              - 'scripts/render-icons.py'
+              - '.github/workflows/pr-full.yml'
+              - '.github/actions/check-unix-desktop/**'
+              - '.github/actions/setup-rust-cached/**'
+            linux_desktop:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**'
+              - 'installer/unix/**'
+              - 'installer/build-unix.sh'
+              - 'scripts/check-unix-desktop.sh'
+              - 'scripts/check-build-metadata.py'
+              - 'scripts/render-icons.py'
+              - '.github/workflows/pr-full.yml'
+              - '.github/actions/check-unix-desktop/**'
+              - '.github/actions/setup-rust-cached/**'
+            dataplane:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/proxyfilter-core/**'
+              - 'crates/proxyfilter-engine/**'
+              - 'scripts/netns/**'
+              - '.github/workflows/pr-full.yml'
+              - '.github/actions/setup-rust-cached/**'
+            portable_mac:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**'
+              - 'macos/**'
+              - '.github/workflows/pr-full.yml'
+              - '.github/actions/setup-rust-cached/**'
+            portable_win:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**'
+              - 'windows/**'
+              - '.github/workflows/pr-full.yml'
+              - '.github/actions/setup-rust-cached/**'
+      - id: plan
+        name: Build dynamic platform matrix
+        env:
+          EVENT: ${{ github.event_name }}
+          F_WIN: ${{ steps.filter.outputs.windows }}
+          F_MAC: ${{ steps.filter.outputs.macos }}
+          F_LINUX: ${{ steps.filter.outputs.linux_desktop }}
+          F_DP: ${{ steps.filter.outputs.dataplane }}
+          F_PMAC: ${{ steps.filter.outputs.portable_mac }}
+          F_PWIN: ${{ steps.filter.outputs.portable_win }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            {
+              echo "portable_any=true"
+              echo 'portable_matrix=["macos-latest","windows-latest"]'
+              echo "dataplane=true"
+              echo "desktop=true"
+              echo "unix_any=true"
+              echo 'unix_matrix=["ubuntu-22.04","macos-15"]'
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          portable='[]'
+          [ "$F_PMAC" = "true" ] && portable=$(jq -c '. + ["macos-latest"]' <<< "$portable")
+          [ "$F_PWIN" = "true" ] && portable=$(jq -c '. + ["windows-latest"]' <<< "$portable")
+          unix='[]'
+          [ "$F_LINUX" = "true" ] && unix=$(jq -c '. + ["ubuntu-22.04"]' <<< "$unix")
+          [ "$F_MAC" = "true" ] && unix=$(jq -c '. + ["macos-15"]' <<< "$unix")
+          {
+            echo "portable_any=$([ "$portable" != "[]" ] && echo true || echo false)"
+            echo "portable_matrix=$portable"
+            echo "dataplane=${F_DP:-false}"
+            echo "desktop=${F_WIN:-false}"
+            echo "unix_any=$([ "$unix" != "[]" ] && echo true || echo false)"
+            echo "unix_matrix=$unix"
+          } >> "$GITHUB_OUTPUT"
+
   portable-ubuntu:
     name: Full Headless (ubuntu-latest)
     # PRs already run Linux headless tests in PR Quick (ubuntu-latest).
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --no-self-update
-      - run: cargo +stable test --locked --workspace --no-default-features
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: headless
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          nextest: 'true'
+      - run: cargo +stable nextest run --locked --workspace --no-default-features
+      - run: cargo +stable test --doc --locked --workspace --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
 
   portable:
     name: Full Headless (${{ matrix.os }})
-    if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
-       !github.event.pull_request.draft)
+    needs: changes
+    if: needs.changes.outputs.portable_any == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.portable_matrix) }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --no-self-update
-      - run: cargo +stable test --locked --workspace --no-default-features
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: headless
+          save-cache: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+          nextest: 'true'
+      - run: cargo +stable nextest run --locked --workspace --no-default-features
+      - run: cargo +stable test --doc --locked --workspace --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
       - run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
 
   dataplane:
     name: Full Linux data plane
-    if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
-       !github.event.pull_request.draft)
+    needs: changes
+    if: needs.changes.outputs.dataplane == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          cache-key: dataplane
+          save-cache: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables iproute2
       # Real traffic through every Linux engine, inside throwaway network
       # namespaces: per-app redirect hooks, and where each flow leaves.
@@ -85,39 +213,37 @@ jobs:
 
   desktop:
     name: Full Windows desktop
-    if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
-       !github.event.pull_request.draft)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: ./.github/actions/setup-rust-cached
+        with:
+          components: rustfmt,clippy
+          cache-key: desktop
+          save-cache: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+          nextest: 'true'
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo +stable test --locked --workspace
+      - run: cargo +stable nextest run --locked --workspace
+      - run: cargo +stable test --doc --locked --workspace
       - run: python -I scripts/check-build-metadata.py
 
   unix-desktop:
     name: Full desktop (${{ matrix.os }})
-    if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      (contains(github.event.pull_request.labels.*.name, 'run-ci') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'run-ci') &&
-       !github.event.pull_request.draft)
+    needs: changes
+    if: needs.changes.outputs.unix_any == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15]
+        os: ${{ fromJSON(needs.changes.outputs.unix_matrix) }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/check-unix-desktop

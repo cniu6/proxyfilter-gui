@@ -1,0 +1,54 @@
+# Retry transient macOS failures in ProxyFilterGUI once (run_attempt == 1).
+# Mirrors baocode-dev/baocode's release-retry.yml, tightened to inspect failed
+# job logs so deterministic compile/test errors never waste a second runner run.
+# Ready for future Apple CloudKit / stapler / notarization flakes as well.
+name: CI Retry (macOS transient)
+
+'on':
+  workflow_run:
+    workflows: [ProxyFilterGUI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: Retry transient macOS failure once
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Check whether all failed jobs are transient macOS errors
+        run: |
+          mapfile -t failed_json < <(gh run view "$RUN" --json jobs \
+            --jq '.jobs[] | select(.conclusion == "failure") | @base64')
+          if [ "${#failed_json[@]}" -eq 0 ]; then
+            echo "No failed jobs found."
+            exit 0
+          fi
+          for row in "${failed_json[@]}"; do
+            name=$(base64 -d <<< "$row" | jq -r '.name')
+            id=$(base64 -d <<< "$row" | jq -r '.databaseId')
+            echo "Checking failed job: $name ($id)"
+            case "$name" in
+              "Headless (macos-"*|"Native desktop (macos-"*|"Package macos-"*) ;;
+              *)
+                echo "Non-macOS job failed ($name); leaving run as failed."
+                exit 0
+                ;;
+            esac
+            log=$(gh run view "$RUN" --job "$id" --log-failed 2>/dev/null || true)
+            if ! grep -qiE 'MetalToolchain|downloadComponent|Could not resolve|Connection reset|timed out|HTTP 50[234]|runner lost communication|CloudKit|stapler|Error 68|NSURLErrorDomain' <<< "$log"; then
+              echo "Failure in $name does not match known transient macOS patterns; skipping retry."
+              exit 0
+            fi
+          done
+          gh run rerun "$RUN" --failed
+          echo "::notice::ProxyFilterGUI run $RUN: retried failed macOS job(s) once for transient error."

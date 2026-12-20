@@ -29,51 +29,84 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: changes
-        name: Check whether non-doc files changed
+        name: Detect changed areas
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "meta=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ -z "$BASE" ] || ! git fetch --no-tags --depth=1 origin "$BASE"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "meta=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$BASE" HEAD || true)
           if [ -z "$changed" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "meta=true" >> "$GITHUB_OUTPUT"
             echo "Could not determine changed files; running quick checks."
             exit 0
           fi
-          # Keep an allowlist of doc/media paths so unknown files always trigger checks.
-          # Checking inside the job keeps the required status check passing instead of hanging.
+          # Keep allowlists conservative so unknown paths always run full quick checks.
+          # Running inside the job keeps the required status check green instead of hanging.
           non_doc=$(printf '%s\n' "$changed" | grep -vE '^(docs/|.*\.md$|LICENSE$|.*\.(png|jpe?g|gif|svg|webp)$)' || true)
           if [ -z "$non_doc" ]; then
-            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "meta=false" >> "$GITHUB_OUTPUT"
             echo "Only documentation/media files changed; skipping build and tests."
-          else
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "Non-doc files changed:"
-            printf '%s\n' "$non_doc" | head -n 20
+            exit 0
           fi
-      - if: steps.changes.outputs.code != 'false'
-        run: rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
-      - if: steps.changes.outputs.code != 'false'
+          # Workflow files read by crates/proxyfilter/tests/distribution.rs must still run tests.
+          dist_guard=$(printf '%s\n' "$non_doc" | grep -E '^(\.github/workflows/(ci|pr-full)\.yml$|\.github/actions/check-unix-desktop/)' || true)
+          if [ -n "$dist_guard" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "meta=true" >> "$GITHUB_OUTPUT"
+            echo "Workflow files checked by distribution tests changed; running quick checks."
+            exit 0
+          fi
+          non_rust=$(printf '%s\n' "$non_doc" | grep -vE '^(\.github/|scripts/(netns/|check-accessibility\.ps1$|check-elf\.py$|check-macos-ne\.sh$|check-proxy-ports\.py$|check-unix-desktop\.sh$)|\.gitattributes$|\.gitignore$|\.coderabbit\.yaml$)' || true)
+          if [ -z "$non_rust" ]; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "meta=false" >> "$GITHUB_OUTPUT"
+            echo "Only CI/scripts/repo config files changed; skipping Rust build and tests."
+            exit 0
+          fi
+          rust_hit=$(printf '%s\n' "$non_rust" | grep -E '^(Cargo\.(toml|lock)$|crates/|.*\.rs$)' || true)
+          if [ -n "$rust_hit" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "meta=true" >> "$GITHUB_OUTPUT"
+            echo "Rust/Cargo files changed; running Rust and metadata checks."
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "meta=true" >> "$GITHUB_OUTPUT"
+            echo "Only packaging/platform metadata files changed; running metadata check only."
+          fi
+      - if: steps.changes.outputs.rust == 'true'
+        uses: ./.github/actions/setup-rust-cached
+        with:
+          components: rustfmt
+          cache-key: headless
+          save-cache: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+          nextest: 'true'
+      - if: steps.changes.outputs.rust == 'true'
         run: cargo +stable fmt --all -- --check
-      - if: steps.changes.outputs.code != 'false'
-        run: cargo +stable test --locked --workspace --no-default-features
-      - if: steps.changes.outputs.code != 'false'
+      - if: steps.changes.outputs.rust == 'true'
+        run: cargo +stable nextest run --locked --workspace --no-default-features
+      - if: steps.changes.outputs.rust == 'true'
+        run: cargo +stable test --doc --locked --workspace --no-default-features
+      - if: steps.changes.outputs.rust == 'true'
         run: cargo +stable check --locked -p proxyfilter-engine --no-default-features
-      - if: steps.changes.outputs.code != 'false'
+      - if: steps.changes.outputs.rust == 'true'
         run: cargo +stable check --locked -p proxyfilter-engine --all-targets --all-features
-      - if: steps.changes.outputs.code != 'false'
+      - if: steps.changes.outputs.meta == 'true'
         env:
           RUSTUP_TOOLCHAIN: stable
         run: python3 -I scripts/check-build-metadata.py
