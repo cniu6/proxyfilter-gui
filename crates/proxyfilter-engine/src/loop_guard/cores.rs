@@ -22,6 +22,8 @@ struct State {
     /// Snapshot (address, version) the endpoints were taken from. Engines
     /// built from scratch restart at version 1, so the address is kept too.
     version: Option<(usize, u64)>,
+    /// Monotonic generation bumped on every version change to discard stale scans.
+    generation: u64,
     /// Ports of nodes whose host is this machine.
     ports: Vec<u16>,
     /// Owners of those listeners at the last refresh.
@@ -45,8 +47,11 @@ impl LocalCores {
         let mut state = self.state.lock();
         if state.version != Some(key) {
             state.version = Some(key);
+            state.generation = state.generation.wrapping_add(1);
             state.ports = local_node_ports(guard, snapshot);
+            state.pids.clear();
             state.loaded_at = None;
+            state.refreshing = false;
         }
         if state.ports.is_empty() {
             return false;
@@ -54,14 +59,17 @@ impl LocalCores {
         let stale = state.loaded_at.is_none_or(|at| at.elapsed() >= REFRESH);
         if stale && !state.refreshing {
             let ports = state.ports.clone();
+            let generation = state.generation;
             if state.loaded_at.is_none() {
                 // First look after a change: answer from fresh data.
                 drop(state);
                 let pids = listener_owners(&ports);
                 let mut state = self.state.lock();
                 let hit = pids.contains(&pid);
-                state.pids = pids;
-                state.loaded_at = Some(Instant::now());
+                if state.generation == generation {
+                    state.pids = pids;
+                    state.loaded_at = Some(Instant::now());
+                }
                 return hit;
             }
             state.refreshing = true;
@@ -69,9 +77,11 @@ impl LocalCores {
             std::thread::spawn(move || {
                 let pids = listener_owners(&ports);
                 let mut state = shared.lock();
-                state.pids = pids;
-                state.loaded_at = Some(Instant::now());
-                state.refreshing = false;
+                if state.generation == generation {
+                    state.pids = pids;
+                    state.loaded_at = Some(Instant::now());
+                    state.refreshing = false;
+                }
             });
         }
         state.pids.contains(&pid)
@@ -81,9 +91,11 @@ impl LocalCores {
     pub fn set_for_test(&self, snapshot: &CompiledRuleSnapshot, ports: &[u16], pids: &[u32]) {
         let mut state = self.state.lock();
         state.version = Some((std::ptr::from_ref(snapshot) as usize, snapshot.version));
+        state.generation = state.generation.wrapping_add(1);
         state.ports = ports.to_vec();
         state.pids = pids.iter().copied().collect();
         state.loaded_at = Some(Instant::now());
+        state.refreshing = false;
     }
 }
 

@@ -9,6 +9,18 @@ pub const MAX_HEAD: usize = 8 * 1024;
 /// Interim (1xx) responses tolerated before the final status.
 const MAX_INTERIM: usize = 4;
 
+/// Validate a bare host (domain or IP literal without IPv6 brackets) before
+/// placing it in an HTTP `CONNECT` request line or `Host` header.
+fn validate_host(host: &str) -> Result<()> {
+    ensure!(!host.is_empty(), "empty HTTP CONNECT host");
+    ensure!(
+        host.bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#')),
+        "invalid HTTP CONNECT host"
+    );
+    Ok(())
+}
+
 /// `host` is a bare name or address (no IPv6 brackets).
 fn authority(host: &str, port: u16) -> String {
     if host.contains(':') {
@@ -19,7 +31,8 @@ fn authority(host: &str, port: u16) -> String {
 }
 
 /// The request head, including the Basic header when `auth` is set. Never log it.
-pub(crate) fn request(auth: Option<Credentials<'_>>, host: &str, port: u16) -> String {
+pub(crate) fn request(auth: Option<Credentials<'_>>, host: &str, port: u16) -> Result<String> {
+    validate_host(host)?;
     let authority = authority(host, port);
     let mut head = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
     if let Some(auth) = auth {
@@ -27,7 +40,7 @@ pub(crate) fn request(auth: Option<Credentials<'_>>, host: &str, port: u16) -> S
         head.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
     }
     head.push_str("\r\n");
-    head
+    Ok(head)
 }
 
 /// Ask the proxy on `stream` to tunnel to `host:port`. Reads one byte at a
@@ -42,9 +55,8 @@ pub async fn connect<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    stream
-        .write_all(request(auth, host, port).as_bytes())
-        .await?;
+    let req = request(auth, host, port)?;
+    stream.write_all(req.as_bytes()).await?;
     stream.flush().await?;
     let mut head = Vec::with_capacity(256);
     let mut byte = [0u8; 1];
