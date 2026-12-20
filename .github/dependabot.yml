@@ -9,6 +9,8 @@ updates:
       day: monday
       time: '04:00'
       timezone: UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
     labels:
       - dependencies
@@ -25,6 +27,8 @@ updates:
       day: monday
       time: '04:00'
       timezone: UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - dependencies
