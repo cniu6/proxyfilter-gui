@@ -150,7 +150,17 @@ impl<T: Default> Document<T> {
             match self.parse_with_key(&bytes, key) {
                 Ok(_) if rotate => {
                     if let Some(old) = read(&backup, MAX_ENCRYPTED_BYTES)? {
+                        if is_encrypted_bytes(&old) && !is_encrypted_bytes(&bytes) {
+                            return Err(if key.is_none() {
+                                CryptoError::Locked.into()
+                            } else {
+                                CryptoError::AuthFailed.into()
+                            });
+                        }
                         if let Err(err) = self.parse_with_key(&old, key) {
+                            if err.downcast_ref::<CryptoError>() == Some(&CryptoError::Locked) {
+                                return Err(err);
+                            }
                             if !err.is::<Corrupt>() && !err.is::<CryptoError>() {
                                 return Err(err);
                             }

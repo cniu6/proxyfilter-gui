@@ -364,3 +364,70 @@ fn group_direct_fallback_preserves_nic_and_outer_no_fallback_is_not_poisoned() {
         RuleAction::DirectNic("wan-group".into())
     );
 }
+
+#[test]
+fn fallback_direct_group_blocks_when_no_compatible_candidates_exist() {
+    let tcp_only = ProxyNode {
+        id: "http-only".into(),
+        name: "http-only".into(),
+        protocol: ProxyProtocol::Http,
+        host: "127.0.0.1".into(),
+        port: 8080,
+        username: None,
+        password: None,
+        cipher: None,
+        tls_skip_verify: false,
+        supports_udp: false,
+        bind_nic_id: None,
+        tags: vec![],
+        latency_ms: Some(10),
+        healthy: true,
+    };
+    let mut g = group("g-udp", ProxyGroupStrategy::Failover, &["http-only"]);
+    g.fallback_direct = true;
+    let r = RoutingRule {
+        id: "r-udp".into(),
+        name: "r-udp".into(),
+        priority: 10,
+        processes: vec!["udp-app.exe".into()],
+        action: RuleAction::Proxy("g-udp".into()),
+        ..Default::default()
+    };
+    let engine = CompiledRuleSnapshot::compile_with_groups(
+        1,
+        vec![r],
+        vec![tcp_only],
+        vec![g],
+        RuleAction::Direct,
+    );
+    let udp_q = FlowQuery {
+        process_name: "udp-app.exe",
+        process_path: "",
+        dst_domain: Some("example.com"),
+        dst_ip: None,
+        dst_port: 443,
+        protocol: TransportProtocol::Udp,
+    };
+    assert_eq!(engine.preview(&udp_q).action, RuleAction::Block);
+}
+
+#[test]
+fn group_validation_rejects_nesting_deeper_than_runtime_cap() {
+    let proxies = vec![node("n1", Some(10), true)];
+    let mut groups = Vec::new();
+    for i in 0..9 {
+        let member = if i == 8 {
+            "n1".to_owned()
+        } else {
+            format!("g{}", i + 1)
+        };
+        groups.push(ProxyGroup {
+            id: format!("g{i}"),
+            name: format!("g{i}"),
+            strategy: ProxyGroupStrategy::Manual,
+            members: vec![member],
+            ..Default::default()
+        });
+    }
+    assert!(validate_routing(&[], &proxies, &groups, &RuleAction::Direct).is_err());
+}

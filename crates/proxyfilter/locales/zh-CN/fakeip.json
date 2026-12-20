@@ -12,6 +12,7 @@
   "upstreams_placeholder": "例如 1.1.1.1, 8.8.8.8:53",
   "listen_port": "Mixed 监听端口（0 为关闭）",
   "listen_port_placeholder": "例如 5300",
+  "invalid_port": "监听端口无效，请输入 0 到 65535 之间的整数。",
   "apply_hint": "地址池、上游与端口在引擎重启后生效，无效的值会被拒绝。",
   "how_to": "Mixed：请自行把应用或系统指向 127.0.0.1 与此端口。TUN：进入隧道的 DNS 会被自动应答。ProxyFilter 绝不会修改系统 DNS。",
   "stats_title": "解析器计数",

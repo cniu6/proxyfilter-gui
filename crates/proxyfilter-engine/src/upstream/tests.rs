@@ -724,3 +724,21 @@ async fn shadowsocks_stream_handles_one_byte_fragments_and_large_coalesced_paylo
     .await
     .unwrap();
 }
+
+#[test]
+fn http_connect_and_chain_reject_crlf_or_whitespace_in_host() {
+    let evil = "evil.example:443 HTTP/1.1\r\nX-Injected: 1\r\n\r\nGET /";
+    assert!(http::request(None, evil, 443).is_err());
+    assert!(http::request(None, "good.example\r\nHost: bad", 443).is_err());
+    assert!(http::request(None, "good.example/path", 443).is_err());
+    assert!(http::request(None, "good.example", 443).is_ok());
+
+    let mut hop = node("127.0.0.1:8080".parse().unwrap(), ProxyProtocol::Http);
+    hop.host = evil.into();
+    let exit = node("127.0.0.1:8081".parse().unwrap(), ProxyProtocol::Http);
+    let route = UpstreamRoute {
+        via: vec![hop],
+        exit,
+    };
+    assert!(chain::check_route(&route).is_err());
+}

@@ -121,6 +121,7 @@ impl Relay {
             &outcome.action,
             protection.handle_direct_connections,
         );
+        let process_name = name.clone();
         let label = if name.is_empty() {
             self.unknown_name.to_owned()
         } else {
@@ -162,6 +163,8 @@ impl Relay {
                 ctx: Arc::clone(ctx),
                 dst: flow.dst,
                 domain: flow.domain.clone(),
+                process_name,
+                process_path: path,
                 action: outcome.action,
                 node,
                 nic,

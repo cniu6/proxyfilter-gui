@@ -471,6 +471,10 @@ impl<H: HostOps> LinuxIndependentNic<H> {
     }
 
     fn install_iptables(&mut self, plan: &Plan) -> Result<()> {
+        let needs_v6 = plan
+            .selectors
+            .iter()
+            .any(|sel| families(sel).iter().any(|(is_v6, _)| *is_v6));
         for v6 in [false, true] {
             if v6
                 && !self
@@ -478,6 +482,9 @@ impl<H: HostOps> LinuxIndependentNic<H> {
                     .run(&argv(&["ip6tables", "--version"]), None)
                     .is_ok_and(|o| o.ok())
             {
+                if needs_v6 {
+                    bail!("ip6tables is required for IPv6 selectors or fail-closed IPv6 drop");
+                }
                 continue;
             }
             for step in iptables_steps(plan, v6) {
@@ -485,6 +492,32 @@ impl<H: HostOps> LinuxIndependentNic<H> {
             }
         }
         Ok(())
+    }
+
+    /// Move all currently live PIDs (including inherited children) out of every
+    /// owned cgroup back to the root cgroup before `rmdir` runs.
+    fn drain_owned_cgroups(&self) -> Vec<String> {
+        let mut cgroups: BTreeSet<String> = self
+            .plan
+            .selectors
+            .iter()
+            .filter_map(|s| s.cgroup.clone())
+            .collect();
+        cgroups.extend(self.moved.keys().cloned());
+        let root_procs = format!("{CGROUP_ROOT}/cgroup.procs");
+        let mut notes = Vec::new();
+        for cg in cgroups {
+            let pfile = procs_file(&cgroup_path(&cg));
+            let Ok(text) = self.host.read(&pfile) else {
+                continue;
+            };
+            for pid in text.split_whitespace() {
+                if let Err(err) = self.host.write(&root_procs, pid) {
+                    notes.push(format!("could not restore pid {pid} from {cg}: {err}"));
+                }
+            }
+        }
+        notes
     }
 
     fn install(&mut self, plan: &Plan, procs: &[ProcLite]) -> Result<()> {
@@ -581,7 +614,13 @@ impl<H: HostOps> LinuxIndependentNic<H> {
                 if self.moved.get(&cg).is_some_and(|m| m.contains(&pid)) {
                     continue;
                 }
-                match self.journal.exec(&self.host, move_step(&cg, pid)) {
+                // Write directly instead of pushing per-PID entries into the
+                // long-lived journal; revert() drains live `cgroup.procs` so
+                // exited/reused PIDs are never ripped out of unrelated cgroups.
+                match self
+                    .host
+                    .write(&procs_file(&cgroup_path(&cg)), &pid.to_string())
+                {
                     Ok(()) => {
                         self.moved.entry(cg.clone()).or_default().insert(pid);
                         joined += 1;
@@ -636,7 +675,8 @@ impl<H: HostOps> IndependentNicPolicy for LinuxIndependentNic<H> {
             return Ok(());
         }
         if let Err(err) = self.install(plan, procs) {
-            let problems = self.journal.unwind(&self.host);
+            let mut problems = self.drain_owned_cgroups();
+            problems.extend(self.journal.unwind(&self.host));
             self.moved.clear();
             for p in problems {
                 tracing::warn!(problem = %p, "independent NIC rollback");
@@ -656,7 +696,8 @@ impl<H: HostOps> IndependentNicPolicy for LinuxIndependentNic<H> {
     }
 
     fn revert(&mut self) -> Vec<String> {
-        let problems = self.journal.unwind(&self.host);
+        let mut problems = self.drain_owned_cgroups();
+        problems.extend(self.journal.unwind(&self.host));
         self.moved.clear();
         self.plan = Plan::default();
         self.statuses.clear();
@@ -880,6 +921,9 @@ mod tests {
         );
         assert_eq!(p.status()[0].state, PathState::Active);
 
+        // Simulate kernel state: PID 50 currently resides in the cgroup.
+        p.host()
+            .file("/sys/fs/cgroup/proxyfilter-nic/r1-web/cgroup.procs", "50\n");
         assert!(p.revert().is_empty());
         let after = p.host().all();
         assert!(after
@@ -1004,5 +1048,34 @@ mod tests {
             .commands()
             .iter()
             .any(|c| c.contains("add") || c.contains("-f -")));
+    }
+
+    #[test]
+    fn iptables_fallback_refuses_missing_ip6tables_when_plan_needs_ipv6() {
+        let host = FakeHost::default();
+        host.fail("nft --version", "not found");
+        host.fail("ip6tables --version", "not found");
+        let mut p = LinuxIndependentNic::new(host, 1);
+        assert!(p.apply(&sample_plan(), &[]).is_err());
+    }
+
+    #[test]
+    fn revert_does_not_touch_exited_or_reused_pids() {
+        let host = FakeHost::default();
+        let mut p = LinuxIndependentNic::new(host, 1);
+        p.apply(&sample_plan(), &[]).unwrap();
+        assert_eq!(p.refresh_pids(&[proc(60, "curl")]), 1);
+        // Process 60 exited and is no longer listed in the cgroup; a live child 77 is.
+        let cg = p.plan.selectors[0].cgroup.as_ref().unwrap().clone();
+        p.host().file(&procs_file(&cgroup_path(&cg)), "77\n");
+        let before = p.host().writes().len();
+        p.revert();
+        let after = &p.host().writes()[before..];
+        assert!(after
+            .iter()
+            .any(|(path, val)| path == "/sys/fs/cgroup/cgroup.procs" && val == "77"));
+        assert!(!after
+            .iter()
+            .any(|(path, val)| path == "/sys/fs/cgroup/cgroup.procs" && val == "60"));
     }
 }

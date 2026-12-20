@@ -12,6 +12,7 @@
   "upstreams_placeholder": "例 1.1.1.1, 8.8.8.8:53",
   "listen_port": "Mixed の待受ポート（0 で無効）",
   "listen_port_placeholder": "例 5300",
+  "invalid_port": "待受ポートが無効です。0 から 65535 の整数を入力してください。",
   "apply_hint": "プール・上流・ポートはエンジンの再起動後に反映されます。無効な値は拒否されます。",
   "how_to": "Mixed：アプリや OS を自分で 127.0.0.1 とこのポートに向けてください。TUN：トンネルに入った DNS は自動で応答します。ProxyFilter がシステムの DNS を変更することはありません。",
   "stats_title": "リゾルバーの集計",

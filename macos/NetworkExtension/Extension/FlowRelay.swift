@@ -63,7 +63,7 @@ final class TCPRelay: ManagedRelay {
             guard let self else { return }
             switch state {
             case .ready:
-                self.markReady()
+                guard self.markReady() else { return }
                 self.flow.open(withLocalEndpoint: nil) { [weak self] error in
                     guard let self else { return }
                     if error != nil { return self.close(error) }
@@ -91,18 +91,28 @@ final class TCPRelay: ManagedRelay {
         close(nil)
     }
 
-    private func markReady() {
+    private func markReady() -> Bool {
         lock.lock()
+        if closed || ready {
+            lock.unlock()
+            return false
+        }
         ready = true
         let timer = waitTimer
         waitTimer = nil
         lock.unlock()
         timer?.cancel()
+        return true
     }
 
     private func handleWaiting(_ error: NWError) {
         if case .posix(.ECONNREFUSED) = error {
             close(error)
+            return
+        }
+        lock.lock()
+        if closed || ready || waitTimer != nil {
+            lock.unlock()
             return
         }
         let work = DispatchWorkItem { [weak self] in
@@ -115,15 +125,8 @@ final class TCPRelay: ManagedRelay {
                 self.close(error)
             }
         }
-        lock.lock()
-        if closed || ready {
-            lock.unlock()
-            return
-        }
-        let previous = waitTimer
         waitTimer = work
         lock.unlock()
-        previous?.cancel()
         queue.asyncAfter(deadline: .now() + 3, execute: work)
     }
 
@@ -242,7 +245,7 @@ final class UDPRelay: ManagedRelay {
             guard let self else { return }
             switch state {
             case .ready:
-                self.markReady()
+                guard self.markReady() else { return }
                 self.flow.open(withLocalEndpoint: nil) { [weak self] error in
                     guard let self else { return }
                     if error != nil { return self.close(error) }
@@ -270,18 +273,28 @@ final class UDPRelay: ManagedRelay {
         close(nil)
     }
 
-    private func markReady() {
+    private func markReady() -> Bool {
         lock.lock()
+        if closed || ready {
+            lock.unlock()
+            return false
+        }
         ready = true
         let timer = waitTimer
         waitTimer = nil
         lock.unlock()
         timer?.cancel()
+        return true
     }
 
     private func handleWaiting(_ error: NWError) {
         if case .posix(.ECONNREFUSED) = error {
             close(error)
+            return
+        }
+        lock.lock()
+        if closed || ready || waitTimer != nil {
+            lock.unlock()
             return
         }
         let work = DispatchWorkItem { [weak self] in
@@ -294,15 +307,8 @@ final class UDPRelay: ManagedRelay {
                 self.close(error)
             }
         }
-        lock.lock()
-        if closed || ready {
-            lock.unlock()
-            return
-        }
-        let previous = waitTimer
         waitTimer = work
         lock.unlock()
-        previous?.cancel()
         queue.asyncAfter(deadline: .now() + 3, execute: work)
     }
 

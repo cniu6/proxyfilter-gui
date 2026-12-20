@@ -58,9 +58,10 @@ pub const MAX_ENCRYPTED_BYTES: usize =
     MAX_PROFILE_BYTES + FIXED_HEADER_LEN + MAX_SALT_LEN + MAX_SALT_LEN + NONCE_LEN + TAG_LEN;
 
 /// Upper bounds preventing malformed headers from exhausting memory or CPU.
-const MAX_ARGON2_MEM_KIB: u32 = 524_288; // 512 MiB
-const MAX_ARGON2_ITERATIONS: u32 = 64;
-const MAX_ARGON2_PARALLELISM: u32 = 16;
+const MAX_ARGON2_MEM_KIB: u32 = 262_144; // 256 MiB
+const MAX_ARGON2_ITERATIONS: u32 = 16;
+const MAX_ARGON2_PARALLELISM: u32 = 8;
+const MAX_ARGON2_COST: u64 = 1_048_576; // mem_kib * iterations ceiling (~5x DEFAULT)
 
 /// Document domain bound into the header and AEAD associated data.
 ///
@@ -109,6 +110,10 @@ impl Argon2Params {
         }
         let min_mem = self.parallelism.saturating_mul(8);
         if self.mem_kib < min_mem || self.mem_kib > MAX_ARGON2_MEM_KIB {
+            return Err(CryptoError::InvalidHeader);
+        }
+        let cost = u64::from(self.mem_kib).saturating_mul(u64::from(self.iterations));
+        if cost > MAX_ARGON2_COST {
             return Err(CryptoError::InvalidHeader);
         }
         Ok(())

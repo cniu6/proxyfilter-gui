@@ -78,6 +78,9 @@ fn has_yaml_indicator(raw: &str) -> bool {
         }
         match c {
             '&' | '*' | '!' => return true,
+            // Reject block scalars (`|` / `>`): an unmatched quote inside one
+            // would otherwise hide subsequent anchors, aliases, or tags.
+            '|' | '>' if node_start => return true,
             '#' if node_start => comment = true,
             '\'' | '"' if node_start => quote = Some(c),
             ' ' | '\t' | '\r' | '\n' | ',' | '[' | '{' => node_start = true,

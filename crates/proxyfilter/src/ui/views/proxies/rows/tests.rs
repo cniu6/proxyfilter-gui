@@ -155,7 +155,7 @@ fn manual_groups_offer_members_and_sum_member_traffic() {
 }
 
 #[test]
-fn an_empty_group_reports_its_fallback() {
+fn an_empty_group_reports_down_even_with_fallback_direct() {
     let mut fallback = group("f", ProxyGroupStrategy::AutoFastest, &[]);
     fallback.fallback_direct = true;
     let none = group("n", ProxyGroupStrategy::AutoFastest, &[]);
@@ -167,7 +167,9 @@ fn an_empty_group_reports_its_fallback() {
         &usage(),
         no_lookups(),
     );
-    assert_eq!(rows[0].health, Health::Fallback);
+    // Without any compatible/measured candidate, even `fallback_direct = true`
+    // fails closed instead of advertising Direct.
+    assert_eq!(rows[0].health, Health::Down);
     assert_eq!(rows[1].health, Health::Down);
 }
 

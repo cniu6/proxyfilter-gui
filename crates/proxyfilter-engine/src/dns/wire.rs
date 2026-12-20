@@ -304,6 +304,36 @@ pub fn ptr_ipv4(name: &str) -> Option<Ipv4Addr> {
     }
 }
 
+/// Extract an IPv6 address from a `*.ip6.arpa` reverse-lookup name.
+pub fn ptr_ipv6(name: &str) -> Option<Ipv6Addr> {
+    let stem = name.strip_suffix(".ip6.arpa")?;
+    let mut nibbles = [0u8; 32];
+    let mut count = 0usize;
+    for part in stem.split('.') {
+        if count >= 32 || part.len() != 1 {
+            return None;
+        }
+        let b = part.as_bytes()[0];
+        nibbles[count] = match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            b'A'..=b'F' => b - b'A' + 10,
+            _ => return None,
+        };
+        count += 1;
+    }
+    if count != 32 {
+        return None;
+    }
+    let mut octets = [0u8; 16];
+    for i in 0..16 {
+        let hi = nibbles[31 - i * 2];
+        let lo = nibbles[30 - i * 2];
+        octets[i] = (hi << 4) | lo;
+    }
+    Some(Ipv6Addr::from(octets))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,5 +448,10 @@ mod tests {
         );
         assert_eq!(ptr_ipv4("1.2.3.in-addr.arpa"), None);
         assert_eq!(ptr_ipv4("example.com"), None);
+        assert_eq!(
+            ptr_ipv6("1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.6.7.8.9.a.b.c.d.e.f.d.f.ip6.arpa"),
+            Some("fdfe:dcba:9876::1".parse().unwrap())
+        );
+        assert_eq!(ptr_ipv6("1.2.3.ip6.arpa"), None);
     }
 }

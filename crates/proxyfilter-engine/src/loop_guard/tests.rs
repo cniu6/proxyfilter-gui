@@ -1,4 +1,5 @@
 use super::*;
+use std::net::IpAddr;
 
 fn query(id: u16, name: &[u8], qtype: u16) -> Vec<u8> {
     let mut packet = vec![0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
@@ -228,4 +229,16 @@ fn outbound_observations_match_canonical_directional_tuples_only() {
         remote: tuple.local,
         ..tuple
     }));
+}
+
+#[test]
+fn wildcard_listener_matches_this_hosts_lan_ip() {
+    let guard = LoopGuard::new();
+    let lan_ip: IpAddr = "192.168.1.50".parse().unwrap();
+    guard.this_host.set_for_test(&[lan_ip]);
+    guard.register_listener("0.0.0.0:17890".parse().unwrap());
+    assert!(guard.targets_listener("192.168.1.50", 17890));
+    assert!(guard.targets_listener("127.0.0.1", 17890));
+    assert!(!guard.targets_listener("198.51.100.2", 17890));
+    assert!(!guard.targets_listener("192.168.1.50", 17891));
 }

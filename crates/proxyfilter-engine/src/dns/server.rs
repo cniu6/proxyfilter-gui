@@ -11,6 +11,8 @@ use tokio::sync::{mpsc, Semaphore};
 const MAX_UDP_IN_FLIGHT: usize = 256;
 const MAX_TCP_CONNECTIONS: usize = 64;
 const TCP_IDLE: Duration = Duration::from_secs(10);
+/// Hard cap on buffered unread/unframed RFC 1035 TCP bytes per connection.
+const MAX_TCP_FRAMER_BYTES: usize = 128 * 1024;
 
 /// Reassembles RFC 1035 §4.2.2 length-prefixed messages.
 #[derive(Default)]
@@ -19,10 +21,18 @@ pub(crate) struct TcpFramer {
 }
 
 impl TcpFramer {
-    /// Complete messages in arrival order. `Err` means a zero-length frame:
-    /// the peer is misbehaving and the connection should close.
+    /// Append `chunk` and drain up to 32 complete frames. `Err` means a
+    /// zero-length frame or buffer overflow; the connection should close.
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<Vec<u8>>, ()> {
+        if self.buf.len().saturating_add(chunk.len()) > MAX_TCP_FRAMER_BYTES {
+            return Err(());
+        }
         self.buf.extend_from_slice(chunk);
+        self.drain()
+    }
+
+    /// Drain up to 32 complete frames already sitting in `self.buf`.
+    pub(crate) fn drain(&mut self) -> Result<Vec<Vec<u8>>, ()> {
         let mut out = Vec::new();
         loop {
             if self.buf.len() < 2 {
@@ -112,19 +122,25 @@ pub(super) async fn serve_tcp(listener: TcpListener, service: Arc<DnsService>) {
                     Ok(Ok(n)) if n > 0 => n,
                     _ => break,
                 };
-                let Ok(messages) = framer.push(&buf[..n]) else {
+                let Ok(mut messages) = framer.push(&buf[..n]) else {
                     break;
                 };
-                for message in messages {
-                    let Some(reply) = service.handle(&message).await else {
-                        break 'conn;
-                    };
-                    let Some(framed) = frame(&reply) else {
-                        break 'conn;
-                    };
-                    if stream.write_all(&framed).await.is_err() {
-                        break 'conn;
+                while !messages.is_empty() {
+                    for message in messages {
+                        let Some(reply) = service.handle(&message).await else {
+                            break 'conn;
+                        };
+                        let Some(framed) = frame(&reply) else {
+                            break 'conn;
+                        };
+                        if stream.write_all(&framed).await.is_err() {
+                            break 'conn;
+                        }
                     }
+                    let Ok(more) = framer.drain() else {
+                        break 'conn;
+                    };
+                    messages = more;
                 }
             }
             drop(permit);
@@ -141,19 +157,25 @@ pub(crate) async fn serve_bridge(
 ) {
     let mut framer = TcpFramer::default();
     while let Ok(Some(chunk)) = tokio::time::timeout(TCP_IDLE, from_client.recv()).await {
-        let Ok(messages) = framer.push(&chunk) else {
+        let Ok(mut messages) = framer.push(&chunk) else {
             return;
         };
-        for message in messages {
-            let Some(reply) = service.handle(&message).await else {
-                return;
-            };
-            let Some(framed) = frame(&reply) else {
-                return;
-            };
-            if to_client.send(framed).await.is_err() {
-                return;
+        while !messages.is_empty() {
+            for message in messages {
+                let Some(reply) = service.handle(&message).await else {
+                    return;
+                };
+                let Some(framed) = frame(&reply) else {
+                    return;
+                };
+                if to_client.send(framed).await.is_err() {
+                    return;
+                }
             }
+            let Ok(more) = framer.drain() else {
+                return;
+            };
+            messages = more;
         }
     }
 }
@@ -235,5 +257,22 @@ mod tests {
     #[test]
     fn frame_rejects_oversized() {
         assert!(frame(&vec![0; 70_000]).is_none());
+    }
+
+    #[test]
+    fn framer_drains_past_32_and_caps_buffer_size() {
+        let mut f = TcpFramer::default();
+        let mut chunk = Vec::new();
+        for i in 0..35u8 {
+            chunk.extend_from_slice(&frame(&[i, i + 1]).unwrap());
+        }
+        let first = f.push(&chunk).unwrap();
+        assert_eq!(first.len(), 32);
+        let rest = f.drain().unwrap();
+        assert_eq!(rest.len(), 3);
+        assert_eq!(rest[2], vec![34, 35]);
+
+        let mut capped = TcpFramer::default();
+        assert_eq!(capped.push(&vec![1; MAX_TCP_FRAMER_BYTES + 1]), Err(()));
     }
 }

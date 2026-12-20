@@ -446,17 +446,21 @@ pub fn compile_plan(
     };
     let mut nic_names: BTreeSet<String> = BTreeSet::new();
     let mut resolved: Vec<(usize, Option<String>)> = Vec::new();
+    let mut owners: Vec<(usize, Owner)> = Vec::new();
     for (i, rule) in rules.iter().enumerate() {
         if !rule.enabled {
             continue;
         }
         let RuleAction::DirectNic(wanted) = &rule.action else {
             if !rule.processes.is_empty() {
-                plan.owners.push(Owner {
-                    rule_id: rule.id.clone(),
-                    processes: rule.processes.clone(),
-                    cgroup: None,
-                });
+                owners.push((
+                    i,
+                    Owner {
+                        rule_id: rule.id.clone(),
+                        processes: rule.processes.clone(),
+                        cgroup: None,
+                    },
+                ));
             }
             continue;
         };
@@ -553,11 +557,14 @@ pub fn compile_plan(
         let cgroup = (!rule.processes.is_empty())
             .then(|| format!("r{}-{}", plan.selectors.len() + 1, sanitize(&rule.id)));
         if let Some(cg) = &cgroup {
-            plan.owners.push(Owner {
-                rule_id: rule.id.clone(),
-                processes: rule.processes.clone(),
-                cgroup: Some(cg.clone()),
-            });
+            owners.push((
+                i,
+                Owner {
+                    rule_id: rule.id.clone(),
+                    processes: rule.processes.clone(),
+                    cgroup: Some(cg.clone()),
+                },
+            ));
         }
         let idx = nic
             .as_ref()
@@ -598,6 +605,8 @@ pub fn compile_plan(
             action,
         });
     }
+    owners.sort_by_key(|(idx, _)| *idx);
+    plan.owners = owners.into_iter().map(|(_, owner)| owner).collect();
     plan
 }
 
@@ -927,5 +936,34 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("File exists"));
         assert_eq!(j.len(), 1);
+    }
+
+    #[test]
+    fn compile_plan_preserves_rule_priority_order_for_owners() {
+        let nic = fake::with_gateway(fake::adapter("eth1", "10.0.0.2", false), "10.0.0.1");
+        let r_nic = RoutingRule {
+            id: "high-nic".into(),
+            name: "high-nic".into(),
+            enabled: true,
+            priority: 100,
+            processes: vec!["curl".into()],
+            action: RuleAction::DirectNic("eth1".into()),
+            ..Default::default()
+        };
+        let r_proxy = RoutingRule {
+            id: "low-proxy".into(),
+            name: "low-proxy".into(),
+            enabled: true,
+            priority: 50,
+            processes: vec!["curl".into()],
+            action: RuleAction::Proxy("p1".into()),
+            ..Default::default()
+        };
+        let plan = compile_plan(TargetOs::Linux, &[r_nic, r_proxy], &[nic]);
+        assert_eq!(plan.owners.len(), 2);
+        assert_eq!(plan.owners[0].rule_id, "high-nic");
+        assert!(plan.owners[0].cgroup.is_some());
+        assert_eq!(plan.owners[1].rule_id, "low-proxy");
+        assert!(plan.owners[1].cgroup.is_none());
     }
 }

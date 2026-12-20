@@ -6,7 +6,7 @@
 
 use ipnet::{Ipv4Net, Ipv6Net};
 use parking_lot::Mutex;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
@@ -27,8 +27,8 @@ struct Inner {
     tick: u64,
     next_v4: u64,
     next_v6: u64,
-    free_v4: Vec<Ipv4Addr>,
-    free_v6: Vec<Ipv6Addr>,
+    free_v4: VecDeque<Ipv4Addr>,
+    free_v6: VecDeque<Ipv6Addr>,
     evictions: u64,
 }
 
@@ -241,38 +241,34 @@ impl FakePool {
         if let Some(entry) = inner.by_domain.remove(&domain) {
             if let Some(v4) = entry.v4 {
                 inner.by_ip.remove(&IpAddr::V4(v4));
-                inner.free_v4.push(v4);
+                inner.free_v4.push_back(v4);
             }
             if let Some(v6) = entry.v6 {
                 inner.by_ip.remove(&IpAddr::V6(v6));
-                inner.free_v6.push(v6);
+                inner.free_v6.push_back(v6);
             }
         }
         true
     }
 
     fn alloc_v4(&self, inner: &mut Inner) -> Option<Ipv4Addr> {
-        if let Some(ip) = inner.free_v4.pop() {
-            return Some(ip);
-        }
-        (inner.next_v4 <= self.v4_hosts + 1).then(|| {
+        if inner.next_v4 <= self.v4_hosts + 1 {
             let ip =
                 Ipv4Addr::from(u32::from(self.v4.network()).wrapping_add(inner.next_v4 as u32));
             inner.next_v4 += 1;
-            ip
-        })
+            return Some(ip);
+        }
+        inner.free_v4.pop_front()
     }
 
     fn alloc_v6(&self, inner: &mut Inner) -> Option<Ipv6Addr> {
         let net = self.v6?;
-        if let Some(ip) = inner.free_v6.pop() {
-            return Some(ip);
-        }
-        (inner.next_v6 <= self.v6_hosts + 1).then(|| {
+        if inner.next_v6 <= self.v6_hosts + 1 {
             let ip = Ipv6Addr::from(u128::from(net.network()) + u128::from(inner.next_v6));
             inner.next_v6 += 1;
-            ip
-        })
+            return Some(ip);
+        }
+        inner.free_v6.pop_front()
     }
 }
 

@@ -181,6 +181,10 @@ impl DnsService {
             wire::TYPE_HTTPS | wire::TYPE_SVCB => {
                 LocalDecision::Answered(Some(self.nodata(&query)))
             }
+            // RFC 8482 / FakeIP hygiene: never forward ANY queries upstream in FakeIP mode.
+            255 if fake_mode => {
+                LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_REFUSED, &[])))
+            }
             wire::TYPE_A | wire::TYPE_AAAA if fake_mode && fakeable(&query.name) => {
                 let v6 = query.qtype == wire::TYPE_AAAA;
                 if v6 && !self.pool.has_v6() {
@@ -196,8 +200,10 @@ impl DnsService {
             }
             wire::TYPE_PTR
                 if fake_mode
-                    && wire::ptr_ipv4(&query.name)
-                        .is_some_and(|ip| self.pool.contains(ip.into())) =>
+                    && (wire::ptr_ipv4(&query.name)
+                        .is_some_and(|ip| self.pool.contains(ip.into()))
+                        || wire::ptr_ipv6(&query.name)
+                            .is_some_and(|ip| self.pool.contains(ip.into()))) =>
             {
                 LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_NXDOMAIN, &[])))
             }
