@@ -90,7 +90,7 @@ pub(crate) static NE: Spec = Spec {
             true,
             true,
             true,
-            "苹果官方的 NETransparentProxyProvider 系统扩展接管各程序的 TCP 和 UDP 连接，并由系统直接告诉我们是哪个程序发起的，再转给本程序按规则处理。不改防火墙、路由和系统代理，不注入程序。需要打包签名后的 ProxyFilter.app（含系统扩展、开发者证书和苹果批准的 Network Extension 权限），第一次使用要在“系统设置 → 隐私与安全性”里允许扩展。本程序本身不需要 root。",
+            "苹果官方的 NETransparentProxyProvider 系统扩展接管各程序的 TCP 和 UDP 连接，并由系统直接告诉我们是哪个程序发起的，再转给本程序按规则处理。不改防火墙、路由和系统代理，不注入程序。需要打包签名后的 ProxyFilterGUI.app（含系统扩展、开发者证书和苹果批准的 Network Extension 权限），第一次使用要在“系统设置 → 隐私与安全性”里允许扩展。本程序本身不需要 root。",
         );
         caps.requires_admin = false;
         caps

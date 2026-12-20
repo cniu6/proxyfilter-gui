@@ -28,7 +28,7 @@ ProxyFilter 桥接（Rust，redirect/ne/bridge.rs）
 ## App 包结构
 
 ```
-ProxyFilter.app/Contents/
+ProxyFilterGUI.app/Contents/
   Info.plist                      CFBundleExecutable = ProxyFilterApp
   embedded.provisionprofile
   MacOS/ProxyFilterApp            Swift 启动器（App/）：不带参数时启动 GUI，带 ne 子命令时管理扩展
@@ -42,7 +42,7 @@ ProxyFilter.app/Contents/
 
 1. **Apple Developer Program 会员**（个人或公司账号）。
 2. 在开发者网站给两个 Bundle ID 开通能力：
-   - App：`com.proxyfilter.gui`（或你自己的，用 `PF_APP_ID` 指定），勾选 **System Extension** 和 **Network Extensions**。
+   - App：`com.proxyfiltergui.desktop`（定义在 `installer/unix/identifiers.sh`，要换成你自己的就用 `PF_APP_ID` 指定），勾选 **System Extension** 和 **Network Extensions**。
    - 扩展：`<App ID>.proxy`，勾选 **Network Extensions**。
 3. 两个 **Developer ID** 类型的描述文件（provisioning profile），一个给 App，一个给扩展，Network Extension 选 `app-proxy-provider-systemextension`。
 4. 钥匙串里的 **Developer ID Application** 证书。
@@ -77,11 +77,11 @@ export PF_NOTARY_PROFILE=proxyfilter-notary
 macos/NetworkExtension/build.sh --sign --notarize
 ```
 
-产物在 `target/macos/ProxyFilter.app`。
+产物在 `target/macos/ProxyFilterGUI.app`。
 
 ## 第一次使用
 
-1. 把 `ProxyFilter.app` 拷到 `/应用程序`（系统扩展只能从这里安装）。
+1. 把 `ProxyFilterGUI.app` 拷到 `/应用程序`（系统扩展只能从这里安装）。
 2. 打开 App，在引擎页选“Network Extension 透明代理”并启动。
 3. 系统提示“系统扩展已阻止”时，打开“系统设置 → 隐私与安全性”，点允许。批准后启动会自动继续（最多等 3 分钟）。
 4. 系统询问“ProxyFilter 想添加代理配置”时点允许。
@@ -92,8 +92,8 @@ macos/NetworkExtension/build.sh --sign --notarize
 
 - 扩展日志：打开“控制台”，搜索子系统 `proxyfilter.ne`。
 - `systemextensionsctl list` 查看扩展状态；开发时可以 `systemextensionsctl developer on` 后从任意位置加载未公证的扩展（需要先关闭 SIP 的相应部分，仅限测试机）。
-- `"/Applications/ProxyFilter.app/Contents/MacOS/ProxyFilterApp" ne status` 查看代理是否连接。
-- 卸载：`"/Applications/ProxyFilter.app/Contents/MacOS/ProxyFilterApp" ne uninstall`。
+- `"/Applications/ProxyFilterGUI.app/Contents/MacOS/ProxyFilterApp" ne status` 查看代理是否连接。
+- 卸载：`"/Applications/ProxyFilterGUI.app/Contents/MacOS/ProxyFilterApp" ne uninstall`。
 
 ## 已知限制
 

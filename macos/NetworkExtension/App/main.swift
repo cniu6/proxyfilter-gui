@@ -1,4 +1,4 @@
-// ProxyFilterApp: the main executable of ProxyFilter.app.
+// ProxyFilterApp: the main executable of ProxyFilterGUI.app.
 //
 //   ProxyFilterApp                 starts the ProxyFilter GUI (Contents/MacOS/proxyfilter)
 //   ProxyFilterApp ne start        reads {"port","token","pid"} on stdin, installs the system

@@ -43,9 +43,51 @@ def versions():
     return label, canonical
 
 
+def identifiers():
+    """Read installer/unix/identifiers.sh, the single source of the macOS identifiers."""
+    found = {}
+    for line in text("installer/unix/identifiers.sh").splitlines():
+        match = re.fullmatch(r"(PF_[A-Z_]+)=([A-Za-z0-9.\-]+)", line.strip())
+        if match:
+            found[match.group(1)] = match.group(2)
+    for key in ("PF_BUNDLE_ID", "PF_EXTENSION_ID", "PF_LAUNCH_AGENT_LABEL",
+                "PF_LEGACY_LAUNCH_AGENT_LABEL", "PF_APP_BUNDLE_NAME"):
+        require(key in found, f"identifiers.sh lacks {key}")
+    require(re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", found["PF_BUNDLE_ID"]), "invalid bundle id")
+    require(found["PF_EXTENSION_ID"] == found["PF_BUNDLE_ID"] + ".proxy",
+            "extension id must be the bundle id plus .proxy")
+    require(found["PF_LAUNCH_AGENT_LABEL"] == found["PF_BUNDLE_ID"],
+            "LaunchAgent label must equal the bundle id")
+    require(found["PF_LEGACY_LAUNCH_AGENT_LABEL"] != found["PF_LAUNCH_AGENT_LABEL"],
+            "legacy label must differ from the current label")
+    return found
+
+
+def check_identifier_users(ids):
+    """Every place that names an identifier must take it from the shared file."""
+    require("__APP_ID__" in text("installer/unix/macos/Info.plist"),
+            "installer Info.plist must use the __APP_ID__ template")
+    build = text("installer/build-unix.sh")
+    require('--identifier "$PF_BUNDLE_ID"' in build, "pkgbuild must use PF_BUNDLE_ID")
+    require("identifiers.sh" in build, "build-unix.sh must source identifiers.sh")
+    ne_build = text("macos/NetworkExtension/build.sh")
+    require("PF_BUNDLE_ID" in ne_build and "PF_APP_BUNDLE_NAME" in ne_build,
+            "NetworkExtension build must use the shared identifiers")
+    rust = text("crates/proxyfilter/src/system/entries.rs")
+    for key, const in (("PF_LAUNCH_AGENT_LABEL", "LAUNCH_AGENT_LABEL"),
+                       ("PF_LEGACY_LAUNCH_AGENT_LABEL", "LEGACY_LAUNCH_AGENT_LABEL")):
+        require(f'const {const}: &str = "{ids[key]}";' in rust, f"{const} drifted from identifiers.sh")
+    # No second spelling of the old inconsistent identifiers may reappear.
+    swift = text("macos/NetworkExtension/App/ProxyControl.swift")
+    require(ids["PF_BUNDLE_ID"] in swift and "com.proxyfilter.gui" not in swift,
+            "launcher fallback bundle id drifted")
+
+
 def check_apple(label, numeric):
+    ids = identifiers()
+    check_identifier_users(ids)
     values = {"__VERSION__": label, "__BUILD__": numeric, "__TEAM_ID__": "TESTTEAM01",
-              "__APP_ID__": "com.proxyfilter.gui", "__EXT_ID__": "com.proxyfilter.gui.proxy"}
+              "__APP_ID__": ids["PF_BUNDLE_ID"], "__EXT_ID__": ids["PF_EXTENSION_ID"]}
     templates = ["installer/unix/macos/Info.plist", "macos/NetworkExtension/App/Info.plist",
                  "macos/NetworkExtension/Extension/Info.plist", "macos/NetworkExtension/App/App.entitlements",
                  "macos/NetworkExtension/Extension/Extension.entitlements"]
@@ -100,6 +142,9 @@ def main():
     require('VIProductVersion "${NUMERIC_VERSION}.0"' in nsis, "invalid NSIS file version")
     require('"DisplayVersion" "${VERSION}"' in nsis, "invalid NSIS display version")
     require('Version: __VERSION__' in text('installer/unix/debian/control'), 'missing Debian version')
+    # The icon set is rendered from logo.svg; a missing or wrongly sized file breaks packaging.
+    subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "render-icons.py"), "--check"],
+                   check=True, stdout=subprocess.DEVNULL, timeout=30)
     if args.binary:
         binary = args.binary.resolve(strict=True)
         for flag in ("-V", "--version"):

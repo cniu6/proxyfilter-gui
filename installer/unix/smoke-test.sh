@@ -121,6 +121,10 @@ grep -q './opt/proxyfiltergui/proxyfilter$' "$tmp/deb-list" || fail "missing ins
 grep -q './opt/proxyfiltergui/agent-readme.md$' "$tmp/deb-list" || fail "missing agent guide"
 grep -q './opt/proxyfiltergui/LICENSE$' "$tmp/deb-list" || fail "missing license"
 grep -q './usr/share/applications/proxyfiltergui.desktop$' "$tmp/deb-list" || fail "missing desktop entry"
+for size in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+  grep -q "./usr/share/icons/hicolor/$size/apps/proxyfiltergui.png\$" "$tmp/deb-list" || fail "missing $size icon"
+done
+grep -q './usr/share/icons/hicolor/scalable/apps/proxyfiltergui.svg$' "$tmp/deb-list" || fail "missing scalable icon"
 ok "real dpkg-deb package layout and metadata"
 
 # The RPM carries the same files, no scripts and the right architecture.
@@ -164,7 +168,8 @@ for f in "$here/debian/control" "$here/linux/ProxyFilterGUI.desktop" \
   assert_file "$f"
 done
 grep -q '/opt/proxyfiltergui/proxyfilter' "$here/linux/ProxyFilterGUI.desktop" || fail "wrong desktop Exec"
-grep -q 'com.proxyfiltergui.desktop' "$here/macos/Info.plist" || fail "missing bundle id"
+grep -q '__APP_ID__' "$here/macos/Info.plist" || fail "bundle id is not templated"
+grep -q '^PF_BUNDLE_ID=com.proxyfiltergui.desktop$' "$here/identifiers.sh" || fail "missing bundle id"
 ok "minimal templates and guide present"
 
 printf 'PASS: %d smoke checks\n' "$pass"

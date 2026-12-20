@@ -31,5 +31,6 @@ cp -a %{pf_root}/opt %{pf_root}/usr %{buildroot}/
 /opt/proxyfiltergui/agent-readme.md
 %license /opt/proxyfiltergui/LICENSE
 /usr/share/applications/proxyfiltergui.desktop
-/usr/share/icons/hicolor/128x128/apps/proxyfiltergui.png
+/usr/share/icons/hicolor/*/apps/proxyfiltergui.png
+/usr/share/icons/hicolor/scalable/apps/proxyfiltergui.svg
 %doc /usr/share/doc/proxyfiltergui/copyright
