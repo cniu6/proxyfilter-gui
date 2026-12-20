@@ -155,6 +155,7 @@ fn same_user(stream: &std::os::unix::net::UnixStream) -> bool {
 }
 
 /// free of raw profile paths.
+#[cfg_attr(not(test), allow(dead_code))]
 fn socket_path_for(tag: &str) -> PathBuf {
     socket_dir().join(format!("{tag}.sock"))
 }

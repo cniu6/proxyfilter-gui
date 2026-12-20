@@ -186,10 +186,26 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
         .unwrap_or_else(|| Path::new("."));
     check_parent(parent)?;
     clear_stale(path)?;
-    let listener = UnixListener::bind(path)?;
+    // Apply umask(0o077) while binding so the socket is created private (0600)
+    // atomically; macOS also rejects chmod/fchmod on sockets on some mounts.
+    let listener = {
+        static UMASK_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        let _guard = UMASK_LOCK.lock();
+        // SAFETY: `umask` has no preconditions and we restore the previous mask immediately.
+        let prev = unsafe { libc::umask(0o077) };
+        let bound = UnixListener::bind(path);
+        unsafe { libc::umask(prev) };
+        bound?
+    };
     if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
-        let _ = fs::remove_file(path);
-        return Err(error);
+        let mode_private = fs::symlink_metadata(path)
+            .map(|m| m.mode() & 0o077 == 0)
+            .unwrap_or(false);
+        let unsupported = matches!(error.raw_os_error(), Some(libc::EOPNOTSUPP | libc::EINVAL));
+        if !(unsupported && mode_private) {
+            let _ = fs::remove_file(path);
+            return Err(error);
+        }
     }
     listener.set_nonblocking(true)?;
     Ok(listener)
@@ -281,7 +297,11 @@ mod tests {
         let t = test_endpoint();
         let _server = IpcServer::start(t.endpoint.clone(), handler()).unwrap();
         let mode = fs::metadata(t.endpoint.name()).unwrap().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "socket must not grant group/other access: {mode:#o}"
+        );
     }
 
     #[test]
