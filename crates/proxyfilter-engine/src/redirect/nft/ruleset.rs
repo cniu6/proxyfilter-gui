@@ -167,7 +167,7 @@ fn install_with(
     let pref = RULE_PREF.to_string();
     let mark = format!("{UDP_MARK:#x}");
     let mut installed = Installed::default();
-    let result = (|| {
+    let result: Result<()> = (|| {
         run("nft", &["-f", "-"], &script(ports))?;
         installed.record("nft", &["delete", "table", "inet", TABLE]);
         for family in families(ports) {

@@ -227,7 +227,7 @@ fn parse_gvariant_list(raw: &str) -> Vec<String> {
             continue;
         }
         match quote {
-            Some(q) if ch == '\\' => escaped = true,
+            Some(_) if ch == '\\' => escaped = true,
             Some(q) if ch == q => quote = None,
             Some(_) => {}
             None if ch == '\'' || ch == '"' => quote = Some(ch),

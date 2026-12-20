@@ -235,7 +235,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         ))
     };
     let (pidns_dev, pidns_ino) = sys::pidns_id().unwrap_or((0, 0));
-    let mut params = progs::Params {
+    let params = progs::Params {
         map_fd: map.as_raw_fd(),
         map6_fd: map6.as_ref().map_or(-1, |m| m.as_raw_fd()),
         pidns_dev,
