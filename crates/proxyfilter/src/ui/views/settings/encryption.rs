@@ -37,6 +37,14 @@ pub(in crate::ui) struct EncryptionModal {
 }
 
 impl EncryptionModal {
+    pub(in crate::ui) fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    pub(in crate::ui) fn clear_error(&mut self) {
+        self.error = None;
+    }
+
     pub(in crate::ui) fn open(
         app: &mut ProxyFilterApp,
         op: EncryptionOp,

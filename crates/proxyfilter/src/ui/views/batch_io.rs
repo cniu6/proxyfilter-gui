@@ -116,7 +116,12 @@ pub(in crate::ui) fn copy_now(
 ) {
     match kind {
         BatchIoKind::Rules => {
-            let selected = app.rule_batch.selected_ids();
+            let stale = app.rule_batch.revision_mismatch(app.core.config_revision());
+            let selected = if stale {
+                Vec::new()
+            } else {
+                app.rule_batch.selected_ids()
+            };
             let rules = if !selected.is_empty() {
                 let chosen: HashSet<&str> = selected.iter().map(String::as_str).collect();
                 let cfg = app.core.config.read();
@@ -295,7 +300,9 @@ fn apply_import(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<
             app.rule_batch.clear();
             app.node_batch.clear();
             app.sync_rule_selection(cx);
-            app.success(msg);
+            if app.gate.same_visit(frame) {
+                app.success(msg);
+            }
         }
     });
 }

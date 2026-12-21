@@ -115,9 +115,10 @@ impl ProxyFilterApp {
     ) {
         let clone = rows::clone_spec(rule, fields::fresh_id("rule"));
         let after = rule.id.clone();
-        self.begin_rule(Some(clone), String::new(), rule.action.clone(), window, cx);
-        if let Some(draft) = &mut self.rule {
-            draft.clone_after(after);
+        if self.begin_rule(Some(clone), String::new(), rule.action.clone(), window, cx) {
+            if let Some(draft) = &mut self.rule {
+                draft.clone_after(after);
+            }
         }
     }
 

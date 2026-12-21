@@ -23,6 +23,10 @@ pub(in crate::ui) struct BatchState {
 }
 
 impl BatchState {
+    pub(in crate::ui) fn revision_mismatch(&self, revision: u64) -> bool {
+        self.revision != revision
+    }
+
     /// Plain click toggles one rule and moves the anchor; shift-click selects
     /// the contiguous range in the currently displayed order, keeping the
     /// original anchor so repeated ranges grow from the same starting point.

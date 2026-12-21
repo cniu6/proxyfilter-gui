@@ -16,7 +16,8 @@ impl TermError {
 }
 
 /// Split raw field text into trimmed terms. Double quotes protect `;` inside
-/// a term and are stripped in pairs; an unclosed quote is an error.
+/// a term and are stripped in pairs; doubled `""` inside quotes represents a
+/// literal `"`. An unclosed quote is an error.
 pub fn split_terms(raw: &str) -> Result<Vec<String>, TermError> {
     if raw.trim().is_empty() {
         return Ok(Vec::new());
@@ -24,11 +25,17 @@ pub fn split_terms(raw: &str) -> Result<Vec<String>, TermError> {
     let mut terms = Vec::new();
     let mut current = String::new();
     let mut quoted = false;
-    for ch in raw.chars() {
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
         match ch {
             '"' => {
-                quoted = !quoted;
-                current.push(ch);
+                if quoted && chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    quoted = !quoted;
+                    current.push(ch);
+                }
             }
             ';' if !quoted => {
                 push_term(&mut terms, &current)?;
@@ -69,7 +76,7 @@ fn unquote(term: &str) -> String {
 /// Quote a stored term when re-serializing would otherwise split it again.
 pub(super) fn quote_term(term: &str) -> String {
     if term.contains(';') || term.contains('"') {
-        format!("\"{term}\"")
+        format!("\"{}\"", term.replace('"', "\"\""))
     } else {
         term.to_owned()
     }
@@ -186,6 +193,14 @@ mod tests {
             split_terms(&text).unwrap(),
             [" D:\\private;a\\b.exe", "other.exe"]
         );
+        // Embedded double quotes round-trip via RFC-style doubled quotes without
+        // breaking Windows backslashes.
+        let quoted = vec![
+            r#"C:\dir\say "hi";x.exe"#.to_owned(),
+            "plain.exe".to_owned(),
+        ];
+        let encoded = join_terms(&quoted);
+        assert_eq!(split_terms(&encoded).unwrap(), quoted);
     }
 
     #[test]

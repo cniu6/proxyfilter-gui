@@ -510,6 +510,19 @@ impl ProxyFilterApp {
                             &Problem::new(settings_tr::service_admin_required, "PF5303").into(),
                         );
                     }
+                    Err(ServiceError::EncryptedProfile) => {
+                        let problem = Problem::from_error(&anyhow::Error::new(
+                            proxyfilter_core::CryptoError::ServiceNeedsPassphraseFile,
+                        ));
+                        app.problem(&problem.into());
+                    }
+                    Err(ServiceError::UnsafePath) => {
+                        let problem = Problem::from_error(&anyhow::Error::new(
+                            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+                        ))
+                        .or(Problem::new(settings_tr::service_failed, "PF5304"));
+                        app.problem(&problem.into());
+                    }
                     Err(ServiceError::Io(err)) => {
                         let problem = Problem::from_error(&anyhow::Error::new(err))
                             .or(Problem::new(settings_tr::service_failed, "PF5304"));
@@ -579,11 +592,27 @@ impl ProxyFilterApp {
         });
 
         cx.spawn_in(window, async move |weak, cx| {
+            struct VerifyFileGuard {
+                dir: std::path::PathBuf,
+                nonce: String,
+                handed_off: bool,
+            }
+            impl Drop for VerifyFileGuard {
+                fn drop(&mut self) {
+                    if !self.handed_off {
+                        elevation::cleanup_verify_file(&self.dir, &self.nonce);
+                    }
+                }
+            }
+            let mut verify_guard = VerifyFileGuard {
+                dir: data_dir.clone(),
+                nonce: nonce.clone(),
+                handed_off: false,
+            };
             let outcome = launch_task.await;
             let child = match outcome {
                 UacLaunchOutcome::Spawned(child) => child,
                 UacLaunchOutcome::Cancelled => {
-                    elevation::cleanup_verify_file(&data_dir, &nonce);
                     let _ = weak.update(cx, |app, cx| {
                         if let Some(Confirm::Elevate(m)) = &mut app.confirm {
                             if m.generation == gen {
@@ -595,7 +624,6 @@ impl ProxyFilterApp {
                     return;
                 }
                 UacLaunchOutcome::Failed(reason) => {
-                    elevation::cleanup_verify_file(&data_dir, &nonce);
                     let _ = weak.update(cx, |app, cx| {
                         if let Some(Confirm::Elevate(m)) = &mut app.confirm {
                             if m.generation == gen {
@@ -647,6 +675,7 @@ impl ProxyFilterApp {
 
             match verify_result {
                 Ok(()) => {
+                    verify_guard.handed_off = true;
                     let _ = weak.update(cx, |app, cx| {
                         if let Some(Confirm::Elevate(m)) = &mut app.confirm {
                             if m.generation == gen {
@@ -665,7 +694,6 @@ impl ProxyFilterApp {
                     });
                 }
                 Err(reason_fn) => {
-                    elevation::cleanup_verify_file(&data_dir, &nonce);
                     let _ = weak.update(cx, |app, cx| {
                         if let Some(Confirm::Elevate(m)) = &mut app.confirm {
                             if m.generation == gen {

@@ -28,15 +28,18 @@ impl ProxyFilterApp {
         action: RuleAction,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.navigate(NavTab::Rules);
-        if self.rule.is_some() {
+        let opened = if self.rule.is_some() {
             self.error(tr::draft_exists());
+            false
         } else {
             self.rule = Some(RuleDraft::build(source, process, action, window, cx));
             self.open_rule_editor();
-        }
+            true
+        };
         cx.notify();
+        opened
     }
 
     /// Picker rows and templates open a pre-filled draft through the same

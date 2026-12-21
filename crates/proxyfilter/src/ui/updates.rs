@@ -115,7 +115,6 @@ impl ProxyFilterApp {
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or(Err(Fault::Network));
             let mut open_review = false;
-            let mut close_dialog = false;
             let _ = weak.update(cx, |app, cx| {
                 if app.exiting {
                     return;
@@ -130,17 +129,14 @@ impl ProxyFilterApp {
                     }
                     Err(fault) => {
                         app.record_update_failed(fault);
-                        close_dialog = true;
                     }
                 }
                 cx.notify();
             });
-            if open_review || close_dialog {
+            if open_review {
                 let _ = window_handle.update(cx, |_, window, cx| {
                     let _ = weak.update(cx, |app, cx| {
-                        if close_dialog {
-                            window.close_dialog(cx);
-                        } else if open_review && !app.exiting {
+                        if open_review && !app.exiting {
                             app.review_update(window, cx);
                         }
                     });

@@ -263,7 +263,7 @@ impl State {
         self.draft.is_some()
     }
 
-    /// Leaving clears confirmations but retains the draft and selection.
+    /// Leaving clears confirmations and selection, and invalidates pending NIC enumeration.
     pub(in crate::ui) fn leave(&mut self) {
         self.pending = None;
         self.selected.clear();
