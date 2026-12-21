@@ -55,6 +55,12 @@ pub(crate) fn connected() -> bool {
     command("status", "", 4).is_ok_and(|status| status == "connected")
 }
 
+/// Whether the proxy is connected or actively connecting/reasserting.
+pub(crate) fn active() -> bool {
+    command("status", "", 4)
+        .is_ok_and(|status| matches!(status.as_str(), "connected" | "connecting"))
+}
+
 /// Stop the proxy. The extension stays installed for the next start.
 pub(crate) fn stop() -> Result<()> {
     match command("stop", "", 15)?.as_str() {

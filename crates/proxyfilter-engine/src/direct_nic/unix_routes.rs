@@ -173,25 +173,67 @@ mod runtime {
     /// Interface names as the kernel allows them; nothing else reaches argv.
     fn plain_if_name(name: &str) -> bool {
         (1..=15).contains(&name.len())
+            && !name.starts_with('-')
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     }
 
-    /// Delete the routes a previous run saved and never removed. A route that
-    /// is already gone fails to delete, which changes nothing.
+    fn valid_gateway(text: &str) -> bool {
+        if let Some((ip, zone)) = text.split_once('%') {
+            ip.parse::<std::net::Ipv6Addr>().is_ok() && plain_if_name(zone)
+        } else {
+            text.parse::<IpAddr>().is_ok()
+        }
+    }
+
+    fn route_missing(stderr: &[u8]) -> bool {
+        let lower = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+        lower.contains("no such process")
+            || lower.contains("not in table")
+            || lower.contains("not found")
+            || lower.contains("no such file")
+    }
+
+    /// Delete the routes a previous run saved and never removed. Entries whose
+    /// deletion failed for reasons other than absence are kept for retry.
     pub(crate) fn undo_saved() -> bool {
         let saved = crate::leftovers::routes::load(SAVED);
+        if saved.is_empty() {
+            return false;
+        }
         let mut removed = false;
-        for entry in &saved {
+        let mut remaining = Vec::new();
+        for entry in saved {
             if !plain_if_name(&entry.nic) {
                 continue;
             }
-            let gateway = entry.gateway.map(|g| g.to_string());
-            let plan = plan_for(&entry.prefix, &entry.nic, gateway.as_deref());
-            removed |= run(&plan.delete).is_ok_and(|out| out.status.success());
+            if entry.gateway.as_deref().is_some_and(|g| !valid_gateway(g)) {
+                tracing::warn!(
+                    prefix = %entry.prefix,
+                    "DirectNIC leftover route skipped due to invalid gateway"
+                );
+                continue;
+            }
+            let plan = plan_for(&entry.prefix, &entry.nic, entry.gateway.as_deref());
+            match run(&plan.delete) {
+                Ok(out) if out.status.success() => removed = true,
+                Ok(out) if route_missing(&out.stderr) => {}
+                Ok(out) => {
+                    tracing::warn!(
+                        prefix = %entry.prefix,
+                        stderr = %String::from_utf8_lossy(&out.stderr).trim(),
+                        "DirectNIC leftover route kept for retry"
+                    );
+                    remaining.push(entry);
+                }
+                Err(err) => {
+                    tracing::warn!(prefix = %entry.prefix, %err, "DirectNIC leftover route kept for retry");
+                    remaining.push(entry);
+                }
+            }
         }
-        crate::leftovers::routes::record(SAVED, &[]);
+        crate::leftovers::routes::record(SAVED, &remaining);
         removed
     }
 
@@ -217,7 +259,7 @@ mod runtime {
             let any =
                 shown.is_ok_and(|out| out.status.success() && !out.stdout.trim_ascii().is_empty());
             if any {
-                let _ = system_tool(
+                match system_tool(
                     "ip",
                     [
                         family,
@@ -229,8 +271,19 @@ mod runtime {
                         LINUX_ROUTE_PROTO,
                     ],
                     &[],
-                );
-                removed = true;
+                ) {
+                    Ok(out) if out.status.success() => removed = true,
+                    Ok(out) => tracing::warn!(
+                        family,
+                        stderr = %String::from_utf8_lossy(&out.stderr).trim(),
+                        "failed to flush marked DirectNIC routes"
+                    ),
+                    Err(err) => tracing::warn!(
+                        family,
+                        %err,
+                        "failed to flush marked DirectNIC routes"
+                    ),
+                }
             }
         }
         removed
@@ -284,9 +337,7 @@ mod runtime {
                         self.saved.push(crate::leftovers::RouteEntry {
                             prefix: spec.prefix,
                             nic: spec.nic_id.clone(),
-                            gateway: gateway
-                                .as_deref()
-                                .and_then(|g| g.split('%').next()?.parse().ok()),
+                            gateway: gateway.filter(|g| valid_gateway(g)),
                         });
                         crate::leftovers::routes::record(SAVED, &self.saved);
                     }

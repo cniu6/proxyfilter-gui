@@ -399,6 +399,10 @@ impl UnifiedCore {
     /// empty) through one bounded queue. Returns how many unique probes were
     /// queued immediately. Nodes beyond the eight-slot limit wait for a slot.
     pub fn probe_all_nodes(&self, ids: &[String]) -> Result<usize> {
+        self.probe_nodes_queued(ids).map(|queued| queued.len())
+    }
+
+    pub(super) fn probe_nodes_queued(&self, ids: &[String]) -> Result<Vec<String>> {
         let ctx = self.probe_context();
         let _gate = self.probe_gate()?;
         let cfg = self.config.read();
@@ -431,7 +435,7 @@ impl UnifiedCore {
                 <= MAX_QUEUED,
             Problem::new(tr::probe_full, "PF1203")
         );
-        let mut queued = 0usize;
+        let mut queued = Vec::new();
         let mut first_error = None;
         let mut seen = HashSet::new();
         for id in targets {
@@ -445,8 +449,8 @@ impl UnifiedCore {
                     continue;
                 }
             };
-            match schedule(&ctx, id, target, true) {
-                Ok(_) => queued += 1,
+            match schedule(&ctx, id.clone(), target, true) {
+                Ok(_) => queued.push(id),
                 Err(err) => {
                     // An already-running or already-queued node is a benign
                     // duplicate in a batch, never a batch-level failure.
@@ -459,7 +463,7 @@ impl UnifiedCore {
                 }
             }
         }
-        if queued == 0 {
+        if queued.is_empty() {
             if let Some(err) = first_error {
                 return Err(err);
             }

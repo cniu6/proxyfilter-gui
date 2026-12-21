@@ -11,8 +11,8 @@
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 /// Where route lists are kept between runs. Unset (tests, tools) means no
@@ -37,7 +37,8 @@ pub(crate) struct RouteEntry {
     pub prefix: IpNet,
     /// Interface name on Unix, the interface LUID in decimal on Windows.
     pub nic: String,
-    pub gateway: Option<IpAddr>,
+    /// Gateway IP string, optionally carrying an IPv6 scope ID (e.g. `fe80::1%en0`).
+    pub gateway: Option<String>,
 }
 
 /// Lists of routes, one file per owner.
@@ -181,23 +182,51 @@ pub(crate) fn port_in_use(port: u16, v6: bool) -> bool {
 /// Replace `path` with `bytes` so a reader never sees half a file.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("no parent directory"))?;
     std::fs::create_dir_all(dir)?;
-    let tmp = path.with_extension("tmp");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
+    let (tmp, mut file) = (|| {
+        for _ in 0..16 {
+            let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let candidate = dir.join(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            match options.open(&candidate) {
+                Ok(file) => return Ok((candidate, file)),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "unable to allocate unique temporary file",
+        ))
+    })()?;
+    let write_res = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&tmp, path)
+        });
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    let mut file = options.open(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&tmp, path)
+    write_res
 }
 
 #[cfg(test)]
@@ -221,7 +250,7 @@ mod tests {
         let entry = RouteEntry {
             prefix: "10.20.0.0/16".parse().unwrap(),
             nic: "wlan1".into(),
-            gateway: Some("192.168.42.1".parse().unwrap()),
+            gateway: Some("192.168.42.1".into()),
         };
         routes::record("unit-test-routes", std::slice::from_ref(&entry));
         assert_eq!(routes::load("unit-test-routes"), vec![entry]);

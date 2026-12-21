@@ -227,7 +227,10 @@ pub(in crate::ui) fn foreign_adapter_refs(cfg: &proxyfilter_core::AppConfig) -> 
         .iter()
         .filter(|g| g.bind_nic_id.as_deref().is_some_and(foreign))
         .count();
-    rules.sum::<usize>() + nodes + groups + usize::from(action(&cfg.default_action))
+    rules.sum::<usize>()
+        + nodes
+        + groups
+        + usize::from(cfg.default_rule_enabled && action(&cfg.default_action))
 }
 
 #[cfg(test)]
@@ -258,5 +261,8 @@ mod foreign_tests {
         cfg.rules = vec![on, off, local];
         let expected = if cfg!(windows) { 0 } else { 3 };
         assert_eq!(foreign_adapter_refs(&cfg), expected);
+        cfg.default_rule_enabled = false;
+        let expected_no_default = if cfg!(windows) { 0 } else { 2 };
+        assert_eq!(foreign_adapter_refs(&cfg), expected_no_default);
     }
 }

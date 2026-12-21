@@ -39,7 +39,7 @@ pub(crate) use running::start;
 /// runs yet, so a connected proxy points at a bridge that no longer exists.
 #[cfg(target_os = "macos")]
 pub(crate) fn stop_leftover() -> bool {
-    control::connected() && control::stop().is_ok()
+    control::active() && control::stop().is_ok()
 }
 
 #[cfg(target_os = "macos")]

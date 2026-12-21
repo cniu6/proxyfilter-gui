@@ -57,6 +57,12 @@ pub(super) fn recover(
         return Ok(Recovery::Nothing);
     };
     let current = read()?;
+    if current != record.original && record.written.is_none() {
+        // Partial write whose readback failed cannot be verified for forced
+        // restore; drop the unrecoverable journal instead of failing every boot.
+        let _ = std::fs::remove_file(path);
+        return Ok(Recovery::LeftAlone);
+    }
     let outcome = if current == record.original {
         Recovery::Nothing
     } else if record.written.as_ref() == Some(&current) {
@@ -148,6 +154,22 @@ mod tests {
         assert_eq!(
             recover(&path, || unreachable!(), |_| unreachable!()).unwrap(),
             Recovery::Nothing
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn unrecoverable_written_none_journal_is_removed_instead_of_looping() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("system-proxy.json");
+        let rec = Record {
+            original: state("original"),
+            written: None,
+        };
+        std::fs::write(&path, serde_json::to_vec(&rec).unwrap()).unwrap();
+        assert_eq!(
+            recover(&path, || Ok(state("something-else")), |_| unreachable!()).unwrap(),
+            Recovery::LeftAlone
         );
         assert!(!path.exists());
     }

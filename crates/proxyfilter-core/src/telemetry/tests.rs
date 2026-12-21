@@ -228,3 +228,24 @@ fn a_resent_datagram_still_counts() {
     }
     assert_eq!(store.snapshot(10).blocked_connections, 2);
 }
+
+#[test]
+fn replied_flag_survives_clear_all_and_overflow_slots() {
+    let store = Arc::new(TelemetryStore::new());
+    let g = store.begin_flow(row(), 1, &RuleAction::Proxy("n1".into()), false);
+    g.add_bytes(10, 20);
+    store.clear_all();
+    g.fail();
+    assert!(store.take_upstream_failures().is_empty());
+
+    // Fill active ring to capacity so the next flow gets `slot == None`.
+    let mut guards = Vec::with_capacity(RING_CAPACITY);
+    for _ in 0..RING_CAPACITY {
+        guards.push(store.begin_flow(row(), 1, &RuleAction::Direct, true));
+    }
+    let overflow = store.begin_flow(row(), 1, &RuleAction::Proxy("n2".into()), false);
+    overflow.add_bytes(5, 15);
+    overflow.fail();
+    drop(guards);
+    assert!(store.take_upstream_failures().is_empty());
+}

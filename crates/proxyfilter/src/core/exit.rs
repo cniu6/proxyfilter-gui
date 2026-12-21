@@ -85,7 +85,7 @@ impl UnifiedCore {
     #[cfg(all(unix, feature = "desktop"))]
     pub fn stop_on_signal(self: &std::sync::Arc<Self>) {
         use tokio::signal::unix::{signal, SignalKind};
-        let core = std::sync::Arc::clone(self);
+        let weak = std::sync::Arc::downgrade(self);
         self.runtime().spawn(async move {
             let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
                 signal(SignalKind::terminate()),
@@ -99,8 +99,19 @@ impl UnifiedCore {
                 _ = int.recv() => (),
                 _ = hup.recv() => (),
             }
+            let Some(core) = weak.upgrade() else {
+                return;
+            };
             // `shutdown` drives the runtime itself, so leave the worker first.
             std::thread::spawn(move || {
+                let already_stopped = core
+                    .lifecycle
+                    .session
+                    .try_lock()
+                    .is_some_and(|session| session.as_ref().is_none_or(|s| s.closing));
+                if already_stopped {
+                    return;
+                }
                 let code = i32::from(core.shutdown().is_err());
                 std::process::exit(code);
             });

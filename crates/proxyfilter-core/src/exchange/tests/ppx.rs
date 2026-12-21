@@ -250,3 +250,63 @@ fn proxifier_layout_imports_rule_by_rule_with_a_report() {
         assert!(notes.contains(&expected), "{expected:?} in {notes:?}");
     }
 }
+
+#[test]
+fn ppx_review_regressions_keep_per_rule_import_and_reject_skipped_duplicates() {
+    // 1. A skipped proxy still claims its numeric ID, so reusing it fails with PpxDuplicate.
+    let dup = r#"<ProxifierProfile version="102">
+  <ProxyList>
+    <Proxy id="100" type="SOCKS5"><Address>127.0.0.1</Address><Port>bad</Port></Proxy>
+    <Proxy id="100" type="SOCKS5"><Address>127.0.0.1</Address><Port>1080</Port></Proxy>
+  </ProxyList>
+  <RuleList><Rule enabled="true"><Action type="Direct"/></Rule></RuleList>
+</ProxifierProfile>"#;
+    let err = import_routing_with_notes(&AppConfig::default(), dup, ExportFormat::ProxifierPpx)
+        .unwrap_err();
+    assert_eq!(err.downcast_ref::<Issue>(), Some(&Issue::PpxDuplicate));
+
+    // 2. Trailing path separators skip only the bad application entry, IPv6 a-b ranges
+    //    are preserved, catch-all Proxy rules report dropped interfaceId/skipIfInterfaceDown,
+    //    and aggregate prefixes above MAX_RULE_NETS skip excess entries instead of failing.
+    let mut excess = String::new();
+    for i in 0..9 {
+        excess.push_str(&format!("10.{i}.0.1-10.{i}.1.240;"));
+    }
+    let xml = format!(
+        r#"<ProxifierProfile version="102">
+  <ProxyList>
+    <Proxy id="10" type="SOCKS5"><Address>127.0.0.1</Address><Port>1080</Port></Proxy>
+  </ProxyList>
+  <RuleList>
+    <Rule enabled="true"><Name>Apps</Name><Applications>C:\Bad\;good.exe</Applications><Action type="Direct"/></Rule>
+    <Rule enabled="true"><Name>V6Range</Name><Targets>2001:db8::1-2001:db8::ff</Targets><Action type="Proxy">10</Action></Rule>
+    <Rule enabled="true"><Name>BigNets</Name><Targets>{excess}</Targets><Action type="Direct"/></Rule>
+    <Rule enabled="true" interfaceId="{{11111111-1111-1111-1111-111111111111}}" skipIfInterfaceDown="true"><Name>Default</Name><Action type="Proxy">10</Action></Rule>
+  </RuleList>
+</ProxifierProfile>"#
+    );
+    let (cfg, notes) =
+        import_routing_with_notes(&AppConfig::default(), &xml, ExportFormat::ProxifierPpx).unwrap();
+    assert_eq!(cfg.rules.len(), 3);
+    assert_eq!(cfg.rules[0].processes, vec!["good.exe"]);
+    assert_eq!(cfg.rules[1].cidrs, vec!["2001:db8::1-2001:db8::ff"]);
+    assert!(notes.contains(&ImportNote::EntrySkipped {
+        rule: 1,
+        name: "Apps".into(),
+        entry: "C:\\Bad\\".into(),
+    }));
+    assert!(notes.contains(&ImportNote::EntrySkipped {
+        rule: 4,
+        name: "Default".into(),
+        entry: "interfaceId={11111111-1111-1111-1111-111111111111}".into(),
+    }));
+    assert!(notes.contains(&ImportNote::EntrySkipped {
+        rule: 4,
+        name: "Default".into(),
+        entry: "skipIfInterfaceDown=true".into(),
+    }));
+    assert!(!notes.iter().any(|n| matches!(
+        n,
+        ImportNote::AdapterBound { rule: 4, .. } | ImportNote::AdapterFallback { rule: 4, .. }
+    )));
+}

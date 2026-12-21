@@ -80,12 +80,13 @@ async fn run(core: Weak<UnifiedCore>) {
         }
         due.sort();
         // Busy, closing or an already-running probe are all fine to skip:
-        // nothing is marked done, so the next tick tries again.
-        if core.probe_all_nodes(&due).is_ok() {
-            if full {
+        // only members actually newly queued are marked done, so failures
+        // seen while a stale probe ran are re-checked on a later tick.
+        if let Ok(queued) = core.probe_nodes_queued(&due) {
+            if full && !queued.is_empty() {
                 last_round = Some(now);
             }
-            for id in due {
+            for id in queued {
                 pending.remove(&id);
                 last_probe.insert(id, now);
             }
