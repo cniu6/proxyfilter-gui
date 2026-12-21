@@ -16,7 +16,7 @@
 | 每个系统下载哪个文件、怎么安装、macOS 未签名时怎么打开 | [下载与安装](INSTALL.md) |
 | Linux、macOS 的便携档案、更新文件和安装包 | [Unix 桌面打包](UNIX_PACKAGING.md) |
 | 目标用户、交付范围与责任划分 | [需求与分工](REQUIREMENTS.md) |
-| 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) |
+| 哪些已做、哪些未做或待实测，下一步由谁验收 | [未完成事项与验收计划](ROADMAP_AND_ISSUES.md) · [长期审计清单](REAL_DEVICE_TESTING.md) |
 | 桌面改版、本地化和诊断怎么做、每批由谁交付 | [第二阶段执行计划](NEXT_PHASE_PLAN.md) |
 | L1–L8 引擎边界、默认 TUN 不开端口、各系统不注入的按程序重定向、Mixed 独立入口、路由规则与进程/网卡归属 | [引擎与分流](ENGINES_AND_ROUTING.md) |
 | 代理链（节点嵌套）：链模型、逐跳握手、测速、界面与导入导出取舍 | [代理链方案](PROXY_CHAIN.md) |
@@ -27,7 +27,7 @@
 | 各项开关在哪些引擎生效、本机代理内核自动绕过、并发连接上限、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |
-| 已验基线、如何复测、手动打包并下载 Windows 制品、PR 检查与分支保护 | [构建与验收](TESTING.md) |
+| 最新 `caaa863` 同步验证、已验基线、如何复测、手动打包并下载 Windows 制品、PR 检查与分支保护 | [构建与验收](TESTING.md#main-caaa863-同步验证与审计收口2026-12-21) |
 | 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
 | 磨砂材质、三态主题、三端自绘窗口外框、动效与控件体系 | [外观与主题](APPEARANCE_AND_THEME.md) |
 | 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](STYLE_STUDY_AND_REMAINING_WORK.md) |

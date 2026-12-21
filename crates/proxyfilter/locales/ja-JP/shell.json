@@ -60,6 +60,7 @@
   "open_about": "バージョン情報 {version} を開く",
   "caption_minimize": "ウィンドウを最小化",
   "caption_maximize": "ウィンドウを最大化または復元",
+  "caption_restore": "ウィンドウを復元",
   "caption_close": "ウィンドウを閉じる",
   "navigation": "メインナビゲーション"
 }

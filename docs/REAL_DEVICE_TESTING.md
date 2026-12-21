@@ -1,6 +1,6 @@
 # ProxyFilterGUI 全面审计与待办总清单（长期置顶 TODO）
 
-> 审计基线：`main` (`635dde2`)。本文档分三部分：**A. 本轮开分支直接修复的代码/UI/三端/文档缺陷**、**B. 需真机/签名/外部依赖的长期验收项**、**C. 独立大需求 / 设计边界（待拍板）**。
+> 审计基线：`main` (`caaa863`)。本文档分三部分：**A. 本轮开分支直接修复的代码/UI/三端/文档缺陷**、**B. 需真机/签名/外部依赖的长期验收项**、**C. 独立大需求 / 设计边界（待拍板）**。
 > 每完成一项并合入 `main` 后在此勾选并补充验证记录。
 
 ---
@@ -9,67 +9,67 @@
 
 ### A1. 代理分流引擎与核心（P0 / P1 / 精选 P2）
 
-- [ ] **[P0] `WfpFirewall` 防护与规则误拦修复**（`crates/proxyfilter-engine/src/wfp.rs`、`wfp/compiler.rs`）
-  - [ ] `BlockIpv6WhenProxyIsV4` 漏检 `dns_ip_leak_protection`，导致关闭防泄漏时仍无条件拦全部 IPv6。
-  - [ ] 同时含 `domains` 与 `cidrs` 的 AND 规则丢弃域名条件，误拦整段 CIDR。
-  - [ ] `TransportProtocol::Quic` 未限定端口 `443`，误拦全部 UDP。
-  - [ ] `Block` 规则带 `udp_action = Direct/Proxy` 时仍阻断 UDP。
-  - [ ] `report.truncated`（超过 `MAX_WFP_FILTERS = 512`）未记录日志。
-- [ ] **[P0] `DirectNic` 委派失败静默报 Running 与协议忽略**（`crates/proxyfilter-engine/src/direct_nic.rs`）
-  - [ ] 存在按应用/域名/端口规则但所有委派引擎启动失败时，不再吞错静默报 `Running`。
-  - [ ] 纯 CIDR 路由规则带单协议限制（`Tcp`/`Udp`/`Quic`）时不安装全局 IP 路由误伤其他协议。
-- [ ] **[P0/P1] `WinDivert` 防护、限流与一致性修复**（`crates/proxyfilter-engine/src/windivert_engine.rs`）
-  - [ ] 接入 DNS 防环（`loop_guard.check_dns_query`）与非 A/AAAA 过滤（`DnsFrames`）。
-  - [ ] 接入统一并发上限 `limits::flow_limit` + `note_limit_reached`（补齐 TCP 限流，替换写死的 UDP `512`）。
-  - [ ] `packet_loop` 补齐 `dns.bypass_lan_multicast` 链路本地与广播绕过；复用快照避免二次读锁；`open_diverted_udp_upstream` 补齐 `ASSOCIATE` 后防环校验。
-  - [ ] 修复 `rule_source` 写死 `User`、`udp_session_timeout_secs` 裁剪 `(5,300)`→`(1,86400)`、`lookup_proxy`→`lookup_route`、多余二次 `udp_policy_rejects`、`replace_context` 存活检查。
-- [ ] **[P1] macOS `Tun` IPv6 分裂路由缺 `-ifscope` 伴随路由**（`crates/proxyfilter-engine/src/tun/unix_tun.rs`）
-  - [ ] 为 `::/1` 与 `8000::/1` 补齐 `-ifscope <v6_iface>`（修复 macOS 26+ `IPV6_BOUND_IF` `ENETUNREACH`）。
-- [ ] **[P1] `Tun` 与 `transparent` 策略一致性修复**（`tun/stack.rs`、`tun/upstream.rs`、`transparent/udp.rs`）
-  - [ ] `DropUdp443ToForceTcp` 移至 `relay.decide` 之后（不误拦 `LoopGuard`），补 `flow.block()` 与日志/缓存。
-  - [ ] `TunStack` 热重载规则版本变化时清理/重评 `udp_sessions`；TCP 路径补 `bypass_lan_multicast`。
-  - [ ] `tun/upstream.rs` 尝试双栈代理的全部解析地址（非仅 `.next()`），DNS 拦截补 `block()` 与日志。
-- [ ] **[P1] `connections.rs` 监听器截断导致代理核心 PID 豁免失效**（`crates/proxyfilter-engine/src/connections.rs`）
-  - [ ] 将 `SocketState::Listen` 排名提前，避免连接数超过 8192 时截掉本地代理核心监听套接字。
-- [ ] **[P1] `os_compat.rs` 修复 `test_signing` 与 Linux `CAP_NET_ADMIN` 探测**（`crates/proxyfilter-engine/src/os_compat.rs`）
-- [ ] **[P1/P2] 其他引擎小修**
-  - [ ] `chain.rs` `http_connect` 跳过 `100`/`102`/`103` 临时响应。
-  - [ ] `EbpfRedirect` 回退模式 `tcp6` 就绪但 `udp6_ports` 全 0 时记录明确告警；`WfpCalloutRedirect` `port6 == 0` 记录明确告警。
-  - [ ] `macos/NetworkExtension/Extension/Provider.swift` 排除规则补 `0.0.0.0/8` 与 `::/128`。
-  - [ ] `proxyfilter-core/src/config/validate.rs` 检查方括号 IPv6 字面量一致性。
+- [x] **[P0] `WfpFirewall` 防护与规则误拦修复**（`crates/proxyfilter-engine/src/wfp.rs`、`wfp/compiler.rs`）
+  - [x] `BlockIpv6WhenProxyIsV4` 漏检 `dns_ip_leak_protection`，导致关闭防泄漏时仍无条件拦全部 IPv6。
+  - [x] 同时含 `domains` 与 `cidrs` 的 AND 规则丢弃域名条件，误拦整段 CIDR。
+  - [x] `TransportProtocol::Quic` 未限定端口 `443`，误拦全部 UDP。
+  - [x] `Block` 规则带 `udp_action = Direct/Proxy` 时仍阻断 UDP。
+  - [x] `report.truncated`（超过 `MAX_WFP_FILTERS = 512`）未记录日志。
+- [x] **[P0] `DirectNic` 委派失败静默报 Running 与协议忽略**（`crates/proxyfilter-engine/src/direct_nic.rs`）
+  - [x] 存在按应用/域名/端口规则但所有委派引擎启动失败时，不再吞错静默报 `Running`。
+  - [x] 纯 CIDR 路由规则带单协议限制（`Tcp`/`Udp`/`Quic`）时不安装全局 IP 路由误伤其他协议。
+- [x] **[P0/P1] `WinDivert` 防护、限流与一致性修复**（`crates/proxyfilter-engine/src/windivert_engine.rs`）
+  - [x] 接入 DNS 防环（`loop_guard.check_dns_query`）与非 A/AAAA 过滤（`DnsFrames`）。
+  - [x] 接入统一并发上限 `limits::flow_limit` + `note_limit_reached`（补齐 TCP 限流，替换写死的 UDP `512`）。
+  - [x] `packet_loop` 补齐 `dns.bypass_lan_multicast` 链路本地与广播绕过；复用快照避免二次读锁；`open_diverted_udp_upstream` 补齐 `ASSOCIATE` 后防环校验。
+  - [x] 修复 `rule_source` 写死 `User`、`udp_session_timeout_secs` 裁剪 `(5,300)`→`(1,86400)`、`lookup_proxy`→`lookup_route`、多余二次 `udp_policy_rejects`、`replace_context` 存活检查。
+- [x] **[P1] macOS `Tun` IPv6 分裂路由缺 `-ifscope` 伴随路由**（`crates/proxyfilter-engine/src/tun/unix_tun.rs`）
+  - [x] 为 `::/1` 与 `8000::/1` 补齐 `-ifscope <v6_iface>`（修复 macOS 26+ `IPV6_BOUND_IF` `ENETUNREACH`）。
+- [x] **[P1] `Tun` 与 `transparent` 策略一致性修复**（`tun/stack.rs`、`tun/upstream.rs`、`transparent/udp.rs`）
+  - [x] `DropUdp443ToForceTcp` 移至 `relay.decide` 之后（不误拦 `LoopGuard`），补 `flow.block()` 与日志/缓存。
+  - [x] `TunStack` 热重载规则版本变化时清理/重评 `udp_sessions`；TCP 路径补 `bypass_lan_multicast`。
+  - [x] `tun/upstream.rs` 尝试双栈代理的全部解析地址（非仅 `.next()`），DNS 拦截补 `block()` 与日志。
+- [x] **[P1] `connections.rs` 监听器截断导致代理核心 PID 豁免失效**（`crates/proxyfilter-engine/src/connections.rs`）
+  - [x] 将 `SocketState::Listen` 排名提前，避免连接数超过 8192 时截掉本地代理核心监听套接字。
+- [x] **[P1] `os_compat.rs` 修复 `test_signing` 与 Linux `CAP_NET_ADMIN` 探测**（`crates/proxyfilter-engine/src/os_compat.rs`）
+- [x] **[P1/P2] 其他引擎小修**
+  - [x] `chain.rs` `http_connect` 跳过 `100`/`102`/`103` 临时响应。
+  - [x] `EbpfRedirect` 回退模式 `tcp6` 就绪但 `udp6_ports` 全 0 时记录明确告警；`WfpCalloutRedirect` `port6 == 0` 记录明确告警。
+  - [x] `macos/NetworkExtension/Extension/Provider.swift` 排除规则补 `0.0.0.0/8` 与 `::/128`。
+  - [x] `proxyfilter-core/src/config/validate.rs` 检查方括号 IPv6 字面量一致性。
 
 ### A2. 前端可视化页面与四语同步（P1 / 精选 P2 / P3）
 
-- [ ] **[P1] 修正系统代理文案与实现矛盾（四语）**（`locales/*/engines.json`）：不再声称“停止时会自启端口”，方向“上方”→“下方”，统一 `zh-CN` `nic_use`，删除 10 个废弃孤儿键。
-- [ ] **[P1] 统一引擎状态展示**（`ui/views/engines.rs`、`ui/views/rules/bar/engine.rs`）：正确展示 `Degraded`/`StubReady`；规则快捷栏改读 `display_status()` 并在旧配置启用 `MixedInbound` 时保留匹配项。
-- [ ] **[P1] 防护页平台与策略一致**（`ui/views/protection.rs`）：`sw-dnscache-loop` 仅 Windows 显示；准确呈现 `Ipv6LeakPolicy` 三态（`DualStack` / `BlockIpv6WhenProxyIsV4` / `DirectIpv6`）而非误报为关闭。
-- [ ] **[P1] 规则快捷栏档案菜单**（`ui/views/rules/bar/profile.rs`）：空档案列表仍显示“另存为/管理”；补齐 `group`/`chain` 编辑态拦截。
-- [ ] **[P1] 确认弹窗关闭按钮无障碍标签**（`ui/views/confirm_modal.rs:664`）：`eng_tr::cancelled()` → `common::close()`。
-- [ ] **[P2] UI 数据与交互瑕疵**：
-  - [ ] `proxies/table.rs`：`Field::Server` 探测旋转状态解绑 `ip_running`；空态判空补 `proxy_chains.is_empty()`。
-  - [ ] `shell/titlebar.rs`：`ports_only` 胶囊补分隔符；Wayland 下隐藏/禁用无效的置顶按钮。
-  - [ ] `updates/view.rs`：`Phase::Idle` 不显示“正在检查…”。
-  - [ ] `connections/page.rs`：暂停时 QUIC 筛选改读 `shown_snapshot(app)`。
-  - [ ] `ui/appearance.rs`：Windows 10 不再显示 `"Auto (Mica)"`；替换窗口图标时 `DestroyIcon` 旧句柄。
-  - [ ] `locales/zh-TW/{protection,settings,overview,ports}.json`：清理混入简体字、引号、`->` 与术语混用。
-  - [ ] `shell/frame.rs` 最大化按钮无障碍标签随 `is_maximized()` 切换；`settings/service.rs` 图标按钮补 `accessibility_label`。
+- [x] **[P1] 修正系统代理文案与实现矛盾（四语）**（`locales/*/engines.json`）：不再声称“停止时会自启端口”，方向“上方”→“下方”，统一 `zh-CN` `nic_use`，删除 10 个废弃孤儿键。
+- [x] **[P1] 统一引擎状态展示**（`ui/views/engines.rs`、`ui/views/rules/bar/engine.rs`）：正确展示 `Degraded`/`StubReady`；规则快捷栏改读 `display_status()` 并在旧配置启用 `MixedInbound` 时保留匹配项。
+- [x] **[P1] 防护页平台与策略一致**（`ui/views/protection.rs`）：`sw-dnscache-loop` 仅 Windows 显示；准确呈现 `Ipv6LeakPolicy` 三态（`DualStack` / `BlockIpv6WhenProxyIsV4` / `DirectIpv6`）而非误报为关闭。
+- [x] **[P1] 规则快捷栏档案菜单**（`ui/views/rules/bar/profile.rs`）：空档案列表仍显示“另存为/管理”；补齐 `group`/`chain` 编辑态拦截。
+- [x] **[P1] 确认弹窗关闭按钮无障碍标签**（`ui/views/confirm_modal.rs:664`）：`eng_tr::cancelled()` → `common::close()`。
+- [x] **[P2] UI 数据与交互瑕疵**：
+  - [x] `proxies/table.rs`：`Field::Server` 探测旋转状态解绑 `ip_running`；空态判空补 `proxy_chains.is_empty()`。
+  - [x] `shell/titlebar.rs`：`ports_only` 胶囊补分隔符；Wayland 下隐藏/禁用无效的置顶按钮。
+  - [x] `updates/view.rs`：`Phase::Idle` 不显示“正在检查…”。
+  - [x] `connections/page.rs`：暂停时 QUIC 筛选改读 `shown_snapshot(app)`。
+  - [x] `ui/appearance.rs`：Windows 10 不再显示 `"Auto (Mica)"`；替换窗口图标时 `DestroyIcon` 旧句柄。
+  - [x] `locales/zh-TW/{protection,settings,overview,ports}.json`：清理混入简体字、引号、`->` 与术语混用。
+  - [x] `shell/frame.rs` 最大化按钮无障碍标签随 `is_maximized()` 切换；`settings/service.rs` 图标按钮补 `accessibility_label`。
 
 ### A3. 三端系统能力与打包一致性（P1 / 精选 P2 / P3）
 
-- [ ] **[P1] Linux AppImage 自启动路径**（`crates/proxyfilter/src/system/unix.rs`）：优先使用 `$APPIMAGE` 而非临时 `/tmp/.mount_*`。
-- [ ] **[P1] Windows NSIS 卸载清理 `ProxyFilterService`**（`installer/ProxyFilterGUI.nsi`）：卸载时先停止并删除残留服务。
-- [ ] **[P1] Unix 更新器残留与多架构识别**（`crates/proxyfilter/src/core/update/install.rs`）：备份目录不再留在 macOS `Contents/MacOS/` 内；`installed_by_dpkg()` 支持 `proxyfiltergui:<arch>.list`。
-- [ ] **[P2/P3] 三端小修**：
-  - [ ] `system/win32.rs` `set_autostart` 改用 `RegCreateKeyExW`。
-  - [ ] `system/unix/linux_window.rs:76` X11/XWayland 缩放不因存在 `WAYLAND_DISPLAY` 直接跳过。
-  - [ ] `system/unix/macos_window.rs:73` `window.screen()` 为空时回退 `NSScreen::mainScreen`。
-  - [ ] `tray/linux.rs` 扩展 `GTK_THEME` 匹配（`BreezeDark`/`_Dark`）并避免 `repaint()` 双次刷新旧色调。
-  - [ ] `core/cli.rs` `--help` 标注 `--service` 仅 Windows。
-  - [ ] `ui/app_icons.rs:413` macOS 嵌套 `.app/` 改用 `.rfind(".app/")`。
+- [x] **[P1] Linux AppImage 自启动路径**（`crates/proxyfilter/src/system/unix.rs`）：优先使用 `$APPIMAGE` 而非临时 `/tmp/.mount_*`。
+- [x] **[P1] Windows NSIS 卸载清理 `ProxyFilterService`**（`installer/ProxyFilterGUI.nsi`）：卸载时先停止并删除残留服务。
+- [x] **[P1] Unix 更新器残留与多架构识别**（`crates/proxyfilter/src/core/update/install.rs`）：备份目录不再留在 macOS `Contents/MacOS/` 内；`installed_by_dpkg()` 支持 `proxyfiltergui:<arch>.list`。
+- [x] **[P2/P3] 三端小修**：
+  - [x] `system/win32.rs` `set_autostart` 改用 `RegCreateKeyExW`。
+  - [x] `system/unix/linux_window.rs:76` X11/XWayland 缩放不因存在 `WAYLAND_DISPLAY` 直接跳过。
+  - [x] `system/unix/macos_window.rs:73` `window.screen()` 为空时回退 `NSScreen::mainScreen`。
+  - [x] `tray/linux.rs` 扩展 `GTK_THEME` 匹配（`BreezeDark`/`_Dark`）并避免 `repaint()` 双次刷新旧色调。
+  - [x] `core/cli.rs` `--help` 标注 `--service` 仅 Windows。
+  - [x] `ui/app_icons.rs:413` macOS 嵌套 `.app/` 改用 `.rfind(".app/")`。
 
 ### A4. 文档与失效链接同步
 
-- [ ] 更新 `docs/NEXT_PHASE_PLAN.md`、`docs/ROADMAP_AND_ISSUES.md`、`docs/ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md`、`docs/ADVANCED_PROTECTION.md`、`docs/STYLE_STUDY_AND_REMAINING_WORK.md`、`docs/TESTING.md`，修复 11 处失效相对链接与过时结论（`WinsockHook`、`SystemProxyPac`、`WinDivert` 8KB→32KiB、PR 检查分层等）。
+- [x] 更新 `docs/NEXT_PHASE_PLAN.md`、`docs/ROADMAP_AND_ISSUES.md`、`docs/ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md`、`docs/ADVANCED_PROTECTION.md`、`docs/STYLE_STUDY_AND_REMAINING_WORK.md`、`docs/TESTING.md`，修复 11 处失效相对链接与过时结论（`WinsockHook`、`SystemProxyPac`、`WinDivert` 8KB→32KiB、PR 检查分层等）。
 
 ---
 

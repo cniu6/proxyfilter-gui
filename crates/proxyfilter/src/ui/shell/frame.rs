@@ -333,7 +333,7 @@ pub(in crate::ui) fn caption_action(
     button: Stateful<Div>,
     area: WindowControlArea,
 ) -> Stateful<Div> {
-    caption_action_impl(button, area, None)
+    caption_action_impl(button, area, None, false)
 }
 
 /// Caption action for the primary app window, whose close button can hide to
@@ -342,17 +342,20 @@ pub(super) fn app_caption_action(
     button: Stateful<Div>,
     area: WindowControlArea,
     app: &Entity<ProxyFilterApp>,
+    maximized: bool,
 ) -> Stateful<Div> {
-    caption_action_impl(button, area, Some(app.clone()))
+    caption_action_impl(button, area, Some(app.clone()), maximized)
 }
 
 fn caption_action_impl(
     button: Stateful<Div>,
     area: WindowControlArea,
     app: Option<Entity<ProxyFilterApp>>,
+    maximized: bool,
 ) -> Stateful<Div> {
     let label = match area {
         WindowControlArea::Min => crate::i18n::shell::caption_minimize(),
+        WindowControlArea::Max if maximized => crate::i18n::shell::caption_restore(),
         WindowControlArea::Max => crate::i18n::shell::caption_maximize(),
         WindowControlArea::Close => crate::i18n::shell::caption_close(),
         WindowControlArea::Drag => return button.window_control_area(area),

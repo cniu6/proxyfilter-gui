@@ -166,26 +166,29 @@ impl ProxyFilterApp {
         let fg = theme.foreground;
 
         let app_entity = cx.entity();
-        let native_btn =
-            move |id: &'static str, area: WindowControlArea, icon: IconName, close: bool| {
-                let (hover_bg, press_bg, hover_fg) = if close {
-                    (theme.danger, theme.danger_active, theme.danger_foreground)
-                } else {
-                    (hover_plain, active_plain, fg)
-                };
-                let button = div()
-                    .id(id)
-                    .w(tokens::CAPTION_WIDTH)
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(fg)
-                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                    .active(move |s| s.bg(press_bg).text_color(hover_fg))
-                    .child(Icon::new(icon).small());
-                frame::app_caption_action(button, area, &app_entity)
+        let native_btn = move |id: &'static str,
+                               area: WindowControlArea,
+                               icon: IconName,
+                               close: bool,
+                               maximized: bool| {
+            let (hover_bg, press_bg, hover_fg) = if close {
+                (theme.danger, theme.danger_active, theme.danger_foreground)
+            } else {
+                (hover_plain, active_plain, fg)
             };
+            let button = div()
+                .id(id)
+                .w(tokens::CAPTION_WIDTH)
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(fg)
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .active(move |s| s.bg(press_bg).text_color(hover_fg))
+                .child(Icon::new(icon).small());
+            frame::app_caption_action(button, area, &app_entity, maximized)
+        };
         let captions = Captions::for_window(window);
 
         let pinned = self.always_on_top;
@@ -247,6 +250,7 @@ impl ProxyFilterApp {
                         WindowControlArea::Min,
                         IconName::WindowMinimize,
                         false,
+                        false,
                     ))
                 })
                 .when(captions.max, |row| {
@@ -255,6 +259,7 @@ impl ProxyFilterApp {
                         WindowControlArea::Max,
                         max_icon,
                         false,
+                        window.is_maximized(),
                     ))
                 })
                 .when(captions.close, |row| {
@@ -263,6 +268,7 @@ impl ProxyFilterApp {
                         WindowControlArea::Close,
                         IconName::WindowClose,
                         true,
+                        false,
                     ))
                 }),
         )
@@ -280,6 +286,7 @@ mod tests {
                 for name in [
                     tr::caption_minimize(),
                     tr::caption_maximize(),
+                    tr::caption_restore(),
                     tr::caption_close(),
                 ] {
                     assert!(!name.is_empty());

@@ -63,5 +63,6 @@ crate::i18n::catalog! {
     open_about(version);
     caption_minimize;
     caption_maximize;
+    caption_restore;
     caption_close;
 }

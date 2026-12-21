@@ -9,6 +9,14 @@ fn valid_text(value: &str) -> bool {
 }
 
 fn valid_host(value: &str) -> bool {
+    // Some import formats keep IPv6 literals in brackets. Accept that spelling
+    // only when the brackets contain a real IP, so a malformed pair cannot fall
+    // through to the hostname grammar as a bogus domain.
+    if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        return inner
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| !ip.to_canonical().is_unspecified() && !ip.is_multicast());
+    }
     if let Ok(ip) = value.parse::<IpAddr>() {
         return !ip.to_canonical().is_unspecified() && !ip.is_multicast();
     }

@@ -251,6 +251,22 @@ fn validation_rejects_bad_listeners_references_and_secrets_before_writing() {
 }
 
 #[test]
+fn node_host_validation_accepts_bracketed_ipv6_and_rejects_malformed_brackets() {
+    let dir = tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let mut cfg = decode_toml(sample()).unwrap();
+    for host in ["::1", "[::1]", "[2001:db8::1]"] {
+        cfg.proxies[0].host = host.into();
+        cfg.validate().unwrap();
+        store.save_config(&cfg).unwrap();
+    }
+    for host in ["[::1", "::1]", "[example.org]", "[::gg]"] {
+        cfg.proxies[0].host = host.into();
+        assert!(cfg.validate().is_err(), "{host} must not pass as a host");
+    }
+}
+
+#[test]
 fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
     let dir = tempdir().unwrap();
     let store = PersistenceStore::new(dir.path());
