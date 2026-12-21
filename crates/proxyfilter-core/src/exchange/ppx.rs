@@ -121,10 +121,11 @@ fn proxies(
 ) -> Result<HashMap<u32, String>> {
     container(list, &[], &["Proxy"])?;
     let mut ids: HashMap<u32, String> = HashMap::new();
+    let mut seen_ids: HashSet<u32> = HashSet::new();
     let mut numbers: HashMap<String, u32> = HashMap::new();
     for p in list.children().filter(Node::is_element) {
         let number = proxy_id(p.attribute("id").unwrap_or_default())?;
-        ensure!(!ids.contains_key(&number), Issue::PpxDuplicate);
+        ensure!(seen_ids.insert(number), Issue::PpxDuplicate);
         let (imported, options) = match proxy(p, number) {
             Ok(found) => found,
             Err(err) => {
@@ -231,14 +232,28 @@ impl At<'_> {
 
 fn targets(rule: &mut RoutingRule, items: &[String], at: &At<'_>, notes: &mut Vec<ImportNote>) {
     let all: HashSet<&str> = items.iter().map(String::as_str).collect();
+    let mut net_count = 0usize;
     for t in items {
         if !plain(t) {
             notes.push(at.skip(t));
         } else if let Ok(ip) = t.parse::<IpAddr>() {
+            if net_count >= terms::MAX_RULE_NETS {
+                notes.push(at.skip(t));
+                continue;
+            }
+            net_count += 1;
             rule.cidrs
                 .push(format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 }));
-        } else if (t.contains('/') || numeric(t)) && terms::valid_address_term(t) {
-            // CIDR, `a-b` ranges and `10.2.*.*` wildcards are native address entries.
+        } else if let Some(count) = (t.contains('/') || t.contains(':') || numeric(t))
+            .then(|| terms::address_net_count(t))
+            .flatten()
+        {
+            // CIDR, `a-b` ranges (IPv4/IPv6) and `10.2.*.*` wildcards are native address entries.
+            if net_count + count > terms::MAX_RULE_NETS {
+                notes.push(at.skip(t));
+                continue;
+            }
+            net_count += count;
             rule.cidrs.push(t.clone());
         } else if let Some(suffix) = t.strip_prefix("*.") {
             if numeric(suffix) || !terms::valid_domain_term(t) {
@@ -313,7 +328,7 @@ fn parse_rule(
     let mut local = Vec::new();
     if let Some(apps) = entries(elem, "Applications")? {
         for app in apps {
-            if plain(&app) {
+            if plain(&app) && !app.ends_with(['/', '\\']) {
                 r.processes.push(app);
             } else {
                 local.push(at.skip(&app));
@@ -367,20 +382,40 @@ fn parse_rule(
             _ => {}
         }
         if !matches!(r.action, RuleAction::Block) {
-            notes.push(ImportNote::AdapterBound {
-                rule: at.rule,
-                name: name.clone(),
-                adapter: adapter.to_owned(),
-            });
             if elem.attribute("skipIfInterfaceDown") == Some("true") {
                 r.nic_missing_policy = NicMissingPolicy::FallbackDirect;
-                notes.push(ImportNote::AdapterFallback {
-                    rule: at.rule,
-                    name,
-                });
             } else {
                 // The rule still applies while the adapter is down: fail closed.
                 r.nic_missing_policy = NicMissingPolicy::Block;
+            }
+            let default_target = r.enabled && catch_all(&r);
+            let adapter_kept = !default_target || matches!(r.action, RuleAction::DirectNic(_));
+            if adapter_kept {
+                notes.push(ImportNote::AdapterBound {
+                    rule: at.rule,
+                    name: name.clone(),
+                    adapter: adapter.to_owned(),
+                });
+            } else {
+                notes.push(ImportNote::EntrySkipped {
+                    rule: at.rule,
+                    name: name.clone(),
+                    entry: format!("interfaceId={adapter}"),
+                });
+            }
+            if r.nic_missing_policy == NicMissingPolicy::FallbackDirect {
+                if !default_target {
+                    notes.push(ImportNote::AdapterFallback {
+                        rule: at.rule,
+                        name,
+                    });
+                } else {
+                    notes.push(ImportNote::EntrySkipped {
+                        rule: at.rule,
+                        name,
+                        entry: "skipIfInterfaceDown=true".to_owned(),
+                    });
+                }
             }
         }
     }

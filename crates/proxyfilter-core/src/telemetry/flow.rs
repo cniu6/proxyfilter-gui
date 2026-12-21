@@ -10,6 +10,8 @@ struct Pending {
     down: AtomicU64,
     /// Whether any payload moved in either direction, kept after `collect`.
     moved: std::sync::atomic::AtomicBool,
+    /// Whether any downstream payload was delivered, kept across `clear_all` and `slot == None`.
+    replied: std::sync::atomic::AtomicBool,
     rtt: AtomicU32,
     route: Route,
     proto: TransportProtocol,
@@ -89,6 +91,9 @@ impl FlowGuard {
         if up != 0 || down != 0 {
             self.pending.moved.store(true, Relaxed);
         }
+        if down != 0 {
+            self.pending.replied.store(true, Relaxed);
+        }
         if let Some(meter) = &self.port {
             meter.write(up, down);
         }
@@ -166,11 +171,9 @@ impl Drop for FlowGuard {
             meter.active.fetch_sub(1, Relaxed);
         }
         let mut state = self.store.state.lock();
-        let mut replied = false;
         if let Some(mut active) = self.slot.and_then(|slot| state.active.remove(&slot)) {
             active.collect(&mut state.usage);
             if let Some(mut record) = active.snapshot().filter(|_| !self.retry) {
-                replied = record.down_bytes > 0;
                 record.state = self.terminal;
                 if self.terminal == ConnectionState::Error {
                     record.failure = self.failure;
@@ -178,6 +181,7 @@ impl Drop for FlowGuard {
                 state.remember(record);
             }
         }
+        let replied = self.pending.replied.load(Relaxed);
         if let Route::Proxy(node) = &self.pending.route {
             if matches!(self.terminal, ConnectionState::Error)
                 && !replied
@@ -233,6 +237,7 @@ impl TelemetryStore {
             up: AtomicU64::default(),
             down: AtomicU64::default(),
             moved: Default::default(),
+            replied: Default::default(),
             rtt: AtomicU32::new(record.rtt_ms),
             route,
             proto,
