@@ -11,7 +11,7 @@ pub(super) const CONFIG_CREATE: Problem = Problem::new(tr::config_create, "PF100
 pub(super) const CONFIG_RESTORED: Problem = Problem::new(tr::config_restored, "PF1006");
 pub(super) const LEFTOVERS_CLEARED: Problem = Problem::new(tr::leftovers_cleared, "PF1007");
 pub(super) const SYSTEM_PROXY_RECOVERED: Problem =
-    Problem::new(tr::system_proxy_recovered, "PF1008");
+    Problem::new(tr::system_proxy_recovered, "PF1036");
 pub(super) const ENGINE_UNKNOWN: Problem = Problem::new(tr::engine_unknown, "PF1010");
 pub(super) const RUNTIME_START: Problem = Problem::new(tr::runtime_start, "PF1011");
 pub(super) const CLOSING: Problem = Problem::new(tr::stopping, "PF1012");
