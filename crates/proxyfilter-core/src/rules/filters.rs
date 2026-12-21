@@ -138,7 +138,7 @@ fn glob(mut pattern: &str, mut value: &str) -> bool {
 /// One address selector may expand to at most this many prefixes.
 const MAX_ENTRY_NETS: usize = 512;
 /// All address selectors of one rule share this prefix budget.
-const MAX_RULE_NETS: usize = 4096;
+pub(crate) const MAX_RULE_NETS: usize = 4096;
 
 fn invalid_address() -> anyhow::Error {
     Issue::Network.into()
@@ -253,9 +253,10 @@ pub(crate) fn valid_domain_term(text: &str) -> bool {
     Domain::parse(text).is_ok()
 }
 
-/// Whether one target entry is a valid address, prefix, range or wildcard.
-pub(crate) fn valid_address_term(text: &str) -> bool {
-    address_nets(text).is_ok()
+/// Whether one target entry is a valid address, prefix, range or wildcard,
+/// returning how many CIDR prefixes it expands into.
+pub(crate) fn address_net_count(text: &str) -> Option<usize> {
+    address_nets(text).ok().map(|v| v.len())
 }
 
 /// Whether one port entry (single or `a-b`) is valid.

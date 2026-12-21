@@ -137,7 +137,8 @@ struct OwnerProcess {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0,
               size == MemoryLayout<kinfo_proc>.stride,
-              info.kp_proc.p_pid == pid else { return nil }
+              info.kp_proc.p_pid == pid,
+              info.kp_proc.p_stat != SZOMB else { return nil }
         let started = info.kp_proc.p_un.__p_starttime
         return OwnerProcess(pid: pid, seconds: Int(started.tv_sec), micros: Int32(started.tv_usec))
     }

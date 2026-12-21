@@ -78,11 +78,19 @@ pub(crate) fn reclaim(
         let Ok(rules) = run("ip", &["-N", family, "rule", "show"]) else {
             continue;
         };
+        let pref_tok = format!("{pref}:");
         let ours = rules.lines().filter(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            fields.first() == Some(&format!("{pref}:").as_str())
-                && fields.windows(2).any(|p| p == ["fwmark", mark.as_str()])
-                && fields.windows(2).any(|p| p == ["lookup", table.as_str()])
+            fields.as_slice()
+                == [
+                    pref_tok.as_str(),
+                    "from",
+                    "all",
+                    "fwmark",
+                    mark.as_str(),
+                    "lookup",
+                    table.as_str(),
+                ]
         });
         for _ in ours {
             run(

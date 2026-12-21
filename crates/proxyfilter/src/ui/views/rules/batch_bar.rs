@@ -156,6 +156,7 @@ pub(in crate::ui) fn render(
         Button::new("rule-batch-action")
             .text_label(tr::batch_change_action())
             .disabled(app.rule.is_some() || is_default_only),
+        action_popover::PopoverSlot::Batch,
         action_popover::PopoverTarget::Selection,
         app.rule.is_some() || is_default_only,
         cx,

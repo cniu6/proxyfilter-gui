@@ -347,6 +347,7 @@ fn group_header_el(
             action_kind,
             action_label,
             rules_tr::group_action_tooltip(),
+            action_popover::PopoverSlot::Group,
             action_popover::PopoverTarget::Group {
                 header_ix: ix,
                 name: info.name.clone(),
@@ -363,6 +364,7 @@ fn group_header_el(
         Switch::new(format!("rule-group-enabled-{ix}"))
             .checked(info.all_enabled)
             .xsmall()
+            .disabled(app.rule.is_some())
             .tooltip(rules_tr::group_toggle_all())
             .accessibility_label(format!("{} · {}", info.name, rules_tr::group_toggle_all()))
             .on_change(cx.listener(move |this, val, window, cx| {

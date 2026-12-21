@@ -96,7 +96,7 @@ pub(crate) fn reclaim(listening: impl Fn(u16, bool) -> bool) -> Result<bool> {
     if targets.is_empty() || targets.iter().any(|&(port, v6)| listening(port, v6)) {
         return Ok(false);
     }
-    remove(None);
+    cmd::run(PFCTL, &["-a", ANCHOR, "-F", "all"]).context("无法清理残留 pf 锚点")?;
     Ok(true)
 }
 

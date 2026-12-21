@@ -10,7 +10,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
 use std::time::Duration;
 use windows::core::{GUID, PCSTR};
-use windows::Win32::Foundation::{ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE};
+use windows::Win32::Foundation::{
+    ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
+};
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
     DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, GetBestRoute2, InitializeIpForwardEntry,
@@ -196,7 +198,7 @@ fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
 
 struct RouteGuard {
     installed: Vec<MIB_IPFORWARD_ROW2>,
-    saved: Vec<crate::leftovers::RouteEntry>,
+    saved: Vec<(usize, crate::leftovers::RouteEntry)>,
     /// Addresses this run added. IPv4 is left untouched because old configs
     /// relied on the adapter keeping its address; a pre-existing ULA address
     /// is not ours to delete even when the opt-in is enabled.
@@ -382,24 +384,36 @@ impl RouteGuard {
 
 impl RouteGuard {
     fn remember_bypass(&mut self, row: &MIB_IPFORWARD_ROW2, ip: IpAddr) {
-        self.saved.push(crate::leftovers::RouteEntry {
-            prefix: ipnet::IpNet::from(ip),
-            nic: unsafe { row.InterfaceLuid.Value }.to_string(),
-            gateway: sockaddr_ip(&row.NextHop),
-        });
-        crate::leftovers::routes::record(SAVED_BYPASS, &self.saved);
+        let idx = self.installed.len();
+        self.saved.push((
+            idx,
+            crate::leftovers::RouteEntry {
+                prefix: ipnet::IpNet::from(ip),
+                nic: unsafe { row.InterfaceLuid.Value }.to_string(),
+                gateway: sockaddr_ip(&row.NextHop).map(|g| g.to_string()),
+            },
+        ));
+        let entries: Vec<_> = self.saved.iter().map(|(_, e)| e.clone()).collect();
+        crate::leftovers::routes::record(SAVED_BYPASS, &entries);
     }
 }
 
 impl Drop for RouteGuard {
     fn drop(&mut self) {
-        self.saved.clear();
-        crate::leftovers::routes::record(SAVED_BYPASS, &[]);
-        for row in self.installed.drain(..).rev() {
-            unsafe {
-                let _ = DeleteIpForwardEntry2(&row);
+        let mut failed = std::collections::HashSet::new();
+        for (idx, row) in self.installed.drain(..).enumerate().rev() {
+            let rc = unsafe { DeleteIpForwardEntry2(&row) };
+            if rc != ERROR_SUCCESS && rc != ERROR_NOT_FOUND {
+                tracing::warn!(code = rc.0, "bypass route cleanup failed; keeping record");
+                failed.insert(idx);
             }
         }
+        let remaining: Vec<_> = self
+            .saved
+            .drain(..)
+            .filter_map(|(idx, entry)| failed.contains(&idx).then_some(entry))
+            .collect();
+        crate::leftovers::routes::record(SAVED_BYPASS, &remaining);
         for row in self.addresses.drain(..).rev() {
             unsafe {
                 let _ = DeleteUnicastIpAddressEntry(&row);

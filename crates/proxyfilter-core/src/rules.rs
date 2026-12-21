@@ -10,7 +10,9 @@ mod filters;
 /// Single-entry checks for importers that convert entry by entry and must
 /// drop an unsupported entry instead of failing a whole rule.
 pub(crate) mod terms {
-    pub(crate) use super::filters::{valid_address_term, valid_domain_term, valid_port_term};
+    pub(crate) use super::filters::{
+        address_net_count, valid_domain_term, valid_port_term, MAX_RULE_NETS,
+    };
 }
 #[cfg(test)]
 mod groups_tests;

@@ -5,10 +5,10 @@
 //! run started from a terminal.
 
 use super::UnifiedCore;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Console::{
-    SetConsoleCtrlHandler, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+    SetConsoleCtrlHandler, CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -16,10 +16,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, MSG, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
 };
 
-static CORE: OnceLock<Arc<UnifiedCore>> = OnceLock::new();
+static CORE: OnceLock<Weak<UnifiedCore>> = OnceLock::new();
 
 fn stop() {
-    if let Some(core) = CORE.get() {
+    if let Some(core) = CORE.get().and_then(Weak::upgrade) {
         let _ = core.shutdown();
     }
 }
@@ -46,7 +46,7 @@ unsafe extern "system" fn window_proc(
 unsafe extern "system" fn console_handler(event: u32) -> i32 {
     if matches!(
         event,
-        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
+        CTRL_C_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
     ) {
         stop();
     }
@@ -101,7 +101,7 @@ impl UnifiedCore {
     /// Stop engines and restore system settings when Windows logs off or
     /// shuts down, or the console window running us is closed.
     pub fn stop_on_session_end(self: &Arc<Self>) {
-        if CORE.set(Arc::clone(self)).is_err() {
+        if CORE.set(Arc::downgrade(self)).is_err() {
             return;
         }
         // SAFETY: registering a handler with the signature Windows expects.

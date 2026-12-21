@@ -216,6 +216,7 @@ fn interactive_action(
         row.action.kind,
         row.action.label.clone(),
         tr::click_change_action(),
+        action_popover::PopoverSlot::Row,
         target,
         draft,
         cx,
