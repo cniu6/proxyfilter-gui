@@ -521,7 +521,7 @@ pub(crate) mod windows_routes {
     use anyhow::Result;
     use ipnet::IpNet;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use windows::Win32::Foundation::{ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS};
+    use windows::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS};
     use windows::Win32::NetworkManagement::IpHelper::{
         CreateIpForwardEntry2, DeleteIpForwardEntry2, InitializeIpForwardEntry, MIB_IPFORWARD_ROW2,
     };
@@ -568,11 +568,15 @@ pub(crate) mod windows_routes {
         let mut row = MIB_IPFORWARD_ROW2::default();
         unsafe { InitializeIpForwardEntry(&mut row) };
         row.InterfaceLuid = NET_LUID_LH { Value: luid };
+        let gw_ip = entry
+            .gateway
+            .as_deref()
+            .and_then(|g| g.split('%').next()?.parse::<IpAddr>().ok());
         match entry.prefix {
             IpNet::V4(v4) => {
                 row.DestinationPrefix.Prefix = sockaddr_v4(v4.network());
                 row.DestinationPrefix.PrefixLength = v4.prefix_len();
-                row.NextHop = sockaddr_v4(match entry.gateway {
+                row.NextHop = sockaddr_v4(match gw_ip {
                     Some(IpAddr::V4(gw)) => gw,
                     _ => Ipv4Addr::UNSPECIFIED,
                 });
@@ -580,7 +584,7 @@ pub(crate) mod windows_routes {
             IpNet::V6(v6) => {
                 row.DestinationPrefix.Prefix = sockaddr_v6(v6.network());
                 row.DestinationPrefix.PrefixLength = v6.prefix_len();
-                row.NextHop = sockaddr_v6(match entry.gateway {
+                row.NextHop = sockaddr_v6(match gw_ip {
                     Some(IpAddr::V6(gw)) => gw,
                     _ => Ipv6Addr::UNSPECIFIED,
                 });
@@ -590,14 +594,30 @@ pub(crate) mod windows_routes {
     }
 
     /// Delete the routes of list `name` that a previous run never removed.
+    /// Entries whose deletion failed for reasons other than absence are kept.
     pub(crate) fn undo_list(name: &str) -> bool {
+        let saved = crate::leftovers::routes::load(name);
+        if saved.is_empty() {
+            return false;
+        }
         let mut removed = false;
-        for entry in crate::leftovers::routes::load(name) {
+        let mut remaining = Vec::new();
+        for entry in saved {
             if let Some(row) = row_of(&entry) {
-                removed |= unsafe { DeleteIpForwardEntry2(&row) } == ERROR_SUCCESS;
+                let rc = unsafe { DeleteIpForwardEntry2(&row) };
+                if rc == ERROR_SUCCESS {
+                    removed = true;
+                } else if rc != ERROR_NOT_FOUND {
+                    tracing::warn!(
+                        prefix = %entry.prefix,
+                        code = rc.0,
+                        "leftover Windows route kept for retry"
+                    );
+                    remaining.push(entry);
+                }
             }
         }
-        crate::leftovers::routes::record(name, &[]);
+        crate::leftovers::routes::record(name, &remaining);
         removed
     }
 
@@ -634,7 +654,7 @@ pub(crate) mod windows_routes {
                 let entry = crate::leftovers::RouteEntry {
                     prefix: spec.prefix,
                     nic: spec.luid.to_string(),
-                    gateway: spec.gateway,
+                    gateway: spec.gateway.map(|g| g.to_string()),
                 };
                 let Some(mut row) = row_of(&entry) else {
                     continue;

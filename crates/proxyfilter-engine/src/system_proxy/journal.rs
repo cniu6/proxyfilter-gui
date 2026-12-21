@@ -57,6 +57,12 @@ pub(super) fn recover(
         return Ok(Recovery::Nothing);
     };
     let current = read()?;
+    if current != record.original && record.written.is_none() {
+        // Partial write whose readback failed cannot be verified for forced
+        // restore; drop the unrecoverable journal instead of failing every boot.
+        let _ = std::fs::remove_file(path);
+        return Ok(Recovery::LeftAlone);
+    }
     let outcome = if current == record.original {
         Recovery::Nothing
     } else if record.written.as_ref() == Some(&current) {

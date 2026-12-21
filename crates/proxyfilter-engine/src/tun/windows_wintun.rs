@@ -10,7 +10,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
 use std::time::Duration;
 use windows::core::{GUID, PCSTR};
-use windows::Win32::Foundation::{ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE};
+use windows::Win32::Foundation::{
+    ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HMODULE,
+};
 use windows::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
     DeleteIpForwardEntry2, DeleteUnicastIpAddressEntry, GetBestRoute2, InitializeIpForwardEntry,
@@ -385,7 +387,7 @@ impl RouteGuard {
         self.saved.push(crate::leftovers::RouteEntry {
             prefix: ipnet::IpNet::from(ip),
             nic: unsafe { row.InterfaceLuid.Value }.to_string(),
-            gateway: sockaddr_ip(&row.NextHop),
+            gateway: sockaddr_ip(&row.NextHop).map(|g| g.to_string()),
         });
         crate::leftovers::routes::record(SAVED_BYPASS, &self.saved);
     }
@@ -393,13 +395,21 @@ impl RouteGuard {
 
 impl Drop for RouteGuard {
     fn drop(&mut self) {
-        self.saved.clear();
-        crate::leftovers::routes::record(SAVED_BYPASS, &[]);
-        for row in self.installed.drain(..).rev() {
-            unsafe {
-                let _ = DeleteIpForwardEntry2(&row);
+        let mut failed = std::collections::HashSet::new();
+        for (idx, row) in self.installed.drain(..).enumerate().rev() {
+            let rc = unsafe { DeleteIpForwardEntry2(&row) };
+            if rc != ERROR_SUCCESS && rc != ERROR_NOT_FOUND {
+                tracing::warn!(code = rc.0, "bypass route cleanup failed; keeping record");
+                failed.insert(idx);
             }
         }
+        let remaining: Vec<_> = self
+            .saved
+            .drain(..)
+            .enumerate()
+            .filter_map(|(idx, entry)| failed.contains(&idx).then_some(entry))
+            .collect();
+        crate::leftovers::routes::record(SAVED_BYPASS, &remaining);
         for row in self.addresses.drain(..).rev() {
             unsafe {
                 let _ = DeleteUnicastIpAddressEntry(&row);

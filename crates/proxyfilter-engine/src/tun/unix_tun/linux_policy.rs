@@ -131,17 +131,32 @@ pub(crate) fn reclaim(family: &str) -> Result<bool> {
     let rules = read(family, &["rule", "show"])?;
     let routes = read(family, &["route", "show", "table", "all"])?;
     let stale = stale_rules(&rules, &routes);
+    let mut removed = false;
     for args in &stale {
-        let _ = crate::unix_command::system_tool(
+        match crate::unix_command::system_tool(
             "ip",
             std::iter::once(family).chain(args.iter().map(String::as_str)),
             &[],
-        );
+        ) {
+            Ok(out) if out.status.success() => removed = true,
+            Ok(out) => tracing::warn!(
+                family,
+                args = ?args,
+                stderr = %String::from_utf8_lossy(&out.stderr).trim(),
+                "failed to remove stale TUN policy rule"
+            ),
+            Err(err) => tracing::warn!(
+                family,
+                args = ?args,
+                %err,
+                "failed to remove stale TUN policy rule"
+            ),
+        }
     }
-    if !stale.is_empty() {
+    if removed {
         tracing::warn!("removed TUN policy rules of an instance that did not stop cleanly");
     }
-    Ok(!stale.is_empty())
+    Ok(removed)
 }
 
 /// Reject an occupied preference or table before making any changes. Looking at

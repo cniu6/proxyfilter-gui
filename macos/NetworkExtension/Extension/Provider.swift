@@ -15,6 +15,7 @@ private let log = OSLog(subsystem: "proxyfilter.ne", category: "provider")
 final class TransparentProxyProvider: NETransparentProxyProvider {
     private var bridge: BridgeConfig?
     private var owner: OwnerProcess?
+    private var ownerAlive = false
     private var watchdog: DispatchSourceTimer?
     // Retain active relays until they close so `[weak self]` handlers stay alive.
     private var relays: [ObjectIdentifier: ManagedRelay] = [:]
@@ -38,6 +39,7 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         relaysLock.lock()
         bridge = config
         owner = running
+        ownerAlive = true
         relaysLock.unlock()
         startWatchdog()
         let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
@@ -80,6 +82,7 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         relaysLock.lock()
         bridge = nil
         owner = nil
+        ownerAlive = false
         let timer = watchdog
         watchdog = nil
         let active = Array(relays.values)
@@ -101,12 +104,24 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
             self.relaysLock.lock()
             let current = self.owner
             self.relaysLock.unlock()
-            if current?.alive == true { return }
+            let alive = current?.alive == true
+            self.relaysLock.lock()
+            if self.owner?.pid == current?.pid {
+                self.ownerAlive = alive
+            }
+            self.relaysLock.unlock()
+            if alive { return }
             os_log("bridge owner exited; stopping the proxy", log: log, type: .error)
             self.detach()
             self.cancelProxyWithError(nil)
         }
         relaysLock.lock()
+        guard owner != nil else {
+            relaysLock.unlock()
+            timer.cancel()
+            timer.resume()
+            return
+        }
         let old = watchdog
         watchdog = timer
         relaysLock.unlock()
@@ -117,10 +132,10 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
         relaysLock.lock()
         let currentBridge = bridge
-        let currentOwner = owner
+        let alive = ownerAlive
         relaysLock.unlock()
         // Between the app's exit and the watchdog, flows still go direct.
-        guard currentOwner?.alive == true else { return false }
+        guard alive else { return false }
         guard let bridge = currentBridge, let app = identity(of: flow) else { return false }
         // The ProxyFilter app's own upstream connections go straight out.
         if app.pid == bridge.ownerPid { return false }
