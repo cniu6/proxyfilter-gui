@@ -144,6 +144,20 @@ fn build_origin_request(
     out.push_str(version);
     out.push_str("\r\n");
 
+    let mut dynamic_hop: Vec<String> = Vec::new();
+    for line in headers {
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("connection") {
+                for token in value.split(',') {
+                    let token = token.trim().to_ascii_lowercase();
+                    if !token.is_empty() && token != "host" {
+                        dynamic_hop.push(token);
+                    }
+                }
+            }
+        }
+    }
+
     let mut has_host = false;
     for line in headers {
         let Some((name, _)) = line.split_once(':') else {
@@ -157,7 +171,11 @@ fn build_origin_request(
                 | "proxy-authenticate"
                 | "connection"
                 | "keep-alive"
-        ) {
+                | "upgrade"
+                | "te"
+                | "trailer"
+        ) || dynamic_hop.iter().any(|h| h == &lower)
+        {
             continue;
         }
         if lower == "host" {

@@ -74,7 +74,7 @@ pub async fn connect_route(
     port: u16,
 ) -> Result<UpstreamStream> {
     let stream = reach_exit(stream, route).await?;
-    tunnel(stream, &route.exit, host, port).await
+    tunnel(stream, &route.exit, bare_host(host), port).await
 }
 
 /// Ask the proxy `via`, already connected on `stream`, to open a TCP tunnel to

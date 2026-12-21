@@ -244,6 +244,26 @@ pub fn is_response(buf: &[u8]) -> bool {
     be16(buf, 2).is_ok_and(|f| f & 0x8000 != 0)
 }
 
+/// Verify that a response echoes the single question (QNAME case-insensitively,
+/// QTYPE, QCLASS) sent in `query`.
+pub fn matches_question(resp: &[u8], query: &[u8]) -> bool {
+    if resp.len() < 12 || query.len() < 12 {
+        return false;
+    }
+    if be16(resp, 4).ok() != Some(1) || be16(query, 4).ok() != Some(1) {
+        return false;
+    }
+    let (Ok((qname, q_end)), Ok((rname, r_end))) = (read_name(query, 12), read_name(resp, 12))
+    else {
+        return false;
+    };
+    if !qname.eq_ignore_ascii_case(&rname) {
+        return false;
+    }
+    be16(query, q_end).ok() == be16(resp, r_end).ok()
+        && be16(query, q_end + 2).ok() == be16(resp, r_end + 2).ok()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Answers {
     pub rcode: u8,

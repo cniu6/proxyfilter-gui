@@ -244,7 +244,7 @@ impl DnsService {
         );
         let mut out: Vec<IpAddr> = Vec::new();
         for ip in a.into_iter().chain(aaaa).flatten() {
-            if !self.pool.contains(ip) && !out.contains(&ip) {
+            if !self.owns(ip) && !out.contains(&ip) {
                 out.push(ip);
             }
         }
@@ -257,16 +257,15 @@ impl DnsService {
         let mut last = None;
         for &resolver in &self.resolvers {
             match self.exchange(resolver, &packet).await {
-                Ok(resp) => {
-                    let parsed = wire::parse_response_addrs(&resp)
-                        .map_err(|e| anyhow::anyhow!("上游响应无效: {e:?}"))?;
-                    ensure!(
-                        parsed.rcode == wire::RCODE_OK,
-                        "上游返回错误码 {}",
-                        parsed.rcode
-                    );
-                    return Ok(parsed.addrs);
-                }
+                Ok(resp) => match wire::parse_response_addrs(&resp) {
+                    Ok(parsed) if parsed.rcode == wire::RCODE_OK => return Ok(parsed.addrs),
+                    Ok(parsed) => {
+                        last = Some(anyhow::anyhow!("上游返回错误码 {}", parsed.rcode));
+                    }
+                    Err(e) => {
+                        last = Some(anyhow::anyhow!("上游响应无效: {e:?}"));
+                    }
+                },
                 Err(err) => last = Some(err),
             }
         }
@@ -278,9 +277,7 @@ impl DnsService {
         let work = async {
             let resp = self.udp_exchange(resolver, packet, id).await?;
             if wire::is_truncated(&resp) {
-                if let Ok(full) = self.tcp_exchange(resolver, packet, id).await {
-                    return Ok(full);
-                }
+                return self.tcp_exchange(resolver, packet, id).await;
             }
             Ok::<_, anyhow::Error>(resp)
         };
@@ -303,7 +300,10 @@ impl DnsService {
         loop {
             let n = socket.recv(&mut buf).await?;
             let resp = &buf[..n];
-            if wire::response_id(resp) == Some(id) && wire::is_response(resp) {
+            if wire::response_id(resp) == Some(id)
+                && wire::is_response(resp)
+                && wire::matches_question(resp, packet)
+            {
                 return Ok(resp.to_vec());
             }
         }
@@ -327,7 +327,10 @@ impl DnsService {
         ensure!(resp_len > 0, "上游 TCP 响应为空");
         let mut resp = vec![0u8; resp_len];
         stream.read_exact(&mut resp).await?;
-        if wire::response_id(&resp) != Some(id) || !wire::is_response(&resp) {
+        if wire::response_id(&resp) != Some(id)
+            || !wire::is_response(&resp)
+            || !wire::matches_question(&resp, packet)
+        {
             bail!("上游 TCP 响应不匹配");
         }
         Ok(resp)
@@ -335,6 +338,11 @@ impl DnsService {
 }
 
 fn next_id() -> u16 {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0u8; 2];
+    if SystemRandom::new().fill(&mut bytes).is_ok() {
+        return u16::from_be_bytes(bytes);
+    }
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

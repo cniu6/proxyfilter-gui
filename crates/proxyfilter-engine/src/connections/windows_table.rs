@@ -244,7 +244,10 @@ pub(super) fn collect(read: impl Fn(u32, bool) -> Option<Vec<u32>>) -> Result<Ve
     Ok(raw)
 }
 
-pub(super) fn tcp_listener_owners(ports: &[u16], own_pid: u32) -> std::collections::HashSet<u32> {
+pub(super) fn tcp_listener_owners(
+    endpoints: &[(Option<std::net::IpAddr>, u16)],
+    own_pid: u32,
+) -> std::collections::HashSet<u32> {
     let mut owners = std::collections::HashSet::new();
     for family in [u32::from(AF_INET.0), u32::from(AF_INET6.0)] {
         let Some(words) = table_bytes(family, false) else {
@@ -254,7 +257,7 @@ pub(super) fn tcp_listener_owners(ports: &[u16], own_pid: u32) -> std::collectio
             if row.state == Some(SocketState::Listen)
                 && row.pid != 0
                 && row.pid != own_pid
-                && ports.contains(&row.local.port())
+                && super::listener_matches_endpoint(row.local, endpoints)
             {
                 owners.insert(row.pid);
             }

@@ -15,6 +15,7 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio::time::{sleep_until, timeout, timeout_at, Instant};
 use wire::Datagram;
 
@@ -24,6 +25,7 @@ const BUF_SIZE: usize = 65_536;
 /// UDP associations across all Mixed ports; each relays up to `MAX_FLOWS`.
 static ASSOCIATIONS: Semaphore = Semaphore::const_new(1024);
 
+#[derive(Clone)]
 struct Session {
     active: Arc<ArcSwap<Published>>,
     published: Arc<Published>,
@@ -92,6 +94,8 @@ impl Session {
         let mut policy = Policy::load(&self.published.ctx);
         let mut deadline = Instant::now() + policy.idle();
         let mut flows = Vec::<Flow>::new();
+        let mut pending: JoinSet<(wire::Target, Result<Flow>)> = JoinSet::new();
+        let mut pending_targets = Vec::<wire::Target>::new();
         let mut incoming = vec![0; BUF_SIZE];
         let mut reply = vec![0; BUF_SIZE];
         loop {
@@ -103,6 +107,20 @@ impl Session {
             let wake = flows.iter().map(|f| f.expires).fold(deadline, Instant::min);
             tokio::select! {
                 _ = sleep_until(wake) => continue,
+                Some(joined) = pending.join_next(), if !pending.is_empty() => {
+                    if let Ok((target, opened)) = joined {
+                        pending_targets.retain(|t| *t != target);
+                        match opened {
+                            Ok(mut flow) if self.current(&policy) && flows.len() < MAX_FLOWS => {
+                                flow.expires = Instant::now() + policy.idle();
+                                flows.push(flow);
+                                deadline = Instant::now() + policy.idle();
+                            }
+                            Ok(flow) => flow.fail(),
+                            Err(error) => tracing::debug!(%error, "UDP destination failed"),
+                        }
+                    }
+                }
                 event = next_reply(&mut flows, &mut reply) => {
                     let (index, read) = event;
                     // Keep a busy socket from starving later entries.
@@ -131,69 +149,85 @@ impl Session {
                     self.client.set_port(src.port());
                     if !self.current(&policy) {
                         flows.clear();
+                        pending.abort_all();
+                        pending_targets.clear();
                         self.published = self.active.load_full();
                         policy = Policy::load(&self.published.ctx);
                     }
-                    let limit = deadline.min(Instant::now() + IO_TIMEOUT);
-                    let send = self.forward(&policy, &mut flows, frame, raw);
-                    match timeout_at(limit, send).await {
-                        Ok(Ok(true)) => deadline = Instant::now() + policy.idle(),
-                        Ok(Ok(false)) => (),
-                        Ok(Err(error)) => tracing::debug!(%error, "UDP destination failed"),
-                        Err(_) => tracing::debug!("UDP destination timed out"),
+                    if let Some(index) = flows.iter().position(|f| f.target == frame.target) {
+                        let cached = &flows[index];
+                        if let Some(reason) = policy.dns_check(self, &frame, cached.proxied()) {
+                            policy.block(
+                                self,
+                                &frame.target,
+                                policy::guard_reason(reason),
+                                0,
+                                &cached.action,
+                            );
+                            continue;
+                        }
+                        let mut flow = flows.swap_remove(index);
+                        let limit = deadline.min(Instant::now() + IO_TIMEOUT);
+                        match timeout_at(limit, flow.send(raw, frame.payload)).await {
+                            Ok(Ok(())) => {
+                                flow.expires = Instant::now() + policy.idle();
+                                flows.push(flow);
+                                deadline = Instant::now() + policy.idle();
+                            }
+                            Ok(Err(error)) => {
+                                flow.fail();
+                                tracing::debug!(%error, "UDP destination failed");
+                            }
+                            Err(_) => {
+                                flow.fail();
+                                tracing::debug!("UDP destination timed out");
+                            }
+                        }
+                        continue;
                     }
+                    if pending_targets.contains(&frame.target) {
+                        continue;
+                    }
+                    let Some(route) = Route::select(self, &policy, &frame) else {
+                        continue;
+                    };
+                    if flows.len() + pending_targets.len() >= MAX_FLOWS {
+                        policy.block(
+                            self,
+                            &frame.target,
+                            (proxyfilter_core::RuleSource::UdpLimit, "UDP 目标数达到上限"),
+                            route.outcome.eval_ns,
+                            &route.outcome.action,
+                        );
+                        continue;
+                    }
+                    let target = frame.target.clone();
+                    let payload_offset = raw.len() - frame.payload.len();
+                    let raw_owned = raw.to_vec();
+                    let session_owned = self.clone();
+                    let policy_owned = policy.clone();
+                    let limit = deadline.min(Instant::now() + IO_TIMEOUT);
+                    pending_targets.push(target.clone());
+                    pending.spawn(async move {
+                        let res = timeout_at(limit, async {
+                            let flow = Flow::open(&session_owned, &policy_owned, &target, route).await?;
+                            if !session_owned.current(&policy_owned) {
+                                flow.fail();
+                                return Err(anyhow::anyhow!("policy changed during UDP open"));
+                            }
+                            if let Err(e) = flow.send(&raw_owned, &raw_owned[payload_offset..]).await {
+                                flow.fail();
+                                return Err(e);
+                            }
+                            Ok(flow)
+                        })
+                        .await
+                        .map_err(|_| anyhow::anyhow!("UDP destination timed out"))
+                        .and_then(|r| r);
+                        (target, res)
+                    });
                 }
             }
         }
-    }
-
-    async fn forward(
-        &self,
-        policy: &Policy,
-        flows: &mut Vec<Flow>,
-        frame: Datagram<'_>,
-        raw: &[u8],
-    ) -> Result<bool> {
-        let target = &frame.target;
-        let mut flow = if let Some(index) = flows.iter().position(|f| f.target == *target) {
-            let cached = &flows[index];
-            if let Some(reason) = policy.dns_check(self, &frame, cached.proxied()) {
-                policy.block(
-                    self,
-                    target,
-                    policy::guard_reason(reason),
-                    0,
-                    &cached.action,
-                );
-                return Ok(false);
-            }
-            flows.swap_remove(index)
-        } else {
-            let Some(route) = Route::select(self, policy, &frame) else {
-                return Ok(false);
-            };
-            if flows.len() == MAX_FLOWS {
-                policy.block(
-                    self,
-                    target,
-                    (proxyfilter_core::RuleSource::UdpLimit, "UDP 目标数达到上限"),
-                    route.outcome.eval_ns,
-                    &route.outcome.action,
-                );
-                return Ok(false);
-            }
-            Flow::open(self, policy, target, route).await?
-        };
-        // Never send an older route's pending packet after a configuration swap.
-        if !self.current(policy) {
-            return Ok(false);
-        }
-        if let Err(e) = flow.send(raw, frame.payload).await {
-            flow.fail();
-            return Err(e);
-        }
-        flow.expires = Instant::now() + policy.idle();
-        flows.push(flow);
-        Ok(true)
     }
 }

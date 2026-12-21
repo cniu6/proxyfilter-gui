@@ -238,7 +238,10 @@ impl Session {
         // directly from the kernel socket into the adaptive pump buffer.
         let early_tunnel_bytes = client.buffer().to_vec();
         let client = client.into_inner();
-        if !initial_payload.is_empty() {
+        let check_dns = target.port == 53
+            && (self.protection.loop_detection.infinite_dns_loop_detection
+                || (node.is_some() && self.protection.block_non_a_aaaa_dns_over_proxy));
+        if !check_dns && !initial_payload.is_empty() {
             let mut pending = initial_payload.as_slice();
             while !pending.is_empty() {
                 let n = upstream.write(pending).await?;
@@ -249,9 +252,6 @@ impl Session {
                 pending = &pending[n..];
             }
         }
-        let check_dns = target.port == 53
-            && (self.protection.loop_detection.infinite_dns_loop_detection
-                || (node.is_some() && self.protection.block_non_a_aaaa_dns_over_proxy));
         if !check_dns && !early_tunnel_bytes.is_empty() {
             let mut pending = early_tunnel_bytes.as_slice();
             while !pending.is_empty() {
@@ -266,18 +266,21 @@ impl Session {
         let (client_in, client_out) = split(client);
         let (upstream_in, upstream_out) = split(upstream);
         let dns_arg = check_dns.then_some((&*self.loop_guard, &*self.protection, node.is_some()));
-        let transfer = if check_dns && !early_tunnel_bytes.is_empty() {
-            let chained = std::io::Cursor::new(early_tunnel_bytes).chain(client_in);
-            tokio::try_join!(
-                pump(chained, upstream_out, &flow, true, dns_arg),
-                pump(upstream_in, client_out, &flow, false, None),
-            )
-        } else {
-            tokio::try_join!(
-                pump(client_in, upstream_out, &flow, true, dns_arg),
-                pump(upstream_in, client_out, &flow, false, None),
-            )
-        };
+        let transfer =
+            if check_dns && (!initial_payload.is_empty() || !early_tunnel_bytes.is_empty()) {
+                let mut pre = initial_payload;
+                pre.extend_from_slice(&early_tunnel_bytes);
+                let chained = std::io::Cursor::new(pre).chain(client_in);
+                tokio::try_join!(
+                    pump(chained, upstream_out, &flow, true, dns_arg),
+                    pump(upstream_in, client_out, &flow, false, None),
+                )
+            } else {
+                tokio::try_join!(
+                    pump(client_in, upstream_out, &flow, true, dns_arg),
+                    pump(upstream_in, client_out, &flow, false, None),
+                )
+            };
         match transfer {
             Ok(_) => {
                 flow.close();

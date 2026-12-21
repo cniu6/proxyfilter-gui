@@ -24,8 +24,9 @@ struct State {
     version: Option<(usize, u64)>,
     /// Monotonic generation bumped on every version change to discard stale scans.
     generation: u64,
-    /// Ports of nodes whose host is this machine.
-    ports: Vec<u16>,
+    /// Endpoints `(ip, port)` of nodes whose host is this machine.
+    /// `ip == None` represents `localhost` / `*.localhost` (matches loopback).
+    endpoints: Vec<(Option<IpAddr>, u16)>,
     /// Owners of those listeners at the last refresh.
     pids: HashSet<u32>,
     loaded_at: Option<Instant>,
@@ -48,41 +49,88 @@ impl LocalCores {
         if state.version != Some(key) {
             state.version = Some(key);
             state.generation = state.generation.wrapping_add(1);
-            state.ports = local_node_ports(guard, snapshot);
+            state.endpoints = local_node_endpoints(guard, snapshot);
             state.pids.clear();
             state.loaded_at = None;
             state.refreshing = false;
         }
-        if state.ports.is_empty() {
+        if state.endpoints.is_empty() {
             return false;
         }
         let stale = state.loaded_at.is_none_or(|at| at.elapsed() >= REFRESH);
         if stale && !state.refreshing {
-            let ports = state.ports.clone();
+            let endpoints = state.endpoints.clone();
             let generation = state.generation;
+            state.refreshing = true;
             if state.loaded_at.is_none() {
-                // First look after a change: answer from fresh data.
+                // First look after a change: answer from fresh data while
+                // preventing concurrent callers from issuing duplicate scans.
+                struct RefreshReset {
+                    shared: Arc<Mutex<State>>,
+                    generation: u64,
+                    done: bool,
+                }
+                impl Drop for RefreshReset {
+                    fn drop(&mut self) {
+                        if !self.done {
+                            let mut state = self.shared.lock();
+                            if state.generation == self.generation {
+                                state.refreshing = false;
+                            }
+                        }
+                    }
+                }
+                let mut reset = RefreshReset {
+                    shared: Arc::clone(&self.state),
+                    generation,
+                    done: false,
+                };
                 drop(state);
-                let pids = listener_owners(&ports);
+                let pids = listener_owners(&endpoints);
                 let mut state = self.state.lock();
                 let hit = pids.contains(&pid);
                 if state.generation == generation {
                     state.pids = pids;
                     state.loaded_at = Some(Instant::now());
+                    state.refreshing = false;
                 }
+                reset.done = true;
                 return hit;
             }
-            state.refreshing = true;
             let shared = Arc::clone(&self.state);
-            std::thread::spawn(move || {
-                let pids = listener_owners(&ports);
+            let spawn = std::thread::Builder::new().spawn(move || {
+                struct RefreshGuard {
+                    shared: Arc<Mutex<State>>,
+                    generation: u64,
+                    done: bool,
+                }
+                impl Drop for RefreshGuard {
+                    fn drop(&mut self) {
+                        if !self.done {
+                            let mut state = self.shared.lock();
+                            if state.generation == self.generation {
+                                state.refreshing = false;
+                            }
+                        }
+                    }
+                }
+                let mut guard = RefreshGuard {
+                    shared: Arc::clone(&shared),
+                    generation,
+                    done: false,
+                };
+                let pids = listener_owners(&endpoints);
                 let mut state = shared.lock();
                 if state.generation == generation {
                     state.pids = pids;
                     state.loaded_at = Some(Instant::now());
                     state.refreshing = false;
                 }
+                guard.done = true;
             });
+            if spawn.is_err() {
+                state.refreshing = false;
+            }
         }
         state.pids.contains(&pid)
     }
@@ -92,38 +140,55 @@ impl LocalCores {
         let mut state = self.state.lock();
         state.version = Some((std::ptr::from_ref(snapshot) as usize, snapshot.version));
         state.generation = state.generation.wrapping_add(1);
-        state.ports = ports.to_vec();
+        state.endpoints = ports.iter().map(|&p| (None, p)).collect();
         state.pids = pids.iter().copied().collect();
         state.loaded_at = Some(Instant::now());
         state.refreshing = false;
     }
 }
 
-fn local_node_ports(guard: &LoopGuard, snapshot: &CompiledRuleSnapshot) -> Vec<u16> {
-    let mut ports: Vec<u16> = snapshot
+fn local_node_endpoints(
+    guard: &LoopGuard,
+    snapshot: &CompiledRuleSnapshot,
+) -> Vec<(Option<IpAddr>, u16)> {
+    let mut endpoints: Vec<(Option<IpAddr>, u16)> = snapshot
         .proxies()
         .into_iter()
-        .filter(|node| {
+        .filter_map(|node| {
             let host = node.host.trim().trim_matches(['[', ']']);
             match host.parse::<IpAddr>() {
-                Ok(ip) => guard.this_host.contains(ip),
+                Ok(ip) if guard.this_host.contains(ip) => {
+                    Some((Some(ip.to_canonical()), node.port))
+                }
                 Err(_) => {
                     let name = host.trim_end_matches('.').to_ascii_lowercase();
-                    name == "localhost" || name.ends_with(".localhost")
+                    (name == "localhost" || name.ends_with(".localhost"))
+                        .then_some((None, node.port))
                 }
+                _ => None,
             }
         })
-        .map(|node| node.port)
+        .collect();
+    endpoints.sort_unstable();
+    endpoints.dedup();
+    endpoints
+}
+
+#[cfg(test)]
+fn local_node_ports(guard: &LoopGuard, snapshot: &CompiledRuleSnapshot) -> Vec<u16> {
+    let mut ports: Vec<u16> = local_node_endpoints(guard, snapshot)
+        .into_iter()
+        .map(|(_, port)| port)
         .collect();
     ports.sort_unstable();
     ports.dedup();
     ports
 }
 
-/// Owners of TCP listeners on `ports`. Unknown owners and our own process are
-/// left out; the latter is our Mixed port, never a separate core.
-fn listener_owners(ports: &[u16]) -> HashSet<u32> {
-    crate::connections::list_tcp_listener_owners(ports, std::process::id())
+/// Owners of TCP listeners matching `endpoints`. Unknown owners and our own
+/// process are left out; the latter is our Mixed port, never a separate core.
+fn listener_owners(endpoints: &[(Option<IpAddr>, u16)]) -> HashSet<u32> {
+    crate::connections::list_tcp_listener_owners(endpoints, std::process::id())
 }
 
 impl LoopGuard {
