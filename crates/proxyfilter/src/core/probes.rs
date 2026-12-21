@@ -269,7 +269,10 @@ async fn probe_task(
     let (healthy, elapsed, message) = match &target {
         Target::Node(endpoint) => {
             measure(
-                (endpoint.host.as_str(), endpoint.port),
+                (
+                    proxyfilter_core::bare_ip_host(&endpoint.host),
+                    endpoint.port,
+                ),
                 endpoint.bind_nic_id.as_deref(),
                 endpoint.local,
                 &ctx.guard,
@@ -281,50 +284,52 @@ async fn probe_task(
         }
     };
     let _permit = permit;
-
-    let gate = ctx.session.lock();
-    if gate.as_ref().is_none_or(|s| s.closing) {
-        return;
-    }
-    // A node may have been edited, removed and recreated under the same ID.
-    let mut cfg = ctx.config.0.write();
-    let states = ctx.probes.states.read();
-    if !matches!(states.get(&id), Some(Status::Running(handle)) if handle.id() == tokio::task::id())
-    {
-        return;
-    }
-    // Never apply an observation taken against an old endpoint, hop list or listener.
-    if !still_current(&id, &cfg, &target) {
-        return;
-    }
-    // Keep the job pending until the cache and the routing policy agree.
-    // Release the map while compiling, with the session still serializing writers.
-    drop(states);
-    match target {
-        Target::Node(_) => {
-            if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == id) {
-                if let Observation::Reachable(_, ip) = message {
-                    ctx.guard.record_server(current, ip);
+    let task_id = tokio::task::id();
+    let _ = tokio::task::spawn_blocking(move || {
+        let gate = ctx.session.lock();
+        if gate.as_ref().is_none_or(|s| s.closing) {
+            return;
+        }
+        // A node may have been edited, removed and recreated under the same ID.
+        let mut cfg = ctx.config.0.write();
+        let states = ctx.probes.states.read();
+        if !matches!(states.get(&id), Some(Status::Running(handle)) if handle.id() == task_id) {
+            return;
+        }
+        // Never apply an observation taken against an old endpoint, hop list or listener.
+        if !still_current(&id, &cfg, &target) {
+            return;
+        }
+        // Keep the job pending until the cache and the routing policy agree.
+        // Release the map while compiling, with the session still serializing writers.
+        drop(states);
+        match target {
+            Target::Node(_) => {
+                if let Some(current) = cfg.proxies.iter_mut().find(|p| p.id == id) {
+                    if let Observation::Reachable(_, ip) = message {
+                        ctx.guard.record_server(current, ip);
+                    }
+                    current.healthy = healthy;
+                    current.latency_ms = elapsed;
+                    republish(&ctx.policy, cfg);
                 }
-                current.healthy = healthy;
-                current.latency_ms = elapsed;
-                republish(&ctx.policy, cfg);
+            }
+            Target::Chain { .. } => {
+                if let Some(current) = cfg.proxy_chains.iter_mut().find(|c| c.id == id) {
+                    current.healthy = healthy;
+                    current.latency_ms = elapsed;
+                    republish(&ctx.policy, cfg);
+                }
             }
         }
-        Target::Chain { .. } => {
-            if let Some(current) = cfg.proxy_chains.iter_mut().find(|c| c.id == id) {
-                current.healthy = healthy;
-                current.latency_ms = elapsed;
-                republish(&ctx.policy, cfg);
-            }
-        }
-    }
-    // Readers must not see Finished and immediately get Busy on the next
-    // refresh because the previous batch still holds the session lock.
-    let mut states = ctx.probes.states.write();
-    states.insert(id, Status::Finished(message));
-    drop(gate);
-    drop(states);
+        // Readers must not see Finished and immediately get Busy on the next
+        // refresh because the previous batch still holds the session lock.
+        let mut states = ctx.probes.states.write();
+        states.insert(id, Status::Finished(message));
+        drop(gate);
+        drop(states);
+    })
+    .await;
 }
 
 impl Probes {
@@ -550,10 +555,15 @@ pub(super) async fn measure(
     let start = Instant::now();
     let mut attempted = false;
     let result = timeout(TIMEOUT, async {
-        let targets = lookup_host(targets)
+        let targets: Vec<_> = lookup_host(targets)
             .await
-            .map_err(|_| Problem::new(tr::resolve, "PF1204"))?;
-        for target in targets.take(8) {
+            .map_err(|_| Problem::new(tr::resolve, "PF1204"))?
+            .take(8)
+            .collect();
+        let total = targets.len();
+        let deadline = start + TIMEOUT;
+        let mut last_err = Problem::new(tr::refused, "PF1208");
+        for (idx, target) in targets.into_iter().enumerate() {
             // A previous refusal cannot authorize fallback if this address is
             // denied locally or times out before reaching the connect step.
             attempted = false;
@@ -563,6 +573,11 @@ pub(super) async fn measure(
             {
                 return Err(Problem::new(tr::self_loop, "PF1205"));
             }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                last_err = Problem::new(tr::timeout, "PF1209");
+                break;
+            }
             let socket = if target.is_ipv4() {
                 TcpSocket::new_v4()
             } else {
@@ -570,20 +585,39 @@ pub(super) async fn measure(
             }
             .map_err(|_| Problem::new(tr::socket, "PF1206"))?;
             if let Some(id) = bind_nic_id {
-                bind_tcp_interface(&socket, target, id)
-                    .await
-                    .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
+                if let Err(err) = bind_tcp_interface(&socket, target, id).await {
+                    if err
+                        .downcast_ref::<proxyfilter_engine::nic::NicFamilyMismatch>()
+                        .is_some()
+                    {
+                        last_err = Problem::new(tr::bind, "PF1207");
+                        continue;
+                    }
+                    return Err(Problem::new(tr::bind, "PF1207"));
+                }
             }
             guard
                 .socket_guard(bind_nic_id.is_some())
                 .protect(&socket, target)
                 .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                last_err = Problem::new(tr::timeout, "PF1209");
+                break;
+            }
+            let left = (total - idx) as u32;
+            let per_target = (remaining / left)
+                .max(Duration::from_millis(250))
+                .min(TIMEOUT)
+                .min(remaining);
             attempted = true;
-            if socket.connect(target).await.is_ok() {
-                return Ok(target.ip());
+            match timeout(per_target, socket.connect(target)).await {
+                Ok(Ok(_)) => return Ok(target.ip()),
+                Ok(Err(_)) => last_err = Problem::new(tr::refused, "PF1208"),
+                Err(_) => last_err = Problem::new(tr::timeout, "PF1209"),
             }
         }
-        Err(Problem::new(tr::refused, "PF1208"))
+        Err(last_err)
     })
     .await;
     let elapsed = start.elapsed().as_millis().min(u32::MAX as u128) as u32;

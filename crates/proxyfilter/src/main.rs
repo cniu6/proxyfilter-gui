@@ -83,15 +83,10 @@ fn run() -> Result<()> {
     }
     options.settle_data_dir();
     if options.service {
-        let passphrase = if proxyfilter_core::PersistenceStore::new(&options.data_dir)
-            .is_encrypted()
-            .unwrap_or(false)
-        {
-            Some(crate::core::passphrase::resolve_cli_passphrase(true)?)
-        } else {
-            None
-        };
-        return crate::service::run_dispatcher(options.data_dir, passphrase);
+        // Defer encrypted-profile passphrase resolution until after SCM connects
+        // via StartServiceCtrlDispatcherW so Windows receives a specific PF1048 stop
+        // state instead of generic Error 1053.
+        return crate::service::run_dispatcher(options.data_dir, None);
     }
     if let Some(nonce) = options.elevated_verify.as_deref() {
         let is_admin = proxyfilter_engine::probe_host(Some(&options.data_dir)).is_elevated;
@@ -102,20 +97,35 @@ fn run() -> Result<()> {
             #[cfg(not(feature = "desktop"))]
             return Err(Problem::new(crate::i18n::cli::unknown_option, "PF4009").into());
         }
+        let locked = proxyfilter_core::PersistenceStore::new(&options.data_dir)
+            .is_encrypted()
+            .unwrap_or(false)
+            && crate::core::passphrase::env_passphrase_file().is_none();
         // Wait for the standard-user window to observe verification and release the data_dir lock.
         let mut waited_boot: Option<Result<std::sync::Arc<UnifiedCore>>> = None;
-        for _ in 0..80 {
-            match UnifiedCore::boot_desktop(options.data_dir.clone()) {
-                Ok(core) => {
-                    waited_boot = Some(Ok(core));
-                    break;
+        if !locked {
+            for _ in 0..80 {
+                match UnifiedCore::boot_desktop(options.data_dir.clone()) {
+                    Ok(core) => {
+                        waited_boot = Some(Ok(core));
+                        break;
+                    }
+                    Err(error) if Problem::from_error(&error).code() == "PF1001" => {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    Err(error) => {
+                        waited_boot = Some(Err(error));
+                        break;
+                    }
                 }
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
             }
         }
         crate::elevation::cleanup_verify_file(&options.data_dir, nonce);
         #[cfg(feature = "desktop")]
         {
+            if locked {
+                return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
+            }
             let data_dir = options.data_dir.clone();
             let boot =
                 waited_boot.unwrap_or_else(|| UnifiedCore::boot_desktop(options.data_dir.clone()));
@@ -127,6 +137,12 @@ fn run() -> Result<()> {
                         options.auto_activate,
                     )?;
                     core.shutdown()?;
+                }
+                Err(error)
+                    if Problem::from_error(&error).code() == "PF1040"
+                        && crate::core::passphrase::env_passphrase_file().is_none() =>
+                {
+                    return desktop_unlock(data_dir, options.minimized, options.auto_activate);
                 }
                 Err(error) => {
                     let detail = error
@@ -148,7 +164,7 @@ fn run() -> Result<()> {
         }
         #[cfg(not(feature = "desktop"))]
         {
-            let _ = waited_boot;
+            let _ = (waited_boot, locked);
             return Ok(());
         }
     }

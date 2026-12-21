@@ -55,8 +55,6 @@ impl WifiConfig {
     pub fn normalize(&mut self) {
         self.poll_secs = self.poll_secs.clamp(MIN_POLL_SECS, MAX_POLL_SECS);
         for a in &mut self.adapters {
-            a.networks
-                .truncate(proxyfilter_engine::wifi::MAX_NETWORKS_PER_ADAPTER);
             let mut seen = std::collections::HashSet::new();
             a.networks.retain(|n| {
                 !n.is_empty()
@@ -64,12 +62,18 @@ impl WifiConfig {
                     && !n.chars().any(char::is_control)
                     && seen.insert(n.clone())
             });
+            a.networks
+                .truncate(proxyfilter_engine::wifi::MAX_NETWORKS_PER_ADAPTER);
         }
+        let mut adapters = std::collections::HashSet::new();
+        self.adapters.retain(|a| {
+            !a.id.is_empty()
+                && a.id.chars().count() <= 256
+                && !a.id.chars().any(char::is_control)
+                && adapters.insert(a.id.clone())
+        });
         self.adapters
             .truncate(proxyfilter_engine::wifi::MAX_ADAPTERS);
-        let mut adapters = std::collections::HashSet::new();
-        self.adapters
-            .retain(|a| !a.id.is_empty() && adapters.insert(a.id.clone()));
     }
 
     /// Priority candidates for one adapter, from stored order.
@@ -122,14 +126,39 @@ impl WifiStore {
     /// Load settings, returning the default (in memory) on missing or corrupt
     /// files. The original file is never touched here.
     pub fn load(&self) -> WifiConfig {
-        let Ok(file) = fs::File::open(&self.path) else {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+            };
+            options
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .share_mode(FILE_SHARE_READ);
+        }
+        let Ok(file) = options.open(&self.path) else {
             return WifiConfig::default();
         };
-        if fs::symlink_metadata(&self.path)
-            .map(|m| !m.is_file())
-            .unwrap_or(true)
-        {
+        let Ok(meta) = file.metadata() else {
             return WifiConfig::default();
+        };
+        if !meta.is_file() {
+            return WifiConfig::default();
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return WifiConfig::default();
+            }
         }
         let mut bytes = Vec::new();
         if file.take(MAX_BYTES + 1).read_to_end(&mut bytes).is_err()

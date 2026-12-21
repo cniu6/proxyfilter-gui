@@ -31,6 +31,8 @@ pub(crate) enum ServiceState {
 #[derive(Debug)]
 pub(crate) enum ServiceError {
     AccessDenied,
+    EncryptedProfile,
+    UnsafePath,
     Io(io::Error),
 }
 
@@ -186,9 +188,178 @@ mod imp {
         }
     }
 
+    /// Verify `path` is not a reparse point and has a non-null DACL whose
+    /// effective write/modify ACEs grant access only to LocalSystem,
+    /// Builtin Administrators, or TrustedInstaller.
+    fn is_trusted_writer_sid(sid: *mut core::ffi::c_void) -> bool {
+        use windows_sys::Win32::Security::{
+            CreateWellKnownSid, EqualSid, GetSidIdentifierAuthority, GetSidSubAuthority,
+            GetSidSubAuthorityCount, IsValidSid, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+            SECURITY_MAX_SID_SIZE,
+        };
+        if sid.is_null() || unsafe { IsValidSid(sid) } == 0 {
+            return false;
+        }
+        for well_known in [WinLocalSystemSid, WinBuiltinAdministratorsSid] {
+            let mut buf = [0u8; SECURITY_MAX_SID_SIZE as usize];
+            let mut size = buf.len() as u32;
+            if unsafe {
+                CreateWellKnownSid(
+                    well_known,
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            } != 0
+                && unsafe { EqualSid(sid, buf.as_mut_ptr().cast()) } != 0
+            {
+                return true;
+            }
+        }
+        // NT SERVICE\TrustedInstaller: S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464
+        const TI_SUBS: [u32; 6] = [
+            80, 956008885, 3418522649, 1831038044, 1853292631, 2271478464,
+        ];
+        unsafe {
+            let auth = GetSidIdentifierAuthority(sid);
+            let count = GetSidSubAuthorityCount(sid);
+            if auth.is_null() || count.is_null() || *count as usize != TI_SUBS.len() {
+                return false;
+            }
+            if (*auth).Value != [0, 0, 0, 0, 0, 5] {
+                return false;
+            }
+            for (i, expected) in TI_SUBS.iter().enumerate() {
+                let sub = GetSidSubAuthority(sid, i as u32);
+                if sub.is_null() || *sub != *expected {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn ensure_admin_only_path(path: &Path) -> Result<(), ServiceError> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Foundation::{GENERIC_ALL, GENERIC_WRITE};
+        use windows_sys::Win32::Security::{
+            AclSizeInformation, GetAce, GetAclInformation, GetFileSecurityW,
+            GetSecurityDescriptorDacl, ACCESS_ALLOWED_ACE, ACL_SIZE_INFORMATION,
+            DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE,
+        };
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
+            FILE_WRITE_DATA, FILE_WRITE_EA, WRITE_DAC, WRITE_OWNER,
+        };
+        let meta = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(ServiceError::UnsafePath);
+        }
+        let wpath = wide(&path.to_string_lossy());
+        let mut needed = 0u32;
+        unsafe {
+            GetFileSecurityW(
+                wpath.as_ptr(),
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                0,
+                &mut needed,
+            );
+        }
+        if needed == 0 {
+            return Err(last_error());
+        }
+        let mut sd = vec![0u8; needed as usize];
+        let ok = unsafe {
+            GetFileSecurityW(
+                wpath.as_ptr(),
+                DACL_SECURITY_INFORMATION,
+                sd.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        };
+        if ok == 0 {
+            return Err(last_error());
+        }
+        let mut present = 0i32;
+        let mut defaulted = 0i32;
+        let mut dacl = std::ptr::null_mut();
+        if unsafe {
+            GetSecurityDescriptorDacl(
+                sd.as_mut_ptr().cast(),
+                &mut present,
+                &mut dacl,
+                &mut defaulted,
+            )
+        } == 0
+        {
+            return Err(last_error());
+        }
+        // A NULL DACL grants everyone full access.
+        if present == 0 || dacl.is_null() {
+            return Err(ServiceError::UnsafePath);
+        }
+        let mut size_info = ACL_SIZE_INFORMATION::default();
+        if unsafe {
+            GetAclInformation(
+                dacl,
+                (&mut size_info as *mut ACL_SIZE_INFORMATION).cast(),
+                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                AclSizeInformation,
+            )
+        } == 0
+        {
+            return Err(last_error());
+        }
+        let write_mask = GENERIC_ALL
+            | GENERIC_WRITE
+            | FILE_WRITE_DATA
+            | FILE_APPEND_DATA
+            | FILE_WRITE_ATTRIBUTES
+            | FILE_WRITE_EA
+            | WRITE_DAC
+            | WRITE_OWNER
+            | DELETE;
+        for i in 0..size_info.AceCount {
+            let mut ace_ptr = std::ptr::null_mut();
+            if unsafe { GetAce(dacl, i, &mut ace_ptr) } == 0 || ace_ptr.is_null() {
+                return Err(ServiceError::UnsafePath);
+            }
+            let ace = unsafe { &*(ace_ptr as *const ACCESS_ALLOWED_ACE) };
+            if ace.Header.AceType != ACCESS_ALLOWED_ACE_TYPE {
+                continue;
+            }
+            if ace.Header.AceFlags & INHERIT_ONLY_ACE as u8 != 0 {
+                continue;
+            }
+            if ace.Mask & write_mask == 0 {
+                continue;
+            }
+            let sid = std::ptr::addr_of!(ace.SidStart) as *mut core::ffi::c_void;
+            if !is_trusted_writer_sid(sid) {
+                return Err(ServiceError::UnsafePath);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
-        let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
+        // Encrypted profiles require PROXYFILTER_PASSPHRASE_FILE and cannot start unattended via SCM.
+        if proxyfilter_core::PersistenceStore::new(data_dir)
+            .is_encrypted()
+            .unwrap_or(false)
+        {
+            return Err(ServiceError::EncryptedProfile);
+        }
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+        ensure_admin_only_path(&exe)?;
+        if let Some(parent) = exe.parent() {
+            ensure_admin_only_path(parent)?;
+        }
+        ensure_admin_only_path(data_dir)?;
+        let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
         let command = wide(&service_command(&exe, data_dir));
         let name = wide(SERVICE_NAME);
         let display = wide(SERVICE_DISPLAY);
@@ -324,7 +495,12 @@ mod imp {
     static DISPATCH: OnceLock<DispatchContext> = OnceLock::new();
     static STATUS_HANDLE: OnceLock<isize> = OnceLock::new();
 
-    fn set_state(handle: SERVICE_STATUS_HANDLE, state: u32, exit_code: u32) {
+    fn set_state_specific(
+        handle: SERVICE_STATUS_HANDLE,
+        state: u32,
+        exit_code: u32,
+        specific_code: u32,
+    ) {
         let status = SERVICE_STATUS {
             dwServiceType: SERVICE_WIN32_OWN_PROCESS,
             dwCurrentState: state,
@@ -334,12 +510,16 @@ mod imp {
                 0
             },
             dwWin32ExitCode: exit_code,
-            dwServiceSpecificExitCode: 0,
+            dwServiceSpecificExitCode: specific_code,
             dwCheckPoint: 0,
             dwWaitHint: 2000,
         };
         // SAFETY: `handle` came from `RegisterServiceCtrlHandlerExW`.
         unsafe { SetServiceStatus(handle, &status) };
+    }
+
+    fn set_state(handle: SERVICE_STATUS_HANDLE, state: u32, exit_code: u32) {
+        set_state_specific(handle, state, exit_code, 0);
     }
 
     unsafe extern "system" fn control_handler(
@@ -355,7 +535,7 @@ mod imp {
             if let Some(ctx) = DISPATCH.get() {
                 ctx.stop_flag.store(true, Ordering::Release);
                 let (lock, cv) = &ctx.pair;
-                *lock.lock().unwrap() = true;
+                *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
                 cv.notify_all();
             }
         }
@@ -378,7 +558,25 @@ mod imp {
             return;
         };
 
-        let passphrase = ctx.passphrase.lock().unwrap().take();
+        let mut passphrase = ctx
+            .passphrase
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if passphrase.is_none()
+            && proxyfilter_core::PersistenceStore::new(&ctx.data_dir)
+                .is_encrypted()
+                .unwrap_or(false)
+        {
+            match crate::core::passphrase::resolve_cli_passphrase(true) {
+                Ok(pw) => passphrase = Some(pw),
+                Err(_) => {
+                    // ERROR_SERVICE_SPECIFIC_ERROR = 1066; report PF1048 cleanly to SCM.
+                    set_state_specific(handle, SERVICE_STOPPED, 1066, 1048);
+                    return;
+                }
+            }
+        }
         let boot = UnifiedCore::boot_process_with_passphrase(
             ctx.data_dir.clone(),
             passphrase.as_deref().map(String::as_str),
@@ -398,15 +596,15 @@ mod imp {
                 if let Some(ctx) = DISPATCH.get() {
                     ctx.stop_flag.store(true, Ordering::Release);
                     let (lock, cv) = &ctx.pair;
-                    *lock.lock().unwrap() = true;
+                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
                     cv.notify_all();
                 }
             }),
         );
         let (lock, cv) = &ctx.pair;
-        let mut stopped = lock.lock().unwrap();
+        let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
         while !*stopped && !ctx.stop_flag.load(Ordering::Acquire) {
-            stopped = cv.wait(stopped).unwrap();
+            stopped = cv.wait(stopped).unwrap_or_else(|e| e.into_inner());
         }
         drop(stopped);
         drop(server);

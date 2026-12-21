@@ -68,11 +68,22 @@ async fn deadline(run_for: Option<Duration>) {
 #[cfg(unix)]
 async fn terminate() -> std::io::Result<()> {
     use tokio::signal::unix::{signal, SignalKind};
-    signal(SignalKind::terminate())?.recv().await;
+    let mut term = signal(SignalKind::terminate())?;
+    let mut hup = signal(SignalKind::hangup())?;
+    tokio::select! {
+        _ = term.recv() => Ok(()),
+        _ = hup.recv() => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+async fn terminate() -> std::io::Result<()> {
+    let mut close = tokio::signal::windows::ctrl_close()?;
+    let _ = close.recv().await;
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 async fn terminate() -> std::io::Result<()> {
     std::future::pending().await
 }
