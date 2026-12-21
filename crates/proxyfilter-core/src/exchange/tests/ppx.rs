@@ -310,3 +310,26 @@ fn ppx_review_regressions_keep_per_rule_import_and_reject_skipped_duplicates() {
         ImportNote::AdapterBound { rule: 4, .. } | ImportNote::AdapterFallback { rule: 4, .. }
     )));
 }
+
+#[test]
+fn ppx_deduplicates_bracketed_and_bare_ipv6_servers() {
+    let xml = r#"<ProxifierProfile version="102">
+  <ProxyList>
+    <Proxy id="1" type="SOCKS5"><Address>::1</Address><Port>1080</Port><Label>Loop</Label></Proxy>
+    <Proxy id="2" type="SOCKS5"><Address>[::1]</Address><Port>1080</Port><Label>Loop</Label></Proxy>
+  </ProxyList>
+  <RuleList>
+    <Rule enabled="true"><Name>R</Name><Applications>app.exe</Applications><Action type="Proxy">2</Action></Rule>
+    <Rule enabled="true"><Action type="Direct"/></Rule>
+  </RuleList>
+</ProxifierProfile>"#;
+    let (cfg, notes) =
+        import_routing_with_notes(&AppConfig::default(), xml, ExportFormat::ProxifierPpx).unwrap();
+    assert_eq!(cfg.proxies.len(), 1);
+    assert_eq!(cfg.proxies[0].host, "::1");
+    assert!(notes.contains(&ImportNote::ProxyMerged { proxy: 2, into: 1 }));
+    assert_eq!(
+        cfg.rules[0].action,
+        RuleAction::Proxy(cfg.proxies[0].id.clone())
+    );
+}

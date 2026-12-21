@@ -122,3 +122,44 @@ fn a_port_on_the_mixed_engine_address_names_the_clash() {
     cfg.active_engine = EngineMode::Tun;
     assert!(cfg.validate_ports(primary).is_ok());
 }
+
+#[test]
+fn secondary_port_rejects_bracketed_loopback_proxy_self_loop() {
+    for host in ["[127.0.0.1]", "[::1]"] {
+        let listen = if host.contains(':') {
+            "[::1]:17891"
+        } else {
+            "127.0.0.1:17891"
+        };
+        let mut cfg = AppConfig {
+            active_engine: EngineMode::Tun,
+            proxy_ports: vec![port(listen)],
+            proxies: vec![crate::ProxyNode {
+                id: "n1".into(),
+                name: "Loop".into(),
+                host: host.into(),
+                port: 17891,
+                protocol: crate::ProxyProtocol::Socks5,
+                username: None,
+                password: None,
+                cipher: None,
+                tls_skip_verify: false,
+                supports_udp: false,
+                bind_nic_id: None,
+                tags: vec![],
+                latency_ms: None,
+                healthy: false,
+            }],
+            ..Default::default()
+        };
+        let primary = cfg.listener().unwrap();
+        let err = cfg.validate_ports(primary).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Issue>(),
+            Some(&Issue::ProxyLoop),
+            "{host}"
+        );
+        cfg.proxies[0].port = 17892;
+        assert!(cfg.validate_ports(primary).is_ok(), "{host}");
+    }
+}

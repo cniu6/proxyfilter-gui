@@ -81,7 +81,8 @@ fn proxy(p: Node<'_, '_>, number: u32) -> Result<(crate::model::ProxyNode, bool)
             Issue::PpxOptions
         );
     }
-    let host = field(p, "Address")?.context(Issue::PpxHost)?;
+    let host =
+        crate::model::bare_ip_host(&field(p, "Address")?.context(Issue::PpxHost)?).to_owned();
     let port = field(p, "Port")?
         .context(Issue::PpxPort)?
         .parse::<u16>()
