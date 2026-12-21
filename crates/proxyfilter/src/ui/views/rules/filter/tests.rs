@@ -389,4 +389,19 @@ fn target_tag_enabled_filters_and_resolved_search_work_together() {
         TransportProtocol::Any,
         ""
     ));
+    // Built-in default rule is excluded from `Untagged` filter to match `tag_counts`.
+    let untagged_ids = visible_ids(
+        RuleFilter::All,
+        None,
+        ExtraFilters {
+            target: None,
+            tag: Some(""),
+        },
+        TransportProtocol::Any,
+        "",
+    );
+    assert_eq!(untagged_ids.len(), untagged);
+    assert!(!untagged_ids
+        .iter()
+        .any(|id| id == proxyfilter_core::DEFAULT_RULE_ID));
 }

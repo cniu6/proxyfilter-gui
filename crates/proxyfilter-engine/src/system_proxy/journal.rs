@@ -157,4 +157,20 @@ mod tests {
         );
         assert!(!path.exists());
     }
+
+    #[test]
+    fn unrecoverable_written_none_journal_is_removed_instead_of_looping() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("system-proxy.json");
+        let rec = Record {
+            original: state("original"),
+            written: None,
+        };
+        std::fs::write(&path, serde_json::to_vec(&rec).unwrap()).unwrap();
+        assert_eq!(
+            recover(&path, || Ok(state("something-else")), |_| unreachable!()).unwrap(),
+            Recovery::LeftAlone
+        );
+        assert!(!path.exists());
+    }
 }

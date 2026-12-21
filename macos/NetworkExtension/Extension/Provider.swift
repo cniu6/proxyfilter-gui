@@ -102,13 +102,21 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         timer.setEventHandler { [weak self] in
             guard let self = self else { return }
             self.relaysLock.lock()
-            let current = self.owner
-            self.relaysLock.unlock()
-            let alive = current?.alive == true
-            self.relaysLock.lock()
-            if self.owner?.pid == current?.pid {
-                self.ownerAlive = alive
+            guard let current = self.owner else {
+                self.relaysLock.unlock()
+                return
             }
+            self.relaysLock.unlock()
+            let alive = current.alive
+            self.relaysLock.lock()
+            let sameOwner = self.owner.map {
+                $0.pid == current.pid && $0.seconds == current.seconds && $0.micros == current.micros
+            } ?? false
+            guard sameOwner else {
+                self.relaysLock.unlock()
+                return
+            }
+            self.ownerAlive = alive
             self.relaysLock.unlock()
             if alive { return }
             os_log("bridge owner exited; stopping the proxy", log: log, type: .error)

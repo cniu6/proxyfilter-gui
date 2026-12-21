@@ -198,7 +198,7 @@ fn sockaddr_ip(addr: &SOCKADDR_INET) -> Option<IpAddr> {
 
 struct RouteGuard {
     installed: Vec<MIB_IPFORWARD_ROW2>,
-    saved: Vec<crate::leftovers::RouteEntry>,
+    saved: Vec<(usize, crate::leftovers::RouteEntry)>,
     /// Addresses this run added. IPv4 is left untouched because old configs
     /// relied on the adapter keeping its address; a pre-existing ULA address
     /// is not ours to delete even when the opt-in is enabled.
@@ -384,12 +384,17 @@ impl RouteGuard {
 
 impl RouteGuard {
     fn remember_bypass(&mut self, row: &MIB_IPFORWARD_ROW2, ip: IpAddr) {
-        self.saved.push(crate::leftovers::RouteEntry {
-            prefix: ipnet::IpNet::from(ip),
-            nic: unsafe { row.InterfaceLuid.Value }.to_string(),
-            gateway: sockaddr_ip(&row.NextHop).map(|g| g.to_string()),
-        });
-        crate::leftovers::routes::record(SAVED_BYPASS, &self.saved);
+        let idx = self.installed.len();
+        self.saved.push((
+            idx,
+            crate::leftovers::RouteEntry {
+                prefix: ipnet::IpNet::from(ip),
+                nic: unsafe { row.InterfaceLuid.Value }.to_string(),
+                gateway: sockaddr_ip(&row.NextHop).map(|g| g.to_string()),
+            },
+        ));
+        let entries: Vec<_> = self.saved.iter().map(|(_, e)| e.clone()).collect();
+        crate::leftovers::routes::record(SAVED_BYPASS, &entries);
     }
 }
 
@@ -406,7 +411,6 @@ impl Drop for RouteGuard {
         let remaining: Vec<_> = self
             .saved
             .drain(..)
-            .enumerate()
             .filter_map(|(idx, entry)| failed.contains(&idx).then_some(entry))
             .collect();
         crate::leftovers::routes::record(SAVED_BYPASS, &remaining);
