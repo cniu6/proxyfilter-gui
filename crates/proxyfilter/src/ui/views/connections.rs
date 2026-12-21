@@ -172,10 +172,23 @@ pub(super) fn filter_and_sort_rows<'a>(
     rows
 }
 
+const MAX_SEEN_PROXY_NAMES: usize = 2048;
+
 /// Names for every proxy id a record can carry: the current profile's, plus
-/// any seen earlier this run for ids it no longer has.
+/// recently seen ids retained up to [`MAX_SEEN_PROXY_NAMES`].
 pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
     let cfg = app.core.config.read();
+    let mut seen = app.seen_proxy_names.borrow_mut();
+    if seen.len() > MAX_SEEN_PROXY_NAMES {
+        let live: std::collections::HashSet<&str> = cfg
+            .proxies
+            .iter()
+            .map(|p| p.id.as_str())
+            .chain(cfg.proxy_groups.iter().map(|g| g.id.as_str()))
+            .chain(cfg.proxy_chains.iter().map(|c| c.id.as_str()))
+            .collect();
+        seen.retain(|id, _| live.contains(id.as_str()));
+    }
     let current = cfg
         .proxies
         .iter()
@@ -183,7 +196,6 @@ pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
         .chain(cfg.proxy_groups.iter().map(|g| (&g.id, &g.name)))
         .chain(cfg.proxy_chains.iter().map(|c| (&c.id, &c.name)))
         .filter(|(_, name)| !name.trim().is_empty());
-    let mut seen = app.seen_proxy_names.borrow_mut();
     for (id, name) in current {
         if seen.get(id) != Some(name) {
             seen.insert(id.clone(), name.clone());

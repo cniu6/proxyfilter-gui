@@ -178,7 +178,7 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
             .chain(node_items.iter())
             .find(|(item_id, _)| item_id == id)
             .map(|(_, name)| name.clone())
-            .unwrap_or_else(|| tr::missing_targets().to_owned()),
+            .unwrap_or_else(|| id.to_owned()),
     };
     let target_entity = entity.clone();
     let target_picker = control::picker("rule-filter-target")

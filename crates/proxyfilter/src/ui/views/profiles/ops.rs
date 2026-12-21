@@ -227,7 +227,10 @@ pub(in crate::ui) fn foreign_adapter_refs(cfg: &proxyfilter_core::AppConfig) -> 
         .iter()
         .filter(|g| g.bind_nic_id.as_deref().is_some_and(foreign))
         .count();
-    rules.sum::<usize>() + nodes + groups + usize::from(action(&cfg.default_action))
+    rules.sum::<usize>()
+        + nodes
+        + groups
+        + usize::from(cfg.default_rule_enabled && action(&cfg.default_action))
 }
 
 #[cfg(test)]

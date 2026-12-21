@@ -336,6 +336,7 @@ pub fn visible_rows_with_extra(
             OrderEntry::Default => {
                 if default_matches_filter(filter, cfg)
                     && group_matches(group_filter, None)
+                    && extra.tag != Some("")
                     && tag_matches(extra.tag, &[])
                     && target_matches(
                         extra.target,

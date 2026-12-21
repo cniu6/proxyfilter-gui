@@ -312,6 +312,7 @@ impl ProxyFilterApp {
         if !self.allows(frame) {
             return;
         }
+        let batch_rev = self.rule_batch.revision;
         let mut candidate = self.core.config.read().clone();
         if batch::apply_enabled(&mut candidate, &ids, enabled) == 0 {
             return;
@@ -322,8 +323,8 @@ impl ProxyFilterApp {
             tr::updated(),
             window,
             cx,
-            |app, ok, cx| {
-                if ok {
+            move |app, ok, cx| {
+                if ok && app.rule_batch.revision == batch_rev {
                     app.rule_batch.revision = app.core.config_revision();
                     app.sync_rule_selection(cx);
                 }
@@ -425,6 +426,7 @@ impl ProxyFilterApp {
         if !self.allows(frame) {
             return;
         }
+        let batch_rev = self.rule_batch.revision;
         let target = new_name.trim().to_owned();
         let mut candidate = self.core.config.read().clone();
         if batch::apply_rename_group(&mut candidate, old_name, &target) == 0 {
@@ -442,8 +444,10 @@ impl ProxyFilterApp {
                     if was_filtered {
                         app.rule_group_filter = Some(target);
                     }
-                    app.rule_batch.revision = app.core.config_revision();
-                    app.sync_rule_selection(cx);
+                    if app.rule_batch.revision == batch_rev {
+                        app.rule_batch.revision = app.core.config_revision();
+                        app.sync_rule_selection(cx);
+                    }
                 }
             },
         );
@@ -462,6 +466,7 @@ impl ProxyFilterApp {
         if !self.allows(frame) {
             return;
         }
+        let batch_rev = self.rule_batch.revision;
         let mut candidate = self.core.config.read().clone();
         if batch::apply_dissolve_group(&mut candidate, group_name) == 0 {
             return;
@@ -478,8 +483,10 @@ impl ProxyFilterApp {
                     if was_filtered {
                         app.rule_group_filter = None;
                     }
-                    app.rule_batch.revision = app.core.config_revision();
-                    app.sync_rule_selection(cx);
+                    if app.rule_batch.revision == batch_rev {
+                        app.rule_batch.revision = app.core.config_revision();
+                        app.sync_rule_selection(cx);
+                    }
                 }
             },
         );
