@@ -208,8 +208,14 @@ mod runtime {
             if !plain_if_name(&entry.nic) {
                 continue;
             }
-            let gateway = entry.gateway.as_deref().filter(|g| valid_gateway(g));
-            let plan = plan_for(&entry.prefix, &entry.nic, gateway);
+            if entry.gateway.as_deref().is_some_and(|g| !valid_gateway(g)) {
+                tracing::warn!(
+                    prefix = %entry.prefix,
+                    "DirectNIC leftover route skipped due to invalid gateway"
+                );
+                continue;
+            }
+            let plan = plan_for(&entry.prefix, &entry.nic, entry.gateway.as_deref());
             match run(&plan.delete) {
                 Ok(out) if out.status.success() => removed = true,
                 Ok(out) if route_missing(&out.stderr) => {}

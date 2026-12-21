@@ -80,6 +80,15 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
     /// Forget the bridge and close every relay; new flows then go direct.
     private func detach() {
         relaysLock.lock()
+        let (timer, active) = clearStateLocked()
+        relaysLock.unlock()
+        timer?.cancel()
+        for relay in active {
+            relay.cancel()
+        }
+    }
+
+    private func clearStateLocked() -> (DispatchSourceTimer?, [ManagedRelay]) {
         bridge = nil
         owner = nil
         ownerAlive = false
@@ -87,11 +96,7 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
         watchdog = nil
         let active = Array(relays.values)
         relays.removeAll()
-        relaysLock.unlock()
-        timer?.cancel()
-        for relay in active {
-            relay.cancel()
-        }
+        return (timer, active)
     }
 
     /// When the app is killed, logged out or crashes it cannot stop us, so we
@@ -116,11 +121,18 @@ final class TransparentProxyProvider: NETransparentProxyProvider {
                 self.relaysLock.unlock()
                 return
             }
-            self.ownerAlive = alive
+            if alive {
+                self.ownerAlive = true
+                self.relaysLock.unlock()
+                return
+            }
+            let (staleTimer, active) = self.clearStateLocked()
             self.relaysLock.unlock()
-            if alive { return }
+            staleTimer?.cancel()
+            for relay in active {
+                relay.cancel()
+            }
             os_log("bridge owner exited; stopping the proxy", log: log, type: .error)
-            self.detach()
             self.cancelProxyWithError(nil)
         }
         relaysLock.lock()

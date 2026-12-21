@@ -179,7 +179,8 @@ const MAX_SEEN_PROXY_NAMES: usize = 2048;
 pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
     let cfg = app.core.config.read();
     let mut seen = app.seen_proxy_names.borrow_mut();
-    if seen.len() > MAX_SEEN_PROXY_NAMES {
+    let live_count = cfg.proxies.len() + cfg.proxy_groups.len() + cfg.proxy_chains.len();
+    if seen.len() > MAX_SEEN_PROXY_NAMES.max(live_count) {
         let live: std::collections::HashSet<&str> = cfg
             .proxies
             .iter()
