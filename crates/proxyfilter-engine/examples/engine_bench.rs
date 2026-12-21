@@ -226,10 +226,11 @@ fn tls_server_cfg(dns_name: &str) -> Arc<ServerConfig> {
     let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
     ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     let ca_key = rcgen::KeyPair::generate().unwrap();
-    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
     let leaf_params = rcgen::CertificateParams::new(vec![dns_name.to_owned()]).unwrap();
     let leaf_key = rcgen::KeyPair::generate().unwrap();
-    let leaf_cert = leaf_params.signed_by(&leaf_key, &ca_cert, &ca_key).unwrap();
+    let leaf_cert = leaf_params
+        .signed_by(&leaf_key, &rcgen::Issuer::from_params(&ca_params, &ca_key))
+        .unwrap();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
     #[expect(
         deprecated,

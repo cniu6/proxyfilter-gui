@@ -135,7 +135,9 @@ fn tls_pair(dns_name: &str) -> (CertificateDer<'static>, Arc<ServerConfig>) {
 
     let leaf_params = rcgen::CertificateParams::new(vec![dns_name.to_owned()]).unwrap();
     let leaf_key = rcgen::KeyPair::generate().unwrap();
-    let leaf_cert = leaf_params.signed_by(&leaf_key, &ca_cert, &ca_key).unwrap();
+    let leaf_cert = leaf_params
+        .signed_by(&leaf_key, &rcgen::Issuer::from_params(&ca_params, &ca_key))
+        .unwrap();
 
     let server_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
     #[expect(

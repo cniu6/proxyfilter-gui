@@ -61,7 +61,10 @@ fn main() {
         let bytes = fs::read(&source).unwrap_or_else(|err| {
             panic!("cannot read embedded driver {}: {err}", source.display())
         });
-        let actual = format!("{:X}", Sha256::digest(&bytes));
+        let actual = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<String>();
         assert_eq!(
             actual,
             *expected,

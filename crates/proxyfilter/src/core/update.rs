@@ -118,3 +118,8 @@ impl UnifiedCore {
         self.runtime().spawn_blocking(move || download.install())
     }
 }
+
+/// Lower-case hex of a digest, as release manifests publish it.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}

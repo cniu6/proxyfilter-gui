@@ -19,7 +19,7 @@ fn fixture() -> serde_json::Value {
         "tag_name": "v1.10.0", "prerelease": false, "draft": false,
         "body": "New release\r\n\u{202e}test", "assets": [{
             "name": name, "state": "uploaded", "size": DATA.len(),
-            "digest": format!("sha256:{:x}", Sha256::digest(DATA)),
+            "digest": format!("sha256:{}", hex(&Sha256::digest(DATA))),
             "browser_download_url": format!("{REPO}/releases/download/v1.10.0/{name}")
         }]
     })
@@ -410,4 +410,12 @@ fn macos_installed_and_system_extension_bundles_never_update_as_raw_portable_bin
         false,
         false,
     ));
+}
+
+#[test]
+fn digest_hex_matches_the_published_sha256_form() {
+    assert_eq!(
+        hex(&Sha256::digest(b"abc")),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
 }
