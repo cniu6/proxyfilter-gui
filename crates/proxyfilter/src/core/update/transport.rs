@@ -167,7 +167,7 @@ pub(super) async fn receive(
         hasher.update(&chunk);
         count.store(received, Ordering::Relaxed);
     }
-    if received != staged.asset.size || format!("{:x}", hasher.finalize()) != staged.asset.digest {
+    if received != staged.asset.size || super::hex(&hasher.finalize()) != staged.asset.digest {
         return Err(Fault::InvalidAsset);
     }
     file.flush().await.map_err(|_| Fault::Storage)?;

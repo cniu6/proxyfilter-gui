@@ -286,8 +286,20 @@ fn verify(path: &Path, asset: &super::Asset) -> Result<(), Fault> {
     }
     let file = fs::File::open(path).map_err(|_| Fault::Storage)?;
     let mut hash = Sha256::new();
-    let size = io::copy(&mut file.take(asset.size + 1), &mut hash).map_err(|_| Fault::Storage)?;
-    if size == asset.size && format!("{:x}", hash.finalize()) == asset.digest {
+    let mut reader = file.take(asset.size + 1);
+    let mut buf = [0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Fault::Storage),
+        };
+        hash.update(&buf[..n]);
+        size += n as u64;
+    }
+    if size == asset.size && super::hex(&hash.finalize()) == asset.digest {
         Ok(())
     } else {
         Err(Fault::InvalidAsset)

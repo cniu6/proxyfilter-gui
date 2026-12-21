@@ -18,7 +18,11 @@ fn identity(p: &ProxyNode) -> Result<String> {
         &p.bind_nic_id,
     );
     let encoded = serde_json::to_vec(&fields).map_err(|_| anyhow!(Issue::ProxyIdentity))?;
-    Ok(format!("route-{:x}", Sha256::digest(encoded)))
+    let hex: String = Sha256::digest(encoded)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(format!("route-{hex}"))
 }
 
 pub(super) fn reconcile(previous: &[ProxyNode], cfg: &mut AppConfig) -> Result<()> {
