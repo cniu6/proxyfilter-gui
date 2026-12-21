@@ -114,6 +114,37 @@ pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocke
     }
 }
 
+/// Whether `id` is a Windows adapter GUID (`{8-4-4-4-12}`) seen on Linux or
+/// macOS, where no adapter can ever carry it. Profiles imported from Windows
+/// (for example a Proxifier PPX) bring such ids; failing closed on them would
+/// block every matching flow on this machine for good. On Windows every id
+/// is a GUID, so nothing is foreign there and missing adapters keep the
+/// rule's own policy.
+pub fn is_foreign_adapter_id(id: &str) -> bool {
+    let guid = {
+        let inner = id
+            .trim()
+            .strip_prefix('{')
+            .and_then(|s| s.strip_suffix('}'));
+        inner.is_some_and(|s| {
+            let parts: Vec<&str> = s.split('-').collect();
+            parts.len() == 5
+                && parts
+                    .iter()
+                    .zip([8, 4, 4, 4, 12])
+                    .all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+        })
+    };
+    !cfg!(windows) && guid
+}
+
+/// Missing adapters fall back to direct under `FallbackDirect`, and always
+/// when the id belongs to another operating system.
+fn may_fall_back(id: &str, policy: NicMissingPolicy, err: &anyhow::Error) -> bool {
+    err.is::<NicMissingOrOffline>()
+        && (policy == NicMissingPolicy::FallbackDirect || is_foreign_adapter_id(id))
+}
+
 /// Bind a new TCP socket to `id`, honoring `policy` if the adapter is missing or offline.
 /// Returns `Ok(true)` when pinned to `id`, or `Ok(false)` when falling back to system default egress.
 pub async fn bind_tcp_interface_or_fallback(
@@ -124,11 +155,7 @@ pub async fn bind_tcp_interface_or_fallback(
 ) -> Result<bool> {
     match bind_tcp_interface(socket, target, id).await {
         Ok(()) => Ok(true),
-        Err(err)
-            if policy == NicMissingPolicy::FallbackDirect && err.is::<NicMissingOrOffline>() =>
-        {
-            Ok(false)
-        }
+        Err(err) if may_fall_back(id, policy, &err) => Ok(false),
         Err(err) => Err(err),
     }
 }
@@ -142,9 +169,7 @@ pub async fn bind_udp_interface_or_fallback(
 ) -> Result<(UdpSocket, bool)> {
     match bind_udp_interface(target, id).await {
         Ok(sock) => Ok((sock, true)),
-        Err(err)
-            if policy == NicMissingPolicy::FallbackDirect && err.is::<NicMissingOrOffline>() =>
-        {
+        Err(err) if may_fall_back(id, policy, &err) => {
             let local = match target {
                 SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),

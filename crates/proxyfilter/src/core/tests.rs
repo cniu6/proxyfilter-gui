@@ -1,6 +1,7 @@
 mod command_races;
 mod commands;
 mod encryption;
+mod health;
 mod ports;
 mod preferences;
 mod probes;
@@ -199,5 +200,17 @@ fn desktop_boot_leaves_listener_stopped_by_default() {
     core.apply_config(cfg).unwrap();
     assert_eq!(core.engine_status(), EngineStatus::Stopped);
 
+    core.shutdown().unwrap();
+}
+
+#[test]
+fn a_cleanup_notice_can_be_dismissed_and_errors_stay() {
+    let (_dir, core, _addr) = fixture();
+    core.recovery.lock().push(super::notices::LEFTOVERS_CLEARED);
+    assert!(core.has_recovery_notice());
+    assert!(core.diagnostic().unwrap().contains("PF1007"));
+    core.dismiss_recovery_notice();
+    assert!(!core.has_recovery_notice());
+    assert!(core.diagnostic().is_none());
     core.shutdown().unwrap();
 }

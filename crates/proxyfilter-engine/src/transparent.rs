@@ -138,7 +138,10 @@ impl Relay {
                 RuleAction::Block | RuleAction::AdaptiveGroup { .. }
             )
         {
-            guard.block();
+            if !guard.block() {
+                // A resent SYN or datagram of an attempt already logged.
+                return None;
+            }
             let shown_dst = match flow.domain.as_deref() {
                 Some(host) => format!("{host}:{}", flow.dst.port()),
                 None => flow.dst.to_string(),
@@ -193,7 +196,8 @@ impl Relay {
         let upstream = match upstream::connect_tcp(&req, req.dst).await {
             Ok(stream) => stream,
             Err(err) => {
-                req.flow.fail();
+                let proxied = matches!(req.action, RuleAction::Proxy(_));
+                req.flow.fail_with(crate::failure::classify(&err, proxied));
                 ctx.telemetry.mem_logs().push(
                     MemLogLevel::Error,
                     MemLogCategory::Error,
@@ -222,7 +226,7 @@ impl Relay {
         );
         match result {
             Ok(_) => req.flow.close(),
-            Err(_) => req.flow.fail(),
+            Err(err) => req.flow.end_relay(crate::failure::io_reason(err.kind())),
         }
     }
 }

@@ -16,20 +16,29 @@ use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
 
 const COLS: [Col; 8] = [
-    Col::grow_by(128., 1.4),
-    Col::grow_by(116., 1.3),
+    Col::grow_by(140., 1.),
+    Col::grow_by(104., 1.5),
     Col::fixed(66.),
-    Col::grow(108.),
+    Col::grow_by(124., 1.4),
     Col::fixed(78.),
-    Col::fixed(80.).end(),
-    Col::fixed(80.).end(),
+    Col::fixed(76.).end(),
+    Col::fixed(76.).end(),
     Col::fixed(78.).end(),
 ];
 
-// Keep byte counts and lifetime in the details when only five columns fit.
+/// Five narrower columns for a small window; byte counts and lifetime move
+/// to the details.
+const COMPACT: [Col; 5] = [
+    Col::grow_by(112., 1.),
+    Col::grow_by(96., 1.4),
+    Col::fixed(60.),
+    Col::grow_by(104., 1.3),
+    Col::fixed(78.),
+];
+
 pub(super) fn columns(compact: bool) -> &'static [Col] {
     if compact {
-        &COLS[..5]
+        &COMPACT
     } else {
         &COLS
     }
@@ -113,12 +122,18 @@ fn record(
                 16.,
                 cx,
             ))
-            .child(clipped(display::process_name(row).to_owned()).font_medium())
+            // The name keeps most of the cell; the PID gives way first.
+            .child(
+                clipped(display::process_name(row).to_owned())
+                    .flex_shrink_0()
+                    .max_w(relative(0.7))
+                    .font_medium(),
+            )
             .when(row.pid != 0, |cell| {
-                cell.child(dt::muted(format!("#{}", row.pid), cx).flex_shrink_0())
+                cell.child(dt::muted(format!("#{}", row.pid), cx))
             })
             .into_any_element(),
-        clipped(display::endpoint(&row.dst_host, row.dst_port)).into_any_element(),
+        endpoint_cell(&display::endpoint(&row.dst_host, row.dst_port)).into_any_element(),
         proto_badge(row.protocol, cx).into_any_element(),
         h_flex()
             .min_w_0()
@@ -342,6 +357,26 @@ pub(in crate::ui) fn flexible() -> Div {
 
 pub(in crate::ui) fn fixed(width: Pixels) -> Div {
     v_flex().gap_0p5().w(width).flex_shrink_0()
+}
+
+/// An address with its port: when space runs out the host is shortened and
+/// the port stays whole, so two nodes on one host remain distinguishable.
+pub(in crate::ui) fn endpoint_cell(text: &str) -> Div {
+    let split = text.rsplit_once(':').filter(|(host, port)| {
+        !host.is_empty()
+            && !port.is_empty()
+            && port.len() <= 5
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && (!host.contains(':') || host.ends_with(']'))
+    });
+    match split {
+        Some((host, port)) => div()
+            .flex()
+            .min_w_0()
+            .child(clipped(host.to_owned()))
+            .child(div().flex_shrink_0().child(format!(":{port}"))),
+        None => clipped(text.to_owned()),
+    }
 }
 
 pub(in crate::ui) fn clipped(value: impl Into<SharedString>) -> Div {

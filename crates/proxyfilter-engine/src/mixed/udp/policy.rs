@@ -88,6 +88,7 @@ impl Policy {
             rtt_ms: 0,
             lifetime_ms: 0,
             state: ConnectionState::Active,
+            failure: None,
         }
     }
 

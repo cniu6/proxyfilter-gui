@@ -172,24 +172,24 @@ pub(super) fn filter_and_sort_rows<'a>(
     rows
 }
 
-/// Names for every proxy id a record can carry.
+/// Names for every proxy id a record can carry: the current profile's, plus
+/// any seen earlier this run for ids it no longer has.
 pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
     let cfg = app.core.config.read();
-    cfg.proxies
+    let current = cfg
+        .proxies
         .iter()
-        .map(|p| (p.id.clone(), p.name.clone()))
-        .chain(
-            cfg.proxy_groups
-                .iter()
-                .map(|g| (g.id.clone(), g.name.clone())),
-        )
-        .chain(
-            cfg.proxy_chains
-                .iter()
-                .map(|c| (c.id.clone(), c.name.clone())),
-        )
-        .filter(|(_, name)| !name.trim().is_empty())
-        .collect()
+        .map(|p| (&p.id, &p.name))
+        .chain(cfg.proxy_groups.iter().map(|g| (&g.id, &g.name)))
+        .chain(cfg.proxy_chains.iter().map(|c| (&c.id, &c.name)))
+        .filter(|(_, name)| !name.trim().is_empty());
+    let mut seen = app.seen_proxy_names.borrow_mut();
+    for (id, name) in current {
+        if seen.get(id) != Some(name) {
+            seen.insert(id.clone(), name.clone());
+        }
+    }
+    seen.clone()
 }
 
 fn matches_search(row: &ConnectionRecord, needle: &str) -> bool {

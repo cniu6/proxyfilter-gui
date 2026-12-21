@@ -1,7 +1,7 @@
 //! Flattened view model of the proxies table: groups first, then chains, then
 //! nodes, one row each. Built from a config snapshot so the table never holds a lock
 //! while it renders, and so the shaping is testable without a window.
-use crate::i18n::{nodes as tr, upstream_auth as auth_tr};
+use crate::i18n::nodes as tr;
 use crate::ui::ProxyKindFilter;
 use proxyfilter_core::{
     preview_group_resolution_with_chains, ProxyChain, ProxyGroup, ProxyGroupStrategy, ProxyNode,
@@ -214,7 +214,7 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
                 Health::Unknown
             };
             let status = match (resolution.healthy, resolution.latency_ms) {
-                (true, Some(ms)) => tr::latency_ms(ms),
+                (true, Some(ms)) => tr::measured(ms),
                 (true, None) => tr::online().to_owned(),
                 _ => tr::not_probed().to_owned(),
             };
@@ -307,16 +307,17 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
 }
 
 fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
+    // Short enough for the type column; the editor spells out TCP and UDP.
     let (type_label, tone) = match node.protocol {
-        ProxyProtocol::Socks5 if node.supports_udp => (tr::socks_udp(), TypeTone::Socks),
-        ProxyProtocol::Socks5 => (tr::socks_tcp(), TypeTone::Socks),
-        ProxyProtocol::Socks4a => (auth_tr::socks4a_tcp(), TypeTone::Socks),
-        ProxyProtocol::Http => (tr::http_tcp(), TypeTone::Http),
-        ProxyProtocol::Https => (auth_tr::https_tcp(), TypeTone::Http),
+        ProxyProtocol::Socks5 if node.supports_udp => ("SOCKS5 + UDP", TypeTone::Socks),
+        ProxyProtocol::Socks5 => ("SOCKS5", TypeTone::Socks),
+        ProxyProtocol::Socks4a => ("SOCKS4a", TypeTone::Socks),
+        ProxyProtocol::Http => ("HTTP", TypeTone::Http),
+        ProxyProtocol::Https => ("HTTPS", TypeTone::Http),
         ProxyProtocol::Shadowsocks if node.supports_udp => {
-            (auth_tr::ss_udp(), TypeTone::Shadowsocks)
+            (tr::type_ss_udp(), TypeTone::Shadowsocks)
         }
-        ProxyProtocol::Shadowsocks => (auth_tr::ss_tcp(), TypeTone::Shadowsocks),
+        ProxyProtocol::Shadowsocks => (tr::type_ss(), TypeTone::Shadowsocks),
     };
     let health = match (node.healthy, node.latency_ms) {
         (true, ms) => Health::Up(ms),
@@ -324,7 +325,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         (false, None) => Health::Unknown,
     };
     let status = match (&health, (ctx.probe)(&node.id)) {
-        (Health::Up(Some(ms)), _) => tr::latency_ms(*ms),
+        (Health::Up(Some(ms)), _) => tr::measured(*ms),
         (_, Some(label)) => label,
         (Health::Up(None), None) => tr::online().to_owned(),
         (Health::Down, None) => tr::unavailable().to_owned(),

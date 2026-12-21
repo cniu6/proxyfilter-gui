@@ -727,10 +727,12 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                                         )
                                     }),
                             )
+                            // The name is what the user picks by: it keeps its
+                            // width and the protocol details shrink first.
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .flex_shrink_0()
+                                    .max_w(px(200.))
                                     .truncate()
                                     .text_size(BODY)
                                     .when(picked, |d| d.font_medium())
@@ -738,7 +740,10 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                             )
                             .child(
                                 div()
-                                    .flex_shrink_0()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_right()
                                     .text_size(CAPTION)
                                     .text_color(theme.muted_foreground)
                                     .child(row.meta.clone()),

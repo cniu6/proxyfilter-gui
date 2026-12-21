@@ -13,13 +13,18 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
+use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::{
-    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, IconName,
+    button::{Button, ButtonVariants},
+    h_flex,
+    scroll::ScrollableElement,
+    theme::ActiveTheme,
+    v_flex, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -71,12 +76,22 @@ impl NavTab {
 impl ProxyFilterApp {
     /// Pages whose main content is a dense table own their scrolling.
     fn fills_viewport(&self) -> bool {
+        if !self.tables_fill() {
+            return false;
+        }
         match self.active_tab {
             NavTab::Connections => true,
             NavTab::Rules => self.rules_fill_viewport(),
             NavTab::Proxies => self.node.is_none() && self.group.is_none() && self.chain.is_none(),
             _ => false,
         }
+    }
+
+    /// Dense tables fill the window unless it is both narrow and short: there
+    /// their wrapped filters leave no room, so the page scrolls instead and
+    /// each table keeps a fixed, readable height.
+    pub(in crate::ui) fn tables_fill(&self) -> bool {
+        !(self.compact && self.short)
     }
 
     /// Translucent notice strip; the page title lives in the top band aligned
@@ -102,7 +117,26 @@ impl ProxyFilterApp {
                         .border_1()
                         .border_color(cx.theme().border)
                         .gap_1()
-                        .child(notice(message.into(), cx)),
+                        .child(
+                            h_flex()
+                                .items_start()
+                                .gap_2()
+                                .child(notice(message.into(), cx).flex_1())
+                                .when(self.core.has_recovery_notice(), |row| {
+                                    row.child(
+                                        Button::new("dismiss-recovery-notice")
+                                            .ghost()
+                                            .dense()
+                                            .icon(IconName::Close)
+                                            .tooltip(crate::i18n::common::close())
+                                            .accessibility_label(crate::i18n::common::close())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.core.dismiss_recovery_notice();
+                                                cx.notify();
+                                            })),
+                                    )
+                                }),
+                        ),
                 )
             })
     }
@@ -124,6 +158,8 @@ impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_width = window.viewport_size().width;
         self.compact = viewport_width < tokens::COMPACT_BELOW;
+        self.short = window.viewport_size().height < tokens::SHORT_BELOW;
+        self.cramped = window.viewport_size().height < tokens::CRAMPED_BELOW;
         self.nav_icon_only = viewport_width < tokens::ULTRA_COMPACT_BELOW;
         self.wide = viewport_width >= tokens::WIDE_FROM;
         self.track_window_geometry(window);

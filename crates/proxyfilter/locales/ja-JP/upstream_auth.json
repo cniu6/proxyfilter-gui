@@ -15,10 +15,6 @@
   "auth_hint_creds": "資格情報はローカル設定にのみ保存され、ログには記録されません。",
   "auth_error": "資格情報を確認してください：空不可・255 バイト以内・制御文字不可。パスワードにはユーザー名が必要で、HTTP ユーザー名にコロンは使えません。",
   "cipher_error": "Shadowsocks には対応 AEAD 暗号方式とパスワードが必要で、ユーザー名は指定できません。",
-  "socks4a_tcp": "SOCKS4a · TCP のみ",
-  "https_tcp": "HTTPS · TLS TCP のみ",
-  "ss_udp": "Shadowsocks · TCP および UDP",
-  "ss_tcp": "Shadowsocks · TCP のみ",
   "auth_badge": "認証",
   "insecure_tls_badge": "未検証 TLS"
 }

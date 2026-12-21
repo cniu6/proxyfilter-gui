@@ -28,6 +28,7 @@ fn row() -> ConnectionRecord {
         rtt_ms: 0,
         lifetime_ms: 20,
         state: ConnectionState::Active,
+        failure: None,
     }
 }
 
@@ -158,4 +159,72 @@ fn old_rule_names_remain_literal_and_new_sources_round_trip() {
     let old: ConnectionRecord = serde_json::from_value(json).unwrap();
     assert_eq!(old.rule_source, crate::RuleSource::User);
     assert_eq!(old.rule_name, current.rule_name);
+}
+
+#[test]
+fn proxy_flows_failing_before_a_reply_are_reported_once_for_health_checks() {
+    let store = Arc::new(TelemetryStore::new());
+    let dead = RuleAction::Proxy("dead".to_owned());
+    let alive = RuleAction::Proxy("alive".to_owned());
+    store.begin_flow(row(), 1, &dead, true).fail();
+    store.begin_flow(row(), 1, &dead, true).fail();
+    let replied = store.begin_flow(row(), 1, &alive, true);
+    replied.add_bytes(1, 5);
+    replied.fail();
+    store.begin_flow(row(), 1, &alive, true).close();
+    store.begin_flow(row(), 1, &RuleAction::Direct, true).fail();
+    assert_eq!(store.take_upstream_failures(), vec!["dead".to_owned()]);
+    assert!(store.take_upstream_failures().is_empty());
+}
+
+#[test]
+fn a_resent_syn_is_one_blocked_attempt() {
+    let store = Arc::new(TelemetryStore::new());
+    let block = |at: u64, src: &str| {
+        store
+            .begin_flow(
+                ConnectionRecord {
+                    timestamp_ms: at,
+                    src_addr: src.into(),
+                    ..row()
+                },
+                1,
+                &RuleAction::Block,
+                true,
+            )
+            .block()
+    };
+    assert!(block(1_000, "10.0.0.2:40000"));
+    // The client's TCP stack resends the same SYN after 1, 3, 7, 15 and 31 s.
+    for at in [2_000, 4_000, 8_000, 16_000, 32_000] {
+        assert!(!block(at, "10.0.0.2:40000"));
+    }
+    // A new socket is a new attempt, and so is the same one much later.
+    assert!(block(4_500, "10.0.0.2:40001"));
+    assert!(block(120_000, "10.0.0.2:40000"));
+    let snap = store.snapshot(10);
+    assert_eq!(snap.blocked_connections, 3);
+    assert_eq!(snap.recent_connections.len(), 3);
+    assert_eq!(snap.active_connections, 0);
+    assert_eq!(snap.total_connections, 3);
+    assert_eq!(snap.route_flows[0].total_conns, 3);
+}
+
+#[test]
+fn a_resent_datagram_still_counts() {
+    let store = Arc::new(TelemetryStore::new());
+    for _ in 0..2 {
+        assert!(store
+            .begin_flow(
+                ConnectionRecord {
+                    protocol: TransportProtocol::Udp,
+                    ..row()
+                },
+                1,
+                &RuleAction::Block,
+                true,
+            )
+            .block());
+    }
+    assert_eq!(store.snapshot(10).blocked_connections, 2);
 }

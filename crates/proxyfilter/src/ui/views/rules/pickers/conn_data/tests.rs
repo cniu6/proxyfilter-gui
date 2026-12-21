@@ -32,6 +32,7 @@ fn record(id: u64, host: &str, ip: Option<IpAddr>, port: u16) -> ConnectionRecor
         rtt_ms: 0,
         lifetime_ms: 0,
         state: ConnectionState::Active,
+        failure: None,
     }
 }
 

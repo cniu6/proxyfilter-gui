@@ -13,7 +13,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, Disableable, IconName,
+    Disableable, IconName,
 };
 use gpui_kit::*;
 use proxyfilter_core::{Move, TransportProtocol};
@@ -222,62 +222,62 @@ pub(in crate::ui) fn render(
             cx.notify();
         }));
 
-    let mut bar = card(cx).flex_shrink_0().gap_2().child(
+    let tools = h_flex()
+        .items_center()
+        .gap_1()
+        .flex_wrap()
+        .child(select_all)
+        .child(invert)
+        .child(clear)
+        .child(
+            div()
+                .text_size(crate::ui::tokens::BODY)
+                .text_color(cx.theme().muted_foreground)
+                .child(tr::batch_selected(count)),
+        )
+        .child(change_action)
+        .child(enable)
+        .child(disable)
+        .child(change_proto)
+        .child(move_group)
+        .child(manage_tags)
+        .child(copy_selected)
+        .child(delete)
+        .children(moves);
+    // The confirmation comes first, on one line, so it stays in view however
+    // little room the table leaves below it.
+    let confirm = pending.map(|ids| {
         h_flex()
             .items_center()
-            .gap_1()
+            .gap_2()
             .flex_wrap()
-            .child(select_all)
-            .child(invert)
-            .child(clear)
             .child(
                 div()
                     .text_size(crate::ui::tokens::BODY)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr::batch_selected(count)),
+                    .text_color(cx.theme().danger)
+                    .child(tr::batch_delete_confirm(ids.len())),
             )
-            .child(change_action)
-            .child(enable)
-            .child(disable)
-            .child(change_proto)
-            .child(move_group)
-            .child(manage_tags)
-            .child(copy_selected)
-            .child(delete)
-            .children(moves),
-    );
-
-    if let Some(ids) = pending {
-        bar = bar.child(
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(crate::ui::tokens::BODY)
-                        .text_color(cx.theme().danger)
-                        .child(tr::batch_delete_confirm(ids.len())),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .child(
-                            Button::new("rule-batch-delete-cancel")
-                                .text_label(crate::i18n::common::cancel())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.rule_batch.cancel_delete();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("rule-batch-delete-confirm")
-                                .danger()
-                                .text_label(tr::batch_delete())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.batch_delete(window, cx);
-                                })),
-                        ),
-                ),
-        );
-    }
+            .child(
+                Button::new("rule-batch-delete-cancel")
+                    .text_label(crate::i18n::common::cancel())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.rule_batch.cancel_delete();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("rule-batch-delete-confirm")
+                    .danger()
+                    .text_label(tr::batch_delete())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.batch_delete(window, cx);
+                    })),
+            )
+    });
+    let bar = card(cx)
+        .flex_shrink_0()
+        .gap_2()
+        .children(confirm)
+        .child(tools);
     Some(bar)
 }

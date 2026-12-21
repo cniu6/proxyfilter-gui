@@ -3,6 +3,12 @@ use super::theme_tokens;
 use gpui_kit::{px, Pixels};
 
 pub const COMPACT_BELOW: Pixels = px(1000.);
+/// Below this height a narrow window scrolls its dense pages as a whole.
+pub const SHORT_BELOW: Pixels = px(860.);
+/// Below this height the sidebar drops its traffic chart, keeping the numbers.
+pub const CRAMPED_BELOW: Pixels = px(680.);
+/// Height a dense table keeps when its page scrolls as a whole.
+pub const SCROLLED_TABLE_H: Pixels = px(420.);
 // From this width a detail panel sits beside its table instead of below it.
 pub const WIDE_FROM: Pixels = px(1280.);
 pub const SIDEBAR_WIDTH: Pixels = px(180.);

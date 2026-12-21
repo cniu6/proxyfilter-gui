@@ -180,8 +180,15 @@ pub struct ProxyFilterApp {
     nav_bounds: std::rc::Rc<std::cell::RefCell<shell::NavBounds>>,
     sparkline_hover: Option<usize>,
     sparkline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// Overview rate chart: the sample under the pointer and where it drew.
+    rate_hover: Option<usize>,
+    rate_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     page_scrolls: shell::PageScrolls,
     compact: bool,
+    /// Window shorter than the dense pages need when their controls wrap.
+    short: bool,
+    /// Window too short for the sidebar's traffic chart and every nav item.
+    cramped: bool,
     nav_icon_only: bool,
     wide: bool,
     snapshot: TelemetrySnapshot,
@@ -206,6 +213,9 @@ pub struct ProxyFilterApp {
     conn_sort_desc: bool,
     /// Live speeds for the overview topology, measured between renders.
     topology_rates: std::cell::RefCell<views::overview::topology::rates::Rates>,
+    /// Every proxy, group and chain name seen this run, so records from a
+    /// profile that was switched away still show names, not internal ids.
+    seen_proxy_names: std::cell::RefCell<views::connections::display::ProxyNames>,
     conn_paused: bool,
     /// The pause was taken because rows are ticked, not by the user.
     conn_held: bool,
@@ -419,8 +429,12 @@ impl ProxyFilterApp {
             nav_bounds: std::rc::Rc::new(std::cell::RefCell::new(shell::NavBounds::default())),
             sparkline_hover: None,
             sparkline_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
+            rate_hover: None,
+            rate_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             compact: false,
+            short: false,
+            cramped: false,
             nav_icon_only: false,
             wide: false,
             interfaces: None,
@@ -441,6 +455,7 @@ impl ProxyFilterApp {
             conn_sort: views::connections::ConnSort::default(),
             conn_sort_desc: true,
             topology_rates: Default::default(),
+            seen_proxy_names: Default::default(),
             conn_paused: false,
             conn_held: false,
             conn_frozen: None,

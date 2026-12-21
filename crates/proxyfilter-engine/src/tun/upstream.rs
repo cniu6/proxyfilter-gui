@@ -121,9 +121,13 @@ pub(super) async fn run_tcp(
     from_upstream: mpsc::Sender<Vec<u8>>,
 ) {
     let start = Instant::now();
-    let Ok(upstream) = connect_tcp(&req, canonical(req.dst)).await else {
-        req.flow.fail();
-        return;
+    let upstream = match connect_tcp(&req, canonical(req.dst)).await {
+        Ok(upstream) => upstream,
+        Err(err) => {
+            let proxied = matches!(req.action, RuleAction::Proxy(_));
+            req.flow.fail_with(crate::failure::classify(&err, proxied));
+            return;
+        }
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
@@ -626,14 +630,18 @@ pub(crate) async fn run_udp(
                     })
             });
         let Some(real) = real else {
-            req.flow.fail();
+            req.flow.fail_with(proxyfilter_core::FailureReason::Resolve);
             return;
         };
         upstream_dst = real;
     }
-    let Ok((sock, mut peer)) = open_udp(&req, upstream_dst).await else {
-        req.flow.fail();
-        return;
+    let (sock, mut peer) = match open_udp(&req, upstream_dst).await {
+        Ok(opened) => opened,
+        Err(err) => {
+            let proxied = matches!(req.action, RuleAction::Proxy(_));
+            req.flow.fail_with(crate::failure::classify(&err, proxied));
+            return;
+        }
     };
     req.flow
         .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
@@ -749,7 +757,7 @@ pub(crate) async fn run_udp(
         }
     }
     if failed {
-        req.flow.fail();
+        req.flow.end_relay(proxyfilter_core::FailureReason::Other);
     } else {
         req.flow.close();
     }

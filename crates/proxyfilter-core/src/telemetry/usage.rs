@@ -195,6 +195,16 @@ impl Usage {
         k
     }
 
+    /// Takes back the attempt counted by `open`/`open_flow` for a repeat.
+    pub fn uncount(&mut self, app: Option<&str>, flow: Option<&str>) {
+        if let Some(app) = app.and_then(|name| self.apps.get_mut(name)) {
+            app.total = app.total.saturating_sub(1);
+        }
+        if let Some(flow) = flow.and_then(|k| self.flows.get_mut(k)) {
+            flow.total = flow.total.saturating_sub(1);
+        }
+    }
+
     pub fn close_flow(&mut self, key: &str) {
         if let Some(flow) = self.flows.get_mut(key) {
             flow.active = flow.active.saturating_sub(1);

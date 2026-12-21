@@ -17,10 +17,6 @@ crate::i18n::catalog! {
     auth_hint_creds;
     auth_error;
     cipher_error;
-    socks4a_tcp;
-    https_tcp;
-    ss_udp;
-    ss_tcp;
     auth_badge;
     insecure_tls_badge;
 }

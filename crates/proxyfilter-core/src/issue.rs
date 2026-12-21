@@ -34,6 +34,8 @@ pub enum Issue {
     PortClients,
     #[error("监听地址和端口重复，请选择其他组合。")]
     PortDuplicate,
+    #[error("独立端口和 Mixed 引擎用了同一个监听地址。请改掉其中一个的端口，或换用其他引擎。")]
+    PortMixed,
     #[error("端口引用的节点或代理组无效。请先修改端口的路由。")]
     PortProxy,
     #[error("接管 IPv6 需要至少 1280 的 MTU。")]

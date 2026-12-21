@@ -47,6 +47,8 @@ fn full_live_and_event_tables_preserve_all_route_and_app_bytes() {
             .begin_flow(
                 ConnectionRecord {
                     id: i as u64,
+                    // Distinct sockets, not one SYN resent.
+                    src_addr: format!("127.0.0.1:{}", 10_000 + i),
                     ..row()
                 },
                 0,

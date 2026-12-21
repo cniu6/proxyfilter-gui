@@ -190,6 +190,7 @@ impl RuleDraft {
             tags: tags_f,
             priority: priority_f,
             priority_custom: false,
+            priority_follow: None,
             enabled,
             apps: apps_f,
             hosts: hosts_f,
@@ -216,7 +217,11 @@ impl RuleDraft {
             |app, _, event: &gpui_kit::component::input::InputEvent, cx| {
                 if matches!(event, gpui_kit::component::input::InputEvent::Change) {
                     if let Some(d) = &mut app.rule {
-                        d.priority_custom = true;
+                        let text = d.priority.text(cx);
+                        if d.priority_follow.as_deref() != Some(text.as_str()) {
+                            d.priority_custom = true;
+                            d.priority_follow = None;
+                        }
                     }
                     cx.notify();
                 }

@@ -38,6 +38,7 @@ crate::i18n::catalog! {
     switch_blocked;
     switched;
     switched_with_backup(name);
+    foreign_adapters(count);
     modal_title;
     open_file;
     save_file;
@@ -57,6 +58,8 @@ crate::i18n::catalog! {
     unsaved_changes;
     ext_convert_hint;
     default_config;
+    live_follows(name);
+    unsaved_config;
     drag_reorder_hint;
     discard_title;
     discard_warning;

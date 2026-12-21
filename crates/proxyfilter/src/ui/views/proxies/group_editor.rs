@@ -184,7 +184,7 @@ pub(super) fn render(
         let checked = draft.members.contains(&nid);
         let suffix = if n.healthy {
             n.latency_ms
-                .map(|v| format!(" · {v} ms"))
+                .map(|v| format!(" · {}", crate::i18n::nodes::measured(v)))
                 .unwrap_or_default()
         } else {
             String::new()

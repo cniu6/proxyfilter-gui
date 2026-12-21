@@ -39,6 +39,14 @@ crate::i18n::catalog! {
     setup;
     error;
     unknown_reason;
+    reason_nic_missing;
+    reason_nic_family;
+    reason_refused;
+    reason_timeout;
+    reason_reset;
+    reason_resolve;
+    reason_proxy;
+    reason_other;
     direct_default;
     via_proxy(id);
     adaptive(count);

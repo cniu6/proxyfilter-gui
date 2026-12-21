@@ -12,7 +12,7 @@
 
 | 复用入口 | 约定 |
 | --- | --- |
-| [尺寸](../crates/proxyfilter/src/ui/tokens.rs) | 以逻辑像素计。视口宽度低于 1000 时侧栏由 180 缩至 144，正文边距由 16 缩至 12，宽于 1280 时表格显示全部列。标题栏 36、状态栏 25。字号只用 `PAGE_TITLE` 18、`SECTION_TITLE`/`BODY`/`TABLE_TEXT` 13、`CAPTION` 12、`BADGE_TEXT` 11 这几档，页面不再写 `text_xs`、`text_sm` 或零散的 `px` 字号。大号 KPI 22（窄窗 18）。卡片、子卡片、行圆角分别为 8、6、6 |
+| [尺寸](../crates/proxyfilter/src/ui/tokens.rs) | 以逻辑像素计。视口宽度低于 1000 时侧栏由 180 缩至 144，正文边距由 16 缩至 12，宽于 1280 时表格显示全部列。视口高度低于 860 且宽度低于 1000 时，表格不再撑满窗口，改为固定 420 高、整页滚动，节点页标题换行不挤成一字一行；高度低于 680 时侧栏收起流量小图，让导航最后一项可见。总览速率图、侧栏和指标卡小图用 [LivePath](../crates/proxyfilter/src/ui/widgets/live_path.rs) 直接三角化绘制，不进 gpui 的形状缓存，界面开着总览时内存不再随流量上涨。标题栏 36、状态栏 25。字号只用 `PAGE_TITLE` 18、`SECTION_TITLE`/`BODY`/`TABLE_TEXT` 13、`CAPTION` 12、`BADGE_TEXT` 11 这几档，页面不再写 `text_xs`、`text_sm` 或零散的 `px` 字号。大号 KPI 22（窄窗 18）。卡片、子卡片、行圆角分别为 8、6、6 |
 | [调色板](../crates/proxyfilter/src/ui/palette.rs) | 颜色与磨砂参数集中定义在 [theme_tokens.rs](../crates/proxyfilter/src/ui/theme_tokens.rs)。包含云母底渐变、内容层、深浅卡片表面、Acrylic 亮度遮罩、Argus KPI 专属曲线色与表状态色调，层次见[外观与主题](APPEARANCE_AND_THEME.md#云母配色与内容层)。页面只读语义色，不复制常量 |
 | [资源与图标](../crates/proxyfilter/src/ui/assets.rs) | `ProductAssets` 按需打包内置 SVG/PNG 品牌图标与 Lucide 白名单子集，并将默认 `2 px` 描边统一微调为精细 `1.8 px` |
 | [紧凑表格](../crates/proxyfilter/src/ui/widgets/dense_table.rs) | 连接记录、分流规则、代理节点共用一套 Argus 式表格：表头 32、行高 30、单元格左右各 10，只用一种紧凑布局。正文是 `uniform_list` 虚拟列表，连续滚动不分页。只有当前排序列显示箭头，选中行左侧有强调色竖条和浅底，底栏一行显示总数与说明。单元格里的次要文字（`dt::muted`）与正文同为 13，只靠颜色区分主次，同一行文字共用一条基线。行内操作统一用 `icon_action`（带悬停提示的小图标按钮），删除用 `deletion_icon` 两步确认 |
@@ -52,8 +52,8 @@
 ## 连接记录的显示约定
 
 - [列表与筛选](../crates/proxyfilter/src/ui/views/connections.rs)只用当前快照。协议选择存在窗口中，详情仅保留记录 ID，不复制一份历史记录。当前记录离开快照后收起。协议筛选、切页和刷新时的行为按[验收计划](NEXT_PHASE_PLAN.md)复核。
-- [表格](../crates/proxyfilter/src/ui/views/connections/table.rs)只有一种紧凑布局，8 列可点表头排序，选中后在右侧（窄窗在下方）显示详情。列表支持多选和复制脱敏摘要。窄窗保留应用、目标、协议、动作和状态五列，流量与时长可在详情中查看。详情显示已记录的文本字段，每项最多 512 字节。持续时长与建立耗时分列。建立耗时为零时提示“未记录或不足 1 ms”。无具体失败原因时不从规则名猜测。
-- [显示函数](../crates/proxyfilter/src/ui/views/connections/display.rs)统一处理未知进程、IPv6 端点和指定网卡直连的动作文字。只隐藏该动作携带的接口 ID，不改底层记录、不整行替换。文本日志仅在打开时生成。规则名、目标和自填文字仍可能含敏感内容，分享前需复查。
+- [表格](../crates/proxyfilter/src/ui/views/connections/table.rs)只有一种紧凑布局，8 列可点表头排序，选中后在右侧（窄窗在下方）显示详情。列表支持多选和复制脱敏摘要。窄窗保留应用、目标、协议、动作和状态五列，流量与时长可在详情中查看。详情显示已记录的文本字段，每项最多 512 字节。持续时长与建立耗时分列。建立耗时为零时提示“未记录或不足 1 ms”。失败的连接记下原因类别（找不到网卡、网卡地址族不符、被拒绝、超时、被重置、解析失败、代理拒绝、其他），详情按当前语言显示；没有类别时写“未记录具体原因”，不从规则名猜测。已经传过数据后才断开的连接算正常关闭。同一来源端口对同一目标和规则重发的被拒 TCP SYN（两次之间不超过 35 秒）只记一条阻断（`TelemetryStore::repeats_block`），计数和日志都不重复。DirectNIC 借用 TUN 协议栈时，“引擎”一栏写 DirectNIC。
+- [显示函数](../crates/proxyfilter/src/ui/views/connections/display.rs)统一处理未知进程、IPv6 端点和指定网卡直连的动作文字。只隐藏该动作携带的接口 ID，不改底层记录、不整行替换。文本日志仅在打开时生成，动作里的节点、代理组和代理链显示名称；切换档案后，本次运行里记过的名称继续用于总览、拓扑和日志，不退回内部 ID。规则名、目标和自填文字仍可能含敏感内容，分享前需复查。
 
 ## 规则列表、草稿与试算
 

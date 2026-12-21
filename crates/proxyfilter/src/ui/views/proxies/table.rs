@@ -41,8 +41,8 @@ const WIDE: [(Field, Col); 9] = [
     (Field::Check, Col::fixed(46.)),
     (Field::Name, Col::grow_by(105., 1.5)),
     (Field::Type, Col::fixed(124.)),
-    (Field::Target, Col::grow_by(105., 1.3)),
-    (Field::Server, Col::grow(136.)),
+    (Field::Target, Col::grow_by(140., 1.3)),
+    (Field::Server, Col::grow(120.)),
     (Field::Exit, Col::grow(136.)),
     (Field::Status, Col::fixed(102.)),
     (Field::Traffic, Col::fixed(92.).end()),
@@ -50,21 +50,24 @@ const WIDE: [(Field, Col); 9] = [
 ];
 const MIDDLE: [(Field, Col); 8] = [
     (Field::Check, Col::fixed(46.)),
-    (Field::Name, Col::grow_by(98., 1.1)),
-    (Field::Type, Col::fixed(108.)),
-    (Field::Target, Col::grow(96.)),
-    (Field::Server, Col::grow(104.)),
-    (Field::Exit, Col::grow(104.)),
-    (Field::Status, Col::fixed(90.)),
-    (Field::Actions, Col::fixed(126.).end()),
+    // Room for an IPv4 address with its port and the longest type badge.
+    (Field::Name, Col::grow_by(96., 1.)),
+    (Field::Type, Col::fixed(124.)),
+    // The port stays whole however short the host gets.
+    (Field::Target, Col::grow_by(120., 1.8)),
+    (Field::Server, Col::grow(100.)),
+    (Field::Exit, Col::grow(70.)),
+    (Field::Status, Col::fixed(100.)),
+    (Field::Actions, Col::fixed(120.).end()),
 ];
-const NARROW: [(Field, Col); 6] = [
+// A small window keeps the row actions in view; the exit IP waits for a
+// wider one.
+const NARROW: [(Field, Col); 5] = [
     (Field::Check, Col::fixed(46.)),
-    (Field::Name, Col::grow_by(98., 1.3)),
-    (Field::Server, Col::grow(112.)),
-    (Field::Exit, Col::grow(108.)),
-    (Field::Status, Col::fixed(90.)),
-    (Field::Actions, Col::fixed(126.).end()),
+    (Field::Name, Col::grow_by(96., 1.3)),
+    (Field::Server, Col::grow(104.)),
+    (Field::Status, Col::fixed(96.)),
+    (Field::Actions, Col::fixed(120.).end()),
 ];
 
 fn columns(app: &ProxyFilterApp) -> &'static [(Field, Col)] {
@@ -366,11 +369,16 @@ pub(super) fn render(
         })
         .collect();
     let plain: Vec<Col> = cols.iter().map(|(_, c)| *c).collect();
-    let frame = dt::frame(cx).min_h(px(132.)).child(
-        div()
-            .px(dashed_group::table_inset())
-            .child(dt::header(&plain, labels, cx)),
-    );
+    let frame = dt::frame(cx)
+        .min_h(px(132.))
+        .when(!app.tables_fill(), |t| {
+            t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
+        })
+        .child(
+            div()
+                .px(dashed_group::table_inset())
+                .child(dt::header(&plain, labels, cx)),
+        );
     if rows.is_empty() {
         let (title, detail) = if app.core.config.read().proxies.is_empty()
             && app.core.config.read().proxy_groups.is_empty()
@@ -695,13 +703,14 @@ fn cell(
                 )
                 .child(
                     div()
-                        .min_w_0()
+                        .flex_shrink_0()
+                        .max_w(px(220.))
                         .truncate()
                         .when(row.kind == Kind::Group, |d| d.font_medium())
                         .child(row.name.clone()),
                 )
                 .when(!row.detail.is_empty(), |c| {
-                    c.child(dt::muted(row.detail.clone(), cx).flex_shrink_0())
+                    c.child(dt::muted(row.detail.clone(), cx).min_w_0().truncate())
                 })
                 .children(
                     shown_groups
@@ -753,6 +762,11 @@ fn cell(
         }
         Field::Target if !row.choices.is_empty() => {
             member_picker(row, member_of, cx).into_any_element()
+        }
+        Field::Target if row.kind == Kind::Node => {
+            crate::ui::views::connections::table::endpoint_cell(&row.target)
+                .text_color(theme.muted_foreground)
+                .into_any_element()
         }
         Field::Target if row.kind != Kind::Group => div()
             .min_w_0()

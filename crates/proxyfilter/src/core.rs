@@ -6,6 +6,7 @@ mod encryption;
 mod exit;
 #[cfg(feature = "desktop")]
 mod exit_ip;
+mod health;
 #[cfg(feature = "desktop")]
 pub(crate) mod ip_info;
 mod lifecycle;
@@ -109,7 +110,8 @@ pub struct UnifiedCore {
     pub system_proxy: Arc<SystemProxyManager>,
     lifecycle: Arc<Lifecycle>,
     commands: Arc<Commands>,
-    recovery: Vec<Problem>,
+    /// What startup cleaned up or restored; the user can dismiss it.
+    recovery: parking_lot::Mutex<Vec<Problem>>,
     settings: LocalSettings,
     sampler: tokio::task::JoinHandle<()>,
     /// Signalled by a remote shutdown request; `wait_for_exit` observes it.
@@ -330,13 +332,16 @@ impl UnifiedCore {
             system_proxy,
             lifecycle,
             commands: Arc::new(Commands::default()),
-            recovery,
+            recovery: parking_lot::Mutex::new(recovery),
             settings,
             sampler,
             exit: tokio::sync::Notify::new(),
             runtime: Some(runtime),
         });
         core.lifecycle.boot_ports();
+        if opts.process {
+            health::spawn(&core);
+        }
         if start_now {
             // A recoverable bind error is retained as a localized diagnostic by start_engine.
             let _ = core.start_engine();

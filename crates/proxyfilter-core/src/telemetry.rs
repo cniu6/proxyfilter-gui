@@ -13,7 +13,8 @@ pub use log::{format_connection_log, ConnectionLogLabels};
 
 use crate::mem_log::MemoryLogRing;
 use crate::model::{
-    AppUsageSummary, ConnectionRecord, ConnectionState, RouteFlowSummary, TransportProtocol,
+    AppUsageSummary, ConnectionRecord, ConnectionState, EngineMode, RouteFlowSummary,
+    TransportProtocol,
 };
 use flow::Active;
 use parking_lot::Mutex;
@@ -30,6 +31,11 @@ pub const UNKNOWN_PROCESS: &str = "<未知进程>";
 
 const RING_CAPACITY: usize = 2048;
 const CHART_POINTS: usize = 60;
+/// Longest gap between two copies of one refused SYN; Linux waits up to
+/// 32 s before its last resend.
+const BLOCK_RETRY_MS: u64 = 35_000;
+/// Refused attempts remembered for folding resent SYNs.
+const BLOCK_RETRY_SCAN: usize = 64;
 
 /// One measured interval. Rates are KiB/s, with both directions combined per route.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -105,7 +111,7 @@ impl Counts {
         }
     }
 
-    fn finish(&mut self, state: ConnectionState, proto: TransportProtocol) {
+    fn finish(&mut self, state: ConnectionState, proto: TransportProtocol, retry: bool) {
         self.active -= 1;
         match proto {
             TransportProtocol::Tcp => self.active_tcp = self.active_tcp.saturating_sub(1),
@@ -116,6 +122,7 @@ impl Counts {
         }
         match state {
             ConnectionState::Closed => self.closed += 1,
+            ConnectionState::Blocked if retry => {}
             ConnectionState::Blocked => self.blocked += 1,
             ConnectionState::Error => self.failed += 1,
             ConnectionState::Active => unreachable!("terminal state required"),
@@ -131,9 +138,15 @@ struct State {
     next: u64,
     active: BTreeMap<u64, Active>,
     recent: VecDeque<ConnectionRecord>,
+    /// Recent refused TCP attempts (a hash of source, destination and rule)
+    /// with when their last SYN arrived, to fold resent SYNs.
+    blocked_attempts: VecDeque<(u64, u64)>,
     chart: VecDeque<ThroughputPoint>,
     previous: Traffic,
     rate: Bytes,
+    /// Proxy node keys whose flow failed before any reply arrived since the last
+    /// `take_upstream_failures`. Bounded by the configured node count.
+    upstream_failures: std::collections::HashSet<String>,
 }
 
 impl State {
@@ -141,6 +154,45 @@ impl State {
         for flow in self.active.values_mut() {
             flow.collect(&mut self.usage);
         }
+    }
+
+    /// Whether a blocked TCP record repeats an attempt already listed: the
+    /// same source address and port, destination and rule, within
+    /// `BLOCK_RETRY_MS` of its previous copy. A client's TCP stack resends a
+    /// refused SYN with growing gaps (1, 2, 4, 8, 16, 32 s); that is one
+    /// attempt, not several. Datagrams are left alone: an app that sends one
+    /// again means it.
+    fn repeats_block(&mut self, record: &ConnectionRecord) -> bool {
+        if record.src_addr.is_empty() || record.protocol != TransportProtocol::Tcp {
+            return false;
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (
+                &record.src_addr,
+                record.dst_port,
+                record.dst_ip,
+                &record.dst_host,
+                &record.rule_name,
+            )
+                .hash(&mut h);
+            h.finish()
+        };
+        let at = record.timestamp_ms;
+        if let Some(seen) = self.blocked_attempts.iter_mut().find(|(k, _)| *k == key) {
+            let repeat = at.saturating_sub(seen.1) <= BLOCK_RETRY_MS;
+            seen.1 = at;
+            if repeat {
+                return true;
+            }
+        } else {
+            if self.blocked_attempts.len() == BLOCK_RETRY_SCAN {
+                self.blocked_attempts.pop_front();
+            }
+            self.blocked_attempts.push_back((key, at));
+        }
+        false
     }
 
     fn remember(&mut self, record: ConnectionRecord) {
@@ -156,6 +208,9 @@ impl State {
 #[derive(Default)]
 pub struct TelemetryStore {
     state: Mutex<State>,
+    /// Engine that borrowed a capture engine (TUN, WinDivert, a redirect),
+    /// named on records instead of the borrowed one.
+    delegating: parking_lot::RwLock<Option<EngineMode>>,
     daemon_rss_kb: AtomicU64,
     logs: Arc<MemoryLogRing>,
 }
@@ -176,11 +231,42 @@ impl TelemetryStore {
         self.daemon_rss_kb.store(rss_kb, Ordering::Relaxed);
     }
 
+    /// Name `mode` on records of capture engines it borrows, or stop with `None`.
+    pub fn set_delegating_mode(&self, mode: Option<EngineMode>) {
+        *self.delegating.write() = mode;
+    }
+
+    pub(super) fn record_mode(&self, captured_by: EngineMode) -> EngineMode {
+        match *self.delegating.read() {
+            Some(owner)
+                if matches!(
+                    captured_by,
+                    EngineMode::Tun
+                        | EngineMode::WinDivert
+                        | EngineMode::EbpfRedirect
+                        | EngineMode::NftRedirect
+                        | EngineMode::PfRedirect
+                        | EngineMode::NetworkExtension
+                ) =>
+            {
+                owner
+            }
+            _ => captured_by,
+        }
+    }
+
+    /// Proxy nodes that failed a flow before any reply arrived, drained by the
+    /// health checker so a dead group member is re-probed without waiting.
+    pub fn take_upstream_failures(&self) -> Vec<String> {
+        self.state.lock().upstream_failures.drain().collect()
+    }
+
     /// Clears usage and samples. Existing guards remain active and count future writes.
     pub fn clear_all(&self) {
         let mut state = self.state.lock();
         state.collect();
         state.recent.clear();
+        state.blocked_attempts.clear();
         state.chart.clear();
         state.counts = Counts {
             active: state.counts.active,

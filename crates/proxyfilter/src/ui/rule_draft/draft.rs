@@ -123,6 +123,8 @@ pub struct RuleDraft {
     pub tags: Field,
     pub priority: Field,
     pub priority_custom: bool,
+    /// Text the "normal" preset just wrote; its echo must not mark the weight custom.
+    pub priority_follow: Option<String>,
     pub enabled: bool,
     pub apps: Field,
     pub hosts: Field,
@@ -163,6 +165,11 @@ pub(super) fn watch(
 impl RuleDraft {
     pub fn original_id(&self) -> Option<&str> {
         self.original.as_ref().map(|rule| rule.id.as_str())
+    }
+
+    /// Saved weight of the rule being edited, if any.
+    pub fn original_priority(&self) -> Option<i32> {
+        self.original.as_ref().map(|rule| rule.priority)
     }
 
     /// Configure this draft as the built-in Default rule editor with its initial enabled state.

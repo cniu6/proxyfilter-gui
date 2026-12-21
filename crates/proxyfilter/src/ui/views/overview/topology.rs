@@ -110,37 +110,28 @@ fn flow_key(flow: &RouteFlowSummary) -> String {
     )
 }
 
+/// Bytes per drawn flow. The core keeps one path per rule, so two rules that
+/// send an app to the same route (say a group and a node it picks) share a
+/// key here and their bytes add up; keeping only one of them read as 0 B/s.
+fn flow_totals(flows: &[RouteFlowSummary]) -> std::collections::HashMap<String, u64> {
+    let mut totals = std::collections::HashMap::new();
+    for f in flows {
+        let sum: &mut u64 = totals.entry(flow_key(f)).or_default();
+        *sum = sum.saturating_add(f.up_bytes.saturating_add(f.down_bytes));
+    }
+    totals
+}
+
 /// Label every flow the way the rest of the overview does.
 fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
-    let totals = flows
-        .iter()
-        .map(|f| (flow_key(f), f.up_bytes.saturating_add(f.down_bytes)))
-        .collect();
-    let rates = app
+    let totals = flow_totals(flows);
+    let mut rates = app
         .topology_rates
         .borrow_mut()
         .sample(std::time::Instant::now(), totals)
         .clone();
-    let cfg = app.core.config.read();
-    let name_of = |id: &str| -> String {
-        cfg.proxy_groups
-            .iter()
-            .find(|g| g.id == id)
-            .map(|g| g.name.clone())
-            .or_else(|| {
-                cfg.proxy_chains
-                    .iter()
-                    .find(|c| c.id == id)
-                    .map(|c| c.name.clone())
-            })
-            .or_else(|| {
-                cfg.proxies
-                    .iter()
-                    .find(|n| n.id == id)
-                    .map(|n| n.name.clone())
-            })
-            .unwrap_or_else(|| id.to_owned())
-    };
+    let names = crate::ui::views::connections::proxy_names(app);
+    let name_of = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
     flows
         .iter()
         .map(|flow| {
@@ -160,7 +151,8 @@ fn inputs(app: &ProxyFilterApp, flows: &[RouteFlowSummary]) -> Vec<FlowIn> {
                 route_label: label,
                 route,
                 bytes: flow.up_bytes.saturating_add(flow.down_bytes),
-                rate: rates.get(&flow_key(flow)).copied().unwrap_or(0.0),
+                // Shared keys carry their summed speed once.
+                rate: rates.remove(&flow_key(flow)).unwrap_or(0.0),
                 conns: flow.total_conns,
                 active: flow.active_conns,
             }
@@ -298,7 +290,7 @@ fn ribbons(bands: Vec<Band>, colors: Vec<Hsla>, height: f32, grow: f32) -> Div {
                         // A path that carried no bytes yet (a block, a fresh
                         // connection) still gets a hairline, so it stays visible.
                         let band = band.thick(MIN_RIBBON);
-                        let mut path = PathBuilder::fill();
+                        let mut path = crate::ui::widgets::live_path::LivePath::fill();
                         path.move_to(point(x0, y(band.from.0)));
                         path.cubic_bezier_to(
                             point(x1, y(band.to.0)),
@@ -312,7 +304,7 @@ fn ribbons(bands: Vec<Band>, colors: Vec<Hsla>, height: f32, grow: f32) -> Div {
                             point(mid, y(band.from.1)),
                         );
                         path.close();
-                        if let Ok(path) = path.build() {
+                        if let Some(path) = path.build() {
                             window.paint_path(path, colors[band.link]);
                         }
                     }
@@ -343,4 +335,34 @@ fn empty(cx: &App) -> Div {
                 .child(tr::topology_empty()),
         )
         .child(hint(tr::topology_empty_hint(), cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flow_key, flow_totals};
+    use proxyfilter_core::RouteFlowSummary;
+
+    fn flow(rule: &str, bytes: u64) -> RouteFlowSummary {
+        RouteFlowSummary {
+            process_name: "python3".into(),
+            process_path: "/usr/bin/python3".into(),
+            rule_name: rule.into(),
+            rule_source: Default::default(),
+            action_label: String::new(),
+            route_kind: "proxy".into(),
+            route_target: "node-a".into(),
+            active_conns: 1,
+            total_conns: 1,
+            up_bytes: bytes,
+            down_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn rules_sharing_a_route_add_their_bytes() {
+        let flows = [flow("via group", 9000), flow("straight to A", 0)];
+        let totals = flow_totals(&flows);
+        assert_eq!(totals.len(), 1);
+        assert_eq!(totals[&flow_key(&flows[0])], 9000);
+    }
 }

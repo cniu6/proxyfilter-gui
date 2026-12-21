@@ -6,9 +6,8 @@ crate::i18n::catalog! {
     upstreams;
     upstream_hint;
     no_nodes;
-    socks_udp;
-    socks_tcp;
-    http_tcp;
+    type_ss;
+    type_ss_udp;
     not_probed;
     probe;
     editor;
@@ -138,6 +137,16 @@ crate::i18n::catalog! {
     ungrouped_nodes;
 }
 
+/// A probe's round trip. Loopback and LAN nodes answer within a millisecond;
+/// "0 ms" read like a failed probe.
+pub(crate) fn measured(ms: u32) -> String {
+    if ms == 0 {
+        "<1 ms".to_owned()
+    } else {
+        latency_ms(ms)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +176,14 @@ mod tests {
         with_locale(Locale::Zh, || {
             assert!(placeholder().contains("域名"));
         });
+    }
+}
+
+#[cfg(test)]
+mod latency_tests {
+    #[test]
+    fn sub_millisecond_probes_do_not_read_as_zero() {
+        assert_eq!(super::measured(0), "<1 ms");
+        assert_eq!(super::measured(12), "12 ms");
     }
 }

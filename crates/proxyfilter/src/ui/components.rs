@@ -51,20 +51,27 @@ pub fn section_header(
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    let mut row = h_flex().items_center().justify_between().gap_3().child(
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_0p5()
-            .child(
-                div()
-                    .text_size(SECTION_TITLE)
-                    .font_semibold()
-                    .text_color(theme.foreground)
-                    .child(title.into()),
-            )
-            .child(hint(subtitle, cx)),
-    );
+    // In a narrow window the actions wrap under the title instead of
+    // squeezing the title to one character per line.
+    let mut row = h_flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .flex_wrap()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(px(240.))
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(SECTION_TITLE)
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(title.into()),
+                )
+                .child(hint(subtitle, cx)),
+        );
     if let Some(el) = right {
         row = row.child(el);
     }

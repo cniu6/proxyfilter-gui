@@ -137,3 +137,24 @@ async fn bind_real_tcp_and_udp_v6_when_available() {
         local_exchange("[::1]:0").await;
     }
 }
+
+#[tokio::test]
+async fn windows_adapter_ids_fall_back_off_windows_even_when_fail_closed() {
+    let guid = "{FFF4C3DC-7FD4-4931-AAEB-83B8107F9054}";
+    assert_eq!(is_foreign_adapter_id(guid), !cfg!(windows));
+    assert!(!is_foreign_adapter_id("wlan0"));
+    assert!(!is_foreign_adapter_id("{not-a-guid}"));
+    let target = "127.0.0.1:9".parse().unwrap();
+    let tcp = TcpSocket::new_v4().unwrap();
+    let fell_back = bind_tcp_interface_or_fallback(&tcp, target, guid, NicMissingPolicy::Block)
+        .await
+        .map(|pinned| !pinned);
+    let udp = bind_udp_interface_or_fallback(target, guid, NicMissingPolicy::Block)
+        .await
+        .map(|(_, pinned)| !pinned);
+    if cfg!(windows) {
+        assert!(fell_back.is_err() && udp.is_err());
+    } else {
+        assert!(fell_back.unwrap() && udp.unwrap());
+    }
+}

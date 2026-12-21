@@ -361,7 +361,9 @@ impl ProxyFilterApp {
             .px_2p5()
             .pb_0p5()
             .gap_1()
-            .child(chart)
+            // A short window keeps the numbers and gives the chart's height
+            // back to the navigation, so its last items stay reachable.
+            .when(!self.cramped, |card| card.child(chart))
             .child(row(
                 IconName::ArrowUp,
                 up_color,
