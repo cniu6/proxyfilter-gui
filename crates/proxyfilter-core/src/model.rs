@@ -236,12 +236,28 @@ pub fn valid_tags(tags: &[String]) -> bool {
     })
 }
 
+/// The bare form of a node host. Some import formats write IPv6 literals as
+/// `[::1]`; every consumer expects `::1`, so a bracketed IP loses its brackets
+/// while anything else (including a malformed pair) is returned unchanged.
+pub fn bare_ip_host(host: &str) -> &str {
+    match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(inner) if inner.parse::<std::net::IpAddr>().is_ok() => inner,
+        _ => host,
+    }
+}
+
+fn de_node_host<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let raw = String::deserialize(de)?;
+    Ok(bare_ip_host(&raw).to_owned())
+}
+
 /// Configured upstream. Debug output omits addresses, labels and credentials.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ProxyNode {
     pub id: String,
     pub name: String,
     pub protocol: ProxyProtocol,
+    #[serde(deserialize_with = "de_node_host")]
     pub host: String,
     pub port: u16,
     pub username: Option<String>,

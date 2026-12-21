@@ -17,7 +17,7 @@ pub async fn node_tunnel(
     let route = UpstreamRoute::direct(node.clone());
     ensure!(chain::check_route(&route).is_ok(), "unsupported proxy");
     let target = Endpoint::new(host, 443)?;
-    let upstream = Endpoint::new(&node.host, node.port)?;
+    let upstream = Endpoint::new(crate::chain::bare_host(&node.host), node.port)?;
     let addrs = crate::dns::resolve_direct(&upstream.host, upstream.port).await?;
     for address in addrs.into_iter().take(16) {
         let address = SocketAddr::new(address.ip().to_canonical(), address.port());

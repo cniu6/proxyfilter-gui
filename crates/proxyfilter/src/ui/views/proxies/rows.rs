@@ -339,10 +339,11 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         .collect();
     let has_auth = node.has_credentials() && node.protocol != ProxyProtocol::Shadowsocks;
     let insecure_tls = node.protocol.uses_tls() && node.tls_skip_verify;
-    let target = if node.host.contains(':') {
-        format!("[{}]:{}", node.host, node.port)
+    let host = proxyfilter_core::bare_ip_host(&node.host);
+    let target = if host.contains(':') {
+        format!("[{host}]:{}", node.port)
     } else {
-        format!("{}:{}", node.host, node.port)
+        format!("{host}:{}", node.port)
     };
     let (v4, v6, ip_running, ip_failed) = (ctx.ips)(&node.id);
     let (server_v4, server_v6) = (ctx.server_ips)(&node.id);

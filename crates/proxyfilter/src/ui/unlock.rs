@@ -183,7 +183,7 @@ impl UnlockView {
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .active(move |s| s.bg(press_bg).text_color(hover_fg))
                     .child(Icon::new(icon).small());
-                frame::caption_action(button, area)
+                frame::caption_action(button, area, false)
             };
 
         let captions = Captions::for_window(window);

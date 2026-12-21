@@ -94,6 +94,7 @@ impl StartupErrorView {
                     .child("ProxyFilterGUI"),
             );
 
+        let maximized = window.is_maximized();
         let native_btn =
             move |id: &'static str, area: WindowControlArea, icon: IconName, close: bool| {
                 let (hover_bg, press_bg, hover_fg) = if close {
@@ -112,11 +113,11 @@ impl StartupErrorView {
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .active(move |s| s.bg(press_bg).text_color(hover_fg))
                     .child(Icon::new(icon).small());
-                frame::caption_action(button, area)
+                frame::caption_action(button, area, maximized)
             };
 
         let captions = Captions::for_window(window);
-        let max_icon = if window.is_maximized() {
+        let max_icon = if maximized {
             IconName::WindowRestore
         } else {
             IconName::WindowMaximize

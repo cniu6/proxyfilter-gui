@@ -125,12 +125,9 @@ impl AppConfig {
                 crate::model::valid_tags(&node.tags),
                 Issue::InvalidFields.at(Position::Node(i + 1))
             );
-            let self_host = node
-                .host
-                .trim_end_matches('.')
-                .eq_ignore_ascii_case("localhost")
-                || node
-                    .host
+            let host = crate::model::bare_ip_host(&node.host);
+            let self_host = host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+                || host
                     .parse::<IpAddr>()
                     .is_ok_and(|ip| ip.to_canonical() == listener.ip());
             ensure!(

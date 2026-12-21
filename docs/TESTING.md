@@ -861,7 +861,10 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 
 **本轮追加修复。** `config::validate::valid_host` 只接受未加括号的 IP 字面量，导入格式里的 `[::1]` 会落到域名规则并被拒绝；现在仅当括号内是真 IP 时接受，并新增 `node_host_validation_accepts_bracketed_ipv6_and_rejects_malformed_brackets` 覆盖四种畸形写法。`transparent::udp::open_session` 的 UDP/QUIC 策略拒绝已调用 `flow.block()`，但缺少内存日志；现在补结构化说明，不写目标地址以外的敏感内容。四语 `shell.json` 新增 `caption_restore`，标题栏最大化按钮按 `is_maximized()` 切换“最大化 / 还原”的读屏标签，避免读屏器在还原状态仍听到“最大化”。以上分别通过 `proxyfilter-core` 1 项、`proxyfilter` 标题栏 1 项与引擎透明代理 6 项测试。
 
-**审计收口。** [长期清单](REAL_DEVICE_TESTING.md) A 部分的代码层面条目已全部勾选；逐项核对使用当前 `caaa863` 源文件与 PR #35–#37 提交。A1 中引擎修复、A2 中文案与读屏、A3 中三端小修均有实现；A4 的 11 处失效链接已由 `36d196f` 修复，本轮全量扫描 `docs/` 再确认 0 个失效相对链接。B 部分与 C 部分保留为未覆盖或待拍板，不用静态扫描代替真机验收。
+**审计收口。** [长期清单](REAL_DEVICE_TESTING.md) A 部分的代码层面条目已全部勾选；逐项核对使用 `caaa863` 源文件、PR #35–#37 提交与本分支 `3219583`；A2 里最大化按钮按窗口状态读“最大化 / 还原”是本分支新增，不在 `caaa863` 中。A1 中引擎修复、A2 中文案与读屏、A3 中三端小修均有实现；A4 的 11 处失效链接已由 `36d196f` 修复，本轮全量扫描 `docs/` 再确认 0 个失效相对链接。B 部分与 C 部分保留为未覆盖或待拍板，不用静态扫描代替真机验收。
+
+**审计后续修复。** PR #41 审计列出的第 1–4 项已在本分支修复：节点地址 `[::1]` 在读入配置和导入时去掉方括号，诊断隧道、自环校验与节点表格都按裸地址处理，表格不再显示 `[[::1]]`；启动错误窗口的最大化按钮同样按窗口状态读“最大化 / 还原”；上一段的基线归属已更正。
+
 **远端检查。** 2026-12-20 的定时 `PR Full Check`（run `50689514941`，提交 `9e8a538`）首次在 `Full Windows desktop` 的上述 IPv6 用例失败；重跑失败任务后 8 个任务全部通过（Windows / macOS / Ubuntu 桌面、三平台无窗口、Linux 数据面）。PR #37 源分支 `e6ea1f6` 的 `PR Full Check` 与 `PR Check` 均通过；合并提交 `caaa863` 只触发了 `Security`，未执行该合并提交的完整工作流。未经维护者授权没有手动触发远程工作流。
 
 **本轮纳入验证的改动。** PR #36 与 #37 的自动故障转移、失败原因分类、残留清理、PPX 逐条导入报告、DirectNIC 异系统网卡回退、规则/连接/节点表格与窄窗修复、图表绘制不走 GPUI shape cache，以及四语文案均在上述本地测试与远端检查覆盖范围内；表格、弹窗、窄窗与托盘的真实桌面交互仍按[长期清单](REAL_DEVICE_TESTING.md)保留为未覆盖。

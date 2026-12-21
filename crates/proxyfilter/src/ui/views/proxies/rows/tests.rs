@@ -275,3 +275,22 @@ fn exit_ip_cache_is_display_data_and_never_triggers_a_query() {
     assert_eq!(rows[1].v6, Some(v6));
     assert!(!rows[0].ip_running && !rows[0].ip_failed);
 }
+
+#[test]
+fn ipv6_node_targets_get_one_pair_of_brackets() {
+    let mut bare = node("a", true, None);
+    bare.host = "::1".into();
+    let mut bracketed = node("b", true, None);
+    bracketed.host = "[2001:db8::1]".into();
+    let nics = HashMap::new();
+    let rows = build(
+        &[bare, bracketed],
+        &[],
+        ProxyKindFilter::Nodes,
+        &nics,
+        &usage(),
+        no_lookups(),
+    );
+    let targets: Vec<_> = rows.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(targets, ["[::1]:1080", "[2001:db8::1]:1080"]);
+}

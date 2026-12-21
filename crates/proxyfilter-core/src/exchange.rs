@@ -188,6 +188,9 @@ pub fn import_routing_with_notes(
     } else {
         clash::parse(raw, &mut result)?
     };
+    for node in &mut result.proxies {
+        node.host = crate::model::bare_ip_host(&node.host).to_owned();
+    }
     identity::reconcile(&base.proxies, &mut result)?;
     result.active_profile = None;
     result.validate()?;

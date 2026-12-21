@@ -328,12 +328,14 @@ pub(in crate::ui) fn drag_row<V: TitleDrag>(
 
 /// Give one of our caption buttons its action. Windows leaves pointer clicks
 /// to the native hit test (Snap Layouts, system close path) and only handles
-/// the keyboard; Linux runs the action itself.
+/// the keyboard; Linux runs the action itself. `maximized` picks the screen
+/// reader label of the maximize button ("Maximize" or "Restore").
 pub(in crate::ui) fn caption_action(
     button: Stateful<Div>,
     area: WindowControlArea,
+    maximized: bool,
 ) -> Stateful<Div> {
-    caption_action_impl(button, area, None, false)
+    caption_action_impl(button, area, None, maximized)
 }
 
 /// Caption action for the primary app window, whose close button can hide to
