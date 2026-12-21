@@ -60,6 +60,7 @@
   "open_about": "開啟關於頁面（版本 {version}）",
   "caption_minimize": "最小化視窗",
   "caption_maximize": "最大化或還原視窗",
+  "caption_restore": "還原視窗",
   "caption_close": "關閉視窗",
   "navigation": "主導覽"
 }

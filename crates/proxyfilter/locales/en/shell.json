@@ -60,6 +60,7 @@
   "open_about": "Open About page (version {version})",
   "caption_minimize": "Minimize window",
   "caption_maximize": "Maximize or restore window",
+  "caption_restore": "Restore window",
   "caption_close": "Close window",
   "navigation": "Main navigation"
 }

@@ -205,7 +205,7 @@ pub fn lookup_tcp_owner(local: SocketAddr, remote: SocketAddr) -> Option<Running
 pub fn lookup_udp_owner(local: SocketAddr, remote: SocketAddr) -> Option<RunningProcessInfo> {
     let local = SocketAddr::new(local.ip().to_canonical(), local.port());
     let remote = SocketAddr::new(remote.ip().to_canonical(), remote.port());
-    if local.port() == 0 {
+    if local.port() == 0 || local.is_ipv4() != remote.is_ipv4() {
         return None;
     }
     #[cfg(windows)]
@@ -379,6 +379,7 @@ mod tests {
         // platform branch, including those without IPv6 process tables.
         assert!(lookup_tcp_owner(local, v4).is_none());
         assert!(lookup_udp_owner(local, v4).is_none());
+        assert!(lookup_udp_owner(v4, local).is_none());
         // Native v6 is passed through unchanged to the OS-specific lookup;
         // the per-platform tests below exercise real v4/v6 sockets where
         // available.

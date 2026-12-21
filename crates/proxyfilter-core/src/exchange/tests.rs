@@ -216,3 +216,10 @@ rules: &a
 "#;
     assert!(import_config_from_str(yaml, YAML).is_err());
 }
+
+#[test]
+fn imported_bracketed_ipv6_servers_arrive_bare() {
+    let yaml = "proxies: [{name: A, type: socks5, server: \"[2001:db8::1]\", port: 1080}]\nrules: ['MATCH,A']";
+    let cfg = import_config_from_str(yaml, YAML).unwrap();
+    assert_eq!(cfg.proxies[0].host, "2001:db8::1");
+}

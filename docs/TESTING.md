@@ -843,3 +843,30 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 | FakeIP DNS UDP 串行 p50 / 64 并发 QPS | 0.083 ms / 85,888 QPS | **0.062 ms（最快一轮 0.034 ms） / 92,183 QPS**（TCP 17,345 QPS） | **延迟降 25%，QPS +7%** |
 | Windows 命名管道 IPC 串行 p50 / 16 并发 | 0.546 ms（p99 0.827 ms） / 2,914 req/s | **0.070 ms（最快一轮 0.062 ms，p99 0.173 ms） / 10,211 req/s** | **延迟降 7.8×，吞吐 3.5×** |
 | 内存 `TunStack`（`LowMemory` / `Adaptive` / `HighThroughput`） | 172.7 / 162.0 / 154.6 MiB/s（8 MiB） | **419.3 / 323.3（8 MiB 轮 534.6） / 305.5 MiB/s**（32 MiB 零丢包，空闲 Stage 均回 **0 KiB**） | **约 2.0–3.3×** |
+
+## `main` `caaa863` 同步验证与审计收口（2026-12-21）
+
+基线：`caaa8632a5aeaed88d17485da11e0923a0cf4e44`（PR #37 合并提交，远端 `origin/main`）。工具链：Windows 11 Pro 10.0.26300 x64，rustc / cargo 1.99.0 MSVC，构建目录 `C:\pf-target-sync`，`-j 4`。测试使用普通单元与回环端口，未修改宿主路由、DNS、系统代理、启动项或驱动。
+
+| 检查 / 测试 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`git diff --check`、文档全量相对链接检查 | 通过；`docs/` 下 0 个失效相对链接 |
+| `cargo clippy --locked --workspace --all-targets -j 4 -- -D warnings` | 通过，0 警告 |
+| `cargo clippy --locked --workspace --all-targets --no-default-features -j 4 -- -D warnings` | 通过，0 警告 |
+| `cargo test --locked --workspace -j 4` | 1019 通过 / 0 失败（`proxyfilter` 510、分发 9、核心 167、引擎 289、DNS/FakeIP 6、Mixed TCP 20、代理链 4、UDP 9、限速 4；`redirect_netns` 与 `route_exits` 在 Windows 为 0 项） |
+| `cargo test --locked --workspace --no-default-features -j 4` | 617 通过 / 0 失败（`proxyfilter` 108、分发 9、核心 167、引擎 289、DNS/FakeIP 6、Mixed TCP 20、代理链 4、UDP 9、限速 4） |
+| `cargo test --locked -p proxyfilter-engine --lib process::tests::ipv6_owner_lookups_accept_native_v6_tuples_and_reject_v4_mismatch -- --exact` | 修复后通过；连续 5 次复跑均通过 |
+
+**修复。** `process::lookup_udp_owner` 过去只把本地地址规范化，不用远端地址校验地址族。Windows UDP 表没有远端列，因此 IPv6 本地端点与 IPv4 远端组成的混合元组会落到 IPv4 表，按端口误认无关进程。现在在平台分支前拒绝 `local.is_ipv4() != remote.is_ipv4()`，并在 `ipv6_owner_lookups_accept_native_v6_tuples_and_reject_v4_mismatch` 增加反向 IPv4→IPv6 断言。该断言在修复前可复现 Windows CI 的 `PF process` 失败，修复后本地连续复跑通过。
+
+**本轮追加修复。** `config::validate::valid_host` 只接受未加括号的 IP 字面量，导入格式里的 `[::1]` 会落到域名规则并被拒绝；现在仅当括号内是真 IP 时接受，并新增 `node_host_validation_accepts_bracketed_ipv6_and_rejects_malformed_brackets` 覆盖四种畸形写法。`transparent::udp::open_session` 的 UDP/QUIC 策略拒绝已调用 `flow.block()`，但缺少内存日志；现在补结构化说明，不写目标地址以外的敏感内容。四语 `shell.json` 新增 `caption_restore`，标题栏最大化按钮按 `is_maximized()` 切换“最大化 / 还原”的读屏标签，避免读屏器在还原状态仍听到“最大化”。以上分别通过 `proxyfilter-core` 1 项、`proxyfilter` 标题栏 1 项与引擎透明代理 6 项测试。
+
+**审计收口。** [长期清单](REAL_DEVICE_TESTING.md) A 部分的代码层面条目已全部勾选；逐项核对使用 `caaa863` 源文件、PR #35–#37 提交与本分支 `3219583`；A2 里最大化按钮按窗口状态读“最大化 / 还原”是本分支新增，不在 `caaa863` 中。A1 中引擎修复、A2 中文案与读屏、A3 中三端小修均有实现；A4 的 11 处失效链接已由 `36d196f` 修复，本轮全量扫描 `docs/` 再确认 0 个失效相对链接。B 部分与 C 部分保留为未覆盖或待拍板，不用静态扫描代替真机验收。
+
+**审计后续修复。** PR #41 审计列出的第 1–4 项已在本分支修复：节点地址 `[::1]` 在读入配置和导入时去掉方括号，诊断隧道、自环校验与节点表格都按裸地址处理，表格不再显示 `[[::1]]`；启动错误窗口的最大化按钮同样按窗口状态读“最大化 / 还原”；上一段的基线归属已更正。
+
+**远端检查。** 2026-12-20 的定时 `PR Full Check`（run `50689514941`，提交 `9e8a538`）首次在 `Full Windows desktop` 的上述 IPv6 用例失败；重跑失败任务后 8 个任务全部通过（Windows / macOS / Ubuntu 桌面、三平台无窗口、Linux 数据面）。PR #37 源分支 `e6ea1f6` 的 `PR Full Check` 与 `PR Check` 均通过；合并提交 `caaa863` 只触发了 `Security`，未执行该合并提交的完整工作流。未经维护者授权没有手动触发远程工作流。
+
+**本轮纳入验证的改动。** PR #36 与 #37 的自动故障转移、失败原因分类、残留清理、PPX 逐条导入报告、DirectNIC 异系统网卡回退、规则/连接/节点表格与窄窗修复、图表绘制不走 GPUI shape cache，以及四语文案均在上述本地测试与远端检查覆盖范围内；表格、弹窗、窄窗与托盘的真实桌面交互仍按[长期清单](REAL_DEVICE_TESTING.md)保留为未覆盖。
+
+**未覆盖。** 未在 `caaa863` 手动运行远程 `workflow_dispatch` 的 `test` / `build`；未做真实驱动、双物理网卡、第三方代理与上游、实体读屏器、多屏混合 DPI、输入法组合输入、系统语言切换重启、1 小时耐力压测及安装包实装。上述项目不能由单元测试或静态扫描替代。

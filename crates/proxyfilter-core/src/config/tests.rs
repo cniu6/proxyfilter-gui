@@ -251,6 +251,41 @@ fn validation_rejects_bad_listeners_references_and_secrets_before_writing() {
 }
 
 #[test]
+fn node_host_validation_accepts_bracketed_ipv6_and_rejects_malformed_brackets() {
+    let dir = tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let mut cfg = decode_toml(sample()).unwrap();
+    for host in ["::1", "[::1]", "[2001:db8::1]"] {
+        cfg.proxies[0].host = host.into();
+        cfg.validate().unwrap();
+        store.save_config(&cfg).unwrap();
+    }
+    for host in ["[::1", "::1]", "[example.org]", "[::gg]"] {
+        cfg.proxies[0].host = host.into();
+        assert!(cfg.validate().is_err(), "{host} must not pass as a host");
+    }
+}
+
+#[test]
+fn bracketed_ip_hosts_load_bare_and_still_count_as_a_self_loop() {
+    assert_eq!(crate::bare_ip_host("[::1]"), "::1");
+    assert_eq!(crate::bare_ip_host("[127.0.0.1]"), "127.0.0.1");
+    assert_eq!(crate::bare_ip_host("[example.org]"), "[example.org]");
+    assert_eq!(crate::bare_ip_host("::1"), "::1");
+    let raw = sample().replace(r#"host = "127.0.0.1""#, r#"host = "[2001:db8::1]""#);
+    let cfg = decode_toml(&raw).unwrap();
+    assert_eq!(cfg.proxies[0].host, "2001:db8::1");
+    // A node kept in memory with brackets is still caught pointing at the listener.
+    let mut cfg = decode_toml(sample()).unwrap();
+    cfg.proxies[0].host = "[127.0.0.1]".into();
+    cfg.proxies[0].port = cfg.listener().unwrap().port();
+    assert!(
+        cfg.validate().is_err(),
+        "a bracketed listener address is a loop"
+    );
+}
+
+#[test]
 fn backup_write_failure_preserves_original_and_does_not_reuse_staging_names() {
     let dir = tempdir().unwrap();
     let store = PersistenceStore::new(dir.path());

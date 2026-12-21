@@ -261,6 +261,17 @@ fn open_session(
         && udp_policy_rejects(&protection, &dns, flow.dst.port(), proxied)
     {
         req.flow.block();
+        ctx.telemetry.mem_logs().push(
+            MemLogLevel::Warn,
+            MemLogCategory::Bypass,
+            &decision.label,
+            format!(
+                "{} UDP policy rejected -> {}:{}",
+                relay.mode.short_name(),
+                flow.dst.ip(),
+                flow.dst.port()
+            ),
+        );
         return None;
     }
     let mut sink = match path.open(&flow) {
