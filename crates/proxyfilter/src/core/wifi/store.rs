@@ -137,11 +137,12 @@ impl WifiStore {
         {
             use std::os::windows::fs::OpenOptionsExt;
             use windows_sys::Win32::Storage::FileSystem::{
-                FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
             };
+            // Allow a concurrent save to rename its new file over this one.
             options
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .share_mode(FILE_SHARE_READ);
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
         }
         let Ok(file) = options.open(&self.path) else {
             return WifiConfig::default();

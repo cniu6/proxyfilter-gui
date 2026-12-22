@@ -284,7 +284,8 @@ impl Download {
             let mut backup = fs::File::create_new(&previous).map_err(|_| Fault::Storage)?;
             let mut current = fs::File::open(exe).map_err(|_| Fault::Storage)?;
             io::copy(&mut current, &mut backup)
-                .and_then(|_| backup.sync_all())
+                .and_then(|_| backup.set_permissions(current.metadata()?.permissions()))
+                .and_then(|()| backup.sync_all())
                 .map_err(|_| Fault::Storage)?;
         }
         if fs::rename(&new, exe).is_err() {

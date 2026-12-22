@@ -69,6 +69,7 @@
   "service_refresh": "刷新状态",
   "service_admin_required": "管理 Windows 服务需要管理员权限，请以管理员身份运行本程序后再试。",
   "service_failed": "无法完成 Windows 服务操作。",
+  "service_unsafe_path": "没有安装 Windows 服务。程序文件、所在文件夹或数据目录不需要管理员权限就能修改，以 SYSTEM 身份运行可能被其他程序用来提权。请把它们放到只有管理员能修改的文件夹后再试。",
   "privilege_admin": "当前权限：管理员",
   "privilege_standard": "当前权限：标准用户（安装或控制服务需要管理员权限）",
   "privilege_standard_user": "当前权限：标准用户",

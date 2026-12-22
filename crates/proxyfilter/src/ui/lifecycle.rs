@@ -517,11 +517,9 @@ impl ProxyFilterApp {
                         app.problem(&problem.into());
                     }
                     Err(ServiceError::UnsafePath) => {
-                        let problem = Problem::from_error(&anyhow::Error::new(
-                            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-                        ))
-                        .or(Problem::new(settings_tr::service_failed, "PF5304"));
-                        app.problem(&problem.into());
+                        app.problem(
+                            &Problem::new(settings_tr::service_unsafe_path, "PF5307").into(),
+                        );
                     }
                     Err(ServiceError::Io(err)) => {
                         let problem = Problem::from_error(&anyhow::Error::new(err))

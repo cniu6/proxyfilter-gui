@@ -86,6 +86,8 @@ crate::i18n::catalog! {
     service_admin_required;
     #[cfg(windows)]
     service_failed;
+    #[cfg(windows)]
+    service_unsafe_path;
     privilege_admin;
     privilege_standard;
     privilege_standard_user;

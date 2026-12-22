@@ -658,3 +658,35 @@ async fn udp_action_splits_tcp_proxy_from_blocked_udp() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn udp_datagrams_sent_while_the_upstream_opens_are_delivered_in_order() {
+    timeout(DEADLINE, async {
+        let server = Mixed::start(30).await;
+        let upstream = TcpListener::bind(LOCAL).await.unwrap();
+        let data = server.target().await;
+        let client = UdpSocket::bind(LOCAL).await.unwrap();
+        route_proxy(&server, node(&upstream));
+        let (mut control, relay) = server.associate(None).await;
+        let packet = |body: &[u8]| {
+            let mut raw = b"\0\0\0\x03\x09localhost\x1f\x90".to_vec();
+            raw.extend_from_slice(body);
+            raw
+        };
+        let (first, second, third) = (packet(b"first"), packet(b"second"), packet(b"third"));
+        // All three arrive before the upstream has answered its handshake.
+        for packet in [&first, &second, &third] {
+            client.send_to(packet, relay).await.unwrap();
+        }
+        tokio::time::sleep(SILENCE).await;
+        let (mut upstream_control, _) = upstream_association(&upstream, &data, &[]).await;
+        recv(&data, &first).await;
+        recv(&data, &second).await;
+        recv(&data, &third).await;
+        control.shutdown().await.unwrap();
+        assert_eq!(upstream_control.read(&mut [0]).await.unwrap(), 0);
+        server.stop().await;
+    })
+    .await
+    .unwrap();
+}

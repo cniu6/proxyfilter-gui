@@ -20,6 +20,9 @@ use tokio::time::{sleep_until, timeout, timeout_at, Instant};
 use wire::Datagram;
 
 const MAX_FLOWS: usize = 16;
+/// Datagrams held for one destination while its upstream is still opening.
+/// Later ones are dropped, as a full socket buffer would drop them.
+const QUEUED_PER_TARGET: usize = 8;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const BUF_SIZE: usize = 65_536;
 /// UDP associations across all Mixed ports; each relays up to `MAX_FLOWS`.
@@ -86,6 +89,39 @@ async fn reject(control: &mut TcpStream, status: u8) -> Result<()> {
 }
 
 impl Session {
+    /// Send the datagrams that arrived for a destination while it was opening,
+    /// in order, with the same DNS checks a cached flow applies. False means
+    /// the flow failed and must not be kept.
+    async fn flush_queued(&self, policy: &Policy, flow: &Flow, queued: &[Vec<u8>]) -> bool {
+        for raw in queued {
+            let Some(frame) = Datagram::parse(raw) else {
+                continue;
+            };
+            if let Some(reason) = policy.dns_check(self, &frame, flow.proxied()) {
+                policy.block(
+                    self,
+                    &frame.target,
+                    policy::guard_reason(reason),
+                    0,
+                    &flow.action,
+                );
+                continue;
+            }
+            match timeout(IO_TIMEOUT, flow.send(raw, frame.payload)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::debug!(%error, "UDP destination failed");
+                    return false;
+                }
+                Err(_) => {
+                    tracing::debug!("UDP destination timed out");
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn current(&self, policy: &Policy) -> bool {
         Arc::ptr_eq(&self.published, &self.active.load()) && policy.current(&self.published.ctx)
     }
@@ -95,7 +131,8 @@ impl Session {
         let mut deadline = Instant::now() + policy.idle();
         let mut flows = Vec::<Flow>::new();
         let mut pending: JoinSet<(wire::Target, Result<Flow>)> = JoinSet::new();
-        let mut pending_targets = Vec::<wire::Target>::new();
+        // Destinations still opening, with the datagrams that arrived meanwhile.
+        let mut pending_targets = Vec::<(wire::Target, Vec<Vec<u8>>)>::new();
         let mut incoming = vec![0; BUF_SIZE];
         let mut reply = vec![0; BUF_SIZE];
         loop {
@@ -109,12 +146,20 @@ impl Session {
                 _ = sleep_until(wake) => continue,
                 Some(joined) = pending.join_next(), if !pending.is_empty() => {
                     if let Ok((target, opened)) = joined {
-                        pending_targets.retain(|t| *t != target);
+                        let queued = pending_targets
+                            .iter()
+                            .position(|(t, _)| *t == target)
+                            .map(|i| pending_targets.swap_remove(i).1)
+                            .unwrap_or_default();
                         match opened {
                             Ok(mut flow) if self.current(&policy) && flows.len() < MAX_FLOWS => {
-                                flow.expires = Instant::now() + policy.idle();
-                                flows.push(flow);
-                                deadline = Instant::now() + policy.idle();
+                                if self.flush_queued(&policy, &flow, &queued).await {
+                                    flow.expires = Instant::now() + policy.idle();
+                                    flows.push(flow);
+                                    deadline = Instant::now() + policy.idle();
+                                } else {
+                                    flow.fail();
+                                }
                             }
                             Ok(flow) => flow.fail(),
                             Err(error) => tracing::debug!(%error, "UDP destination failed"),
@@ -185,7 +230,12 @@ impl Session {
                         }
                         continue;
                     }
-                    if pending_targets.contains(&frame.target) {
+                    if let Some((_, queued)) =
+                        pending_targets.iter_mut().find(|(t, _)| *t == frame.target)
+                    {
+                        if queued.len() < QUEUED_PER_TARGET {
+                            queued.push(raw.to_vec());
+                        }
                         continue;
                     }
                     let Some(route) = Route::select(self, &policy, &frame) else {
@@ -207,7 +257,7 @@ impl Session {
                     let session_owned = self.clone();
                     let policy_owned = policy.clone();
                     let limit = deadline.min(Instant::now() + IO_TIMEOUT);
-                    pending_targets.push(target.clone());
+                    pending_targets.push((target.clone(), Vec::new()));
                     pending.spawn(async move {
                         let res = timeout_at(limit, async {
                             let flow = Flow::open(&session_owned, &policy_owned, &target, route).await?;
