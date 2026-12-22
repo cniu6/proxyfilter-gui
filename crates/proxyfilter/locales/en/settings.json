@@ -69,7 +69,7 @@
   "service_refresh": "Refresh",
   "service_admin_required": "Administrator privileges are required to manage the Windows service.",
   "service_failed": "Could not complete the Windows service operation.",
-  "service_unsafe_path": "The Windows service was not installed. The program file, its folder or the data folder can be changed without administrator rights, so running it as SYSTEM could let another program take over the computer. Move them to folders that only administrators can change, then try again.",
+  "service_unsafe_path": "The Windows service was not installed because the program file, its folder or the data folder is a symbolic link or junction. Use the real folder, then try again.",
   "privilege_admin": "Current session: Administrator",
   "privilege_standard": "Current session: Standard user (admin needed to install service)",
   "privilege_standard_user": "Current session: Standard user",
