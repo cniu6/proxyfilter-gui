@@ -208,20 +208,35 @@ impl UnlockView {
                 }),
         );
 
-        let row = h_flex()
-            .id("unlock-window-titlebar")
-            .w_full()
-            .h(tokens::TITLEBAR_HEIGHT)
-            .flex_shrink_0()
-            .items_center()
-            .justify_between()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                GlobalState::suppress_text_selection(cx)
-            })
-            .child(brand)
-            .child(div().flex_1().h_full())
-            .child(controls);
-        Some(frame::drag_row(row, chrome, cx))
+        // Keep the drag hitbox separate from `controls` so `Drag` never shadows
+        // child `Min`/`Close` hitboxes in forward paint order on Windows.
+        let drag = frame::drag_row(
+            h_flex()
+                .id("unlock-window-titlebar-drag")
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .items_center()
+                .child(brand)
+                .child(div().flex_1().h_full()),
+            chrome,
+            cx,
+        );
+
+        Some(
+            h_flex()
+                .id("unlock-window-titlebar")
+                .w_full()
+                .h(tokens::TITLEBAR_HEIGHT)
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    GlobalState::suppress_text_selection(cx)
+                })
+                .child(drag)
+                .child(controls),
+        )
     }
 }
 

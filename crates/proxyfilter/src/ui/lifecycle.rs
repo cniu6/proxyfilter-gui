@@ -328,8 +328,10 @@ impl ProxyFilterApp {
             self.enter_tray(window, cx);
             false
         } else {
+            self.exiting = true;
             self.save_ui_prefs();
             self.tray = None;
+            cx.quit();
             true
         }
     }
