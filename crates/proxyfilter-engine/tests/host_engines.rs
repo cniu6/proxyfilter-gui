@@ -187,7 +187,15 @@ struct Apps(tempfile::TempDir);
 
 impl Apps {
     fn new() -> Self {
-        Self(tempfile::tempdir().unwrap())
+        let dir = tempfile::tempdir().unwrap();
+        // The probes run as an ordinary user and must be able to start from here.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(dir.path(), open).unwrap();
+        }
+        Self(dir)
     }
 
     /// This test executable under the name of another program.
@@ -210,6 +218,15 @@ fn probe(app: &Path, job: &str) -> Command {
         .env(PROBE_ENV, job)
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    // pf leaves root's own connections alone, as the engine page says.
+    #[cfg(unix)]
+    if let Some(uid) = std::env::var("SUDO_UID")
+        .ok()
+        .and_then(|id| id.parse().ok())
+    {
+        use std::os::unix::process::CommandExt;
+        command.uid(uid);
+    }
     command
 }
 
@@ -351,67 +368,68 @@ fn check_routing(mode: EngineMode) {
         RuleAction::Direct,
     );
     let at = |port: u16| format!("{NOWHERE}:{port}");
-    let wrong = wrong_answers(
-        mode,
-        ctx,
-        &[
-            case("default rule", "pfapp", format!("http|{PUBLIC}"), "direct"),
-            case(
-                "blocked app",
-                "pfother",
-                format!("http|{PUBLIC}"),
-                "blocked",
-            ),
-            case(
-                "port to A",
-                "pfapp",
-                format!("http|{}", at(7001)),
-                format!("A {}", at(7001)),
-            ),
-            case(
-                "port to B",
-                "pfapp",
-                format!("http|{}", at(7002)),
-                format!("B {}", at(7002)),
-            ),
-            case(
-                "blocked port",
-                "pfapp",
-                format!("http|{}", at(7003)),
-                "blocked",
-            ),
-            case(
-                "site to B",
-                "pfapp",
-                format!("http|{}|named.test", at(80)),
-                "B named.test:80",
-            ),
-            case(
-                "blocked site",
-                "pfapp",
-                format!("http|{PUBLIC}|blocked.test"),
-                "blocked",
-            ),
-            case(
-                "UDP to B",
-                "pfapp",
-                format!("udp|{}", at(7002)),
-                format!("B {}", at(7002)),
-            ),
-            case(
-                "blocked UDP",
-                "pfapp",
-                format!("udp|{}", at(7003)),
-                "blocked",
-            ),
-            case(
-                "QUIC site to B",
-                "pfapp",
-                format!("quic|{}", at(443)),
-                "B quic.test:443",
-            ),
-        ],
-    );
+    let mut cases = vec![
+        case("default rule", "pfapp", format!("http|{PUBLIC}"), "direct"),
+        case(
+            "blocked app",
+            "pfother",
+            format!("http|{PUBLIC}"),
+            "blocked",
+        ),
+        case(
+            "port to A",
+            "pfapp",
+            format!("http|{}", at(7001)),
+            format!("A {}", at(7001)),
+        ),
+        case(
+            "port to B",
+            "pfapp",
+            format!("http|{}", at(7002)),
+            format!("B {}", at(7002)),
+        ),
+        case(
+            "blocked port",
+            "pfapp",
+            format!("http|{}", at(7003)),
+            "blocked",
+        ),
+        case(
+            "site to B",
+            "pfapp",
+            format!("http|{}|named.test", at(80)),
+            "B named.test:80",
+        ),
+        case(
+            "blocked site",
+            "pfapp",
+            format!("http|{PUBLIC}|blocked.test"),
+            "blocked",
+        ),
+        case(
+            "UDP to B",
+            "pfapp",
+            format!("udp|{}", at(7002)),
+            format!("B {}", at(7002)),
+        ),
+        case(
+            "blocked UDP",
+            "pfapp",
+            format!("udp|{}", at(7003)),
+            "blocked",
+        ),
+        case(
+            "QUIC site to B",
+            "pfapp",
+            format!("quic|{}", at(443)),
+            "B quic.test:443",
+        ),
+    ];
+    if mode == EngineMode::PfRedirect {
+        // pf redirects TCP only.
+        cases.retain(|(_, _, job, _)| job.starts_with("http"));
+    }
+    let wrong = wrong_answers(mode, ctx, &cases);
     assert!(wrong.is_empty(), "{mode:?}: {wrong:#?}");
 }
 

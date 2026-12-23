@@ -23,6 +23,7 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_RANGE0, FWP_RANGE_TYPE, FWP_UINT16, FWP_UINT64, FWP_UINT8, FWP_V4_ADDR_AND_MASK,
     FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
 };
+use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
 
 const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
 
@@ -55,12 +56,25 @@ fn condition(field: GUID, kind: FWP_DATA_TYPE) -> FWPM_FILTER_CONDITION0 {
     }
 }
 
+/// `path` without 8.3 short names. A program started through `C:\Users\RUNNER~1`
+/// reports that path, while WFP knows it by the long one.
+fn long_path(path: Vec<u16>) -> Vec<u16> {
+    let mut long = vec![0u16; 32_768];
+    // SAFETY: both buffers are valid for the lengths given; `path` ends in NUL.
+    let len = unsafe { GetLongPathNameW(path.as_ptr(), long.as_mut_ptr(), long.len() as u32) };
+    if len == 0 || len as usize >= long.len() {
+        return path;
+    }
+    long.truncate(len as usize + 1);
+    long
+}
+
 struct AppIdBlob(*mut FWP_BYTE_BLOB);
 
 impl AppIdBlob {
     /// The id WFP gives the program at `path`; `None` when there is no such file.
     fn of(path: &str) -> Option<Self> {
-        let path = wide(path);
+        let path = long_path(wide(path));
         let mut blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
         let rc = unsafe { FwpmGetAppIdFromFileName0(PCWSTR(path.as_ptr()), &mut blob) };
         (rc == ERROR_SUCCESS.0 && !blob.is_null()).then_some(Self(blob))
