@@ -1,0 +1,316 @@
+//! Host names from the first bytes an app sends.
+//!
+//! Capturing engines see addresses, not names, so a rule such as
+//! `*.example.org` had nothing to match unless FakeIP was on. Most traffic
+//! names its host up front: TLS in the ClientHello, plain HTTP in the `Host`
+//! header, QUIC in its (publicly decryptable) Initial packet. The bytes are
+//! only read, never changed, and only when a domain rule could still win
+//! ([`wants_host`]); every other flow is decided at once as before.
+
+mod quic;
+
+use crate::process::RunningProcessInfo;
+use crate::tun::stack::{evaluate_flow_target, preview_flow_target};
+use crate::EngineContext;
+use proxyfilter_core::{CompiledRuleSnapshot, FlowQuery, MatchOutcome, TransportProtocol};
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+pub(crate) use quic::initial_host as quic_host;
+
+/// Bytes looked at before giving up; a ClientHello with post-quantum keys is
+/// about 2 KiB, request headers with large cookies rarely pass 16 KiB.
+const MAX_BYTES: usize = 16 * 1024;
+/// How long a protocol that may be waiting for the server gets to speak first.
+/// The app is on this machine, so its first bytes come within a few
+/// milliseconds; server-first protocols on unusual ports pay this once.
+const UNSURE_WAIT: Duration = Duration::from_millis(100);
+/// Web clients always speak first; an idle preconnected socket is decided
+/// when it is finally used.
+const WEB_WAIT: Duration = Duration::from_secs(30);
+/// Time for the rest of a first message once its beginning has arrived.
+const REST_WAIT: Duration = Duration::from_secs(2);
+/// Time for the second half of a ClientHello split over two QUIC datagrams.
+pub(crate) const QUIC_WAIT: Duration = Duration::from_millis(150);
+
+/// What the bytes so far say about the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Found {
+    Host(String),
+    /// The message is cut short; more bytes may name the host.
+    More,
+    /// No host name will come.
+    Nothing,
+}
+
+impl Found {
+    pub(crate) fn host(self) -> Option<String> {
+        match self {
+            Self::Host(host) => Some(host),
+            Self::More | Self::Nothing => None,
+        }
+    }
+}
+
+/// Identity of the app behind a flow, as the rules take it.
+pub(crate) type App<'a> = (u32, &'a str, &'a str);
+
+pub(crate) fn app_of(owner: Option<&RunningProcessInfo>) -> App<'_> {
+    owner.map_or((0, "", ""), |p| (p.pid, p.name.as_str(), p.path.as_str()))
+}
+
+/// Whether a flow known only by address should be asked for its host name.
+pub(crate) fn wants_host(
+    ctx: &EngineContext,
+    snapshot: &CompiledRuleSnapshot,
+    (pid, name, path): App<'_>,
+    dst: SocketAddr,
+    protocol: TransportProtocol,
+) -> bool {
+    // DNS carries no such name, and flows exempt from the rules need none.
+    dst.port() != 53
+        && pid != std::process::id()
+        && snapshot.domain_matters(&FlowQuery {
+            process_name: name,
+            process_path: path,
+            dst_domain: None,
+            dst_ip: Some(dst.ip().to_canonical()),
+            dst_port: dst.port(),
+            protocol,
+        })
+        && ctx
+            .loop_guard
+            .auto_bypass(&ctx.dns_cfg.load(), snapshot, pid, name, path, dst.port())
+            .is_none()
+}
+
+/// Evaluate a flow with the host name it announced, counting one hit. The
+/// flag tells whether the name decided: only then is a proxy asked to connect
+/// to the name, otherwise it gets the address the app chose. A name can point
+/// elsewhere than the address (fake SNI, custom hosts entries), while a rule
+/// for that name says the user wants the site itself, even when local DNS
+/// returned a wrong address.
+pub(crate) fn evaluate_named(
+    ctx: &EngineContext,
+    snapshot: &CompiledRuleSnapshot,
+    app: App<'_>,
+    host: Option<&str>,
+    dst: SocketAddr,
+    protocol: TransportProtocol,
+) -> (MatchOutcome, bool) {
+    let dns = ctx.dns_cfg.load();
+    let outcome = evaluate_flow_target(&dns, snapshot, &ctx.loop_guard, app, host, dst, protocol);
+    let by_name = host.is_some()
+        && preview_flow_target(&dns, snapshot, &ctx.loop_guard, app, None, dst, protocol).rule_id
+            != outcome.rule_id;
+    (outcome, by_name)
+}
+
+fn first_byte_wait(port: u16) -> Duration {
+    match port {
+        // FTP, SSH, Telnet, SMTP, POP3, IMAP, submission, MySQL, VNC: the server greets.
+        21 | 22 | 23 | 25 | 110 | 143 | 587 | 3306 | 5900 => Duration::ZERO,
+        80 | 443 | 8080 | 8443 => WEB_WAIT,
+        _ => UNSURE_WAIT,
+    }
+}
+
+/// Look at the first bytes of an accepted connection without consuming them.
+pub(crate) async fn peek_host(client: &TcpStream, port: u16) -> Option<String> {
+    let wait = first_byte_wait(port);
+    if wait.is_zero() {
+        return None;
+    }
+    let mut buf = vec![0u8; MAX_BYTES];
+    let first = tokio::time::timeout(wait, client.peek(&mut buf)).await;
+    let mut seen = first.ok()?.ok()?;
+    let deadline = Instant::now() + REST_WAIT;
+    loop {
+        match tcp_host(&buf[..seen]) {
+            Found::More if seen > 0 && seen < buf.len() && Instant::now() < deadline => {}
+            done => return done.host(),
+        }
+        // `peek` returns at once while unread bytes are queued, so poll for growth.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let now = client.peek(&mut buf).await.ok()?;
+        if now == 0 {
+            return None;
+        }
+        seen = now;
+    }
+}
+
+/// Collect the first bytes of a TUN connection until they name a host or
+/// never will. The bytes are returned and must be forwarded.
+pub(crate) async fn read_host(
+    from_app: &mut mpsc::Receiver<Vec<u8>>,
+    port: u16,
+) -> (Option<String>, Vec<u8>) {
+    let mut seen = Vec::new();
+    let wait = first_byte_wait(port);
+    if wait.is_zero() {
+        return (None, seen);
+    }
+    let mut deadline = Instant::now() + wait;
+    loop {
+        let Ok(Some(chunk)) = tokio::time::timeout_at(deadline, from_app.recv()).await else {
+            return (None, seen);
+        };
+        if seen.is_empty() {
+            deadline = Instant::now() + REST_WAIT;
+        }
+        seen.extend_from_slice(&chunk);
+        match tcp_host(&seen) {
+            Found::More if seen.len() < MAX_BYTES => {}
+            done => return (done.host(), seen),
+        }
+    }
+}
+
+/// Host named by the start of a TCP stream.
+pub(crate) fn tcp_host(data: &[u8]) -> Found {
+    match data.first() {
+        None => Found::More,
+        Some(0x16) => tls_host(data),
+        Some(b) if b.is_ascii_uppercase() => http_host(data),
+        Some(_) => Found::Nothing,
+    }
+}
+
+/// A usable domain name out of announced text: no address, no port, lower case.
+fn clean_host(raw: &[u8]) -> Found {
+    let host = std::str::from_utf8(raw)
+        .ok()
+        .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|h| {
+            !h.is_empty()
+                && h.len() <= 253
+                && h.parse::<IpAddr>().is_err()
+                && h.split('.').all(|label| {
+                    (1..=63).contains(&label.len())
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                })
+        });
+    host.map_or(Found::Nothing, Found::Host)
+}
+
+fn tls_host(mut data: &[u8]) -> Found {
+    // A ClientHello may be spread over several handshake records.
+    let mut hello = Vec::new();
+    while !data.is_empty() {
+        let [kind, major, _, hi, lo, rest @ ..] = data else {
+            break;
+        };
+        let len = usize::from(u16::from_be_bytes([*hi, *lo]));
+        if *kind != 0x16 || *major != 3 || len == 0 || len > 16_640 {
+            return Found::Nothing;
+        }
+        let take = len.min(rest.len());
+        hello.extend_from_slice(&rest[..take]);
+        data = &rest[take..];
+    }
+    client_hello_host(&hello)
+}
+
+/// Cursor that tells "cut short" from "malformed".
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = self.0.split_at_checked(n)?;
+        self.0 = tail;
+        Some(head)
+    }
+
+    fn uint(&mut self, bytes: usize) -> Option<usize> {
+        Some(
+            self.take(bytes)?
+                .iter()
+                .fold(0, |n, b| n << 8 | usize::from(*b)),
+        )
+    }
+
+    /// A vector prefixed with its length in `bytes` bytes.
+    fn vector(&mut self, bytes: usize) -> Option<&'a [u8]> {
+        let len = self.uint(bytes)?;
+        self.take(len)
+    }
+}
+
+/// `server_name` of a TLS ClientHello handshake message.
+pub(super) fn client_hello_host(hello: &[u8]) -> Found {
+    if hello.first().is_some_and(|kind| *kind != 1) {
+        return Found::Nothing;
+    }
+    let scan = || -> Option<Found> {
+        let mut r = Reader(hello);
+        r.take(4 + 2 + 32)?; // header, version, random
+        r.vector(1)?; // session id
+        r.vector(2)?; // cipher suites
+        r.vector(1)?; // compression methods
+        let total = r.uint(2)?;
+        let mut left = total;
+        while left >= 4 {
+            let kind = r.uint(2)?;
+            let body = r.vector(2)?;
+            left = left.saturating_sub(4 + body.len());
+            if kind == 0 {
+                let mut names = Reader(body);
+                names.take(2)?;
+                return Some(match (names.uint(1), names.vector(2)) {
+                    (Some(0), Some(name)) => clean_host(name),
+                    _ => Found::Nothing,
+                });
+            }
+        }
+        Some(Found::Nothing)
+    };
+    scan().unwrap_or(Found::More)
+}
+
+fn http_host(data: &[u8]) -> Found {
+    const METHODS: [&[u8]; 9] = [
+        b"GET ",
+        b"POST ",
+        b"HEAD ",
+        b"PUT ",
+        b"DELETE ",
+        b"OPTIONS ",
+        b"PATCH ",
+        b"CONNECT ",
+        b"TRACE ",
+    ];
+    if !METHODS.iter().any(|m| {
+        let n = m.len().min(data.len());
+        data[..n] == m[..n]
+    }) {
+        return Found::Nothing;
+    }
+    // The last piece has no line end yet, so it is not read.
+    let mut lines = data.split_inclusive(|b| *b == b'\n').skip(1);
+    lines
+        .find_map(|line| {
+            let line = line.strip_suffix(b"\n")?;
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if line.is_empty() {
+                return Some(Found::Nothing);
+            }
+            let colon = line.iter().position(|b| *b == b':')?;
+            if !line[..colon].eq_ignore_ascii_case(b"host") {
+                return None;
+            }
+            let value = &line[colon + 1..];
+            // `host:port`; an IPv6 literal in brackets fails the name check.
+            let end = value.iter().position(|b| *b == b':');
+            Some(clean_host(&value[..end.unwrap_or(value.len())]))
+        })
+        .unwrap_or(Found::More)
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

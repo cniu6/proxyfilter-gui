@@ -2,6 +2,7 @@
 //! original destination, with replies sent back through an engine-specific path.
 
 use super::{Intercepted, Relay};
+use crate::sniff;
 use crate::tun::stack::udp_policy_rejects;
 use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
@@ -130,7 +131,13 @@ impl UdpHub {
             }
         }
         let (relay, path) = (self.relay, Arc::clone(&self.path));
-        if flow.owner.is_some() {
+        // An engine that already knows the app decides at once, unless the
+        // rules need a host name that this datagram only begins to spell.
+        let incomplete = || {
+            relay.wants_host(ctx, &flow, TransportProtocol::Udp)
+                && sniff::quic_host(std::slice::from_ref(&payload)) == sniff::Found::More
+        };
+        if flow.owner.is_some() && !incomplete() {
             let tx = open_session(relay, &path, ctx, flow, vec![payload], rt);
             self.sessions.insert(
                 key,
@@ -151,9 +158,12 @@ impl UdpHub {
         let (ctx, handle) = (Arc::clone(ctx), rt.clone());
         rt.spawn(async move {
             let mut flow = flow;
-            flow.owner =
-                crate::process::resolver::resolve((TransportProtocol::Udp, flow.src, flow.dst))
-                    .await;
+            if flow.owner.is_none() {
+                flow.owner =
+                    crate::process::resolver::resolve((TransportProtocol::Udp, flow.src, flow.dst))
+                        .await;
+            }
+            wait_for_hello(relay, &ctx, &flow, &pending).await;
             let mut guard = pending.lock();
             if Arc::strong_count(&pending) <= 1 {
                 // Evicted by a policy reload or cap cleanup while owner lookup ran.
@@ -211,6 +221,25 @@ impl UdpHub {
     }
 }
 
+/// A QUIC ClientHello may need two datagrams. Give the second one a moment to
+/// arrive when a rule may hinge on the host name inside.
+async fn wait_for_hello(
+    relay: Relay,
+    ctx: &EngineContext,
+    flow: &Intercepted,
+    pending: &Mutex<Pending>,
+) {
+    if !relay.wants_host(ctx, flow, TransportProtocol::Udp) {
+        return;
+    }
+    let deadline = Instant::now() + sniff::QUIC_WAIT;
+    while sniff::quic_host(&pending.lock().buffered) == sniff::Found::More
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 fn refused() -> Slot {
     Slot::Pending(Arc::new(Mutex::new(Pending {
         buffered: Vec::new(),
@@ -230,7 +259,12 @@ fn open_session(
     rt: &tokio::runtime::Handle,
 ) -> Option<mpsc::Sender<Vec<u8>>> {
     let dns = ctx.dns_cfg.load_full();
-    let decision = relay.decide(ctx, &flow, TransportProtocol::Udp)?;
+    let announced = if relay.wants_host(ctx, &flow, TransportProtocol::Udp) {
+        sniff::quic_host(&payloads).host()
+    } else {
+        None
+    };
+    let decision = relay.decide(ctx, &flow, announced.as_deref(), TransportProtocol::Udp)?;
     let req = decision.target;
     let proxied = matches!(req.action, RuleAction::Proxy(_));
     if proxied {

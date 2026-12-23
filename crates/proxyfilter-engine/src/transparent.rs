@@ -16,8 +16,9 @@ pub(crate) mod serve;
 pub(crate) mod udp;
 
 use crate::process::RunningProcessInfo;
+use crate::sniff;
 use crate::tun::device::OutboundGuard;
-use crate::tun::stack::{build_record_for_target, evaluate_flow_target};
+use crate::tun::stack::build_record_for_target;
 use crate::tun::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use proxyfilter_core::telemetry::FlowGuard;
@@ -67,12 +68,31 @@ pub(crate) struct Decision {
 }
 
 impl Relay {
+    /// Whether this flow's rules may hinge on a host name it has yet to send.
+    pub(crate) fn wants_host(
+        &self,
+        ctx: &EngineContext,
+        flow: &Intercepted,
+        protocol: TransportProtocol,
+    ) -> bool {
+        flow.domain.is_none()
+            && sniff::wants_host(
+                ctx,
+                &ctx.rules.snapshot(),
+                sniff::app_of(flow.owner.as_ref()),
+                flow.dst,
+                protocol,
+            )
+    }
+
     /// Identify the app, evaluate the rules and open the accounting record.
+    /// `announced` is the host name found in the flow's first bytes, if any.
     /// Returns `None` after recording a block.
     pub(crate) fn decide(
         &self,
         ctx: &Arc<EngineContext>,
         flow: &Intercepted,
+        announced: Option<&str>,
         protocol: TransportProtocol,
     ) -> Option<Decision> {
         // Callers look the owner up beforehand, off this thread, when the
@@ -81,12 +101,12 @@ impl Relay {
         let (pid, name, path) = owner.map(|p| (p.pid, p.name, p.path)).unwrap_or_default();
         let dns = ctx.dns_cfg.load_full();
         let snapshot = ctx.rules.snapshot();
-        let outcome = evaluate_flow_target(
-            &dns,
+        let shown_host = flow.domain.as_deref().or(announced);
+        let (outcome, by_name) = sniff::evaluate_named(
+            ctx,
             &snapshot,
-            &ctx.loop_guard,
             (pid, &name, &path),
-            flow.domain.as_deref(),
+            shown_host,
             flow.dst,
             protocol,
         );
@@ -101,7 +121,7 @@ impl Relay {
                 .clone()
                 .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
-        let record = build_record_for_target(
+        let mut record = build_record_for_target(
             self.mode,
             self.unknown_name,
             pid,
@@ -109,11 +129,15 @@ impl Relay {
             &path,
             protocol,
             flow.src,
-            flow.domain.as_deref(),
+            shown_host,
             flow.dst,
             &outcome,
             nic.as_deref(),
         );
+        if flow.domain.is_none() {
+            record.dst_ip = Some(flow.dst.ip());
+            record.is_ipv6 = flow.dst.is_ipv6();
+        }
         let protection = ctx.protection.load_full();
         let guard: FlowGuard = ctx.telemetry.begin_flow(
             record,
@@ -144,7 +168,7 @@ impl Relay {
                 snapshot.uncount(&outcome);
                 return None;
             }
-            let shown_dst = match flow.domain.as_deref() {
+            let shown_dst = match shown_host {
                 Some(host) => format!("{host}:{}", flow.dst.port()),
                 None => flow.dst.to_string(),
             };
@@ -162,12 +186,20 @@ impl Relay {
             return None;
         }
         let source = outcome.rule_source;
+        // A direct flow keeps the address the app chose.
+        let named =
+            by_name && flow.domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
+        let domain = flow
+            .domain
+            .clone()
+            .or_else(|| announced.filter(|_| named).map(str::to_owned));
         Some(Decision {
             source,
             target: UpstreamTarget {
                 ctx: Arc::clone(ctx),
                 dst: flow.dst,
-                domain: flow.domain.clone(),
+                domain,
+                named,
                 process_name,
                 process_path: path,
                 action: outcome.action,
@@ -189,7 +221,13 @@ impl Relay {
                 crate::process::resolver::resolve((TransportProtocol::Tcp, flow.src, flow.dst))
                     .await;
         }
-        let Some(decision) = self.decide(&ctx, &flow, TransportProtocol::Tcp) else {
+        let announced = if self.wants_host(&ctx, &flow, TransportProtocol::Tcp) {
+            sniff::peek_host(&client, flow.dst.port()).await
+        } else {
+            None
+        };
+        let Some(decision) = self.decide(&ctx, &flow, announced.as_deref(), TransportProtocol::Tcp)
+        else {
             reset(&client);
             return;
         };
@@ -216,7 +254,8 @@ impl Relay {
         };
         req.flow
             .set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-        let (client_in, client_out) = tokio::io::split(client);
+        let mut client = client;
+        let (client_in, client_out) = client.split();
         let (up_in, up_out) = tokio::io::split(upstream);
         let dns = (req.dst.port() == 53).then(|| {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
@@ -228,7 +267,13 @@ impl Relay {
         );
         match result {
             Ok(_) => req.flow.close(),
-            Err(err) => req.flow.end_relay(crate::failure::io_reason(err.kind())),
+            Err(err) => {
+                if cut_off(err.kind()) {
+                    // A plain close would make a broken download look complete.
+                    reset(&client);
+                }
+                req.flow.end_relay(crate::failure::io_reason(err.kind()));
+            }
         }
     }
 }
@@ -238,6 +283,13 @@ impl Relay {
 #[allow(deprecated)]
 pub(crate) fn reset(stream: &TcpStream) {
     let _ = stream.set_linger(Some(std::time::Duration::ZERO));
+}
+
+/// Whether a relay error means the connection broke, rather than an upstream
+/// that merely skipped its closing handshake (common with TLS proxies).
+pub(crate) fn cut_off(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, TimedOut};
+    matches!(kind, ConnectionReset | ConnectionAborted | TimedOut)
 }
 
 /// Port-53 checks for an upload direction: the guard, live protection

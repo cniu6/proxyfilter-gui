@@ -671,3 +671,64 @@ fn default_rule_respects_priority_ordering_and_enable_toggle() {
     assert_eq!(out_miss.rule_id, "passthrough");
     assert_eq!(out_miss.action, RuleAction::Direct);
 }
+
+/// Engines that see only an address ask first whether a domain would matter,
+/// so an SSH session or an address rule never waits for a host name.
+#[test]
+fn domain_matters_only_when_a_domain_rule_could_still_win() {
+    let mut site = rule("site");
+    site.priority = 50;
+    site.domains = vec!["*.site.example".into()];
+    let ask = |rules: Vec<RoutingRule>, default: DefaultRulePolicy, port: u16, app: &str| {
+        CompiledRuleSnapshot::compile_with_policy(
+            1,
+            rules,
+            vec![],
+            vec![],
+            RuleAction::Direct,
+            default,
+        )
+        .domain_matters(&FlowQuery {
+            process_name: app,
+            process_path: "",
+            dst_domain: None,
+            dst_ip: Some("203.0.113.7".parse().unwrap()),
+            dst_port: port,
+            protocol: TransportProtocol::Tcp,
+        })
+    };
+    let plain = DefaultRulePolicy::default();
+    assert!(ask(vec![site.clone()], plain, 443, "curl"));
+
+    // Another condition of the rule already rules it out.
+    let mut https_only = site.clone();
+    https_only.ports = vec!["443".into()];
+    assert!(ask(vec![https_only.clone()], plain, 443, "curl"));
+    assert!(!ask(vec![https_only], plain, 22, "curl"));
+    let mut one_app = site.clone();
+    one_app.processes = vec!["Browser.exe".into()];
+    assert!(ask(vec![one_app.clone()], plain, 443, "browser.exe"));
+    assert!(!ask(vec![one_app], plain, 443, "curl"));
+    let mut both = site.clone();
+    both.cidrs = vec!["10.0.0.0/8".into()];
+    assert!(!ask(vec![both.clone()], plain, 443, "curl"));
+    both.match_any_host = true;
+    assert!(ask(vec![both], plain, 443, "curl"));
+
+    // A rule tried earlier already matches, whatever the domain is.
+    let mut first = rule("first");
+    first.priority = 60;
+    assert!(!ask(vec![site.clone(), first.clone()], plain, 443, "curl"));
+    first.priority = 40;
+    assert!(ask(vec![site.clone(), first], plain, 443, "curl"));
+
+    // So does a default rule placed above it, and a disabled rule never counts.
+    let above = DefaultRulePolicy {
+        enabled: true,
+        priority: Some(70),
+    };
+    assert!(!ask(vec![site.clone()], above, 443, "curl"));
+    site.enabled = false;
+    assert!(!ask(vec![site], plain, 443, "curl"));
+    assert!(!ask(vec![], plain, 443, "curl"));
+}

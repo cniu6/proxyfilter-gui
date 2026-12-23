@@ -125,9 +125,85 @@ async fn missing_proxy_node_blocks_instead_of_going_direct() {
         local: None,
     };
     assert!(relay()
-        .decide(&ctx, &flow, TransportProtocol::Tcp)
+        .decide(&ctx, &flow, None, TransportProtocol::Tcp)
         .is_none());
     assert_eq!(ctx.telemetry.snapshot(10).blocked_connections, 1);
+}
+
+/// Everything goes direct except what `rule` names.
+fn ctx_with(rule: proxyfilter_core::RoutingRule) -> Arc<EngineContext> {
+    let ctx = ctx(RuleAction::Direct);
+    ctx.rules
+        .hot_reload(vec![rule], Vec::new(), RuleAction::Direct);
+    ctx
+}
+
+fn block_domain(pattern: &str) -> proxyfilter_core::RoutingRule {
+    proxyfilter_core::RoutingRule {
+        id: "d".into(),
+        name: "d".into(),
+        enabled: true,
+        domains: vec![pattern.into()],
+        action: RuleAction::Block,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_domain_rule_decides_by_the_name_in_the_first_bytes() {
+    let ctx = ctx_with(block_domain("*.blocked.test"));
+    let echo = echo_server().await;
+    let ask = |host: &str| format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+
+    let mut client = redirected_pair(ctx.clone(), echo).await;
+    let hello = ask("www.blocked.test");
+    client.write_all(hello.as_bytes()).await.unwrap();
+    let mut buf = [0u8; 256];
+    assert!(matches!(client.read(&mut buf).await, Ok(0) | Err(_)));
+    let snap = ctx.telemetry.snapshot(10);
+    assert_eq!(snap.blocked_connections, 1);
+    assert_eq!(snap.recent_connections[0].dst_host, "www.blocked.test");
+
+    // Another name goes through, with the bytes that were looked at.
+    let mut client = redirected_pair(ctx.clone(), echo).await;
+    let hello = ask("www.fine.test");
+    client.write_all(hello.as_bytes()).await.unwrap();
+    let mut got = vec![0u8; hello.len()];
+    client.read_exact(&mut got).await.unwrap();
+    assert_eq!(got, hello.as_bytes());
+    assert_eq!(ctx.telemetry.snapshot(10).blocked_connections, 1);
+}
+
+#[tokio::test]
+async fn an_app_that_waits_for_the_server_is_not_held_up() {
+    let ctx = ctx_with(block_domain("*.blocked.test"));
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = redirected_pair(ctx, server.local_addr().unwrap()).await;
+    let greet = async {
+        let (mut sock, _) = server.accept().await.unwrap();
+        sock.write_all(b"220 hi").await.unwrap();
+        sock
+    };
+    let mut buf = [0u8; 6];
+    let both = async { tokio::join!(greet, client.read_exact(&mut buf)).1.unwrap() };
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, both).await.unwrap();
+    assert_eq!(&buf, b"220 hi");
+}
+
+#[tokio::test]
+async fn a_broken_upstream_reaches_the_app_as_a_reset() {
+    let ctx = ctx(RuleAction::Direct);
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = redirected_pair(ctx, server.local_addr().unwrap()).await;
+    let (mut sock, _) = server.accept().await.unwrap();
+    sock.write_all(b"part").await.unwrap();
+    let mut buf = [0u8; 4];
+    client.read_exact(&mut buf).await.unwrap();
+    reset(&sock);
+    drop(sock);
+    let err = client.read(&mut buf).await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset);
 }
 
 #[test]
