@@ -51,6 +51,8 @@ struct RunningWinDivert {
     udp_relay_port: u16,
     /// Listener addresses published to LoopGuard at startup.
     registered_listeners: Vec<SocketAddr>,
+    /// Lets diverted connections through Windows Firewall while we run.
+    _admit: Option<crate::wfp::windows_wfp::WfpSession>,
 }
 
 /// Bounded per-flow packet queue that coalesces concurrent owner lookups.
@@ -235,6 +237,16 @@ impl TrafficEngine for WinDivertEngine {
                 loop_guard.register_listener(*addr);
             }
 
+            // Diverted connections reach the relay as inbound ones. Without this
+            // Windows Firewall drops them unless the user allowed the program.
+            let admit = match crate::wfp::windows_wfp::WfpSession::admit_relay(tcp_relay_port) {
+                Ok(session) => Some(session),
+                Err(err) => {
+                    tracing::warn!(%err, "Windows Firewall may refuse connections to the relay");
+                    None
+                }
+            };
+
             let filter = nat::build_divert_filter(tcp_relay_port, udp_relay_port);
             let handle = match ffi::WinDivertHandle::open(&filter, 0) {
                 Ok(handle) => Arc::new(handle),
@@ -369,6 +381,7 @@ impl TrafficEngine for WinDivertEngine {
                 tcp_relay_port,
                 udp_relay_port,
                 registered_listeners,
+                _admit: admit,
             });
             Ok(())
         }

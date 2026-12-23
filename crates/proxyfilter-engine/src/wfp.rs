@@ -5,7 +5,7 @@ pub mod compiler;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub mod programs;
 #[cfg(windows)]
-mod windows_wfp;
+pub(crate) mod windows_wfp;
 
 #[cfg(windows)]
 use crate::os_compat::probe_host;
