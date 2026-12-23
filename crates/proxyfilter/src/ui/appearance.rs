@@ -157,70 +157,80 @@ pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &
     out
 }
 
-/// Map the requested material to GPUI's `WindowBackgroundAppearance`.
-/// On Windows 11 22H2+ (`supports_system_backdrop()`), avoid returning `Blurred`
-/// because `gpui-fast-windows` maps it to legacy Win10 `ACCENT_ENABLE_ACRYLICBLURBEHIND`,
-/// causing a black-flash/stutter when combined with `DWMWA_SYSTEMBACKDROP_TYPE`.
-/// The DirectX renderer treats every non-`Opaque` value identically (`clear = [0; 4]`).
+/// Map the requested material to GPUI's `WindowBackgroundAppearance` and record
+/// which surfaces have to be translucent.
 pub(crate) fn window_background(choice: BackdropChoice) -> WindowBackgroundAppearance {
     let resolved = resolve_backdrop(choice);
     BACKDROP_ACTIVE.store(resolved != BackdropChoice::Solid, Ordering::Relaxed);
     ACRYLIC_ACTIVE.store(resolved == BackdropChoice::Acrylic, Ordering::Relaxed);
+    window_background_for(resolved, supports_system_backdrop())
+}
+
+/// With DWM system backdrops (Windows 11 22H2+) Acrylic must not become `Blurred`:
+/// GPUI maps that to the Windows 10 accent policy, which fights
+/// `DWMWA_SYSTEMBACKDROP_TYPE` and flashes black. The renderer only tells `Opaque`
+/// from the rest, so `MicaBackdrop` stands in and `apply_backdrop` sets the material.
+fn window_background_for(
+    resolved: BackdropChoice,
+    system_backdrop: bool,
+) -> WindowBackgroundAppearance {
     match resolved {
         BackdropChoice::Mica => WindowBackgroundAppearance::MicaBackdrop,
         BackdropChoice::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
-        BackdropChoice::Acrylic if supports_system_backdrop() => {
-            WindowBackgroundAppearance::MicaBackdrop
-        }
+        BackdropChoice::Acrylic if system_backdrop => WindowBackgroundAppearance::MicaBackdrop,
         BackdropChoice::Acrylic => WindowBackgroundAppearance::Blurred,
         BackdropChoice::Auto | BackdropChoice::Solid => WindowBackgroundAppearance::Opaque,
     }
 }
 
-/// Apply backdrop live to an existing window, including explicit DWM 22H2+
-/// `DWMWA_SYSTEMBACKDROP_TYPE` switching (Mica = 2, Acrylic = 3, MicaAlt = 4, None = 1).
-pub(crate) fn apply_backdrop(window: &Window, choice: BackdropChoice, cx: &mut App) {
-    let was_backdrop = backdrop_active();
-    let resolved = resolve_backdrop(choice);
-    let now_backdrop = resolved != BackdropChoice::Solid;
-    let bg = window_background(choice);
+/// Whether GPUI has to be told about a material change. With DWM system backdrops
+/// only opaque <-> translucent matters to it (clear color and text smoothing);
+/// everywhere else GPUI applies the material itself.
+fn gpui_background_changes(system_backdrop: bool, was_active: bool, now_active: bool) -> bool {
+    !system_backdrop || was_active != now_active
+}
 
+/// Apply backdrop live to an existing window.
+pub(crate) fn apply_backdrop(window: &Window, choice: BackdropChoice, cx: &mut App) {
+    // GPUI already applied the previous value: at window creation or in the last call here.
+    let was_active = backdrop_active();
+    let background = window_background(choice);
+    if gpui_background_changes(supports_system_backdrop(), was_active, backdrop_active()) {
+        window.set_background_appearance(background);
+    }
     #[cfg(windows)]
     if supports_system_backdrop() {
-        use windows_sys::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
-            DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-        };
-        let value = match resolved {
-            BackdropChoice::Mica => DWMSBT_MAINWINDOW,
-            BackdropChoice::MicaAlt => DWMSBT_TABBEDWINDOW,
-            BackdropChoice::Acrylic => DWMSBT_TRANSIENTWINDOW,
-            BackdropChoice::Auto | BackdropChoice::Solid => DWMSBT_NONE,
-        };
-        // Only touch GPUI's `set_background_appearance` when crossing the
-        // Opaque <-> translucent boundary (DirectX clear color). Switching
-        // between Mica / Mica Alt / Acrylic performs a single DWM call.
-        if was_backdrop != now_backdrop {
-            window.set_background_appearance(bg);
-        }
-        if let Some(hwnd) = win32_hwnd(window) {
-            // SAFETY: `hwnd` belongs to this window and `value` is a 4-byte `DWM_SYSTEMBACKDROP_TYPE`.
-            unsafe {
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_SYSTEMBACKDROP_TYPE as u32,
-                    (&value as *const i32).cast(),
-                    4,
-                );
-            }
-        }
-        palette::apply(cx);
-        return;
+        set_system_backdrop(window, resolve_backdrop(choice));
     }
-
-    let _ = (was_backdrop, now_backdrop, resolved);
-    window.set_background_appearance(bg);
     palette::apply(cx);
+}
+
+/// Pick the DWM material on Windows 11 22H2+
+/// (None = 1, Mica = 2, Acrylic = 3, Mica Alt = 4).
+#[cfg(windows)]
+fn set_system_backdrop(window: &Window, resolved: BackdropChoice) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+    };
+    let Some(hwnd) = win32_hwnd(window) else {
+        return;
+    };
+    let value = match resolved {
+        BackdropChoice::Mica => DWMSBT_MAINWINDOW,
+        BackdropChoice::MicaAlt => DWMSBT_TABBEDWINDOW,
+        BackdropChoice::Acrylic => DWMSBT_TRANSIENTWINDOW,
+        BackdropChoice::Auto | BackdropChoice::Solid => DWMSBT_NONE,
+    };
+    // SAFETY: `hwnd` belongs to this window and `value` is a 4-byte `DWM_SYSTEMBACKDROP_TYPE`.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&value as *const i32).cast(),
+            4,
+        );
+    }
 }
 
 fn dark_appearance(appearance: WindowAppearance) -> bool {
@@ -497,5 +507,32 @@ mod tests {
             resolve_backdrop_for(BackdropChoice::Acrylic, false, true, true, true),
             BackdropChoice::Solid
         );
+    }
+
+    #[test]
+    fn system_backdrops_never_use_the_legacy_blur() {
+        use BackdropChoice::{Acrylic, Mica, MicaAlt, Solid};
+        for choice in [Mica, MicaAlt, Acrylic] {
+            let background = window_background_for(choice, true);
+            assert_ne!(background, WindowBackgroundAppearance::Blurred);
+            assert_ne!(background, WindowBackgroundAppearance::Opaque);
+        }
+        assert_eq!(
+            window_background_for(Solid, true),
+            WindowBackgroundAppearance::Opaque
+        );
+        // Windows 10 and macOS have no other way to get the blur.
+        assert_eq!(
+            window_background_for(Acrylic, false),
+            WindowBackgroundAppearance::Blurred
+        );
+    }
+
+    #[test]
+    fn gpui_only_hears_about_opacity_changes_with_system_backdrops() {
+        assert!(!gpui_background_changes(true, true, true));
+        assert!(gpui_background_changes(true, false, true));
+        assert!(gpui_background_changes(true, true, false));
+        assert!(gpui_background_changes(false, true, true));
     }
 }

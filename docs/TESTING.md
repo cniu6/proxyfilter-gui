@@ -912,3 +912,12 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 - **Windows**：引擎与核心用 `x86_64-pc-windows-gnu` 交叉 clippy，无警告。
 - **压力**：100 并发 2000 个短连接无失败。端口规则走代理、服务器先开口且配有域名规则时，每个连接多等 100 毫秒。
 - **未覆盖**：默认特性的测试（本机缺 `libxkbcommon`，由 CI 运行）、IPv6 实测、Windows 与 macOS 真机。WFP 防火墙和 WinDivert 的改动只有单元测试与交叉检查。
+
+## Windows 11 切换窗口材质的黑闪（2026-12-23）
+
+对象：PR #49 的提交 `37fdc21` 并入 `main` `f4f3d44` 后的版本。环境：Ubuntu 24.04 容器。
+
+- **原因**：切到亚克力时先启用 Windows 10 的旧模糊接口，再关掉它，再设置系统材质，一次切换改了三次合成状态。对照 `gpui-fast-windows 0.1.12` 源码确认：`Blurred` 走旧接口，`MicaBackdrop` 只写 `DWMWA_SYSTEMBACKDROP_TYPE`，渲染器只区分 `Opaque` 与其他值。
+- **新增测试**：`system_backdrops_never_use_the_legacy_blur`、`gpui_only_hears_about_opacity_changes_with_system_backdrops`。
+- **本机检查**：`cargo fmt --all -- --check`；默认特性与 `--no-default-features` 的 clippy 和全部测试；桌面程序用 `x86_64-pc-windows-gnu` 交叉 clippy，无警告。
+- **未覆盖**：Windows 11 实机的切换观感。从纯色切到亚克力仍会先写一次云母再写亚克力，是否看得出来需实机确认。
