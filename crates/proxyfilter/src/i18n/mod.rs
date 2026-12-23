@@ -304,6 +304,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "tools",
+                include_str!(concat!("../../locales/", $dir, "/tools.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "ip_info",
                 include_str!(concat!("../../locales/", $dir, "/ip_info.json")),
             ),
@@ -505,6 +510,8 @@ pub(crate) mod rules;
 pub(crate) mod settings;
 #[cfg(feature = "desktop")]
 pub(crate) mod shell;
+#[cfg(feature = "desktop")]
+pub(crate) mod tools;
 #[cfg(feature = "desktop")]
 pub(crate) mod tun_modal;
 #[cfg(feature = "desktop")]

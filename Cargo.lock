@@ -5370,7 +5370,9 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "arc-swap",
+ "base64 0.22.1",
  "chrono",
+ "getrandom 0.2.17",
  "gpui-kit",
  "http-body-util",
  "hyper",
@@ -5384,6 +5386,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "parking_lot",
+ "percent-encoding",
  "proc-macro2",
  "proxyfilter-core",
  "proxyfilter-engine",

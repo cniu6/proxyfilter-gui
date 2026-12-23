@@ -82,6 +82,8 @@ pub(super) enum SettingsTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToolTab {
+    /// The tool table and the quick tools below it.
+    Home,
     Sockets,
     Wifi,
     Ip,
@@ -197,6 +199,7 @@ pub struct ProxyFilterApp {
     host_env: HostEnvironment,
     proto_filter: ProtoFilter,
     tool_tab: ToolTab,
+    quick_tools: views::tools::State,
     port_lookup: views::port_lookup::State,
     ip_info: views::ip_info::State,
     wifi: views::wifi::State,
@@ -443,7 +446,8 @@ impl ProxyFilterApp {
             wide: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
-            tool_tab: ToolTab::Sockets,
+            tool_tab: ToolTab::Home,
+            quick_tools: views::tools::State::new(window, cx),
             port_lookup: views::port_lookup::State::new(window, cx),
             wifi: views::wifi::State::new(window, cx),
             ip_info: views::ip_info::State::new(window, cx),
@@ -759,6 +763,7 @@ impl ProxyFilterApp {
         self.wifi.refresh(window, cx);
         self.ip_info.refresh(window, cx);
         self.port_lookup.refresh(window, cx);
+        self.quick_tools.refresh(window, cx);
         self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);

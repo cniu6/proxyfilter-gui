@@ -36,6 +36,8 @@ pub const BADGE_TEXT: Pixels = px(11.);
 /// under a 32 px header, 10 px cell padding on both sides.
 pub const TABLE_HEADER_H: Pixels = px(32.);
 pub const TABLE_ROW_H: Pixels = px(30.);
+/// Rows of the tool table: few, each a destination, with a 26 px icon tile.
+pub const TOOL_ROW_H: Pixels = px(40.);
 pub const TABLE_CELL_PAD: Pixels = px(10.);
 pub const TABLE_FOOTER_H: Pixels = px(30.);
 /// A table that fills the page never collapses below this.
