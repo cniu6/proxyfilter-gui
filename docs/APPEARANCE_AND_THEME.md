@@ -20,9 +20,9 @@
 
 窗口按 Windows 11 云母应用的层次分两层，深浅两套主题一致：
 
-- **云母底**：标题栏、侧栏和状态栏不再各自铺底色，也不画分隔线，直接坐在窗口底层上。Windows 11 开启云母时这一层是系统云母（透明根表面）；选亚克力时是亮度遮罩；纯色回退（Windows 10 纯色、Linux 截图环境）用 [`palette::window_base`](../crates/proxyfilter/src/ui/palette.rs) 画一道很淡的 135° 两色渐变，代替云母透出的壁纸色调。深色从 `#1c1e24` 到 `#211f26`，浅色从 `#ebeff6` 到 `#f3f2f6`，两端都写在 [theme_tokens.rs](../crates/proxyfilter/src/ui/theme_tokens.rs)（原 `theme.json` 已迁入 Rust 令牌模块）的 `sidebar` 与 `base_end`。
-- **内容层**：所有页面放在 [`palette::content_layer`](../crates/proxyfilter/src/ui/palette.rs) 这一层上，比云母底亮一级，上、左、下三边 1 px 细线，靠侧栏一侧上下圆角 8，对应 WinUI 的 `LayerFillColorDefault`。真云母下用 `glass.*.layer`（深色 `rgba(58,58,58,0.30)`、浅色 `rgba(255,255,255,0.50)`），纯色回退用 `canvas`（深色 `#25272d`、浅色 `#f6f7fa`）。
-- **卡片与控件**：卡片（`panel`）再亮一级，深色 `#2b2d33`、浅色 `#fdfdfe`；分段控件凹槽 `track`、选中块 `checked` 和悬停色同样带一点冷色。侧栏选中项改为中性浅底加正文颜色，和 Windows 设置的导航一致，蓝色只留给左侧指示条。
+- **云母底**：标题栏、侧栏和状态栏不再各自铺底色，也不画分隔线，直接坐在窗口底层上。Windows 11 开启云母时这一层是系统云母（透明根表面）；选亚克力时是亮度遮罩；纯色回退（Windows 10 纯色、Linux）是一整块中性色，和 WinUI 的 `SolidBackgroundFillColorBase` 一致：深色 `#202020`，浅色 `#F3F3F3`，写在 [theme_tokens.rs](../crates/proxyfilter/src/ui/theme_tokens.rs) 的 `canvas`、`sidebar` 与 `base_end`。
+- **内容层**：默认的顶部标签布局里，页面直接放在窗口底上。用侧栏时，页面放在 [`palette::content_layer`](../crates/proxyfilter/src/ui/palette.rs) 这一层上，比云母底亮一级，上、左、下三边 1 px 细线，靠侧栏一侧上下圆角 8，对应 WinUI 的 `LayerFillColorDefault`。真云母下用 `glass.*.layer`（深色 `rgba(58,58,58,0.30)`、浅色 `rgba(255,255,255,0.50)`），纯色回退与窗口底同色，只靠边线区分。
+- **卡片与控件**：卡片（`panel`）再亮一级，深色 `#2a2a2b`、浅色 `#fbfbfb`；分段控件凹槽 `track`、选中块 `checked` 和悬停色同样是中性色。侧栏选中项改为中性浅底加正文颜色，和 Windows 设置的导航一致，蓝色只留给左侧指示条。
 - 对比度测试同时检查云母底两端、内容层、卡片和抬起面上的正文、细节字、强调色和状态色，下限仍是 4.5∶1。深色错误色因此从 `#ff6a5c` 调成 `#ff7062`。
 
 ## 自绘窗口外框、品牌图标与桌面动效
@@ -33,17 +33,17 @@
   - [assets.rs](../crates/proxyfilter/src/ui/assets.rs) 为桌面端统一嵌入 `1.8 px` 精细描边的 Lucide 图标集。
 - **窗口外框默认由应用自己画**（[shell/frame.rs](../crates/proxyfilter/src/ui/shell/frame.rs)、[main.rs](../crates/proxyfilter/src/main.rs) 的 `main_window_options`）：三端都和 Zed 等 GPUI 应用一样，由应用画标题栏、拖动区和最小化/最大化/关闭三个按钮。`frame::Chrome` 把三种情况分开：
   - **Windows**（`Chrome::Client`）：透明标题栏，应用画整行标题和三个按钮。每个按钮带 `WindowControlArea`，系统命中测试照常工作：悬停最大化弹出贴靠布局（Snap Layouts）、拖动、双击最大化、系统菜单，边缘缩放由 DWM 负责。
-  - **macOS**（`Chrome::Overlay`）：应用画标题行，系统红绿灯放在行内（`traffic_light_position` 9,11）。AppKit 不给自定义按钮命中测试的接口，红绿灯又承担全屏、平铺和窗口菜单，所以保留。gpui 在 macOS 声明 `app_owns_titlebar_drag`，空白处负责 `start_window_move`，双击走 `titlebar_double_click()`；左侧留 `TRAFFIC_LIGHT_INSET` 76 px。
+  - **macOS**（`Chrome::Overlay`）：应用画标题行，系统红绿灯放在行内（`traffic_light_position` 13,17，小窗 9,11）。AppKit 不给自定义按钮命中测试的接口，红绿灯又承担全屏、平铺和窗口菜单，所以保留。gpui 在 macOS 声明 `app_owns_titlebar_drag`，空白处负责 `start_window_move`，双击走 `titlebar_double_click()`；左侧留 `TRAFFIC_LIGHT_INSET` 76 px。
   - **Linux**（默认 `Chrome::Client`）：请求客户端边框（`WindowDecorations::Client`），Root 的 `window_border` 画阴影和缩放边缘，应用的三个按钮负责最小化、最大化/还原、关闭，标题行负责拖动、双击最大化和右键窗口菜单。几种环境的做法：
     - X11 有合成器且窗口管理器支持 `_GTK_FRAME_EXTENTS`（Xfwm4、Mutter、KWin 等）：gpui 直接走客户端边框。
     - X11 没有合成器，或窗口管理器不支持 `_GTK_FRAME_EXTENTS`（如 Openbox）：gpui 会退回服务端边框。此时 `claim_x11_frame` 在窗口打开后把 `_MOTIF_WM_HINTS`（类型 `_MOTIF_WM_HINTS`）设成 `2,0,0,0,0` 请窗口管理器去掉外框，并重新映射一次让它重读；`square_frame` 画一圈 1 px 直角细边和 5 px 缩放边缘（角上 12 px），缩放走 `_NET_WM_MOVERESIZE`。Chromium、VS Code、winit 的 `with_decorations(false)` 都是这个做法。
     - Wayland：GNOME（Mutter）、Weston 不提供服务端边框，始终由应用画；KWin、Sway 等支持 `xdg-decoration` 的合成器会接受应用要求的客户端边框。合成器坚持服务端边框时跟随合成器，不会出现两套按钮。
     - 设置页“使用系统窗口外框”（仅 Linux，`UiPrefs::system_frame`，默认关闭）：打开后请求服务端边框（`Chrome::System`），由窗口管理器画标题栏和三个按钮，应用不再画按钮。和 Zed 的 `window_decorations` 设置一样，重启程序后生效，因为 Xfwm4 等窗口管理器不会给已经打开的窗口加上或去掉外框。
-- **应用条与底栏**（[shell/titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：应用条就是标题行，居中显示监听状态与实时速率胶囊，右侧是置顶 Pin。品牌图标和名称在系统外框和 macOS 下放在侧栏顶部，只有 Linux 客户端边框时才放在应用条左侧。底部是 26 px 遥测与语言状态栏。
+- **应用条与底栏**（[shell/titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：应用条就是标题行，48 高，左侧是品牌图标和名称（macOS 是系统红绿灯），居中是当前页的搜索框，右侧是置顶按钮。底部是 30 高的状态栏，见[桌面设计](UI_DESIGN_SYSTEM.md#窗口布局和两套主题)。
 - **原生 DWM 属性**：通过 `DwmSetWindowAttribute` 在 Build `>= 18985` 同步 `DWMWA_USE_IMMERSIVE_DARK_MODE`，仅在 Build `>= 22000`（Windows 11+）设置 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`。
 - **界面动效与开关**：
-  - 侧栏 `3×16 px` 强调色指示条通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`167 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；
-  - 页面切换带方向感应 `EffectTransition` 滑动+淡入（`185 ms`、`cubic_bezier(0.1, 0.9, 0.2, 1)`）；
+  - 顶部标签下的 `16×3 px` 短横线和侧栏 `3×16 px` 指示条通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`250 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；
+  - 页面切换带方向感应 `EffectTransition` 滑动+淡入（`250 ms`、`cubic_bezier(0.1, 0.9, 0.2, 1)`）；
   - 首次引导弹窗入场 `EffectTransition` 上滑淡入（`210 ms`）；
   - 主题三态（`Auto / Light / Dark`）点击位置触发 `300 ms` `t³` 加速扩散涟漪（[shell.rs](../crates/proxyfilter/src/ui/shell.rs)）；
   - 可在设置页切换“页面与控件动画”（`animations`），且自动尊重系统 `reduce_motion` 辅助功能开关。

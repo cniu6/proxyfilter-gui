@@ -1,6 +1,6 @@
 {
   "totals": "活躍 {active}   ·   已關閉 {closed}   ·   已封鎖 {blocked}   ·   失敗 {failed}",
-  "snapshot": "當前快照 {shown} / {count} 條 · 活躍優先",
+  "snapshot": "當前快照 {shown} / {count} 條",
   "private_direct": "新直連只計入匯總，不記錄連線詳情和應用用量。",
   "logs": "文字日誌",
   "log_limit": "當前篩選前 {count} 條 · 時間為 UTC",

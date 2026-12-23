@@ -32,7 +32,7 @@
 | 语言如何选择、文案在哪、错误与崩溃怎样留存 | [本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md) |
 | 磨砂材质、三态主题、三端自绘窗口外框、动效与控件体系 | [外观与主题](APPEARANCE_AND_THEME.md) |
 | 为什么像 Windows 11、Argus 做法与剩余工作 | [界面风格研究与剩余工作](STYLE_STUDY_AND_REMAINING_WORK.md) |
-| Argus 界面借鉴提案（待批准，未改界面） | [Argus 界面借鉴清单](ARGUS_UI_REVIEW.md) |
+| 逐项对照 Argus：它怎么做、我们原来怎样、现在怎样、哪些不做 | [Argus 界面对照表](ARGUS_UI_REVIEW.md) |
 | 内存实测、跨平台开机启动、首次引导、托盘服务与安装包 | [安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md) |
 | 双语九页及 Linux/KDE 托盘的实窗结果与本轮修掉的界面问题 | [R12/R13 实窗验收](R12_WINDOW_ACCEPTANCE.md) |
 | 选型依据、产品差异与用户工单 | [一手资料](REFERENCES.md) |

@@ -68,6 +68,7 @@
   "export_csv": "Export this list as CSV…",
   "exported": "Exported {n} rows",
   "export_failed": "The file was not written. Try another location",
+  "no_dialog": "The system save dialog could not be opened. Nothing was exported.",
   "copied_details": "Copied details of {n} connections",
   "copy_target": "Copy target address",
   "copy_details": "Copy details",

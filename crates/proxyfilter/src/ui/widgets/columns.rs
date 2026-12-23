@@ -323,7 +323,9 @@ fn cell(
         })
         .child(text)
         .children(filter)
-        .when(sizable, |cell| cell.child(edge(table, key, cx)))
+        .when(sizable, |cell| {
+            cell.child(edge(table, key, app.desk.column_drag.is_some(), cx))
+        })
         .context_menu(move |menu, _, _| {
             column_menu(menu, &weak, &menu_table, key, sort.clone(), sorted)
         })
@@ -331,7 +333,12 @@ fn cell(
 }
 
 /// The strip over a column's right edge that sizes it.
-fn edge(table: &Table, key: &'static str, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
+fn edge(
+    table: &Table,
+    key: &'static str,
+    dragging: bool,
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
     let table_key = table.key;
     let line = cx.theme().primary;
     let group = SharedString::from(format!("{table_key}-edge-{key}"));
@@ -341,13 +348,14 @@ fn edge(table: &Table, key: &'static str, cx: &Context<ProxyFilterApp>) -> State
         .absolute()
         .top_0()
         .bottom_0()
-        .right(px(-4.))
+        .right_0()
         .w(px(8.))
         .flex()
-        .justify_center()
+        .justify_end()
         .items_center()
         .cursor_col_resize()
-        .occlude()
+        // While an edge moves, the window must see the pointer over it too.
+        .when(!dragging, |edge| edge.occlude())
         .tooltip(|window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tr::resize_tip()).build(window, cx)
         })

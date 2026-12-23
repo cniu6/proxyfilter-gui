@@ -70,6 +70,7 @@ crate::i18n::catalog! {
     export_csv;
     exported(n);
     export_failed;
+    no_dialog;
     copied_details(n);
     copy_target;
     copy_details;

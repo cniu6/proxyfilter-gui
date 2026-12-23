@@ -3,6 +3,7 @@
 use crate::i18n::desk;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{theme::ActiveTheme, tooltip::Tooltip};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// Space between a table and its panel; the edge to drag lies in it.
@@ -20,11 +21,11 @@ pub(crate) fn beside(
         .min_h_0()
         .w(app.desk.details_width())
         .child(inner)
-        .child(edge(cx))
+        .child(edge(app.desk.details_drag.is_some(), cx))
 }
 
 /// Drag to size the panel, double-click for the default width.
-fn edge(cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
+fn edge(dragging: bool, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
     let line = cx.theme().primary;
     div()
         .id("details-edge")
@@ -38,7 +39,8 @@ fn edge(cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
         .justify_center()
         .items_center()
         .cursor_col_resize()
-        .occlude()
+        // While the edge moves, the window must see the pointer over it too.
+        .when(!dragging, |edge| edge.occlude())
         .tooltip(|window, cx| Tooltip::new(desk::resize_tip()).build(window, cx))
         .child(
             div()

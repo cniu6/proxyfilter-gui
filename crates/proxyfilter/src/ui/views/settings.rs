@@ -140,7 +140,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
     // Linux only: the app draws the frame by default; the window manager can
     // take it over.
     #[cfg(target_os = "linux")]
-    let frame_row = Some(setting_icon_switch_row(
+    let frame_row = setting_icon_switch_row(
         "settings-system-frame",
         AssetIcon::AppWindow,
         tr::system_frame(),
@@ -150,9 +150,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             app.set_system_frame(*next, cx);
         }),
         cx,
-    ));
-    #[cfg(not(target_os = "linux"))]
-    let frame_row: Option<Div> = None;
+    );
 
     let scales = UI_SCALES.map(|scale| (scale, SharedString::from(format!("{scale}%"))));
     let scale_row = setting_icon_row(
@@ -324,7 +322,12 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         tr::animations_summary(),
         animations_row,
     ));
-    look.extend(frame_row.map(|row| Row::new(tr::system_frame(), tr::system_frame_summary(), row)));
+    #[cfg(target_os = "linux")]
+    look.push(Row::new(
+        tr::system_frame(),
+        tr::system_frame_summary(),
+        frame_row,
+    ));
 
     let mut start = vec![
         Row::new(tr::autostart(), tr::autostart_summary(), startup_row),

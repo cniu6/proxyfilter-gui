@@ -68,6 +68,7 @@
   "export_csv": "导出当前列表为 CSV…",
   "exported": "已导出 {n} 行",
   "export_failed": "没有写入文件，请换个位置再试",
+  "no_dialog": "打不开系统的保存窗口，没有导出。",
   "copied_details": "已复制 {n} 条连接的详情",
   "copy_target": "复制目标地址",
   "copy_details": "复制详情",

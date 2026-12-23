@@ -154,7 +154,7 @@
 
 ### 键盘、读屏与命令行
 
-用 Tab 和 Shift+Tab 移动焦点，Enter 或空格激活。读屏器可以读取侧栏、分段选项、状态和下载进度。跨平台读屏验收范围见[实窗记录](docs/R12_WINDOW_ACCEPTANCE.md)。
+用 Tab 和 Shift+Tab 移动焦点，Enter 或空格激活。`Ctrl+1` 到 `Ctrl+9` 换页，`Ctrl+F` 搜索当前页，`?` 或 `F1` 列出全部快捷键（macOS 用 Command）。读屏器可以读取导航、分段选项、状态和下载进度。跨平台读屏验收范围见[实窗记录](docs/R12_WINDOW_ACCEPTANCE.md)。
 
 自动化工具先运行 `proxyfilter --help`，再读取随包的 [agent-readme.md](agent-readme.md)。CLI 可直接调用，无需 MCP 服务。空目录无窗口启动默认运行 TUN。已有独立端口、未启用主引擎自启且未选旧 Mixed 时只运行启用的端口。指南提供仅回环的隔离样例。
 

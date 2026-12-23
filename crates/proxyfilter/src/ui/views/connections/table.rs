@@ -634,7 +634,7 @@ mod tests {
                 .map(|c| c.key)
                 .collect()
         };
-        assert_eq!(keys(1200.).len(), COLUMNS.len());
+        assert_eq!(keys(1240.).len(), COLUMNS.len());
         assert_eq!(keys(570.), ["app", "target", "rule", "state"]);
         assert_eq!(
             keys(770.),

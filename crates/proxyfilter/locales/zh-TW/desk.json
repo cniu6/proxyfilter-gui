@@ -68,6 +68,7 @@
   "export_csv": "匯出目前清單為 CSV…",
   "exported": "已匯出 {n} 列",
   "export_failed": "沒有寫入檔案，請換個位置再試",
+  "no_dialog": "無法開啟系統的儲存視窗，沒有匯出。",
   "copied_details": "已複製 {n} 條連線的詳情",
   "copy_target": "複製目標位址",
   "copy_details": "複製詳情",

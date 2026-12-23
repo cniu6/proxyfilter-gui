@@ -68,6 +68,7 @@
   "export_csv": "この一覧を CSV に書き出す…",
   "exported": "{n} 行を書き出しました",
   "export_failed": "保存できませんでした。別の場所を選んでください",
+  "no_dialog": "システムの保存画面を開けず、書き出していません。",
   "copied_details": "{n} 件の詳細をコピーしました",
   "copy_target": "宛先をコピー",
   "copy_details": "詳細をコピー",

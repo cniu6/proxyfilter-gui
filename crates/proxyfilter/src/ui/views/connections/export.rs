@@ -68,8 +68,17 @@ pub(in crate::ui) fn export_csv(
     let home = std::env::home_dir().unwrap_or_default();
     let picked = cx.prompt_for_new_path(&home, Some(&name));
     cx.spawn_in(window, async move |weak, cx| {
-        let Ok(Ok(Some(path))) = picked.await else {
-            return;
+        let path = match picked.await {
+            Ok(Ok(Some(path))) => path,
+            Ok(Ok(None)) => return,
+            // No file dialog, as on Linux without a desktop portal.
+            _ => {
+                let _ = weak.update(cx, |app, cx| {
+                    app.warn(desk::no_dialog());
+                    cx.notify();
+                });
+                return;
+            }
         };
         let saved = cx
             .background_executor()
