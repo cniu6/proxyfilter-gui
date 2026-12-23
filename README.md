@@ -38,32 +38,90 @@
 
 ## 界面预览
 
-### Windows 核心界面
+### 当前界面
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-dark.png" alt="Windows 流量总览（深色主题）" /><br />
-      <sub><b>流量总览</b>（实时速率、双线曲线、应用/节点累计与分流拓扑）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/rules-dark.png" alt="Windows 分流规则" /><br />
-      <sub><b>分流规则</b>（整行拖拽排序、不可删默认规则与命中统计）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/proxies-dark.png" alt="Windows 代理节点与代理组" /><br />
-      <sub><b>代理节点与代理组</b>（HTTP CONNECT / SOCKS5、自动选路与流量统计）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/engines-dark.png" alt="Windows 代理分流引擎" /><br />
-      <sub><b>代理分流引擎</b>（驱动就绪检测、端口状态与接管层级）</sub>
-    </td>
-  </tr>
-</table>
+Linux 实窗，简体中文界面，每页浅色和深色各一张，都是 2720×1720 原图（2 倍缩放），点图可看原尺寸。节点、规则和流量都是本机回环地址上的演示数据。这版界面还没有在 Windows 和 macOS 桌面上拍图。
+
+#### 流量总览
+
+实时速率、速率曲线、应用与节点累计、分流拓扑
+
+<img src="docs/screenshots/overview-light.png" alt="流量总览 (浅色)" width="100%" />
+
+<img src="docs/screenshots/overview-dark.png" alt="流量总览 (深色)" width="100%" />
+
+#### 连接记录
+
+按程序、协议、状态查看每条连接
+
+<img src="docs/screenshots/connections-light.png" alt="连接记录 (浅色)" width="100%" />
+
+<img src="docs/screenshots/connections-dark.png" alt="连接记录 (深色)" width="100%" />
+
+#### 分流规则
+
+拖动排序、命中统计、不可删除的默认规则
+
+<img src="docs/screenshots/rules-light.png" alt="分流规则 (浅色)" width="100%" />
+
+<img src="docs/screenshots/rules-dark.png" alt="分流规则 (深色)" width="100%" />
+
+#### 代理节点
+
+节点、代理组、代理链与延迟
+
+<img src="docs/screenshots/proxies-light.png" alt="代理节点 (浅色)" width="100%" />
+
+<img src="docs/screenshots/proxies-dark.png" alt="代理节点 (深色)" width="100%" />
+
+#### 设置
+
+左侧分类和搜索
+
+<img src="docs/screenshots/settings-light.png" alt="设置 (浅色)" width="100%" />
+
+<img src="docs/screenshots/settings-dark.png" alt="设置 (深色)" width="100%" />
+
+<details>
+<summary><b>展开其余页面：代理端口、代理分流引擎、高级防护、小工具</b></summary>
+
+#### 代理端口
+
+独立监听端口与系统代理
+
+<img src="docs/screenshots/ports-light.png" alt="代理端口 (浅色)" width="100%" />
+
+<img src="docs/screenshots/ports-dark.png" alt="代理端口 (深色)" width="100%" />
+
+#### 代理分流引擎
+
+依赖检查与可用模式
+
+<img src="docs/screenshots/engines-light.png" alt="代理分流引擎 (浅色)" width="100%" />
+
+<img src="docs/screenshots/engines-dark.png" alt="代理分流引擎 (深色)" width="100%" />
+
+#### 高级防护
+
+循环检测、UDP 与连接上限
+
+<img src="docs/screenshots/protection-light.png" alt="高级防护 (浅色)" width="100%" />
+
+<img src="docs/screenshots/protection-dark.png" alt="高级防护 (深色)" width="100%" />
+
+#### 小工具
+
+工具总表和常用小工具
+
+<img src="docs/screenshots/tools-light.png" alt="小工具 (浅色)" width="100%" />
+
+<img src="docs/screenshots/tools-dark.png" alt="小工具 (深色)" width="100%" />
+
+</details>
 
 ### macOS 与 Linux 实窗预览
+
+这一组是改版前拍的，用来看各平台的窗口按钮和托盘菜单。
 
 <table>
   <tr>
@@ -88,7 +146,7 @@
   </tr>
 </table>
 
-> 更多页面截图见 [`docs/screenshots/`](docs/screenshots/)（浅色总览、连接记录、高级防护、设置）与 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 双色图标等）。macOS 最新 0.01 改动与系统扩展仍待真机复验。
+> 更多实窗图见 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 双色图标等）。macOS 最新 0.01 改动与系统扩展仍待真机复验。
 
 更多 0.01 独立 X11 虚拟屏幕验收图：[端口多选](docs/acceptance/linux-001-ports.png)、[窄窗深色端口页](docs/acceptance/linux-001-ports-compact.png)和[依赖检查](docs/acceptance/linux-001-requirements.png)。使用临时回环端口，未接管宿主网络。[实窗范围与限制](docs/R12_WINDOW_ACCEPTANCE.md#版本-001-实窗)。
 

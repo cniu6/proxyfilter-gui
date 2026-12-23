@@ -38,32 +38,90 @@
 
 ## スクリーンショット
 
-### Windows コア画面
+### 現在の画面
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-dark.png" alt="概要（ダーク）" /><br />
-      <sub><b>概要</b>（リアルタイム速度、2 本線グラフ、アプリ/ノード累計、トポロジー）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/rules-dark.png" alt="振り分けルール" /><br />
-      <sub><b>振り分けルール</b>（行全体ドラッグで並べ替え、削除不可の既定ルール、ヒット数）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/proxies-dark.png" alt="プロキシとグループ" /><br />
-      <sub><b>プロキシ / グループ</b>（HTTP CONNECT・SOCKS5、自動選択、転送量統計）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/engines-dark.png" alt="エンジン" /><br />
-      <sub><b>エンジン</b>（ドライバー準備状況、ポート状態、キャプチャ層）</sub>
-    </td>
-  </tr>
-</table>
+Linux の実ウィンドウ（簡体字中国語表示）です。各ページのライトとダークを 2720×1720 の原寸（2 倍スケール）で掲載しています。画像をクリックすると原寸で表示できます。ノード、ルール、通信はすべてループバック上のデモデータです。この版の画面は Windows と macOS のデスクトップではまだ撮影していません。
+
+#### 概要
+
+リアルタイム速度、速度グラフ、アプリ/ノード累計、トポロジー
+
+<img src="docs/screenshots/overview-light.png" alt="概要 (ライト)" width="100%" />
+
+<img src="docs/screenshots/overview-dark.png" alt="概要 (ダーク)" width="100%" />
+
+#### 接続ログ
+
+プログラム、プロトコル、状態ごとの接続
+
+<img src="docs/screenshots/connections-light.png" alt="接続ログ (ライト)" width="100%" />
+
+<img src="docs/screenshots/connections-dark.png" alt="接続ログ (ダーク)" width="100%" />
+
+#### 振り分けルール
+
+ドラッグで並べ替え、ヒット数、削除不可の既定ルール
+
+<img src="docs/screenshots/rules-light.png" alt="振り分けルール (ライト)" width="100%" />
+
+<img src="docs/screenshots/rules-dark.png" alt="振り分けルール (ダーク)" width="100%" />
+
+#### プロキシ
+
+ノード、グループ、チェーン、遅延
+
+<img src="docs/screenshots/proxies-light.png" alt="プロキシ (ライト)" width="100%" />
+
+<img src="docs/screenshots/proxies-dark.png" alt="プロキシ (ダーク)" width="100%" />
+
+#### 設定
+
+左側のカテゴリと検索
+
+<img src="docs/screenshots/settings-light.png" alt="設定 (ライト)" width="100%" />
+
+<img src="docs/screenshots/settings-dark.png" alt="設定 (ダーク)" width="100%" />
+
+<details>
+<summary><b>その他のページを表示：プロキシポート、エンジン、高度な保護、ツール</b></summary>
+
+#### プロキシポート
+
+独立した待受ポートとシステムプロキシ
+
+<img src="docs/screenshots/ports-light.png" alt="プロキシポート (ライト)" width="100%" />
+
+<img src="docs/screenshots/ports-dark.png" alt="プロキシポート (ダーク)" width="100%" />
+
+#### エンジン
+
+依存関係チェックと利用可能なモード
+
+<img src="docs/screenshots/engines-light.png" alt="エンジン (ライト)" width="100%" />
+
+<img src="docs/screenshots/engines-dark.png" alt="エンジン (ダーク)" width="100%" />
+
+#### 高度な保護
+
+ループ検出、UDP、接続数の上限
+
+<img src="docs/screenshots/protection-light.png" alt="高度な保護 (ライト)" width="100%" />
+
+<img src="docs/screenshots/protection-dark.png" alt="高度な保護 (ダーク)" width="100%" />
+
+#### ツール
+
+ツール一覧とクイックツール
+
+<img src="docs/screenshots/tools-light.png" alt="ツール (ライト)" width="100%" />
+
+<img src="docs/screenshots/tools-dark.png" alt="ツール (ダーク)" width="100%" />
+
+</details>
 
 ### macOS・Linux プレビュー
+
+以下は刷新前に撮影した画像で、各プラットフォームのウィンドウボタンとトレイメニューの参考です。
 
 <table>
   <tr>
@@ -88,7 +146,7 @@
   </tr>
 </table>
 
-> その他の画面は [`docs/screenshots/`](docs/screenshots/)（ライト概要、接続ログ、高度な保護、設定）および [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 両色アイコン等）を参照してください。0.01 の macOS 最新変更・システム拡張の実機検証は未実施です。
+> その他の実ウィンドウ画像は [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 両色アイコン等）を参照してください。0.01 の macOS 最新変更・システム拡張の実機検証は未実施です。
 
 その他の 0.01 隔離 X11 画面: [ポート選択](docs/acceptance/linux-001-ports.png)、[小さなウィンドウのダーク表示](docs/acceptance/linux-001-ports-compact.png)、[依存関係チェック](docs/acceptance/linux-001-requirements.png)。両 OS で `bash scripts/check-unix-desktop.sh` を実行すると、パッケージを作成せずに検証できます。
 
