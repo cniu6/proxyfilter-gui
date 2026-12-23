@@ -40,6 +40,7 @@ gpui_kit::assets::icon_assets!(
         CircleCheck,
         Copy,
         Cpu,
+        Crosshair,
         Delete,
         Download,
         EthernetPort,

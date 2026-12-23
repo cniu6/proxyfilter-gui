@@ -7,10 +7,16 @@ use std::path::Path;
 pub(crate) mod entries;
 #[cfg(target_os = "linux")]
 pub(crate) mod portal;
+#[cfg(feature = "desktop")]
+pub(crate) mod programs;
+#[cfg(feature = "desktop")]
+pub(crate) mod reveal;
 #[cfg(not(windows))]
 mod unix;
 #[cfg(windows)]
 mod win32;
+#[cfg(feature = "desktop")]
+pub(crate) mod window_pick;
 
 #[cfg(not(windows))]
 use unix as imp;

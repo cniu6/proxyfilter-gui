@@ -378,6 +378,39 @@ pub(crate) fn running_processes(root: &Path) -> Vec<RunningProcessInfo> {
     by_path.into_values().collect()
 }
 
+/// The parent PID from `/proc/<pid>/stat`. The command name sits in
+/// parentheses and may itself hold spaces and parentheses, so fields are
+/// counted from the last closing one.
+fn parent_from_stat(stat: &str) -> Option<u32> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Every user process with its parent. Kernel threads have neither an
+/// executable nor a command line and are left out.
+pub(crate) fn nodes(root: &Path) -> Vec<super::ProcessNode> {
+    pids(root)
+        .into_iter()
+        .filter_map(|pid| {
+            let info = process(root, pid)?;
+            let dir = root.join(pid.to_string());
+            if info.path.is_empty() && !fs::read(dir.join("cmdline")).is_ok_and(|b| !b.is_empty()) {
+                return None;
+            }
+            let parent = fs::read_to_string(dir.join("stat"))
+                .ok()
+                .and_then(|stat| parent_from_stat(&stat))
+                .unwrap_or(0);
+            Some(super::ProcessNode {
+                pid,
+                parent,
+                name: info.name,
+                path: info.path,
+            })
+        })
+        .collect()
+}
+
 /// Resolve many flows with one read of the socket tables and one process
 /// scan. Each answer matches what [`tcp_owner`] or [`udp_owner`] would give.
 pub(crate) fn owners_batch(
@@ -462,6 +495,13 @@ mod tests {
    0: 00000000000000000000000001000000:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 44444 1 0000000000000000 100 0 0 10 0
    1: 0000000000000000FFFF00000100007F:9C40 0000000000000000FFFF00000100007F:4E22 01 00000000:00000000 00:00000000 00000000     0        0 55555 1 0000000000000000 100 0 0 10 0
 ";
+
+    #[test]
+    fn the_parent_is_read_past_a_command_name_with_parentheses() {
+        assert_eq!(parent_from_stat("42 (a) b (c)) S 7 42 42 0"), Some(7));
+        assert_eq!(parent_from_stat("1 (systemd) S 0 1 1"), Some(0));
+        assert_eq!(parent_from_stat("broken"), None);
+    }
 
     #[test]
     fn parses_ipv4_rows_with_state_and_inode() {

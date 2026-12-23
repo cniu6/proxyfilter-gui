@@ -4,6 +4,7 @@ pub(crate) mod bar;
 pub(crate) mod editor;
 pub(crate) mod list;
 pub(crate) mod pickers;
+pub(crate) mod programs;
 pub(crate) mod templates;
 
 crate::i18n::catalog! {
@@ -21,14 +22,10 @@ crate::i18n::catalog! {
     enable_rule(name);
     updated;
     no_processes;
-    reading;
     waiting_read;
     reread;
-    read_processes;
     close_processes;
     pid(name, pid);
-    search_process;
-    no_matching_process;
     no_matches_hint;
     reorder_message;
     change_ellipsis;
@@ -42,13 +39,10 @@ crate::i18n::catalog! {
     move_top;
     move_bottom;
     shadowed_badge(pos);
-    proc_select_all(count);
     proc_clear_sel;
-    proc_col_app;
     proc_col_rate;
     proc_col_ports;
     proc_col_nic;
-    proc_col_pid;
     proc_include_ports;
     proc_create_proxy;
     proc_create_direct;
@@ -63,7 +57,6 @@ crate::i18n::catalog! {
     proc_filter_all;
     proc_filter_traffic;
     proc_filter_active;
-    proc_summary(time, total, selected);
     proc_remove_chip;
     batch_select_all;
     batch_clear_selected;
