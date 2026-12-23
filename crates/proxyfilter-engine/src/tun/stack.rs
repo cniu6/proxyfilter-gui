@@ -752,7 +752,8 @@ impl TunStack {
                 || (is_dns_gateway && hijack.is_none())
             {
                 if !flow.block() {
-                    // A resent SYN of an attempt already logged.
+                    // A resent SYN of an attempt already logged and counted.
+                    snapshot.uncount(&outcome);
                     return false;
                 }
                 ctx.telemetry.mem_logs().push(

@@ -99,6 +99,7 @@ installer/build-unix.sh --target macos-arm64 --binary-dir bin --out dist \
 | | Linux | macOS |
 | --- | --- | --- |
 | 二进制 | `/opt/proxyfiltergui/proxyfilter` | `/Applications/ProxyFilterGUI.app/Contents/MacOS/proxyfilter` |
+| 命令 | `/usr/bin/proxyfilter`（指向上面的相对链接） | 无 |
 | Agent 指南 | 同目录 `agent-readme.md` | `Contents/Resources/agent-readme.md` |
 | 许可 | 同目录 `LICENSE` | `Contents/Resources/LICENSE` |
 | 应用入口 | `/usr/share/applications/proxyfiltergui.desktop` | `/Applications/ProxyFilterGUI.app` |

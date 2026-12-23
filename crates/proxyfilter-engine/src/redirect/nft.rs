@@ -1,7 +1,6 @@
 //! Linux nftables per-app redirect: no TUN device, no routes for other
 //! traffic, and nothing loaded into the apps. See [`ruleset`] for the rules.
 
-mod guard;
 pub(crate) mod ruleset;
 pub(crate) mod stale;
 
@@ -86,7 +85,7 @@ struct Running {
     runner: Runner,
     rules: ruleset::Installed,
     /// Undoes `rules` if this process is killed before [`Active::stop`].
-    guard: Option<guard::Guard>,
+    guard: Option<crate::kill_guard::Guard>,
 }
 
 /// Bind, start the loops, then point the OS at them.
@@ -123,7 +122,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         .iter()
         .map(|(bin, args)| (bin.as_path(), args.clone()))
         .collect();
-    let guard = guard::Guard::arm(&undo);
+    let guard = crate::kill_guard::Guard::arm(&undo);
     if guard.is_none() {
         tracing::warn!("could not start the nftables cleanup watcher; a killed process leaves its rules until the next start");
     }

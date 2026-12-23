@@ -270,7 +270,7 @@ for t in $targets; do
     command -v rpmbuild >/dev/null 2>&1 || die "rpmbuild not found (install the rpm package); use --build-only"
     deb_arch=$(target_info "$t" | sed -n '4p')
     pkg="$work/deb-$t"
-    mkdir -p -- "$pkg/DEBIAN" "$pkg/opt/proxyfiltergui" \
+    mkdir -p -- "$pkg/DEBIAN" "$pkg/opt/proxyfiltergui" "$pkg/usr/bin" \
       "$pkg/usr/share/applications" \
       "$pkg/usr/share/doc/proxyfiltergui"
     # The builder may be newer than the distribution receiving this package.
@@ -285,6 +285,8 @@ for t in $targets; do
     cp -- "$guide" "$pkg/opt/proxyfiltergui/agent-readme.md"
     cp -- "$license" "$pkg/opt/proxyfiltergui/LICENSE"
     cp -- "$license" "$pkg/usr/share/doc/proxyfiltergui/copyright"
+    # A relative link puts the command on PATH without a second copy.
+    ln -s ../../opt/proxyfiltergui/proxyfilter "$pkg/usr/bin/proxyfilter"
     cp -- "$here/unix/linux/ProxyFilterGUI.desktop" "$pkg/usr/share/applications/proxyfiltergui.desktop"
     proxyfilter_linux_icons "$root" "$pkg/usr/share/icons/hicolor" || die "icon set incomplete"
     find "$pkg" -type f -exec chmod 0644 {} +

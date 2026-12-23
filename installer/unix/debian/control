@@ -11,4 +11,4 @@ Suggests: nftables, fonts-noto-cjk
 Description: Per-application proxy rules and traffic inspector
  ProxyFilterGUI routes traffic by application, destination and rules, and
  explains why each connection took its path. Installed at
- /opt/proxyfiltergui/proxyfilter.
+ /opt/proxyfiltergui/proxyfilter, with the proxyfilter command on PATH.

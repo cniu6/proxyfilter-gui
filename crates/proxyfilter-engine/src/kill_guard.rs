@@ -1,11 +1,11 @@
-//! Undo the nftables setup when this process dies without stopping.
+//! Undo Linux network setup when this process dies without stopping.
 //!
-//! A killed process cannot run its undo list, and its table keeps redirecting
-//! every new TCP connection to a loopback port nobody listens on: the whole
-//! machine loses its network until ProxyFilter starts again. [`Guard`] keeps a
-//! small `sh` child waiting on a pipe. A normal stop tells it to exit; if the
-//! pipe closes without that word (`SIGKILL`, abort, crash), the child runs the
-//! same undo commands the engine would have run.
+//! A killed process cannot run its undo list. The nftables engine's table then
+//! keeps redirecting every new TCP connection to a loopback port nobody listens
+//! on, and the TUN policy rules stay behind until the next start. [`Guard`]
+//! keeps a small `sh` child waiting on a pipe. A normal stop tells it to exit;
+//! if the pipe closes without that word (`SIGKILL`, abort, crash), the child
+//! runs the same undo commands the engine would have run.
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;

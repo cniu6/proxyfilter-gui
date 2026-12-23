@@ -57,7 +57,7 @@ xattr -dr com.apple.quarantine /Applications/ProxyFilterGUI.app
 | `.AppImage`（单文件，免安装） | `chmod +x ProxyFilterGUI-<版本>-linux-<架构>.AppImage` 后双击或在终端运行。系统没有 FUSE 时加 `--appimage-extract-and-run` |
 | `-portable.tar.gz`（免安装） | `tar -xzf` 解压后运行目录里的 `./proxyfilter` |
 
-`.deb` 和 `.rpm` 装到 `/opt/proxyfiltergui` 并在应用菜单里出现。AppImage 和 `.tar.gz` 使用系统自带的图形和字体库，需要 glibc 2.35 或更新（Ubuntu 22.04、Debian 12、Fedora 36 及以后）。
+`.deb` 和 `.rpm` 装到 `/opt/proxyfiltergui`，在应用菜单里出现，并在 `/usr/bin/proxyfilter` 放一个链接，命令行可以直接输入 `proxyfilter`。AppImage 和 `.tar.gz` 使用系统自带的图形和字体库，需要 glibc 2.35 或更新（Ubuntu 22.04、Debian 12、Fedora 36 及以后）。
 
 ## English
 
@@ -114,4 +114,4 @@ If the `.pkg` itself is blocked, use Open Anyway in Privacy & Security the same 
 | `.AppImage` (single file, no install) | `chmod +x ProxyFilterGUI-<version>-linux-<arch>.AppImage`, then open it. Without FUSE, add `--appimage-extract-and-run` |
 | `-portable.tar.gz` (no install) | Extract with `tar -xzf` and run `./proxyfilter` in the folder |
 
-`.deb` and `.rpm` install into `/opt/proxyfiltergui` and add a menu entry. The AppImage and `.tar.gz` use the system's graphics and font libraries and need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
+`.deb` and `.rpm` install into `/opt/proxyfiltergui`, add a menu entry and link `/usr/bin/proxyfilter`, so `proxyfilter` works from a terminal. The AppImage and `.tar.gz` use the system's graphics and font libraries and need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).

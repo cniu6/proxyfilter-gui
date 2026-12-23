@@ -139,7 +139,9 @@ impl Relay {
             )
         {
             if !guard.block() {
-                // A resent SYN or datagram of an attempt already logged.
+                // A resent SYN or datagram of an attempt already logged and
+                // counted: keep the rule's hit count at one per attempt.
+                snapshot.uncount(&outcome);
                 return None;
             }
             let shown_dst = match flow.domain.as_deref() {

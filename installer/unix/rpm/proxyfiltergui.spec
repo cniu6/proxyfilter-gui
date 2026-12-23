@@ -15,7 +15,7 @@ Suggests:       nftables
 %description
 ProxyFilterGUI routes traffic by application, destination and rules, and
 explains why each connection took its path. Installed at
-/opt/proxyfiltergui/proxyfilter.
+/opt/proxyfiltergui/proxyfilter, with the proxyfilter command on PATH.
 
 %prep
 
@@ -30,6 +30,7 @@ cp -a %{pf_root}/opt %{pf_root}/usr %{buildroot}/
 /opt/proxyfiltergui/proxyfilter
 /opt/proxyfiltergui/agent-readme.md
 %license /opt/proxyfiltergui/LICENSE
+/usr/bin/proxyfilter
 /usr/share/applications/proxyfiltergui.desktop
 /usr/share/icons/hicolor/*/apps/proxyfiltergui.png
 /usr/share/icons/hicolor/scalable/apps/proxyfiltergui.svg

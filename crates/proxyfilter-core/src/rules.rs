@@ -487,6 +487,20 @@ impl CompiledRuleSnapshot {
     pub fn default_hit_count(&self) -> u64 {
         self.default_hits.load(Ordering::Relaxed)
     }
+
+    /// Take back the hit [`Self::evaluate`] counted for `outcome`, when the
+    /// flow turns out to repeat an attempt already counted (a resent SYN or
+    /// datagram of a blocked connection).
+    pub fn uncount(&self, outcome: &MatchOutcome) {
+        let counter = match outcome.rule_source {
+            RuleSource::User => self.hits.get(&outcome.rule_id).map(Arc::as_ref),
+            RuleSource::Default => Some(self.default_hits.as_ref()),
+            _ => None,
+        };
+        if let Some(counter) = counter {
+            let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        }
+    }
 }
 
 /// Concurrent rule engine. Readers do not take the reload mutex.
