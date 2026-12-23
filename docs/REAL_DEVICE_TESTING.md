@@ -95,6 +95,7 @@
 - [ ] **Network Extension 系统扩展**：Developer ID 签名、权限与公证、安装/允许/重启加载/卸载闭环、真实 `nesessionmanager` 与其他 VPN 共存 DNS 行为。
 - [ ] **系统代理 / 网络 / TUN / Wi-Fi / pf**：`networksetup` 多服务还原、CoreWLAN 定位权限与扫描、`utun` + `-ifscope`（含 macOS 26+）、`pf` 管理员接管与 `libproc`。
 - [ ] **窗口与桌面集成**：红绿灯对齐/拖动/双击、毛玻璃与强调色、菜单栏托盘与隐藏期深浅色变化、`LaunchAgent` 自启动、`proc_pidinfo` RSS 对照、原生文件选择器、Release 更新闭环。
+- [ ] **选择程序弹窗**：拖到窗口上的方框与选中结果、多显示器与不同缩放、`.app` 辅助程序与 XPC 服务归属、没有录屏权限时的表现、在 Finder 里显示文件。
 - [ ] **无障碍**：VoiceOver 读屏器。
 
 ### 【Windows】未测试内容
@@ -106,6 +107,7 @@
 - [ ] **真实 Wintun 虚拟网卡**：`wintun.dll` 动态加载与 `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 抓包。
 - [ ] **安装器与服务**：NSIS 安装/卸载（含 `ProxyFilterService` 清理）、UAC `--service` 生命周期、单文件内嵌驱动保护 DACL。
 - [ ] **Windows 10（< 22621）桌面外观**：标题栏圆角/暗色属性、磨砂材质文案与渲染。
+- [ ] **选择程序弹窗**：拖到窗口上的方框与选中结果、多显示器与混合 DPI、商店应用、以管理员身份运行的窗口、在资源管理器里显示文件。
 - [ ] **无障碍**：NVDA / 讲述人读屏器。
 
 ### 【通用与远端 CI】未测试内容

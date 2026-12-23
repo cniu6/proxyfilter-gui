@@ -284,6 +284,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "rules.programs",
+                include_str!(concat!("../../locales/", $dir, "/rules.programs.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "rules.templates",
                 include_str!(concat!("../../locales/", $dir, "/rules.templates.json")),
             ),

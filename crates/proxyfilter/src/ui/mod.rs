@@ -235,6 +235,10 @@ pub struct ProxyFilterApp {
     batch_io: Option<views::batch_io::BatchIoModal>,
     profile_order: Vec<String>,
     proc_modal: Option<views::rules::proc_modal::ProcModalState>,
+    /// Numbers picker dialogs and window drags, so late results are dropped.
+    proc_modal_epoch: u64,
+    /// Proxy cores seen by the last process read, offered by the templates.
+    detected_cores: Vec<String>,
     profile_name: Field,
     proxy_scroll: UniformListScrollHandle,
     rule: Option<RuleDraft>,
@@ -476,6 +480,8 @@ impl ProxyFilterApp {
             tun_modal: None,
             profile_order,
             proc_modal: None,
+            proc_modal_epoch: 0,
+            detected_cores: Vec::new(),
             profile_name: Field::new("", common::profile_placeholder, window, cx),
             proxy_scroll: UniformListScrollHandle::new(),
             rule: None,
@@ -1104,17 +1110,27 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_program_picker(
+            target,
+            views::rules::proc_modal::Source::Running,
+            Vec::new(),
+            window,
+            cx,
+        );
+    }
+
+    /// Open the picker on one tab with some programs already ticked.
+    pub(in crate::ui) fn open_program_picker(
+        &mut self,
+        target: views::rules::proc_modal::ProcModalTarget,
+        source: views::rules::proc_modal::Source,
+        programs: Vec<views::rules::proc_modal::Program>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.confirm = None;
-        if self
-            .proc_modal
-            .as_ref()
-            .is_some_and(|m| m.target == target && !m.loading)
-        {
-            self.proc_modal = None;
-            cx.notify();
-            return;
-        }
-        views::rules::proc_modal::ProcModalState::open(self, target, window, cx);
+        views::rules::proc_modal::ProcModalState::open(self, target, source, programs, window, cx);
+        cx.notify();
     }
 
     pub(in crate::ui) fn request_close_rule_editor(&mut self, cx: &mut Context<Self>) {

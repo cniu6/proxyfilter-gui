@@ -14,23 +14,6 @@ pub(super) struct Template {
     pub seed: RuleSeed,
 }
 
-/// Names flagged `is_proxy_core` by the last explicit process read. An empty
-/// result falls back to the engine's static core list — the template still
-/// works before the user ever reads processes.
-fn detected_cores(app: &ProxyFilterApp) -> Vec<String> {
-    app.proc_modal
-        .as_ref()
-        .map(|modal| {
-            modal
-                .items
-                .iter()
-                .filter(|item| item.proxy_core && super::pickers::usable_name(&item.name))
-                .map(|item| item.name.clone())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn seed(
     name: &str,
     apps: String,
@@ -124,7 +107,7 @@ pub(super) fn templates(detected: &[String]) -> Vec<Template> {
 /// Menu entries for the current app state; the detected-name list is read
 /// once per dropdown open.
 pub(super) fn menu(app: &ProxyFilterApp) -> Vec<Template> {
-    templates(&detected_cores(app))
+    templates(&app.detected_cores)
 }
 
 #[cfg(test)]

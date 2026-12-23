@@ -1,6 +1,6 @@
 //! Batch action strip for the connections table. The page is read-only:
-//! selecting rows only feeds a redacted clipboard summary; no connection is
-//! ever terminated from here.
+//! selecting rows feeds a redacted clipboard summary or names programs for a
+//! new rule; no connection is ever terminated from here.
 
 use super::{batch, tr, visible};
 use crate::ui::widgets::control::ControlExt;
@@ -51,6 +51,12 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
             this.message(tr::batch_copied(picked.len()));
             cx.notify();
         }));
+    let rule = Button::new("conn-batch-rule")
+        .text_label(crate::i18n::rules::programs::make_rule())
+        .disabled(state.is_empty())
+        .on_click(cx.listener(|this, _, window, cx| {
+            super::row_menu::rule_from_ticked(this, window, cx);
+        }));
     card(cx)
         .flex_shrink_0()
         .gap_1p5()
@@ -68,6 +74,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
                         .child(tr::batch_selected(count)),
                 )
                 .child(copy)
+                .child(rule)
                 .when(app.conn_held, |row| {
                     row.child(
                         div()

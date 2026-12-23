@@ -43,6 +43,7 @@ gpui_kit::assets::icon_assets!(
         Clock,
         Copy,
         Cpu,
+        Crosshair,
         Delete,
         Download,
         EthernetPort,

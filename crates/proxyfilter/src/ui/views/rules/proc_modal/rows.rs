@@ -1,0 +1,253 @@
+//! The table shape, cells and right-click menu every tab shares.
+use super::select::{folder_of, Program};
+use super::{window, ProcModalState, Source};
+use crate::i18n::rules::programs as tr;
+use crate::ui::views::connections::table::tick_box;
+use crate::ui::widgets::control::menu_item;
+use crate::ui::widgets::dense_table::{self as dt, Col};
+use crate::ui::widgets::pill::{tag_pill, TagTone};
+use crate::ui::{app_icons, ProxyFilterApp};
+use gpui_kit::component::{h_flex, menu::ContextMenuExt, theme::ActiveTheme, StyledExt};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use std::ops::Range;
+use std::path::PathBuf;
+
+pub(super) type Cell = AnyElement;
+
+type RenderRows =
+    fn(&ProcModalState, &str, Range<usize>, &Context<ProxyFilterApp>) -> Vec<AnyElement>;
+
+type MenuAction = fn(&mut ProxyFilterApp, &Program, u32, &mut Window, &mut Context<ProxyFilterApp>);
+
+pub(super) fn table(
+    cols: &'static [Col],
+    labels: Vec<AnyElement>,
+    count: usize,
+    scroll: &UniformListScrollHandle,
+    cx: &Context<ProxyFilterApp>,
+    render: RenderRows,
+) -> AnyElement {
+    dt::frame(cx)
+        .child(dt::header(cols, labels, cx))
+        .child(dt::body(
+            "program-rows",
+            count,
+            scroll,
+            cx,
+            move |this: &mut ProxyFilterApp, range, _, cx| {
+                this.proc_modal
+                    .as_ref()
+                    .map_or_else(Vec::new, |modal| render(modal, &modal.query(cx), range, cx))
+            },
+        ))
+        .into_any_element()
+}
+
+/// Shown instead of rows: still reading, nothing there, or nothing matching.
+pub(super) fn nothing(modal: &ProcModalState, none_at_all: bool, cx: &App) -> AnyElement {
+    let (title, detail) = if modal.loading {
+        (crate::i18n::rules::proc_snapshot_wait(), "")
+    } else if none_at_all {
+        (crate::i18n::rules::no_processes(), "")
+    } else {
+        (tr::no_match(), tr::no_match_detail())
+    };
+    dt::frame(cx)
+        .child(dt::empty(title, detail, None, cx))
+        .into_any_element()
+}
+
+pub(super) fn name_cell(program: &Program, tag: Option<&'static str>, cx: &App) -> Cell {
+    let unknown = program.name.is_empty();
+    let name = if unknown {
+        crate::i18n::rule_editor::unknown_process().to_owned()
+    } else {
+        program.name.clone()
+    };
+    h_flex()
+        .min_w_0()
+        .items_center()
+        .gap_1p5()
+        .child(app_icons::app_icon(&program.path, &program.name, 16., cx))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_medium()
+                .when(unknown, |d| d.text_color(cx.theme().muted_foreground))
+                .child(name),
+        )
+        .children(tag.map(|tag| {
+            div()
+                .flex_shrink_0()
+                .child(tag_pill(tag, TagTone::Warning, cx))
+        }))
+        .into_any_element()
+}
+
+/// A path keeps its beginning and its end; the middle gives way first.
+pub(super) fn path_cell(path: &str, cx: &App) -> Cell {
+    let text = if path.is_empty() { "—" } else { path };
+    dt::muted(text.to_owned(), cx)
+        .text_ellipsis_middle()
+        .into_any_element()
+}
+
+pub(super) fn pid_text(pids: &[u32]) -> String {
+    match pids {
+        [] | [0] => "—".to_owned(),
+        [only] => only.to_string(),
+        [first, ..] => format!("{first} ({})", pids.len()),
+    }
+}
+
+/// One tickable row. `pid` lets the menu look up its related processes.
+pub(super) fn row(
+    modal: &ProcModalState,
+    index: usize,
+    program: &Program,
+    pid: Option<u32>,
+    cols: &'static [Col],
+    cells: Vec<Cell>,
+    cx: &Context<ProxyFilterApp>,
+) -> AnyElement {
+    let usable = program.usable();
+    let ticked = usable && modal.ticks.has(program);
+    let theme = cx.theme();
+    let mut line = dt::row(("program-row", index), ticked, !usable, cx)
+        .tab_index(0)
+        .role(Role::CheckBox)
+        .aria_label(format!("{} · {}", program.name, program.path))
+        .aria_toggled(if ticked {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .focus_visible(|style| style.border_1().border_color(theme.primary))
+        .when(usable, |line| {
+            let program = program.clone();
+            line.cursor_pointer()
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if let Some(modal) = &mut this.proc_modal {
+                        let visible = modal.visible(cx);
+                        modal
+                            .ticks
+                            .click(&program, event.modifiers().shift, &visible);
+                    }
+                    cx.notify();
+                }))
+        });
+    for (ix, (col, cell)) in cols.iter().zip(cells).enumerate() {
+        let cell = if ix == 0 {
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap_1p5()
+                .child(tick_box(ticked, cx))
+                .child(cell)
+                .into_any_element()
+        } else {
+            cell
+        };
+        line = line.child(dt::cell(*col).child(cell));
+    }
+    let weak = cx.weak_entity();
+    let program = program.clone();
+    let pid = pid.filter(|pid| *pid != 0);
+    line.context_menu(move |menu, _, _| {
+        let has_path = !program.path.is_empty();
+        let on = |act: MenuAction| {
+            let weak = weak.clone();
+            let program = program.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |app, cx| {
+                    act(app, &program, pid.unwrap_or(0), window, cx)
+                });
+            }
+        };
+        menu.item(
+            menu_item(tr::menu_reveal())
+                .disabled(!has_path)
+                .on_click(on(|_, program, _, _, cx| reveal(&program.path, cx))),
+        )
+        .item(
+            menu_item(tr::menu_copy_path())
+                .disabled(!has_path)
+                .on_click(on(|app, program, _, _, cx| {
+                    copy_path(app, &program.path, cx)
+                })),
+        )
+        .separator()
+        .item(
+            menu_item(tr::menu_family())
+                .disabled(pid.is_none())
+                .on_click(on(|app, _, pid, window, cx| {
+                    window::show_family(app, pid, None, window, cx);
+                })),
+        )
+        .item(
+            menu_item(tr::menu_same_folder())
+                .disabled(!has_path)
+                .on_click(on(|app, program, _, _, cx| tick_folder(app, program, cx))),
+        )
+    })
+    .into_any_element()
+}
+
+/// Tick every listed program that lives in the same folder as `program`.
+fn tick_folder(app: &mut ProxyFilterApp, program: &Program, cx: &mut Context<ProxyFilterApp>) {
+    let Some(modal) = &mut app.proc_modal else {
+        return;
+    };
+    let folder = folder_of(&program.path);
+    let mut listed = modal.visible(cx);
+    if modal.source != Source::Folder {
+        // The folder may hold running programs the current filter hides.
+        listed.extend(modal.items.iter().map(super::running::program));
+    }
+    for other in listed {
+        if folder_of(&other.path) == folder {
+            modal.ticks.add(other);
+        }
+    }
+    cx.notify();
+}
+
+/// Open the file manager with the program's file selected.
+pub(in crate::ui) fn reveal(path: &str, cx: &mut Context<ProxyFilterApp>) {
+    let path = PathBuf::from(path);
+    let task = cx
+        .background_executor()
+        .spawn(async move { crate::system::reveal::reveal_file(&path) });
+    cx.spawn(async move |weak, cx| {
+        if task.await.is_err() {
+            let _ = weak.update(cx, |app, cx| {
+                app.error(tr::reveal_failed());
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+pub(in crate::ui) fn copy_path(
+    app: &mut ProxyFilterApp,
+    path: &str,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    cx.write_to_clipboard(ClipboardItem::new_string(path.to_owned()));
+    app.message(tr::path_copied());
+    cx.notify();
+}
+
+#[cfg(test)]
+mod tests {
+    #[::core::prelude::v1::test]
+    fn several_processes_show_the_first_pid_and_their_number() {
+        assert_eq!(super::pid_text(&[]), "—");
+        assert_eq!(super::pid_text(&[0]), "—");
+        assert_eq!(super::pid_text(&[7]), "7");
+        assert_eq!(super::pid_text(&[7, 8, 9]), "7 (3)");
+    }
+}

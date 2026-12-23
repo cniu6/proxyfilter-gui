@@ -626,16 +626,11 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .gap_2p5()
         .child(bar::render(app, cx))
         .child(toolbar::render(app, &all, cx));
-    if let Some(picker) =
-        proc_modal::inline_panel(app, proc_modal::ProcModalTarget::QuickCreate, cx)
-    {
-        view = view.child(picker);
-    }
     if app.rule_screen.preview {
         view = view.child(preview::render(app, cx));
     }
     let table = list::render(app, &all, cx);
-    // When the page scrolls as a whole (preview or picker open) the table
+    // When the page scrolls as a whole (preview open) the table
     // keeps a comfortable height of its own instead of filling the window.
     let table = if app.rules_fill_viewport() {
         // Keep at least eight rows on screen whatever opens below the list.
@@ -709,6 +704,5 @@ impl ProxyFilterApp {
             && self.rule_screen.editor.is_none()
             && !self.rule_screen.preview
             && !self.rule_screen.connections.open
-            && self.proc_modal.is_none()
     }
 }
