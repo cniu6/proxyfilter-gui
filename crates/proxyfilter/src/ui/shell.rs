@@ -2,6 +2,7 @@
 //! smooth directional page enter transitions and theme change ripple.
 mod busy;
 pub(super) mod frame;
+pub(super) mod overlay;
 mod ripple;
 mod scroll;
 mod sidebar;
@@ -305,67 +306,22 @@ impl Render for ProxyFilterApp {
                     .focus_trap("welcome-trap", &self.overlay_focus),
             );
         }
-        if let Some(modal) = profile {
-            root = if confirm.is_some() {
+        // Drawn bottom to top; a confirmation sits over the dialog that asked.
+        let covered = confirm.is_some();
+        for (id, modal) in [
+            ("profile-trap", profile),
+            ("batch-io-trap", batch_io),
+            ("encryption-trap", encryption),
+            ("tun-settings-trap", tun_modal),
+            ("program-picker-trap", picker),
+            ("confirm-trap", confirm),
+        ] {
+            let Some(modal) = modal else { continue };
+            root = if covered && id != "confirm-trap" {
                 root.child(modal)
             } else {
-                root.child(
-                    modal
-                        .track_focus(&self.overlay_focus)
-                        .focus_trap("profile-trap", &self.overlay_focus),
-                )
+                root.child(overlay::trap(self, id, modal, cx))
             };
-        }
-        if let Some(modal) = batch_io {
-            root = if confirm.is_some() {
-                root.child(modal)
-            } else {
-                root.child(
-                    modal
-                        .track_focus(&self.overlay_focus)
-                        .focus_trap("batch-io-trap", &self.overlay_focus),
-                )
-            };
-        }
-        if let Some(modal) = encryption {
-            root = if confirm.is_some() {
-                root.child(modal)
-            } else {
-                root.child(
-                    modal
-                        .track_focus(&self.overlay_focus)
-                        .focus_trap("encryption-trap", &self.overlay_focus),
-                )
-            };
-        }
-        if let Some(modal) = tun_modal {
-            root = if confirm.is_some() {
-                root.child(modal)
-            } else {
-                root.child(
-                    modal
-                        .track_focus(&self.overlay_focus)
-                        .focus_trap("tun-settings-trap", &self.overlay_focus),
-                )
-            };
-        }
-        if let Some(modal) = picker {
-            root = if confirm.is_some() {
-                root.child(modal)
-            } else {
-                root.child(
-                    modal
-                        .track_focus(&self.overlay_focus)
-                        .focus_trap("program-picker-trap", &self.overlay_focus),
-                )
-            };
-        }
-        if let Some(modal) = confirm {
-            root = root.child(
-                modal
-                    .track_focus(&self.overlay_focus)
-                    .focus_trap("confirm-trap", &self.overlay_focus),
-            );
         }
         if let Some(toasts) = toast::layer(self, cx) {
             root = root.child(toasts);

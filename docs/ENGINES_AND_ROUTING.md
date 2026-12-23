@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
 | L2 | 可选系统代理 | 需明确确认 | 指向已启动的本机回环入口，目标停止或程序退出时尝试还原 |
-| L4 | `DirectNic` | 已实装（独立路径为实验可选项） | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则默认交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。另提供默认关闭、仅限本机的 `independent_nic_path` 开关（[`independent_nic`](../crates/proxyfilter-engine/src/independent_nic/mod.rs)）：Linux 使用 cgroup v2 + `nftables`（`inet pf_direct_nic`，优先级 `-145`、跳过 `0x1898` 与本地/广播/组播、`nft` 缺失或 `CONFIG_NFT_SOCKET` 不可用时回退 `iptables`/`ip6tables -m cgroup --path`）配合 `fwmark 0x2e1c0001..`、路由表 `41001..` 与规则优先级 `18001..`（与 TUN/redirect 的 `0x1898`/`1897`/`1898` 完全隔离），按 `cgroup.procs` 轮询挂载并记录精确撤销步骤；macOS 仅在 `com.apple/proxyfilter-nic` 锚点安装按目的地/端口/协议（及策略层 `user`）的 `route-to` + `nat`，按程序/二进制路径规则如实报 `Unsupported`；Windows 无可靠无驱动方案，如实报 `Unsupported` 并保留中转路径。已在假命令单测与 WSL2 6.18.58 隔离双 veth `netns`（IPv4/IPv6，`iptables -m cgroup` 回退路径）核对，真实物理双网卡出口、含 `CONFIG_NFT_SOCKET=y` 的 `nft` 实机与 macOS `pf` 实机仍待验证 |
+| L4 | `DirectNic` | 已实装（独立路径为实验可选项） | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则、代理规则、阻断规则和默认动作「阻断」默认交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。另提供默认关闭、仅限本机的 `independent_nic_path` 开关（[`independent_nic`](../crates/proxyfilter-engine/src/independent_nic/mod.rs)）：Linux 使用 cgroup v2 + `nftables`（`inet pf_direct_nic`，优先级 `-145`、跳过 `0x1898` 与本地/广播/组播、`nft` 缺失或 `CONFIG_NFT_SOCKET` 不可用时回退 `iptables`/`ip6tables -m cgroup --path`）配合 `fwmark 0x2e1c0001..`、路由表 `41001..` 与规则优先级 `18001..`（与 TUN/redirect 的 `0x1898`/`1897`/`1898` 完全隔离），按 `cgroup.procs` 轮询挂载并记录精确撤销步骤；macOS 仅在 `com.apple/proxyfilter-nic` 锚点安装按目的地/端口/协议（及策略层 `user`）的 `route-to` + `nat`，按程序/二进制路径规则如实报 `Unsupported`；Windows 无可靠无驱动方案，如实报 `Unsupported` 并保留中转路径。已在假命令单测与 WSL2 6.18.58 隔离双 veth `netns`（IPv4/IPv6，`iptables -m cgroup` 回退路径）核对，真实物理双网卡出口、含 `CONFIG_NFT_SOCKET=y` 的 `nft` 实机与 macOS `pf` 实机仍待验证 |
 | L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`，被强杀时单独的看守进程立即删掉这两条 `ip rule`（网卡和路由随进程一起由内核回收，看守没能运行时下次启动再清）；macOS 用分裂路由加 `IP_BOUND_IF`，macOS 26（Tahoe）起内核按最长前缀校验绑定连接的可达性，分裂路由会让绑定物理网卡的出站被判 ENETUNREACH，因此引擎为物理网卡补装同前缀的 `-ifscope` 作用域路由（网关指向真实默认网关），停止时与普通路由配对删除（macOS 26.2 实机 curl HTTP/HTTPS 200 与逐应用归属已验证）；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
 | L6 | `WfpCalloutRedirect` | 实验 | 内核驱动 [`proxyfilter_redirect.sys`](../windows/wfp-redirect/README.md) 在 `ALE_CONNECT_REDIRECT_V4/V6` 层把 TCP 连接改送本机回环监听，附上原目的地和发起进程号；用户态见 [wfp_redirect](../crates/proxyfilter-engine/src/redirect/wfp_redirect.rs)。需要管理员和微软签名的驱动，只管 TCP，尚未实机运行 |
 | L7 | `WfpFirewall` | 已实装 | 零内核驱动 Windows BFE 动态会话（`FWPM_SESSION_FLAG_DYNAMIC`），将阻断规则与 QUIC/IPv6 防泄漏编译为 ALE 筛选器并支持事务热重载，兼容 Win7–11 (x64/ARM64) 与 HVCI，崩溃或退出由系统内核自动清理（待管理员实机验收） |
@@ -22,7 +22,7 @@
 | — | `EbpfRedirect` | 已实装 | Linux cgroup v2 `connect4/6`、`sendmsg4/6`、`recvmsg4/6` 钩子改写目的地址并记下进程号，用 bpf link 持有，进程退出时内核自动摘除；需要 Linux 5.14+。原生 IPv6 首选 `fd70:6672:6f78::7f00:0/104`（`dev lo src ::1 table local`）本地槽位路由，支持单未连接 UDPv6 socket 并发访问任意数量 IPv6 目的地址（区别于 ProxyBridge 的 `EPERM` 限制）；路由或 `IPV6_TRANSPARENT` 不可用时自动回退 `[::1]` + `socket_cookie` + 4-stripe 方案 |
 | — | `PfRedirect` | 实验 | macOS pf：只在 `com.apple/proxyfilter` 锚点里放 `rdr` 和 `route-to`，用 `DIOCNATLOOK` 取原目的地；只管 TCP，不接管 root 进程；停止时清空锚点并释放自己的启用令牌 |
 | — | `NetworkExtension` | 实验 | macOS `NETransparentProxyProvider` 系统扩展把每条 TCP/UDP 流经回环桥接交给本程序并附进程号；Swift 端与打包脚本见 [macos/NetworkExtension](../macos/NetworkExtension/README.md)，需要 Apple 开发者签名；无签名路径已验证：universal（x86_64+arm64）`.app` 组装成功，扩展 `SYSX` 包型、`NEProviderClasses` 映射、`LSMinimumSystemVersion 11.0` 与双语用途说明均校验通过，未签名二进制未出现在 bundle 时引擎如实报缺 |
-| L8 | `WinDivert` | 已实现，驱动实测待验 | Windows 通过 WinDivert 处理 TCP 和 UDP。内部中继分别建立 IPv4、IPv6 套接字，按地址族隔离端口判定。回环与合成报文测试通过，尚未进行驱动拦截测试 |
+| L8 | `WinDivert` | 已实装 | Windows 通过 WinDivert 处理 TCP 和 UDP。内部中继分别建立 IPv4、IPv6 套接字，按地址族隔离端口判定。引擎运行期间用 WFP 动态会话只放行到中继端口的入站连接，否则 Windows 防火墙会拦下没有放行规则的程序，所有 TCP 都不通。CI 的 Windows 机器上用真实驱动跑过（见[测试](TESTING.md)） |
 
 **大量连接时。** TUN、nftables、eBPF 和 pf 查发起程序时不阻塞收包或接受连接：查询交给后台线程按批完成（一批最多 512 个），Linux 上一次扫描 `/proc` 回答整批，最近见过的程序排在前面先查。Network Extension 由系统扩展直接给出进程号，不用查。WinDivert 仍在收包线程里查，靠按端口记住的判定结果减少查询次数。等待答案的连接最多缓存 8 个首包，UDP 查不到程序或被拒的目标 10 秒内不再重查。每个引擎的并发连接数受[高级防护](ADVANCED_PROTECTION.md#并发连接上限)里的上限约束（默认 8192），启动时把打开文件数上限提到系统允许的最大值。实测数字见[Linux 数据面实测](TESTING.md#linux-数据面实测)。
 
@@ -46,7 +46,7 @@
 | 三端 | 指定网卡出站（DirectNIC） | 已实装（独立路径实验可选） | 只决定从哪块物理网卡出去，不开客户端代理端口。只填地址的规则（含单个 IP、范围和通配）装成系统路由；带其他条件、单独指定 UDP 动作、上方有动作不同且地址重叠的规则，或网卡不在线且要求阻断时，改由透明引擎逐条连接判定；`independent_nic_path`（默认关）在 Linux 尝试 cgroup v2 + 策略路由直出（不经本进程中转），macOS pf 不支持按二进制匹配、Windows 无可靠无驱动方案，两处均如实报告 `Unsupported` |
 | 三端 | 独立代理端口 | 已实装，可选 | 只处理主动接入的客户端流量 |
 | Windows | WinDivert 数据包拦截 | 已实装 | 用户态改包，不建虚拟网卡；需要管理员和签名驱动文件；参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 实现 |
-| Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发。规则按顺序生效，排在阻断前面的直连或代理规则是它的例外；只写域名、只写程序名（没有完整路径）的规则和默认动作「阻断」不生效 |
+| Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发。规则按顺序生效，排在阻断前面的直连或代理规则是它的例外；只写程序名或通配的规则，对引擎启动后见过的程序生效，新程序第一次启动后约 1 秒内补上；默认动作「阻断」只管 TCP 和 UDP，放行回环、DHCP 和代理核心；只写域名的规则不生效，因为系统在连接时只给地址 |
 | Windows | WFP 内核重定向 | 实验 | 按程序重定向 TCP，需要微软签名的内核驱动（编译与签名见 [windows/wfp-redirect](../windows/wfp-redirect/README.md)） |
 | Linux | nftables 按程序重定向 | 已实装 | 本机发出的 TCP 用 `redirect`、UDP 用 `TPROXY` 转到本地中转，再按连接所属程序执行规则；自己的上游连接、节点探测和 Mixed 出站都打标记绕开；思路参考 [cproxy](https://github.com/NOBLES5E/cproxy) 与 sing-box 的 `auto_redirect`。已在隔离网络命名空间实测 |
 | Linux | eBPF cgroup 连接钩子 | 已实装 | 在 `connect4/6`、`sendmsg4/6` 钩子里把目标改成 `127.a.b.c` / `fd70:6672:6f78::7fab:cdef`（`src ::1` 本地路由）槽位并记下进程号，`recvmsg4/6` 还原回包来源（`BPF_PROG_TYPE_CGROUP_SOCK_ADDR`，见 [docs.ebpf.io](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_CGROUP_SOCK_ADDR/)）；字节码手写、无需 clang；路由不可用时回退 `[::1]` + `socket_cookie` 4-stripe。已在隔离网络命名空间实测（含单未连接 UDPv6 socket 访问 6 个不同目的地址） |
@@ -88,16 +88,17 @@ TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器�
 | 地址 | IPv4/IPv6 CIDR、单个 IP、`起点-终点` 范围和 IPv4 尾段通配（如 `192.168.*.*`）需要已知目标 IP，展开上限为每条 512 个前缀、每规则 4096 个。客户端把域名交给代理时，本机不会为了匹配 CIDR 额外解析，此时不能判断远端实际解析出的 IP。域名与地址同时填写时由 `match_any_host` 决定取「任一命中」或旧配置的「两者同时满足」 |
 | 端口与协议 | `443`、`8000-8099`，有效端口 1–65535。已标为 QUIC 的请求也能匹配 UDP。普通 UDP 443 不自动标为 QUIC。协议为「任意」的规则可用 `udp_action` 对 UDP/QUIC 单独指定动作 |
 
-例如，优先级 100 的 `editor.exe` + `.example.org` + TCP 443 阻断规则先于优先级 10 的同应用直连规则。访问 `files.example.org:443` 命中前者。若客户端向 Mixed 端口只提交一个 IP，域名条件不可见，可能命中后者。可用[离线预览](TESTING.md)比较两次结果。
+例如，优先级 100 的 `editor.exe` + `.example.org` + TCP 443 阻断规则先于优先级 10 的同应用直连规则。访问 `files.example.org:443` 命中前者。客户端向 Mixed 端口只提交 IP 时，和透明引擎一样从头几个字节里读域名，见下一节。可用[离线预览](TESTING.md)比较两次结果。
 
 ### 透明引擎里的域名规则
 
-TUN、nftables、eBPF、pf、Network Extension、WFP 重定向和 WinDivert 只看得到目标 IP。没有启用 FakeIP 时，它们从应用发出的头几个字节里读域名（[sniff.rs](../crates/proxyfilter-engine/src/sniff.rs)），再评估规则：
+TUN、nftables、eBPF、pf、Network Extension、WFP 重定向和 WinDivert 只看得到目标 IP；代理端口的 SOCKS5、HTTP CONNECT 客户端也可能先自己解析，只提交 IP。没有启用 FakeIP 时，它们从应用发出的头几个字节里读域名（[sniff.rs](../crates/proxyfilter-engine/src/sniff.rs)），再评估规则：
 
 - **能读到**：TLS 的 SNI、明文 HTTP 的 `Host`、QUIC v1/v2 的 Initial 包（ClientHello 分在多个包里也能拼起来）。字节只读不改，原样转发。
 - **只在需要时读**：只有当某条域名规则还可能胜过按 IP 得出的结果时才读，其余连接照旧立即判定。TCP 要先完成握手才能等到这些字节，所以被域名规则阻断的连接是先接通再重置。
 - **等待时间**：80、443、8080、8443 等应用先开口；SSH、SMTP、MySQL 等服务器先开口的端口不等；其他端口最多等 100 毫秒，读不到就按 IP 判定。
-- **发往代理的目标**：由域名规则决定走代理时，把域名交给代理，本机 DNS 被污染也不影响；其他情况仍用应用选的 IP。WinDivert 的 UDP 例外，仍按 IP 转发。
+- **发往代理的目标**：由域名规则决定走代理时，把域名交给代理，本机 DNS 被污染也不影响；其他情况仍用应用选的 IP。
+- **代理端口**：客户端只提交 IP、又有域名规则可能改变结果时，先应答连接成功再读域名；之后被规则阻断或连不上时，客户端看到的是连接重置，不是 SOCKS5 或 HTTP 的错误码。SOCKS5 UDP 从 QUIC 首包读。
 - **读不到**：加密的 ClientHello（ECH）只露出外层域名，其他协议没有域名。这些流量要按域名分流时，启用 [FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)。
 
 被规则阻断的 TCP 在 TUN 和 WinDivert 里回 RST，应用立即失败，不再等到超时。上游中途重置时也以 RST 交给应用，避免把下载中断当成正常结束。

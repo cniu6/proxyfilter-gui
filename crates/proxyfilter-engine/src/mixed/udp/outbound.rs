@@ -18,7 +18,10 @@ use tokio::net::UdpSocket;
 use tokio::time::{timeout, Instant};
 
 pub(super) struct Flow {
+    /// The destination as the client writes it.
     pub target: Target,
+    /// What the proxy is asked for when the name inside the datagrams decided.
+    named: Option<Target>,
     pub action: RuleAction,
     pub expires: Instant,
     socket: UdpSocket,
@@ -48,7 +51,7 @@ impl Flow {
         let result = connect::open(
             session,
             policy,
-            target,
+            route.named.as_ref().unwrap_or(target),
             &route.outcome.action,
             route.node.as_ref(),
             route.outcome.via_nic.as_deref(),
@@ -74,12 +77,18 @@ impl Flow {
         guard.set_rtt_ms(start.elapsed().as_millis() as u32);
         Ok(Self {
             target: target.clone(),
+            named: route.named,
             action: route.outcome.action,
             expires: start + policy.idle(),
             socket,
             relay,
             guard: Some(guard),
         })
+    }
+
+    /// The destination as the proxy knows it.
+    fn upstream(&self) -> &Target {
+        self.named.as_ref().unwrap_or(&self.target)
     }
 
     pub fn proxied(&self) -> bool {
@@ -94,8 +103,10 @@ impl Flow {
             connect::Relay::Socks5(_) => {
                 // A FakeIP destination was restored to a domain; send ATYP=DOMAIN
                 // upstream instead of leaking the synthetic address from `raw`.
-                if self.target.ip().is_none() && raw.get(3).is_some_and(|&atyp| atyp != 3) {
-                    let Some(mut hdr) = wire::target_header(&self.target) else {
+                // The same goes for a name that was read from the datagrams.
+                let target = self.upstream();
+                if target.ip().is_none() && raw.get(3).is_some_and(|&atyp| atyp != 3) {
+                    let Some(mut hdr) = wire::target_header(target) else {
                         anyhow::bail!("invalid SOCKS5 UDP domain target");
                     };
                     hdr.extend_from_slice(payload);
@@ -106,7 +117,8 @@ impl Flow {
                 }
             }
             connect::Relay::Shadowsocks(ss) => {
-                sealed = ss.seal(&self.target.host, self.target.port, payload)?;
+                let target = self.upstream();
+                sealed = ss.seal(&target.host, target.port, payload)?;
                 &sealed
             }
         };
@@ -146,20 +158,36 @@ impl Flow {
                 let Some(reply) = Datagram::parse_raw(raw) else {
                     return Ok(());
                 };
-                if !self.target.accepts_reply(&reply.target) {
+                if !self.upstream().accepts_reply(&reply.target) {
                     return Ok(());
                 }
-                (raw, reply.payload.len())
+                let len = reply.payload.len();
+                if self.named.is_some() {
+                    // The client only knows the address it sent to, not the
+                    // one the proxy found for the name.
+                    let Some(hdr) = wire::target_header(&self.target) else {
+                        return Ok(());
+                    };
+                    owned = [&hdr, reply.payload].concat();
+                    (owned.as_slice(), len)
+                } else {
+                    (raw, len)
+                }
             }
             connect::Relay::Shadowsocks(ss) => {
                 let Some(((host, port), payload)) = ss.open(raw) else {
                     return Ok(());
                 };
                 let target = Target { host, port };
-                if !self.target.accepts_reply(&target) {
+                if !self.upstream().accepts_reply(&target) {
                     return Ok(());
                 }
-                let Some(mut hdr) = wire::target_header(&target) else {
+                let source = if self.named.is_some() {
+                    &self.target
+                } else {
+                    &target
+                };
+                let Some(mut hdr) = wire::target_header(source) else {
                     return Ok(());
                 };
                 let len = payload.len();

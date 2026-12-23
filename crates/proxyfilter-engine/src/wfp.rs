@@ -2,8 +2,10 @@
 //! The kernel callout redirect lives in `redirect::wfp_redirect`.
 
 pub mod compiler;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub mod programs;
 #[cfg(windows)]
-mod windows_wfp;
+pub(crate) mod windows_wfp;
 
 #[cfg(windows)]
 use crate::os_compat::probe_host;
@@ -19,11 +21,102 @@ use proxyfilter_core::{EngineMode, ImplementationStage};
 use proxyfilter_core::{MemLogCategory, MemLogLevel};
 use std::sync::Arc;
 
+/// How often running programs are looked at for rules that name them without a
+/// path. Windows re-checks open connections when filters change, so a
+/// connection a new program made in between is cut as well.
+#[cfg(windows)]
+const PROGRAM_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
 #[cfg(windows)]
 struct ActiveWfp {
     session: windows_wfp::WfpSession,
     ctx: Arc<EngineContext>,
+    programs: programs::KnownPrograms,
+    report: compiler::WfpCompileReport,
     installed_filters: usize,
+}
+
+#[cfg(windows)]
+impl ActiveWfp {
+    /// Bring the installed filters in line with the current policy and the
+    /// programs known so far. Filters that would stay the same are left alone.
+    fn refresh(&mut self, what: &str) -> Result<()> {
+        let report = compiler::compile_wfp_specs(
+            &self.ctx.rules.snapshot(),
+            &self.ctx.dns_cfg.load(),
+            self.ctx.protection.load().dns_ip_leak_protection,
+            self_exe_path().as_deref(),
+            self.programs.list(),
+        );
+        if report.specs != self.report.specs {
+            self.installed_filters = self.session.apply_specs(&report.specs)?;
+            self.ctx.telemetry.mem_logs().push(
+                if report.truncated {
+                    MemLogLevel::Warn
+                } else {
+                    MemLogLevel::Info
+                },
+                MemLogCategory::Engine,
+                "wfp-firewall",
+                format!(
+                    "{what}: {} filters active (skipped {} rules that need a domain name, {} program patterns fit nothing seen yet, truncated={})",
+                    self.installed_filters,
+                    report.skipped_domain_rules,
+                    report.unmatched_apps,
+                    report.truncated
+                ),
+            );
+        }
+        self.report = report;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn self_exe_path() -> Option<String> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(ToOwned::to_owned))
+}
+
+/// Watches for programs that were not running before.
+#[cfg(windows)]
+struct Watcher {
+    stop: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+#[cfg(windows)]
+impl Watcher {
+    fn spawn(state: Arc<Mutex<Option<ActiveWfp>>>) -> Result<Self> {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        let (stop, stopped) = channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("wfp-programs".into())
+            .spawn(move || {
+                while stopped.recv_timeout(PROGRAM_POLL) == Err(RecvTimeoutError::Timeout) {
+                    if !matches!(&*state.lock(), Some(active) if active.report.follows_programs) {
+                        continue;
+                    }
+                    let running = crate::process::list_running_processes();
+                    let mut guard = state.lock();
+                    let Some(active) = guard.as_mut() else {
+                        continue;
+                    };
+                    if active.programs.learn(running) {
+                        if let Err(err) = active.refresh("Updated WFP filters for a new program") {
+                            tracing::warn!(%err, "WFP filters could not follow a new program");
+                        }
+                    }
+                }
+            })?;
+        Ok(Self { stop, thread })
+    }
+
+    fn finish(self) {
+        drop(self.stop);
+        let _ = self.thread.join();
+    }
 }
 
 /// Real zero-driver Windows WFP (Base Filtering Engine) firewall & leak-guard engine (L7).
@@ -33,7 +126,9 @@ struct ActiveWfp {
 /// (automatic kernel cleanup on process exit or crash).
 pub struct WfpFirewallEngine {
     #[cfg(windows)]
-    state: Mutex<Option<ActiveWfp>>,
+    state: Arc<Mutex<Option<ActiveWfp>>>,
+    #[cfg(windows)]
+    watcher: Mutex<Option<Watcher>>,
     #[cfg(not(windows))]
     _state: Mutex<()>,
 }
@@ -48,17 +143,12 @@ impl WfpFirewallEngine {
     pub fn new() -> Self {
         Self {
             #[cfg(windows)]
-            state: Mutex::new(None),
+            state: Arc::default(),
+            #[cfg(windows)]
+            watcher: Mutex::new(None),
             #[cfg(not(windows))]
             _state: Mutex::new(()),
         }
-    }
-
-    #[cfg(windows)]
-    fn self_exe_path() -> Option<String> {
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.to_str().map(ToOwned::to_owned))
     }
 }
 
@@ -138,37 +228,20 @@ impl TrafficEngine for WfpFirewallEngine {
             let mut guard = self.state.lock();
             ensure!(guard.is_none(), "WFP 防火墙会话已在运行");
 
-            let mut session = windows_wfp::WfpSession::open()?;
-            let snapshot = ctx.rules.snapshot();
-            let dns = ctx.dns_cfg.load_full();
-            let protect = ctx.protection.load_full();
-            let report = compiler::compile_wfp_specs(
-                &snapshot,
-                &dns,
-                protect.dns_ip_leak_protection,
-                Self::self_exe_path().as_deref(),
-            );
-            let installed = session.apply_specs(&report.specs)?;
-
-            let level = if report.truncated {
-                MemLogLevel::Warn
-            } else {
-                MemLogLevel::Info
-            };
-            ctx.telemetry.mem_logs().push(
-                level,
-                MemLogCategory::Engine,
-                "wfp-firewall",
-                format!(
-                    "Started dynamic WFP BFE session: installed {installed} filters (skipped {} domain-only/mixed rules, {} wildcard apps, truncated={})",
-                    report.skipped_domain_rules, report.skipped_wildcard_apps, report.truncated
-                ),
-            );
-            *guard = Some(ActiveWfp {
-                session,
+            let mut programs = programs::KnownPrograms::default();
+            programs.learn(crate::process::list_running_processes());
+            let mut active = ActiveWfp {
+                session: windows_wfp::WfpSession::open()?,
                 ctx,
-                installed_filters: installed,
-            });
+                programs,
+                report: compiler::WfpCompileReport::default(),
+                installed_filters: 0,
+            };
+            active.refresh("Started dynamic WFP BFE session")?;
+            let watcher = Watcher::spawn(Arc::clone(&self.state))?;
+            *guard = Some(active);
+            drop(guard);
+            *self.watcher.lock() = Some(watcher);
             Ok(())
         }
         #[cfg(not(windows))]
@@ -185,31 +258,11 @@ impl TrafficEngine for WfpFirewallEngine {
             let active = guard
                 .as_mut()
                 .ok_or_else(|| anyhow::anyhow!("WFP 防火墙会话尚未启动"))?;
-            let snapshot = ctx.rules.snapshot();
-            let dns = ctx.dns_cfg.load_full();
-            let protect = ctx.protection.load_full();
-            let report = compiler::compile_wfp_specs(
-                &snapshot,
-                &dns,
-                protect.dns_ip_leak_protection,
-                Self::self_exe_path().as_deref(),
-            );
-            let installed = active.session.apply_specs(&report.specs)?;
-            active.installed_filters = installed;
-            active.ctx = ctx;
-            active.ctx.telemetry.mem_logs().push(
-                if report.truncated {
-                    MemLogLevel::Warn
-                } else {
-                    MemLogLevel::Info
-                },
-                MemLogCategory::Engine,
-                "wfp-firewall",
-                format!(
-                    "Atomically reloaded WFP filters: {installed} active (truncated={})",
-                    report.truncated
-                ),
-            );
+            let previous = std::mem::replace(&mut active.ctx, ctx);
+            if let Err(err) = active.refresh("Atomically reloaded WFP filters") {
+                active.ctx = previous;
+                return Err(err);
+            }
             Ok(())
         }
         #[cfg(not(windows))]
@@ -226,31 +279,7 @@ impl TrafficEngine for WfpFirewallEngine {
             let Some(active) = guard.as_mut() else {
                 return Ok(());
             };
-            let snapshot = active.ctx.rules.snapshot();
-            let dns = active.ctx.dns_cfg.load_full();
-            let protect = active.ctx.protection.load_full();
-            let report = compiler::compile_wfp_specs(
-                &snapshot,
-                &dns,
-                protect.dns_ip_leak_protection,
-                Self::self_exe_path().as_deref(),
-            );
-            let installed = active.session.apply_specs(&report.specs)?;
-            active.installed_filters = installed;
-            active.ctx.telemetry.mem_logs().push(
-                if report.truncated {
-                    MemLogLevel::Warn
-                } else {
-                    MemLogLevel::Info
-                },
-                MemLogCategory::Engine,
-                "wfp-firewall",
-                format!(
-                    "Hot-reloaded WFP BFE filters after rule change: {installed} active (truncated={})",
-                    report.truncated
-                ),
-            );
-            Ok(())
+            active.refresh("Hot-reloaded WFP BFE filters after rule change")
         }
         #[cfg(not(windows))]
         {
@@ -261,6 +290,9 @@ impl TrafficEngine for WfpFirewallEngine {
     fn stop(&self) -> Result<()> {
         #[cfg(windows)]
         {
+            if let Some(watcher) = self.watcher.lock().take() {
+                watcher.finish();
+            }
             if let Some(active) = self.state.lock().take() {
                 let count = active.installed_filters;
                 let telemetry = active.ctx.telemetry.clone();

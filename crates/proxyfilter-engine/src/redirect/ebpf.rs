@@ -17,6 +17,8 @@ mod progs;
 mod slot;
 mod sys;
 
+pub(crate) use sys::missing_kernel;
+
 use super::{cmd, Active};
 use crate::os_compat::cgroup2_root;
 use crate::transparent::linux_sock;
@@ -249,7 +251,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
                 .context("无法创建 IPv6 eBPF map（需要 root 或 CAP_BPF）")?,
         ))
     };
-    let (pidns_dev, pidns_ino) = sys::pidns_id().unwrap_or((0, 0));
+    let (pidns_dev, pidns_ino) = sys::nested_pidns().unwrap_or((0, 0));
     let params = progs::Params {
         map_fd: map.as_raw_fd(),
         map6_fd: map6.as_ref().map_or(-1, |m| m.as_raw_fd()),
@@ -264,14 +266,14 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
         v6_slots,
     };
     // Load everything before attaching anything, so a refusal changes nothing.
-    // Linux < 6.10 rejects helper #120 (`bpf_get_ns_current_pid_tgid`) on
-    // `BPF_PROG_TYPE_CGROUP_SOCK_ADDR`; never silently fall back to helper #14
-    // when running inside a non-root PID namespace (self-exclusion and
-    // attribution would compare TGIDs from different namespaces).
+    // In a container on Linux < 6.10 the kernel refuses the helper that
+    // translates process ids. Never load the untranslated variant there: it
+    // would compare ids of different namespaces, both for our own sockets and
+    // for the app behind a connection.
     let loaded = load_programs(&params).map_err(|err| {
         if params.pidns_ino != 0 {
             err.context(
-                "eBPF helper #120 (bpf_get_ns_current_pid_tgid) is required inside a non-root PID namespace",
+                "eBPF hooks inside a container need Linux 6.10 or later (bpf_get_ns_current_pid_tgid)",
             )
         } else {
             err
@@ -610,8 +612,13 @@ mod tests {
             return;
         };
         let map6 = sys::create_map_sized(8, VALUE_SIZE as u32, 16).unwrap();
-        let (pidns_dev, pidns_ino) = sys::pidns_id().unwrap();
-        for (pidns_dev, pidns_ino) in [(pidns_dev, pidns_ino), (0, 0)] {
+        // The untranslated variant must load everywhere, the other one only
+        // where the engine would use it.
+        for (pidns_dev, pidns_ino) in [Some((0, 0)), sys::nested_pidns()].into_iter().flatten() {
+            if pidns_ino != 0 && sys::missing_kernel().is_some() {
+                eprintln!("skipped: container on an old kernel");
+                continue;
+            }
             for v6_slots in [false, true] {
                 let p = progs::Params {
                     map_fd: map.as_raw_fd(),

@@ -11,8 +11,10 @@ mod quic;
 
 use crate::process::RunningProcessInfo;
 use crate::tun::stack::{evaluate_flow_target, preview_flow_target};
-use crate::EngineContext;
-use proxyfilter_core::{CompiledRuleSnapshot, FlowQuery, MatchOutcome, TransportProtocol};
+use crate::{EngineContext, LoopGuard};
+use proxyfilter_core::{
+    CompiledRuleSnapshot, DnsAndLeakConfig, FlowQuery, MatchOutcome, TransportProtocol,
+};
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -66,13 +68,26 @@ pub(crate) fn app_of(owner: Option<&RunningProcessInfo>) -> App<'_> {
 pub(crate) fn wants_host(
     ctx: &EngineContext,
     snapshot: &CompiledRuleSnapshot,
+    app: App<'_>,
+    dst: SocketAddr,
+    protocol: TransportProtocol,
+) -> bool {
+    let dns = ctx.dns_cfg.load();
+    app.0 != std::process::id()
+        && policy_wants_host(&dns, &ctx.loop_guard, snapshot, app, dst, protocol)
+}
+
+/// [`wants_host`] for a session that holds on to the policy it started with.
+pub(crate) fn policy_wants_host(
+    dns: &DnsAndLeakConfig,
+    guard: &LoopGuard,
+    snapshot: &CompiledRuleSnapshot,
     (pid, name, path): App<'_>,
     dst: SocketAddr,
     protocol: TransportProtocol,
 ) -> bool {
     // DNS carries no such name, and flows exempt from the rules need none.
     dst.port() != 53
-        && pid != std::process::id()
         && snapshot.domain_matters(&FlowQuery {
             process_name: name,
             process_path: path,
@@ -81,9 +96,8 @@ pub(crate) fn wants_host(
             dst_port: dst.port(),
             protocol,
         })
-        && ctx
-            .loop_guard
-            .auto_bypass(&ctx.dns_cfg.load(), snapshot, pid, name, path, dst.port())
+        && guard
+            .auto_bypass(dns, snapshot, pid, name, path, dst.port())
             .is_none()
 }
 

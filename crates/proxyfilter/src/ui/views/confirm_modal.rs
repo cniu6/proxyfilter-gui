@@ -6,6 +6,7 @@ use crate::i18n::{
     rules::actions as r_act_tr, settings as set_tr,
 };
 use crate::ui::controls::perform_delete;
+use crate::ui::shell::overlay;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -339,7 +340,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         Some(Confirm::Engine(review)) => {
             let warning = super::engines::review_warning(review)?;
             let (title, danger, actions) = super::engines::confirm_modal_actions(review, cx);
-            let close_on_backdrop = super::engines::cancel_listener(review, cx);
+            let close_on_backdrop = super::engines::cancel_listener(cx);
             Some(modal_frame(
                 "confirm-engine-modal",
                 if danger { Tone::Danger } else { Tone::Warning },
@@ -456,10 +457,7 @@ fn elevation_modal(
 
     let theme = cx.theme().clone();
     let dark = theme.is_dark();
-    let busy = matches!(
-        modal.phase,
-        ElevationPhase::WaitingUac | ElevationPhase::Verifying | ElevationPhase::Verified
-    );
+    let busy = modal.is_busy();
 
     let step_row = |label: &'static str, state: &'static str| -> Div {
         let (dot_color, text_color) = match state {
@@ -606,12 +604,7 @@ fn elevation_modal(
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            if !window.default_prevented() {
-                window.blur(cx);
-            }
-            cx.stop_propagation();
-        })
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(header)
         .child(
             v_flex()
@@ -772,12 +765,7 @@ fn modal_frame(
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            if !window.default_prevented() {
-                window.blur(cx);
-            }
-            cx.stop_propagation();
-        })
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(header)
         .child(
             v_flex()
