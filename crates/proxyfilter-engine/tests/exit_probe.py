@@ -1,6 +1,8 @@
 """App-side probe for tests/route_exits.rs.
 
-usage: <interpreter> exit_probe.py tcp|udp HOST PORT [SOCKS_HOST SOCKS_PORT]
+usage: <interpreter> exit_probe.py tcp|http:NAME|udp HOST PORT [SOCKS_HOST SOCKS_PORT]
+
+http:NAME speaks first, with a request for the site NAME.
 
 Connects (directly, or through a SOCKS5 server for the Mixed engine), reads
 the address the server saw us come from and checks an echo. Prints that
@@ -50,15 +52,20 @@ def tcp():
     else:
         sock = socket.create_connection((host, port), 3)
         sock.settimeout(3)
+    ping = b"ping"
+    if kind.startswith("http:"):
+        ping = f"GET / HTTP/1.1\r\nHost: {kind[5:]}\r\n\r\n".encode()
+        sock.sendall(ping)
     peer = recv_line(sock).split()[1]
-    sock.sendall(b"ping")
+    if ping == b"ping":
+        sock.sendall(ping)
     got = b""
-    while len(got) < 4:
-        chunk = sock.recv(4 - len(got))
+    while len(got) < len(ping):
+        chunk = sock.recv(len(ping) - len(got))
         if not chunk:
             break
         got += chunk
-    if got != b"ping":
+    if got != ping:
         sys.exit(3)
     print(peer)
 
@@ -92,6 +99,6 @@ def udp():
 
 
 try:
-    tcp() if kind == "tcp" else udp()
+    udp() if kind == "udp" else tcp()
 except OSError:
     sys.exit(1)

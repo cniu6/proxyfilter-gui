@@ -18,8 +18,10 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::time::{interval, MissedTickBehavior};
 
-/// How often a failed flow is looked at. Small, because it only drains a set.
-const TICK: Duration = Duration::from_secs(2);
+/// How often failed flows, and an engine that just started, are looked at.
+/// Short, because until the first round a dead first member is still picked;
+/// a tick with nothing due only drains a set.
+const TICK: Duration = Duration::from_millis(500);
 /// Regular re-check of every automatic group member.
 const PERIOD: Duration = Duration::from_secs(30);
 /// A member that just failed is not probed again sooner than this.

@@ -1,7 +1,7 @@
 //! Bounded loop checks for explicit Mixed requests. This module does not install
 //! interception hooks, resolve hostnames or grant process-based routing exceptions.
 
-mod capture;
+pub(crate) mod capture;
 mod cores;
 mod dns_frames;
 mod endpoints;

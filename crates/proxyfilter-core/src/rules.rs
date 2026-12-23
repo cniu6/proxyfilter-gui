@@ -29,6 +29,7 @@ use crate::model::{
 };
 use anyhow::Result;
 use arc_swap::ArcSwap;
+pub use filters::rule_networks;
 use index::RuleIndex;
 pub use order::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
@@ -258,6 +259,20 @@ impl CompiledRuleSnapshot {
     /// Evaluate the same policy without changing hit counts.
     pub fn preview(&self, query: &FlowQuery<'_>) -> MatchOutcome {
         self.decide(query, false)
+    }
+
+    /// Whether learning the destination's domain could change the decision
+    /// for `query`, which has none. Engines that only see an address use this
+    /// to look for a host name in the first bytes the app sends, and only then.
+    pub fn domain_matters(&self, query: &FlowQuery<'_>) -> bool {
+        if self.invalid || query.dst_domain.is_some() {
+            return false;
+        }
+        let floor = self
+            .default_policy
+            .priority
+            .filter(|_| self.default_policy.enabled);
+        self.index.domain_matters(&self.rules, query, floor)
     }
 
     fn decide(&self, query: &FlowQuery<'_>, count: bool) -> MatchOutcome {

@@ -895,3 +895,20 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 **本轮纳入验证的改动。** PR #36 与 #37 的自动故障转移、失败原因分类、残留清理、PPX 逐条导入报告、DirectNIC 异系统网卡回退、规则/连接/节点表格与窄窗修复、图表绘制不走 GPUI shape cache，以及四语文案均在上述本地测试与远端检查覆盖范围内；表格、弹窗、窄窗与托盘的真实桌面交互仍按[长期清单](REAL_DEVICE_TESTING.md)保留为未覆盖。
 
 **未覆盖。** 未在 `caaa863` 手动运行远程 `workflow_dispatch` 的 `test` / `build`；未做真实驱动、双物理网卡、第三方代理与上游、实体读屏器、多屏混合 DPI、输入法组合输入、系统语言切换重启、1 小时耐力压测及安装包实装。上述项目不能由单元测试或静态扫描替代。
+
+## 分流排查：域名规则、分片、重置与 Windows 规则顺序（2026-12-23）
+
+基线：`main` `8a01e41`。环境：Ubuntu 24.04.5 LTS 容器，内核 6.18（IPv6 关闭），rustc 1.97.0，`--no-default-features` 无窗口版。应用、服务器和 7 种代理节点（SOCKS5、带认证 SOCKS5、HTTP、带认证 HTTP、HTTPS、Shadowsocks、不可用节点）放在两个网络命名空间里，应用一侧有两块网卡，用真实 TCP/UDP/TLS/QUIC 流量逐项比对出口地址。
+
+| 50 项分流用例 | 修复前不符合 | 修复后不符合 |
+| --- | --- | --- |
+| TUN | 14 | 0 |
+| nftables | 12 | 0 |
+| eBPF | 11 | 0 |
+| 指定网卡（含 4 项路由专项） | 14 + 4 | 0 |
+| TUN / nftables / eBPF 启用 FakeIP | 未测 | 0 |
+
+- **本机检查**：`cargo fmt --all -- --check`；`cargo clippy --locked --workspace --all-targets -- -D warnings`，默认特性与 `--no-default-features` 各一次；`cargo test --locked --workspace --no-default-features`；`scripts/netns/run-all.sh`（新增按站点名判定的两行）。全部通过。
+- **Windows**：引擎与核心用 `x86_64-pc-windows-gnu` 交叉 clippy，无警告。
+- **压力**：100 并发 2000 个短连接无失败。端口规则走代理、服务器先开口且配有域名规则时，每个连接多等 100 毫秒。
+- **未覆盖**：默认特性的测试（本机缺 `libxkbcommon`，由 CI 运行）、IPv6 实测、Windows 与 macOS 真机。WFP 防火墙和 WinDivert 的改动只有单元测试与交叉检查。

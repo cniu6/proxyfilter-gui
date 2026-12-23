@@ -6,14 +6,18 @@
 
 use ipnet::IpNet;
 use proxyfilter_core::{
-    CompiledRuleSnapshot, DnsAndLeakConfig, Ipv6LeakPolicy, QuicFallbackPolicy, RoutingRule,
-    RuleAction, TransportProtocol,
+    rule_networks, CompiledRuleSnapshot, DnsAndLeakConfig, Ipv6LeakPolicy, QuicFallbackPolicy,
+    RoutingRule, RuleAction, TransportProtocol,
 };
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 /// Hard upper bound on generated BFE filters per transaction to avoid kernel exhaustion.
 pub const MAX_WFP_FILTERS: usize = 512;
+/// Weight class of the leak guards, above every rule.
+const LEAK_WEIGHT: u8 = 13;
+/// Weight class of the user's rules.
+const RULE_WEIGHT: u8 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WfpLayer {
@@ -63,13 +67,24 @@ pub struct WfpFilterSpec {
     pub name: String,
     pub layer: WfpLayer,
     pub action: WfpAction,
-    /// WFP weight 0..=15 inside our dedicated sublayer (15 = highest priority safety permits).
+    /// WFP weight class 0..=15 inside our dedicated sublayer (15 = safety permits).
     pub weight: u8,
+    /// Position inside the class: the higher one is decided first, so filters
+    /// of an earlier rule beat those of a later one.
+    pub order: u32,
     /// Concrete local executable path for `FWPM_CONDITION_ALE_APP_ID`.
     pub app_path: Option<String>,
     pub remote_cidr: Option<WfpCidr>,
     pub remote_port: Option<WfpPortMatch>,
     pub protocol: Option<WfpProtocol>,
+}
+
+impl WfpFilterSpec {
+    /// The 64-bit weight handed to Windows: the class in the top four bits (as
+    /// Windows itself lays out a class weight), the order below it.
+    pub fn full_weight(&self) -> u64 {
+        (u64::from(self.weight.min(15)) << 60) | u64::from(self.order)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -90,29 +105,16 @@ pub fn ipv4_prefix_mask(prefix: u8) -> u32 {
     }
 }
 
-pub fn parse_cidr(raw: &str) -> Option<WfpCidr> {
-    let trimmed = raw.trim();
-    if let Ok(net) = trimmed.parse::<IpNet>() {
-        return match net {
-            IpNet::V4(v4) => Some(WfpCidr::V4 {
-                addr: u32::from(v4.network()),
-                mask: ipv4_prefix_mask(v4.prefix_len()),
-            }),
-            IpNet::V6(v6) => Some(WfpCidr::V6 {
-                addr: v6.network().octets(),
-                prefix: v6.prefix_len(),
-            }),
-        };
-    }
-    match trimmed.parse::<IpAddr>().ok()? {
-        IpAddr::V4(v4) => Some(WfpCidr::V4 {
-            addr: u32::from(v4),
-            mask: u32::MAX,
-        }),
-        IpAddr::V6(v6) => Some(WfpCidr::V6 {
-            addr: v6.octets(),
-            prefix: 128,
-        }),
+fn wfp_cidr(net: IpNet) -> WfpCidr {
+    match net {
+        IpNet::V4(v4) => WfpCidr::V4 {
+            addr: u32::from(v4.network()),
+            mask: ipv4_prefix_mask(v4.prefix_len()),
+        },
+        IpNet::V6(v6) => WfpCidr::V6 {
+            addr: v6.network().octets(),
+            prefix: v6.prefix_len(),
+        },
     }
 }
 
@@ -165,6 +167,7 @@ pub fn compile_wfp_specs(
                 layer,
                 action: WfpAction::Permit,
                 weight: 15,
+                order: 0,
                 app_path: Some(exe.to_owned()),
                 remote_cidr: None,
                 remote_port: None,
@@ -177,6 +180,7 @@ pub fn compile_wfp_specs(
         layer: WfpLayer::AleAuthConnectV4,
         action: WfpAction::Permit,
         weight: 15,
+        order: 0,
         app_path: None,
         remote_cidr: Some(WfpCidr::V4 {
             addr: u32::from(Ipv4Addr::new(127, 0, 0, 0)),
@@ -190,6 +194,7 @@ pub fn compile_wfp_specs(
         layer: WfpLayer::AleAuthConnectV6,
         action: WfpAction::Permit,
         weight: 15,
+        order: 0,
         app_path: None,
         remote_cidr: Some(WfpCidr::V6 {
             addr: Ipv6Addr::LOCALHOST.octets(),
@@ -199,36 +204,29 @@ pub fn compile_wfp_specs(
         protocol: None,
     });
 
-    // 2. User-configured Block rules (weight 12).
-    for rule in snapshot.rules() {
-        if !rule.enabled {
-            continue;
-        }
-        let main_blocks = matches!(rule.action, RuleAction::Block);
-        let udp_blocks = matches!(rule.udp_action, Some(RuleAction::Block));
-        if !main_blocks && !udp_blocks {
-            continue;
-        }
-        if main_blocks {
-            let udp_override = matches!(
-                rule.udp_action,
-                Some(RuleAction::Direct | RuleAction::DirectNic(_) | RuleAction::Proxy(_))
-            );
-            let proto = match (rule.protocol, udp_override) {
-                (TransportProtocol::Any, true) => TransportProtocol::Tcp,
-                (TransportProtocol::Udp | TransportProtocol::Quic, true) => continue,
-                (p, _) => p,
-            };
-            compile_single_rule(rule, proto, &mut report);
-        } else if udp_blocks {
-            compile_single_rule(rule, TransportProtocol::Udp, &mut report);
+    // 2. User rules, in evaluation order. A rule that lets traffic through is a
+    // permit, so a block further down does not swallow its exception.
+    let first = report.specs.len();
+    for rule in snapshot.rules().iter().filter(|rule| rule.enabled) {
+        for (protocol, action) in actions_of(rule) {
+            compile_single_rule(rule, protocol, action, &mut report);
         }
         if report.truncated {
             break;
         }
     }
+    // Permits with no block after them change nothing.
+    while report.specs.len() > first
+        && report.specs.last().map(|s| s.action) == Some(WfpAction::Permit)
+    {
+        report.specs.pop();
+    }
+    for (index, spec) in report.specs[first..].iter_mut().enumerate() {
+        spec.order = (MAX_WFP_FILTERS - index) as u32;
+    }
 
-    // 3. Leak-protection policies (weight 10).
+    // 3. Leak-protection policies, above the rules: a permit made for a rule's
+    // exception must not open them.
     if dns.quic_policy == QuicFallbackPolicy::DropUdp443ToForceTcp {
         for layer in [WfpLayer::AleAuthConnectV4, WfpLayer::AleAuthConnectV6] {
             push_bounded(
@@ -237,7 +235,8 @@ pub fn compile_wfp_specs(
                     name: "ProxyFilterGUI Block QUIC UDP:443".into(),
                     layer,
                     action: WfpAction::Block,
-                    weight: 10,
+                    weight: LEAK_WEIGHT,
+                    order: 0,
                     app_path: None,
                     remote_cidr: None,
                     remote_port: Some(WfpPortMatch::Exact(443)),
@@ -254,7 +253,8 @@ pub fn compile_wfp_specs(
                 name: "ProxyFilterGUI IPv6 Leak Guard".into(),
                 layer: WfpLayer::AleAuthConnectV6,
                 action: WfpAction::Block,
-                weight: 10,
+                weight: LEAK_WEIGHT,
+                order: 0,
                 app_path: None,
                 remote_cidr: None,
                 remote_port: None,
@@ -264,6 +264,27 @@ pub fn compile_wfp_specs(
     }
 
     report
+}
+
+fn verdict(action: &RuleAction) -> WfpAction {
+    match action {
+        RuleAction::Block => WfpAction::Block,
+        _ => WfpAction::Permit,
+    }
+}
+
+/// What a rule does per protocol, with its separate UDP action applied.
+fn actions_of(rule: &RoutingRule) -> Vec<(TransportProtocol, WfpAction)> {
+    let main = verdict(&rule.action);
+    let udp = rule.udp_action.as_ref().map_or(main, verdict);
+    match rule.protocol {
+        TransportProtocol::Udp | TransportProtocol::Quic => vec![(rule.protocol, udp)],
+        TransportProtocol::Any if udp != main => vec![
+            (TransportProtocol::Tcp, main),
+            (TransportProtocol::Udp, udp),
+        ],
+        other => vec![(other, main)],
+    }
 }
 
 fn rule_protocol_for_layer(proto: TransportProtocol, layer: WfpLayer) -> Option<WfpProtocol> {
@@ -289,6 +310,7 @@ fn push_bounded(report: &mut WfpCompileReport, spec: WfpFilterSpec) {
 fn compile_single_rule(
     rule: &RoutingRule,
     protocol: TransportProtocol,
+    action: WfpAction,
     report: &mut WfpCompileReport,
 ) {
     // Rules requiring domain matching (including domain+CIDR AND rules, and
@@ -318,11 +340,9 @@ fn compile_single_rule(
     let cidrs: Vec<Option<WfpCidr>> = if rule.cidrs.is_empty() {
         vec![None]
     } else {
-        let parsed: Vec<_> = rule
-            .cidrs
-            .iter()
-            .filter_map(|c| parse_cidr(c))
-            .map(Some)
+        let parsed: Vec<_> = rule_networks(rule)
+            .into_iter()
+            .map(|net| Some(wfp_cidr(net)))
             .collect();
         if parsed.is_empty() {
             return;
@@ -363,8 +383,9 @@ fn compile_single_rule(
                         WfpFilterSpec {
                             name: format!("ProxyFilterGUI Rule: {}", rule.name),
                             layer,
-                            action: WfpAction::Block,
-                            weight: 12,
+                            action,
+                            weight: RULE_WEIGHT,
+                            order: 0,
                             app_path: app.clone(),
                             remote_cidr: *cidr,
                             remote_port: port,
@@ -584,11 +605,124 @@ mod tests {
             ..Default::default()
         };
         let mut report = WfpCompileReport::default();
-        compile_single_rule(&rule, TransportProtocol::Any, &mut report);
+        compile_single_rule(&rule, TransportProtocol::Any, WfpAction::Block, &mut report);
         assert_eq!(report.skipped_domain_rules, 1);
         assert!(
             report.specs.is_empty(),
             "must never emit a wildcard block filter"
         );
+    }
+
+    fn block(name: &str) -> RoutingRule {
+        RoutingRule {
+            id: name.into(),
+            name: name.into(),
+            enabled: true,
+            action: RuleAction::Block,
+            ..Default::default()
+        }
+    }
+
+    fn rule_specs(rules: Vec<RoutingRule>) -> Vec<WfpFilterSpec> {
+        let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
+        compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None)
+            .specs
+            .into_iter()
+            .filter(|s| s.weight == RULE_WEIGHT)
+            .collect()
+    }
+
+    #[test]
+    fn ranges_and_wildcards_are_blocked_like_the_rule_matches_them() {
+        let nets = |entry: &str| {
+            rule_specs(vec![RoutingRule {
+                cidrs: vec![entry.into()],
+                ..block("net")
+            }])
+            .into_iter()
+            .map(|s| s.remote_cidr.unwrap())
+            .collect::<Vec<_>>()
+        };
+        let v4 = |ip: [u8; 4], len| WfpCidr::V4 {
+            addr: u32::from(Ipv4Addr::from(ip)),
+            mask: ipv4_prefix_mask(len),
+        };
+        assert_eq!(nets("192.168.*.*"), [v4([192, 168, 0, 0], 16)]);
+        assert_eq!(nets("10.0.0.9"), [v4([10, 0, 0, 9], 32)]);
+        assert_eq!(
+            nets("10.0.0.4-10.0.0.8"),
+            [v4([10, 0, 0, 4], 30), v4([10, 0, 0, 8], 32)]
+        );
+    }
+
+    #[test]
+    fn an_exception_above_a_block_is_decided_first() {
+        let office = RoutingRule {
+            cidrs: vec!["10.1.0.0/16".into()],
+            action: RuleAction::Direct,
+            ..block("office")
+        };
+        let wide = RoutingRule {
+            cidrs: vec!["10.0.0.0/8".into()],
+            ..block("wide")
+        };
+        let after = RoutingRule {
+            action: RuleAction::Direct,
+            ..block("after")
+        };
+        let specs = rule_specs(vec![office, wide, after]);
+        let seen: Vec<_> = specs.iter().map(|s| (s.name.as_str(), s.action)).collect();
+        assert_eq!(
+            seen,
+            [
+                ("ProxyFilterGUI Rule: office", WfpAction::Permit),
+                ("ProxyFilterGUI Rule: wide", WfpAction::Block),
+            ]
+        );
+        assert!(specs[0].full_weight() > specs[1].full_weight());
+        assert_eq!(specs[0].full_weight() >> 60, u64::from(RULE_WEIGHT));
+    }
+
+    #[test]
+    fn a_rule_that_only_blocks_udp_keeps_tcp_open_against_later_blocks() {
+        let mixed = RoutingRule {
+            ports: vec!["443".into()],
+            action: RuleAction::Direct,
+            udp_action: Some(RuleAction::Block),
+            ..block("mixed")
+        };
+        let specs = rule_specs(vec![mixed, block("all")]);
+        let mixed: Vec<_> = specs
+            .iter()
+            .filter(|s| s.name.ends_with("mixed") && s.layer == WfpLayer::AleAuthConnectV4)
+            .map(|s| (s.protocol, s.action))
+            .collect();
+        assert_eq!(
+            mixed,
+            [
+                (Some(WfpProtocol::Tcp), WfpAction::Permit),
+                (Some(WfpProtocol::Udp), WfpAction::Block),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_permit_rule_never_opens_a_leak_guard() {
+        let all = RoutingRule {
+            action: RuleAction::Direct,
+            ..block("all")
+        };
+        let snap =
+            CompiledRuleSnapshot::compile(1, vec![all, block("b")], vec![], RuleAction::Direct);
+        let dns = DnsAndLeakConfig {
+            quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
+            ..Default::default()
+        };
+        let specs = compile_wfp_specs(&snap, &dns, false, None).specs;
+        let of = |name: &str| {
+            let spec = specs.iter().find(|s| s.name.contains(name)).unwrap();
+            spec.full_weight()
+        };
+        assert!(of("Block QUIC") > of("Rule: all"));
     }
 }

@@ -43,12 +43,12 @@
 | 系统 | 方案 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 三端 | TUN 虚拟网卡 | 已实装，默认 | 建一块虚拟网卡把流量收进来，再按规则直连或走代理；按进程分流靠连接表反查。需要管理员或 root |
-| 三端 | 指定网卡出站（DirectNIC） | 已实装（独立路径实验可选） | 只决定从哪块物理网卡出去，不开客户端代理端口；`independent_nic_path`（默认关）在 Linux 尝试 cgroup v2 + 策略路由直出（不经本进程中转），macOS pf 不支持按二进制匹配、Windows 无可靠无驱动方案，两处均如实报告 `Unsupported` |
+| 三端 | 指定网卡出站（DirectNIC） | 已实装（独立路径实验可选） | 只决定从哪块物理网卡出去，不开客户端代理端口。只填地址的规则（含单个 IP、范围和通配）装成系统路由；带其他条件、单独指定 UDP 动作、上方有动作不同且地址重叠的规则，或网卡不在线且要求阻断时，改由透明引擎逐条连接判定；`independent_nic_path`（默认关）在 Linux 尝试 cgroup v2 + 策略路由直出（不经本进程中转），macOS pf 不支持按二进制匹配、Windows 无可靠无驱动方案，两处均如实报告 `Unsupported` |
 | 三端 | 独立代理端口 | 已实装，可选 | 只处理主动接入的客户端流量 |
 | Windows | WinDivert 数据包拦截 | 已实装 | 用户态改包，不建虚拟网卡；需要管理员和签名驱动文件；参考 [ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的 Windows 实现 |
-| Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发 |
+| Windows | WFP 防火墙规则 | 已实装 | 只能拦截，不能转发。规则按顺序生效，排在阻断前面的直连或代理规则是它的例外；只写域名、只写程序名（没有完整路径）的规则和默认动作「阻断」不生效 |
 | Windows | WFP 内核重定向 | 实验 | 按程序重定向 TCP，需要微软签名的内核驱动（编译与签名见 [windows/wfp-redirect](../windows/wfp-redirect/README.md)） |
-| Linux | nftables 按程序重定向 | 已实装 | 本机发出的 TCP 用 `redirect`、UDP 用 `TPROXY` 转到本地中转，再按连接所属程序执行规则；自己的上游连接打 `0x1898` 标记绕开；思路参考 [cproxy](https://github.com/NOBLES5E/cproxy) 与 sing-box 的 `auto_redirect`。已在隔离网络命名空间实测 |
+| Linux | nftables 按程序重定向 | 已实装 | 本机发出的 TCP 用 `redirect`、UDP 用 `TPROXY` 转到本地中转，再按连接所属程序执行规则；自己的上游连接、节点探测和 Mixed 出站都打标记绕开；思路参考 [cproxy](https://github.com/NOBLES5E/cproxy) 与 sing-box 的 `auto_redirect`。已在隔离网络命名空间实测 |
 | Linux | eBPF cgroup 连接钩子 | 已实装 | 在 `connect4/6`、`sendmsg4/6` 钩子里把目标改成 `127.a.b.c` / `fd70:6672:6f78::7fab:cdef`（`src ::1` 本地路由）槽位并记下进程号，`recvmsg4/6` 还原回包来源（`BPF_PROG_TYPE_CGROUP_SOCK_ADDR`，见 [docs.ebpf.io](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_CGROUP_SOCK_ADDR/)）；字节码手写、无需 clang；路由不可用时回退 `[::1]` + `socket_cookie` 4-stripe。已在隔离网络命名空间实测（含单未连接 UDPv6 socket 访问 6 个不同目的地址） |
 | macOS | Network Extension 透明代理 | 实验 | `NETransparentProxyProvider`（macOS 11+），TCP 与 UDP 按程序接管；需要打包成 `.app`、Apple 开发者签名、Network Extension 权限和公证 |
 | macOS | pf 重定向 | 实验 | 系统自带包过滤做 `rdr`，不需要签名；按 libproc 反查程序，只管 TCP |
@@ -85,10 +85,22 @@ TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器�
 | --- | --- |
 | 进程 | `editor.exe`、`edit*.exe`、`C:\Apps\?ditor.exe`。统一大小写和路径分隔符。未知进程不能命中要求进程信息的规则 |
 | 域名 | `example.org` 精确匹配。`.example.org` 或 `*.example.org` 包含根域名和完整标签的子域，不匹配 `badexample.org`。`*example*` 为子串 |
-| 地址 | IPv4/IPv6 CIDR、单个 IP、`起点-终点` 范围和 IPv4 尾段通配（如 `192.168.*.*`）需要已知目标 IP，展开上限为每条 512 个前缀、每规则 4096 个。只收到 IP 时没有原始域名。客户端把域名交给代理时，本机不会为了匹配 CIDR 额外解析，此时不能判断远端实际解析出的 IP。域名与地址同时填写时由 `match_any_host` 决定取「任一命中」或旧配置的「两者同时满足」 |
+| 地址 | IPv4/IPv6 CIDR、单个 IP、`起点-终点` 范围和 IPv4 尾段通配（如 `192.168.*.*`）需要已知目标 IP，展开上限为每条 512 个前缀、每规则 4096 个。客户端把域名交给代理时，本机不会为了匹配 CIDR 额外解析，此时不能判断远端实际解析出的 IP。域名与地址同时填写时由 `match_any_host` 决定取「任一命中」或旧配置的「两者同时满足」 |
 | 端口与协议 | `443`、`8000-8099`，有效端口 1–65535。已标为 QUIC 的请求也能匹配 UDP。普通 UDP 443 不自动标为 QUIC。协议为「任意」的规则可用 `udp_action` 对 UDP/QUIC 单独指定动作 |
 
-例如，优先级 100 的 `editor.exe` + `.example.org` + TCP 443 阻断规则先于优先级 10 的同应用直连规则。访问 `files.example.org:443` 命中前者。若客户端只提交一个 IP，域名条件不可见，可能命中后者。可用[离线预览](TESTING.md)比较两次结果。
+例如，优先级 100 的 `editor.exe` + `.example.org` + TCP 443 阻断规则先于优先级 10 的同应用直连规则。访问 `files.example.org:443` 命中前者。若客户端向 Mixed 端口只提交一个 IP，域名条件不可见，可能命中后者。可用[离线预览](TESTING.md)比较两次结果。
+
+### 透明引擎里的域名规则
+
+TUN、nftables、eBPF、pf、Network Extension、WFP 重定向和 WinDivert 只看得到目标 IP。没有启用 FakeIP 时，它们从应用发出的头几个字节里读域名（[sniff.rs](../crates/proxyfilter-engine/src/sniff.rs)），再评估规则：
+
+- **能读到**：TLS 的 SNI、明文 HTTP 的 `Host`、QUIC v1/v2 的 Initial 包（ClientHello 分在多个包里也能拼起来）。字节只读不改，原样转发。
+- **只在需要时读**：只有当某条域名规则还可能胜过按 IP 得出的结果时才读，其余连接照旧立即判定。TCP 要先完成握手才能等到这些字节，所以被域名规则阻断的连接是先接通再重置。
+- **等待时间**：80、443、8080、8443 等应用先开口；SSH、SMTP、MySQL 等服务器先开口的端口不等；其他端口最多等 100 毫秒，读不到就按 IP 判定。
+- **发往代理的目标**：由域名规则决定走代理时，把域名交给代理，本机 DNS 被污染也不影响；其他情况仍用应用选的 IP。WinDivert 的 UDP 例外，仍按 IP 转发。
+- **读不到**：加密的 ClientHello（ECH）只露出外层域名，其他协议没有域名。这些流量要按域名分流时，启用 [FakeIP](ADVANCED_PROTECTION.md#内置-dns-与-fakeip)。
+
+被规则阻断的 TCP 在 TUN 和 WinDivert 里回 RST，应用立即失败，不再等到超时。上游中途重置时也以 RST 交给应用，避免把下载中断当成正常结束。
 
 **窗口试算与实际接入已对齐 IPv4 映射地址。** [试算输入](../crates/proxyfilter/src/ui/views/rules/decision.rs)会剥离 IPv6 方括号并用 `IpAddr::to_canonical` 将 `::ffff:127.0.0.1` 等 IPv4 映射的 IPv6 地址规范化为 IPv4，与 [TCP 入口](../crates/proxyfilter-engine/src/mixed/protocol.rs) 及 [UDP 入口](../crates/proxyfilter-engine/src/mixed/udp/wire.rs) 判定一致。Mixed 接入仍只接受符合格式的 ASCII 主机名，试算只使用已保存策略，不发起实际网络连接。
 

@@ -19,6 +19,7 @@ pub mod platform;
 pub mod process;
 pub mod redirect;
 pub mod registry;
+pub(crate) mod sniff;
 pub mod system_proxy;
 pub(crate) mod transparent;
 pub mod tun;

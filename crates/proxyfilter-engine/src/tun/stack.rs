@@ -7,6 +7,7 @@
 
 use super::buffer::{self, AdaptiveStagingBuffer, ResolvedTunBuffer, TunBufferStats};
 use super::device::{OutboundGuard, TunConfig, TunDevice};
+use super::fragments::{self, Reassembler};
 use super::upstream::{self, UpstreamTarget};
 use crate::EngineContext;
 use arc_swap::ArcSwap;
@@ -26,7 +27,7 @@ use smoltcp::wire::{
 };
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
@@ -192,7 +193,7 @@ fn parse_l4(src_ip: IpAddr, dst_ip: IpAddr, proto: u8, l4: &[u8]) -> Option<Pars
     }
 }
 
-fn internet_checksum(mut sum: u32, data: &[u8]) -> u16 {
+pub(super) fn internet_checksum(mut sum: u32, data: &[u8]) -> u16 {
     let (chunks, rem) = data.as_chunks::<2>();
     for c in chunks {
         sum += u32::from(u16::from_be_bytes(*c));
@@ -359,6 +360,10 @@ struct TcpBridge {
     from_upstream: mpsc::Receiver<Vec<u8>>,
     pending_tx: AdaptiveStagingBuffer,
     upstream_closed: bool,
+    /// Set by the relay when the app should see a reset, not a close.
+    reset: Arc<AtomicBool>,
+    /// The reset was handed to smoltcp; the socket goes away once it is sent.
+    aborted: bool,
     created_at: Instant,
     closed_at: Option<Instant>,
 }
@@ -393,7 +398,13 @@ pub struct TunStack {
     /// keeps moving every other flow meanwhile.
     pending_tcp: HashMap<FlowKey, Vec<Vec<u8>>>,
     pending_udp: HashMap<FlowKey, Vec<Vec<u8>>>,
+    /// UDP flows whose app is known but whose QUIC hello is only half here,
+    /// with the time they are decided anyway. Their datagrams stay in
+    /// `pending_udp`.
+    half_hello: HashMap<FlowKey, (Option<crate::process::RunningProcessInfo>, Instant)>,
     udp_refused: HashMap<FlowKey, Instant>,
+    fragments: Reassembler,
+    next_fragment_id: u32,
     owners_tx: std::sync::mpsc::Sender<OwnerAnswer>,
     owners_rx: std::sync::mpsc::Receiver<OwnerAnswer>,
     /// Unit tests drive single steps with synthetic addresses; they look up
@@ -446,7 +457,10 @@ impl TunStack {
             closed_shrink_events: 0,
             pending_tcp: HashMap::new(),
             pending_udp: HashMap::new(),
+            half_hello: HashMap::new(),
             udp_refused: HashMap::new(),
+            fragments: Reassembler::default(),
+            next_fragment_id: 0,
             owners_tx,
             owners_rx,
             inline_owner_lookup: cfg!(test),
@@ -505,15 +519,46 @@ impl TunStack {
             done += 1;
             if proto == TransportProtocol::Udp {
                 if let Some(payloads) = self.pending_udp.remove(&key) {
-                    self.open_udp(key, owner, payloads, ctx, rt);
+                    if hello_cut_short(ctx, key.1, owner.as_ref(), &payloads) {
+                        self.pending_udp.insert(key, payloads);
+                        self.half_hello
+                            .insert(key, (owner, Instant::now() + crate::sniff::QUIC_WAIT));
+                    } else {
+                        self.open_udp(key, owner, payloads, ctx, rt);
+                    }
                 }
             } else if let Some(packets) = self.pending_tcp.remove(&key) {
                 if self.open_tcp(key, owner, ctx, rt) {
                     self.phy.rx_queue.extend(packets);
+                } else if let Some(syn) = packets.first() {
+                    self.refuse(syn);
                 }
             }
         }
         done
+    }
+
+    /// Decide the UDP flows whose QUIC hello is complete now, or never came.
+    fn take_hellos(&mut self, ctx: &Arc<EngineContext>, rt: &tokio::runtime::Handle) {
+        let now = Instant::now();
+        let ready: Vec<FlowKey> = self
+            .half_hello
+            .iter()
+            .filter(|(key, (_, until))| {
+                now >= *until
+                    || self
+                        .pending_udp
+                        .get(*key)
+                        .is_none_or(|p| crate::sniff::quic_host(p) != crate::sniff::Found::More)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in ready {
+            let owner = self.half_hello.remove(&key).and_then(|(owner, _)| owner);
+            if let Some(payloads) = self.pending_udp.remove(&key) {
+                self.open_udp(key, owner, payloads, ctx, rt);
+            }
+        }
     }
 
     fn queue_owner_lookup(&self, proto: TransportProtocol, key: FlowKey) {
@@ -548,6 +593,10 @@ impl TunStack {
             }
         }
 
+        if !self.half_hello.is_empty() {
+            self.take_hellos(ctx, rt);
+        }
+
         // 2. Poll smoltcp and pump TCP bridges up to 3 rounds while bytes keep moving,
         //    so freed receive windows and newly staged segments advance immediately.
         let now = self.smol_now();
@@ -571,7 +620,10 @@ impl TunStack {
                     session.last_active = Instant::now();
                 }
             }
-            let _ = device.send(&pkt);
+            self.next_fragment_id = self.next_fragment_id.wrapping_add(1);
+            for part in fragments::split(pkt, self.phy.mtu, self.next_fragment_id) {
+                let _ = device.send(&part);
+            }
         }
 
         // 6. Reap closed or idle UDP sessions periodically.
@@ -589,6 +641,9 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) {
+        let Some(pkt) = self.fragments.accept(pkt) else {
+            return;
+        };
         let Some(parsed) = parse_ip_packet(&pkt) else {
             return;
         };
@@ -647,6 +702,7 @@ impl TunStack {
             }
             let owner = crate::process::lookup_tcp_owner(src, dst);
             if !self.open_tcp(key, owner, ctx, rt) {
+                self.refuse(&pkt);
                 return;
             }
         }
@@ -658,6 +714,9 @@ impl TunStack {
 
     /// Decide a new TCP flow once its app is known and open its smoltcp
     /// socket. `false` means it was refused and recorded.
+    ///
+    /// When a rule may hinge on the host name, the connection is accepted
+    /// first and decided from what the app sends.
     fn open_tcp(
         &mut self,
         key: FlowKey,
@@ -665,169 +724,91 @@ impl TunStack {
         ctx: &Arc<EngineContext>,
         rt: &tokio::runtime::Handle,
     ) -> bool {
-        let (src, dst) = key;
-        {
-            let (proc_pid, proc_name, proc_path) = owner_fields(owner);
-            let dns = ctx.dns_cfg.load_full();
-            let snapshot = ctx.rules.snapshot();
-            let dns_svc = crate::dns::current();
-            // A DNS query aimed at the pool's reserved adapter IP (.1 / ::1) is
-            // answered locally instead of failing closed as an unmapped FakeIP.
-            let is_dns_gateway =
-                dst.port() == 53 && dns_svc.as_ref().is_some_and(|s| s.is_gateway(dst.ip()));
-            // A FakeIP destination is restored to its domain before the rules run;
-            // an address from the pool without a mapping must never be dialed.
-            let domain = if is_dns_gateway {
-                None
-            } else {
-                match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
-                    crate::dns::FakeLookup::Domain(domain) => Some(domain),
-                    crate::dns::FakeLookup::Unmapped => {
-                        ctx.telemetry.mem_logs().push(
-                            MemLogLevel::Warn,
-                            MemLogCategory::Bypass,
-                            "fakeip",
-                            format!("TUN TCP refused unmapped FakeIP -> {dst}"),
-                        );
-                        return false;
-                    }
-                    crate::dns::FakeLookup::NotFake => None,
-                }
-            };
-            let eval_dst = if domain.is_some() {
-                unspecified_peer(dst)
-            } else {
-                dst
-            };
-            let outcome = evaluate_flow_target(
-                &dns,
-                &snapshot,
-                &ctx.loop_guard,
-                (proc_pid, &proc_name, &proc_path),
-                domain.as_deref(),
-                eval_dst,
-                TransportProtocol::Tcp,
-            );
-            let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
-            let node = match &outcome.action {
-                RuleAction::Proxy(id) => snapshot.lookup_route(id),
-                _ => None,
-            };
-            let nic = match &outcome.action {
-                RuleAction::DirectNic(id) => Some(id.clone()),
-                _ => outcome
-                    .via_nic
-                    .clone()
-                    .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
-            };
-
-            let record = build_record_for_target(
-                EngineMode::Tun,
-                "tun-client",
-                proc_pid,
-                &proc_name,
-                &proc_path,
-                TransportProtocol::Tcp,
-                src,
-                domain.as_deref(),
+        let dst = key.1;
+        let guard = self.guard;
+        let later = known_only_by_address(dst)
+            && crate::sniff::wants_host(
+                ctx,
+                &ctx.rules.snapshot(),
+                crate::sniff::app_of(owner.as_ref()),
                 dst,
-                &outcome,
-                nic.as_deref(),
+                TransportProtocol::Tcp,
             );
-            let protection = ctx.protection.load_full();
-            let flow = ctx.telemetry.begin_flow(
-                record,
-                outcome.eval_ns,
-                &outcome.action,
-                protection.handle_direct_connections,
-            );
+        let route = if later {
+            None
+        } else {
+            match decide_tcp(ctx, key, owner.clone(), None, guard) {
+                Some(route) => Some(route),
+                None => return false,
+            }
+        };
 
-            let missing_proxy = hijack.is_none()
-                && matches!(outcome.action, RuleAction::Proxy(_))
-                && node.is_none();
-            if matches!(
-                outcome.action,
-                RuleAction::Block | RuleAction::AdaptiveGroup { .. }
-            ) || missing_proxy
-                || (is_dns_gateway && hijack.is_none())
-            {
-                if !flow.block() {
-                    // A resent SYN of an attempt already logged and counted.
-                    snapshot.uncount(&outcome);
-                    return false;
+        // Open a dedicated smoltcp TCP listener using the active profile's ring size.
+        let ring_bytes = self.buffer_cfg.ring_bytes;
+        let mut sock = SmolTcpSocket::new(
+            SmolTcpBuffer::new(vec![0u8; ring_bytes]),
+            SmolTcpBuffer::new(vec![0u8; ring_bytes]),
+        );
+        sock.set_nagle_enabled(!self.buffer_cfg.tcp_nodelay);
+        sock.set_timeout(Some(TCP_SOCKET_TIMEOUT));
+        sock.set_keep_alive(Some(TCP_KEEP_ALIVE));
+        let endpoint = IpEndpoint::new(dst.ip().into(), dst.port());
+        if sock.listen(endpoint).is_err() {
+            // Dropping `route` records the flow as failed.
+            return false;
+        }
+        let handle = self.sockets.add(sock);
+        let (to_up_tx, mut to_up_rx) = mpsc::channel::<Vec<u8>>(64);
+        let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(64);
+        let now = Instant::now();
+        let reset = Arc::new(AtomicBool::new(false));
+
+        self.tcp_sessions.insert(
+            key,
+            TcpBridge {
+                handle,
+                to_upstream: Some(to_up_tx),
+                pending_rx: None,
+                from_upstream: from_up_rx,
+                pending_tx: AdaptiveStagingBuffer::new(now),
+                upstream_closed: false,
+                reset: Arc::clone(&reset),
+                aborted: false,
+                created_at: now,
+                closed_at: None,
+            },
+        );
+
+        let ctx = Arc::clone(ctx);
+        rt.spawn(async move {
+            let (route, head) = match route {
+                Some(route) => (Some(route), Vec::new()),
+                None => {
+                    let (host, head) = crate::sniff::read_host(&mut to_up_rx, dst.port()).await;
+                    (decide_tcp(&ctx, key, owner, host.as_deref(), guard), head)
                 }
-                ctx.telemetry.mem_logs().push(
-                    MemLogLevel::Warn,
-                    MemLogCategory::Bypass,
-                    if proc_name.is_empty() {
-                        "tun"
-                    } else {
-                        &proc_name
-                    },
-                    format!("TUN TCP blocked -> {dst} [{}]", outcome.rule_name),
-                );
-                return false;
-            }
-
-            // Open a dedicated smoltcp TCP listener using the active profile's ring size.
-            let ring_bytes = self.buffer_cfg.ring_bytes;
-            let mut sock = SmolTcpSocket::new(
-                SmolTcpBuffer::new(vec![0u8; ring_bytes]),
-                SmolTcpBuffer::new(vec![0u8; ring_bytes]),
-            );
-            sock.set_nagle_enabled(!self.buffer_cfg.tcp_nodelay);
-            sock.set_timeout(Some(TCP_SOCKET_TIMEOUT));
-            sock.set_keep_alive(Some(TCP_KEEP_ALIVE));
-            let endpoint = IpEndpoint::new(dst.ip().into(), dst.port());
-            if sock.listen(endpoint).is_err() {
-                flow.fail();
-                return false;
-            }
-            let handle = self.sockets.add(sock);
-            let (to_up_tx, to_up_rx) = mpsc::channel::<Vec<u8>>(64);
-            let (from_up_tx, from_up_rx) = mpsc::channel::<Vec<u8>>(64);
-            let now = Instant::now();
-
-            self.tcp_sessions.insert(
-                key,
-                TcpBridge {
-                    handle,
-                    to_upstream: Some(to_up_tx),
-                    pending_rx: None,
-                    from_upstream: from_up_rx,
-                    pending_tx: AdaptiveStagingBuffer::new(now),
-                    upstream_closed: false,
-                    created_at: now,
-                    closed_at: None,
-                },
-            );
-
-            if let Some(service) = hijack {
+            };
+            match route {
                 // DNS sent into the tunnel is answered here, never forwarded.
-                rt.spawn(async move {
+                Some(TcpRoute::Dns(service, flow)) => {
                     crate::dns::serve_bridge(service, to_up_rx, from_up_tx).await;
                     flow.close();
-                });
-                return true;
+                }
+                Some(TcpRoute::Relay(req)) => {
+                    upstream::run_tcp(*req, head, to_up_rx, from_up_tx, &reset).await;
+                }
+                None => reset.store(true, Ordering::Release),
             }
-            let req = UpstreamTarget {
-                ctx: Arc::clone(ctx),
-                dst,
-                domain,
-                process_name: proc_name,
-                process_path: proc_path,
-                action: outcome.action,
-                node,
-                nic,
-                nic_missing_policy: outcome.nic_missing_policy,
-                guard: self.guard,
-                flow,
-            };
-            rt.spawn(async move {
-                upstream::run_tcp(req, to_up_rx, from_up_tx).await;
-            });
-        }
+        });
         true
+    }
+
+    /// Answer a refused SYN with a reset, so the app fails at once instead of
+    /// resending into silence until its connect timeout.
+    fn refuse(&mut self, syn: &[u8]) {
+        if let Some(reply) = build_tcp_reset(syn) {
+            self.phy.tx_queue.push_back(reply);
+        }
     }
 
     fn pump_tcp_bridges(&mut self) -> bool {
@@ -837,6 +818,11 @@ impl TunStack {
         let buf_cfg = self.buffer_cfg;
         for (&key, bridge) in &mut self.tcp_sessions {
             let sock = self.sockets.get_mut::<SmolTcpSocket>(bridge.handle);
+            if bridge.aborted {
+                // The poll since the abort has sent the reset.
+                dead.push(key);
+                continue;
+            }
             sock.set_nagle_enabled(!buf_cfg.tcp_nodelay);
             sock.set_ack_delay(if buf_cfg.tcp_nodelay {
                 None
@@ -945,10 +931,21 @@ impl TunStack {
                 dead.push(key);
                 continue;
             }
-            if bridge.upstream_closed
+            let drained = bridge.upstream_closed
                 && bridge.pending_tx.is_empty()
-                && bridge.from_upstream.is_empty()
-            {
+                && bridge.from_upstream.is_empty();
+            if drained && bridge.reset.load(Ordering::Acquire) {
+                // Data already relayed goes out first; an app that stopped
+                // reading only holds this back until the close grace ends.
+                let closed_at = *bridge.closed_at.get_or_insert_with(Instant::now);
+                if sock.send_queue() == 0 || closed_at.elapsed() >= TCP_CLOSE_GRACE {
+                    sock.abort();
+                    bridge.aborted = true;
+                    moved = true;
+                }
+                continue;
+            }
+            if drained {
                 let closed_at = *bridge.closed_at.get_or_insert_with(Instant::now);
                 if sock.is_open() {
                     sock.close();
@@ -1085,12 +1082,23 @@ impl TunStack {
         } else {
             dst
         };
-        let outcome = evaluate_flow_target(
-            &dns,
+        let announced = (!is_dns_gateway
+            && domain.is_none()
+            && crate::sniff::wants_host(
+                ctx,
+                &snapshot,
+                (proc_pid, &proc_name, &proc_path),
+                dst,
+                TransportProtocol::Udp,
+            ))
+        .then(|| crate::sniff::quic_host(&payloads).host())
+        .flatten();
+        let shown_host = domain.as_deref().or(announced.as_deref());
+        let (outcome, by_name) = crate::sniff::evaluate_named(
+            ctx,
             &snapshot,
-            &ctx.loop_guard,
             (proc_pid, &proc_name, &proc_path),
-            domain.as_deref(),
+            shown_host,
             eval_dst,
             TransportProtocol::Udp,
         );
@@ -1107,7 +1115,7 @@ impl TunStack {
                 .clone()
                 .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
         };
-        let record = build_record_for_target(
+        let mut record = build_record_for_target(
             EngineMode::Tun,
             "tun-client",
             proc_pid,
@@ -1115,11 +1123,15 @@ impl TunStack {
             &proc_path,
             TransportProtocol::Udp,
             src,
-            domain.as_deref(),
+            shown_host,
             dst,
             &outcome,
             nic.as_deref(),
         );
+        if domain.is_none() {
+            record.dst_ip = Some(dst.ip());
+            record.is_ipv6 = dst.is_ipv6();
+        }
         let flow = ctx.telemetry.begin_flow(
             record,
             outcome.eval_ns,
@@ -1214,10 +1226,14 @@ impl TunStack {
         );
 
         let reply_tx = self.udp_reply_tx.clone();
+        // A direct flow keeps the address the app chose.
+        let named = by_name && domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
+        let domain = domain.or_else(|| announced.filter(|_| named));
         let req = UpstreamTarget {
             ctx: Arc::clone(ctx),
             dst,
             domain,
+            named,
             process_name: proc_name,
             process_path: proc_path,
             action: outcome.action,
@@ -1238,6 +1254,230 @@ impl TunStack {
             .await;
         });
     }
+}
+
+/// Whether a UDP flow's rules may hinge on a host name that the datagrams so
+/// far only begin to spell.
+fn hello_cut_short(
+    ctx: &EngineContext,
+    dst: SocketAddr,
+    owner: Option<&crate::process::RunningProcessInfo>,
+    payloads: &[Vec<u8>],
+) -> bool {
+    crate::sniff::quic_host(payloads) == crate::sniff::Found::More
+        && known_only_by_address(dst)
+        && crate::sniff::wants_host(
+            ctx,
+            &ctx.rules.snapshot(),
+            crate::sniff::app_of(owner),
+            dst,
+            TransportProtocol::Udp,
+        )
+}
+
+/// How an admitted TCP flow is served.
+enum TcpRoute {
+    /// Answered by the built-in resolver.
+    Dns(
+        Arc<crate::dns::DnsService>,
+        proxyfilter_core::telemetry::FlowGuard,
+    ),
+    Relay(Box<UpstreamTarget>),
+}
+
+/// Whether neither the built-in resolver nor FakeIP explains this address.
+fn known_only_by_address(dst: SocketAddr) -> bool {
+    crate::dns::current().is_none_or(|dns| {
+        !dns.is_gateway(dst.ip())
+            && matches!(
+                crate::dns::restore(Some(&dns), dst.ip()),
+                crate::dns::FakeLookup::NotFake
+            )
+    })
+}
+
+/// Evaluate the rules for one TCP flow and open its record. `announced` is
+/// the host name found in the first bytes, if any. `None` means the flow was
+/// refused and recorded.
+fn decide_tcp(
+    ctx: &Arc<EngineContext>,
+    (src, dst): FlowKey,
+    owner: Option<crate::process::RunningProcessInfo>,
+    announced: Option<&str>,
+    guard: OutboundGuard,
+) -> Option<TcpRoute> {
+    let (proc_pid, proc_name, proc_path) = owner_fields(owner);
+    let snapshot = ctx.rules.snapshot();
+    let dns_svc = crate::dns::current();
+    // A DNS query aimed at the pool's reserved adapter IP (.1 / ::1) is
+    // answered locally instead of failing closed as an unmapped FakeIP.
+    let is_dns_gateway =
+        dst.port() == 53 && dns_svc.as_ref().is_some_and(|s| s.is_gateway(dst.ip()));
+    // A FakeIP destination is restored to its domain before the rules run;
+    // an address from the pool without a mapping must never be dialed.
+    let domain = if is_dns_gateway {
+        None
+    } else {
+        match crate::dns::restore(dns_svc.as_deref(), dst.ip()) {
+            crate::dns::FakeLookup::Domain(domain) => Some(domain),
+            crate::dns::FakeLookup::Unmapped => {
+                ctx.telemetry.mem_logs().push(
+                    MemLogLevel::Warn,
+                    MemLogCategory::Bypass,
+                    "fakeip",
+                    format!("TUN TCP refused unmapped FakeIP -> {dst}"),
+                );
+                return None;
+            }
+            crate::dns::FakeLookup::NotFake => None,
+        }
+    };
+    let eval_dst = if domain.is_some() {
+        unspecified_peer(dst)
+    } else {
+        dst
+    };
+    let shown_host = domain.as_deref().or(announced);
+    let (outcome, by_name) = crate::sniff::evaluate_named(
+        ctx,
+        &snapshot,
+        (proc_pid, &proc_name, &proc_path),
+        shown_host,
+        eval_dst,
+        TransportProtocol::Tcp,
+    );
+    let hijack = dns_svc.filter(|_| dns_hijack_applies(&outcome, dst.port()));
+    let node = match &outcome.action {
+        RuleAction::Proxy(id) => snapshot.lookup_route(id),
+        _ => None,
+    };
+    let nic = match &outcome.action {
+        RuleAction::DirectNic(id) => Some(id.clone()),
+        _ => outcome
+            .via_nic
+            .clone()
+            .or_else(|| node.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
+    };
+
+    let mut record = build_record_for_target(
+        EngineMode::Tun,
+        "tun-client",
+        proc_pid,
+        &proc_name,
+        &proc_path,
+        TransportProtocol::Tcp,
+        src,
+        shown_host,
+        dst,
+        &outcome,
+        nic.as_deref(),
+    );
+    if domain.is_none() {
+        record.dst_ip = Some(dst.ip());
+        record.is_ipv6 = dst.is_ipv6();
+    }
+    let protection = ctx.protection.load_full();
+    let flow = ctx.telemetry.begin_flow(
+        record,
+        outcome.eval_ns,
+        &outcome.action,
+        protection.handle_direct_connections,
+    );
+
+    let missing_proxy =
+        hijack.is_none() && matches!(outcome.action, RuleAction::Proxy(_)) && node.is_none();
+    if matches!(
+        outcome.action,
+        RuleAction::Block | RuleAction::AdaptiveGroup { .. }
+    ) || missing_proxy
+        || (is_dns_gateway && hijack.is_none())
+    {
+        if !flow.block() {
+            // A resent SYN of an attempt already logged and counted.
+            snapshot.uncount(&outcome);
+            return None;
+        }
+        let shown_dst = match announced {
+            Some(host) => format!("{host}:{}", dst.port()),
+            None => dst.to_string(),
+        };
+        ctx.telemetry.mem_logs().push(
+            MemLogLevel::Warn,
+            MemLogCategory::Bypass,
+            if proc_name.is_empty() {
+                "tun"
+            } else {
+                &proc_name
+            },
+            format!("TUN TCP blocked -> {shown_dst} [{}]", outcome.rule_name),
+        );
+        return None;
+    }
+    if let Some(service) = hijack {
+        return Some(TcpRoute::Dns(service, flow));
+    }
+    // A direct flow keeps the address the app chose.
+    let named = by_name && domain.is_none() && matches!(outcome.action, RuleAction::Proxy(_));
+    let domain = domain.or_else(|| announced.filter(|_| named).map(str::to_owned));
+    Some(TcpRoute::Relay(Box::new(UpstreamTarget {
+        ctx: Arc::clone(ctx),
+        dst,
+        domain,
+        named,
+        process_name: proc_name,
+        process_path: proc_path,
+        action: outcome.action,
+        node,
+        nic,
+        nic_missing_policy: outcome.nic_missing_policy,
+        guard,
+        flow,
+    })))
+}
+
+/// The RST|ACK a host sends when nothing accepts `syn`.
+pub(crate) fn build_tcp_reset(syn: &[u8]) -> Option<Vec<u8>> {
+    let parsed = parse_ip_packet(syn).filter(|p| p.proto == 6)?;
+    let ip_header = if parsed.src.is_ipv4() {
+        usize::from(syn[0] & 0x0f) * 4
+    } else {
+        40
+    };
+    let seq = u32::from_be_bytes(syn.get(ip_header + 4..ip_header + 8)?.try_into().ok()?);
+    // SYN and FIN each take one sequence number.
+    let used = parsed.payload.len() as u32
+        + u32::from(parsed.tcp_flags & 0x02 != 0)
+        + u32::from(parsed.tcp_flags & 0x01 != 0);
+    let mut reply = match (parsed.src.ip(), parsed.dst.ip()) {
+        (IpAddr::V4(app), IpAddr::V4(dst)) => {
+            let mut p = vec![0u8; 40];
+            p[0] = 0x45;
+            p[2..4].copy_from_slice(&40u16.to_be_bytes());
+            p[8] = 64;
+            p[9] = 6;
+            p[12..16].copy_from_slice(&dst.octets());
+            p[16..20].copy_from_slice(&app.octets());
+            p
+        }
+        (IpAddr::V6(app), IpAddr::V6(dst)) => {
+            let mut p = vec![0u8; 60];
+            p[0] = 0x60;
+            p[4..6].copy_from_slice(&20u16.to_be_bytes());
+            p[6] = 6;
+            p[7] = 64;
+            p[8..24].copy_from_slice(&dst.octets());
+            p[24..40].copy_from_slice(&app.octets());
+            p
+        }
+        _ => return None,
+    };
+    let at = reply.len() - 20;
+    reply[at..at + 2].copy_from_slice(&parsed.dst.port().to_be_bytes());
+    reply[at + 2..at + 4].copy_from_slice(&parsed.src.port().to_be_bytes());
+    reply[at + 8..at + 12].copy_from_slice(&seq.wrapping_add(used).to_be_bytes());
+    reply[at + 12] = 0x50;
+    reply[at + 13] = 0x14; // RST | ACK
+    crate::windivert_engine::nat::recalc_checksums(&mut reply).then_some(reply)
 }
 
 /// DNS sent into the tunnel is answered by the built-in resolver unless a rule
@@ -1743,8 +1983,138 @@ mod tests {
         assert_eq!(parsed.tcp_flags & 0x12, 0x12, "SYN+ACK flags must be set");
     }
 
+    /// `reply` must be the reset a host sends for `syn`: endpoints swapped,
+    /// the SYN acknowledged, checksums valid.
+    fn assert_reset(reply: &[u8], syn: &[u8]) {
+        let (r, s) = (
+            parse_ip_packet(reply).unwrap(),
+            parse_ip_packet(syn).unwrap(),
+        );
+        assert_eq!((r.src, r.dst, r.proto), (s.dst, s.src, 6));
+        assert_eq!(r.tcp_flags, 0x14);
+        assert!(r.payload.is_empty());
+        let ip = Ipv4Packet::new_checked(reply).unwrap();
+        assert!(ip.verify_checksum());
+        let tcp = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert!(tcp.verify_checksum(&ip.src_addr().into(), &ip.dst_addr().into()));
+        let asked = Ipv4Packet::new_checked(syn).unwrap();
+        let asked = TcpPacket::new_checked(asked.payload()).unwrap();
+        assert_eq!(tcp.ack_number(), asked.seq_number() + 1);
+    }
+
+    /// The app's ACK of `syn_ack`, carrying `payload`.
+    fn first_data(syn_ack: &[u8], payload: &[u8]) -> Vec<u8> {
+        let from = Ipv4Packet::new_checked(syn_ack).unwrap();
+        let seen = TcpPacket::new_checked(from.payload()).unwrap();
+        let mut pkt = vec![0u8; 40 + payload.len()];
+        pkt[40..].copy_from_slice(payload);
+        let mut ip = Ipv4Packet::new_unchecked(&mut pkt[..]);
+        ip.set_version(4);
+        ip.set_header_len(20);
+        ip.set_total_len(40 + payload.len() as u16);
+        ip.set_hop_limit(64);
+        ip.set_next_header(smoltcp::wire::IpProtocol::Tcp);
+        ip.set_src_addr(from.dst_addr());
+        ip.set_dst_addr(from.src_addr());
+        ip.fill_checksum();
+        let mut tcp = TcpPacket::new_unchecked(ip.payload_mut());
+        tcp.set_src_port(seen.dst_port());
+        tcp.set_dst_port(seen.src_port());
+        tcp.set_seq_number(seen.ack_number());
+        tcp.set_ack_number(seen.seq_number() + 1);
+        tcp.set_header_len(20);
+        tcp.set_ack(true);
+        tcp.set_psh(true);
+        tcp.set_window_len(65_535);
+        tcp.fill_checksum(&from.dst_addr().into(), &from.src_addr().into());
+        pkt
+    }
+
+    /// A rule for a name cannot be decided at the SYN; it is once the first
+    /// bytes arrive, before anything is dialed.
     #[tokio::test]
-    async fn blocked_rule_drops_syn_and_records_tun_telemetry() {
+    async fn a_domain_rule_blocks_the_connection_when_its_name_arrives() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        let ctx = make_ctx(RuleAction::Direct, DnsAndLeakConfig::default());
+        let rule = proxyfilter_core::RoutingRule {
+            id: "d".into(),
+            name: "d".into(),
+            enabled: true,
+            domains: vec!["*.blocked.test".into()],
+            action: RuleAction::Block,
+            ..Default::default()
+        };
+        ctx.rules.hot_reload(vec![rule], vec![], RuleAction::Direct);
+        let mock = MockTunDevice::new(1500);
+        let mut stack = TunStack::new(&TunConfig::default());
+        let handle = tokio::runtime::Handle::current();
+        for (sport, host, refused) in [
+            (51_301, "www.blocked.test", true),
+            (51_302, "www.fine.test", false),
+        ] {
+            mock.inject_from_host(craft_ipv4_tcp_syn(
+                Ipv4Addr::new(198, 18, 0, 2),
+                sport,
+                Ipv4Addr::LOCALHOST,
+                port,
+            ));
+            stack.step(&mock, &ctx, &handle);
+            let syn_ack = mock.take_to_host().expect("the app must get to speak");
+            let ask = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+            mock.inject_from_host(first_data(&syn_ack, ask.as_bytes()));
+            let mut reset = false;
+            let mut dialed = None;
+            for _ in 0..200 {
+                stack.step(&mock, &ctx, &handle);
+                while let Some(pkt) = mock.take_to_host() {
+                    reset |= parse_ip_packet(&pkt).unwrap().tcp_flags & 0x04 != 0;
+                }
+                let wait = Duration::from_millis(5);
+                if let Ok(got) = tokio::time::timeout(wait, upstream.accept()).await {
+                    dialed = Some(got.unwrap().0);
+                }
+                if reset || dialed.is_some() {
+                    break;
+                }
+            }
+            assert_eq!((reset, dialed.is_none()), (refused, refused), "{host}");
+            if let Some(mut sock) = dialed {
+                let mut got = vec![0; ask.len()];
+                sock.read_exact(&mut got).await.unwrap();
+                assert_eq!(got, ask.as_bytes(), "the bytes looked at are forwarded");
+            }
+            let snap = ctx.telemetry.snapshot(1);
+            assert_eq!(snap.recent_connections[0].dst_host, host);
+        }
+        assert_eq!(ctx.telemetry.snapshot(5).blocked_connections, 1);
+    }
+
+    #[test]
+    fn reset_works_for_ipv6_and_ignores_other_packets() {
+        let syn = tests_support::craft_ipv6_tcp_syn(
+            "2001:db8::1".parse().unwrap(),
+            40_000,
+            "2001:db8::2".parse().unwrap(),
+            443,
+        );
+        let reply = build_tcp_reset(&syn).unwrap();
+        let ip = Ipv6Packet::new_checked(&reply[..]).unwrap();
+        let tcp = TcpPacket::new_checked(ip.payload()).unwrap();
+        assert!(tcp.verify_checksum(&ip.src_addr().into(), &ip.dst_addr().into()));
+        assert_eq!((tcp.src_port(), tcp.dst_port()), (443, 40_000));
+        assert!(tcp.rst() && tcp.ack());
+        let udp = build_udp_packet(
+            "10.0.0.1:1".parse().unwrap(),
+            "10.0.0.2:2".parse().unwrap(),
+            b"x",
+        );
+        assert!(build_tcp_reset(&udp.unwrap()).is_none());
+        assert!(build_tcp_reset(&[]).is_none());
+    }
+
+    #[tokio::test]
+    async fn blocked_rule_resets_the_syn_and_records_tun_telemetry() {
         let cfg = TunConfig::default();
         let mock = MockTunDevice::new(1500);
         let ctx = make_ctx(RuleAction::Block, DnsAndLeakConfig::default());
@@ -1756,13 +2126,11 @@ mod tests {
             Ipv4Addr::new(203, 0, 113, 10),
             80,
         );
-        mock.inject_from_host(syn);
+        mock.inject_from_host(syn.clone());
         stack.step(&mock, &ctx, &tokio::runtime::Handle::current());
 
-        assert!(
-            mock.take_to_host().is_none(),
-            "blocked SYN must not get SYN-ACK"
-        );
+        assert_reset(&mock.take_to_host().expect("a refused SYN is reset"), &syn);
+        assert!(mock.take_to_host().is_none());
         let snap = ctx.telemetry.snapshot(5);
         assert_eq!(snap.blocked_connections, 1);
         assert_eq!(snap.recent_connections[0].engine_used, EngineMode::Tun);
@@ -1833,7 +2201,7 @@ mod tests {
         // A retransmitted SYN joins the waiting flow instead of opening another.
         // It goes into the same step: answers are only taken at the start of a
         // step, so a fast lookup cannot decide the flow in between.
-        mock.inject_from_host(syn);
+        mock.inject_from_host(syn.clone());
         stack.step(&mock, &ctx, &handle);
         assert!(stack.has_pending());
         assert_eq!(ctx.telemetry.snapshot(5).total_connections, 0);
@@ -1849,7 +2217,8 @@ mod tests {
         let snap = ctx.telemetry.snapshot(5);
         assert_eq!(snap.total_connections, 2, "one decision per flow");
         assert_eq!(snap.blocked_connections, 2);
-        assert!(mock.take_to_host().is_none(), "blocked SYN gets no SYN-ACK");
+        assert_reset(&mock.take_to_host().expect("a refused SYN is reset"), &syn);
+        assert!(mock.take_to_host().is_none());
 
         // Later datagrams of the refused UDP flow are dropped without a new decision.
         mock.inject_from_host(build_udp_packet(src, dst, b"c").unwrap());
@@ -2195,6 +2564,8 @@ mod tests {
         stack.tcp_sessions.insert(
             (src, dst),
             TcpBridge {
+                reset: Default::default(),
+                aborted: false,
                 handle: srv_handle,
                 to_upstream: Some(to_up_tx),
                 pending_rx: None,
@@ -2467,6 +2838,8 @@ mod tests {
         stack.tcp_sessions.insert(
             (src, dst),
             TcpBridge {
+                reset: Default::default(),
+                aborted: false,
                 handle: srv_handle,
                 to_upstream: Some(to_up_tx),
                 pending_rx: Some(chunk1),
@@ -2616,6 +2989,8 @@ mod tests {
         stack.tcp_sessions.insert(
             (src, dst),
             TcpBridge {
+                reset: Default::default(),
+                aborted: false,
                 handle: srv_handle,
                 to_upstream: Some(to_up_tx),
                 pending_rx: None,
@@ -2679,6 +3054,7 @@ mod tests {
             ctx: Arc::clone(&ctx),
             dst: peer_addr,
             domain: None,
+            named: false,
             process_name: String::new(),
             process_path: String::new(),
             action: RuleAction::Direct,
@@ -2689,7 +3065,8 @@ mod tests {
             flow,
         };
         let run_task = tokio::spawn(async move {
-            upstream::run_tcp(req, to_up_rx, from_up_tx).await;
+            let reset = AtomicBool::new(false);
+            upstream::run_tcp(req, Vec::new(), to_up_rx, from_up_tx, &reset).await;
         });
 
         tokio::time::timeout(Duration::from_secs(2), accepted_rx)
