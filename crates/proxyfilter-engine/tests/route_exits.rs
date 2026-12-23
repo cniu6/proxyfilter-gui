@@ -282,6 +282,10 @@ fn context() -> Arc<EngineContext> {
                 "7006",
                 RuleAction::Proxy("B".into()),
             ),
+            RoutingRule {
+                domains: vec!["*.blocked.test".into()],
+                ..rule("site-block", 60, &[], "", RuleAction::Block)
+            },
             rule("7001-to-A", 50, &[], "7001", RuleAction::Proxy("A".into())),
             rule("7002-to-B", 50, &[], "7002", RuleAction::Proxy("B".into())),
             rule("7003-block", 50, &[], "7003", RuleAction::Block),
@@ -398,7 +402,7 @@ fn check_exits(mode: EngineMode) -> Vec<String> {
     assert_eq!(engine.status(), EngineStatus::Running);
     let socks = mode == EngineMode::MixedInbound;
 
-    let cases: [(&str, &Path, &str, u16, &str); 14] = [
+    let cases: [(&str, &Path, &str, u16, &str); 16] = [
         ("default rule", &allowed, "tcp", 7, "direct"),
         ("port 7001 to A", &allowed, "tcp", 7001, "A"),
         ("port 7002 to B", &allowed, "tcp", 7002, "B"),
@@ -408,6 +412,14 @@ fn check_exits(mode: EngineMode) -> Vec<String> {
         ("procb on 7006 to B", &procb, "tcp", 7006, "B"),
         ("other app on 7006", &allowed, "tcp", 7006, "direct"),
         ("python3 blocked", &blocked, "tcp", 7, "blocked"),
+        (
+            "site by name",
+            &allowed,
+            "http:www.blocked.test",
+            7,
+            "blocked",
+        ),
+        ("another site", &allowed, "http:www.fine.test", 7, "direct"),
         ("UDP default rule", &allowed, "udp", 7, "direct"),
         ("UDP 7002 to B", &allowed, "udp", 7002, "B"),
         ("UDP 7001, A has no UDP", &allowed, "udp", 7001, "blocked"),
@@ -416,6 +428,10 @@ fn check_exits(mode: EngineMode) -> Vec<String> {
     ];
     let mut failed = vec![];
     for (label, app, kind, port, expected) in cases {
+        // A SOCKS client that hands over an address has not named the site.
+        if socks && kind.starts_with("http:") {
+            continue;
+        }
         proxies.clear();
         let peer = probe(app, kind, port, socks);
         std::thread::sleep(Duration::from_millis(100));

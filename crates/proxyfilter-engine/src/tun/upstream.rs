@@ -13,6 +13,7 @@ use proxyfilter_core::{
     UpstreamRoute,
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -25,6 +26,9 @@ pub(crate) struct UpstreamTarget {
     pub ctx: Arc<EngineContext>,
     pub dst: SocketAddr,
     pub domain: Option<String>,
+    /// `domain` was read from the app's first bytes and a proxy should connect
+    /// to it, although `dst` is a real address.
+    pub named: bool,
     pub process_name: String,
     pub process_path: String,
     pub action: RuleAction,
@@ -115,10 +119,16 @@ fn ensure_ipv6_guard(ctx: &EngineContext, dst: SocketAddr, hop: SocketAddr) -> R
     Ok(())
 }
 
+/// Relay one TUN connection. `head` holds bytes already taken from
+/// `to_upstream`. `reset` is set before `from_upstream` closes when the app
+/// should see a reset instead of a normal close: the upstream could not be
+/// reached, or it broke off.
 pub(super) async fn run_tcp(
     req: UpstreamTarget,
+    head: Vec<u8>,
     mut to_upstream: mpsc::Receiver<Vec<u8>>,
     from_upstream: mpsc::Sender<Vec<u8>>,
+    reset: &AtomicBool,
 ) {
     let start = Instant::now();
     let upstream = match connect_tcp(&req, canonical(req.dst)).await {
@@ -126,6 +136,7 @@ pub(super) async fn run_tcp(
         Err(err) => {
             let proxied = matches!(req.action, RuleAction::Proxy(_));
             req.flow.fail_with(crate::failure::classify(&err, proxied));
+            reset.store(true, Ordering::Release);
             return;
         }
     };
@@ -139,7 +150,15 @@ pub(super) async fn run_tcp(
     let mut blocked_dns = false;
     let up = async {
         let mut batch = Vec::new();
-        while let Some(chunk) = to_upstream.recv().await {
+        let mut head = Some(head).filter(|h| !h.is_empty());
+        loop {
+            let chunk = match head.take() {
+                Some(chunk) => chunk,
+                None => match to_upstream.recv().await {
+                    Some(chunk) => chunk,
+                    None => break,
+                },
+            };
             if let Some(frames) = dns.as_mut() {
                 let protection = req.ctx.protection.load_full();
                 let ready = match frames.push(&chunk, &req.ctx.loop_guard, &protection, proxied) {
@@ -197,7 +216,11 @@ pub(super) async fn run_tcp(
                 biased;
                 _ = from_upstream.closed() => break,
                 res = reader.read(&mut buf) => match res {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => break,
+                    Err(err) => {
+                        reset.store(crate::transparent::cut_off(err.kind()), Ordering::Release);
+                        break;
+                    }
                     Ok(n) => n,
                 },
             };
@@ -215,6 +238,8 @@ pub(super) async fn run_tcp(
     let _ = tokio::join!(up, down);
     if blocked_dns {
         req.flow.block();
+    } else if reset.load(Ordering::Acquire) {
+        req.flow.end_relay(proxyfilter_core::FailureReason::Reset);
     } else {
         req.flow.close();
     }
@@ -514,7 +539,7 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
             // FakeIPv6 placeholders resolve remotely on the proxy without leaking local IPv6.
             let is_fake_domain =
                 req.domain.is_some() && crate::dns::current().is_some_and(|s| s.owns(dst.ip()));
-            if !is_fake_domain {
+            if !is_fake_domain && !req.named {
                 ensure_ipv6_guard(&req.ctx, dst, hop)?;
             }
             let nic = req.nic.as_deref().or(proxy.bind_nic_id.as_deref());
@@ -601,7 +626,7 @@ pub(crate) async fn run_udp(
     let fake_domain = req
         .domain
         .as_deref()
-        .filter(|_| crate::dns::current().is_some_and(|s| s.owns(dst.ip())));
+        .filter(|_| req.named || crate::dns::current().is_some_and(|s| s.owns(dst.ip())));
     let mut upstream_dst = dst;
     if let (Some(domain), RuleAction::Direct | RuleAction::DirectNic(_)) =
         (fake_domain, &req.action)
