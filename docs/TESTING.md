@@ -921,3 +921,9 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 - **新增测试**：`system_backdrops_never_use_the_legacy_blur`、`gpui_only_hears_about_opacity_changes_with_system_backdrops`。
 - **本机检查**：`cargo fmt --all -- --check`；默认特性与 `--no-default-features` 的 clippy 和全部测试；桌面程序用 `x86_64-pc-windows-gnu` 交叉 clippy，无警告。
 - **未覆盖**：Windows 11 实机的切换观感。从纯色切到亚克力仍会先写一次云母再写亚克力，是否看得出来需实机确认。
+
+### 一并修复：macOS 启动子进程时认不出连接的程序
+
+`Full desktop (macos-15)` 两次都失败在原有用例 `async_resolve_answers_through_the_lookup_thread`（得到 `None`），两次都与另一个启动子进程的用例同时发生。macOS 上，子进程在 exec 完成前共享父进程的全部套接字和映像，按套接字查所有者会得到两个同等的 PID，过去一律当作无法判断。实际使用中，程序启动子进程的瞬间也可能认不出，按程序的规则会漏。
+
+现在这些 PID 运行的是同一个程序时，返回启动其他进程的那一个；程序不同或读不到路径时仍不猜，只对这几个 PID 重查一次。新增 `a_shared_socket_names_an_owner_only_within_one_program`（三端运行）和 `starting_children_does_not_hide_the_owner`（仅 macOS，边启动子进程边查 150 次）。本机只能做 `aarch64-apple-darwin` 交叉 clippy，macOS 用例由 CI 运行。
