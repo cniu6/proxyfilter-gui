@@ -1,65 +1,126 @@
-//! The Connections page: a single toolbar card, then the dense table (or the
-//! text log), so the toolbar stays put and only the rows scroll.
-use super::{display, live_selection, shown_snapshot, table, tr, visible, ConnStateFilter};
-use crate::format::{format_bps, format_bytes};
-use crate::i18n::common;
+//! The Connections page: the overview band where there is room for it, then
+//! the table straight away. Filters sit in its header, the search in the
+//! title bar, and the actions for ticked rows appear only while there are any.
+use super::lines::{lines, Line};
+use super::view::Focus;
+use super::{detail, display, shown_snapshot, table, tr, visible};
 use crate::ui::app_icons;
 use crate::ui::components::{card, hint, mono_box, section_header};
-use crate::ui::palette;
-use crate::ui::tokens::{BADGE_TEXT, SECTION_TITLE};
-use crate::ui::widgets::control::{search_input, ControlExt};
-use crate::ui::widgets::{dense_table, segmented};
-use crate::ui::{ProtoFilter, ProxyFilterApp};
-use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex,
-    theme::ActiveTheme,
-    v_flex, IconName, StyledExt,
-};
+use crate::ui::prefs::BandMode;
+use crate::ui::tokens;
+use crate::ui::views::overview::band;
+use crate::ui::widgets::{dense_table, side_panel::GAP};
+use crate::ui::ProxyFilterApp;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::TransportProtocol;
+
+/// From this page width the details sit beside the table.
+const BESIDE_FROM: Pixels = px(900.);
 
 pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl IntoElement {
     let snap = shown_snapshot(app);
     for rec in &snap.recent_connections {
         app_icons::warm_name_index(&rec.process_name, &rec.process_path);
     }
-    let rows = visible(app, cx);
-    let selected = live_selection(app.conn_selected, &rows);
     let direct_details = app
         .core
         .config
         .read()
         .advanced_protection
         .handle_direct_connections;
+    let banded = match app.desk.band {
+        BandMode::Always => app.tables_fill(),
+        BandMode::Never => false,
+        BandMode::Auto => app.tables_fill() && !app.cramped,
+    };
+    let body = if app.conn_view.log {
+        log(app, cx)
+    } else {
+        list(app, direct_details, cx)
+    };
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap(GAP)
+        .when(banded, |page| {
+            page.child(band::render(&app.snapshot, app.compact, cx))
+        })
+        .when(!direct_details, |page| {
+            page.child(hint(tr::private_direct(), cx))
+        })
+        .child(body)
+        // Below the list, so ticking the first row never moves the others
+        // under the pointer: a Shift-click right after lands where it looks.
+        .children(super::batch_bar::render(app, cx))
+}
+
+fn log(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> AnyElement {
+    let lines = display::logs(&visible(app, cx), &super::proxy_names(app));
+    card(cx)
+        .flex_1()
+        .min_h_0()
+        .child(section_header(
+            tr::logs(),
+            tr::log_limit(lines.len()),
+            None,
+            cx,
+        ))
+        .child(mono_box(lines, tr::no_logs(), cx))
+        .into_any_element()
+}
+
+fn list(
+    app: &ProxyFilterApp,
+    direct_details: bool,
+    cx: &mut Context<ProxyFilterApp>,
+) -> AnyElement {
+    let snap = shown_snapshot(app);
+    let lines = lines(app, cx);
+    let listed = visible(app, cx).len();
+    let beside = app.content_w >= BESIDE_FROM;
+    let details = app
+        .conn_view
+        .focus
+        .as_ref()
+        .filter(|_| app.desk.details)
+        .and_then(|focus| {
+            let line = lines.iter().find(|line| line.focus() == *focus)?;
+            Some(match (line, focus) {
+                (Line::Program(program), Focus::Program(_)) => {
+                    detail::program(app, program, beside, cx)
+                }
+                (Line::Conn { row, .. }, _) => {
+                    detail::connection(app, row, beside, &super::proxy_names(app), cx)
+                }
+                _ => return None,
+            })
+        });
+    let panel = if beside && details.is_some() {
+        app.desk.details_width() + GAP
+    } else {
+        px(0.)
+    };
+    // The frame's border and the selection rail take four pixels.
+    let shown = table::shown(app, f32::from(app.content_w - panel) - 4.);
     let footer = dense_table::footer(
-        tr::summary_footer(
+        tr::totals(
             snap.active_connections,
-            format_bps(snap.current_down_bps),
-            format_bps(snap.current_up_bps),
-            format_bytes(snap.total_down_bytes),
-            format_bytes(snap.total_up_bytes),
+            snap.closed_connections,
+            snap.blocked_connections,
+            snap.error_connections,
         ),
-        tr::snapshot(rows.len(), snap.recent_connections.len()),
+        tr::snapshot(listed, snap.recent_connections.len()),
         cx,
     );
-
-    let body = if app.conn_logs {
-        let lines = display::logs(&rows, &super::proxy_names(app));
-        card(cx)
-            .flex_1()
-            .min_h_0()
-            .child(section_header(
-                tr::logs(),
-                tr::log_limit(lines.len()),
-                None,
-                cx,
-            ))
-            .child(mono_box(lines, tr::no_logs(), cx))
-            .into_any_element()
-    } else if rows.is_empty() {
+    let frame = dense_table::frame(cx)
+        .min_h(px(120.))
+        .when(!app.tables_fill(), |t| {
+            t.flex_none().h(tokens::SCROLLED_TABLE_H)
+        })
+        // Always there, so a filter that leaves nothing can be taken back.
+        .child(table::header(app, &shown, cx));
+    let table = if lines.is_empty() {
         let (title, detail) = if !snap.recent_connections.is_empty() {
             (tr::no_matches(), tr::change_filter())
         } else if !direct_details {
@@ -67,207 +128,17 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         } else {
             (tr::empty(), crate::ui::views::overview::idle_hint(app).1)
         };
-        dense_table::frame(cx)
-            .child(dense_table::empty(title, detail, None, cx))
-            .child(footer)
-            .into_any_element()
+        frame.child(dense_table::empty(title, detail, None, cx))
     } else {
-        let detail = selected
-            .and_then(|id| rows.iter().find(|row| row.id == id))
-            .map(|row| table::detail_panel(row, app.wide, &super::proxy_names(app), cx));
-        let table = dense_table::frame(cx)
-            .min_h(px(104.))
-            .when(!app.tables_fill(), |t| {
-                t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
-            })
-            .child(table::header(
-                app.conn_sort,
-                app.conn_sort_desc,
-                app.compact,
-                cx,
-            ))
-            .child(table::body(rows.len(), &app.conn_scroll, cx))
-            .child(footer);
-        match detail {
-            Some(panel) if app.wide => h_flex()
-                .flex_1()
-                .min_h_0()
-                .items_stretch()
-                .gap_2p5()
-                .child(table)
-                .child(panel)
-                .into_any_element(),
-            Some(panel) => v_flex()
-                .flex_1()
-                .min_h_0()
-                .gap_2p5()
-                .child(table)
-                .child(panel)
-                .into_any_element(),
-            None => table.into_any_element(),
-        }
-    };
-
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .gap_2p5()
-        .child(toolbar(app, direct_details, cx))
-        .child(super::batch_bar::render(app, cx))
-        .child(body)
-}
-
-fn toolbar(app: &ProxyFilterApp, direct_details: bool, cx: &Context<ProxyFilterApp>) -> Div {
-    let snap = shown_snapshot(app);
-    let theme = cx.theme();
-    let paused = app.conn_paused;
-    let pause = Button::new("conn-pause-toggle")
-        .icon(if paused {
-            AssetIcon::Play
-        } else {
-            AssetIcon::Pause
-        })
-        .text_label(if paused {
-            tr::resume_refresh()
-        } else {
-            tr::pause_refresh()
-        })
-        .when(paused, |b| b.primary())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_conn_pause();
-            cx.notify();
-        }));
-    let logs = Button::new("conn-logs-toggle")
-        .icon(if app.conn_logs {
-            IconName::ArrowLeft
-        } else {
-            IconName::FileText
-        })
-        .text_label(if app.conn_logs {
-            tr::back()
-        } else {
-            tr::logs()
-        })
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.conn_logs = !this.conn_logs;
-            cx.notify();
-        }));
-    let state_options: Vec<(ConnStateFilter, &'static str)> = ConnStateFilter::ALL
-        .into_iter()
-        .map(|f| (f, f.label()))
-        .collect();
-    let states = segmented::segmented(
-        "conn-state",
-        &state_options,
-        app.conn_state_filter,
-        |this, f, _, cx| {
-            this.conn_state_filter = f;
-            let ids = super::batch_bar::visible_ids(this, cx);
-            this.conn_batch.retain_visible(&ids);
-            this.sync_conn_hold();
-        },
-        cx,
-    );
-
-    let title = h_flex()
-        .min_w_0()
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .text_size(SECTION_TITLE)
-                .font_semibold()
-                .text_color(theme.foreground)
-                .child(tr::session(snap.total_connections)),
-        )
-        .child(hint(
-            tr::totals(
-                snap.active_connections,
-                snap.closed_connections,
-                snap.blocked_connections,
-                snap.error_connections,
-            ),
-            cx,
-        ));
-    let actions = h_flex()
-        .items_center()
-        .gap_1p5()
-        .when(paused, |r| {
-            r.child(
-                div()
-                    .px_2()
-                    .py_0p5()
-                    .rounded(px(4.))
-                    .bg(palette::status_tint(theme.warning, theme.is_dark()))
-                    .text_size(BADGE_TEXT)
-                    .font_medium()
-                    .text_color(theme.warning)
-                    .child(tr::paused_badge()),
-            )
-        })
-        .child(pause)
-        .child(logs);
-
-    card(cx)
-        .flex_shrink_0()
-        .gap_2()
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .child(title)
-                .child(actions),
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(v_flex().flex_1().min_w(px(220.)).child(search_input(
-                    &app.conn_search.entity(),
-                    tr::search_placeholder(),
-                )))
-                .child(states)
-                .child(protocols(app, cx)),
-        )
-        .when(!direct_details, |panel| {
-            panel.child(hint(tr::private_direct(), cx))
-        })
-}
-
-fn protocols(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
-    // Mixed never classifies QUIC. Only offer it for an explicit source label,
-    // never by port. A previously selected filter can always be cleared.
-    let quic = app.proto_filter == ProtoFilter::Quic
-        || shown_snapshot(app)
-            .recent_connections
-            .iter()
-            .any(|row| row.protocol == TransportProtocol::Quic);
-    let mut options = vec![
-        (ProtoFilter::All, common::all()),
-        (ProtoFilter::Tcp, common::transport(TransportProtocol::Tcp)),
-        (ProtoFilter::Udp, common::transport(TransportProtocol::Udp)),
-    ];
-    if quic {
-        options.push((
-            ProtoFilter::Quic,
-            common::transport(TransportProtocol::Quic),
-        ));
+        frame.child(table::body(lines.len(), shown, &app.conn_scroll, cx))
     }
-    segmented::segmented(
-        "conn-proto-filter",
-        &options,
-        app.proto_filter,
-        |this, filter, _, cx| {
-            this.proto_filter = filter;
-            let ids = super::batch_bar::visible_ids(this, cx);
-            this.conn_batch.retain_visible(&ids);
-            this.sync_conn_hold();
-        },
-        cx,
-    )
+    .child(footer);
+    let both = if beside { h_flex() } else { v_flex() };
+    both.flex_1()
+        .min_h_0()
+        .items_stretch()
+        .gap(GAP)
+        .child(table)
+        .children(details)
+        .into_any_element()
 }

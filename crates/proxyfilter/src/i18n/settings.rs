@@ -21,9 +21,7 @@ crate::i18n::catalog! {
     clear_logs;
     saved;
     cleared;
-    general;
     appearance_summary;
-    startup;
     autostart;
     autostart_summary;
     autostart_failed;
@@ -97,7 +95,6 @@ crate::i18n::catalog! {
     language_pack_hint;
     diagnostic_crash_present(count);
     diagnostic_crash_none;
-    tab_general;
     tab_live_logs;
     live_logs_title;
     live_logs_summary(used, max);

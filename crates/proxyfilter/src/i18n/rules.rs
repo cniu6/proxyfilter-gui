@@ -34,8 +34,6 @@ crate::i18n::catalog! {
     select_adapter;
     clone_suffix(name);
     proxy_node_missing;
-    search_rules;
-    search_all;
     move_top;
     move_bottom;
     shadowed_badge(pos);

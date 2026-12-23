@@ -18,6 +18,7 @@ mod window;
 pub(in crate::ui) use dialog::{close as escape, render};
 pub(in crate::ui) use rows::{copy_path, reveal};
 pub(in crate::ui) use select::Program;
+pub(in crate::ui) use target::find_window;
 
 use crate::i18n::rules::programs as tr;
 use crate::system::window_pick::{availability, Availability};

@@ -22,6 +22,31 @@
 - **异常输入**：16 种错误配置都给出对应说明。带空格、斜杠、中文或过长的 TUN 网卡名在 Linux 上改成系统接受的名字。
 - **未覆盖**：Windows 和 macOS 的 IPv6，桌面版 Windows 10/11 和 macOS 的窗口操作。
 
+## 对照 Argus 改界面（2026-12-23）
+
+分支 `claude/argus-look`，已合入 `main` 的 `46e192f`。Ubuntu 24.04，4 核，rustc 1.97.0。改了什么、哪些没做见 [Argus 界面对照表](ARGUS_UI_REVIEW.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings`，默认特性与 `--no-default-features` | 通过 |
+| `cargo test --locked --workspace` | 1212 通过，0 失败（需要特权的几项按设计忽略） |
+| `cargo test --locked --workspace --no-default-features` | 748 通过，0 失败 |
+| Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过，只证明能编译 |
+
+**真实窗口实测（Linux X11，Xvfb + openbox，软件渲染，1360×860 屏幕）。** 数据目录是临时目录，节点和规则是编的，流量来自本机回环地址上的演示程序。
+
+- 九个页面深浅主题各截一遍；连接、规则、代理、端口、设置和总览另在 760×540、900×780 看过；侧栏导航、英文、日文、125% 缩放各看过一遍。
+- 连接页：三种视图、展开收起、表头排序和筛选、右键菜单、点行看详情、`Shift` 连选、`Ctrl+A`、`Esc`、方向键、竖线多词搜索、按住 `Ctrl` 暂停。
+- 拖列边和详情面板边缘改宽，双击恢复；关掉程序再开，列宽、排序、视图和面板宽度都还在。
+- 设置页搜索、滚动时分类高亮、日志和关于；快捷键一览。
+
+**未覆盖。**
+
+- 没有在真实的 Windows 和 macOS 桌面上看过这版界面。macOS 只挪了红绿灯的位置来对齐 48 高的标题栏，没有实机确认。
+- 导出 CSV 的内容有单元测试；这台机器没有桌面门户，保存窗口打不开，只看到了失败提示，没有走完真实保存。
+- Wayland、多显示器、混合缩放、触摸板和读屏器没有复测。
+
 ## 选择程序弹窗（2026-12-23）
 
 分支 `claude/program-picker`，已合入 `main` 的 `3582f5f`。Ubuntu 24.04，4 核，rustc 1.97.0。行为说明见[规则页](RULES_PAGE.md#选择程序弹窗)。

@@ -170,7 +170,7 @@ impl StartupErrorView {
             h_flex()
                 .id("startup-window-titlebar")
                 .w_full()
-                .h(tokens::TITLEBAR_HEIGHT)
+                .h(tokens::SMALL_TITLEBAR_HEIGHT)
                 .flex_shrink_0()
                 .items_center()
                 .justify_between()

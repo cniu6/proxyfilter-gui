@@ -41,6 +41,24 @@ fn rgb(color: Hsla) -> u32 {
     (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
 }
 
+/// Press and drag from anywhere in the main window: the picker opens on its
+/// window tab and the drag starts at once, so releasing over a program ends
+/// with that program ticked. A plain click leaves the picker open to try there.
+pub(in crate::ui) fn find_window(
+    app: &mut ProxyFilterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    app.open_program_picker(
+        super::ProcModalTarget::QuickCreate,
+        super::Source::Window,
+        Vec::new(),
+        window,
+        cx,
+    );
+    begin(app, window, cx);
+}
+
 fn begin(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyFilterApp>) {
     let accent = rgb(cx.theme().primary);
     let Some(modal) = &mut app.proc_modal else {

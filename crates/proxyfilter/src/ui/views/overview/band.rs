@@ -1,0 +1,294 @@
+//! The vital figures as one strip: download, upload, connections and rule
+//! matching side by side, each a large light number over its last minutes.
+//! The overview opens with it and the connection list can carry it on top.
+use crate::format::{format_bps, format_bytes, format_duration_ns};
+use crate::i18n::{desk, overview as tr};
+use crate::ui::palette;
+use crate::ui::tokens::{BADGE_TEXT, BAND_H, CAPTION, CARD_RADIUS, FIGURE_SIZE};
+use crate::ui::typography;
+use crate::ui::widgets::sparkline::sparkline;
+use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use proxyfilter_core::TelemetrySnapshot;
+
+struct Cell {
+    id: &'static str,
+    title: &'static str,
+    value: String,
+    sub: String,
+    /// What the curve shows: the highest value of the period, or the share
+    /// that went through a proxy.
+    ceiling: String,
+    color: Hsla,
+    series: Vec<f64>,
+}
+
+const NARROW_H: Pixels = px(104.);
+const NARROW_FIGURE: Pixels = px(24.);
+
+pub(in crate::ui) fn render(snap: &TelemetrySnapshot, narrow: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .flex_shrink_0()
+        .w_full()
+        .h(if narrow { NARROW_H } else { BAND_H })
+        .items_stretch()
+        .overflow_hidden()
+        .rounded(CARD_RADIUS)
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .children(
+            cells(snap, cx)
+                .into_iter()
+                .enumerate()
+                .map(|(ix, spec)| cell(spec, ix > 0, narrow, cx)),
+        )
+}
+
+/// `12.4 MiB/s` as a figure and its unit.
+fn split_unit(value: &str) -> (&str, &str) {
+    value
+        .split_once(' ')
+        .filter(|(number, _)| number.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or((value, ""))
+}
+
+fn cell(spec: Cell, ruled: bool, narrow: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (figure, unit) = split_unit(&spec.value);
+    // Words such as "sampling" are no figure and would not fit at its size.
+    let worded = !figure.starts_with(|c: char| c.is_ascii_digit());
+    let size = match (worded, narrow) {
+        (true, _) => px(18.),
+        (_, true) => NARROW_FIGURE,
+        _ => FIGURE_SIZE,
+    };
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .when(ruled, |c| c.border_l_1().border_color(theme.border))
+        // The curve lies behind the figures, along the bottom.
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .opacity(0.75)
+                .child(sparkline(
+                    spec.series,
+                    spec.color,
+                    if narrow { px(30.) } else { px(42.) },
+                    cx,
+                )),
+        )
+        .child(
+            v_flex()
+                .id(spec.id)
+                .role(Role::Label)
+                // AccessKit exposes static text through Value, including the UIA name.
+                .aria_value(format!("{} · {} · {}", spec.title, spec.value, spec.sub))
+                .relative()
+                .size_full()
+                .px_3p5()
+                .pt_2p5()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_size(CAPTION)
+                        .child(
+                            div()
+                                .size(px(7.))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(spec.color),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme.muted_foreground)
+                                .child(spec.title),
+                        )
+                        .when(!narrow && !spec.ceiling.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(BADGE_TEXT)
+                                    .text_color(theme.muted_foreground.opacity(0.85))
+                                    .child(spec.ceiling),
+                            )
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .items_baseline()
+                        .gap_1()
+                        .min_w_0()
+                        .pt_0p5()
+                        .child(
+                            div()
+                                .font_family(typography::display_family())
+                                .text_size(size)
+                                .font_light()
+                                .line_height(relative(1.2))
+                                .truncate()
+                                .child(figure.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(CAPTION)
+                                .text_color(theme.muted_foreground)
+                                .child(unit.to_owned()),
+                        ),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(CAPTION)
+                        .text_color(theme.muted_foreground)
+                        .child(spec.sub),
+                ),
+        )
+}
+
+fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
+    let mc = palette::metric_colors(cx);
+    // Split cumulative up/down proportional samples across history, plus throughput curves.
+    let total_bytes = snap.total_down_bytes.saturating_add(snap.total_up_bytes);
+    let proxy_bytes = snap.proxy_down_bytes.saturating_add(snap.proxy_up_bytes);
+    let share_pct = if total_bytes > 0 {
+        ((proxy_bytes as f64 / total_bytes as f64) * 100.0).round() as u64
+    } else {
+        0
+    };
+    let rate = |bps| {
+        if snap.history.is_empty() {
+            tr::sampling().to_owned()
+        } else {
+            format_bps(bps)
+        }
+    };
+    let down_series: Vec<f64> = snap.history.iter().map(|p| p.down_kbps).collect();
+    let up_series: Vec<f64> = snap.history.iter().map(|p| p.up_kbps).collect();
+    let active_series: Vec<f64> = snap
+        .history
+        .iter()
+        .map(|p| p.active_connections as f64)
+        .collect();
+    let ratio_series: Vec<f64> = snap
+        .history
+        .iter()
+        .map(|p| {
+            let sum = p.direct_kbps + p.proxy_kbps;
+            if sum > 0.0 {
+                (p.proxy_kbps / sum) * 100.0
+            } else {
+                0.0
+            }
+        })
+        .collect();
+
+    let peak_down = down_series.iter().copied().fold(0.0_f64, f64::max);
+    let peak_up = up_series.iter().copied().fold(0.0_f64, f64::max);
+    let peak_active = snap
+        .history
+        .iter()
+        .map(|p| p.active_connections)
+        .max()
+        .unwrap_or(0)
+        .max(snap.active_connections as u64);
+    let rate_ceiling = |peak: f64| {
+        if peak > 0.0 {
+            desk::peak(super::chart_rate(peak))
+        } else {
+            String::new()
+        }
+    };
+
+    let eval_value = if snap.avg_rule_eval_ns == 0 {
+        format!("{share_pct}%")
+    } else {
+        format_duration_ns(snap.avg_rule_eval_ns)
+    };
+    let eval_title = if snap.avg_rule_eval_ns == 0 {
+        tr::proxy_share()
+    } else {
+        tr::rule_eval_kpi()
+    };
+    let eval_sub = if snap.blocked_connections > 0 {
+        tr::rule_eval_blocked(snap.blocked_connections)
+    } else {
+        tr::proxy_share_sub(format_bytes(proxy_bytes), format_bytes(total_bytes))
+    };
+
+    [
+        Cell {
+            id: "overview-download",
+            title: tr::download(),
+            value: rate(snap.current_down_bps),
+            sub: tr::total_down(format_bytes(snap.total_down_bytes)),
+            ceiling: rate_ceiling(peak_down),
+            color: mc.down,
+            series: down_series,
+        },
+        Cell {
+            id: "overview-upload",
+            title: tr::upload(),
+            value: rate(snap.current_up_bps),
+            sub: tr::total_up(format_bytes(snap.total_up_bytes)),
+            ceiling: rate_ceiling(peak_up),
+            color: mc.up,
+            series: up_series,
+        },
+        Cell {
+            id: "overview-active",
+            title: tr::active(),
+            value: snap.active_connections.to_string(),
+            sub: tr::active_tcp_udp(
+                snap.active_tcp_connections,
+                snap.active_udp_connections,
+                snap.total_connections,
+            ),
+            ceiling: if peak_active > 0 {
+                desk::peak(peak_active)
+            } else {
+                String::new()
+            },
+            color: mc.active,
+            series: active_series,
+        },
+        Cell {
+            id: "overview-share",
+            title: eval_title,
+            value: eval_value,
+            sub: eval_sub,
+            ceiling: if share_pct > 0 && snap.avg_rule_eval_ns > 0 {
+                desk::proxied(share_pct)
+            } else {
+                String::new()
+            },
+            color: mc.eval,
+            series: ratio_series,
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_figure_is_split_from_its_unit() {
+        use super::split_unit;
+        assert_eq!(split_unit("12.4 MiB/s"), ("12.4", "MiB/s"));
+        assert_eq!(split_unit("38%"), ("38%", ""));
+        assert_eq!(split_unit("no data yet"), ("no data yet", ""));
+    }
+}

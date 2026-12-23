@@ -1,0 +1,151 @@
+//! Window-wide choices and gestures that belong to no single page: where the
+//! navigation sits, how often the window refreshes, table columns, and the
+//! edges being dragged.
+use super::NavTab;
+use crate::ui::prefs::{self, BandMode, NavPlace};
+use crate::ui::table_prefs::TablePrefs;
+use crate::ui::tokens;
+use crate::ui::widgets::columns::ColumnDrag;
+use crate::ui::ProxyFilterApp;
+use gpui_kit::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// Where each header cell was last laid out, by table and column.
+pub(in crate::ui) type HeaderCells =
+    Rc<RefCell<HashMap<(&'static str, &'static str), Bounds<Pixels>>>>;
+
+pub(in crate::ui) struct Desk {
+    pub(in crate::ui) nav: NavPlace,
+    pub(in crate::ui) band: BandMode,
+    pub(in crate::ui) refresh_secs: u8,
+    /// The user stopped refreshing for every page.
+    pub(in crate::ui) paused: bool,
+    ticks: u8,
+    pub(in crate::ui) details: bool,
+    pub(in crate::ui) details_width: Option<u16>,
+    pub(in crate::ui) tables: TablePrefs,
+    pub(in crate::ui) shortcuts_open: bool,
+    pub(in crate::ui) column_drag: Option<ColumnDrag>,
+    /// The details panel's left edge being dragged: pointer x and width then.
+    pub(in crate::ui) details_drag: Option<(Pixels, Pixels)>,
+    pub(in crate::ui) header_cells: HeaderCells,
+}
+
+impl Desk {
+    pub(in crate::ui) fn new(saved: &prefs::UiPrefs) -> Self {
+        Self {
+            nav: saved.nav,
+            band: saved.band,
+            refresh_secs: saved.refresh_secs,
+            paused: false,
+            ticks: 0,
+            details: saved.details,
+            details_width: saved.details_width,
+            tables: saved.tables.clone(),
+            shortcuts_open: false,
+            column_drag: None,
+            details_drag: None,
+            header_cells: HeaderCells::default(),
+        }
+    }
+
+    pub(in crate::ui) fn details_width(&self) -> Pixels {
+        self.details_width
+            .map_or(tokens::SIDE_PANEL_W, |w| px(f32::from(w)))
+    }
+
+    /// One second passed. Whether the window takes a new sample now.
+    fn due(&mut self, held: bool) -> bool {
+        self.ticks = self.ticks.saturating_add(1);
+        if self.paused || held || self.ticks < self.refresh_secs {
+            return false;
+        }
+        self.ticks = 0;
+        true
+    }
+}
+
+impl ProxyFilterApp {
+    /// Called every second. Holding Ctrl on the live pages keeps what is on
+    /// screen readable, exactly as long as the key is down.
+    pub(in crate::ui) fn refresh_due(&mut self, window: &Window) -> bool {
+        let live = matches!(self.active_tab, NavTab::Overview | NavTab::Connections);
+        let held = live && window.is_window_active() && window.modifiers().control;
+        self.desk.due(held)
+    }
+
+    pub(in crate::ui) fn set_refresh_secs(&mut self, secs: u8) {
+        self.desk.refresh_secs = secs;
+        self.desk.paused = false;
+        self.save_ui_prefs();
+    }
+
+    pub(in crate::ui) fn set_nav_place(&mut self, place: NavPlace) {
+        self.desk.nav = place;
+        self.save_ui_prefs();
+    }
+
+    pub(in crate::ui) fn set_band(&mut self, mode: BandMode) {
+        self.desk.band = mode;
+        self.save_ui_prefs();
+    }
+
+    pub(in crate::ui) fn set_details(&mut self, shown: bool) {
+        self.desk.details = shown;
+        self.save_ui_prefs();
+    }
+
+    /// Follow a column or panel edge while the button is down.
+    pub(super) fn drag_edges(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.end_edge_drag(cx);
+            return;
+        }
+        if let Some(drag) = &self.desk.column_drag {
+            let width = drag.width_at(event.position.x);
+            self.desk
+                .tables
+                .set_width(drag.table, drag.column, Some(width));
+            cx.notify();
+        } else if let Some((start, width)) = self.desk.details_drag {
+            let wanted = f32::from(width + (start - event.position.x)).round();
+            let (low, high) = (*prefs::DETAILS_W.start(), *prefs::DETAILS_W.end());
+            self.desk.details_width = Some((wanted.max(0.) as u16).clamp(low, high));
+            cx.notify();
+        }
+    }
+
+    pub(super) fn end_edge_drag(&mut self, cx: &mut Context<Self>) {
+        let column = self.desk.column_drag.take().is_some();
+        let panel = self.desk.details_drag.take().is_some();
+        if column || panel {
+            self.save_ui_prefs();
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Desk;
+    use crate::ui::prefs::UiPrefs;
+
+    #[test]
+    fn a_slower_interval_skips_seconds_and_a_pause_skips_them_all() {
+        let mut desk = Desk::new(&UiPrefs {
+            refresh_secs: 2,
+            ..UiPrefs::default()
+        });
+        let taken: Vec<bool> = (0..4).map(|_| desk.due(false)).collect();
+        assert_eq!(taken, [false, true, false, true]);
+        assert!(!desk.due(true) && !desk.due(true), "held");
+        assert!(
+            desk.due(false),
+            "released: the overdue sample comes at once"
+        );
+        desk.paused = true;
+        assert!((0..5).all(|_| !desk.due(false)));
+    }
+}

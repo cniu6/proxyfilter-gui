@@ -7,7 +7,7 @@
 use super::{action_popover, batch_popovers, filter, list, nav_state, rows::RuleRow};
 use crate::i18n::rules as tr;
 use crate::ui::widgets::control::{self, ControlExt};
-use crate::ui::{components::card, ProxyFilterApp};
+use crate::ui::{components::selection_strip, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -275,10 +275,8 @@ pub(in crate::ui) fn render(
                     })),
             )
     });
-    let bar = card(cx)
-        .flex_shrink_0()
-        .gap_2()
-        .children(confirm)
+    let bar = selection_strip(cx)
+        .children(confirm.map(|line| line.w_full()))
         .child(tools);
     Some(bar)
 }

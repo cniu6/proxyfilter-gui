@@ -4,7 +4,6 @@ use proxyfilter_core::RuleSource;
 
 crate::i18n::catalog! {
     namespace = "connections";
-    session(total);
     totals(active, closed, blocked, failed);
     snapshot(shown, count);
     private_direct;
@@ -16,7 +15,6 @@ crate::i18n::catalog! {
     no_details;
     hidden;
     empty;
-    back;
     app;
     target;
     action_rule;
@@ -64,12 +62,7 @@ crate::i18n::catalog! {
     udp_limit;
     udp_guard;
     loop_guard;
-    pause_refresh;
-    resume_refresh;
-    paused_badge;
-    search_placeholder;
     status_all;
-    summary_footer(active, down_rate, up_rate, down_total, up_total);
     col_protocol;
     col_state;
     col_down;
@@ -78,11 +71,8 @@ crate::i18n::catalog! {
     close_detail;
     batch_select_all;
     batch_clear_selected;
-    batch_selected(count);
     batch_copy;
     batch_copied(count);
-    batch_summary(count);
-    batch_holding;
 }
 
 /// Re-render the decision in the selected language, without consulting current rules.

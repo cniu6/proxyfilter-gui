@@ -3,10 +3,10 @@
 use crate::i18n::rules::list as tr;
 mod table;
 
-pub(super) use table::{render, visible};
+pub(super) use table::{render, visible, KEY};
 
 use super::{model, rows::RuleRow};
-use crate::ui::widgets::{dense_table as dt, reorder};
+use crate::ui::widgets::{columns::Shown, dense_table as dt, reorder};
 use crate::ui::{
     components::{card, hint},
     tokens::{self, ROW_RADIUS},
@@ -22,13 +22,13 @@ pub(super) use crate::ui::widgets::reorder::grip as drag_grip;
 pub(super) struct DragRule {
     pub id: String,
     pub row: RuleRow,
-    pub compact: bool,
+    pub cols: Vec<(table::Field, Shown)>,
     pub width: Pixels,
 }
 
 struct DraggedRuleView {
     row: RuleRow,
-    compact: bool,
+    cols: Vec<(table::Field, Shown)>,
     width: Pixels,
 }
 
@@ -51,8 +51,9 @@ impl Render for DraggedRuleView {
                 theme.muted_foreground
             })
             .child(dt::rail(true, theme.primary));
-        for (field, col) in table::columns(self.compact) {
-            inner = inner.child(dt::cell(*col).child(table::preview_cell(&self.row, *field, cx)));
+        for (field, shown) in &self.cols {
+            inner =
+                inner.child(dt::cell(shown.col).child(table::preview_cell(&self.row, *field, cx)));
         }
         reorder::preview_frame(cx).child(inner)
     }
@@ -63,7 +64,7 @@ pub(super) fn attach_rule_drag(
     el: Stateful<Div>,
     row: &RuleRow,
     reorder_ok: bool,
-    compact: bool,
+    cols: Vec<(table::Field, Shown)>,
     width: Pixels,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
@@ -73,7 +74,7 @@ pub(super) fn attach_rule_drag(
     let payload = DragRule {
         id: row.id.clone(),
         row: row.clone(),
-        compact,
+        cols,
         width,
     };
     let drop_target_id = row.id.clone();
@@ -81,7 +82,7 @@ pub(super) fn attach_rule_drag(
     el.on_drag(payload, |drag, _, _, cx| {
         cx.new(|_| DraggedRuleView {
             row: drag.row.clone(),
-            compact: drag.compact,
+            cols: drag.cols.clone(),
             width: drag.width,
         })
     })

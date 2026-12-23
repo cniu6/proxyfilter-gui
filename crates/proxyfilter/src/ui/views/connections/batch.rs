@@ -45,7 +45,17 @@ impl BatchState {
         self.selected.extend(ordered.iter().copied());
     }
 
-    #[cfg(test)]
+    /// Tick one record without touching the rest.
+    pub(in crate::ui) fn tick(&mut self, id: u64) {
+        self.selected.insert(id);
+        self.anchor.get_or_insert(id);
+    }
+
+    /// Where the next shift-click starts from.
+    pub(in crate::ui) fn start_at(&mut self, id: u64) {
+        self.anchor = Some(id);
+    }
+
     pub(in crate::ui) fn clear_visible(&mut self, ordered: &[u64]) {
         for id in ordered {
             self.selected.remove(id);
@@ -67,6 +77,7 @@ impl BatchState {
         *self = Self::default();
     }
 
+    #[cfg(test)]
     pub(in crate::ui) fn selected_ids(&self) -> Vec<u64> {
         self.selected.iter().copied().collect()
     }
