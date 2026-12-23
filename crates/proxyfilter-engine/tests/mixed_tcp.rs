@@ -15,6 +15,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
+#[path = "mixed_tcp/names.rs"]
+mod names;
 #[path = "mixed_tcp/plain_http.rs"]
 mod plain_http;
 #[path = "mixed_tcp/policy.rs"]
