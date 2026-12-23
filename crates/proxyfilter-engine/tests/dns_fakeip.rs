@@ -190,16 +190,17 @@ async fn normal_mode_forwards_to_the_upstream_and_fails_soft_when_it_is_gone() {
             FakeLookup::NotFake
         );
 
-        // Point a second service at a port nobody listens on.
+        // Point a second service at an upstream that never answers. The port stays
+        // held: once released, a resolver of a test running in parallel can take it.
         let dead = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let dead_addr = dead.local_addr().unwrap();
-        drop(dead);
         let broken = runtime(DnsServerMode::Normal, dead_addr, false);
         let reply = wire::parse_response_addrs(
             &udp_ask(broken.listen_addr().unwrap(), "x.example", wire::TYPE_A).await,
         )
         .unwrap();
         assert_eq!(reply.rcode, wire::RCODE_SERVFAIL);
+        drop(dead);
     })
     .await
     .unwrap();
