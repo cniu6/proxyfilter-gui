@@ -40,7 +40,9 @@ pub(in crate::ui) fn keep_focus(
 
 /// The same as pressing the dialog's Cancel or close button.
 fn close_top(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyFilterApp>) {
-    if let Some(confirm) = &app.confirm {
+    if matches!(app.confirm, Some(Confirm::Engine(_))) {
+        views::engines::cancel(app);
+    } else if let Some(confirm) = &app.confirm {
         if !matches!(confirm, Confirm::Elevate(modal) if modal.is_busy()) {
             app.confirm = None;
         }

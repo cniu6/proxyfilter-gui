@@ -340,7 +340,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         Some(Confirm::Engine(review)) => {
             let warning = super::engines::review_warning(review)?;
             let (title, danger, actions) = super::engines::confirm_modal_actions(review, cx);
-            let close_on_backdrop = super::engines::cancel_listener(review, cx);
+            let close_on_backdrop = super::engines::cancel_listener(cx);
             Some(modal_frame(
                 "confirm-engine-modal",
                 if danger { Tone::Danger } else { Tone::Warning },

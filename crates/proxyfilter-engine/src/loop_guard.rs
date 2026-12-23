@@ -50,7 +50,7 @@ pub struct LoopDiagnostics {
 /// Mixed listener. Only keyed hashes are retained for names and questions.
 pub struct LoopGuard {
     hashes: RandomState,
-    capture: parking_lot::RwLock<crate::tun::device::OutboundGuard>,
+    capture: parking_lot::RwLock<capture::Current>,
     servers: parking_lot::RwLock<servers::Servers>,
     listeners: parking_lot::RwLock<std::collections::HashSet<SocketAddr>>,
     connections: Mutex<Window<u64>>,
