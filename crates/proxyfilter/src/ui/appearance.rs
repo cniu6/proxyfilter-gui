@@ -157,107 +157,80 @@ pub(crate) fn backdrop_options(include_mica_alt: bool) -> Vec<(BackdropChoice, &
     out
 }
 
-/// Map the requested material to GPUI's `WindowBackgroundAppearance`.
+/// Map the requested material to GPUI's `WindowBackgroundAppearance` and record
+/// which surfaces have to be translucent.
 pub(crate) fn window_background(choice: BackdropChoice) -> WindowBackgroundAppearance {
     let resolved = resolve_backdrop(choice);
     BACKDROP_ACTIVE.store(resolved != BackdropChoice::Solid, Ordering::Relaxed);
     ACRYLIC_ACTIVE.store(resolved == BackdropChoice::Acrylic, Ordering::Relaxed);
+    window_background_for(resolved, supports_system_backdrop())
+}
+
+/// With DWM system backdrops (Windows 11 22H2+) Acrylic must not become `Blurred`:
+/// GPUI maps that to the Windows 10 accent policy, which fights
+/// `DWMWA_SYSTEMBACKDROP_TYPE` and flashes black. The renderer only tells `Opaque`
+/// from the rest, so `MicaBackdrop` stands in and `apply_backdrop` sets the material.
+fn window_background_for(
+    resolved: BackdropChoice,
+    system_backdrop: bool,
+) -> WindowBackgroundAppearance {
     match resolved {
         BackdropChoice::Mica => WindowBackgroundAppearance::MicaBackdrop,
         BackdropChoice::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
+        BackdropChoice::Acrylic if system_backdrop => WindowBackgroundAppearance::MicaBackdrop,
         BackdropChoice::Acrylic => WindowBackgroundAppearance::Blurred,
         BackdropChoice::Auto | BackdropChoice::Solid => WindowBackgroundAppearance::Opaque,
     }
 }
 
-/// Clear any legacy Win10 `SetWindowCompositionAttribute` accent policy left
-/// on the HWND by GPUI's `WindowBackgroundAppearance::Blurred` path. Otherwise
-/// switching from Acrylic to Mica / Mica Alt leaves `ACCENT_ENABLE_ACRYLICBLURBEHIND`
-/// (`alpha=1`) active under a transparent root surface, turning shell chrome see-through.
-#[cfg(windows)]
-fn clear_legacy_accent_policy(hwnd: *mut core::ffi::c_void) {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-
-    #[repr(C)]
-    struct AccentPolicy {
-        accent_state: u32,
-        accent_flags: u32,
-        gradient_color: u32,
-        animation_id: u32,
-    }
-    #[repr(C)]
-    struct WindowCompositionAttribData {
-        attrib: u32,
-        pv_data: *mut core::ffi::c_void,
-        cb_data: usize,
-    }
-    type SetWindowCompositionAttributeFn =
-        unsafe extern "system" fn(*mut core::ffi::c_void, *mut WindowCompositionAttribData) -> i32;
-
-    const WCA_ACCENT_POLICY: u32 = 19;
-    const ACCENT_DISABLED: u32 = 0;
-
-    // SAFETY: dynamically resolves `user32!SetWindowCompositionAttribute` and passes a
-    // valid stack-allocated `AccentPolicy` disabling legacy blur for `hwnd`.
-    unsafe {
-        let user32 = GetModuleHandleA(c"user32.dll".as_ptr().cast());
-        if user32.is_null() {
-            return;
-        }
-        let Some(proc) = GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr().cast())
-        else {
-            return;
-        };
-        let set_attr: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
-        let mut policy = AccentPolicy {
-            accent_state: ACCENT_DISABLED,
-            accent_flags: 0,
-            gradient_color: 0,
-            animation_id: 0,
-        };
-        let mut data = WindowCompositionAttribData {
-            attrib: WCA_ACCENT_POLICY,
-            pv_data: (&mut policy as *mut AccentPolicy).cast(),
-            cb_data: std::mem::size_of::<AccentPolicy>(),
-        };
-        let _ = set_attr(hwnd, &mut data);
-    }
+/// Whether GPUI has to be told about a material change. With DWM system backdrops
+/// only opaque <-> translucent matters to it (clear color and text smoothing);
+/// everywhere else GPUI applies the material itself.
+fn gpui_background_changes(system_backdrop: bool, was_active: bool, now_active: bool) -> bool {
+    !system_backdrop || was_active != now_active
 }
 
-/// Apply backdrop live to an existing window, including explicit DWM 22H2+
-/// `DWMWA_SYSTEMBACKDROP_TYPE` switching (Mica = 2, Acrylic = 3, MicaAlt = 4, None = 1).
+/// Apply backdrop live to an existing window.
 pub(crate) fn apply_backdrop(window: &Window, choice: BackdropChoice, cx: &mut App) {
-    let resolved = resolve_backdrop(choice);
-    let bg = window_background(choice);
-    window.set_background_appearance(bg);
-
+    // GPUI already applied the previous value: at window creation or in the last call here.
+    let was_active = backdrop_active();
+    let background = window_background(choice);
+    if gpui_background_changes(supports_system_backdrop(), was_active, backdrop_active()) {
+        window.set_background_appearance(background);
+    }
     #[cfg(windows)]
     if supports_system_backdrop() {
-        if let Some(hwnd) = win32_hwnd(window) {
-            use windows_sys::Win32::Graphics::Dwm::{
-                DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
-                DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-            };
-            clear_legacy_accent_policy(hwnd);
-            let value = match resolved {
-                BackdropChoice::Mica => DWMSBT_MAINWINDOW,
-                BackdropChoice::MicaAlt => DWMSBT_TABBEDWINDOW,
-                BackdropChoice::Acrylic => DWMSBT_TRANSIENTWINDOW,
-                BackdropChoice::Auto | BackdropChoice::Solid => DWMSBT_NONE,
-            };
-            // SAFETY: `hwnd` belongs to this window and `value` is a 4-byte `DWM_SYSTEMBACKDROP_TYPE`.
-            unsafe {
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_SYSTEMBACKDROP_TYPE as u32,
-                    (&value as *const i32).cast(),
-                    4,
-                );
-            }
-        }
+        set_system_backdrop(window, resolve_backdrop(choice));
     }
-    let _ = resolved;
     palette::apply(cx);
+}
+
+/// Pick the DWM material on Windows 11 22H2+
+/// (None = 1, Mica = 2, Acrylic = 3, Mica Alt = 4).
+#[cfg(windows)]
+fn set_system_backdrop(window: &Window, resolved: BackdropChoice) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+    };
+    let Some(hwnd) = win32_hwnd(window) else {
+        return;
+    };
+    let value = match resolved {
+        BackdropChoice::Mica => DWMSBT_MAINWINDOW,
+        BackdropChoice::MicaAlt => DWMSBT_TABBEDWINDOW,
+        BackdropChoice::Acrylic => DWMSBT_TRANSIENTWINDOW,
+        BackdropChoice::Auto | BackdropChoice::Solid => DWMSBT_NONE,
+    };
+    // SAFETY: `hwnd` belongs to this window and `value` is a 4-byte `DWM_SYSTEMBACKDROP_TYPE`.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&value as *const i32).cast(),
+            4,
+        );
+    }
 }
 
 fn dark_appearance(appearance: WindowAppearance) -> bool {
@@ -534,5 +507,32 @@ mod tests {
             resolve_backdrop_for(BackdropChoice::Acrylic, false, true, true, true),
             BackdropChoice::Solid
         );
+    }
+
+    #[test]
+    fn system_backdrops_never_use_the_legacy_blur() {
+        use BackdropChoice::{Acrylic, Mica, MicaAlt, Solid};
+        for choice in [Mica, MicaAlt, Acrylic] {
+            let background = window_background_for(choice, true);
+            assert_ne!(background, WindowBackgroundAppearance::Blurred);
+            assert_ne!(background, WindowBackgroundAppearance::Opaque);
+        }
+        assert_eq!(
+            window_background_for(Solid, true),
+            WindowBackgroundAppearance::Opaque
+        );
+        // Windows 10 and macOS have no other way to get the blur.
+        assert_eq!(
+            window_background_for(Acrylic, false),
+            WindowBackgroundAppearance::Blurred
+        );
+    }
+
+    #[test]
+    fn gpui_only_hears_about_opacity_changes_with_system_backdrops() {
+        assert!(!gpui_background_changes(true, true, true));
+        assert!(gpui_background_changes(true, false, true));
+        assert!(gpui_background_changes(true, true, false));
+        assert!(gpui_background_changes(false, true, true));
     }
 }

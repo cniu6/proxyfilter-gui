@@ -957,3 +957,18 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 - **Windows**：引擎与核心用 `x86_64-pc-windows-gnu` 交叉 clippy，无警告。
 - **压力**：100 并发 2000 个短连接无失败。端口规则走代理、服务器先开口且配有域名规则时，每个连接多等 100 毫秒。
 - **未覆盖**：默认特性的测试（本机缺 `libxkbcommon`，由 CI 运行）、IPv6 实测、Windows 与 macOS 真机。WFP 防火墙和 WinDivert 的改动只有单元测试与交叉检查。
+
+## Windows 11 切换窗口材质的黑闪（2026-12-23）
+
+对象：PR #49 的提交 `37fdc21` 并入 `main` `f4f3d44` 后的版本。环境：Ubuntu 24.04 容器。
+
+- **原因**：切到亚克力时先启用 Windows 10 的旧模糊接口，再关掉它，再设置系统材质，一次切换改了三次合成状态。对照 `gpui-fast-windows 0.1.12` 源码确认：`Blurred` 走旧接口，`MicaBackdrop` 只写 `DWMWA_SYSTEMBACKDROP_TYPE`，渲染器只区分 `Opaque` 与其他值。
+- **新增测试**：`system_backdrops_never_use_the_legacy_blur`、`gpui_only_hears_about_opacity_changes_with_system_backdrops`。
+- **本机检查**：`cargo fmt --all -- --check`；默认特性与 `--no-default-features` 的 clippy 和全部测试；桌面程序用 `x86_64-pc-windows-gnu` 交叉 clippy，无警告。
+- **未覆盖**：Windows 11 实机的切换观感。从纯色切到亚克力仍会先写一次云母再写亚克力，是否看得出来需实机确认。
+
+### 一并修复：macOS 启动子进程时认不出连接的程序
+
+`Full desktop (macos-15)` 两次都失败在原有用例 `async_resolve_answers_through_the_lookup_thread`（得到 `None`），两次都与另一个启动子进程的用例同时发生。macOS 上，子进程在 exec 完成前共享父进程的全部套接字和映像，按套接字查所有者会得到两个同等的 PID，过去一律当作无法判断。实际使用中，程序启动子进程的瞬间也可能认不出，按程序的规则会漏。
+
+现在这些 PID 运行的是同一个程序时，返回启动其他进程的那一个；程序不同或读不到路径时仍不猜，只对这几个 PID 重查一次。新增 `a_shared_socket_names_an_owner_only_within_one_program`（三端运行）和 `starting_children_does_not_hide_the_owner`（仅 macOS，边启动子进程边查 150 次）。本机只能做 `aarch64-apple-darwin` 交叉 clippy，macOS 用例由 CI 运行。

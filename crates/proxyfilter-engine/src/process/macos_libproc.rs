@@ -279,28 +279,49 @@ pub(crate) fn rank(
     }
 }
 
-/// Collapse all socket matches to the one PID at the best rank. Ties at the
-/// best rank mean several processes could own the flow; guessing would grant
-/// one of them another application's rules, so return `None` instead.
-pub(crate) fn unique_best_pid(matches: impl IntoIterator<Item = (u8, u32)>) -> Option<u32> {
-    let mut best: Option<(u8, Option<u32>)> = None;
+/// Every distinct PID at the best rank, in the order it was reported.
+pub(crate) fn best_pids(matches: impl IntoIterator<Item = (u8, u32)>) -> Vec<u32> {
+    let mut best = u8::MAX;
+    let mut pids = Vec::new();
     for (score, pid) in matches {
-        best = match best {
-            None => Some((score, Some(pid))),
-            Some((best_score, _)) if score < best_score => Some((score, Some(pid))),
-            Some((best_score, Some(owner))) if score == best_score && owner == pid => {
-                Some((best_score, Some(owner)))
-            }
-            Some((best_score, _)) if score == best_score => Some((best_score, None)),
-            other => other,
-        };
+        if score < best {
+            best = score;
+            pids.clear();
+        }
+        if score == best && !pids.contains(&pid) {
+            pids.push(pid);
+        }
     }
-    best?.1
+    pids
+}
+
+/// Pick one owner among processes holding the same socket.
+///
+/// A child that is still being started shares every socket and the image of its
+/// parent until exec closes them. Processes running the same program match the
+/// same rules, so the one that started the others answers. Different programs
+/// stay unresolved: guessing would grant one of them another application's rules.
+pub(crate) fn shared_owner(
+    pids: &[u32],
+    path: impl Fn(u32) -> Option<String>,
+    parent: impl Fn(u32) -> Option<u32>,
+) -> Option<u32> {
+    let (first, rest) = pids.split_first()?;
+    if rest.is_empty() {
+        return Some(*first);
+    }
+    let program = path(*first)?;
+    if rest.iter().any(|pid| path(*pid).as_ref() != Some(&program)) {
+        return None;
+    }
+    pids.iter()
+        .copied()
+        .find(|pid| parent(*pid).is_none_or(|parent| !pids.contains(&parent)))
 }
 
 #[cfg(target_os = "macos")]
 mod sys {
-    use super::{decode, rank, unique_best_pid, InetSocket, SockProto, SocketFdinfo};
+    use super::{best_pids, decode, rank, shared_owner, InetSocket, SockProto, SocketFdinfo};
     use crate::process::{process_info, RunningProcessInfo};
     use std::collections::HashMap;
     use std::mem::size_of;
@@ -389,12 +410,14 @@ mod sys {
         decode(&info)
     }
 
-    pub(super) fn owner(
+    /// PIDs among `pids` whose sockets answer best for the flow.
+    fn holders(
+        pids: impl IntoIterator<Item = i32>,
         proto: SockProto,
         local: SocketAddr,
         remote: SocketAddr,
-    ) -> Option<RunningProcessInfo> {
-        let best = unique_best_pid(all_pids().into_iter().flat_map(|pid| {
+    ) -> Vec<u32> {
+        best_pids(pids.into_iter().flat_map(|pid| {
             fds(pid)
                 .into_iter()
                 .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
@@ -403,8 +426,27 @@ mod sys {
                         .and_then(|sock| rank(&sock, proto, local, remote))
                         .map(|score| (score, pid as u32))
                 })
-        }))?;
-        process_info(best, path(best as i32)?)
+        }))
+    }
+
+    pub(super) fn owner(
+        proto: SockProto,
+        local: SocketAddr,
+        remote: SocketAddr,
+    ) -> Option<RunningProcessInfo> {
+        let choose = |pids: &[u32]| shared_owner(pids, |p| path(p as i32), |p| parent(p as i32));
+        let pids = holders(all_pids(), proto, local, remote);
+        let owner = choose(&pids).or_else(|| {
+            // A child may have finished exec since the scan: it now shows another
+            // program but has already dropped the socket, so ask those PIDs again.
+            choose(&holders(
+                pids.iter().map(|pid| *pid as i32),
+                proto,
+                local,
+                remote,
+            ))
+        })?;
+        process_info(owner, path(owner as i32)?)
     }
 
     /// `struct proc_bsdshortinfo`, readable for every user's processes.
@@ -610,15 +652,61 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_best_rank_never_guesses_an_owner() {
-        // Two processes reporting the exact same tuple are indistinguishable;
-        // attributing the flow to either would apply one app's rules to another.
-        assert_eq!(unique_best_pid([(0, 10), (0, 11)]), None);
-        assert_eq!(unique_best_pid([(0, 10), (0, 10)]), Some(10));
+    fn best_rank_keeps_every_process_that_ties() {
+        assert_eq!(best_pids([(0, 10), (0, 11)]), [10, 11]);
+        assert_eq!(best_pids([(0, 10), (0, 10)]), [10]);
         // A lower score from one process outranks another's weaker match.
-        assert_eq!(unique_best_pid([(3, 10), (0, 11), (3, 12)]), Some(11));
-        assert_eq!(unique_best_pid([(1, 10), (1, 10), (0, 11), (0, 12)]), None);
-        assert_eq!(unique_best_pid([]), None);
+        assert_eq!(best_pids([(3, 10), (0, 11), (3, 12)]), [11]);
+        assert_eq!(best_pids([(1, 10), (1, 10), (0, 11), (0, 12)]), [11, 12]);
+        assert!(best_pids([]).is_empty());
+    }
+
+    #[test]
+    fn a_shared_socket_names_an_owner_only_within_one_program() {
+        let path = |pid: u32| match pid {
+            10..=12 => Some("/Applications/App.app/Contents/MacOS/App".to_owned()),
+            20 => Some("/bin/sleep".to_owned()),
+            _ => None,
+        };
+        // 11 was started by 10; 12 by a process that does not hold the socket.
+        let parent = |pid: u32| match pid {
+            11 => Some(10),
+            _ => Some(1),
+        };
+        let owner = |pids: &[u32]| shared_owner(pids, path, parent);
+        assert_eq!(owner(&[]), None);
+        assert_eq!(owner(&[20]), Some(20));
+        // A child caught before exec still runs its parent's image.
+        assert_eq!(owner(&[10, 11]), Some(10));
+        assert_eq!(owner(&[11, 10]), Some(10));
+        // Different or unreadable programs are never guessed: attributing the flow
+        // to either would apply one app's rules to another.
+        assert_eq!(owner(&[10, 20]), None);
+        assert_eq!(owner(&[10, 99]), None);
+    }
+
+    /// Starting children must not hide the program that owns a connection.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn starting_children_does_not_hide_the_owner() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(server.local_addr().unwrap()).unwrap();
+        let (local, remote) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
+        let stop = AtomicBool::new(false);
+        let missed = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::process::Command::new("/usr/bin/true").status();
+                }
+            });
+            let missed = (0..150)
+                .filter(|_| tcp_owner(local, remote).map(|p| p.pid) != Some(std::process::id()))
+                .count();
+            stop.store(true, Ordering::Relaxed);
+            missed
+        });
+        assert_eq!(missed, 0);
     }
 
     #[test]
