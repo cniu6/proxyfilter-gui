@@ -167,6 +167,15 @@ pub(crate) struct ManagedInput {
     label: SharedString,
     search: bool,
     secret: bool,
+    /// Key that focuses the field, shown at its end while it is empty.
+    key: Option<SharedString>,
+}
+
+impl ManagedInput {
+    pub(crate) fn key_hint(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
 }
 
 fn show_ring(focused: bool, hovered: bool, keyboard: bool) -> bool {
@@ -207,6 +216,7 @@ impl RenderOnce for ManagedInput {
             window,
             cx,
         );
+        let empty = self.state.read(cx).value().is_empty();
         let theme = cx.theme();
         let ring = theme.ring;
         let mut field = Input::new(&self.state)
@@ -225,6 +235,18 @@ impl RenderOnce for ManagedInput {
         }
         if self.secret {
             field = field.mask_toggle();
+        }
+        if let Some(key) = self.key.filter(|_| !focused && empty) {
+            field = field.suffix(
+                div()
+                    .px_1p5()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(crate::ui::tokens::BADGE_TEXT)
+                    .text_color(theme.muted_foreground)
+                    .child(key),
+            );
         }
         let click_state = self.state.clone();
         let blur_scope = scope.clone();
@@ -283,6 +305,7 @@ pub(crate) fn input(state: &Entity<InputState>, label: impl Into<SharedString>) 
         label: label.into(),
         search: false,
         secret: false,
+        key: None,
     }
 }
 
@@ -296,6 +319,7 @@ pub(crate) fn secret_input(
         label: label.into(),
         search: false,
         secret: true,
+        key: None,
     }
 }
 
@@ -310,6 +334,7 @@ pub(crate) fn search_input(
         label: label.into(),
         search: true,
         secret: false,
+        key: None,
     }
 }
 

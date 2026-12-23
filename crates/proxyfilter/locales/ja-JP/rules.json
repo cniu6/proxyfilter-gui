@@ -24,8 +24,6 @@
   "select_adapter": "アダプターを選択",
   "clone_suffix": "コピー · {name}",
   "proxy_node_missing": "プロキシ · 対象が見つかりません",
-  "search_rules": "ルールを検索",
-  "search_all": "名前、ノード、グループ、タグ、ドメイン、プロセス、ポートを検索…",
   "move_top": "先頭へ移動",
   "move_bottom": "末尾へ移動",
   "shadowed_badge": "#{pos} で無効化",

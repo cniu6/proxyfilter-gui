@@ -1,6 +1,5 @@
 {
   "add_node": "添加節點",
-  "upstreams": "上游代理",
   "upstream_hint": "支援 SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）與 Shadowsocks AEAD。TCP 探測只檢查節點連接埠。",
   "no_nodes": "尚未設定節點。先添加上游，再為應用或目標選擇分流規則。",
   "type_ss": "SS",

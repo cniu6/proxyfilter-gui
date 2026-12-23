@@ -2,7 +2,7 @@
 use super::{state, tr};
 use crate::i18n::common;
 use crate::ui::components::hint;
-use crate::ui::widgets::control::{search_input, ControlExt};
+use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented::segmented_wrap;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -87,10 +87,6 @@ pub(in crate::ui) fn form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) ->
             .items_center()
             .gap_2()
             .flex_wrap()
-            .child(div().flex_1().min_w(px(220.)).child(search_input(
-                &lookup.search.entity(),
-                tr::search_placeholder(),
-            )))
             .child(
                 Button::new("lookup-expand")
                     .text_label(if advanced {

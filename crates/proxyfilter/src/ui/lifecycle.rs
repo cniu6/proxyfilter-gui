@@ -54,9 +54,7 @@ impl ProxyFilterApp {
             Some(cx.observe_window_activation(window, |app, window, cx| {
                 if window.is_window_active() {
                     app.hidden_in_tray = false;
-                    if app.busy().is_none() {
-                        app.snapshot = app.core.telemetry.snapshot(64);
-                    }
+                    app.take_snapshot();
                     cx.notify();
                 } else {
                     app.schedule_trim(Duration::from_secs(4), cx);
@@ -91,9 +89,14 @@ impl ProxyFilterApp {
                     } else {
                         unfocused_ticks = 0;
                     }
+                    // Rows keep their places while the pointer rests on them.
+                    app.hold_connections(window, cx);
                     // The snapshot itself takes a mutex. Core sampling continues independently.
+                    let due = app.refresh_due(window);
                     if app.busy().is_none() {
-                        app.snapshot = app.core.telemetry.snapshot(64);
+                        if due {
+                            app.take_snapshot();
+                        }
                         app.profiles_cache.poll(&app.core, cx);
                         // The tool table shows socket counts, so it reads once too.
                         if app.active_tab == NavTab::Tools
@@ -314,9 +317,7 @@ impl ProxyFilterApp {
         if let Some(hwnd) = hwnd {
             crate::system::set_window_skip_taskbar(hwnd, false);
         }
-        if self.busy().is_none() {
-            self.snapshot = self.core.telemetry.snapshot(64);
-        }
+        self.take_snapshot();
         cx.notify();
     }
 

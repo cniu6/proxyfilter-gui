@@ -1,22 +1,34 @@
-//! Live connection records: one dense, virtualised table that is always the
-//! current snapshot (pause freezes it), sortable by clicking a header, with a
-//! detail panel for the selected row and an optional plain-text log view.
-//! Records are never copied by clicking; a live view has nothing to copy.
+//! Live connection records: one dense, virtualised table of the current
+//! snapshot, flat or folded by program, sorted and filtered from its header,
+//! with a detail panel for the focused line and an optional plain-text log.
 mod batch;
 mod batch_bar;
 #[cfg(test)]
 mod batch_tests;
+mod detail;
 pub(in crate::ui) mod display;
+mod export;
+mod lines;
 mod page;
+mod picks;
 mod row_menu;
+mod speeds;
 pub(in crate::ui) mod table;
 #[cfg(test)]
 mod tests;
+mod view;
 
 pub(in crate::ui) use batch::BatchState;
+pub(in crate::ui) use export::export_csv;
 pub use page::render;
+pub(in crate::ui) use picks::{
+    all_open, clear_picks, copy_picks, fold_all, open_pick, step, tick_all, tick_pick, unfold, Step,
+};
+pub(in crate::ui) use view::{View, ViewKind};
 
 use crate::i18n::{common, connections as tr};
+use crate::ui::search::Terms;
+use crate::ui::table_prefs::TablePrefs;
 use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::App;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TelemetrySnapshot, TransportProtocol};
@@ -69,29 +81,62 @@ pub(in crate::ui) enum ConnSort {
     #[default]
     Default,
     App,
+    Pid,
     Target,
     Protocol,
     Rule,
     State,
+    DownRate,
+    UpRate,
     DownBytes,
     UpBytes,
     Duration,
 }
 
 impl ConnSort {
+    /// Column names in the preferences file.
+    const KEYS: [(&'static str, Self); 11] = [
+        ("app", Self::App),
+        ("pid", Self::Pid),
+        ("target", Self::Target),
+        ("proto", Self::Protocol),
+        ("rule", Self::Rule),
+        ("state", Self::State),
+        ("down_rate", Self::DownRate),
+        ("up_rate", Self::UpRate),
+        ("down", Self::DownBytes),
+        ("up", Self::UpBytes),
+        ("time", Self::Duration),
+    ];
+
+    pub(in crate::ui) fn key(self) -> Option<&'static str> {
+        Self::KEYS.iter().find(|(_, s)| *s == self).map(|(k, _)| *k)
+    }
+
+    pub(super) fn from_key(key: &str) -> Self {
+        Self::KEYS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map_or(Self::Default, |(_, s)| *s)
+    }
+
+    /// The order chosen last time, and whether it runs downwards.
+    pub(in crate::ui) fn saved(tables: &TablePrefs) -> (Self, bool) {
+        match tables.sort(table::KEY) {
+            Some((key, desc)) if Self::from_key(key) != Self::Default => {
+                (Self::from_key(key), desc)
+            }
+            _ => (Self::Default, true),
+        }
+    }
+
     /// Text columns read naturally A→Z; numbers and states start largest.
     pub(in crate::ui) fn starts_descending(self) -> bool {
-        !matches!(self, Self::App | Self::Target | Self::Protocol | Self::Rule)
+        !matches!(
+            self,
+            Self::App | Self::Pid | Self::Target | Self::Protocol | Self::Rule
+        )
     }
-}
-
-/// The selected record stays selected while it is still listed (even after
-/// re-sorting or changing state) and is dropped once it leaves the view.
-pub(in crate::ui) fn live_selection(
-    selected: Option<u64>,
-    rows: &[&ConnectionRecord],
-) -> Option<u64> {
-    selected.filter(|id| rows.iter().any(|row| row.id == *id))
 }
 
 fn matches_filter(filter: ProtoFilter, protocol: TransportProtocol) -> bool {
@@ -110,14 +155,15 @@ pub(super) fn filter_and_sort_rows<'a>(
     search: &str,
     sort: ConnSort,
     desc: bool,
+    speed: impl Fn(u64) -> speeds::Speed,
 ) -> Vec<&'a ConnectionRecord> {
-    let needle = search.trim().to_ascii_lowercase();
+    let terms = Terms::new(search);
     let mut rows: Vec<&ConnectionRecord> = records
         .iter()
         .filter(|row| {
             matches_filter(proto, row.protocol)
                 && state_filter.matches(row.state)
-                && matches_search(row, &needle)
+                && matches_search(row, &terms)
         })
         .collect();
     if sort == ConnSort::Default {
@@ -133,6 +179,7 @@ pub(super) fn filter_and_sort_rows<'a>(
                 .to_ascii_lowercase()
                 .cmp(&display::process_name(b).to_ascii_lowercase())
                 .then(a.id.cmp(&b.id)),
+            ConnSort::Pid => a.pid.cmp(&b.pid).then(a.id.cmp(&b.id)),
             ConnSort::Target => a
                 .dst_host
                 .to_ascii_lowercase()
@@ -160,6 +207,11 @@ pub(super) fn filter_and_sort_rows<'a>(
                 };
                 rank(a.state).cmp(&rank(b.state)).then(a.id.cmp(&b.id))
             }
+            ConnSort::DownRate => speed(a.id)
+                .down
+                .cmp(&speed(b.id).down)
+                .then(a.id.cmp(&b.id)),
+            ConnSort::UpRate => speed(a.id).up.cmp(&speed(b.id).up).then(a.id.cmp(&b.id)),
             ConnSort::DownBytes => a.down_bytes.cmp(&b.down_bytes).then(a.id.cmp(&b.id)),
             ConnSort::UpBytes => a.up_bytes.cmp(&b.up_bytes).then(a.id.cmp(&b.id)),
             ConnSort::Duration => a.lifetime_ms.cmp(&b.lifetime_ms).then(a.id.cmp(&b.id)),
@@ -206,51 +258,83 @@ pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
     seen.clone()
 }
 
-fn matches_search(row: &ConnectionRecord, needle: &str) -> bool {
-    if needle.is_empty() {
+/// A number finds a process or a port; anything else is looked for in the
+/// texts of the row.
+fn matches_search(row: &ConnectionRecord, terms: &Terms) -> bool {
+    if terms.is_empty() {
         return true;
     }
-    row.process_name.to_ascii_lowercase().contains(needle)
-        || display::process_name(row)
-            .to_ascii_lowercase()
-            .contains(needle)
-        || row.dst_host.to_ascii_lowercase().contains(needle)
-        || row.dst_port.to_string().contains(needle)
-        || display::rule(row).to_ascii_lowercase().contains(needle)
-        || display::action(row).to_ascii_lowercase().contains(needle)
+    let action = display::action(row);
+    let rule = display::rule(row);
+    let endpoint = display::endpoint(&row.dst_host, row.dst_port);
+    terms.any(|term| {
+        if let Ok(number) = term.parse::<u32>() {
+            if row.pid == number || u32::from(row.dst_port) == number {
+                return true;
+            }
+        }
+        [
+            row.process_name.as_str(),
+            display::process_name(row),
+            &endpoint,
+            &rule,
+            &action,
+        ]
+        .iter()
+        .any(|text| text.to_lowercase().contains(term))
+    })
 }
 
-/// The rows the table shows right now: the live or frozen snapshot after
+/// The rows the list shows right now: the live or frozen snapshot after
 /// protocol, state and search filters, in the chosen order.
 pub(in crate::ui) fn visible<'a>(app: &'a ProxyFilterApp, cx: &App) -> Vec<&'a ConnectionRecord> {
     let search = app.conn_search.text(cx);
-    filter_and_sort_rows(
+    let mut rows = filter_and_sort_rows(
         &shown_snapshot(app).recent_connections,
         app.proto_filter,
         app.conn_state_filter,
         &search,
         app.conn_sort,
         app.conn_sort_desc,
-    )
+        |id| app.conn_view.speed(id),
+    );
+    app.conn_view.keep_order(&mut rows);
+    rows
 }
 
-/// The snapshot on screen: frozen while paused, live otherwise.
+/// The snapshot on screen: frozen while rows are ticked or a row menu is
+/// open, live otherwise.
 pub(in crate::ui) fn shown_snapshot(app: &ProxyFilterApp) -> &TelemetrySnapshot {
-    if app.conn_paused {
-        app.conn_frozen.as_ref().unwrap_or(&app.snapshot)
-    } else {
-        &app.snapshot
-    }
+    app.conn_frozen.as_ref().unwrap_or(&app.snapshot)
 }
 
 impl ProxyFilterApp {
+    /// Drop ticks and focus from records that are no longer listed.
     pub(in crate::ui) fn retain_connections(&mut self, cx: &App) {
-        if self.conn_batch.is_empty() && self.conn_selected.is_none() {
+        if self.conn_batch.is_empty() && self.conn_view.focus.is_none() {
             return;
         }
-        let ids = batch_bar::visible_ids(self, cx);
+        let rows = visible(self, cx);
+        let ids: Vec<u64> = rows.iter().map(|row| row.id).collect();
+        let keep = match &self.conn_view.focus {
+            Some(view::Focus::Conn(id)) => ids.contains(id),
+            Some(view::Focus::Program(key)) => {
+                rows.iter().any(|row| lines::program_key(row) == *key)
+            }
+            None => true,
+        };
+        if !keep {
+            self.conn_view.focus = None;
+        }
         self.conn_batch.retain_visible(&ids);
-        self.conn_selected = self.conn_selected.filter(|id| ids.contains(id));
         self.sync_conn_hold();
+    }
+
+    /// Something that decides which rows are listed has changed.
+    pub(in crate::ui) fn relist_connections(&mut self, cx: &App) {
+        self.conn_view.release_order();
+        self.retain_connections(cx);
+        self.conn_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
     }
 }

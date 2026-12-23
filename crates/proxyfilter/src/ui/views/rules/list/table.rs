@@ -12,11 +12,12 @@ use super::attach_rule_drag;
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
 use crate::ui::widgets::{
+    columns::{self, Column, Head, Shown, Table},
     control::ControlExt,
     dashed_group::{self, Edge},
     dense_table::{self as dt, Col},
 };
-use crate::ui::ProxyFilterApp;
+use crate::ui::{tokens::TABLE_HEADER_H, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::{
@@ -30,9 +31,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashMap;
 
-/// Which cell a column holds; the wide and narrow layouts pick from these.
+/// Which cell a column holds; the the layout picks from these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Field {
+pub(in crate::ui::views::rules) enum Field {
     Position,
     Name,
     Apps,
@@ -45,36 +46,39 @@ pub(super) enum Field {
     Enable,
 }
 
-const WIDE: [(Field, Col); 10] = [
-    (Field::Position, Col::fixed(58.)),
-    (Field::Name, Col::grow_by(128., 2.)),
-    (Field::Apps, Col::grow_by(100., 1.1)),
+/// The table's name in the preferences file.
+pub(in crate::ui) const KEY: &str = "rules";
+
+const fn column(key: &'static str, col: Col, drop: u8) -> Column {
+    Column { key, col, drop }
+}
+
+const COLUMNS: [(Field, Column); 10] = [
+    (Field::Position, column("position", Col::fixed(58.), 0)),
+    (Field::Name, column("name", Col::grow_by(128., 2.), 0)),
+    (Field::Apps, column("apps", Col::grow_by(100., 1.1), 3)),
     // An address chip such as "IP 100.64.0.5" stays readable.
-    (Field::Hosts, Col::grow_by(118., 1.3)),
-    (Field::Ports, Col::grow_by(56., 0.45)),
-    (Field::Proto, Col::fixed(68.)),
-    (Field::Action, Col::grow_by(108., 1.15)),
+    (Field::Hosts, column("hosts", Col::grow_by(118., 1.3), 2)),
+    (Field::Ports, column("ports", Col::grow_by(56., 0.45), 5)),
+    (Field::Proto, column("proto", Col::fixed(68.), 6)),
+    (Field::Action, column("action", Col::grow_by(156., 1.15), 0)),
     // The usage bar plus a four-digit count.
-    (Field::Hits, Col::fixed(90.).end()),
-    (Field::Edit, Col::fixed(40.).end()),
-    (Field::Enable, Col::fixed(50.).end()),
+    (Field::Hits, column("hits", Col::fixed(90.).end(), 4)),
+    (Field::Edit, column("edit", Col::fixed(40.).end(), 0)),
+    (Field::Enable, column("enable", Col::fixed(50.).end(), 0)),
 ];
 
-const NARROW: [(Field, Col); 6] = [
-    (Field::Position, Col::fixed(58.)),
-    (Field::Name, Col::grow_by(120., 1.4)),
-    (Field::Action, Col::grow_by(110., 1.2)),
-    (Field::Hits, Col::fixed(90.).end()),
-    (Field::Edit, Col::fixed(40.).end()),
-    (Field::Enable, Col::fixed(50.).end()),
-];
-
-pub(super) fn columns(compact: bool) -> &'static [(Field, Col)] {
-    if compact {
-        &NARROW
-    } else {
-        &WIDE
-    }
+/// The columns there is room for, with the widths the user dragged.
+pub(super) fn columns(app: &ProxyFilterApp) -> Vec<(Field, Shown)> {
+    let panel = super::super::details_room(app);
+    let room = f32::from(app.content_w - panel - dashed_group::table_inset() * 2.) - columns::FRAME;
+    columns::fit(KEY, &COLUMNS.map(|(_, c)| c), &app.desk.tables, room)
+        .into_iter()
+        .filter_map(|shown| {
+            let (field, _) = COLUMNS.iter().find(|(_, c)| c.key == shown.key)?;
+            Some((*field, shown))
+        })
+        .collect()
 }
 
 /// The rows the table shows: every user rule plus the built-in Default rule
@@ -195,7 +199,7 @@ pub(in crate::ui::views::rules) fn render(
     rows: &[RuleRow],
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let cols = columns(app.compact);
+    let cols = columns(app);
     let (total, enabled) = {
         let cfg = app.core.config.read();
         (
@@ -203,16 +207,18 @@ pub(in crate::ui::views::rules) fn render(
             cfg.rules.iter().filter(|r| r.enabled).count() + usize::from(cfg.default_rule_enabled),
         )
     };
-    let labels = cols
+    let heads = cols
         .iter()
-        .map(|(field, _)| dt::label(header(*field)))
+        .map(|(field, _)| Head::new(header(*field)))
         .collect();
-    let widths: Vec<Col> = cols.iter().map(|(_, col)| *col).collect();
+    let widths: Vec<Shown> = cols.iter().map(|(_, shown)| *shown).collect();
+    let all = COLUMNS.map(|(field, c)| (c, header(field).into())).into();
+    let layout = Table::new(KEY, all, &app.desk.tables);
     let table_width = app.rule_screen.table_width.clone();
     let items = group_entries(rows.to_vec());
     let frame = dt::frame(cx).min_h(px(160.)).child(
         div().px(dashed_group::table_inset()).child(
-            dt::header(&widths, labels, cx)
+            columns::band(&layout, &widths, heads, TABLE_HEADER_H, app, cx)
                 .on_prepaint(move |bounds, _, _| table_width.set(bounds.size.width)),
         ),
     );
@@ -604,14 +610,14 @@ fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> 
         }
     }));
     let width = app.rule_screen.table_width.get();
-    let mut el = attach_rule_drag(el, row, can_drag, app.compact, width, cx);
+    let mut el = attach_rule_drag(el, row, can_drag, columns(app), width, cx);
     let state = cells::Ctx {
         hit,
         can_drag,
         draft: app.rule.is_some(),
     };
-    for (field, col) in columns(app.compact) {
-        el = el.child(dt::cell(*col).child(cells::cell(app, row, *field, state, cx)));
+    for (field, shown) in columns(app) {
+        el = el.child(dt::cell(shown.col).child(cells::cell(app, row, field, state, cx)));
     }
     el
 }

@@ -304,6 +304,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "desk",
+                include_str!(concat!("../../locales/", $dir, "/desk.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "tools",
                 include_str!(concat!("../../locales/", $dir, "/tools.json")),
             ),
@@ -482,6 +487,8 @@ pub(crate) mod chains;
 pub(crate) mod common;
 #[cfg(feature = "desktop")]
 pub(crate) mod connections;
+#[cfg(feature = "desktop")]
+pub(crate) mod desk;
 #[cfg(feature = "desktop")]
 pub(crate) mod directnic;
 #[cfg(feature = "desktop")]

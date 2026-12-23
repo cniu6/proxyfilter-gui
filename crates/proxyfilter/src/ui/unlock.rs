@@ -227,7 +227,7 @@ impl UnlockView {
             h_flex()
                 .id("unlock-window-titlebar")
                 .w_full()
-                .h(tokens::TITLEBAR_HEIGHT)
+                .h(tokens::SMALL_TITLEBAR_HEIGHT)
                 .flex_shrink_0()
                 .items_center()
                 .justify_between()

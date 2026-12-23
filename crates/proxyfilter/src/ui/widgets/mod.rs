@@ -1,6 +1,7 @@
 //! Small fixed-size building blocks shared by the rules list styles and
 //! the quick bar: semantic pills, condition chips and the segmented control.
 pub mod chips;
+pub mod columns;
 pub mod control;
 pub mod dashed_group;
 pub mod dense_table;
@@ -10,4 +11,5 @@ pub mod pill;
 pub mod rate_chart;
 pub mod reorder;
 pub mod segmented;
+pub mod side_panel;
 pub mod sparkline;

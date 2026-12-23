@@ -1,6 +1,5 @@
 {
   "add_node": "ノードを追加",
-  "upstreams": "アップストリームプロキシ",
   "upstream_hint": "SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）、Shadowsocks AEAD に対応しています。TCP プローブはポートの疎通のみを確認します。",
   "no_nodes": "ノードがまだありません。アップストリームを追加し、アプリや接続先のルールで選択してください。",
   "type_ss": "SS",

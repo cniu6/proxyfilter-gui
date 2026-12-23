@@ -1,6 +1,7 @@
 //! Small UI preferences persisted next to `config.toml` as `ui_prefs.toml`.
 //! The file is a flat `key = "value"` list; anything unreadable resets to
 //! defaults rather than blocking startup, and writes are best-effort.
+use super::table_prefs::TablePrefs;
 use std::path::{Path, PathBuf};
 
 /// Three-state appearance preference. `System` follows Windows app mode.
@@ -62,6 +63,75 @@ impl BackdropChoice {
         }
     }
 }
+
+/// Where the page navigation sits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NavPlace {
+    /// One row of tabs under the title bar.
+    #[default]
+    Top,
+    /// The grouped sidebar with the traffic chart.
+    Side,
+}
+
+impl NavPlace {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Side => "side",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        if value == "side" {
+            Self::Side
+        } else {
+            Self::Top
+        }
+    }
+}
+
+/// When the overview band shows above the connection list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BandMode {
+    /// While the window is tall enough to keep a useful list below it.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+impl BandMode {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "always" => Self::Always,
+            "never" => Self::Never,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// Seconds between window refreshes offered in the status bar.
+pub(crate) const REFRESH_CHOICES: [u8; 3] = [1, 2, 5];
+
+fn parse_refresh(value: &str) -> u8 {
+    value
+        .parse::<u8>()
+        .ok()
+        .filter(|secs| REFRESH_CHOICES.contains(secs))
+        .unwrap_or(1)
+}
+
+/// Width range of the details panel; its default is `tokens::SIDE_PANEL_W`.
+pub(crate) const DETAILS_W: std::ops::RangeInclusive<u16> = 260..=560;
 
 /// Supported desktop scale presets (percentage).
 pub(crate) const UI_SCALES: [u16; 4] = [85, 100, 115, 125];
@@ -153,6 +223,18 @@ pub struct UiPrefs {
     /// Linux only: let the window manager draw the title bar and buttons
     /// instead of the app.
     pub system_frame: bool,
+    pub nav: NavPlace,
+    pub band: BandMode,
+    /// Seconds between window refreshes.
+    pub refresh_secs: u8,
+    /// Show the details panel when a connection is selected.
+    pub details: bool,
+    /// Dragged width of the details panel; `None` keeps the default.
+    pub details_width: Option<u16>,
+    /// Connections folded by program instead of one flat list.
+    pub conn_grouped: bool,
+    /// Column widths, hidden columns and sorting the user changed.
+    pub tables: TablePrefs,
 }
 
 impl Default for UiPrefs {
@@ -169,6 +251,13 @@ impl Default for UiPrefs {
             custom_locale: String::new(),
             window_geometry: None,
             system_frame: false,
+            nav: NavPlace::default(),
+            band: BandMode::default(),
+            refresh_secs: 1,
+            details: true,
+            details_width: None,
+            conn_grouped: false,
+            tables: TablePrefs::default(),
         }
     }
 }
@@ -212,7 +301,15 @@ impl UiPrefs {
                 "custom_locale" => prefs.custom_locale = inner.trim().to_owned(),
                 "window_geometry" => prefs.window_geometry = WindowGeometry::parse(inner),
                 "system_frame" => prefs.system_frame = parse_flag(inner, false),
-                _ => {}
+                "nav" => prefs.nav = NavPlace::parse(inner),
+                "band" => prefs.band = BandMode::parse(inner),
+                "refresh_secs" => prefs.refresh_secs = parse_refresh(inner),
+                "details" => prefs.details = parse_flag(inner, true),
+                "details_width" => {
+                    prefs.details_width = inner.parse().ok().filter(|w| DETAILS_W.contains(w));
+                }
+                "conn_grouped" => prefs.conn_grouped = parse_flag(inner, false),
+                _ => prefs.tables.read(key, inner),
             }
         }
         prefs
@@ -227,6 +324,10 @@ impl UiPrefs {
             .window_geometry
             .map(WindowGeometry::encode)
             .unwrap_or_default();
+        let details_width = self
+            .details_width
+            .map(|w| w.to_string())
+            .unwrap_or_default();
         let body = [
             line("theme", self.theme.key()),
             line("backdrop", self.backdrop.key()),
@@ -239,6 +340,13 @@ impl UiPrefs {
             line("custom_locale", &self.custom_locale),
             line("window_geometry", &geometry),
             line("system_frame", flag_key(self.system_frame)),
+            line("nav", self.nav.key()),
+            line("band", self.band.key()),
+            line("refresh_secs", &self.refresh_secs.to_string()),
+            line("details", flag_key(self.details)),
+            line("details_width", &details_width),
+            line("conn_grouped", flag_key(self.conn_grouped)),
+            self.tables.write(line),
         ]
         .concat();
         std::fs::write(prefs_path(data_dir), body)
@@ -279,6 +387,19 @@ mod tests {
                 height: 780,
             }),
             system_frame: true,
+            nav: NavPlace::Side,
+            band: BandMode::Never,
+            refresh_secs: 5,
+            details: false,
+            details_width: Some(420),
+            conn_grouped: true,
+            tables: {
+                let mut tables = TablePrefs::default();
+                tables.set_width("conn", "app", Some(210));
+                tables.set_hidden("conn", "pid", true);
+                tables.set_sort("conn", Some(("down", true)));
+                tables
+            },
         };
         prefs.save(&dir).unwrap();
         assert_eq!(UiPrefs::load(&dir), prefs);

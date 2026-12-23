@@ -1,60 +1,36 @@
-//! The app's own title bar: brand, live listener pill, always-on-top pin and
-//! the caption buttons, and it moves the window. On macOS the traffic lights
+//! The app's own title bar: brand, the page's search box, always-on-top pin
+//! and the caption buttons, and it moves the window. On macOS the traffic lights
 //! sit at its left in place of the brand. Under a Linux window manager frame
 //! it is a plain toolbar; see [`frame`].
 use super::frame::{self, Captions, Chrome};
 use super::{NavTab, ProxyFilterApp};
-use crate::format::format_bps;
-use crate::i18n::shell as tr;
-use crate::ui::{assets, palette, tokens};
+use crate::i18n::{desk, port_lookup as ports, shell as tr};
+use crate::ui::fields::Field;
+use crate::ui::widgets::control::search_input;
+use crate::ui::{assets, tokens, ToolTab};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     h_flex, theme::ActiveTheme, tooltip::Tooltip, GlobalState, Icon, IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_engine::EngineStatus;
+
+/// Half the row belongs to each side of the search box, so it stays centred.
+const SEARCH_MIN: f32 = 220.;
 
 impl ProxyFilterApp {
     pub(super) fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
-        // Only the opt-in port modes have an address to show.
-        let (mode, addr) = {
-            let cfg = self.core.config.read();
-            (
-                super::super::mode_label(cfg.active_engine),
-                super::super::opens_port(cfg.active_engine).then(|| cfg.mixed_listen_addr.clone()),
-            )
-        };
-        let active_ports = self.core.running_ports();
-        let status = self.core.display_status();
-        let ports_only = active_ports > 0 && self.core.engine_status() == EngineStatus::Stopped;
-        let mode = if ports_only { tr::ports() } else { mode };
-        let addr = addr.filter(|_| !ports_only);
-        let dot_color = match status {
-            EngineStatus::Running => theme.success,
-            EngineStatus::StubReady => theme.warning,
-            EngineStatus::Degraded => theme.danger,
-            EngineStatus::Stopped => theme.muted_foreground,
-        };
-        let side_w = if self.compact {
-            tokens::COMPACT_SIDEBAR_WIDTH
-        } else {
-            tokens::SIDEBAR_WIDTH
-        };
-
-        // The leading cell spans the sidebar and holds the brand where we draw
-        // the frame. On macOS the traffic lights sit here instead, and under a
-        // window manager frame the sidebar header names the window.
+        // On macOS the traffic lights sit at the left in place of the brand,
+        // and under a window manager frame the title is already up there.
         let chrome = Chrome::for_window(window);
         let brand = h_flex()
-            .w(side_w)
             .flex_shrink_0()
             .h_full()
             .pl(if chrome == Chrome::Overlay {
                 tokens::TRAFFIC_LIGHT_INSET
             } else {
-                px(12.)
+                px(14.)
             })
             .pr_2()
             .gap_2()
@@ -67,97 +43,56 @@ impl ProxyFilterApp {
                         .object_fit(ObjectFit::Contain)
                         .flex_shrink_0(),
                 )
-                .child(
-                    div()
-                        .text_size(tokens::BODY)
-                        .font_semibold()
-                        .text_color(theme.foreground)
-                        .child("ProxyFilterGUI"),
-                )
-            });
-
-        let tip_text: SharedString = match &addr {
-            Some(addr) => tr::listener_tip(addr).into(),
-            None if active_ports > 0 => tr::port_count(active_ports).into(),
-            None => tr::engine_tip().into(),
-        };
-        let mc = palette::metric_colors(cx);
-        let live_rates =
-            (status == EngineStatus::Running && !self.compact && !self.snapshot.history.is_empty())
-                .then(|| {
-                    (
-                        format!("↓ {}", format_bps(self.snapshot.current_down_bps)),
-                        format!("↑ {}", format_bps(self.snapshot.current_up_bps)),
+                .when(!self.nav_icon_only, |row| {
+                    row.child(
+                        div()
+                            .text_size(tokens::BODY)
+                            .font_semibold()
+                            .text_color(theme.foreground)
+                            .child("ProxyFilterGUI"),
                     )
-                });
-        let status_pill = h_flex()
-            .id("titlebar-listener-pill")
-            .role(Role::Button)
-            .tab_index(0)
-            .focus_visible(|s| s.border_1().border_color(cx.theme().primary))
-            .aria_label(tip_text.clone())
-            .h(px(24.))
-            .px_2p5()
-            .gap_1p5()
-            .items_center()
-            .rounded_full()
-            .bg(theme.secondary)
-            .border_1()
-            .border_color(theme.border)
-            .text_size(tokens::CAPTION)
-            .text_color(theme.muted_foreground)
-            .hover(move |s| s.bg(theme.secondary_hover).text_color(theme.foreground))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .tooltip(move |window, cx| Tooltip::new(tip_text.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let ports = active_ports > 0
-                    || super::super::opens_port(this.core.config.read().active_engine);
-                this.navigate(if ports {
-                    NavTab::Ports
-                } else {
-                    NavTab::Engines
-                });
-                cx.notify();
-            }))
-            .child(div().size(px(6.)).rounded_full().bg(dot_color))
-            .child(div().font_medium().text_color(theme.foreground).child(mode))
-            .when(active_ports > 0, |pill| {
-                pill.child(div().child("·"))
-                    .child(tr::port_count(active_ports))
-            })
-            .when_some(addr, |pill, addr| {
-                pill.child(div().child("·")).child(div().child(addr))
-            })
-            .when_some(live_rates, |pill, (down, up)| {
-                pill.child(div().text_color(theme.border).child("|"))
-                    .child(div().text_color(mc.down).child(down))
-                    .child(div().text_color(mc.up).child(up))
+                })
             });
 
-        // Keep the drag hitbox separate from `caption_controls`: GPUI scans
-        // `window_control_hitboxes` in forward paint order, so a parent `Drag`
-        // area would shadow child `Min`/`Max`/`Close` buttons on Windows.
-        let drag = frame::drag_row(
+        // Two separate drag areas leave the search box and the caption buttons
+        // out: GPUI scans `window_control_hitboxes` in forward paint order, so
+        // a `Drag` area around them would swallow their clicks on Windows.
+        let left = frame::drag_row(
             h_flex()
                 .id("window-titlebar-drag")
-                .flex_1()
+                .flex_basis(px(0.))
+                .flex_grow(1.)
                 .h_full()
                 .min_w_0()
                 .items_center()
-                .child(brand)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .h_full()
-                        .min_w_0()
-                        .px_2()
-                        .items_center()
-                        .justify_center()
-                        .child(status_pill),
-                ),
+                .child(brand),
             chrome,
             cx,
         );
+        let right = frame::drag_row(
+            h_flex()
+                .id("window-titlebar-drag-end")
+                .flex_1()
+                .h_full()
+                .min_w_0(),
+            chrome,
+            cx,
+        );
+        let search = self.page_search().map(|(field, label)| {
+            let width = (f32::from(window.viewport_size().width) * 0.36)
+                .clamp(SEARCH_MIN, f32::from(tokens::SEARCH_WIDTH));
+            let key = if cfg!(target_os = "macos") {
+                "⌘F"
+            } else {
+                "Ctrl+F"
+            };
+            div()
+                .id("page-search")
+                .w(px(width))
+                .flex_shrink(1.)
+                .min_w(px(140.))
+                .child(search_input(&field.entity(), label).key_hint(key))
+        });
 
         h_flex()
             .id("window-titlebar")
@@ -165,12 +100,58 @@ impl ProxyFilterApp {
             .h(tokens::TITLEBAR_HEIGHT)
             .flex_shrink_0()
             .items_center()
-            .justify_between()
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 GlobalState::suppress_text_selection(cx)
             })
-            .child(drag)
-            .child(self.caption_controls(window, cx))
+            .child(left)
+            .children(search)
+            .child(
+                h_flex()
+                    .flex_basis(px(0.))
+                    .flex_grow(1.)
+                    .h_full()
+                    .min_w_0()
+                    .child(right)
+                    .child(self.caption_controls(window, cx)),
+            )
+    }
+
+    /// The field that searches the open page, with its accessible name. Pages
+    /// without a list have none.
+    pub(super) fn page_search(&self) -> Option<(&Field, &'static str)> {
+        match self.active_tab {
+            NavTab::Connections => Some((&self.conn_search, desk::search_conns())),
+            NavTab::Rules if self.rules_listed() => {
+                Some((&self.rule_screen.search, desk::search_rules()))
+            }
+            NavTab::Proxies
+                if self.node.is_none() && self.group.is_none() && self.chain.is_none() =>
+            {
+                Some((&self.proxy_search, desk::search_proxies()))
+            }
+            NavTab::Tools if self.tool_tab == ToolTab::Sockets => {
+                Some((&self.port_lookup.search, ports::search_placeholder()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Ctrl+F: this page's search, or the connection list where there is none.
+    pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab == NavTab::Settings {
+            let search = self.settings_page.search().entity();
+            search.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
+        if self.page_search().is_none() {
+            self.open_page(NavTab::Connections);
+        }
+        if let Some((field, _)) = self.page_search() {
+            field
+                .entity()
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
     }
 
     fn caption_controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {

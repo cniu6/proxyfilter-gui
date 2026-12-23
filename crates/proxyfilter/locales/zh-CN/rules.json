@@ -24,8 +24,6 @@
   "select_adapter": "指定网卡",
   "clone_suffix": "副本 · {name}",
   "proxy_node_missing": "代理 · 目标缺失",
-  "search_rules": "搜索规则",
-  "search_all": "搜索名称、节点、分组、标签、域名、进程、端口…",
   "move_top": "移到最前",
   "move_bottom": "移到最后",
   "shadowed_badge": "被 #{pos} 遮蔽",

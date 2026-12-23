@@ -316,6 +316,7 @@ fn desktop_remote(
             .detach();
             let mut options = main_window_options(&prefs, cx);
             options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
+            small_title_row(&mut options);
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                 ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
@@ -450,12 +451,22 @@ pub(crate) fn main_window_options(
         ..TitleBar::window_options()
     };
     // macOS keeps its traffic lights inside our title row, vertically
-    // centered in the 36px bar.
+    // centered in the 48px bar.
     #[cfg(target_os = "macos")]
     if let Some(bar) = options.titlebar.as_mut() {
-        bar.traffic_light_position = Some(point(px(9.), px(11.)));
+        bar.traffic_light_position = Some(point(px(13.), px(17.)));
     }
     options
+}
+
+/// The unlock, remote and startup error windows have a 36px title row, so the
+/// traffic lights sit higher there.
+#[cfg(feature = "desktop")]
+fn small_title_row(_options: &mut gpui_kit::WindowOptions) {
+    #[cfg(target_os = "macos")]
+    if let Some(bar) = _options.titlebar.as_mut() {
+        bar.traffic_light_position = Some(gpui_kit::point(gpui_kit::px(9.), gpui_kit::px(11.)));
+    }
 }
 
 #[cfg(feature = "desktop")]
@@ -584,6 +595,7 @@ fn desktop_unlock(
             let title = "ProxyFilterGUI";
             let mut options = main_window_options(&prefs, cx);
             options.window_bounds = Some(WindowBounds::Windowed(unlock_window_bounds(cx)));
+            small_title_row(&mut options);
             options.window_min_size = Some(size(px(460.), px(360.)));
             let view_prefs = prefs.clone();
             let view_dir = data_dir.clone();
@@ -710,6 +722,7 @@ fn desktop(
             if boot.is_err() {
                 options.window_bounds =
                     Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
+                small_title_row(&mut options);
             }
             let owner = boot.as_ref().ok().cloned();
             let opened = match boot {

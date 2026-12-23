@@ -1,12 +1,12 @@
-//! Toolbar row 2: rule search box plus status, protocol, group, exit-target
+//! Toolbar row 2: status, protocol, group, exit-target
 //! and tag filters with a one-click reset button whenever narrowed.
 use super::super::{filter, FILTERS};
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
-use crate::ui::widgets::control::{self, search_input, ControlExt};
+use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{widgets::segmented, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, v_flex};
+use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem};
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
@@ -14,7 +14,7 @@ fn count_label(name: &str, count: usize) -> String {
     format!("{name} ({count})")
 }
 
-/// Search field, status segmented track, TCP/UDP track, group/target/tag
+/// Status segmented track, TCP/UDP track, group/target/tag
 /// dropdowns (with live counts) and an active-filter reset button.
 pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let screen = &app.rule_screen;
@@ -358,10 +358,6 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .items_center()
         .gap_2()
         .flex_wrap()
-        .child(v_flex().flex_1().min_w(px(200.)).child(search_input(
-            &screen.search.entity(),
-            rules_tr::search_rules(),
-        )))
         .child(status)
         .child(proto_chips)
         .child(group_picker)

@@ -24,8 +24,6 @@
   "select_adapter": "Select adapter",
   "clone_suffix": "Copy · {name}",
   "proxy_node_missing": "Proxy · target missing",
-  "search_rules": "Search rules",
-  "search_all": "Search names, nodes, groups, tags, domains, processes, ports…",
   "move_top": "Move to the front",
   "move_bottom": "Move to the end",
   "shadowed_badge": "Shadowed #{pos}",

@@ -476,8 +476,10 @@ mod tests {
         for p in [tokens.light, tokens.dark] {
             assert_ne!(p.canvas, p.panel);
             assert_ne!(p.panel, p.checked);
-            assert_ne!(p.canvas, p.sidebar);
-            assert_ne!(p.sidebar, p.base_end);
+            // Without a backdrop the window is one even ground, like WinUI's
+            // solid background.
+            assert_eq!(p.canvas, p.sidebar);
+            assert_eq!(p.sidebar, p.base_end);
             assert_ne!(p.line, p.line_strong);
         }
     }

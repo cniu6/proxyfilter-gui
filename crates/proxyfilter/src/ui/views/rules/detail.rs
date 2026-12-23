@@ -1,6 +1,6 @@
-//! Detail bar for the selected rule: full condition chips plus the same
-//! edit/clone/remove operations the toolbar exposes, so narrow layouts keep
-//! every action reachable. Buttons come from `actions.rs`, never duplicated.
+//! Details of the selected rule, beside the list or below it: full condition
+//! chips plus edit, clone and remove. With the details turned off the toolbar
+//! carries those instead. Buttons come from `actions.rs`, never duplicated.
 use super::nav_state::{ActionState, DEFAULT_RULE_ID};
 use super::rows::{self, HostLogic, RuleRow};
 use super::{action_popover, actions, nav_state};
@@ -20,6 +20,11 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
+
+/// The selected rule's details show, unless the user turned them off.
+pub(super) fn wanted(app: &ProxyFilterApp) -> bool {
+    app.desk.details && app.rule_screen.selected.is_some()
+}
 
 pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
     if app.rule_screen.selected.as_deref() == Some(DEFAULT_RULE_ID) {

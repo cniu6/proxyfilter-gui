@@ -31,7 +31,7 @@ pub(in crate::ui) use screen::Screen;
 
 use crate::i18n::rules as tr;
 use crate::ui::tokens::{TABLE_HEADER_H, TABLE_ROW_H};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::{control::ControlExt, side_panel};
 use crate::ui::{components::card, fields, NavTab, ProxyFilterApp, RuleFilter};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
@@ -40,6 +40,9 @@ use gpui_kit::*;
 use proxyfilter_core::{
     evaluation_order_with_default, OrderEntry, TransportProtocol, DEFAULT_RULE_ID,
 };
+
+/// The table's name in the preferences file.
+pub(in crate::ui) const TABLE: &str = list::KEY;
 
 pub(super) type FilterLabel = fn() -> &'static str;
 
@@ -624,8 +627,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .flex_1()
         .min_h_0()
         .gap_2p5()
-        .child(bar::render(app, cx))
-        .child(toolbar::render(app, &all, cx));
+        .child(bar::render(app, toolbar::render(app, &all, cx), cx))
+        .child(toolbar::filters(app, &all, cx));
     if app.rule_screen.preview {
         view = view.child(preview::render(app, cx));
     }
@@ -638,7 +641,25 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     } else {
         table.flex_none().h(px(420.))
     };
-    view = view.child(table);
+    let beside = details_beside(app);
+    view = if beside && detail::wanted(app) {
+        let details = div()
+            .id("rule-details")
+            .size_full()
+            .overflow_y_scroll()
+            .child(detail::render(app, &all, cx).min_h_full());
+        view.child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .gap(side_panel::GAP)
+                .child(table)
+                .child(side_panel::beside(app, details, cx)),
+        )
+    } else {
+        view.child(table)
+    };
     if all.is_empty() {
         let reset = crate::ui::widgets::control::refresh_button(
             "reset-rule-filters-spin",
@@ -659,7 +680,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     // pointer (a following Shift-click lands on the intended row). The batch
     // and detail bars share what the list leaves and scroll inside it.
     let batch = batch_bar::render(app, &all, cx);
-    if batch.is_some() || app.rule_screen.selected.is_some() {
+    let below = !beside && detail::wanted(app);
+    if batch.is_some() || below {
         view = view.child(
             // Keep the batch bar (and its delete confirmation) whole up to a
             // cap; the table gives way first, down to its own minimum.
@@ -672,13 +694,29 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     v_flex()
                         .gap_2p5()
                         .children(batch)
-                        .child(detail::render(app, &all, cx)),
+                        .when(below, |column| column.child(detail::render(app, &all, cx))),
                 ),
         );
     }
     view.when(app.rule.is_none(), |view| {
         view.children(pickers::conn_view::panel(app, false, cx).map(|panel| card(cx).child(panel)))
     })
+}
+
+/// From this page width the details sit beside the list.
+const BESIDE_FROM: Pixels = px(1000.);
+
+fn details_beside(app: &ProxyFilterApp) -> bool {
+    app.content_w >= BESIDE_FROM && app.rules_fill_viewport()
+}
+
+/// Width the details take from the list right now.
+fn details_room(app: &ProxyFilterApp) -> Pixels {
+    if details_beside(app) && detail::wanted(app) {
+        app.desk.details_width() + side_panel::GAP
+    } else {
+        px(0.)
+    }
 }
 
 /// Share of the page the batch and detail bars take below the table before
@@ -695,6 +733,11 @@ impl ProxyFilterApp {
         draft
             .original_id()
             .filter(|id| self.core.config.read().rules.iter().any(|r| r.id == *id))
+    }
+
+    /// The saved list is on screen, not the editor.
+    pub(in crate::ui) fn rules_listed(&self) -> bool {
+        self.rule_screen.editor.is_none()
     }
 
     /// The rules page fills the window (only the table scrolls) unless the

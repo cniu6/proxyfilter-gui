@@ -55,10 +55,6 @@ crate::i18n::catalog! {
     tray_open;
     tray_hide;
     tray_exit;
-    statusbar_conns(count);
-    statusbar_mem(size);
-    statusbar_eval(time);
-    statusbar_refresh;
     open_language_settings;
     open_about(version);
     caption_minimize;

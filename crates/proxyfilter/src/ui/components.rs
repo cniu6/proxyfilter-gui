@@ -43,6 +43,24 @@ pub fn card(cx: &App) -> Div {
         )
 }
 
+/// The line below a table that holds what can be done with the ticked rows.
+/// It is only drawn while there are any.
+pub(crate) fn selection_strip(cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .flex_shrink_0()
+        .w_full()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .px_3()
+        .py_1p5()
+        .rounded(CARD_RADIUS)
+        .border_1()
+        .border_color(theme.primary.opacity(0.45))
+        .bg(palette::status_tint(theme.primary, theme.is_dark()))
+}
+
 /// Unified section header with title, muted subtitle, and optional right badge/action.
 pub fn section_header(
     title: impl Into<SharedString>,

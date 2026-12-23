@@ -1,13 +1,12 @@
 use super::{
-    display, filter_and_sort_rows, live_selection, matches_filter, ConnSort, ConnStateFilter,
-    ProtoFilter,
+    display, filter_and_sort_rows, matches_filter, ConnSort, ConnStateFilter, ProtoFilter,
 };
 use crate::ui::tokens::LOG_LINE_LIMIT;
 use proxyfilter_core::{
     ConnectionRecord, ConnectionState, EngineMode, RuleAction, TransportProtocol,
 };
 
-fn row(id: u64) -> ConnectionRecord {
+pub(super) fn row(id: u64) -> ConnectionRecord {
     ConnectionRecord {
         id,
         timestamp_ms: 86_400_000 + 65_000,
@@ -49,22 +48,6 @@ fn udp_443_is_not_inferred_to_be_quic() {
     assert!(!matches_filter(ProtoFilter::Quic, item.protocol));
     assert!(!matches_filter(ProtoFilter::Tcp, item.protocol));
     assert!(matches_filter(ProtoFilter::Quic, TransportProtocol::Quic));
-}
-
-#[test]
-fn selected_id_follows_reordering_and_expires_when_it_leaves_the_snapshot() {
-    let (mut a, mut b) = (row(100), row(200));
-    a.state = ConnectionState::Active;
-    b.state = ConnectionState::Active;
-    assert_eq!(live_selection(Some(a.id), &[&b, &a]), Some(a.id));
-    assert_eq!(live_selection(Some(a.id), &[&b]), None);
-    let mut closed = a;
-    closed.state = ConnectionState::Closed;
-    assert_eq!(
-        live_selection(Some(closed.id), &[&closed, &b]),
-        Some(closed.id)
-    );
-    assert_eq!(live_selection(None, &[&closed]), None);
 }
 
 #[test]
@@ -249,6 +232,7 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
         "",
         ConnSort::Default,
         true,
+        |_| Default::default(),
     );
     assert_eq!(blocked.len(), 1);
     assert_eq!(blocked[0].id, 3);
@@ -260,6 +244,7 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
         "chrome",
         ConnSort::Default,
         true,
+        |_| Default::default(),
     );
     assert_eq!(searched.len(), 1);
     assert_eq!(searched[0].id, 2);
@@ -271,6 +256,7 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
         "",
         ConnSort::DownBytes,
         true,
+        |_| Default::default(),
     );
     assert_eq!(
         sorted_down_desc.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -284,6 +270,7 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
         "",
         ConnSort::App,
         false,
+        |_| Default::default(),
     );
     assert_eq!(
         sorted_app_asc.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -297,6 +284,7 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
         "",
         ConnSort::Protocol,
         false,
+        |_| Default::default(),
     );
     assert_eq!(sorted_proto.len(), 3);
 
@@ -307,25 +295,9 @@ fn state_filter_search_and_sort_order_connections_cleanly() {
         "",
         ConnSort::State,
         false,
+        |_| Default::default(),
     );
     assert_eq!(sorted_state[0].state, ConnectionState::Active);
-}
-
-#[test]
-fn connection_columns_fit_the_narrow_window_and_wide_side_panel() {
-    use crate::ui::widgets::dense_table::Width;
-    for (compact, available) in [(true, 500.), (false, 748.)] {
-        let columns = super::table::columns(compact);
-        let width = columns
-            .iter()
-            .map(|c| match c.width {
-                Width::Fixed(n) => n,
-                Width::Grow { min, .. } => min,
-            })
-            .sum::<f32>();
-        assert!(width + 2. <= available);
-        assert_eq!(columns.len(), if compact { 5 } else { 8 });
-    }
 }
 
 #[test]
@@ -347,4 +319,36 @@ fn a_failed_log_line_says_why() {
     item.failure = Some(proxyfilter_core::FailureReason::Refused);
     let line = &display::logs(&[&item], &Default::default())[0];
     assert!(line.contains(display::failure(item.failure)), "{line}");
+}
+
+#[test]
+fn a_search_takes_alternatives_and_numbers_mean_pid_or_port() {
+    let mut a = row(1);
+    a.pid = 5120;
+    a.process_name = "web".into();
+    a.dst_host = "one.example".into();
+    let mut b = row(2);
+    b.pid = 8;
+    b.process_name = "chat".into();
+    b.dst_host = "two.example".into();
+    b.dst_port = 5120;
+    let all = [a, b];
+    let ids = |text: &str| -> Vec<u64> {
+        filter_and_sort_rows(
+            &all,
+            ProtoFilter::All,
+            ConnStateFilter::All,
+            text,
+            ConnSort::Default,
+            true,
+            |_| Default::default(),
+        )
+        .iter()
+        .map(|row| row.id)
+        .collect()
+    };
+    assert_eq!(ids("5120"), [1, 2]);
+    assert_eq!(ids("8"), [2], "a PID is matched whole");
+    assert_eq!(ids("ONE | chat"), [1, 2]);
+    assert_eq!(ids("two"), [2]);
 }

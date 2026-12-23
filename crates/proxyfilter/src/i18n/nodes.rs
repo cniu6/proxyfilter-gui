@@ -3,7 +3,6 @@
 crate::i18n::catalog! {
     namespace = "nodes";
     add_node;
-    upstreams;
     upstream_hint;
     no_nodes;
     type_ss;
