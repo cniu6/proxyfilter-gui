@@ -174,6 +174,10 @@ struct Ripple {
     snapshot: Arc<RenderImage>,
 }
 
+/// Connections read each time, live ones first. More than a screenful, so
+/// grouping, sorting and searching see what is there; the store keeps 2048.
+const CONNECTIONS_READ: usize = 1000;
+
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.
 pub struct ProxyFilterApp {
     core: Arc<UnifiedCore>,
@@ -445,7 +449,7 @@ impl ProxyFilterApp {
         let profile_order = views::profiles::model::load_order(&core.data_dir);
         let host_env = probe_host(Some(&core.data_dir));
         let mut app = Self {
-            snapshot: core.telemetry.snapshot(64),
+            snapshot: core.telemetry.snapshot(CONNECTIONS_READ),
             descriptors: core.engine_descriptors(),
             host_env,
             core,
@@ -1217,7 +1221,7 @@ impl ProxyFilterApp {
         if self.desk.paused || self.busy().is_some() {
             return;
         }
-        self.snapshot = self.core.telemetry.snapshot(64);
+        self.snapshot = self.core.telemetry.snapshot(CONNECTIONS_READ);
         self.conn_view
             .speeds
             .sample(std::time::Instant::now(), &self.snapshot.recent_connections);

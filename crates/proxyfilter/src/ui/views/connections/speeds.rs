@@ -2,7 +2,7 @@
 //! time since they last moved. Counts reach the window in steps, so a reading
 //! holds until the next step, and a count that rests long enough reads as idle.
 use proxyfilter_core::{ConnectionRecord, ConnectionState};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 const MIN_GAP: Duration = Duration::from_millis(900);
@@ -42,13 +42,13 @@ impl Speeds {
     }
 
     pub(in crate::ui) fn sample(&mut self, at: Instant, records: &[ConnectionRecord]) {
-        self.seen
-            .retain(|id, _| records.iter().any(|row| row.id == *id));
-        self.now.retain(|id, _| {
-            records
-                .iter()
-                .any(|row| row.id == *id && row.state == ConnectionState::Active)
-        });
+        let live: HashSet<u64> = records
+            .iter()
+            .filter(|row| row.state == ConnectionState::Active)
+            .map(|row| row.id)
+            .collect();
+        self.seen.retain(|id, _| live.contains(id));
+        self.now.retain(|id, _| live.contains(id));
         for row in records {
             if row.state != ConnectionState::Active {
                 continue;
