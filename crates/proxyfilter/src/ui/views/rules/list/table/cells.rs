@@ -203,7 +203,13 @@ fn hosts_for(id: String, row: &RuleRow, cx: &App) -> Div {
 /// rule names its node, so a narrow action column never clips it.
 fn pill_label(row: &RuleRow) -> String {
     match (&row.action.kind, &row.action.nic_label) {
-        (super::super::super::rows::ActionKind::DirectNic, Some(nic)) => tr::nic_pill(nic),
+        // Adapters stay masked until the user lists them; the masked text
+        // would only repeat the pill, so keep the plain action label then.
+        (super::super::super::rows::ActionKind::DirectNic, Some(nic))
+            if nic != crate::i18n::rules::select_adapter() =>
+        {
+            tr::nic_pill(nic)
+        }
         _ => row.action.label.clone(),
     }
 }
@@ -289,4 +295,53 @@ fn row_actions(row: &RuleRow, ctx: Ctx, cx: &Context<ProxyFilterApp>) -> Div {
         edit_rule_icon(&row.id, &row.name, "rule-table", cx).disabled(ctx.draft)
     };
     h_flex().items_center().child(edit_btn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::super::rows::build_rows;
+    use super::{pill_label, via_text};
+    use proxyfilter_core::{RoutingRule, RuleAction};
+    use std::collections::HashMap;
+
+    fn rows(
+        action: RuleAction,
+        via_nic: Option<&str>,
+        nics: &HashMap<String, String>,
+    ) -> Vec<super::RuleRow> {
+        let rule = RoutingRule {
+            id: "r".into(),
+            name: "r".into(),
+            action,
+            via_nic: via_nic.map(str::to_owned),
+            ..Default::default()
+        };
+        build_rows(&[rule], &[0], &[], &HashMap::new(), nics)
+    }
+
+    #[test]
+    fn an_adapter_rule_names_a_listed_adapter_inside_its_pill() {
+        let nics = HashMap::from([("nic-1".to_owned(), "veth-b".to_owned())]);
+        let row = &rows(RuleAction::DirectNic("nic-1".into()), None, &nics)[0];
+        assert_eq!(
+            pill_label(row),
+            crate::i18n::rules::list::nic_pill("veth-b")
+        );
+        assert_eq!(via_text(row), None);
+    }
+
+    #[test]
+    fn a_masked_adapter_keeps_the_plain_action_label() {
+        let row = &rows(RuleAction::DirectNic("nic-1".into()), None, &HashMap::new())[0];
+        assert_eq!(pill_label(row), row.action.label);
+        assert_eq!(via_text(row), None);
+    }
+
+    #[test]
+    fn a_proxy_hop_bound_to_an_adapter_still_says_via() {
+        let nics = HashMap::from([("nic-1".to_owned(), "veth-b".to_owned())]);
+        let row = &rows(RuleAction::Proxy("n".into()), Some("nic-1"), &nics)[0];
+        assert_eq!(pill_label(row), row.action.label);
+        assert_eq!(via_text(row), Some(crate::i18n::rules::list::via("veth-b")));
+    }
 }
