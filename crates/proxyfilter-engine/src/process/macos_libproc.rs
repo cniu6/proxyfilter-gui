@@ -407,6 +407,82 @@ mod sys {
         process_info(best, path(best as i32)?)
     }
 
+    /// `struct proc_bsdshortinfo`, readable for every user's processes.
+    #[repr(C)]
+    struct ShortBsdInfo {
+        pid: u32,
+        ppid: u32,
+        pgid: u32,
+        status: u32,
+        comm: [u8; 16],
+        flags: u32,
+        ids: [u32; 6],
+        reserved: u32,
+    }
+    const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
+
+    fn parent(pid: i32) -> Option<u32> {
+        // SAFETY: the struct only holds integers.
+        let mut info: ShortBsdInfo = unsafe { std::mem::zeroed() };
+        let size = size_of::<ShortBsdInfo>() as libc::c_int;
+        // SAFETY: `info` is `size` bytes long for the whole call.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                PROC_PIDT_SHORTBSDINFO,
+                0,
+                std::ptr::addr_of_mut!(info).cast(),
+                size,
+            )
+        };
+        (got >= size).then_some(info.ppid)
+    }
+
+    type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+
+    /// launchd starts XPC services, so Safari's network process has launchd as
+    /// its parent. This libSystem call, which Activity Monitor's grouping is
+    /// built on, names the application it works for. It has no public header:
+    /// it is looked up at run time and simply skipped when absent.
+    fn responsible_lookup() -> Option<Responsible> {
+        // SAFETY: a NUL-terminated name looked up in already loaded images.
+        let symbol = unsafe {
+            libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"responsibility_get_pid_responsible_for_pid".as_ptr(),
+            )
+        };
+        if symbol.is_null() {
+            return None;
+        }
+        // SAFETY: the symbol takes and returns a `pid_t`.
+        Some(unsafe { std::mem::transmute::<*mut libc::c_void, Responsible>(symbol) })
+    }
+
+    pub(super) fn nodes() -> Vec<crate::process::ProcessNode> {
+        let responsible = responsible_lookup();
+        all_pids()
+            .into_iter()
+            .filter_map(|pid| {
+                let info = process_info(pid as u32, path(pid)?)?;
+                let mut parent = parent(pid).unwrap_or(0);
+                if parent == 1 {
+                    // SAFETY: the call only reads the given PID.
+                    let owner = responsible.map_or(0, |ask| unsafe { ask(pid) });
+                    if owner > 1 && owner != pid {
+                        parent = owner as u32;
+                    }
+                }
+                Some(crate::process::ProcessNode {
+                    pid: pid as u32,
+                    parent,
+                    name: info.name,
+                    path: info.path,
+                })
+            })
+            .collect()
+    }
+
     /// Every inet socket of every inspectable process, with its owner's PID.
     pub(super) fn sockets() -> Vec<(u32, InetSocket)> {
         let mut out = Vec::new();
@@ -474,6 +550,12 @@ pub(crate) fn process(pid: u32) -> Option<super::RunningProcessInfo> {
 #[cfg(target_os = "macos")]
 pub(crate) fn running_processes() -> Vec<super::RunningProcessInfo> {
     sys::running()
+}
+
+/// Every process with a readable executable path and its parent.
+#[cfg(target_os = "macos")]
+pub(crate) fn nodes() -> Vec<super::ProcessNode> {
+    sys::nodes()
 }
 
 #[cfg(test)]

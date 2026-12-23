@@ -2,6 +2,31 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 选择程序弹窗（2026-12-23）
+
+分支 `claude/program-picker`，基于 `main` 的 `8a01e41`。Ubuntu 24.04，4 核，rustc 1.97.0。行为说明见[规则页](RULES_PAGE.md#选择程序弹窗)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings`，默认特性与 `--no-default-features` | 通过 |
+| `cargo test --locked --workspace` | 1133 通过，0 失败（8 项需要特权，按设计忽略） |
+| `cargo test --locked --workspace --no-default-features` | 703 通过，0 失败 |
+| Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过 |
+| macOS 交叉类型检查（`aarch64-apple-darwin`，全部目标，Metal 着色器用空文件代替） | 通过，只证明能编译 |
+
+**真实窗口实测（Linux X11，Xvfb + xfwm4，软件渲染）。** 数据目录是临时目录，程序是自制的演示程序：一个带窗口的主程序、两个同目录辅助程序、两个系统程序。
+
+- 拖到窗口上出现方框，本窗口退到后面，松手后回来并列出 5 个程序，前 3 个默认勾选；只点一下给出用法提示；拖到桌面或本窗口有说明；拖动中按 `Esc`（按住 50 毫秒以上）只取消拖动，弹窗还在。
+- 文件夹：手输路径、系统文件夹选择器、超出上限的提示。连接：右键打开文件位置（Thunar 选中该文件）、勾选同一文件夹、勾选程序的所有连接、用所选程序建规则。
+- 从编辑器加入草稿，从工具栏直接建阻断规则。
+- 四个标签共用已选清单，`Shift` 连选，深浅主题，英文界面在 760×540 下底部按钮不遮挡列表。
+- Wayland（Weston）：拖动按钮停用，窗口标签说明原因，其余标签可用。
+
+**Windows 部分在 Wine 9.0 里运行过。** 把 `window_pick/win32.rs` 和进程树代码原样编进一个小程序：能找到指针下的窗口、画出方框，并把同目录辅助程序和别处的程序分对。完整界面没有在 Wine 里运行。
+
+**未覆盖。** 没有在真实的 Windows 和 macOS 桌面上拖过窗口，也没有测多显示器、混合缩放、商店应用、管理员程序、XPC 服务；逐项列在[长期审计清单](REAL_DEVICE_TESTING.md)。没有在 GNOME、KDE 真机上测。
+
 ## 服务与无头实例控制通道 IPC（2026-12-20）
 
 分支 `feat/service-ipc`（基于检查点 `d04c0e3` 完成编译、lint 修复与验证）。测试全部使用临时目录、独立命名管道与回环端口，未安装或操作真实 Windows 服务及宿主配置。

@@ -8,12 +8,18 @@ pub(crate) mod linux_procfs;
 pub(crate) mod macos_libproc;
 pub(crate) mod resolver;
 pub mod snapshot;
+pub mod tree;
 #[cfg(windows)]
 mod windows_peer;
+#[cfg(windows)]
+mod windows_tree;
 #[cfg(windows)]
 mod windows_udp;
 
 pub use snapshot::{build_app_snapshot, capture_app_snapshot, AppPortEntry, AppProcessSnapshot};
+pub use tree::{
+    family_of, list_process_nodes, lookup_process, FamilyMember, FamilyRole, ProcessNode,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunningProcessInfo {

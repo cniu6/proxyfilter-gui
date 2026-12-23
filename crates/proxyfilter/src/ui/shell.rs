@@ -278,12 +278,14 @@ impl Render for ProxyFilterApp {
         let profile = views::profiles::modal::render(self, cx);
         let batch_io = views::batch_io::render(self, cx);
         let tun_modal = views::engines::tun_modal::render(self, cx);
+        let picker = views::rules::proc_modal::render(self, cx);
         let open = !self.onboarded
             || confirm.is_some()
             || encryption.is_some()
             || profile.is_some()
             || batch_io.is_some()
-            || tun_modal.is_some();
+            || tun_modal.is_some()
+            || picker.is_some();
         if open && !self.overlay_open {
             self.overlay_return = window.focused(cx);
             self.overlay_focus.focus(window, cx);
@@ -344,6 +346,17 @@ impl Render for ProxyFilterApp {
                     modal
                         .track_focus(&self.overlay_focus)
                         .focus_trap("tun-settings-trap", &self.overlay_focus),
+                )
+            };
+        }
+        if let Some(modal) = picker {
+            root = if confirm.is_some() {
+                root.child(modal)
+            } else {
+                root.child(
+                    modal
+                        .track_focus(&self.overlay_focus)
+                        .focus_trap("program-picker-trap", &self.overlay_focus),
                 )
             };
         }

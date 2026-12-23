@@ -10,7 +10,9 @@ use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, SIDE_PANEL_W, TABLE_TEXT};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt};
+use gpui_kit::component::{
+    h_flex, menu::ContextMenuExt, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
@@ -94,7 +96,7 @@ pub(super) fn body(
             .filter_map(|ix| rows.get(ix).copied())
             .map(|row| {
                 let selected = this.conn_batch.is_selected(row.id);
-                record(row, selected, this.compact, &names, cx).into_any_element()
+                record(row, selected, this.compact, &names, cx)
             })
             .collect()
     })
@@ -106,7 +108,7 @@ fn record(
     compact: bool,
     names: &display::ProxyNames,
     cx: &Context<ProxyFilterApp>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let theme = cx.theme();
     let id = row.id;
     let action = display::action_named(row, names);
@@ -180,15 +182,31 @@ fn record(
             this.conn_selected = this.conn_batch.is_selected(id).then_some(id);
             this.sync_conn_hold();
             cx.notify();
-        }));
+        }))
+        // Ticking the row holds the live list still while its menu is open.
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, _, _, cx| {
+                if !this.conn_batch.is_selected(id) {
+                    let ordered = super::batch_bar::visible_ids(this, cx);
+                    this.conn_batch.toggle(id, false, &ordered);
+                    this.sync_conn_hold();
+                    cx.notify();
+                }
+            }),
+        );
     for (col, cell) in columns(compact).iter().zip(cells) {
         line = line.child(dt::cell(*col).child(cell));
     }
-    line
+    let weak = cx.weak_entity();
+    let name = row.process_name.clone();
+    let path = row.process_path.clone();
+    line.context_menu(move |menu, _, _| super::row_menu::build(menu, &weak, &name, &path))
+        .into_any_element()
 }
 
 /// The row's selection state as a checkbox; the whole row is the click target.
-fn tick_box(selected: bool, cx: &Context<ProxyFilterApp>) -> Div {
+pub(in crate::ui) fn tick_box(selected: bool, cx: &Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme();
     div()
         .flex_none()

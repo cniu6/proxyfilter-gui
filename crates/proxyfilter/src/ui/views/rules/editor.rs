@@ -140,7 +140,7 @@ fn section_view(
 ) -> Div {
     match section {
         Section::Basic => basic::render(app, draft, cx),
-        Section::Apps => apps::render(app, draft, cx),
+        Section::Apps => apps::render(draft, cx),
         Section::Hosts => hosts::render(app, draft, cx),
         Section::Ports => ports::render(draft, cx),
         Section::Action => action::render(app, draft, cx),
