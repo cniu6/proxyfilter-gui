@@ -81,7 +81,7 @@
 - [ ] **Linux 托盘图标亮/暗色自动切换实机复核**：真实 GNOME / KDE 切换深浅色时验证 Portal `color-scheme` 与 `GTK_THEME` 回退（含 Wayland 隐藏期间）。
 - [ ] **带合成器桌面的边框与阴影**：真实 KDE / GNOME / Xfce（合成器开启）复核仅一套标题栏按钮、阴影无黑边、右键菜单、拖拽与双击最大化。
 - [ ] **XDG Desktop Portal 文件对话框**：GNOME / KDE 下导入、导出、取消与不可用错误（`PF5305` / `PF5306`）。
-- [ ] **Linux 内核 `< 6.10` 的 eBPF helper `#120` → `#14` 回退**。
+- [x] **Linux 内核 `< 6.10` 的 eBPF helper `#120` → `#14` 回退**。2026-12-23 在 Ubuntu 6.8 内核虚拟机里实测：原来每次都用 `#120`，6.10 以前直接启动失败；现在只在容器（嵌套 PID 命名空间）里用 `#120`。
 - [ ] **eBPF `/104` IPv6 槽位路由边缘场景**：显式绑定非 `::1` 源地址、`table local` 失败自动回退 4-stripe 端到端、`SIGKILL` 强杀后残留路由接管与删除。
 - [ ] **真实宿主网络与系统代理**：nftables、TUN、双网卡 `DirectNic` 抓包、GNOME `gsettings` / KDE `kreadconfig` 代理写入与还原、`nmcli` Wi-Fi 切换。
 - [ ] **发行版与架构**：Debian 12 图形会话、Linux ARM64 原生桌面、AppImage / deb 安装卸载闭环、`ps -o rss` 对照。
@@ -101,10 +101,13 @@
 ### 【Windows】未测试内容
 
 - [ ] **Windows 任务栏托盘亮/暗色自动切换实机复核**：真实 Windows 10/11 切换深浅色时 `SystemUsesLightTheme` + `WM_SETTINGCHANGE` 即时切色，以及 `explorer.exe` 重启恢复。
-- [ ] **真实 WinDivert 驱动拦截**：签名 `WinDivert.sys` 下双栈 TCP/UDP、DNS 检查、限流、原子 NAT 状态表与防泄漏实测。
+- [x] **WinDivert 驱动的 IPv4 分流**：GitHub 的 Windows 机器用签名驱动实测 10 项（程序、端口、域名、UDP、QUIC），由 [host_engines](../crates/proxyfilter-engine/tests/host_engines.rs) 随 `PR Full Check` 运行。
+- [ ] **WinDivert 其余场景**：IPv6、DNS 检查、限流与防泄漏，和桌面版 Windows 10/11。
 - [ ] **真实 WFP 内核重定向驱动**：`proxyfilter_redirect.sys` 微软签名加载、HVCI / Secure Boot、Driver Verifier 压测。
-- [ ] **真实 WFP 防火墙动态会话**：管理员下阻断规则、QUIC:443、IPv6 防泄漏及崩溃清理。
-- [ ] **真实 Wintun 虚拟网卡**：`wintun.dll` 动态加载与 `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 抓包。
+- [x] **WFP 防火墙动态会话**：同一测试覆盖只写程序名的阻断、默认动作「阻断」加放行程序，以及停止后恢复。
+- [ ] **WFP 防火墙其余场景**：QUIC:443、IPv6 防泄漏及崩溃清理。
+- [x] **Wintun 虚拟网卡的 IPv4 分流**：同一测试 10 项，停止后网络恢复。
+- [ ] **Wintun 其余场景**：IPv6、多网卡与休眠恢复。
 - [ ] **安装器与服务**：NSIS 安装/卸载（含 `ProxyFilterService` 清理）、UAC `--service` 生命周期、单文件内嵌驱动保护 DACL。
 - [ ] **Windows 11（≥ 22621）切换窗口材质**：在设置里依次切换云母、深色云母、亚克力、纯色，确认没有黑闪、卡顿，标题栏和侧栏不会变得全透明；从托盘恢复后材质不变。
 - [ ] **Windows 10（< 22621）桌面外观**：标题栏圆角/暗色属性、磨砂材质文案与渲染。
@@ -122,7 +125,7 @@
 
 ## C. 独立大需求 / 架构取舍（未排入本轮小修，待拍板）
 
-- [ ] **配置项 UI 补齐**：`tun_name`、`tun_mtu`、`exempt_process_names`、`bypass_lan_multicast` 目前仅支持配置文件编辑，无 UI 控件。
+- [x] **配置项 UI 补齐**：`tun_name`、`tun_mtu`、`bypass_lan_multicast` 在 TUN 设置里，`exempt_process_names` 在高级防护页。
 - [ ] **WinDivert 热路径异步进程归属**：目前仍在收包线程调用 `lookup_tcp_owner` / `lookup_udp_owner`（`Tun`/透明引擎已改为后台批量解析）。
 - [ ] **上游代理认证与客户端 TLS / 额外协议**（`Socks4a` / `Https` / `Shadowsocks`）。
 - [ ] **配置文件加密**、**FakeIP / 内置 DNS 服务**、**跨用户会话服务 IPC（命名管道）**。
@@ -130,4 +133,4 @@
 - [ ] **PR 自动审查**（需在浏览器从 Marketplace 安装 CodeRabbit / Gemini Code Assist）。
 - [ ] **历史 Contributors 侧栏 bot 头像**（来自已合并 PR #2/#3 作者身份，不重建仓库无法清除）。
 - [ ] **macOS Bundle ID 统一**（`com.proxyfiltergui.desktop` / `com.proxyfilter.gui` / `com.proxyfiltergui.app`）、**Linux Portal `accent-color` / `SettingChanged` 实时订阅**、**`installer/build-unix.sh` 签名公证参数**、**`icon.sh` 改用矢量 `logo.svg`**、**Linux SVG/多尺寸应用图标**、**macOS CoreWLAN 定位授权引导按钮**、**Windows 文件对话框 `hwnd_owner` 与 `CommDlgExtendedError`**。
-- [ ] **已确认的设计边界**：`EbpfRedirect` 显式绑定非 `::1` 源地址的 IPv6 socket 边缘行为；`EbpfRedirect` `LRU_HASH` >65k 活跃流驱逐；`WfpFirewall` 仅阻断且不支持纯域名/通配进程；`PfRedirect`/`WfpCalloutRedirect` 仅 TCP；`WinDivert` 不支持 ARM64 / 24H2 HVCI。
+- [ ] **已确认的设计边界**：`EbpfRedirect` 显式绑定非 `::1` 源地址的 IPv6 socket 边缘行为；`EbpfRedirect` `LRU_HASH` >65k 活跃流驱逐；`WfpFirewall` 仅阻断且不支持只写域名的规则；`PfRedirect`/`WfpCalloutRedirect` 仅 TCP；`WinDivert` 不支持 ARM64 / 24H2 HVCI。

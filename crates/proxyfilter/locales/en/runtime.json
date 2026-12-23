@@ -17,6 +17,7 @@
   "rollback": "Cannot restore the previous file. Check the backup before restarting.",
   "cleanup": "Cannot release the pending listener. Check the port before retrying.",
   "start": "Cannot start the listener. Check the address and whether the port is in use.",
+  "engine_start": "The engine could not start. Check its requirements on the Proxy Engines page, or choose another engine.",
   "stop": "Cannot stop the listener completely. Check its status and retry.",
   "unsupported": "This engine is not implemented and cannot be enabled.",
   "listener_stopped": "The listener stopped unexpectedly.",

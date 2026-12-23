@@ -5,7 +5,7 @@
 //! and every installed filter if the process exits, crashes, or is killed.
 
 use super::compiler::{WfpAction, WfpCidr, WfpFilterSpec, WfpLayer, WfpPortMatch};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{GUID, PCWSTR, PWSTR};
@@ -13,14 +13,17 @@ use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmFreeMemory0,
     FwpmGetAppIdFromFileName0, FwpmSubLayerAdd0, FwpmTransactionAbort0, FwpmTransactionBegin0,
-    FwpmTransactionCommit0, FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_IP_PROTOCOL,
-    FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_DISPLAY_DATA0,
-    FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-    FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_SESSION0, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER0,
-    FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB, FWP_CONDITION_VALUE0, FWP_MATCH_EQUAL,
-    FWP_MATCH_RANGE, FWP_RANGE0, FWP_RANGE_TYPE, FWP_UINT16, FWP_UINT64, FWP_UINT8,
-    FWP_V4_ADDR_AND_MASK, FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
+    FwpmTransactionCommit0, FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_IP_LOCAL_PORT,
+    FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT,
+    FWPM_DISPLAY_DATA0, FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+    FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+    FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_SESSION0,
+    FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB,
+    FWP_BYTE_BLOB_TYPE, FWP_CONDITION_VALUE0, FWP_DATA_TYPE, FWP_MATCH_EQUAL, FWP_MATCH_RANGE,
+    FWP_RANGE0, FWP_RANGE_TYPE, FWP_UINT16, FWP_UINT64, FWP_UINT8, FWP_V4_ADDR_AND_MASK,
+    FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
 };
+use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
 
 const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
 
@@ -38,7 +41,46 @@ struct SendHandle(HANDLE);
 // SAFETY: `WfpSession` is owned behind a Mutex so only one thread invokes BFE RPC calls at a time.
 unsafe impl Send for SendHandle {}
 
+/// Sublayer for the relay permit; the heaviest, so it decides before Windows Firewall.
+const RELAY_SUBLAYER_GUID: GUID = GUID::from_u128(0x2a0d_91c4_5be7_4f1e_9d36_c8b1_7e04_a65f);
+
+/// An "equals" condition; the caller sets the value that goes with `kind`.
+fn condition(field: GUID, kind: FWP_DATA_TYPE) -> FWPM_FILTER_CONDITION0 {
+    FWPM_FILTER_CONDITION0 {
+        fieldKey: field,
+        matchType: FWP_MATCH_EQUAL,
+        conditionValue: FWP_CONDITION_VALUE0 {
+            r#type: kind,
+            ..Default::default()
+        },
+    }
+}
+
+/// `path` without 8.3 short names. A program started through `C:\Users\RUNNER~1`
+/// reports that path, while WFP knows it by the long one.
+fn long_path(path: Vec<u16>) -> Vec<u16> {
+    let mut long = vec![0u16; 32_768];
+    // SAFETY: both buffers are valid for the lengths given; `path` ends in NUL.
+    let len = unsafe { GetLongPathNameW(path.as_ptr(), long.as_mut_ptr(), long.len() as u32) };
+    if len == 0 || len as usize >= long.len() {
+        return path;
+    }
+    long.truncate(len as usize + 1);
+    long
+}
+
 struct AppIdBlob(*mut FWP_BYTE_BLOB);
+
+impl AppIdBlob {
+    /// The id WFP gives the program at `path`; `None` when there is no such file.
+    fn of(path: &str) -> Option<Self> {
+        let path = long_path(wide(path));
+        let mut blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
+        let rc = unsafe { FwpmGetAppIdFromFileName0(PCWSTR(path.as_ptr()), &mut blob) };
+        (rc == ERROR_SUCCESS.0 && !blob.is_null()).then_some(Self(blob))
+    }
+}
+
 impl Drop for AppIdBlob {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -48,14 +90,65 @@ impl Drop for AppIdBlob {
     }
 }
 
-pub(super) struct WfpSession {
+pub(crate) struct WfpSession {
     handle: SendHandle,
+    sublayer: GUID,
     filter_ids: Vec<u64>,
 }
 
 impl WfpSession {
     /// Open a dynamic BFE session and register ProxyFilterGUI's dedicated sublayer.
     pub fn open() -> Result<Self> {
+        Self::open_sublayer(SUBLAYER_GUID, 0x8000)
+    }
+
+    /// Let connections in to `port` of this program while the session lives,
+    /// whatever Windows Firewall says. A transparent engine's relay receives
+    /// diverted connections as inbound ones, which the firewall refuses by
+    /// default for a program without a rule of its own.
+    pub fn admit_relay(port: u16) -> Result<Self> {
+        let mut session = Self::open_sublayer(RELAY_SUBLAYER_GUID, u16::MAX)?;
+        let exe = std::env::current_exe()?;
+        let app = AppIdBlob::of(&exe.to_string_lossy()).context("无法取得本程序的 WFP 标识")?;
+        for layer in [
+            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+        ] {
+            let mut program = condition(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
+            program.conditionValue.Anonymous.byteBlob = app.0;
+            let mut local_port = condition(FWPM_CONDITION_IP_LOCAL_PORT, FWP_UINT16);
+            local_port.conditionValue.Anonymous.uint16 = port;
+            let mut conditions = [program, local_port];
+            let mut name = wide("ProxyFilterGUI relay");
+            let filter = FWPM_FILTER0 {
+                displayData: FWPM_DISPLAY_DATA0 {
+                    name: PWSTR(name.as_mut_ptr()),
+                    description: PWSTR::null(),
+                },
+                // Without the right to override it, the permit is final.
+                flags: FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                layerKey: layer,
+                subLayerKey: session.sublayer,
+                numFilterConditions: conditions.len() as u32,
+                filterCondition: conditions.as_mut_ptr(),
+                action: FWPM_ACTION0 {
+                    r#type: FWP_ACTION_PERMIT,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut id = 0u64;
+            let rc = unsafe { FwpmFilterAdd0(session.handle.0, &filter, None, Some(&mut id)) };
+            ensure!(
+                rc == ERROR_SUCCESS.0,
+                "添加中继放行筛选器失败 (code 0x{rc:08X})"
+            );
+            session.filter_ids.push(id);
+        }
+        Ok(session)
+    }
+
+    fn open_sublayer(sublayer_key: GUID, weight: u16) -> Result<Self> {
         let mut session_name = wide("ProxyFilterGUI Dynamic WFP Session");
         let mut session_desc = wide("Auto-cleaned firewall & leak-guard session");
         let session_cfg = FWPM_SESSION0 {
@@ -84,6 +177,7 @@ impl WfpSession {
 
         let session = Self {
             handle: SendHandle(handle),
+            sublayer: sublayer_key,
             filter_ids: Vec::new(),
         };
 
@@ -97,12 +191,12 @@ impl WfpSession {
         let mut sublayer_name = wide("ProxyFilterGUI Firewall Sublayer");
         let mut sublayer_desc = wide("Dynamic ALE connect permit/block filters");
         let sublayer = FWPM_SUBLAYER0 {
-            subLayerKey: SUBLAYER_GUID,
+            subLayerKey: sublayer_key,
             displayData: FWPM_DISPLAY_DATA0 {
                 name: PWSTR(sublayer_name.as_mut_ptr()),
                 description: PWSTR(sublayer_desc.as_mut_ptr()),
             },
-            weight: 0x8000,
+            weight,
             ..Default::default()
         };
         let add_rc = unsafe { FwpmSubLayerAdd0(session.handle.0, &sublayer, None) };
@@ -172,22 +266,11 @@ impl WfpSession {
         let mut conditions: Vec<FWPM_FILTER_CONDITION0> = Vec::with_capacity(4);
 
         if let Some(app_path) = &spec.app_path {
-            let wpath = wide(app_path);
-            let mut blob_ptr: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
-            let rc = unsafe { FwpmGetAppIdFromFileName0(PCWSTR(wpath.as_ptr()), &mut blob_ptr) };
-            if rc != ERROR_SUCCESS.0 || blob_ptr.is_null() {
+            let Some(guard) = AppIdBlob::of(app_path) else {
                 // Skip non-existent paths instead of aborting the entire rule table.
                 return Ok(None);
-            }
-            let guard = AppIdBlob(blob_ptr);
-            let mut cond = FWPM_FILTER_CONDITION0 {
-                fieldKey: FWPM_CONDITION_ALE_APP_ID,
-                matchType: FWP_MATCH_EQUAL,
-                conditionValue: FWP_CONDITION_VALUE0 {
-                    r#type: windows::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_BYTE_BLOB_TYPE,
-                    ..Default::default()
-                },
             };
+            let mut cond = condition(FWPM_CONDITION_ALE_APP_ID, FWP_BYTE_BLOB_TYPE);
             cond.conditionValue.Anonymous.byteBlob = guard.0;
             conditions.push(cond);
             _app_blob = Some(guard);
@@ -303,7 +386,7 @@ impl WfpSession {
                 WfpLayer::AleAuthConnectV4 => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
                 WfpLayer::AleAuthConnectV6 => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
             },
-            subLayerKey: SUBLAYER_GUID,
+            subLayerKey: self.sublayer,
             weight,
             numFilterConditions: conditions.len() as u32,
             filterCondition: if conditions.is_empty() {

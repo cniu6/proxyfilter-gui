@@ -339,7 +339,7 @@ impl Lifecycle {
             engine
                 .prepare(Arc::clone(&ctx))
                 .and_then(|()| start(&**engine, ctx))
-                .map_err(|error| cleanup(&**engine, error.context(notices::START)))
+                .map_err(|error| cleanup(&**engine, error.context(start_problem(engine.mode()))))
         })();
         *self.engine_error.write() = result.as_ref().err().map(Problem::from_error);
         result
@@ -362,11 +362,23 @@ fn check_engine(engine: &dyn TrafficEngine, cfg: &AppConfig) -> Result<()> {
     Ok(())
 }
 
+/// Only the proxy port depends on an address and a port; telling someone whose
+/// TUN adapter failed to check a port sends them looking in the wrong place.
+fn start_problem(mode: EngineMode) -> Problem {
+    match mode {
+        EngineMode::MixedInbound => notices::START,
+        _ => notices::ENGINE_START,
+    }
+}
+
 fn start(engine: &dyn TrafficEngine, ctx: Arc<EngineContext>) -> Result<()> {
     let telemetry = Arc::clone(&ctx.telemetry);
     let delegating = (engine.mode() == EngineMode::DirectNic).then_some(EngineMode::DirectNic);
     engine.start(ctx)?;
-    ensure!(engine.status() == EngineStatus::Running, notices::START);
+    ensure!(
+        engine.status() == EngineStatus::Running,
+        start_problem(engine.mode())
+    );
     // DirectNIC captures app-scoped flows by borrowing another engine; its
     // records should name DirectNIC, which is what the user turned on.
     telemetry.set_delegating_mode(delegating);

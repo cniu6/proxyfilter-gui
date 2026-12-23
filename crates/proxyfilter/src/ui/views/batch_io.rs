@@ -6,6 +6,7 @@ use crate::i18n::{batch_io as tr, common};
 use crate::problem::Problem;
 use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
+use crate::ui::shell::overlay;
 use crate::ui::tokens;
 use crate::ui::widgets::{control::ControlExt, segmented::segmented};
 use crate::ui::{Confirm, NavTab, ProxyFilterApp};
@@ -414,7 +415,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .shadow_xl()
         .p_4()
         .gap_3()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(
             h_flex()
                 .items_center()
@@ -482,6 +483,9 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
     Some(
         div()
             .id("batch-io-backdrop")
+            .role(Role::Dialog)
+            .aria_label(title)
+            .occlude()
             .absolute()
             .inset_0()
             .bg(black().opacity(0.45))
@@ -490,9 +494,16 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .justify_center()
             .on_mouse_down(
                 MouseButton::Left,
+                // A stray click outside must not throw pasted text away.
                 cx.listener(|this, _, _, cx| {
-                    this.batch_io = None;
-                    cx.notify();
+                    if this
+                        .batch_io
+                        .as_ref()
+                        .is_some_and(|modal| matches!(modal.status, BatchCheck::Empty))
+                    {
+                        this.batch_io = None;
+                        cx.notify();
+                    }
                 }),
             )
             .child(card),

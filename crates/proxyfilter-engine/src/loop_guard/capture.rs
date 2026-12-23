@@ -5,27 +5,37 @@ use super::LoopGuard;
 use crate::tun::device::OutboundGuard;
 use std::sync::Arc;
 
-pub(crate) struct Capture(Arc<LoopGuard>, OutboundGuard);
+/// The guard in force and which engine start set it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Current {
+    guard: OutboundGuard,
+    owner: u64,
+}
+
+pub(crate) struct Capture(Arc<LoopGuard>, u64);
 impl Drop for Capture {
     fn drop(&mut self) {
         let mut current = self.0.capture.write();
-        // An engine that has already taken over keeps its own.
-        if *current == self.1 {
-            *current = OutboundGuard::None;
+        // An engine that has already taken over keeps its own. TUN and nftables
+        // use the same mark, so the guard itself does not tell them apart.
+        if current.owner == self.1 {
+            current.guard = OutboundGuard::None;
         }
     }
 }
 
 impl LoopGuard {
     pub(crate) fn capture(self: &Arc<Self>, guard: OutboundGuard) -> Capture {
-        *self.capture.write() = guard;
-        Capture(self.clone(), guard)
+        let mut current = self.capture.write();
+        current.guard = guard;
+        current.owner += 1;
+        Capture(self.clone(), current.owner)
     }
 
     /// Return the policy for this socket, taking any successful explicit
     /// interface binding into account. The lock never spans an OS call.
     pub fn socket_guard(&self, bound: bool) -> OutboundGuard {
-        let policy = *self.capture.read();
+        let policy = self.capture.read().guard;
         if bound && !policy.applies_with_explicit_nic() {
             OutboundGuard::None
         } else {
@@ -55,8 +65,11 @@ mod tests {
     fn a_late_stop_leaves_the_next_engine_alone() {
         let guard = Arc::new(LoopGuard::new());
         let old = guard.capture(OutboundGuard::FwMark(1));
-        let _new = guard.capture(OutboundGuard::FwMark(2));
+        // TUN and nftables share one mark.
+        let new = guard.capture(OutboundGuard::FwMark(1));
         drop(old);
-        assert_eq!(guard.socket_guard(false), OutboundGuard::FwMark(2));
+        assert_eq!(guard.socket_guard(false), OutboundGuard::FwMark(1));
+        drop(new);
+        assert_eq!(guard.socket_guard(false), OutboundGuard::None);
     }
 }

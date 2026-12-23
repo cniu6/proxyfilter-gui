@@ -130,6 +130,10 @@ pub fn action_fails_closed(action: &RuleAction) -> bool {
 pub struct DivertedFlow {
     pub orig_src: SocketAddr,
     pub orig_dst: SocketAddr,
+    /// Host name read from the first datagrams of a UDP flow.
+    pub host: Option<String>,
+    /// The name decided the route, so a proxy connects to it, not to the address.
+    pub named: bool,
     pub pid: u32,
     pub process_name: String,
     pub process_path: String,
@@ -805,6 +809,8 @@ mod tests {
         DivertedFlow {
             orig_src: src,
             orig_dst: dst,
+            host: None,
+            named: false,
             pid: 42,
             process_name: "app.exe".into(),
             process_path: "C:\\app.exe".into(),

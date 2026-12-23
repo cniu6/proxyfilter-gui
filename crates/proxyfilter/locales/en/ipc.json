@@ -1,5 +1,5 @@
 {
-  "unreachable": "No background instance answers on the control channel of this data folder.",
+  "unreachable": "No background instance answers on the control channel of this data folder. Only headless and service runs have a control channel; the desktop window does not.",
   "timeout": "The background instance did not answer in time.",
   "protocol": "The background instance sent an unreadable or unsupported reply.",
   "version": "The background instance uses a different control protocol version.",

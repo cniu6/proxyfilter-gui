@@ -7,7 +7,9 @@ use crate::tun::stack::udp_policy_rejects;
 use crate::tun::upstream::{self, UdpReply};
 use crate::EngineContext;
 use parking_lot::Mutex;
-use proxyfilter_core::{MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol};
+use proxyfilter_core::{
+    MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol, UpstreamRoute,
+};
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
@@ -240,6 +242,15 @@ async fn wait_for_hello(
     }
 }
 
+/// Whether an upstream path can relay datagrams.
+pub(crate) fn carries_udp(route: &UpstreamRoute) -> bool {
+    let node = &route.exit;
+    !route.is_chain()
+        && node.supports_udp
+        && node.protocol.supports_mixed_udp()
+        && node.auth_issue().is_none()
+}
+
 fn refused() -> Slot {
     Slot::Pending(Arc::new(Mutex::new(Pending {
         buffered: Vec::new(),
@@ -267,28 +278,19 @@ fn open_session(
     let decision = relay.decide(ctx, &flow, announced.as_deref(), TransportProtocol::Udp)?;
     let req = decision.target;
     let proxied = matches!(req.action, RuleAction::Proxy(_));
-    if proxied {
-        let udp_ok = req.node.as_ref().is_some_and(|route| {
-            let n = &route.exit;
-            !route.is_chain()
-                && n.supports_udp
-                && n.protocol.supports_mixed_udp()
-                && n.auth_issue().is_none()
-        });
-        if !udp_ok {
-            req.flow.block();
-            ctx.telemetry.mem_logs().push(
-                MemLogLevel::Warn,
-                MemLogCategory::Bypass,
-                &decision.label,
-                format!(
-                    "{} UDP proxy rejected -> {} (requires SOCKS5/Shadowsocks UDP)",
-                    relay.mode.short_name(),
-                    flow.dst
-                ),
-            );
-            return None;
-        }
+    if proxied && !req.node.as_ref().is_some_and(carries_udp) {
+        req.flow.block();
+        ctx.telemetry.mem_logs().push(
+            MemLogLevel::Warn,
+            MemLogCategory::Bypass,
+            &decision.label,
+            format!(
+                "{} UDP proxy rejected -> {} (requires SOCKS5/Shadowsocks UDP)",
+                relay.mode.short_name(),
+                flow.dst
+            ),
+        );
+        return None;
     }
     let protection = ctx.protection.load_full();
     if decision.source != RuleSource::LoopGuard

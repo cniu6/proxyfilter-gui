@@ -2,6 +2,26 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 再排查一轮（2026-12-23）
+
+分支 `claude/remaining-issues`，已合入 `main` 的 `f4f3d44`。Ubuntu 24.04 容器，内核 6.18，rustc 1.97.0。IPv6 用 Ubuntu 6.8 内核的虚拟机。
+
+| 用真实程序测的内容 | 修复前不符合 | 修复后不符合 |
+| --- | --- | --- |
+| TUN、nftables、eBPF、指定网卡，IPv4 各 50 项 | 0 | 0 |
+| 同样四种，IPv6 各 50 项（内核 6.8） | eBPF 启动失败，39 项不符合；其余 0 | 0 |
+| 指定网卡模式同时有代理、阻断规则、默认阻断、优先级（3 组） | 3 | 0 |
+| 代理端口的客户端只提交 IP（14 项） | 11 | 0 |
+| 运行中切换引擎，12 种切换后查故障转移 | 5 | 0 |
+| 强制结束后重启，四种引擎 | 0 | 0 |
+| Windows：TUN 10 项（CI 机器） | 未测 | 0 |
+| Windows：WinDivert 10 项（CI 机器，防火墙开启） | 4 | 0 |
+| Windows：WFP 防火墙 6 项（CI 机器） | 只写程序名的规则和默认阻断原来不生效 | 0 |
+
+- **界面**：全部页面和弹窗在 Xvfb + xfwm4 下看过深浅主题。所有弹窗改为 `Esc` 关闭；TUN 设置和粘贴导入有改动时，点弹窗外不再丢弃。
+- **异常输入**：16 种错误配置都给出对应说明。带空格、斜杠、中文或过长的 TUN 网卡名在 Linux 上改成系统接受的名字。
+- **未覆盖**：Windows 和 macOS 的 IPv6，桌面版 Windows 10/11 和 macOS 的窗口操作。
+
 ## 选择程序弹窗（2026-12-23）
 
 分支 `claude/program-picker`，已合入 `main` 的 `3582f5f`。Ubuntu 24.04，4 核，rustc 1.97.0。行为说明见[规则页](RULES_PAGE.md#选择程序弹窗)。
@@ -98,7 +118,7 @@ eBPF 进程号由钩子给出，约每秒 4600 个，不受持有数影响。查
 
 **记录勘误。** 本文“三端 TUN 与按应用分流”一节写 macOS 只做了交叉编译，后来 macOS 26.2 实机已验证 TUN 直连与逐应用归属（见[引擎和平台支持](ENGINES_AND_ROUTING.md#引擎和平台支持)）。同节提到 TUN 在协议栈线程同步查进程表，现已改为后台查询。
 
-**未覆盖。** IPv6 数据面（测试内核没开 IPv6）；Windows 与 macOS 上的同类出口实测；WinDivert 仍在收包线程里查进程；macOS pf 不接管 root 进程，界面已说明。
+**未覆盖。** IPv6 数据面不在自动测试里（虚拟机实测见[再排查一轮](#再排查一轮2026-12-23)）；macOS pf 不接管 root 进程，界面已说明。Windows 与 macOS 的同类检查见下面的 `host_engines`。
 
 ## 版本 0.01 本地验收
 
@@ -404,7 +424,7 @@ PR 检查分为轻、重两个只读工作流（均 `contents: read`，不构建
 | --- | --- | --- |
 | `Detect affected platforms` | Ubuntu | PR 上按改动路径输出受影响的矩阵与任务开关（`schedule` / `workflow_dispatch` 全量运行） |
 | `Full Headless (ubuntu-latest)` | Ubuntu | 仅定时或手动触发时运行（PR 阶段已由 `PR Quick` 覆盖） |
-| `Full Headless (macos-latest)` / `(windows-latest)` | macOS / Windows | 复用共享缓存与 `cargo-nextest`，运行 `nextest`、`--doc` 与引擎特性检查 |
+| `Full Headless (macos-latest)` / `(windows-latest)` | macOS / Windows | 复用共享缓存与 `cargo-nextest`，运行 `nextest`、`--doc` 与引擎特性检查；再用真实驱动、路由和筛选器跑 [host_engines](../crates/proxyfilter-engine/tests/host_engines.rs)：Windows 的 TUN、WinDivert、WFP 防火墙，macOS 的 TUN 和 pf |
 | `Full Linux data plane` | Ubuntu 24.04 | 用 [run-all.sh](../scripts/netns/run-all.sh) 在临时网络命名空间里跑真实分流与出口实测（见[Linux 数据面实测](#linux-数据面实测)） |
 | `Full Windows desktop` | Windows | 复用共享缓存与 `cargo-nextest`，运行 `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`nextest`、`--doc` 与版本元数据核对 |
 | `Full desktop (ubuntu-22.04)` / `(macos-15)` | Ubuntu / macOS | 通过[共享动作](../.github/actions/check-unix-desktop/action.yml)（复用 `setup-rust-cached`）检查 Unix 原生桌面构建、版本与双栈回环 |

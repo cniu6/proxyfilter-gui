@@ -17,8 +17,26 @@ fn reserve() -> TcpListener {
     TcpListener::bind("127.0.0.1:0").unwrap()
 }
 
+/// A loopback address for the code under test to bind. The ports behind `:0`
+/// come from the range the system also hands to outgoing connections and to
+/// other tests, which may claim one the moment it is released. Ports below
+/// that range are only taken by someone asking for that very number.
 fn free_addr() -> SocketAddr {
-    reserve().local_addr().unwrap()
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::atomic::{AtomicU16, Ordering};
+    const FIRST: u16 = 20_000;
+    const COUNT: u16 = 12_000;
+    static START: std::sync::LazyLock<u16> =
+        std::sync::LazyLock::new(|| (RandomState::new().hash_one(()) % u64::from(COUNT)) as u16);
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    for _ in 0..COUNT {
+        let step = NEXT.fetch_add(1, Ordering::Relaxed) % COUNT;
+        let port = FIRST + (*START + step) % COUNT;
+        if let Ok(probe) = TcpListener::bind(("127.0.0.1", port)) {
+            return probe.local_addr().unwrap();
+        }
+    }
+    panic!("no free loopback port in {FIRST}..{}", FIRST + COUNT);
 }
 
 fn profile(addr: SocketAddr) -> TempDir {

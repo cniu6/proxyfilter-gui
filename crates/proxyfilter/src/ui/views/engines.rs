@@ -540,20 +540,22 @@ pub(super) fn review_warning(review: &Review) -> Option<String> {
 }
 
 pub(super) fn cancel_listener(
-    review: &Review,
     cx: &Context<ProxyFilterApp>,
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     let weak = cx.weak_entity();
-    let frame = review.source.frame;
     move |_, _, cx| {
         let _ = weak.update(cx, |app, cx| {
-            let _ = frame;
-            app.gate.invalidate();
-            app.confirm = None;
-            app.message(tr::cancelled());
+            cancel(app);
             cx.notify();
         });
     }
+}
+
+/// Give up a reviewed engine change.
+pub(in crate::ui) fn cancel(app: &mut ProxyFilterApp) {
+    app.gate.invalidate();
+    app.confirm = None;
+    app.message(tr::cancelled());
 }
 
 pub(super) fn confirm_modal_actions(

@@ -7,6 +7,7 @@
 use crate::i18n::{common, engines as eng_tr, tun_modal as tr};
 use crate::ui::components::{hint, horizontal_rule, setting_switch_row};
 use crate::ui::fields::Field;
+use crate::ui::shell::overlay;
 use crate::ui::widgets::{
     control::{self, ControlExt},
     pill::semantic_badge,
@@ -45,6 +46,8 @@ pub(in crate::ui) struct TunModalState {
     pub(crate) idle_shrink_ms: Field,
     pub(crate) max_flows: Field,
     pub(crate) error: Option<&'static str>,
+    /// The values the dialog opened with, to tell whether anything was edited.
+    opened: String,
 }
 
 impl TunModalState {
@@ -57,7 +60,7 @@ impl TunModalState {
             buf.adaptive_max_kb,
             buf.idle_shrink_ms,
         ));
-        Self {
+        let mut state = Self {
             tun_name: Field::new(
                 cfg.tun_name.clone(),
                 eng_tr::tun_name_placeholder,
@@ -85,7 +88,29 @@ impl TunModalState {
                 cx,
             ),
             error: None,
-        }
+            opened: String::new(),
+        };
+        state.opened = state.values(cx);
+        state
+    }
+
+    fn values(&self, cx: &App) -> String {
+        let fields = [
+            &self.tun_name,
+            &self.tun_mtu,
+            &self.ring_kb,
+            &self.adaptive_min_kb,
+            &self.adaptive_max_kb,
+            &self.idle_shrink_ms,
+            &self.max_flows,
+        ]
+        .map(|field| field.text(cx));
+        let choices = (self.ipv6, self.bypass_lan, self.profile, self.tcp_nodelay);
+        format!("{fields:?} {choices:?}")
+    }
+
+    fn edited(&self, cx: &App) -> bool {
+        self.values(cx) != self.opened
     }
 
     pub(crate) fn refresh_placeholders(&self, window: &mut Window, cx: &mut App) {
@@ -744,12 +769,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            if !window.default_prevented() {
-                window.blur(cx);
-            }
-            cx.stop_propagation();
-        })
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(header)
         .child(body)
         .child(footer);
@@ -771,9 +791,12 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .bg(hsla(0., 0., 0., 0.52))
             .on_mouse_down(
                 MouseButton::Left,
+                // A stray click outside must not throw edits away.
                 cx.listener(|this, _, _, cx| {
-                    this.tun_modal = None;
-                    cx.notify();
+                    if this.tun_modal.as_ref().is_some_and(|m| !m.edited(cx)) {
+                        this.tun_modal = None;
+                        cx.notify();
+                    }
                 }),
             )
             .child(dialog),

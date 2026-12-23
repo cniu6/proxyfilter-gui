@@ -9,6 +9,7 @@ use super::{
 use crate::i18n::{common, profiles as tr};
 use crate::problem::Problem;
 use crate::ui::components::hint;
+use crate::ui::shell::overlay;
 use crate::ui::widgets::{
     control::{refresh_button, ControlExt},
     reorder,
@@ -279,12 +280,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            if !window.default_prevented() {
-                window.blur(cx);
-            }
-            cx.stop_propagation();
-        })
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(header)
         .child(
             h_flex()
