@@ -84,6 +84,9 @@ impl Sockets {
 struct Running {
     runner: Runner,
     rules: ruleset::Installed,
+    /// Lets our other sockets (node probes, Mixed) skip `rules` too. Otherwise
+    /// the local relay accepts a probe at once and a dead node looks healthy.
+    _own_sockets: crate::loop_guard::capture::Capture,
     /// Undoes `rules` if this process is killed before [`Active::stop`].
     guard: Option<crate::kill_guard::Guard>,
 }
@@ -101,6 +104,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     }
     let sockets = Sockets::bind()?;
     let ports = sockets.ports()?;
+    let own_sockets = ctx.loop_guard.capture(RELAY.guard);
     let runner = Runner::spawn("nft-redirect", ctx, move |ctx, stop, ready| async move {
         let result = serve(sockets, ctx, stop.clone());
         let ok = result.is_ok();
@@ -129,6 +133,7 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
     Ok(Box::new(Running {
         runner,
         rules,
+        _own_sockets: own_sockets,
         guard,
     }))
 }
@@ -234,6 +239,7 @@ impl Active for Running {
             runner,
             mut rules,
             guard,
+            _own_sockets,
         } = *self;
         if let Some(guard) = guard {
             guard.disarm();

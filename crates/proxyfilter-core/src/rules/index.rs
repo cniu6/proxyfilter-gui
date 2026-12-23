@@ -21,6 +21,8 @@ pub(super) struct RuleIndex {
     short_path_globs: Vec<usize>,
     /// Rules with no process condition, filed by destination.
     global: HostIndex,
+    /// Ranks of rules with a domain condition, in priority order.
+    by_domain: Vec<usize>,
 }
 
 impl RuleIndex {
@@ -53,6 +55,9 @@ impl RuleIndex {
                 continue;
             }
             let rank = index.ranked.len();
+            if !filters.domain_patterns().is_empty() {
+                index.by_domain.push(rank);
+            }
             if filters.processes.is_empty() {
                 index.global.insert(rank, &filters);
             } else if !filters.has_glob {
@@ -91,7 +96,38 @@ impl RuleIndex {
         index.short_name_globs.shrink_to_fit();
         index.short_path_globs.shrink_to_fit();
         index.global.shrink();
+        index.by_domain.shrink_to_fit();
         Ok(index)
+    }
+
+    /// Whether some rule with a domain condition would be tried before the
+    /// winner and meets every other condition, so knowing the domain could
+    /// change the decision. Rules below priority `floor` never decide. A long
+    /// list is not walked to its end: past `DOMAIN_SCAN` rules the answer is
+    /// simply yes.
+    pub fn domain_matters(
+        &self,
+        rules: &[RoutingRule],
+        query: &FlowQuery<'_>,
+        floor: Option<i32>,
+    ) -> bool {
+        const DOMAIN_SCAN: usize = 2048;
+        if self.by_domain.is_empty() {
+            return false;
+        }
+        let norm = Normalized::new(query);
+        let best = self.winner_rank(rules, query);
+        for (seen, &rank) in self.by_domain.iter().enumerate() {
+            let item = &self.ranked[rank];
+            let rule = &rules[item.source];
+            if rank >= best || floor.is_some_and(|p| p > rule.priority) {
+                return false;
+            }
+            if seen >= DOMAIN_SCAN || item.filters.matches_but_domain(rule, query, &norm) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn winner<'a>(
@@ -99,6 +135,13 @@ impl RuleIndex {
         rules: &'a [RoutingRule],
         query: &FlowQuery<'_>,
     ) -> Option<&'a RoutingRule> {
+        self.ranked
+            .get(self.winner_rank(rules, query))
+            .map(|item| &rules[item.source])
+    }
+
+    /// Rank of the first matching rule, or the number of rules without one.
+    fn winner_rank(&self, rules: &[RoutingRule], query: &FlowQuery<'_>) -> usize {
         let norm = Normalized::new(query);
         let mut best = self.ranked.len();
         let mut check_slice = |slice: &[usize]| {
@@ -153,7 +196,7 @@ impl RuleIndex {
         }
         self.global
             .visit_buckets(&norm, query.dst_ip, &mut check_slice);
-        self.ranked.get(best).map(|item| &rules[item.source])
+        best
     }
 }
 

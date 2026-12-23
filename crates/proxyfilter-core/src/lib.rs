@@ -46,7 +46,7 @@ pub use protection::{
 pub use rules::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
     move_entry_to, move_selection, preview_group_resolution, preview_group_resolution_with_chains,
-    shadowed_by_with_default, sort_preserving_priorities, validate_routing,
+    rule_networks, shadowed_by_with_default, sort_preserving_priorities, validate_routing,
     validate_routing_with_chains, validate_rules, CompiledRuleSnapshot, DefaultRulePolicy,
     FlowQuery, GroupResolution, MatchOutcome, Move, OrderEntry, Place, RuleEngine, Tables,
     DEFAULT_RULE_ID,

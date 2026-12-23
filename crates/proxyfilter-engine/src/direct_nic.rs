@@ -21,7 +21,7 @@ use ipnet::IpNet;
 use parking_lot::Mutex;
 use proxyfilter_core::{
     CompiledRuleSnapshot, EngineMode, ImplementationStage, MemLogCategory, MemLogLevel,
-    NetworkInterfaceInfo, RuleAction,
+    NetworkInterfaceInfo, NicMissingPolicy, RoutingRule, RuleAction,
 };
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -62,40 +62,28 @@ pub struct DirectNicRouteSpec {
 }
 
 /// Pure compiler translating enabled CIDR-based `DirectNic` rules into concrete OS routes.
+/// Rules that a route cannot express are left to the relay, see [`needs_delegate`].
 pub fn compile_direct_nic_routes(
     snapshot: &CompiledRuleSnapshot,
     adapters: &[NetworkInterfaceInfo],
 ) -> Vec<DirectNicRouteSpec> {
+    let rules = snapshot.rules();
     let mut specs = Vec::new();
-    for rule in snapshot.rules() {
-        if !rule.enabled || rule.cidrs.is_empty() {
-            continue;
-        }
-        // Per-process/domain/port/single-protocol rules need transparent capture, not global IP routes.
-        if !rule.processes.is_empty()
-            || !rule.domains.is_empty()
-            || !rule.ports.is_empty()
-            || rule.protocol != proxyfilter_core::TransportProtocol::Any
-        {
-            continue;
-        }
+    for (index, rule) in rules.iter().enumerate() {
         let RuleAction::DirectNic(nic_id) = &rule.action else {
             continue;
         };
-        let Some(adapter) = adapters.iter().find(|nic| {
-            nic.is_up
-                && (nic.id.eq_ignore_ascii_case(nic_id) || nic.name.eq_ignore_ascii_case(nic_id))
-        }) else {
+        if !rule.enabled || needs_capture(rule) || has_exception_above(rules, index) {
+            continue;
+        }
+        let Some(adapter) = usable_adapter(adapters, nic_id) else {
             continue;
         };
         let gateway = adapter
             .gateway
             .as_deref()
             .and_then(|g| g.parse::<IpAddr>().ok());
-        for raw_cidr in &rule.cidrs {
-            let Ok(prefix) = raw_cidr.trim().parse::<IpNet>() else {
-                continue;
-            };
+        for prefix in proxyfilter_core::rule_networks(rule) {
             if prefix.prefix_len() == 0 {
                 continue;
             }
@@ -112,25 +100,84 @@ pub fn compile_direct_nic_routes(
     specs
 }
 
-fn has_app_scoped_nic_rules(snapshot: &CompiledRuleSnapshot) -> bool {
-    snapshot.rules().iter().any(|rule| {
-        rule.enabled
-            && (matches!(rule.action, RuleAction::DirectNic(_)) || rule.via_nic.is_some())
-            && (!rule.processes.is_empty()
-                || !rule.domains.is_empty()
-                || !rule.ports.is_empty()
-                || rule.cidrs.is_empty()
-                || rule.protocol != proxyfilter_core::TransportProtocol::Any)
+fn usable_adapter<'a>(
+    adapters: &'a [NetworkInterfaceInfo],
+    nic_id: &str,
+) -> Option<&'a NetworkInterfaceInfo> {
+    adapters.iter().find(|nic| {
+        nic.is_up && (nic.id.eq_ignore_ascii_case(nic_id) || nic.name.eq_ignore_ascii_case(nic_id))
     })
 }
 
+/// Whether a rule asks for more than its addresses, which a route cannot tell apart.
+fn needs_capture(rule: &RoutingRule) -> bool {
+    !rule.processes.is_empty()
+        || !rule.domains.is_empty()
+        || !rule.ports.is_empty()
+        || rule.cidrs.is_empty()
+        || rule.protocol != proxyfilter_core::TransportProtocol::Any
+        || rule.udp_action.as_ref().is_some_and(|a| *a != rule.action)
+}
+
+/// Whether a rule above `rules[index]` decides some of the same addresses
+/// differently. A route would apply first and skip that rule.
+fn has_exception_above(rules: &[RoutingRule], index: usize) -> bool {
+    let rule = &rules[index];
+    let nets = proxyfilter_core::rule_networks(rule);
+    rules[..index].iter().filter(|r| r.enabled).any(|above| {
+        let same = above.action == rule.action
+            && above.udp_action.as_ref().is_none_or(|a| *a == rule.action);
+        let by_name = above.match_any_host && !above.domains.is_empty();
+        !same
+            && (above.cidrs.is_empty()
+                || by_name
+                || proxyfilter_core::rule_networks(above)
+                    .iter()
+                    .any(|a| nets.iter().any(|b| a.contains(b) || b.contains(a))))
+    })
+}
+
+/// Whether an enabled address-only NIC rule cannot become a route after all.
+fn route_falls_short(
+    rules: &[RoutingRule],
+    index: usize,
+    adapters: &[NetworkInterfaceInfo],
+) -> bool {
+    let rule = &rules[index];
+    let RuleAction::DirectNic(nic_id) = &rule.action else {
+        return false;
+    };
+    rule.udp_action.as_ref().is_some_and(|a| *a != rule.action)
+        || has_exception_above(rules, index)
+        // Without its NIC there is no route, and the traffic would leave
+        // through the default one although the rule says to block it.
+        || (rule.nic_missing_policy == NicMissingPolicy::Block
+            && usable_adapter(adapters, nic_id).is_none())
+}
+
+/// Whether some NIC rule can only be kept by capturing its traffic.
+fn needs_delegate(snapshot: &CompiledRuleSnapshot, adapters: &[NetworkInterfaceInfo]) -> bool {
+    let rules = snapshot.rules();
+    has_relay_only_nic_rules(snapshot, adapters)
+        || rules.iter().any(|rule| {
+            rule.enabled && matches!(rule.action, RuleAction::DirectNic(_)) && needs_capture(rule)
+        })
+}
+
 /// Rules that cannot be served by the OS independent path alone (domain match
-/// needs DNS resolution; `via_nic` applies to proxy upstreams).
-fn has_relay_only_nic_rules(snapshot: &CompiledRuleSnapshot) -> bool {
-    snapshot.rules().iter().any(|rule| {
+/// needs DNS resolution; `via_nic` applies to proxy upstreams; rule order and a
+/// separate UDP action need a decision per flow).
+fn has_relay_only_nic_rules(
+    snapshot: &CompiledRuleSnapshot,
+    adapters: &[NetworkInterfaceInfo],
+) -> bool {
+    let rules = snapshot.rules();
+    rules.iter().enumerate().any(|(index, rule)| {
         rule.enabled
             && (rule.via_nic.is_some()
-                || (matches!(rule.action, RuleAction::DirectNic(_)) && !rule.domains.is_empty()))
+                || matches!(rule.udp_action, Some(RuleAction::DirectNic(_)))
+                || (matches!(rule.action, RuleAction::DirectNic(_)) && !rule.domains.is_empty())
+                || route_falls_short(rules, index, adapters))
     })
 }
 
@@ -283,9 +330,11 @@ impl DirectNicEngine {
         res
     }
 
-    fn start_optional_delegate(ctx: &Arc<EngineContext>) -> Result<TransparentDelegate> {
-        let snapshot = ctx.rules.snapshot();
-        if !has_app_scoped_nic_rules(&snapshot) {
+    fn start_optional_delegate(
+        ctx: &Arc<EngineContext>,
+        adapters: &[NetworkInterfaceInfo],
+    ) -> Result<TransparentDelegate> {
+        if !needs_delegate(&ctx.rules.snapshot(), adapters) {
             return Ok(TransparentDelegate::None);
         }
         let env = probe_host(None);
@@ -395,13 +444,13 @@ impl TrafficEngine for DirectNicEngine {
                 return Err(err);
             }
         };
-        let delegate = match Self::start_optional_delegate(&ctx) {
+        let delegate = match Self::start_optional_delegate(&ctx, &adapters) {
             Ok(delegate) => delegate,
             // The independent path already serves non-domain per-app rules; a
             // missing relay delegate is only non-fatal when nothing else needs it.
             Err(err)
                 if independent.as_ref().is_some_and(|c| c.is_active())
-                    && !has_relay_only_nic_rules(&snapshot) =>
+                    && !has_relay_only_nic_rules(&snapshot, &adapters) =>
             {
                 tracing::warn!(%err, "DirectNIC relay delegate unavailable; independent path only");
                 TransparentDelegate::None
@@ -450,11 +499,11 @@ impl TrafficEngine for DirectNicEngine {
         let count = active.routes.apply(&specs)?;
         Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
-            && has_app_scoped_nic_rules(&snapshot)
+            && needs_delegate(&snapshot, &adapters)
             && (!active.independent.as_ref().is_some_and(|c| c.is_active())
-                || has_relay_only_nic_rules(&snapshot))
+                || has_relay_only_nic_rules(&snapshot, &adapters))
         {
-            active.delegate = Self::start_optional_delegate(&ctx)?;
+            active.delegate = Self::start_optional_delegate(&ctx, &adapters)?;
         } else {
             active.delegate.replace_context(Arc::clone(&ctx))?;
         }
@@ -480,11 +529,11 @@ impl TrafficEngine for DirectNicEngine {
         let count = active.routes.apply(&specs)?;
         Self::reload_independent(active, &snapshot, &adapters)?;
         if matches!(active.delegate, TransparentDelegate::None)
-            && has_app_scoped_nic_rules(&snapshot)
+            && needs_delegate(&snapshot, &adapters)
             && (!active.independent.as_ref().is_some_and(|c| c.is_active())
-                || has_relay_only_nic_rules(&snapshot))
+                || has_relay_only_nic_rules(&snapshot, &adapters))
         {
-            active.delegate = Self::start_optional_delegate(&active.ctx)?;
+            active.delegate = Self::start_optional_delegate(&active.ctx, &adapters)?;
         } else {
             active.delegate.on_rules_reloaded(rule_version)?;
         }
@@ -688,7 +737,7 @@ pub(crate) mod windows_routes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxyfilter_core::{RoutingRule, RuleEngine};
+    use proxyfilter_core::RuleEngine;
 
     #[test]
     fn compiles_cidr_routes_for_up_adapters_without_opening_ports() {
@@ -726,19 +775,100 @@ mod tests {
         rule.processes = vec!["curl.exe".into()];
         let engine_app = RuleEngine::new(vec![rule.clone()], vec![], RuleAction::Direct);
         assert!(compile_direct_nic_routes(&engine_app.snapshot(), &adapters).is_empty());
-        assert!(has_app_scoped_nic_rules(&engine_app.snapshot()));
+        assert!(needs_delegate(&engine_app.snapshot(), &adapters));
 
         // Protocol-scoped CIDR rule must not install an all-protocol IP route.
         rule.processes.clear();
         rule.protocol = proxyfilter_core::TransportProtocol::Tcp;
         let engine_tcp = RuleEngine::new(vec![rule.clone()], vec![], RuleAction::Direct);
         assert!(compile_direct_nic_routes(&engine_tcp.snapshot(), &adapters).is_empty());
-        assert!(has_app_scoped_nic_rules(&engine_tcp.snapshot()));
-        assert!(!has_relay_only_nic_rules(&engine_tcp.snapshot()));
+        assert!(needs_delegate(&engine_tcp.snapshot(), &adapters));
+        assert!(!has_relay_only_nic_rules(&engine_tcp.snapshot(), &adapters));
 
         // Domain DirectNic rule or proxy via_nic still requires the relay delegate.
         rule.domains = vec!["example.org".into()];
         let engine_dom = RuleEngine::new(vec![rule], vec![], RuleAction::Direct);
-        assert!(has_relay_only_nic_rules(&engine_dom.snapshot()));
+        assert!(has_relay_only_nic_rules(&engine_dom.snapshot(), &adapters));
+    }
+
+    fn nic_rule(cidr: &str) -> RoutingRule {
+        RoutingRule {
+            id: cidr.into(),
+            name: cidr.into(),
+            enabled: true,
+            cidrs: vec![cidr.into()],
+            action: RuleAction::DirectNic("nic1".into()),
+            ..Default::default()
+        }
+    }
+
+    fn plan(rules: Vec<RoutingRule>, nic_up: bool) -> (Vec<String>, bool) {
+        let adapters = [NetworkInterfaceInfo {
+            id: "nic1".into(),
+            luid: 1,
+            if_index: 2,
+            name: "nic1".into(),
+            friendly_name: "nic1".into(),
+            ipv4: vec!["192.0.2.2".into()],
+            ipv6: vec![],
+            gateway: None,
+            mac: None,
+            speed_mbps: 0,
+            is_up: nic_up,
+            is_physical: true,
+        }];
+        let snapshot = RuleEngine::new(rules, vec![], RuleAction::Direct).snapshot();
+        let routes = compile_direct_nic_routes(&snapshot, &adapters);
+        let nets = routes.iter().map(|s| s.prefix.to_string()).collect();
+        (nets, needs_delegate(&snapshot, &adapters))
+    }
+
+    #[test]
+    fn single_addresses_ranges_and_wildcards_become_routes() {
+        let of = |entry: &str| plan(vec![nic_rule(entry)], true);
+        assert_eq!(of("10.0.0.9"), (vec!["10.0.0.9/32".into()], false));
+        assert_eq!(of("192.168.*.*"), (vec!["192.168.0.0/16".into()], false));
+        assert_eq!(
+            of("10.0.0.4-10.0.0.8"),
+            (vec!["10.0.0.4/30".into(), "10.0.0.8/32".into()], false)
+        );
+    }
+
+    #[test]
+    fn a_rule_with_an_exception_above_it_is_relayed_not_routed() {
+        let direct = |cidr: &str| RoutingRule {
+            action: RuleAction::Direct,
+            ..nic_rule(cidr)
+        };
+        let wide = || nic_rule("10.0.0.0/8");
+        assert_eq!(
+            plan(vec![direct("10.1.2.3"), wide()], true),
+            (vec![], true),
+            "a route would swallow 10.1.2.3"
+        );
+        let kept = (vec!["10.0.0.0/8".to_owned()], false);
+        assert_eq!(plan(vec![wide(), direct("10.1.2.3")], true), kept);
+        assert_eq!(plan(vec![direct("172.16.0.0/12"), wide()], true), kept);
+        let app = RoutingRule {
+            processes: vec!["curl".into()],
+            cidrs: vec![],
+            ..direct("0.0.0.0/0")
+        };
+        assert_eq!(plan(vec![app, wide()], true), (vec![], true));
+        let split = RoutingRule {
+            udp_action: Some(RuleAction::Block),
+            ..wide()
+        };
+        assert_eq!(plan(vec![split], true), (vec![], true));
+    }
+
+    #[test]
+    fn traffic_for_a_missing_nic_is_captured_and_blocked_unless_fallback_is_allowed() {
+        assert_eq!(plan(vec![nic_rule("10.0.0.0/8")], false), (vec![], true));
+        let relaxed = RoutingRule {
+            nic_missing_policy: NicMissingPolicy::FallbackDirect,
+            ..nic_rule("10.0.0.0/8")
+        };
+        assert_eq!(plan(vec![relaxed], false), (vec![], false));
     }
 }

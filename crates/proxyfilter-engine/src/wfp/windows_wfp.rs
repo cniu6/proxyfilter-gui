@@ -18,8 +18,8 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_LAYER_ALE_AUTH_CONNECT_V4,
     FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_SESSION0, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER0,
     FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB, FWP_CONDITION_VALUE0, FWP_MATCH_EQUAL,
-    FWP_MATCH_RANGE, FWP_RANGE0, FWP_RANGE_TYPE, FWP_UINT16, FWP_UINT8, FWP_V4_ADDR_AND_MASK,
-    FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
+    FWP_MATCH_RANGE, FWP_RANGE0, FWP_RANGE_TYPE, FWP_UINT16, FWP_UINT64, FWP_UINT8,
+    FWP_V4_ADDR_AND_MASK, FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
 };
 
 const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
@@ -286,11 +286,13 @@ impl WfpSession {
         }
 
         let mut fname = wide(&spec.name);
+        // Must outlive `FwpmFilterAdd0`: Windows reads the weight through it.
+        let mut full_weight = spec.full_weight();
         let mut weight = FWP_VALUE0 {
-            r#type: FWP_UINT8,
+            r#type: FWP_UINT64,
             ..Default::default()
         };
-        weight.Anonymous.uint8 = spec.weight.min(15);
+        weight.Anonymous.uint64 = &mut full_weight;
 
         let filter = FWPM_FILTER0 {
             displayData: FWPM_DISPLAY_DATA0 {
