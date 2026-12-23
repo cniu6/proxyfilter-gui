@@ -125,6 +125,8 @@ fn known(word: &str) -> bool {
             | "WLANSvc"
             | "pf"
             | "nft"
+            | "Base"
+            | "Mbps"
     )
 }
 
