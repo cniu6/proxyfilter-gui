@@ -38,32 +38,90 @@
 
 ## Screenshots
 
-### Windows core views
+### Current interface
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-dark.png" alt="Overview (dark)" /><br />
-      <sub><b>Overview</b> — live rates, dual-line chart, per-app / per-node totals, routing topology</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/rules-dark.png" alt="Routing rules" /><br />
-      <sub><b>Routing rules</b> — whole-row drag reordering, undeletable default rule, hit bars</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/proxies-dark.png" alt="Proxies and groups" /><br />
-      <sub><b>Proxies &amp; groups</b> — HTTP CONNECT / SOCKS5, auto-select and traffic totals</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/engines-dark.png" alt="Engines" /><br />
-      <sub><b>Engines</b> — driver readiness, port status and takeover layers</sub>
-    </td>
-  </tr>
-</table>
+Real Linux windows with the Simplified Chinese UI, one light and one dark capture per page, all 2720×1720 originals (2x scale). Click an image for full size. Nodes, rules and traffic are demo data on loopback addresses. This version of the UI has not been captured on a Windows or macOS desktop yet.
+
+#### Overview
+
+live rates, rate chart, per-app and per-node totals, routing topology
+
+<img src="docs/screenshots/overview-light.png" alt="Overview (light)" width="100%" />
+
+<img src="docs/screenshots/overview-dark.png" alt="Overview (dark)" width="100%" />
+
+#### Connections
+
+every connection by program, protocol and state
+
+<img src="docs/screenshots/connections-light.png" alt="Connections (light)" width="100%" />
+
+<img src="docs/screenshots/connections-dark.png" alt="Connections (dark)" width="100%" />
+
+#### Routing rules
+
+drag to reorder, hit counts, undeletable default rule
+
+<img src="docs/screenshots/rules-light.png" alt="Routing rules (light)" width="100%" />
+
+<img src="docs/screenshots/rules-dark.png" alt="Routing rules (dark)" width="100%" />
+
+#### Proxies
+
+nodes, groups, chains and latency
+
+<img src="docs/screenshots/proxies-light.png" alt="Proxies (light)" width="100%" />
+
+<img src="docs/screenshots/proxies-dark.png" alt="Proxies (dark)" width="100%" />
+
+#### Settings
+
+categories and search on the left
+
+<img src="docs/screenshots/settings-light.png" alt="Settings (light)" width="100%" />
+
+<img src="docs/screenshots/settings-dark.png" alt="Settings (dark)" width="100%" />
+
+<details>
+<summary><b>Show the other pages: proxy ports, engines, advanced protection, tools</b></summary>
+
+#### Proxy ports
+
+independent listeners and system proxy
+
+<img src="docs/screenshots/ports-light.png" alt="Proxy ports (light)" width="100%" />
+
+<img src="docs/screenshots/ports-dark.png" alt="Proxy ports (dark)" width="100%" />
+
+#### Engines
+
+dependency checks and available modes
+
+<img src="docs/screenshots/engines-light.png" alt="Engines (light)" width="100%" />
+
+<img src="docs/screenshots/engines-dark.png" alt="Engines (dark)" width="100%" />
+
+#### Advanced protection
+
+loop detection, UDP and connection limits
+
+<img src="docs/screenshots/protection-light.png" alt="Advanced protection (light)" width="100%" />
+
+<img src="docs/screenshots/protection-dark.png" alt="Advanced protection (dark)" width="100%" />
+
+#### Tools
+
+tool index and quick tools
+
+<img src="docs/screenshots/tools-light.png" alt="Tools (light)" width="100%" />
+
+<img src="docs/screenshots/tools-dark.png" alt="Tools (dark)" width="100%" />
+
+</details>
 
 ### macOS &amp; Linux previews
+
+These were captured before the redesign and show each platform's window buttons and tray menu.
 
 <table>
   <tr>
@@ -88,7 +146,7 @@
   </tr>
 </table>
 
-> More screenshots live in [`docs/screenshots/`](docs/screenshots/) (light overview, connections, protection, settings) and [`docs/acceptance/`](docs/acceptance/) (Linux X11/KDE, macOS dark/light tray icons). Hardware verification for 0.01 macOS changes and Network Extension is still pending.
+> More real-window captures are in [`docs/acceptance/`](docs/acceptance/) (Linux X11/KDE, macOS dark/light tray icons). Hardware verification for 0.01 macOS changes and Network Extension is still pending.
 
 Additional 0.01 isolated X11 captures: [port selection](docs/acceptance/linux-001-ports.png), [compact dark mode](docs/acceptance/linux-001-ports-compact.png), and [requirements check](docs/acceptance/linux-001-requirements.png). Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
 

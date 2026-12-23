@@ -38,32 +38,90 @@
 
 ## 介面預覽
 
-### Windows 核心介面
+### 目前介面
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/overview-dark.png" alt="流量總覽（深色）" /><br />
-      <sub><b>流量總覽</b>（即時速率、雙線曲線、應用/節點累計與分流拓撲）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/rules-dark.png" alt="分流規則" /><br />
-      <sub><b>分流規則</b>（整列拖曳排序、不可刪預設規則與命中計數）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/proxies-dark.png" alt="代理節點與代理組" /><br />
-      <sub><b>代理節點與代理組</b>（HTTP CONNECT / SOCKS5、自動選路與流量統計）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/engines-dark.png" alt="代理分流引擎" /><br />
-      <sub><b>代理分流引擎</b>（驅動就緒檢測、連接埠狀態與接管層級）</sub>
-    </td>
-  </tr>
-</table>
+Linux 實窗，簡體中文介面，每頁淺色和深色各一張，皆為 2720×1720 原圖（2 倍縮放），點圖可看原尺寸。節點、規則和流量都是本機回環位址上的示範資料。這版介面尚未在 Windows 和 macOS 桌面上截圖。
+
+#### 流量總覽
+
+即時速率、速率曲線、應用與節點累計、分流拓撲
+
+<img src="docs/screenshots/overview-light.png" alt="流量總覽 (淺色)" width="100%" />
+
+<img src="docs/screenshots/overview-dark.png" alt="流量總覽 (深色)" width="100%" />
+
+#### 連線記錄
+
+依程式、協定、狀態查看每條連線
+
+<img src="docs/screenshots/connections-light.png" alt="連線記錄 (淺色)" width="100%" />
+
+<img src="docs/screenshots/connections-dark.png" alt="連線記錄 (深色)" width="100%" />
+
+#### 分流規則
+
+拖曳排序、命中統計、不可刪除的預設規則
+
+<img src="docs/screenshots/rules-light.png" alt="分流規則 (淺色)" width="100%" />
+
+<img src="docs/screenshots/rules-dark.png" alt="分流規則 (深色)" width="100%" />
+
+#### 代理節點
+
+節點、代理組、代理鏈與延遲
+
+<img src="docs/screenshots/proxies-light.png" alt="代理節點 (淺色)" width="100%" />
+
+<img src="docs/screenshots/proxies-dark.png" alt="代理節點 (深色)" width="100%" />
+
+#### 設定
+
+左側分類與搜尋
+
+<img src="docs/screenshots/settings-light.png" alt="設定 (淺色)" width="100%" />
+
+<img src="docs/screenshots/settings-dark.png" alt="設定 (深色)" width="100%" />
+
+<details>
+<summary><b>展開其餘頁面：代理連接埠、代理分流引擎、進階防護、小工具</b></summary>
+
+#### 代理連接埠
+
+獨立監聽埠與系統代理
+
+<img src="docs/screenshots/ports-light.png" alt="代理連接埠 (淺色)" width="100%" />
+
+<img src="docs/screenshots/ports-dark.png" alt="代理連接埠 (深色)" width="100%" />
+
+#### 代理分流引擎
+
+相依性檢查與可用模式
+
+<img src="docs/screenshots/engines-light.png" alt="代理分流引擎 (淺色)" width="100%" />
+
+<img src="docs/screenshots/engines-dark.png" alt="代理分流引擎 (深色)" width="100%" />
+
+#### 進階防護
+
+迴圈偵測、UDP 與連線上限
+
+<img src="docs/screenshots/protection-light.png" alt="進階防護 (淺色)" width="100%" />
+
+<img src="docs/screenshots/protection-dark.png" alt="進階防護 (深色)" width="100%" />
+
+#### 小工具
+
+工具總表與常用小工具
+
+<img src="docs/screenshots/tools-light.png" alt="小工具 (淺色)" width="100%" />
+
+<img src="docs/screenshots/tools-dark.png" alt="小工具 (深色)" width="100%" />
+
+</details>
 
 ### macOS 與 Linux 實窗預覽
+
+這一組是改版前截的圖，用來看各平台的視窗按鈕和托盤選單。
 
 <table>
   <tr>
@@ -88,7 +146,7 @@
   </tr>
 </table>
 
-> 更多截圖見 [`docs/screenshots/`](docs/screenshots/)（淺色總覽、連線記錄、進階防護、設定）與 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 雙色圖示等）。macOS 最新 0.01 改動與系統擴充功能仍待實機複驗。
+> 更多實窗圖見 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 雙色圖示等）。macOS 最新 0.01 改動與系統擴充功能仍待實機複驗。
 
 更多 0.01 獨立 X11 畫面：[連接埠多選](docs/acceptance/linux-001-ports.png)、[窄視窗深色模式](docs/acceptance/linux-001-ports-compact.png)與[相依性檢查](docs/acceptance/linux-001-requirements.png)。兩個平台均可執行 `bash scripts/check-unix-desktop.sh` 驗證本機建置，不會打包。
 
