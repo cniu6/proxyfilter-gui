@@ -16,6 +16,7 @@
   "or": "或",
   "all_of": "需同时满足",
   "via": "经 {nic}",
+  "nic_pill": "网卡 · {nic}",
   "count_times": "{count} 次",
   "rule_position": "#{position} · {name}",
   "rule_state_summary": "{proto} · {state} · 命中 {hits} 次",

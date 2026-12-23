@@ -120,6 +120,7 @@ dpkg-deb -c "$deb" > "$tmp/deb-list"
 grep -q './opt/proxyfiltergui/proxyfilter$' "$tmp/deb-list" || fail "missing installed binary"
 grep -q './opt/proxyfiltergui/agent-readme.md$' "$tmp/deb-list" || fail "missing agent guide"
 grep -q './opt/proxyfiltergui/LICENSE$' "$tmp/deb-list" || fail "missing license"
+grep -q './usr/bin/proxyfilter -> ../../opt/proxyfiltergui/proxyfilter$' "$tmp/deb-list" || fail "missing command link"
 grep -q './usr/share/applications/proxyfiltergui.desktop$' "$tmp/deb-list" || fail "missing desktop entry"
 for size in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
   grep -q "./usr/share/icons/hicolor/$size/apps/proxyfiltergui.png\$" "$tmp/deb-list" || fail "missing $size icon"
@@ -132,7 +133,7 @@ rpmfile="$linux_out/ProxyFilterGUI-$version-linux-x64.rpm"
 assert_file "$rpmfile"
 [ "$(rpm -qp --qf '%{ARCH}' "$rpmfile" 2>/dev/null)" = x86_64 ] || fail "wrong .rpm architecture"
 rpm -qlp "$rpmfile" 2>/dev/null > "$tmp/rpm-list"
-for f in /opt/proxyfiltergui/proxyfilter /opt/proxyfiltergui/agent-readme.md /opt/proxyfiltergui/LICENSE \
+for f in /opt/proxyfiltergui/proxyfilter /opt/proxyfiltergui/agent-readme.md /opt/proxyfiltergui/LICENSE /usr/bin/proxyfilter \
          /usr/share/applications/proxyfiltergui.desktop; do
   grep -qx "$f" "$tmp/rpm-list" || fail "rpm misses $f"
 done

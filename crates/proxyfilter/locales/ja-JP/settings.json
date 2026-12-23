@@ -69,6 +69,7 @@
   "service_refresh": "更新",
   "service_admin_required": "Windows サービスの管理には管理者権限が必要です。",
   "service_failed": "Windows サービス操作を完了できませんでした。",
+  "service_unsafe_path": "プログラム本体、そのフォルダー、またはデータフォルダーがシンボリックリンクかジャンクションのため、Windows サービスはインストールされませんでした。実際のフォルダーを使ってから、もう一度お試しください。",
   "privilege_admin": "現在のセッション: 管理者",
   "privilege_standard": "現在のセッション: 標準ユーザー（サービスのインストールには管理者権限が必要）",
   "privilege_standard_user": "現在のセッション: 標準ユーザー",

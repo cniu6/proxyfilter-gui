@@ -40,12 +40,16 @@ impl PortBinding {
     /// Open admission only after persistence and all requested bindings have succeeded.
     pub fn activate(&self) {
         self.live.store(true, Ordering::Release);
-        self.ready.notify_one();
+        self.ready.notify_waiters();
     }
 
     pub(super) async fn wait(&self) {
-        if !self.live.load(Ordering::Acquire) {
-            self.ready.notified().await;
+        loop {
+            let notified = self.ready.notified();
+            if self.live.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
         }
     }
 

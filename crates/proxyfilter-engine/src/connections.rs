@@ -77,18 +77,43 @@ pub fn list_system_connections() -> anyhow::Result<ConnectionTable> {
     }
 }
 
-/// Owners of TCP listening sockets on `ports`, independent of the 8192-row display cap.
-/// Keeps `auto_exempt_proxy_cores` working on busy hosts with >8192 active connections.
+/// Whether a listening socket bound to `local` can accept traffic destined for
+/// one of the configured local proxy node endpoints.
+pub(crate) fn listener_matches_endpoint(
+    local: std::net::SocketAddr,
+    endpoints: &[(Option<std::net::IpAddr>, u16)],
+) -> bool {
+    let local_ip = local.ip().to_canonical();
+    endpoints.iter().any(|&(target_ip, port)| {
+        if local.port() != port {
+            return false;
+        }
+        if local_ip.is_unspecified() {
+            return true;
+        }
+        match target_ip {
+            None => local_ip.is_loopback(),
+            Some(ip) => {
+                let ip = ip.to_canonical();
+                ip.is_unspecified() || local_ip == ip
+            }
+        }
+    })
+}
+
+/// Owners of TCP listening sockets matching `endpoints`, independent of the
+/// 8192-row display cap. Keeps `auto_exempt_proxy_cores` working on busy hosts
+/// without exempting unrelated processes listening on another interface.
 pub(crate) fn list_tcp_listener_owners(
-    ports: &[u16],
+    endpoints: &[(Option<std::net::IpAddr>, u16)],
     own_pid: u32,
 ) -> std::collections::HashSet<u32> {
-    if ports.is_empty() {
+    if endpoints.is_empty() {
         return std::collections::HashSet::new();
     }
     #[cfg(windows)]
     {
-        windows_table::tcp_listener_owners(ports, own_pid)
+        windows_table::tcp_listener_owners(endpoints, own_pid)
     }
     #[cfg(target_os = "linux")]
     {
@@ -98,7 +123,8 @@ pub(crate) fn list_tcp_listener_owners(
         let inodes: std::collections::HashSet<u64> = rows
             .iter()
             .filter(|r| {
-                r.socket_state() == Some(SocketState::Listen) && ports.contains(&r.local.port())
+                r.socket_state() == Some(SocketState::Listen)
+                    && listener_matches_endpoint(r.local, endpoints)
             })
             .map(|r| r.inode)
             .collect();
@@ -121,7 +147,7 @@ pub(crate) fn list_tcp_listener_owners(
                     && *pid != own_pid
                     && sock.proto == SockProto::Tcp
                     && sock.tcp_state == Some(1)
-                    && ports.contains(&sock.local.port())
+                    && listener_matches_endpoint(sock.local, endpoints)
             })
             .map(|(pid, _)| pid)
             .collect()

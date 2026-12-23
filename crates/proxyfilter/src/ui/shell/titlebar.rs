@@ -134,7 +134,32 @@ impl ProxyFilterApp {
                     .child(div().text_color(mc.up).child(up))
             });
 
-        let row = h_flex()
+        // Keep the drag hitbox separate from `caption_controls`: GPUI scans
+        // `window_control_hitboxes` in forward paint order, so a parent `Drag`
+        // area would shadow child `Min`/`Max`/`Close` buttons on Windows.
+        let drag = frame::drag_row(
+            h_flex()
+                .id("window-titlebar-drag")
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .items_center()
+                .child(brand)
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .px_2()
+                        .items_center()
+                        .justify_center()
+                        .child(status_pill),
+                ),
+            chrome,
+            cx,
+        );
+
+        h_flex()
             .id("window-titlebar")
             .w_full()
             .h(tokens::TITLEBAR_HEIGHT)
@@ -144,19 +169,8 @@ impl ProxyFilterApp {
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 GlobalState::suppress_text_selection(cx)
             })
-            .child(brand)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .px_2()
-                    .items_center()
-                    .justify_center()
-                    .child(status_pill),
-            )
-            .child(self.caption_controls(window, cx));
-        frame::drag_row(row, chrome, cx)
+            .child(drag)
+            .child(self.caption_controls(window, cx))
     }
 
     fn caption_controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {

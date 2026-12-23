@@ -123,3 +123,31 @@ fn refuse_hard_links_even_when_name_and_marker_match() {
     assert_eq!(fs::metadata(link).unwrap().len(), 200);
     assert_eq!(fs::metadata(original).unwrap().len(), 200);
 }
+
+#[test]
+fn clock_rollback_reuses_current_day_file_instead_of_creating_one_per_event() {
+    let (_dir, root) = directory();
+    let future = Stamp(MARCH.0 + 86_400);
+    Archive::scan(&root, ERROR, future)
+        .unwrap()
+        .append(future, 14, "PF1001")
+        .unwrap();
+    // Roll back to MARCH and log multiple events.
+    for code in ["PF1002", "PF1003", "PF1004"] {
+        Archive::scan(&root, ERROR, MARCH)
+            .unwrap()
+            .append(MARCH, 14, code)
+            .unwrap();
+    }
+    let count = fs::read_dir(&root).unwrap().count();
+    assert_eq!(count, 2, "expected 1 future file + 1 reused MARCH file");
+    let today = root.join(
+        Key {
+            date: MARCH.date(),
+            slot: 0,
+        }
+        .name(ERROR),
+    );
+    let body = fs::read_to_string(today).unwrap();
+    assert!(body.contains("PF1002") && body.contains("PF1003") && body.contains("PF1004"));
+}

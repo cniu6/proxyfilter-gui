@@ -153,15 +153,12 @@ impl AppConfig {
                 );
             }
             for node in self.proxies.iter().filter(|n| n.port == addr.port()) {
-                let local = node
-                    .host
-                    .trim_end_matches('.')
-                    .eq_ignore_ascii_case("localhost")
+                let host = crate::model::bare_ip_host(&node.host);
+                let local = host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
                     && addr.ip().is_loopback();
                 ensure!(
                     !local
-                        && !node
-                            .host
+                        && !host
                             .parse::<IpAddr>()
                             .is_ok_and(|ip| ip.to_canonical() == addr.ip()),
                     Issue::ProxyLoop

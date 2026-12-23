@@ -60,6 +60,25 @@ fn a_failed_removal_does_not_skip_other_entries() {
 }
 
 #[test]
+fn the_kill_watcher_gets_the_same_undo_list_as_a_normal_stop() {
+    let mut policy = Policy::default();
+    policy.install("-4", "tun0", |_| Ok(())).unwrap();
+    policy.install("-6", "tun0", |_| Ok(())).unwrap();
+    let watched = policy.undo_commands();
+    let mut stopped = Vec::new();
+    policy.rollback(|args| {
+        stopped.push(args.to_vec());
+        Ok(())
+    });
+    assert_eq!(watched, stopped);
+    assert_eq!(watched.len(), 6);
+    assert!(watched.iter().all(|args| args[2] == "del"));
+    // The capture rule goes first, so traffic stops entering our table first.
+    assert_eq!(watched[0][..5], ["-6", "rule", "del", "pref", "1899"]);
+    assert!(policy.undo_commands().is_empty());
+}
+
+#[test]
 fn existing_rules_and_tables_are_never_replaced() {
     assert!(!available("1899: from all lookup another", ""));
     assert!(!available("1898: from all lookup main", ""));

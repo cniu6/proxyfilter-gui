@@ -47,6 +47,10 @@ impl Gate {
         }
     }
 
+    pub(super) fn same_visit(&self, frame: Frame) -> bool {
+        self.visit == frame.visit
+    }
+
     pub(super) fn navigate(&mut self) {
         self.visit = self.visit.wrapping_add(1);
         self.invalidate();

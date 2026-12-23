@@ -143,7 +143,7 @@ impl Flow {
         let mut owned;
         let (frame, n) = match &self.relay {
             connect::Relay::Socks5(_) => {
-                let Some(reply) = Datagram::parse(raw) else {
+                let Some(reply) = Datagram::parse_raw(raw) else {
                     return Ok(());
                 };
                 if !self.target.accepts_reply(&reply.target) {

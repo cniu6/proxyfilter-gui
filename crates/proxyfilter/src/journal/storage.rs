@@ -156,10 +156,13 @@ impl<'a> Archive<'a> {
     pub(super) fn append(mut self, stamp: Stamp, days: u16, code: &str) -> io::Result<()> {
         let line = format!("{} {} {} {code}\n", stamp.utc(), crate::VERSION, BUILD);
         let extra = line.len() as u64;
-        let current =
-            self.files.last().copied().filter(|(key, size)| {
-                key.date == self.next.date && *size <= MIB.saturating_sub(extra)
-            });
+        let current = self
+            .files
+            .iter()
+            .rev()
+            .copied()
+            .find(|(key, _)| key.date == self.next.date)
+            .filter(|(_, size)| *size <= MIB.saturating_sub(extra));
         let marker = self.next.marker(self.kind);
         let reserve = extra
             + if current.is_none() {
@@ -168,6 +171,7 @@ impl<'a> Archive<'a> {
                 0
             };
         self.prune(stamp.cutoff(days), reserve)?;
+        let current = current.filter(|(key, _)| self.files.iter().any(|(k, _)| k == key));
         let mut file = if let Some((key, size)) = current {
             let mut file = checked_file(&self.root.join(key.name(self.kind)), true, false)?;
             if file.metadata()?.len() != size || !key.verify(self.kind, &mut file)? {

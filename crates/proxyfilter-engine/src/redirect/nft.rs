@@ -84,6 +84,8 @@ impl Sockets {
 struct Running {
     runner: Runner,
     rules: ruleset::Installed,
+    /// Undoes `rules` if this process is killed before [`Active::stop`].
+    guard: Option<crate::kill_guard::Guard>,
 }
 
 /// Bind, start the loops, then point the OS at them.
@@ -115,7 +117,20 @@ pub(crate) fn start(ctx: Arc<EngineContext>) -> Result<Box<dyn Active>> {
             return Err(err.context("安装 nftables 重定向规则失败"));
         }
     };
-    Ok(Box::new(Running { runner, rules }))
+    let undo = rules.undo_commands();
+    let undo: Vec<_> = undo
+        .iter()
+        .map(|(bin, args)| (bin.as_path(), args.clone()))
+        .collect();
+    let guard = crate::kill_guard::Guard::arm(&undo);
+    if guard.is_none() {
+        tracing::warn!("could not start the nftables cleanup watcher; a killed process leaves its rules until the next start");
+    }
+    Ok(Box::new(Running {
+        runner,
+        rules,
+        guard,
+    }))
 }
 
 /// Spawn the accept and receive loops on the current runtime.
@@ -215,7 +230,14 @@ impl Active for Running {
     }
 
     fn stop(self: Box<Self>) -> Result<()> {
-        let Self { runner, mut rules } = *self;
+        let Self {
+            runner,
+            mut rules,
+            guard,
+        } = *self;
+        if let Some(guard) = guard {
+            guard.disarm();
+        }
         let cleanup = rules.stop(cmd::run);
         cleanup.and(runner.stop())
     }

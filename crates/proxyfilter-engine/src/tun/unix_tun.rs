@@ -36,6 +36,9 @@ pub struct UnixTunDevice {
     guard: OutboundGuard,
     #[cfg(target_os = "linux")]
     policy: linux_policy::Policy,
+    /// Removes the policy rules if this process dies without dropping us.
+    #[cfg(target_os = "linux")]
+    kill_guard: Option<crate::kill_guard::Guard>,
 }
 
 impl UnixTunDevice {
@@ -100,6 +103,7 @@ impl UnixTunDevice {
             fd: owned,
             guard: OutboundGuard::FwMark(linux_policy::MARK),
             policy: linux_policy::Policy::default(),
+            kill_guard: None,
         };
 
         run_cmd("ip", &["-4", "addr", "add", &cidr, "dev", &actual_name])?;
@@ -118,6 +122,20 @@ impl UnixTunDevice {
         dev.policy.install("-4", &actual_name, run_ip)?;
         if cfg.ipv6_enabled {
             dev.policy.install("-6", &actual_name, run_ip)?;
+        }
+        // The kernel drops the device and its routes with us; the two policy
+        // rules would stay until the next start without this watcher.
+        dev.kill_guard = crate::os_compat::find_in_path("ip").and_then(|ip| {
+            let undo: Vec<_> = dev
+                .policy
+                .undo_commands()
+                .into_iter()
+                .map(|args| (ip.as_path(), args))
+                .collect();
+            crate::kill_guard::Guard::arm(&undo)
+        });
+        if dev.kill_guard.is_none() {
+            tracing::warn!("TUN policy rules stay until the next start if this process is killed");
         }
         Ok(dev)
     }
@@ -501,7 +519,13 @@ fn run_ip(args: &[String]) -> Result<()> {
 impl Drop for UnixTunDevice {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
-        self.policy.rollback(run_ip);
+        {
+            // Stop the watcher first so it can never undo a later start.
+            if let Some(guard) = self.kill_guard.take() {
+                guard.disarm();
+            }
+            self.policy.rollback(run_ip);
+        }
         #[cfg(target_os = "macos")]
         for cmd in macos_installed_route_rollback(&self.routes_installed, &self.name) {
             let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();

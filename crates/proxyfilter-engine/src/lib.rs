@@ -7,6 +7,8 @@ mod embedded_drivers;
 pub(crate) mod failure;
 pub mod independent_nic;
 pub mod ipc;
+#[cfg(target_os = "linux")]
+pub(crate) mod kill_guard;
 pub mod leftovers;
 pub mod limits;
 pub mod loop_guard;

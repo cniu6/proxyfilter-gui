@@ -297,6 +297,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         let start_filled = buf.filled().len();
+        let mut empty_chunks = 0u8;
         loop {
             if this.plain_pos < this.plain.len() {
                 let n = buf.remaining().min(this.plain.len() - this.plain_pos);
@@ -395,6 +396,15 @@ impl<S: AsyncRead + Unpin> AsyncRead for ShadowsocksStream<S> {
                     }
                     this.rx_pos += need;
                     this.stage = Stage::Length;
+                    if dec_len == 0 {
+                        empty_chunks = empty_chunks.saturating_add(1);
+                        if empty_chunks >= 8 {
+                            cx.waker().wake_by_ref();
+                            return Poll::Pending;
+                        }
+                    } else {
+                        empty_chunks = 0;
+                    }
                 }
             }
         }

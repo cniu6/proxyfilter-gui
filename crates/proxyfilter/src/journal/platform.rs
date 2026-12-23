@@ -105,7 +105,9 @@ pub(super) fn checked_file(path: &Path, append: bool, create: bool) -> io::Resul
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path)?;
     let meta = file.metadata()?;

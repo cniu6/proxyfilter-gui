@@ -69,6 +69,7 @@
   "service_refresh": "重新整理狀態",
   "service_admin_required": "管理 Windows 服務需要管理員權限，請以管理員身份執行本程式後再試。",
   "service_failed": "無法完成 Windows 服務操作。",
+  "service_unsafe_path": "沒有安裝 Windows 服務：程式檔案、所在資料夾或資料目錄是符號連結或連接點。請改用實際的資料夾後再試。",
   "privilege_admin": "當前權限：管理員",
   "privilege_standard": "當前權限：標準用戶（安裝或控制服務需要管理員權限）",
   "privilege_standard_user": "當前權限：標準用戶",

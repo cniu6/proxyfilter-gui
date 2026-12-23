@@ -76,6 +76,30 @@ fn preview_and_lookup_share_a_version_without_charging_a_hit() {
 }
 
 #[test]
+fn a_repeated_attempt_takes_its_hit_back() {
+    let mut r = rule("stop");
+    r.ports = vec!["443".into()];
+    let engine = RuleEngine::new(vec![r], vec![], RuleAction::Direct);
+    let snap = engine.snapshot();
+    let blocked = snap.evaluate(&query());
+    // Four resent SYNs of the same attempt are counted, then taken back.
+    for _ in 0..4 {
+        snap.uncount(&snap.evaluate(&query()));
+    }
+    assert_eq!(engine.hit_snapshot()["stop"], 1);
+    assert_eq!(blocked.rule_id, "stop");
+    let mut other = query();
+    other.dst_port = 80;
+    let fell_through = snap.evaluate(&other);
+    assert_eq!(engine.default_hit_count(), 1);
+    snap.uncount(&fell_through);
+    snap.uncount(&fell_through);
+    // Never below zero, and the user rule's count is untouched.
+    assert_eq!(engine.default_hit_count(), 0);
+    assert_eq!(engine.hit_snapshot()["stop"], 1);
+}
+
+#[test]
 fn invalid_filters_cannot_open_a_route() {
     let mut r = rule("bad");
     r.action = RuleAction::Direct;

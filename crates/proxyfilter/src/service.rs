@@ -31,6 +31,8 @@ pub(crate) enum ServiceState {
 #[derive(Debug)]
 pub(crate) enum ServiceError {
     AccessDenied,
+    EncryptedProfile,
+    UnsafePath,
     Io(io::Error),
 }
 
@@ -186,9 +188,35 @@ mod imp {
         }
     }
 
+    /// Refuse a program or data path that is a symbolic link or junction, so
+    /// the SYSTEM service cannot be pointed somewhere else by swapping a link.
+    /// Ordinary per-user folders are accepted: the service is installed from
+    /// the default per-user install by an administrator who chose to.
+    fn ensure_not_reparse_point(path: &Path) -> Result<(), ServiceError> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        let meta = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(ServiceError::UnsafePath);
+        }
+        Ok(())
+    }
+
     pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
-        let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
+        // Encrypted profiles require PROXYFILTER_PASSPHRASE_FILE and cannot start unattended via SCM.
+        if proxyfilter_core::PersistenceStore::new(data_dir)
+            .is_encrypted()
+            .unwrap_or(false)
+        {
+            return Err(ServiceError::EncryptedProfile);
+        }
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+        ensure_not_reparse_point(&exe)?;
+        if let Some(parent) = exe.parent() {
+            ensure_not_reparse_point(parent)?;
+        }
+        ensure_not_reparse_point(data_dir)?;
+        let scm = open_manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
         let command = wide(&service_command(&exe, data_dir));
         let name = wide(SERVICE_NAME);
         let display = wide(SERVICE_DISPLAY);
@@ -324,7 +352,12 @@ mod imp {
     static DISPATCH: OnceLock<DispatchContext> = OnceLock::new();
     static STATUS_HANDLE: OnceLock<isize> = OnceLock::new();
 
-    fn set_state(handle: SERVICE_STATUS_HANDLE, state: u32, exit_code: u32) {
+    fn set_state_specific(
+        handle: SERVICE_STATUS_HANDLE,
+        state: u32,
+        exit_code: u32,
+        specific_code: u32,
+    ) {
         let status = SERVICE_STATUS {
             dwServiceType: SERVICE_WIN32_OWN_PROCESS,
             dwCurrentState: state,
@@ -334,12 +367,16 @@ mod imp {
                 0
             },
             dwWin32ExitCode: exit_code,
-            dwServiceSpecificExitCode: 0,
+            dwServiceSpecificExitCode: specific_code,
             dwCheckPoint: 0,
             dwWaitHint: 2000,
         };
         // SAFETY: `handle` came from `RegisterServiceCtrlHandlerExW`.
         unsafe { SetServiceStatus(handle, &status) };
+    }
+
+    fn set_state(handle: SERVICE_STATUS_HANDLE, state: u32, exit_code: u32) {
+        set_state_specific(handle, state, exit_code, 0);
     }
 
     unsafe extern "system" fn control_handler(
@@ -355,7 +392,7 @@ mod imp {
             if let Some(ctx) = DISPATCH.get() {
                 ctx.stop_flag.store(true, Ordering::Release);
                 let (lock, cv) = &ctx.pair;
-                *lock.lock().unwrap() = true;
+                *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
                 cv.notify_all();
             }
         }
@@ -378,7 +415,25 @@ mod imp {
             return;
         };
 
-        let passphrase = ctx.passphrase.lock().unwrap().take();
+        let mut passphrase = ctx
+            .passphrase
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if passphrase.is_none()
+            && proxyfilter_core::PersistenceStore::new(&ctx.data_dir)
+                .is_encrypted()
+                .unwrap_or(false)
+        {
+            match crate::core::passphrase::resolve_cli_passphrase(true) {
+                Ok(pw) => passphrase = Some(pw),
+                Err(_) => {
+                    // ERROR_SERVICE_SPECIFIC_ERROR = 1066; report PF1048 cleanly to SCM.
+                    set_state_specific(handle, SERVICE_STOPPED, 1066, 1048);
+                    return;
+                }
+            }
+        }
         let boot = UnifiedCore::boot_process_with_passphrase(
             ctx.data_dir.clone(),
             passphrase.as_deref().map(String::as_str),
@@ -398,15 +453,15 @@ mod imp {
                 if let Some(ctx) = DISPATCH.get() {
                     ctx.stop_flag.store(true, Ordering::Release);
                     let (lock, cv) = &ctx.pair;
-                    *lock.lock().unwrap() = true;
+                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
                     cv.notify_all();
                 }
             }),
         );
         let (lock, cv) = &ctx.pair;
-        let mut stopped = lock.lock().unwrap();
+        let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
         while !*stopped && !ctx.stop_flag.load(Ordering::Acquire) {
-            stopped = cv.wait(stopped).unwrap();
+            stopped = cv.wait(stopped).unwrap_or_else(|e| e.into_inner());
         }
         drop(stopped);
         drop(server);

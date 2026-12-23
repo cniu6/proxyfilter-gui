@@ -162,11 +162,29 @@ impl Download {
         {
             return Err(Fault::Install);
         }
-        self.verify()?;
         match self.asset.kind {
-            Kind::Portable => self.replace(&portable_file()?),
+            Kind::Portable => {
+                self.verify()?;
+                self.replace(&portable_file()?)
+            }
             Kind::Installer => {
                 let path = self.path();
+                // On Windows hold a read-only handle with FILE_SHARE_READ across
+                // verify() and spawn() so no writer/renamer can swap the installer.
+                #[cfg(windows)]
+                let _pin = {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    use windows_sys::Win32::Storage::FileSystem::{
+                        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+                    };
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(FILE_SHARE_READ)
+                        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                        .open(&path)
+                        .map_err(|_| Fault::Storage)?
+                };
+                self.verify()?;
                 #[cfg(windows)]
                 let mut command = {
                     let mut cmd = Command::new(&path);
@@ -188,7 +206,7 @@ impl Download {
                     .spawn()
                     .map_err(|_| Fault::Install)?;
                 #[cfg(windows)]
-                drop(child);
+                drop((child, _pin));
                 // A Unix file opener may start successfully and then report no
                 // application association. Preserve the running session on failure.
                 #[cfg(not(windows))]
@@ -262,7 +280,14 @@ impl Download {
         #[cfg(windows)]
         fs::rename(exe, &previous).map_err(|_| Fault::Storage)?;
         #[cfg(not(windows))]
-        fs::hard_link(exe, &previous).map_err(|_| Fault::Storage)?;
+        if fs::hard_link(exe, &previous).is_err() {
+            let mut backup = fs::File::create_new(&previous).map_err(|_| Fault::Storage)?;
+            let mut current = fs::File::open(exe).map_err(|_| Fault::Storage)?;
+            io::copy(&mut current, &mut backup)
+                .and_then(|_| backup.set_permissions(current.metadata()?.permissions()))
+                .and_then(|()| backup.sync_all())
+                .map_err(|_| Fault::Storage)?;
+        }
         if fs::rename(&new, exe).is_err() {
             #[cfg(windows)]
             if fs::rename(&previous, exe).is_err() {

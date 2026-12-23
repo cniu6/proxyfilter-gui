@@ -254,6 +254,7 @@ pub(in crate::ui) fn save(
         .find(|p| p.id == value.id)
         .filter(|old| {
             this.core.port_stats(&old.id).running
+                && !old.allowed_clients.is_empty()
                 && (old.allowed_clients != value.allowed_clients
                     || old.listen_nic_id != value.listen_nic_id)
         })

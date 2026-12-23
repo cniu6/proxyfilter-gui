@@ -81,10 +81,17 @@ pub(super) async fn serve_udp(socket: Arc<UdpSocket>, service: Arc<DnsService>) 
         };
         match service.handle_local(&buf[..n]) {
             LocalDecision::Answered(Some(reply)) => {
-                let socket = Arc::clone(&socket);
-                tokio::spawn(async move {
-                    send_udp_reply(&socket, &reply, peer).await;
-                });
+                if let Err(err) = socket.try_send_to(&reply, peer) {
+                    if err.kind() == std::io::ErrorKind::WouldBlock {
+                        if let Ok(permit) = Arc::clone(&slots).try_acquire_owned() {
+                            let socket = Arc::clone(&socket);
+                            tokio::spawn(async move {
+                                send_udp_reply(&socket, &reply, peer).await;
+                                drop(permit);
+                            });
+                        }
+                    }
+                }
             }
             LocalDecision::Answered(None) => {}
             LocalDecision::Forward(query) => {
@@ -133,8 +140,9 @@ pub(super) async fn serve_tcp(listener: TcpListener, service: Arc<DnsService>) {
                         let Some(framed) = frame(&reply) else {
                             break 'conn;
                         };
-                        if stream.write_all(&framed).await.is_err() {
-                            break 'conn;
+                        match tokio::time::timeout(TCP_IDLE, stream.write_all(&framed)).await {
+                            Ok(Ok(())) => {}
+                            _ => break 'conn,
                         }
                     }
                     let Ok(more) = framer.drain() else {
@@ -168,8 +176,9 @@ pub(crate) async fn serve_bridge(
                 let Some(framed) = frame(&reply) else {
                     return;
                 };
-                if to_client.send(framed).await.is_err() {
-                    return;
+                match tokio::time::timeout(TCP_IDLE, to_client.send(framed)).await {
+                    Ok(Ok(())) => {}
+                    _ => return,
                 }
             }
             let Ok(more) = framer.drain() else {

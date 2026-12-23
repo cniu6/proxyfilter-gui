@@ -92,7 +92,7 @@ pub(super) fn build(
         ..Graph::default()
     };
     let mut app_ix: HashMap<Option<usize>, usize> = HashMap::new();
-    let mut route_ix: HashMap<Option<usize>, usize> = HashMap::new();
+    let mut route_ix: HashMap<(Option<usize>, bool), usize> = HashMap::new();
     let mut left: HashMap<(usize, usize), f64> = HashMap::new();
     for flow in flows {
         let w = weight(flow);
@@ -112,17 +112,29 @@ pub(super) fn build(
             graph.apps.len() - 1
         });
         let r_slot = route_of(flow.route_key.as_str());
-        let r = *route_ix.entry(r_slot).or_insert_with(|| {
-            let label = if r_slot.is_some() {
-                &flow.route_label
-            } else {
-                other_routes
-            };
-            let mut n = node(label, flow.route, None);
-            n.other = r_slot.is_none();
-            graph.routes.push(n);
-            graph.routes.len() - 1
-        });
+        // Keep overflowed blocked flows separate from reachable "Other routes"
+        // so blocked traffic never inherits a reachable kind or vice versa.
+        let blocked_overflow = r_slot.is_none() && flow.route == Kind::Block;
+        let r = *route_ix
+            .entry((r_slot, blocked_overflow))
+            .or_insert_with(|| {
+                let label = if r_slot.is_some() {
+                    &flow.route_label
+                } else {
+                    other_routes
+                };
+                let kind = if r_slot.is_some() {
+                    flow.route
+                } else if blocked_overflow {
+                    Kind::Block
+                } else {
+                    Kind::Direct
+                };
+                let mut n = node(label, kind, None);
+                n.other = r_slot.is_none();
+                graph.routes.push(n);
+                graph.routes.len() - 1
+            });
         for n in [&mut graph.apps[a], &mut graph.routes[r]] {
             n.value += w;
             n.bytes += flow.bytes;

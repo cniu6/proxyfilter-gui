@@ -249,7 +249,8 @@ fn detection(
                                     let parsed =
                                         parse_exempt_processes(&app.exempt_procs_input.text(cx));
                                     let normalized = parsed.join(", ");
-                                    app.exempt_procs_input.set_text(normalized, window, cx);
+                                    let input = app.exempt_procs_input.entity();
+                                    let weak_win = window.window_handle();
                                     app.change_config(
                                         tr::saved(),
                                         window,
@@ -257,7 +258,15 @@ fn detection(
                                         move |cfg| {
                                             cfg.dns_and_leak.exempt_process_names = parsed.clone()
                                         },
-                                        |_, _, _| {},
+                                        move |_, ok, cx| {
+                                            if ok {
+                                                let _ = weak_win.update(cx, |_, window, cx| {
+                                                    input.update(cx, |state, cx| {
+                                                        state.set_value(normalized, window, cx);
+                                                    });
+                                                });
+                                            }
+                                        },
                                     );
                                 })),
                         ),

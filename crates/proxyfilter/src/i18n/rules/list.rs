@@ -18,6 +18,7 @@ crate::i18n::catalog! {
     or;
     all_of;
     via(nic);
+    nic_pill(nic);
     count_times(count);
     rule_position(position, name);
     rule_state_summary(proto, state, hits);

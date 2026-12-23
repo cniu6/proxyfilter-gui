@@ -3,6 +3,7 @@
 use super::{glyph, TrayEvent, TrayLabels, TrayStatus};
 use std::cell::RefCell;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -40,6 +41,7 @@ const SYSTEM_USES_LIGHT_THEME: &str = "SystemUsesLightTheme";
 struct Context {
     events: mpsc::Sender<TrayEvent>,
     labels: Arc<Mutex<TrayLabels>>,
+    icon_added: Arc<AtomicBool>,
     status: TrayStatus,
     dark_bar: bool,
     icon: HICON,
@@ -375,11 +377,11 @@ unsafe extern "system" fn wnd_proc(
                 guard.as_ref().and_then(|ctx| {
                     (ctx.taskbar_created != 0 && msg == ctx.taskbar_created).then(|| {
                         let tip = ctx.labels.lock().map(|l| l.tip).unwrap_or(APP_TITLE);
-                        (tip, ctx.icon)
+                        (tip, ctx.icon, Arc::clone(&ctx.icon_added))
                     })
                 })
             });
-            if let Some((tip, icon)) = restore {
+            if let Some((tip, icon, icon_added)) = restore {
                 let mut data = NOTIFYICONDATAW {
                     cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                     hWnd: hwnd,
@@ -390,7 +392,8 @@ unsafe extern "system" fn wnd_proc(
                     ..Default::default()
                 };
                 fill_tip(&mut data.szTip, tip);
-                unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
+                let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0;
+                icon_added.store(ok, Ordering::Release);
                 return 0;
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -401,6 +404,7 @@ unsafe extern "system" fn wnd_proc(
 pub(crate) struct TrayHandle {
     hwnd: isize,
     labels: Arc<Mutex<TrayLabels>>,
+    icon_added: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -414,6 +418,8 @@ impl TrayHandle {
         let (ready_tx, ready_rx) = mpsc::sync_channel::<isize>(1);
         let shared_labels = Arc::new(Mutex::new(initial.clone()));
         let thread_labels = Arc::clone(&shared_labels);
+        let icon_added = Arc::new(AtomicBool::new(false));
+        let thread_icon_added = Arc::clone(&icon_added);
         let thread = thread::Builder::new()
             .name("proxyfilter-tray".into())
             .spawn(move || {
@@ -453,6 +459,7 @@ impl TrayHandle {
                         *c.borrow_mut() = Some(Context {
                             events: ev_tx,
                             labels: thread_labels,
+                            icon_added: Arc::clone(&thread_icon_added),
                             status: TrayStatus::Idle,
                             dark_bar,
                             icon,
@@ -470,7 +477,8 @@ impl TrayHandle {
                         ..Default::default()
                     };
                     fill_tip(&mut data.szTip, initial.tip);
-                    Shell_NotifyIconW(NIM_ADD, &data);
+                    let ok = Shell_NotifyIconW(NIM_ADD, &data) != 0;
+                    thread_icon_added.store(ok, Ordering::Release);
                     let _ = ready_tx.send(hwnd as isize);
 
                     let mut msg = MSG::default();
@@ -485,12 +493,13 @@ impl TrayHandle {
         Some(Self {
             hwnd,
             labels: shared_labels,
+            icon_added,
             thread: Some(thread),
         })
     }
 
     pub(crate) fn visual(&self) -> bool {
-        true
+        self.icon_added.load(Ordering::Acquire)
     }
 
     pub(crate) fn update_labels(&self, labels: TrayLabels) {
@@ -523,12 +532,13 @@ impl TrayHandle {
 
 impl Drop for TrayHandle {
     fn drop(&mut self) {
-        if self.hwnd != 0 {
+        let posted = self.hwnd != 0
             // SAFETY: asks tray thread to remove icon, destroy window and exit loop.
-            unsafe { PostMessageW(self.hwnd as HWND, TRAY_CLOSE, 0, 0) };
-        }
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            && unsafe { PostMessageW(self.hwnd as HWND, TRAY_CLOSE, 0, 0) } != 0;
+        if posted {
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
         }
     }
 }

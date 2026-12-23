@@ -68,11 +68,37 @@ async fn deadline(run_for: Option<Duration>) {
 #[cfg(unix)]
 async fn terminate() -> std::io::Result<()> {
     use tokio::signal::unix::{signal, SignalKind};
-    signal(SignalKind::terminate())?.recv().await;
+    let mut term = signal(SignalKind::terminate())?;
+    // SIGHUP (the terminal went away) is an extra way to stop cleanly. If it
+    // cannot be watched, keep running on SIGTERM alone rather than exiting.
+    let hup = async {
+        match signal(SignalKind::hangup()) {
+            Ok(mut hup) => {
+                hup.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        _ = term.recv() => Ok(()),
+        () = hup => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+async fn terminate() -> std::io::Result<()> {
+    // Closing the console window is an extra way to stop cleanly. A process
+    // without a console must not treat a failed registration as a stop.
+    match tokio::signal::windows::ctrl_close() {
+        Ok(mut close) => {
+            close.recv().await;
+        }
+        Err(_) => std::future::pending::<()>().await,
+    }
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 async fn terminate() -> std::io::Result<()> {
     std::future::pending().await
 }

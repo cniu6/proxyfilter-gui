@@ -16,6 +16,7 @@
   "or": "または",
   "all_of": "すべて一致が必要",
   "via": "{nic} 経由",
+  "nic_pill": "NIC · {nic}",
   "count_times": "{count} 回",
   "rule_position": "#{position} · {name}",
   "rule_state_summary": "{proto} · {state} · ヒット {hits} 回",

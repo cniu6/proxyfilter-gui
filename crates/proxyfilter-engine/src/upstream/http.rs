@@ -14,8 +14,8 @@ const MAX_INTERIM: usize = 4;
 fn validate_host(host: &str) -> Result<()> {
     ensure!(!host.is_empty(), "empty HTTP CONNECT host");
     ensure!(
-        host.bytes()
-            .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#')),
+        host.bytes().all(|b| b.is_ascii_graphic()
+            && !matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#' | b'[' | b']')),
         "invalid HTTP CONNECT host"
     );
     Ok(())

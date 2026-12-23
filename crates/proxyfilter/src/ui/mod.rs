@@ -674,7 +674,16 @@ impl ProxyFilterApp {
             self.interfaces_pending = false;
             self.interfaces_epoch = self.interfaces_epoch.wrapping_add(1);
             self.confirm = None;
-            self.encryption_modal = None;
+            if self
+                .encryption_modal
+                .as_ref()
+                .is_some_and(|modal| !modal.is_busy())
+            {
+                if let Some(mut modal) = self.encryption_modal.take() {
+                    modal.clear_error();
+                    drop(modal);
+                }
+            }
             if next == NavTab::Settings {
                 self.autostart = crate::system::autostart_enabled();
                 self.refresh_service_state();

@@ -198,6 +198,11 @@ impl Policy {
         Ok(())
     }
 
+    /// The `ip` arguments [`Self::rollback`] would run, in the same order.
+    pub(super) fn undo_commands(&self) -> Vec<Vec<String>> {
+        self.undo.iter().rev().cloned().collect()
+    }
+
     pub(super) fn rollback(&mut self, mut run: impl FnMut(&[String]) -> Result<()>) {
         for args in self.undo.drain(..).rev() {
             if run(&args).is_err() {

@@ -52,7 +52,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
             .icon(IconName::Plus)
             .text_label(rules_tr::add_rule())
             .on_click(cx.listener(|this, _, w, cx| {
-                this.begin_rule(None, String::new(), RuleAction::Direct, w, cx)
+                this.begin_rule(None, String::new(), RuleAction::Direct, w, cx);
             }))
     };
     // Clone/remove share one availability decision with the row arrows.

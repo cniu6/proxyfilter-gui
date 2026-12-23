@@ -249,15 +249,20 @@ impl TrafficEngine for MixedInboundEngine {
     fn stop(&self) -> Result<()> {
         let mut state = self.state.lock();
         state.reservation = None;
-        state.dns = None;
-        if let Some(worker) = state.worker.take() {
+        let worker = state.worker.take();
+        // Keep `state.dns` alive while stopping the worker so in-flight sessions
+        // continue seeing FakeIP mappings until the listener thread exits.
+        drop(state);
+        if let Some(worker) = worker {
             let published = worker.context.load_full();
             let mode = published.mode;
             let listen_addr = published.ctx.mixed_listen_addr.clone();
             let telemetry = published.ctx.telemetry.clone();
             drop(published);
             let _ = worker.shutdown.send(true);
-            if worker.thread.join().is_err() {
+            let joined = worker.thread.join();
+            self.state.lock().dns = None;
+            if joined.is_err() {
                 telemetry.mem_logs().push(
                     MemLogLevel::Error,
                     MemLogCategory::Error,
@@ -272,6 +277,8 @@ impl TrafficEngine for MixedInboundEngine {
                 "listener",
                 format!("Stopped {mode:?} on {listen_addr}"),
             );
+        } else {
+            self.state.lock().dns = None;
         }
         Ok(())
     }

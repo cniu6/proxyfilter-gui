@@ -5,9 +5,13 @@
 //! someone probes by hand. This task re-checks the members of those groups on
 //! a fixed cadence while traffic can flow, and immediately when a flow through
 //! one of them fails before any reply arrived.
+//!
+//! Nodes that rules route through directly, or through a manual group, are
+//! checked on the same cadence, so the node list never shows a node that is
+//! carrying traffic as "not probed" until someone presses "probe all".
 
 use super::UnifiedCore;
-use proxyfilter_core::{AppConfig, ProxyGroupStrategy};
+use proxyfilter_core::{AppConfig, ProxyGroupStrategy, RuleAction};
 use proxyfilter_engine::EngineStatus;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -55,7 +59,7 @@ async fn run(core: Weak<UnifiedCore>) {
             last_round = None;
             continue;
         }
-        let members = auto_members(&core.config.read());
+        let members = watched(&core.config.read());
         pending.retain(|id| members.contains(id));
         if members.is_empty() {
             continue;
@@ -93,6 +97,55 @@ async fn run(core: Weak<UnifiedCore>) {
         }
         last_probe.retain(|id, _| members.contains(id));
     }
+}
+
+/// Everything this task keeps measured: members of health-driven groups plus
+/// every node or chain an enabled rule, or the Default rule, can route through.
+pub(super) fn watched(cfg: &AppConfig) -> HashSet<String> {
+    let mut out = auto_members(cfg);
+    out.extend(routed(cfg));
+    out
+}
+
+/// Node and chain ids an enabled rule or the enabled Default rule names,
+/// directly or through any group (manual groups included).
+pub(super) fn routed(cfg: &AppConfig) -> HashSet<String> {
+    let groups: HashMap<&str, _> = cfg
+        .proxy_groups
+        .iter()
+        .map(|g| (g.id.as_str(), g))
+        .collect();
+    let rule_actions = cfg
+        .rules
+        .iter()
+        .filter(|rule| rule.enabled)
+        .flat_map(|rule| std::iter::once(&rule.action).chain(rule.udp_action.as_ref()));
+    let default = cfg.default_rule_enabled.then_some(&cfg.default_action);
+    let mut stack: Vec<&str> = Vec::new();
+    for action in rule_actions.chain(default) {
+        match action {
+            RuleAction::Proxy(id) => stack.push(id),
+            RuleAction::AdaptiveGroup { candidates, .. } => {
+                stack.extend(candidates.iter().map(String::as_str));
+            }
+            _ => {}
+        }
+    }
+    let mut out = HashSet::new();
+    let mut seen = HashSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(group) = groups.get(id) {
+            stack.extend(group.members.iter().map(String::as_str));
+        } else if cfg.proxies.iter().any(|p| p.id == id)
+            || cfg.proxy_chains.iter().any(|c| c.id == id)
+        {
+            out.insert(id.to_owned());
+        }
+    }
+    out
 }
 
 /// Node and chain ids reachable through groups that choose members by health.

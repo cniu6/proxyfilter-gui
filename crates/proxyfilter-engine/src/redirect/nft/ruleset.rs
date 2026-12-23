@@ -91,6 +91,19 @@ impl Installed {
         });
     }
 
+    /// The undo commands, newest first, with each program resolved to an
+    /// absolute path, for the watcher that runs them if this process dies.
+    pub(crate) fn undo_commands(&self) -> Vec<(std::path::PathBuf, Vec<String>)> {
+        self.0
+            .iter()
+            .rev()
+            .filter_map(|undo| {
+                let bin = crate::os_compat::find_in_path(undo.bin)?;
+                Some((bin, undo.args.clone()))
+            })
+            .collect()
+    }
+
     /// Attempt every undo, newest first. Surface incomplete cleanup without
     /// including the user's network settings or command output in diagnostics.
     pub(crate) fn stop(

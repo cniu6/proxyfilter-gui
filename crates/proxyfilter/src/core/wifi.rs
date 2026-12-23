@@ -384,7 +384,23 @@ impl WifiController {
         if std::thread::Builder::new()
             .name("wifi-poll".into())
             .spawn(move || {
+                struct PollGuard {
+                    inner: Arc<Inner>,
+                    done: bool,
+                }
+                impl Drop for PollGuard {
+                    fn drop(&mut self) {
+                        if !self.done {
+                            self.inner.poll_in_flight.store(false, Ordering::Release);
+                        }
+                    }
+                }
+                let mut guard = PollGuard {
+                    inner: Arc::clone(&worker),
+                    done: false,
+                };
                 let result = snapshot(worker.backend.as_ref());
+                guard.done = true;
                 worker.finish_poll(gen, result);
             })
             .is_err()
@@ -417,12 +433,36 @@ impl WifiController {
         if std::thread::Builder::new()
             .name("wifi-action".into())
             .spawn(move || {
+                struct ActionGuard {
+                    inner: Arc<Inner>,
+                    adapter: String,
+                    gen: u64,
+                    done: bool,
+                }
+                impl Drop for ActionGuard {
+                    fn drop(&mut self) {
+                        if !self.done {
+                            self.inner.finish_action(
+                                &self.adapter,
+                                self.gen,
+                                ActionOutcome::Failed(UnavailableReason::Timeout),
+                            );
+                        }
+                    }
+                }
+                let mut guard = ActionGuard {
+                    inner: Arc::clone(&worker),
+                    adapter: adapter_id.clone(),
+                    gen,
+                    done: false,
+                };
                 let outcome = if worker.invalidated(gen) || !worker.is_enabled() {
                     ActionOutcome::NoOp
                 } else {
                     worker.paused.lock().remove(&adapter_id);
                     reconnect(worker.backend.as_ref(), &adapter_id, &network_id)
                 };
+                guard.done = true;
                 worker.finish_action(&adapter_id, gen, outcome);
             })
             .is_err()
@@ -452,6 +492,29 @@ impl WifiController {
         if std::thread::Builder::new()
             .name("wifi-action".into())
             .spawn(move || {
+                struct ActionGuard {
+                    inner: Arc<Inner>,
+                    adapter: String,
+                    gen: u64,
+                    done: bool,
+                }
+                impl Drop for ActionGuard {
+                    fn drop(&mut self) {
+                        if !self.done {
+                            self.inner.finish_action(
+                                &self.adapter,
+                                self.gen,
+                                ActionOutcome::Failed(UnavailableReason::Timeout),
+                            );
+                        }
+                    }
+                }
+                let mut guard = ActionGuard {
+                    inner: Arc::clone(&worker),
+                    adapter: adapter_id.clone(),
+                    gen,
+                    done: false,
+                };
                 let outcome = if worker.invalidated(gen) || !worker.is_enabled() {
                     ActionOutcome::NoOp
                 } else {
@@ -461,6 +524,7 @@ impl WifiController {
                     }
                     outcome
                 };
+                guard.done = true;
                 worker.finish_action(&adapter_id, gen, outcome);
             })
             .is_err()
@@ -482,6 +546,29 @@ impl WifiController {
         if std::thread::Builder::new()
             .name("wifi-reconnect".into())
             .spawn(move || {
+                struct ActionGuard {
+                    inner: Arc<Inner>,
+                    adapter: String,
+                    gen: u64,
+                    done: bool,
+                }
+                impl Drop for ActionGuard {
+                    fn drop(&mut self) {
+                        if !self.done {
+                            self.inner.finish_action(
+                                &self.adapter,
+                                self.gen,
+                                ActionOutcome::Failed(UnavailableReason::Timeout),
+                            );
+                        }
+                    }
+                }
+                let mut guard = ActionGuard {
+                    inner: Arc::clone(&worker),
+                    adapter: adapter.clone(),
+                    gen,
+                    done: false,
+                };
                 let eligible = !worker.invalidated(gen)
                     && worker.is_enabled()
                     && !worker.paused.lock().contains(&adapter)
@@ -496,6 +583,7 @@ impl WifiController {
                 } else {
                     ActionOutcome::NoOp
                 };
+                guard.done = true;
                 worker.finish_action(&adapter, gen, outcome);
             })
             .is_err()

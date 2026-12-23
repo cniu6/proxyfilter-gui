@@ -242,16 +242,31 @@ fn settle_legacy_dir(legacy: &Path, target: PathBuf) -> PathBuf {
         return target;
     }
     let lock = legacy.join(".proxyfilter.lock");
-    if lock.exists() {
-        let free = std::fs::OpenOptions::new()
+    let _legacy_guard: Option<std::fs::File> = if lock.exists() {
+        let Ok(file) = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(&lock)
-            .is_ok_and(|file| file.try_lock().is_ok());
-        if !free {
+        else {
+            return legacy.to_path_buf();
+        };
+        if file.try_lock().is_err() {
             return legacy.to_path_buf();
         }
-    }
+        // Keep the flock held across rename on Unix; Windows refuses to rename
+        // a directory containing an open handle so release it before rename there.
+        #[cfg(unix)]
+        {
+            Some(file)
+        }
+        #[cfg(not(unix))]
+        {
+            drop(file);
+            None
+        }
+    } else {
+        None
+    };
     if std::fs::rename(legacy, &target).is_ok() {
         target
     } else {
