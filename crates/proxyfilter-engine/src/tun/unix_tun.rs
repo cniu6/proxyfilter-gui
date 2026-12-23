@@ -10,6 +10,8 @@ use super::device::{OutboundGuard, TunConfig, TunDevice};
 use anyhow::{bail, ensure, Context, Result};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 #[cfg(target_os = "linux")]
+mod linux_name;
+#[cfg(target_os = "linux")]
 pub(crate) mod linux_policy;
 use std::time::Duration;
 
@@ -82,9 +84,8 @@ impl UnixTunDevice {
             flags: IFF_TUN | IFF_NO_PI | IFF_TUN_EXCL,
             _pad: [0; 22],
         };
-        let bytes = cfg.name.as_bytes();
-        let copy_len = bytes.len().min(15);
-        req.name[..copy_len].copy_from_slice(&bytes[..copy_len]);
+        let name = linux_name::kernel_name(&cfg.name);
+        req.name[..name.len()].copy_from_slice(name.as_bytes());
 
         let rc = unsafe { libc::ioctl(fd, TUNSETIFF as _, &mut req) };
         if rc < 0 {

@@ -11,7 +11,7 @@ use proxyfilter_core::{
     MemLogLevel, ProxyNode, QuicFallbackPolicy, RuleAction, RuleSource, TransportProtocol,
     UdpPolicy,
 };
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -57,7 +57,14 @@ impl Policy {
         None
     }
 
-    fn record(&self, session: &Session, target: &Target) -> ConnectionRecord {
+    /// `announced` is the host name read from the datagrams, shown in place
+    /// of the address.
+    fn record(
+        &self,
+        session: &Session,
+        target: &Target,
+        announced: Option<&str>,
+    ) -> ConnectionRecord {
         let ip = target.ip();
         let process = &session.process;
         ConnectionRecord {
@@ -76,7 +83,7 @@ impl Policy {
             protocol: TransportProtocol::Udp,
             is_ipv6: ip.is_some_and(|ip| ip.is_ipv6()),
             src_addr: session.client.to_string(),
-            dst_host: target.host.clone(),
+            dst_host: announced.unwrap_or(&target.host).to_owned(),
             dst_ip: ip,
             dst_port: target.port,
             rule_name: String::new(),
@@ -97,11 +104,12 @@ impl Policy {
         &self,
         session: &Session,
         target: &Target,
+        announced: Option<&str>,
         (source, reason): (RuleSource, &str),
         eval_ns: u64,
         action: &RuleAction,
     ) {
-        let mut record = self.record(session, target);
+        let mut record = self.record(session, target, announced);
         record.rule_source = source;
         record.rule_name = reason.to_owned();
         record.action_label = RuleAction::Block.summary();
@@ -213,10 +221,38 @@ pub(super) struct Route {
     pub outcome: MatchOutcome,
     pub node: Option<ProxyNode>,
     pub record: ConnectionRecord,
+    /// What a proxy is asked for instead of the client's address: the host
+    /// name inside the datagrams, when that name decided the route.
+    pub named: Option<Target>,
+}
+
+impl Policy {
+    /// Whether the host name inside a client's datagrams could change what
+    /// happens to a destination given by address.
+    pub fn wants_host(&self, session: &Session, target: &Target) -> bool {
+        let ctx = &session.published.ctx;
+        let process = &session.process;
+        ctx.port.as_ref().is_none_or(|p| p.config.follow_rules)
+            && target.ip().is_some_and(|ip| {
+                crate::sniff::policy_wants_host(
+                    &self.dns,
+                    &ctx.loop_guard,
+                    &self.rules,
+                    (process.pid, &process.name, &process.path),
+                    SocketAddr::new(ip, target.port),
+                    TransportProtocol::Udp,
+                )
+            })
+    }
 }
 
 impl Route {
-    pub fn select(session: &Session, policy: &Policy, packet: &Datagram<'_>) -> Option<Self> {
+    pub fn select(
+        session: &Session,
+        policy: &Policy,
+        packet: &Datagram<'_>,
+        announced: Option<&str>,
+    ) -> Option<Self> {
         let target = &packet.target;
         let ip = target.ip();
         let auto_bypass = session
@@ -239,6 +275,21 @@ impl Route {
                     .as_ref()
                     .is_none_or(|p| p.config.follow_rules && p.config.outbound_nic_id.is_none())
             });
+        let decide = |domain: Option<&str>, count: bool| {
+            super::super::port::evaluate(
+                session.published.ctx.port.as_deref(),
+                &policy.rules,
+                &FlowQuery {
+                    process_name: &session.process.name,
+                    process_path: &session.process.path,
+                    dst_domain: domain,
+                    dst_ip: ip,
+                    dst_port: target.port,
+                    protocol: TransportProtocol::Udp,
+                },
+                count,
+            )
+        };
         let outcome = if let Some(reason) = auto_bypass {
             let (rule_name, tag) = reason.labels();
             session.published.ctx.telemetry.mem_logs().push(
@@ -264,20 +315,11 @@ impl Route {
                 eval_ns: 0,
             }
         } else {
-            super::super::port::evaluate(
-                session.published.ctx.port.as_deref(),
-                &policy.rules,
-                &FlowQuery {
-                    process_name: &session.process.name,
-                    process_path: &session.process.path,
-                    dst_domain: ip.is_none().then_some(target.host.as_str()),
-                    dst_ip: ip,
-                    dst_port: target.port,
-                    protocol: TransportProtocol::Udp,
-                },
-                true,
-            )
+            decide(ip.is_none().then_some(&*target.host).or(announced), true)
         };
+        let by_name = matches!(outcome.action, RuleAction::Proxy(_))
+            && announced.is_some()
+            && decide(None, false).rule_id != outcome.rule_id;
         let proc_name = if session.process.name.is_empty() {
             "mixed-client"
         } else {
@@ -293,7 +335,14 @@ impl Route {
                     target.host, target.port, reason.1
                 ),
             );
-            policy.block(session, target, reason, outcome.eval_ns, &outcome.action);
+            policy.block(
+                session,
+                target,
+                announced,
+                reason,
+                outcome.eval_ns,
+                &outcome.action,
+            );
             None
         };
         if let Some(reason) = session.loop_check(&target.host, target.port) {
@@ -354,7 +403,7 @@ impl Route {
                 ),
             );
         }
-        let mut record = policy.record(session, target);
+        let mut record = policy.record(session, target, announced);
         record.rule_name.clone_from(&outcome.rule_name);
         record.rule_source = outcome.rule_source;
         record.action_label = outcome.action.summary();
@@ -366,10 +415,15 @@ impl Route {
                 .or_else(|| node.as_ref().and_then(|node| node.bind_nic_id.clone()))
                 .unwrap_or_default(),
         };
+        let named = announced.filter(|_| by_name).map(|host| Target {
+            host: host.to_owned(),
+            port: target.port,
+        });
         Some(Self {
             outcome,
             node,
             record,
+            named,
         })
     }
 }

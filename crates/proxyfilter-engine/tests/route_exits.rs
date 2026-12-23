@@ -428,10 +428,6 @@ fn check_exits(mode: EngineMode) -> Vec<String> {
     ];
     let mut failed = vec![];
     for (label, app, kind, port, expected) in cases {
-        // A SOCKS client that hands over an address has not named the site.
-        if socks && kind.starts_with("http:") {
-            continue;
-        }
         proxies.clear();
         let peer = probe(app, kind, port, socks);
         std::thread::sleep(Duration::from_millis(100));

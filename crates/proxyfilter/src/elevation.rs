@@ -126,6 +126,15 @@ pub(crate) struct ElevationModal {
 }
 
 impl ElevationModal {
+    /// The system prompt or its result is still pending; the dialog stays.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn is_busy(&self) -> bool {
+        matches!(
+            self.phase,
+            ElevationPhase::WaitingUac | ElevationPhase::Verifying | ElevationPhase::Verified
+        )
+    }
+
     pub(crate) fn new(target: ElevationTarget, generation: u64) -> Self {
         Self {
             target,

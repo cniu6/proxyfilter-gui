@@ -22,6 +22,7 @@ crate::i18n::catalog! {
     rollback;
     cleanup;
     start;
+    engine_start;
     stop;
     unsupported;
     listener_stopped;

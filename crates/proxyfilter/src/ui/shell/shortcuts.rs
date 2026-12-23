@@ -150,7 +150,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, super::overlay::keep_focus(cx))
         .child(
             h_flex()
                 .flex_shrink_0()

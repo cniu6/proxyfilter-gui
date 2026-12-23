@@ -59,6 +59,16 @@ pub(super) fn assess(mode: EngineMode, env: &HostEnvironment) -> Option<EngineRe
             "No cgroup v2 mount found; eBPF connect hooks attach to cgroup v2",
             Some("cgroup v2"),
         ),
+        #[cfg(target_os = "linux")]
+        EngineMode::EbpfRedirect if crate::redirect::ebpf::missing_kernel().is_some() => {
+            let needed = crate::redirect::ebpf::missing_kernel();
+            result(
+                mode,
+                ReadinessLevel::MissingComponent,
+                "This kernel is too old for the eBPF connect hooks",
+                needed,
+            )
+        }
         EngineMode::PfRedirect if !Path::new("/sbin/pfctl").is_file() => result(
             mode,
             ReadinessLevel::MissingComponent,

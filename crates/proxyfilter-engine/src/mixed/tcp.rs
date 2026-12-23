@@ -1,22 +1,39 @@
 //! One policy decision and one accounting guard per accepted TCP tunnel.
 
 use super::dial::Dial;
-use super::protocol::Reply;
-use super::{next_connection_id, Blocked, ClientProcess, Request, Session, UPSTREAM_HANDSHAKE};
-use crate::LoopGuard;
+use super::protocol::{Command, Reply};
+use super::{
+    next_connection_id, Blocked, ClientProcess, Endpoint, Request, Session, UPSTREAM_HANDSHAKE,
+};
+use crate::{sniff, LoopGuard};
 use anyhow::{Context, Result};
 use proxyfilter_core::telemetry::FlowGuard;
 use proxyfilter_core::{
     AdvancedProtectionConfig, ConnectionRecord, ConnectionState, FlowQuery, MatchOutcome,
     MemLogCategory, MemLogLevel, RuleAction, RuleSource, TransportProtocol,
 };
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 impl Session {
+    /// Whether a host name read from the client's first bytes could change
+    /// what happens to a tunnel requested by address.
+    fn wants_host(&self, command: Command, process: &ClientProcess, ip: IpAddr, port: u16) -> bool {
+        matches!(command, Command::SocksConnect | Command::HttpConnect)
+            && self.port.as_ref().is_none_or(|p| p.config.follow_rules)
+            && sniff::policy_wants_host(
+                &self.dns,
+                &self.loop_guard,
+                &self.rules,
+                (process.pid, &process.name, &process.path),
+                SocketAddr::new(ip, port),
+                TransportProtocol::Tcp,
+            )
+    }
+
     pub(super) async fn relay(
         self,
         mut client: BufReader<TcpStream>,
@@ -49,10 +66,29 @@ impl Session {
             }
         }
         let dst_ip = target.host.parse::<IpAddr>().ok();
+        // A client that only hands over an address names the site in its first
+        // bytes. It sends them once the tunnel is confirmed, so confirm first
+        // when a domain rule may still decide; a refusal is then a reset.
+        let mut confirmed = false;
+        let mut announced = None;
+        if dst_ip.is_some_and(|ip| self.wants_host(command, &process, ip, target.port)) {
+            announced = sniff::tcp_host(client.buffer()).host();
+            if client.buffer().is_empty() {
+                let unspecified = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
+                command
+                    .reply(client.get_mut(), Reply::Connected(unspecified))
+                    .await?;
+                confirmed = true;
+                announced = sniff::peek_host(client.get_ref(), target.port).await;
+            }
+        }
         let query = FlowQuery {
             process_name: &process.name,
             process_path: &process.path,
-            dst_domain: dst_ip.is_none().then_some(target.host.as_str()),
+            dst_domain: dst_ip
+                .is_none()
+                .then_some(target.host.as_str())
+                .or(announced.as_deref()),
             dst_ip,
             dst_port: target.port,
             protocol: TransportProtocol::Tcp,
@@ -94,6 +130,15 @@ impl Session {
             }
         } else {
             super::port::evaluate(self.port.as_deref(), &self.rules, &query, true)
+        };
+        // Only a name that decided replaces the address, and only for a proxy.
+        let by_name = matches!(outcome.action, RuleAction::Proxy(_)) && announced.is_some() && {
+            let unnamed = FlowQuery {
+                dst_domain: None,
+                ..query.clone()
+            };
+            let plain = super::port::evaluate(self.port.as_deref(), &self.rules, &unnamed, false);
+            plain.rule_id != outcome.rule_id
         };
         let proc_log_name = if process.name.is_empty() {
             "mixed-client"
@@ -147,7 +192,7 @@ impl Session {
             protocol: TransportProtocol::Tcp,
             is_ipv6: dst_ip.is_some_and(|ip| ip.is_ipv6()),
             src_addr: self.peer.to_string(),
-            dst_host: target.host.clone(),
+            dst_host: announced.clone().unwrap_or_else(|| target.host.clone()),
             dst_ip,
             dst_port: target.port,
             rule_name: outcome.rule_name,
@@ -171,8 +216,13 @@ impl Session {
                 self.protection.handle_direct_connections,
             )
             .on_port(self.port.as_ref().map(|p| &p.meter));
+        let named = announced
+            .as_deref()
+            .filter(|_| by_name)
+            .map(|host| Endpoint::new(host, target.port))
+            .transpose()?;
         let dial = Dial {
-            target: &target,
+            target: named.as_ref().unwrap_or(&target),
             query: &query,
             action: &outcome.action,
             via_nic: outcome.via_nic.as_deref(),
@@ -225,15 +275,21 @@ impl Session {
                         Reply::Unavailable
                     }
                 };
-                command.reply(client.get_mut(), reply).await?;
+                if confirmed {
+                    crate::transparent::reset(client.get_ref());
+                } else {
+                    command.reply(client.get_mut(), reply).await?;
+                }
                 return Err(error);
             }
         };
         flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-        let bound = upstream.local_addr();
-        command
-            .reply(client.get_mut(), Reply::Connected(bound))
-            .await?;
+        if !confirmed {
+            let bound = upstream.local_addr();
+            command
+                .reply(client.get_mut(), Reply::Connected(bound))
+                .await?;
+        }
         // Unwrap the 8 KiB handshake BufReader so steady-state relaying copies
         // directly from the kernel socket into the adaptive pump buffer.
         let early_tunnel_bytes = client.buffer().to_vec();

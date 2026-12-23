@@ -15,7 +15,7 @@ pub(in crate::ui) mod select;
 mod target;
 mod window;
 
-pub(in crate::ui) use dialog::render;
+pub(in crate::ui) use dialog::{close as escape, render};
 pub(in crate::ui) use rows::{copy_path, reveal};
 pub(in crate::ui) use select::Program;
 pub(in crate::ui) use target::find_window;

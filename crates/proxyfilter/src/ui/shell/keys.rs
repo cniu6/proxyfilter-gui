@@ -53,14 +53,6 @@ impl ProxyFilterApp {
     ) -> bool {
         let keys = &stroke.modifiers;
         let key = stroke.key.as_str();
-        if self.desk.shortcuts_open {
-            if key == "escape" || key == "enter" {
-                self.desk.shortcuts_open = false;
-                cx.notify();
-                return true;
-            }
-            return false;
-        }
         if self.overlay_open || !self.onboarded {
             return false;
         }

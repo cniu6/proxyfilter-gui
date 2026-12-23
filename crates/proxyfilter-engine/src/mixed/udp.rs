@@ -2,9 +2,12 @@
 //! sockets and all upstream controls, so cancellation cannot leave a UDP task.
 mod outbound;
 mod policy;
+#[cfg(test)]
+mod tests;
 pub(crate) mod wire;
 
 use super::{socks, ClientProcess, Published};
+use crate::sniff::{self, Found};
 use anyhow::{ensure, Result};
 use arc_swap::ArcSwap;
 use outbound::{next_reply, Flow};
@@ -88,7 +91,86 @@ async fn reject(control: &mut TcpStream, status: u8) -> Result<()> {
     timeout(IO_TIMEOUT, socks::reply(control, status, None)).await?
 }
 
+/// Destinations whose upstream is still opening, with the datagrams that
+/// arrived meanwhile.
+#[derive(Default)]
+struct Opening {
+    tasks: JoinSet<(wire::Target, Result<Flow>)>,
+    targets: Vec<(wire::Target, Vec<Vec<u8>>)>,
+}
+
+/// A destination given by address whose QUIC hello, which names the host, is
+/// still incomplete although a domain rule may decide.
+struct Hello {
+    target: wire::Target,
+    raws: Vec<Vec<u8>>,
+    until: Instant,
+}
+
+fn quic_host(raws: &[Vec<u8>]) -> Found {
+    let payloads: Vec<Vec<u8>> = raws
+        .iter()
+        .filter_map(|raw| Some(Datagram::parse(raw)?.payload.to_vec()))
+        .collect();
+    sniff::quic_host(&payloads)
+}
+
 impl Session {
+    /// Choose the route of a new destination and open it in the background.
+    /// `raws` are its datagrams so far, `active` the destinations in use.
+    fn open(
+        &self,
+        policy: &Policy,
+        mut raws: Vec<Vec<u8>>,
+        announced: Option<&str>,
+        active: usize,
+        deadline: Instant,
+        opening: &mut Opening,
+    ) {
+        let raw = raws.remove(0);
+        let Some(frame) = Datagram::parse(&raw) else {
+            return;
+        };
+        let Some(route) = Route::select(self, policy, &frame, announced) else {
+            return;
+        };
+        if active + opening.targets.len() >= MAX_FLOWS {
+            policy.block(
+                self,
+                &frame.target,
+                announced,
+                (proxyfilter_core::RuleSource::UdpLimit, "UDP 目标数达到上限"),
+                route.outcome.eval_ns,
+                &route.outcome.action,
+            );
+            return;
+        }
+        let target = frame.target.clone();
+        let payload_offset = raw.len() - frame.payload.len();
+        let session = self.clone();
+        let policy = policy.clone();
+        let limit = deadline.min(Instant::now() + IO_TIMEOUT);
+        opening.targets.push((target.clone(), raws));
+        opening.tasks.spawn(async move {
+            let res = timeout_at(limit, async {
+                let flow = Flow::open(&session, &policy, &target, route).await?;
+                if !session.current(&policy) {
+                    flow.fail();
+                    return Err(anyhow::anyhow!("policy changed during UDP open"));
+                }
+                if let Err(e) = flow.send(&raw, &raw[payload_offset..]).await {
+                    flow.fail();
+                    return Err(e);
+                }
+                Ok(flow)
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("UDP destination timed out"))
+            .and_then(|r| r);
+            (target, res)
+        });
+    }
+
     /// Send the datagrams that arrived for a destination while it was opening,
     /// in order, with the same DNS checks a cached flow applies. False means
     /// the flow failed and must not be kept.
@@ -101,6 +183,7 @@ impl Session {
                 policy.block(
                     self,
                     &frame.target,
+                    None,
                     policy::guard_reason(reason),
                     0,
                     &flow.action,
@@ -130,9 +213,8 @@ impl Session {
         let mut policy = Policy::load(&self.published.ctx);
         let mut deadline = Instant::now() + policy.idle();
         let mut flows = Vec::<Flow>::new();
-        let mut pending: JoinSet<(wire::Target, Result<Flow>)> = JoinSet::new();
-        // Destinations still opening, with the datagrams that arrived meanwhile.
-        let mut pending_targets = Vec::<(wire::Target, Vec<Vec<u8>>)>::new();
+        let mut opening = Opening::default();
+        let mut hellos = Vec::<Hello>::new();
         let mut incoming = vec![0; BUF_SIZE];
         let mut reply = vec![0; BUF_SIZE];
         loop {
@@ -141,15 +223,32 @@ impl Session {
                 return Ok(());
             }
             flows.retain(|f| f.expires > now);
-            let wake = flows.iter().map(|f| f.expires).fold(deadline, Instant::min);
+            while let Some(at) = hellos.iter().position(|h| h.until <= now) {
+                // The rest never came: decide by address.
+                let late = hellos.swap_remove(at);
+                self.open(
+                    &policy,
+                    late.raws,
+                    None,
+                    flows.len(),
+                    deadline,
+                    &mut opening,
+                );
+            }
+            let wake = flows
+                .iter()
+                .map(|f| f.expires)
+                .chain(hellos.iter().map(|h| h.until))
+                .fold(deadline, Instant::min);
             tokio::select! {
                 _ = sleep_until(wake) => continue,
-                Some(joined) = pending.join_next(), if !pending.is_empty() => {
+                Some(joined) = opening.tasks.join_next(), if !opening.tasks.is_empty() => {
                     if let Ok((target, opened)) = joined {
-                        let queued = pending_targets
+                        let queued = opening
+                            .targets
                             .iter()
                             .position(|(t, _)| *t == target)
-                            .map(|i| pending_targets.swap_remove(i).1)
+                            .map(|i| opening.targets.swap_remove(i).1)
                             .unwrap_or_default();
                         match opened {
                             Ok(mut flow) if self.current(&policy) && flows.len() < MAX_FLOWS => {
@@ -194,8 +293,9 @@ impl Session {
                     self.client.set_port(src.port());
                     if !self.current(&policy) {
                         flows.clear();
-                        pending.abort_all();
-                        pending_targets.clear();
+                        opening.tasks.abort_all();
+                        opening.targets.clear();
+                        hellos.clear();
                         self.published = self.active.load_full();
                         policy = Policy::load(&self.published.ctx);
                     }
@@ -205,6 +305,7 @@ impl Session {
                             policy.block(
                                 self,
                                 &frame.target,
+                                None,
                                 policy::guard_reason(reason),
                                 0,
                                 &cached.action,
@@ -230,52 +331,42 @@ impl Session {
                         }
                         continue;
                     }
-                    if let Some((_, queued)) =
-                        pending_targets.iter_mut().find(|(t, _)| *t == frame.target)
+                    if let Some((_, queued)) = opening
+                        .targets
+                        .iter_mut()
+                        .find(|(t, _)| *t == frame.target)
                     {
                         if queued.len() < QUEUED_PER_TARGET {
                             queued.push(raw.to_vec());
                         }
                         continue;
                     }
-                    let Some(route) = Route::select(self, &policy, &frame) else {
-                        continue;
-                    };
-                    if flows.len() + pending_targets.len() >= MAX_FLOWS {
-                        policy.block(
-                            self,
-                            &frame.target,
-                            (proxyfilter_core::RuleSource::UdpLimit, "UDP 目标数达到上限"),
-                            route.outcome.eval_ns,
-                            &route.outcome.action,
-                        );
-                        continue;
+                    let waiting = hellos.iter().position(|h| h.target == frame.target);
+                    let mut announced = None;
+                    let mut raws = Vec::new();
+                    if waiting.is_some() || policy.wants_host(self, &frame.target) {
+                        let first = waiting.map(|at| hellos.swap_remove(at));
+                        let until = first
+                            .as_ref()
+                            .map_or_else(|| Instant::now() + sniff::QUIC_WAIT, |h| h.until);
+                        raws = first.map(|h| h.raws).unwrap_or_default();
+                        raws.push(raw.to_vec());
+                        match quic_host(&raws) {
+                            Found::More if raws.len() < QUEUED_PER_TARGET
+                                && flows.len() + opening.targets.len() + hellos.len() < MAX_FLOWS =>
+                            {
+                                let target = frame.target.clone();
+                                hellos.push(Hello { target, raws, until });
+                                continue;
+                            }
+                            found => announced = found.host(),
+                        }
                     }
-                    let target = frame.target.clone();
-                    let payload_offset = raw.len() - frame.payload.len();
-                    let raw_owned = raw.to_vec();
-                    let session_owned = self.clone();
-                    let policy_owned = policy.clone();
-                    let limit = deadline.min(Instant::now() + IO_TIMEOUT);
-                    pending_targets.push((target.clone(), Vec::new()));
-                    pending.spawn(async move {
-                        let res = timeout_at(limit, async {
-                            let flow = Flow::open(&session_owned, &policy_owned, &target, route).await?;
-                            if !session_owned.current(&policy_owned) {
-                                flow.fail();
-                                return Err(anyhow::anyhow!("policy changed during UDP open"));
-                            }
-                            if let Err(e) = flow.send(&raw_owned, &raw_owned[payload_offset..]).await {
-                                flow.fail();
-                                return Err(e);
-                            }
-                            Ok(flow)
-                        })
-                        .await
-                        .map_err(|_| anyhow::anyhow!("UDP destination timed out"))
-                        .and_then(|r| r);
-                        (target, res)
-                    });
+                    if raws.is_empty() {
+                        raws.push(raw.to_vec());
+                    }
+                    let active = flows.len();
+                    self.open(&policy, raws, announced.as_deref(), active, deadline, &mut opening);
                 }
             }
         }

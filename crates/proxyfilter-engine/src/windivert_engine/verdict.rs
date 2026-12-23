@@ -14,9 +14,20 @@ const MAX_FLOWS: usize = 16_384;
 /// Source and destination of a UDP flow.
 pub(super) type FlowId = (SocketAddr, SocketAddr);
 
+/// What was decided for a flow, and the host name it announced.
+#[derive(Debug, Clone)]
+pub(super) struct UdpDecision {
+    pub outcome: MatchOutcome,
+    /// Name read from the flow's first datagrams.
+    pub host: Option<String>,
+    /// The name decided, so the proxy is asked for the name instead of the
+    /// address local DNS returned.
+    pub named: bool,
+}
+
 struct Verdict {
     pid: u32,
-    outcome: MatchOutcome,
+    decision: UdpDecision,
     used: Instant,
 }
 
@@ -41,17 +52,17 @@ impl UdpVerdicts {
     }
 
     /// The decision for a flow of the same app used within `idle`.
-    pub(super) fn get(&mut self, id: &FlowId, pid: u32, idle: Duration) -> Option<MatchOutcome> {
+    pub(super) fn get(&mut self, id: &FlowId, pid: u32, idle: Duration) -> Option<UdpDecision> {
         let verdict = self.flows.get_mut(id)?;
         if verdict.pid != pid || verdict.used.elapsed() > idle {
             self.flows.remove(id);
             return None;
         }
         verdict.used = Instant::now();
-        Some(verdict.outcome.clone())
+        Some(verdict.decision.clone())
     }
 
-    pub(super) fn put(&mut self, id: FlowId, pid: u32, outcome: MatchOutcome, idle: Duration) {
+    pub(super) fn put(&mut self, id: FlowId, pid: u32, decision: UdpDecision, idle: Duration) {
         if self.flows.len() >= MAX_FLOWS {
             self.flows.retain(|_, v| v.used.elapsed() <= idle);
         }
@@ -62,7 +73,14 @@ impl UdpVerdicts {
             }
         }
         let used = Instant::now();
-        self.flows.insert(id, Verdict { pid, outcome, used });
+        self.flows.insert(
+            id,
+            Verdict {
+                pid,
+                decision,
+                used,
+            },
+        );
     }
 }
 
@@ -71,8 +89,8 @@ mod tests {
     use super::*;
     use proxyfilter_core::{RuleAction, RuleSource};
 
-    fn outcome(id: &str) -> MatchOutcome {
-        MatchOutcome {
+    fn outcome(id: &str) -> UdpDecision {
+        let outcome = MatchOutcome {
             rule_id: id.into(),
             rule_name: id.into(),
             rule_source: RuleSource::User,
@@ -80,6 +98,11 @@ mod tests {
             via_nic: None,
             nic_missing_policy: Default::default(),
             eval_ns: 0,
+        };
+        UdpDecision {
+            outcome,
+            host: Some(format!("{id}.example")),
+            named: true,
         }
     }
 
@@ -95,7 +118,9 @@ mod tests {
         assert!(seen.get(&id, 7, idle).is_none());
         seen.put(id, 7, outcome("by-name"), idle);
         seen.follow((1, 1));
-        assert_eq!(seen.get(&id, 7, idle).unwrap().rule_id, "by-name");
+        let kept = seen.get(&id, 7, idle).unwrap();
+        assert_eq!(kept.outcome.rule_id, "by-name");
+        assert_eq!(kept.host.as_deref(), Some("by-name.example"));
         assert!(
             seen.get(&id, 8, idle).is_none(),
             "another app took the port"
