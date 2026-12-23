@@ -16,6 +16,7 @@
   "or": "or",
   "all_of": "All of",
   "via": "via {nic}",
+  "nic_pill": "NIC · {nic}",
   "count_times": "{count} times",
   "rule_position": "#{position} · {name}",
   "rule_state_summary": "{proto} · {state} · hits {hits}",

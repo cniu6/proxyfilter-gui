@@ -199,6 +199,23 @@ fn hosts_for(id: String, row: &RuleRow, cx: &App) -> Div {
     chips.child(host_chip_single_line(id, &row.hosts, cx))
 }
 
+/// A direct-via-adapter rule names its adapter inside the pill, like a proxy
+/// rule names its node, so a narrow action column never clips it.
+fn pill_label(row: &RuleRow) -> String {
+    match (&row.action.kind, &row.action.nic_label) {
+        (super::super::super::rows::ActionKind::DirectNic, Some(nic)) => tr::nic_pill(nic),
+        _ => row.action.label.clone(),
+    }
+}
+
+/// "via adapter" after the pill, only for a proxy hop bound to an adapter.
+fn via_text(row: &RuleRow) -> Option<String> {
+    if row.action.kind == super::super::super::rows::ActionKind::DirectNic {
+        return None;
+    }
+    row.action.nic_label.as_deref().map(tr::via)
+}
+
 fn interactive_action(
     app: &ProxyFilterApp,
     row: &RuleRow,
@@ -214,7 +231,7 @@ fn interactive_action(
         app,
         format!("rule-action-btn-{}", row.id),
         row.action.kind,
-        row.action.label.clone(),
+        pill_label(row),
         tr::click_change_action(),
         action_popover::PopoverSlot::Row,
         target,
@@ -230,9 +247,7 @@ fn interactive_action(
         .when_some(row.action.udp_label.clone(), |c, udp| {
             c.child(dt::muted(udp, cx))
         })
-        .when_some(row.action.nic_label.clone(), |c, nic| {
-            c.child(dt::muted(tr::via(&nic), cx))
-        })
+        .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
         .when_some(
             (row.action.kind == super::super::super::rows::ActionKind::DirectNic)
                 .then(|| super::super::super::independent::chip(&row.id, cx))
@@ -247,13 +262,11 @@ fn action(row: &RuleRow, cx: &App) -> Div {
         .items_center()
         .gap_1()
         .overflow_hidden()
-        .child(action_pill(row.action.kind, row.action.label.clone(), cx))
+        .child(action_pill(row.action.kind, pill_label(row), cx))
         .when_some(row.action.udp_label.clone(), |c, udp| {
             c.child(dt::muted(udp, cx))
         })
-        .when_some(row.action.nic_label.clone(), |c, nic| {
-            c.child(dt::muted(tr::via(&nic), cx))
-        })
+        .when_some(via_text(row), |c, via| c.child(dt::muted(via, cx)))
         .when_some(
             (row.action.kind == super::super::super::rows::ActionKind::DirectNic)
                 .then(|| super::super::super::independent::chip(&row.id, cx))
