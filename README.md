@@ -111,7 +111,7 @@ Linux 实窗，简体中文界面，每页浅色和深色各一张，都是 2720
 
 #### 小工具
 
-工具总表和常用小工具
+一个标签一个小工具
 
 <img src="docs/screenshots/tools-light.png" alt="小工具 (浅色)" width="100%" />
 

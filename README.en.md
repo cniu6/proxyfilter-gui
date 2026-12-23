@@ -111,7 +111,7 @@ loop detection, UDP and connection limits
 
 #### Tools
 
-tool index and quick tools
+one tool per tab
 
 <img src="docs/screenshots/tools-light.png" alt="Tools (light)" width="100%" />
 
