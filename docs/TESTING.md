@@ -4,14 +4,14 @@
 
 ## 选择程序弹窗（2026-12-23）
 
-分支 `claude/program-picker`，基于 `main` 的 `8a01e41`。Ubuntu 24.04，4 核，rustc 1.97.0。行为说明见[规则页](RULES_PAGE.md#选择程序弹窗)。
+分支 `claude/program-picker`，已合入 `main` 的 `3582f5f`。Ubuntu 24.04，4 核，rustc 1.97.0。行为说明见[规则页](RULES_PAGE.md#选择程序弹窗)。
 
 | 检查 | 结果 |
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --locked --workspace --all-targets -- -D warnings`，默认特性与 `--no-default-features` | 通过 |
-| `cargo test --locked --workspace` | 1133 通过，0 失败（8 项需要特权，按设计忽略） |
-| `cargo test --locked --workspace --no-default-features` | 703 通过，0 失败 |
+| `cargo test --locked --workspace` | 1156 通过，0 失败（8 项需要特权，按设计忽略） |
+| `cargo test --locked --workspace --no-default-features` | 726 通过，0 失败 |
 | Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过 |
 | macOS 交叉类型检查（`aarch64-apple-darwin`，全部目标，Metal 着色器用空文件代替） | 通过，只证明能编译 |
 
