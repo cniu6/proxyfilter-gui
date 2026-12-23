@@ -1,9 +1,11 @@
-//! Device-local settings, organized into Argus-style icon-led frosted cards:
-//! appearance/backdrop, startup & tray memory, Windows SCM background service,
-//! diagnostics/panic logs, and app metadata.
+//! Device-local settings: a rail of sections with a search above it on the
+//! left, one card per setting on the right (see `rail`). The rail follows the
+//! scrolling and a click on it scrolls there; logs and the about page are
+//! entries of the same rail.
 mod about;
 mod encryption;
 mod logs;
+mod rail;
 #[cfg(windows)]
 mod service;
 
@@ -11,20 +13,16 @@ pub(in crate::ui) use about::AboutNotice;
 pub(in crate::ui) use encryption::{
     close_modal as close_encryption_modal, render_modal as render_encryption_modal, EncryptionModal,
 };
+pub(in crate::ui) use rail::Screen;
 #[cfg(windows)]
 pub(crate) use service::ServiceOp;
 
-use crate::i18n::{self, settings as tr, shell as shell_tr};
+use crate::i18n::{self, desk, settings as tr, shell as shell_tr};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::{
     appearance,
-    components::{
-        card, choice_group, horizontal_rule, language_picker, setting_icon_row,
-        setting_icon_switch_row,
-    },
-    prefs::{ThemeChoice, UI_SCALES},
-    tokens::BODY,
-    widgets::segmented::segmented,
+    components::{choice_group, language_picker, setting_icon_row, setting_icon_switch_row},
+    prefs::{BandMode, NavPlace, ThemeChoice, REFRESH_CHOICES, UI_SCALES},
     Confirm, ProxyFilterApp, SettingsTab,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -32,71 +30,36 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     switch::Switch,
-    theme::ActiveTheme,
-    v_flex, Disableable, StyledExt,
+    Disableable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::Preferences;
+use rail::{Row, Section};
 
 /// Shortcuts offered for local diagnostic retention; the core accepts 1–90.
 const RETENTION_CHOICES: [u16; 3] = [7, 14, 30];
 
-/// A titled card with crisp hairline dividers between icon-led rows.
-fn group(title: &str, rows: Vec<Div>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let count = rows.len();
-    let mut body = card(cx).gap_2();
-    for (index, row) in rows.into_iter().enumerate() {
-        body = body.child(row);
-        if index + 1 < count {
-            body = body.child(horizontal_rule(cx));
-        }
-    }
-    v_flex()
-        .gap_2()
-        .child(
-            div()
-                .px_1()
-                .text_size(BODY)
-                .font_semibold()
-                .text_color(theme.foreground)
-                .child(title.to_owned()),
-        )
-        .child(body)
-}
-
 /// Render settings without probing storage on paint; live status comes from `ProxyFilterApp`.
 pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let tabs = segmented(
-        "settings-subtabs",
-        &[
-            (SettingsTab::General, tr::tab_general()),
-            (SettingsTab::Logs, tr::tab_live_logs()),
-            (SettingsTab::About, tr::tab_about()),
-        ],
-        app.settings_tab,
-        |this, next, _, _| {
-            this.settings_tab = next;
-        },
-        cx,
-    );
-    let header_tabs = h_flex().items_center().child(tabs);
     match app.settings_tab {
         SettingsTab::Logs => {
-            return v_flex()
-                .gap_4()
-                .child(header_tabs)
-                .child(logs::render(app, cx));
+            let page = logs::render(app, cx).into_any_element();
+            rail::page(app, page, cx)
         }
         SettingsTab::About => {
-            return v_flex()
-                .gap_4()
-                .child(header_tabs)
-                .child(about::render(app, cx));
+            let page = about::render(app, cx).into_any_element();
+            rail::page(app, page, cx)
         }
-        SettingsTab::General => {}
+        SettingsTab::General => {
+            let sections = sections(app, cx);
+            rail::sections(app, sections, cx)
+        }
     }
+}
+
+/// Every setting of this computer, in the order of the rail.
+fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Section> {
     let preferences = app.core.preferences();
     let active_lang = if let Some(tag) = &app.custom_locale {
         i18n::custom_packs()
@@ -177,7 +140,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     // Linux only: the app draws the frame by default; the window manager can
     // take it over.
     #[cfg(target_os = "linux")]
-    let frame_row = Some(setting_icon_switch_row(
+    let frame_row = setting_icon_switch_row(
         "settings-system-frame",
         AssetIcon::AppWindow,
         tr::system_frame(),
@@ -187,9 +150,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             app.set_system_frame(*next, cx);
         }),
         cx,
-    ));
-    #[cfg(not(target_os = "linux"))]
-    let frame_row: Option<Div> = None;
+    );
 
     let scales = UI_SCALES.map(|scale| (scale, SharedString::from(format!("{scale}%"))));
     let scale_row = setting_icon_row(
@@ -344,44 +305,156 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         cx,
     );
 
-    let mut general_rows = vec![language, theme_row];
+    let mut look = vec![
+        Row::new(tr::language(), tr::language_summary(), language),
+        Row::new(shell_tr::theme(), tr::appearance_summary(), theme_row),
+    ];
     if appearance::materials_configurable() {
-        general_rows.push(backdrop_row);
-    }
-    general_rows.push(animations_row);
-    general_rows.extend(frame_row);
-    general_rows.push(scale_row);
-
-    let page = v_flex()
-        .gap_4()
-        .child(header_tabs)
-        .child(group(tr::general(), general_rows, cx))
-        .child(group(
-            tr::startup(),
-            // Hide background memory trimming only on targets without a heap trim API.
-            vec![Some(startup_row), Some(tray_row), memory_row]
-                .into_iter()
-                .flatten()
-                .collect(),
-            cx,
+        look.push(Row::new(
+            tr::backdrop(),
+            appearance::backdrop_summary(),
+            backdrop_row,
         ));
+    }
+    look.push(Row::new(tr::ui_scale(), tr::ui_scale_summary(), scale_row));
+    look.push(Row::new(
+        tr::animations(),
+        tr::animations_summary(),
+        animations_row,
+    ));
+    #[cfg(target_os = "linux")]
+    look.push(Row::new(
+        tr::system_frame(),
+        tr::system_frame_summary(),
+        frame_row,
+    ));
+
+    let mut start = vec![
+        Row::new(tr::autostart(), tr::autostart_summary(), startup_row),
+        Row::new(tr::close_to_tray(), tr::close_to_tray_summary(), tray_row),
+    ];
+    // Hide background memory trimming only on targets without a heap trim API.
+    start.extend(memory_row.map(|row| Row::new(tr::memory(), tr::memory_summary(), row)));
+
+    let mut all = vec![
+        Section::new(AssetIcon::Palette, desk::set_look(), look),
+        Section::new(AssetIcon::Keyboard, desk::set_keys(), window_rows(app, cx)),
+        Section::new(AssetIcon::Power, desk::set_start(), start),
+    ];
     // The SCM background service exists only on Windows.
     #[cfg(windows)]
-    let page = page.child(group(
+    all.push(Section::new(
+        AssetIcon::Server,
         tr::service_section(),
-        vec![service::row(app, cx)],
-        cx,
+        vec![Row::new(tr::service_section(), "", service::row(app, cx))],
     ));
-    page.child(group(
-        crate::i18n::encryption::section_title(),
-        vec![encryption::row(app, cx)],
+    all.push(Section::new(
+        AssetIcon::KeyRound,
+        desk::set_security(),
+        vec![Row::new(
+            crate::i18n::encryption::section_title(),
+            "",
+            encryption::row(app, cx),
+        )],
+    ));
+    all.push(Section::new(
+        AssetIcon::Shield,
+        desk::set_diag(),
+        vec![
+            Row::new(
+                tr::diagnostics(),
+                tr::diagnostics_summary(),
+                diagnostics_row,
+            ),
+            Row::new(tr::retention(), tr::retention_summary(), retention_row),
+        ],
+    ));
+    all
+}
+
+/// How the main window is laid out and worked with.
+fn window_rows(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Row> {
+    let nav = setting_icon_row(
+        AssetIcon::LayoutDashboard,
+        desk::nav_place(),
+        desk::nav_place_hint(),
+        choice_group(
+            "settings-nav",
+            None,
+            &[
+                (NavPlace::Top, desk::nav_top()),
+                (NavPlace::Side, desk::nav_side()),
+            ],
+            app.desk.nav,
+            |app, place, _, _| app.set_nav_place(place),
+            cx,
+        ),
         cx,
-    ))
-    .child(group(
-        tr::diagnostics(),
-        vec![diagnostics_row, retention_row],
+    );
+    let every = REFRESH_CHOICES.map(|secs| (secs, desk::seconds_n(secs)));
+    let refresh = setting_icon_row(
+        AssetIcon::RefreshCw,
+        desk::set_refresh(),
+        desk::set_refresh_hint(),
+        choice_group(
+            "settings-refresh",
+            None,
+            &every,
+            app.desk.refresh_secs,
+            |app, secs, _, _| app.set_refresh_secs(secs),
+            cx,
+        ),
         cx,
-    ))
+    );
+    let band = setting_icon_row(
+        AssetIcon::Activity,
+        desk::band(),
+        desk::band_hint(),
+        choice_group(
+            "settings-band",
+            None,
+            &[
+                (BandMode::Auto, desk::auto()),
+                (BandMode::Always, desk::always()),
+                (BandMode::Never, desk::never()),
+            ],
+            app.desk.band,
+            |app, mode, _, _| app.set_band(mode),
+            cx,
+        ),
+        cx,
+    );
+    let details = setting_icon_switch_row(
+        "settings-details",
+        AssetIcon::PanelRight,
+        desk::set_details(),
+        desk::set_details_hint(),
+        app.desk.details,
+        cx.listener(|app, next: &bool, _, cx| {
+            app.set_details(*next);
+            cx.notify();
+        }),
+        cx,
+    );
+    let keys = setting_icon_row(
+        AssetIcon::Keyboard,
+        desk::shortcuts(),
+        desk::shortcuts_hint(),
+        Button::new("settings-shortcuts")
+            .text_label(desk::view_shortcuts())
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desk.shortcuts_open = true;
+                cx.notify();
+            })),
+        cx,
+    );
+    vec![
+        Row::new(desk::nav_place(), desk::nav_place_hint(), nav),
+        Row::new(desk::set_refresh(), desk::set_refresh_hint(), refresh),
+        Row::new(desk::band(), desk::band_hint(), band),
+        Row::new(desk::set_details(), desk::set_details_hint(), details),
+        Row::new(desk::shortcuts(), desk::shortcuts_hint(), keys),
+    ]
 }
 
 /// Join whole sentences the way the language writes them: no gap after a

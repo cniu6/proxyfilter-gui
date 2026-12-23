@@ -4,6 +4,8 @@
 
 参考项目 [Ray-lea/Argus](https://github.com/Ray-lea/Argus) 与本项目同样基于 **GPUI Kit**（`gpui-kit` / `gpui-component`）构建桌面界面。差距不在组件库选型，而在系统桌面集成深度、自适应磨砂层次与动效细腻度。
 
+> 2026-12-23 按 Argus 0.9.2 重新对照并改了布局和交互，逐项结果见 [Argus 界面对照表](ARGUS_UI_REVIEW.md)。下表是更早几轮的记录，窗口布局、概览和设置页几行以对照表为准。
+
 ## 一、本轮已完成对标项
 
 | 对比维度 | Argus 关键做法 | 本项目当前实现 |

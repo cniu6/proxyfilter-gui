@@ -1,6 +1,7 @@
-//! List toolbar: add, the selection actions the rows don't carry (clone,
-//! remove, top, bottom) and the page tools on the first line; search and the
-//! status/protocol/group chips on the second. Editing lives on every row
+//! List toolbar: the page's tools with, for a selected rule, the actions its
+//! row doesn't carry (clone, remove, top, bottom); below them the status,
+//! protocol and group filters. The search is in the title bar, copying and
+//! pasting rules in the page's "more" menu. Editing lives on every row
 //! (pen) and reordering uses drag-and-drop grips or Ctrl+Up/Down. Availability
 //! comes from `nav_state::disabled_reason`.
 mod filters;
@@ -12,7 +13,7 @@ use super::{actions, processes};
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::{actions as a_tr, list as tr};
 use crate::ui::widgets::control::ControlExt;
-use crate::ui::{components::card, ProxyFilterApp};
+use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, Disableable, IconName,
@@ -37,7 +38,6 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
     );
     let sel_id = selected.map(|r| r.id.clone());
 
-    // ---- Row 1: page actions left, preview + process read right. ----
     let add = if draft {
         Button::new("resume-rule")
             .primary()
@@ -55,34 +55,32 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
                 this.begin_rule(None, String::new(), RuleAction::Direct, w, cx);
             }))
     };
-    // Clone/remove share one availability decision with the row arrows.
-    let mut row_actions = h_flex().items_center().gap_1().child(add);
+    // The details and the batch strip carry the actions for a selected rule;
+    // the toolbar only fills in for whichever of the two is not on screen.
+    let idle = super::batch_bar::is_idle(app);
+    let bare = !super::detail::wanted(app);
+    let mut picked = h_flex().items_center().gap_1();
     for (label, action) in [
         (a_tr::clone(), RowAction::Clone),
         (a_tr::remove(), RowAction::Remove),
-    ] {
+    ]
+    .into_iter()
+    .filter(|_| bare)
+    {
         let reason = nav_state::disabled_reason_for(&state, is_default_selected, action);
-        row_actions = if reason.is_some() {
-            row_actions.child(actions::disabled_rule_button(
+        picked = match (reason, &sel_id) {
+            (None, Some(id)) => picked.child(match action {
+                RowAction::Clone => actions::clone_rule_button(id, "tb", cx),
+                _ => actions::remove_rule_button(id, "tb", cx),
+            }),
+            (reason, _) => picked.child(actions::disabled_rule_button(
                 label,
                 "tb",
                 reason.unwrap_or(tr::select_rule()),
-            ))
-        } else if let Some(id) = &sel_id {
-            let button = match action {
-                RowAction::Clone => actions::clone_rule_button(id, "tb", cx),
-                _ => actions::remove_rule_button(id, "tb", cx),
-            };
-            row_actions.child(button)
-        } else {
-            row_actions.child(actions::disabled_rule_button(
-                label,
-                "tb",
-                tr::select_rule(),
-            ))
+            )),
         };
     }
-    let reorder = [
+    let picked = [
         (
             "top",
             crate::i18n::rules::editor::top(),
@@ -99,22 +97,20 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
         ),
     ]
     .into_iter()
-    .fold(
-        h_flex().items_center().gap_1(),
-        |row, (key, label, action, how, tip)| {
-            let reason = nav_state::disabled_reason_for(&state, is_default_selected, action);
-            let rid = sel_id.clone().unwrap_or_default();
-            row.child(
-                Button::new(format!("reorder-{key}"))
-                    .text_label(label)
-                    .disabled(reason.is_some())
-                    .tooltip(reason.unwrap_or(tip))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.reorder_rule(&rid, how, window, cx);
-                    })),
-            )
-        },
-    );
+    .filter(|_| idle)
+    .fold(picked, |row, (key, label, action, how, tip)| {
+        let reason = nav_state::disabled_reason_for(&state, is_default_selected, action);
+        let rid = sel_id.clone().unwrap_or_default();
+        row.child(
+            Button::new(format!("reorder-{key}"))
+                .text_label(label)
+                .disabled(reason.is_some())
+                .tooltip(reason.unwrap_or(tip))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.reorder_rule(&rid, how, window, cx);
+                })),
+        )
+    });
     let preview = Button::new("toggle-rule-preview")
         .text_label(if screen.preview {
             rules_tr::hide_preview()
@@ -126,62 +122,24 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
             this.confirm = None;
             cx.notify();
         }));
-    let first_line = h_flex()
+    h_flex()
         .items_center()
-        .justify_between()
         .gap_2()
         .flex_wrap()
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .flex_wrap()
-                .child(row_actions)
-                .child(reorder)
-                .when(super::batch_bar::is_idle(app), |row| {
-                    row.child(super::batch_bar::select_all_button(all, cx))
-                }),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap_1()
-                .flex_wrap()
-                .child(
-                    Button::new("rules-copy-export")
-                        .icon(IconName::Copy)
-                        .text_label(crate::i18n::batch_io::copy_export())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            crate::ui::views::batch_io::request_copy(
-                                this,
-                                crate::ui::views::batch_io::BatchIoKind::Rules,
-                                cx,
-                            );
-                        })),
-                )
-                .child(
-                    Button::new("rules-paste-import")
-                        .text_label(crate::i18n::batch_io::paste_import())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            crate::ui::views::batch_io::open(
-                                this,
-                                crate::ui::views::batch_io::BatchIoKind::Rules,
-                                window,
-                                cx,
-                            );
-                        })),
-                )
-                .child(template::menu(app, cx))
-                .child(preview)
-                .child(processes::open_button(
-                    super::proc_modal::ProcModalTarget::QuickCreate,
-                    cx,
-                )),
-        );
+        .when(sel_id.is_some() && (idle || bare), |row| row.child(picked))
+        .child(preview)
+        .child(template::menu(app, cx))
+        .child(processes::open_button(
+            super::proc_modal::ProcModalTarget::QuickCreate,
+            cx,
+        ))
+        .child(add)
+}
 
-    card(cx)
-        .flex_shrink_0()
-        .gap_2()
-        .child(first_line)
-        .child(filters::row(app, cx))
+/// The line under it: what the list is narrowed to, and "select all" at its
+/// end until something is selected.
+pub(super) fn filters(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFilterApp>) -> Div {
+    filters::row(app, cx).when(super::batch_bar::is_idle(app), |row| {
+        row.child(super::batch_bar::select_all_button(all, cx))
+    })
 }

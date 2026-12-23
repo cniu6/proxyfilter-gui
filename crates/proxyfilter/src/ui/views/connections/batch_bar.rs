@@ -1,11 +1,15 @@
-//! Batch action strip for the connections table. The page is read-only:
-//! selecting rows feeds a redacted clipboard summary or names programs for a
-//! new rule; no connection is ever terminated from here.
-
-use super::{batch, tr, visible};
+//! What to do with the ticked connections: one line below the table that is
+//! only there while something is ticked. The page is read-only: ticks feed a
+//! redacted clipboard summary or name programs for a new rule, and nothing
+//! here ever ends a connection.
+use super::{picks, tr, visible};
+use crate::i18n::desk;
 use crate::ui::widgets::control::ControlExt;
-use crate::ui::{components::card, ProxyFilterApp};
-use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, Disableable};
+use crate::ui::{components::selection_strip, tokens, ProxyFilterApp};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    IconName, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -14,82 +18,60 @@ pub(in crate::ui::views::connections) fn visible_ids(app: &ProxyFilterApp, cx: &
     visible(app, cx).iter().map(|row| row.id).collect()
 }
 
-pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let ids = visible_ids(app, cx);
-    let state = &app.conn_batch;
-    let count = state.len();
-    let select_all = Button::new("conn-batch-select-all")
-        .text_label(tr::batch_select_all())
-        .disabled(ids.is_empty())
-        .on_click(cx.listener(|this, _, _, cx| {
-            let ids = visible_ids(this, cx);
-            this.conn_batch.select_visible(&ids);
-            this.sync_conn_hold();
-            cx.notify();
-        }));
-    let clear = Button::new("conn-batch-clear")
-        .text_label(tr::batch_clear_selected())
-        .disabled(state.is_empty())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.conn_batch.clear();
-            this.conn_selected = None;
-            this.sync_conn_hold();
-            cx.notify();
-        }));
-    let copy = Button::new("conn-batch-copy")
-        .text_label(tr::batch_copy())
-        .disabled(state.is_empty())
-        .on_click(cx.listener(|this, _, _, cx| {
-            let rows = visible(this, cx);
-            let ids = this.conn_batch.selected_ids();
-            let picked: Vec<_> = rows.into_iter().filter(|r| ids.contains(&r.id)).collect();
-            if picked.is_empty() {
-                return;
-            }
-            let text = batch::summary(&picked);
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            this.message(tr::batch_copied(picked.len()));
-            cx.notify();
-        }));
-    let rule = Button::new("conn-batch-rule")
-        .text_label(crate::i18n::rules::programs::make_rule())
-        .disabled(state.is_empty())
-        .on_click(cx.listener(|this, _, window, cx| {
-            super::row_menu::rule_from_ticked(this, window, cx);
-        }));
-    card(cx)
-        .flex_shrink_0()
-        .gap_1p5()
-        .child(
-            h_flex()
-                .items_center()
-                .gap_1()
-                .flex_wrap()
-                .child(select_all)
-                .child(clear)
-                .child(
-                    div()
-                        .text_size(crate::ui::tokens::BODY)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr::batch_selected(count)),
-                )
-                .child(copy)
-                .child(rule)
-                .when(app.conn_held, |row| {
-                    row.child(
-                        div()
-                            .text_size(crate::ui::tokens::CAPTION)
-                            .text_color(cx.theme().muted_foreground)
-                            .child(tr::batch_holding()),
-                    )
-                }),
-        )
-        .when(app.conn_logs, |bar| {
-            bar.child(
+pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Option<Div> {
+    let count = app.conn_batch.len();
+    if count == 0 {
+        return None;
+    }
+    let every = visible(app, cx).len() == count;
+    Some(
+        selection_strip(cx)
+            .child(
                 div()
-                    .text_size(crate::ui::tokens::CAPTION)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr::batch_summary(count)),
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(tokens::BODY)
+                    .font_medium()
+                    .child(desk::selected_n(count)),
             )
-        })
+            .when(!every, |row| {
+                row.child(
+                    Button::new("conn-batch-select-all")
+                        .ghost()
+                        .text_label(tr::batch_select_all())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            picks::tick_all(this, cx);
+                        })),
+                )
+            })
+            .child(
+                Button::new("conn-batch-copy")
+                    .icon(IconName::Copy)
+                    .text_label(tr::batch_copy())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        picks::copy_picks(this, cx);
+                    })),
+            )
+            .child(
+                Button::new("conn-batch-rule")
+                    .primary()
+                    .text_label(crate::i18n::rules::programs::make_rule())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        picks::make_rule(this, false, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("conn-batch-clear")
+                    .ghost()
+                    .icon(IconName::Close)
+                    .tooltip(tr::batch_clear_selected())
+                    .accessibility_label(tr::batch_clear_selected())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.conn_batch.clear();
+                        this.sync_conn_hold();
+                        cx.notify();
+                    })),
+            ),
+    )
 }

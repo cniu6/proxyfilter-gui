@@ -1,4 +1,4 @@
-//! Upstream proxy nodes and logical proxy groups: one toolbar card and one
+//! Upstream proxy nodes and logical proxy groups: one line of tools and one
 //! dense, virtual table (`table.rs`) shaped by `rows.rs`. Node and group
 //! editors replace the table while open.
 pub(super) mod batch;
@@ -15,7 +15,6 @@ use crate::i18n::nodes as tr;
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{
     chain_draft::ChainDraft,
-    components::{card, hint, section_header},
     node_draft::{GroupDraft, NodeDraft},
     ProxyFilterApp, ProxyKindFilter,
 };
@@ -24,6 +23,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, v_flex, Disableable, IconName,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -52,6 +52,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             Button::new("probe-all-nodes")
                 .icon(AssetIcon::Activity)
                 .text_label(tr::probe_all())
+                .tooltip(tr::upstream_hint())
                 .disabled(!has_nodes)
                 .on_click(cx.listener(|this, _, _, cx| {
                     match this.core.probe_all_nodes(&[]) {
@@ -59,30 +60,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                         Err(err) => this.problem(&err),
                     }
                     cx.notify();
-                })),
-        )
-        .child(
-            Button::new("proxies-copy-export")
-                .icon(IconName::Copy)
-                .text_label(crate::i18n::batch_io::copy_export())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    crate::ui::views::batch_io::request_copy(
-                        this,
-                        crate::ui::views::batch_io::BatchIoKind::Proxies,
-                        cx,
-                    );
-                })),
-        )
-        .child(
-            Button::new("proxies-paste-import")
-                .text_label(crate::i18n::batch_io::paste_import())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    crate::ui::views::batch_io::open(
-                        this,
-                        crate::ui::views::batch_io::BatchIoKind::Proxies,
-                        window,
-                        cx,
-                    );
                 })),
         )
         .child(
@@ -120,7 +97,8 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 })),
         );
 
-    let filter_bar = h_flex()
+    let bar = h_flex()
+        .flex_shrink_0()
         .items_center()
         .justify_between()
         .gap_2()
@@ -144,34 +122,24 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                 this.confirm = None;
             },
             cx,
-        ));
+        ))
+        .child(header_actions);
 
-    let batch_bar = batch_toolbar(app, selected, cx);
     v_flex()
         .flex_1()
         .min_h_0()
         .gap_2p5()
-        .child(
-            card(cx)
-                .flex_shrink_0()
-                .child(section_header(
-                    tr::upstreams(),
-                    tr::upstream_hint(),
-                    Some(header_actions.into_any_element()),
-                    cx,
-                ))
-                .child(filter_bar)
-                .child(batch_bar)
-                .child(hint(tr::exit_third_party_notice(), cx)),
-        )
+        .child(bar)
         .child(table::render(app, rows, cx))
+        // Below the list, so the first tick moves no row under the pointer.
+        .when(selected > 0, |page| {
+            page.child(batch_toolbar(app, selected, cx))
+        })
 }
 
 fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let has_selection = selected > 0;
     let revision = app.core.config_revision();
-    let mut bar = h_flex()
-        .items_center()
+    let bar = crate::ui::components::selection_strip(cx)
         .gap_2()
         .flex_wrap()
         .child(
@@ -188,7 +156,6 @@ fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFi
         .child(
             Button::new("proxy-clear-selection")
                 .text_label(tr::clear_selection())
-                .disabled(!has_selection)
                 .on_click(cx.listener(|this, _, _, cx| {
                     let ids = this.visible_ids();
                     this.node_batch.clear_visible(&ids);
@@ -200,64 +167,59 @@ fn batch_toolbar(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFi
                 .text_size(crate::ui::tokens::BODY)
                 .child(tr::selected_count(selected)),
         );
-    if !has_selection {
-        return bar;
-    }
-    bar = bar
-        .child(
-            Button::new("proxy-move-top")
-                .text_label(tr::batch_move_top())
-                .tooltip(tr::priority_hint())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_batch_move(batch::Move::Top, revision, window, cx);
-                })),
-        )
-        .child(
-            Button::new("proxy-move-bottom")
-                .text_label(tr::batch_move_bottom())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_batch_move(batch::Move::Bottom, revision, window, cx);
-                })),
-        )
-        .child(group_picker(app, selected, cx))
-        .child(
-            Button::new("proxy-copy-selected")
-                .icon(IconName::Copy)
-                .text_label(crate::i18n::batch_io::copy_selected())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    crate::ui::views::batch_io::request_copy(
-                        this,
-                        crate::ui::views::batch_io::BatchIoKind::Proxies,
-                        cx,
-                    );
-                })),
-        )
-        .child(control::refresh_button(
-            "proxy-refresh-ips-spin",
-            Button::new("proxy-refresh-ips")
-                .icon(AssetIcon::RefreshCw)
-                .text_label(tr::refresh_ips_all())
-                .tooltip(tr::exit_ip_hint()),
-            cx.listener(move |this, _, window, cx| {
-                this.run_batch_ip_refresh(revision, window, cx);
-            }),
-            AssetIcon::RefreshCw,
-            app.node_batch
-                .selected_ids()
-                .iter()
-                .any(|id| app.core.node_ips(id).running),
-            cx,
-        ))
-        .child(
-            Button::new("proxy-batch-delete")
-                .danger()
-                .icon(AssetIcon::Trash)
-                .text_label(tr::batch_delete())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.request_batch_delete(revision, cx);
-                })),
-        );
-    bar
+    bar.child(
+        Button::new("proxy-move-top")
+            .text_label(tr::batch_move_top())
+            .tooltip(tr::priority_hint())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.run_batch_move(batch::Move::Top, revision, window, cx);
+            })),
+    )
+    .child(
+        Button::new("proxy-move-bottom")
+            .text_label(tr::batch_move_bottom())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.run_batch_move(batch::Move::Bottom, revision, window, cx);
+            })),
+    )
+    .child(group_picker(app, selected, cx))
+    .child(
+        Button::new("proxy-copy-selected")
+            .icon(IconName::Copy)
+            .text_label(crate::i18n::batch_io::copy_selected())
+            .on_click(cx.listener(|this, _, _, cx| {
+                crate::ui::views::batch_io::request_copy(
+                    this,
+                    crate::ui::views::batch_io::BatchIoKind::Proxies,
+                    cx,
+                );
+            })),
+    )
+    .child(control::refresh_button(
+        "proxy-refresh-ips-spin",
+        Button::new("proxy-refresh-ips")
+            .icon(AssetIcon::RefreshCw)
+            .text_label(tr::refresh_ips_all())
+            .tooltip(tr::exit_ip_hint()),
+        cx.listener(move |this, _, window, cx| {
+            this.run_batch_ip_refresh(revision, window, cx);
+        }),
+        AssetIcon::RefreshCw,
+        app.node_batch
+            .selected_ids()
+            .iter()
+            .any(|id| app.core.node_ips(id).running),
+        cx,
+    ))
+    .child(
+        Button::new("proxy-batch-delete")
+            .danger()
+            .icon(AssetIcon::Trash)
+            .text_label(tr::batch_delete())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.request_batch_delete(revision, cx);
+            })),
+    )
 }
 
 fn group_picker(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -295,6 +257,9 @@ fn group_picker(app: &ProxyFilterApp, selected: usize, cx: &mut Context<ProxyFil
             menu
         })
 }
+
+/// The table's name in the preferences file.
+pub(in crate::ui) const TABLE: &str = table::KEY;
 
 impl ProxyFilterApp {
     /// Ids currently shown by the filter, in table order.

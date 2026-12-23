@@ -2,7 +2,6 @@
 //! scroll position. Fields are `pub(super)` so every `rules::*` sibling keeps
 //! the access it had when the struct lived in `rules.rs`.
 use super::{action_popover, batch_popovers, model, pickers};
-use crate::i18n::rules as tr;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
@@ -45,13 +44,13 @@ pub(in crate::ui) struct Screen {
     pub(super) target_filter: Option<String>,
     pub(super) tag_filter: Option<String>,
     pub(super) popover: Option<RulePopover>,
-    pub(super) search: Field,
+    pub(in crate::ui) search: Field,
     _search_sub: Subscription,
 }
 
 impl Screen {
     pub(in crate::ui) fn new(window: &mut Window, cx: &mut Context<ProxyFilterApp>) -> Self {
-        let search = Field::new("", tr::search_all, window, cx);
+        let search = Field::new("", crate::i18n::desk::search_rules, window, cx);
         let entity = search.entity();
         let _search_sub = cx.subscribe(&entity, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {

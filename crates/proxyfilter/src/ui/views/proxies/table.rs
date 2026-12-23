@@ -10,6 +10,8 @@ use crate::i18n::{common, connections as conn_tr};
 use crate::ui::chain_draft::ChainDraft;
 use crate::ui::controls::deletion_icon;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
+use crate::ui::search::Terms;
+use crate::ui::widgets::columns::{self, Column, Head, Shown, Table};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dashed_group::{self, Edge};
 use crate::ui::widgets::dense_table::{self as dt, Col};
@@ -22,6 +24,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use proxyfilter_core::ProxyGroup;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -37,47 +40,78 @@ enum Field {
     Actions,
 }
 
-const WIDE: [(Field, Col); 9] = [
-    (Field::Check, Col::fixed(46.)),
-    (Field::Name, Col::grow_by(105., 1.5)),
-    (Field::Type, Col::fixed(124.)),
-    (Field::Target, Col::grow_by(140., 1.3)),
-    (Field::Server, Col::grow(120.)),
-    (Field::Exit, Col::grow(136.)),
-    (Field::Status, Col::fixed(102.)),
-    (Field::Traffic, Col::fixed(92.).end()),
-    (Field::Actions, Col::fixed(126.).end()),
-];
-const MIDDLE: [(Field, Col); 8] = [
-    (Field::Check, Col::fixed(46.)),
-    // Room for an IPv4 address with its port and the longest type badge.
-    (Field::Name, Col::grow_by(96., 1.)),
-    (Field::Type, Col::fixed(124.)),
+/// The table's name in the preferences file.
+pub(super) const KEY: &str = "proxies";
+
+const fn column(key: &'static str, col: Col, drop: u8) -> Column {
+    Column { key, col, drop }
+}
+
+const COLUMNS: [(Field, Column); 9] = [
+    (Field::Check, column("check", Col::fixed(46.), 0)),
+    (Field::Name, column("name", Col::grow_by(105., 1.5), 0)),
+    // Room for the longest type badge.
+    (Field::Type, column("kind", Col::fixed(124.), 4)),
     // The port stays whole however short the host gets.
-    (Field::Target, Col::grow_by(120., 1.8)),
-    (Field::Server, Col::grow(100.)),
-    (Field::Exit, Col::grow(70.)),
-    (Field::Status, Col::fixed(100.)),
-    (Field::Actions, Col::fixed(120.).end()),
-];
-// A small window keeps the row actions in view; the exit IP waits for a
-// wider one.
-const NARROW: [(Field, Col); 5] = [
-    (Field::Check, Col::fixed(46.)),
-    (Field::Name, Col::grow_by(96., 1.3)),
-    (Field::Server, Col::grow(104.)),
-    (Field::Status, Col::fixed(96.)),
-    (Field::Actions, Col::fixed(120.).end()),
+    (Field::Target, column("target", Col::grow_by(130., 1.4), 2)),
+    (Field::Server, column("server", Col::grow(108.), 3)),
+    (Field::Exit, column("exit", Col::grow(108.), 5)),
+    (Field::Status, column("status", Col::fixed(102.), 1)),
+    (Field::Traffic, column("traffic", Col::fixed(92.).end(), 6)),
+    (Field::Actions, column("actions", Col::fixed(126.).end(), 0)),
 ];
 
-fn columns(app: &ProxyFilterApp) -> &'static [(Field, Col)] {
-    if app.compact {
-        &NARROW
-    } else if app.wide {
-        &WIDE
-    } else {
-        &MIDDLE
+/// The columns there is room for, with the widths the user dragged.
+fn columns(app: &ProxyFilterApp) -> Vec<(Field, Shown)> {
+    let room = f32::from(app.content_w - dashed_group::table_inset() * 2.) - columns::FRAME;
+    columns::fit(KEY, &COLUMNS.map(|(_, c)| c), &app.desk.tables, room)
+        .into_iter()
+        .filter_map(|shown| {
+            let (field, _) = COLUMNS.iter().find(|(_, c)| c.key == shown.key)?;
+            Some((*field, shown))
+        })
+        .collect()
+}
+
+fn title(field: Field) -> &'static str {
+    match field {
+        Field::Name => tr::col_name(),
+        Field::Type => tr::col_type(),
+        Field::Target => conn_tr::target(),
+        Field::Server => tr::col_server(),
+        Field::Exit => tr::col_exit(),
+        Field::Status => conn_tr::col_state(),
+        Field::Traffic => tr::col_traffic(),
+        Field::Check | Field::Actions => "",
     }
+}
+
+/// Keep what the search box finds. A group stays with the members that match,
+/// and all its members stay when the group itself does.
+fn searched(rows: Vec<ProxyRow>, terms: &Terms, groups: &[ProxyGroup]) -> Vec<ProxyRow> {
+    if terms.is_empty() {
+        return rows;
+    }
+    let hit: std::collections::HashSet<String> = rows
+        .iter()
+        .filter(|row| {
+            let mut texts = vec![row.name.as_str(), &row.target, &row.type_label];
+            texts.extend(row.tags.iter().map(String::as_str));
+            terms.hit(&texts)
+        })
+        .map(|row| row.id.clone())
+        .collect();
+    let mut keep = hit.clone();
+    for group in groups {
+        if hit.contains(&group.id) {
+            keep.extend(group.members.iter().cloned());
+        } else if group.members.iter().any(|id| hit.contains(id)) {
+            keep.insert(group.id.clone());
+        }
+    }
+    rows.into_iter()
+        .filter(|row| keep.contains(&row.id))
+        .collect()
 }
 
 /// Rows for the current filter, rebuilt from the live config each frame.
@@ -104,7 +138,7 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
         (info.v4, info.v6, info.running, info.failed)
     };
     let server_ips = |id: &str| app.core.node_server_ips(id);
-    rows::build_all(
+    let rows = rows::build_all(
         &cfg.proxies,
         &cfg.proxy_groups,
         &cfg.proxy_chains,
@@ -116,7 +150,8 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
             ips,
             server_ips,
         },
-    )
+    );
+    searched(rows, &Terms::new(&app.proxy_terms), &cfg.proxy_groups)
 }
 
 /// Payload for dragging a row. Dropped on a row of the same kind it reorders
@@ -294,93 +329,100 @@ impl Render for DraggedProxy {
     }
 }
 
+/// The refresh button in the two address headings: it asks for the ticked
+/// rows, or for every listed one. Exit addresses come from a third party, and
+/// the button says so.
+fn refresh_all(
+    app: &ProxyFilterApp,
+    field: Field,
+    rows: &[ProxyRow],
+    cx: &Context<ProxyFilterApp>,
+) -> Option<AnyElement> {
+    if !matches!(field, Field::Server | Field::Exit) {
+        return None;
+    }
+    let exits = matches!(field, Field::Exit);
+    let tooltip = if exits {
+        format!(
+            "{}\n{}",
+            tr::refresh_visible_exits(),
+            tr::exit_third_party_notice()
+        )
+    } else {
+        tr::refresh_servers().to_owned()
+    };
+    let revision = app.core.config_revision();
+    Some(control::refresh_button(
+        ("address-refresh-spin", usize::from(exits)),
+        dt::icon_action(
+            ("address-refresh", usize::from(exits)),
+            AssetIcon::RefreshCw,
+            tooltip,
+        )
+        .disabled(rows.is_empty()),
+        cx.listener(move |this, _, _, cx| {
+            if this.core.config_revision() != revision
+                || this.active_tab != crate::ui::NavTab::Proxies
+            {
+                return;
+            }
+            let ids = if this.node_batch.is_empty() {
+                this.visible_ids()
+            } else {
+                this.node_batch.selected_ids()
+            };
+            if exits {
+                this.refresh_exits_for(&ids, cx);
+            } else {
+                this.refresh_servers_for(&ids, cx);
+            }
+        }),
+        AssetIcon::RefreshCw,
+        if exits {
+            rows.iter().any(|row| row.ip_running)
+        } else {
+            app.core.any_probe_running()
+        },
+        cx,
+    ))
+}
+
 pub(super) fn render(
     app: &ProxyFilterApp,
     rows: Vec<ProxyRow>,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let cols = columns(app);
-    let labels = cols
+    let heads = cols
         .iter()
-        .map(|(field, _)| {
-            if matches!(field, Field::Server | Field::Exit) {
-                let exits = matches!(field, Field::Exit);
-                let label = if exits {
-                    tr::col_exit()
-                } else {
-                    tr::col_server()
-                };
-                let tooltip = if exits {
-                    tr::refresh_visible_exits()
-                } else {
-                    tr::refresh_servers()
-                };
-                let revision = app.core.config_revision();
-                return h_flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap_1()
-                    .child(dt::label(label))
-                    .child(control::refresh_button(
-                        ("address-refresh-spin", usize::from(exits)),
-                        dt::icon_action(
-                            ("address-refresh", usize::from(exits)),
-                            AssetIcon::RefreshCw,
-                            tooltip,
-                        )
-                        .disabled(rows.is_empty()),
-                        cx.listener(move |this, _, _, cx| {
-                            if this.core.config_revision() != revision
-                                || this.active_tab != crate::ui::NavTab::Proxies
-                            {
-                                return;
-                            }
-                            let ids = if this.node_batch.is_empty() {
-                                this.visible_ids()
-                            } else {
-                                this.node_batch.selected_ids()
-                            };
-                            if exits {
-                                this.refresh_exits_for(&ids, cx);
-                            } else {
-                                this.refresh_servers_for(&ids, cx);
-                            }
-                        }),
-                        AssetIcon::RefreshCw,
-                        if exits {
-                            rows.iter().any(|row| row.ip_running)
-                        } else {
-                            app.core.any_probe_running()
-                        },
-                        cx,
-                    ))
-                    .into_any_element();
-            }
-            dt::label(match field {
-                Field::Check => "",
-                Field::Name => tr::col_name(),
-                Field::Type => tr::col_type(),
-                Field::Target => conn_tr::target(),
-                Field::Server | Field::Exit => unreachable!(),
-                Field::Status => conn_tr::col_state(),
-                Field::Traffic => tr::col_traffic(),
-                Field::Actions => "",
-            })
+        .map(|(field, _)| Head {
+            tool: refresh_all(app, *field, &rows, cx),
+            ..Head::new(title(*field))
         })
         .collect();
-    let plain: Vec<Col> = cols.iter().map(|(_, c)| *c).collect();
+    let shown: Vec<Shown> = cols.iter().map(|(_, shown)| *shown).collect();
+    let all = COLUMNS.map(|(field, c)| (c, title(field).into())).into();
+    let layout = Table::new(KEY, all, &app.desk.tables);
     let frame = dt::frame(cx)
         .min_h(px(132.))
         .when(!app.tables_fill(), |t| {
             t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
         })
-        .child(
-            div()
-                .px(dashed_group::table_inset())
-                .child(dt::header(&plain, labels, cx)),
-        );
+        .child(div().px(dashed_group::table_inset()).child(columns::band(
+            &layout,
+            &shown,
+            heads,
+            tokens::TABLE_HEADER_H,
+            app,
+            cx,
+        )));
     if rows.is_empty() {
-        let (title, detail) = if app.core.config.read().proxies.is_empty()
+        let (title, detail) = if !app.proxy_terms.is_empty() {
+            (
+                crate::i18n::desk::no_match(),
+                crate::i18n::desk::no_match_hint(),
+            )
+        } else if app.core.config.read().proxies.is_empty()
             && app.core.config.read().proxy_groups.is_empty()
             && app.core.config.read().proxy_chains.is_empty()
         {
@@ -611,11 +653,11 @@ fn row_el(
             }
         }));
     let is_member = member_of.is_some();
-    for (field, col) in columns(app) {
-        line = line.child(dt::cell(*col).child(cell(
+    for (field, shown) in columns(app) {
+        line = line.child(dt::cell(shown.col).child(cell(
             app,
             row,
-            *field,
+            field,
             member_of,
             is_member,
             show_group_badges,

@@ -1,163 +1,448 @@
-//! The connections table on `widgets::dense_table`: one compact layout,
-//! sortable headers, virtual rows and a detail panel for the selected row.
-//! `line`, `flexible`, `fixed` and `clipped` stay public for the rule
-//! editor's "pick from recent connections" lists.
-use super::{common, display, tr, visible, ConnSort};
-use crate::format::format_bytes;
+//! The connections table on `widgets::dense_table` and `widgets::columns`:
+//! a header with totals above the titles, virtual rows, and programs with
+//! their connections folded below them. `line`, `flexible`, `fixed` and
+//! `clipped` stay public for the rule editor's "pick from recent connections"
+//! lists.
+use super::batch_bar::visible_ids;
+use super::lines::{lines, Line, Program};
+use super::view::Focus;
+use super::{common, display, picks, row_menu, tr, ConnSort, ConnStateFilter};
+use crate::format::{format_bps, format_bytes};
+use crate::i18n::desk;
 use crate::ui::app_icons;
-use crate::ui::palette;
-use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, SIDE_PANEL_W, TABLE_TEXT};
+use crate::ui::tokens::{CAPTION, TABLE_TOTALS_H};
+use crate::ui::widgets::columns::{self, Choice, Column, Head, Shown, Table};
 use crate::ui::widgets::dense_table::{self as dt, Col};
-use crate::ui::widgets::pill::semantic_badge;
-use crate::ui::ProxyFilterApp;
+use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::component::{
     h_flex, menu::ContextMenuExt, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
+use std::rc::Rc;
 
-const COLS: [Col; 8] = [
-    Col::grow_by(140., 1.),
-    Col::grow_by(104., 1.5),
-    Col::fixed(66.),
-    Col::grow_by(124., 1.4),
-    Col::fixed(78.),
-    Col::fixed(76.).end(),
-    Col::fixed(76.).end(),
-    Col::fixed(78.).end(),
+/// The table's name in the preferences file.
+pub(in crate::ui) const KEY: &str = "conn";
+
+const fn column(key: &'static str, col: Col, drop: u8) -> Column {
+    Column { key, col, drop }
+}
+
+/// Who, where to, through what and how it is going stay longest; process
+/// ids and bookkeeping step aside first when the window narrows.
+const COLUMNS: [Column; 11] = [
+    column("app", Col::grow_by(180., 1.2), 0),
+    column("pid", Col::fixed(64.).end(), 9),
+    column("target", Col::grow_by(130., 1.1), 0),
+    column("proto", Col::fixed(88.), 4),
+    column("rule", Col::grow_by(160., 1.9), 1),
+    column("state", Col::fixed(100.), 2),
+    column("down_rate", Col::fixed(106.).end(), 3),
+    column("up_rate", Col::fixed(106.).end(), 5),
+    column("down", Col::fixed(94.).end(), 6),
+    column("up", Col::fixed(94.).end(), 8),
+    column("time", Col::fixed(84.).end(), 7),
 ];
 
-/// Five narrower columns for a small window; byte counts and lifetime move
-/// to the details.
-const COMPACT: [Col; 5] = [
-    Col::grow_by(112., 1.),
-    Col::grow_by(96., 1.4),
-    Col::fixed(60.),
-    Col::grow_by(104., 1.3),
-    Col::fixed(78.),
-];
-
-pub(super) fn columns(compact: bool) -> &'static [Col] {
-    if compact {
-        &COMPACT
-    } else {
-        &COLS
+fn title(key: &str) -> &'static str {
+    match key {
+        "app" => tr::app(),
+        "pid" => desk::col_pid(),
+        "target" => tr::target(),
+        "proto" => tr::col_protocol(),
+        "rule" => tr::action_rule(),
+        "state" => tr::col_state(),
+        "down_rate" => desk::col_down_rate(),
+        "up_rate" => desk::col_up_rate(),
+        "down" => tr::col_down(),
+        "up" => tr::col_up(),
+        _ => tr::col_duration(),
     }
 }
 
-pub(super) fn header(
-    sort: ConnSort,
-    desc: bool,
-    compact: bool,
-    cx: &Context<ProxyFilterApp>,
-) -> Div {
-    let layout = columns(compact);
-    let columns = [
-        (ConnSort::App, tr::app()),
-        (ConnSort::Target, tr::target()),
-        (ConnSort::Protocol, tr::col_protocol()),
-        (ConnSort::Rule, tr::action_rule()),
-        (ConnSort::State, tr::col_state()),
-        (ConnSort::DownBytes, tr::col_down()),
-        (ConnSort::UpBytes, tr::col_up()),
-        (ConnSort::Duration, tr::col_duration()),
-    ];
-    let labels = columns
-        .into_iter()
-        .take(layout.len())
-        .enumerate()
-        .map(|(ix, (col_sort, text))| {
-            dt::sort_label(
-                ("conn-sort", ix),
-                text,
-                sort == col_sort,
-                desc,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_conn_sort(col_sort);
-                    cx.notify();
-                }),
-                cx,
-            )
+/// The columns drawn in `room` logical pixels.
+pub(super) fn shown(app: &ProxyFilterApp, room: f32) -> Vec<Shown> {
+    columns::fit(KEY, &COLUMNS, &app.desk.tables, room)
+}
+
+pub(super) fn header(app: &ProxyFilterApp, shown: &[Shown], cx: &Context<ProxyFilterApp>) -> Div {
+    let snap = super::shown_snapshot(app);
+    let heads = shown
+        .iter()
+        .map(|column| {
+            let sort = ConnSort::from_key(column.key);
+            let figure = match column.key {
+                "app" => Some(snap.active_connections.to_string()),
+                "down_rate" => Some(format_bps(snap.current_down_bps)),
+                "up_rate" => Some(format_bps(snap.current_up_bps)),
+                "down" => Some(format_bytes(snap.total_down_bytes)),
+                "up" => Some(format_bytes(snap.total_up_bytes)),
+                _ => None,
+            };
+            let (filter, filtered) = match column.key {
+                "proto" => (protocol_choices(app), app.proto_filter != ProtoFilter::All),
+                "state" => (
+                    state_choices(app),
+                    app.conn_state_filter != ConnStateFilter::All,
+                ),
+                _ => (Vec::new(), false),
+            };
+            Head {
+                figure: figure.map(Into::into),
+                sorted: (app.conn_sort == sort).then_some(app.conn_sort_desc),
+                held: app.conn_view.order_held(),
+                click: Some(Rc::new(move |app| app.set_conn_sort(sort))),
+                sort: Some(Rc::new(move |app, way| app.sort_connections(sort, way))),
+                filter,
+                filtered,
+                ..Head::new(title(column.key))
+            }
         })
         .collect();
-    dt::header(layout, labels, cx)
+    let table = Table::new(
+        KEY,
+        COLUMNS.map(|c| (c, title(c.key).into())).into(),
+        &app.desk.tables,
+    );
+    columns::band(&table, shown, heads, TABLE_TOTALS_H, app, cx)
+}
+
+fn state_choices(app: &ProxyFilterApp) -> Vec<Choice> {
+    ConnStateFilter::ALL
+        .into_iter()
+        .map(|state| Choice {
+            label: state.label().into(),
+            on: app.conn_state_filter == state,
+            pick: Rc::new(move |app, cx| {
+                app.conn_state_filter = state;
+                app.relist_connections(cx);
+            }),
+        })
+        .collect()
+}
+
+fn protocol_choices(app: &ProxyFilterApp) -> Vec<Choice> {
+    // Mixed never classifies QUIC. Only offer it for an explicit source label,
+    // never by port. A previously selected filter can always be cleared.
+    let quic = app.proto_filter == ProtoFilter::Quic
+        || super::shown_snapshot(app)
+            .recent_connections
+            .iter()
+            .any(|row| row.protocol == TransportProtocol::Quic);
+    [
+        (ProtoFilter::All, common::all()),
+        (ProtoFilter::Tcp, common::transport(TransportProtocol::Tcp)),
+        (ProtoFilter::Udp, common::transport(TransportProtocol::Udp)),
+        (
+            ProtoFilter::Quic,
+            common::transport(TransportProtocol::Quic),
+        ),
+    ]
+    .into_iter()
+    .filter(|(proto, _)| quic || *proto != ProtoFilter::Quic)
+    .map(|(proto, label)| Choice {
+        label: label.into(),
+        on: app.proto_filter == proto,
+        pick: Rc::new(move |app, cx| {
+            app.proto_filter = proto;
+            app.relist_connections(cx);
+        }),
+    })
+    .collect()
 }
 
 pub(super) fn body(
     count: usize,
+    shown: Vec<Shown>,
     scroll: &UniformListScrollHandle,
     cx: &Context<ProxyFilterApp>,
-) -> Div {
-    dt::body("conn-rows", count, scroll, cx, |this, range, _, cx| {
-        let rows = visible(this, cx);
+) -> Stateful<Div> {
+    dt::body("conn-rows", count, scroll, cx, move |this, range, _, cx| {
         let names = super::proxy_names(this);
+        let lines = lines(this, cx);
         range
-            .filter_map(|ix| rows.get(ix).copied())
-            .map(|row| {
-                let selected = this.conn_batch.is_selected(row.id);
-                record(row, selected, this.compact, &names, cx)
+            .filter_map(|ix| lines.get(ix))
+            .map(|line| match line {
+                Line::Program(program) => program_row(this, program, &shown, cx),
+                Line::Conn { row, child } => record(this, row, *child, &shown, &names, cx),
             })
             .collect()
     })
+    .id("conn-body")
+    // While the pointer rests here rows keep their places; see `view`.
+    .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+        this.conn_view.hovered = *inside;
+        if !*inside {
+            this.conn_view.release_order();
+        }
+        cx.notify();
+    }))
+}
+
+/// Strength of the amber tint behind a speed: none below 1 KiB/s, full from
+/// 10 MiB/s, and even steps in between for every tenfold.
+fn heat(bps: u64) -> f32 {
+    const LOW: f64 = 1024.;
+    const HIGH: f64 = 10. * 1024. * 1024.;
+    if (bps as f64) < LOW {
+        return 0.;
+    }
+    let share = (bps as f64 / LOW).ln() / (HIGH / LOW).ln();
+    0.06 + 0.28 * share.clamp(0., 1.) as f32
+}
+
+/// An amount; zero steps back so the busy rows stand out.
+fn amount(text: String, value: u64, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .text_color(if value == 0 {
+            theme.muted_foreground.opacity(0.7)
+        } else {
+            theme.foreground
+        })
+        .child(text)
+        .into_any_element()
+}
+
+fn quiet(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    dt::muted(text, cx).into_any_element()
+}
+
+/// Put the cells of `shown` into a row, with the tint of the speed columns.
+fn fill(
+    mut line: Stateful<Div>,
+    shown: &[Shown],
+    speed: super::speeds::Speed,
+    cx: &App,
+    mut cell: impl FnMut(&str) -> AnyElement,
+) -> Stateful<Div> {
+    let amber = cx.theme().warning;
+    for column in shown {
+        let tint = match column.key {
+            "down_rate" => heat(speed.down),
+            "up_rate" => heat(speed.up),
+            _ => 0.,
+        };
+        line = line.child(
+            dt::cell(column.col)
+                .when(tint > 0., |cell| cell.bg(amber.opacity(tint)))
+                .child(cell(column.key)),
+        );
+    }
+    line
+}
+
+/// One click handler for both kinds of lines.
+fn click_line(
+    focus: Focus,
+) -> impl Fn(&mut ProxyFilterApp, &ClickEvent, &mut Context<ProxyFilterApp>) {
+    move |this, event, cx| {
+        let keys = event.modifiers();
+        if event.click_count() >= 2 {
+            match &focus {
+                Focus::Conn(_) => this.set_details(true),
+                Focus::Program(key) => picks::fold(this, key),
+            }
+            this.conn_view.focus = Some(focus.clone());
+        } else if let (Focus::Conn(id), true) = (&focus, keys.shift || keys.secondary(cx)) {
+            let ordered = visible_ids(this, cx);
+            this.conn_batch.toggle(*id, keys.shift, &ordered);
+            this.conn_view.focus = Some(focus.clone());
+            this.sync_conn_hold();
+        } else if this.conn_view.focus.as_ref() == Some(&focus) {
+            this.conn_view.focus = None;
+        } else {
+            if let Focus::Conn(id) = &focus {
+                this.conn_batch.start_at(*id);
+            }
+            this.conn_view.focus = Some(focus.clone());
+        }
+        cx.notify();
+    }
+}
+
+/// Pointer behaviour every line has: pick on click, menu on right click.
+fn interactive(
+    line: Stateful<Div>,
+    focus: Focus,
+    subject: row_menu::Subject,
+    app: &ProxyFilterApp,
+    cx: &Context<ProxyFilterApp>,
+) -> AnyElement {
+    let weak = cx.weak_entity();
+    let click = click_line(focus.clone());
+    let handle = app.conn_view.menu.clone();
+    line.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+        window.blur(cx);
+        click(this, event, cx);
+    }))
+    .on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, _, _, cx| {
+            row_menu::opened(this, focus.clone());
+            cx.notify();
+        }),
+    )
+    .context_menu(move |menu, _, cx| {
+        *handle.borrow_mut() = Some(menu.focus_handle(cx));
+        row_menu::build(menu, &weak, &subject)
+    })
+    .into_any_element()
+}
+
+/// A program with several connections: totals, and a click away from them.
+fn program_row(
+    app: &ProxyFilterApp,
+    program: &Program,
+    shown: &[Shown],
+    cx: &Context<ProxyFilterApp>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let first = program.first();
+    let name = display::process_name(first).to_owned();
+    let count = program.rows.len();
+    let focus = Focus::Program(program.key.clone());
+    let selected = app.conn_view.focus.as_ref() == Some(&focus);
+    let ticked = program
+        .rows
+        .iter()
+        .filter(|row| app.conn_batch.is_selected(row.id))
+        .count();
+    let one_pid = program.rows.iter().all(|row| row.pid == first.pid);
+    let (fold_key, tick_key) = (program.key.clone(), program.key.clone());
+    let line = dt::row(
+        SharedString::from(format!("conn-program-{}", program.key)),
+        selected,
+        false,
+        cx,
+    )
+    .role(Role::Row)
+    .aria_expanded(program.open)
+    .aria_selected(selected)
+    .aria_label(format!("{name} · {}", desk::count(count)));
+    let line = fill(line, shown, program.speed, cx, |key| match key {
+        "app" => h_flex()
+            .min_w_0()
+            .items_center()
+            .gap_1p5()
+            .child(
+                div()
+                    .id("program-tick")
+                    .on_click(cx.listener({
+                        let key = tick_key.clone();
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            picks::tick_program(this, &key, cx);
+                        }
+                    }))
+                    .child(tick_box(ticked == count, cx)),
+            )
+            .child(
+                div()
+                    .id("program-fold")
+                    .flex_shrink_0()
+                    .size(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .text_color(theme.muted_foreground)
+                    .hover(|s| s.bg(theme.foreground.opacity(0.08)))
+                    .on_click(cx.listener({
+                        let key = fold_key.clone();
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            picks::fold(this, &key);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        Icon::new(if program.open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .with_size(px(13.)),
+                    ),
+            )
+            .child(app_icons::app_icon(
+                &first.process_path,
+                &first.process_name,
+                16.,
+                cx,
+            ))
+            .child(clipped(name.clone()).font_medium())
+            .child(count_pill(count, cx))
+            .into_any_element(),
+        "pid" if one_pid && first.pid != 0 => quiet(first.pid.to_string(), cx),
+        // What all of them share needs no unfolding to see.
+        "target" => {
+            let target = display::endpoint(&first.dst_host, first.dst_port);
+            let shared = program
+                .rows
+                .iter()
+                .all(|row| (&row.dst_host, row.dst_port) == (&first.dst_host, first.dst_port));
+            endpoint_cell(if shared { &target } else { "" })
+                .text_color(theme.muted_foreground)
+                .into_any_element()
+        }
+        "rule" => {
+            let shared = program.rows.iter().all(|row| {
+                (&row.action_label, &row.rule_name) == (&first.action_label, &first.rule_name)
+            });
+            quiet(
+                if shared {
+                    display::rule(first)
+                } else {
+                    String::new()
+                },
+                cx,
+            )
+        }
+        "state" if program.active > 0 => {
+            state_text(ConnectionState::Active, Some(program.active), cx).into_any_element()
+        }
+        "down_rate" => amount(format_bps(program.speed.down), program.speed.down, cx),
+        "up_rate" => amount(format_bps(program.speed.up), program.speed.up, cx),
+        "down" => amount(format_bytes(program.down), program.down, cx),
+        "up" => amount(format_bytes(program.up), program.up, cx),
+        _ => div().into_any_element(),
+    });
+    let subject = row_menu::Subject::program(first, program.open);
+    interactive(line, focus, subject, app, cx)
+}
+
+fn count_pill(count: usize, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_shrink_0()
+        .px_1p5()
+        .rounded_full()
+        .bg(theme.foreground.opacity(0.08))
+        .text_size(CAPTION)
+        .text_color(theme.muted_foreground)
+        .child(count.to_string())
 }
 
 fn record(
+    app: &ProxyFilterApp,
     row: &ConnectionRecord,
-    selected: bool,
-    compact: bool,
+    child: bool,
+    shown: &[Shown],
     names: &display::ProxyNames,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let theme = cx.theme();
     let id = row.id;
+    let focus = Focus::Conn(id);
+    let selected = app.conn_view.focus.as_ref() == Some(&focus);
+    let ticked = app.conn_batch.is_selected(id);
+    let speed = app.conn_view.speed(id);
     let action = display::action_named(row, names);
-    let cells: [AnyElement; 8] = [
-        h_flex()
-            .min_w_0()
-            .items_center()
-            .gap_1p5()
-            .child(tick_box(selected, cx))
-            .child(app_icons::app_icon(
-                &row.process_path,
-                &row.process_name,
-                16.,
-                cx,
-            ))
-            // The name keeps most of the cell; the PID gives way first.
-            .child(
-                clipped(display::process_name(row).to_owned())
-                    .flex_shrink_0()
-                    .max_w(relative(0.7))
-                    .font_medium(),
-            )
-            .when(row.pid != 0, |cell| {
-                cell.child(dt::muted(format!("#{}", row.pid), cx))
-            })
-            .into_any_element(),
-        endpoint_cell(&display::endpoint(&row.dst_host, row.dst_port)).into_any_element(),
-        proto_badge(row.protocol, cx).into_any_element(),
-        h_flex()
-            .min_w_0()
-            .items_center()
-            .gap_1()
-            .child(div().flex_shrink_0().child(action.clone()))
-            .child(dt::muted(format!("· {}", display::rule(row)), cx))
-            .into_any_element(),
-        state_badge(row.state, cx).into_any_element(),
-        div().child(format_bytes(row.down_bytes)).into_any_element(),
-        div()
-            .text_color(theme.muted_foreground)
-            .child(format_bytes(row.up_bytes))
-            .into_any_element(),
-        div()
-            .text_color(theme.muted_foreground)
-            .child(display::elapsed(row.lifetime_ms))
-            .into_any_element(),
-    ];
-    let mut line = dt::row(("conn-row", id), selected, false, cx)
-        .tab_index(0)
-        .role(Role::CheckBox)
+    let line = dt::row(("conn-row", id), selected || ticked, false, cx)
+        .role(Role::Row)
+        .aria_selected(selected)
         .aria_label(format!(
             "{} · {} · {} · {} · {} · ↓ {} · ↑ {}",
             display::process_name(row),
@@ -167,42 +452,103 @@ fn record(
             display::state_label(row.state),
             format_bytes(row.down_bytes),
             format_bytes(row.up_bytes)
-        ))
-        .aria_toggled(if selected {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .focus_visible(|style| style.border_1().border_color(theme.primary))
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            let ordered = super::batch_bar::visible_ids(this, cx);
-            this.conn_batch
-                .toggle(id, event.modifiers().shift, &ordered);
-            this.conn_selected = this.conn_batch.is_selected(id).then_some(id);
-            this.sync_conn_hold();
-            cx.notify();
-        }))
-        // Ticking the row holds the live list still while its menu is open.
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, _, _, cx| {
-                if !this.conn_batch.is_selected(id) {
-                    let ordered = super::batch_bar::visible_ids(this, cx);
-                    this.conn_batch.toggle(id, false, &ordered);
-                    this.sync_conn_hold();
-                    cx.notify();
-                }
-            }),
-        );
-    for (col, cell) in columns(compact).iter().zip(cells) {
-        line = line.child(dt::cell(*col).child(cell));
-    }
-    let weak = cx.weak_entity();
-    let name = row.process_name.clone();
-    let path = row.process_path.clone();
-    line.context_menu(move |menu, _, _| super::row_menu::build(menu, &weak, &name, &path))
-        .into_any_element()
+        ));
+    let line = fill(line, shown, speed, cx, |key| match key {
+        "app" => h_flex()
+            .min_w_0()
+            .items_center()
+            .gap_1p5()
+            .child(
+                div()
+                    .id("conn-tick")
+                    .role(Role::CheckBox)
+                    .aria_toggled(if ticked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .aria_label(desk::k_tick())
+                    // The box is small; its whole end of the cell counts.
+                    .py_2()
+                    .pr_1()
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        let ordered = visible_ids(this, cx);
+                        this.conn_batch
+                            .toggle(id, event.modifiers().shift, &ordered);
+                        this.sync_conn_hold();
+                        cx.notify();
+                    }))
+                    .child(tick_box(ticked, cx)),
+            )
+            .when(child, |cell| cell.child(div().flex_shrink_0().w(px(20.))))
+            .child(app_icons::app_icon(
+                &row.process_path,
+                &row.process_name,
+                16.,
+                cx,
+            ))
+            .child(clipped(display::process_name(row).to_owned()).when(!child, |n| n.font_medium()))
+            .into_any_element(),
+        "pid" if row.pid != 0 => quiet(row.pid.to_string(), cx),
+        "pid" => div().into_any_element(),
+        "target" => {
+            endpoint_cell(&display::endpoint(&row.dst_host, row.dst_port)).into_any_element()
+        }
+        "proto" => quiet(common::transport(row.protocol), cx),
+        "rule" => h_flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w_full()
+                    .truncate()
+                    .child(action.clone()),
+            )
+            .child(dt::muted(format!("· {}", display::rule(row)), cx))
+            .into_any_element(),
+        "state" => state_text(row.state, None, cx).into_any_element(),
+        "down_rate" => amount(format_bps(speed.down), speed.down, cx),
+        "up_rate" => amount(format_bps(speed.up), speed.up, cx),
+        "down" => amount(format_bytes(row.down_bytes), row.down_bytes, cx),
+        "up" => amount(format_bytes(row.up_bytes), row.up_bytes, cx),
+        _ => div()
+            .text_color(theme.muted_foreground)
+            .child(display::elapsed(row.lifetime_ms))
+            .into_any_element(),
+    });
+    interactive(line, focus, row_menu::Subject::connection(row), app, cx)
+}
+
+/// A state as a dot and a word, with how many share it on a program's line.
+pub(super) fn state_text(state: ConnectionState, count: Option<usize>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let color = match state {
+        ConnectionState::Active => theme.success,
+        ConnectionState::Closed => theme.muted_foreground,
+        ConnectionState::Blocked => theme.warning,
+        ConnectionState::Error => theme.danger,
+    };
+    let text = match count {
+        Some(count) => format!("{} {count}", display::state_label(state)),
+        None => display::state_label(state).to_owned(),
+    };
+    h_flex()
+        .min_w_0()
+        .items_center()
+        .gap_1p5()
+        .child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(color))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(state == ConnectionState::Closed, |t| {
+                    t.text_color(theme.muted_foreground)
+                })
+                .child(text),
+        )
 }
 
 /// The row's selection state as a checkbox; the whole row is the click target.
@@ -226,137 +572,6 @@ pub(in crate::ui) fn tick_box(selected: bool, cx: &Context<ProxyFilterApp>) -> D
                 b.border_color(theme.input)
             }
         })
-}
-
-/// Everything recorded about one connection. Beside the table on wide
-/// windows, below it (shorter, two columns) on narrow ones.
-pub(super) fn detail_panel(
-    row: &ConnectionRecord,
-    wide: bool,
-    names: &display::ProxyNames,
-    cx: &Context<ProxyFilterApp>,
-) -> Div {
-    let theme = cx.theme();
-    let named = display::action_named(row, names);
-    let fields = display::details(row).into_iter().map(|(label, value)| {
-        let value = if label == tr::action() {
-            named.clone()
-        } else {
-            value
-        };
-        h_flex()
-            .min_w_0()
-            .items_start()
-            .gap_3()
-            .py_1()
-            .pr_3()
-            .child(
-                div()
-                    .w(px(96.))
-                    .flex_shrink_0()
-                    .text_size(CAPTION)
-                    .text_color(theme.muted_foreground)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(TABLE_TEXT)
-                    .text_color(theme.foreground)
-                    .child(value),
-            )
-    });
-    let close = dt::icon_action("conn-detail-close", IconName::Close, tr::close_detail()).on_click(
-        cx.listener(|this, _, _, cx| {
-            this.conn_selected = None;
-            cx.notify();
-        }),
-    );
-    let title = h_flex()
-        .flex_shrink_0()
-        .w_full()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(app_icons::app_icon(
-            &row.process_path,
-            &row.process_name,
-            20.,
-            cx,
-        ))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    clipped(display::process_name(row).to_owned())
-                        .text_size(BODY)
-                        .font_semibold(),
-                )
-                .child(dt::muted(
-                    display::endpoint(&row.dst_host, row.dst_port),
-                    cx,
-                )),
-        )
-        .child(state_badge(row.state, cx))
-        .child(close);
-    let list = div()
-        .id("conn-detail-fields")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .pl_3()
-        .py_1p5();
-    let list = if wide {
-        list.children(fields.map(|f| f.w_full()))
-    } else {
-        list.child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .children(fields.map(|f| f.w_1_2())),
-        )
-    };
-    v_flex()
-        .flex_shrink_0()
-        .min_h_0()
-        .overflow_hidden()
-        .rounded(CARD_RADIUS)
-        .bg(theme.secondary)
-        .border_1()
-        .border_color(theme.border)
-        .when(wide, |p| p.w(SIDE_PANEL_W))
-        .when(!wide, |p| {
-            p.w_full().flex_1().min_h(px(105.)).max_h(px(196.))
-        })
-        .child(title)
-        .child(list)
-}
-
-fn state_badge(state: ConnectionState, cx: &App) -> Div {
-    let theme = cx.theme();
-    let color = match state {
-        ConnectionState::Active => theme.success,
-        ConnectionState::Closed => theme.muted_foreground,
-        ConnectionState::Blocked => theme.warning,
-        ConnectionState::Error => theme.danger,
-    };
-    semantic_badge(display::state_label(state), color, cx)
-}
-
-fn proto_badge(protocol: TransportProtocol, cx: &App) -> Div {
-    let mc = palette::metric_colors(cx);
-    let color = match protocol {
-        TransportProtocol::Tcp => mc.down,
-        TransportProtocol::Udp => mc.up,
-        TransportProtocol::Quic => mc.active,
-        TransportProtocol::Icmp | TransportProtocol::Any => cx.theme().muted_foreground,
-    };
-    semantic_badge(common::transport(protocol), color, cx)
 }
 
 pub(in crate::ui) fn line() -> Div {
@@ -403,4 +618,43 @@ pub(in crate::ui) fn clipped(value: impl Into<SharedString>) -> Div {
         .truncate()
         .text_ellipsis_middle()
         .child(value.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::table_prefs::TablePrefs;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_narrow_window_keeps_who_where_and_how() {
+        let keys = |room| -> Vec<&str> {
+            columns::fit(KEY, &COLUMNS, &TablePrefs::default(), room)
+                .iter()
+                .map(|c| c.key)
+                .collect()
+        };
+        assert_eq!(keys(1240.).len(), COLUMNS.len());
+        assert_eq!(keys(570.), ["app", "target", "rule", "state"]);
+        assert_eq!(
+            keys(770.),
+            ["app", "target", "proto", "rule", "state", "down_rate"]
+        );
+    }
+
+    #[test]
+    fn every_column_sorts_and_has_a_title() {
+        for column in COLUMNS {
+            assert_eq!(ConnSort::from_key(column.key).key(), Some(column.key));
+            assert!(!title(column.key).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_tint_grows_with_the_order_of_magnitude() {
+        assert_eq!(heat(0), 0.);
+        assert_eq!(heat(1000), 0.);
+        assert!(heat(2048) < heat(200 * 1024) && heat(200 * 1024) < heat(5 << 20));
+        assert!((heat(1 << 40) - 0.34).abs() < 0.001);
+    }
 }

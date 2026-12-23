@@ -15,11 +15,17 @@ pub const SIDEBAR_WIDTH: Pixels = px(180.);
 pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(156.);
 pub const ULTRA_COMPACT_BELOW: Pixels = px(640.);
 pub const ULTRA_COMPACT_SIDEBAR_WIDTH: Pixels = px(52.);
-pub const TITLEBAR_HEIGHT: Pixels = px(36.);
+/// The main window's title row holds the search box.
+pub const TITLEBAR_HEIGHT: Pixels = px(48.);
+/// Small windows (recovery, unlock) have a plain title row.
+pub const SMALL_TITLEBAR_HEIGHT: Pixels = px(36.);
+/// The row of page tabs and page controls under the title row.
+pub const NAVBAR_HEIGHT: Pixels = px(40.);
+pub const SEARCH_WIDTH: Pixels = px(400.);
 /// macOS native traffic lights sit at the window's top-left; titlebar content
 /// starts right of them.
 pub const TRAFFIC_LIGHT_INSET: Pixels = px(76.);
-pub const STATUSBAR_HEIGHT: Pixels = px(25.);
+pub const STATUSBAR_HEIGHT: Pixels = px(30.);
 pub const CAPTION_WIDTH: Pixels = px(44.);
 pub const CAPTION_HEIGHT: Pixels = px(34.);
 pub const PAGE_INSET: Pixels = px(16.);
@@ -29,6 +35,8 @@ pub const COMPACT_INSET: Pixels = px(12.);
 pub const PAGE_TITLE: Pixels = px(18.);
 pub const SECTION_TITLE: Pixels = px(13.);
 pub const BODY: Pixels = px(13.);
+/// Page tabs, and the totals in a table header.
+pub const NAV_TEXT: Pixels = px(14.);
 pub const TABLE_TEXT: Pixels = px(13.);
 pub const CAPTION: Pixels = px(12.);
 pub const BADGE_TEXT: Pixels = px(11.);
@@ -36,6 +44,8 @@ pub const BADGE_TEXT: Pixels = px(11.);
 /// under a 32 px header, 10 px cell padding on both sides.
 pub const TABLE_HEADER_H: Pixels = px(32.);
 pub const TABLE_ROW_H: Pixels = px(30.);
+/// A header with a line of totals above the titles.
+pub const TABLE_TOTALS_H: Pixels = px(52.);
 /// Rows of the tool table: few, each a destination, with a 26 px icon tile.
 pub const TOOL_ROW_H: Pixels = px(40.);
 pub const TABLE_CELL_PAD: Pixels = px(10.);
@@ -43,7 +53,7 @@ pub const TABLE_FOOTER_H: Pixels = px(30.);
 /// A table that fills the page never collapses below this.
 pub const TABLE_MIN_H: Pixels = px(220.);
 /// Fixed side panel beside a dense table (connection details).
-pub const SIDE_PANEL_W: Pixels = px(300.);
+pub const SIDE_PANEL_W: Pixels = px(320.);
 pub const NOTICE_LIMIT: Pixels = px(84.);
 /// One height for every control on a page or in a dialog: buttons, pickers,
 /// text fields, segmented tracks (26 px thumb, 2 px inset, 1 px border) and
@@ -57,8 +67,9 @@ pub const MENU_MIN_W: Pixels = px(160.);
 pub const CARD_RADIUS: Pixels = px(8.);
 pub const SUBCARD_RADIUS: Pixels = px(6.);
 pub const ROW_RADIUS: Pixels = px(6.);
-pub const METRIC_SIZE: Pixels = px(22.);
-pub const COMPACT_METRIC_SIZE: Pixels = px(18.);
+/// Large light figures of the overview band.
+pub const BAND_H: Pixels = px(124.);
+pub const FIGURE_SIZE: Pixels = px(30.);
 pub const CHART_HEIGHT: Pixels = px(148.);
 pub const ROUTE_WIDTH: Pixels = px(264.);
 pub const LOG_LINE_LIMIT: usize = 30;

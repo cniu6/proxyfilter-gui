@@ -23,8 +23,10 @@ mod shell;
 pub(crate) use shell::frame::claim_x11_frame;
 #[cfg(target_os = "linux")]
 pub(crate) use shell::frame::requested_decorations as frame_decorations;
+mod search;
 mod snapshot;
 pub(crate) mod startup_error;
+mod table_prefs;
 mod theme_tokens;
 mod tokens;
 mod typography;
@@ -36,7 +38,7 @@ mod widgets;
 
 use crate::core::{AppCommand, CommandState, UnifiedCore};
 use crate::{
-    i18n::{common, connections as conn_tr, settings as settings_tr},
+    i18n::{common, desk as desk_tr, settings as settings_tr},
     problem::Problem,
 };
 use chain_draft::ChainDraft;
@@ -172,6 +174,10 @@ struct Ripple {
     snapshot: Arc<RenderImage>,
 }
 
+/// Connections read each time, live ones first. More than a screenful, so
+/// grouping, sorting and searching see what is there; the store keeps 2048.
+const CONNECTIONS_READ: usize = 1000;
+
 /// Window-local drafts survive sampling, resizing, navigation and failed saves.
 pub struct ProxyFilterApp {
     core: Arc<UnifiedCore>,
@@ -186,6 +192,10 @@ pub struct ProxyFilterApp {
     rate_hover: Option<usize>,
     rate_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     page_scrolls: shell::PageScrolls,
+    /// Window-wide view choices; see `shell::desk`.
+    desk: shell::Desk,
+    /// Width the page body has this frame, for tables that drop columns.
+    content_w: Pixels,
     compact: bool,
     /// Window shorter than the dense pages need when their controls wrap.
     short: bool,
@@ -208,8 +218,6 @@ pub struct ProxyFilterApp {
     rule_batch: views::rules::BatchState,
     conn_batch: views::connections::BatchState,
     system_port_pending: bool,
-    conn_selected: Option<u64>,
-    conn_logs: bool,
     conn_scroll: UniformListScrollHandle,
     conn_state_filter: views::connections::ConnStateFilter,
     conn_sort: views::connections::ConnSort,
@@ -219,12 +227,16 @@ pub struct ProxyFilterApp {
     /// Every proxy, group and chain name seen this run, so records from a
     /// profile that was switched away still show names, not internal ids.
     seen_proxy_names: std::cell::RefCell<views::connections::display::ProxyNames>,
-    conn_paused: bool,
-    /// The pause was taken because rows are ticked, not by the user.
-    conn_held: bool,
+    /// What the list shows while rows are ticked or its menu is open, so they
+    /// neither move nor vanish.
     conn_frozen: Option<TelemetrySnapshot>,
+    conn_view: views::connections::View,
     conn_search: Field,
     _conn_search_sub: Subscription,
+    proxy_search: Field,
+    /// Text of `proxy_search`, for code that has no app context.
+    proxy_terms: String,
+    _proxy_search_sub: Subscription,
     proxy_filter: ProxyKindFilter,
     rule_filter: RuleFilter,
     rule_group_filter: Option<String>,
@@ -296,6 +308,7 @@ pub struct ProxyFilterApp {
     crash_log_count: usize,
     pending_crash_scan: bool,
     settings_tab: SettingsTab,
+    settings_page: views::settings::Screen,
     about_notice: Option<views::settings::AboutNotice>,
     updates: updates::Updates,
     update_proxy: Field,
@@ -306,6 +319,7 @@ pub struct ProxyFilterApp {
     tray: Option<crate::tray::TrayHandle>,
     _appearance_observer: Option<Subscription>,
     _activation_observer: Option<Subscription>,
+    _keys: Option<Subscription>,
     /// Last desktop-portal appearance generation the palette was built from.
     #[cfg(target_os = "linux")]
     portal_generation: u64,
@@ -352,9 +366,7 @@ pub(crate) fn reopen_main_window(
             app.hidden_in_tray = false;
             app.refresh_localized_widgets(window, cx);
             crate::system::activate_window(window, activation_token.as_deref());
-            if app.busy().is_none() {
-                app.snapshot = app.core.telemetry.snapshot(64);
-            }
+            app.take_snapshot();
             cx.notify();
         });
         entity.clone()
@@ -413,19 +425,31 @@ impl ProxyFilterApp {
                     cx.notify();
                 }
             });
-        let conn_search = Field::new("", conn_tr::search_placeholder, window, cx);
+        let conn_search = Field::new("", desk_tr::search_conns, window, cx);
         let conn_search_entity = conn_search.entity();
         let _conn_search_sub =
             cx.subscribe(&conn_search_entity, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.retain_connections(cx);
+                    this.relist_connections(cx);
                     cx.notify();
                 }
             });
+        let proxy_search = Field::new("", desk_tr::search_proxies, window, cx);
+        let _proxy_search_sub =
+            cx.subscribe(&proxy_search.entity(), |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.proxy_terms = this.proxy_search.text(cx);
+                    this.node_batch.retain_visible(&this.visible_ids());
+                    this.proxy_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }
+            });
+        let desk = shell::Desk::new(&ui_prefs);
+        let (conn_sort, conn_sort_desc) = views::connections::ConnSort::saved(&ui_prefs.tables);
         let profile_order = views::profiles::model::load_order(&core.data_dir);
         let host_env = probe_host(Some(&core.data_dir));
         let mut app = Self {
-            snapshot: core.telemetry.snapshot(64),
+            snapshot: core.telemetry.snapshot(CONNECTIONS_READ),
             descriptors: core.engine_descriptors(),
             host_env,
             core,
@@ -439,6 +463,8 @@ impl ProxyFilterApp {
             rate_hover: None,
             rate_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             page_scrolls: shell::PageScrolls::default(),
+            desk,
+            content_w: px(0.),
             compact: false,
             short: false,
             cramped: false,
@@ -456,19 +482,19 @@ impl ProxyFilterApp {
             rule_batch: Default::default(),
             conn_batch: Default::default(),
             system_port_pending: false,
-            conn_selected: None,
-            conn_logs: false,
             conn_scroll: UniformListScrollHandle::new(),
             conn_state_filter: views::connections::ConnStateFilter::default(),
-            conn_sort: views::connections::ConnSort::default(),
-            conn_sort_desc: true,
+            conn_sort,
+            conn_sort_desc,
             topology_rates: Default::default(),
             seen_proxy_names: Default::default(),
-            conn_paused: false,
-            conn_held: false,
             conn_frozen: None,
+            conn_view: views::connections::View::new(&ui_prefs),
             conn_search,
             _conn_search_sub,
+            proxy_search,
+            proxy_terms: String::new(),
+            _proxy_search_sub,
             proxy_filter: ProxyKindFilter::All,
             rule_filter: RuleFilter::All,
             rule_group_filter: None,
@@ -537,6 +563,7 @@ impl ProxyFilterApp {
             crash_log_count: 0,
             pending_crash_scan: false,
             settings_tab: SettingsTab::default(),
+            settings_page: views::settings::Screen::new(window, cx),
             about_notice: None,
             updates: updates::Updates::default(),
             update_proxy: Field::new("", crate::i18n::update::proxy_placeholder, window, cx),
@@ -547,9 +574,11 @@ impl ProxyFilterApp {
             tray: None,
             _appearance_observer: None,
             _activation_observer: None,
+            _keys: None,
             #[cfg(target_os = "linux")]
             portal_generation: 0,
         };
+        app._keys = Some(shell::keys::install(cx));
         app.attach_window(window, cx);
         app.spawn_tray(window, cx);
         app.sync_tray_status();
@@ -608,6 +637,13 @@ impl ProxyFilterApp {
             custom_locale: self.custom_locale.clone().unwrap_or_default(),
             window_geometry: self.window_geometry,
             system_frame: self.system_frame,
+            nav: self.desk.nav,
+            band: self.desk.band,
+            refresh_secs: self.desk.refresh_secs,
+            details: self.desk.details,
+            details_width: self.desk.details_width,
+            conn_grouped: self.conn_view.grouped,
+            tables: self.desk.tables.clone(),
         }
     }
 
@@ -767,7 +803,9 @@ impl ProxyFilterApp {
         self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);
+        self.settings_page.refresh(window, cx);
         self.conn_search.refresh(window, cx);
+        self.proxy_search.refresh(window, cx);
         self.rule_screen.refresh_language(window, cx);
         self.sync_tray_labels();
         cx.refresh_windows();
@@ -1177,33 +1215,27 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    /// Persist the rules-page style preference; failures only surface as a
-    /// status message and never roll back the in-memory choice.
-    pub(in crate::ui) fn toggle_conn_pause(&mut self) {
-        self.conn_held = false;
-        if self.conn_paused {
-            self.conn_paused = false;
-            self.conn_frozen = None;
-        } else {
-            self.conn_paused = true;
-            self.conn_frozen = Some(self.snapshot.clone());
+    /// Read the newest sample unless the user paused refreshing or a change
+    /// is being applied.
+    pub(in crate::ui) fn take_snapshot(&mut self) {
+        if self.desk.paused || self.busy().is_some() {
+            return;
         }
+        self.snapshot = self.core.telemetry.snapshot(CONNECTIONS_READ);
+        self.conn_view
+            .speeds
+            .sample(std::time::Instant::now(), &self.snapshot.recent_connections);
     }
 
-    /// Ticked rows freeze the table so they do not move or vanish under the
-    /// pointer; untick everything and live refresh resumes. A pause the user
-    /// chose stays as it is.
+    /// Ticked rows and an open row menu freeze the list, so rows do not move
+    /// or vanish under the pointer; without either it is live again.
     pub(in crate::ui) fn sync_conn_hold(&mut self) {
-        if !self.conn_batch.is_empty() {
-            if !self.conn_paused {
-                self.conn_paused = true;
-                self.conn_held = true;
-                self.conn_frozen = Some(self.snapshot.clone());
-            }
-        } else if self.conn_held {
-            self.conn_paused = false;
-            self.conn_held = false;
+        if self.conn_batch.is_empty() && !self.conn_view.menu_open {
             self.conn_frozen = None;
+            self.conn_view.frozen_speeds = None;
+        } else if self.conn_frozen.is_none() {
+            self.conn_frozen = Some(self.snapshot.clone());
+            self.conn_view.frozen_speeds = Some(self.conn_view.speeds.current().clone());
         }
     }
 
@@ -1220,6 +1252,27 @@ impl ProxyFilterApp {
             self.conn_sort = ConnSort::Default;
             self.conn_sort_desc = true;
         }
+        self.save_conn_sort();
+    }
+
+    /// Sort from a column's menu: a direction, or `None` for the live order.
+    pub(in crate::ui) fn sort_connections(
+        &mut self,
+        sort: views::connections::ConnSort,
+        way: Option<bool>,
+    ) {
+        self.conn_sort = way.map_or(views::connections::ConnSort::Default, |_| sort);
+        self.conn_sort_desc = way.unwrap_or(true);
+        self.save_conn_sort();
+    }
+
+    fn save_conn_sort(&mut self) {
+        self.conn_view.release_order();
+        let sort = self.conn_sort.key().map(|key| (key, self.conn_sort_desc));
+        self.desk
+            .tables
+            .set_sort(views::connections::table::KEY, sort);
+        self.save_ui_prefs();
     }
 
     fn apply_async(

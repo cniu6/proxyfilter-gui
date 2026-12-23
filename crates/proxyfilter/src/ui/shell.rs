@@ -1,15 +1,21 @@
-//! Window chrome: frameless glass titlebar, animated sidebar, airy page header,
-//! smooth directional page enter transitions and theme change ripple.
+//! Window chrome: title bar with the page search, page tabs (or the sidebar),
+//! status bar, directional page transitions and the theme change ripple.
 mod busy;
+mod desk;
 pub(super) mod frame;
+pub(super) mod keys;
+mod navbar;
 pub(super) mod overlay;
+pub(super) mod pagebar;
 mod ripple;
 mod scroll;
+mod shortcuts;
 mod sidebar;
 mod statusbar;
 mod titlebar;
 pub(super) mod toast;
 
+pub(super) use desk::Desk;
 pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
@@ -77,11 +83,13 @@ impl NavTab {
 impl ProxyFilterApp {
     /// Pages whose main content is a dense table own their scrolling.
     fn fills_viewport(&self) -> bool {
-        if !self.tables_fill() {
+        if !self.tables_fill() && self.active_tab != NavTab::Settings {
             return false;
         }
         match self.active_tab {
             NavTab::Connections => true,
+            // Its rail and its column scroll by themselves.
+            NavTab::Settings => true,
             NavTab::Rules => self.rules_fill_viewport(),
             NavTab::Proxies => self.node.is_none() && self.group.is_none() && self.chain.is_none(),
             _ => false,
@@ -183,20 +191,33 @@ impl Render for ProxyFilterApp {
         } else {
             tokens::PAGE_INSET
         };
-        // Pages sit on one content layer over the Mica base, as in WinUI apps: a hairline
-        // on the top, left and bottom edges and rounded corners facing the sidebar.
+        let on_top = self.nav_on_top();
+        let side = match (on_top, self.nav_icon_only, self.compact) {
+            (true, ..) => px(0.),
+            (_, true, _) => tokens::ULTRA_COMPACT_SIDEBAR_WIDTH,
+            (_, _, true) => tokens::COMPACT_SIDEBAR_WIDTH,
+            _ => tokens::SIDEBAR_WIDTH,
+        };
+        self.content_w = viewport_width - side - inset * 2.;
+        // Under the tabs a page has the whole width on the window's own ground.
+        // Beside the sidebar it sits on one content layer over the Mica base, as
+        // in WinUI apps: a hairline on the top, left and bottom edges and rounded
+        // corners facing the sidebar.
         let pane = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
             .overflow_hidden()
-            .bg(palette::content_layer(cx))
-            .border_t_1()
-            .border_l_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .rounded_tl(tokens::CARD_RADIUS)
-            .rounded_bl(tokens::CARD_RADIUS);
+            .when(!on_top, |pane| {
+                pane.bg(palette::content_layer(cx))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .rounded_tl(tokens::CARD_RADIUS)
+                    .rounded_bl(tokens::CARD_RADIUS)
+                    .child(self.pagebar(inset, cx))
+            });
         let pane = if let Some(state) = self.busy() {
             pane.child(busy::render(self.active_tab, state, inset, cx))
         } else {
@@ -261,13 +282,19 @@ impl Render for ProxyFilterApp {
                     window.blur(cx);
                 }
             })
+            .on_mouse_move(cx.listener(|this, event, _, cx| this.drag_edges(event, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_edge_drag(cx)),
+            )
             .child(self.titlebar(window, cx))
+            .when(on_top, |root| root.child(self.navbar(window, cx)))
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(self.sidebar(window, cx))
+                    .when(!on_top, |row| row.child(self.sidebar(window, cx)))
                     .child(pane),
             )
             .child(self.statusbar(cx));
@@ -280,7 +307,9 @@ impl Render for ProxyFilterApp {
         let batch_io = views::batch_io::render(self, cx);
         let tun_modal = views::engines::tun_modal::render(self, cx);
         let picker = views::rules::proc_modal::render(self, cx);
+        let shortcuts = shortcuts::render(self, cx);
         let open = !self.onboarded
+            || shortcuts.is_some()
             || confirm.is_some()
             || encryption.is_some()
             || profile.is_some()
@@ -315,6 +344,7 @@ impl Render for ProxyFilterApp {
             ("tun-settings-trap", tun_modal),
             ("program-picker-trap", picker),
             ("confirm-trap", confirm),
+            ("shortcuts-trap", shortcuts),
         ] {
             let Some(modal) = modal else { continue };
             root = if covered && id != "confirm-trap" {

@@ -218,10 +218,7 @@ impl ProxyFilterApp {
                     .when(!self.nav_icon_only, |row| row.child(label)),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                this.navigate(tab);
-                if tab == NavTab::Tools {
-                    this.show_tool(crate::ui::ToolTab::Home);
-                }
+                this.open_page(tab);
                 if !event.is_keyboard() {
                     window.blur(cx);
                 }
@@ -479,6 +476,7 @@ impl ProxyFilterApp {
 
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct NavBounds {
+    pub(in crate::ui) origin_x: Pixels,
     pub(in crate::ui) origin_y: Pixels,
     pub(in crate::ui) tabs: [Bounds<Pixels>; NavTab::Settings as usize + 1],
 }
@@ -486,6 +484,7 @@ pub(in crate::ui) struct NavBounds {
 impl Default for NavBounds {
     fn default() -> Self {
         Self {
+            origin_x: px(0.),
             origin_y: px(0.),
             tabs: [Bounds::default(); NavTab::Settings as usize + 1],
         }
