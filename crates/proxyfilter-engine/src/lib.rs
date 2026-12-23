@@ -19,6 +19,7 @@ pub mod platform;
 pub mod process;
 pub mod redirect;
 pub mod registry;
+pub(crate) mod sniff;
 pub mod system_proxy;
 pub(crate) mod transparent;
 pub mod tun;
@@ -52,9 +53,10 @@ pub use os_compat::{
 };
 pub use platform::is_process_elevated;
 pub use process::{
-    build_app_snapshot, capture_app_snapshot, current_process_rss_kb, known_proxy_cores,
-    list_running_processes, lookup_tcp_owner, lookup_tcp_peer, lookup_udp_owner, AppPortEntry,
-    AppProcessSnapshot, RunningProcessInfo,
+    build_app_snapshot, capture_app_snapshot, current_process_rss_kb, family_of, known_proxy_cores,
+    list_process_nodes, list_running_processes, lookup_process, lookup_tcp_owner, lookup_tcp_peer,
+    lookup_udp_owner, AppPortEntry, AppProcessSnapshot, FamilyMember, FamilyRole, ProcessNode,
+    RunningProcessInfo,
 };
 pub use registry::{EngineDescriptor, EngineRegistry};
 pub use system_proxy::{

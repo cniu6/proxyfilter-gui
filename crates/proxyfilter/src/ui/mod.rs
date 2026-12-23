@@ -82,6 +82,8 @@ pub(super) enum SettingsTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToolTab {
+    /// The tool table and the quick tools below it.
+    Home,
     Sockets,
     Wifi,
     Ip,
@@ -197,6 +199,7 @@ pub struct ProxyFilterApp {
     host_env: HostEnvironment,
     proto_filter: ProtoFilter,
     tool_tab: ToolTab,
+    quick_tools: views::tools::State,
     port_lookup: views::port_lookup::State,
     ip_info: views::ip_info::State,
     wifi: views::wifi::State,
@@ -232,6 +235,10 @@ pub struct ProxyFilterApp {
     batch_io: Option<views::batch_io::BatchIoModal>,
     profile_order: Vec<String>,
     proc_modal: Option<views::rules::proc_modal::ProcModalState>,
+    /// Numbers picker dialogs and window drags, so late results are dropped.
+    proc_modal_epoch: u64,
+    /// Proxy cores seen by the last process read, offered by the templates.
+    detected_cores: Vec<String>,
     profile_name: Field,
     proxy_scroll: UniformListScrollHandle,
     rule: Option<RuleDraft>,
@@ -439,7 +446,8 @@ impl ProxyFilterApp {
             wide: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
-            tool_tab: ToolTab::Sockets,
+            tool_tab: ToolTab::Home,
+            quick_tools: views::tools::State::new(window, cx),
             port_lookup: views::port_lookup::State::new(window, cx),
             wifi: views::wifi::State::new(window, cx),
             ip_info: views::ip_info::State::new(window, cx),
@@ -472,6 +480,8 @@ impl ProxyFilterApp {
             tun_modal: None,
             profile_order,
             proc_modal: None,
+            proc_modal_epoch: 0,
+            detected_cores: Vec::new(),
             profile_name: Field::new("", common::profile_placeholder, window, cx),
             proxy_scroll: UniformListScrollHandle::new(),
             rule: None,
@@ -753,6 +763,7 @@ impl ProxyFilterApp {
         self.wifi.refresh(window, cx);
         self.ip_info.refresh(window, cx);
         self.port_lookup.refresh(window, cx);
+        self.quick_tools.refresh(window, cx);
         self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);
@@ -1099,17 +1110,27 @@ impl ProxyFilterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_program_picker(
+            target,
+            views::rules::proc_modal::Source::Running,
+            Vec::new(),
+            window,
+            cx,
+        );
+    }
+
+    /// Open the picker on one tab with some programs already ticked.
+    pub(in crate::ui) fn open_program_picker(
+        &mut self,
+        target: views::rules::proc_modal::ProcModalTarget,
+        source: views::rules::proc_modal::Source,
+        programs: Vec<views::rules::proc_modal::Program>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.confirm = None;
-        if self
-            .proc_modal
-            .as_ref()
-            .is_some_and(|m| m.target == target && !m.loading)
-        {
-            self.proc_modal = None;
-            cx.notify();
-            return;
-        }
-        views::rules::proc_modal::ProcModalState::open(self, target, window, cx);
+        views::rules::proc_modal::ProcModalState::open(self, target, source, programs, window, cx);
+        cx.notify();
     }
 
     pub(in crate::ui) fn request_close_rule_editor(&mut self, cx: &mut Context<Self>) {

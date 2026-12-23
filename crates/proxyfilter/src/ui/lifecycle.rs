@@ -95,7 +95,10 @@ impl ProxyFilterApp {
                     if app.busy().is_none() {
                         app.snapshot = app.core.telemetry.snapshot(64);
                         app.profiles_cache.poll(&app.core, cx);
-                        if app.active_tab == NavTab::Tools && app.tool_tab == ToolTab::Sockets {
+                        // The tool table shows socket counts, so it reads once too.
+                        if app.active_tab == NavTab::Tools
+                            && matches!(app.tool_tab, ToolTab::Home | ToolTab::Sockets)
+                        {
                             app.tick_port_lookup(window, cx);
                         }
                         if app.active_tab == NavTab::Connections {

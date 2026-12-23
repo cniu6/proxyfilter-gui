@@ -2,6 +2,31 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 选择程序弹窗（2026-12-23）
+
+分支 `claude/program-picker`，已合入 `main` 的 `3582f5f`。Ubuntu 24.04，4 核，rustc 1.97.0。行为说明见[规则页](RULES_PAGE.md#选择程序弹窗)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings`，默认特性与 `--no-default-features` | 通过 |
+| `cargo test --locked --workspace` | 1156 通过，0 失败（8 项需要特权，按设计忽略） |
+| `cargo test --locked --workspace --no-default-features` | 726 通过，0 失败 |
+| Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过 |
+| macOS 交叉类型检查（`aarch64-apple-darwin`，全部目标，Metal 着色器用空文件代替） | 通过，只证明能编译 |
+
+**真实窗口实测（Linux X11，Xvfb + xfwm4，软件渲染）。** 数据目录是临时目录，程序是自制的演示程序：一个带窗口的主程序、两个同目录辅助程序、两个系统程序。
+
+- 拖到窗口上出现方框，本窗口退到后面，松手后回来并列出 5 个程序，前 3 个默认勾选；只点一下给出用法提示；拖到桌面或本窗口有说明；拖动中按 `Esc`（按住 50 毫秒以上）只取消拖动，弹窗还在。
+- 文件夹：手输路径、系统文件夹选择器、超出上限的提示。连接：右键打开文件位置（Thunar 选中该文件）、勾选同一文件夹、勾选程序的所有连接、用所选程序建规则。
+- 从编辑器加入草稿，从工具栏直接建阻断规则。
+- 四个标签共用已选清单，`Shift` 连选，深浅主题，英文界面在 760×540 下底部按钮不遮挡列表。
+- Wayland（Weston）：拖动按钮停用，窗口标签说明原因，其余标签可用。
+
+**Windows 部分在 Wine 9.0 里运行过。** 把 `window_pick/win32.rs` 和进程树代码原样编进一个小程序：能找到指针下的窗口、画出方框，并把同目录辅助程序和别处的程序分对。完整界面没有在 Wine 里运行。
+
+**未覆盖。** 没有在真实的 Windows 和 macOS 桌面上拖过窗口，也没有测多显示器、混合缩放、商店应用、管理员程序、XPC 服务；逐项列在[长期审计清单](REAL_DEVICE_TESTING.md)。没有在 GNOME、KDE 真机上测。
+
 ## 服务与无头实例控制通道 IPC（2026-12-20）
 
 分支 `feat/service-ipc`（基于检查点 `d04c0e3` 完成编译、lint 修复与验证）。测试全部使用临时目录、独立命名管道与回环端口，未安装或操作真实 Windows 服务及宿主配置。
@@ -870,3 +895,20 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 **本轮纳入验证的改动。** PR #36 与 #37 的自动故障转移、失败原因分类、残留清理、PPX 逐条导入报告、DirectNIC 异系统网卡回退、规则/连接/节点表格与窄窗修复、图表绘制不走 GPUI shape cache，以及四语文案均在上述本地测试与远端检查覆盖范围内；表格、弹窗、窄窗与托盘的真实桌面交互仍按[长期清单](REAL_DEVICE_TESTING.md)保留为未覆盖。
 
 **未覆盖。** 未在 `caaa863` 手动运行远程 `workflow_dispatch` 的 `test` / `build`；未做真实驱动、双物理网卡、第三方代理与上游、实体读屏器、多屏混合 DPI、输入法组合输入、系统语言切换重启、1 小时耐力压测及安装包实装。上述项目不能由单元测试或静态扫描替代。
+
+## 分流排查：域名规则、分片、重置与 Windows 规则顺序（2026-12-23）
+
+基线：`main` `8a01e41`。环境：Ubuntu 24.04.5 LTS 容器，内核 6.18（IPv6 关闭），rustc 1.97.0，`--no-default-features` 无窗口版。应用、服务器和 7 种代理节点（SOCKS5、带认证 SOCKS5、HTTP、带认证 HTTP、HTTPS、Shadowsocks、不可用节点）放在两个网络命名空间里，应用一侧有两块网卡，用真实 TCP/UDP/TLS/QUIC 流量逐项比对出口地址。
+
+| 50 项分流用例 | 修复前不符合 | 修复后不符合 |
+| --- | --- | --- |
+| TUN | 14 | 0 |
+| nftables | 12 | 0 |
+| eBPF | 11 | 0 |
+| 指定网卡（含 4 项路由专项） | 14 + 4 | 0 |
+| TUN / nftables / eBPF 启用 FakeIP | 未测 | 0 |
+
+- **本机检查**：`cargo fmt --all -- --check`；`cargo clippy --locked --workspace --all-targets -- -D warnings`，默认特性与 `--no-default-features` 各一次；`cargo test --locked --workspace --no-default-features`；`scripts/netns/run-all.sh`（新增按站点名判定的两行）。全部通过。
+- **Windows**：引擎与核心用 `x86_64-pc-windows-gnu` 交叉 clippy，无警告。
+- **压力**：100 并发 2000 个短连接无失败。端口规则走代理、服务器先开口且配有域名规则时，每个连接多等 100 毫秒。
+- **未覆盖**：默认特性的测试（本机缺 `libxkbcommon`，由 CI 运行）、IPv6 实测、Windows 与 macOS 真机。WFP 防火墙和 WinDivert 的改动只有单元测试与交叉检查。

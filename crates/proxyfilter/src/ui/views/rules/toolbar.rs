@@ -173,8 +173,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
                 )
                 .child(template::menu(app, cx))
                 .child(preview)
-                .child(processes::read_button_for(
-                    app,
+                .child(processes::open_button(
                     super::proc_modal::ProcModalTarget::QuickCreate,
                     cx,
                 )),

@@ -8,6 +8,7 @@
 | 让 Agent 从帮助发现参数、隔离运行 CLI | [随包使用指南](../agent-readme.md) |
 | 键盘与读屏操作、正式版检查、代理、安装与回退 | [更新与无障碍](UPDATES_AND_ACCESSIBILITY.md) |
 | 多个代理入口、客户端白名单、监听与出口网卡、系统代理 | [独立代理端口](PROXY_PORTS.md) |
+| 小工具总页、域名解析、端口检测、编码与时间换算 | [小工具总页](QUICK_TOOLS.md) |
 | 哪个程序占用了端口、IPv6 网段和端点计算 | [端口占用与地址工具](PORT_LOOKUP.md) |
 | 多网卡已保存网络、优先级和自动连接 | [无线网络](WIFI.md) |
 | 公网归属、节点服务器地址、双栈出口与缓存 | [IP 信息](IP_INFO.md) |
@@ -23,7 +24,7 @@
 | macOS Network Extension 打包、签名、公证与首次允许 | [macOS 系统扩展](../macos/NetworkExtension/README.md) |
 | Windows WFP 重定向驱动编译、测试签名与认证签名 | [Windows 重定向驱动](../windows/wfp-redirect/README.md) |
 | L1–L8 全层引擎技术调研、Win7–11/Linux/macOS 兼容矩阵与驱动边界 | [引擎调研与跨系统兼容](ENGINE_COMPATIBILITY_AND_IMPLEMENTATION.md) |
-| 规则页、配置弹窗、进程快照弹窗、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
+| 规则页、配置弹窗、选择程序弹窗（窗口定位、子程序、文件夹）、连接/网卡选择器与规则表格 | [规则页与配置档案](RULES_PAGE.md) |
 | 各项开关在哪些引擎生效、本机代理内核自动绕过、并发连接上限、怎样排查 DNS 循环 | [防护边界](ADVANCED_PROTECTION.md) |
 | 配置生命周期、热更新、用量统计 | [单进程架构](ARCHITECTURE.md) |
 | 新功能在哪一层实现、哪些界面组件可复用 | [开发规范](../CLAUDE.md) · [桌面设计](UI_DESIGN_SYSTEM.md) |

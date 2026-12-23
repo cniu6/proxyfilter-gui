@@ -8,6 +8,7 @@ mod batch_bar;
 mod batch_tests;
 pub(in crate::ui) mod display;
 mod page;
+mod row_menu;
 pub(in crate::ui) mod table;
 #[cfg(test)]
 mod tests;

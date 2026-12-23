@@ -259,6 +259,17 @@ pub(crate) fn address_net_count(text: &str) -> Option<usize> {
     address_nets(text).ok().map(|v| v.len())
 }
 
+/// The prefixes a rule's address conditions cover, with ranges and wildcards
+/// expanded the way matching does, for engines that hand them to the system.
+pub fn rule_networks(rule: &RoutingRule) -> Vec<IpNet> {
+    rule.cidrs
+        .iter()
+        .filter_map(|entry| address_nets(entry).ok())
+        .flatten()
+        .map(|net| net.trunc())
+        .collect()
+}
+
 /// Whether one port entry (single or `a-b`) is valid.
 pub(crate) fn valid_port_term(text: &str) -> bool {
     port_range(text).is_ok()
@@ -428,24 +439,11 @@ impl Filters {
         query: &FlowQuery<'_>,
         norm: &Normalized<'_>,
     ) -> bool {
-        use TransportProtocol::{Any, Quic, Udp};
-        if proto != Any && proto != query.protocol && !(proto == Udp && query.protocol == Quic) {
-            return false;
-        }
-        if !self.ports.is_empty() && !self.ports.iter().any(|p| p.contains(query.dst_port)) {
+        if !self.meets_transport(proto, query) {
             return false;
         }
         // Rules without globs have either no process filter or an exact index match.
-        if self.has_glob
-            && !self.processes.iter().any(|pattern| {
-                let value: &str = if pattern.contains('/') {
-                    &norm.path
-                } else {
-                    &norm.name
-                };
-                !value.is_empty() && glob(pattern, value)
-            })
-        {
+        if self.has_glob && !process_match(self.processes.iter().map(|p| &**p), norm) {
             return false;
         }
         let domain_match = || {
@@ -469,4 +467,55 @@ impl Filters {
         }
         self.networks.is_empty() || ip_match()
     }
+
+    /// Whether every condition except the domain holds. `rule` supplies the
+    /// exact process names the index took out of `self`.
+    pub fn matches_but_domain(
+        &self,
+        rule: &RoutingRule,
+        query: &FlowQuery<'_>,
+        norm: &Normalized<'_>,
+    ) -> bool {
+        if !self.meets_transport(rule.protocol, query) {
+            return false;
+        }
+        if !rule.processes.is_empty() {
+            let known: Vec<String> = rule
+                .processes
+                .iter()
+                .map(|p| normalized_path(p.trim()))
+                .collect();
+            if !process_match(known.iter().map(String::as_str), norm) {
+                return false;
+            }
+        }
+        // With both kinds of host condition required, the address must match too.
+        self.any_host
+            || self.networks.is_empty()
+            || query.dst_ip.is_some_and(|ip| {
+                let canonical = ip.to_canonical();
+                self.networks
+                    .iter()
+                    .any(|net| net.contains(&ip) || net.contains(&canonical))
+            })
+    }
+
+    fn meets_transport(&self, proto: TransportProtocol, query: &FlowQuery<'_>) -> bool {
+        use TransportProtocol::{Any, Quic, Udp};
+        (proto == Any || proto == query.protocol || (proto == Udp && query.protocol == Quic))
+            && (self.ports.is_empty() || self.ports.iter().any(|p| p.contains(query.dst_port)))
+    }
+}
+
+/// Whether any process pattern fits: patterns with a `/` compare the full
+/// path, others the file name.
+fn process_match<'a>(mut patterns: impl Iterator<Item = &'a str>, norm: &Normalized<'_>) -> bool {
+    patterns.any(|pattern| {
+        let value: &str = if pattern.contains('/') {
+            &norm.path
+        } else {
+            &norm.name
+        };
+        !value.is_empty() && glob(pattern, value)
+    })
 }

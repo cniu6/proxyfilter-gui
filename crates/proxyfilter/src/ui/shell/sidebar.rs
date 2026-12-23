@@ -219,6 +219,9 @@ impl ProxyFilterApp {
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.navigate(tab);
+                if tab == NavTab::Tools {
+                    this.show_tool(crate::ui::ToolTab::Home);
+                }
                 if !event.is_keyboard() {
                     window.blur(cx);
                 }

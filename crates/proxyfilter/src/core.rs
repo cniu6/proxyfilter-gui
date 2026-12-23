@@ -10,6 +10,8 @@ mod health;
 #[cfg(feature = "desktop")]
 pub(crate) mod ip_info;
 mod lifecycle;
+#[cfg(feature = "desktop")]
+pub(crate) mod net_check;
 mod notices;
 pub(crate) mod passphrase;
 mod policy;

@@ -4,6 +4,7 @@
 
 pub mod buffer;
 pub mod device;
+pub(crate) mod fragments;
 #[cfg(test)]
 mod ipv6_tests;
 pub mod stack;
