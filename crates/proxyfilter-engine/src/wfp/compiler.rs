@@ -4,20 +4,27 @@
 //! Kept OS-independent so all compilation, CIDR bitmasking, port-range parsing,
 //! and self/loopback safety-permit invariants are verified headlessly in tests.
 
+use super::programs::Program;
 use ipnet::IpNet;
 use proxyfilter_core::{
-    rule_networks, CompiledRuleSnapshot, DnsAndLeakConfig, Ipv6LeakPolicy, QuicFallbackPolicy,
-    RoutingRule, RuleAction, TransportProtocol,
+    program_matches, rule_networks, AutoBypassReason, CompiledRuleSnapshot, DnsAndLeakConfig,
+    Ipv6LeakPolicy, QuicFallbackPolicy, RoutingRule, RuleAction, TransportProtocol,
 };
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 /// Hard upper bound on generated BFE filters per transaction to avoid kernel exhaustion.
 pub const MAX_WFP_FILTERS: usize = 512;
+/// Weight class of the programs that are exempt from every rule.
+const EXEMPT_WEIGHT: u8 = 14;
 /// Weight class of the leak guards, above every rule.
 const LEAK_WEIGHT: u8 = 13;
 /// Weight class of the user's rules.
 const RULE_WEIGHT: u8 = 12;
+/// Weight class of the default action, below every rule.
+const DEFAULT_WEIGHT: u8 = 11;
+/// Filters kept free for what is added after the rules.
+const RESERVED_FILTERS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WfpLayer {
@@ -91,7 +98,11 @@ impl WfpFilterSpec {
 pub struct WfpCompileReport {
     pub specs: Vec<WfpFilterSpec>,
     pub skipped_domain_rules: usize,
-    pub skipped_wildcard_apps: usize,
+    /// Process patterns without a full path that no known program fits yet.
+    pub unmatched_apps: usize,
+    /// Whether the filters depend on which programs run, because a rule names
+    /// a program without its path or running proxy cores are exempt.
+    pub follows_programs: bool,
     pub truncated: bool,
 }
 
@@ -151,11 +162,16 @@ fn concrete_app_path(pattern: &str) -> Option<String> {
 }
 
 /// Compile routing block rules and leak-guard policies into WFP ALE filter specs.
+///
+/// Windows matches a program by its full path only. `programs` are the ones
+/// seen running so far; a rule that names a program without its path covers
+/// those that fit.
 pub fn compile_wfp_specs(
     snapshot: &CompiledRuleSnapshot,
     dns: &DnsAndLeakConfig,
     dns_ip_leak_protection: bool,
     self_exe: Option<&str>,
+    programs: &[Program],
 ) -> WfpCompileReport {
     let mut report = WfpCompileReport::default();
 
@@ -207,16 +223,19 @@ pub fn compile_wfp_specs(
     // 2. User rules, in evaluation order. A rule that lets traffic through is a
     // permit, so a block further down does not swallow its exception.
     let first = report.specs.len();
-    for rule in snapshot.rules().iter().filter(|rule| rule.enabled) {
+    let rules = snapshot.reachable_rules();
+    for rule in rules.into_iter().filter(|rule| rule.enabled) {
         for (protocol, action) in actions_of(rule) {
-            compile_single_rule(rule, protocol, action, &mut report);
+            compile_single_rule(rule, protocol, action, programs, &mut report);
         }
         if report.truncated {
             break;
         }
     }
+    let default_block = matches!(snapshot.fallback_action(), RuleAction::Block);
     // Permits with no block after them change nothing.
-    while report.specs.len() > first
+    while !default_block
+        && report.specs.len() > first
         && report.specs.last().map(|s| s.action) == Some(WfpAction::Permit)
     {
         report.specs.pop();
@@ -263,7 +282,94 @@ pub fn compile_wfp_specs(
         );
     }
 
+    // 4. What the other engines leave alone before asking the rules.
+    if report.specs.iter().any(|s| s.action == WfpAction::Block) || default_block {
+        push_exempt_programs(dns, programs, &mut report);
+    }
+    if default_block {
+        push_default_block(dns, &mut report);
+    }
+
     report
+}
+
+/// Running proxy cores, and the system resolver's own queries, keep their way
+/// out: cutting them off would cut off everything that goes through them.
+fn push_exempt_programs(
+    dns: &DnsAndLeakConfig,
+    programs: &[Program],
+    report: &mut WfpCompileReport,
+) {
+    report.follows_programs |= dns.auto_exempt_proxy_cores || dns.prevent_dnscache_loop;
+    for program in programs {
+        let port = match dns.check_auto_bypass(&program.name, &program.path, 53) {
+            Some(AutoBypassReason::ProxyCore) => None,
+            Some(AutoBypassReason::DnsCacheLoop) => Some(WfpPortMatch::Exact(53)),
+            _ => continue,
+        };
+        for layer in [WfpLayer::AleAuthConnectV4, WfpLayer::AleAuthConnectV6] {
+            push_bounded(
+                report,
+                WfpFilterSpec {
+                    name: format!("ProxyFilterGUI Exempt: {}", program.name),
+                    layer,
+                    action: WfpAction::Permit,
+                    weight: EXEMPT_WEIGHT,
+                    order: 0,
+                    app_path: Some(program.path.clone()),
+                    remote_cidr: None,
+                    remote_port: port,
+                    protocol: None,
+                },
+            );
+        }
+    }
+}
+
+/// The default action "block". Like the other engines it covers TCP and UDP;
+/// ICMP keeps working, which IPv6 needs to find its neighbours.
+fn push_default_block(dns: &DnsAndLeakConfig, report: &mut WfpCompileReport) {
+    let mut add = |name: &str, layer, action, order, remote_cidr, remote_port, protocol| {
+        report.specs.push(WfpFilterSpec {
+            name: format!("ProxyFilterGUI Default: {name}"),
+            layer,
+            action,
+            weight: DEFAULT_WEIGHT,
+            order,
+            app_path: None,
+            remote_cidr,
+            remote_port,
+            protocol: Some(protocol),
+        });
+    };
+    let (v4, v6) = (WfpLayer::AleAuthConnectV4, WfpLayer::AleAuthConnectV6);
+    // Renewing the address lease; losing it would take the whole network down.
+    for (layer, port) in [(v4, 67), (v6, 547)] {
+        let port = Some(WfpPortMatch::Exact(port));
+        let udp = WfpProtocol::Udp;
+        add("DHCP", layer, WfpAction::Permit, 1, None, port, udp);
+    }
+    if dns.bypass_lan_multicast {
+        for net in [
+            "224.0.0.0/4",
+            "255.255.255.255/32",
+            "169.254.0.0/16",
+            "ff00::/8",
+            "fe80::/10",
+        ] {
+            let net: IpNet = net.parse().expect("constant network");
+            let layer = if net.addr().is_ipv4() { v4 } else { v6 };
+            let cidr = Some(wfp_cidr(net));
+            for protocol in [WfpProtocol::Tcp, WfpProtocol::Udp] {
+                add("local", layer, WfpAction::Permit, 1, cidr, None, protocol);
+            }
+        }
+    }
+    for layer in [v4, v6] {
+        for protocol in [WfpProtocol::Tcp, WfpProtocol::Udp] {
+            add("block", layer, WfpAction::Block, 0, None, None, protocol);
+        }
+    }
 }
 
 fn verdict(action: &RuleAction) -> WfpAction {
@@ -300,7 +406,12 @@ fn rule_protocol_for_layer(proto: TransportProtocol, layer: WfpLayer) -> Option<
 }
 
 fn push_bounded(report: &mut WfpCompileReport, spec: WfpFilterSpec) {
-    if report.specs.len() >= MAX_WFP_FILTERS {
+    let room = if spec.weight == RULE_WEIGHT {
+        MAX_WFP_FILTERS - RESERVED_FILTERS
+    } else {
+        MAX_WFP_FILTERS
+    };
+    if report.specs.len() >= room {
         report.truncated = true;
         return;
     }
@@ -311,6 +422,7 @@ fn compile_single_rule(
     rule: &RoutingRule,
     protocol: TransportProtocol,
     action: WfpAction,
+    programs: &[Program],
     report: &mut WfpCompileReport,
 ) {
     // Rules requiring domain matching (including domain+CIDR AND rules, and
@@ -328,10 +440,19 @@ fn compile_single_rule(
         for p in &rule.processes {
             if let Some(full) = concrete_app_path(p) {
                 apps.push(Some(full));
-            } else {
-                report.skipped_wildcard_apps += 1;
+                continue;
             }
+            report.follows_programs = true;
+            let known = apps.len();
+            for program in programs {
+                if program_matches(std::slice::from_ref(p), &program.name, &program.path) {
+                    apps.push(Some(program.path.clone()));
+                }
+            }
+            report.unmatched_apps += usize::from(apps.len() == known);
         }
+        apps.sort_unstable();
+        apps.dedup();
         if apps.is_empty() {
             return;
         }
@@ -442,9 +563,9 @@ mod tests {
             ..Default::default()
         };
 
-        let report = compile_wfp_specs(&snap, &dns, true, Some(r"C:\App\proxyfilter.exe"));
+        let report = compile_wfp_specs(&snap, &dns, true, Some(r"C:\App\proxyfilter.exe"), &[]);
         assert_eq!(report.skipped_domain_rules, 1);
-        assert_eq!(report.skipped_wildcard_apps, 1);
+        assert_eq!(report.unmatched_apps, 1);
         assert!(!report.truncated);
 
         // Safety permits: 2 self-EXE + 2 loopback = 4 weight-15 permits.
@@ -509,7 +630,7 @@ mod tests {
             ..Default::default()
         }];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), true, None);
+        let report = compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), true, None, &[]);
         let icmp_specs: Vec<_> = report
             .specs
             .iter()
@@ -560,7 +681,7 @@ mod tests {
             },
         ];
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        let report = compile_wfp_specs(&snap, &dns, false, None);
+        let report = compile_wfp_specs(&snap, &dns, false, None, &[]);
         assert!(!report
             .specs
             .iter()
@@ -605,7 +726,13 @@ mod tests {
             ..Default::default()
         };
         let mut report = WfpCompileReport::default();
-        compile_single_rule(&rule, TransportProtocol::Any, WfpAction::Block, &mut report);
+        compile_single_rule(
+            &rule,
+            TransportProtocol::Any,
+            WfpAction::Block,
+            &[],
+            &mut report,
+        );
         assert_eq!(report.skipped_domain_rules, 1);
         assert!(
             report.specs.is_empty(),
@@ -625,7 +752,7 @@ mod tests {
 
     fn rule_specs(rules: Vec<RoutingRule>) -> Vec<WfpFilterSpec> {
         let snap = CompiledRuleSnapshot::compile(1, rules, vec![], RuleAction::Direct);
-        compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None)
+        compile_wfp_specs(&snap, &DnsAndLeakConfig::default(), false, None, &[])
             .specs
             .into_iter()
             .filter(|s| s.weight == RULE_WEIGHT)
@@ -718,11 +845,137 @@ mod tests {
             quic_policy: QuicFallbackPolicy::DropUdp443ToForceTcp,
             ..Default::default()
         };
-        let specs = compile_wfp_specs(&snap, &dns, false, None).specs;
+        let specs = compile_wfp_specs(&snap, &dns, false, None, &[]).specs;
         let of = |name: &str| {
             let spec = specs.iter().find(|s| s.name.contains(name)).unwrap();
             spec.full_weight()
         };
         assert!(of("Block QUIC") > of("Rule: all"));
+    }
+
+    fn program(path: &str) -> Program {
+        Program {
+            name: path.rsplit('\\').next().unwrap().into(),
+            path: path.into(),
+        }
+    }
+
+    fn specs_with(
+        rules: Vec<RoutingRule>,
+        default: RuleAction,
+        dns: &DnsAndLeakConfig,
+    ) -> WfpCompileReport {
+        let programs = [
+            program(r"C:\Games\Game.exe"),
+            program(r"D:\Old\game.exe"),
+            program(r"C:\Tools\xray.exe"),
+            program(r"C:\Windows\System32\svchost.exe"),
+        ];
+        let snap = CompiledRuleSnapshot::compile(1, rules, vec![], default);
+        compile_wfp_specs(&snap, dns, false, None, &programs)
+    }
+
+    #[test]
+    fn a_rule_that_only_names_a_program_covers_every_copy_seen_running() {
+        let rule = RoutingRule {
+            processes: vec!["game.exe".into(), "never-seen.exe".into()],
+            ..block("game")
+        };
+        let report = specs_with(vec![rule], RuleAction::Direct, &DnsAndLeakConfig::default());
+        let mut paths: Vec<_> = report
+            .specs
+            .iter()
+            .filter(|s| s.name.ends_with("game") && s.layer == WfpLayer::AleAuthConnectV4)
+            .map(|s| s.app_path.as_deref().unwrap())
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(paths, [r"C:\Games\Game.exe", r"D:\Old\game.exe"]);
+        assert_eq!(report.unmatched_apps, 1);
+        assert!(report.follows_programs);
+    }
+
+    #[test]
+    fn a_program_name_nothing_fits_never_blocks_everything() {
+        let rule = RoutingRule {
+            processes: vec!["never-seen.exe".into()],
+            ..block("game")
+        };
+        let report = specs_with(vec![rule], RuleAction::Direct, &DnsAndLeakConfig::default());
+        assert!(!report.specs.iter().any(|s| s.action == WfpAction::Block));
+    }
+
+    #[test]
+    fn a_blocking_default_stays_below_rules_and_keeps_the_network_alive() {
+        let open = RoutingRule {
+            ports: vec!["443".into()],
+            action: RuleAction::Direct,
+            ..block("web")
+        };
+        let report = specs_with(vec![open], RuleAction::Block, &DnsAndLeakConfig::default());
+        let weight = |name: &str| {
+            let spec = report.specs.iter().find(|s| s.name.ends_with(name));
+            spec.unwrap_or_else(|| panic!("no filter {name}"))
+                .full_weight()
+        };
+        assert!(weight("Rule: web") > weight("Default: block"));
+        assert!(weight("Default: DHCP") > weight("Default: block"));
+        assert!(weight("Default: local") > weight("Default: block"));
+        assert!(weight("Exempt: xray.exe") > weight("Rule: web"));
+        let blocks: Vec<_> = report
+            .specs
+            .iter()
+            .filter(|s| s.action == WfpAction::Block)
+            .map(|s| (s.layer, s.protocol))
+            .collect();
+        assert_eq!(blocks.len(), 4);
+        assert!(blocks
+            .iter()
+            .all(|(_, protocol)| matches!(protocol, Some(WfpProtocol::Tcp | WfpProtocol::Udp))));
+        let dns_only = report.specs.iter().find(|s| s.name.contains("svchost.exe"));
+        assert_eq!(dns_only.unwrap().remote_port, Some(WfpPortMatch::Exact(53)));
+    }
+
+    #[test]
+    fn nothing_is_exempt_when_nothing_is_blocked() {
+        let report = specs_with(vec![], RuleAction::Direct, &DnsAndLeakConfig::default());
+        assert!(report.specs.iter().all(|s| s.weight == 15));
+    }
+
+    #[test]
+    fn filters_follow_rule_priority_and_not_the_order_in_the_file() {
+        let wide = RoutingRule {
+            priority: 10,
+            cidrs: vec!["10.0.0.0/8".into()],
+            ..block("wide")
+        };
+        let office = RoutingRule {
+            priority: 90,
+            cidrs: vec!["10.1.0.0/16".into()],
+            action: RuleAction::Direct,
+            ..block("office")
+        };
+        let specs = rule_specs(vec![wide, office]);
+        let names: Vec<_> = specs.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["ProxyFilterGUI Rule: office", "ProxyFilterGUI Rule: wide"]
+        );
+    }
+
+    #[test]
+    fn a_huge_rule_leaves_room_for_the_default_block() {
+        let huge = RoutingRule {
+            cidrs: (0..4000u32)
+                .map(|n| Ipv4Addr::from(n << 9).to_string())
+                .collect(),
+            ..block("huge")
+        };
+        let report = specs_with(vec![huge], RuleAction::Block, &DnsAndLeakConfig::default());
+        assert!(report.truncated);
+        assert!(report.specs.len() <= MAX_WFP_FILTERS);
+        assert!(report
+            .specs
+            .iter()
+            .any(|s| s.name.ends_with("Default: block")));
     }
 }

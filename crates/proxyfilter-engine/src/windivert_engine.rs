@@ -8,6 +8,8 @@
 #[cfg(windows)]
 pub mod ffi;
 pub mod nat;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+mod udp_flow;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod verdict;
 
@@ -453,28 +455,23 @@ mod win_worker {
         rewrite_outbound_to_relay, rewrite_relay_reply_to_client, DivertedFlow, DivertedFlowTable,
         FlowKey, PortDecisionBitmap, UdpFlowKey,
     };
-    use super::verdict::UdpVerdicts;
-    use crate::mixed::udp::wire;
-    use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+    use super::verdict::{UdpDecision, UdpVerdicts};
     use crate::sniff::{self, Found};
     use crate::transparent::{Intercepted, Relay};
     use crate::tun::device::OutboundGuard;
-    use crate::upstream::{shadowsocks, socks5, Credentials};
-    use crate::{EngineContext, OutboundFiveTuple};
-    use anyhow::{bail, ensure, Context, Result};
+    use crate::tun::upstream::{self, UdpReply};
+    use crate::EngineContext;
+    use anyhow::{Context, Result};
     use arc_swap::ArcSwap;
     use parking_lot::RwLock;
     use proxyfilter_core::{
-        ConnectionRecord, ConnectionState, EngineMode, NicMissingPolicy, ProxyNode, ProxyProtocol,
-        RuleAction, RuleSource, TransportProtocol,
+        ConnectionRecord, ConnectionState, EngineMode, RuleAction, RuleSource, TransportProtocol,
     };
     use std::collections::{HashMap, VecDeque};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-    use tokio::io::AsyncReadExt;
-    use tokio::net::{lookup_host, TcpSocket, TcpStream};
     use tokio::sync::{mpsc, watch};
 
     /// Diverted connections share the data plane of the redirect engines. The
@@ -880,18 +877,26 @@ mod win_worker {
             .then(|| verdicts.get(&(meta.src, meta.dst), pid, idle))
             .flatten();
         let repeated = known.is_some();
-        let mut outcome = known.unwrap_or_else(|| {
+        let UdpDecision {
+            mut outcome,
+            host,
+            named,
+        } = known.unwrap_or_else(|| {
             let host = (meta.proto == 17
                 && sniff::wants_host(ctx, &snapshot, app, meta.dst, transport))
             .then(|| quic_hello(&packets).host())
             .flatten();
-            let host = host.as_deref();
-            let (outcome, _) =
-                sniff::evaluate_named(ctx, &snapshot, app, host, meta.dst, transport);
+            let (outcome, by_name) =
+                sniff::evaluate_named(ctx, &snapshot, app, host.as_deref(), meta.dst, transport);
+            let decision = UdpDecision {
+                named: by_name && matches!(outcome.action, RuleAction::Proxy(_)),
+                outcome,
+                host,
+            };
             if meta.proto == 17 {
-                verdicts.put((meta.src, meta.dst), pid, outcome.clone(), idle);
+                verdicts.put((meta.src, meta.dst), pid, decision.clone(), idle);
             }
-            outcome
+            decision
         });
         let decided = outcome.clone();
         let protection = ctx.protection.load_full();
@@ -907,7 +912,9 @@ mod win_worker {
         if udp_blocked {
             outcome.action = RuleAction::Block;
         }
+        // A proxy that connects to the name resolves it itself: no local IPv6 address leaks.
         let ipv6_blocked = meta.is_ipv6
+            && !named
             && outcome.rule_source != RuleSource::LoopGuard
             && protection.dns_ip_leak_protection
             && dns.ipv6_policy == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
@@ -958,7 +965,7 @@ mod win_worker {
                 protocol: transport,
                 is_ipv6: meta.is_ipv6,
                 src_addr: meta.src.to_string(),
-                dst_host: meta.dst.ip().to_string(),
+                dst_host: host.unwrap_or_else(|| meta.dst.ip().to_string()),
                 dst_ip: Some(meta.dst.ip()),
                 dst_port: meta.dst.port(),
                 rule_name: outcome.rule_name,
@@ -999,6 +1006,8 @@ mod win_worker {
                 let flow = DivertedFlow {
                     orig_src: meta.src,
                     orig_dst: meta.dst,
+                    host,
+                    named,
                     pid,
                     process_name: proc_name,
                     process_path: proc_path,
@@ -1156,7 +1165,7 @@ mod win_worker {
                         let sessions_c = Arc::clone(&udp_sessions);
                         let handle_c = Arc::clone(&handle);
                         tokio::spawn(async move {
-                            let _ = handle_diverted_udp(handle_c, ctx, dgram.flow, rx_pkt).await;
+                            handle_diverted_udp(handle_c, ctx, dgram.flow, rx_pkt).await;
                             let mut guard = sessions_c.write();
                             if guard.get(&session_key).is_some_and(|e| e.id == session_id) {
                                 guard.remove(&session_key);
@@ -1169,395 +1178,52 @@ mod win_worker {
         rt.shutdown_timeout(Duration::from_secs(1));
     }
 
-    enum UdpPeer {
-        Direct,
-        Socks5(TcpStream),
-        Shadowsocks(shadowsocks::UdpSession),
-    }
-
+    /// Relay one UDP flow over the data plane shared with TUN and the redirect
+    /// engines, and hand its replies back to the app as packets.
     async fn handle_diverted_udp(
         handle: Arc<WinDivertHandle>,
         ctx: Arc<EngineContext>,
         meta: DivertedFlow,
         mut rx_from_client: mpsc::Receiver<(Vec<u8>, WinDivertAddress)>,
-    ) -> Result<()> {
-        let route = match &meta.action {
-            RuleAction::Proxy(id) => ctx.rules.snapshot().lookup_route(id),
-            _ => None,
-        };
-        let nic = match &meta.action {
-            RuleAction::DirectNic(id) => Some(id.clone()),
-            _ => meta
-                .via_nic
-                .clone()
-                .or_else(|| route.as_ref().and_then(|n| n.entry().bind_nic_id.clone())),
-        };
-        let record = ConnectionRecord {
-            id: next_divert_conn_id(),
-            timestamp_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
-            pid: meta.pid,
-            process_name: if meta.process_name.is_empty() {
-                "windivert".into()
-            } else {
-                meta.process_name.clone()
-            },
-            process_path: meta.process_path.clone(),
-            protocol: TransportProtocol::Udp,
-            is_ipv6: meta.orig_dst.is_ipv6(),
-            src_addr: meta.orig_src.to_string(),
-            dst_host: meta.orig_dst.ip().to_string(),
-            dst_ip: Some(meta.orig_dst.ip()),
-            dst_port: meta.orig_dst.port(),
-            rule_name: meta.rule_name.clone(),
-            rule_source: meta.rule_source,
-            action_label: meta.action.summary(),
-            engine_used: EngineMode::WinDivert,
-            nic_name: nic.clone().unwrap_or_else(|| "System".into()),
-            up_bytes: 0,
-            down_bytes: 0,
-            rtt_ms: 0,
-            lifetime_ms: 0,
-            state: ConnectionState::Active,
-            failure: None,
-        };
-        let flow = ctx.telemetry.begin_flow(
-            record,
-            0,
-            &meta.action,
-            ctx.protection.load().handle_direct_connections,
-        );
+    ) {
+        let (src, dst) = (meta.orig_src, meta.orig_dst);
         let idle =
             Duration::from_secs(ctx.dns_cfg.load().udp_session_timeout_secs.clamp(1, 86_400));
-        let start = Instant::now();
-        let opened = open_diverted_udp_upstream(
-            &ctx,
-            meta.orig_dst,
-            &meta.action,
-            route.as_ref().filter(|r| !r.is_chain()).map(|r| &r.exit),
-            nic.as_deref(),
-            meta.nic_missing_policy,
-        )
-        .await;
-        let (upstream, mut peer) = match opened {
-            Ok(v) => v,
-            Err(err) => {
-                ctx.telemetry.mem_logs().push(
-                    proxyfilter_core::MemLogLevel::Warn,
-                    proxyfilter_core::MemLogCategory::Error,
-                    "windivert",
-                    format!("UDP upstream open failed -> {}: {err}", meta.orig_dst),
-                );
-                flow.fail_with(crate::failure::classify(
-                    &err,
-                    matches!(meta.action, RuleAction::Proxy(_)),
-                ));
-                return Err(err);
-            }
+        let Some(target) = meta.udp_target(&ctx, RELAY) else {
+            return;
         };
-        flow.set_rtt_ms(start.elapsed().as_millis().min(u32::MAX as u128) as u32);
-        let proxied = !matches!(peer, UdpPeer::Direct);
-        let header = matches!(peer, UdpPeer::Socks5(_)).then(|| wire::header(meta.orig_dst));
-        let expected_target = wire::Target {
-            host: meta.orig_dst.ip().to_canonical().to_string(),
-            port: meta.orig_dst.port(),
-        };
-        let mut resp_buf = vec![0u8; 65_535];
-        let mut ctl_buf = [0u8; 16];
-        let mut last_reply_addr: Option<WinDivertAddress> = None;
-        let deadline = tokio::time::sleep(idle);
-        tokio::pin!(deadline);
-
+        let (to_upstream, from_client) = mpsc::channel::<Vec<u8>>(32);
+        let (reply_tx, mut replies) = mpsc::channel::<Vec<u8>>(32);
+        let relay = upstream::run_udp(target, src, idle, from_client, UdpReply::Payload(reply_tx));
+        tokio::pin!(relay);
+        let mut to_upstream = Some(to_upstream);
+        let mut back: Option<WinDivertAddress> = None;
         loop {
             tokio::select! {
                 biased;
-                _ = &mut deadline => break,
-                ctl_closed = async {
-                    match &mut peer {
-                        UdpPeer::Socks5(stream) => stream.read(&mut ctl_buf).await,
-                        UdpPeer::Direct | UdpPeer::Shadowsocks(_) => std::future::pending().await,
-                    }
-                } => {
-                    match ctl_closed {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => continue,
-                    }
-                }
-                maybe_pkt = rx_from_client.recv() => {
-                    let Some((payload, reply_addr)) = maybe_pkt else { break; };
-                    last_reply_addr = Some(reply_addr);
-                    deadline.as_mut().reset(tokio::time::Instant::now() + idle);
-                    if meta.orig_dst.port() == 53 {
-                        let protection = ctx.protection.load_full();
-                        if let Some(reason) =
-                            ctx.loop_guard
-                                .check_dns_query(&payload, proxied, &protection)
-                        {
-                            ctx.telemetry.mem_logs().push(
-                                proxyfilter_core::MemLogLevel::Warn,
-                                proxyfilter_core::MemLogCategory::Bypass,
-                                "dns-guard",
-                                format!(
-                                    "WinDivert blocked UDP DNS query -> {}: {reason:?}",
-                                    meta.orig_dst
-                                ),
-                            );
-                            continue;
-                        }
-                    }
-                    let send_res = match (&peer, &header) {
-                        (UdpPeer::Socks5(_), Some(hdr)) => {
-                            let mut framed = Vec::with_capacity(hdr.len() + payload.len());
-                            framed.extend_from_slice(hdr);
-                            framed.extend_from_slice(&payload);
-                            upstream.send(&framed).await
-                        }
-                        (UdpPeer::Shadowsocks(ss), _) => {
-                            match ss.seal(&expected_target.host, expected_target.port, &payload) {
-                                Ok(framed) => upstream.send(&framed).await,
-                                Err(_) => break,
-                            }
-                        }
-                        _ => upstream.send(&payload).await,
-                    };
-                    if send_res.is_err() {
-                        break;
-                    }
-                    flow.add_bytes(payload.len() as u64, 0);
-                }
-                recv_res = upstream.recv(&mut resp_buf) => {
-                    let Ok(n) = recv_res else { break; };
-                    deadline.as_mut().reset(tokio::time::Instant::now() + idle);
-                    let raw = &resp_buf[..n];
-                    let owned_reply;
-                    let reply = match &peer {
-                        UdpPeer::Socks5(_) => {
-                            let Some(dgram) = wire::Datagram::parse(raw) else { continue; };
-                            if !expected_target.accepts_reply(&dgram.target) {
-                                continue;
-                            }
-                            dgram.payload
-                        }
-                        UdpPeer::Shadowsocks(ss) => {
-                            let Some(((host, port), data)) = ss.open(raw) else { continue; };
-                            if !expected_target.accepts_reply(&wire::Target { host, port }) {
-                                continue;
-                            }
-                            owned_reply = data;
-                            &owned_reply
-                        }
-                        UdpPeer::Direct => raw,
-                    };
-                    let Some(mut reply_addr) = last_reply_addr else { continue; };
-                    let Some(mut packet) = build_udp_reply_packet(meta.orig_dst, meta.orig_src, reply) else {
+                Some(reply) = replies.recv() => {
+                    let Some(mut addr) = back else { continue; };
+                    let Some(mut packet) = build_udp_reply_packet(dst, src, &reply) else {
                         continue;
                     };
-                    if handle.send(&mut packet, &mut reply_addr, true).is_err() {
-                        break;
+                    if handle.send(&mut packet, &mut addr, true).is_err() {
+                        // Without a sender the relay ends and closes its record.
+                        to_upstream = None;
                     }
-                    flow.add_bytes(0, reply.len() as u64);
                 }
-            }
-        }
-        flow.close();
-        Ok(())
-    }
-
-    async fn open_diverted_udp_upstream(
-        ctx: &Arc<EngineContext>,
-        dst: SocketAddr,
-        action: &RuleAction,
-        node: Option<&ProxyNode>,
-        nic: Option<&str>,
-        nic_missing_policy: NicMissingPolicy,
-    ) -> Result<(tokio::net::UdpSocket, UdpPeer)> {
-        match action {
-            RuleAction::Direct | RuleAction::DirectNic(_) => {
-                let sock = match nic {
-                    Some(id) => {
-                        bind_udp_interface_or_fallback(dst, id, nic_missing_policy)
-                            .await?
-                            .0
-                    }
-                    None => {
-                        let any: IpAddr = if dst.is_ipv4() {
-                            Ipv4Addr::UNSPECIFIED.into()
-                        } else {
-                            Ipv6Addr::UNSPECIFIED.into()
-                        };
-                        tokio::net::UdpSocket::bind((any, 0)).await?
-                    }
-                };
-                sock.connect(dst).await?;
-                ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
-                    proto: TransportProtocol::Udp,
-                    local: sock.local_addr()?,
-                    remote: dst,
-                });
-                Ok((sock, UdpPeer::Direct))
-            }
-            RuleAction::Proxy(_) => {
-                let proxy = node.context("缺少上游代理节点")?;
-                ensure!(
-                    proxy.supports_udp
-                        && proxy.protocol.supports_mixed_udp()
-                        && proxy.auth_issue().is_none(),
-                    "WinDivert UDP 仅支持已启用 UDP 的 SOCKS5 或 Shadowsocks 上游"
-                );
-                let host = proxy
-                    .host
-                    .strip_prefix('[')
-                    .and_then(|h| h.strip_suffix(']'))
-                    .unwrap_or(&proxy.host);
-                let resolved = lookup_host((host, proxy.port))
-                    .await?
-                    .next()
-                    .context("无法解析代理节点地址")?;
-                let hop = SocketAddr::new(resolved.ip().to_canonical(), resolved.port());
-                if dst.is_ipv6()
-                    && hop.is_ipv4()
-                    && ctx.protection.load().dns_ip_leak_protection
-                    && ctx.dns_cfg.load().ipv6_policy
-                        == proxyfilter_core::Ipv6LeakPolicy::BlockIpv6WhenProxyIsV4
-                {
-                    bail!("IPv6 UDP 流量已按防泄漏策略阻断（代理上游为 IPv4）");
-                }
-                ensure_upstream_not_loop(ctx, dst, hop)?;
-                let eff_nic = nic.or(proxy.bind_nic_id.as_deref());
-                if proxy.protocol == ProxyProtocol::Shadowsocks {
-                    let ss = shadowsocks::UdpSession::from_node(proxy)?;
-                    let sock = match eff_nic {
-                        Some(id) => {
-                            bind_udp_interface_or_fallback(hop, id, nic_missing_policy)
-                                .await?
-                                .0
+                datagram = rx_from_client.recv(), if to_upstream.is_some() => match datagram {
+                    Some((payload, addr)) => {
+                        back = Some(addr);
+                        if let Some(tx) = &to_upstream {
+                            // A full queue drops the datagram, as the network would.
+                            let _ = tx.try_send(payload);
                         }
-                        None => {
-                            let any: IpAddr = if hop.is_ipv4() {
-                                Ipv4Addr::UNSPECIFIED.into()
-                            } else {
-                                Ipv6Addr::UNSPECIFIED.into()
-                            };
-                            tokio::net::UdpSocket::bind((any, 0)).await?
-                        }
-                    };
-                    let local = sock.local_addr()?;
-                    ensure!(local != hop, "Shadowsocks UDP 地址回环");
-                    sock.connect(hop).await?;
-                    ctx.loop_guard.record_server(proxy, hop.ip());
-                    ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
-                        proto: TransportProtocol::Udp,
-                        local,
-                        remote: hop,
-                    });
-                    return Ok((sock, UdpPeer::Shadowsocks(ss)));
-                }
-                let mut ctl = dial_raw(ctx, hop, eff_nic, nic_missing_policy).await?;
-                let sock = match eff_nic {
-                    Some(id) => {
-                        bind_udp_interface_or_fallback(hop, id, nic_missing_policy)
-                            .await?
-                            .0
                     }
-                    None => {
-                        tokio::net::UdpSocket::bind((ctl.local_addr()?.ip().to_canonical(), 0))
-                            .await?
-                    }
-                };
-                let local = sock.local_addr()?;
-                let (bnd_host, bnd_port) = tokio::time::timeout(
-                    Duration::from_secs(15),
-                    socks5::request(
-                        &mut ctl,
-                        Credentials::of(proxy),
-                        socks5::UDP_ASSOCIATE,
-                        &local.ip().to_string(),
-                        local.port(),
-                    ),
-                )
-                .await??;
-                ensure!(bnd_port != 0, "SOCKS5 UDP 中继端口无效");
-                let relay_ip = if bnd_host.eq_ignore_ascii_case(host) {
-                    hop.ip().to_canonical()
-                } else {
-                    let parsed = bnd_host
-                        .parse::<IpAddr>()
-                        .context("SOCKS5 UDP 中继主机无效")?
-                        .to_canonical();
-                    ensure!(
-                        parsed.is_unspecified() || parsed == hop.ip().to_canonical(),
-                        "SOCKS5 UDP 中继地址不匹配"
-                    );
-                    hop.ip().to_canonical()
-                };
-                let relay = SocketAddr::new(relay_ip, bnd_port);
-                ensure!(local != relay, "SOCKS5 UDP 中继地址回环");
-                ensure_upstream_not_loop(ctx, dst, relay)?;
-                sock.connect(relay).await?;
-                ctx.loop_guard.record_server(proxy, hop.ip());
-                ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
-                    proto: TransportProtocol::Udp,
-                    local,
-                    remote: relay,
-                });
-                Ok((sock, UdpPeer::Socks5(ctl)))
+                    None => to_upstream = None,
+                },
+                () = &mut relay => break,
             }
-            _ => bail!("不支持的 WinDivert UDP 路由动作"),
         }
-    }
-
-    /// Reject an upstream hop that resolves to a local listener (our own Mixed
-    /// proxy or a relay port) or that would ask the proxy to dial itself. Must
-    /// run before any socket is dialed; a rejected route never falls back to
-    /// direct, the caller returns an error and the flow is marked failed.
-    fn ensure_upstream_not_loop(
-        ctx: &Arc<EngineContext>,
-        dst: SocketAddr,
-        hop: SocketAddr,
-    ) -> Result<()> {
-        let hop_ip = hop.ip().to_canonical();
-        ensure!(
-            !ctx.loop_guard
-                .targets_listener(&hop_ip.to_string(), hop.port()),
-            "WinDivert 上游指向本地代理端口"
-        );
-        ensure!(
-            ctx.loop_guard
-                .check_upstream_loop(
-                    &dst.ip().to_canonical().to_string(),
-                    dst.port(),
-                    &hop_ip.to_string(),
-                    hop.port(),
-                )
-                .is_none(),
-            "WinDivert 上游代理地址回环"
-        );
-        Ok(())
-    }
-
-    async fn dial_raw(
-        ctx: &Arc<EngineContext>,
-        target: SocketAddr,
-        nic: Option<&str>,
-        nic_missing_policy: NicMissingPolicy,
-    ) -> Result<TcpStream> {
-        let sock = if target.is_ipv4() {
-            TcpSocket::new_v4()?
-        } else {
-            TcpSocket::new_v6()?
-        };
-        if let Some(id) = nic {
-            let _ = bind_tcp_interface_or_fallback(&sock, target, id, nic_missing_policy).await?;
-        }
-        let stream = tokio::time::timeout(Duration::from_secs(15), sock.connect(target)).await??;
-        ctx.loop_guard.register_outbound_socket(OutboundFiveTuple {
-            proto: TransportProtocol::Tcp,
-            local: stream.local_addr()?,
-            remote: stream.peer_addr()?,
-        });
-        Ok(stream)
     }
 
     #[cfg(test)]
@@ -1575,21 +1241,6 @@ mod win_worker {
             assert!(relay.tcp6.local_addr().unwrap().ip().is_ipv6());
             assert_ne!(relay.tcp_port, 0);
             assert_ne!(relay.udp_port, 0);
-        }
-
-        #[test]
-        fn upstream_loop_check_rejects_listener_port_without_direct_fallback() {
-            // A LoopGuard with a registered local listener must reject an
-            // upstream hop aimed at it; the caller returns Err and never dials.
-            let ctx =
-                crate::transparent::tests::ctx(proxyfilter_core::RuleAction::Proxy("x".into()));
-            let listener: SocketAddr = "127.0.0.1:41888".parse().unwrap();
-            ctx.loop_guard.register_listener(listener);
-            let dst: SocketAddr = "203.0.113.5:443".parse().unwrap();
-            assert!(ensure_upstream_not_loop(&ctx, dst, listener).is_err());
-            // A different port is allowed through this check.
-            let other: SocketAddr = "127.0.0.1:41889".parse().unwrap();
-            assert!(ensure_upstream_not_loop(&ctx, dst, other).is_ok());
         }
     }
 }

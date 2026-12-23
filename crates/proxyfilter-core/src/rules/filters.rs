@@ -507,6 +507,21 @@ impl Filters {
     }
 }
 
+/// Whether a program fits one of a rule's process patterns, as the matcher
+/// decides it, for engines that turn rules into filters of the system.
+pub fn program_matches(patterns: &[String], name: &str, path: &str) -> bool {
+    let norm = Normalized::new(&FlowQuery {
+        process_name: name,
+        process_path: path,
+        dst_domain: None,
+        dst_ip: None,
+        dst_port: 0,
+        protocol: TransportProtocol::Any,
+    });
+    let patterns: Vec<String> = patterns.iter().map(|p| normalized_path(p.trim())).collect();
+    process_match(patterns.iter().map(String::as_str), &norm)
+}
+
 /// Whether any process pattern fits: patterns with a `/` compare the full
 /// path, others the file name.
 fn process_match<'a>(mut patterns: impl Iterator<Item = &'a str>, norm: &Normalized<'_>) -> bool {

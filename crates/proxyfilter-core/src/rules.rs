@@ -29,7 +29,7 @@ use crate::model::{
 };
 use anyhow::Result;
 use arc_swap::ArcSwap;
-pub use filters::rule_networks;
+pub use filters::{program_matches, rule_networks};
 use index::RuleIndex;
 pub use order::{
     evaluation_order, evaluation_order_with_default, insert_rule_with_default, move_entry,
@@ -445,7 +445,8 @@ impl CompiledRuleSnapshot {
         decision
     }
 
-    /// Return the compiled rule list in priority order (read-only).
+    /// Return the rules as they were given; see [`Self::reachable_rules`] for
+    /// the order they are decided in.
     pub fn rules(&self) -> &[RoutingRule] {
         &self.rules
     }
@@ -453,6 +454,31 @@ impl CompiledRuleSnapshot {
     /// Return all configured upstream proxy nodes in this snapshot.
     pub fn proxies(&self) -> Vec<ProxyNode> {
         self.proxies.values().cloned().collect()
+    }
+
+    /// The rules that can still decide something, highest priority first:
+    /// those placed below the Default rule never do. For engines that turn the
+    /// whole list into filters or routes instead of asking per flow.
+    pub fn reachable_rules(&self) -> Vec<&RoutingRule> {
+        let floor = self
+            .default_policy
+            .priority
+            .filter(|_| self.default_policy.enabled);
+        order::evaluation_order(&self.rules)
+            .into_iter()
+            .map(|index| &self.rules[index])
+            .take_while(|rule| floor.is_none_or(|floor| rule.priority >= floor))
+            .collect()
+    }
+
+    /// What happens to a flow no rule matches: with the Default rule switched
+    /// off it goes direct.
+    pub fn fallback_action(&self) -> &RuleAction {
+        if self.invalid || self.default_policy.enabled {
+            &self.default_action
+        } else {
+            &RuleAction::Direct
+        }
     }
 
     /// Return the snapshot's fallback default action.

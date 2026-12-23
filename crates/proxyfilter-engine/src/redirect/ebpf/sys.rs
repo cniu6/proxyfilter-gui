@@ -140,13 +140,43 @@ pub(crate) const fn kernel_dev_t(st_dev: u64) -> u64 {
     ((major & 0x0fff) << 20) | (minor & 0x000f_ffff)
 }
 
-/// Kernel `(dev_t, ino)` of this process's PID namespace (`/proc/self/ns/pid`)
-/// so eBPF hooks resolve TGIDs in the same PID namespace as our `/proc` mount
-/// and `std::process::id()` (critical in WSL2, Docker, LXC and `unshare --pid`).
-pub(crate) fn pidns_id() -> io::Result<(u64, u64)> {
+/// Inode of the machine's initial PID namespace (`PROC_PID_INIT_INO`).
+const INIT_PIDNS_INO: u64 = 0xEFFF_FFFC;
+
+/// Kernel `(dev_t, ino)` of this process's PID namespace when it is not the
+/// machine's own (WSL2, Docker, LXC, `unshare --pid`): hooks then have to
+/// translate process ids to match our `/proc` and `std::process::id()`. The
+/// helper for that exists for these hooks since Linux 6.10 only, so it is not
+/// used on an ordinary host, where the plain id is already the right one.
+pub(crate) fn nested_pidns() -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata("/proc/self/ns/pid")?;
-    Ok((kernel_dev_t(meta.dev()), meta.ino()))
+    let meta = std::fs::metadata("/proc/self/ns/pid").ok()?;
+    (meta.ino() != INIT_PIDNS_INO).then(|| (kernel_dev_t(meta.dev()), meta.ino()))
+}
+
+/// `(major, minor)` of the running kernel.
+pub(crate) fn kernel_version() -> Option<(u32, u32)> {
+    parse_version(&std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?)
+}
+
+fn parse_version(release: &str) -> Option<(u32, u32)> {
+    let mut parts = release.split(|c: char| !c.is_ascii_digit());
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// Why this kernel cannot run the hooks, as the version it would take.
+pub(crate) fn missing_kernel() -> Option<&'static str> {
+    needs_kernel(kernel_version()?, nested_pidns().is_some())
+}
+
+fn needs_kernel(version: (u32, u32), nested: bool) -> Option<&'static str> {
+    if version < (5, 14) {
+        Some("Linux 5.14+")
+    } else if nested && version < (6, 10) {
+        Some("Linux 6.10+")
+    } else {
+        None
+    }
 }
 
 /// Cookie of this process's network namespace (Linux 5.14+).
@@ -190,5 +220,21 @@ mod tests {
             kernel_dev_t(userspace_makedev(259, 0x1_0203)),
             (259 << 20) | 0x1_0203
         );
+    }
+
+    #[test]
+    fn an_older_kernel_is_only_a_problem_inside_a_container() {
+        assert_eq!(parse_version("6.8.0-163-generic\n"), Some((6, 8)));
+        assert_eq!(
+            parse_version("5.15.167.4-microsoft-standard-WSL2"),
+            Some((5, 15))
+        );
+        assert_eq!(parse_version("6.18-rc1"), Some((6, 18)));
+        assert_eq!(parse_version("odd"), None);
+        assert_eq!(needs_kernel((6, 8), false), None);
+        assert_eq!(needs_kernel((5, 14), false), None);
+        assert_eq!(needs_kernel((6, 8), true), Some("Linux 6.10+"));
+        assert_eq!(needs_kernel((6, 10), true), None);
+        assert_eq!(needs_kernel((5, 10), false), Some("Linux 5.14+"));
     }
 }

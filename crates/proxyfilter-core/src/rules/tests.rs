@@ -732,3 +732,63 @@ fn domain_matters_only_when_a_domain_rule_could_still_win() {
     assert!(!ask(vec![site], plain, 443, "curl"));
     assert!(!ask(vec![], plain, 443, "curl"));
 }
+
+#[test]
+fn reachable_rules_follow_priority_and_stop_at_the_default_rule() {
+    let at = |id: &str, priority: i32| RoutingRule {
+        priority,
+        ..rule(id)
+    };
+    let ids = |policy: DefaultRulePolicy| {
+        let snap = CompiledRuleSnapshot::compile_with_policy(
+            1,
+            vec![at("low", 1), at("high", 9), at("mid", 5), at("mid2", 5)],
+            vec![],
+            vec![],
+            RuleAction::Block,
+            policy,
+        );
+        let ids: Vec<String> = snap
+            .reachable_rules()
+            .iter()
+            .map(|r| r.id.clone())
+            .collect();
+        (ids, snap.fallback_action().clone())
+    };
+    let plain = DefaultRulePolicy::default();
+    let (all, fallback) = ids(plain);
+    assert_eq!(all, ["high", "mid", "mid2", "low"]);
+    assert_eq!(fallback, RuleAction::Block);
+    // A tie goes to the user's rule, as in `decide`.
+    let floor = |enabled| DefaultRulePolicy {
+        enabled,
+        priority: Some(5),
+    };
+    assert_eq!(ids(floor(true)).0, ["high", "mid", "mid2"]);
+    let (all, fallback) = ids(floor(false));
+    assert_eq!(all.len(), 4);
+    assert_eq!(fallback, RuleAction::Direct);
+}
+
+#[test]
+fn program_matches_agrees_with_the_rule_matcher() {
+    let fits = |pattern: &str| {
+        program_matches(
+            &[pattern.to_owned()],
+            "Game.exe",
+            r"C:\Program Files\Game\Game.exe",
+        )
+    };
+    for pattern in [
+        "game.exe",
+        " GAME.EXE ",
+        "g*.exe",
+        "*/game/*",
+        r"c:\program files\*",
+    ] {
+        assert!(fits(pattern), "{pattern}");
+    }
+    for pattern in ["game", "other.exe", "*/tools/*"] {
+        assert!(!fits(pattern), "{pattern}");
+    }
+}
