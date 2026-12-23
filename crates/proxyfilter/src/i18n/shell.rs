@@ -14,7 +14,6 @@ crate::i18n::catalog! {
     sockets;
     wifi_tools;
     ip_tools;
-    ip_calc;
     port_count(n);
     ipv6_capture;
     ipv6_note;

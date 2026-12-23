@@ -1,82 +1,77 @@
-//! The tools page: a table of the larger tools on top and quick one-step tools
-//! below it. A row opens its tool in place, with a way back to the table. Each
-//! tool keeps its own drafts, and opening a tool never starts a public probe.
+//! The tools page: a strip of tabs, one tool to a tab. Each tool keeps its own
+//! drafts while the others are open, and opening a tab never starts a public
+//! probe.
 mod convert;
-mod launcher;
 mod quick;
 mod state;
 
 use crate::i18n::{shell as names, tools as tr};
-use crate::ui::{
-    widgets::{control::ControlExt, segmented::segmented_wrap},
-    NavTab, ProxyFilterApp, ToolTab,
-};
+use crate::ui::{widgets::segmented::segmented_tabs, NavTab, ProxyFilterApp, ToolTab};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex, v_flex,
-};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 pub(in crate::ui) use state::State;
 
-/// The tools with a page of their own, in table and tab order.
-const PAGES: [ToolTab; 4] = [
+/// Every tool in tab order: the ones that look at this machine and its
+/// networks first, then plain conversions.
+const TABS: [ToolTab; 11] = [
     ToolTab::Sockets,
     ToolTab::Wifi,
     ToolTab::Ip,
-    ToolTab::Offline,
+    ToolTab::Dns,
+    ToolTab::PortCheck,
+    ToolTab::Subnet,
+    ToolTab::Endpoint,
+    ToolTab::Encoding,
+    ToolTab::Random,
+    ToolTab::Time,
+    ToolTab::Speed,
 ];
 
-fn name(tool: ToolTab) -> &'static str {
+fn tab(tool: ToolTab) -> (AssetIcon, &'static str) {
     match tool {
-        ToolTab::Home => names::network_tools(),
-        ToolTab::Sockets => names::sockets(),
-        ToolTab::Wifi => names::wifi_tools(),
-        ToolTab::Ip => names::ip_tools(),
-        ToolTab::Offline => names::ip_calc(),
+        ToolTab::Sockets => (AssetIcon::EthernetPort, names::sockets()),
+        ToolTab::Wifi => (AssetIcon::Wifi, names::wifi_tools()),
+        ToolTab::Ip => (AssetIcon::Globe, names::ip_tools()),
+        ToolTab::Subnet => (AssetIcon::Calculator, tr::tab_subnet()),
+        ToolTab::Endpoint => (AssetIcon::ArrowUpDown, tr::tab_endpoint()),
+        ToolTab::Dns => (AssetIcon::Search, tr::dns_title()),
+        ToolTab::PortCheck => (AssetIcon::PlugZap, tr::port_title()),
+        ToolTab::Encoding => (AssetIcon::Binary, tr::tab_code()),
+        ToolTab::Random => (AssetIcon::KeyRound, tr::tab_random()),
+        ToolTab::Time => (AssetIcon::Clock, tr::tab_time()),
+        ToolTab::Speed => (AssetIcon::Gauge, tr::tab_speed()),
     }
 }
 
 pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
-    let page = v_flex().w_full().min_w_0().gap_3();
+    let options = TABS.map(|tool| {
+        let (icon, name) = tab(tool);
+        (tool, icon, name)
+    });
+    let tabs = segmented_tabs(
+        "network-tools",
+        &options,
+        app.tool_tab,
+        !app.compact,
+        |app, next, _, _| app.show_tool(next),
+        cx,
+    );
     let body = match app.tool_tab {
-        ToolTab::Home => {
-            return page
-                .child(launcher::render(app, cx))
-                .child(quick::render(app, cx))
-        }
         ToolTab::Sockets => super::port_lookup::render(app, cx),
         ToolTab::Wifi => super::wifi::render(app, cx),
         ToolTab::Ip => super::ip_info::render(app, cx),
-        ToolTab::Offline => super::port_lookup::offline(app, cx),
+        ToolTab::Subnet => super::port_lookup::subnet(app, cx),
+        ToolTab::Endpoint => super::port_lookup::endpoint(app, cx),
+        ToolTab::Dns => quick::dns(app, cx),
+        ToolTab::PortCheck => quick::port(app, cx),
+        ToolTab::Encoding => quick::code(app, cx),
+        ToolTab::Random => quick::random(app, cx),
+        ToolTab::Time => quick::time(app, cx),
+        ToolTab::Speed => quick::speed(app, cx),
     };
-    page.child(switcher(app, cx)).child(body)
-}
-
-/// Back to the table, plus a direct jump between the tool pages.
-fn switcher(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
-    h_flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(
-            Button::new("tools-home")
-                .ghost()
-                .icon(AssetIcon::ArrowLeft)
-                .text_label(tr::all_tools())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_tool(ToolTab::Home);
-                    cx.notify();
-                })),
-        )
-        .child(segmented_wrap(
-            "network-tools",
-            &PAGES.map(|tool| (tool, name(tool))),
-            app.tool_tab,
-            |app, next, _, _| app.show_tool(next),
-            cx,
-        ))
+    v_flex().w_full().min_w_0().gap_3().child(tabs).child(body)
 }
 
 impl ProxyFilterApp {
@@ -97,5 +92,22 @@ impl ProxyFilterApp {
         self.port_lookup.search_port(port, window, cx);
         self.tick_port_lookup(window, cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{tab, TABS};
+    use crate::i18n::{with_locale, Locale};
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_tab_has_its_own_name_in_every_language() {
+        for locale in Locale::ALL {
+            with_locale(locale, || {
+                let names: HashSet<_> = TABS.iter().map(|tool| tab(*tool).1).collect();
+                assert_eq!(names.len(), TABS.len(), "{locale:?}");
+            });
+        }
     }
 }

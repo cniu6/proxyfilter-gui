@@ -4,7 +4,6 @@
   "sockets": "ポート検索",
   "wifi_tools": "Wi-Fi",
   "ip_tools": "IP 情報",
-  "ip_calc": "アドレス計算",
   "port_count": "稼働中のポート · {n}",
   "ipv6_capture": "IPv6 を TUN で処理",
   "ipv6_note": "TUN 起動時に IPv6 経路を追加します。変更前に TUN を停止してください。IPv6 接続と 1280 以上の MTU が必要です。",

@@ -9,6 +9,6 @@ mod state;
 mod table;
 
 pub(crate) use crate::i18n::port_lookup as tr;
-pub(in crate::ui) use offline::render::page as offline;
+pub(in crate::ui) use offline::render::{endpoint, subnet};
 pub(in crate::ui) use page::render;
 pub(in crate::ui) use state::{ReadError, State};

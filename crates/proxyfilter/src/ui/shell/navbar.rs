@@ -198,13 +198,10 @@ impl ProxyFilterApp {
             }))
     }
 
-    /// Go to a page from the tabs, the sidebar or a shortcut. Tools opens at
-    /// its table, not inside the tool used last.
+    /// Go to a page from the tabs, the sidebar or a shortcut. Tools comes back
+    /// to the tool used last.
     pub(super) fn open_page(&mut self, tab: NavTab) {
         self.navigate(tab);
-        if tab == NavTab::Tools {
-            self.show_tool(crate::ui::ToolTab::Home);
-        }
     }
 
     pub(super) fn nav_on_top(&self) -> bool {

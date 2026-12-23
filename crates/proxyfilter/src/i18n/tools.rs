@@ -1,23 +1,12 @@
-//! Texts for the tools page: the tool table on top and the quick tools below it.
+//! Texts for the tools page: the quick tools, one to a tab.
 crate::i18n::catalog! {
     namespace = "tools";
-    all_tools;
-    col_tool;
-    col_purpose;
-    col_status;
-    open(name);
-    sockets_purpose;
-    wifi_purpose;
-    ip_purpose;
-    address_purpose;
-    sockets_reading;
-    sockets_status(listening, total);
-    wifi_auto_on;
-    wifi_auto_off;
-    ip_unchecked;
-    address_status;
-    quick_title;
-    quick_hint;
+    tab_subnet;
+    tab_endpoint;
+    tab_code;
+    tab_random;
+    tab_time;
+    tab_speed;
     copy;
     copied;
     waiting;

@@ -11,18 +11,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-/// Companion offline view: CIDR calculator plus literal endpoint conversion.
-pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .flex_1()
-        .gap_2p5()
-        .child(cidr(app, cx))
-        .child(endpoint(app, cx))
-}
-
-fn cidr(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
+/// Subnet calculator for one IPv4 or IPv6 range.
+pub(in crate::ui) fn subnet(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let input = app.port_lookup.offline_tools.cidr_input.text(cx);
     let result = super::parse_cidr(&input);
     let membership = app.port_lookup.offline_tools.member_input.text(cx);
@@ -106,7 +96,8 @@ fn cidr(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .child(hint(tr::offline_note(), cx))
 }
 
-fn endpoint(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
+/// Rewrites a literal address or endpoint in its usual form.
+pub(in crate::ui) fn endpoint(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let input = app.port_lookup.offline_tools.endpoint_input.text(cx);
     let (normalized, converted) = super::convert_line(&input);
     let error = super::format_endpoint(&input).err();

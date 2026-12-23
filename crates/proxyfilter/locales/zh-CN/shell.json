@@ -4,7 +4,6 @@
   "sockets": "端口占用",
   "wifi_tools": "无线网络",
   "ip_tools": "IP 信息",
-  "ip_calc": "地址工具",
   "port_count": "运行端口 · {n}",
   "ipv6_capture": "接管 IPv6 流量",
   "ipv6_note": "启动 TUN 时同时添加 IPv6 路由。请先停止 TUN 再修改。需要有效的 IPv6 网卡和至少 1280 的 MTU。",

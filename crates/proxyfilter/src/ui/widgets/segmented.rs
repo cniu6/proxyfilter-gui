@@ -30,11 +30,13 @@ struct SegBounds {
 }
 
 impl SegBounds {
-    fn set(&mut self, index: usize, bounds: Bounds<Pixels>) {
+    /// Store one item's place; true when an item measured before has moved.
+    fn set(&mut self, index: usize, bounds: Bounds<Pixels>) -> bool {
         if self.items.len() <= index {
             self.items.resize(index + 1, Bounds::default());
         }
-        self.items[index] = bounds;
+        let old = std::mem::replace(&mut self.items[index], bounds);
+        old.size.width > px(0.) && old != bounds
     }
 
     fn relative_rect(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
@@ -56,6 +58,8 @@ impl SegBounds {
 enum SegContent {
     Label(SharedString),
     Icon(AssetIcon),
+    /// An icon with its name; narrow strips name only the open tab.
+    Tab(AssetIcon, Option<SharedString>),
 }
 
 /// Accessible name for one segmented choice. Selection state is part of the
@@ -176,12 +180,15 @@ impl RenderOnce for SlidingSegmented {
             // active one; the visual thumb is not exposed to assistive tech.
             let accessible = match &item.content {
                 SegContent::Label(label) => segmented_accessible_name(label, active),
-                SegContent::Icon(_) => segmented_accessible_name(&tip, active),
+                SegContent::Icon(_) | SegContent::Tab(..) => {
+                    segmented_accessible_name(&tip, active)
+                }
             };
             // A tooltip that repeats the visible label adds nothing.
             let show_tip = match &item.content {
                 SegContent::Label(label) => *label != tip,
                 SegContent::Icon(_) => true,
+                SegContent::Tab(_, label) => label.is_none(),
             };
 
             let mut btn = h_flex()
@@ -233,13 +240,29 @@ impl RenderOnce for SlidingSegmented {
                             muted_fg
                         }))
                 }
+                SegContent::Tab(icon, label) => btn
+                    .px(px(9.))
+                    .gap_1p5()
+                    .text_size(BODY)
+                    .text_color(if active { fg } else { muted_fg })
+                    .when(active, |el| el.font_medium())
+                    .child(Icon::new(icon).with_size(px(14.)).text_color(if active {
+                        primary
+                    } else {
+                        muted_fg
+                    }))
+                    .children(label.map(super::label::label)),
             };
 
             options_row = options_row.child(
                 div()
                     .flex_shrink_0()
-                    .on_prepaint(move |bounds, _, _| {
-                        item_bounds.borrow_mut().set(index, bounds);
+                    .on_prepaint(move |bounds, window, _| {
+                        // A tab that gains its name also changes width; draw
+                        // the thumb again once the new place is known.
+                        if item_bounds.borrow_mut().set(index, bounds) && active {
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
                     })
                     .child(btn),
             );
@@ -364,6 +387,53 @@ where
         id,
         compact: false,
         wrap,
+        selected: selected_index,
+        items,
+    })
+}
+
+/// A strip of tabs, each an icon with its name. With `named` off only the open
+/// tab shows its name and the others keep theirs in a tooltip.
+pub fn segmented_tabs<T>(
+    id: impl Into<SharedString>,
+    options: &[(T, AssetIcon, &'static str)],
+    selected: T,
+    named: bool,
+    on_select: impl Fn(&mut ProxyFilterApp, T, &mut Window, &mut Context<ProxyFilterApp>)
+        + Clone
+        + 'static,
+    cx: &Context<ProxyFilterApp>,
+) -> Div
+where
+    T: Clone + PartialEq + 'static,
+{
+    let weak = cx.weak_entity();
+    let selected_index = options.iter().position(|(value, _, _)| *value == selected);
+    let items = options
+        .iter()
+        .enumerate()
+        .map(|(index, (value, icon, label))| {
+            let label: SharedString = (*label).into();
+            let (weak, value, cb) = (weak.clone(), value.clone(), on_select.clone());
+            SegItem {
+                content: SegContent::Tab(
+                    *icon,
+                    (named || selected_index == Some(index)).then(|| label.clone()),
+                ),
+                tooltip: label,
+                on_select: Rc::new(move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        cb(this, value.clone(), window, cx);
+                        cx.notify();
+                    });
+                }),
+            }
+        })
+        .collect();
+    h_flex().min_w_0().child(SlidingSegmented {
+        id: id.into(),
+        compact: false,
+        wrap: true,
         selected: selected_index,
         items,
     })
