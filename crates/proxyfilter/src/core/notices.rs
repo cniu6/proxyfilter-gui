@@ -25,6 +25,7 @@ pub(super) const RESTART: Problem = Problem::new(tr::restart, "PF1019");
 pub(super) const ROLLBACK: Problem = Problem::new(tr::rollback, "PF1020");
 pub(super) const CLEANUP: Problem = Problem::new(tr::cleanup, "PF1021");
 pub(super) const START: Problem = Problem::new(tr::start, "PF1022");
+pub(super) const ENGINE_START: Problem = Problem::new(tr::engine_start, "PF1037");
 pub(super) const STOP: Problem = Problem::new(tr::stop, "PF1023");
 pub(super) const UNSUPPORTED: Problem = Problem::new(tr::unsupported, "PF1026");
 pub(super) const LISTENER_STOPPED: Problem = Problem::new(tr::listener_stopped, "PF1029");

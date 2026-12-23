@@ -2,6 +2,7 @@
 use crate::i18n::encryption as tr;
 use crate::problem::Problem;
 use crate::ui::components::setting_icon_row;
+use crate::ui::shell::overlay;
 use crate::ui::widgets::control::{input, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::{palette, tokens, ProxyFilterApp};
@@ -171,7 +172,11 @@ pub(super) fn row(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div
     )
 }
 
-fn close_modal(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyFilterApp>) {
+pub(in crate::ui) fn close_modal(
+    app: &mut ProxyFilterApp,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
     if let Some(modal) = app.encryption_modal.take() {
         if modal.busy {
             app.encryption_modal = Some(modal);
@@ -400,12 +405,7 @@ pub(in crate::ui) fn render_modal(
         .border_color(theme.border)
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            if !window.default_prevented() {
-                window.blur(cx);
-            }
-            cx.stop_propagation();
-        })
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(
             h_flex()
                 .items_center()

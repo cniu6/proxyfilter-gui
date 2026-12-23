@@ -8,7 +8,9 @@ mod logs;
 mod service;
 
 pub(in crate::ui) use about::AboutNotice;
-pub(in crate::ui) use encryption::{render_modal as render_encryption_modal, EncryptionModal};
+pub(in crate::ui) use encryption::{
+    close_modal as close_encryption_modal, render_modal as render_encryption_modal, EncryptionModal,
+};
 #[cfg(windows)]
 pub(crate) use service::ServiceOp;
 

@@ -8,6 +8,7 @@ use crate::i18n::common;
 use crate::i18n::rules as rtr;
 use crate::i18n::rules::programs as tr;
 use crate::ui::components::hint;
+use crate::ui::shell::overlay;
 use crate::ui::widgets::control::{refresh_button, search_input, ControlExt};
 use crate::ui::widgets::segmented::{segmented, segmented_wrap};
 use crate::ui::{tokens, ProxyFilterApp};
@@ -66,15 +67,7 @@ pub(in crate::ui) fn render(
         .shadow_lg()
         .overflow_hidden()
         // Focus stays in the dialog, so Escape works after a click anywhere.
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                if !window.default_prevented() {
-                    this.overlay_focus.focus(window, cx);
-                }
-                cx.stop_propagation();
-            }),
-        )
+        .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(header(modal, cx))
         .child(div().flex_1().min_h_0().w_full().child(body))
         .child(apply::footer(app, modal, cx));
@@ -93,13 +86,6 @@ pub(in crate::ui) fn render(
             .items_center()
             .justify_center()
             .bg(hsla(0., 0., 0., 0.52))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    close(this);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
             // Unlike a confirmation, a stray click outside must not throw a
             // selection away.
             .on_mouse_down(
@@ -116,7 +102,7 @@ pub(in crate::ui) fn render(
 }
 
 /// Escape first gives up a drag in progress, then the dialog.
-fn close(app: &mut ProxyFilterApp) {
+pub(in crate::ui) fn close(app: &mut ProxyFilterApp) {
     if app.proc_modal.as_mut().is_some_and(target::cancel) {
         return;
     }
