@@ -57,7 +57,7 @@ pub(super) fn rows_from(table: &ConnectionTable, nodes: &[ProcessNode]) -> Vec<C
 
 fn matches(row: &ConnRow, needle: &str) -> bool {
     needle.is_empty()
-        || row.program.name.to_lowercase().contains(needle)
+        || row.program.named(needle)
         || row.program.path.to_lowercase().contains(needle)
         || row.target.contains(needle)
         || row.pid.to_string().contains(needle)
@@ -133,7 +133,7 @@ pub(super) fn table(
                 .filter_map(|ix| Some((ix, *list.get(ix)?)))
                 .map(|(ix, row)| {
                     let cells: Vec<Cell> = vec![
-                        rows::name_cell(&row.program, None, cx),
+                        rows::name_cell(&row.program, 1, None, cx),
                         endpoint_cell(&row.target).into_any_element(),
                         div().child(row.protocol).into_any_element(),
                         dt::muted(state_label(row.state), cx).into_any_element(),

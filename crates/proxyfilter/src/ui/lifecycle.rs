@@ -90,7 +90,7 @@ impl ProxyFilterApp {
                         unfocused_ticks = 0;
                     }
                     // Rows keep their places while the pointer rests on them.
-                    app.hold_connections(window, cx);
+                    app.hold_tables(window, cx);
                     // The snapshot itself takes a mutex. Core sampling continues independently.
                     let due = app.refresh_due(window);
                     if app.busy().is_none() {

@@ -5,6 +5,7 @@ use crate::format::{format_bytes, format_duration_ns};
 use crate::i18n::{self, desk, settings as settings_tr, shell as tr};
 use crate::ui::prefs::REFRESH_CHOICES;
 use crate::ui::widgets::control::{menu_item, ControlExt};
+use crate::ui::ToolTab;
 use crate::ui::{palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -123,19 +124,41 @@ impl ProxyFilterApp {
         let theme = cx.theme();
         let hover_bg = theme.secondary_hover;
         let fg = theme.foreground;
-        let holding = self.active_tab == NavTab::Connections && self.conn_view.order_held();
+        let holding = match self.active_tab {
+            NavTab::Connections => self.conn_view.order_held(),
+            NavTab::Tools => self.tool_tab == ToolTab::Sockets && self.port_lookup.order_held(),
+            _ => false,
+        };
         let right = h_flex()
             .items_center()
             .gap_2()
             .flex_shrink_0()
-            .when(holding && !self.compact, |row| {
+            // A pill in the accent, so it is seen beside the table that
+            // stopped sorting; narrow windows keep the pointer icon alone.
+            .when(holding, |row| {
                 row.child(
                     h_flex()
+                        .id("statusbar-order-held")
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
                         .gap_1()
                         .items_center()
-                        .text_color(theme.muted_foreground)
-                        .child(Icon::new(AssetIcon::Pause).with_size(px(11.)))
-                        .child(desk::order_held()),
+                        .px_2()
+                        .py_0p5()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.primary.opacity(0.5))
+                        .bg(theme.primary.opacity(0.1))
+                        .text_color(theme.foreground)
+                        .child(
+                            Icon::new(AssetIcon::MousePointer2)
+                                .with_size(px(11.))
+                                .text_color(theme.primary),
+                        )
+                        .when(!self.compact, |pill| pill.child(desk::order_held()))
+                        .tooltip(|window, cx| {
+                            Tooltip::new(desk::order_held_hint()).build(window, cx)
+                        }),
                 )
             })
             .when(self.ui_scale != 100, |row| {

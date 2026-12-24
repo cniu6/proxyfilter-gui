@@ -5,6 +5,7 @@ pub mod columns;
 pub mod control;
 pub mod dashed_group;
 pub mod dense_table;
+pub mod hold;
 pub mod label;
 pub mod live_path;
 pub mod pill;

@@ -1,6 +1,6 @@
 //! Tab 正在运行: every running program with its live rate, ports and adapter.
 use super::rows::{self, Cell};
-use super::select::{filtered_items, format_ports, Program};
+use super::select::{filtered_items, format_ports, process_counts, sort_items, ProcSort, Program};
 use super::ProcModalState;
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::rules as rtr;
@@ -12,8 +12,8 @@ use gpui_kit::*;
 use proxyfilter_engine::AppProcessSnapshot;
 
 const COLS: [Col; 6] = [
-    Col::grow_by(170., 1.),
-    Col::grow_by(150., 1.3),
+    Col::grow_by(210., 1.5),
+    Col::grow_by(130., 1.1),
     Col::fixed(136.),
     Col::fixed(160.),
     Col::fixed(96.),
@@ -24,11 +24,15 @@ pub(super) fn program(item: &AppProcessSnapshot) -> Program {
     Program::new(item.name.clone(), item.path.clone())
 }
 
+/// The rows as they are on screen: filtered, then in the chosen order.
+fn listed<'a>(modal: &'a ProcModalState, query: &str) -> Vec<&'a AppProcessSnapshot> {
+    let mut items = filtered_items(&modal.items, query, modal.filter);
+    sort_items(&mut items, modal.sort);
+    items
+}
+
 pub(super) fn visible(modal: &ProcModalState, query: &str) -> Vec<Program> {
-    filtered_items(&modal.items, query, modal.filter)
-        .into_iter()
-        .map(program)
-        .collect()
+    listed(modal, query).into_iter().map(program).collect()
 }
 
 /// The rate while data flows, otherwise what has gone through so far.
@@ -70,22 +74,38 @@ pub(super) fn table(
     if count == 0 {
         return rows::nothing(modal, modal.items.is_empty(), cx);
     }
-    let labels = [
-        tr::col_program(),
-        tr::col_path(),
-        rtr::proc_col_rate(),
-        rtr::proc_col_ports(),
-        rtr::proc_col_nic(),
-        "PID",
+    let sorts = |column: ProcSort, text: &'static str| {
+        dt::sort_label(
+            ("program-sort", column as usize),
+            text,
+            modal.sort.is_some_and(|(at, _)| at == column),
+            modal.sort.is_some_and(|(_, desc)| desc),
+            cx.listener(move |this, _, _, cx| {
+                if let Some(modal) = &mut this.proc_modal {
+                    modal.sort = ProcSort::click(modal.sort, column);
+                }
+                cx.notify();
+            }),
+            cx,
+        )
+    };
+    let labels = vec![
+        sorts(ProcSort::Program, tr::col_program()),
+        sorts(ProcSort::Path, tr::col_path()),
+        sorts(ProcSort::Traffic, rtr::proc_col_rate()),
+        dt::label(rtr::proc_col_ports()),
+        dt::label(rtr::proc_col_nic()),
+        sorts(ProcSort::Pid, "PID"),
     ];
     rows::table(
         &COLS,
-        labels.map(dt::label).into(),
+        labels,
         count,
         &modal.scroll,
         cx,
         |modal, query, range, cx| {
-            let items = filtered_items(&modal.items, query, modal.filter);
+            let items = listed(modal, query);
+            let counts = process_counts(&modal.nodes);
             range
                 .filter_map(|ix| Some((ix, *items.get(ix)?)))
                 .map(|(ix, item)| {
@@ -96,7 +116,15 @@ pub(super) fn table(
                         item.interfaces.join(", ")
                     };
                     let cells: Vec<Cell> = vec![
-                        rows::name_cell(&program, item.proxy_core.then_some("CORE"), cx),
+                        rows::name_cell(
+                            &program,
+                            counts
+                                .get(&item.name.to_lowercase())
+                                .copied()
+                                .unwrap_or(item.pids.len()),
+                            item.proxy_core.then_some("CORE"),
+                            cx,
+                        ),
                         rows::path_cell(&item.path, cx),
                         rate_cell(Some(item), cx),
                         ports_cell(Some(item), cx),

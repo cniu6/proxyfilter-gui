@@ -22,6 +22,27 @@
 - **异常输入**：16 种错误配置都给出对应说明。带空格、斜杠、中文或过长的 TUN 网卡名在 Linux 上改成系统接受的名字。
 - **未覆盖**：Windows 和 macOS 的 IPv6，桌面版 Windows 10/11 和 macOS 的窗口操作。
 
+## 暂停排序和认程序（2026-12-24）
+
+分支 `claude/argus-hover-sort`，基于 `main` 的 `7d9da87`。Ubuntu 24.04，4 核，rustc 1.97.0。改了什么见 [Argus 界面对照表](ARGUS_UI_REVIEW.md#第二轮暂停排序和认程序2026-12-24)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings`，默认特性与 `--no-default-features` | 通过 |
+| `cargo test --locked --workspace` | 1222 通过，0 失败（8 项需要特权，按设计忽略） |
+| `cargo test --locked --workspace --no-default-features` | 749 通过，0 失败 |
+| Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过，只证明能编译 |
+| macOS 类型检查（`x86_64-apple-darwin`，rustc 1.100.1，C 编译器用替身） | 通过，只证明能编译 |
+
+**真实窗口实测（Linux X11，Xvfb + openbox，软件渲染，1360×860 屏幕）。** 流量来自本机回环地址上的演示程序，程序名称来自临时目录里的演示桌面项。
+
+- 连接页按下行速度排序：指针停在表头或行上时行位置不变、数字照常刷新；直接移出窗口后恢复排序（改之前会一直停在暂停）。按程序分组、行右键菜单同样验证过。
+- 端口占用开自动刷新：指针在表上时行不动，新连接排在后面；移开后归位。
+- 选程序弹窗：友好名、个数、按名称和流量排序。深浅主题各看过连接页。
+
+**未覆盖。** 没有在真实的 Windows 和 macOS 桌面上看过。Windows 读版本信息只有一条在 CI 的 Windows 机器上跑的单元测试；macOS 读应用包名称没有运行过。
+
 ## 对照 Argus 改界面（2026-12-23）
 
 分支 `claude/argus-look`，已合入 `main` 的 `46e192f`。Ubuntu 24.04，4 核，rustc 1.97.0。改了什么、哪些没做见 [Argus 界面对照表](ARGUS_UI_REVIEW.md)。

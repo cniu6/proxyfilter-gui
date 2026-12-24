@@ -42,7 +42,7 @@ impl SortColumn {
 /// Identity of one socket in the current snapshot. It contains only fields the
 /// kernel snapshot already exposes; repeated identical sockets remain grouped
 /// and are selected together, which is safer than following a shifting index.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RowId {
     pub protocol: TransportProtocol,
     pub local: SocketAddr,

@@ -3,8 +3,8 @@
 //! Rules match programs by file name, so a tick belongs to the name: the same
 //! program shows as ticked in every tab, and two copies of it count once.
 use proxyfilter_core::TransportProtocol;
-use proxyfilter_engine::{AppPortEntry, AppProcessSnapshot};
-use std::collections::{BTreeSet, HashSet};
+use proxyfilter_engine::{AppPortEntry, AppProcessSnapshot, ProcessNode};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One program the user can put into a rule.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -23,6 +23,13 @@ impl Program {
             path: path.into(),
             extra: Vec::new(),
         }
+    }
+
+    /// Whether `needle` (lower case) is in the file name or the friendly one.
+    pub(super) fn named(&self, needle: &str) -> bool {
+        self.name.to_lowercase().contains(needle)
+            || crate::ui::app_names::friendly(&self.path)
+                .is_some_and(|name| name.to_lowercase().contains(needle))
     }
 
     pub(super) fn key(&self) -> String {
@@ -133,7 +140,7 @@ pub(super) fn filtered_items<'a>(
         })
         .filter(|item| {
             q.is_empty()
-                || item.name.to_lowercase().contains(&q)
+                || Program::new(item.name.as_str(), item.path.as_str()).named(&q)
                 || item.path.to_lowercase().contains(&q)
                 || item
                     .interfaces
@@ -146,6 +153,61 @@ pub(super) fn filtered_items<'a>(
                     .any(|port| port.port.to_string().contains(&q))
         })
         .collect()
+}
+
+/// The columns of the running list that sort.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui) enum ProcSort {
+    Program,
+    Path,
+    Traffic,
+    Pid,
+}
+
+impl ProcSort {
+    /// Traffic reads busiest first; the rest from the top of the alphabet.
+    pub(super) fn starts_descending(self) -> bool {
+        self == Self::Traffic
+    }
+
+    /// A header click: that column its natural way, then reversed, then back
+    /// to the order of the reading.
+    pub(super) fn click(now: Option<(Self, bool)>, column: Self) -> Option<(Self, bool)> {
+        match now {
+            Some((at, desc)) if at == column => {
+                (desc == column.starts_descending()).then_some((column, !desc))
+            }
+            _ => Some((column, column.starts_descending())),
+        }
+    }
+}
+
+/// Order the rows by a column; `None` keeps the busiest-first reading.
+pub(super) fn sort_items(items: &mut [&AppProcessSnapshot], sort: Option<(ProcSort, bool)>) {
+    let Some((column, desc)) = sort else {
+        return;
+    };
+    let title =
+        |i: &AppProcessSnapshot| crate::ui::app_names::title(&i.path, &i.name).to_lowercase();
+    match column {
+        ProcSort::Program => items.sort_by_cached_key(|i| title(i)),
+        ProcSort::Path => items.sort_by_cached_key(|i| i.path.to_lowercase()),
+        ProcSort::Traffic => items.sort_by_key(|i| (i.total_bps(), i.total_bytes())),
+        ProcSort::Pid => items.sort_by_key(|i| i.pids.first().copied()),
+    }
+    if desc {
+        items.reverse();
+    }
+}
+
+/// How many processes run under each file name (lower case). The reading keeps
+/// one process per file, so the whole tree is counted.
+pub(super) fn process_counts(nodes: &[ProcessNode]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for node in nodes {
+        *counts.entry(node.name.to_lowercase()).or_default() += 1;
+    }
+    counts
 }
 
 pub(super) fn format_ports(ports: &[AppPortEntry]) -> String {
@@ -308,6 +370,29 @@ mod tests {
         assert_eq!(count("", ProcQuickFilter::ActivePorts), 2);
         assert_eq!(count("8080", ProcQuickFilter::ActivePorts), 1);
         assert_eq!(count(r"c:\apps", ProcQuickFilter::All), 3);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_header_click_sorts_reverses_and_lets_go() {
+        let first = ProcSort::click(None, ProcSort::Traffic);
+        assert_eq!(first, Some((ProcSort::Traffic, true)));
+        let second = ProcSort::click(first, ProcSort::Traffic);
+        assert_eq!(second, Some((ProcSort::Traffic, false)));
+        assert_eq!(ProcSort::click(second, ProcSort::Traffic), None);
+        assert_eq!(
+            ProcSort::click(first, ProcSort::Program),
+            Some((ProcSort::Program, false))
+        );
+
+        let items = [snap("b.exe", 5, vec![]), snap("a.exe", 9, vec![])];
+        let order = |sort| -> Vec<String> {
+            let mut rows: Vec<_> = items.iter().collect();
+            sort_items(&mut rows, sort);
+            rows.iter().map(|i| i.name.clone()).collect()
+        };
+        assert_eq!(order(None), ["b.exe", "a.exe"]);
+        assert_eq!(order(Some((ProcSort::Program, false))), ["a.exe", "b.exe"]);
+        assert_eq!(order(Some((ProcSort::Traffic, true))), ["a.exe", "b.exe"]);
     }
 
     #[::core::prelude::v1::test]

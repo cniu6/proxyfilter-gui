@@ -4,6 +4,7 @@
 pub(in crate::ui) use self::query::{Direction, Family, StateFilter};
 use super::model::{self, RowId};
 use crate::i18n::port_lookup as tr;
+use crate::ui::widgets::hold::Hold;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
@@ -97,6 +98,9 @@ pub struct State {
     pub(in crate::ui) detail: RefCell<Option<RowId>>,
     pub(in crate::ui) scroll: UniformListScrollHandle,
     results: RefCell<Option<Results>>,
+    /// The order on screen, kept while the pointer is on the table.
+    hold: Hold<RowId>,
+    pub(super) hovered: bool,
     pub(super) icons: HashMap<String, Option<Arc<RenderImage>>>,
     pub(super) icon_task: Option<Task<()>>,
     pub(in crate::ui) search: Field,
@@ -138,6 +142,8 @@ impl State {
             detail: RefCell::new(None),
             scroll: UniformListScrollHandle::new(),
             results: RefCell::default(),
+            hold: Hold::default(),
+            hovered: false,
             icons: HashMap::new(),
             icon_task: None,
             search: make_field(tr::search_placeholder),
@@ -252,11 +258,15 @@ impl State {
                 self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             }
         }
-        let (rows, error) = match self.snapshot.as_ref().map(|table| filter.apply(table)) {
+        let (mut rows, error) = match self.snapshot.as_ref().map(|table| filter.apply(table)) {
             Some(Ok(rows)) => (rows, None),
             Some(Err(error)) => (Rc::default(), Some(error)),
             None => (Rc::default(), None),
         };
+        if self.hold.held() {
+            let list: &mut Vec<model::Row> = Rc::make_mut(&mut rows);
+            self.hold.apply(list, |row| &row.id);
+        }
         self.reconcile(&rows);
         *cache = Some(Results {
             filter,
@@ -264,6 +274,32 @@ impl State {
             error,
         });
         rows
+    }
+
+    pub(in crate::ui) fn hovered(&self) -> bool {
+        self.hovered
+    }
+
+    pub(in crate::ui) fn order_held(&self) -> bool {
+        self.hold.held()
+    }
+
+    /// Note the order on screen, to keep rows where they are.
+    pub(in crate::ui) fn hold_order(&mut self, cx: &App) {
+        if !self.hold.held() {
+            let rows = self.visible_rows(cx);
+            if !rows.is_empty() {
+                self.hold
+                    .start(|| rows.iter().map(|row| row.id.clone()).collect());
+            }
+        }
+    }
+
+    /// Sort anew, if an order was held.
+    pub(in crate::ui) fn release_order(&mut self) {
+        if self.hold.release() {
+            self.results.get_mut().take();
+        }
     }
 
     pub(super) fn filter_error(&self) -> Option<&'static str> {

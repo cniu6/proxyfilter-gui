@@ -9,7 +9,7 @@ use crate::ui::components::{card, hint, mono_box, section_header};
 use crate::ui::prefs::BandMode;
 use crate::ui::tokens;
 use crate::ui::views::overview::band;
-use crate::ui::widgets::{dense_table, side_panel::GAP};
+use crate::ui::widgets::{dense_table, hold::pointer_watch, side_panel::GAP};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -83,7 +83,7 @@ fn list(
         .conn_view
         .focus
         .as_ref()
-        .filter(|_| app.desk.details)
+        .filter(|_| app.desk.details && !app.conn_view.menu_focus)
         .and_then(|focus| {
             let line = lines.iter().find(|line| line.focus() == *focus)?;
             Some(match (line, focus) {
@@ -120,6 +120,8 @@ fn list(
         })
         // Always there, so a filter that leaves nothing can be taken back.
         .child(table::header(app, &shown, cx));
+    // While the pointer is on the table rows keep their places; see `view`.
+    let weak = cx.weak_entity();
     let table = if lines.is_empty() {
         let (title, detail) = if !snap.recent_connections.is_empty() {
             (tr::no_matches(), tr::change_filter())
@@ -132,7 +134,13 @@ fn list(
     } else {
         frame.child(table::body(lines.len(), shown, &app.conn_scroll, cx))
     }
-    .child(footer);
+    .child(footer)
+    .child(pointer_watch(app.conn_view.hovered, move |inside, cx| {
+        let _ = weak.update(cx, |this, cx| {
+            this.hover_connections(inside, cx);
+            cx.notify();
+        });
+    }));
     let both = if beside { h_flex() } else { v_flex() };
     both.flex_1()
         .min_h_0()

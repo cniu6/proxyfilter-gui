@@ -25,6 +25,8 @@ pub(in crate::ui) struct Desk {
     ticks: u8,
     pub(in crate::ui) details: bool,
     pub(in crate::ui) details_width: Option<u16>,
+    /// Live tables keep their row order while the pointer is on them.
+    pub(in crate::ui) hold_order: bool,
     pub(in crate::ui) tables: TablePrefs,
     pub(in crate::ui) shortcuts_open: bool,
     pub(in crate::ui) column_drag: Option<ColumnDrag>,
@@ -43,6 +45,7 @@ impl Desk {
             ticks: 0,
             details: saved.details,
             details_width: saved.details_width,
+            hold_order: saved.hold_order,
             tables: saved.tables.clone(),
             shortcuts_open: false,
             column_drag: None,
@@ -76,6 +79,15 @@ impl ProxyFilterApp {
         self.desk.due(held)
     }
 
+    pub(in crate::ui) fn set_hold_order(&mut self, on: bool) {
+        self.desk.hold_order = on;
+        if !on {
+            self.conn_view.release_order();
+            self.port_lookup.release_order();
+        }
+        self.save_ui_prefs();
+    }
+
     pub(in crate::ui) fn set_refresh_secs(&mut self, secs: u8) {
         self.desk.refresh_secs = secs;
         self.desk.paused = false;
@@ -94,6 +106,7 @@ impl ProxyFilterApp {
 
     pub(in crate::ui) fn set_details(&mut self, shown: bool) {
         self.desk.details = shown;
+        self.conn_view.menu_focus = false;
         self.save_ui_prefs();
     }
 

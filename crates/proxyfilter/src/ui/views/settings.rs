@@ -436,6 +436,18 @@ fn window_rows(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Ro
         }),
         cx,
     );
+    let hold = setting_icon_switch_row(
+        "settings-hold-order",
+        AssetIcon::MousePointer2,
+        desk::set_hold(),
+        desk::set_hold_hint(),
+        app.desk.hold_order,
+        cx.listener(|app, next: &bool, _, cx| {
+            app.set_hold_order(*next);
+            cx.notify();
+        }),
+        cx,
+    );
     let keys = setting_icon_row(
         AssetIcon::Keyboard,
         desk::shortcuts(),
@@ -451,6 +463,7 @@ fn window_rows(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Ro
     vec![
         Row::new(desk::nav_place(), desk::nav_place_hint(), nav),
         Row::new(desk::set_refresh(), desk::set_refresh_hint(), refresh),
+        Row::new(desk::set_hold(), desk::set_hold_hint(), hold),
         Row::new(desk::band(), desk::band_hint(), band),
         Row::new(desk::set_details(), desk::set_details_hint(), details),
         Row::new(desk::shortcuts(), desk::shortcuts_hint(), keys),
