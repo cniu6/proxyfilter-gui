@@ -64,7 +64,10 @@ crate::i18n::catalog! {
     confirm_yes;
     confirm_no;
     nic_system;
-    nic_select;
+    nic_loopback;
+    nic_system_hint;
+    nic_gone;
+    nic_gone_hint;
     nic_refreshing;
     nic_unavailable;
     no_ports;
@@ -82,8 +85,6 @@ crate::i18n::catalog! {
     fixed_proxy_no_fallback;
     outbound_overrides;
     source_change_requires_stop;
-    reset_loopback;
-    choose_address;
     field_listen_address;
     field_outbound_address;
     drag_reorder;

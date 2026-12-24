@@ -63,7 +63,6 @@ crate::i18n::catalog! {
     nic_fallback_hint;
     nic_fail_hint;
     block_nic_hint;
-    nic_state(name, state);
     nic_system_name;
     nic_status;
     nic_type;

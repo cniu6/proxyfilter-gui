@@ -61,7 +61,6 @@
   "nic_fallback_hint": "When the selected adapter is offline or missing, automatically fall back to the system default egress.",
   "nic_fail_hint": "When the selected adapter is offline or missing, block the connection instead of falling back to the system default.",
   "block_nic_hint": "Block does not use an egress adapter; direct or proxy actions can specify one here.",
-  "nic_state": "{name} · {state}",
   "nic_system_name": "System name",
   "nic_status": "Status",
   "nic_type": "Type",
