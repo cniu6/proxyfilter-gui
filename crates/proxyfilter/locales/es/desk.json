@@ -52,6 +52,7 @@
   "reset_width": "Restablecer ancho",
   "reset_cols": "Restablecer columnas",
   "resize_tip": "Arrastra para ajustar; doble clic para restablecer",
+  "fit_tip": "Arrastra para cambiar el ancho; doble clic para ajustar",
   "peak": "Pico {v}",
   "proxied": "Por proxy {v}%",
   "filter_by": "Filtro: {name}",

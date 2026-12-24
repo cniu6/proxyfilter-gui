@@ -1,5 +1,6 @@
 {
-  "data_lock": "No se puede bloquear la carpeta de datos. Revisa el permiso de escritura y cierra cualquier otra instancia.",
+  "data_lock": "Ya hay otra instancia de ProxyFilterGUI en ejecución usando la carpeta de datos.",
+  "data_access": "No se puede escribir en la carpeta de datos. Comprueba que tu usuario tenga permiso de escritura.",
   "config_read": "No se puede leer el perfil de enrutamiento. Revisa el perfil y su copia de seguridad.",
   "config_invalid": "El perfil de enrutamiento no es válido. Revisa sus ajustes.",
   "config_create": "No se puede guardar el perfil inicial. Revisa el permiso de escritura.",
@@ -18,6 +19,10 @@
   "cleanup": "No se puede liberar la escucha pendiente. Revisa el puerto antes de reintentar.",
   "start": "No se puede iniciar la escucha. Revisa la dirección y si el puerto está en uso.",
   "engine_start": "No se pudo iniciar el motor. Revisa sus requisitos en la página Motores o elige otro motor.",
+  "stack_port": "El puerto Mixed local no se inició; comprueba que esté libre. El motor de enrutado sigue funcionando.",
+  "stack_guard": "Las reglas de firewall superpuestas a este motor no se iniciaron, por lo que el motor se detuvo.",
+  "strict_needs_admin": "El modo estricto está activado y la red sigue bloqueada. Reinicia ProxyFilterGUI como administrador para enrutar el tráfico o desactivar el modo estricto.",
+  "strict_failed": "No se pudo cambiar el modo estricto. El tráfico puede seguir bloqueado; strict-recovery.cmd en la carpeta de datos lo desbloquea.",
   "stop": "No se puede detener la escucha por completo. Revisa su estado y reinténtalo.",
   "unsupported": "Este motor no está implementado y no se puede activar.",
   "listener_stopped": "La escucha se detuvo inesperadamente.",

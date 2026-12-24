@@ -52,6 +52,7 @@
   "reset_width": "열 너비 재설정",
   "reset_cols": "모든 열 재설정",
   "resize_tip": "드래그하여 크기 조절, 두 번 클릭하여 재설정",
+  "fit_tip": "끌어서 너비 조절, 두 번 클릭하면 자동 맞춤",
   "peak": "최고 {v}",
   "proxied": "프록시 {v}%",
   "filter_by": "필터: {name}",

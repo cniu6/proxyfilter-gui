@@ -99,5 +99,6 @@
   "group_toggle_all": "Activar o desactivar todas las reglas de este grupo",
   "group_split_hint": "Parte {shown}/{total}",
   "group_manage_tooltip": "Renombrar o desagrupar",
-  "group_action_tooltip": "Haz clic para elegir la salida de todas las reglas visibles de este grupo"
+  "group_action_tooltip": "Haz clic para elegir la salida de todas las reglas visibles de este grupo",
+  "udp_system_route": "Predeterminado del sistema"
 }

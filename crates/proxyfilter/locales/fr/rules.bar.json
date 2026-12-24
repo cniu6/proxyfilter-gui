@@ -4,6 +4,8 @@
   "stop_warning": "L’arrêt de l’écouteur coupera les connexions en cours.",
   "switch_engine": "Changer de moteur",
   "manage_engines": "Gérer les écouteurs…",
+  "run_beside": "Exécuter en plus",
+  "beside_port": "Port Mixed local {address}",
   "engine_not_implemented": "Ce moteur n’est pas implémenté",
   "engine_reserved": "Réservé (indisponible)",
   "manage_profiles": "Gérer les profils et fichiers…",

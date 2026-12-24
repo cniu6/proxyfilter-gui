@@ -52,6 +52,7 @@
   "reset_width": "Spaltenbreite zurücksetzen",
   "reset_cols": "Alle Spalten zurücksetzen",
   "resize_tip": "Ziehen zum Ändern, Doppelklick setzt zurück",
+  "fit_tip": "Ziehen ändert die Breite, Doppelklick passt sie an",
   "peak": "Max. {v}",
   "proxied": "Proxy {v} %",
   "filter_by": "Filter: {name}",

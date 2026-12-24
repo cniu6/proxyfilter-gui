@@ -1,5 +1,6 @@
 {
-  "data_lock": "Das Datenverzeichnis kann nicht gesperrt werden. Schreibzugriff prüfen und andere Instanzen schließen.",
+  "data_lock": "Eine andere ProxyFilterGUI-Instanz läuft bereits und verwendet das Datenverzeichnis.",
+  "data_access": "In das Datenverzeichnis kann nicht geschrieben werden. Prüfe, ob dein Benutzer Schreibzugriff hat.",
   "config_read": "Das Routing-Profil kann nicht gelesen werden. Profil und Backup prüfen.",
   "config_invalid": "Das Routing-Profil ist ungültig. Einstellungen prüfen.",
   "config_create": "Das erste Profil kann nicht gespeichert werden. Schreibzugriff prüfen.",
@@ -18,6 +19,10 @@
   "cleanup": "Der wartende Listener kann nicht freigegeben werden. Vor dem nächsten Versuch den Port prüfen.",
   "start": "Der Listener kann nicht gestartet werden. Adresse prüfen und ob der Port belegt ist.",
   "engine_start": "Die Engine konnte nicht gestartet werden. Voraussetzungen auf der Seite „Proxy-Engines“ prüfen oder eine andere Engine wählen.",
+  "stack_port": "Der lokale Mixed-Port wurde nicht gestartet; prüfe, ob der Port frei ist. Die Routing-Engine läuft weiter.",
+  "stack_guard": "Die zusätzlich zu dieser Engine gesetzten Firewallregeln wurden nicht gestartet, daher wurde die Engine angehalten.",
+  "strict_needs_admin": "Der strenge Modus ist an und das Netzwerk bleibt blockiert. Starte ProxyFilterGUI als Administrator neu, um zu routen oder den strengen Modus auszuschalten.",
+  "strict_failed": "Der strenge Modus konnte nicht geändert werden. Der Verkehr bleibt womöglich blockiert; strict-recovery.cmd im Datenordner hebt das auf.",
   "stop": "Der Listener kann nicht vollständig gestoppt werden. Status prüfen und erneut versuchen.",
   "unsupported": "Diese Engine ist nicht implementiert und kann nicht aktiviert werden.",
   "listener_stopped": "Der Listener wurde unerwartet gestoppt.",

@@ -129,7 +129,7 @@
   "about_data_logs_title": "Données et journaux",
   "about_data_logs_summary": "Stocké localement uniquement. Ni contenu de trafic ni identifiants ne sont journalisés. Vérifiez l’absence de noms d’utilisateur dans les chemins avant de publier des journaux.",
   "about_open_url_failed": "Impossible d’ouvrir le lien dans votre navigateur.",
-  "welcome_engine": "Rien ne tourne avant d’appuyer sur « Démarrer » dans la page « Moteurs proxy ». Le mode par défaut est TUN, qui couvre toutes les apps sans ouvrir de port. Ajoutez ensuite des règles de routage.",
+  "welcome_engine": "Rien ne fonctionne tant que vous n’appuyez pas sur Démarrer sur la page Moteurs. Le mode par défaut est TUN, qui couvre toutes les apps ; un port Mixed local sur 127.0.0.1:8765 démarre avec lui. Ajoutez ensuite des règles de routage.",
   "close_to_tray_unsupported": "Ce bureau n’a pas de zone de notification : fermer la fenêtre quitte donc l’app.",
   "clear_logs_warning": "Supprime les journaux locaux de diagnostic et de plantage du répertoire de données. Les règles et profils ne sont pas touchés.",
   "confirm_clear_logs": "Effacer"

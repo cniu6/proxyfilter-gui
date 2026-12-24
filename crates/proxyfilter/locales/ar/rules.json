@@ -99,5 +99,6 @@
   "group_toggle_all": "تمكين كل القواعد في هذه المجموعة أو تعطيلها",
   "group_split_hint": "جزء {shown}/{total}",
   "group_manage_tooltip": "إعادة تسمية أو إلغاء التجميع",
-  "group_action_tooltip": "انقر لتعيين المخرج لكل القواعد المعروضة في هذه المجموعة"
+  "group_action_tooltip": "انقر لتعيين المخرج لكل القواعد المعروضة في هذه المجموعة",
+  "udp_system_route": "افتراضي النظام"
 }

@@ -129,7 +129,7 @@
   "about_data_logs_title": "Veriler ve günlükler",
   "about_data_logs_summary": "Yalnızca yerel olarak saklanır. Trafik içeriği veya kimlik bilgisi kaydedilmez. Günlükleri herkese açık paylaşmadan önce yollarda kullanıcı adı olup olmadığına bakın.",
   "about_open_url_failed": "Bağlantı tarayıcınızda açılamadı.",
-  "welcome_engine": "Proxy motorları sayfasında Başlat'a basana kadar hiçbir şey çalışmaz. Varsayılan mod, tüm uygulamaları kapsayan ve port açmayan TUN'dur. Ardından yönlendirme kuralları ekleyin.",
+  "welcome_engine": "Motorlar sayfasında Başlat’a basmadan hiçbir şey çalışmaz. Varsayılan mod TUN’dur ve tüm uygulamaları kapsar; onunla birlikte 127.0.0.1:8765 üzerinde yerel bir Mixed portu başlar. Ardından yönlendirme kuralları ekleyin.",
   "close_to_tray_unsupported": "Bu masaüstünde sistem tepsisi yok, bu yüzden pencereyi kapatmak uygulamadan çıkar.",
   "clear_logs_warning": "Bu işlem, veri dizinindeki yerel tanılama ve çökme günlüğü dosyalarını siler. Yönlendirme kurallarına ve profillere dokunulmaz.",
   "confirm_clear_logs": "Günlükleri temizle"

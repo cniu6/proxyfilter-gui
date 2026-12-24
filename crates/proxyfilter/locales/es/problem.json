@@ -20,6 +20,7 @@
   "port_identity": "Usa hasta 32 puertos proxy. Revisa cada nombre e ID único.",
   "port_bind": "Selecciona una IP unicast local concreta y un puerto de 1 a 65535.",
   "port_clients": "Loopback no admite adaptador ni lista de clientes. En otro caso, selecciona el adaptador de escucha e introduce IP de clientes o CIDR canónicos de la misma familia, de /16 como mínimo en IPv4 o /48 en IPv6.",
+  "port_auth": "La contraseña de un puerto necesita usuario y contraseña, de 255 bytes como máximo cada uno, sin dos puntos en el usuario.",
   "port_duplicate": "Esta dirección y puerto ya están configurados. Elige otra combinación.",
   "port_mixed": "Un puerto independiente usa la misma dirección que el motor Mixed. Cambia uno de los puertos o usa otro motor.",
   "port_proxy": "Un puerto hace referencia a un nodo o grupo no válido. Cambia primero su ruta.",

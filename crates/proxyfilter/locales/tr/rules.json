@@ -99,5 +99,6 @@
   "group_toggle_all": "Bu gruptaki tüm kuralları aç veya kapat",
   "group_split_hint": "Bölünmüş {shown}/{total}",
   "group_manage_tooltip": "Yeniden adlandır veya dağıt",
-  "group_action_tooltip": "Bu grupta görünen tüm kuralların çıkışını ayarlamak için tıklayın"
+  "group_action_tooltip": "Bu grupta görünen tüm kuralların çıkışını ayarlamak için tıklayın",
+  "udp_system_route": "Sistem varsayılanı"
 }

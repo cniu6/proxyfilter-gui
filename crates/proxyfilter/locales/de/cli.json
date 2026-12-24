@@ -11,6 +11,8 @@
   "unknown_option": "Unbekannte Option. --help zeigt die unterstützten Optionen.",
   "startup_title": "ProxyFilterGUI konnte nicht gestartet werden",
   "startup_advice": "Datenverzeichnis, Profil und Nutzungsdatei prüfen. Andere Instanzen vor dem nächsten Versuch schließen.",
+  "startup_advice_running": "Nutze das geöffnete Fenster oder das Tray-Symbol. Wenn beides fehlt, beende den alten Prozess und versuche es erneut.",
+  "startup_advice_access": "Prüfe, ob der Datenordner beschreibbar und der Datenträger weder voll noch schreibgeschützt ist.",
   "startup_error_label": "Fehlerdetails",
   "startup_detail_label": "Feld- und Diagnosedetails",
   "startup_code_label": "Fehlercode",

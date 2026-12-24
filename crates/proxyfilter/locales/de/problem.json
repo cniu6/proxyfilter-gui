@@ -20,6 +20,7 @@
   "port_identity": "Höchstens 32 Proxy-Ports verwenden. Namen und eindeutige IDs prüfen.",
   "port_bind": "Eine konkrete lokale Unicast-IP und einen Port von 1 bis 65535 wählen.",
   "port_clients": "Loopback braucht weder Adapter noch Client-Liste. Sonst den Listener-Adapter wählen und Client-IPs oder kanonische CIDRs derselben Familie eingeben, mindestens /16 bei IPv4 oder /48 bei IPv6.",
+  "port_auth": "Ein Port-Passwort braucht Benutzername und Passwort, jeweils höchstens 255 Byte, ohne Doppelpunkt im Benutzernamen.",
   "port_duplicate": "Diese Kombination aus Adresse und Port ist bereits eingerichtet. Eine andere wählen.",
   "port_mixed": "Ein unabhängiger Port verwendet dieselbe Adresse wie die Mixed-Engine. Einen der Ports ändern oder zu einer anderen Engine wechseln.",
   "port_proxy": "Ein Port verweist auf einen ungültigen Knoten oder eine ungültige Gruppe. Zuerst seine Route ändern.",

@@ -20,6 +20,7 @@
   "port_identity": "Utilisez 32 ports proxy au maximum. Vérifiez chaque nom et identifiant unique.",
   "port_bind": "Choisissez une IP unicast locale précise et un port de 1 à 65535.",
   "port_clients": "Le bouclage n’accepte ni carte ni liste de clients. Sinon, choisissez la carte d’écoute et saisissez des IP clientes ou CIDR canoniques de même famille, au moins /16 en IPv4 ou /48 en IPv6.",
+  "port_auth": "Le mot de passe d’un port exige un nom d’utilisateur et un mot de passe, de 255 octets au plus chacun, sans deux-points dans le nom.",
   "port_duplicate": "Cette adresse et ce port sont déjà configurés. Choisissez une autre combinaison.",
   "port_mixed": "Un port indépendant utilise la même adresse que le moteur Mixed. Changez l’un des ports ou de moteur.",
   "port_proxy": "Un port référence un nœud ou un groupe invalide. Changez d’abord sa route.",

@@ -99,5 +99,6 @@
   "group_toggle_all": "הפעלה או השבתה של כל הכללים בקבוצה",
   "group_split_hint": "חלק {shown}/{total}",
   "group_manage_tooltip": "שינוי שם או פירוק",
-  "group_action_tooltip": "לחצו להגדרת היציאה לכל הכללים המוצגים בקבוצה"
+  "group_action_tooltip": "לחצו להגדרת היציאה לכל הכללים המוצגים בקבוצה",
+  "udp_system_route": "ברירת המחדל של המערכת"
 }

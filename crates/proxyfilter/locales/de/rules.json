@@ -99,5 +99,6 @@
   "group_toggle_all": "Alle Regeln dieser Gruppe aktivieren oder deaktivieren",
   "group_split_hint": "Teil {shown}/{total}",
   "group_manage_tooltip": "Umbenennen oder auflösen",
-  "group_action_tooltip": "Klicken, um den Ausgang aller sichtbaren Regeln dieser Gruppe festzulegen"
+  "group_action_tooltip": "Klicken, um den Ausgang aller sichtbaren Regeln dieser Gruppe festzulegen",
+  "udp_system_route": "Systemstandard"
 }

@@ -1,5 +1,6 @@
 {
-  "data_lock": "Veri dizini kilitlenemiyor. Yazma iznini denetleyin ve diğer örnekleri kapatın.",
+  "data_lock": "Başka bir ProxyFilterGUI örneği zaten çalışıyor ve veri dizinini kullanıyor.",
+  "data_access": "Veri dizinine yazılamıyor. Kullanıcınızın yazma izni olduğunu denetleyin.",
   "config_read": "Yönlendirme profili okunamıyor. Profili ve yedeğini denetleyin.",
   "config_invalid": "Yönlendirme profili geçersiz. Ayarlarını gözden geçirin.",
   "config_create": "İlk profil kaydedilemiyor. Yazma iznini denetleyin.",
@@ -18,6 +19,10 @@
   "cleanup": "Bekleyen dinleyici serbest bırakılamıyor. Yeniden denemeden önce portu denetleyin.",
   "start": "Dinleyici başlatılamıyor. Adresi ve portun kullanımda olup olmadığını denetleyin.",
   "engine_start": "Motor başlatılamadı. Proxy motorları sayfasında gereksinimlerini denetleyin veya başka bir motor seçin.",
+  "stack_port": "Yerel Mixed portu başlamadı; portun boş olduğunu denetleyin. Yönlendirme motoru çalışmaya devam ediyor.",
+  "stack_guard": "Bu motora eklenen güvenlik duvarı kuralları başlamadı, bu yüzden motor durduruldu.",
+  "strict_needs_admin": "Katı mod açık ve ağ engelli kalıyor. Trafiği yönlendirmek veya katı modu kapatmak için ProxyFilterGUI’yi yönetici olarak yeniden başlatın.",
+  "strict_failed": "Katı mod değiştirilemedi. Trafik engelli kalabilir; veri klasöründeki strict-recovery.cmd engeli kaldırır.",
   "stop": "Dinleyici tamamen durdurulamıyor. Durumunu denetleyip yeniden deneyin.",
   "unsupported": "Bu motor henüz uygulanmadı ve etkinleştirilemez.",
   "listener_stopped": "Dinleyici beklenmedik şekilde durdu.",

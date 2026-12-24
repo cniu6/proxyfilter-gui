@@ -129,7 +129,7 @@
   "about_data_logs_title": "Daten und Logs",
   "about_data_logs_summary": "Nur lokal gespeichert. Traffic-Inhalte und Zugangsdaten werden nicht protokolliert. Vor dem Veröffentlichen von Logs Pfade auf Benutzernamen prüfen.",
   "about_open_url_failed": "Der Link konnte nicht im Browser geöffnet werden.",
-  "welcome_engine": "Nichts läuft, bis Sie auf der Seite „Proxy-Engines“ auf „Starten“ klicken. Standard ist TUN; es erfasst alle Apps und öffnet keinen Port. Danach Routing-Regeln hinzufügen.",
+  "welcome_engine": "Nichts läuft, bis du auf der Seite „Engines“ auf Start drückst. Standard ist TUN: Es erfasst alle Apps, und ein lokaler Mixed-Port auf 127.0.0.1:8765 startet mit. Füge danach Routing-Regeln hinzu.",
   "close_to_tray_unsupported": "Dieser Desktop hat kein System-Tray, daher beendet das Schließen des Fensters die App.",
   "clear_logs_warning": "Löscht lokale Diagnose- und Absturz-Logs im Datenverzeichnis. Routing-Regeln und Profile bleiben unberührt.",
   "confirm_clear_logs": "Logs löschen"

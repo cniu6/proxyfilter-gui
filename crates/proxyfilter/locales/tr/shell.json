@@ -7,7 +7,6 @@
   "port_count": "Etkin portlar · {n}",
   "ipv6_capture": "IPv6'yı TUN'dan geçir",
   "ipv6_note": "TUN başlarken IPv6 rotaları ekler. Bu ayarı değiştirmeden önce TUN'u durdurun. IPv6 bağlantısı ve en az 1280 MTU gerekir.",
-  "legacy_capture": "Bu profil eski yerel dinleyiciyi kullanıyor. Proxy portları'nda yönetin veya aşağıdan bir yakalama motoru seçin.",
   "os_pick": "Çalışan bir geri döngü portu seçin",
   "os_off": "Sistem proxy'sini geri yükle",
   "os_change": "Sistem proxy'si olarak {address} kullanılır. Çıkışta veya bu port durunca önceki ayarlar geri yüklenir.",

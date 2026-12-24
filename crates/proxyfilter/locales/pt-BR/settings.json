@@ -129,7 +129,7 @@
   "about_data_logs_title": "Dados e logs",
   "about_data_logs_summary": "Armazenados só localmente. Conteúdo do tráfego e credenciais não são registrados. Verifique se há nomes de usuário nos caminhos antes de compartilhar os logs.",
   "about_open_url_failed": "Não foi possível abrir o link no navegador.",
-  "welcome_engine": "Nada é executado até você clicar em Iniciar na página Motores. O modo padrão é TUN, que cobre todos os apps e não abre portas. Depois adicione regras de roteamento.",
+  "welcome_engine": "Nada roda até você apertar Iniciar na página Mecanismos. O modo padrão é o TUN, que cobre todos os apps; uma porta Mixed local em 127.0.0.1:8765 inicia junto. Depois adicione regras de roteamento.",
   "close_to_tray_unsupported": "Este ambiente não tem bandeja do sistema, então fechar a janela encerra o app.",
   "clear_logs_warning": "Isto exclui os arquivos locais de log de diagnóstico e de falhas da pasta de dados. As regras de roteamento e os perfis não são alterados.",
   "confirm_clear_logs": "Limpar logs"

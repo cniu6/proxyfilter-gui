@@ -1,5 +1,6 @@
 {
-  "data_lock": "Impossible de verrouiller le répertoire de données. Vérifiez l’accès en écriture et fermez toute autre instance.",
+  "data_lock": "Une autre instance de ProxyFilterGUI est déjà en cours et utilise le répertoire de données.",
+  "data_access": "Impossible d’écrire dans le répertoire de données. Vérifiez que votre utilisateur y a accès en écriture.",
   "config_read": "Impossible de lire le profil de routage. Vérifiez le profil et sa sauvegarde.",
   "config_invalid": "Le profil de routage est invalide. Vérifiez ses réglages.",
   "config_create": "Impossible d’enregistrer le profil initial. Vérifiez l’accès en écriture.",
@@ -18,6 +19,10 @@
   "cleanup": "Impossible de libérer l’écouteur en attente. Vérifiez le port avant de réessayer.",
   "start": "Impossible de démarrer l’écouteur. Vérifiez l’adresse et si le port est déjà utilisé.",
   "engine_start": "Le moteur n’a pas pu démarrer. Vérifiez ses prérequis sur la page « Moteurs proxy » ou choisissez-en un autre.",
+  "stack_port": "Le port Mixed local n’a pas démarré ; vérifiez qu’il est libre. Le moteur de routage continue de fonctionner.",
+  "stack_guard": "Les règles de pare-feu superposées à ce moteur n’ont pas démarré, le moteur a donc été arrêté.",
+  "strict_needs_admin": "Le mode strict est activé et le réseau reste bloqué. Relancez ProxyFilterGUI en tant qu’administrateur pour router le trafic ou désactiver le mode strict.",
+  "strict_failed": "Impossible de modifier le mode strict. Le trafic peut rester bloqué ; strict-recovery.cmd dans le dossier de données lève le blocage.",
   "stop": "Impossible d’arrêter complètement l’écouteur. Vérifiez son état et réessayez.",
   "unsupported": "Ce moteur n’est pas implémenté et ne peut pas être activé.",
   "listener_stopped": "L’écouteur s’est arrêté de façon inattendue.",

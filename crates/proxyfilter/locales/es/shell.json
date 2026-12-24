@@ -7,7 +7,6 @@
   "port_count": "Puertos activos · {n}",
   "ipv6_capture": "Enrutar IPv6 por TUN",
   "ipv6_note": "Añade rutas IPv6 cuando se inicia TUN. Detén TUN antes de cambiar este ajuste. Requiere conectividad IPv6 y un MTU de al menos 1280.",
-  "legacy_capture": "Este perfil usa la escucha local heredada. Gestiónala en Puertos proxy o selecciona abajo un motor de captura.",
   "os_pick": "Elige un puerto loopback en ejecución",
   "os_off": "Restaurar proxy del sistema",
   "os_change": "Usa {address} como proxy del sistema. La configuración anterior se restaurará al salir o al detenerse este puerto.",

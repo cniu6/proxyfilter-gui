@@ -52,6 +52,7 @@
   "reset_width": "Sütun genişliğini sıfırla",
   "reset_cols": "Tüm sütunları sıfırla",
   "resize_tip": "Boyutlandırmak için sürükleyin, sıfırlamak için çift tıklayın",
+  "fit_tip": "Genişliği ayarlamak için sürükleyin, sığdırmak için çift tıklayın",
   "peak": "En yüksek {v}",
   "proxied": "Proxy %{v}",
   "filter_by": "Filtre: {name}",

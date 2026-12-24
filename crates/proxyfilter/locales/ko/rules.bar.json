@@ -4,6 +4,8 @@
   "stop_warning": "리스너를 중지하면 현재 연결이 끊어집니다.",
   "switch_engine": "엔진 전환",
   "manage_engines": "리스너 관리…",
+  "run_beside": "함께 실행",
+  "beside_port": "로컬 Mixed 포트 {address}",
   "engine_not_implemented": "구현되지 않은 엔진입니다",
   "engine_reserved": "예약됨(사용 불가)",
   "manage_profiles": "프로필 및 파일 관리…",

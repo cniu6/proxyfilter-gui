@@ -7,7 +7,6 @@
   "port_count": "Ports actifs · {n}",
   "ipv6_capture": "Acheminer l’IPv6 par TUN",
   "ipv6_note": "Ajoute des routes IPv6 au démarrage de TUN. Arrêtez TUN avant de modifier ce réglage. Nécessite une connectivité IPv6 et une MTU d’au moins 1280.",
-  "legacy_capture": "Ce profil utilise l’ancien écouteur local. Gérez-le dans « Ports proxy » ou choisissez un moteur de capture ci-dessous.",
   "os_pick": "Choisir un port de bouclage actif",
   "os_off": "Rétablir le proxy système",
   "os_change": "Utiliser {address} comme proxy système. Les réglages précédents seront rétablis à la fermeture ou à l’arrêt de ce port.",

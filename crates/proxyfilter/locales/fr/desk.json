@@ -52,6 +52,7 @@
   "reset_width": "Rétablir la largeur",
   "reset_cols": "Rétablir les colonnes",
   "resize_tip": "Glisser pour redimensionner, double-clic pour rétablir",
+  "fit_tip": "Faites glisser pour régler la largeur, double-cliquez pour ajuster",
   "peak": "Max. {v}",
   "proxied": "Proxy {v} %",
   "filter_by": "Filtre : {name}",

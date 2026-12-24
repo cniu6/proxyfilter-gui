@@ -3,7 +3,6 @@ use super::ProxyFilterApp;
 use crate::i18n::{common, desk as tr};
 use crate::ui::components::vertical_rule;
 use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, SECTION_TITLE};
-use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::resizable::{self, Spec};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},

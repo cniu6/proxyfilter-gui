@@ -4,6 +4,8 @@
   "stop_warning": "Dinleyiciyi durdurmak geçerli bağlantıları keser.",
   "switch_engine": "Motoru değiştir",
   "manage_engines": "Dinleyicileri yönet…",
+  "run_beside": "Birlikte çalıştır",
+  "beside_port": "Yerel Mixed portu {address}",
   "engine_not_implemented": "Bu motor henüz uygulanmadı",
   "engine_reserved": "Ayrılmış (kullanılamaz)",
   "manage_profiles": "Profilleri ve dosyaları yönet…",

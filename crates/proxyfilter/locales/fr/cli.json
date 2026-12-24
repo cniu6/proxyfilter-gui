@@ -11,6 +11,8 @@
   "unknown_option": "Option inconnue. Utilisez --help pour voir les options disponibles.",
   "startup_title": "Impossible de démarrer ProxyFilterGUI",
   "startup_advice": "Vérifiez le répertoire de données, le profil et le fichier d’utilisation. Fermez toute autre instance avant de réessayer.",
+  "startup_advice_running": "Utilisez la fenêtre ouverte ou son icône dans la zone de notification. Si aucune n’apparaît, arrêtez l’ancien processus puis réessayez.",
+  "startup_advice_access": "Vérifiez que le dossier de données est accessible en écriture et que le disque n’est ni plein ni en lecture seule.",
   "startup_error_label": "Détails de l’erreur",
   "startup_detail_label": "Détail du champ et du diagnostic",
   "startup_code_label": "Code d’erreur",

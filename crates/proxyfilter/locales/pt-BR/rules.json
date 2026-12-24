@@ -99,5 +99,6 @@
   "group_toggle_all": "Ativar ou desativar todas as regras deste grupo",
   "group_split_hint": "Parte {shown}/{total}",
   "group_manage_tooltip": "Renomear ou desagrupar",
-  "group_action_tooltip": "Clique para definir a saída de todas as regras visíveis deste grupo"
+  "group_action_tooltip": "Clique para definir a saída de todas as regras visíveis deste grupo",
+  "udp_system_route": "Padrão do sistema"
 }

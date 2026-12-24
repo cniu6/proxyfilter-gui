@@ -129,7 +129,7 @@
   "about_data_logs_title": "Datos y registros",
   "about_data_logs_summary": "Se guardan solo en local. No se registran contenido del tráfico ni credenciales. Revisa si hay nombres de usuario en las rutas antes de compartir los registros.",
   "about_open_url_failed": "No se pudo abrir el enlace en el navegador.",
-  "welcome_engine": "No se ejecuta nada hasta que pulses Iniciar en la página Motores. El modo predeterminado es TUN, que cubre todas las apps y no abre puertos. Después añade reglas de enrutamiento.",
+  "welcome_engine": "Nada funciona hasta que pulses Iniciar en la página Motores. El modo predeterminado es TUN, que cubre todas las apps; con él se inicia un puerto Mixed local en 127.0.0.1:8765. Después añade reglas de enrutado.",
   "close_to_tray_unsupported": "Este escritorio no tiene bandeja del sistema, así que al cerrar la ventana se sale de la app.",
   "clear_logs_warning": "Se eliminarán los archivos locales de diagnóstico y de fallos de la carpeta de datos. Las reglas y los perfiles no se tocan.",
   "confirm_clear_logs": "Borrar registros"

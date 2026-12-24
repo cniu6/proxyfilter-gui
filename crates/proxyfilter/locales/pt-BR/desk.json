@@ -52,6 +52,7 @@
   "reset_width": "Redefinir largura",
   "reset_cols": "Redefinir colunas",
   "resize_tip": "Arraste para ajustar; clique duplo para redefinir",
+  "fit_tip": "Arraste para ajustar a largura; clique duas vezes para encaixar",
   "peak": "Pico {v}",
   "proxied": "Via proxy {v}%",
   "filter_by": "Filtro: {name}",

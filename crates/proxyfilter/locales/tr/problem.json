@@ -20,6 +20,7 @@
   "port_identity": "En fazla 32 proxy portu kullanın. Her adı ve benzersiz kimliği denetleyin.",
   "port_bind": "Belirli bir yerel tek noktaya yayın IP'si ve 1 ile 65535 arasında bir port seçin.",
   "port_clients": "Geri döngü, bağdaştırıcı veya istemci listesi almaz. Aksi halde dinleme bağdaştırıcısını seçin ve aynı aileden istemci IP'leri veya standart CIDR'ler girin; IPv4 için en az /16, IPv6 için en az /48.",
+  "port_auth": "Port parolası için kullanıcı adı ve parola gerekir; her biri en fazla 255 bayt olmalı ve kullanıcı adında iki nokta bulunmamalıdır.",
   "port_duplicate": "Bu adres ve port zaten yapılandırılmış. Farklı bir çift seçin.",
   "port_mixed": "Bağımsız bir port, Mixed motoruyla aynı adresi kullanıyor. Portlardan birini değiştirin veya başka bir motora geçin.",
   "port_proxy": "Bir port geçersiz bir düğüm veya gruba başvuruyor. Önce rotasını değiştirin.",

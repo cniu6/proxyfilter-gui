@@ -99,5 +99,6 @@
   "group_toggle_all": "이 그룹의 모든 규칙 켜기 또는 끄기",
   "group_split_hint": "분할 {shown}/{total}",
   "group_manage_tooltip": "이름 변경 또는 그룹 해제",
-  "group_action_tooltip": "클릭하여 이 그룹에 표시된 모든 규칙의 출구 설정"
+  "group_action_tooltip": "클릭하여 이 그룹에 표시된 모든 규칙의 출구 설정",
+  "udp_system_route": "시스템 기본값"
 }
