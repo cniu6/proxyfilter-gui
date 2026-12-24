@@ -2,6 +2,23 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 托盘释放内存与窄窗口溢出（2026-12-24）
+
+分支 `claude/idle-memory`，基于 `main` 的 `96764c9`。内存数字见[安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace` | 1224 通过，0 失败（8 项需要特权，按设计忽略） |
+| `cargo test --locked --workspace --no-default-features` | 749 通过，0 失败 |
+| Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过，只证明能编译 |
+| Windows 测试机：托盘开关 3 次、移动和最大化后再缩托盘 | 通过，位置与最大化状态不变 |
+| Linux X11 托盘开关 12 次、托盘菜单退出；sway（Wayland）托盘开关 3 次 | 通过 |
+
+**界面实测（Linux，Xvfb + openbox，软件渲染）。** 用超长节点名、代理组名、规则名、程序名和 37 条规则，在 760×540 与 1360×860、深浅主题、中英日三种语言下看过九个页面、小工具各子页和主要编辑框。修掉的问题：指标卡在窄窗口截断说明、分流拓扑右侧被切、规则动作标签和节点名称被直接切掉、代理端口说明压到按钮下面、端口占用表看不到端口号、状态栏和日文侧栏文字被切。
+
+**未覆盖。** 带独立显卡驱动的真实 Windows 10/11 桌面、macOS（这次没有改它的托盘行为）、繁体中文界面逐页查看。
+
 ## 再排查一轮（2026-12-23）
 
 分支 `claude/remaining-issues`，已合入 `main` 的 `f4f3d44`。Ubuntu 24.04 容器，内核 6.18，rustc 1.97.0。IPv6 用 Ubuntu 6.8 内核的虚拟机。

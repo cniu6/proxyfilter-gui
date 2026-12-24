@@ -12,7 +12,7 @@ pub const SCROLLED_TABLE_H: Pixels = px(420.);
 // From this width a detail panel sits beside its table instead of below it.
 pub const WIDE_FROM: Pixels = px(1280.);
 pub const SIDEBAR_WIDTH: Pixels = px(180.);
-pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(156.);
+pub const COMPACT_SIDEBAR_WIDTH: Pixels = px(172.);
 pub const ULTRA_COMPACT_BELOW: Pixels = px(640.);
 pub const ULTRA_COMPACT_SIDEBAR_WIDTH: Pixels = px(52.);
 /// The main window's title row holds the search box.

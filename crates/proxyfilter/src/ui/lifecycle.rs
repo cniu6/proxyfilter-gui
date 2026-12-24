@@ -72,11 +72,9 @@ impl ProxyFilterApp {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if weak
                 .update_in(cx, |app, window, cx| {
-                    #[cfg(target_os = "linux")]
-                    app.sync_portal_accent(cx);
-                    app.tick_wifi(window, cx);
                     // Stay quiet while minimized or hidden in tray so CPU stays ~0% and memory trimmed.
-                    if app.hidden_in_tray || crate::system::is_window_hidden_or_minimized(window) {
+                    app.minimized = crate::system::is_window_hidden_or_minimized(window);
+                    if app.hidden_in_tray || app.minimized {
                         return;
                     }
                     // On remote/software renderers, cut unfocused repaints from 1 Hz to 0.25 Hz;
@@ -109,7 +107,6 @@ impl ProxyFilterApp {
                         app.pending_crash_scan = false;
                         app.refresh_crash_logs(cx);
                     }
-                    app.sync_tray_status();
                     cx.notify();
                 })
                 .is_err()
@@ -123,7 +120,7 @@ impl ProxyFilterApp {
     /// Re-apply the palette when the desktop portal reports a new accent
     /// colour, so a change in system settings shows without a restart.
     #[cfg(target_os = "linux")]
-    fn sync_portal_accent(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_portal_accent(&mut self, cx: &mut Context<Self>) {
         let generation = crate::system::portal::generation();
         if generation != self.portal_generation {
             self.portal_generation = generation;
@@ -262,14 +259,10 @@ impl ProxyFilterApp {
         let wayland = crate::system::is_wayland_window(window);
         #[cfg(not(target_os = "linux"))]
         let wayland = false;
-        if wayland {
-            // xdg-shell exposes minimize but no unminimize. Destroy only the
-            // window and keep this entity alive; tray activation mounts it in
-            // a fresh window with drafts and scroll state intact.
-            self.save_ui_prefs();
-            cx.default_global::<crate::ui::MainWindowState>()
-                .hidden_window = true;
-            window.remove_window();
+        // Wayland has no unminimize, so its window is always destroyed.
+        // Windows and X11 destroy it to give its memory back.
+        if wayland || (self.trim_memory && !cfg!(target_os = "macos")) {
+            self.destroy_window(window, cx);
         } else if let Some(hwnd) = crate::system::hwnd_of(window) {
             #[cfg(target_os = "linux")]
             {
@@ -283,7 +276,6 @@ impl ProxyFilterApp {
         }
         if self.trim_memory {
             crate::system::trim_working_set();
-            self.schedule_trim(Duration::from_millis(500), cx);
         }
         cx.notify();
     }

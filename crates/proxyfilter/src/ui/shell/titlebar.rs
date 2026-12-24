@@ -79,7 +79,9 @@ impl ProxyFilterApp {
             cx,
         );
         let search = self.page_search().map(|(field, label)| {
-            let width = (f32::from(window.viewport_size().width) * 0.36)
+            // A narrow window gives the box a larger share, so its hint fits.
+            let share = if self.compact { 0.46 } else { 0.36 };
+            let width = (f32::from(window.viewport_size().width) * share)
                 .clamp(SEARCH_MIN, f32::from(tokens::SEARCH_WIDTH));
             let key = if cfg!(target_os = "macos") {
                 "⌘F"

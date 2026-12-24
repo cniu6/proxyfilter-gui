@@ -11,6 +11,7 @@ pub(crate) mod d3d_guard;
 mod fakeip_inputs;
 mod fields;
 mod gate;
+mod idle;
 mod lifecycle;
 mod node_draft;
 mod palette;
@@ -313,6 +314,8 @@ pub struct ProxyFilterApp {
     drivers_downloading: bool,
     elevation_epoch: u64,
     hidden_in_tray: bool,
+    /// The window is minimized, as last seen by its one-second loop.
+    minimized: bool,
     exiting: bool,
     custom_locale: Option<String>,
     crash_log_count: usize,
@@ -335,13 +338,17 @@ pub struct ProxyFilterApp {
     portal_generation: u64,
 }
 
-/// Keeps the application content alive while its Wayland window is hidden in
-/// the tray. Wayland has no portable unminimize request, so the window is
-/// destroyed and the same content entity is mounted in a fresh window instead.
+/// Keeps the application content alive while its window is hidden in the tray.
+/// The window is destroyed (Wayland has no unminimize, and elsewhere its memory
+/// goes back to the system) and the same entity is mounted in a fresh one.
 #[derive(Default)]
 pub(crate) struct MainWindowState {
     pub(crate) entity: Option<Entity<ProxyFilterApp>>,
     pub(crate) hidden_window: bool,
+    /// Where the destroyed window was, so the next one opens there.
+    placement: Option<(WindowBounds, Option<DisplayId>)>,
+    /// The display connection given back while hidden in the tray.
+    released: Option<GraphicalEnvironment>,
     /// A reopen is in flight; windows open on a later turn of the event loop.
     opening: bool,
 }
@@ -349,8 +356,7 @@ pub(crate) struct MainWindowState {
 impl Global for MainWindowState {}
 
 /// Reopen the tray-hidden window around the preserved application entity.
-/// This keeps unsaved drafts and scroll state while avoiding xdg-shell's
-/// one-way minimize request.
+/// This keeps unsaved drafts and scroll state.
 pub(crate) fn reopen_main_window(
     entity: Entity<ProxyFilterApp>,
     activation_token: Option<String>,
@@ -359,11 +365,43 @@ pub(crate) fn reopen_main_window(
     if std::mem::replace(&mut cx.default_global::<MainWindowState>().opening, true) {
         return;
     }
+    // The graphics device was given back while hidden; connect again first.
+    let released = cx.default_global::<MainWindowState>().released.take();
+    let Some(environment) = released.filter(|_| cx.graphical_environment().is_none()) else {
+        return open_hidden_window(entity, activation_token, cx);
+    };
+    let attach = cx.request_windowing(WindowingRequest::Windowed(environment.clone()));
+    cx.spawn(async move |cx| {
+        let attached = attach.await;
+        cx.update(|cx| match attached {
+            Ok(()) => open_hidden_window(entity, activation_token, cx),
+            // Keep the connection to retry on the next tray click.
+            Err(_) => {
+                let state = cx.default_global::<MainWindowState>();
+                state.released = Some(environment);
+                state.opening = false;
+            }
+        });
+    })
+    .detach();
+}
+
+fn open_hidden_window(
+    entity: Entity<ProxyFilterApp>,
+    activation_token: Option<String>,
+    cx: &mut App,
+) {
     let prefs = entity.update(cx, |app, cx| {
         cx.default_global::<MainWindowState>().hidden_window = false;
         app.current_prefs()
     });
-    let options = crate::main_window_options(&prefs, cx);
+    let mut options = crate::main_window_options(&prefs, cx);
+    // Exactly where it was, maximized included.
+    let placement = cx.default_global::<MainWindowState>().placement;
+    if let Some((bounds, display)) = placement {
+        options.window_bounds = Some(bounds);
+        options.display_id = display.filter(|id| cx.find_display(*id).is_some());
+    }
     let title = "ProxyFilterGUI";
     let content = entity.clone();
     let build = move |window: &mut Window, cx: &mut App| {
@@ -381,6 +419,10 @@ pub(crate) fn reopen_main_window(
             app.hidden_in_tray = false;
             app.refresh_localized_widgets(window, cx);
             crate::system::activate_window(window, activation_token.as_deref());
+            #[cfg(target_os = "linux")]
+            if let Some((bounds, _)) = placement {
+                crate::system::restore_placement(window, bounds);
+            }
             app.take_snapshot();
             cx.notify();
         });
@@ -579,6 +621,7 @@ impl ProxyFilterApp {
             drivers_downloading: false,
             elevation_epoch: 0,
             hidden_in_tray: false,
+            minimized: false,
             exiting: false,
             custom_locale,
             crash_log_count: 0,
@@ -601,6 +644,7 @@ impl ProxyFilterApp {
         };
         app._keys = Some(shell::keys::install(cx));
         app.attach_window(window, cx);
+        app.spawn_background_ticks(cx);
         app.spawn_tray(window, cx);
         app.sync_tray_status();
         app.refresh_crash_logs(cx);

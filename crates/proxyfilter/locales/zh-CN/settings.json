@@ -24,7 +24,7 @@
   "autostart_summary": "登录这台电脑后自动以最小化方式启动。",
   "autostart_failed": "无法修改开机启动项，请确认当前账户有权限修改。",
   "memory": "后台时释放内存",
-  "memory_summary": "窗口转入后台后尝试释放空闲内存，实际释放量取决于系统。",
+  "memory_summary": "窗口转入后台后释放空闲内存；Windows 和 Linux 缩到托盘时连窗口和显卡设备一起释放，打开时重建。",
   "open_folder": "打开目录",
   "open_folder_failed": "无法打开数据目录。",
   "welcome_guide": "欢迎向导",

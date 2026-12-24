@@ -175,7 +175,7 @@ fn build_diagnostics(app: &ProxyFilterApp) -> String {
     let backdrop = format!("{:?}", app.backdrop);
     let status_text = format!("{status:?}");
     let rss_mib =
-        (app.snapshot.daemon_rss_kb > 0).then(|| app.snapshot.daemon_rss_kb as f64 / 1024.0);
+        (app.snapshot.daemon_rss_kb > 0).then_some(app.snapshot.daemon_rss_kb as f64 / 1024.0);
     format_diagnostics(&DiagnosticReport {
         version: crate::VERSION,
         elevated: app.elevated,

@@ -24,7 +24,7 @@
   "autostart_summary": "Launch minimized when you sign in to this computer.",
   "autostart_failed": "Could not change the startup entry. Check that this account may edit it.",
   "memory": "Release memory in the background",
-  "memory_summary": "Ask the system to reclaim unused memory in the background. The amount released depends on the system.",
+  "memory_summary": "Reclaim unused memory in the background. In the tray on Windows and Linux, the window and graphics device are released too and rebuilt when you open it.",
   "open_folder": "Open folder",
   "open_folder_failed": "Could not open the data folder.",
   "welcome_guide": "Welcome guide",

@@ -273,9 +273,66 @@ pub(crate) fn set_window_skip_taskbar(hwnd: isize, skip: bool) {
     set_wm_state_atom(hwnd, b"_NET_WM_STATE_SKIP_TASKBAR", skip);
 }
 
-/// X11 has no safe cross-toolkit hide for a reparented client window.
-/// Tray residence therefore uses minimization plus `SKIP_TASKBAR`; restore
-/// maps and activates the same window instead of recreating it.
+/// Put a rebuilt X11 window back where the old one was. Window managers
+/// place a new window themselves and ignore the position asked at creation,
+/// so it is asked again once the window is mapped.
+pub(crate) fn restore_placement(window: &gpui_kit::Window, placement: gpui_kit::WindowBounds) {
+    use gpui_kit::WindowBounds;
+    use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
+    let Some(id) = x11_window_id(window) else {
+        return;
+    };
+    let bounds = match placement {
+        WindowBounds::Windowed(bounds) => bounds,
+        WindowBounds::Maximized(_) => {
+            set_wm_state_atom(id as isize, b"_NET_WM_STATE_MAXIMIZED_VERT", true);
+            set_wm_state_atom(id as isize, b"_NET_WM_STATE_MAXIMIZED_HORZ", true);
+            return;
+        }
+        WindowBounds::Fullscreen(_) => {
+            set_wm_state_atom(id as isize, b"_NET_WM_STATE_FULLSCREEN", true);
+            return;
+        }
+    };
+    let Some((conn, screen)) = x11_connection() else {
+        return;
+    };
+    let Some(root) = root_window(&conn, screen) else {
+        return;
+    };
+    let Some(move_resize) = intern_atom(&conn, b"_NET_MOVERESIZE_WINDOW") else {
+        return;
+    };
+    let device =
+        |value: gpui_kit::Pixels| (f32::from(value) * window.scale_factor()).round() as i32;
+    // Static gravity, x and y given, sent on the user's behalf.
+    const FLAGS: u32 = 10 | (1 << 8) | (1 << 9) | (2 << 12);
+    let message = ClientMessageEvent::new(
+        32,
+        id,
+        move_resize,
+        [
+            FLAGS,
+            device(bounds.origin.x) as u32,
+            device(bounds.origin.y) as u32,
+            0,
+            0,
+        ],
+    );
+    let _ = conn.send_event(
+        false,
+        root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        message,
+    );
+    // Round-trip so the short-lived connection cannot close before the
+    // server has processed the event.
+    if let Ok(cookie) = conn.get_input_focus() {
+        let _ = cookie.reply();
+    }
+    let _ = conn.flush();
+}
+
 pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
     !window.is_visible()
 }

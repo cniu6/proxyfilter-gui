@@ -5,6 +5,7 @@
 use super::{model, tr};
 use crate::ui::components::{card, section_header};
 use crate::ui::tokens::{BODY, CAPTION};
+use crate::ui::views::connections::table::endpoint_cell;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::dense_table::{self as dt};
 use crate::ui::widgets::hold::pointer_watch;
@@ -168,8 +169,9 @@ fn record(
     let detail = app.port_lookup.detail.borrow().as_ref() == Some(&row.id);
     let process = row.process_label().to_owned();
     let cells: [AnyElement; 6] = [
-        clipped(&row.local).into_any_element(),
-        clipped(if row.remote.is_empty() {
+        // The port stays whole however short the address gets.
+        endpoint_cell(&row.local).into_any_element(),
+        endpoint_cell(if row.remote.is_empty() {
             "-"
         } else {
             &row.remote

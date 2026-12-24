@@ -24,6 +24,7 @@ pub(super) fn actions(
         .and_then(|s| s.trim_end_matches(']').parse::<u16>().ok());
     row.child(
         h_flex()
+            .flex_shrink_0()
             .gap_1p5()
             .items_center()
             .flex_wrap()

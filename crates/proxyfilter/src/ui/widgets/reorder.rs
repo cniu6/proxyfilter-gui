@@ -56,8 +56,10 @@ pub fn preview_frame(cx: &App) -> Div {
 pub fn shield(child: impl IntoElement) -> Div {
     // 点击也要拦住：行本身的点击会切换选中（规则页的批量选择），
     // 按行内开关或按钮时不能顺带改变选中状态。
-    div().child(
+    // 两层都允许收缩，否则长文字的控件会撑出单元格、被直接切掉。
+    div().min_w_0().child(
         div()
+            .min_w_0()
             .id("reorder-control-shield")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())

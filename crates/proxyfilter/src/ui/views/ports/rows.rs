@@ -116,6 +116,9 @@ fn body(
         )
         .child(
             div()
+                // Without this a long node name keeps its full width and
+                // runs under the row's buttons instead of wrapping.
+                .min_w_0()
                 .text_size(crate::ui::tokens::CAPTION)
                 .text_color(theme.muted_foreground)
                 .child(route),
@@ -154,6 +157,7 @@ fn body(
                     .flex_wrap()
                     .child(
                         div()
+                            .min_w_0()
                             .text_size(crate::ui::tokens::BODY)
                             .font_medium()
                             .text_color(theme.foreground)

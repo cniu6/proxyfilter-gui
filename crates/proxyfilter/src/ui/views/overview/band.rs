@@ -25,15 +25,22 @@ struct Cell {
     ceiling: String,
     color: Hsla,
     series: Vec<f64>,
+    /// Whether a hairline separates it from the cell on its left.
+    rule: bool,
 }
 
 const NARROW_H: Pixels = px(104.);
+/// Narrower than this, four cells side by side cut their captions off, so the
+/// strip becomes two rows of two.
+const TWO_ROWS_BELOW: Pixels = px(660.);
+const TWO_ROWS_CELL_H: Pixels = px(90.);
 const NARROW_FIGURE: Pixels = px(24.);
 
 pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let snap = &app.snapshot;
     let narrow = app.compact;
     let len = snap.history.len();
+    let two_rows = app.content_w < TWO_ROWS_BELOW;
     let cells: Vec<AnyElement> = cells(snap, cx)
         .into_iter()
         .enumerate()
@@ -54,14 +61,31 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
                 }
             }
             let bounds = app.band_bounds[ix].clone();
-            cell(spec, ix, hover, bounds, len, narrow, cx)
+            // The first cell of each row has no rule on its left.
+            spec.rule = ix > 0 && !(two_rows && ix == 2);
+            let cell = cell(spec, ix, hover, bounds, len, narrow, cx);
+            if !two_rows {
+                return cell;
+            }
+            div()
+                .w(relative(0.5))
+                .h(TWO_ROWS_CELL_H)
+                .flex()
+                .when(ix >= 2, |c| c.border_t_1())
+                .border_color(cx.theme().border)
+                .child(cell)
+                .into_any_element()
         })
         .collect();
     let theme = cx.theme();
     h_flex()
         .flex_shrink_0()
         .w_full()
-        .h(if narrow { NARROW_H } else { BAND_H })
+        .map(|band| match (two_rows, narrow) {
+            (true, _) => band.flex_wrap().h(TWO_ROWS_CELL_H * 2. + px(2.)),
+            (false, true) => band.h(NARROW_H),
+            (false, false) => band.h(BAND_H),
+        })
         .items_stretch()
         .overflow_hidden()
         .rounded(CARD_RADIUS)
@@ -139,7 +163,7 @@ fn cell(
         .min_w_0()
         .h_full()
         .overflow_hidden()
-        .when(ix > 0, |c| c.border_l_1().border_color(theme.border))
+        .when(spec.rule, |c| c.border_l_1().border_color(theme.border))
         // The curve lies behind the figures, along the bottom.
         .child(
             div()
@@ -315,6 +339,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
             sub: tr::total_down(format_bytes(snap.total_down_bytes)),
             ceiling: rate_ceiling(peak_down),
             color: mc.down,
+            rule: false,
             series: down_series,
         },
         Cell {
@@ -324,6 +349,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
             sub: tr::total_up(format_bytes(snap.total_up_bytes)),
             ceiling: rate_ceiling(peak_up),
             color: mc.up,
+            rule: false,
             series: up_series,
         },
         Cell {
@@ -341,6 +367,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
                 String::new()
             },
             color: mc.active,
+            rule: false,
             series: active_series,
         },
         Cell {
@@ -354,6 +381,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
                 String::new()
             },
             color: mc.eval,
+            rule: false,
             series: ratio_series,
         },
     ]
