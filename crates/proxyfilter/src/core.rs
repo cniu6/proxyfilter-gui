@@ -4,6 +4,7 @@ pub(crate) mod cli;
 mod commands;
 mod encryption;
 mod exit;
+pub(crate) mod exit_guard;
 #[cfg(feature = "desktop")]
 mod exit_ip;
 mod health;
@@ -120,6 +121,8 @@ pub struct UnifiedCore {
     sampler: tokio::task::JoinHandle<()>,
     /// Signalled by a remote shutdown request; `wait_for_exit` observes it.
     exit: tokio::sync::Notify,
+    /// Undoes system changes if this process dies without stopping.
+    exit_guard: Option<exit_guard::ExitGuard>,
     runtime: Option<Runtime>,
 }
 
@@ -211,7 +214,7 @@ impl UnifiedCore {
         // Unit tests boot desktop cores too; they must never touch the host.
         let host = opts.process && !cfg!(test);
         let system_proxy = Arc::new(if host {
-            SystemProxyManager::with_journal(data_dir.join("leftovers").join("system-proxy.json"))
+            exit_guard::system_proxy(&data_dir)
         } else {
             SystemProxyManager::new()
         });
@@ -328,6 +331,7 @@ impl UnifiedCore {
             #[cfg(test)]
             before_save: Mutex::new(None),
         });
+        let exit_guard = host.then(|| exit_guard::ExitGuard::spawn(&data_dir));
         let core = Arc::new(Self {
             data_dir,
             config: lifecycle.config.clone(),
@@ -340,6 +344,7 @@ impl UnifiedCore {
             recovery: parking_lot::Mutex::new(recovery),
             settings,
             sampler,
+            exit_guard,
             exit: tokio::sync::Notify::new(),
             runtime: Some(runtime),
         });

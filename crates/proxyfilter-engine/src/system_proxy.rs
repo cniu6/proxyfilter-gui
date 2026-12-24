@@ -114,7 +114,11 @@ pub struct SystemProxyManager {
     held: AtomicBool,
     /// Backup on disk so a killed run is undone by the next start.
     journal: Option<std::path::PathBuf>,
+    on_hold: Option<HoldHook>,
 }
+
+/// Called with whether our proxy is currently written to the system.
+type HoldHook = Box<dyn Fn(bool) + Send + Sync>;
 
 impl Default for SystemProxyManager {
     fn default() -> Self {
@@ -128,6 +132,7 @@ impl SystemProxyManager {
             state: Mutex::default(),
             held: AtomicBool::new(false),
             journal: None,
+            on_hold: None,
         }
     }
 
@@ -137,7 +142,15 @@ impl SystemProxyManager {
             state: Mutex::default(),
             held: AtomicBool::new(false),
             journal: Some(path),
+            on_hold: None,
         }
+    }
+
+    /// Tell `hook` after every change whether our proxy is written to the
+    /// system, for whatever has to outlive this process.
+    pub fn on_hold_change(mut self, hook: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        self.on_hold = Some(Box::new(hook));
+        self
     }
 
     /// Put back the system proxy a previous run set and never restored,
@@ -147,12 +160,19 @@ impl SystemProxyManager {
             return Ok(SystemProxyRecovery::Nothing);
         };
         let _guard = self.state.lock();
-        journal::recover(path, platform_capture_snapshot, platform_restore)
+        let outcome = journal::recover(path, platform_capture_snapshot, platform_restore);
+        if let (false, Some(hook)) = (path.exists(), &self.on_hold) {
+            hook(false);
+        }
+        outcome
     }
 
     fn persist(&self, owner: &ownership::Ownership) {
         if let Some(path) = &self.journal {
             journal::save(path, owner);
+        }
+        if let Some(hook) = &self.on_hold {
+            hook(owner.record().is_some());
         }
     }
 

@@ -140,6 +140,10 @@ impl UnifiedCore {
         self.sampler.abort();
         self.journal().close();
         session.take();
+        // Anything that failed to stop is left to the watcher.
+        if let (None, Some(guard)) = (&first_error, &self.exit_guard) {
+            guard.disarm();
+        }
         match first_error {
             Some(error) => Err(error),
             None => Ok(()),

@@ -46,6 +46,13 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(done) = crate::core::exit_guard::run_hidden_command(&args) {
+        // Cleanup runs of this executable print nothing and open no window.
+        if done {
+            return Ok(());
+        }
+        return Err(Problem::new(crate::i18n::cli::unknown_option, "PF4009").into());
+    }
     #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
     if args.iter().any(|arg| {
         arg == "--headless"
