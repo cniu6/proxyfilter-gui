@@ -95,6 +95,7 @@
   "default_layer": "這是預設模式。開啟其他模式即可切換過去。",
   "engine_title": "目前模式",
   "no_port_note": "這個模式不開本機連接埠。按啟動即可透明接管流量。",
+  "stacked_port_note": "這個模式透明接管流量，同時開著本機 Mixed 連接埠 {address}，可在代理連接埠頁管理。",
   "recommended_badge": "推薦",
   "port_badge": "會開本機連接埠",
   "os_other": "目前系統",

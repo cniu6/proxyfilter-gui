@@ -20,6 +20,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use proxyfilter_core::EngineMode;
 use proxyfilter_engine::EngineStatus;
 
 pub(super) fn render(
@@ -37,6 +38,11 @@ pub(super) fn render(
     // The default modes open nothing, so the port controls only appear for
     // the opt-in modes that listen on the loopback address.
     let port = platform::opens_port(view.mode);
+    // A stacked Mixed port is open even though the mode itself opens none.
+    let beside = !port && {
+        let companions = app.core.config.read().companions();
+        companions.contains(&EngineMode::MixedInbound)
+    };
     let heading = if port {
         tr::port_title().to_owned()
     } else {
@@ -109,7 +115,12 @@ pub(super) fn render(
             if port {
                 row.child(exit_line(app, running, cx))
             } else {
-                row.child(hint(tr::no_port_note(), cx).flex_1().min_w_0())
+                let note = if beside {
+                    tr::stacked_port_note(address)
+                } else {
+                    tr::no_port_note().into()
+                };
+                row.child(hint(note, cx).flex_1().min_w_0())
             }
         })
         .child(

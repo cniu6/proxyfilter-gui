@@ -37,6 +37,8 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         .flex_1()
         .min_h_0()
         .gap_2p5()
+        // The port a new install already has comes before the ones added here.
+        .child(main_port::render(app, &cfg, cx))
         .child(toolbar(app, &cfg, cx));
     if cfg.proxy_ports.is_empty() {
         page = page.child(
@@ -53,7 +55,6 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
     } else {
         page = page.child(rows::render(app, &cfg, &nics, cx));
     }
-    page = page.child(main_port::render(app, &cfg, cx));
     page
 }
 

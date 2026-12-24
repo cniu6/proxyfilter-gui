@@ -99,6 +99,7 @@ crate::i18n::catalog! {
     default_layer;
     engine_title;
     no_port_note;
+    stacked_port_note(address);
     recommended_badge;
     port_badge;
     os_other;

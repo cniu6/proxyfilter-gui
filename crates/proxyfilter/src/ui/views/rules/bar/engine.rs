@@ -80,7 +80,11 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
     let (modes, reserved) = mode_groups(&app.descriptors);
     let stackable: Vec<EngineMode> = EngineMode::STACKABLE
         .into_iter()
-        .filter(|mode| active.can_stack(*mode) && modes.contains(mode))
+        // The Mixed port is not a mode of its own in the list, so it is
+        // offered whatever the list holds.
+        .filter(|mode| {
+            active.can_stack(*mode) && (*mode == EngineMode::MixedInbound || modes.contains(mode))
+        })
         .collect();
     let submit = engines::quick_action(app, cx);
     let entity = cx.entity().downgrade();
