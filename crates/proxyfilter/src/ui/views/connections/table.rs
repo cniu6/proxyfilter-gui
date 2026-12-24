@@ -75,7 +75,7 @@ pub(super) fn natural(
 ) -> Natural {
     let rows = || {
         lines.iter().flat_map(|line| match line {
-            Line::Program(program) => program.rows.as_slice().iter().copied().take(1).collect(),
+            Line::Program(program) => program.rows.iter().copied().take(1).collect(),
             Line::Conn { row, .. } => vec![*row],
         })
     };
