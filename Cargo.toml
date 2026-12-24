@@ -42,3 +42,10 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Local builds that should be optimized but not slow to link; releases keep the
+# profile above. `cargo build --profile quick -p proxyfilter`.
+[profile.quick]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
