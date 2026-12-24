@@ -107,6 +107,12 @@ pub(crate) fn drop_x11_wm_frame(window: &gpui_kit::Window) -> bool {
     imp::drop_x11_wm_frame(window)
 }
 
+/// Move a rebuilt X11 window back to where the old one was.
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+pub(crate) fn restore_placement(window: &gpui_kit::Window, placement: gpui_kit::WindowBounds) {
+    imp::restore_placement(window, placement)
+}
+
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 pub(crate) fn set_window_skip_taskbar(hwnd: isize, skip: bool) {
     imp::set_window_skip_taskbar(hwnd, skip)

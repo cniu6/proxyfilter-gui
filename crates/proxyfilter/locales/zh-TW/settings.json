@@ -24,7 +24,7 @@
   "autostart_summary": "登入這台電腦後自動以最小化方式啟動。",
   "autostart_failed": "無法修改開機啟動項，請確認當前帳戶有權限修改。",
   "memory": "背景時釋放記憶體",
-  "memory_summary": "視窗移至背景時嘗試釋放閒置記憶體，實際釋放量取決於系統。",
+  "memory_summary": "視窗移至背景時釋放閒置記憶體；Windows 和 Linux 縮到系統匣時連視窗和顯示裝置一併釋放，開啟時重建。",
   "open_folder": "打開目錄",
   "open_folder_failed": "無法打開資料目錄。",
   "welcome_guide": "歡迎引導",

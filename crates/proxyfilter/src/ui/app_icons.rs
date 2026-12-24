@@ -31,6 +31,13 @@ fn extract_basename(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path).trim()
 }
 
+/// Drop the decoded images; the next window extracts the few it shows again.
+pub(crate) fn release_images() {
+    if let Ok(mut guard) = store().lock() {
+        guard.by_path = HashMap::new();
+    }
+}
+
 /// Record a known `process_name -> full_path` mapping so rules and summaries that
 /// only carry an executable name can still resolve its real application icon.
 pub(crate) fn warm_name_index(process_name: &str, process_path: &str) {

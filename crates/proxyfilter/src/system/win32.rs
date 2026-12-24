@@ -8,7 +8,9 @@ use windows_sys::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SU
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
-use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+use windows_sys::Win32::System::Memory::{
+    GetProcessHeap, HeapCompact, HeapOptimizeResources, HeapSetInformation,
+};
 use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -162,6 +164,16 @@ pub(crate) fn trim_working_set() {
         if !heap.is_null() {
             HeapCompact(heap, 0);
         }
+        // Decommits what the heaps cache for reuse; compaction alone leaves it
+        // charged to the process.
+        // HEAP_OPTIMIZE_RESOURCES_INFORMATION, version 1.
+        let optimize: [u32; 2] = [1, 0];
+        HeapSetInformation(
+            std::ptr::null_mut(),
+            HeapOptimizeResources,
+            optimize.as_ptr().cast(),
+            std::mem::size_of_val(&optimize),
+        );
         K32EmptyWorkingSet(GetCurrentProcess());
     }
 }

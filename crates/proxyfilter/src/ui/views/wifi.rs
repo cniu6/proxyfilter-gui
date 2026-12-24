@@ -101,10 +101,10 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    /// 由窗口入口每秒调用（含托盘）。不按页面可见性裁剪：自动重连开启后
+    /// 由应用级定时器每秒调用（含托盘、无窗口时）。不按页面可见性裁剪：自动重连开启后
     /// 在其它页、最小化或托盘都继续工作；关闭时控制器只在首次进入时查一次。
     /// 首次调用安排后台任务加载偏好，回填后启动调度，渲染线程不读盘不查网。
-    pub(in crate::ui) fn tick_wifi(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn tick_wifi(&mut self, cx: &mut Context<Self>) {
         if self.exiting || self.wifi.saving {
             return;
         }
