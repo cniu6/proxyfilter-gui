@@ -144,7 +144,7 @@ impl Speed {
     /// `value` is megabits or, with `bytes`, megabytes per second.
     pub(super) fn parse(value: &str, bytes: bool) -> Option<Self> {
         let value: f64 = value.trim().parse().ok()?;
-        (value.is_finite() && value > 0. && value <= 1e9).then(|| Self {
+        (value.is_finite() && value > 0. && value <= 1e9).then_some(Self {
             bytes: value * if bytes { 1e6 } else { 1e6 / 8. },
         })
     }
