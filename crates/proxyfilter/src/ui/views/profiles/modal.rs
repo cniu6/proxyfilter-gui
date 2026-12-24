@@ -10,6 +10,7 @@ use crate::i18n::{common, profiles as tr};
 use crate::problem::Problem;
 use crate::ui::components::hint;
 use crate::ui::shell::overlay;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{
     control::{refresh_button, ControlExt},
     reorder,
@@ -218,6 +219,15 @@ fn import_any_to_toml(
     Ok((encode_profile_toml(&imported.profile)?, imported.notes))
 }
 
+const SPEC: Spec = Spec {
+    key: "profiles",
+    width: 980.,
+    height: Some(640.),
+    share: (0.75, 0.82),
+    most: (1500., 960.),
+    least: (640., 420.),
+};
+
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
     let modal = app.profile_modal.as_ref()?;
     let theme = cx.theme().clone();
@@ -269,10 +279,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
 
     let dialog = v_flex()
         .id("profile-manager-dialog")
-        .w(px(980.))
-        .max_w_full()
-        .h(px(640.))
-        .max_h_full()
         .rounded(tokens::CARD_RADIUS)
         .bg(theme.popover)
         .border_1()
@@ -290,6 +296,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .child(right_pane),
         );
 
+    let dialog = resizable::dialog(app, SPEC, dialog, cx);
     Some(
         div()
             .id("profile-manager-backdrop")
@@ -1007,7 +1014,7 @@ fn render_right_pane(
         .justify_between()
         .gap_2()
         .flex_wrap()
-        .child(hint(tr::ext_convert_hint(), cx))
+        .child(hint(tr::ext_convert_hint(), cx).min_w_0().max_w_full())
         .child(
             h_flex()
                 .items_center()
@@ -1047,12 +1054,9 @@ fn render_right_pane(
         .child(
             div()
                 .flex_1()
-                // Leave room for the import report so the buttons stay on screen.
-                .min_h(px(if modal.import_notes.is_empty() {
-                    260.
-                } else {
-                    150.
-                }))
+                // The dialog can be made small: the editor gives way first, so
+                // the buttons under it stay on screen.
+                .min_h(px(80.))
                 .w_full()
                 .on_mouse_down_out({
                     let ed = modal.editor.clone();

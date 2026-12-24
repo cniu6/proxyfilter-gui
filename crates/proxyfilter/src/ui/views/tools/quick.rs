@@ -17,7 +17,7 @@ use std::net::IpAddr;
 
 /// Inputs and answers stay this narrow, so a value sits near its copy button
 /// on a wide window.
-const FORM_W: Pixels = px(640.);
+const FORM_W: Pixels = px(1200.);
 
 type Cx<'a> = Context<'a, ProxyFilterApp>;
 

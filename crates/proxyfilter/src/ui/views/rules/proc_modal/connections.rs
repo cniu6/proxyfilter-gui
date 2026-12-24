@@ -1,13 +1,15 @@
 //! Tab 在线连接: find a program through what it is talking to.
-use super::rows::{self, Cell};
+use super::rows::{self, column, Cell, Layout, Sheet};
 use super::select::Program;
 use super::ProcModalState;
 use crate::i18n::rules::{pickers as ptr, programs as tr};
 use crate::ui::views::connections::table::endpoint_cell;
+use crate::ui::widgets::columns;
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::*;
 use proxyfilter_engine::{ConnectionTable, ProcessNode, SocketState};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// One kernel socket together with the file of the program that owns it.
@@ -84,14 +86,43 @@ pub(super) fn connected_count(modal: &ProcModalState) -> usize {
     modal.connections.iter().filter(|row| row.connected).count()
 }
 
-const COLS: [Col; 6] = [
-    Col::grow_by(170., 1.),
-    Col::grow_by(170., 1.),
-    Col::fixed(62.),
-    Col::fixed(76.),
-    Col::grow_by(150., 1.4),
-    Col::fixed(74.).end(),
-];
+const LAYOUT: Layout = Layout {
+    key: "pick_conns",
+    columns: &[
+        column("program", Col::grow_by(170., 1.), 0),
+        column("target", Col::grow_by(170., 1.), 2),
+        column("proto", Col::fixed(62.), 4),
+        column("state", Col::fixed(76.), 3),
+        column("path", Col::grow_by(150., 1.4), 1),
+        column("pid", Col::fixed(74.).end(), 5),
+    ],
+};
+
+/// What the columns need to show `list` whole.
+fn natural(sheet: &mut Sheet, list: &[&ConnRow], cx: &App) {
+    let natural = &mut sheet.natural;
+    columns::content(
+        natural,
+        cx,
+        "program",
+        list.iter().map(|r| Cow::Owned(rows::name_text(&r.program))),
+        rows::NAME_CHROME,
+    );
+    columns::content(
+        natural,
+        cx,
+        "target",
+        list.iter().map(|r| Cow::Borrowed(r.target.as_str())),
+        0.,
+    );
+    columns::content(
+        natural,
+        cx,
+        "path",
+        list.iter().map(|r| Cow::Borrowed(r.program.path.as_str())),
+        0.,
+    );
+}
 
 fn state_label(state: Option<SocketState>) -> &'static str {
     match state {
@@ -105,8 +136,10 @@ fn state_label(state: Option<SocketState>) -> &'static str {
 }
 
 pub(super) fn table(
+    app: &ProxyFilterApp,
     modal: &ProcModalState,
     query: &str,
+    room: f32,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let count = filtered(modal, query).len();
@@ -121,13 +154,15 @@ pub(super) fn table(
         tr::col_path(),
         "PID",
     ];
+    let mut sheet = Sheet::new(LAYOUT, room, &labels, cx);
+    natural(&mut sheet, &filtered(modal, query), cx);
     rows::table(
-        &COLS,
-        labels.map(dt::label).into(),
+        app,
+        sheet,
         count,
         &modal.scroll,
         cx,
-        |modal, query, range, cx| {
+        |modal, query, range, shown, cx| {
             let list = filtered(modal, query);
             range
                 .filter_map(|ix| Some((ix, *list.get(ix)?)))
@@ -140,7 +175,16 @@ pub(super) fn table(
                         rows::path_cell(&row.program.path, cx),
                         dt::muted(rows::pid_text(&[row.pid]), cx).into_any_element(),
                     ];
-                    rows::row(modal, ix, &row.program, Some(row.pid), &COLS, cells, cx)
+                    rows::row(
+                        modal,
+                        ix,
+                        &row.program,
+                        Some(row.pid),
+                        LAYOUT,
+                        shown,
+                        cells,
+                        cx,
+                    )
                 })
                 .collect()
         },

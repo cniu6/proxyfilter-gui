@@ -12,7 +12,7 @@ use super::attach_rule_drag;
 use crate::i18n::rules as rules_tr;
 use crate::i18n::rules::list as tr;
 use crate::ui::widgets::{
-    columns::{self, Column, Head, Shown, Table},
+    columns::{self, Column, Head, Natural, Shown, Table},
     control::ControlExt,
     dashed_group::{self, Edge},
     dense_table::{self as dt, Col},
@@ -29,7 +29,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Which cell a column holds; the the layout picks from these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,17 +70,87 @@ const COLUMNS: [(Field, Column); 10] = [
     (Field::Enable, column("enable", Col::fixed(50.).end(), 0)),
 ];
 
-/// The columns there is room for, with the widths the user dragged.
-pub(super) fn columns(app: &ProxyFilterApp) -> Vec<(Field, Shown)> {
+/// The width the columns share: the page without the details panel and the
+/// dashed group insets.
+fn room(app: &ProxyFilterApp) -> f32 {
     let panel = super::super::details_room(app);
-    let room = f32::from(app.content_w - panel - dashed_group::table_inset() * 2.) - columns::FRAME;
-    columns::fit(KEY, &COLUMNS.map(|(_, c)| c), &app.desk.tables, room)
-        .into_iter()
-        .filter_map(|shown| {
-            let (field, _) = COLUMNS.iter().find(|(_, c)| c.key == shown.key)?;
-            Some((*field, shown))
-        })
-        .collect()
+    f32::from(app.content_w - panel - dashed_group::table_inset() * 2.) - columns::FRAME
+}
+
+/// The columns there is room for, sized to what `natural` says they show and
+/// to the widths the user dragged.
+fn columns(app: &ProxyFilterApp, natural: &Natural) -> Vec<(Field, Shown)> {
+    columns::fit(
+        KEY,
+        &COLUMNS.map(|(_, c)| c),
+        &app.desk.tables,
+        room(app),
+        natural,
+    )
+    .into_iter()
+    .filter_map(|shown| {
+        let (field, _) = COLUMNS.iter().find(|(_, c)| c.key == shown.key)?;
+        Some((*field, shown))
+    })
+    .collect()
+}
+
+/// What the columns need to show `rows` whole.
+fn natural(rows: &[RuleRow], cx: &App) -> Natural {
+    let mut natural = Natural::new();
+    let titles = COLUMNS.iter().map(|(field, c)| (c.key, header(*field)));
+    columns::titles(&mut natural, cx, titles);
+    // A tag or a note beside the name takes room of its own.
+    columns::content(
+        &mut natural,
+        cx,
+        "name",
+        rows.iter().map(|r| {
+            let mut text = r.name.clone();
+            for tag in r.tags.iter().take(2) {
+                text.push_str(tag);
+                text.push_str("    ");
+            }
+            Cow::Owned(text)
+        }),
+        44.,
+    );
+    // The first chip, its frame and icon, and the "+N" badge after it.
+    let chip = |first: Option<&str>, count: usize| {
+        let more = if count > 1 { "  +999" } else { "" };
+        Cow::Owned(format!("{}{more}", first.unwrap_or_default()))
+    };
+    columns::content(
+        &mut natural,
+        cx,
+        "apps",
+        rows.iter()
+            .map(|r| chip(r.apps.first().map(String::as_str), r.apps.len())),
+        36.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "hosts",
+        rows.iter()
+            .map(|r| chip(r.hosts.first().map(|h| h.text.as_str()), r.hosts.len())),
+        80.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "ports",
+        rows.iter().map(|r| Cow::Owned(r.ports.join("; "))),
+        0.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "action",
+        rows.iter().map(|r| Cow::Owned(cells::action_text(r))),
+        36.,
+    );
+    natural
 }
 
 /// The rows the table shows: every user rule plus the built-in Default rule
@@ -199,7 +271,11 @@ pub(in crate::ui::views::rules) fn render(
     rows: &[RuleRow],
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let cols = columns(app);
+    let natural = natural(rows, cx);
+    let cols = columns(app, &natural);
+    let needed = columns::span(&widths_of(&cols)) + columns::FRAME;
+    let room = room(app) + columns::FRAME;
+    let inset = f32::from(dashed_group::table_inset()) * 2.;
     let (total, enabled) = {
         let cfg = app.core.config.read();
         (
@@ -211,27 +287,36 @@ pub(in crate::ui::views::rules) fn render(
         .iter()
         .map(|(field, _)| Head::new(header(*field)))
         .collect();
-    let widths: Vec<Shown> = cols.iter().map(|(_, shown)| *shown).collect();
+    let widths = widths_of(&cols);
     let all = COLUMNS.map(|(field, c)| (c, header(field).into())).into();
     let layout = Table::new(KEY, all, &app.desk.tables);
     let table_width = app.rule_screen.table_width.clone();
     let items = group_entries(rows.to_vec());
-    let frame = dt::frame(cx).min_h(px(160.)).child(
-        div().px(dashed_group::table_inset()).child(
-            columns::band(&layout, &widths, heads, TABLE_HEADER_H, app, cx)
-                .on_prepaint(move |bounds, _, _| table_width.set(bounds.size.width)),
-        ),
+    let header_el = div().px(dashed_group::table_inset()).child(
+        columns::band(&layout, &widths, heads, TABLE_HEADER_H, &natural, app, cx)
+            .on_prepaint(move |bounds, _, _| table_width.set(bounds.size.width)),
     );
+    let frame = dt::frame(cx).min_h(px(160.));
+    let across = app.desk.across(KEY);
     let frame = if items.is_empty() {
-        frame.child(dt::empty(
-            tr::no_matching_rules(),
-            crate::i18n::rules::no_matches_hint(),
+        frame.child(dt::sideways(
+            "rules-across",
+            (needed + inset, room + inset),
+            &across,
             None,
-            cx,
+            TABLE_HEADER_H,
+            header_el,
+            dt::empty(
+                tr::no_matching_rules(),
+                crate::i18n::rules::no_matches_hint(),
+                None,
+                cx,
+            ),
         ))
     } else {
         let count = items.len();
-        frame.child(dt::body(
+        let cols = Rc::new(cols);
+        let rows = dt::rows(
             "rule-rows",
             count,
             &app.rule_screen.scroll,
@@ -245,12 +330,21 @@ pub(in crate::ui::views::rules) fn render(
                             group_header_el(this, ix, info, cx).into_any_element()
                         }
                         ListItem::Rule { row, edge } => {
-                            let inner = row_el(this, row, cx);
+                            let inner = row_el(this, row, &cols, cx);
                             dashed_group::wrap(*edge, cx.theme().primary, inner).into_any_element()
                         }
                     })
                     .collect()
             },
+        );
+        frame.child(dt::sideways(
+            "rules-across",
+            (needed + inset, room + inset),
+            &across,
+            Some(&app.rule_screen.scroll),
+            TABLE_HEADER_H,
+            header_el,
+            rows,
         ))
     };
     let search = app.rule_screen.search.text(cx);
@@ -499,7 +593,16 @@ fn hit_id(app: &ProxyFilterApp) -> Option<&str> {
         .map(|r| r.rule_id.as_str())
 }
 
-fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> Stateful<Div> {
+fn widths_of(cols: &[(Field, Shown)]) -> Vec<Shown> {
+    cols.iter().map(|(_, shown)| *shown).collect()
+}
+
+fn row_el(
+    app: &ProxyFilterApp,
+    row: &RuleRow,
+    cols: &[(Field, Shown)],
+    cx: &Context<ProxyFilterApp>,
+) -> Stateful<Div> {
     let selected = app.rule_batch.is_selected(&row.id)
         || app.rule_screen.selected.as_deref() == Some(row.id.as_str());
     let hit = if row.is_default {
@@ -610,13 +713,13 @@ fn row_el(app: &ProxyFilterApp, row: &RuleRow, cx: &Context<ProxyFilterApp>) -> 
         }
     }));
     let width = app.rule_screen.table_width.get();
-    let mut el = attach_rule_drag(el, row, can_drag, columns(app), width, cx);
+    let mut el = attach_rule_drag(el, row, can_drag, cols.to_vec(), width, cx);
     let state = cells::Ctx {
         hit,
         can_drag,
         draft: app.rule.is_some(),
     };
-    for (field, shown) in columns(app) {
+    for &(field, shown) in cols {
         el = el.child(dt::cell(shown.col).child(cells::cell(app, row, field, state, cx)));
     }
     el

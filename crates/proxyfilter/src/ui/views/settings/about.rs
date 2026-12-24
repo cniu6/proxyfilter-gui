@@ -592,7 +592,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
 
     v_flex()
         .w_full()
-        .max_w(px(900.))
+        .max_w(px(1440.))
         .gap_4()
         .child(hero)
         .child(crate::ui::updates::panel(app, cx))

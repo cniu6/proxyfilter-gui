@@ -5,6 +5,7 @@ use crate::ui::components::setting_icon_row;
 use crate::ui::shell::overlay;
 use crate::ui::widgets::control::{input, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{palette, tokens, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -277,6 +278,8 @@ fn submit(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyF
     cx.notify();
 }
 
+const SPEC: Spec = Spec::small("encryption", 460.);
+
 pub(in crate::ui) fn render_modal(
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
@@ -397,8 +400,6 @@ pub(in crate::ui) fn render_modal(
 
     let dialog = v_flex()
         .id("encryption-modal-card")
-        .w(px(460.))
-        .max_w_full()
         .rounded(tokens::CARD_RADIUS)
         .bg(theme.popover)
         .border_1()
@@ -408,6 +409,7 @@ pub(in crate::ui) fn render_modal(
         .on_mouse_down(MouseButton::Left, overlay::keep_focus(cx))
         .child(
             h_flex()
+                .flex_shrink_0()
                 .items_center()
                 .justify_between()
                 .gap_2()
@@ -450,18 +452,29 @@ pub(in crate::ui) fn render_modal(
         )
         .child(
             v_flex()
+                .flex_auto()
+                .min_h_0()
                 .p_4()
                 .gap_4()
                 .child(
-                    div()
-                        .text_size(tokens::BODY)
-                        .text_color(theme.muted_foreground)
-                        .child(body),
+                    v_flex()
+                        .id("encryption-modal-body")
+                        .flex_auto()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .gap_4()
+                        .child(
+                            div()
+                                .text_size(tokens::BODY)
+                                .text_color(theme.muted_foreground)
+                                .child(body),
+                        )
+                        .child(fields.flex_shrink_0())
+                        .children(error_box),
                 )
-                .child(fields)
-                .children(error_box)
                 .child(
                     h_flex()
+                        .flex_shrink_0()
                         .w_full()
                         .items_center()
                         .justify_between()
@@ -496,6 +509,7 @@ pub(in crate::ui) fn render_modal(
                 ),
         );
 
+    let dialog = resizable::dialog(app, SPEC, dialog, cx);
     let weak = cx.weak_entity();
     Some(
         div()

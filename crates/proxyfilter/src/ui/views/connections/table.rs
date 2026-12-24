@@ -1,8 +1,6 @@
 //! The connections table on `widgets::dense_table` and `widgets::columns`:
 //! a header with totals above the titles, virtual rows, and programs with
-//! their connections folded below them. `line`, `flexible`, `fixed` and
-//! `clipped` stay public for the rule editor's "pick from recent connections"
-//! lists.
+//! their connections folded below them.
 use super::batch_bar::visible_ids;
 use super::lines::{lines, Line, Program};
 use super::view::Focus;
@@ -10,17 +8,18 @@ use super::{common, display, picks, row_menu, tr, ConnSort, ConnStateFilter};
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::desk;
 use crate::ui::tokens::{CAPTION, TABLE_TOTALS_H};
-use crate::ui::widgets::columns::{self, Choice, Column, Head, Shown, Table};
+use crate::ui::widgets::columns::{self, Choice, Column, Head, Natural, Shown, Table};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::{app_icons, app_names};
 use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::component::{
-    h_flex, menu::ContextMenuExt, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon, IconName,
-    Sizable, StyledExt,
+    h_flex, menu::ContextMenuExt, theme::ActiveTheme, tooltip::Tooltip, Icon, IconName, Sizable,
+    StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState, TransportProtocol};
+use std::borrow::Cow;
 use std::rc::Rc;
 
 /// The table's name in the preferences file.
@@ -63,11 +62,69 @@ fn title(key: &str) -> &'static str {
 }
 
 /// The columns drawn in `room` logical pixels.
-pub(super) fn shown(app: &ProxyFilterApp, room: f32) -> Vec<Shown> {
-    columns::fit(KEY, &COLUMNS, &app.desk.tables, room)
+pub(super) fn shown(app: &ProxyFilterApp, room: f32, natural: &Natural) -> Vec<Shown> {
+    columns::fit(KEY, &COLUMNS, &app.desk.tables, room, natural)
 }
 
-pub(super) fn header(app: &ProxyFilterApp, shown: &[Shown], cx: &Context<ProxyFilterApp>) -> Div {
+/// What the columns need to show the listed lines whole.
+pub(super) fn natural(
+    app: &ProxyFilterApp,
+    lines: &[Line],
+    names: &display::ProxyNames,
+    cx: &App,
+) -> Natural {
+    let rows = || {
+        lines.iter().flat_map(|line| match line {
+            Line::Program(program) => program.rows.iter().copied().take(1).collect(),
+            Line::Conn { row, .. } => vec![*row],
+        })
+    };
+    let mut natural = Natural::new();
+    columns::titles(
+        &mut natural,
+        cx,
+        COLUMNS.iter().map(|c| (c.key, title(c.key))),
+    );
+    // Tick, fold mark, icon and the count of a program's connections.
+    columns::content(
+        &mut natural,
+        cx,
+        "app",
+        rows().map(|row| {
+            let file = display::process_name(row);
+            match app_names::friendly(&row.process_path) {
+                Some(friendly) => Cow::Owned(format!("{friendly}  {file}")),
+                None => Cow::Borrowed(file),
+            }
+        }),
+        100.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "target",
+        rows().map(|row| Cow::Owned(display::endpoint(&row.dst_host, row.dst_port))),
+        0.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "rule",
+        rows().map(|row| {
+            let action = display::action_named(row, names);
+            Cow::Owned(format!("{action} · {}", display::rule(row)))
+        }),
+        4.,
+    );
+    app.desk.steady(KEY, f32::from(app.content_w), natural)
+}
+
+pub(super) fn header(
+    app: &ProxyFilterApp,
+    shown: &[Shown],
+    natural: &Natural,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
     let snap = super::shown_snapshot(app);
     let heads = shown
         .iter()
@@ -106,7 +163,7 @@ pub(super) fn header(app: &ProxyFilterApp, shown: &[Shown], cx: &Context<ProxyFi
         COLUMNS.map(|c| (c, title(c.key).into())).into(),
         &app.desk.tables,
     );
-    columns::band(&table, shown, heads, TABLE_TOTALS_H, app, cx)
+    columns::band(&table, shown, heads, TABLE_TOTALS_H, natural, app, cx)
 }
 
 fn state_choices(app: &ProxyFilterApp) -> Vec<Choice> {
@@ -159,7 +216,7 @@ pub(super) fn body(
     scroll: &UniformListScrollHandle,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
-    dt::body("conn-rows", count, scroll, cx, move |this, range, _, cx| {
+    dt::rows("conn-rows", count, scroll, cx, move |this, range, _, cx| {
         let names = super::proxy_names(this);
         let lines = lines(this, cx);
         range
@@ -592,24 +649,6 @@ pub(in crate::ui) fn tick_box(selected: bool, cx: &Context<ProxyFilterApp>) -> D
         })
 }
 
-pub(in crate::ui) fn line() -> Div {
-    h_flex()
-        .w_full()
-        .min_w_0()
-        .items_center()
-        .text_size(CAPTION)
-        .py_2()
-        .gap_2()
-}
-
-pub(in crate::ui) fn flexible() -> Div {
-    v_flex().gap_0p5().flex_1().min_w_0()
-}
-
-pub(in crate::ui) fn fixed(width: Pixels) -> Div {
-    v_flex().gap_0p5().w(width).flex_shrink_0()
-}
-
 /// An address with its port: when space runs out the host is shortened and
 /// the port stays whole, so two nodes on one host remain distinguishable.
 pub(in crate::ui) fn endpoint_cell(text: &str) -> Div {
@@ -647,7 +686,7 @@ mod tests {
     #[test]
     fn a_narrow_window_keeps_who_where_and_how() {
         let keys = |room| -> Vec<&str> {
-            columns::fit(KEY, &COLUMNS, &TablePrefs::default(), room)
+            columns::fit(KEY, &COLUMNS, &TablePrefs::default(), room, &Natural::new())
                 .iter()
                 .map(|c| c.key)
                 .collect()

@@ -68,6 +68,11 @@ fn watch(field: &Field, cx: &mut Context<ProxyFilterApp>) -> Subscription {
     )
 }
 
+/// These popovers grow with the window too.
+fn popover_width(app: &ProxyFilterApp, base: f32) -> Pixels {
+    px((app.desk.view.0 * 0.24).clamp(base, base * 1.5).floor())
+}
+
 pub(super) fn batch_group_trigger(
     app: &ProxyFilterApp,
     trigger: Button,
@@ -87,7 +92,7 @@ pub(super) fn batch_group_trigger(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(300.))
+            .w(popover_width(app, 300.))
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let _ = change_entity.update(cx, |this, cx| {
@@ -234,7 +239,7 @@ pub(super) fn batch_tags_trigger(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(300.))
+            .w(popover_width(app, 300.))
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let _ = change_entity.update(cx, |this, cx| {
@@ -408,7 +413,7 @@ pub(super) fn group_manage_trigger(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(290.))
+            .w(popover_width(app, 290.))
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let open_name = open_name.clone();

@@ -715,6 +715,7 @@ impl ProxyFilterApp {
             details_width: self.desk.details_width,
             conn_grouped: self.conn_view.grouped,
             hold_order: self.desk.hold_order,
+            dialogs: self.desk.dialogs.clone(),
             tables: self.desk.tables.clone(),
         }
     }

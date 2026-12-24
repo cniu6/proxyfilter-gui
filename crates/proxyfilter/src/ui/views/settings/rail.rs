@@ -27,8 +27,9 @@ const BAR_HEIGHT: Pixels = px(16.);
 const GLIDE: Duration = Duration::from_millis(280);
 const GLIDE_STEP: Duration = Duration::from_millis(16);
 const NARROW_WIDTH: Pixels = px(164.);
-/// Lines longer than this are hard to read, however wide the window is.
-const COLUMN: Pixels = px(960.);
+/// The cards widen with the window; past this a row's text and its control are
+/// too far apart to read as one.
+const COLUMN: Pixels = px(1440.);
 
 /// One setting: its card and the words a search finds it by.
 pub(super) struct Row {

@@ -1,16 +1,18 @@
 //! Tab 文件夹: programs on disk, whether or not they are running.
-use super::rows::{self, Cell};
+use super::rows::{self, column, Cell, Layout, Sheet};
 use super::select::Program;
 use super::{ProcModalState, Source};
 use crate::format::format_bytes;
 use crate::i18n::rules::programs as tr;
 use crate::system::programs::{inspect, scan, ProgramFile, Scan};
 use crate::ui::components::hint;
+use crate::ui::widgets::columns;
 use crate::ui::widgets::control::{input, ControlExt};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::{app_icons, ProxyFilterApp};
 use gpui_kit::component::{button::Button, h_flex, input::InputState, v_flex, IconName};
 use gpui_kit::*;
+use std::borrow::Cow;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -260,11 +262,41 @@ pub(super) fn visible(modal: &ProcModalState, query: &str) -> Vec<Program> {
     filtered(modal, query).into_iter().map(program).collect()
 }
 
-const COLS: [Col; 3] = [
-    Col::grow_by(200., 1.),
-    Col::grow_by(240., 2.),
-    Col::fixed(92.).end(),
-];
+const LAYOUT: Layout = Layout {
+    key: "pick_folder",
+    columns: &[
+        column("program", Col::grow_by(200., 1.), 0),
+        column("path", Col::grow_by(240., 2.), 1),
+        column("size", Col::fixed(92.).end(), 2),
+    ],
+};
+
+/// What the columns need to show `list` whole.
+fn natural(sheet: &mut Sheet, list: &[&ProgramFile], cx: &App) {
+    let natural = &mut sheet.natural;
+    columns::content(
+        natural,
+        cx,
+        "program",
+        list.iter().map(|f| {
+            let program = program(f);
+            let mut text = rows::name_text(&program);
+            if !program.extra.is_empty() {
+                text.push_str("  ");
+                text.push_str(&tr::helpers(program.extra.len()));
+            }
+            Cow::Owned(text)
+        }),
+        rows::NAME_CHROME,
+    );
+    columns::content(
+        natural,
+        cx,
+        "path",
+        list.iter().map(|f| Cow::Owned(program(f).path)),
+        0.,
+    );
+}
 
 pub(super) fn chooser(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
     h_flex()
@@ -313,21 +345,25 @@ fn notices(state: &FolderState) -> Vec<String> {
 }
 
 pub(super) fn table(
+    app: &ProxyFilterApp,
     modal: &ProcModalState,
     query: &str,
+    room: f32,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let state = &modal.folder;
     let count = filtered(modal, query).len();
     let list = if count > 0 {
         let labels = [tr::col_program(), tr::col_path(), tr::col_size()];
+        let mut sheet = Sheet::new(LAYOUT, room, &labels, cx);
+        natural(&mut sheet, &filtered(modal, query), cx);
         rows::table(
-            &COLS,
-            labels.map(dt::label).into(),
+            app,
+            sheet,
             count,
             &modal.scroll,
             cx,
-            |modal, query, range, cx| {
+            |modal, query, range, shown, cx| {
                 let list = filtered(modal, query);
                 range
                     .filter_map(|ix| Some((ix, *list.get(ix)?)))
@@ -349,7 +385,7 @@ pub(super) fn table(
                             rows::path_cell(&program.path, cx),
                             dt::muted(format_bytes(file.size), cx).into_any_element(),
                         ];
-                        rows::row(modal, ix, &program, None, &COLS, cells, cx)
+                        rows::row(modal, ix, &program, None, LAYOUT, shown, cells, cx)
                     })
                     .collect()
             },

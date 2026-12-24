@@ -1,24 +1,65 @@
 //! Tab 正在运行: every running program with its live rate, ports and adapter.
-use super::rows::{self, Cell};
+use super::rows::{self, column, Cell, Layout, Sheet};
 use super::select::{filtered_items, format_ports, process_counts, sort_items, ProcSort, Program};
 use super::ProcModalState;
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::rules as rtr;
 use crate::i18n::rules::programs as tr;
+use crate::ui::widgets::columns;
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::*;
 use proxyfilter_engine::AppProcessSnapshot;
+use std::borrow::Cow;
+use std::rc::Rc;
 
-const COLS: [Col; 6] = [
-    Col::grow_by(210., 1.5),
-    Col::grow_by(130., 1.1),
-    Col::fixed(136.),
-    Col::fixed(160.),
-    Col::fixed(96.),
-    Col::fixed(92.).end(),
-];
+const LAYOUT: Layout = Layout {
+    key: "pick_running",
+    columns: &[
+        column("program", Col::grow_by(210., 1.5), 0),
+        column("path", Col::grow_by(130., 1.1), 1),
+        column("traffic", Col::fixed(136.), 3),
+        column("ports", Col::fixed(160.), 2),
+        column("nic", Col::fixed(96.), 4),
+        column("pid", Col::fixed(92.).end(), 5),
+    ],
+};
+
+/// What the columns need to show `items` whole.
+fn natural(sheet: &mut Sheet, items: &[&AppProcessSnapshot], cx: &App) {
+    let natural = &mut sheet.natural;
+    columns::content(
+        natural,
+        cx,
+        "program",
+        items
+            .iter()
+            .map(|i| Cow::Owned(rows::name_text(&program(i)))),
+        rows::NAME_CHROME,
+    );
+    columns::content(
+        natural,
+        cx,
+        "path",
+        items.iter().map(|i| Cow::Borrowed(i.path.as_str())),
+        0.,
+    );
+    columns::content(
+        natural,
+        cx,
+        "ports",
+        items.iter().map(|i| Cow::Owned(format_ports(&i.ports))),
+        0.,
+    );
+    columns::content(
+        natural,
+        cx,
+        "nic",
+        items.iter().map(|i| Cow::Owned(i.interfaces.join(", "))),
+        0.,
+    );
+}
 
 pub(super) fn program(item: &AppProcessSnapshot) -> Program {
     Program::new(item.name.clone(), item.path.clone())
@@ -66,44 +107,55 @@ pub(super) fn ports_cell(item: Option<&AppProcessSnapshot>, cx: &App) -> Cell {
 }
 
 pub(super) fn table(
+    app: &ProxyFilterApp,
     modal: &ProcModalState,
     query: &str,
+    room: f32,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let count = filtered_items(&modal.items, query, modal.filter).len();
     if count == 0 {
         return rows::nothing(modal, modal.items.is_empty(), cx);
     }
-    let sorts = |column: ProcSort, text: &'static str| {
-        dt::sort_label(
-            ("program-sort", column as usize),
-            text,
-            modal.sort.is_some_and(|(at, _)| at == column),
-            modal.sort.is_some_and(|(_, desc)| desc),
-            cx.listener(move |this, _, _, cx| {
-                if let Some(modal) = &mut this.proc_modal {
-                    modal.sort = ProcSort::click(modal.sort, column);
-                }
-                cx.notify();
-            }),
-            cx,
-        )
-    };
-    let labels = vec![
-        sorts(ProcSort::Program, tr::col_program()),
-        sorts(ProcSort::Path, tr::col_path()),
-        sorts(ProcSort::Traffic, rtr::proc_col_rate()),
-        dt::label(rtr::proc_col_ports()),
-        dt::label(rtr::proc_col_nic()),
-        sorts(ProcSort::Pid, "PID"),
+    let titles = [
+        tr::col_program(),
+        tr::col_path(),
+        rtr::proc_col_rate(),
+        rtr::proc_col_ports(),
+        rtr::proc_col_nic(),
+        "PID",
     ];
+    let mut sheet = Sheet::new(LAYOUT, room, &titles, cx);
+    natural(&mut sheet, &listed(modal, query), cx);
+    let sorted_by = [
+        Some(ProcSort::Program),
+        Some(ProcSort::Path),
+        Some(ProcSort::Traffic),
+        None,
+        None,
+        Some(ProcSort::Pid),
+    ];
+    for (head, by) in sheet.heads.iter_mut().zip(sorted_by) {
+        let Some(by) = by else { continue };
+        head.sorted = modal.sort.filter(|(at, _)| *at == by).map(|(_, desc)| desc);
+        head.click = Some(Rc::new(move |this: &mut ProxyFilterApp| {
+            if let Some(modal) = &mut this.proc_modal {
+                modal.sort = ProcSort::click(modal.sort, by);
+            }
+        }));
+        head.sort = Some(Rc::new(move |this: &mut ProxyFilterApp, desc| {
+            if let Some(modal) = &mut this.proc_modal {
+                modal.sort = desc.map(|desc| (by, desc));
+            }
+        }));
+    }
     rows::table(
-        &COLS,
-        labels,
+        app,
+        sheet,
         count,
         &modal.scroll,
         cx,
-        |modal, query, range, cx| {
+        |modal, query, range, shown, cx| {
             let items = listed(modal, query);
             let counts = process_counts(&modal.nodes);
             range
@@ -136,7 +188,8 @@ pub(super) fn table(
                         ix,
                         &program,
                         item.pids.first().copied(),
-                        &COLS,
+                        LAYOUT,
+                        shown,
                         cells,
                         cx,
                     )

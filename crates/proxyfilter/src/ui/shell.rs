@@ -164,6 +164,10 @@ fn notice(message: SharedString, cx: &App) -> Div {
 impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_width = window.viewport_size().width;
+        self.desk.view = (
+            f32::from(viewport_width),
+            f32::from(window.viewport_size().height),
+        );
         self.compact = viewport_width < tokens::COMPACT_BELOW;
         self.short = window.viewport_size().height < tokens::SHORT_BELOW;
         self.cramped = window.viewport_size().height < tokens::CRAMPED_BELOW;
@@ -280,11 +284,6 @@ impl Render for ProxyFilterApp {
                     window.blur(cx);
                 }
             })
-            .on_mouse_move(cx.listener(|this, event, _, cx| this.drag_edges(event, cx)))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_edge_drag(cx)),
-            )
             .child(self.titlebar(window, cx))
             .when(on_top, |root| root.child(self.navbar(window, cx)))
             .child(
@@ -356,6 +355,9 @@ impl Render for ProxyFilterApp {
         }
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple::ripple_view(ripple));
+        }
+        if let Some(tracker) = self.edge_drag_tracker(cx) {
+            root = root.child(tracker);
         }
         root.children(frame::square_frame(window, cx))
             .into_any_element()
