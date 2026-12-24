@@ -4,6 +4,7 @@ use super::connections::ConnTab;
 use super::{conn_bar, conn_rows};
 use crate::i18n::rules::pickers as tr;
 use crate::ui::widgets::control::{search_input, ControlExt};
+use crate::ui::widgets::motion::enter;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -58,10 +59,12 @@ pub(in crate::ui::views::rules) fn panel(
 
 fn body(app: &ProxyFilterApp, has_draft: bool, cx: &Context<ProxyFilterApp>) -> Div {
     let mut panel = v_flex().gap_2().child(header(app, cx));
-    match app.rule_screen.connections.tab {
-        ConnTab::Recent => panel = panel.child(conn_rows::recent_body(app, cx)),
-        ConnTab::System => panel = panel.child(conn_rows::system_body(app, cx)),
-    }
+    let tab = app.rule_screen.connections.tab;
+    let rows = match tab {
+        ConnTab::Recent => div().child(conn_rows::recent_body(app, cx)),
+        ConnTab::System => div().child(conn_rows::system_body(app, cx)),
+    };
+    panel = panel.child(enter("conn-picker-rows", tab as u64, rows));
     if let Some(bar) = conn_bar::condition_bar(app, has_draft, cx) {
         panel = panel.child(bar);
     }

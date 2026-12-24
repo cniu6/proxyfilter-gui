@@ -9,11 +9,11 @@
 //! the text: the label stays on the track's middle, the same line as the text
 //! of every button beside the control.
 use crate::i18n::shell as tr;
-use crate::ui::tokens::{self, BODY, ROW_RADIUS};
+use crate::ui::tokens::{BODY, ROW_RADIUS};
+use crate::ui::widgets::motion;
 use crate::ui::{palette, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::base::animation::cubic_bezier;
-use gpui_kit::base::motion::{transition_with_status, MotionStatus, Transition};
+use gpui_kit::base::motion::{transition_with_status, MotionStatus};
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::{
     h_flex, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon, Sizable, StyledExt,
@@ -22,7 +22,6 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 #[derive(Default)]
 struct SegBounds {
@@ -108,13 +107,7 @@ impl RenderOnce for SlidingSegmented {
             .and_then(|idx| bounds_ref.borrow().relative_rect(idx));
 
         let animated_rect = if let Some((tx, ty, tw, th)) = target {
-            let animate = crate::ui::animations_enabled() && !cx.reduce_motion();
-            let policy = Transition::new(Duration::from_millis(if animate {
-                tokens::nav_slide_ms()
-            } else {
-                0
-            }))
-            .ease(cubic_bezier(0.33, 0., 0.1, 1.));
+            let policy = motion::policy(cx);
             let mx = transition_with_status(
                 ElementId::Name(format!("seg-x-{}", self.id).into()),
                 tx,

@@ -14,9 +14,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EnumChildWindows, GetAncestor, GetClassNameW,
     GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, RegisterClassW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
-    UnregisterClassW, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOPMOST, LWA_ALPHA,
-    SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    UnregisterClassW, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_BOTTOM, HWND_NOTOPMOST,
+    HWND_TOPMOST, LWA_ALPHA, SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_HIDE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub(super) struct Finder {
@@ -283,17 +284,24 @@ impl Drop for Finder {
             UnregisterClassW(self.class.as_ptr(), GetModuleHandleW(null()));
             DeleteObject(self.brush);
             if self.lowered {
-                // Leaving the topmost band was a side effect of stepping back.
-                if self.was_topmost {
+                // Stepping back did not take the focus, so asking for the
+                // foreground alone leaves the window where it is, behind the
+                // others. A pass through the topmost band raises it; a window
+                // that was pinned there stays.
+                let order = |after| {
                     SetWindowPos(
                         self.app,
-                        HWND_TOPMOST,
+                        after,
                         0,
                         0,
                         0,
                         0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
+                    )
+                };
+                order(HWND_TOPMOST);
+                if !self.was_topmost {
+                    order(HWND_NOTOPMOST);
                 }
                 crate::system::show_hwnd(self.app as isize);
             }

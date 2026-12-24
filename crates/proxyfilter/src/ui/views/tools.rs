@@ -6,6 +6,7 @@ mod quick;
 mod state;
 
 use crate::i18n::{shell as names, tools as tr};
+use crate::ui::widgets::motion::enter;
 use crate::ui::{widgets::segmented::segmented_tabs, NavTab, ProxyFilterApp, ToolTab};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::v_flex;
@@ -71,6 +72,11 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         ToolTab::Time => quick::time(app, cx),
         ToolTab::Speed => quick::speed(app, cx),
     };
+    let body = enter(
+        "tools-body",
+        app.tool_tab as u64,
+        div().w_full().min_w_0().child(body),
+    );
     v_flex().w_full().min_w_0().gap_3().child(tabs).child(body)
 }
 
