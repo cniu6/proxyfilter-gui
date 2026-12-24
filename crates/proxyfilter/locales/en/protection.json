@@ -8,7 +8,7 @@
   "diagnostics_title": "Protection · blocked this session",
   "diagnostics_summary": "Counts every engine that relays traffic: Mixed, TUN, nftables, eBPF, pf, Network Extension and WinDivert.",
   "strict_title": "Strict mode: offline until routed",
-  "strict_summary": "Off by default. Blocks outgoing traffic from boot, after a crash and while the app is closed; it flows again once this app is open and routing. For networks where nothing may leave unrouted.",
+  "strict_summary": "Off by default. Blocks outgoing traffic from boot, after a crash and while the app is closed; it flows again once this app is open and routing. For networks where nothing may leave unrouted. Private network addresses (10.x, 172.16-31.x, 192.168.x) stay reachable while routing through TUN.",
   "strict_unsupported": "Only Windows has strict mode for now.",
   "strict_warning": "Other programs go offline now and after every reboot until this app routes them. Remote-desktop connections into this computer keep working. Needs administrator rights.",
   "strict_confirm": "Turn on and go offline",

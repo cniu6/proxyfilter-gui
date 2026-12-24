@@ -8,7 +8,7 @@
   "diagnostics_title": "防护 · 本次运行拦截次数",
   "diagnostics_summary": "统计所有转发流量的引擎：Mixed、TUN、nftables、eBPF、pf、Network Extension 和 WinDivert。",
   "strict_title": "严格模式：开机即断网",
-  "strict_summary": "默认关闭。开机后、软件崩溃或关闭时，一律拦截出站流量；重新打开本软件并开始分流后自动恢复。适合校园网等不允许任何违规流量的环境。",
+  "strict_summary": "默认关闭。开机后、软件崩溃或关闭时，一律拦截出站流量；重新打开本软件并开始分流后自动恢复。适合校园网等不允许任何违规流量的环境。用 TUN 分流时，内网地址（10.x、172.16–31.x、192.168.x）仍然放行。",
   "strict_unsupported": "目前只有 Windows 支持严格模式。",
   "strict_warning": "确认后，其他程序立刻断网，以后每次开机也一样，直到本软件开始分流。别人远程连入本机不受影响。需要管理员权限。",
   "strict_confirm": "开启并断网",
