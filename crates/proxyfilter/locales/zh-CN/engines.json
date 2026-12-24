@@ -129,7 +129,7 @@
   "elevate_err_no_token": "提权后的进程未获得管理员令牌",
   "elevate_err_exited": "提权实例在完成校验前已退出",
   "elevate_err_timeout": "管理员权限二次校验超时",
-  "callout_use": "需要 Windows 10 2004 或更新、管理员权限和微软签名的驱动。想按程序代理，又不想建虚拟网卡或用 WinDivert 时用它。目前只管 TCP。",
+  "callout_use": "需要 Windows 10 2004 或更新、管理员权限和微软签名的驱动。想按程序代理，又不想建虚拟网卡或用 WinDivert 时用它。目前只管 TCP。安装包里目前没有这个驱动，现在想按程序代理请用 WinDivert。",
   "nft_use": "仅限 Linux，需要 root 和 nft 命令。想按程序分流又不想建虚拟网卡时用它。TCP 和 UDP 都管。",
   "ebpf_use": "仅限 Linux，需要 root、cgroup v2 和 Linux 5.14 或更新。效果和 nftables 方式相近，但不动防火墙，ProxyFilter 退出后自动失效。",
   "pf_use": "仅限 macOS，需要 root。只需要按程序代理 TCP、又不想装系统扩展时用它。",

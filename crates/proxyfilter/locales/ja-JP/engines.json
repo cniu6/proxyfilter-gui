@@ -129,7 +129,7 @@
   "elevate_err_no_token": "昇格後のプロセスで管理者トークンを取得できませんでした",
   "elevate_err_exited": "検証完了前に昇格プロセスが終了しました",
   "elevate_err_timeout": "管理者権限の再検証がタイムアウトしました",
-  "callout_use": "Windows 10 バージョン 2004 以降、管理者権限、Microsoft 署名のドライバーが必要です。仮想アダプターや WinDivert を使わずにアプリ別にプロキシしたいときに使います。今は TCP のみです。",
+  "callout_use": "Windows 10 バージョン 2004 以降、管理者権限、Microsoft 署名のドライバーが必要です。仮想アダプターや WinDivert を使わずにアプリ別にプロキシしたいときに使います。今は TCP のみです。このドライバーは現在インストーラーに含まれていません。今プログラム単位でプロキシしたい場合は WinDivert を使ってください。",
   "nft_use": "Linux のみ。root と nft コマンドが必要です。仮想アダプターなしでアプリ別に振り分けたいときに使います。TCP と UDP の両方を扱います。",
   "ebpf_use": "Linux のみ。root、cgroup v2、Linux 5.14 以降が必要です。nftables 方式と似ていますが、ファイアウォールには触れず、ProxyFilter の終了とともに自動で無効になります。",
   "pf_use": "macOS のみ。root が必要です。TCP だけアプリ別にプロキシできればよく、システム拡張を入れたくないときに使います。",

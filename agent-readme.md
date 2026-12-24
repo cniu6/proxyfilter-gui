@@ -61,6 +61,8 @@ $run.ExitCode
 )
 ```
 
+`--strict-status` 只读查看 Windows 严格模式是否开启；`--strict-off` 会改动系统过滤器，只在用户要求时运行。
+
 自检只证明此回环配置能启动和正常关闭。不要复用个人配置、提升权限、安装服务或驱动、改动系统代理、DNS 和路由。测试结束后只清理自己创建且已释放的临时目录。
 
 
@@ -107,16 +109,18 @@ $run.ExitCode
 
 主配置文件是目录内的 `config.toml`，保存时会旁生 `.bak` 备份。每个数据目录只允许一个活动实例，第二个实例会以锁错误退出。显式 `--data-dir` 会完全替代默认位置，自检一律使用它。
 
-## 配置字段速查（schema 版本 5）
+## 配置字段速查（schema 版本 6）
 
 仅供读懂和手写最小配置，不要改动用户的真实配置。缺省字段取默认值，未知的旧版本会被迁移或拒绝。
 
 | 字段 | 类型与默认 | 说明 |
 | --- | --- | --- |
-| `schema_version` | 整数 | 当前为 5；自检样例写 4 也能被迁移 |
+| `schema_version` | 整数 | 当前为 6；自检样例写 4 也能被迁移 |
 | `active_engine` | `Tun`（默认）、`MixedInbound`、`WinDivert`、`WfpFirewall`、`WfpCalloutRedirect`、`DirectNic`、`NftRedirect`、`EbpfRedirect`、`PfRedirect`、`NetworkExtension` | 引擎可用性取决于系统与权限 |
 | `auto_start_listener` | 布尔 | 打开桌面时是否自动启动主引擎 |
-| `mixed_listen_addr` | 字符串，默认 `127.0.0.1:17890` | Mixed 的回环监听地址，自检请换临时端口 |
+| `mixed_listen_addr` | 字符串，默认 `127.0.0.1:8765` | Mixed 的回环监听地址，自检请换临时端口 |
+| `mixed_auth` | 表 `{ username, password }`，默认无 | 主端口的密码，不要打印 |
+| `stacked_engines` | 数组，默认 `["MixedInbound"]` | 随主引擎一起运行的项，可含 `MixedInbound`、`WfpFirewall`；自检只想跑主引擎时写 `[]` |
 | `proxy_ports` | 数组，最多 32 项 | 独立代理端口，每项 `enabled = true` 才启动 |
 | `tun_ipv6` | 布尔，默认 `false` | 是否接管 IPv6；失败会回滚 |
 | `tun_name` | 字符串，默认 `ProxyFilter-TUN` | 虚拟网卡名 |

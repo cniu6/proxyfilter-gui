@@ -129,7 +129,7 @@
   "elevate_err_no_token": "提權後的處理程序未取得管理員權杖",
   "elevate_err_exited": "提權實例在完成驗證前已結束",
   "elevate_err_timeout": "管理員權限二次驗證逾時",
-  "callout_use": "需要 Windows 10 2004 或更新版本、管理員權限和微軟簽章的驅動。想依程式代理，又不想建立虛擬網卡或使用 WinDivert 時使用。目前只管 TCP。",
+  "callout_use": "需要 Windows 10 2004 或更新版本、管理員權限和微軟簽章的驅動。想依程式代理，又不想建立虛擬網卡或使用 WinDivert 時使用。目前只管 TCP。安裝包裡目前沒有這個驅動，現在想按程式代理請用 WinDivert。",
   "nft_use": "僅限 Linux，需要 root 和 nft 指令。想依程式分流又不想建立虛擬網卡時使用。TCP 和 UDP 都管。",
   "ebpf_use": "僅限 Linux，需要 root、cgroup v2 和 Linux 5.14 或更新版本。效果和 nftables 方式相近，但不動防火牆，ProxyFilter 結束後自動失效。",
   "pf_use": "僅限 macOS，需要 root。只需要依程式代理 TCP、又不想安裝系統延伸功能時使用。",
