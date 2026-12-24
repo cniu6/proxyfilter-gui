@@ -45,7 +45,7 @@ use proxyfilter_engine::{
     current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus, LoopGuard,
     SystemProxyManager, TrafficEngine,
 };
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -192,7 +192,7 @@ impl UnifiedCore {
         opts: BootOptions,
         passphrase: Option<&str>,
     ) -> Result<Arc<Self>> {
-        let lock = lock_directory(&data_dir).context(notices::DATA_LOCK)?;
+        let lock = lock_directory(&data_dir)?;
         let persistence = Arc::new(PersistenceStore::new(&data_dir));
         let settings = LocalSettings::load(&persistence);
         let prefs = settings.value();
@@ -407,16 +407,22 @@ fn start_sampler(
     })
 }
 
+/// Two different failures that need two different answers from the user:
+/// another instance holds the directory, or it cannot be written.
 fn lock_directory(dir: &Path) -> Result<File> {
-    fs::create_dir_all(dir)?;
+    fs::create_dir_all(dir).context(notices::DATA_ACCESS)?;
     let file = File::options()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(dir.join(".proxyfilter.lock"))?;
-    file.try_lock()?;
-    Ok(file)
+        .open(dir.join(".proxyfilter.lock"))
+        .context(notices::DATA_ACCESS)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(error @ TryLockError::WouldBlock) => Err(error).context(notices::DATA_LOCK),
+        Err(error @ TryLockError::Error(_)) => Err(error).context(notices::DATA_ACCESS),
+    }
 }
 
 impl Drop for UnifiedCore {

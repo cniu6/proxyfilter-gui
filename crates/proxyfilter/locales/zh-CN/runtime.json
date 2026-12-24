@@ -1,5 +1,6 @@
 {
-  "data_lock": "无法锁定数据目录，请检查写权限或关闭其他实例。",
+  "data_lock": "ProxyFilterGUI 已经在运行，数据目录正被另一个实例占用。",
+  "data_access": "无法写入数据目录，请检查当前用户对它的写权限。",
   "config_read": "读取配置失败，请检查主配置和备份。",
   "config_invalid": "配置无效，请检查分流设置。",
   "config_create": "创建默认配置失败，请检查写权限。",

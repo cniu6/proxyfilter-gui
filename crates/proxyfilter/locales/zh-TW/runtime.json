@@ -1,5 +1,6 @@
 {
-  "data_lock": "無法鎖定資料目錄，請檢查寫權限或關閉其他實例。",
+  "data_lock": "ProxyFilterGUI 已經在執行，資料目錄正被另一個實例使用。",
+  "data_access": "無法寫入資料目錄，請檢查目前使用者對它的寫入權限。",
   "config_read": "讀取設定失敗，請檢查主設定和備份。",
   "config_invalid": "設定無效，請檢查分流設定。",
   "config_create": "創建預設設定失敗，請檢查寫權限。",

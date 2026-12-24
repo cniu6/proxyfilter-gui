@@ -11,6 +11,8 @@
   "unknown_option": "未知參數，請用 --help 查看支援的選項。",
   "startup_title": "無法啟動 ProxyFilterGUI",
   "startup_advice": "請檢查資料目錄、設定與用量帳本，確認沒有其他實例占用後再重試。",
+  "startup_advice_running": "請切換到已開啟的視窗或系統匣圖示；都找不到時，結束舊處理程序後重試。",
+  "startup_advice_access": "請確認資料目錄可讀寫，磁碟未滿且不是唯讀。",
   "startup_error_label": "錯誤原因",
   "startup_detail_label": "欄位與診斷詳情",
   "startup_code_label": "錯誤碼",

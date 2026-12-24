@@ -31,7 +31,7 @@ pub(super) fn acrylic_active() -> bool {
 }
 
 #[cfg(windows)]
-pub(super) fn os_build() -> Option<u32> {
+pub(crate) fn os_build() -> Option<u32> {
     use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -50,7 +50,7 @@ pub(super) fn os_build() -> Option<u32> {
 }
 
 #[cfg(not(windows))]
-pub(super) fn os_build() -> Option<u32> {
+pub(crate) fn os_build() -> Option<u32> {
     None
 }
 
