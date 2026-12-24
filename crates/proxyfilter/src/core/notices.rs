@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use tracing::{span, Event, Level, Metadata, Subscriber};
 
 pub(super) const DATA_LOCK: Problem = Problem::new(tr::data_lock, "PF1001");
+pub(super) const DATA_ACCESS: Problem = Problem::new(tr::data_access, "PF1024");
 pub(super) const CONFIG_READ: Problem = Problem::new(tr::config_read, "PF1002");
 pub(super) const CONFIG_INVALID: Problem = Problem::new(tr::config_invalid, "PF1003");
 pub(super) const CONFIG_CREATE: Problem = Problem::new(tr::config_create, "PF1005");

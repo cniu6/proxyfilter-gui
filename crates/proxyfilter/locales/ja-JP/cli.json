@@ -11,6 +11,8 @@
   "unknown_option": "不明なオプションです。サポートされているオプションは --help で確認してください。",
   "startup_title": "ProxyFilterGUI を起動できませんでした",
   "startup_advice": "データフォルダー、プロファイル、および使用量ファイルを確認してください。他のインスタンスが実行中の場合は終了してから再試行してください。",
+  "startup_advice_running": "開いているウィンドウかトレイアイコンを使うか、古いプロセスを終了して再試行してください。",
+  "startup_advice_access": "データフォルダーに書き込めること、ディスクが満杯や読み取り専用でないことを確認してください。",
   "startup_error_label": "エラー詳細",
   "startup_detail_label": "フィールド・診断詳細",
   "startup_code_label": "エラーコード",

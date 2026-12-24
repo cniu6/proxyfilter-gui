@@ -11,6 +11,8 @@
   "unknown_option": "Unknown option. Use --help to see supported options.",
   "startup_title": "ProxyFilterGUI could not start",
   "startup_advice": "Check the data directory, profile and usage file. Close any other instance before retrying.",
+  "startup_advice_running": "Use the open window or its tray icon. If neither shows, end the old process and retry.",
+  "startup_advice_access": "Check that the data folder is writable and the disk is not full or read-only.",
   "startup_error_label": "Error Details",
   "startup_detail_label": "Field & Diagnostic Detail",
   "startup_code_label": "Error Code",

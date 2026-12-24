@@ -3,6 +3,7 @@
 crate::i18n::catalog! {
     namespace = "runtime";
     data_lock;
+    data_access;
     config_read;
     config_invalid;
     config_create;
