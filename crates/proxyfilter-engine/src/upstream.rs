@@ -50,6 +50,11 @@ impl<'a> Credentials<'a> {
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Standard padded Base64, for `Proxy-Authorization: Basic`.
+/// The credential part of an HTTP `Basic` authorization header.
+pub fn basic_token(username: &str, password: &str) -> String {
+    base64(format!("{username}:{password}").as_bytes())
+}
+
 pub(crate) fn base64(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {

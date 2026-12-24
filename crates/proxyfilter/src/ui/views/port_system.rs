@@ -33,7 +33,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
     if cfg.active_engine == EngineMode::MixedInbound
         && app.core.engine_status() == EngineStatus::Running
     {
-        options.push((None, cfg.mixed_listen_addr.clone()));
+        options.push((None, app.core.main_address(&cfg)));
     }
     for p in &cfg.proxy_ports {
         if p.listen_addr

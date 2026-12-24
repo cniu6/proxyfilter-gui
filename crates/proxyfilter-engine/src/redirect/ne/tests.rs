@@ -209,6 +209,7 @@ async fn blocked_domain_matches_domain_rule_without_local_dns_lookup() {
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     });
     let (bridge, _stop) = bridge_for(engine_ctx.clone()).await;
     // `.invalid` is guaranteed NXDOMAIN (RFC 2606): resolving before `decide`
@@ -307,6 +308,7 @@ async fn proxied_domain_forwards_unresolvable_hostname_to_socks5_upstream() {
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     });
     let (bridge, _stop) = bridge_for(engine_ctx).await;
     let mut flow = open_flow(
@@ -410,6 +412,7 @@ async fn udp_proxied_domain_uses_socks5_atyp3_and_reply_round_trips() {
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     });
     let (bridge, _stop) = bridge_for(engine_ctx.clone()).await;
     let mut flow = open_flow(bridge, TOKEN, KIND_UDP, Endpoint::None).await;

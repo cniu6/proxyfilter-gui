@@ -1,10 +1,11 @@
 //! Window-local state: drafts, selections, confirmations and adapter snapshots.
 //! Committed values always come from `AppConfig` under the config lock.
+use super::auth::AuthDraft;
 use super::validate::{self, Invalid};
 use crate::i18n::ports as tr;
 use crate::ui::fields::Field;
 use gpui_kit::*;
-use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort};
+use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort, DEFAULT_PORT, PORT_RANGE};
 use std::collections::BTreeSet;
 
 /// Typed routing choice; avoids magic strings in menu items.
@@ -93,7 +94,9 @@ impl Pending {
     }
 }
 
-/// Suggest an unused configured address. Actual OS reservation happens only on activation.
+/// Suggest an unused configured address, keeping the given IP. The app's own
+/// port range stays inside itself while it has room; another port counts up.
+/// Actual OS reservation happens only on activation.
 pub(super) fn suggest_address(cfg: &AppConfig, initial: &str) -> String {
     let Ok(mut addr) = initial.parse::<std::net::SocketAddr>() else {
         return initial.to_owned();
@@ -103,16 +106,31 @@ pub(super) fn suggest_address(cfg: &AppConfig, initial: &str) -> String {
         .replacen("localhost:", "127.0.0.1:", 1)
         .parse::<std::net::SocketAddr>()
         .ok();
+    let main_port_used = cfg.active_engine == proxyfilter_core::EngineMode::MixedInbound
+        || cfg
+            .companions()
+            .contains(&proxyfilter_core::EngineMode::MixedInbound);
     let in_use = |addr| {
-        (cfg.active_engine == proxyfilter_core::EngineMode::MixedInbound && Some(addr) == primary)
+        (main_port_used && Some(addr) == primary)
             || cfg
                 .proxy_ports
                 .iter()
                 .any(|port| port.listen_addr.parse() == Ok(addr))
     };
-    while in_use(addr) {
-        addr.set_port(addr.port().checked_add(1).unwrap_or(17890));
+    if !in_use(addr) {
+        return addr.to_string();
     }
+    let start = addr.port();
+    let range = PORT_RANGE.contains(&start).then_some(PORT_RANGE);
+    let free = range
+        .into_iter()
+        .flatten()
+        .chain((start..=u16::MAX).skip(1))
+        .find(|&port| {
+            addr.set_port(port);
+            !in_use(addr)
+        });
+    addr.set_port(free.unwrap_or(DEFAULT_PORT));
     addr.to_string()
 }
 
@@ -127,6 +145,7 @@ pub(in crate::ui) struct Draft {
     pub route: RouteChoice,
     pub outbound_nic_id: Option<String>,
     pub enabled: bool,
+    pub auth: Option<AuthDraft>,
     pub error: Option<Invalid>,
     pub revision: u64,
 }
@@ -157,6 +176,10 @@ impl Draft {
             route,
             outbound_nic_id: base.outbound_nic_id.clone(),
             enabled: base.enabled,
+            auth: base
+                .auth
+                .as_ref()
+                .map(|auth| AuthDraft::new(Some(auth), window, cx)),
             error: None,
             revision,
             original: base,
@@ -178,7 +201,7 @@ impl Draft {
     pub(in crate::ui) fn set_listen_ip(&mut self, ip: &str, window: &mut Window, cx: &mut App) {
         let current_port = validate::parse_listen(&self.listen.text(cx))
             .map(|(_, p)| p)
-            .unwrap_or(17891);
+            .unwrap_or(DEFAULT_PORT);
         if let Some(text) = validate::endpoint(ip, current_port) {
             self.listen.set_text(text, window, cx);
             if self.listen_nic_id.is_none() {
@@ -207,6 +230,7 @@ impl Draft {
             follow_rules: true,
             proxy_id: None,
             outbound_nic_id: self.outbound_nic_id.clone(),
+            auth: self.auth.as_ref().map(|auth| auth.value(cx)),
         };
         self.route.apply_to(&mut port);
         port
@@ -237,6 +261,9 @@ impl Draft {
         self.name.refresh(window, cx);
         self.listen.refresh(window, cx);
         self.clients.refresh(window, cx);
+        if let Some(auth) = &self.auth {
+            auth.refresh(window, cx);
+        }
     }
 }
 
@@ -250,12 +277,17 @@ pub struct State {
     pub(in crate::ui) nics: Option<Vec<NetworkInterfaceInfo>>,
     pub(in crate::ui) refreshing: bool,
     pub(in crate::ui) nic_epoch: u64,
+    /// The main port's password while it is being typed.
+    pub(in crate::ui) main_auth: Option<AuthDraft>,
 }
 
 impl State {
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
         if let Some(draft) = &self.draft {
             draft.refresh(window, cx);
+        }
+        if let Some(auth) = &self.main_auth {
+            auth.refresh(window, cx);
         }
     }
 

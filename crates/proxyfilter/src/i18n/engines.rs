@@ -72,6 +72,8 @@ crate::i18n::catalog! {
     exit_bad_reply;
     reserved_layer;
     layers_title;
+    stacked_badge;
+    stacked_hint;
     switch_engine;
     switched_engine;
     switch_elevated_warning;
@@ -97,6 +99,7 @@ crate::i18n::catalog! {
     default_layer;
     engine_title;
     no_port_note;
+    stacked_port_note(address);
     recommended_badge;
     port_badge;
     os_other;

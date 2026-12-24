@@ -1782,6 +1782,7 @@ pub(crate) mod tests_support {
             tun_mtu: 1500,
             tun_ipv6: ipv6,
             port: None,
+            stack: Default::default(),
         })
     }
 
@@ -1880,6 +1881,7 @@ mod tests {
             tun_mtu: 1500,
             tun_ipv6: false,
             port: None,
+            stack: Default::default(),
         })
     }
 

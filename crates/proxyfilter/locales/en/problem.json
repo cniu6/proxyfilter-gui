@@ -20,6 +20,7 @@
   "port_identity": "Use up to 32 proxy ports. Check each name and unique ID.",
   "port_bind": "Select a specific local unicast IP and a port from 1 to 65535.",
   "port_clients": "Loopback takes no adapter or client list. Otherwise select the listening adapter and enter same-family client IPs or canonical CIDRs, at least /16 for IPv4 or /48 for IPv6.",
+  "port_auth": "A port password needs both a user name and a password, at most 255 bytes each, with no colon in the user name.",
   "port_duplicate": "This address and port are already configured. Choose a different pair.",
   "port_mixed": "An independent port uses the same address as the Mixed engine. Change one of the ports, or switch to another engine.",
   "port_proxy": "A port refers to an invalid node or group. Change its route first.",

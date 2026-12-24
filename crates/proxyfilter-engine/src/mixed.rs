@@ -20,7 +20,7 @@ use arc_swap::ArcSwap;
 use protocol::{Command, Endpoint, Request};
 use proxyfilter_core::EngineMode;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, TelemetryStore,
+    AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig, PortAuth, TelemetryStore,
 };
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -105,6 +105,7 @@ struct Session {
     telemetry: Arc<TelemetryStore>,
     loop_guard: Arc<LoopGuard>,
     port: Option<Arc<PortBinding>>,
+    auth: Option<Arc<PortAuth>>,
 }
 
 impl Session {
@@ -121,15 +122,22 @@ impl Session {
             telemetry: Arc::clone(&ctx.telemetry),
             loop_guard: Arc::clone(&ctx.loop_guard),
             port: ctx.port.clone(),
+            auth: match &ctx.port {
+                Some(port) => port.config.auth.clone().map(Arc::new),
+                None => ctx.stack.mixed_auth.clone(),
+            },
         }
     }
 
     async fn serve(self, stream: TcpStream, context: Arc<ArcSwap<Published>>) -> Result<()> {
         let deadline = tokio::time::Instant::now() + CLIENT_HANDSHAKE;
         let mut client = BufReader::new(stream);
-        let request = tokio::time::timeout_at(deadline, protocol::negotiate(&mut client))
-            .await
-            .context("Mixed handshake timeout")??;
+        let request = tokio::time::timeout_at(
+            deadline,
+            protocol::negotiate(&mut client, self.auth.as_deref()),
+        )
+        .await
+        .context("Mixed handshake timeout")??;
         let process = if self.peer.ip().is_loopback() {
             client_process(self.peer, self.listener).await
         } else {

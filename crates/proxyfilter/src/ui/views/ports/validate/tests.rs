@@ -27,6 +27,7 @@ fn port(addr: &str) -> ProxyPort {
         follow_rules: true,
         proxy_id: None,
         outbound_nic_id: None,
+        auth: None,
     }
 }
 

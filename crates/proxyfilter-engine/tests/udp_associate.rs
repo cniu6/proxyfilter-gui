@@ -43,6 +43,7 @@ impl Mixed {
             tun_mtu: 1500,
             tun_ipv6: false,
             port: None,
+            stack: Default::default(),
         });
         let (tx, rx) = watch::channel(false);
         let task = tokio::spawn(serve_listener(listener, ctx.clone(), rx));

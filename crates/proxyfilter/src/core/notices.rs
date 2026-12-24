@@ -27,6 +27,10 @@ pub(super) const ROLLBACK: Problem = Problem::new(tr::rollback, "PF1020");
 pub(super) const CLEANUP: Problem = Problem::new(tr::cleanup, "PF1021");
 pub(super) const START: Problem = Problem::new(tr::start, "PF1022");
 pub(super) const ENGINE_START: Problem = Problem::new(tr::engine_start, "PF1037");
+pub(super) const STACK_PORT: Problem = Problem::new(tr::stack_port, "PF1038");
+pub(super) const STACK_GUARD: Problem = Problem::new(tr::stack_guard, "PF1039");
+pub(super) const STRICT_NEEDS_ADMIN: Problem = Problem::new(tr::strict_needs_admin, "PF1050");
+pub(super) const STRICT_FAILED: Problem = Problem::new(tr::strict_failed, "PF1051");
 pub(super) const STOP: Problem = Problem::new(tr::stop, "PF1023");
 pub(super) const UNSUPPORTED: Problem = Problem::new(tr::unsupported, "PF1026");
 pub(super) const LISTENER_STOPPED: Problem = Problem::new(tr::listener_stopped, "PF1029");
@@ -64,6 +68,7 @@ impl super::UnifiedCore {
             .clone()
             .into_iter()
             .chain(*self.lifecycle.engine_error.read())
+            .chain(self.lifecycle.companions.problem())
             .chain(
                 self.lifecycle
                     .ports

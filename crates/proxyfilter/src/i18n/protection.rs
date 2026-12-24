@@ -9,6 +9,16 @@ crate::i18n::catalog! {
     dns_malformed;
     diagnostics_title;
     diagnostics_summary;
+    strict_title;
+    strict_summary;
+    strict_unsupported;
+    strict_warning;
+    strict_confirm;
+    strict_enabled;
+    strict_disabled;
+    strict_routing;
+    strict_blocking;
+    strict_recovery(path);
     detection_title;
     detection_summary;
     engine_scope;

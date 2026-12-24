@@ -22,6 +22,9 @@ struct Worker {
 struct State {
     mode: EngineMode,
     reservation: Option<(SocketAddr, TcpListener)>,
+    /// What the running listener bound; differs from the configured address
+    /// when that one was busy.
+    bound: Option<SocketAddr>,
     worker: Option<Worker>,
     /// Built-in resolver (and optional loopback listener) while Mixed runs.
     dns: Option<crate::dns::DnsRuntime>,
@@ -42,6 +45,21 @@ fn bind(addr: SocketAddr) -> Result<TcpListener> {
     let listener = TcpListener::bind(addr).with_context(|| format!("本机代理无法绑定 {addr}"))?;
     listener.set_nonblocking(true)?;
     Ok(listener)
+}
+
+/// Bind `configured`, or while another program holds it the first free
+/// fallback. Independent ports and ports the user chose have none.
+fn bind_listener(configured: SocketAddr, ctx: &EngineContext) -> Result<TcpListener> {
+    let first = bind(configured);
+    if first.is_ok() || ctx.port.is_some() {
+        return first;
+    }
+    let other = ctx
+        .stack
+        .fallback_ports
+        .iter()
+        .find_map(|&port| bind(SocketAddr::new(configured.ip(), port)).ok());
+    other.map_or(first, Ok)
 }
 
 fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
@@ -96,7 +114,8 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
 /// opt in by pointing at the optional loopback listener.
 fn start_dns(ctx: &EngineContext) -> Result<Option<crate::dns::DnsRuntime>> {
     let cfg = ctx.dns_cfg.load_full();
-    if !cfg.server.enabled {
+    // Beside a capture engine its resolver is already running.
+    if !cfg.server.enabled || ctx.stack.companion {
         return Ok(None);
     }
     let listen = (cfg.server.listen_port != 0)
@@ -131,6 +150,7 @@ impl Default for MixedInboundEngine {
             state: Mutex::new(State {
                 mode: EngineMode::MixedInbound,
                 reservation: None,
+                bound: None,
                 worker: None,
                 dns: None,
             }),
@@ -150,8 +170,10 @@ impl MixedInboundEngine {
         ensure!(self.can_switch_in_place(mode), "不支持切换到此运行模式");
         let worker = state.worker.as_ref().context("本机代理尚未启动")?;
         ensure!(!worker.thread.is_finished(), "本机代理监听已退出");
+        // The address may also be spelled out as the one a fallback landed on.
+        let next = super::port::address(&ctx)?;
         ensure!(
-            super::port::address(&worker.context.load().ctx)? == super::port::address(&ctx)?,
+            super::port::address(&worker.context.load().ctx)? == next || state.bound == Some(next),
             "新监听地址须先独立绑定"
         );
         worker.context.store(Arc::new(Published { mode, ctx }));
@@ -192,6 +214,11 @@ impl TrafficEngine for MixedInboundEngine {
             None => EngineStatus::Stopped,
         }
     }
+    fn listen_address(&self) -> Option<SocketAddr> {
+        let state = self.state.lock();
+        let worker = state.worker.as_ref()?;
+        state.bound.filter(|_| !worker.thread.is_finished())
+    }
     fn prepare(&self, ctx: Arc<EngineContext>) -> Result<()> {
         let address = super::port::address(&ctx)?;
         let mut state = self.state.lock();
@@ -202,7 +229,7 @@ impl TrafficEngine for MixedInboundEngine {
         if let Some(port) = &ctx.port {
             port.validate_interface()?;
         }
-        state.reservation = Some((address, bind(address)?));
+        state.reservation = Some((address, bind_listener(address, &ctx)?));
         Ok(())
     }
     fn start(&self, ctx: Arc<EngineContext>) -> Result<()> {
@@ -220,20 +247,29 @@ impl TrafficEngine for MixedInboundEngine {
                 if let Some(port) = &ctx.port {
                     port.validate_interface()?;
                 }
-                bind(address)?
+                bind_listener(address, &ctx)?
             }
         };
+        let bound = listener.local_addr()?;
         let dns = start_dns(&ctx)?;
-        let listen_addr = ctx.mixed_listen_addr.clone();
         let mode = state.mode;
         let telemetry = ctx.telemetry.clone();
         state.worker = Some(start_worker(listener, Published { mode, ctx })?);
         state.dns = dns;
+        state.bound = Some(bound);
+        if address.port() != 0 && bound != address {
+            telemetry.mem_logs().push(
+                MemLogLevel::Warn,
+                MemLogCategory::Engine,
+                "listener",
+                format!("{address} is in use; listening on {bound} instead"),
+            );
+        }
         telemetry.mem_logs().push(
             MemLogLevel::Info,
             MemLogCategory::Engine,
             "listener",
-            format!("Started {mode:?} on {listen_addr}"),
+            format!("Started {mode:?} on {bound}"),
         );
         Ok(())
     }
@@ -249,6 +285,7 @@ impl TrafficEngine for MixedInboundEngine {
     fn stop(&self) -> Result<()> {
         let mut state = self.state.lock();
         state.reservation = None;
+        let bound = state.bound.take();
         let worker = state.worker.take();
         // Keep `state.dns` alive while stopping the worker so in-flight sessions
         // continue seeing FakeIP mappings until the listener thread exits.
@@ -256,7 +293,10 @@ impl TrafficEngine for MixedInboundEngine {
         if let Some(worker) = worker {
             let published = worker.context.load_full();
             let mode = published.mode;
-            let listen_addr = published.ctx.mixed_listen_addr.clone();
+            let listen_addr = bound.map_or_else(
+                || published.ctx.mixed_listen_addr.clone(),
+                |a| a.to_string(),
+            );
             let telemetry = published.ctx.telemetry.clone();
             drop(published);
             let _ = worker.shutdown.send(true);

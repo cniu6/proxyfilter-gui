@@ -1,6 +1,7 @@
 //! Mixed settings have a smaller scope than OS-wide traffic control.
 mod controls;
 mod fakeip;
+mod strict;
 
 use self::controls::{choices, dropdown, toggle};
 use crate::i18n::protection as tr;
@@ -43,6 +44,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
     };
     v_flex()
         .gap_3()
+        .child(strict::render(app, cx))
         .child(diagnostics(app, cx))
         .child(settings)
         .child(builtin_dns)

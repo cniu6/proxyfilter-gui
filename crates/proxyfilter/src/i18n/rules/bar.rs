@@ -6,6 +6,8 @@ crate::i18n::catalog! {
     stop_warning;
     switch_engine;
     manage_engines;
+    run_beside;
+    beside_port(address);
     engine_not_implemented;
     engine_reserved;
     manage_profiles;

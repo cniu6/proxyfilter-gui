@@ -14,15 +14,20 @@ fn new_port_skips_known_addresses_without_opening_any_socket() {
         active_engine: proxyfilter_core::EngineMode::MixedInbound,
         ..Default::default()
     };
+    // The main port holds the default, so the first of the range is offered.
     assert_eq!(
-        super::suggest_address(&cfg, "127.0.0.1:17890"),
-        "127.0.0.1:17891"
+        super::suggest_address(&cfg, "127.0.0.1:8765"),
+        "127.0.0.1:8761"
+    );
+    assert_eq!(
+        super::suggest_address(&cfg, "127.0.0.1:9000"),
+        "127.0.0.1:9000"
     );
     cfg.proxy_ports.push(ProxyPort {
         listen_addr: "[::1]:65535".into(),
         ..port("v6")
     });
-    assert_eq!(super::suggest_address(&cfg, "[::1]:65535"), "[::1]:17890");
+    assert_eq!(super::suggest_address(&cfg, "[::1]:65535"), "[::1]:8765");
 }
 
 #[test]

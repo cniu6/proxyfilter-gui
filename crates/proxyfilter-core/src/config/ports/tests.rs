@@ -23,7 +23,7 @@ fn legacy_import_never_enables_more_listeners_or_capture() {
     assert!(crate::config::decode_json(r#"{"tun_ipv6":true}"#).is_err());
     assert!(decode_toml("[[proxy_ports]]\nid='new'\nname='new'\nlisten_addr='[::1]:9889'\nfollow_rules=true\nenabled=true").is_err());
     assert!(decode_toml("schema_version=4\ntun_ipv6=true").is_err());
-    assert!(decode_toml("schema_version=6").is_err());
+    assert!(decode_toml("schema_version=7").is_err());
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn lan_bind_requires_specific_nic_and_narrow_same_family_clients() {
 
 #[test]
 fn invalid_or_conflicting_ports_and_routes_are_rejected_before_save() {
-    let p = port("127.0.0.1:17890");
+    let p = port("127.0.0.1:8765");
     let mut cfg = AppConfig {
         proxy_ports: vec![p.clone()],
         ..Default::default()
@@ -76,7 +76,7 @@ fn invalid_or_conflicting_ports_and_routes_are_rejected_before_save() {
         ..p.clone()
     });
     assert!(cfg.validate().is_err());
-    cfg.proxy_ports[1] = port("[::1]:17890");
+    cfg.proxy_ports[1] = port("[::1]:8765");
     assert!(cfg.validate().is_err());
     cfg.proxy_ports.pop();
     cfg.proxy_ports[0].proxy_id = Some("missing".into());

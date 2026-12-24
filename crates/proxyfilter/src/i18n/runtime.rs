@@ -24,6 +24,10 @@ crate::i18n::catalog! {
     cleanup;
     start;
     engine_start;
+    stack_port;
+    stack_guard;
+    strict_needs_admin;
+    strict_failed;
     stop;
     unsupported;
     listener_stopped;
