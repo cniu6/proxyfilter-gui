@@ -36,7 +36,7 @@ const COLUMNS: [Column; 11] = [
     column("app", Col::grow_by(180., 2.4), 0),
     column("pid", Col::fixed(64.).end(), 9),
     column("target", Col::grow_by(130., 1.1), 0),
-    column("proto", Col::fixed(72.), 4),
+    column("proto", Col::fixed(88.), 4),
     column("rule", Col::grow_by(160., 1.9), 1),
     column("state", Col::fixed(100.), 2),
     column("down_rate", Col::fixed(106.).end(), 3),

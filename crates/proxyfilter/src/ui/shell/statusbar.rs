@@ -168,7 +168,9 @@ impl ProxyFilterApp {
                         .child(format!("{}%", self.ui_scale)),
                 )
             })
-            .when(!self.nav_icon_only, |row| {
+            // In a narrow window the figures on the left need the room; the
+            // language stays one click away in Settings.
+            .when(!self.nav_icon_only && self.content_w >= px(660.), |row| {
                 row.child(
                     div()
                         .id("statusbar-lang")

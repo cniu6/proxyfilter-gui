@@ -54,8 +54,8 @@ const COLUMNS: [(Field, Column); 9] = [
     (Field::Type, column("kind", Col::fixed(124.), 4)),
     // The port stays whole however short the host gets.
     (Field::Target, column("target", Col::grow_by(130., 1.4), 2)),
-    (Field::Server, column("server", Col::grow(108.), 3)),
-    (Field::Exit, column("exit", Col::grow(108.), 5)),
+    (Field::Server, column("server", Col::grow(116.), 3)),
+    (Field::Exit, column("exit", Col::grow(116.), 5)),
     (Field::Status, column("status", Col::fixed(102.), 1)),
     (Field::Traffic, column("traffic", Col::fixed(92.).end(), 6)),
     (Field::Actions, column("actions", Col::fixed(126.).end(), 0)),
@@ -731,9 +731,15 @@ fn cell(
             };
             let shown_tags = &row.tags[..row.tags.len().min(2)];
             let extra_tags = row.tags.len().saturating_sub(2);
-            // A narrow column cuts the note, or a long name, off.
-            let full = format!("{} {}", row.name, row.detail);
-            let cut = !row.detail.is_empty() || row.name.chars().count() > 20;
+            // A narrow column cuts the note, the badges or a long name off.
+            let full = [row.name.as_str(), row.detail.as_str()]
+                .into_iter()
+                .chain(row.tags.iter().map(String::as_str))
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let cut =
+                !row.detail.is_empty() || !row.tags.is_empty() || row.name.chars().count() > 12;
             h_flex()
                 .id(SharedString::from(format!(
                     "proxy-name-{}-{}",
@@ -756,50 +762,64 @@ fn cell(
                 )
                 .child(
                     div()
-                        .flex_shrink_0()
+                        .min_w_0()
                         .max_w(px(220.))
                         .truncate()
                         .when(row.kind == Kind::Group, |d| d.font_medium())
                         .child(row.name.clone()),
                 )
-                .when(!row.detail.is_empty(), |c| {
-                    c.child(dt::muted(row.detail.clone(), cx).min_w_0().truncate())
-                })
-                .children(
-                    shown_groups
-                        .iter()
-                        .take(2)
-                        .map(|g| semantic_badge(g.clone(), theme.muted_foreground, cx)),
+                // Takes only what the name leaves. A badge that does not fit
+                // wraps to a second line that is never shown, so none is cut
+                // in half; the empty first item lets even the first one wrap.
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(19.))
+                        .flex_wrap()
+                        .overflow_hidden()
+                        .items_center()
+                        .gap_x_1p5()
+                        .child(div().w_0().h(px(19.)))
+                        .when(!row.detail.is_empty(), |c| {
+                            c.child(dt::muted(row.detail.clone(), cx).min_w_0().truncate())
+                        })
+                        .children(
+                            shown_groups
+                                .iter()
+                                .take(2)
+                                .map(|g| semantic_badge(g.clone(), theme.muted_foreground, cx)),
+                        )
+                        .children(
+                            shown_tags
+                                .iter()
+                                .map(|t| semantic_badge(t.clone(), theme.link, cx)),
+                        )
+                        .when(extra_tags > 0, |c| {
+                            c.child(semantic_badge(
+                                format!("+{extra_tags}"),
+                                theme.muted_foreground,
+                                cx,
+                            ))
+                        })
+                        .when(row.has_auth, |c| {
+                            c.child(semantic_badge(
+                                crate::i18n::upstream_auth::auth_badge(),
+                                theme.warning,
+                                cx,
+                            ))
+                        })
+                        .when(row.insecure_tls, |c| {
+                            c.child(semantic_badge(
+                                crate::i18n::upstream_auth::insecure_tls_badge(),
+                                theme.danger,
+                                cx,
+                            ))
+                        })
+                        .when_some(row.nic.clone(), |c, nic| {
+                            c.child(semantic_badge(nic, theme.link, cx))
+                        }),
                 )
-                .children(
-                    shown_tags
-                        .iter()
-                        .map(|t| semantic_badge(t.clone(), theme.link, cx)),
-                )
-                .when(extra_tags > 0, |c| {
-                    c.child(semantic_badge(
-                        format!("+{extra_tags}"),
-                        theme.muted_foreground,
-                        cx,
-                    ))
-                })
-                .when(row.has_auth, |c| {
-                    c.child(semantic_badge(
-                        crate::i18n::upstream_auth::auth_badge(),
-                        theme.warning,
-                        cx,
-                    ))
-                })
-                .when(row.insecure_tls, |c| {
-                    c.child(semantic_badge(
-                        crate::i18n::upstream_auth::insecure_tls_badge(),
-                        theme.danger,
-                        cx,
-                    ))
-                })
-                .when_some(row.nic.clone(), |c, nic| {
-                    c.child(semantic_badge(nic, theme.link, cx))
-                })
                 .into_any_element()
         }
         Field::Type => {

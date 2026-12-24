@@ -215,7 +215,9 @@ impl ProxyFilterApp {
                     } else {
                         theme.muted_foreground
                     }))
-                    .when(!self.nav_icon_only, |row| row.child(label)),
+                    .when(!self.nav_icon_only, |row| {
+                        row.child(div().min_w_0().truncate().child(label))
+                    }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.open_page(tab);

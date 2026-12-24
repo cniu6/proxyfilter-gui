@@ -29,7 +29,21 @@ const INSET: f32 = 5.;
 const MIN_RIBBON: f32 = 1.5;
 const APP_W: f32 = 212.;
 const ROUTE_W: f32 = 232.;
-const SINK_W: f32 = 172.;
+const SINK_W: f32 = 188.;
+/// The shortest a ribbon between two columns gets.
+const RIBBON_W: f32 = 28.;
+/// Card padding, borders and the page's scrollbar, outside the diagram.
+const CARD_CHROME: f32 = 48.;
+/// Below this a box drops its figure so the name stays readable.
+const FIGURE_FROM_W: f32 = 150.;
+
+/// The three column widths in `room` logical pixels: full size when it fits,
+/// otherwise all shrink together so the last column is never cut off.
+fn widths(room: f32) -> [f32; 3] {
+    let full = [APP_W, ROUTE_W, SINK_W];
+    let scale = ((room - 2. * RIBBON_W) / full.iter().sum::<f32>()).clamp(0., 1.);
+    full.map(|w| (w * scale).floor())
+}
 
 pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     let flows = inputs(app, &app.snapshot.route_flows);
@@ -90,16 +104,17 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
             format_bytes(g.bytes),
         ))
         .into_any_element();
+    let [app_w, route_w, sink_w] = widths(f32::from(app.content_w) - CARD_CHROME);
     card(cx).gap_3().child(header(Some(summary))).child(
         h_flex()
             .w_full()
             .h(px(height))
             .items_start()
-            .child(column("topo-app", &g.apps, &apps, APP_W, cx))
+            .child(column("topo-app", &g.apps, &apps, app_w, cx))
             .child(ribbons(left, left_colors, height, 1.2))
-            .child(column("topo-route", &g.routes, &routes, ROUTE_W, cx))
+            .child(column("topo-route", &g.routes, &routes, route_w, cx))
             .child(ribbons(right, right_colors, height, 0.8))
-            .child(column("topo-sink", &g.sinks, &sinks, SINK_W, cx)),
+            .child(column("topo-sink", &g.sinks, &sinks, sink_w, cx)),
     )
 }
 
@@ -251,7 +266,7 @@ fn column(key: &'static str, nodes: &[Node], slots: &[(f32, f32)], width: f32, c
                             .flex_shrink_0(),
                     )
                 })
-                .when(*h >= 22., |b| {
+                .when(*h >= 22. && width >= FIGURE_FROM_W, |b| {
                     b.child(
                         div()
                             .flex_shrink_0()
@@ -277,7 +292,7 @@ fn ribbons(bands: Vec<Band>, colors: Vec<Hsla>, height: f32, grow: f32) -> Div {
         .flex_basis(px(0.))
         .flex_grow(grow)
         .flex_shrink(1.)
-        .min_w(px(28.))
+        .min_w(px(RIBBON_W))
         .child(
             canvas(
                 |_, _, _| {},
@@ -338,6 +353,15 @@ fn empty(cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn narrow_columns_shrink_together_and_still_fit() {
+        for room in [320.0_f32, 520., 650., 900., 1600.] {
+            let [a, b, c] = super::widths(room);
+            assert!(a + b + c + 2. * super::RIBBON_W <= room.max(56.), "{room}");
+        }
+        assert_eq!(super::widths(1600.), [212., 232., 188.]);
+    }
+
     use super::{flow_key, flow_totals};
     use proxyfilter_core::RouteFlowSummary;
 

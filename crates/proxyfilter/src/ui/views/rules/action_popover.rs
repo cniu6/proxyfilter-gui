@@ -407,6 +407,9 @@ pub(super) fn pill_trigger(
         .text_color(theme.foreground)
         .max_w_full()
         .min_w_0()
+        // Buttons never shrink by default; a long node name must, to get its
+        // ellipsis instead of being cut off by the column.
+        .flex_shrink(1.)
         .disabled(disabled)
         .tooltip(tooltip)
         .accessibility_label(format!("{label} · {tooltip}"))

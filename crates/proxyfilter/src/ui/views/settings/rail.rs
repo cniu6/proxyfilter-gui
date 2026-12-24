@@ -294,7 +294,9 @@ fn entry(
         .focus_visible(move |s| s.border_1().border_color(primary))
         .relative()
         .flex_shrink_0()
-        .h(px(34.))
+        // A long section name wraps rather than losing its end.
+        .min_h(px(34.))
+        .py_1()
         .px_3()
         .gap_2p5()
         .items_center()
@@ -325,7 +327,7 @@ fn entry(
         } else {
             theme.muted_foreground
         }))
-        .child(div().min_w_0().truncate().child(title))
+        .child(div().min_w_0().child(title))
 }
 
 /// Scroll to a section. From the log or about page, open the settings first;
