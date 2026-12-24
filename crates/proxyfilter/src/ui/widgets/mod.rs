@@ -8,6 +8,7 @@ pub mod dense_table;
 pub mod hold;
 pub mod label;
 pub mod motion;
+pub mod nic_card;
 pub mod pill;
 pub mod rate_chart;
 pub mod reorder;

@@ -17,7 +17,7 @@ use gpui_kit::*;
 use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort};
 
 mod pickers;
-use pickers::{address_choices, address_picker, route_picker};
+use pickers::{listen_grid, outbound_grid, route_picker};
 pub(in crate::ui) fn render(
     app: &ProxyFilterApp,
     draft: &Draft,
@@ -110,38 +110,12 @@ pub(in crate::ui) fn render(
     }
 
     // Listen adapter: pick a concrete address, auto-filling the listen field.
-    let listen_choices = address_choices(&nics, false);
+    let loaded = app.ports.nics.is_some();
     form = form.child(
         v_flex()
             .gap_1()
             .child(hint(tr::field_listen_address(), cx))
-            .child(address_picker(
-                "ports-listen-address",
-                &listen_choices,
-                draft.listen_nic_id.as_deref(),
-                validate::parse_listen(&draft.listen_field().text(cx))
-                    .map(|(ip, _)| ip.to_string())
-                    .as_deref(),
-                false,
-                &entity,
-            ))
-            .child(crate::ui::widgets::control::refresh_button(
-                "ports-reset-loopback-spin",
-                Button::new("ports-reset-loopback")
-                    .dense()
-                    .icon(AssetIcon::RefreshCw)
-                    .text_label(tr::reset_loopback()),
-                cx.listener(|this, _, window, cx| {
-                    if let Some(draft) = &mut this.ports.draft {
-                        draft.listen_nic_id = None;
-                        draft.set_listen_ip("127.0.0.1", window, cx);
-                    }
-                    cx.notify();
-                }),
-                AssetIcon::RefreshCw,
-                false,
-                cx,
-            )),
+            .child(listen_grid(draft, &nics, loaded, cx)),
     );
 
     if draft.listen_nic_id.is_some() || !draft.clients_field().text(cx).is_empty() {
@@ -158,19 +132,11 @@ pub(in crate::ui) fn render(
     );
 
     // Outbound adapter: independent from routing rules.
-    let outbound_choices = address_choices(&nics, true);
     form = form.child(
         v_flex()
             .gap_1()
             .child(hint(tr::field_outbound_address(), cx))
-            .child(address_picker(
-                "ports-outbound-address",
-                &outbound_choices,
-                draft.outbound_nic_id.as_deref(),
-                None,
-                true,
-                &entity,
-            )),
+            .child(outbound_grid(draft, &nics, loaded, cx)),
     );
 
     form = form.child(
