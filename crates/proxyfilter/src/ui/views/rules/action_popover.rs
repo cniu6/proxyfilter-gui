@@ -12,6 +12,7 @@ use crate::ui::rule_draft::{udp_fit, udp_node_ok, UdpFit};
 use crate::ui::tokens::{BADGE_TEXT, BODY, CAPTION, CONTROL_DENSE_H, CONTROL_H};
 use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
+use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -923,7 +924,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(tr::popover_hint()),
+                        .child(prose(tr::popover_hint())),
                 ),
         )
         .child(search_input(
@@ -945,7 +946,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
             div()
                 .text_size(CAPTION)
                 .text_color(theme.warning)
-                .child(tr::popover_via_nic_cleared()),
+                .child(prose(tr::popover_via_nic_cleared())),
         );
     }
     if show_udp_note {

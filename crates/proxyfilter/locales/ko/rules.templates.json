@@ -1,0 +1,12 @@
+{
+  "template": "템플릿",
+  "template_menu_hint": "자주 쓰는 템플릿으로 규칙 만들기(초안으로 열리며 자동 저장되지 않음)",
+  "need_draft": "먼저 현재 편집을 저장하거나 버리세요",
+  "dns_direct": "DNS 직접",
+  "dns_direct_hint": "DNS 직접 · 포트 53",
+  "local_lan_direct": "로컬 및 LAN 직접",
+  "proxy_core_direct": "프록시 코어 루프 방지 직접",
+  "block_quic": "QUIC 차단",
+  "block_quic_hint": "QUIC 차단 · UDP 443",
+  "anti_loop_direct": "루프 방지 · 프록시 코어 직접"
+}

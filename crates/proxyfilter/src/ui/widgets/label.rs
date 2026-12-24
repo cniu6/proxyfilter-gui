@@ -126,6 +126,8 @@ impl Element for Label {
 /// it never cuts a name.
 pub(crate) fn planned_width(text: &str) -> f32 {
     text.chars()
+        // Direction marks around right-to-left text take no room.
+        .filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         .map(|c| if c as u32 > 0x2e80 { 14.2 } else { 8. })
         .sum()
 }

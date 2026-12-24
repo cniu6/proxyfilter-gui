@@ -9,6 +9,7 @@ use crate::ui::components::{hint, horizontal_rule, setting_switch_row};
 use crate::ui::fields::Field;
 use crate::ui::shell::overlay;
 use crate::ui::widgets::resizable::{self, Spec};
+use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::{
     control::{self, ControlExt},
     pill::semantic_badge,
@@ -497,7 +498,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                     .border_color(theme.warning.opacity(0.4))
                     .text_size(tokens::CAPTION)
                     .text_color(theme.foreground)
-                    .child(tr::running_notice()),
+                    .child(prose(tr::running_notice())),
             )
         })
         .child(
@@ -687,7 +688,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                                         .text_size(tokens::CAPTION)
                                         .font_semibold()
                                         .text_color(theme.foreground)
-                                        .child(tr::memory_title()),
+                                        .child(prose(tr::memory_title())),
                                 )
                                 .child(semantic_badge(
                                     format_mib(current_peak),

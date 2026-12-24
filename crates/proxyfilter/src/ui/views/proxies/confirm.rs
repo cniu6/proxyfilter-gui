@@ -4,6 +4,7 @@
 use super::batch::{self, DeleteBlocker};
 use super::tr;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -69,7 +70,7 @@ pub(super) fn banner(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             div()
                 .text_size(crate::ui::tokens::CAPTION)
                 .text_color(cx.theme().danger)
-                .child(text),
+                .child(prose(text)),
         );
     }
     Some(
@@ -93,7 +94,7 @@ pub(super) fn banner(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                             }),
                     )
                     .when(!body.is_empty(), |panel| {
-                        panel.child(div().text_size(crate::ui::tokens::BODY).child(body))
+                        panel.child(div().text_size(crate::ui::tokens::BODY).child(prose(body)))
                     })
                     .child(details)
                     .child(

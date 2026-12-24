@@ -7,6 +7,7 @@
 use super::{action_popover, batch_popovers, filter, list, nav_state, rows::RuleRow};
 use crate::i18n::rules as tr;
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::prose::prose;
 use crate::ui::{components::selection_strip, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -256,7 +257,7 @@ pub(in crate::ui) fn render(
                 div()
                     .text_size(crate::ui::tokens::BODY)
                     .text_color(cx.theme().danger)
-                    .child(tr::batch_delete_confirm(ids.len())),
+                    .child(prose(tr::batch_delete_confirm(ids.len()))),
             )
             .child(
                 Button::new("rule-batch-delete-cancel")

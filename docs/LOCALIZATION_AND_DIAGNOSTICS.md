@@ -6,14 +6,35 @@
 
 ## 语言选择
 
-| 设置 | 保存值 | 实际显示 |
+| 设置 | 保存值 | 跟随系统时匹配的标签 |
 | --- | --- | --- |
-| 跟随系统（默认） | `language = "system"` | 按首个 UI 语言标签精确映射 `zh-TW`/`zh-Hant`、`zh-CN`/`zh-Hans`、`ja`/`ja-JP`，其余（含 `en*`、`C`）回退英语 |
-| 简体中文 | `language = "zh-CN"` | 内置简体中文 JSON 语言包 |
-| 繁體中文 | `language = "zh-TW"` | 内置繁體中文 JSON 语言包 |
-| 日本語 | `language = "ja-JP"` | 内置日语 JSON 语言包 |
-| English | `language = "en"` | 内置英语 JSON 语言包（全量保底） |
+| 跟随系统（默认） | `language = "system"` | 按首个 UI 语言标签匹配下列内置语言，其余（含 `C`）回退英语 |
+| 简体中文 | `zh-CN` | `zh`、`zh-CN`、`zh-Hans`、`zh-SG` |
+| 繁體中文 | `zh-TW` | `zh-TW`、`zh-Hant`、`zh-HK`、`zh-MO` |
+| English | `en` | `en*`（全量保底） |
+| Español | `es` | `es*` |
+| Deutsch | `de` | `de*` |
+| 日本語 | `ja-JP` | `ja*` |
+| 한국어 | `ko` | `ko*` |
+| Français | `fr` | `fr*` |
+| Русский | `ru` | `ru*` |
+| Türkçe | `tr` | `tr*` |
+| Português (Brasil) | `pt-BR` | `pt*`（含 `pt-PT`） |
+| עברית | `he` | `he*`、`iw*` |
+| Українська | `uk` | `uk*` |
+| العربية | `ar` | `ar*` |
 | 外部 JSON 语言包 | `ui_prefs.toml` 的 `custom_locale` | 读取 `<exe_dir>/locales/` 或 `<data_dir>/locales/` 下自定义 `<tag>.json` / `<tag>/*.json`，缺失条目逐键回退至 `en` |
+
+西、德、韩、法、俄、土、葡、希伯来、乌克兰、阿拉伯语的译文是机器生成的，尚未经母语使用者校对。目录不支持复数变化，带数量的句子写成“名称: {count}”一类的形式。
+
+## 从右往左的语言
+
+希伯来语和阿拉伯语只做到文字方向正确，**界面布局不镜像**：侧栏仍在左边，行内控件顺序、对齐和图表方向与其它语言一致。
+
+- 依赖库的方向固定为从左到右（`ui/appearance.rs` 的 `keep_left_to_right`），否则在希伯来语或阿拉伯语系统上只有依赖库自带的控件会被镜像。
+- 内置目录里含右向字符的行在加载时包进 RLE … PDF，占位值包进 FSI … PDI，避免标点和“0 B”这类值错位。命令行文案，以及会写进用户配置的默认名称（`i18n::STORED_AS_DATA`）不加。
+- 依赖库按显示顺序换行，长的右向段落会丢字或行序颠倒。可换行的说明文字要用 `ui/widgets/prose.rs` 的 `prose()` 渲染；从左到右的文字原样交给依赖库。
+- Linux 上括号只有和旁边的文字用同一字体时才会正确镜像，所以这两种语言以 DejaVu Sans 为首选字体。
 
 - 语言属于**设备本地偏好**，保存[偏好设置](../crates/proxyfilter-core/src/config/storage/preferences.rs)与[运行时](../crates/proxyfilter/src/core/preferences.rs)两张表，不进入路由配置 `config.toml`，因此切换语言不会改动、上传或重算任何规则、节点、默认动作和用量。
 - 偏好文件损坏、版本不符或含未知字段时**不覆盖原件**，当次运行用内存默认值并记录 `PF2001`。保存失败记录 `PF2002`，过期日志清理失败记录 `PF2003`。
@@ -24,7 +45,7 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| [locales/{en,zh-CN,zh-TW,ja-JP}/](../crates/proxyfilter/locales/) | 按功能划分 JSON 语言包，包含更新检查和无障碍标签。英文为全量兜底基准 |
+| [locales/&lt;tag&gt;/](../crates/proxyfilter/locales/)（14 种） | 按功能划分 JSON 语言包，包含更新检查和无障碍标签。英文为全量兜底基准 |
 | [i18n/mod.rs](../crates/proxyfilter/src/i18n/mod.rs) | 懒加载 `OnceLock` 多语种 JSON 目录、BCP-47 标签匹配、安全占位符渲染与逐键 `en` 保底 |
 | [i18n/external.rs](../crates/proxyfilter/src/i18n/external.rs) | 运行时扫描 `<exe_dir>/locales` 与 `<data_dir>/locales`；支持目录型或单文件扩展包及 `_meta.name`/`meta.name`，限 256 KiB 且拒绝符号链接 |
 | [i18n/](../crates/proxyfilter/src/i18n/) 各模块 | 按功能定义精简 `catalog!` 键与具名占位符列表，由编译/单测校验键完整度 |
@@ -38,7 +59,7 @@
 2. **禁止用替换中文或比较名称来判断动作、来源或错误类型**。动作、规则来源和错误原因都保留结构化枚举或在渲染时按类型分支。
 3. 协议名、单位、品牌与输入示例（`UDP`、`ms`、`192.0.2.0/24`、`1–65535`、`ProxyFilter`）保持一致，由[目录自检](../crates/proxyfilter/src/i18n/tests.rs)显式列入例外，而不是放宽规则。
 4. [源码扫描](../crates/proxyfilter/src/i18n/tests/literals.rs)会解析 `ui/`、`main.rs`、`core/cli.rs`、`format.rs`，发现硬编码中文或直接可见英文就使测试失败。新增页面或组件先接入目录再提交。
-5. 每个目录的 `catalog_pairs_are_complete` 测试会校验 4 个内置 JSON 包键完整度、占位符对称性、空文案，以及 `en`/`zh-CN` 中不混入其它语种文本。
+5. 每个目录的 `catalog_pairs_are_complete` 测试会校验 14 个内置 JSON 包键完整度、占位符对称性、空文案，以及 `en`/`zh-CN` 中不混入其它语种文本。
 
 ## 结果保留结构，按语言渲染
 
@@ -76,6 +97,7 @@
 | 项目 | 结论 |
 | --- | --- |
 | 版本 | `gpui-base`、`gpui-component`、`gpui-kit`、`gpui-kit-assets` 均为 `1.1.0`，`rust-i18n 4.2.4`；组件库注册点为 `rust_i18n::i18n!("locales", fallback="en")` |
+| 缺语言 | 依赖库没有德语、土耳其语、希伯来语目录，这三种语言下它自带的右键菜单等显示英文 |
 | 可见菜单 | 输入框右键菜单（剪切/复制/粘贴/全选）、清空按钮、显示/隐藏密码、命令面板占位、列表与设置搜索框、分页、表格排序、对话框确定/取消均有中英对照，中文与英文文案互不混用 |
 | 本项目未使用的组件 | `Combobox` 未使用，`Combobox.placeholder` 的键名大小写与库内 YAML 不一致，一旦启用会显示键名原文；复制按钮的 `Copy` 无障碍标签缺键。两者都是上游库缺陷，本项目不自行绕过，升级时一并复核 |
 

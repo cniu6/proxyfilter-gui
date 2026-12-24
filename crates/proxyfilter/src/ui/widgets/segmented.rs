@@ -273,7 +273,10 @@ impl RenderOnce for SlidingSegmented {
         div()
             .relative()
             .min_w_0()
-            .flex_shrink_0()
+            // A wrapping strip has to be allowed to narrow, or its long names
+            // run past the edge of the window instead of folding.
+            .when(self.wrap, |track| track.max_w_full())
+            .when(!self.wrap, |track| track.flex_shrink_0())
             .rounded(ROW_RADIUS)
             .border_1()
             .border_color(theme.border)
@@ -385,7 +388,7 @@ where
             }
         })
         .collect();
-    h_flex().min_w_0().child(SlidingSegmented {
+    h_flex().min_w_0().max_w_full().child(SlidingSegmented {
         id,
         wrap,
         per_row: usize::MAX,

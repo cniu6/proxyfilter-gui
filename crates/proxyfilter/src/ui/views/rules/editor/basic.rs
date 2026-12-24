@@ -4,6 +4,7 @@ use super::{chips::annotate, plan};
 use crate::i18n::rules::editor as tr;
 use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
 use crate::ui::{
     components::{hint, section_header, setting_switch_row},
     rule_draft::{PlaceChoice, RuleDraft, Slot},
@@ -309,7 +310,7 @@ fn priority_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFil
                         .min_w_0()
                         .text_size(CAPTION)
                         .text_color(cx.theme().warning)
-                        .child(tr::shadow_warning(pos)),
+                        .child(prose(tr::shadow_warning(pos))),
                 ),
         );
     }

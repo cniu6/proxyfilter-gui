@@ -1,0 +1,7 @@
+{
+  "chip_active": "Ruta independiente activa",
+  "chip_pending": "Ruta independiente pendiente",
+  "chip_unsupported": "Ruta independiente no compatible",
+  "setting_title": "Ruta NIC independiente (sin relé)",
+  "setting_note": "Las reglas de NIC por app también instalan una política del sistema para que los paquetes de la app salgan por esa NIC. Linux usa nftables y enrutamiento por políticas; macOS no puede distinguir apps; Windows mantiene la ruta con relé. Se aplica al iniciar el motor."
+}

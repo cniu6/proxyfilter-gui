@@ -1,0 +1,9 @@
+{
+  "edit": "Düzenle",
+  "clone": "Çoğalt",
+  "remove": "Kaldır",
+  "confirm_delete": "Silmeyi onayla",
+  "confirm_delete_rule": "\"{name}\" kuralı silinsin mi?",
+  "edit_rule": "Kuralı düzenle: {name}",
+  "delete_title": "Kural silinsin mi?"
+}

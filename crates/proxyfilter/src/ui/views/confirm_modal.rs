@@ -9,6 +9,7 @@ use crate::ui::controls::perform_delete;
 use crate::ui::shell::overlay;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::resizable::{self, Spec};
+use crate::ui::widgets::prose::prose;
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -641,7 +642,9 @@ fn elevation_modal(
                             div()
                                 .text_size(tokens::BODY)
                                 .text_color(theme.muted_foreground)
-                                .child(eng_tr::elevate_modal_desc(modal.target.display_name())),
+                                .child(prose(eng_tr::elevate_modal_desc(
+                                    modal.target.display_name(),
+                                ))),
                         )
                         .child(steps_box.flex_shrink_0())
                         .child(
@@ -812,7 +815,7 @@ fn modal_frame(
                         .overflow_y_scroll()
                         .text_size(tokens::BODY)
                         .text_color(theme.muted_foreground)
-                        .child(warning.clone()),
+                        .child(prose(warning.clone())),
                 )
                 .child(actions.flex_shrink_0()),
         );

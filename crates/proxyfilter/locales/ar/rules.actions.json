@@ -1,0 +1,9 @@
+{
+  "edit": "تحرير",
+  "clone": "تكرار",
+  "remove": "إزالة",
+  "confirm_delete": "تأكيد الحذف",
+  "confirm_delete_rule": "حذف القاعدة \"{name}\"؟",
+  "edit_rule": "تحرير القاعدة {name}",
+  "delete_title": "حذف القاعدة؟"
+}

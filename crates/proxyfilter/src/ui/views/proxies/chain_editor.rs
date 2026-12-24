@@ -3,6 +3,7 @@
 //! chain are not offered, because a chain may not nest another chain.
 use crate::i18n::{chains as tr, common};
 use crate::ui::tokens::{BODY, CAPTION};
+use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::{control::ControlExt, reorder};
 use crate::ui::{
     chain_draft::ChainDraft,
@@ -170,7 +171,7 @@ pub(super) fn render(
                 div()
                     .text_size(CAPTION)
                     .text_color(cx.theme().warning)
-                    .child(text),
+                    .child(prose(text)),
             );
         }
     }

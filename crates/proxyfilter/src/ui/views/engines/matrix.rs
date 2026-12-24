@@ -6,6 +6,7 @@ use crate::ui::components::hint;
 use crate::ui::palette;
 use crate::ui::tokens::{self, BADGE_TEXT, CAPTION};
 use crate::ui::widgets::pill::semantic_badge;
+use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt};
@@ -219,7 +220,7 @@ pub(super) fn render(app: &ProxyFilterApp, view: View, cx: &App) -> Div {
                 .text_size(CAPTION)
                 .font_medium()
                 .text_color(theme.foreground)
-                .child(tr::matrix_tip()),
+                .child(prose(tr::matrix_tip())),
         );
 
     // Independent framed info callout container (distinct from standard engine cards).

@@ -6,6 +6,7 @@ use super::{chips, plan};
 use crate::i18n::rules::editor as tr;
 use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
 use crate::ui::{
     components::{hint, section_header},
     rule_draft::{host_preview, term_issue, HostTarget, RuleDraft, Slot, TermKind},
@@ -71,7 +72,7 @@ fn legacy_and_bar(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Option<Div
                         div()
                             .text_size(CAPTION)
                             .text_color(theme.warning)
-                            .child(tr::host_match_all_hint()),
+                            .child(prose(tr::host_match_all_hint())),
                     ),
             )
             .child(

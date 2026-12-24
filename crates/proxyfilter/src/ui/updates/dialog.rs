@@ -6,6 +6,7 @@ use super::{
 use crate::format::format_bytes;
 use crate::i18n::{common, update as tr};
 use crate::ui::widgets::resizable::{self, Spec};
+use crate::ui::widgets::prose::prose;
 use crate::ui::{components::hint, tokens::BODY, widgets::control::ControlExt};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -71,7 +72,7 @@ impl ProxyFilterApp {
                 };
                 body = body.aria_description(description).child(details);
                 if ready {
-                    body = body.child(tr::verified()).child(warning);
+                    body = body.child(prose(tr::verified())).child(warning);
                     if blocked {
                         body = body.child(hint(tr::save_drafts(), cx));
                     }
@@ -97,7 +98,9 @@ impl ProxyFilterApp {
                         }),
                 );
             } else {
-                body = body.aria_description(tr::missing()).child(tr::missing());
+                body = body
+                    .aria_description(tr::missing())
+                    .child(prose(tr::missing()));
             }
             if !ready && !notes.is_empty() {
                 body = body.child(

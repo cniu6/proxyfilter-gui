@@ -1,0 +1,21 @@
+{
+  "copy_export": "Copier l’export",
+  "copy_selected": "Copier la sélection",
+  "paste_import": "Coller l’import",
+  "title_rules": "Coller des règles en lot",
+  "title_proxies": "Coller des proxys en lot",
+  "paste_clipboard": "Coller le presse-papiers",
+  "clear": "Effacer",
+  "mode_append": "Ajouter",
+  "mode_replace": "Tout remplacer",
+  "paste_hint": "Collez ici du texte TOML ou JSON. L’aperçu n’affiche que des nombres, jamais d’adresses ni d’identifiants.",
+  "clipboard_empty": "Le presse-papiers est vide ou ne contient pas de texte.",
+  "nothing_to_copy": "Rien à copier.",
+  "apply": "Importer",
+  "copied_rules": "Règles copiées en TOML : {count}.",
+  "copied_proxies": "Éléments proxy copiés en TOML : {count}.",
+  "imported_rules": "Règles importées : {count}.",
+  "imported_proxies": "Éléments proxy importés : {count}.",
+  "summary_rules": "Valide : règles {rules} · groupes {groups} · tags {tags}",
+  "summary_proxies": "Valide : nœuds {nodes} · groupes {groups} · chaînes {chains}"
+}

@@ -40,6 +40,16 @@ impl Named {
             Locale::Zh => &["zh_CN", "zh"],
             Locale::ZhTw => &["zh_TW", "zh_HK"],
             Locale::Ja => &["ja_JP", "ja"],
+            Locale::Es => &["es_ES", "es"],
+            Locale::De => &["de_DE", "de"],
+            Locale::Ko => &["ko_KR", "ko"],
+            Locale::Fr => &["fr_FR", "fr"],
+            Locale::Ru => &["ru_RU", "ru"],
+            Locale::Tr => &["tr_TR", "tr"],
+            Locale::PtBr => &["pt_BR", "pt"],
+            Locale::He => &["he_IL", "he"],
+            Locale::Uk => &["uk_UA", "uk"],
+            Locale::Ar => &["ar"],
         };
         tags.iter()
             .find_map(|tag| self.translated.get(*tag))

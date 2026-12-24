@@ -2,6 +2,7 @@
 use crate::i18n::{common, nodes as tr, upstream_auth as auth_tr};
 use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::prose::prose;
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
     controls::interface_toggle,
@@ -158,7 +159,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                     div()
                         .text_size(CAPTION)
                         .text_color(cx.theme().warning)
-                        .child(auth_tr::tls_skip_verify_warning()),
+                        .child(prose(auth_tr::tls_skip_verify_warning())),
                 )
             })
         })

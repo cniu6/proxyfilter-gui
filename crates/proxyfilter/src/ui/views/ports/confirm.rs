@@ -4,6 +4,7 @@ use super::Pending;
 use crate::i18n::ports as tr;
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::resizable::{self, Spec};
+use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -91,7 +92,7 @@ pub(in crate::ui) fn render_confirmation(
                 .when(auto_height, |text| text.max_h(px(200.)))
                 .overflow_y_scroll()
                 .text_size(crate::ui::tokens::BODY)
-                .child(message),
+                .child(prose(message)),
         )
         .child(
             h_flex()

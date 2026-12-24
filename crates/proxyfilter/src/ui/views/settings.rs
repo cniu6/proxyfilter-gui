@@ -68,13 +68,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             .map(|p| p.display_name)
             .unwrap_or_else(|| tr::language_pack_custom(tag))
     } else {
-        match i18n::current() {
-            i18n::Locale::En => tr::english(),
-            i18n::Locale::Zh => tr::simplified_chinese(),
-            i18n::Locale::ZhTw => tr::traditional_chinese(),
-            i18n::Locale::Ja => tr::japanese(),
-        }
-        .to_owned()
+        tr::language_name(i18n::current()).to_owned()
     };
     let language = setting_icon_row(
         AssetIcon::Languages,

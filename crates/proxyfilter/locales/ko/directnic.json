@@ -1,0 +1,7 @@
+{
+  "chip_active": "독립 경로 활성",
+  "chip_pending": "독립 경로 대기 중",
+  "chip_unsupported": "독립 경로 미지원",
+  "setting_title": "독립 어댑터 경로(중계 없음)",
+  "setting_note": "프로그램별 어댑터 규칙에 OS 정책도 함께 설치하여 앱의 패킷이 해당 어댑터로 직접 나가게 합니다. Linux는 nftables와 정책 라우팅을 사용하고, macOS는 앱을 구분할 수 없으며, Windows는 중계 경로를 유지합니다. 엔진을 시작하면 적용됩니다."
+}

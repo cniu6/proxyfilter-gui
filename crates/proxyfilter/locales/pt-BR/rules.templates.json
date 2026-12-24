@@ -1,0 +1,12 @@
+{
+  "template": "Modelos",
+  "template_menu_hint": "Criar uma regra a partir de um modelo comum (abre um rascunho, não é salva automaticamente)",
+  "need_draft": "Salve ou descarte primeiro a edição atual",
+  "dns_direct": "DNS direto",
+  "dns_direct_hint": "DNS direto · porta 53",
+  "local_lan_direct": "Direto para local e LAN",
+  "proxy_core_direct": "Núcleo de proxy direto (antiloop)",
+  "block_quic": "Bloquear QUIC",
+  "block_quic_hint": "Bloquear QUIC · UDP 443",
+  "anti_loop_direct": "Antiloop · núcleo de proxy direto"
+}

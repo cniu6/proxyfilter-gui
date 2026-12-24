@@ -6,6 +6,7 @@ use crate::ui::shell::overlay;
 use crate::ui::widgets::control::{input, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::widgets::resizable::{self, Spec};
+use crate::ui::widgets::prose::prose;
 use crate::ui::{palette, tokens, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -356,7 +357,7 @@ pub(in crate::ui) fn render_modal(
                 div()
                     .text_size(tokens::CAPTION)
                     .text_color(theme.muted_foreground)
-                    .child(tr::weak_hint()),
+                    .child(prose(tr::weak_hint())),
             );
     }
 
@@ -377,7 +378,7 @@ pub(in crate::ui) fn render_modal(
             .border_color(theme.danger.opacity(0.32))
             .text_size(tokens::CAPTION)
             .text_color(theme.danger)
-            .child(text.clone())
+            .child(prose(text.clone()))
     });
 
     let confirm_btn = {

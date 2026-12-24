@@ -1,0 +1,12 @@
+{
+  "template": "Vorlagen",
+  "template_menu_hint": "Regel aus einer gängigen Vorlage erstellen (öffnet einen Entwurf, wird nicht automatisch gespeichert)",
+  "need_draft": "Zuerst die aktuelle Bearbeitung speichern oder verwerfen",
+  "dns_direct": "DNS direkt",
+  "dns_direct_hint": "DNS direkt · Port 53",
+  "local_lan_direct": "Lokal und LAN direkt",
+  "proxy_core_direct": "Proxy-Kern direkt (gegen Schleifen)",
+  "block_quic": "QUIC blockieren",
+  "block_quic_hint": "QUIC blockieren · UDP 443",
+  "anti_loop_direct": "Gegen Schleifen · Proxy-Kern direkt"
+}
