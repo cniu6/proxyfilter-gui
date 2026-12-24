@@ -311,8 +311,10 @@ fn saving_turns_udp_on_only_for_picked_nodes_the_rule_uses() {
         healthy: false,
     };
     let enabled = |saved: &RoutingRule| {
-        let mut cfg = proxyfilter_core::AppConfig::default();
-        cfg.proxies = vec![node("tcp"), node("udp"), node("other")];
+        let mut cfg = proxyfilter_core::AppConfig {
+            proxies: vec![node("tcp"), node("udp"), node("other")],
+            ..Default::default()
+        };
         let picked = ["udp".to_owned(), "tcp".to_owned()].into();
         enable_picked_udp(&mut cfg, saved, &picked);
         cfg.proxies

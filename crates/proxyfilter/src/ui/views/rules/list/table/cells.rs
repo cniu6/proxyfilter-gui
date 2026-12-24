@@ -249,7 +249,7 @@ fn interactive_action(
         .items_center()
         .gap_1()
         .overflow_hidden()
-        .child(pill)
+        .child(keep_readable(pill))
         .when_some(row.action.udp_label.clone(), |c, udp| {
             c.child(dt::muted(udp, cx))
         })
@@ -262,13 +262,22 @@ fn interactive_action(
         )
 }
 
+/// The TCP pill keeps its text; a long UDP note beside it is what gets cut.
+fn keep_readable(pill: impl IntoElement) -> Div {
+    h_flex().flex_shrink_0().child(pill)
+}
+
 fn action(row: &RuleRow, cx: &App) -> Div {
     h_flex()
         .min_w_0()
         .items_center()
         .gap_1()
         .overflow_hidden()
-        .child(action_pill(row.action.kind, pill_label(row), cx))
+        .child(keep_readable(action_pill(
+            row.action.kind,
+            pill_label(row),
+            cx,
+        )))
         .when_some(row.action.udp_label.clone(), |c, udp| {
             c.child(dt::muted(udp, cx))
         })
