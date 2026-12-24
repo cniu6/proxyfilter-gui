@@ -32,6 +32,7 @@ crate::i18n::catalog! {
     edit_default_tooltip;
     add_rule;
     select_adapter;
+    udp_system_route;
     clone_suffix(name);
     proxy_node_missing;
     move_top;

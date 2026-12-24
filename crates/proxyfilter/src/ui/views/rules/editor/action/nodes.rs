@@ -1,23 +1,25 @@
 //! Proxy-node pickers shared by the TCP action and the optional UDP split.
-//! UDP candidates are limited to unauthenticated SOCKS5 upstreams with UDP
-//! enabled; ineligible rows render disabled and the reason shows once.
+//! Where the selector decides UDP, only SOCKS5 and Shadowsocks nodes can be
+//! picked; each other row says why. A node whose UDP switch is off can be
+//! picked, and saving the rule turns the switch on.
 use crate::i18n::{nodes as n_tr, rules::editor as tr};
-use crate::ui::tokens::BODY;
+use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::{
     components::hint,
     controls::{pick_list_height, PICK_ROW_H},
-    rule_draft::{udp_node_ok, ActionDraft, RuleDraft, Slot},
+    rule_draft::{udp_fit, ActionDraft, RuleDraft, Slot, UdpFit},
     widgets::pill::{tag_pill, TagTone},
     ProxyFilterApp,
 };
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{
     preview_group_resolution_with_chains, ProxyGroupStrategy, TransportProtocol,
 };
 
-/// Which action selector a picker edits; UDP rows filter by engine support.
+/// Which action selector a picker edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Tcp,
@@ -34,6 +36,12 @@ impl Side {
 
     pub(super) fn is_udp(self) -> bool {
         self == Self::Udp
+    }
+
+    /// Whether this selector's choice carries UDP: the UDP split, or the only
+    /// action of a UDP rule.
+    pub(super) fn carries_udp(self, draft: &RuleDraft) -> bool {
+        self.is_udp() || draft.protocol == TransportProtocol::Udp
     }
 
     /// Element-id fragment; the TCP and UDP pickers render side by side.
@@ -68,14 +76,42 @@ enum TargetKind {
     Node,
 }
 
+/// Whether a row can carry UDP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowFit {
+    Node(UdpFit),
+    Group(bool),
+    Chain,
+}
+
+impl RowFit {
+    fn pickable(self) -> bool {
+        matches!(
+            self,
+            Self::Node(UdpFit::Ready | UdpFit::Disabled) | Self::Group(true)
+        )
+    }
+
+    fn label(self, enabling: bool) -> &'static str {
+        match self {
+            Self::Node(UdpFit::Ready) | Self::Group(true) => "TCP+UDP",
+            Self::Node(UdpFit::Disabled) if enabling => tr::udp_will_enable(),
+            Self::Node(UdpFit::Disabled) => tr::udp_disabled(),
+            Self::Node(UdpFit::Protocol) => tr::udp_unsupported_protocol(),
+            Self::Node(UdpFit::Credentials) => tr::udp_bad_credentials(),
+            Self::Group(false) => tr::udp_empty_group(),
+            Self::Chain => tr::udp_unsupported_chain(),
+        }
+    }
+}
+
 /// Display fields only; node ids never reach a label.
 struct NodeRow {
     id: String,
     name: String,
     protocol: String,
     kind: TargetKind,
-    udp_capable: bool,
-    udp_eligible: bool,
+    fit: RowFit,
 }
 
 fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
@@ -110,8 +146,7 @@ fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
                 name: group.name.clone(),
                 protocol: tr::group_kind_tag(strat),
                 kind: TargetKind::Group,
-                udp_capable: udp_ok,
-                udp_eligible: udp_ok,
+                fit: RowFit::Group(udp_ok),
             });
         }
     }
@@ -123,8 +158,7 @@ fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
                 name: chain.name.clone(),
                 protocol: crate::i18n::chains::type_label(chain.hops.len()),
                 kind: TargetKind::Chain,
-                udp_capable: false,
-                udp_eligible: false,
+                fit: RowFit::Chain,
             });
         }
     }
@@ -134,8 +168,7 @@ fn node_rows(app: &ProxyFilterApp, include_groups: bool) -> Vec<NodeRow> {
             name: node.name.clone(),
             protocol: node.protocol.label().to_owned(),
             kind: TargetKind::Node,
-            udp_capable: node.supports_udp,
-            udp_eligible: udp_node_ok(node),
+            fit: RowFit::Node(udp_fit(node)),
         });
     }
     all
@@ -158,6 +191,17 @@ fn node_button(
     cx: &Context<ProxyFilterApp>,
 ) -> Button {
     let id = row.id.clone();
+    let draft = app.rule.as_ref();
+    let udp = draft.is_some_and(|d| side.carries_udp(d));
+    let enabling = udp && picked_now && draft.is_some_and(|d| d.udp_enable.contains(&row.id));
+    // Outside a UDP selector the tag only says what the upstream carries.
+    let tag = if udp {
+        row.fit.label(enabling)
+    } else if matches!(row.fit, RowFit::Node(UdpFit::Ready) | RowFit::Group(true)) {
+        "TCP+UDP"
+    } else {
+        "TCP"
+    };
     let status = match row.kind {
         TargetKind::Chain => app
             .core
@@ -167,7 +211,7 @@ fn node_button(
             let cfg = app.core.config.read();
             let res = preview_group_resolution_with_chains(
                 &row.id,
-                if side.is_udp() {
+                if udp {
                     TransportProtocol::Udp
                 } else {
                     TransportProtocol::Tcp
@@ -199,12 +243,7 @@ fn node_button(
             .probe_status(&row.id)
             .unwrap_or_else(|| tr::unprobed().to_owned()),
     };
-    let a11y = format!(
-        "{} · {} · {} · {status}",
-        row.name,
-        row.protocol,
-        if row.udp_capable { "TCP+UDP" } else { "TCP" },
-    );
+    let a11y = format!("{} · {} · {tag} · {status}", row.name, row.protocol);
     let inner = h_flex()
         .w_full()
         .items_center()
@@ -220,8 +259,10 @@ fn node_button(
         )
         .child(hint(row.protocol.clone(), cx))
         .child(tag_pill(
-            if row.udp_capable { "TCP+UDP" } else { "TCP" },
-            if row.kind != TargetKind::Node {
+            tag,
+            if enabling || (udp && row.fit == RowFit::Node(UdpFit::Disabled)) {
+                TagTone::Warning
+            } else if row.kind != TargetKind::Node {
                 TagTone::Accent
             } else {
                 TagTone::Neutral
@@ -239,11 +280,15 @@ fn node_button(
         let primary = cx.theme().primary;
         button = button.bg(primary.opacity(0.16)).border_color(primary);
     }
-    if side.is_udp() && !row.udp_eligible {
+    if udp && !row.fit.pickable() {
         return button.disabled(true);
     }
+    let needs_enable = udp && row.fit == RowFit::Node(UdpFit::Disabled);
     button.on_click(cx.listener(move |this, _, _, cx| {
         if let Some(draft) = this.rule.as_mut() {
+            if needs_enable {
+                draft.udp_enable.insert(id.clone());
+            }
             if let Some(form) = form(draft, side) {
                 if multi {
                     let candidates = &mut form.adaptive.candidates;
@@ -275,7 +320,8 @@ pub(super) fn node_list(
     let rows = std::rc::Rc::new(node_rows(app, !multi));
     let total = rows.len();
     let mut body = v_flex().gap_1();
-    if side.is_udp() {
+    let udp = side.carries_udp(draft);
+    if udp {
         body = body.child(hint(tr::udp_node_hint(), cx));
     }
     if total == 0 {
@@ -283,6 +329,12 @@ pub(super) fn node_list(
     }
     // Virtual list: only rows inside the bounded viewport are built, and the
     // selection lives in the draft by node id, never by row index.
+    let enabling = udp
+        && rows.iter().any(|row| {
+            row.fit == RowFit::Node(UdpFit::Disabled)
+                && picked(form, row, multi)
+                && draft.udp_enable.contains(&row.id)
+        });
     let list_id = match side {
         Side::Tcp => "node-list-tcp",
         Side::Udp => "node-list-udp",
@@ -320,6 +372,14 @@ pub(super) fn node_list(
             .child(list)
             .vertical_scrollbar(&form.scroll),
     )
+    .when(enabling, |body| {
+        body.child(
+            div()
+                .text_size(CAPTION)
+                .text_color(cx.theme().warning)
+                .child(tr::udp_enable_note()),
+        )
+    })
 }
 /// Single-select proxy node list for one action kind.
 pub(super) fn proxy_picker(

@@ -1,5 +1,4 @@
 use super::{blank, values_from_rule};
-use crate::ui::rule_draft::action::nic_conflict;
 use proxyfilter_core::{RuleAction, TransportProtocol};
 
 pub(super) fn assert_same_rule(
@@ -137,7 +136,7 @@ fn open_and_save_unchanged_reproduces_every_rule_shape() {
     for rule in &corpus {
         let values = values_from_rule(rule);
         let saved = values
-            .apply(rule.clone(), nic_conflict(rule))
+            .apply(rule.clone(), false)
             .unwrap_or_else(|issue| panic!("{} rejected: {}", rule.id, issue.text()));
         assert_same_rule(&saved, rule);
     }

@@ -1,6 +1,6 @@
 //! The on-screen draft: GPUI fields plus the pick state the pure layer
 //! cannot see. Submitting snapshots everything into `validation::Values`.
-use super::action::{ActionPick, ActionSpec};
+use super::action::{ActionPick, ActionSpec, UdpNic};
 use super::validation::{Issue, Values};
 use crate::i18n::rule_editor as tr;
 use crate::ui::fields::Field;
@@ -134,13 +134,16 @@ pub struct RuleDraft {
     pub udp: Option<ActionDraft>,
     pub nic_any: bool,
     pub nic_id: Option<String>,
+    pub udp_nic: UdpNic,
+    /// Nodes picked for UDP whose UDP switch the save turns on.
+    pub udp_enable: std::collections::HashSet<String>,
     pub nic_missing_policy: NicMissingPolicy,
     /// Saved rule had both host lists with legacy AND semantics.
     pub legacy_and_pending: bool,
     /// User clicked 【改为任一匹配】 on such a rule.
     pub legacy_and_accepted: bool,
-    /// Any action/nic/protocol edit; conflicted rules only re-derive actions
-    /// after this is set.
+    /// Any action/nic/protocol edit; until then, and while the controls show
+    /// what was loaded, a save keeps the stored actions verbatim.
     pub action_touched: bool,
     /// Snapshot captured when the draft opened so closing can skip confirmation
     /// if nothing changed.
@@ -218,18 +221,10 @@ impl RuleDraft {
         self.place = PlaceChoice::After(id);
     }
 
-    /// Any action/nic/protocol edit releases a conflicted rule's preserved
-    /// action triple so the next save re-derives it from the controls.
+    /// Any action/nic/protocol edit makes the next save re-derive the stored
+    /// actions from the controls.
     pub fn touch_action(&mut self) {
         self.action_touched = true;
-    }
-
-    /// The stored rule's TCP/UDP egresses cannot be expressed by one nic
-    /// choice; the draft preserves them verbatim until `touch_action`.
-    pub fn nic_conflict(&self) -> bool {
-        self.original
-            .as_ref()
-            .is_some_and(super::action::nic_conflict)
     }
 
     pub(super) fn values(&self, cx: &App) -> Values {
@@ -247,6 +242,7 @@ impl RuleDraft {
             udp: self.udp.as_ref().map(|form| form.spec(cx)),
             nic_any: self.nic_any,
             nic_id: self.nic_id.clone(),
+            udp_nic: self.udp_nic.clone(),
             nic_missing_policy: self.nic_missing_policy,
             legacy_and_accepted: self.legacy_and_accepted,
         }

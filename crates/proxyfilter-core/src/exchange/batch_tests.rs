@@ -44,6 +44,7 @@ fn sample_rule(id: &str, name: &str, group: Option<&str>, tags: &[&str]) -> Rout
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: group.map(str::to_owned),
         tags: tags.iter().map(|s| (*s).to_owned()).collect(),

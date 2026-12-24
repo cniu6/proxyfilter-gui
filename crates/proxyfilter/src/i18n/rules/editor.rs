@@ -38,7 +38,6 @@ crate::i18n::catalog! {
     udp_only;
     keep_original(value);
     proto_cleared_udp;
-    split_nic_warning;
     udp_action;
     udp_separate;
     udp_only_hint;
@@ -86,6 +85,16 @@ crate::i18n::catalog! {
     udp_preset_block_quic;
     udp_preset_direct;
     udp_no_cap_warn;
+    tcp_egress_nic;
+    udp_egress_nic;
+    udp_nic_follow;
+    udp_disabled;
+    udp_will_enable;
+    udp_enable_note;
+    udp_unsupported_protocol;
+    udp_unsupported_chain;
+    udp_bad_credentials;
+    udp_empty_group;
     group_label;
     group_placeholder;
     tags_label;

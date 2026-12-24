@@ -346,6 +346,7 @@ fn block_rule(domain: &str) -> RoutingRule {
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],

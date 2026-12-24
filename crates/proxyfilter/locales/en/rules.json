@@ -99,5 +99,6 @@
   "group_toggle_all": "Enable or disable all rules in this group",
   "group_split_hint": "Split {shown}/{total}",
   "group_manage_tooltip": "Rename or ungroup",
-  "group_action_tooltip": "Click to set exit for all visible rules in this group"
+  "group_action_tooltip": "Click to set exit for all visible rules in this group",
+  "udp_system_route": "System default"
 }

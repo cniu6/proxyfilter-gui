@@ -325,7 +325,7 @@ impl CompiledRuleSnapshot {
                 rule.name.as_str(),
                 RuleSource::User,
                 stored,
-                rule.via_nic.as_deref(),
+                rule.via_nic_for(query.protocol),
                 rule.nic_missing_policy,
             )
         } else if self.default_policy.enabled {

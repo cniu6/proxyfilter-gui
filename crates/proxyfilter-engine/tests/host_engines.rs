@@ -289,6 +289,7 @@ fn rule(id: &str, app: &str, site: &str, port: &str, action: RuleAction) -> Rout
         via_nic: None,
         nic_missing_policy: NicMissingPolicy::Block,
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],

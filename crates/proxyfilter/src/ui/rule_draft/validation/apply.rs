@@ -1,12 +1,12 @@
 //! Submit-time conversion: the trimmed `Values` snapshot becomes a candidate
 //! `RoutingRule`. Only fields whose text changed are recompiled; untouched
 //! selectors keep their stored values verbatim, including legacy quoting.
-use super::super::action::{resolve_actions, ActionSpec, NicSel};
+use super::super::action::{resolve_actions, ActionSpec, NicSel, UdpNic};
 use super::super::hosts::merge_hosts;
 use super::super::terms::join_terms;
 use super::{apply_hosts, update_field, Issue, Slot};
 use crate::i18n::rule_editor as tr;
-use proxyfilter_core::{NicMissingPolicy, RoutingRule, TransportProtocol};
+use proxyfilter_core::{NicMissingPolicy, RoutingRule, RuleAction, TransportProtocol, UdpEgress};
 
 /// A trimmed snapshot of the form collected only when the user submits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +24,7 @@ pub(in crate::ui) struct Values {
     pub udp: Option<ActionSpec>,
     pub nic_any: bool,
     pub nic_id: Option<String>,
+    pub udp_nic: UdpNic,
     pub nic_missing_policy: NicMissingPolicy,
     /// User clicked 【改为任一匹配】 on a legacy AND rule.
     pub legacy_and_accepted: bool,
@@ -51,15 +52,25 @@ pub(in crate::ui) fn values_from_rule(rule: &RoutingRule) -> Values {
             NicSel::Id(id) => Some(id),
             NicSel::Any => None,
         },
+        udp_nic: super::super::action::draft_udp_nic(rule),
         nic_missing_policy: rule.nic_missing_policy,
         legacy_and_accepted: false,
     }
 }
 
 impl Values {
-    /// Produce the candidate rule. `preserve_actions` keeps a conflicted
-    /// rule's original action/udp_action/via_nic verbatim until the user
-    /// touches an action or nic control.
+    /// Whether the action and adapter controls show the same thing.
+    pub(in crate::ui) fn same_routing(&self, other: &Self) -> bool {
+        self.action == other.action
+            && self.udp == other.udp
+            && self.nic_any == other.nic_any
+            && self.nic_id == other.nic_id
+            && self.udp_nic == other.udp_nic
+            && self.nic_missing_policy == other.nic_missing_policy
+    }
+
+    /// Produce the candidate rule. `preserve_actions` leaves the stored
+    /// actions and adapters as they are, for previews of an unfinished draft.
     pub(in crate::ui) fn apply(
         self,
         mut rule: RoutingRule,
@@ -114,15 +125,18 @@ impl Values {
             // The UI clears the UDP selector on non-Any protocols; drop it
             // defensively so a stale spec can never produce an invalid rule.
             let udp = if rule.protocol == TransportProtocol::Any {
-                self.udp.as_ref()
+                self.udp.as_ref().map(|spec| (spec, &self.udp_nic))
             } else {
                 None
             };
-            let (action, udp_action, via_nic) = resolve_actions(&self.action, udp, &nic)?;
-            rule.action = action;
-            rule.udp_action = udp_action;
-            rule.via_nic = via_nic;
-            rule.nic_missing_policy = if self.nic_any {
+            let resolved = resolve_actions(&self.action, udp, &nic)?;
+            rule.action = resolved.action;
+            rule.udp_action = resolved.udp_action;
+            rule.udp_egress = resolved.udp_egress;
+            rule.via_nic = resolved.via_nic;
+            let own_udp_nic = matches!(rule.udp_action, Some(RuleAction::DirectNic(_)))
+                || matches!(rule.udp_egress, Some(UdpEgress::Nic(_)));
+            rule.nic_missing_policy = if self.nic_any && !own_udp_nic {
                 NicMissingPolicy::Block
             } else {
                 self.nic_missing_policy
