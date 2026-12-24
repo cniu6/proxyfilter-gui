@@ -7,7 +7,7 @@ use crate::ui::views::batch_io::{self, BatchIoKind};
 use crate::ui::views::connections::{self, ViewKind};
 use crate::ui::views::rules::proc_modal;
 use crate::ui::widgets::segmented::segmented_icons;
-use crate::ui::{palette, tokens, ToolTab};
+use crate::ui::{palette, tokens};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::Button,
@@ -235,7 +235,6 @@ fn page_items(
 ) -> PopupMenu {
     let this = entity.read(cx);
     let (tab, band) = (this.active_tab, this.desk.band);
-    let listed = this.tool_tab == ToolTab::Home;
     match tab {
         NavTab::Connections => {
             menu = menu.item(
@@ -269,12 +268,6 @@ fn page_items(
             let menu = batch_text(menu, app, BatchIoKind::Proxies);
             reset_columns(menu, app, crate::ui::views::proxies::TABLE)
         }
-        NavTab::Tools if !listed => menu
-            .item(
-                PopupMenuItem::new(crate::i18n::tools::all_tools())
-                    .on_click(run(app, |app, _, _| app.show_tool(ToolTab::Home))),
-            )
-            .item(PopupMenuItem::separator()),
         _ => menu,
     }
 }
@@ -342,8 +335,8 @@ fn common_items(
     let weak = app.clone();
     let menu = menu.submenu(tr::nav_place(), window, cx, move |menu, _, _| {
         [
-            (NavPlace::Top, tr::nav_top()),
             (NavPlace::Side, tr::nav_side()),
+            (NavPlace::Top, tr::nav_top()),
         ]
         .into_iter()
         .fold(menu, |menu, (place, label)| {

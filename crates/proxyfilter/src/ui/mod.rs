@@ -84,12 +84,17 @@ pub(super) enum SettingsTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToolTab {
-    /// The tool table and the quick tools below it.
-    Home,
     Sockets,
     Wifi,
     Ip,
-    Offline,
+    Subnet,
+    Endpoint,
+    Dns,
+    PortCheck,
+    Encoding,
+    Random,
+    Time,
+    Speed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -472,7 +477,7 @@ impl ProxyFilterApp {
             wide: false,
             interfaces: None,
             proto_filter: ProtoFilter::All,
-            tool_tab: ToolTab::Home,
+            tool_tab: ToolTab::Sockets,
             quick_tools: views::tools::State::new(window, cx),
             port_lookup: views::port_lookup::State::new(window, cx),
             wifi: views::wifi::State::new(window, cx),

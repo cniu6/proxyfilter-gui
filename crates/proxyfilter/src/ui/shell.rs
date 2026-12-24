@@ -1,4 +1,4 @@
-//! Window chrome: title bar with the page search, page tabs (or the sidebar),
+//! Window chrome: title bar with the page search, the sidebar (or page tabs),
 //! status bar, directional page transitions and the theme change ripple.
 mod busy;
 mod desk;

@@ -4,7 +4,6 @@
   "sockets": "Port lookup",
   "wifi_tools": "Wi-Fi",
   "ip_tools": "IP info",
-  "ip_calc": "IP calculator",
   "port_count": "Active ports · {n}",
   "ipv6_capture": "Route IPv6 through TUN",
   "ipv6_note": "Adds IPv6 routes when TUN starts. Stop TUN before changing this setting. Requires IPv6 connectivity and an MTU of at least 1280.",

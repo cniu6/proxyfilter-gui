@@ -1,11 +1,12 @@
-//! The row under the title bar: page tabs on the left with one accent line that
-//! glides under the open page, and the page's own controls on the right (see
-//! `pagebar`). With the sidebar chosen in Settings the same row sits on top of
-//! the page and names it instead.
+//! The row above a page: its name on the left and its own controls on the right
+//! (see `pagebar`). With the navigation moved to the top in Settings the row
+//! spans the window under the title bar and carries the page tabs instead, with
+//! one accent line that glides under the open page.
 use super::{NavTab, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use crate::ui::prefs::NavPlace;
 use crate::ui::tokens;
+use crate::ui::widgets::label::planned_width;
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::motion::{transition_with_status, MotionStatus, Transition};
 use gpui_kit::base::ElementExt;
@@ -31,19 +32,11 @@ const MARKER_W: f32 = 16.;
 /// A tab reduced to its icon.
 const ICON_TAB: f32 = 36.;
 
-/// Room a label takes at the tab size: CJK glyphs are square, Latin ones about
-/// half that. Rounded up, so a label never gets cut.
-fn label_width(text: &str) -> f32 {
-    text.chars()
-        .map(|c| if c as u32 > 0x2e80 { 14.2 } else { 8. })
-        .sum()
-}
-
 /// Whether every label fits beside controls that need `controls`.
 fn labels_fit(labels: &[&str], viewport: f32, controls: f32) -> bool {
     let tabs: f32 = labels
         .iter()
-        .map(|label| label_width(label) + 2. * TAB_PAD)
+        .map(|label| planned_width(label) + 2. * TAB_PAD)
         .sum();
     tabs + controls + 24. <= viewport
 }
@@ -198,13 +191,10 @@ impl ProxyFilterApp {
             }))
     }
 
-    /// Go to a page from the tabs, the sidebar or a shortcut. Tools opens at
-    /// its table, not inside the tool used last.
+    /// Go to a page from the tabs, the sidebar or a shortcut. Tools comes back
+    /// to the tool used last.
     pub(super) fn open_page(&mut self, tab: NavTab) {
         self.navigate(tab);
-        if tab == NavTab::Tools {
-            self.show_tool(crate::ui::ToolTab::Home);
-        }
     }
 
     pub(super) fn nav_on_top(&self) -> bool {

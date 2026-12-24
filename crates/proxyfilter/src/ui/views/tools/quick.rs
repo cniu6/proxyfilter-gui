@@ -1,11 +1,9 @@
-//! Quick tools: one input, an answer right below it, nothing to open. The grid
-//! goes from three columns to one with the window.
-use super::launcher::icon_tile;
+//! The small tools: one input and its answers, each filling a tab of its own.
 use super::state::{Check, CheckState, LENGTHS};
 use super::{convert, tr};
-use crate::ui::components::{card, hint, section_header};
+use crate::ui::components::{card, horizontal_rule, section_header};
 use crate::ui::fields::Field;
-use crate::ui::tokens::{BODY, CAPTION, CONTROL_DENSE_H, SECTION_TITLE};
+use crate::ui::tokens::{BODY, CAPTION, CONTROL_DENSE_H};
 use crate::ui::widgets::{
     control::{self, ControlExt},
     dense_table::icon_action,
@@ -13,11 +11,13 @@ use crate::ui::widgets::{
 };
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{
-    button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable, StyledExt,
-};
+use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, v_flex, Disableable};
 use gpui_kit::*;
 use std::net::IpAddr;
+
+/// Inputs and answers stay this narrow, so a value sits near its copy button
+/// on a wide window.
+const FORM_W: Pixels = px(640.);
 
 type Cx<'a> = Context<'a, ProxyFilterApp>;
 
@@ -34,55 +34,20 @@ enum Value {
     Text(String),
 }
 
-pub(super) fn render(app: &ProxyFilterApp, cx: &Cx) -> Div {
-    let columns = if app.compact {
-        1
-    } else if app.wide {
-        3
-    } else {
-        2
-    };
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_2p5()
-        .child(section_header(
-            tr::quick_title(),
-            tr::quick_hint(),
-            None,
-            cx,
-        ))
-        .child(
-            // Neighbours have equally many result lines, so rows leave no gaps.
-            div()
-                .grid()
-                .grid_cols(columns)
-                .w_full()
-                .gap_2p5()
-                .child(dns(app, cx))
-                .child(port(app, cx))
-                .child(code(app, cx))
-                .child(random(app, cx))
-                .child(time(app, cx))
-                .child(speed(app, cx)),
-        )
-}
-
-fn tool(icon: AssetIcon, accent: Hsla, title: &'static str, about: &'static str, cx: &App) -> Div {
-    card(cx).gap_2().child(
-        h_flex()
-            .min_w_0()
-            .items_center()
-            .gap_2p5()
-            .child(icon_tile(icon, accent, cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_size(SECTION_TITLE).font_semibold().child(title))
-                    .child(hint(about, cx)),
-            ),
-    )
+/// A tool's card: what it is for, the input, then the answers under a rule.
+fn tool(
+    title: &'static str,
+    about: &'static str,
+    input: impl IntoElement,
+    answers: Div,
+    cx: &App,
+) -> Div {
+    card(cx)
+        .gap_3()
+        .child(section_header(title, about, None, cx))
+        .child(div().w_full().max_w(FORM_W).child(input))
+        .child(horizontal_rule(cx))
+        .child(answers.w_full().max_w(FORM_W))
 }
 
 /// The input on the left, its button or unit switch on the right.
@@ -111,10 +76,11 @@ fn took(ms: u32) -> Value {
 
 /// Result lines sit closer together than the card's other parts.
 fn answers() -> Div {
-    v_flex().w_full().min_w_0().gap_0p5()
+    v_flex().min_w_0().gap_0p5()
 }
 
-fn line(id: &'static str, label: &'static str, value: Value, cx: &Cx) -> Stateful<Div> {
+fn line(id: impl Into<ElementId>, label: &'static str, value: Value, cx: &Cx) -> Stateful<Div> {
+    let id = id.into();
     let theme = cx.theme();
     let (text, color, copy): (SharedString, Hsla, Option<String>) = match value {
         Value::None => ("—".into(), theme.muted_foreground, None),
@@ -124,9 +90,13 @@ fn line(id: &'static str, label: &'static str, value: Value, cx: &Cx) -> Statefu
         Value::Text(text) => (text.clone().into(), theme.foreground, Some(text)),
     };
     h_flex()
-        .id(id)
+        .id(id.clone())
         .role(Role::Label)
-        .aria_label(format!("{label} · {text}"))
+        .aria_label(if label.is_empty() {
+            text.to_string()
+        } else {
+            format!("{label} · {text}")
+        })
         .w_full()
         .min_w_0()
         .min_h(CONTROL_DENSE_H)
@@ -150,7 +120,7 @@ fn line(id: &'static str, label: &'static str, value: Value, cx: &Cx) -> Statefu
                 .child(text),
         )
         .children(copy.map(|text| {
-            icon_action((id, 1_usize), AssetIcon::Copy, tr::copy()).on_click(cx.listener(
+            icon_action((id, "copy"), AssetIcon::Copy, tr::copy()).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.copy_tool_text(text.clone(), cx);
                     cx.notify();
@@ -192,55 +162,63 @@ fn answer<T>(check: &Check<T>) -> Result<&T, Value> {
     }
 }
 
-fn dns(app: &ProxyFilterApp, cx: &Cx) -> Div {
+/// One line per address, so each can be copied alone; the family is named once.
+fn family_lines(family: &'static str, v4: bool, ips: &[IpAddr], cx: &Cx) -> Vec<Stateful<Div>> {
+    let found: Vec<_> = ips.iter().filter(|ip| ip.is_ipv4() == v4).collect();
+    if found.is_empty() {
+        return vec![line(
+            family,
+            family,
+            Value::Note(tr::none_found().into()),
+            cx,
+        )];
+    }
+    found
+        .into_iter()
+        .enumerate()
+        .map(|(index, ip)| {
+            let label = if index == 0 { family } else { "" };
+            line((family, index), label, Value::Text(ip.to_string()), cx)
+        })
+        .collect()
+}
+
+pub(super) fn dns(app: &ProxyFilterApp, cx: &Cx) -> Div {
     let tools = &app.quick_tools;
-    let family = |ips: &[IpAddr], v4: bool| {
-        let found: Vec<String> = ips
-            .iter()
-            .filter(|ip| ip.is_ipv4() == v4)
-            .map(IpAddr::to_string)
-            .collect();
-        if found.is_empty() {
-            Value::Note(tr::none_found().into())
-        } else {
-            Value::Text(found.join(", "))
+    let answers = match answer(&tools.resolved) {
+        Ok(found) => {
+            let list = [("IPv4", true), ("IPv6", false)]
+                .into_iter()
+                .fold(answers(), |list, (family, v4)| {
+                    list.children(family_lines(family, v4, &found.ips, cx))
+                });
+            list.child(line("quick-dns-time", tr::took(), took(found.ms), cx))
         }
-    };
-    let (v4, v6, took) = match answer(&tools.resolved) {
-        Ok(found) => (
-            family(&found.ips, true),
-            family(&found.ips, false),
-            took(found.ms),
-        ),
-        Err(note) => (note, Value::None, Value::None),
+        Err(note) => answers()
+            .child(line("quick-dns-v4", "IPv4", note, cx))
+            .child(line("quick-dns-v6", "IPv6", Value::None, cx))
+            .child(line("quick-dns-time", tr::took(), Value::None, cx)),
     };
     tool(
-        AssetIcon::Search,
-        cx.theme().chart_1,
         tr::dns_title(),
         tr::dns_hint(),
-        cx,
-    )
-    .child(entry(
-        &tools.dns,
-        tr::dns_title(),
-        check_button(
-            "quick-dns-run",
-            tr::dns_run(),
-            &tools.resolved,
-            ProxyFilterApp::run_dns_check,
-            cx,
+        entry(
+            &tools.dns,
+            tr::dns_title(),
+            check_button(
+                "quick-dns-run",
+                tr::dns_run(),
+                &tools.resolved,
+                ProxyFilterApp::run_dns_check,
+                cx,
+            ),
         ),
-    ))
-    .child(
-        answers()
-            .child(line("quick-dns-v4", "IPv4", v4, cx))
-            .child(line("quick-dns-v6", "IPv6", v6, cx))
-            .child(line("quick-dns-time", tr::took(), took, cx)),
+        answers,
+        cx,
     )
 }
 
-fn port(app: &ProxyFilterApp, cx: &Cx) -> Div {
+pub(super) fn port(app: &ProxyFilterApp, cx: &Cx) -> Div {
     let tools = &app.quick_tools;
     let (result, address, took) = match answer(&tools.reached) {
         Ok(hit) => (
@@ -251,32 +229,28 @@ fn port(app: &ProxyFilterApp, cx: &Cx) -> Div {
         Err(note) => (note, Value::None, Value::None),
     };
     tool(
-        AssetIcon::PlugZap,
-        cx.theme().chart_4,
         tr::port_title(),
         tr::port_hint(),
-        cx,
-    )
-    .child(entry(
-        &tools.port,
-        tr::port_title(),
-        check_button(
-            "quick-port-run",
-            tr::port_run(),
-            &tools.reached,
-            ProxyFilterApp::run_port_check,
-            cx,
+        entry(
+            &tools.port,
+            tr::port_title(),
+            check_button(
+                "quick-port-run",
+                tr::port_run(),
+                &tools.reached,
+                ProxyFilterApp::run_port_check,
+                cx,
+            ),
         ),
-    ))
-    .child(
         answers()
             .child(line("quick-port-result", tr::result(), result, cx))
             .child(line("quick-port-address", tr::address(), address, cx))
             .child(line("quick-port-time", tr::took(), took, cx)),
+        cx,
     )
 }
 
-fn code(app: &ProxyFilterApp, cx: &Cx) -> Div {
+pub(super) fn code(app: &ProxyFilterApp, cx: &Cx) -> Div {
     let tools = &app.quick_tools;
     let input = tools.code.raw_text(cx);
     let decoded = |text: Option<String>, problem: &'static str| {
@@ -297,31 +271,27 @@ fn code(app: &ProxyFilterApp, cx: &Cx) -> Div {
         )
     };
     tool(
-        AssetIcon::Binary,
-        cx.theme().chart_2,
         tr::code_title(),
         tr::code_hint(),
-        cx,
-    )
-    .child(entry(
-        &tools.code,
-        tr::code_title(),
-        segmented_wrap(
-            "quick-code-mode",
-            &[(false, tr::encode()), (true, tr::decode())],
-            tools.decode,
-            |app, decode, _, _| app.quick_tools.decode = decode,
-            cx,
+        entry(
+            &tools.code,
+            tr::code_title(),
+            segmented_wrap(
+                "quick-code-mode",
+                &[(false, tr::encode()), (true, tr::decode())],
+                tools.decode,
+                |app, decode, _, _| app.quick_tools.decode = decode,
+                cx,
+            ),
         ),
-    ))
-    .child(
         answers()
             .child(line("quick-code-base64", "Base64", base64, cx))
             .child(line("quick-code-url", "URL", url, cx)),
+        cx,
     )
 }
 
-fn time(app: &ProxyFilterApp, cx: &Cx) -> Div {
+pub(super) fn time(app: &ProxyFilterApp, cx: &Cx) -> Div {
     let input = app.quick_tools.time.text(cx);
     let at = if input.is_empty() {
         Some(chrono::Utc::now())
@@ -343,22 +313,15 @@ fn time(app: &ProxyFilterApp, cx: &Cx) -> Div {
         ],
     };
     tool(
-        AssetIcon::Clock,
-        cx.theme().chart_3,
         tr::time_title(),
         tr::time_hint(),
-        cx,
-    )
-    .child(control::input(
-        &app.quick_tools.time.entity(),
-        tr::time_title(),
-    ))
-    .child(
+        control::input(&app.quick_tools.time.entity(), tr::time_title()),
         answers()
             .child(line("quick-time-local", tr::local_time(), local, cx))
             .child(line("quick-time-utc", "UTC", utc, cx))
             .child(line("quick-time-seconds", tr::seconds(), seconds, cx))
             .child(line("quick-time-millis", tr::milliseconds(), millis, cx)),
+        cx,
     )
 }
 
@@ -370,7 +333,7 @@ fn duration(seconds: u64) -> String {
     }
 }
 
-fn speed(app: &ProxyFilterApp, cx: &Cx) -> Div {
+pub(super) fn speed(app: &ProxyFilterApp, cx: &Cx) -> Div {
     let tools = &app.quick_tools;
     let input = tools.speed.text(cx);
     let [bits, bytes, system, download] = match convert::Speed::parse(&input, tools.megabytes) {
@@ -389,24 +352,19 @@ fn speed(app: &ProxyFilterApp, cx: &Cx) -> Div {
         ],
     };
     tool(
-        AssetIcon::Gauge,
-        cx.theme().chart_1,
         tr::speed_title(),
         tr::speed_hint(),
-        cx,
-    )
-    .child(entry(
-        &tools.speed,
-        tr::speed_title(),
-        segmented_wrap(
-            "quick-speed-unit",
-            &[(false, "Mbps"), (true, "MB/s")],
-            tools.megabytes,
-            |app, megabytes, _, _| app.quick_tools.megabytes = megabytes,
-            cx,
+        entry(
+            &tools.speed,
+            tr::speed_title(),
+            segmented_wrap(
+                "quick-speed-unit",
+                &[(false, "Mbps"), (true, "MB/s")],
+                tools.megabytes,
+                |app, megabytes, _, _| app.quick_tools.megabytes = megabytes,
+                cx,
+            ),
         ),
-    ))
-    .child(
         answers()
             .child(line("quick-speed-bits", tr::bits(), bits, cx))
             .child(line("quick-speed-bytes", tr::bytes(), bytes, cx))
@@ -417,10 +375,11 @@ fn speed(app: &ProxyFilterApp, cx: &Cx) -> Div {
                 download,
                 cx,
             )),
+        cx,
     )
 }
 
-fn random(app: &ProxyFilterApp, cx: &Cx) -> Div {
+pub(super) fn random(app: &ProxyFilterApp, cx: &Cx) -> Div {
     let tools = &app.quick_tools;
     let (password, uuid) = match &tools.random {
         Some(made) => (
@@ -430,13 +389,8 @@ fn random(app: &ProxyFilterApp, cx: &Cx) -> Div {
         None => (Value::None, Value::None),
     };
     tool(
-        AssetIcon::KeyRound,
-        cx.theme().chart_4,
         tr::random_title(),
         tr::random_hint(),
-        cx,
-    )
-    .child(
         h_flex()
             .flex_wrap()
             .items_center()
@@ -457,10 +411,9 @@ fn random(app: &ProxyFilterApp, cx: &Cx) -> Div {
                         cx.notify();
                     })),
             ),
-    )
-    .child(
         answers()
             .child(line("quick-random-password", tr::password(), password, cx))
             .child(line("quick-random-uuid", "UUID", uuid, cx)),
+        cx,
     )
 }

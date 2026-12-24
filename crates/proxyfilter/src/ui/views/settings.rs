@@ -382,8 +382,8 @@ fn window_rows(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Ro
             "settings-nav",
             None,
             &[
-                (NavPlace::Top, desk::nav_top()),
                 (NavPlace::Side, desk::nav_side()),
+                (NavPlace::Top, desk::nav_top()),
             ],
             app.desk.nav,
             |app, place, _, _| app.set_nav_place(place),

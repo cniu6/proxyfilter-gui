@@ -111,7 +111,7 @@ Linux の実ウィンドウ（簡体字中国語表示）です。各ページ�
 
 #### ツール
 
-ツール一覧とクイックツール
+タブごとに 1 つのツール
 
 <img src="docs/screenshots/tools-light.png" alt="ツール (ライト)" width="100%" />
 

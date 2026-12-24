@@ -15,7 +15,9 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::motion::{transition_with_status, MotionStatus, Transition};
 use gpui_kit::base::ElementExt;
-use gpui_kit::component::{h_flex, theme::ActiveTheme, tooltip::Tooltip, Icon, Sizable, StyledExt};
+use gpui_kit::component::{
+    h_flex, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon, Sizable, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -30,11 +32,13 @@ struct SegBounds {
 }
 
 impl SegBounds {
-    fn set(&mut self, index: usize, bounds: Bounds<Pixels>) {
+    /// Store one item's place; true when an item measured before has moved.
+    fn set(&mut self, index: usize, bounds: Bounds<Pixels>) -> bool {
         if self.items.len() <= index {
             self.items.resize(index + 1, Bounds::default());
         }
-        self.items[index] = bounds;
+        let old = std::mem::replace(&mut self.items[index], bounds);
+        old.size.width > px(0.) && old != bounds
     }
 
     fn relative_rect(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
@@ -56,6 +60,8 @@ impl SegBounds {
 enum SegContent {
     Label(SharedString),
     Icon(AssetIcon),
+    /// An icon with its name.
+    Tab(AssetIcon, SharedString),
 }
 
 /// Accessible name for one segmented choice. Selection state is part of the
@@ -82,6 +88,8 @@ struct SlidingSegmented {
     id: SharedString,
     compact: bool,
     wrap: bool,
+    /// Items to a row; the strip stays on one row when they all fit in it.
+    per_row: usize,
     selected: Option<usize>,
     items: Vec<SegItem>,
 }
@@ -161,13 +169,20 @@ impl RenderOnce for SlidingSegmented {
         let use_fallback = animated_rect.is_none();
 
         let track_bounds = bounds_ref.clone();
-        let mut options_row = h_flex()
-            .relative()
-            .items_center()
-            .gap_0p5()
-            .when(self.wrap, |row| row.flex_wrap());
+        let new_row = || {
+            h_flex()
+                .relative()
+                .items_center()
+                .gap_0p5()
+                .when(self.wrap, |row| row.flex_wrap())
+        };
+        let mut rows = vec![];
+        let mut options_row = new_row();
 
         for (index, item) in self.items.into_iter().enumerate() {
+            if index > 0 && index % self.per_row == 0 {
+                rows.push(std::mem::replace(&mut options_row, new_row()));
+            }
             let active = self.selected == Some(index);
             let item_bounds = bounds_ref.clone();
             let tip = item.tooltip;
@@ -175,12 +190,14 @@ impl RenderOnce for SlidingSegmented {
             // A screen reader must hear both the choice and whether it is the
             // active one; the visual thumb is not exposed to assistive tech.
             let accessible = match &item.content {
-                SegContent::Label(label) => segmented_accessible_name(label, active),
+                SegContent::Label(label) | SegContent::Tab(_, label) => {
+                    segmented_accessible_name(label, active)
+                }
                 SegContent::Icon(_) => segmented_accessible_name(&tip, active),
             };
             // A tooltip that repeats the visible label adds nothing.
             let show_tip = match &item.content {
-                SegContent::Label(label) => *label != tip,
+                SegContent::Label(label) | SegContent::Tab(_, label) => *label != tip,
                 SegContent::Icon(_) => true,
             };
 
@@ -233,13 +250,29 @@ impl RenderOnce for SlidingSegmented {
                             muted_fg
                         }))
                 }
+                SegContent::Tab(icon, label) => btn
+                    .px(px(TAB_PAD))
+                    .gap(px(TAB_GAP))
+                    .text_size(BODY)
+                    .text_color(if active { fg } else { muted_fg })
+                    .when(active, |el| el.font_medium())
+                    .child(
+                        Icon::new(icon)
+                            .with_size(px(TAB_ICON))
+                            .text_color(if active { primary } else { muted_fg }),
+                    )
+                    .child(super::label::label(label)),
             };
 
             options_row = options_row.child(
                 div()
                     .flex_shrink_0()
-                    .on_prepaint(move |bounds, _, _| {
-                        item_bounds.borrow_mut().set(index, bounds);
+                    .on_prepaint(move |bounds, window, _| {
+                        // The open tab can land on another row when the window
+                        // is resized; draw the thumb again at its new place.
+                        if item_bounds.borrow_mut().set(index, bounds) && active {
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
                     })
                     .child(btn),
             );
@@ -274,7 +307,7 @@ impl RenderOnce for SlidingSegmented {
                         .when(!dark, |thumb| thumb.shadow(thumb_shadow())),
                 )
             })
-            .child(options_row)
+            .child(v_flex().gap_0p5().children(rows).child(options_row))
     }
 }
 
@@ -364,6 +397,77 @@ where
         id,
         compact: false,
         wrap,
+        per_row: usize::MAX,
+        selected: selected_index,
+        items,
+    })
+}
+
+const TAB_PAD: f32 = 7.;
+const TAB_GAP: f32 = 5.;
+const TAB_ICON: f32 = 14.;
+/// Space between tabs, and the track's padding and border on both sides.
+const TAB_SPACING: f32 = 2.;
+const TRACK_EDGES: f32 = 6.;
+
+/// How many tabs go on one row so that every row fits `room`: all of them when
+/// they can, otherwise as few even rows as possible, never a stray last tab.
+fn tabs_per_row(widths: &[f32], room: f32) -> usize {
+    let fits = |row: &[f32]| {
+        let gaps = TAB_SPACING * row.len().saturating_sub(1) as f32;
+        row.iter().sum::<f32>() + gaps + TRACK_EDGES <= room
+    };
+    let count = widths.len().max(1);
+    (1..=count)
+        .map(|rows| count.div_ceil(rows))
+        .find(|per_row| widths.chunks(*per_row).all(fits))
+        .unwrap_or(1)
+}
+
+/// A strip of tabs, each an icon with its name, on as many even rows as `room`
+/// needs.
+pub fn segmented_tabs<T>(
+    id: impl Into<SharedString>,
+    options: &[(T, AssetIcon, &'static str)],
+    selected: T,
+    room: Pixels,
+    on_select: impl Fn(&mut ProxyFilterApp, T, &mut Window, &mut Context<ProxyFilterApp>)
+        + Clone
+        + 'static,
+    cx: &Context<ProxyFilterApp>,
+) -> Div
+where
+    T: Clone + PartialEq + 'static,
+{
+    let weak = cx.weak_entity();
+    let selected_index = options.iter().position(|(value, _, _)| *value == selected);
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|(_, _, name)| TAB_ICON + TAB_GAP + TAB_PAD * 2. + super::label::planned_width(name))
+        .collect();
+    let room = f32::from(room);
+    let items = options
+        .iter()
+        .map(|(value, icon, label)| {
+            let label: SharedString = (*label).into();
+            let (weak, value, cb) = (weak.clone(), value.clone(), on_select.clone());
+            SegItem {
+                content: SegContent::Tab(*icon, label.clone()),
+                tooltip: label,
+                on_select: Rc::new(move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        cb(this, value.clone(), window, cx);
+                        cx.notify();
+                    });
+                }),
+            }
+        })
+        .collect();
+    h_flex().min_w_0().child(SlidingSegmented {
+        id: id.into(),
+        compact: false,
+        wrap: false,
+        per_row: tabs_per_row(&widths, room),
         selected: selected_index,
         items,
     })
@@ -410,6 +514,7 @@ where
         id,
         compact: true,
         wrap: false,
+        per_row: usize::MAX,
         selected: selected_index,
         items,
     })
@@ -417,7 +522,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{segmented_accessible_name, SegBounds};
+    use super::{segmented_accessible_name, tabs_per_row, SegBounds};
     use crate::i18n::{with_locale, Locale};
     use gpui_kit::{point, px, size, Bounds};
 
@@ -435,6 +540,16 @@ mod tests {
         );
         assert_eq!(bounds.relative_rect(0), None);
         assert_eq!(bounds.relative_rect(1), Some((40., 30., 60., 26.)));
+    }
+
+    #[test]
+    fn tabs_share_even_rows_only_when_one_row_is_too_narrow() {
+        let tabs = [80.; 11];
+        assert_eq!(tabs_per_row(&tabs, 906.), 11);
+        assert_eq!(tabs_per_row(&tabs, 905.), 6);
+        assert_eq!(tabs_per_row(&tabs, 420.), 4);
+        assert_eq!(tabs_per_row(&tabs, 10.), 1);
+        assert_eq!(tabs_per_row(&[], 10.), 1);
     }
 
     #[test]
