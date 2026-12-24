@@ -2,8 +2,13 @@
 //! HVCI / TestSigning) and external signed driver (`wintun.dll`, `WinDivert.dll`)
 //! discovery across Windows 7–11 (x64/ARM64/x86), Linux, and macOS.
 
+mod deps;
 mod redirect;
 
+pub use deps::{
+    can_run_as_root, install_script, missing_dependencies, run_install, terminal_command,
+    Dependency, InstallError, PackageManager,
+};
 use proxyfilter_core::EngineMode;
 pub use redirect::{bundled_system_extension, cgroup2_root, find_in_path, WFP_REDIRECT_DRIVER};
 use serde::{Deserialize, Serialize};

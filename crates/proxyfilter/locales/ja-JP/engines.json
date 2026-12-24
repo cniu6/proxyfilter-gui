@@ -137,5 +137,19 @@
   "tun_mtu_placeholder": "1500（576-65535）",
   "tun_invalid_name": "アダプター名は空にできず、制御文字を含められません。",
   "tun_invalid_mtu": "MTU は 576 から 65535 の整数で指定してください。",
-  "tun_invalid_ipv6_mtu": "IPv6 有効時の TUN MTU は 1280 以上にしてください。"
+  "tun_invalid_ipv6_mtu": "IPv6 有効時の TUN MTU は 1280 以上にしてください。",
+  "deps_button": "不足しているツールを入れる",
+  "deps_installing": "インストールしています。お待ちください…",
+  "deps_title": "不足しているツールのインストール",
+  "deps_run_root": "本ソフトは root で動いているため、次をそのまま実行します：\n{command}",
+  "deps_run_prompt": "システムの認証画面で許可すると、次を実行します：\n{command}",
+  "deps_run_manual": "このシステムには認証ツールがありません。次のコマンドをコピーして端末で実行してください：\n{command}",
+  "deps_no_manager": "パッケージ管理ツールを判別できません。{names} を手動で入れてから、再確認してください。",
+  "deps_authorize": "認証してインストール",
+  "deps_install": "インストール",
+  "deps_copy": "コマンドをコピー",
+  "deps_copied": "コマンドをコピーしました",
+  "deps_ok": "インストールしました。確認結果を更新しました",
+  "deps_denied": "認証されなかったため、何も入れていません",
+  "deps_failed": "インストールに失敗しました（終了コード {code}）。コマンドを端末で実行して原因を確認してください"
 }

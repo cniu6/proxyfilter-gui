@@ -3,6 +3,7 @@
 //! open a port), the modes this system offers with live readiness badges and
 //! switches, and a guide to which mode to use here.
 mod commands;
+mod dependencies;
 mod descriptor;
 mod independent;
 mod listener;
@@ -41,6 +42,7 @@ pub(in crate::ui) use state::Review;
 pub(in crate::ui) use tun_modal::TunModalState;
 
 pub(in crate::ui) use commands::quick_action;
+pub(in crate::ui) use dependencies::{dialog_text, InstallRequest};
 
 pub(in crate::ui) fn offered_here(mode: EngineMode) -> bool {
     platform::offered(mode, platform::HostOs::current())
@@ -141,6 +143,7 @@ fn host_compat_strip(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
                 })),
         );
     }
+    actions = actions.children(dependencies::button(app, cx));
     actions = actions.child(refresh_button(
         "refresh-host-compat-spin",
         Button::new("refresh-host-compat")

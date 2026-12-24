@@ -145,6 +145,7 @@ enum Confirm {
     CopyPlaintextBatch(views::batch_io::BatchIoKind),
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
+    InstallDependencies(views::engines::InstallRequest),
 }
 
 pub(crate) fn initial_prefs(core: &UnifiedCore) -> prefs::UiPrefs {
@@ -312,6 +313,7 @@ pub struct ProxyFilterApp {
     service_pending: bool,
     elevated: bool,
     drivers_downloading: bool,
+    deps_installing: bool,
     elevation_epoch: u64,
     hidden_in_tray: bool,
     /// The window is minimized, as last seen by its one-second loop.
@@ -619,6 +621,7 @@ impl ProxyFilterApp {
             service_pending: false,
             elevated: crate::system::is_elevated(),
             drivers_downloading: false,
+            deps_installing: false,
             elevation_epoch: 0,
             hidden_in_tray: false,
             minimized: false,
