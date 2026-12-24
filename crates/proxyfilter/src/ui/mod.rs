@@ -73,6 +73,12 @@ pub(crate) fn animations_enabled() -> bool {
         && !render_env::system_reduce_motion()
 }
 
+/// The setting alone, for the light transitions of switching; see
+/// `widgets::motion`.
+pub(crate) fn animations_switched_on() -> bool {
+    ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+}
+
 pub(crate) fn sync_animations(enabled: bool) {
     ANIMATIONS_ENABLED.store(enabled, Ordering::Relaxed);
 }

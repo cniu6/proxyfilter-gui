@@ -10,6 +10,7 @@ use crate::i18n::rules::programs as tr;
 use crate::ui::components::hint;
 use crate::ui::shell::overlay;
 use crate::ui::widgets::control::{refresh_button, search_input, ControlExt};
+use crate::ui::widgets::motion::enter;
 use crate::ui::widgets::segmented::{segmented, segmented_wrap};
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::component::{
@@ -51,7 +52,15 @@ pub(in crate::ui) fn render(
             col.child(folder::chooser(modal, cx))
         })
         .child(tools(modal, cx))
-        .child(list)
+        .child(enter(
+            "program-picker-list",
+            modal.source as u64,
+            v_flex()
+                .flex_1()
+                .min_h(tokens::TABLE_MIN_H)
+                .w_full()
+                .child(list),
+        ))
         .children(note.map(|note| hint(note, cx).flex_shrink_0()))
         .overflow_y_scrollbar();
     let dialog = v_flex()
