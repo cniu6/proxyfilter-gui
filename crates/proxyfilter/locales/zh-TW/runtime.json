@@ -20,6 +20,8 @@
   "engine_start": "引擎啟動失敗。請到「代理分流引擎」頁查看它的執行條件，或換一個引擎。",
   "stack_port": "本機 Mixed 連接埠沒有啟動，請檢查連接埠是否被占用。分流引擎照常執行。",
   "stack_guard": "疊加的防火牆規則沒有啟動，已停止分流引擎。",
+  "strict_needs_admin": "嚴格模式已開啟，網路保持中斷。請以系統管理員身分重新開啟 ProxyFilterGUI，才能恢復分流或關閉嚴格模式。",
+  "strict_failed": "嚴格模式操作失敗。網路可能仍被攔截，執行資料目錄裡的 strict-recovery.cmd 可以解除。",
   "stop": "引擎未完全停止，請檢查監聽狀態後重試。",
   "unsupported": "此引擎尚未實裝，不能啟用。",
   "listener_stopped": "監聽意外停止。",

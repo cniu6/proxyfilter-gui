@@ -46,6 +46,9 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = crate::core::strict_mode::run_command(&args) {
+        return result;
+    }
     if let Some(done) = crate::core::exit_guard::run_hidden_command(&args) {
         // Cleanup runs of this executable print nothing and open no window.
         if done {

@@ -228,6 +228,15 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
+  ; Strict mode filters outlive the program; remove them before it is gone.
+  ReadEnvStr $0 "ProgramData"
+  ${If} ${FileExists} "$0\ProxyFilterGUI\strict-mode.on"
+    ExecShellWait "runas" "$INSTDIR\${APP_EXE}" "--strict-off"
+    ${If} ${FileExists} "$0\ProxyFilterGUI\strict-mode.on"
+      MessageBox MB_OK|MB_ICONSTOP "Strict mode is still on, so uninstalling would leave this computer offline. Turn it off and run the uninstaller again.$\r$\n严格模式仍在开启，此时卸载会让电脑一直断网。请先关闭严格模式再卸载。" /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
   ; Best-effort service cleanup when an elevated uninstall removes an installed service.
   nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ProxyFilterService'
   Pop $0

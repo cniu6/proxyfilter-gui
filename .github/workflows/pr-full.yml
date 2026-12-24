@@ -202,6 +202,20 @@ jobs:
         run: |
           installer/fetch_drivers.ps1 -OutDir "$env:LOCALAPPDATA\ProxyFilterGUI\drivers"
           cargo +stable test --locked -p proxyfilter-engine --test host_engines -- --ignored --test-threads=1 --nocapture
+      # Strict mode cuts the machine off for seconds; then the headless app is
+      # force-killed and must leave no route behind.
+      - name: Strict mode and forced exit (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PROXYFILTER_HOST_ENGINES: '1'
+        run: |
+          cargo +stable test --locked -p proxyfilter-engine --test host_strict -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable build --locked -p proxyfilter --no-default-features
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/host-app-check.ps1
       - name: Real engines (macOS)
         if: runner.os == 'macOS'
         timeout-minutes: 15

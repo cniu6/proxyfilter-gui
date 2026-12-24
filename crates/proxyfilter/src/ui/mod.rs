@@ -239,6 +239,8 @@ pub struct ProxyFilterApp {
     ip_info: views::ip_info::State,
     wifi: views::wifi::State,
     ports: views::ports::State,
+    /// Strict mode was switched on and waits for the second press.
+    strict_confirm: bool,
     node_batch: views::proxies::BatchState,
     rule_batch: views::rules::BatchState,
     conn_batch: views::connections::BatchState,
@@ -555,6 +557,7 @@ impl ProxyFilterApp {
             wifi: views::wifi::State::new(window, cx),
             ip_info: views::ip_info::State::new(window, cx),
             ports: Default::default(),
+            strict_confirm: false,
             node_batch: Default::default(),
             rule_batch: Default::default(),
             conn_batch: Default::default(),

@@ -24,6 +24,7 @@ mod remote;
 #[cfg(all(windows, feature = "desktop"))]
 mod session_end;
 mod stack;
+pub(crate) mod strict_mode;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "desktop")]
@@ -85,6 +86,7 @@ struct Lifecycle {
     registry: EngineRegistry,
     ports: Arc<ports::Ports>,
     companions: stack::Companions,
+    strict: strict_mode::StrictGate,
     system_port: RwLock<Option<String>>,
     #[cfg(feature = "desktop")]
     ip_info: Arc<ip_info::IpCache>,
@@ -311,6 +313,7 @@ impl UnifiedCore {
             registry,
             ports,
             companions: Default::default(),
+            strict: Default::default(),
             system_port: RwLock::new(None),
             #[cfg(feature = "desktop")]
             ip_info: Arc::default(),
@@ -352,6 +355,15 @@ impl UnifiedCore {
         if opts.process {
             health::spawn(&core);
         }
+        // With strict mode on, opening the app is how the network comes back,
+        // so routing starts whatever the auto start setting says.
+        let start_now = if host && core.strict_boot() {
+            core.watch_strict();
+            true
+        } else {
+            start_now
+        };
+        core.lifecycle.sync_strict();
         if start_now {
             // A recoverable bind error is retained as a localized diagnostic by start_engine.
             let _ = core.start_engine();

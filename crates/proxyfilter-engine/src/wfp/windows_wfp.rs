@@ -45,7 +45,7 @@ unsafe impl Send for SendHandle {}
 const RELAY_SUBLAYER_GUID: GUID = GUID::from_u128(0x2a0d_91c4_5be7_4f1e_9d36_c8b1_7e04_a65f);
 
 /// An "equals" condition; the caller sets the value that goes with `kind`.
-fn condition(field: GUID, kind: FWP_DATA_TYPE) -> FWPM_FILTER_CONDITION0 {
+pub(crate) fn condition(field: GUID, kind: FWP_DATA_TYPE) -> FWPM_FILTER_CONDITION0 {
     FWPM_FILTER_CONDITION0 {
         fieldKey: field,
         matchType: FWP_MATCH_EQUAL,
@@ -69,11 +69,11 @@ fn long_path(path: Vec<u16>) -> Vec<u16> {
     long
 }
 
-struct AppIdBlob(*mut FWP_BYTE_BLOB);
+pub(crate) struct AppIdBlob(pub(crate) *mut FWP_BYTE_BLOB);
 
 impl AppIdBlob {
     /// The id WFP gives the program at `path`; `None` when there is no such file.
-    fn of(path: &str) -> Option<Self> {
+    pub(crate) fn of(path: &str) -> Option<Self> {
         let path = long_path(wide(path));
         let mut blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
         let rc = unsafe { FwpmGetAppIdFromFileName0(PCWSTR(path.as_ptr()), &mut blob) };

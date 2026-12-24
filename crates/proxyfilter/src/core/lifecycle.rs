@@ -110,6 +110,7 @@ impl UnifiedCore {
             return Ok(());
         };
         let _entered = self.runtime().enter();
+        state.strict.close();
         let _ = self.system_proxy.restore();
         let mut first_error = None;
         if let Err(error) = state
@@ -212,6 +213,10 @@ impl Lifecycle {
                 notices::record(&self.journal, &notices::STACK_GUARD.into());
             }
         };
+        // Nothing passes strict mode while engines are being exchanged.
+        if !in_place {
+            self.strict.close();
+        }
         // A Mixed engine takes over the address the stacked port holds.
         if cfg.active_engine == EngineMode::MixedInbound && !in_place {
             self.companions.stop(Some(EngineMode::MixedInbound))?;
@@ -280,6 +285,7 @@ impl Lifecycle {
                 error = error.context(notices::ROLLBACK);
             }
             restore_companions();
+            self.sync_strict();
             *self.engine_error.write() = Some(Problem::from_error(&error));
             return Err(error);
         }
@@ -336,6 +342,7 @@ impl Lifecycle {
                 }
             }
         }
+        self.sync_strict();
         // Mirror the committed routing into the active profile file only after
         // the config lock is released. A sync failure must not rewrite a
         // commit that already succeeded; it surfaces via `diagnostic` instead.
@@ -377,6 +384,8 @@ impl Lifecycle {
             })
         })();
         *self.engine_error.write() = result.as_ref().err().map(Problem::from_error);
+        drop(engine);
+        self.sync_strict();
         result
     }
 
@@ -384,9 +393,12 @@ impl Lifecycle {
         if self.system_port.read().is_none() {
             let _ = self.system_proxy.restore();
         }
+        self.strict.close();
         // The primary first: the rules stacked on it keep blocking meanwhile.
-        stop(&**self.active_engine.read())?;
-        self.companions.stop(None)?;
+        let stopped = stop(&**self.active_engine.read()).and_then(|()| self.companions.stop(None));
+        // What still runs, such as independent ports, is let through again.
+        self.sync_strict();
+        stopped?;
         session.want_running = false;
         *self.engine_error.write() = None;
         Ok(())
