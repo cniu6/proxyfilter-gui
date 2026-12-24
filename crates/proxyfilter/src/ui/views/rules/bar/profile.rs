@@ -82,6 +82,8 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
         .unwrap_or_else(|| prof_tr::unsaved_config().to_owned());
     let entity = cx.entity().downgrade();
     control::picker("quick-profile-button")
+        // A short name must not shrink the button to a few letters wide.
+        .min_w(px(120.))
         .icon(AssetIcon::Layers)
         .text_label(button_label)
         .tooltip(tr::profile_switch_hint())

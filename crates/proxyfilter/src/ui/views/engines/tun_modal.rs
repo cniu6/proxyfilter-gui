@@ -8,6 +8,7 @@ use crate::i18n::{common, engines as eng_tr, tun_modal as tr};
 use crate::ui::components::{hint, horizontal_rule, setting_switch_row};
 use crate::ui::fields::Field;
 use crate::ui::shell::overlay;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{
     control::{self, ControlExt},
     pill::semantic_badge,
@@ -379,6 +380,15 @@ fn field_row(label: &'static str, note: Option<&'static str>, input: Div, cx: &A
         .when_some(note, |col, text| col.child(hint(text, cx)))
 }
 
+const SPEC: Spec = Spec {
+    key: "tun",
+    width: 680.,
+    height: None,
+    share: (0.45, 0.),
+    most: (900., 0.),
+    least: (460., 320.),
+};
+
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
     let modal = app.tun_modal.as_ref()?;
     let theme = cx.theme().clone();
@@ -404,6 +414,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
     };
 
     let header = h_flex()
+        .flex_shrink_0()
         .items_center()
         .justify_between()
         .gap_3()
@@ -760,9 +771,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
 
     let dialog = v_flex()
         .id("tun-settings-dialog")
-        .w(px(680.))
-        .max_w_full()
-        .max_h(px(680.))
+        .max_h_full()
         .rounded(tokens::CARD_RADIUS)
         .bg(theme.popover)
         .border_1()
@@ -774,6 +783,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .child(body)
         .child(footer);
 
+    let dialog = resizable::dialog(app, SPEC, dialog, cx);
     Some(
         div()
             .id("tun-settings-backdrop")

@@ -4,6 +4,7 @@ use crate::i18n::{common, desk as tr};
 use crate::ui::components::vertical_rule;
 use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, SECTION_TITLE};
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::resizable::{self, Spec};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -140,9 +141,16 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .child(vertical_rule(cx))
             .child(column(tr::k_lists(), LISTS, cx))
     };
+    let spec = Spec {
+        key: "shortcuts",
+        width: if narrow { 460. } else { 820. },
+        height: None,
+        share: (0.5, 0.),
+        most: (1040., 0.),
+        least: (360., 240.),
+    };
     let dialog = v_flex()
-        .w(px(if narrow { 460. } else { 820. }))
-        .max_w(relative(0.94))
+        .id("shortcuts-card")
         .max_h(relative(0.9))
         .rounded(CARD_RADIUS)
         .bg(theme.popover)
@@ -187,6 +195,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .overflow_y_scrollbar()
                 .child(body),
         );
+    let dialog = resizable::dialog(app, spec, dialog, cx);
     Some(
         div()
             .id("shortcuts-backdrop")

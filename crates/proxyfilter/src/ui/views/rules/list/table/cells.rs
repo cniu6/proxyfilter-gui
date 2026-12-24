@@ -214,6 +214,14 @@ fn pill_label(row: &RuleRow) -> String {
     }
 }
 
+/// Everything the action cell says, to size its column.
+pub(super) fn action_text(row: &RuleRow) -> String {
+    match via_text(row) {
+        Some(via) => format!("{}  {via}", pill_label(row)),
+        None => pill_label(row),
+    }
+}
+
 /// "via adapter" after the pill, only for a proxy hop bound to an adapter.
 fn via_text(row: &RuleRow) -> Option<String> {
     if row.action.kind == super::super::super::rows::ActionKind::DirectNic {

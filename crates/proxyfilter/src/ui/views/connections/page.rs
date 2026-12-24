@@ -9,7 +9,7 @@ use crate::ui::components::{card, hint, mono_box, section_header};
 use crate::ui::prefs::BandMode;
 use crate::ui::tokens;
 use crate::ui::views::overview::band;
-use crate::ui::widgets::{dense_table, hold::pointer_watch, side_panel::GAP};
+use crate::ui::widgets::{columns, dense_table, hold::pointer_watch, side_panel::GAP};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -100,7 +100,9 @@ fn list(
         px(0.)
     };
     // The frame's border and the selection rail take four pixels.
-    let shown = table::shown(app, f32::from(app.content_w - panel) - 4.);
+    let room = f32::from(app.content_w - panel) - columns::FRAME;
+    let natural = table::natural(app, &lines, &super::proxy_names(app), cx);
+    let shown = table::shown(app, room, &natural);
     let footer = dense_table::footer(
         tr::totals(
             snap.active_connections,
@@ -115,9 +117,10 @@ fn list(
         .min_h(px(120.))
         .when(!app.tables_fill(), |t| {
             t.flex_none().h(tokens::SCROLLED_TABLE_H)
-        })
-        // Always there, so a filter that leaves nothing can be taken back.
-        .child(table::header(app, &shown, cx));
+        });
+    // Always there, so a filter that leaves nothing can be taken back.
+    let header = table::header(app, &shown, &natural, cx);
+    let needed = columns::span(&shown) + columns::FRAME;
     // While the pointer is on the table rows keep their places; see `view`.
     let weak = cx.weak_entity();
     let table = if lines.is_empty() {
@@ -128,9 +131,25 @@ fn list(
         } else {
             (tr::empty(), crate::ui::views::overview::idle_hint(app).1)
         };
-        frame.child(dense_table::empty(title, detail, None, cx))
+        frame.child(dense_table::sideways(
+            "conn-across",
+            (needed, room + columns::FRAME),
+            &app.desk.across(table::KEY),
+            None,
+            tokens::TABLE_TOTALS_H,
+            header,
+            dense_table::empty(title, detail, None, cx),
+        ))
     } else {
-        frame.child(table::body(lines.len(), shown, &app.conn_scroll, cx))
+        frame.child(dense_table::sideways(
+            "conn-across",
+            (needed, room + columns::FRAME),
+            &app.desk.across(table::KEY),
+            Some(&app.conn_scroll),
+            tokens::TABLE_TOTALS_H,
+            header,
+            table::body(lines.len(), shown, &app.conn_scroll, cx),
+        ))
     }
     .child(footer)
     .child(pointer_watch(app.conn_view.hovered, move |inside, cx| {

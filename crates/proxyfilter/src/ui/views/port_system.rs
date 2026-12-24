@@ -1,5 +1,6 @@
 //! The optional OS override points to one live loopback listener by stable ID.
 use crate::i18n::{common, engines as tr, shell as text};
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{
     components::{card, hint},
     tokens::BODY,
@@ -17,6 +18,8 @@ use gpui_kit::{
 use proxyfilter_core::EngineMode;
 use proxyfilter_engine::EngineStatus;
 use std::net::SocketAddr;
+
+const SPEC: Spec = Spec::small("system_proxy", 440.);
 
 pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let page = super::ports::render(app, cx);
@@ -67,48 +70,43 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
                             let entity = entity.clone();
                             let id = id.clone();
                             let name = name.clone();
-                            window.open_dialog(cx, move |dialog, _, _| {
+                            window.open_dialog(cx, move |dialog, _, cx| {
+                                let app = entity.clone();
                                 let entity = entity.clone();
                                 let id = id.clone();
                                 let notice = text::os_change(&name);
-                                dialog
-                                    .centered()
-                                    .title(tr::sys_proxy_title())
+                                let dialog = dialog.centered().title(tr::sys_proxy_title()).child(
+                                    div()
+                                        .id("system-port-notice")
+                                        .role(Role::Label)
+                                        .aria_value(notice.clone())
+                                        .child(notice),
+                                );
+                                let footer = h_flex()
+                                    .justify_end()
+                                    .gap_2()
                                     .child(
-                                        div()
-                                            .id("system-port-notice")
-                                            .role(Role::Label)
-                                            .aria_value(notice.clone())
-                                            .child(notice),
+                                        Button::new("cancel-proxy")
+                                            .text_label(common::cancel())
+                                            .on_click(|_, window, cx| window.close_dialog(cx)),
                                     )
-                                    .footer(
-                                        h_flex()
-                                            .justify_end()
-                                            .gap_2()
-                                            .child(
-                                                Button::new("cancel-proxy")
-                                                    .text_label(common::cancel())
-                                                    .on_click(|_, window, cx| {
-                                                        window.close_dialog(cx)
-                                                    }),
-                                            )
-                                            .child(
-                                                Button::new("apply-proxy")
-                                                    .primary()
-                                                    .text_label(tr::confirm_action())
-                                                    .on_click(move |_, window, cx| {
-                                                        window.close_dialog(cx);
-                                                        let _ = entity.update(cx, |app, cx| {
-                                                            app.update_os_proxy(
-                                                                id.clone(),
-                                                                true,
-                                                                revision,
-                                                                cx,
-                                                            )
-                                                        });
-                                                    }),
-                                            ),
-                                    )
+                                    .child(
+                                        Button::new("apply-proxy")
+                                            .primary()
+                                            .text_label(tr::confirm_action())
+                                            .on_click(move |_, window, cx| {
+                                                window.close_dialog(cx);
+                                                let _ = entity.update(cx, |app, cx| {
+                                                    app.update_os_proxy(
+                                                        id.clone(),
+                                                        true,
+                                                        revision,
+                                                        cx,
+                                                    )
+                                                });
+                                            }),
+                                    );
+                                resizable::message(dialog, SPEC, &app, footer, cx)
                             });
                         }),
                 );

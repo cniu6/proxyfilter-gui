@@ -2,6 +2,7 @@
 //! the core preferences a new device needs before entering the main shell.
 use crate::i18n::{settings as tr, shell as shell_tr};
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{
     appearance, assets,
     components::{
@@ -21,6 +22,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use std::time::Duration;
+
+const SPEC: Spec = Spec::small("welcome", 560.);
 
 impl ProxyFilterApp {
     /// A frosted scrim overlay with an animated onboarding dialog shown once per device.
@@ -142,8 +145,7 @@ impl ProxyFilterApp {
             .role(Role::Dialog)
             .aria_label(tr::welcome_title())
             .aria_description(tr::welcome_body())
-            .w(px(560.))
-            .max_w_full()
+            .max_h_full()
             .p_5()
             .gap_4()
             .rounded(tokens::CARD_RADIUS)
@@ -153,6 +155,7 @@ impl ProxyFilterApp {
             .shadow_lg()
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_3()
                     .child(
@@ -175,9 +178,18 @@ impl ProxyFilterApp {
                             .child(hint(tr::welcome_body(), cx)),
                     ),
             )
-            .child(options_card)
-            .child(hint(intro, cx))
-            .child(h_flex().justify_end().child(start));
+            .child(
+                v_flex()
+                    .id("welcome-options")
+                    .flex_auto()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap_4()
+                    .child(options_card.flex_shrink_0())
+                    .child(hint(intro, cx)),
+            )
+            .child(h_flex().flex_shrink_0().justify_end().child(start));
+        let panel = resizable::dialog(self, SPEC, panel, cx);
 
         let dialog: AnyElement =
             if self.animations && !cfg!(target_os = "linux") && !cx.reduce_motion() {

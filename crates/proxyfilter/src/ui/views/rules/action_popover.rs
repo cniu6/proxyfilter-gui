@@ -433,7 +433,15 @@ pub(super) fn pill_trigger(
                         .flex_shrink_0(),
                 ),
         );
-    wrap_popover(is_open, disabled, slot, target, trigger, cx)
+    wrap_popover(
+        is_open,
+        disabled,
+        slot,
+        target,
+        trigger,
+        panel_width(app),
+        cx,
+    )
 }
 
 pub(super) fn button_trigger(
@@ -448,7 +456,20 @@ pub(super) fn button_trigger(
         &app.rule_screen.popover,
         Some(RulePopover::Action(s)) if s.slot == slot && s.target == target
     );
-    wrap_popover(is_open, disabled, slot, target, trigger, cx)
+    wrap_popover(
+        is_open,
+        disabled,
+        slot,
+        target,
+        trigger,
+        panel_width(app),
+        cx,
+    )
+}
+
+/// The picker grows with the window, so long node names have room.
+fn panel_width(app: &ProxyFilterApp) -> Pixels {
+    px((app.desk.view.0 * 0.3).clamp(340., 560.).floor())
 }
 
 fn wrap_popover(
@@ -457,6 +478,7 @@ fn wrap_popover(
     slot: PopoverSlot,
     target: PopoverTarget,
     trigger: Button,
+    width: Pixels,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     if disabled {
@@ -487,7 +509,7 @@ fn wrap_popover(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(340.))
+            .w(width)
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let target = change_target.clone();
@@ -803,7 +825,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .max_w(px(200.))
+                                    .max_w(panel_width(app) - px(140.))
                                     .truncate()
                                     .text_size(BODY)
                                     .when(picked, |d| d.font_medium())

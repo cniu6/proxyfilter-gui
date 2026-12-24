@@ -9,7 +9,9 @@ use crate::i18n::rules as rtr;
 use crate::i18n::rules::programs as tr;
 use crate::ui::components::hint;
 use crate::ui::shell::overlay;
+use crate::ui::widgets::columns;
 use crate::ui::widgets::control::{refresh_button, search_input, ControlExt};
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::segmented::{segmented, segmented_wrap};
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::component::{
@@ -22,6 +24,15 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+const SPEC: Spec = Spec {
+    key: "picker",
+    width: 1000.,
+    height: Some(680.),
+    share: (0.8, 0.86),
+    most: (1700., 1100.),
+    least: (520., 420.),
+};
+
 pub(in crate::ui) fn render(
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
@@ -29,11 +40,13 @@ pub(in crate::ui) fn render(
     let modal = app.proc_modal.as_ref()?;
     let theme = cx.theme();
     let query = modal.query(cx);
+    // The dialog's width less its border, the body's padding and the frame.
+    let room = app.desk.dialog_size(&SPEC).0 - 2. - 32. - 2. - columns::FRAME;
     let list = match modal.source {
-        Source::Running => running::table(modal, &query, cx),
-        Source::Window => window::table(modal, &query, cx),
-        Source::Connections => connections::table(modal, &query, cx),
-        Source::Folder => folder::table(modal, &query, cx),
+        Source::Running => running::table(app, modal, &query, room, cx),
+        Source::Window => window::table(app, modal, &query, room, cx),
+        Source::Connections => connections::table(app, modal, &query, room, cx),
+        Source::Folder => folder::table(app, modal, &query, room, cx),
     };
     let note = (modal.source == Source::Window)
         .then(|| window::note(modal))
@@ -56,10 +69,6 @@ pub(in crate::ui) fn render(
         .overflow_y_scrollbar();
     let dialog = v_flex()
         .id("program-picker-dialog")
-        .w(px(1000.))
-        .max_w_full()
-        .h(px(680.))
-        .max_h_full()
         .rounded(tokens::CARD_RADIUS)
         .bg(theme.popover)
         .border_1()
@@ -71,6 +80,7 @@ pub(in crate::ui) fn render(
         .child(header(modal, cx))
         .child(div().flex_1().min_h_0().w_full().child(body))
         .child(apply::footer(app, modal, cx));
+    let dialog = resizable::dialog(app, SPEC, dialog, cx);
     Some(
         div()
             .id("program-picker-backdrop")
