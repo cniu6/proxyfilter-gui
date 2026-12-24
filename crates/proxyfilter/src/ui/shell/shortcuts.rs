@@ -3,7 +3,6 @@ use super::ProxyFilterApp;
 use crate::i18n::{common, desk as tr};
 use crate::ui::components::vertical_rule;
 use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, SECTION_TITLE};
-use crate::ui::widgets::control::ControlExt;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -156,19 +155,19 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .flex_shrink_0()
                 .items_center()
                 .justify_between()
-                .px_5()
-                .pt_4()
-                .pb_2()
+                .px_4()
+                .py_3()
+                .border_b_1()
+                .border_color(theme.border)
                 .child(
                     div()
-                        .text_size(SECTION_TITLE + px(3.))
+                        .text_size(SECTION_TITLE)
                         .font_semibold()
                         .child(tr::shortcuts()),
                 )
                 .child(
                     Button::new("shortcuts-close")
                         .ghost()
-                        .dense()
                         .icon(IconName::Close)
                         .tooltip(common::close())
                         .accessibility_label(common::close())

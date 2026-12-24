@@ -549,7 +549,6 @@ fn elevation_modal(
         )
         .child(
             Button::new("elevate-modal-close")
-                .dense()
                 .ghost()
                 .icon(IconName::Close)
                 .disabled(busy)
@@ -744,7 +743,6 @@ fn modal_frame(
         )
         .child(
             Button::new("confirm-modal-close")
-                .dense()
                 .ghost()
                 .icon(IconName::Close)
                 .accessibility_label(common::close())

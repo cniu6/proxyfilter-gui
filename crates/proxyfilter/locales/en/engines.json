@@ -48,7 +48,7 @@
   "auto_start_title": "Start when the app opens",
   "auto_start_summary": "Off by default, so nothing is taken over and no port opens until you press Start.",
   "matrix_title": "Which mode should I use on {os}?",
-  "matrix_subtitle": "Best first. None of these modes inject code into other apps.",
+  "matrix_subtitle": "Shallowest first: the higher the number, the deeper it sits in the system. None of these modes inject code into other apps.",
   "matrix_badge_no_admin": "No admin",
   "matrix_badge_admin": "Admin required",
   "matrix_badge_reserved": "Reserved",

@@ -9,6 +9,7 @@ use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, TABLE_TEXT};
 use crate::ui::widgets::{dense_table as dt, side_panel};
 use crate::ui::ProxyFilterApp;
 use crate::ui::{app_icons, app_names};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName, StyledExt};
 use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState};
@@ -88,12 +89,15 @@ fn panel(
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     let theme = cx.theme();
-    let close = dt::icon_action("conn-detail-close", IconName::Close, tr::close_detail()).on_click(
-        cx.listener(|this, _, _, cx| {
+    let close = Button::new("conn-detail-close")
+        .ghost()
+        .icon(IconName::Close)
+        .tooltip(tr::close_detail())
+        .accessibility_label(tr::close_detail())
+        .on_click(cx.listener(|this, _, _, cx| {
             this.conn_view.focus = None;
             cx.notify();
-        }),
-    );
+        }));
     let title = h_flex()
         .flex_shrink_0()
         .w_full()

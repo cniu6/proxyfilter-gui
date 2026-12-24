@@ -56,7 +56,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<Proxy
                 |row, (i, name)| {
                     let active = current == name;
                     let fill = name.clone();
-                    let mut btn = Button::new(("rule-group-chip", i)).dense();
+                    let mut btn = Button::new(("rule-group-chip", i));
                     if active {
                         btn = btn.primary();
                     }

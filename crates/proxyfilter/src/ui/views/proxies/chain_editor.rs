@@ -200,7 +200,6 @@ pub(super) fn render(
     }
 
     let close_btn = Button::new("close-chain-editor")
-        .dense()
         .ghost()
         .icon(IconName::Close)
         .accessibility_label(common::close())

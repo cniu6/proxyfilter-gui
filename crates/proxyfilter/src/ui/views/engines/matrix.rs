@@ -1,18 +1,55 @@
-//! The guide under the mode list: the modes this system offers, best first,
-//! with what each needs.
-use super::{descriptor, platform};
+//! The guide under the mode list: the same modes in the same order, shallowest
+//! first, with what each does, when to use it and what it needs.
+use super::{descriptor, platform, state::View};
 use crate::i18n::engines as tr;
 use crate::ui::components::hint;
 use crate::ui::palette;
 use crate::ui::tokens::{self, BADGE_TEXT, CAPTION};
+use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::ImplementationStage;
+use proxyfilter_engine::EngineDescriptor;
 
-pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
+/// The colour that tells a mode's standing: recommended, port, or neither.
+fn tone(desc: &EngineDescriptor, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if !desc.stage.runnable() {
+        theme.muted_foreground
+    } else if platform::recommended(desc.mode) {
+        theme.success
+    } else if platform::opens_port(desc.mode) {
+        theme.warning
+    } else {
+        theme.info
+    }
+}
+
+/// The numbered pill both lists share; `index` counts from the shallowest.
+pub(super) fn step(index: usize, desc: &EngineDescriptor, cx: &App) -> Div {
+    let theme = cx.theme();
+    let tone = tone(desc, cx);
+    div()
+        .w(px(32.))
+        .h(px(20.))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(palette::status_tint(tone, theme.is_dark()))
+        .border_1()
+        .border_color(tone.opacity(0.55))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(BADGE_TEXT)
+        .font_semibold()
+        .text_color(tone)
+        .child(format!("{}", index + 1))
+}
+
+pub(super) fn render(app: &ProxyFilterApp, view: View, cx: &App) -> Div {
     let theme = cx.theme().clone();
     let dark = theme.is_dark();
     let info_accent = theme.info;
@@ -24,79 +61,9 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
         theme.background.opacity(0.84)
     };
 
-    let mini_tag = |label: &'static str, color: Hsla| -> Div {
-        div()
-            .px_1p5()
-            .py_0p5()
-            .rounded_full()
-            .border_1()
-            .border_color(color.opacity(0.45))
-            .bg(palette::status_tint(color, dark))
-            .text_size(BADGE_TEXT)
-            .font_medium()
-            .text_color(color)
-            .flex_shrink_0()
-            .child(label)
-    };
-
-    struct LayerTier {
-        code: String,
-        title: &'static str,
-        tone: Hsla,
-        badges: Vec<(&'static str, Hsla)>,
-    }
-
     let os = platform::HostOs::current();
-    let mut offered: Vec<_> = app
-        .descriptors
-        .iter()
-        .filter(|desc| platform::offered(desc.mode, os))
-        .collect();
-    offered.sort_by_key(|desc| platform::display_rank(desc.mode));
-    let tiers: Vec<LayerTier> = offered
-        .into_iter()
-        .enumerate()
-        .map(|(i, desc)| {
-            let real = desc.stage.runnable();
-            let trial = desc.stage == ImplementationStage::Experimental;
-            let mut badges = Vec::new();
-            if real && platform::recommended(desc.mode) {
-                badges.push((tr::recommended_badge(), theme.success));
-            }
-            if platform::opens_port(desc.mode) {
-                badges.push((tr::port_badge(), theme.warning));
-            }
-            if trial {
-                badges.push((tr::matrix_badge_experimental(), theme.info));
-            }
-            if !real {
-                badges.push((tr::matrix_badge_reserved(), theme.muted_foreground));
-            } else if desc.capabilities.requires_admin {
-                badges.push((tr::matrix_badge_admin(), theme.warning));
-            } else {
-                badges.push((tr::matrix_badge_no_admin(), theme.success));
-            }
-            let tone = if !real {
-                theme.muted_foreground
-            } else if platform::recommended(desc.mode) {
-                theme.success
-            } else if platform::opens_port(desc.mode) {
-                theme.warning
-            } else {
-                theme.info
-            };
-            LayerTier {
-                code: if real {
-                    format!("{}", i + 1)
-                } else {
-                    "—".into()
-                },
-                title: descriptor::title(desc.mode),
-                tone,
-                badges,
-            }
-        })
-        .collect();
+    let listed = super::listed(app, view);
+    let total = listed.len();
     let header = h_flex()
         .items_center()
         .justify_between()
@@ -143,35 +110,33 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
         );
 
     let mut stack = v_flex().gap_0();
-    let total = tiers.len();
-    for (idx, tier) in tiers.into_iter().enumerate() {
-        let LayerTier {
-            code: tier_code,
-            title,
-            tone,
-            badges,
-        } = tier;
+    for (idx, desc) in listed.into_iter().enumerate() {
         let is_last = idx + 1 == total;
+        let tone = tone(desc, cx);
+        let mut badges = Vec::new();
+        if desc.stage.runnable() && platform::recommended(desc.mode) {
+            badges.push((tr::recommended_badge(), theme.success));
+        }
+        if platform::opens_port(desc.mode) {
+            badges.push((tr::port_badge(), theme.warning));
+        }
+        if desc.stage == ImplementationStage::Experimental {
+            badges.push((tr::matrix_badge_experimental(), theme.info));
+        }
+        if !desc.stage.runnable() {
+            badges.push((tr::matrix_badge_reserved(), theme.muted_foreground));
+        } else if desc.capabilities.requires_admin {
+            badges.push((tr::matrix_badge_admin(), theme.warning));
+        } else {
+            badges.push((tr::matrix_badge_no_admin(), theme.success));
+        }
+        // The line and chevron lead down to the next, deeper layer.
         let node_col = v_flex()
-            .w(px(52.))
+            .w(px(32.))
             .flex_shrink_0()
             .items_center()
-            .child(
-                div()
-                    .w(px(48.))
-                    .h(px(22.))
-                    .rounded_full()
-                    .bg(palette::status_tint(tone, dark))
-                    .border_1()
-                    .border_color(tone.opacity(0.55))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(BADGE_TEXT)
-                    .font_semibold()
-                    .text_color(tone)
-                    .child(tier_code),
-            )
+            .pt_2()
+            .child(step(idx, desc, cx))
             .when(!is_last, |col| {
                 col.child(div().w(px(2.)).flex_1().min_h(px(14.)).bg(theme.border))
                     .child(
@@ -190,29 +155,37 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
             .border_color(tone.opacity(0.28))
             .overflow_hidden()
             .mb(if is_last { px(0.) } else { px(8.) })
-            .child(div().w(px(3.)).flex_shrink_0().bg(tone))
+            .child(div().w(px(3.)).h_full().flex_shrink_0().bg(tone))
             .child(
-                v_flex().flex_1().min_w_0().px_3().py_2().gap_1().child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .text_size(CAPTION)
-                                .font_semibold()
-                                .text_color(theme.foreground)
-                                .child(title),
-                        )
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1()
-                                .flex_wrap()
-                                .children(badges.into_iter().map(|(lbl, c)| mini_tag(lbl, c))),
-                        ),
-                ),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .px_3()
+                    .py_2()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(tokens::BODY)
+                                    .font_semibold()
+                                    .text_color(theme.foreground)
+                                    .child(descriptor::title(desc.mode)),
+                            )
+                            .child(
+                                h_flex().items_center().gap_1().flex_wrap().children(
+                                    badges
+                                        .into_iter()
+                                        .map(|(label, color)| semantic_badge(label, color, cx)),
+                                ),
+                            ),
+                    )
+                    .child(hint(descriptor::description(desc), cx))
+                    .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground)),
             );
 
         stack = stack.child(

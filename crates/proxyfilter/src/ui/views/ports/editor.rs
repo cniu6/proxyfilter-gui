@@ -58,7 +58,6 @@ pub(in crate::ui) fn render(
                         .child(control::refresh_button(
                             "ports-editor-refresh-nics-spin",
                             Button::new("ports-editor-refresh-nics")
-                                .dense()
                                 .icon(AssetIcon::RefreshCw)
                                 .text_label(if app.ports.refreshing {
                                     tr::nic_refreshing()
@@ -128,7 +127,6 @@ pub(in crate::ui) fn render(
             .child(crate::ui::widgets::control::refresh_button(
                 "ports-reset-loopback-spin",
                 Button::new("ports-reset-loopback")
-                    .dense()
                     .icon(AssetIcon::RefreshCw)
                     .text_label(tr::reset_loopback()),
                 cx.listener(|this, _, window, cx| {

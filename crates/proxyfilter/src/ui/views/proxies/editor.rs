@@ -30,7 +30,6 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
     let entity = cx.entity().downgrade();
     let current_cipher = draft.cipher;
     let close_btn = Button::new("close-node-editor")
-        .dense()
         .ghost()
         .icon(IconName::Close)
         .accessibility_label(common::close())

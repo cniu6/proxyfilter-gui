@@ -255,7 +255,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         )
         .child(
             Button::new("profile-modal-close")
-                .dense()
                 .ghost()
                 .icon(IconName::Close)
                 .accessibility_label(common::close())

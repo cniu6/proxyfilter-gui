@@ -439,7 +439,6 @@ pub(in crate::ui) fn render_modal(
                 )
                 .child(
                     Button::new("encryption-modal-close")
-                        .dense()
                         .ghost()
                         .icon(IconName::Close)
                         .accessibility_label(tr::cancel())
