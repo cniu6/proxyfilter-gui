@@ -8,12 +8,14 @@ mod crypto_tests;
 mod encryption;
 mod native;
 mod ports;
+mod stack;
 pub use crypto::{
     decrypt_bytes, encrypt_bytes, is_encrypted_bytes, unlock_from_bytes, validate_passphrase,
     Argon2Params, CryptoError, DocKind, SessionKey, SessionKeyHandle, ENVELOPE_MAGIC,
     MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES,
 };
 pub use ports::{ProxyPort, MAX_PROXY_PORTS};
+pub use stack::{PortAuth, DEFAULT_PORT, PORT_RANGE};
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -30,7 +32,7 @@ pub use storage::{Language, PersistenceStore, Preferences, MAX_PROFILE_BYTES};
 pub const DEFAULT_ENGINE: EngineMode = EngineMode::Tun;
 
 /// Current configuration schema version.
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 fn default_true() -> bool {
     true
@@ -57,6 +59,11 @@ pub struct AppConfig {
     #[serde(default)]
     pub auto_start_listener: bool,
     pub mixed_listen_addr: String,
+    /// Password of the main Mixed port. None leaves it open to this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixed_auth: Option<PortAuth>,
+    /// Engines that run next to `active_engine`; see [`AppConfig::companions`].
+    pub stacked_engines: Vec<EngineMode>,
     /// Independent, machine-local HTTP/SOCKS listeners, opt-in per entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_ports: Vec<ProxyPort>,
@@ -100,7 +107,9 @@ impl Default for AppConfig {
             schema_version: CURRENT_SCHEMA_VERSION,
             active_engine: DEFAULT_ENGINE,
             auto_start_listener: false,
-            mixed_listen_addr: "127.0.0.1:17890".to_string(),
+            mixed_listen_addr: format!("127.0.0.1:{DEFAULT_PORT}"),
+            mixed_auth: None,
+            stacked_engines: stack::default_stack(),
             tun_name: "ProxyFilter-TUN".to_string(),
             tun_mtu: 1500,
             tun_ipv6: false,

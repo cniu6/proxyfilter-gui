@@ -161,6 +161,20 @@ fn mode_label(mode: EngineMode) -> &'static str {
     mode.short_name()
 }
 
+/// The primary engine and what runs beside it, e.g. "TUN + Mixed".
+fn stack_label(cfg: &AppConfig) -> String {
+    std::iter::once(cfg.active_engine)
+        .chain(cfg.companions())
+        .map(mode_label)
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+/// The main Mixed address belongs to the current selection.
+fn serves_main_port(cfg: &AppConfig) -> bool {
+    opens_port(cfg.active_engine) || cfg.companions().contains(&EngineMode::MixedInbound)
+}
+
 /// Distance from the click to the farthest viewport corner.
 fn ripple_radius(origin: Point<Pixels>, size: Size<Pixels>) -> f32 {
     let x = f32::from(origin.x).clamp(0., f32::from(size.width));
@@ -1132,6 +1146,23 @@ impl ProxyFilterApp {
     }
 
     // Release the read guard before queuing the runtime's background transaction.
+    /// Turn an engine that runs beside the selected one on or off.
+    pub(in crate::ui) fn set_stacked(
+        &mut self,
+        mode: EngineMode,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_config(
+            crate::i18n::engines::saved(),
+            window,
+            cx,
+            move |cfg| cfg.set_stacked(mode, on),
+            |_, _, _| {},
+        );
+    }
+
     fn change_config(
         &mut self,
         success: &'static str,

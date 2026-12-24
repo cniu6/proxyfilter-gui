@@ -36,6 +36,16 @@ crate::i18n::catalog! {
     field_route;
     field_enabled;
     enabled_warning;
+    auth_title;
+    auth_note;
+    auth_user;
+    auth_password;
+    auth_change(name);
+    main_port_title;
+    main_port_protocols;
+    main_port_follow;
+    main_port_follow_note;
+    main_port_served(address);
     save;
     err_name;
     err_invalid_addr;
@@ -71,7 +81,6 @@ crate::i18n::catalog! {
     traffic_up(rate, total);
     traffic_down(rate, total);
     active_connections(n);
-    legacy_title;
     saved;
     deleted;
     started;

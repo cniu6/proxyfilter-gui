@@ -33,8 +33,8 @@ pub mod windivert_engine;
 use anyhow::Result;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, DnsAndLeakConfig, EngineMode, ImplementationStage, RuleEngine,
-    TelemetryStore,
+    AdvancedProtectionConfig, DnsAndLeakConfig, EngineMode, ImplementationStage, PortAuth,
+    RuleEngine, TelemetryStore,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -63,6 +63,7 @@ pub use system_proxy::{
     SystemProxyManager, SystemProxyRecovery, SystemProxySnapshot, SystemProxyStatus,
     SystemProxyTarget,
 };
+pub use upstream::basic_token;
 
 /// Capabilities of this build for each registered routing engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +98,17 @@ pub struct EngineContext {
     pub tun_ipv6: bool,
     /// Independent Mixed port access, route and meter. Other engines leave it unset.
     pub port: Option<Arc<mixed::PortBinding>>,
+    /// How this engine is stacked with others.
+    pub stack: StackOptions,
+}
+
+/// What differs when an engine is started next to another one.
+#[derive(Debug, Clone, Default)]
+pub struct StackOptions {
+    /// Password of the main Mixed listener; independent ports carry their own.
+    pub mixed_auth: Option<Arc<PortAuth>>,
+    /// Runs beside another engine, which owns DNS and the default action.
+    pub companion: bool,
 }
 
 /// Lifecycle contract for pluggable engines and non-routable placeholders.

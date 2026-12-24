@@ -1,0 +1,204 @@
+//! The local Mixed port's defaults and password, and which engines can run
+//! next to the one that captures traffic.
+
+use super::AppConfig;
+use crate::{issue::Issue, EngineMode};
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use std::ops::RangeInclusive;
+
+/// Port of the local Mixed listener on a new install.
+pub const DEFAULT_PORT: u16 = 8765;
+/// Ports suggested for further listeners, kept away from the usual 7890-style ones.
+pub const PORT_RANGE: RangeInclusive<u16> = 8761..=8770;
+/// The default main listener written by schema 5 and older.
+const OLD_DEFAULT_LISTENER: &str = "127.0.0.1:17890";
+
+/// User name and password a client has to send to a Mixed port.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortAuth {
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for PortAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PortAuth(<redacted>)")
+    }
+}
+
+impl PortAuth {
+    /// SOCKS5 carries each field with a one-byte length and HTTP Basic splits
+    /// at the first colon, so both limits apply to one shared password.
+    pub fn validate(&self) -> Result<()> {
+        let field =
+            |text: &str| (1..=255).contains(&text.len()) && !text.chars().any(char::is_control);
+        ensure!(
+            field(&self.username) && field(&self.password) && !self.username.contains(':'),
+            Issue::PortAuth
+        );
+        Ok(())
+    }
+}
+
+impl EngineMode {
+    /// Whether `extra` can run while `self` is the engine that takes traffic.
+    ///
+    /// Two engines that both capture (TUN, WinDivert, the redirect engines)
+    /// would handle every connection twice, so only one of them runs. The
+    /// Mixed port only serves clients that connect to it, and the Windows
+    /// firewall rules only block, so those two can run next to another.
+    pub fn can_stack(self, extra: Self) -> bool {
+        match extra {
+            Self::MixedInbound => self != Self::MixedInbound,
+            Self::WfpFirewall => matches!(
+                self,
+                Self::Tun | Self::WinDivert | Self::DirectNic | Self::MixedInbound
+            ),
+            _ => false,
+        }
+    }
+
+    /// The modes that can ever be stacked on another one.
+    pub const STACKABLE: [Self; 2] = [Self::MixedInbound, Self::WfpFirewall];
+}
+
+pub(super) fn default_stack() -> Vec<EngineMode> {
+    vec![EngineMode::MixedInbound]
+}
+
+impl AppConfig {
+    /// Engines to run next to `active_engine`, in start order. A stacked choice
+    /// that does not fit the current engine is kept in the file and skipped.
+    pub fn companions(&self) -> Vec<EngineMode> {
+        EngineMode::STACKABLE
+            .into_iter()
+            .filter(|mode| {
+                self.stacked_engines.contains(mode)
+                    && self.active_engine.can_stack(*mode)
+                    && (*mode != EngineMode::MixedInbound || !self.port_serves_main_listener())
+            })
+            .collect()
+    }
+
+    /// An enabled independent port already listens where the Mixed port would.
+    pub fn port_serves_main_listener(&self) -> bool {
+        let Ok(main) = self.listener() else {
+            return false;
+        };
+        self.proxy_ports
+            .iter()
+            .any(|p| p.enabled && p.listen_addr.parse::<SocketAddr>() == Ok(main))
+    }
+
+    /// Turn a stacked mode on or off.
+    pub fn set_stacked(&mut self, mode: EngineMode, on: bool) {
+        self.stacked_engines.retain(|m| *m != mode);
+        if on {
+            self.stacked_engines.push(mode);
+        }
+    }
+
+    /// Move a file that still has the old default listener to the new one,
+    /// unless something in it already uses that port.
+    pub(super) fn adopt_default_port(&mut self) {
+        if self.schema_version >= 6 || self.mixed_listen_addr != OLD_DEFAULT_LISTENER {
+            return;
+        }
+        let taken = self
+            .proxy_ports
+            .iter()
+            .filter_map(|p| p.listen_addr.parse::<SocketAddr>().ok())
+            .any(|addr| addr.port() == DEFAULT_PORT)
+            || self.proxies.iter().any(|node| node.port == DEFAULT_PORT);
+        if !taken {
+            self.mixed_listen_addr = format!("127.0.0.1:{DEFAULT_PORT}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_port_and_the_firewall_stack() {
+        use EngineMode::*;
+        for primary in [
+            Tun,
+            WinDivert,
+            WfpCalloutRedirect,
+            NftRedirect,
+            EbpfRedirect,
+        ] {
+            assert!(primary.can_stack(MixedInbound), "{primary:?}");
+            assert!(!primary.can_stack(Tun) && !primary.can_stack(WinDivert));
+        }
+        assert!(Tun.can_stack(WfpFirewall) && WinDivert.can_stack(WfpFirewall));
+        assert!(!WfpCalloutRedirect.can_stack(WfpFirewall));
+        assert!(!WfpFirewall.can_stack(WfpFirewall));
+        assert!(!MixedInbound.can_stack(MixedInbound));
+    }
+
+    #[test]
+    fn companions_skip_what_does_not_fit_and_a_port_that_is_already_served() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.companions(), [EngineMode::MixedInbound]);
+        cfg.set_stacked(EngineMode::WfpFirewall, true);
+        assert_eq!(
+            cfg.companions(),
+            [EngineMode::MixedInbound, EngineMode::WfpFirewall]
+        );
+        cfg.active_engine = EngineMode::MixedInbound;
+        assert_eq!(cfg.companions(), [EngineMode::WfpFirewall]);
+        cfg.active_engine = EngineMode::Tun;
+        cfg.proxy_ports.push(crate::ProxyPort {
+            id: "a".into(),
+            name: "a".into(),
+            enabled: true,
+            listen_addr: cfg.mixed_listen_addr.clone(),
+            ..Default::default()
+        });
+        assert_eq!(cfg.companions(), [EngineMode::WfpFirewall]);
+    }
+
+    #[test]
+    fn only_the_untouched_old_default_moves_to_the_new_port() {
+        let load = |text: &str| super::super::native::decode_toml(text).unwrap();
+        let old = load("schema_version = 5\nmixed_listen_addr = '127.0.0.1:17890'\n");
+        assert_eq!(old.mixed_listen_addr, "127.0.0.1:8765");
+        assert_eq!(old.stacked_engines, default_stack());
+        for kept in ["127.0.0.1:7890", "localhost:17890", "[::1]:17890"] {
+            let cfg = load(&format!(
+                "schema_version = 5\nmixed_listen_addr = '{kept}'\n"
+            ));
+            assert_eq!(cfg.mixed_listen_addr, kept);
+        }
+        // Someone who chose 17890 again after the change keeps it.
+        let chosen = load("schema_version = 6\nmixed_listen_addr = '127.0.0.1:17890'\n");
+        assert_eq!(chosen.mixed_listen_addr, "127.0.0.1:17890");
+        let off = load("schema_version = 6\nstacked_engines = []\n");
+        assert!(off.companions().is_empty());
+    }
+
+    #[test]
+    fn a_password_needs_both_fields_within_the_protocol_limits() {
+        let auth = |u: &str, p: &str| PortAuth {
+            username: u.into(),
+            password: p.into(),
+        };
+        assert!(auth("me", "secret:with colon").validate().is_ok());
+        for bad in [
+            auth("", "x"),
+            auth("x", ""),
+            auth("a:b", "x"),
+            auth("x", "a\nb"),
+            auth(&"a".repeat(256), "x"),
+        ] {
+            assert!(bad.validate().is_err());
+        }
+        assert!(!format!("{:?}", auth("me", "hunter2")).contains("hunter2"));
+    }
+}

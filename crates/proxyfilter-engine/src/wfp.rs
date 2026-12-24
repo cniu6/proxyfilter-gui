@@ -41,13 +41,16 @@ impl ActiveWfp {
     /// Bring the installed filters in line with the current policy and the
     /// programs known so far. Filters that would stay the same are left alone.
     fn refresh(&mut self, what: &str) -> Result<()> {
-        let report = compiler::compile_wfp_specs(
+        let mut report = compiler::compile_wfp_specs(
             &self.ctx.rules.snapshot(),
             &self.ctx.dns_cfg.load(),
             self.ctx.protection.load().dns_ip_leak_protection,
             self_exe_path().as_deref(),
             self.programs.list(),
         );
+        if self.ctx.stack.companion {
+            report.drop_default_block();
+        }
         if report.specs != self.report.specs {
             self.installed_filters = self.session.apply_specs(&report.specs)?;
             self.ctx.telemetry.mem_logs().push(

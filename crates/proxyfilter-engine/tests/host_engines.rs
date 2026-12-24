@@ -309,6 +309,7 @@ fn context(rules: Vec<RoutingRule>, default: RuleAction) -> Arc<EngineContext> {
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     })
 }
 

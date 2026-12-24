@@ -22,6 +22,7 @@ mod profiles;
 mod remote;
 #[cfg(all(windows, feature = "desktop"))]
 mod session_end;
+mod stack;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "desktop")]
@@ -82,6 +83,7 @@ struct Lifecycle {
     active_engine: RwLock<Arc<dyn TrafficEngine>>,
     registry: EngineRegistry,
     ports: Arc<ports::Ports>,
+    companions: stack::Companions,
     system_port: RwLock<Option<String>>,
     #[cfg(feature = "desktop")]
     ip_info: Arc<ip_info::IpCache>,
@@ -305,6 +307,7 @@ impl UnifiedCore {
             active_engine: RwLock::new(engine),
             registry,
             ports,
+            companions: Default::default(),
             system_port: RwLock::new(None),
             #[cfg(feature = "desktop")]
             ip_info: Arc::default(),

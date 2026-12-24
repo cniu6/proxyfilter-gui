@@ -61,8 +61,8 @@ impl UnifiedCore {
                 state.ports.endpoint(id)
             } else {
                 let cfg = state.config.read();
-                (cfg.active_engine == EngineMode::MixedInbound
-                    && self.engine_status() == EngineStatus::Running)
+                state
+                    .main_listener_running(cfg.active_engine)
                     .then(|| listener(&cfg).ok())
                     .flatten()
             }
@@ -122,6 +122,13 @@ impl UnifiedCore {
         #[cfg(feature = "desktop")]
         state.ip_info.cancel_all();
         if let Err(error) = stop(&**state.active_engine.read())
+            .inspect_err(|error| notices::record(self.journal(), error))
+        {
+            first_error.get_or_insert(error);
+        }
+        if let Err(error) = state
+            .companions
+            .stop(None)
             .inspect_err(|error| notices::record(self.journal(), error))
         {
             first_error.get_or_insert(error);
@@ -194,10 +201,23 @@ impl Lifecycle {
         let candidate = self.rule_engine.candidate(&cfg);
         let ports = self.plan_ports(&cfg, &candidate)?;
         let reserve = !in_place && session.want_running;
+        // What to put back beside the old engine if this change is refused.
+        let previous = self.rule_engine.0.load_full();
+        let restore_companions = || {
+            if self.sync_companions(&old, &previous, running).is_err() {
+                notices::record(&self.journal, &notices::STACK_GUARD.into());
+            }
+        };
+        // A Mixed engine takes over the address the stacked port holds.
+        if cfg.active_engine == EngineMode::MixedInbound && !in_place {
+            self.companions.stop(Some(EngineMode::MixedInbound))?;
+        }
         if reserve {
             if let Err(error) = next.prepare(Arc::clone(&candidate)) {
                 let error = notices::classify(error, notices::RESERVE);
-                return Err(cleanup(&*next, error));
+                let error = cleanup(&*next, error);
+                restore_companions();
+                return Err(error);
             }
         }
         // A prepared listener owns the port, but accepts no traffic before the durable write.
@@ -207,11 +227,13 @@ impl Lifecycle {
         }
         if let Err(error) = self.persistence.save_config(&cfg) {
             let error = error.context(notices::SAVE);
-            return Err(if reserve {
+            let error = if reserve {
                 cleanup(&*next, error)
             } else {
                 error
-            });
+            };
+            restore_companions();
+            return Err(error);
         }
         let activation = ports.replace().and_then(|()| {
             if in_place {
@@ -226,6 +248,10 @@ impl Lifecycle {
             } else {
                 Ok(())
             }
+        });
+        let activation = activation.and_then(|()| {
+            let serving = next.status() == EngineStatus::Running;
+            self.sync_companions(&cfg, &candidate, serving)
         });
         if let Err(error) = activation {
             let mut error = error.context(notices::ACTIVATE);
@@ -249,6 +275,7 @@ impl Lifecycle {
                 notices::record(&self.journal, &error);
                 error = error.context(notices::ROLLBACK);
             }
+            restore_companions();
             *self.engine_error.write() = Some(Problem::from_error(&error));
             return Err(error);
         }
@@ -282,9 +309,7 @@ impl Lifecycle {
             let selected = self.system_port.read().clone();
             let next = if let Some(id) = selected.as_deref() {
                 self.ports.endpoint(id).map(|a| a.to_string())
-            } else if new_mode == EngineMode::MixedInbound
-                && self.active_engine.read().status() == EngineStatus::Running
-            {
+            } else if self.main_listener_running(new_mode) {
                 Some(new_addr)
             } else {
                 None
@@ -329,17 +354,23 @@ impl Lifecycle {
         let engine = self.active_engine.read();
         let result = (|| {
             check_engine(&**engine, &self.config.read())?;
-            if engine.status() == EngineStatus::Running {
-                return Ok(());
-            }
-            if engine.status() != EngineStatus::Stopped {
-                stop(&**engine)?;
-            }
             let ctx = self.rule_engine.0.load_full();
-            engine
-                .prepare(Arc::clone(&ctx))
-                .and_then(|()| start(&**engine, ctx))
-                .map_err(|error| cleanup(&**engine, error.context(start_problem(engine.mode()))))
+            if engine.status() != EngineStatus::Running {
+                if engine.status() != EngineStatus::Stopped {
+                    stop(&**engine)?;
+                }
+                engine
+                    .prepare(Arc::clone(&ctx))
+                    .and_then(|()| start(&**engine, Arc::clone(&ctx)))
+                    .map_err(|error| {
+                        cleanup(&**engine, error.context(start_problem(engine.mode())))
+                    })?;
+            }
+            let cfg = self.config.read().clone();
+            self.sync_companions(&cfg, &ctx, true).map_err(|error| {
+                let _ = self.companions.stop(None);
+                cleanup(&**engine, error)
+            })
         })();
         *self.engine_error.write() = result.as_ref().err().map(Problem::from_error);
         result
@@ -349,7 +380,9 @@ impl Lifecycle {
         if self.system_port.read().is_none() {
             let _ = self.system_proxy.restore();
         }
+        // The primary first: the rules stacked on it keep blocking meanwhile.
         stop(&**self.active_engine.read())?;
+        self.companions.stop(None)?;
         session.want_running = false;
         *self.engine_error.write() = None;
         Ok(())

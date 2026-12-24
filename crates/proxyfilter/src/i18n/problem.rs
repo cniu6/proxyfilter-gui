@@ -23,6 +23,7 @@ crate::i18n::catalog! {
     port_identity;
     port_bind;
     port_clients;
+    port_auth;
     port_duplicate;
     port_mixed;
     port_proxy;

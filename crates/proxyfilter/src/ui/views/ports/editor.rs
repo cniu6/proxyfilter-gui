@@ -1,4 +1,5 @@
 //! Draft editor: fields, adapter/address pickers, validation and commit.
+use super::auth::AuthDraft;
 use super::validate;
 use super::{model, Draft, Pending, RouteChoice};
 use crate::i18n::ports as tr;
@@ -172,6 +173,40 @@ pub(in crate::ui) fn render(
                 &entity,
             )),
     );
+
+    // Optional password; off by default.
+    form = form.child(
+        h_flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(crate::ui::tokens::BODY)
+                            .child(tr::auth_title()),
+                    )
+                    .child(hint(tr::auth_note(), cx)),
+            )
+            .child(
+                Switch::new("ports-password-switch")
+                    .accessibility_label(tr::auth_title())
+                    .checked(draft.auth.is_some())
+                    .on_change(cx.listener(|this, on: &bool, window, cx| {
+                        if let Some(draft) = &mut this.ports.draft {
+                            draft.auth = on.then(|| AuthDraft::new(None, window, cx));
+                        }
+                        cx.notify();
+                    })),
+            ),
+    );
+    if let Some(auth) = &draft.auth {
+        form = form.child(auth.render(cx));
+    }
 
     form = form.child(
         h_flex()

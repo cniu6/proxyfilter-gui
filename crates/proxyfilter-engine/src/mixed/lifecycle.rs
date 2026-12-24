@@ -96,7 +96,8 @@ fn start_worker(listener: TcpListener, settings: Published) -> Result<Worker> {
 /// opt in by pointing at the optional loopback listener.
 fn start_dns(ctx: &EngineContext) -> Result<Option<crate::dns::DnsRuntime>> {
     let cfg = ctx.dns_cfg.load_full();
-    if !cfg.server.enabled {
+    // Beside a capture engine its resolver is already running.
+    if !cfg.server.enabled || ctx.stack.companion {
         return Ok(None);
     }
     let listen = (cfg.server.listen_port != 0)

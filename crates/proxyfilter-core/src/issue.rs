@@ -32,6 +32,8 @@ pub enum Issue {
     PortBind,
     #[error("回环地址无需网卡和来源列表。其他地址须选监听网卡并填写同族来源 IP 或规范 CIDR，IPv4 至少 /16，IPv6 至少 /48。")]
     PortClients,
+    #[error("端口密码需要同时填写用户名和密码，各不超过 255 字节，用户名不能含冒号。")]
+    PortAuth,
     #[error("监听地址和端口重复，请选择其他组合。")]
     PortDuplicate,
     #[error("独立端口和 Mixed 引擎用了同一个监听地址。请改掉其中一个的端口，或换用其他引擎。")]

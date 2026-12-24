@@ -106,6 +106,15 @@ pub struct WfpCompileReport {
     pub truncated: bool,
 }
 
+impl WfpCompileReport {
+    /// Next to another engine that engine applies the default action, and it
+    /// can tell domains apart; blocking everything here would cut off what its
+    /// domain rules let through.
+    pub fn drop_default_block(&mut self) {
+        self.specs.retain(|spec| spec.weight != DEFAULT_WEIGHT);
+    }
+}
+
 pub fn ipv4_prefix_mask(prefix: u8) -> u32 {
     if prefix == 0 {
         0
