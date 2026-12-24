@@ -48,7 +48,7 @@
   "auto_start_title": "打开软件时自动启动",
   "auto_start_summary": "默认关闭：在你按下启动之前，不接管任何流量，也不开任何端口。",
   "matrix_title": "在 {os} 上该选哪个模式？",
-  "matrix_subtitle": "按推荐顺序排列。以下模式都不会往其他应用里注入代码。",
+  "matrix_subtitle": "从上到下由浅到深，编号越大越靠近系统底层。以下模式都不会往其他应用里注入代码。",
   "matrix_badge_no_admin": "免管理员",
   "matrix_badge_admin": "需管理员",
   "matrix_badge_reserved": "预留扩展",

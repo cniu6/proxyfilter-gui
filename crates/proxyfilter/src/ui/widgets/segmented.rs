@@ -85,7 +85,6 @@ struct SegItem {
 #[derive(IntoElement)]
 struct SlidingSegmented {
     id: SharedString,
-    compact: bool,
     wrap: bool,
     /// Items to a row; the strip stays on one row when they all fit in it.
     per_row: usize,
@@ -151,7 +150,7 @@ impl RenderOnce for SlidingSegmented {
         };
 
         let inner_radius = px((f32::from(ROW_RADIUS) - 1.5).max(3.));
-        let item_h = if self.compact { px(24.) } else { px(26.) };
+        let item_h = px(26.);
         let checked_bg = palette::checked(cx);
         let hover_bg = theme.secondary_hover.opacity(0.65);
         let primary = theme.primary;
@@ -388,7 +387,6 @@ where
         .collect();
     h_flex().min_w_0().child(SlidingSegmented {
         id,
-        compact: false,
         wrap,
         per_row: usize::MAX,
         selected: selected_index,
@@ -458,7 +456,6 @@ where
         .collect();
     h_flex().min_w_0().child(SlidingSegmented {
         id: id.into(),
-        compact: false,
         wrap: false,
         per_row: tabs_per_row(&widths, room),
         selected: selected_index,
@@ -505,7 +502,6 @@ where
         .collect();
     h_flex().min_w_0().child(SlidingSegmented {
         id,
-        compact: true,
         wrap: false,
         per_row: usize::MAX,
         selected: selected_index,

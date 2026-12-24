@@ -435,7 +435,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         )
         .child(
             Button::new("tun-modal-close")
-                .dense()
                 .ghost()
                 .icon(IconName::Close)
                 .accessibility_label(common::close())
@@ -453,7 +452,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .children([1280u16, 1400, 1500, 9000].into_iter().map(|preset| {
                 let active = modal.tun_mtu.text(cx).trim() == preset.to_string();
                 Button::new(("tun-mtu-preset", preset as usize))
-                    .dense()
                     .disabled(running)
                     .when(active, |b| b.primary())
                     .text_label(preset.to_string())

@@ -139,7 +139,7 @@ fn header(modal: &ProcModalState, cx: &Context<ProxyFilterApp>) -> Div {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(tokens::PAGE_TITLE)
+                        .text_size(tokens::SECTION_TITLE)
                         .font_semibold()
                         .child(tr::title()),
                 )

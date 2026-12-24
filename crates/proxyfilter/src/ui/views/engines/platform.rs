@@ -1,9 +1,8 @@
 //! Which modes this operating system offers, in the order the page lists them.
 //!
-//! The page shows only modes that can work on the running system. TUN comes
-//! first because it covers every app without opening a port. Next come the
-//! per-app redirects that need no injection and no virtual adapter; the local
-//! port is an opt-in extra for apps with their own proxy setting or 1-click OS proxy.
+//! The page shows only modes that can work on the running system, ordered by
+//! how deep they reach into it. TUN stays the recommended one; the local port
+//! is managed on the Proxy ports page.
 use crate::i18n::engines as tr;
 use proxyfilter_core::{EngineMode, DEFAULT_ENGINE};
 
@@ -52,15 +51,19 @@ pub(super) fn offered(mode: EngineMode, os: HostOs) -> bool {
     }
 }
 
-/// Recommended first, then the per-app redirects and other modes that open no
-/// port, then the opt-in port mode. Modes that share a rank never appear on the same system.
+/// How deep a mode reaches into the system, shallowest first: the routing
+/// table, the built-in packet filter, a virtual adapter, then kernel hooks on
+/// connections and last on packets. Modes that share a rank never appear on the
+/// same system.
 pub(super) fn display_rank(mode: EngineMode) -> u8 {
     match mode {
-        EngineMode::Tun => 0,
-        EngineMode::WinDivert | EngineMode::NftRedirect | EngineMode::NetworkExtension => 1,
-        EngineMode::WfpCalloutRedirect | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 2,
-        EngineMode::WfpFirewall => 3,
-        EngineMode::DirectNic => 4,
+        EngineMode::DirectNic => 0,
+        EngineMode::WfpFirewall => 1,
+        EngineMode::Tun => 2,
+        EngineMode::WfpCalloutRedirect | EngineMode::NftRedirect | EngineMode::NetworkExtension => {
+            3
+        }
+        EngineMode::WinDivert | EngineMode::EbpfRedirect | EngineMode::PfRedirect => 4,
         EngineMode::MixedInbound => 5,
     }
 }
@@ -79,7 +82,7 @@ fn tun_usage(os: HostOs) -> &'static str {
     }
 }
 
-/// When to pick a mode and what it needs, under the list's how-it-works text.
+/// When to pick a mode and what it needs, under the guide's how-it-works text.
 pub(super) fn usage(mode: EngineMode) -> &'static str {
     match mode {
         EngineMode::Tun => tun_usage(HostOs::current()),
@@ -127,19 +130,19 @@ mod tests {
     }
 
     #[test]
-    fn each_system_lists_only_its_modes_with_tun_first() {
+    fn each_system_lists_only_its_modes_deepest_last() {
         use EngineMode::*;
         assert_eq!(
             listed(HostOs::Windows),
-            [Tun, WinDivert, WfpCalloutRedirect, WfpFirewall, DirectNic,]
+            [DirectNic, WfpFirewall, Tun, WfpCalloutRedirect, WinDivert]
         );
         assert_eq!(
             listed(HostOs::Linux),
-            [Tun, NftRedirect, EbpfRedirect, DirectNic]
+            [DirectNic, Tun, NftRedirect, EbpfRedirect]
         );
         assert_eq!(
             listed(HostOs::MacOs),
-            [Tun, NetworkExtension, PfRedirect, DirectNic]
+            [DirectNic, Tun, NetworkExtension, PfRedirect]
         );
         assert!(listed(HostOs::Other).is_empty());
         assert!(recommended(Tun) && !recommended(MixedInbound));

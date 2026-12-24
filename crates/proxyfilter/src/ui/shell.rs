@@ -20,7 +20,6 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
-use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -135,7 +134,6 @@ impl ProxyFilterApp {
                                     row.child(
                                         Button::new("dismiss-recovery-notice")
                                             .ghost()
-                                            .dense()
                                             .icon(IconName::Close)
                                             .tooltip(crate::i18n::common::close())
                                             .accessibility_label(crate::i18n::common::close())

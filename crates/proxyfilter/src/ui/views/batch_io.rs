@@ -424,7 +424,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .child(div().text_size(tokens::BODY).font_semibold().child(title))
                 .child(
                     Button::new("batch-io-close")
-                        .dense()
                         .ghost()
                         .icon(IconName::Close)
                         .accessibility_label(common::close())

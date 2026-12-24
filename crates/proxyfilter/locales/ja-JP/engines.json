@@ -48,7 +48,7 @@
   "auto_start_title": "アプリを開いたときに自動で開始",
   "auto_start_summary": "初期状態ではオフです。開始を押すまで通信を引き受けず、ポートも開きません。",
   "matrix_title": "{os} ではどのモードを使えばよい？",
-  "matrix_subtitle": "おすすめ順に並んでいます。どのモードもほかのアプリにコードを注入しません。",
+  "matrix_subtitle": "上から下へ浅い順です。番号が大きいほどシステムの深い層で動きます。どのモードもほかのアプリにコードを注入しません。",
   "matrix_badge_no_admin": "管理者不要",
   "matrix_badge_admin": "管理者権限",
   "matrix_badge_reserved": "予約枠",

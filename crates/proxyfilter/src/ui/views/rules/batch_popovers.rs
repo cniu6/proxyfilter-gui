@@ -152,7 +152,7 @@ fn render_batch_group(
             let active = trimmed == g;
             let fill = g.clone();
             let e = entity.clone();
-            let mut btn = Button::new(format!("bg-chip-{g}")).dense();
+            let mut btn = Button::new(format!("bg-chip-{g}"));
             if active {
                 btn = btn.primary();
             }
@@ -288,8 +288,7 @@ fn render_batch_tags(
                 "bt-mode-add"
             } else {
                 "bt-mode-remove"
-            })
-            .dense();
+            });
             if mode == m {
                 b = b.primary();
             }
@@ -315,7 +314,7 @@ fn render_batch_tags(
             let active = parsed.iter().any(|t| t.eq_ignore_ascii_case(&tag));
             let picked = tag.clone();
             let e = entity.clone();
-            let mut btn = Button::new(format!("bt-chip-{tag}")).dense();
+            let mut btn = Button::new(format!("bt-chip-{tag}"));
             if active {
                 btn = btn.primary();
             }

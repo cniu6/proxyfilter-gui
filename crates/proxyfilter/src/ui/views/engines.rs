@@ -1,7 +1,7 @@
 //! The engine page: host compatibility strip, the current mode card (with the
 //! loopback port, exit IP check and opt-in system proxy only for modes that
 //! open a port), the modes this system offers with live readiness badges and
-//! switches, and a guide to which mode to use here.
+//! switches, and below them what each mode does and when to use it.
 mod commands;
 mod descriptor;
 mod independent;
@@ -36,7 +36,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
-use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
+use proxyfilter_engine::{
+    assess_engine, probe_host, EngineDescriptor, EngineStatus, ReadinessLevel,
+};
 pub(in crate::ui) use state::Review;
 pub(in crate::ui) use tun_modal::TunModalState;
 
@@ -201,23 +203,10 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     v_flex()
         .gap_2p5()
         .child(host_compat_strip(app, cx))
-        .map(|page| {
-            if mode == EngineMode::MixedInbound {
-                page.child(
-                    card(cx)
-                        .child(hint(crate::i18n::shell::legacy_capture(), cx))
-                        .child(
-                            Button::new("manage-legacy-port")
-                                .text_label(crate::i18n::shell::ports())
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.navigate(crate::ui::NavTab::Ports);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            } else {
-                page.child(listener::render(app, view, &address, auto_start, cx))
-            }
+        // A profile left on the loopback listener has no mode card here: its
+        // port is managed on the Proxy ports page.
+        .when(mode != EngineMode::MixedInbound, |page| {
+            page.child(listener::render(app, view, &address, auto_start, cx))
         })
         .when(mode == EngineMode::Tun, |page| {
             page.child(ipv6_control(app, view, cx))
@@ -226,7 +215,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             page.child(independent::render(app, view, cx))
         })
         .child(layers(app, view, cx))
-        .child(matrix::render(app, cx))
+        .child(matrix::render(app, view, cx))
 }
 
 pub(in crate::ui) fn legacy_port(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -380,21 +369,28 @@ fn switch_action(mode: EngineMode) -> Action {
     }
 }
 
-fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
+/// The modes both lists on this page show, shallowest first. A profile
+/// imported from another system keeps its own mode visible.
+fn listed(app: &ProxyFilterApp, view: View) -> Vec<&EngineDescriptor> {
     let os = platform::HostOs::current();
-    let back = fallback(app);
     let mut ordered: Vec<_> = app
         .descriptors
         .iter()
-        // A profile imported from another system keeps its mode visible.
         .filter(|desc| {
             desc.mode != EngineMode::MixedInbound
                 && (platform::offered(desc.mode, os) || desc.mode == view.mode)
         })
         .collect();
     ordered.sort_by_key(|desc| platform::display_rank(desc.mode));
+    ordered
+}
+
+/// The switches only: what each mode does is explained in the guide below,
+/// under the same numbers.
+fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let back = fallback(app);
     let theme = cx.theme().clone();
-    let rows = ordered.into_iter().enumerate().map(|(i, desc)| {
+    let rows = listed(app, view).into_iter().enumerate().map(|(i, desc)| {
         let switch = layer_switch(desc.mode, desc.stage, view, back);
         let readiness = assess_engine(desc.mode, &app.host_env);
         let on = matches!(
@@ -434,65 +430,58 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                     .flex_shrink_0()
                     .when(on, |rail| rail.bg(theme.primary)),
             )
+            .child(matrix::step(i, desc, cx))
             .child(
-                v_flex()
-                    .gap_0p5()
-                    .min_w_0()
+                h_flex()
                     .flex_1()
+                    .min_w_0()
+                    .gap_1p5()
+                    .items_center()
+                    .flex_wrap()
                     .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .flex_wrap()
-                            .child(
-                                div()
-                                    .text_size(tokens::TABLE_TEXT)
-                                    .font_semibold()
-                                    .text_color(if implemented {
-                                        theme.foreground
-                                    } else {
-                                        theme.muted_foreground
-                                    })
-                                    .child(title),
-                            )
-                            .when(platform::recommended(desc.mode) && implemented, |r| {
-                                r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
+                        div()
+                            .text_size(tokens::TABLE_TEXT)
+                            .font_semibold()
+                            .text_color(if implemented {
+                                theme.foreground
+                            } else {
+                                theme.muted_foreground
                             })
-                            .when_some(port_badge, |r, badge| r.child(badge))
-                            // Runtime status belongs only to the selected mode.
-                            // Readiness below answers a different question.
-                            .when(desc.mode == view.mode, |r| {
-                                let (label, color) = match view.status {
-                                    EngineStatus::Running => (shell::running(), theme.success),
-                                    EngineStatus::Degraded => (shell::degraded(), theme.danger),
-                                    EngineStatus::StubReady => {
-                                        (tr::reserved_layer(), theme.warning)
-                                    }
-                                    EngineStatus::Stopped => {
-                                        (tr::engine_not_running(), theme.muted_foreground)
-                                    }
-                                };
-                                r.child(
-                                    h_flex()
-                                        .id(("engine-runtime", desc.mode as usize))
-                                        .gap_1()
-                                        .role(Role::Status)
-                                        .aria_label(format!("{} · {label}", title))
-                                        .child(
-                                            div()
-                                                .w(px(6.))
-                                                .h(px(6.))
-                                                .flex_shrink_0()
-                                                .rounded_full()
-                                                .bg(color),
-                                        )
-                                        .child(semantic_badge(label, color, cx)),
-                                )
-                            })
-                            .child(readiness_badge(&readiness, cx)),
+                            .child(title),
                     )
-                    .child(hint(descriptor::description(desc), cx))
-                    .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground)),
+                    .when(platform::recommended(desc.mode) && implemented, |r| {
+                        r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
+                    })
+                    .when_some(port_badge, |r, badge| r.child(badge))
+                    // Runtime status belongs only to the selected mode.
+                    // Readiness below answers a different question.
+                    .when(desc.mode == view.mode, |r| {
+                        let (label, color) = match view.status {
+                            EngineStatus::Running => (shell::running(), theme.success),
+                            EngineStatus::Degraded => (shell::degraded(), theme.danger),
+                            EngineStatus::StubReady => (tr::reserved_layer(), theme.warning),
+                            EngineStatus::Stopped => {
+                                (tr::engine_not_running(), theme.muted_foreground)
+                            }
+                        };
+                        r.child(
+                            h_flex()
+                                .id(("engine-runtime", desc.mode as usize))
+                                .gap_1()
+                                .role(Role::Status)
+                                .aria_label(format!("{} · {label}", title))
+                                .child(
+                                    div()
+                                        .w(px(6.))
+                                        .h(px(6.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(color),
+                                )
+                                .child(semantic_badge(label, color, cx)),
+                        )
+                    })
+                    .child(readiness_badge(&readiness, cx)),
             )
             .child(div().flex_shrink_0().child(control))
     });

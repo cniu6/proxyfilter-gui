@@ -347,7 +347,7 @@ impl ProxyFilterApp {
                 cx.notify();
             }));
         h_flex()
-            .h(px(24.))
+            .h(px(22.))
             .items_center()
             .rounded_full()
             .border_1()

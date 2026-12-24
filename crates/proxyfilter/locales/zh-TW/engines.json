@@ -48,7 +48,7 @@
   "auto_start_title": "開啟軟體時自動啟動",
   "auto_start_summary": "預設關閉：在你按下啟動之前，不接管任何流量，也不開任何連接埠。",
   "matrix_title": "在 {os} 上該選哪個模式？",
-  "matrix_subtitle": "依推薦順序排列。以下模式都不會往其他應用裡注入程式碼。",
+  "matrix_subtitle": "由上到下由淺到深，編號越大越靠近系統底層。以下模式都不會往其他應用裡注入程式碼。",
   "matrix_badge_no_admin": "免管理員",
   "matrix_badge_admin": "需管理員",
   "matrix_badge_reserved": "預留擴展",

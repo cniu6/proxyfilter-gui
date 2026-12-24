@@ -58,7 +58,6 @@ pub(in crate::ui) fn render(
                         .child(control::refresh_button(
                             "ports-editor-refresh-nics-spin",
                             Button::new("ports-editor-refresh-nics")
-                                .dense()
                                 .icon(AssetIcon::RefreshCw)
                                 .text_label(if app.ports.refreshing {
                                     tr::nic_refreshing()

@@ -17,7 +17,6 @@ crate::i18n::catalog! {
     port_count(n);
     ipv6_capture;
     ipv6_note;
-    legacy_capture;
     os_pick;
     os_off;
     os_change(address);
