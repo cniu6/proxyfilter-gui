@@ -40,6 +40,7 @@
   "main_port_follow": "隨分流引擎一起開啟",
   "main_port_follow_note": "和所選引擎一起啟動、一起停止。",
   "main_port_served": "已啟用的代理連接埠正在使用 {address}。",
+  "main_port_moved": "{wanted} 被其他程式占用，這次使用的是 {used}，用戶端請填這個位址。",
   "save": "儲存",
   "err_invalid_addr": "請填寫具體的 IP 與連接埠（1-65535）。IPv6 位址請用方括號。",
   "err_loopback_nic": "回環埠不能綁定網卡。",

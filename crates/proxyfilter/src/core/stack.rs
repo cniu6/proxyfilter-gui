@@ -2,11 +2,12 @@
 //! Windows firewall rules (see `AppConfig::companions`). They live and stop
 //! with the primary engine.
 
-use super::{notices, Lifecycle, UnifiedCore};
+use super::{lifecycle::listener, notices, Lifecycle, UnifiedCore};
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
 use proxyfilter_core::{AppConfig, EngineMode};
 use proxyfilter_engine::{EngineContext, EngineStatus, TrafficEngine};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 struct Companion {
@@ -29,6 +30,15 @@ impl Companions {
         self.port_failed
             .load(std::sync::atomic::Ordering::Acquire)
             .then_some(notices::STACK_PORT)
+    }
+
+    /// Where the stacked Mixed port really listens.
+    fn listen_address(&self) -> Option<SocketAddr> {
+        self.running
+            .lock()
+            .iter()
+            .find(|c| c.mode == EngineMode::MixedInbound)
+            .and_then(|c| c.engine.listen_address())
     }
 
     fn is_running(&self, mode: EngineMode) -> bool {
@@ -144,6 +154,23 @@ impl Lifecycle {
         Ok(())
     }
 
+    /// What the main listener bound, while something of ours runs it.
+    fn bound_main(&self, mode: EngineMode) -> Option<SocketAddr> {
+        match mode {
+            EngineMode::MixedInbound => self.active_engine.read().listen_address(),
+            _ => self.companions.listen_address(),
+        }
+    }
+
+    /// Where the main listener takes clients: what it bound while running,
+    /// which is a fallback if the configured port was busy, else that one.
+    pub(super) fn main_socket(&self, cfg: &AppConfig) -> Result<SocketAddr> {
+        match self.bound_main(cfg.active_engine) {
+            Some(address) => Ok(address),
+            None => listener(cfg),
+        }
+    }
+
     /// Whether something of ours accepts clients on the main Mixed address.
     pub(super) fn main_listener_running(&self, mode: EngineMode) -> bool {
         match mode {
@@ -159,5 +186,13 @@ impl UnifiedCore {
     pub(crate) fn main_listener_running(&self) -> bool {
         let mode = self.config.read().active_engine;
         self.lifecycle.main_listener_running(mode)
+    }
+
+    /// The main listener's address to show and hand to clients.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub(crate) fn main_address(&self, cfg: &AppConfig) -> String {
+        self.lifecycle
+            .bound_main(cfg.active_engine)
+            .map_or_else(|| cfg.mixed_listen_addr.clone(), |a| a.to_string())
     }
 }

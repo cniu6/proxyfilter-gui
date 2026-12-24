@@ -63,7 +63,7 @@ impl UnifiedCore {
                 let cfg = state.config.read();
                 state
                     .main_listener_running(cfg.active_engine)
-                    .then(|| listener(&cfg).ok())
+                    .then(|| state.main_socket(&cfg).ok())
                     .flatten()
             }
             .context(Problem::new(
@@ -194,9 +194,10 @@ impl Lifecycle {
             .try_create(cfg.active_engine)
             .context(notices::ENGINE_UNKNOWN)?;
         check_engine(&*target, &cfg)?;
+        let wanted = listener(&cfg)?;
         let in_place = running
             && active.can_switch_in_place(cfg.active_engine)
-            && listener(&old)? == listener(&cfg)?;
+            && (listener(&old)? == wanted || active.listen_address() == Some(wanted));
         let next = if in_place {
             Arc::clone(&active)
         } else {
@@ -320,7 +321,8 @@ impl Lifecycle {
             let next = if let Some(id) = selected.as_deref() {
                 self.ports.endpoint(id).map(|a| a.to_string())
             } else if self.main_listener_running(new_mode) {
-                Some(new_addr)
+                let bound = self.main_socket(&self.config.read()).ok();
+                Some(bound.map_or(new_addr, |a| a.to_string()))
             } else {
                 None
             };

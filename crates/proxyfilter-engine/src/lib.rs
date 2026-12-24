@@ -110,6 +110,9 @@ pub struct StackOptions {
     pub mixed_auth: Option<Arc<PortAuth>>,
     /// Runs beside another engine, which owns DNS and the default action.
     pub companion: bool,
+    /// Ports the main listener may take instead while another program holds
+    /// the configured one.
+    pub fallback_ports: Vec<u16>,
 }
 
 /// Lifecycle contract for pluggable engines and non-routable placeholders.
@@ -119,6 +122,10 @@ pub trait TrafficEngine: Send + Sync {
     fn stage(&self) -> ImplementationStage;
     fn capabilities(&self) -> EngineCapabilities;
     fn status(&self) -> EngineStatus;
+    /// Where a running engine that opens a listener really bound it.
+    fn listen_address(&self) -> Option<std::net::SocketAddr> {
+        None
+    }
     /// Reserve resources without accepting traffic. `stop()` also releases a reservation.
     /// Engines without resources to reserve can retain the default no-op.
     fn prepare(&self, _ctx: Arc<EngineContext>) -> Result<()> {

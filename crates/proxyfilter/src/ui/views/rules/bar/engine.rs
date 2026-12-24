@@ -73,7 +73,7 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
             cfg.active_engine,
             stack_label(&cfg),
             cfg.stacked_engines.clone(),
-            cfg.mixed_listen_addr.clone(),
+            app.core.main_address(&cfg),
             cfg.port_serves_main_listener(),
         )
     };

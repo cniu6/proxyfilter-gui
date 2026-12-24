@@ -6,7 +6,7 @@
 //! echo is sent; no credentials, cookies or local data. The connection shows
 //! up in the connection log like any other.
 
-use super::{lifecycle::listener, UnifiedCore};
+use super::UnifiedCore;
 use crate::{i18n::engines as tr, problem::Problem};
 use anyhow::{ensure, Result};
 use parking_lot::RwLock;
@@ -53,7 +53,10 @@ impl UnifiedCore {
         );
         let (local, login) = {
             let cfg = self.config.read();
-            (listener(&cfg)?, login_header(cfg.mixed_auth.as_ref()))
+            (
+                self.lifecycle.main_socket(&cfg)?,
+                login_header(cfg.mixed_auth.as_ref()),
+            )
         };
         let slot = Arc::clone(&self.lifecycle.exit_ip);
         let mut current = slot.0.write();
@@ -85,7 +88,7 @@ impl UnifiedCore {
 
     /// The last check for the listener address that is saved now.
     pub(crate) fn exit_ip(&self) -> Option<ExitCheck> {
-        let local = listener(&self.config.read()).ok()?;
+        let local = self.lifecycle.main_socket(&self.config.read()).ok()?;
         match &*self.lifecycle.exit_ip.0.read() {
             Some((addr, state)) if *addr == local => Some(match state {
                 State::Running(_) => ExitCheck::Running,

@@ -118,7 +118,7 @@ $run.ExitCode
 | `schema_version` | 整数 | 当前为 6；自检样例写 4 也能被迁移 |
 | `active_engine` | `Tun`（默认）、`MixedInbound`、`WinDivert`、`WfpFirewall`、`WfpCalloutRedirect`、`DirectNic`、`NftRedirect`、`EbpfRedirect`、`PfRedirect`、`NetworkExtension` | 引擎可用性取决于系统与权限 |
 | `auto_start_listener` | 布尔 | 打开桌面时是否自动启动主引擎 |
-| `mixed_listen_addr` | 字符串，默认 `127.0.0.1:8765` | Mixed 的回环监听地址，自检请换临时端口 |
+| `mixed_listen_addr` | 字符串，默认 `127.0.0.1:8765` | Mixed 的回环监听地址，自检请换临时端口；保持默认值且 8765 被占用时会在 8761–8770 里换一个 |
 | `mixed_auth` | 表 `{ username, password }`，默认无 | 主端口的密码，不要打印 |
 | `stacked_engines` | 数组，默认 `["MixedInbound"]` | 随主引擎一起运行的项，可含 `MixedInbound`、`WfpFirewall`；自检只想跑主引擎时写 `[]` |
 | `proxy_ports` | 数组，最多 32 项 | 独立代理端口，每项 `enabled = true` 才启动 |

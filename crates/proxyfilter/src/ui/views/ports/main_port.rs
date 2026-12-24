@@ -48,6 +48,17 @@ pub(super) fn render(
             .child(follow_row(cfg, cx))
             .child(address_row(app, cfg, cx));
     }
+    let used = app.core.main_address(cfg);
+    if used
+        != cfg
+            .mixed_listen_addr
+            .replacen("localhost:", "127.0.0.1:", 1)
+    {
+        panel = panel.child(hint(
+            tr::main_port_moved(cfg.mixed_listen_addr.clone(), used),
+            cx,
+        ));
+    }
     panel
         .child(horizontal_rule(cx))
         .child(password(app, cfg, cx))

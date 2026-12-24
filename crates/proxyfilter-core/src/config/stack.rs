@@ -83,6 +83,27 @@ impl AppConfig {
             .collect()
     }
 
+    /// Ports of [`PORT_RANGE`] the main listener may take while another
+    /// program holds the default one, in the order to try them. A port the
+    /// user set is never replaced, so anything else gives none.
+    pub fn main_port_fallbacks(&self) -> Vec<u16> {
+        if self.mixed_listen_addr != format!("127.0.0.1:{DEFAULT_PORT}") {
+            return Vec::new();
+        }
+        // Leave alone what the file already gives to something else.
+        let ports: Vec<u16> = self
+            .proxy_ports
+            .iter()
+            .filter_map(|p| p.listen_addr.parse::<SocketAddr>().ok())
+            .map(|addr| addr.port())
+            .chain(self.proxies.iter().map(|node| node.port))
+            .collect();
+        (DEFAULT_PORT + 1..=*PORT_RANGE.end())
+            .chain(*PORT_RANGE.start()..DEFAULT_PORT)
+            .filter(|port| !ports.contains(port))
+            .collect()
+    }
+
     /// An enabled independent port already listens where the Mixed port would.
     pub fn port_serves_main_listener(&self) -> bool {
         let Ok(main) = self.listener() else {
@@ -162,6 +183,24 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(cfg.companions(), [EngineMode::WfpFirewall]);
+    }
+
+    #[test]
+    fn only_the_default_port_has_others_to_fall_back_to() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(
+            cfg.main_port_fallbacks(),
+            [8766, 8767, 8768, 8769, 8770, 8761, 8762, 8763, 8764]
+        );
+        cfg.proxy_ports.push(crate::ProxyPort {
+            listen_addr: "127.0.0.1:8766".into(),
+            ..Default::default()
+        });
+        assert_eq!(cfg.main_port_fallbacks()[0], 8767);
+        for chosen in ["127.0.0.1:8766", "127.0.0.1:17890", "[::1]:8765"] {
+            cfg.mixed_listen_addr = chosen.into();
+            assert!(cfg.main_port_fallbacks().is_empty(), "{chosen}");
+        }
     }
 
     #[test]

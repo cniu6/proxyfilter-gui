@@ -230,7 +230,7 @@ impl ProxyFilterApp {
             let cfg = self.core.config.read();
             (
                 SharedString::from(super::super::stack_label(&cfg)),
-                super::super::serves_main_port(&cfg).then(|| cfg.mixed_listen_addr.clone()),
+                super::super::serves_main_port(&cfg).then(|| self.core.main_address(&cfg)),
             )
         };
         let ports = self.core.running_ports();

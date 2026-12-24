@@ -40,6 +40,7 @@
   "main_port_follow": "振り分けエンジンと一緒に開始",
   "main_port_follow_note": "選んだエンジンと一緒に開始・停止します。",
   "main_port_served": "有効なプロキシ ポートが {address} をすでに使用しています。",
+  "main_port_moved": "{wanted} は別のプログラムが使用中のため、今回は {used} で待ち受けます。クライアントにはこのアドレスを設定してください。",
   "save": "保存",
   "err_invalid_addr": "具体的な IP とポート（1-65535）を入力してください。IPv6 は角括弧で囲みます。",
   "err_loopback_nic": "ループバックポートはアダプターにバインドできません。",

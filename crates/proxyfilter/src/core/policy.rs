@@ -109,6 +109,7 @@ fn context(
         stack: proxyfilter_engine::StackOptions {
             mixed_auth: cfg.mixed_auth.clone().map(Arc::new),
             companion: false,
+            fallback_ports: cfg.main_port_fallbacks(),
         },
     }
 }

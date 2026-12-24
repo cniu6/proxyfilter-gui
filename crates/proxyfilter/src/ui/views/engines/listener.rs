@@ -39,10 +39,13 @@ pub(super) fn render(
     // the opt-in modes that listen on the loopback address.
     let port = platform::opens_port(view.mode);
     // A stacked Mixed port is open even though the mode itself opens none.
-    let beside = !port && {
-        let companions = app.core.config.read().companions();
-        companions.contains(&EngineMode::MixedInbound)
-    };
+    let beside = (!port)
+        .then(|| {
+            let cfg = app.core.config.read();
+            let stacked = cfg.companions().contains(&EngineMode::MixedInbound);
+            stacked.then(|| app.core.main_address(&cfg))
+        })
+        .flatten();
     let heading = if port {
         tr::port_title().to_owned()
     } else {
@@ -115,10 +118,9 @@ pub(super) fn render(
             if port {
                 row.child(exit_line(app, running, cx))
             } else {
-                let note = if beside {
-                    tr::stacked_port_note(address)
-                } else {
-                    tr::no_port_note().into()
+                let note = match &beside {
+                    Some(at) => tr::stacked_port_note(at),
+                    None => tr::no_port_note().into(),
                 };
                 row.child(hint(note, cx).flex_1().min_w_0())
             }

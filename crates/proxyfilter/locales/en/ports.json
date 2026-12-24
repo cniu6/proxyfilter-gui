@@ -40,6 +40,7 @@
   "main_port_follow": "Start with the routing engine",
   "main_port_follow_note": "Starts and stops together with the engine you selected.",
   "main_port_served": "An enabled proxy port already listens on {address}.",
+  "main_port_moved": "{wanted} is in use by another program, so this run listens on {used}. Point clients at that address.",
   "save": "Save",
   "err_invalid_addr": "Enter a concrete IP and port (1-65535). IPv6 addresses use brackets.",
   "err_loopback_nic": "A loopback port must not bind to an adapter.",

@@ -46,6 +46,7 @@ crate::i18n::catalog! {
     main_port_follow;
     main_port_follow_note;
     main_port_served(address);
+    main_port_moved(wanted, used);
     save;
     err_name;
     err_invalid_addr;
