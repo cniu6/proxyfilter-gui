@@ -249,6 +249,8 @@ fn filtered<'a>(modal: &'a ProcModalState, query: &str) -> Vec<&'a ProgramFile> 
         .filter(|file| {
             needle.is_empty()
                 || file.name.to_lowercase().contains(&needle)
+                || crate::ui::app_names::friendly(&file.path.to_string_lossy())
+                    .is_some_and(|name| name.to_lowercase().contains(&needle))
                 || file.path.to_string_lossy().to_lowercase().contains(&needle)
         })
         .collect()
@@ -331,7 +333,7 @@ pub(super) fn table(
                     .filter_map(|ix| Some((ix, *list.get(ix)?)))
                     .map(|(ix, file)| {
                         let program = program(file);
-                        let name = rows::name_cell(&program, None, cx);
+                        let name = rows::name_cell(&program, 1, None, cx);
                         let name = if program.extra.is_empty() {
                             name
                         } else {

@@ -1,11 +1,10 @@
 //! Two overlapping area series over time with a value axis, time labels and a
-//! hover readout. Drawn with [`LivePath`] so a chart that changes every second
+//! hover readout. Drawn with [`PathBuilder`] so a chart that changes every second
 //! does not fill gpui's tessellated-shape cache (which kept growing the
 //! process while the overview stayed open).
-use super::live_path::LivePath;
 use gpui_kit::{
-    canvas, div, fill, point, px, relative, size, Bounds, Div, Hsla, ParentElement, Pixels,
-    SharedString, Styled,
+    canvas, div, fill, point, px, relative, size, Bounds, Div, Hsla, ParentElement, PathBuilder,
+    Pixels, SharedString, Styled,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -185,10 +184,10 @@ pub(in crate::ui) fn rate_chart(
                 let y_of = |v: f64| top_y + px(h * (1. - (v.max(0.) / top).clamp(0., 1.) as f32));
                 for row in 0..=ROWS {
                     let y = top_y + px(h * row as f32 / ROWS as f32);
-                    let mut line = LivePath::stroke(px(1.));
+                    let mut line = PathBuilder::stroke(px(1.));
                     line.move_to(point(left, y));
                     line.line_to(point(left + px(w), y));
-                    if let Some(path) = line.build() {
+                    if let Ok(path) = line.build() {
                         window.paint_path(path, frame.grid);
                     }
                 }
@@ -198,31 +197,31 @@ pub(in crate::ui) fn rate_chart(
                         continue;
                     }
                     let base = top_y + px(h);
-                    let mut area = LivePath::fill();
+                    let mut area = PathBuilder::fill();
                     area.move_to(point(x_of(0, n), base));
                     for (i, v) in vals.iter().enumerate() {
                         area.line_to(point(x_of(i, n), y_of(*v)));
                     }
                     area.line_to(point(x_of(n - 1, n), base));
                     area.close();
-                    if let Some(path) = area.build() {
+                    if let Ok(path) = area.build() {
                         window.paint_path(path, color.opacity(*fill_opacity));
                     }
-                    let mut line = LivePath::stroke(px(1.5));
+                    let mut line = PathBuilder::stroke(px(1.5));
                     line.move_to(point(x_of(0, n), y_of(vals[0])));
                     for (i, v) in vals.iter().enumerate().skip(1) {
                         line.line_to(point(x_of(i, n), y_of(*v)));
                     }
-                    if let Some(path) = line.build() {
+                    if let Ok(path) = line.build() {
                         window.paint_path(path, *color);
                     }
                 }
                 if let Some(slot) = hover.filter(|&s| s < len) {
                     let x = x_of(slot, len);
-                    let mut cursor = LivePath::stroke(px(1.));
+                    let mut cursor = PathBuilder::stroke(px(1.));
                     cursor.move_to(point(x, top_y));
                     cursor.line_to(point(x, top_y + px(h)));
-                    if let Some(path) = cursor.build() {
+                    if let Ok(path) = cursor.build() {
                         window.paint_path(path, frame.text.opacity(0.5));
                     }
                     for (vals, color, _) in &values {

@@ -233,6 +233,8 @@ pub struct UiPrefs {
     pub details_width: Option<u16>,
     /// Connections folded by program instead of one flat list.
     pub conn_grouped: bool,
+    /// Live tables keep their row order while the pointer is on them.
+    pub hold_order: bool,
     /// Column widths, hidden columns and sorting the user changed.
     pub tables: TablePrefs,
 }
@@ -257,6 +259,7 @@ impl Default for UiPrefs {
             details: true,
             details_width: None,
             conn_grouped: false,
+            hold_order: true,
             tables: TablePrefs::default(),
         }
     }
@@ -311,6 +314,7 @@ impl UiPrefs {
                     prefs.details_width = inner.parse().ok().filter(|w| DETAILS_W.contains(w));
                 }
                 "conn_grouped" => prefs.conn_grouped = parse_flag(inner, false),
+                "hold_order" => prefs.hold_order = parse_flag(inner, true),
                 _ => prefs.tables.read(key, inner),
             }
         }
@@ -348,6 +352,7 @@ impl UiPrefs {
             line("details", flag_key(self.details)),
             line("details_width", &details_width),
             line("conn_grouped", flag_key(self.conn_grouped)),
+            line("hold_order", flag_key(self.hold_order)),
             self.tables.write(line),
         ]
         .concat();
@@ -395,6 +400,7 @@ mod tests {
             details: false,
             details_width: Some(420),
             conn_grouped: true,
+            hold_order: false,
             tables: {
                 let mut tables = TablePrefs::default();
                 tables.set_width("conn", "app", Some(210));

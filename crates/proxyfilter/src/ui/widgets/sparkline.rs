@@ -1,5 +1,7 @@
 //! Compact GPU smooth dual-curve 60-second traffic sparkline with hover crosshair.
-use gpui_kit::{canvas, fill, point, px, size, Bounds, Div, Hsla, ParentElement, Pixels, Styled};
+use gpui_kit::{
+    canvas, fill, point, px, size, Bounds, Div, Hsla, ParentElement, PathBuilder, Pixels, Styled,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -135,10 +137,10 @@ pub(in crate::ui) fn dual_sparkline(
                     // Subtle top and middle horizontal reference lines (no heavy box)
                     for frac in [0.0_f32, 0.5_f32] {
                         let y = bounds.top() + px(top_pad + frac * usable_h);
-                        let mut rule = crate::ui::widgets::live_path::LivePath::stroke(px(1.0));
+                        let mut rule = PathBuilder::stroke(px(1.0));
                         rule.move_to(point(bounds.left() + px(pad_x), y));
                         rule.line_to(point(bounds.right() - px(pad_x), y));
-                        if let Some(path) = rule.build() {
+                        if let Ok(path) = rule.build() {
                             window.paint_path(path, guide_color);
                         }
                     }
@@ -155,12 +157,12 @@ pub(in crate::ui) fn dual_sparkline(
                         if pts.len() < 2 {
                             continue;
                         }
-                        let mut line = crate::ui::widgets::live_path::LivePath::stroke(px(1.75));
+                        let mut line = PathBuilder::stroke(px(1.75));
                         line.move_to(to_pt(&pts[0]));
                         for p in &pts[1..] {
                             line.line_to(to_pt(p));
                         }
-                        if let Some(path) = line.build() {
+                        if let Ok(path) = line.build() {
                             window.paint_path(path, color.opacity(0.95));
                         }
                     }
@@ -170,10 +172,10 @@ pub(in crate::ui) fn dual_sparkline(
                         let up_pt = to_pt(&up_raw[slot]);
                         let down_pt = to_pt(&down_raw[slot]);
 
-                        let mut cursor = crate::ui::widgets::live_path::LivePath::stroke(px(1.0));
+                        let mut cursor = PathBuilder::stroke(px(1.0));
                         cursor.move_to(point(up_pt.x, bounds.top() + px(top_pad)));
                         cursor.line_to(point(up_pt.x, bounds.bottom() - px(bot_pad)));
-                        if let Some(path) = cursor.build() {
+                        if let Ok(path) = cursor.build() {
                             window.paint_path(path, guide_color.opacity(1.8));
                         }
 
@@ -239,10 +241,10 @@ pub(in crate::ui) fn sparkline(
                     let usable_h = (h - top_pad - bot_pad).max(2.0);
                     let base_y = bounds.top() + px(h - bot_pad);
 
-                    let mut base = crate::ui::widgets::live_path::LivePath::stroke(px(1.0));
+                    let mut base = PathBuilder::stroke(px(1.0));
                     base.move_to(point(bounds.left(), base_y));
                     base.line_to(point(bounds.right(), base_y));
-                    if let Some(path) = base.build() {
+                    if let Ok(path) = base.build() {
                         window.paint_path(path, color.opacity(0.24));
                     }
 
@@ -269,7 +271,7 @@ pub(in crate::ui) fn sparkline(
                         return;
                     }
 
-                    let mut area = crate::ui::widgets::live_path::LivePath::fill();
+                    let mut area = PathBuilder::fill();
                     let first = to_pt(&smooth[0]);
                     area.move_to(point(first.x, base_y));
                     area.line_to(first);
@@ -279,16 +281,16 @@ pub(in crate::ui) fn sparkline(
                     let last = to_pt(smooth.last().unwrap());
                     area.line_to(point(last.x, base_y));
                     area.close();
-                    if let Some(path) = area.build() {
+                    if let Ok(path) = area.build() {
                         window.paint_path(path, color.opacity(0.14));
                     }
 
-                    let mut line = crate::ui::widgets::live_path::LivePath::stroke(px(1.6));
+                    let mut line = PathBuilder::stroke(px(1.6));
                     line.move_to(first);
                     for p in &smooth[1..] {
                         line.line_to(to_pt(p));
                     }
-                    if let Some(path) = line.build() {
+                    if let Ok(path) = line.build() {
                         window.paint_path(path, color.opacity(0.95));
                     }
 

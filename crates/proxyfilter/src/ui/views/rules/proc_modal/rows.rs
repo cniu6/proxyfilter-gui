@@ -2,11 +2,11 @@
 use super::select::{folder_of, Program};
 use super::{window, ProcModalState, Source};
 use crate::i18n::rules::programs as tr;
-use crate::ui::views::connections::table::tick_box;
+use crate::ui::views::connections::table::{count_pill, tick_box};
 use crate::ui::widgets::control::menu_item;
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
-use crate::ui::{app_icons, ProxyFilterApp};
+use crate::ui::{app_icons, app_names, ProxyFilterApp};
 use gpui_kit::component::{h_flex, menu::ContextMenuExt, theme::ActiveTheme, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -58,26 +58,42 @@ pub(super) fn nothing(modal: &ProcModalState, none_at_all: bool, cx: &App) -> An
         .into_any_element()
 }
 
-pub(super) fn name_cell(program: &Program, tag: Option<&'static str>, cx: &App) -> Cell {
+/// The program as people know it, the file a rule will match in grey beside
+/// it, and how many processes of it run.
+pub(super) fn name_cell(
+    program: &Program,
+    processes: usize,
+    tag: Option<&'static str>,
+    cx: &App,
+) -> Cell {
     let unknown = program.name.is_empty();
     let name = if unknown {
         crate::i18n::rule_editor::unknown_process().to_owned()
     } else {
         program.name.clone()
     };
+    let count = (processes > 1).then(|| count_pill(processes, cx));
     h_flex()
         .min_w_0()
         .items_center()
         .gap_1p5()
         .child(app_icons::app_icon(&program.path, &program.name, 16., cx))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_medium()
-                .when(unknown, |d| d.text_color(cx.theme().muted_foreground))
-                .child(name),
-        )
+        .map(|cell| match app_names::friendly(&program.path) {
+            Some(friendly) => cell
+                .child(app_names::name_span(friendly.to_string()).font_medium())
+                .children(count)
+                .child(app_names::file_tag(&program.name, cx)),
+            None => cell
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_medium()
+                        .when(unknown, |d| d.text_color(cx.theme().muted_foreground))
+                        .child(name),
+                )
+                .children(count),
+        })
         .children(tag.map(|tag| {
             div()
                 .flex_shrink_0()
@@ -97,8 +113,7 @@ pub(super) fn path_cell(path: &str, cx: &App) -> Cell {
 pub(super) fn pid_text(pids: &[u32]) -> String {
     match pids {
         [] | [0] => "—".to_owned(),
-        [only] => only.to_string(),
-        [first, ..] => format!("{first} ({})", pids.len()),
+        [first, ..] => first.to_string(),
     }
 }
 
@@ -248,6 +263,6 @@ mod tests {
         assert_eq!(super::pid_text(&[]), "—");
         assert_eq!(super::pid_text(&[0]), "—");
         assert_eq!(super::pid_text(&[7]), "7");
-        assert_eq!(super::pid_text(&[7, 8, 9]), "7 (3)");
+        assert_eq!(super::pid_text(&[7, 8, 9]), "7");
     }
 }

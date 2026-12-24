@@ -67,6 +67,7 @@ pub(in crate::ui) fn step(
         app.sync_conn_hold();
     }
     app.conn_view.focus = Some(places[to].clone());
+    app.conn_view.menu_focus = false;
     app.conn_scroll.scroll_to_item(to, ScrollStrategy::Nearest);
     cx.notify();
 }

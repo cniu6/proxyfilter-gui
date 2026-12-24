@@ -116,7 +116,7 @@ fn filtered<'a>(modal: &'a ProcModalState, query: &str) -> Vec<&'a FamilyRow> {
         .flat_map(|family| &family.rows)
         .filter(|row| {
             needle.is_empty()
-                || row.program.name.to_lowercase().contains(&needle)
+                || row.program.named(&needle)
                 || row.program.path.to_lowercase().contains(&needle)
                 || row.pids.iter().any(|pid| pid.to_string().contains(&needle))
         })
@@ -254,7 +254,7 @@ pub(super) fn table(
                     .map(|(ix, row)| {
                         let live = live(modal, &row.program);
                         let cells: Vec<Cell> = vec![
-                            rows::name_cell(&row.program, None, cx),
+                            rows::name_cell(&row.program, row.pids.len(), None, cx),
                             role_cell(row.role, cx),
                             rows::path_cell(&row.program.path, cx),
                             running::rate_cell(live, cx),

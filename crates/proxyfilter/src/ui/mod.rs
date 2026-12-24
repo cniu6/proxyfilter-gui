@@ -1,6 +1,7 @@
 //! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
 mod accent;
 pub(crate) mod app_icons;
+mod app_names;
 pub(crate) mod appearance;
 pub(crate) mod assets;
 mod chain_draft;
@@ -35,6 +36,7 @@ mod updates;
 mod views;
 mod welcome;
 mod widgets;
+pub(crate) mod window_open;
 
 use crate::core::{AppCommand, CommandState, UnifiedCore};
 use crate::{
@@ -340,6 +342,8 @@ pub struct ProxyFilterApp {
 pub(crate) struct MainWindowState {
     pub(crate) entity: Option<Entity<ProxyFilterApp>>,
     pub(crate) hidden_window: bool,
+    /// A reopen is in flight; windows open on a later turn of the event loop.
+    opening: bool,
 }
 
 impl Global for MainWindowState {}
@@ -352,6 +356,9 @@ pub(crate) fn reopen_main_window(
     activation_token: Option<String>,
     cx: &mut App,
 ) {
+    if std::mem::replace(&mut cx.default_global::<MainWindowState>().opening, true) {
+        return;
+    }
     let prefs = entity.update(cx, |app, cx| {
         cx.default_global::<MainWindowState>().hidden_window = false;
         app.current_prefs()
@@ -359,7 +366,7 @@ pub(crate) fn reopen_main_window(
     let options = crate::main_window_options(&prefs, cx);
     let title = "ProxyFilterGUI";
     let content = entity.clone();
-    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+    let build = move |window: &mut Window, cx: &mut App| {
         let dark = appearance::apply(prefs.theme, Some(window), cx);
         appearance::apply_backdrop(window, prefs.backdrop, cx);
         appearance::frame(window, dark);
@@ -378,10 +385,14 @@ pub(crate) fn reopen_main_window(
             cx.notify();
         });
         entity.clone()
+    };
+    window_open::open_then(options, cx, build, |opened, cx| {
+        let state = cx.default_global::<MainWindowState>();
+        state.opening = false;
+        if opened.is_err() {
+            state.hidden_window = true;
+        }
     });
-    if opened.is_err() {
-        cx.default_global::<MainWindowState>().hidden_window = true;
-    }
 }
 
 impl ProxyFilterApp {
@@ -653,6 +664,7 @@ impl ProxyFilterApp {
             details: self.desk.details,
             details_width: self.desk.details_width,
             conn_grouped: self.conn_view.grouped,
+            hold_order: self.desk.hold_order,
             tables: self.desk.tables.clone(),
         }
     }

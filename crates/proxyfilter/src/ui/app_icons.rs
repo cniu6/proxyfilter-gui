@@ -435,7 +435,7 @@ fn parse_desktop_entry(text: &str) -> Option<(String, String)> {
             continue;
         }
         if let Some(val) = line.strip_prefix("Exec=") {
-            exec_bin = parse_desktop_exec_basename(val);
+            exec_bin = exec_basename(val);
         } else if let Some(val) = line.strip_prefix("Icon=") {
             let trimmed = val.trim();
             if !trimmed.is_empty() {
@@ -447,7 +447,7 @@ fn parse_desktop_entry(text: &str) -> Option<(String, String)> {
 }
 
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-fn parse_desktop_exec_basename(exec: &str) -> Option<String> {
+pub(crate) fn exec_basename(exec: &str) -> Option<String> {
     let mut rest = exec.trim();
     loop {
         if rest.is_empty() {
@@ -515,7 +515,7 @@ fn linux_icon_candidates(
 }
 
 #[cfg(target_os = "linux")]
-fn linux_data_dirs() -> Vec<std::path::PathBuf> {
+pub(crate) fn linux_data_dirs() -> Vec<std::path::PathBuf> {
     use std::path::PathBuf;
 
     let mut dirs = Vec::new();

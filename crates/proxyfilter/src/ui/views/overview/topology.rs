@@ -289,7 +289,7 @@ fn ribbons(bands: Vec<Band>, colors: Vec<Hsla>, height: f32, grow: f32) -> Div {
                         // A path that carried no bytes yet (a block, a fresh
                         // connection) still gets a hairline, so it stays visible.
                         let band = band.thick(MIN_RIBBON);
-                        let mut path = crate::ui::widgets::live_path::LivePath::fill();
+                        let mut path = PathBuilder::fill();
                         path.move_to(point(x0, y(band.from.0)));
                         path.cubic_bezier_to(
                             point(x1, y(band.to.0)),
@@ -303,7 +303,7 @@ fn ribbons(bands: Vec<Band>, colors: Vec<Hsla>, height: f32, grow: f32) -> Div {
                             point(mid, y(band.from.1)),
                         );
                         path.close();
-                        if let Some(path) = path.build() {
+                        if let Ok(path) = path.build() {
                             window.paint_path(path, colors[band.link]);
                         }
                     }

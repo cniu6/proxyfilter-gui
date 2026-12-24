@@ -29,7 +29,7 @@ arc-swap = "1.7"
 parking_lot = "0.12"
 ipnet = { version = "2.10", features = ["serde"] }
 smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp"] }
-gpui-kit = { version = "=0.8.1", default-features = false, features = ["gpui-fast", "component", "assets"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 hkdf = "0.13"
@@ -42,3 +42,10 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Local builds that should be optimized but not slow to link; releases keep the
+# profile above. `cargo build --profile quick -p proxyfilter`.
+[profile.quick]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

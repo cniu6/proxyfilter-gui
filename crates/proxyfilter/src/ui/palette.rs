@@ -381,6 +381,25 @@ pub(super) fn apply(cx: &mut App) {
     style_scrollbars(dark, cx);
 }
 
+/// The app's scrollbars snap: no enter, exit or widen animation.
+fn scrollbar_motion() -> ScrollbarMotion {
+    ScrollbarMotion::default()
+        .with_enter(Duration::ZERO)
+        .with_exit(Duration::ZERO)
+        .with_expand(Duration::ZERO)
+}
+
+/// gpui-component rebuilds the Base theme on its own (for one, after it has
+/// probed the system font, which runs once `apply` has already returned), and
+/// that replaces the styles below with its hover-only scrollbars. Called before
+/// every frame to put them back; the motion marks the styles as ours.
+pub(super) fn keep_scrollbars(cx: &mut App) {
+    let current = cx.global::<gpui_kit::base::Theme>().scrollbar.motion();
+    if current != scrollbar_motion() {
+        style_scrollbars(Theme::global(cx).is_dark(), cx);
+    }
+}
+
 /// Thin Windows 11 / Argus scrollbars (4 px -> 6 px thumb on a 10 px clear track).
 fn style_scrollbars(dark: bool, cx: &mut App) {
     let (_, g) = palette_pair(dark);
@@ -389,12 +408,7 @@ fn style_scrollbars(dark: bool, cx: &mut App) {
     let clear = transparent_black();
     gpui_kit::base::Theme::global_mut(cx).scrollbar = ScrollbarTheme::new()
         .with_mode(ScrollbarMode::Always)
-        .with_motion(
-            ScrollbarMotion::default()
-                .with_enter(Duration::ZERO)
-                .with_exit(Duration::ZERO)
-                .with_expand(Duration::ZERO),
-        )
+        .with_motion(scrollbar_motion())
         .with_styles(
             ScrollbarStyles::default()
                 .track(|t| t.bg(clear).border_color(clear).width(px(10.)))

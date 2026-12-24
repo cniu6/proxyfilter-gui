@@ -69,6 +69,7 @@ gpui_kit::assets::icon_assets!(
         AppWindow,
         Minimize2,
         Monitor,
+        MousePointer2,
         Moon,
         Network,
         Palette,

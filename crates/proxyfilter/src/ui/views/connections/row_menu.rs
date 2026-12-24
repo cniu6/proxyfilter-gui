@@ -47,6 +47,9 @@ impl Subject {
 
 /// A right click moves the focus here and holds the list still for the menu.
 pub(super) fn opened(app: &mut ProxyFilterApp, focus: Focus) {
+    if app.conn_view.focus.is_none() {
+        app.conn_view.menu_focus = true;
+    }
     app.conn_view.focus = Some(focus);
     app.conn_view.menu_open = true;
     *app.conn_view.menu.borrow_mut() = None;

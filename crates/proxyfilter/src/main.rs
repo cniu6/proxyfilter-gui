@@ -317,7 +317,7 @@ fn desktop_remote(
             let mut options = main_window_options(&prefs, cx);
             options.window_bounds = Some(WindowBounds::Windowed(startup_error_window_bounds(cx)));
             small_title_row(&mut options);
-            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let build = move |window: &mut Window, cx: &mut App| {
                 let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
                 ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
                 ui::appearance::frame(window, dark);
@@ -326,12 +326,14 @@ fn desktop_remote(
                 #[cfg(target_os = "linux")]
                 ui::claim_x11_frame(window, prefs.system_frame);
                 cx.new(|cx| ui::remote::RemoteView::new(data_dir, report, cx))
+            };
+            ui::window_open::open_then(options, cx, build, move |opened, cx| {
+                if opened.is_err() {
+                    let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+                    *failure.borrow_mut() = Some(anyhow::Error::new(problem));
+                    cx.quit();
+                }
             });
-            if opened.is_err() {
-                let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
-                *failure.borrow_mut() = Some(anyhow::Error::new(problem));
-                cx.quit();
-            }
         });
     });
     run_result?;
@@ -512,7 +514,8 @@ fn open_main_window(
     minimized: bool,
     auto_activate: Option<crate::elevation::ElevationTarget>,
     cx: &mut gpui_kit::App,
-) -> gpui_kit::Result<()> {
+    then: impl FnOnce(gpui_kit::Result<()>, &mut gpui_kit::App) + 'static,
+) {
     use gpui_kit::*;
     use ui::ProxyFilterApp;
     #[cfg(unix)]
@@ -527,7 +530,7 @@ fn open_main_window(
     .detach();
     let options = main_window_options(&prefs, cx);
     let title = "ProxyFilterGUI";
-    let opened_window = gpui_kit::open_window(options, cx, move |window, cx| {
+    let build = move |window: &mut Window, cx: &mut App| {
         let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
         ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
         ui::appearance::frame(window, dark);
@@ -544,11 +547,13 @@ fn open_main_window(
             crate::system::activate_app();
         }
         cx.new(|cx| ProxyFilterApp::new(core, auto_activate, window, cx))
+    };
+    ui::window_open::open_then(options, cx, build, move |opened, cx| {
+        let opened = opened.map(|entity| {
+            cx.default_global::<ui::MainWindowState>().entity = Some(entity);
+        });
+        then(opened, cx);
     });
-    if let Ok((_, entity)) = &opened_window {
-        cx.default_global::<ui::MainWindowState>().entity = Some(entity.clone());
-    }
-    opened_window.map(|_| ())
 }
 
 #[cfg(feature = "desktop")]
@@ -601,7 +606,7 @@ fn desktop_unlock(
             let view_dir = data_dir.clone();
             let slot = Rc::clone(&unlocked_slot);
             let unlock_failure = Rc::clone(&failure);
-            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let build = move |window: &mut Window, cx: &mut App| {
                 let dark = ui::appearance::apply(view_prefs.theme, Some(window), cx);
                 ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
                 ui::appearance::frame(window, dark);
@@ -617,35 +622,43 @@ fn desktop_unlock(
                         window,
                         cx,
                         move |core, win, cx| {
-                            let opened_main = open_main_window(
+                            let unlock_window = win.window_handle();
+                            let slot = Rc::clone(&slot);
+                            let unlock_failure = Rc::clone(&unlock_failure);
+                            open_main_window(
                                 std::sync::Arc::clone(&core),
                                 main_prefs.clone(),
                                 minimized,
                                 auto_activate,
                                 cx,
+                                move |opened_main, cx| {
+                                    if opened_main.is_ok() {
+                                        *slot.borrow_mut() = Some(core);
+                                        let _ = unlock_window
+                                            .update(cx, |_, window, _| window.remove_window());
+                                    } else {
+                                        // Drop `core` immediately so the data-dir lock is
+                                        // released and surface the window-creation failure.
+                                        *unlock_failure.borrow_mut() = Some(anyhow::Error::new(
+                                            Problem::new(crate::i18n::cli::window_error, "PF1107"),
+                                        ));
+                                        cx.quit();
+                                    }
+                                },
                             );
-                            if opened_main.is_ok() {
-                                *slot.borrow_mut() = Some(core);
-                                win.remove_window();
-                            } else {
-                                // Drop `core` immediately so the data-dir lock is released
-                                // and surface the window-creation failure.
-                                *unlock_failure.borrow_mut() = Some(anyhow::Error::new(
-                                    Problem::new(crate::i18n::cli::window_error, "PF1107"),
-                                ));
-                                cx.quit();
-                            }
                         },
                     )
                 })
+            };
+            ui::window_open::open_then(options, cx, build, move |opened, cx| {
+                if opened.is_err() {
+                    *failure.borrow_mut() = Some(anyhow::Error::new(Problem::new(
+                        crate::i18n::cli::window_error,
+                        "PF1107",
+                    )));
+                    cx.quit();
+                }
             });
-            if opened.is_err() {
-                *failure.borrow_mut() = Some(anyhow::Error::new(Problem::new(
-                    crate::i18n::cli::window_error,
-                    "PF1107",
-                )));
-                cx.quit();
-            }
         });
     });
     if let Some(core) = unlocked_core.take() {
@@ -725,27 +738,34 @@ fn desktop(
                 small_title_row(&mut options);
             }
             let owner = boot.as_ref().ok().cloned();
-            let opened = match boot {
-                Ok(core) => open_main_window(core, prefs, minimized, auto_activate, cx),
-                Err(failure) => gpui_kit::open_window(options, cx, move |window, cx| {
-                    let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
-                    ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
-                    ui::appearance::frame(window, dark);
-                    ui::appearance::apply_window_icon(window);
-                    window.set_window_title(title);
-                    #[cfg(target_os = "linux")]
-                    ui::claim_x11_frame(window, prefs.system_frame);
-                    cx.new(|_| ui::startup_error::StartupErrorView::new(failure))
-                })
-                .map(|_| ()),
-            };
-            if opened.is_err() {
-                let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
-                if let Some(core) = owner {
-                    core.journal().record(problem.code());
+            let report = Rc::clone(&failure);
+            let check = move |opened: gpui_kit::Result<()>, cx: &mut App| {
+                if opened.is_err() {
+                    let problem = Problem::new(crate::i18n::cli::window_error, "PF1107");
+                    if let Some(core) = owner {
+                        core.journal().record(problem.code());
+                    }
+                    *report.borrow_mut() = Some(anyhow::Error::new(problem));
+                    cx.quit();
                 }
-                *failure.borrow_mut() = Some(anyhow::Error::new(problem));
-                cx.quit();
+            };
+            match boot {
+                Ok(core) => open_main_window(core, prefs, minimized, auto_activate, cx, check),
+                Err(failure) => {
+                    let build = move |window: &mut Window, cx: &mut App| {
+                        let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
+                        ui::appearance::apply_backdrop(window, prefs.backdrop, cx);
+                        ui::appearance::frame(window, dark);
+                        ui::appearance::apply_window_icon(window);
+                        window.set_window_title(title);
+                        #[cfg(target_os = "linux")]
+                        ui::claim_x11_frame(window, prefs.system_frame);
+                        cx.new(|_| ui::startup_error::StartupErrorView::new(failure))
+                    };
+                    ui::window_open::open_then(options, cx, build, move |opened, cx| {
+                        check(opened.map(|_| ()), cx)
+                    });
+                }
             }
         });
     });
