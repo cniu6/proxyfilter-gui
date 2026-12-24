@@ -47,6 +47,8 @@ fn field(text: &str) -> Cow<'_, str> {
 /// Presentation-only labels, resolved in the caller's locale. The action must
 /// already be redacted when the caller's policy hides interface identifiers.
 pub struct ConnectionLogLabels<'a> {
+    /// Wall-clock time of the record, in the zone the reader expects.
+    pub time: &'a str,
     pub process: &'a str,
     pub protocol: &'a str,
     pub state: &'a str,
@@ -55,11 +57,9 @@ pub struct ConnectionLogLabels<'a> {
     pub milliseconds: &'a str,
 }
 
-/// Emits a single bounded UTC line. Never includes a process path, local source
+/// Emits a single bounded line. Never includes a process path, local source
 /// address or interface field. Sanitize each display value, not the finished line.
 pub fn format_connection_log(c: &ConnectionRecord, labels: ConnectionLogLabels<'_>) -> String {
-    let secs = (c.timestamp_ms / 1000) % 86400;
-    let (hh, mm, ss) = (secs / 3600, secs / 60 % 60, secs % 60);
     let host = field(&c.dst_host);
     let host = if host.contains(':') && !host.starts_with('[') {
         Cow::Owned(format!("[{host}]"))
@@ -67,7 +67,8 @@ pub fn format_connection_log(c: &ConnectionRecord, labels: ConnectionLogLabels<'
         host
     };
     format!(
-        "[{hh:02}:{mm:02}:{ss:02}] {} · {} {host}:{} · {} · {} [{}] · ↑ {} B ↓ {} B · {} {}",
+        "[{}] {} · {} {host}:{} · {} · {} [{}] · ↑ {} B ↓ {} B · {} {}",
+        field(labels.time),
         field(labels.process),
         field(labels.protocol),
         c.dst_port,

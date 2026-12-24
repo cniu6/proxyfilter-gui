@@ -3,7 +3,7 @@
   "snapshot": "{count} 件中 {shown} 件を表示",
   "private_direct": "新しい直接接続は合計数のみに集計され、接続の詳細やアプリごとの使用量は記録されません。",
   "logs": "テキストログ",
-  "log_limit": "一致する先頭 {count} 件 · UTC",
+  "log_limit": "一致する先頭 {count} 件 · ローカル時刻",
   "no_logs": "ログはまだありません",
   "no_matches": "一致する接続はありません",
   "change_filter": "別の語で検索するか、列見出しの絞り込みを広げてください。",

@@ -12,8 +12,8 @@ use crate::ui::tokens::{
 };
 use crate::ui::widgets::control::ControlExt;
 use gpui_kit::component::{
-    h_flex, scroll::ScrollableElement, theme::ActiveTheme, v_flex, Icon, IconName, Sizable,
-    StyledExt,
+    h_flex, scroll::ScrollableElement, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon,
+    IconName, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -290,6 +290,8 @@ pub(crate) fn footer(
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
+    let right: SharedString = right.into();
+    let full = right.clone();
     h_flex()
         .flex_shrink_0()
         .w_full()
@@ -304,7 +306,15 @@ pub(crate) fn footer(
         .text_size(CAPTION)
         .text_color(theme.muted_foreground)
         .child(div().min_w_0().truncate().child(left.into()))
-        .child(div().min_w_0().truncate().child(right.into()))
+        // The hint is the part a narrow window cuts off.
+        .child(
+            div()
+                .id("table-footer-hint")
+                .min_w_0()
+                .truncate()
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .child(right),
+        )
 }
 
 /// The empty state drawn inside the frame instead of the body.

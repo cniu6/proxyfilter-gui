@@ -1,20 +1,23 @@
 //! The vital figures as one strip: download, upload, connections and rule
 //! matching side by side, each a large light number over its last minutes.
 //! The overview opens with it and the connection list can carry it on top.
+//! Pointing at a cell reads its curve: the time and the value at that time.
 use crate::format::{format_bps, format_bytes, format_duration_ns};
 use crate::i18n::{desk, overview as tr};
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, BAND_H, CAPTION, CARD_RADIUS, FIGURE_SIZE};
 use crate::ui::typography;
-use crate::ui::widgets::sparkline::sparkline;
+use crate::ui::widgets::sparkline::{sample_at, sparkline};
+use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::TelemetrySnapshot;
+use proxyfilter_core::{TelemetrySnapshot, ThroughputPoint};
+use std::rc::Rc;
 
 struct Cell {
     id: &'static str,
-    title: &'static str,
+    title: String,
     value: String,
     sub: String,
     /// What the curve shows: the highest value of the period, or the share
@@ -27,7 +30,33 @@ struct Cell {
 const NARROW_H: Pixels = px(104.);
 const NARROW_FIGURE: Pixels = px(24.);
 
-pub(in crate::ui) fn render(snap: &TelemetrySnapshot, narrow: bool, cx: &App) -> Div {
+pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let snap = &app.snapshot;
+    let narrow = app.compact;
+    let len = snap.history.len();
+    let cells: Vec<AnyElement> = cells(snap, cx)
+        .into_iter()
+        .enumerate()
+        .map(|(ix, mut spec)| {
+            let hover = app
+                .band_hover
+                .filter(|&(cell, slot)| cell == ix && slot < len)
+                .map(|(_, slot)| slot);
+            if let Some(slot) = hover {
+                let point = &snap.history[slot];
+                let value = readout(ix, point);
+                // A narrow cell has no room for both on one line.
+                if narrow {
+                    spec.title = point.tick_label.clone();
+                    spec.sub = value;
+                } else {
+                    spec.sub = format!("{} · {value}", point.tick_label);
+                }
+            }
+            let bounds = app.band_bounds[ix].clone();
+            cell(spec, ix, hover, bounds, len, narrow, cx)
+        })
+        .collect();
     let theme = cx.theme();
     h_flex()
         .flex_shrink_0()
@@ -39,12 +68,24 @@ pub(in crate::ui) fn render(snap: &TelemetrySnapshot, narrow: bool, cx: &App) ->
         .bg(theme.secondary)
         .border_1()
         .border_color(theme.border)
-        .children(
-            cells(snap, cx)
-                .into_iter()
-                .enumerate()
-                .map(|(ix, spec)| cell(spec, ix > 0, narrow, cx)),
-        )
+        .children(cells)
+}
+
+/// What the curve of cell `ix` showed at one sample.
+fn readout(ix: usize, point: &ThroughputPoint) -> String {
+    match ix {
+        0 => super::chart_rate(point.down_kbps),
+        1 => super::chart_rate(point.up_kbps),
+        2 => format!("{} {}", desk::sb_active(), point.active_connections),
+        _ => {
+            let sum = point.direct_kbps + point.proxy_kbps;
+            if sum > 0.0 {
+                desk::proxied((point.proxy_kbps / sum * 100.0).round() as u64)
+            } else {
+                "—".to_owned()
+            }
+        }
+    }
 }
 
 /// `12.4 MiB/s` as a figure and its unit.
@@ -55,13 +96,40 @@ fn split_unit(value: &str) -> (&str, &str) {
         .unwrap_or((value, ""))
 }
 
-fn cell(spec: Cell, ruled: bool, narrow: bool, cx: &App) -> Div {
+fn cell(
+    spec: Cell,
+    ix: usize,
+    hover: Option<usize>,
+    bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    len: usize,
+    narrow: bool,
+    cx: &mut Context<ProxyFilterApp>,
+) -> AnyElement {
+    let on_move = {
+        let bounds = bounds.clone();
+        cx.listener(
+            move |this: &mut ProxyFilterApp, ev: &MouseMoveEvent, _, cx| {
+                let at = sample_at(bounds.get(), ev.position.x, len).map(|slot| (ix, slot));
+                if this.band_hover != at {
+                    this.band_hover = at;
+                    cx.notify();
+                }
+            },
+        )
+    };
+    let on_leave = cx.listener(move |this: &mut ProxyFilterApp, inside: &bool, _, cx| {
+        if !*inside && this.band_hover.is_some_and(|(cell, _)| cell == ix) {
+            this.band_hover = None;
+            cx.notify();
+        }
+    });
     let theme = cx.theme();
     let (figure, unit) = split_unit(&spec.value);
     // Words such as "sampling" are no figure and would not fit at its size.
     let worded = !figure.starts_with(|c: char| c.is_ascii_digit());
     let size = match (worded, narrow) {
         (true, _) => px(18.),
+        (_, true) if figure.len() > 4 => px(20.),
         (_, true) => NARROW_FIGURE,
         _ => FIGURE_SIZE,
     };
@@ -71,7 +139,7 @@ fn cell(spec: Cell, ruled: bool, narrow: bool, cx: &App) -> Div {
         .min_w_0()
         .h_full()
         .overflow_hidden()
-        .when(ruled, |c| c.border_l_1().border_color(theme.border))
+        .when(ix > 0, |c| c.border_l_1().border_color(theme.border))
         // The curve lies behind the figures, along the bottom.
         .child(
             div()
@@ -84,12 +152,15 @@ fn cell(spec: Cell, ruled: bool, narrow: bool, cx: &App) -> Div {
                     spec.series,
                     spec.color,
                     if narrow { px(30.) } else { px(42.) },
-                    cx,
+                    hover,
+                    bounds,
                 )),
         )
         .child(
             v_flex()
                 .id(spec.id)
+                .on_mouse_move(on_move)
+                .on_hover(on_leave)
                 .role(Role::Label)
                 // AccessKit exposes static text through Value, including the UIA name.
                 .aria_value(format!("{} · {} · {}", spec.title, spec.value, spec.sub))
@@ -139,7 +210,8 @@ fn cell(spec: Cell, ruled: bool, narrow: bool, cx: &App) -> Div {
                                 .text_size(size)
                                 .font_light()
                                 .line_height(relative(1.2))
-                                .truncate()
+                                .when(worded, |figure| figure.truncate())
+                                .when(!worded, |figure| figure.flex_shrink_0().whitespace_nowrap())
                                 .child(figure.to_owned()),
                         )
                         .child(
@@ -154,10 +226,15 @@ fn cell(spec: Cell, ruled: bool, narrow: bool, cx: &App) -> Div {
                     div()
                         .truncate()
                         .text_size(CAPTION)
-                        .text_color(theme.muted_foreground)
+                        .text_color(if hover.is_some() {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        })
                         .child(spec.sub),
                 ),
         )
+        .into_any_element()
 }
 
 fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
@@ -233,7 +310,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
     [
         Cell {
             id: "overview-download",
-            title: tr::download(),
+            title: tr::download().to_owned(),
             value: rate(snap.current_down_bps),
             sub: tr::total_down(format_bytes(snap.total_down_bytes)),
             ceiling: rate_ceiling(peak_down),
@@ -242,7 +319,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
         },
         Cell {
             id: "overview-upload",
-            title: tr::upload(),
+            title: tr::upload().to_owned(),
             value: rate(snap.current_up_bps),
             sub: tr::total_up(format_bytes(snap.total_up_bytes)),
             ceiling: rate_ceiling(peak_up),
@@ -251,7 +328,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
         },
         Cell {
             id: "overview-active",
-            title: tr::active(),
+            title: tr::active().to_owned(),
             value: snap.active_connections.to_string(),
             sub: tr::active_tcp_udp(
                 snap.active_tcp_connections,
@@ -268,7 +345,7 @@ fn cells(snap: &TelemetrySnapshot, cx: &App) -> [Cell; 4] {
         },
         Cell {
             id: "overview-share",
-            title: eval_title,
+            title: eval_title.to_owned(),
             value: eval_value,
             sub: eval_sub,
             ceiling: if share_pct > 0 && snap.avg_rule_eval_ns > 0 {

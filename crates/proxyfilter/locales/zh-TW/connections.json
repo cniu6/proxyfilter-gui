@@ -3,7 +3,7 @@
   "snapshot": "當前快照 {shown} / {count} 條",
   "private_direct": "新直連只計入匯總，不記錄連線詳情和應用用量。",
   "logs": "文字日誌",
-  "log_limit": "當前篩選前 {count} 條 · 時間為 UTC",
+  "log_limit": "當前篩選前 {count} 條 · 本機時間",
   "no_logs": "暫無日誌",
   "no_matches": "沒有符合的連線",
   "change_filter": "換個搜尋詞，或在表頭的漏斗裡把篩選放寬。",

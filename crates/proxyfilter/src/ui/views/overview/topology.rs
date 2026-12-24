@@ -204,13 +204,12 @@ fn column(key: &'static str, nodes: &[Node], slots: &[(f32, f32)], width: f32, c
         .enumerate()
         .map(|(i, (n, (top, h)))| {
             let accent = color(n.kind, cx);
-            let tip = format!(
-                "{} · {} · {} · {}",
-                n.label,
-                format_bps(n.rate.round() as u64),
-                format_bytes(n.bytes),
-                tr::topology_flows(n.conns)
-            );
+            // Built once on hover, so no live speed here: the box shows it.
+            let tip = if n.kind == Kind::Block {
+                tr::topology_tip_blocked(n.label.clone(), n.conns)
+            } else {
+                tr::topology_tip(n.label.clone(), format_bytes(n.bytes), n.conns)
+            };
             let lead = match (&n.icon, n.kind) {
                 (Some((path, name)), _) => {
                     app_icons::app_icon(path, name, 15., cx).into_any_element()

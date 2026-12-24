@@ -43,9 +43,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         .flex_1()
         .min_h_0()
         .gap(GAP)
-        .when(banded, |page| {
-            page.child(band::render(&app.snapshot, app.compact, cx))
-        })
+        .when(banded, |page| page.child(band::render(app, cx)))
         .when(!direct_details, |page| {
             page.child(hint(tr::private_direct(), cx))
         })
