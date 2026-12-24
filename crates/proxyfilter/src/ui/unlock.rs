@@ -105,8 +105,9 @@ impl UnlockView {
         cx.spawn_in(window, async move |weak, cx| {
             let outcome = task.await;
             let _ = weak.update_in(cx, |this, window, cx| {
-                this.busy = false;
                 match outcome {
+                    // Stays busy: the main window opens on a later turn and
+                    // then closes this one, so a second Enter must not unlock.
                     Ok(core) => {
                         this.passphrase.update(cx, |state, cx| {
                             state.set_value("", window, cx);
@@ -114,6 +115,7 @@ impl UnlockView {
                         (this.on_unlocked)(core, window, cx);
                     }
                     Err(err) => {
+                        this.busy = false;
                         let problem = Problem::from_error(&err);
                         this.error = Some((problem, None));
                         this.passphrase.update(cx, |state, cx| {

@@ -75,7 +75,7 @@
 
 | 项目 | 结论 |
 | --- | --- |
-| 版本 | `gpui-base`、`gpui-component`、`gpui-kit`、`gpui-kit-assets` 均为 `0.8.1`，`rust-i18n 4.2.4`；组件库注册点为 `rust_i18n::i18n!("locales", fallback="en")` |
+| 版本 | `gpui-base`、`gpui-component`、`gpui-kit`、`gpui-kit-assets` 均为 `1.1.0`，`rust-i18n 4.2.4`；组件库注册点为 `rust_i18n::i18n!("locales", fallback="en")` |
 | 可见菜单 | 输入框右键菜单（剪切/复制/粘贴/全选）、清空按钮、显示/隐藏密码、命令面板占位、列表与设置搜索框、分页、表格排序、对话框确定/取消均有中英对照，中文与英文文案互不混用 |
 | 本项目未使用的组件 | `Combobox` 未使用，`Combobox.placeholder` 的键名大小写与库内 YAML 不一致，一旦启用会显示键名原文；复制按钮的 `Copy` 无障碍标签缺键。两者都是上游库缺陷，本项目不自行绕过，升级时一并复核 |
 

@@ -449,7 +449,8 @@ impl Render for ProductSurface {
 }
 
 impl gpui_kit::base::RootPlugin for ProductSurface {
-    fn prepare(&mut self, window: &mut Window, _: &mut Context<Self>) {
+    fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        palette::keep_scrollbars(cx);
         let scale = f32::from(UI_SCALE_PCT.load(Ordering::Relaxed));
         window.set_rem_size(px(16. * scale / 100.));
     }

@@ -1,7 +1,7 @@
 //! Native fallback dialog when DirectX 11 / DXGI fails to initialize.
 //!
 //! Release builds on Windows enable `windows_subsystem = "windows"`, so a
-//! `panic!` inside `gpui-fast-windows` (`DirectXDevices::new()`) or an `Err`
+//! `panic!` inside GPUI's Windows platform (`failed to initialize graphics`) or an `Err`
 //! from `open_window()` (`DirectXRenderer::new()`) would otherwise exit with
 //! no visible message. This guard catches graphics-init panics and `PF1107`
 //! window-creation failures and shows a single actionable `MessageBoxW`.
@@ -13,9 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static DIALOG_SHOWN: AtomicBool = AtomicBool::new(false);
 
-/// Match panic messages raised by `gpui-fast-windows` / D3D11 / DXGI setup.
+/// Match panic messages raised by GPUI's Windows platform / D3D11 / DXGI setup.
 pub(crate) fn is_graphics_init_error(message: &str) -> bool {
     const PATTERNS: &[&[&str]] = &[
+        // GPUI's own wrapper; the cause behind it need not name Direct3D.
+        &["failed", "to", "initialize", "graphics"],
         &["failed", "to", "initialize", "directx"],
         &["creating", "directx"],
         &["directx"],
@@ -113,6 +115,9 @@ mod tests {
         ));
         assert!(is_graphics_init_error(
             "Required feature StructuredBuffer is not supported by GPU/driver"
+        ));
+        assert!(is_graphics_init_error(
+            "failed to initialize graphics: Creating devices: no suitable adapter"
         ));
         assert!(!is_graphics_init_error("index out of bounds"));
         assert!(!is_graphics_init_error("broken config file"));

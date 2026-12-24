@@ -6,7 +6,6 @@ pub mod control;
 pub mod dashed_group;
 pub mod dense_table;
 pub mod label;
-pub mod live_path;
 pub mod pill;
 pub mod rate_chart;
 pub mod reorder;

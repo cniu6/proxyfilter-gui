@@ -8,7 +8,7 @@
 
 ## 保持边界，优先复用
 
-采用 Rust 2021 工作区。Windows 默认产物为单进程 `proxyfilter.exe`，组合 Tokio 和 `gpui-kit = 0.8.1`（`gpui-fast`、`component`、`assets`）。升级先检查[工作区清单](Cargo.toml)和锁文件，说明兼容性与回退方案。
+采用 Rust 2021 工作区。Windows 默认产物为单进程 `proxyfilter.exe`，组合 Tokio 和 `gpui-kit = 1.1.0`（官方 GPUI 0.3.0；`gpui-pre`、`component`、`assets`、`x11`）。升级先检查[工作区清单](Cargo.toml)和锁文件，说明兼容性与回退方案。
 
 | 位置 | 职责 | 禁止事项 |
 | --- | --- | --- |

@@ -38,14 +38,6 @@ impl Styled for Label {
     }
 }
 
-impl IntoElement for Label {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Label {
     type RequestLayoutState = Option<Shaped>;
     type PrepaintState = ();
