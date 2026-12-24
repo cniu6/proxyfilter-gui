@@ -121,34 +121,34 @@ Linux 实窗，简体中文界面，每页浅色和深色各一张，都是 2720
 
 ### macOS 与 Linux 实窗预览
 
-这一组是改版前拍的，用来看各平台的窗口按钮和托盘菜单。
+各平台的窗口按钮和托盘菜单，2026-12-24 按现在的界面重拍。
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 流量总览（浅色主题）" /><br />
-      <sub><b>macOS 浅色总览</b>（原生红黄绿按钮与亮色侧栏，PR #2 实窗）</sub>
+      <img src="docs/screenshots/platforms/macos-overview.png" alt="macOS 流量总览（浅色主题）" /><br />
+      <sub><b>macOS 浅色总览</b>（原生红黄绿按钮，GitHub 的 macOS 机器实窗）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盘中文菜单" /><br />
+      <img src="docs/screenshots/platforms/macos-tray.png" alt="macOS 托盘中文菜单" /><br />
       <sub><b>macOS 托盘菜单</b>（自适应菜单栏图标 · 打开 / 隐藏 / 退出）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
+      <img src="docs/screenshots/platforms/linux-wayland-gnome.png" alt="Linux Wayland GNOME（Mutter）" /><br />
       <sub><b>Linux Wayland · GNOME</b>（Mutter 46.2 嵌套实窗，自绘标题栏）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盘菜单" /><br />
-      <sub><b>Linux KDE 托盘</b>（StatusNotifier 图标与菜单）</sub>
+      <img src="docs/screenshots/platforms/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盘菜单" /><br />
+      <sub><b>Linux KDE</b>（Plasma 5.27 桌面，右下角是托盘图标与菜单）</sub>
     </td>
   </tr>
 </table>
 
-> 更多实窗图见 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 双色图标等）。macOS 最新 0.01 改动与系统扩展仍待真机复验。
+> macOS 最新 0.01 改动与系统扩展仍待真机复验。
 
-更多 0.01 独立 X11 虚拟屏幕验收图：[端口多选](docs/acceptance/linux-001-ports.png)、[窄窗深色端口页](docs/acceptance/linux-001-ports-compact.png)和[依赖检查](docs/acceptance/linux-001-requirements.png)。使用临时回环端口，未接管宿主网络。[实窗范围与限制](docs/R12_WINDOW_ACCEPTANCE.md#版本-001-实窗)。
+更多 Linux X11 实窗图：[端口多选](docs/screenshots/platforms/linux-ports-select.png)、[窄窗深色端口页](docs/screenshots/platforms/linux-ports-compact-dark.png)和[依赖检查](docs/screenshots/platforms/linux-requirements.png)。使用独立配置和回环端口，未接管宿主网络。历次验收范围与限制见[实窗验收记录](docs/R12_WINDOW_ACCEPTANCE.md)。
 
 ---
 

@@ -121,34 +121,34 @@ Linux 實窗，簡體中文介面，每頁淺色和深色各一張，皆為 2720
 
 ### macOS 與 Linux 實窗預覽
 
-這一組是改版前截的圖，用來看各平台的視窗按鈕和托盤選單。
+各平台的視窗按鈕和托盤選單，2026-12-24 依目前介面重新截圖。
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 流量總覽（淺色）" /><br />
-      <sub><b>macOS 淺色總覽</b>（原生紅黃綠按鈕與亮色側欄，PR #2 實窗）</sub>
+      <img src="docs/screenshots/platforms/macos-overview.png" alt="macOS 流量總覽（淺色）" /><br />
+      <sub><b>macOS 淺色總覽</b>（原生紅黃綠按鈕，GitHub 的 macOS 機器實窗）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS 托盤選單" /><br />
+      <img src="docs/screenshots/platforms/macos-tray.png" alt="macOS 托盤選單" /><br />
       <sub><b>macOS 托盤選單</b>（自適應選單列圖示 · 開啟 / 隱藏 / 結束）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
+      <img src="docs/screenshots/platforms/linux-wayland-gnome.png" alt="Linux Wayland GNOME（Mutter）" /><br />
       <sub><b>Linux Wayland · GNOME</b>（Mutter 46.2 巢狀實窗，自繪標題列）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盤" /><br />
-      <sub><b>Linux KDE 托盤</b>（StatusNotifier 圖示與選單）</sub>
+      <img src="docs/screenshots/platforms/linux-kde-tray.png" alt="Linux KDE StatusNotifier 托盤" /><br />
+      <sub><b>Linux KDE</b>（Plasma 5.27 桌面，右下角是托盤圖示與選單）</sub>
     </td>
   </tr>
 </table>
 
-> 更多實窗圖見 [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 雙色圖示等）。macOS 最新 0.01 改動與系統擴充功能仍待實機複驗。
+> macOS 最新 0.01 改動與系統擴充功能仍待實機複驗。
 
-更多 0.01 獨立 X11 畫面：[連接埠多選](docs/acceptance/linux-001-ports.png)、[窄視窗深色模式](docs/acceptance/linux-001-ports-compact.png)與[相依性檢查](docs/acceptance/linux-001-requirements.png)。兩個平台均可執行 `bash scripts/check-unix-desktop.sh` 驗證本機建置，不會打包。
+更多 Linux X11 實窗圖：[連接埠多選](docs/screenshots/platforms/linux-ports-select.png)、[窄視窗深色模式](docs/screenshots/platforms/linux-ports-compact-dark.png)與[相依性檢查](docs/screenshots/platforms/linux-requirements.png)。兩個平台均可執行 `bash scripts/check-unix-desktop.sh` 驗證本機建置，不會打包。
 
 ---
 

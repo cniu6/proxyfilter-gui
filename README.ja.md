@@ -121,34 +121,34 @@ Linux の実ウィンドウ（簡体字中国語表示）です。各ページ�
 
 ### macOS・Linux プレビュー
 
-以下は刷新前に撮影した画像で、各プラットフォームのウィンドウボタンとトレイメニューの参考です。
+各プラットフォームのウィンドウボタンとトレイメニューです。2026-12-24 に現在の画面で撮り直しました。
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS 概要（ライト）" /><br />
-      <sub><b>macOS ライト概要</b>（信号ボタン・ライトサイドバー、PR #2）</sub>
+      <img src="docs/screenshots/platforms/macos-overview.png" alt="macOS 概要（ライト）" /><br />
+      <sub><b>macOS ライト概要</b>（純正の信号ボタン・GitHub の macOS マシンで撮影）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS トレイメニュー" /><br />
+      <img src="docs/screenshots/platforms/macos-tray.png" alt="macOS トレイメニュー" /><br />
       <sub><b>macOS トレイメニュー</b>（適応アイコン・開く / 非表示 / 終了）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME（Mutter）" /><br />
+      <img src="docs/screenshots/platforms/linux-wayland-gnome.png" alt="Linux Wayland GNOME（Mutter）" /><br />
       <sub><b>Linux Wayland · GNOME</b>（ネスト Mutter 46.2・自前タイトルバー）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier トレイ" /><br />
-      <sub><b>Linux KDE トレイ</b>（StatusNotifier アイコンとメニュー）</sub>
+      <img src="docs/screenshots/platforms/linux-kde-tray.png" alt="Linux KDE StatusNotifier トレイ" /><br />
+      <sub><b>Linux KDE</b>（Plasma 5.27、右下がトレイアイコンとメニュー）</sub>
     </td>
   </tr>
 </table>
 
-> その他の実ウィンドウ画像は [`docs/acceptance/`](docs/acceptance/)（Linux X11/KDE、macOS 両色アイコン等）を参照してください。0.01 の macOS 最新変更・システム拡張の実機検証は未実施です。
+> 0.01 の macOS 最新変更・システム拡張の実機検証は未実施です。
 
-その他の 0.01 隔離 X11 画面: [ポート選択](docs/acceptance/linux-001-ports.png)、[小さなウィンドウのダーク表示](docs/acceptance/linux-001-ports-compact.png)、[依存関係チェック](docs/acceptance/linux-001-requirements.png)。両 OS で `bash scripts/check-unix-desktop.sh` を実行すると、パッケージを作成せずに検証できます。
+その他の Linux X11 画面: [ポート選択](docs/screenshots/platforms/linux-ports-select.png)、[小さなウィンドウのダーク表示](docs/screenshots/platforms/linux-ports-compact-dark.png)、[依存関係チェック](docs/screenshots/platforms/linux-requirements.png)。両 OS で `bash scripts/check-unix-desktop.sh` を実行すると、パッケージを作成せずに検証できます。
 
 ---
 
