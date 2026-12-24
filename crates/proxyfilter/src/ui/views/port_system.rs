@@ -1,7 +1,7 @@
 //! The optional OS override points to one live loopback listener by stable ID.
 use crate::i18n::{common, engines as tr, shell as text};
-use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{
     components::{card, hint},
     tokens::BODY,

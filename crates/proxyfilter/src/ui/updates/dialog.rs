@@ -5,8 +5,8 @@ use super::{
 };
 use crate::format::format_bytes;
 use crate::i18n::{common, update as tr};
-use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{components::hint, tokens::BODY, widgets::control::ControlExt};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},

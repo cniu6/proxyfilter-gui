@@ -8,8 +8,8 @@ use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
 use crate::ui::shell::overlay;
 use crate::ui::tokens;
-use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{control::ControlExt, segmented::segmented};
 use crate::ui::{Confirm, NavTab, ProxyFilterApp};
 use gpui_kit::component::{

@@ -8,8 +8,8 @@ use crate::i18n::{common, engines as eng_tr, tun_modal as tr};
 use crate::ui::components::{hint, horizontal_rule, setting_switch_row};
 use crate::ui::fields::Field;
 use crate::ui::shell::overlay;
-use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{
     control::{self, ControlExt},
     pill::semantic_badge,

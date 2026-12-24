@@ -3,8 +3,8 @@ use super::editor;
 use super::Pending;
 use crate::i18n::ports as tr;
 use crate::ui::widgets::control::ControlExt;
-use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},

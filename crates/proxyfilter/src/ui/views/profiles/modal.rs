@@ -10,8 +10,8 @@ use crate::i18n::{common, profiles as tr};
 use crate::problem::Problem;
 use crate::ui::components::hint;
 use crate::ui::shell::overlay;
-use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{
     control::{refresh_button, ControlExt},
     reorder,

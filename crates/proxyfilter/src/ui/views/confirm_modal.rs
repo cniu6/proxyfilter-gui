@@ -8,8 +8,8 @@ use crate::i18n::{
 use crate::ui::controls::perform_delete;
 use crate::ui::shell::overlay;
 use crate::ui::widgets::control::ControlExt;
-use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
