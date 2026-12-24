@@ -121,34 +121,34 @@ one tool per tab
 
 ### macOS &amp; Linux previews
 
-These were captured before the redesign and show each platform's window buttons and tray menu.
+Each platform's window buttons and tray menu, retaken on 2026-12-24 with the current interface.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/overview-light.png" alt="macOS Overview (light)" /><br />
-      <sub><b>macOS light overview</b> — traffic lights and light sidebar (PR #2)</sub>
+      <img src="docs/screenshots/platforms/macos-overview.png" alt="macOS Overview (light)" /><br />
+      <sub><b>macOS light overview</b> — native traffic lights, a real window on a GitHub macOS machine</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/macos-tray/tray-menu.png" alt="macOS tray menu" /><br />
+      <img src="docs/screenshots/platforms/macos-tray.png" alt="macOS tray menu" /><br />
       <sub><b>macOS tray menu</b> — adaptive menu-bar icon · Open / Hide / Exit</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-002-wayland-gnome-mutter.png" alt="Linux Wayland GNOME (Mutter)" /><br />
+      <img src="docs/screenshots/platforms/linux-wayland-gnome.png" alt="Linux Wayland GNOME (Mutter)" /><br />
       <sub><b>Linux Wayland · GNOME</b> — nested Mutter 46.2 window with client-side titlebar</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/acceptance/linux-kde-tray.png" alt="Linux KDE StatusNotifier tray" /><br />
-      <sub><b>Linux KDE tray</b> — StatusNotifier icon and menu</sub>
+      <img src="docs/screenshots/platforms/linux-kde-tray.png" alt="Linux KDE StatusNotifier tray" /><br />
+      <sub><b>Linux KDE</b> — Plasma 5.27 desktop, tray icon and menu at the bottom right</sub>
     </td>
   </tr>
 </table>
 
-> More real-window captures are in [`docs/acceptance/`](docs/acceptance/) (Linux X11/KDE, macOS dark/light tray icons). Hardware verification for 0.01 macOS changes and Network Extension is still pending.
+> Hardware verification for 0.01 macOS changes and Network Extension is still pending.
 
-Additional 0.01 isolated X11 captures: [port selection](docs/acceptance/linux-001-ports.png), [compact dark mode](docs/acceptance/linux-001-ports-compact.png), and [requirements check](docs/acceptance/linux-001-requirements.png). Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
+More Linux X11 windows: [port selection](docs/screenshots/platforms/linux-ports-select.png), [compact dark mode](docs/screenshots/platforms/linux-ports-compact-dark.png), and [requirements check](docs/screenshots/platforms/linux-requirements.png). Run `bash scripts/check-unix-desktop.sh` on either platform to test a local desktop build without packaging.
 
 ---
 
