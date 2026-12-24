@@ -45,6 +45,8 @@ crate::i18n::catalog! {
     topology_route_block;
     topology_route_nic(nic);
     topology_flows(count);
+    topology_tip(name, total, count);
+    topology_tip_blocked(name, count);
     topology_other_routes;
     topology_summary(apps, routes, total);
 }

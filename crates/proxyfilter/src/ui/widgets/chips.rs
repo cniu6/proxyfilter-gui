@@ -162,10 +162,20 @@ fn ellipsis_overflow_badge(
         .child(format!("… +{hidden}"))
 }
 
+/// A chip cuts long text off; hovering it shows the whole of it.
+fn hover_full(id: &SharedString, text: String, chip: Div) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("{id}-first")))
+        .min_w_0()
+        .tooltip(list_tooltip(vec![text]))
+        .child(chip)
+}
+
 /// Single-line non-wrapping application chips for uniform-height table rows:
 /// displays the first application (with its real Windows `.exe` icon) plus `… +N`
 /// with a full hover tooltip listing every application in the rule.
 pub fn app_chip_single_line(id: impl Into<SharedString>, items: &[String], cx: &App) -> Div {
+    let id: SharedString = id.into();
     let mut row = h_flex()
         .min_w_0()
         .max_w_full()
@@ -173,16 +183,11 @@ pub fn app_chip_single_line(id: impl Into<SharedString>, items: &[String], cx: &
         .items_center()
         .overflow_hidden();
     if let Some(first) = items.first() {
-        row = row.child(app_chip(first, cx));
+        row = row.child(hover_full(&id, first.clone(), app_chip(first, cx)));
     }
     let hidden = overflow_count(items.len(), 1);
     if hidden > 0 {
-        row = row.child(ellipsis_overflow_badge(
-            id.into(),
-            hidden,
-            items.to_vec(),
-            cx,
-        ));
+        row = row.child(ellipsis_overflow_badge(id, hidden, items.to_vec(), cx));
     }
     row
 }
@@ -190,6 +195,7 @@ pub fn app_chip_single_line(id: impl Into<SharedString>, items: &[String], cx: &
 /// Single-line non-wrapping host chips for uniform-height table rows:
 /// displays the first host pattern plus `… +N` with a full hover tooltip.
 pub fn host_chip_single_line(id: impl Into<SharedString>, items: &[HostItem], cx: &App) -> Div {
+    let id: SharedString = id.into();
     let mut row = h_flex()
         .min_w_0()
         .max_w_full()
@@ -197,12 +203,12 @@ pub fn host_chip_single_line(id: impl Into<SharedString>, items: &[HostItem], cx
         .items_center()
         .overflow_hidden();
     if let Some(first) = items.first() {
-        row = row.child(host_chip(first, cx));
+        row = row.child(hover_full(&id, first.text.clone(), host_chip(first, cx)));
     }
     let hidden = overflow_count(items.len(), 1);
     if hidden > 0 {
         let all = items.iter().map(|h| h.text.clone()).collect();
-        row = row.child(ellipsis_overflow_badge(id.into(), hidden, all, cx));
+        row = row.child(ellipsis_overflow_badge(id, hidden, all, cx));
     }
     row
 }

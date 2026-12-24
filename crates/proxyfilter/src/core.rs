@@ -398,7 +398,7 @@ fn start_sampler(
         loop {
             interval.tick().await;
             let now = Instant::now();
-            let label = format!("{}s", now.duration_since(start).as_secs());
+            let label = chrono::Local::now().format("%H:%M:%S").to_string();
             ports.sample(now.duration_since(previous));
             telemetry.sample(label, now.duration_since(previous));
             previous = now;

@@ -195,6 +195,9 @@ pub struct ProxyFilterApp {
     sparkline_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Overview rate chart: the sample under the pointer and where it drew.
     rate_hover: Option<usize>,
+    /// Hovered KPI cell and sample of the figure band.
+    band_hover: Option<(usize, usize)>,
+    band_bounds: [std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>; 4],
     rate_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     page_scrolls: shell::PageScrolls,
     /// Window-wide view choices; see `shell::desk`.
@@ -466,6 +469,8 @@ impl ProxyFilterApp {
             sparkline_hover: None,
             sparkline_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             rate_hover: None,
+            band_hover: None,
+            band_bounds: Default::default(),
             rate_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             page_scrolls: shell::PageScrolls::default(),
             desk,
@@ -719,6 +724,9 @@ impl ProxyFilterApp {
             };
             self.page_epoch = self.page_epoch.wrapping_add(1).max(1);
             self.active_tab = next;
+            // A chart that leaves the screen under the pointer reports no exit.
+            self.band_hover = None;
+            self.rate_hover = None;
             // Discard picker metadata and invalidate any late enumeration.
             self.rule_screen.clear_pickers();
             self.interfaces = None;

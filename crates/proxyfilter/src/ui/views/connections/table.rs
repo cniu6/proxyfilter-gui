@@ -15,7 +15,8 @@ use crate::ui::widgets::columns::{self, Choice, Column, Head, Shown, Table};
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::component::{
-    h_flex, menu::ContextMenuExt, theme::ActiveTheme, v_flex, Icon, IconName, Sizable, StyledExt,
+    h_flex, menu::ContextMenuExt, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon, IconName,
+    Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -497,6 +498,11 @@ fn record(
         }
         "proto" => quiet(common::transport(row.protocol), cx),
         "rule" => h_flex()
+            .id(("conn-rule", row.id as usize))
+            .tooltip({
+                let full = format!("{action} · {}", display::rule(row));
+                move |window, cx| Tooltip::new(full.clone()).build(window, cx)
+            })
             .min_w_0()
             .items_center()
             .gap_1()
