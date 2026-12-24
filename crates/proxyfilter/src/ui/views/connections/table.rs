@@ -9,10 +9,10 @@ use super::view::Focus;
 use super::{common, display, picks, row_menu, tr, ConnSort, ConnStateFilter};
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::desk;
-use crate::ui::app_icons;
 use crate::ui::tokens::{CAPTION, TABLE_TOTALS_H};
 use crate::ui::widgets::columns::{self, Choice, Column, Head, Shown, Table};
 use crate::ui::widgets::dense_table::{self as dt, Col};
+use crate::ui::{app_icons, app_names};
 use crate::ui::{ProtoFilter, ProxyFilterApp};
 use gpui_kit::component::{
     h_flex, menu::ContextMenuExt, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon, IconName,
@@ -33,10 +33,10 @@ const fn column(key: &'static str, col: Col, drop: u8) -> Column {
 /// Who, where to, through what and how it is going stay longest; process
 /// ids and bookkeeping step aside first when the window narrows.
 const COLUMNS: [Column; 11] = [
-    column("app", Col::grow_by(180., 1.2), 0),
+    column("app", Col::grow_by(180., 2.4), 0),
     column("pid", Col::fixed(64.).end(), 9),
     column("target", Col::grow_by(130., 1.1), 0),
-    column("proto", Col::fixed(88.), 4),
+    column("proto", Col::fixed(72.), 4),
     column("rule", Col::grow_by(160., 1.9), 1),
     column("state", Col::fixed(100.), 2),
     column("down_rate", Col::fixed(106.).end(), 3),
@@ -171,14 +171,6 @@ pub(super) fn body(
             .collect()
     })
     .id("conn-body")
-    // While the pointer rests here rows keep their places; see `view`.
-    .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-        this.conn_view.hovered = *inside;
-        if !*inside {
-            this.conn_view.release_order();
-        }
-        cx.notify();
-    }))
 }
 
 /// Strength of the amber tint behind a speed: none below 1 KiB/s, full from
@@ -240,6 +232,7 @@ fn click_line(
 ) -> impl Fn(&mut ProxyFilterApp, &ClickEvent, &mut Context<ProxyFilterApp>) {
     move |this, event, cx| {
         let keys = event.modifiers();
+        let from_menu = std::mem::take(&mut this.conn_view.menu_focus);
         if event.click_count() >= 2 {
             match &focus {
                 Focus::Conn(_) => this.set_details(true),
@@ -251,7 +244,7 @@ fn click_line(
             this.conn_batch.toggle(*id, keys.shift, &ordered);
             this.conn_view.focus = Some(focus.clone());
             this.sync_conn_hold();
-        } else if this.conn_view.focus.as_ref() == Some(&focus) {
+        } else if this.conn_view.focus.as_ref() == Some(&focus) && !from_menu {
             this.conn_view.focus = None;
         } else {
             if let Focus::Conn(id) = &focus {
@@ -373,8 +366,15 @@ fn program_row(
                 16.,
                 cx,
             ))
-            .child(clipped(name.clone()).font_medium())
-            .child(count_pill(count, cx))
+            .map(|cell| match app_names::friendly(&first.process_path) {
+                Some(friendly) => cell
+                    .child(app_names::name_span(friendly.to_string()).font_medium())
+                    .child(count_pill(count, cx))
+                    .child(app_names::file_tag(&name, cx)),
+                None => cell
+                    .child(clipped(name.clone()).font_medium())
+                    .child(count_pill(count, cx)),
+            })
             .into_any_element(),
         "pid" if one_pid && first.pid != 0 => quiet(first.pid.to_string(), cx),
         // What all of them share needs no unfolding to see.
@@ -414,7 +414,7 @@ fn program_row(
     interactive(line, focus, subject, app, cx)
 }
 
-fn count_pill(count: usize, cx: &App) -> Div {
+pub(in crate::ui) fn count_pill(count: usize, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .flex_shrink_0()
@@ -489,7 +489,19 @@ fn record(
                 16.,
                 cx,
             ))
-            .child(clipped(display::process_name(row).to_owned()).when(!child, |n| n.font_medium()))
+            .map(|cell| {
+                let file = display::process_name(row);
+                match app_names::friendly(&row.process_path) {
+                    Some(name) => cell
+                        .child(
+                            app_names::name_span(name.to_string())
+                                .when(!child, |n| n.font_medium()),
+                        )
+                        // Under its program the file is already named above.
+                        .when(!child, |cell| cell.child(app_names::file_tag(file, cx))),
+                    None => cell.child(clipped(file.to_owned()).when(!child, |n| n.font_medium())),
+                }
+            })
             .into_any_element(),
         "pid" if row.pid != 0 => quiet(row.pid.to_string(), cx),
         "pid" => div().into_any_element(),

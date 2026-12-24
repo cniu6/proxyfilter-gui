@@ -5,10 +5,10 @@ use super::table::{clipped, state_text};
 use super::{display, tr};
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::desk;
-use crate::ui::app_icons;
 use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, TABLE_TEXT};
 use crate::ui::widgets::{dense_table as dt, side_panel};
 use crate::ui::ProxyFilterApp;
+use crate::ui::{app_icons, app_names};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName, StyledExt};
 use gpui_kit::*;
 use proxyfilter_core::{ConnectionRecord, ConnectionState};
@@ -114,9 +114,12 @@ fn panel(
                 .flex_1()
                 .min_w_0()
                 .child(
-                    clipped(display::process_name(row).to_owned())
-                        .text_size(BODY)
-                        .font_semibold(),
+                    clipped(app_names::title(
+                        &row.process_path,
+                        display::process_name(row),
+                    ))
+                    .text_size(BODY)
+                    .font_semibold(),
                 )
                 .child(dt::muted(subtitle, cx).text_size(CAPTION)),
         )

@@ -19,6 +19,9 @@ crate::i18n::catalog! {
     pause;
     resume;
     order_held;
+    order_held_hint;
+    set_hold;
+    set_hold_hint;
     sb_active;
     sb_memory;
     sb_match;

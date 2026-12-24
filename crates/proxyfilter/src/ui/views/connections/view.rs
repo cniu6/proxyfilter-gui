@@ -3,6 +3,7 @@
 //! pointer. None of it touches the records themselves.
 use super::speeds::{Speed, Speeds};
 use crate::ui::prefs::UiPrefs;
+use crate::ui::widgets::hold::Hold;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::*;
 use proxyfilter_core::ConnectionRecord;
@@ -31,6 +32,9 @@ pub(in crate::ui) struct View {
     /// Programs whose connections are listed under them.
     pub(super) open: BTreeSet<String>,
     pub(super) focus: Option<Focus>,
+    /// The focus came from a right click: the panel stays closed, so it does
+    /// not slide in under the pointer and take the menu's place.
+    pub(in crate::ui) menu_focus: bool,
     pub(in crate::ui) speeds: Speeds,
     /// Speeds that belong to the frozen list.
     pub(in crate::ui) frozen_speeds: Option<HashMap<u64, Speed>>,
@@ -38,8 +42,10 @@ pub(in crate::ui) struct View {
     /// Focus of the row menu, to tell when it closed.
     pub(super) menu: Rc<RefCell<Option<FocusHandle>>>,
     pub(super) hovered: bool,
-    /// Ids in the order on screen, kept while the pointer rests on the rows.
-    order: Option<Vec<u64>>,
+    /// Ids and programs in the order on screen, kept while the pointer is on
+    /// the table.
+    rows: Hold<u64>,
+    programs: Hold<String>,
 }
 
 impl View {
@@ -49,12 +55,14 @@ impl View {
             log: false,
             open: BTreeSet::new(),
             focus: None,
+            menu_focus: false,
             speeds: Speeds::default(),
             frozen_speeds: None,
             menu_open: false,
             menu: Rc::default(),
             hovered: false,
-            order: None,
+            rows: Hold::default(),
+            programs: Hold::default(),
         }
     }
 
@@ -68,26 +76,30 @@ impl View {
     }
 
     pub(in crate::ui) fn order_held(&self) -> bool {
-        self.order.is_some()
+        self.rows.held()
     }
 
     /// Sorting or filtering anew starts from a fresh order.
     pub(in crate::ui) fn release_order(&mut self) {
-        self.order = None;
+        self.rows.release();
+        self.programs.release();
     }
 
-    /// Put rows back where they were. Rows that arrived since come last, so
-    /// nothing under the pointer moves.
     pub(super) fn keep_order(&self, rows: &mut [&ConnectionRecord]) {
-        if let Some(order) = &self.order {
-            keep_order(order, rows);
-        }
+        self.rows.apply(rows, |row| &row.id);
     }
-}
 
-fn keep_order(order: &[u64], rows: &mut [&ConnectionRecord]) {
-    let place: HashMap<u64, usize> = order.iter().enumerate().map(|(ix, id)| (*id, ix)).collect();
-    rows.sort_by_key(|row| place.get(&row.id).copied().unwrap_or(usize::MAX));
+    /// A program stays where it is even when the connection that placed it
+    /// has gone.
+    pub(super) fn keep_programs<T>(&self, programs: &mut [T], key: impl Fn(&T) -> &String) {
+        self.programs.apply(programs, key);
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_for_test(&mut self, rows: Vec<u64>, programs: Vec<String>) {
+        self.rows.start(|| rows);
+        self.programs.start(|| programs);
+    }
 }
 
 impl ProxyFilterApp {
@@ -108,12 +120,41 @@ impl ProxyFilterApp {
             self.save_ui_prefs();
         }
         self.conn_view.release_order();
+        self.conn_view.hovered = false;
         self.conn_scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
+    /// The pointer came onto the connection table or left it. It may leave
+    /// for a row menu that reaches past the table: the rows stay held then.
+    pub(super) fn hover_connections(&mut self, inside: bool, cx: &App) {
+        self.conn_view.hovered = inside;
+        if inside {
+            self.capture_order(cx);
+        } else if !self.conn_view.menu_open {
+            self.conn_view.release_order();
+        }
+    }
+
+    fn capture_order(&mut self, cx: &App) {
+        if !self.desk.hold_order || self.conn_view.log || self.conn_view.order_held() {
+            return;
+        }
+        let ids = super::batch_bar::visible_ids(self, cx);
+        let programs = super::lines::program_order(self, cx);
+        self.conn_view.rows.start(|| ids);
+        self.conn_view.programs.start(|| programs);
+    }
+
     /// Once a second, before new figures come in: note the order on screen
-    /// while the pointer is on the rows, and let go when a row menu closed.
-    pub(in crate::ui) fn hold_connections(&mut self, window: &Window, cx: &App) {
+    /// while the pointer is on the table, and let go when a row menu closed.
+    pub(in crate::ui) fn hold_tables(&mut self, window: &Window, cx: &App) {
+        let sockets = self.active_tab == crate::ui::NavTab::Tools
+            && self.tool_tab == crate::ui::ToolTab::Sockets;
+        if !sockets || !self.desk.hold_order {
+            self.port_lookup.release_order();
+        } else if self.port_lookup.hovered() {
+            self.port_lookup.hold_order(cx);
+        }
         if self.conn_view.menu_open {
             let menu = self.conn_view.menu.borrow().clone();
             if !menu.is_some_and(|menu| menu.contains_focused(window, cx)) {
@@ -121,22 +162,13 @@ impl ProxyFilterApp {
                 self.sync_conn_hold();
             }
         }
-        if !self.conn_view.hovered || self.active_tab != crate::ui::NavTab::Connections {
-            self.conn_view.order = None;
-        } else if self.conn_view.order.is_none() {
-            self.conn_view.order = Some(super::batch_bar::visible_ids(self, cx));
+        if self.active_tab != crate::ui::NavTab::Connections
+            || !self.desk.hold_order
+            || (!self.conn_view.hovered && !self.conn_view.menu_open)
+        {
+            self.conn_view.release_order();
+        } else if self.conn_view.hovered {
+            self.capture_order(cx);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn rows_under_the_pointer_stay_and_new_ones_come_last() {
-        let records: Vec<_> = [5, 9, 1, 7].map(super::super::tests::row).into();
-        let mut rows: Vec<_> = records.iter().collect();
-        // 3 has gone, 9 is new.
-        super::keep_order(&[1, 3, 7, 5], &mut rows);
-        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 7, 5, 9]);
     }
 }

@@ -82,7 +82,7 @@ pub(super) fn programs<'a>(
         program.rows.push(row);
     }
     // Amounts compare as the program's total; anything else keeps the place
-    // of the program's first connection. A held order keeps both.
+    // of the program's first connection. A held order overrides both.
     let total: Option<fn(&Program) -> u64> = match sort {
         _ if view.order_held() => None,
         ConnSort::DownBytes => Some(|p| p.down),
@@ -101,7 +101,20 @@ pub(super) fn programs<'a>(
             }
         });
     }
+    view.keep_programs(&mut out, |program| &program.key);
     out
+}
+
+/// The programs of the list as they stand on screen, top to bottom.
+pub(super) fn program_order(app: &ProxyFilterApp, cx: &App) -> Vec<String> {
+    lines(app, cx)
+        .iter()
+        .filter_map(|line| match line {
+            Line::Program(program) => Some(program.key.clone()),
+            Line::Conn { row, child: false } => Some(program_key(row)),
+            Line::Conn { child: true, .. } => None,
+        })
+        .collect()
 }
 
 /// A program with a single connection needs no line of its own.
@@ -158,6 +171,25 @@ mod tests {
         row.process_path = path.into();
         row.down_bytes = down;
         row
+    }
+
+    #[test]
+    fn a_held_program_stays_put_when_the_connection_that_placed_it_goes() {
+        let mut view = View::new(&UiPrefs::default());
+        view.hold_for_test(vec![1, 2, 3], vec!["/opt/web".into(), "/opt/chat".into()]);
+        // Connection 1 has closed and dropped out; web's other one is last.
+        let records = [row(2, "/opt/chat", 1), row(3, "/opt/web", 1)];
+        let keys: Vec<String> = programs(
+            records.iter().collect(),
+            ConnSort::Default,
+            true,
+            &view,
+            false,
+        )
+        .into_iter()
+        .map(|program| program.key)
+        .collect();
+        assert_eq!(keys, ["/opt/web", "/opt/chat"]);
     }
 
     #[test]

@@ -29,7 +29,7 @@ use proxyfilter_engine::{
     build_app_snapshot, list_process_nodes, list_running_processes, list_system_connections,
     list_system_interfaces, AppProcessSnapshot, ProcessNode,
 };
-use select::{ProcQuickFilter, Ticks};
+use select::{ProcQuickFilter, ProcSort, Ticks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum ProcModalTarget {
@@ -60,6 +60,8 @@ pub(in crate::ui) struct ProcModalState {
     pub target: ProcModalTarget,
     source: Source,
     filter: ProcQuickFilter,
+    /// Column and direction of the running list; `None` is busiest first.
+    sort: Option<(ProcSort, bool)>,
     open_only: bool,
     loading: bool,
     captured_at: String,
@@ -111,6 +113,7 @@ impl ProcModalState {
             target,
             source,
             filter: ProcQuickFilter::All,
+            sort: None,
             open_only: true,
             loading: true,
             captured_at: String::new(),

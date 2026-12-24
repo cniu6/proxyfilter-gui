@@ -7,6 +7,7 @@ use crate::ui::components::{card, section_header};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::dense_table::{self as dt};
+use crate::ui::widgets::hold::pointer_watch;
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::Button;
@@ -90,7 +91,20 @@ pub(in crate::ui) fn section(
             - px(2.)));
     }
     let mut view = v_flex().w_full().min_w_0().flex_shrink_0().gap_2p5();
-    view = view.child(frame.child(footer));
+    // While the pointer is on the table rows keep their places.
+    let weak = cx.weak_entity();
+    let watch = pointer_watch(app.port_lookup.hovered(), move |inside, cx| {
+        let _ = weak.update(cx, |this, cx| {
+            this.port_lookup.hovered = inside;
+            if !inside {
+                this.port_lookup.release_order();
+            } else if this.desk.hold_order {
+                this.port_lookup.hold_order(cx);
+            }
+            cx.notify();
+        });
+    });
+    view = view.child(frame.child(footer).child(watch));
     if let Some(row) = detail {
         view = view.child(detail_card(row, app, cx));
     }
@@ -107,6 +121,7 @@ fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
                 app.port_lookup.sort == col,
                 app.port_lookup.sort_desc,
                 cx.listener(move |this, _, _, cx| {
+                    this.port_lookup.release_order();
                     if this.port_lookup.sort == col {
                         this.port_lookup.sort_desc = !this.port_lookup.sort_desc;
                     } else {

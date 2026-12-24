@@ -175,9 +175,9 @@ pub(super) fn filter_and_sort_rows<'a>(
     rows.sort_by(|a, b| {
         let ord = match sort {
             ConnSort::Default => std::cmp::Ordering::Equal,
-            ConnSort::App => display::process_name(a)
-                .to_ascii_lowercase()
-                .cmp(&display::process_name(b).to_ascii_lowercase())
+            ConnSort::App => shown_name(a)
+                .to_lowercase()
+                .cmp(&shown_name(b).to_lowercase())
                 .then(a.id.cmp(&b.id)),
             ConnSort::Pid => a.pid.cmp(&b.pid).then(a.id.cmp(&b.id)),
             ConnSort::Target => a
@@ -258,6 +258,11 @@ pub(in crate::ui) fn proxy_names(app: &ProxyFilterApp) -> display::ProxyNames {
     seen.clone()
 }
 
+/// The name the list shows for a connection's program.
+fn shown_name(row: &ConnectionRecord) -> String {
+    crate::ui::app_names::title(&row.process_path, display::process_name(row))
+}
+
 /// A number finds a process or a port; anything else is looked for in the
 /// texts of the row.
 fn matches_search(row: &ConnectionRecord, terms: &Terms) -> bool {
@@ -267,6 +272,7 @@ fn matches_search(row: &ConnectionRecord, terms: &Terms) -> bool {
     let action = display::action(row);
     let rule = display::rule(row);
     let endpoint = display::endpoint(&row.dst_host, row.dst_port);
+    let shown = shown_name(row);
     terms.any(|term| {
         if let Ok(number) = term.parse::<u32>() {
             if row.pid == number || u32::from(row.dst_port) == number {
@@ -276,6 +282,7 @@ fn matches_search(row: &ConnectionRecord, terms: &Terms) -> bool {
         [
             row.process_name.as_str(),
             display::process_name(row),
+            &shown,
             &endpoint,
             &rule,
             &action,

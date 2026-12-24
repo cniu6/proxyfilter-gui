@@ -1,6 +1,7 @@
 //! GPUI owns unsaved forms. UnifiedCore remains the sole owner of applied settings.
 mod accent;
 pub(crate) mod app_icons;
+mod app_names;
 pub(crate) mod appearance;
 pub(crate) mod assets;
 mod chain_draft;
@@ -663,6 +664,7 @@ impl ProxyFilterApp {
             details: self.desk.details,
             details_width: self.desk.details_width,
             conn_grouped: self.conn_view.grouped,
+            hold_order: self.desk.hold_order,
             tables: self.desk.tables.clone(),
         }
     }
