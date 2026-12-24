@@ -38,8 +38,10 @@ pub(super) fn description(path: &str) -> Option<String> {
         .map(units)
         .unwrap_or_default();
     listed
-        .chunks_exact(2)
-        .map(|pair| (pair[0], pair[1]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[language, page]| (language, page))
         .chain([(0x0409, 0x04b0), (0x0409, 0x04e4)])
         .find_map(|(language, page)| {
             let key = format!(r"\StringFileInfo\{language:04x}{page:04x}\FileDescription");
@@ -56,8 +58,10 @@ fn wide(text: &str) -> Vec<u16> {
 
 fn units(bytes: &[u8]) -> Vec<u16> {
     bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
         .collect()
 }
 
