@@ -73,3 +73,7 @@ finally {
     if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
     Lab-Route | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
 }
+
+# The refused SOCKS4a request leaves curl's failing exit code behind, which the
+# CI step would report as its own.
+exit 0
