@@ -8,7 +8,7 @@
 use super::{batch, rows::ActionKind, screen::RulePopover};
 use crate::i18n::{nodes as n_tr, rules as tr, rules::editor as e_tr};
 use crate::ui::fields::Field;
-use crate::ui::rule_draft::udp_node_ok;
+use crate::ui::rule_draft::{udp_fit, udp_node_ok, UdpFit};
 use crate::ui::tokens::{BADGE_TEXT, BODY, CAPTION, CONTROL_DENSE_H, CONTROL_H};
 use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
@@ -541,6 +541,8 @@ struct TargetRow {
     kind: TargetKind,
     udp_capable: bool,
     udp_eligible: bool,
+    /// Why the row cannot be picked for UDP.
+    udp_reason: Option<&'static str>,
     status: String,
 }
 
@@ -613,6 +615,7 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
             kind: TargetKind::Group,
             udp_capable: udp_ok,
             udp_eligible: udp_ok,
+            udp_reason: (!udp_ok).then(e_tr::udp_empty_group),
             status,
         });
     }
@@ -628,6 +631,7 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
             kind: TargetKind::Chain,
             udp_capable: false,
             udp_eligible: false,
+            udp_reason: Some(e_tr::udp_unsupported_chain()),
             status: app
                 .core
                 .probe_status(&c.id)
@@ -646,6 +650,12 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
             kind: TargetKind::Node,
             udp_capable: n.supports_udp,
             udp_eligible: udp_node_ok(n),
+            udp_reason: match udp_fit(n) {
+                UdpFit::Ready => None,
+                UdpFit::Disabled => Some(e_tr::udp_disabled()),
+                UdpFit::Protocol => Some(e_tr::udp_unsupported_protocol()),
+                UdpFit::Credentials => Some(e_tr::udp_bad_credentials()),
+            },
             status: app
                 .core
                 .probe_status(&n.id)
@@ -820,7 +830,11 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                                     .child(row.meta.clone()),
                             )
                             .child(tag_pill(
-                                if row.udp_capable { "TCP+UDP" } else { "TCP" },
+                                match row.udp_reason {
+                                    Some(reason) if is_udp => reason,
+                                    _ if row.udp_capable => "TCP+UDP",
+                                    _ => "TCP",
+                                },
                                 if row.kind != TargetKind::Node {
                                     TagTone::Accent
                                 } else {

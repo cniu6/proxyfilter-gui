@@ -643,6 +643,7 @@ mod tests {
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
+            udp_egress: None,
             match_any_host: false,
             group: group.map(str::to_owned),
             tags: vec![],

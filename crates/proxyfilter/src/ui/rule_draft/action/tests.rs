@@ -1,9 +1,9 @@
 use super::{
-    action_nic_need, default_udp_kind, draft_nic, nic_conflict, resolve_actions, udp_node_ok,
-    ActionPick, ActionSpec, NicNeed, NicSel,
+    default_udp_kind, draft_nic, draft_udp_nic, resolve_actions, udp_fit, udp_node_ok, ActionPick,
+    ActionSpec, NicSel, UdpFit, UdpNic,
 };
 use crate::ui::rule_draft::validation::{blank, Slot};
-use proxyfilter_core::{ProxyNode, ProxyProtocol, RoutingRule, RuleAction};
+use proxyfilter_core::{ProxyNode, ProxyProtocol, RoutingRule, RuleAction, UdpEgress};
 
 fn spec(pick: ActionPick) -> ActionSpec {
     ActionSpec {
@@ -120,61 +120,123 @@ fn nic_mapping_covers_the_four_cases() {
 }
 
 #[test]
-fn resolve_actions_shares_one_via_nic() {
+fn a_following_udp_side_shares_the_rules_adapter() {
     let id = NicSel::Id("eth0".into());
-    let (action, udp, via) =
-        resolve_actions(&proxy_spec("tcp"), Some(&spec(ActionPick::Direct)), &id).unwrap();
-    assert_eq!(action, RuleAction::Proxy("tcp".into()));
-    assert_eq!(udp, Some(RuleAction::DirectNic("eth0".into())));
-    assert_eq!(via.as_deref(), Some("eth0"));
+    let direct = spec(ActionPick::Direct);
+    let out = resolve_actions(&proxy_spec("tcp"), Some((&direct, &UdpNic::Follow)), &id).unwrap();
+    assert_eq!(out.action, RuleAction::Proxy("tcp".into()));
+    assert_eq!(out.udp_action, Some(RuleAction::DirectNic("eth0".into())));
+    assert_eq!(out.via_nic.as_deref(), Some("eth0"));
+    assert_eq!(out.udp_egress, None);
     // Errors keep their own slot.
-    let err = resolve_actions(&proxy_spec("tcp"), Some(&spec(ActionPick::Proxy)), &id).unwrap_err();
+    let missing = spec(ActionPick::Proxy);
+    let err =
+        resolve_actions(&proxy_spec("tcp"), Some((&missing, &UdpNic::Follow)), &id).unwrap_err();
     assert_eq!(err.slot, Slot::UdpAction);
+    let unpicked = UdpNic::Adapter(None);
+    let err = resolve_actions(&proxy_spec("tcp"), Some((&direct, &unpicked)), &id).unwrap_err();
+    assert_eq!(err.slot, Slot::Nic);
 }
 
 #[test]
-fn nic_conflict_only_when_egresses_differ() {
-    let proxied =
-        |via: Option<&str>, udp: Option<RuleAction>| rule(RuleAction::Proxy("n".into()), via, udp);
-    // Same adapter on both sides: representable.
-    assert!(!nic_conflict(&proxied(
-        Some("a"),
-        Some(RuleAction::DirectNic("a".into())),
-    )));
-    assert!(!nic_conflict(&proxied(
-        Some("a"),
-        Some(RuleAction::Proxy("u".into()))
-    )));
-    // Different adapters, or default-vs-adapter: not representable.
-    assert!(nic_conflict(&proxied(
-        Some("a"),
-        Some(RuleAction::DirectNic("b".into())),
-    )));
-    assert!(nic_conflict(&proxied(Some("a"), Some(RuleAction::Direct))));
-    assert!(nic_conflict(&rule(
-        RuleAction::Direct,
-        None,
-        Some(RuleAction::DirectNic("b".into())),
-    )));
-    // Block ignores the nic and never conflicts.
-    assert!(!nic_conflict(&rule(
-        RuleAction::Block,
-        None,
-        Some(RuleAction::Proxy("u".into())),
-    )));
-    // via_nic applies to whichever side is proxied.
-    let mixed = rule(
-        RuleAction::DirectNic("a".into()),
-        Some("b"),
-        Some(RuleAction::Proxy("u".into())),
-    );
-    assert!(nic_conflict(&mixed));
+fn udp_can_leave_by_another_adapter_than_tcp() {
+    let tcp_nic = NicSel::Id("eth0".into());
+    let own = UdpNic::Adapter(Some("wlan0".into()));
+    let direct = spec(ActionPick::Direct);
+    let node = proxy_spec("udp");
+    let tcp = proxy_spec("tcp");
+
+    let out = resolve_actions(&tcp, Some((&direct, &own)), &tcp_nic).unwrap();
+    assert_eq!(out.udp_action, Some(RuleAction::DirectNic("wlan0".into())));
     assert_eq!(
-        action_nic_need(&mixed.action, mixed.via_nic.as_deref()),
-        NicNeed::Specific("a".into())
+        (out.via_nic.as_deref(), out.udp_egress),
+        (Some("eth0"), None)
     );
-    // No udp_action can never conflict.
-    assert!(!nic_conflict(&proxied(Some("a"), None)));
+
+    let out = resolve_actions(&tcp, Some((&direct, &UdpNic::System)), &tcp_nic).unwrap();
+    assert_eq!(out.udp_action, Some(RuleAction::Direct));
+    assert_eq!(
+        (out.via_nic.as_deref(), out.udp_egress),
+        (Some("eth0"), None)
+    );
+
+    let out = resolve_actions(&tcp, Some((&node, &own)), &NicSel::Any).unwrap();
+    assert_eq!(out.via_nic, None);
+    assert_eq!(out.udp_egress, Some(UdpEgress::Nic("wlan0".into())));
+
+    let out = resolve_actions(&tcp, Some((&node, &UdpNic::System)), &tcp_nic).unwrap();
+    assert_eq!(out.via_nic.as_deref(), Some("eth0"));
+    assert_eq!(out.udp_egress, Some(UdpEgress::System));
+
+    // A blocked UDP side ignores whatever adapter was chosen for it.
+    let block = spec(ActionPick::Block);
+    let out = resolve_actions(&tcp, Some((&block, &UdpNic::Adapter(None))), &tcp_nic).unwrap();
+    assert_eq!(out.udp_action, Some(RuleAction::Block));
+    assert_eq!(out.udp_egress, None);
+}
+
+#[test]
+fn every_saved_adapter_layout_loads_into_the_controls() {
+    let proxy = |id: &str| RuleAction::Proxy(id.into());
+    let nic = |id: &str| RuleAction::DirectNic(id.into());
+    let shared = |id: &str| NicSel::Id(id.into());
+    let own = |id: &str| UdpNic::Adapter(Some(id.into()));
+    for (action, via, udp, tcp_nic, udp_nic) in [
+        (
+            proxy("n"),
+            Some("a"),
+            Some(nic("a")),
+            shared("a"),
+            UdpNic::Follow,
+        ),
+        (
+            proxy("n"),
+            Some("a"),
+            Some(proxy("u")),
+            shared("a"),
+            UdpNic::Follow,
+        ),
+        (proxy("n"), Some("a"), Some(nic("b")), shared("a"), own("b")),
+        (
+            proxy("n"),
+            Some("a"),
+            Some(RuleAction::Direct),
+            shared("a"),
+            UdpNic::System,
+        ),
+        (
+            RuleAction::Direct,
+            None,
+            Some(nic("b")),
+            NicSel::Any,
+            own("b"),
+        ),
+        (
+            RuleAction::Direct,
+            Some("b"),
+            Some(proxy("u")),
+            NicSel::Any,
+            own("b"),
+        ),
+        (nic("a"), Some("b"), Some(proxy("u")), shared("a"), own("b")),
+        (
+            RuleAction::Block,
+            Some("a"),
+            Some(proxy("u")),
+            shared("a"),
+            UdpNic::Follow,
+        ),
+        (nic("a"), None, None, shared("a"), UdpNic::Follow),
+    ] {
+        let saved = rule(action, via, udp);
+        assert_eq!(draft_nic(&saved), tcp_nic, "{saved:?}");
+        assert_eq!(draft_udp_nic(&saved), udp_nic, "{saved:?}");
+    }
+    let mut saved = rule(proxy("n"), Some("a"), Some(proxy("u")));
+    saved.udp_egress = Some(UdpEgress::System);
+    assert_eq!(draft_udp_nic(&saved), UdpNic::System);
+    saved.udp_egress = Some(UdpEgress::Nic("b".into()));
+    assert_eq!(draft_udp_nic(&saved), own("b"));
 }
 
 #[test]
@@ -215,6 +277,10 @@ fn udp_candidates_require_socks5_with_udp() {
     assert!(!udp_node_ok(&node(ProxyProtocol::Socks5, false)));
     assert!(!udp_node_ok(&node(ProxyProtocol::Shadowsocks, true)));
     assert!(!udp_node_ok(&node(ProxyProtocol::Http, true)));
+    let fit = |protocol, udp| udp_fit(&node(protocol, udp));
+    assert_eq!(fit(ProxyProtocol::Socks5, false), UdpFit::Disabled);
+    assert_eq!(fit(ProxyProtocol::Http, false), UdpFit::Protocol);
+    assert_eq!(fit(ProxyProtocol::Shadowsocks, true), UdpFit::Credentials);
 }
 
 #[test]
@@ -223,4 +289,43 @@ fn default_udp_kind_never_starts_on_a_proxied_kind() {
     assert_eq!(default_udp_kind(ActionPick::Block), ActionPick::Block);
     assert_eq!(default_udp_kind(ActionPick::Proxy), ActionPick::Block);
     assert_eq!(default_udp_kind(ActionPick::Adaptive), ActionPick::Block);
+}
+
+#[test]
+fn saving_turns_udp_on_only_for_picked_nodes_the_rule_uses() {
+    use crate::ui::rule_draft::build::enable_picked_udp;
+    let node = |id: &str| ProxyNode {
+        id: id.into(),
+        name: id.into(),
+        protocol: ProxyProtocol::Socks5,
+        host: "h".into(),
+        port: 1,
+        username: None,
+        password: None,
+        cipher: None,
+        tls_skip_verify: false,
+        supports_udp: false,
+        bind_nic_id: None,
+        tags: vec![],
+        latency_ms: None,
+        healthy: false,
+    };
+    let enabled = |saved: &RoutingRule| {
+        let mut cfg = proxyfilter_core::AppConfig::default();
+        cfg.proxies = vec![node("tcp"), node("udp"), node("other")];
+        let picked = ["udp".to_owned(), "tcp".to_owned()].into();
+        enable_picked_udp(&mut cfg, saved, &picked);
+        cfg.proxies
+            .iter()
+            .filter(|n| n.supports_udp)
+            .map(|n| n.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let proxy = |id: &str| RuleAction::Proxy(id.into());
+    let mut saved = rule(proxy("tcp"), None, Some(proxy("udp")));
+    assert_eq!(enabled(&saved), ["udp"]);
+    saved.udp_action = None;
+    assert!(enabled(&saved).is_empty());
+    saved.protocol = proxyfilter_core::TransportProtocol::Udp;
+    assert_eq!(enabled(&saved), ["tcp"]);
 }

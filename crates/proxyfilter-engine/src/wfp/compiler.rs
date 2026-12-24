@@ -677,6 +677,7 @@ mod tests {
                 protocol: TransportProtocol::Any,
                 action: RuleAction::Block,
                 udp_action: Some(RuleAction::Direct),
+                udp_egress: None,
                 ..Default::default()
             },
         ];
@@ -816,6 +817,7 @@ mod tests {
             ports: vec!["443".into()],
             action: RuleAction::Direct,
             udp_action: Some(RuleAction::Block),
+            udp_egress: None,
             ..block("mixed")
         };
         let specs = rule_specs(vec![mixed, block("all")]);

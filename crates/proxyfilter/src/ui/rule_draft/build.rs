@@ -163,6 +163,7 @@ impl RuleDraft {
                     )
                 }
             };
+        let udp_nic = rule.map(action::draft_udp_nic).unwrap_or_default();
         let initial = validation::Values {
             name: name_f.text(cx),
             group: group_f.text(cx),
@@ -177,6 +178,7 @@ impl RuleDraft {
             udp: udp_draft.as_ref().map(|form| form.spec(cx)),
             nic_any,
             nic_id: nic_id.clone(),
+            udp_nic: udp_nic.clone(),
             nic_missing_policy,
             legacy_and_accepted: false,
         };
@@ -200,6 +202,8 @@ impl RuleDraft {
             udp: udp_draft,
             nic_any,
             nic_id,
+            udp_nic,
+            udp_enable: Default::default(),
             nic_missing_policy,
             legacy_and_pending: pending,
             legacy_and_accepted: false,
@@ -260,9 +264,10 @@ impl RuleDraft {
             cfg.default_rule_enabled = self.enabled;
             return Ok(None);
         }
+        let values = self.values(cx);
         let preserve =
-            self.original.as_ref().is_some_and(action::nic_conflict) && !self.action_touched;
-        let rule = self.values(cx).apply(
+            self.original.is_some() && !self.action_touched && values.same_routing(&self.initial);
+        let rule = values.apply(
             self.original
                 .clone()
                 .unwrap_or_else(|| blank(fresh_id("rule"))),
@@ -284,6 +289,7 @@ impl RuleDraft {
                 Slot::UdpAction,
             )?;
         }
+        enable_picked_udp(cfg, &rule, &self.udp_enable);
         let id = rule.id.clone();
         // Existing rules preserve custom priority ordering without overwriting
         // other rules' weights. New rules with an explicit priority preserve
@@ -376,5 +382,29 @@ impl RuleDraft {
         shadowed_by_with_default(&preview_rules, default_enabled, preview_default_priority)
             .get(&id)
             .copied()
+    }
+}
+
+/// Turn on UDP for the nodes this draft picked for UDP while it was off. Only
+/// nodes the saved rule still sends UDP to are changed.
+pub(super) fn enable_picked_udp(
+    cfg: &mut AppConfig,
+    rule: &RoutingRule,
+    picked: &std::collections::HashSet<String>,
+) {
+    let udp = match rule.protocol {
+        TransportProtocol::Udp => Some(&rule.action),
+        TransportProtocol::Any => rule.udp_action.as_ref(),
+        _ => None,
+    };
+    for node in &mut cfg.proxies {
+        let used = match udp {
+            Some(RuleAction::Proxy(id)) => *id == node.id,
+            Some(RuleAction::AdaptiveGroup { candidates, .. }) => candidates.contains(&node.id),
+            _ => false,
+        };
+        if used && picked.contains(&node.id) && action::udp_fit(node) == action::UdpFit::Disabled {
+            node.supports_udp = true;
+        }
     }
 }

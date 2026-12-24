@@ -1,6 +1,11 @@
-//! Egress adapter cards of the rule editor.
+//! Egress adapter cards of the rule editor, one grid for TCP and one for the
+//! UDP split.
+use super::nodes::Side;
 use crate::ui::widgets::nic_card::{self, name_of, speed_label, state_of, NicCard};
-use crate::ui::{rule_draft::RuleDraft, ProxyFilterApp};
+use crate::ui::{
+    rule_draft::{RuleDraft, UdpNic},
+    ProxyFilterApp,
+};
 use gpui_kit::*;
 use proxyfilter_core::NetworkInterfaceInfo;
 
@@ -14,7 +19,24 @@ fn summary(nic: &NetworkInterfaceInfo) -> String {
     parts.join(" · ")
 }
 
-pub(super) fn grid(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
+pub(super) fn grid(
+    app: &ProxyFilterApp,
+    draft: &RuleDraft,
+    side: Side,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    // The segmented controls already own ("rule-nic", 0/1) and ("rule-udp-nic", n).
+    let key = match side {
+        Side::Tcp => "rule-nic-row",
+        Side::Udp => "rule-udp-nic-row",
+    };
+    let chosen = match side {
+        Side::Tcp => draft.nic_id.as_deref().filter(|_| !draft.nic_any),
+        Side::Udp => match &draft.udp_nic {
+            UdpNic::Adapter(id) => id.as_deref(),
+            _ => None,
+        },
+    };
     nic_card::grid().children(
         app.adapters()
             .iter()
@@ -24,21 +46,24 @@ pub(super) fn grid(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFi
                 let name = name_of(nic);
                 nic_card::card(
                     NicCard {
-                        // The segmented control already owns ("rule-nic", 0/1).
-                        key: "rule-nic-row",
+                        key,
                         index,
                         // The state is in the second line; the title stays short.
                         title: name.to_owned(),
                         summary: summary(nic),
                         nic: Some(nic),
-                        selected: !draft.nic_any
-                            && draft.nic_id.as_deref() == Some(nic.id.as_str()),
+                        selected: chosen == Some(nic.id.as_str()),
                         enabled: nic.is_up,
                     },
                     cx.listener(move |this, _, _, cx| {
                         if let Some(draft) = this.rule.as_mut() {
-                            draft.nic_any = false;
-                            draft.nic_id = Some(id.clone());
+                            match side {
+                                Side::Tcp => {
+                                    draft.nic_any = false;
+                                    draft.nic_id = Some(id.clone());
+                                }
+                                Side::Udp => draft.udp_nic = UdpNic::Adapter(Some(id.clone())),
+                            }
                             draft.touch_action();
                         }
                         cx.notify();

@@ -2,6 +2,7 @@ use super::{filters::Filters, ProxyGroup, ProxyNode, RoutingRule, RuleAction, Tr
 use crate::chain::ProxyChain;
 use crate::issue::{Issue, Position};
 use crate::model::ProxyGroupStrategy;
+use crate::model::UdpEgress;
 use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -67,6 +68,15 @@ fn validate_extensions(
             Issue::UdpActionProtocol
         );
         validate_action(action, nodes, targets)?;
+    }
+    if let Some(egress) = &rule.udp_egress {
+        ensure!(
+            rule.udp_action.as_ref().is_some_and(proxied),
+            Issue::ViaNicAction
+        );
+        if let UdpEgress::Nic(id) = egress {
+            ensure!(valid_id(id), Issue::ViaNicId);
+        }
     }
     ensure!(
         !rule.match_any_host || (!rule.domains.is_empty() && !rule.cidrs.is_empty()),

@@ -477,6 +477,17 @@ fn is_default_nic_missing_policy(policy: &NicMissingPolicy) -> bool {
     *policy == NicMissingPolicy::Block
 }
 
+/// The egress adapter of a rule's UDP action when it differs from `via_nic`.
+/// Absent means the UDP action shares the rule's `via_nic`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UdpEgress {
+    /// No rule-level adapter: the node or group binding, else the system route.
+    System,
+    /// Bind the UDP proxy hop to this adapter.
+    Nic(String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoutingRule {
     pub id: String,
@@ -502,6 +513,10 @@ pub struct RoutingRule {
     /// Action for UDP/QUIC flows. TCP keeps using `action`. Only valid with `protocol == Any`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub udp_action: Option<RuleAction>,
+    /// Adapter of a proxied `udp_action` when it must differ from `via_nic`.
+    /// A direct UDP action carries its adapter in `DirectNic` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub udp_egress: Option<UdpEgress>,
     /// With both `domains` and `cidrs` set: true = domain OR address match, false = both required.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub match_any_host: bool,
@@ -514,6 +529,28 @@ pub struct RoutingRule {
     /// Initial in-memory count. Profile imports must not manufacture live hits.
     #[serde(skip)]
     pub hit_count: u64,
+}
+
+impl RoutingRule {
+    /// The rule-level egress adapter that applies to flows of `protocol`.
+    pub fn via_nic_for(&self, protocol: TransportProtocol) -> Option<&str> {
+        let udp = matches!(protocol, TransportProtocol::Udp | TransportProtocol::Quic);
+        match &self.udp_egress {
+            Some(UdpEgress::System) if udp => None,
+            Some(UdpEgress::Nic(id)) if udp => Some(id),
+            _ => self.via_nic.as_deref(),
+        }
+    }
+
+    /// Drop a UDP adapter choice that no longer has a proxied UDP action.
+    pub fn prune_udp_egress(&mut self) {
+        if !matches!(
+            self.udp_action,
+            Some(RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. })
+        ) {
+            self.udp_egress = None;
+        }
+    }
 }
 
 impl Default for RoutingRule {
@@ -532,6 +569,7 @@ impl Default for RoutingRule {
             via_nic: None,
             nic_missing_policy: NicMissingPolicy::Block,
             udp_action: None,
+            udp_egress: None,
             match_any_host: false,
             group: None,
             tags: Vec::new(),
