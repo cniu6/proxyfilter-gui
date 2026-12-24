@@ -1,7 +1,5 @@
 //! Compact GPU smooth dual-curve 60-second traffic sparkline with hover crosshair.
-use gpui_kit::{
-    canvas, fill, point, px, size, App, Bounds, Div, Hsla, ParentElement, Pixels, Styled,
-};
+use gpui_kit::{canvas, fill, point, px, size, Bounds, Div, Hsla, ParentElement, Pixels, Styled};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -193,9 +191,26 @@ pub(in crate::ui) fn dual_sparkline(
         )
 }
 
-/// Single-series smooth mini sparkline used by Overview KPI cards.
-pub(in crate::ui) fn sparkline(values: Vec<f64>, color: Hsla, height: Pixels, cx: &App) -> Div {
-    let _ = cx;
+/// The sample nearest a pointer `x` (window coordinates) on a KPI sparkline,
+/// whose samples span the whole width of `bounds`.
+pub(in crate::ui) fn sample_at(bounds: Bounds<Pixels>, x: Pixels, len: usize) -> Option<usize> {
+    let w = f32::from(bounds.size.width);
+    if len == 0 || w <= 4.0 {
+        return None;
+    }
+    let rel = (f32::from(x - bounds.left()) / w).clamp(0.0, 1.0);
+    Some((rel * (len - 1) as f32).round() as usize)
+}
+
+/// Single-series smooth mini sparkline used by Overview KPI cards. `hover`
+/// marks a sample, and `bounds_out` receives the drawn area for [`sample_at`].
+pub(in crate::ui) fn sparkline(
+    values: Vec<f64>,
+    color: Hsla,
+    height: Pixels,
+    hover: Option<usize>,
+    bounds_out: Rc<Cell<Bounds<Pixels>>>,
+) -> Div {
     let peak = values
         .iter()
         .copied()
@@ -213,6 +228,7 @@ pub(in crate::ui) fn sparkline(values: Vec<f64>, color: Hsla, height: Pixels, cx
             canvas(
                 move |_, _, _| {},
                 move |bounds, _, window, _| {
+                    bounds_out.set(bounds);
                     let w = f32::from(bounds.size.width);
                     let h = f32::from(bounds.size.height);
                     if w <= 4.0 || h <= 4.0 {
@@ -230,16 +246,28 @@ pub(in crate::ui) fn sparkline(values: Vec<f64>, color: Hsla, height: Pixels, cx
                         window.paint_path(path, color.opacity(0.24));
                     }
 
-                    if smooth.len() < 2 || peak <= 0.0 {
-                        return;
-                    }
-
                     let to_pt = |(xf, yf): &(f32, f32)| {
                         point(
                             bounds.left() + px(*xf * w),
                             bounds.top() + px(top_pad + (1.0 - *yf) * usable_h),
                         )
                     };
+                    let marked = hover.and_then(|slot| raw.get(slot)).map(to_pt);
+                    if let Some(at) = marked {
+                        // Kept inside the card at both ends of the curve.
+                        let x =
+                            at.x.max(bounds.left() + px(3.5))
+                                .min(bounds.right() - px(3.5));
+                        let rule = Bounds::new(
+                            point(x - px(0.5), bounds.top()),
+                            size(px(1.0), px(h - bot_pad)),
+                        );
+                        window.paint_quad(fill(rule, color.opacity(0.7)));
+                    }
+
+                    if smooth.len() < 2 || peak <= 0.0 {
+                        return;
+                    }
 
                     let mut area = crate::ui::widgets::live_path::LivePath::fill();
                     let first = to_pt(&smooth[0]);
@@ -269,6 +297,15 @@ pub(in crate::ui) fn sparkline(values: Vec<f64>, color: Hsla, height: Pixels, cx
                         size(px(4.5), px(4.5)),
                     );
                     window.paint_quad(fill(tip, color).corner_radii(px(2.25)));
+
+                    if let Some(at) = marked {
+                        let x =
+                            at.x.max(bounds.left() + px(3.5))
+                                .min(bounds.right() - px(3.5));
+                        let dot =
+                            Bounds::new(point(x - px(3.5), at.y - px(3.5)), size(px(7.0), px(7.0)));
+                        window.paint_quad(fill(dot, color).corner_radii(px(3.5)));
+                    }
                 },
             )
             .size_full(),
@@ -277,7 +314,18 @@ pub(in crate::ui) fn sparkline(values: Vec<f64>, color: Hsla, height: Pixels, cx
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_with_peak, smooth_spline, window_60s, WINDOW_SECS};
+    use super::{normalize_with_peak, sample_at, smooth_spline, window_60s, WINDOW_SECS};
+    use gpui_kit::{point, px, size, Bounds};
+
+    #[test]
+    fn a_pointer_on_a_sparkline_picks_the_nearest_sample() {
+        let b = Bounds::new(point(px(10.), px(0.)), size(px(100.), px(40.)));
+        assert_eq!(sample_at(b, px(10.), 11), Some(0));
+        assert_eq!(sample_at(b, px(62.), 11), Some(5));
+        assert_eq!(sample_at(b, px(500.), 11), Some(10));
+        assert_eq!(sample_at(b, px(50.), 0), None);
+        assert_eq!(sample_at(Bounds::default(), px(0.), 3), None);
+    }
 
     #[test]
     fn window_pads_left_and_keeps_latest_60_samples() {

@@ -94,6 +94,7 @@ fn chart_log_payloads_and_numeric_counters_are_bounded() {
     let line = format_connection_log(
         log,
         ConnectionLogLabels {
+            time: "08:00:00",
             process: &log.process_name,
             protocol: log.protocol.label(),
             state: "Closed",
@@ -160,6 +161,7 @@ fn public_log_output_is_one_line_and_distinguishes_ipv6_ports() {
         let line = format_connection_log(
             &event,
             ConnectionLogLabels {
+                time: "08:00:00\n",
                 process: &event.process_name,
                 protocol: event.protocol.label(),
                 state: expected,
@@ -169,6 +171,7 @@ fn public_log_output_is_one_line_and_distinguishes_ipv6_ports() {
             },
         );
         assert_eq!(line.lines().count(), 1);
+        assert!(line.starts_with("[08:00:00"), "{line}");
         assert!(line.contains("[::1]:443"));
         assert!(line.contains("UDP"));
         assert!(line.contains(expected));

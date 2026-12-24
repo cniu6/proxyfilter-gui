@@ -139,6 +139,19 @@ pub(in crate::ui) fn failure(reason: Option<FailureReason>) -> &'static str {
     }
 }
 
+/// The record's time on this computer's clock.
+fn clock(timestamp_ms: u64) -> String {
+    i64::try_from(timestamp_ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 /// Use exactly the same labels as the table and sanitize them before formatting.
 pub(super) fn logs(rows: &[&ConnectionRecord], names: &ProxyNames) -> Vec<String> {
     rows.iter()
@@ -151,9 +164,11 @@ pub(super) fn logs(rows: &[&ConnectionRecord], names: &ProxyNames) -> Vec<String
                 Some(reason) => format!("{} ({})", state_label(row.state), failure(Some(reason))),
                 None => state_label(row.state).to_owned(),
             };
+            let time = clock(row.timestamp_ms);
             format_connection_log(
                 row,
                 ConnectionLogLabels {
+                    time: &time,
                     process: process_name(row),
                     protocol: common::transport(row.protocol),
                     state: &state,

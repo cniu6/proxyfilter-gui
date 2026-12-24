@@ -259,7 +259,11 @@ impl ProxyFilterApp {
         };
         let guide_color = theme.border.opacity(if dark { 0.48 } else { 0.65 });
 
-        let hovered = self.sparkline_hover.filter(|&s| s < WINDOW_SECS);
+        // The window is right-aligned, so its left end is empty at first.
+        let empty = WINDOW_SECS.saturating_sub(snap.history.len());
+        let hovered = self
+            .sparkline_hover
+            .filter(|&s| (empty..WINDOW_SECS).contains(&s));
         let (display_up_bps, display_down_bps) = match hovered {
             Some(slot) => (
                 (up_win[slot] * 1024.0).round().max(0.0) as u64,
@@ -278,13 +282,12 @@ impl ProxyFilterApp {
         let (down_num, down_unit) = split_val(format_bps(display_down_bps));
         let (bot_icon, bot_num, bot_unit, bot_color) = match hovered {
             Some(slot) => {
-                let ago = WINDOW_SECS - 1 - slot;
-                let label = if ago == 0 {
-                    "0s".to_string()
-                } else {
-                    format!("-{ago}s")
-                };
-                (IconName::Info, label, "60s".to_string(), theme.primary)
+                let time = snap
+                    .history
+                    .get(slot - empty)
+                    .map(|p| p.tick_label.clone())
+                    .unwrap_or_default();
+                (IconName::Info, time, String::new(), theme.primary)
             }
             None => {
                 let (n, u) = split_val(format_bytes(snap.total_up_bytes + snap.total_down_bytes));

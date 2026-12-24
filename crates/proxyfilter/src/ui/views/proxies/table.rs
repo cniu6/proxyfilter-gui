@@ -731,7 +731,18 @@ fn cell(
             };
             let shown_tags = &row.tags[..row.tags.len().min(2)];
             let extra_tags = row.tags.len().saturating_sub(2);
+            // A narrow column cuts the note, or a long name, off.
+            let full = format!("{} {}", row.name, row.detail);
+            let cut = !row.detail.is_empty() || row.name.chars().count() > 20;
             h_flex()
+                .id(SharedString::from(format!(
+                    "proxy-name-{}-{}",
+                    member_of.unwrap_or(""),
+                    row.id
+                )))
+                .when(cut, |name| {
+                    name.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                })
                 .min_w_0()
                 .w_full()
                 .items_center()
@@ -810,18 +821,19 @@ fn cell(
                 .text_color(theme.muted_foreground)
                 .into_any_element()
         }
-        Field::Target if row.kind != Kind::Group => div()
-            .min_w_0()
-            .truncate()
-            .text_ellipsis_middle()
-            .text_color(theme.muted_foreground)
-            .child(row.target.clone())
-            .into_any_element(),
-        Field::Target => div()
-            .min_w_0()
-            .truncate()
-            .child(row.target.clone())
-            .into_any_element(),
+        Field::Target => {
+            let full = row.target.clone();
+            div()
+                .id(SharedString::from(format!("proxy-target-{}", row.id)))
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .min_w_0()
+                .truncate()
+                .when(row.kind != Kind::Group, |d| {
+                    d.text_ellipsis_middle().text_color(theme.muted_foreground)
+                })
+                .child(row.target.clone())
+                .into_any_element()
+        }
         Field::Server => address_cell(row, false, member_of, cx).into_any_element(),
         Field::Exit => address_cell(row, true, member_of, cx).into_any_element(),
         Field::Status => status(row, cx).into_any_element(),

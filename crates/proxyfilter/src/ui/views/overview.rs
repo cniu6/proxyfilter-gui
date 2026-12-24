@@ -38,7 +38,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
     };
     v_flex()
         .gap_2p5()
-        .child(band::render(snap, app.compact, cx))
+        .child(band::render(app, cx))
         .child(breakdown)
         .child(usage::rankings(app, cx))
         .child(topology::render(app, cx))
