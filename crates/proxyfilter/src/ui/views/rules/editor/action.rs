@@ -3,6 +3,7 @@
 //! draft renders only the action part — its model has no protocol, nic or
 //! UDP fields.
 mod adaptive;
+mod nic_cards;
 mod nics;
 mod nodes;
 

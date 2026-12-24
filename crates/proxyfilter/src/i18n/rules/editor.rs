@@ -64,6 +64,14 @@ crate::i18n::catalog! {
     nic_fail_hint;
     block_nic_hint;
     nic_state(name, state);
+    nic_system_name;
+    nic_status;
+    nic_type;
+    nic_physical;
+    nic_virtual;
+    nic_gateway;
+    nic_speed;
+    nic_if_index;
     candidate_nodes;
     latency_limit;
     allow_fallback;
