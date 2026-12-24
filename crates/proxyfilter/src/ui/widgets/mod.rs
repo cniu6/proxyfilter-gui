@@ -8,6 +8,7 @@ pub mod dense_table;
 pub mod hold;
 pub mod label;
 pub mod pill;
+pub mod prose;
 pub mod rate_chart;
 pub mod reorder;
 pub mod segmented;

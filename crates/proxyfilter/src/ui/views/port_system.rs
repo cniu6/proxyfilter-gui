@@ -1,5 +1,6 @@
 //! The optional OS override points to one live loopback listener by stable ID.
 use crate::i18n::{common, engines as tr, shell as text};
+use crate::ui::widgets::prose::prose;
 use crate::ui::{
     components::{card, hint},
     tokens::BODY,
@@ -79,7 +80,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
                                             .id("system-port-notice")
                                             .role(Role::Label)
                                             .aria_value(notice.clone())
-                                            .child(notice),
+                                            .child(prose(notice)),
                                     )
                                     .footer(
                                         h_flex()
@@ -145,7 +146,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
                                 div()
                                     .text_size(BODY)
                                     .font_semibold()
-                                    .child(tr::sys_proxy_title()),
+                                    .child(prose(tr::sys_proxy_title())),
                             )
                             .when(active, |col| {
                                 col.child(hint(tr::sys_proxy_applied_badge(), cx))

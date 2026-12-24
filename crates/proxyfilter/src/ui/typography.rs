@@ -37,11 +37,23 @@ fn variable_installed() -> bool {
     false
 }
 
+/// On Linux a bracket is only turned the right way round in Hebrew and Arabic
+/// when it is shaped with the letters beside it, so those languages lead with a
+/// family that has both. DirectWrite and CoreText do this across fonts.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn linux_family(right_to_left: bool) -> &'static str {
+    if right_to_left {
+        LINUX_FALLBACK
+    } else {
+        LINUX_UI
+    }
+}
+
 /// Shared font stack for UI copy; digits are tabular in every weight.
 pub(super) fn font() -> Font {
     Font {
         family: if cfg!(target_os = "linux") {
-            LINUX_UI
+            linux_family(crate::i18n::current().is_rtl())
         } else if cfg!(target_os = "macos") {
             MACOS_UI
         } else if variable_installed() {
@@ -57,6 +69,9 @@ pub(super) fn font() -> Font {
                 CJK_FALLBACK.to_owned(),
                 "Noto Sans CJK TC".to_owned(),
                 "Noto Sans CJK JP".to_owned(),
+                "Noto Sans CJK KR".to_owned(),
+                "Noto Sans Hebrew".to_owned(),
+                "Noto Sans Arabic".to_owned(),
                 "WenQuanYi Micro Hei".to_owned(),
             ]
         } else if cfg!(target_os = "macos") {
@@ -64,9 +79,16 @@ pub(super) fn font() -> Font {
                 CJK_FALLBACK.to_owned(),
                 "PingFang TC".to_owned(),
                 "Hiragino Sans".to_owned(),
+                "Apple SD Gothic Neo".to_owned(),
+                "Arial Hebrew".to_owned(),
+                "Geeza Pro".to_owned(),
             ]
         } else {
-            vec![SEGOE_UI.to_owned(), CJK_FALLBACK.to_owned()]
+            vec![
+                SEGOE_UI.to_owned(),
+                CJK_FALLBACK.to_owned(),
+                "Malgun Gothic".to_owned(),
+            ]
         })),
         weight: FontWeight::default(),
         style: FontStyle::default(),
@@ -76,7 +98,7 @@ pub(super) fn font() -> Font {
 /// Display optical size for large headings and KPI numbers.
 pub(super) fn display_family() -> &'static str {
     if cfg!(target_os = "linux") {
-        LINUX_UI
+        linux_family(crate::i18n::current().is_rtl())
     } else if cfg!(target_os = "macos") {
         MACOS_UI
     } else if variable_installed() {
@@ -114,6 +136,12 @@ mod tests {
             assert!(fallbacks.iter().any(|family| family == SEGOE_UI));
         }
         assert!(!fallbacks.iter().any(|family| family.contains("Yu Gothic")));
+    }
+
+    #[test]
+    fn right_to_left_languages_lead_with_a_family_that_has_their_brackets() {
+        assert_eq!(super::linux_family(false), super::LINUX_UI);
+        assert_eq!(super::linux_family(true), super::LINUX_FALLBACK);
     }
 
     #[test]

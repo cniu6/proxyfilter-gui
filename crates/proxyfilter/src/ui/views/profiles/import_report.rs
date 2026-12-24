@@ -4,6 +4,7 @@
 
 use crate::i18n::profiles as tr;
 use crate::problem::Problem;
+use crate::ui::widgets::prose::prose;
 use crate::ui::{tokens, ProxyFilterApp};
 use gpui_kit::component::{
     scroll::ScrollableElement, theme::ActiveTheme, v_flex, Icon, IconName, Sizable,
@@ -82,7 +83,7 @@ pub(super) fn render(notes: &[ImportNote], cx: &Context<ProxyFilterApp>) -> Opti
     let changed = notes.len() - not_imported;
     let rows = lines(notes)
         .into_iter()
-        .map(|text| div().text_size(tokens::CAPTION).child(text));
+        .map(|text| div().text_size(tokens::CAPTION).child(prose(text)));
     Some(
         v_flex()
             .gap_1()
@@ -96,7 +97,7 @@ pub(super) fn render(notes: &[ImportNote], cx: &Context<ProxyFilterApp>) -> Opti
                     .text_size(tokens::CAPTION)
                     .text_color(theme.warning)
                     .child(Icon::new(IconName::TriangleAlert).with_size(px(14.)))
-                    .child(tr::import_report(not_imported, changed)),
+                    .child(prose(tr::import_report(not_imported, changed))),
             )
             .child(
                 div()

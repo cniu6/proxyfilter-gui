@@ -2,6 +2,22 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 补齐 14 种界面语言（2026-12-24）
+
+分支 `claude/more-languages`，基于 `main` 的 `66cbf9f`。语言与从右往左的处理见[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace` | 1230 通过，0 失败 |
+| `cargo test --locked --workspace --no-default-features` | 751 通过，0 失败 |
+| Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过，只证明能编译 |
+| `makensis` 编译安装脚本 | 通过 |
+
+**界面实测（Linux，Xvfb，软件渲染）。** 14 种语言在 1200×800 下看过九个页面；英、德、俄、法、西、希伯来语另看了 760×540；语言菜单、首次启动页、规则编辑页抽查。修掉的问题：分段控件和主题选项在窄窗口超出边界、语言菜单在矮窗口被切、几处短标签显示不全、希伯来语和阿拉伯语的长段落换行与括号方向。
+
+**未覆盖。** Windows 与 macOS 上没有实窗看过任何新语言；十种新译文没有经母语使用者校对；弹窗只抽查了一部分；从右往左的布局镜像没有做。
+
 ## 托盘释放内存与窄窗口溢出（2026-12-24）
 
 分支 `claude/idle-memory`，基于 `main` 的 `96764c9`。内存数字见[安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md)。

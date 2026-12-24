@@ -1,0 +1,21 @@
+{
+  "copy_export": "Копировать всё",
+  "copy_selected": "Копировать выбранное",
+  "paste_import": "Вставить",
+  "title_rules": "Вставка правил",
+  "title_proxies": "Вставка прокси",
+  "paste_clipboard": "Из буфера обмена",
+  "clear": "Очистить",
+  "mode_append": "Добавить",
+  "mode_replace": "Заменить всё",
+  "paste_hint": "Вставьте сюда текст TOML или JSON. В сводке показано только количество, без адресов и учётных данных.",
+  "clipboard_empty": "Буфер обмена пуст или не содержит текста.",
+  "nothing_to_copy": "Нечего копировать.",
+  "apply": "Импорт",
+  "copied_rules": "Скопировано в TOML, правил: {count}.",
+  "copied_proxies": "Скопировано в TOML, прокси: {count}.",
+  "imported_rules": "Импортировано правил: {count}.",
+  "imported_proxies": "Импортировано прокси: {count}.",
+  "summary_rules": "Верно. Правил: {rules} · групп: {groups} · меток: {tags}",
+  "summary_proxies": "Верно. Узлов: {nodes} · групп: {groups} · цепочек: {chains}"
+}

@@ -434,6 +434,13 @@ pub(super) fn win32_hwnd(window: &Window) -> Option<*mut core::ffi::c_void> {
     }
 }
 
+/// The sidebar stays on the left in every language. The component library would
+/// otherwise mirror its own controls on a Hebrew or Arabic system while the
+/// application's rows stay as written.
+pub(crate) fn keep_left_to_right(cx: &mut App) {
+    gpui_kit::base::LayoutDirection::Ltr.set_global(cx);
+}
+
 /// Register the root surface plugin before opening any window so GPUI's `Root`
 /// shares our font stack and drops its opaque background whenever Mica/Acrylic is active.
 pub(crate) fn install_surface(cx: &mut App) {

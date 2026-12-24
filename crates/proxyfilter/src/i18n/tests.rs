@@ -144,34 +144,49 @@ fn check_placeholders(full_key: &str, locale: Locale, text: &str, args: &[&str])
 pub(super) fn check_json_key(full_key: &'static str, args: &[&str]) {
     let en = lookup_in(Locale::En, full_key);
     let zh = lookup_in(Locale::Zh, full_key);
-    let tw = lookup_in(Locale::ZhTw, full_key);
-    let ja = lookup_in(Locale::Ja, full_key);
-    assert_ne!(en, full_key, "missing English entry for {full_key}");
-    assert_ne!(zh, full_key, "missing zh-CN entry for {full_key}");
-    assert_ne!(tw, full_key, "missing zh-TW entry for {full_key}");
-    assert_ne!(ja, full_key, "missing ja-JP entry for {full_key}");
-
-    for (locale, value) in [
-        (Locale::En, en),
-        (Locale::Zh, zh),
-        (Locale::ZhTw, tw),
-        (Locale::Ja, ja),
-    ] {
+    for locale in Locale::ALL {
+        // Ask the pack itself: `lookup_in` would hide a gap behind English.
+        let value = super::embedded_catalog(locale)
+            .get(full_key)
+            .copied()
+            .unwrap_or_else(|| panic!("missing {locale:?} entry for {full_key}"));
         assert!(
             !value.trim().is_empty(),
             "empty translation {locale:?}::{full_key}"
         );
         check_placeholders(full_key, locale, value, args);
+        let chinese_or_japanese = matches!(locale, Locale::Zh | Locale::ZhTw | Locale::Ja);
+        // The language names are written in their own script everywhere.
+        let own_name = full_key.starts_with("settings.")
+            && matches!(value, "简体中文" | "繁體中文" | "日本語");
+        assert!(
+            chinese_or_japanese || own_name || !has_han(value),
+            "Han character in {locale:?}::{full_key}: {value}"
+        );
     }
 
     if full_key.starts_with("settings.")
         && en == zh
-        && matches!(en, "English" | "简体中文" | "繁體中文" | "日本語")
+        && matches!(
+            en,
+            "English"
+                | "简体中文"
+                | "繁體中文"
+                | "日本語"
+                | "Español"
+                | "Deutsch"
+                | "한국어"
+                | "Français"
+                | "Русский"
+                | "Türkçe"
+                | "Português (Brasil)"
+                | "עברית"
+                | "Українська"
+                | "العربية"
+        )
     {
         return;
     }
-    assert!(!has_han(en), "Han character in English: {full_key}: {en}");
-
     let mut field = false;
     let visible: String = zh
         .chars()
@@ -236,7 +251,7 @@ fn resolve_the_users_ui_language_not_a_country_code() {
         Some(""),
         Some("C"),
         Some("en-GB"),
-        Some("fr-CN"),
+        Some("nl-NL"),
         Some("zhx"),
     ] {
         assert_eq!(Locale::resolve(Language::System, tag), Locale::En);
@@ -244,10 +259,65 @@ fn resolve_the_users_ui_language_not_a_country_code() {
         assert_eq!(Locale::resolve(Language::ZhTw, tag), Locale::ZhTw);
         assert_eq!(Locale::resolve(Language::Ja, tag), Locale::Ja);
     }
+    for (tag, locale) in [
+        ("es-MX", Locale::Es),
+        ("de_AT.UTF-8", Locale::De),
+        ("ko-KR", Locale::Ko),
+        ("fr-CN", Locale::Fr),
+        ("ru_RU", Locale::Ru),
+        ("tr-TR", Locale::Tr),
+        ("pt-PT", Locale::PtBr),
+        ("he-IL", Locale::He),
+        ("iw_IL", Locale::He),
+        ("uk-UA", Locale::Uk),
+        ("ar-EG", Locale::Ar),
+    ] {
+        assert_eq!(Locale::resolve(Language::System, Some(tag)), locale);
+        assert_eq!(Locale::resolve(Language::En, Some(tag)), Locale::En);
+    }
     assert_eq!(Locale::En.tag(), "en");
     assert_eq!(Locale::Zh.tag(), "zh-CN");
     assert_eq!(Locale::ZhTw.tag(), "zh-TW");
     assert_eq!(Locale::Ja.tag(), "ja-JP");
+}
+
+#[test]
+fn every_pack_is_saved_under_the_tag_that_names_it() {
+    for (index, locale) in Locale::ALL.into_iter().enumerate() {
+        assert_eq!(locale as usize, index);
+        let saved = format!("language = \"{}\"", locale.tag());
+        let table: std::collections::HashMap<String, Language> = toml::from_str(&saved).unwrap();
+        assert_eq!(Locale::resolve(table["language"], None), locale);
+    }
+}
+
+#[test]
+fn right_to_left_lines_are_embedded_and_stored_names_are_not() {
+    let title = lookup_in(Locale::He, "shell.tray_exit");
+    assert!(
+        title.starts_with('\u{202b}') && title.ends_with('\u{202c}'),
+        "{title:?}"
+    );
+    assert_eq!(
+        super::right_to_left("TCP\nمنفذ TCP."),
+        "TCP\n\u{202b}منفذ TCP.\u{202c}"
+    );
+    let size: &[(&str, &dyn std::fmt::Display)] = &[("n", &"0 B")];
+    assert_eq!(super::fill("Total {n}", size), "Total 0 B");
+    assert_eq!(
+        super::fill("\u{202b}סה״כ {n}\u{202c}", size),
+        "\u{202b}סה״כ \u{2068}0 B\u{2069}\u{202c}"
+    );
+    for locale in Locale::ALL {
+        for key in super::STORED_AS_DATA {
+            let value = lookup_in(locale, key);
+            assert_ne!(value, key);
+            assert!(
+                !value.contains(['\u{202b}', '\u{202c}']),
+                "{locale:?}::{key}"
+            );
+        }
+    }
 }
 
 #[test]

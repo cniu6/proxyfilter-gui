@@ -1,0 +1,12 @@
+{
+  "template": "Şablonlar",
+  "template_menu_hint": "Yaygın bir şablondan kural oluşturun (taslak açar, otomatik kaydedilmez)",
+  "need_draft": "Önce geçerli düzenlemeyi kaydedin veya atın",
+  "dns_direct": "Doğrudan DNS",
+  "dns_direct_hint": "Doğrudan DNS · port 53",
+  "local_lan_direct": "Yerel ve LAN için doğrudan",
+  "proxy_core_direct": "Proxy çekirdeği döngüsüz doğrudan",
+  "block_quic": "QUIC'i engelle",
+  "block_quic_hint": "QUIC'i engelle · UDP 443",
+  "anti_loop_direct": "Döngü önleme · proxy çekirdeği doğrudan"
+}

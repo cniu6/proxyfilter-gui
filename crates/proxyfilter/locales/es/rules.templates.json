@@ -1,0 +1,12 @@
+{
+  "template": "Plantillas",
+  "template_menu_hint": "Crear una regla a partir de una plantilla común (abre un borrador, no se guarda automáticamente)",
+  "need_draft": "Guarda o descarta primero la edición actual",
+  "dns_direct": "DNS directo",
+  "dns_direct_hint": "DNS directo · puerto 53",
+  "local_lan_direct": "Directo para local y LAN",
+  "proxy_core_direct": "Núcleo de proxy directo (antibucle)",
+  "block_quic": "Bloquear QUIC",
+  "block_quic_hint": "Bloquear QUIC · UDP 443",
+  "anti_loop_direct": "Antibucle · núcleo de proxy directo"
+}

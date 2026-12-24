@@ -22,19 +22,65 @@ pub(crate) enum Locale {
     Zh = 1,
     ZhTw = 2,
     Ja = 3,
+    Es = 4,
+    De = 5,
+    Ko = 6,
+    Fr = 7,
+    Ru = 8,
+    Tr = 9,
+    PtBr = 10,
+    He = 11,
+    Uk = 12,
+    Ar = 13,
 }
 
 impl Locale {
-    pub(crate) const ALL: [Self; 4] = [Self::En, Self::Zh, Self::ZhTw, Self::Ja];
+    /// Every built-in pack, indexed by its discriminant.
+    pub(crate) const ALL: [Self; 14] = [
+        Self::En,
+        Self::Zh,
+        Self::ZhTw,
+        Self::Ja,
+        Self::Es,
+        Self::De,
+        Self::Ko,
+        Self::Fr,
+        Self::Ru,
+        Self::Tr,
+        Self::PtBr,
+        Self::He,
+        Self::Uk,
+        Self::Ar,
+    ];
+
+    /// Hebrew and Arabic are read right to left.
+    pub(crate) fn is_rtl(self) -> bool {
+        matches!(self, Self::He | Self::Ar)
+    }
 
     pub(crate) fn from_tag(tag: &str) -> Option<Self> {
         let mut parts = tag.trim().split(['-', '_', '.', '@']);
         let language = parts.next()?.trim();
-        if language.eq_ignore_ascii_case("en") {
-            return Some(Self::En);
-        }
-        if language.eq_ignore_ascii_case("ja") {
-            return Some(Self::Ja);
+        // One pack per language; `pt-PT` reads the Brazilian one and `iw` is
+        // the retired code for Hebrew that some systems still report.
+        for (code, locale) in [
+            ("en", Self::En),
+            ("ja", Self::Ja),
+            ("es", Self::Es),
+            ("de", Self::De),
+            ("ko", Self::Ko),
+            ("fr", Self::Fr),
+            ("ru", Self::Ru),
+            ("tr", Self::Tr),
+            ("pt", Self::PtBr),
+            ("he", Self::He),
+            ("iw", Self::He),
+            ("uk", Self::Uk),
+            ("ar", Self::Ar),
+        ] {
+            if language.eq_ignore_ascii_case(code) {
+                return Some(locale);
+            }
         }
         if language.eq_ignore_ascii_case("zh") {
             let subtags: Vec<_> = parts.take_while(|p| p.len() > 1).collect();
@@ -64,6 +110,16 @@ impl Locale {
             Language::Zh => Self::Zh,
             Language::ZhTw => Self::ZhTw,
             Language::Ja => Self::Ja,
+            Language::Es => Self::Es,
+            Language::De => Self::De,
+            Language::Ko => Self::Ko,
+            Language::Fr => Self::Fr,
+            Language::Ru => Self::Ru,
+            Language::Tr => Self::Tr,
+            Language::PtBr => Self::PtBr,
+            Language::He => Self::He,
+            Language::Uk => Self::Uk,
+            Language::Ar => Self::Ar,
             Language::System => system.and_then(Self::from_tag).unwrap_or(Self::En),
         }
     }
@@ -74,6 +130,16 @@ impl Locale {
             Self::Zh => "zh-CN",
             Self::ZhTw => "zh-TW",
             Self::Ja => "ja-JP",
+            Self::Es => "es",
+            Self::De => "de",
+            Self::Ko => "ko",
+            Self::Fr => "fr",
+            Self::Ru => "ru",
+            Self::Tr => "tr",
+            Self::PtBr => "pt-BR",
+            Self::He => "he",
+            Self::Uk => "uk",
+            Self::Ar => "ar",
         }
     }
 }
@@ -102,12 +168,10 @@ pub(crate) fn current() -> Locale {
         if let Some(locale) = OVERRIDE_LOCALE.get() {
             return locale;
         }
-        match ACTIVE_LOCALE.load(Ordering::Relaxed) {
-            1 => Locale::Zh,
-            2 => Locale::ZhTw,
-            3 => Locale::Ja,
-            _ => Locale::En,
-        }
+        Locale::ALL
+            .get(usize::from(ACTIVE_LOCALE.load(Ordering::Relaxed)))
+            .copied()
+            .unwrap_or(Locale::En)
     }
 }
 
@@ -351,7 +415,38 @@ macro_rules! embed_locale_sections {
     }};
 }
 
-fn parse_embedded_sections(sections: &[(&str, &str)]) -> HashMap<String, &'static str> {
+/// Entries that become the user's own data (the name of a new rule), so they
+/// must not carry invisible direction marks into the configuration file.
+const STORED_AS_DATA: [&str; 6] = [
+    "rule_editor.draft_name_seed",
+    "rules.clone_suffix",
+    "rules.templates.anti_loop_direct",
+    "rules.templates.local_lan_direct",
+    "rules.templates.block_quic_hint",
+    "rules.templates.dns_direct_hint",
+];
+
+/// Wrap each right-to-left line in an embedding (RLE … PDF). Text layout starts
+/// left to right on Windows, and elsewhere takes its direction from the first
+/// letter, which is often a Latin protocol name; both misplace punctuation.
+fn right_to_left(text: &str) -> String {
+    let rtl = |c: char| matches!(c, '\u{0590}'..='\u{08ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}');
+    text.split('\n')
+        .map(|line| {
+            if line.chars().any(rtl) {
+                format!("\u{202b}{line}\u{202c}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn parse_embedded_sections(
+    locale: Locale,
+    sections: &[(&str, &str)],
+) -> HashMap<String, &'static str> {
     let mut out = HashMap::new();
     for &(ns, raw) in sections {
         let Ok(serde_json::Value::Object(map)) = serde_json::from_str(raw) else {
@@ -360,8 +455,19 @@ fn parse_embedded_sections(sections: &[(&str, &str)]) -> HashMap<String, &'stati
         for (k, v) in map {
             if let serde_json::Value::String(text) = v {
                 if !text.trim().is_empty() {
+                    let key = format!("{ns}.{k}");
+                    // The command line writes to consoles that do not lay
+                    // out right-to-left text at all.
+                    let text = if locale.is_rtl()
+                        && ns != "cli"
+                        && !STORED_AS_DATA.contains(&key.as_str())
+                    {
+                        right_to_left(&text)
+                    } else {
+                        text
+                    };
                     let leaked: &'static str = Box::leak(text.into_boxed_str());
-                    out.insert(format!("{ns}.{k}"), leaked);
+                    out.insert(key, leaked);
                 }
             }
         }
@@ -378,8 +484,18 @@ fn embedded_catalog(locale: Locale) -> &'static HashMap<String, &'static str> {
             Locale::Zh => embed_locale_sections!("zh-CN"),
             Locale::ZhTw => embed_locale_sections!("zh-TW"),
             Locale::Ja => embed_locale_sections!("ja-JP"),
+            Locale::Es => embed_locale_sections!("es"),
+            Locale::De => embed_locale_sections!("de"),
+            Locale::Ko => embed_locale_sections!("ko"),
+            Locale::Fr => embed_locale_sections!("fr"),
+            Locale::Ru => embed_locale_sections!("ru"),
+            Locale::Tr => embed_locale_sections!("tr"),
+            Locale::PtBr => embed_locale_sections!("pt-BR"),
+            Locale::He => embed_locale_sections!("he"),
+            Locale::Uk => embed_locale_sections!("uk"),
+            Locale::Ar => embed_locale_sections!("ar"),
         };
-        parse_embedded_sections(sections)
+        parse_embedded_sections(locale, sections)
     })
 }
 
@@ -432,7 +548,24 @@ pub(crate) fn render(template: &str, args: &[(&str, &dyn Display)]) -> String {
 
 #[inline]
 pub(crate) fn format_lookup(key: &'static str, args: &[(&str, &dyn Display)]) -> String {
-    render(lookup(key), args)
+    fill(lookup(key), args)
+}
+
+/// [`render`], keeping each value whole inside an embedded right-to-left line:
+/// without its own isolate (FSI … PDI) "0 B" comes out as "B 0".
+fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
+    if !template.starts_with('\u{202b}') {
+        return render(template, args);
+    }
+    let values: Vec<_> = args
+        .iter()
+        .map(|(name, value)| (*name, format!("\u{2068}{value}\u{2069}")))
+        .collect();
+    let isolated: Vec<(&str, &dyn Display)> = values
+        .iter()
+        .map(|(name, value)| (*name, value as &dyn Display))
+        .collect();
+    render(template, &isolated)
 }
 
 /// Typed key declarations resolved from embedded/external JSON catalogs.

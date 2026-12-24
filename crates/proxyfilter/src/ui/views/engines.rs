@@ -2,6 +2,7 @@
 //! loopback port, exit IP check and opt-in system proxy only for modes that
 //! open a port), the modes this system offers with live readiness badges and
 //! switches, and a guide to which mode to use here.
+use crate::ui::widgets::prose::prose;
 mod commands;
 mod descriptor;
 mod independent;
@@ -530,7 +531,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(div().w(px(3.)).flex_shrink_0())
-                .child(div().flex_1().min_w_0().child(tr::layers_title())),
+                .child(div().flex_1().min_w_0().child(prose(tr::layers_title()))),
         )
         .children(rows)
 }

@@ -27,12 +27,7 @@ fn language_chip(app: &ProxyFilterApp) -> String {
         }
         return tag.clone();
     }
-    match i18n::current() {
-        i18n::Locale::En => settings_tr::english().to_owned(),
-        i18n::Locale::Zh => settings_tr::simplified_chinese().to_owned(),
-        i18n::Locale::ZhTw => settings_tr::traditional_chinese().to_owned(),
-        i18n::Locale::Ja => settings_tr::japanese().to_owned(),
-    }
+    settings_tr::language_name(i18n::current()).to_owned()
 }
 
 fn memory_text(kib: u64) -> String {

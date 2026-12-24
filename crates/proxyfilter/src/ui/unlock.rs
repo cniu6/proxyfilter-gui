@@ -6,6 +6,7 @@ use super::{assets, palette, prefs, tokens, typography};
 use crate::core::UnifiedCore;
 use crate::i18n::encryption as tr;
 use crate::problem::Problem;
+use crate::ui::widgets::prose::prose;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -290,7 +291,7 @@ impl Render for UnlockView {
                         div()
                             .text_size(tokens::BODY)
                             .text_color(theme.muted_foreground)
-                            .child(tr::unlock_subtitle()),
+                            .child(prose(tr::unlock_subtitle())),
                     ),
             );
 
@@ -381,7 +382,7 @@ impl Render for UnlockView {
                     .min_w_0()
                     .text_size(tokens::CAPTION)
                     .text_color(theme.muted_foreground)
-                    .child(tr::unlock_safety_note()),
+                    .child(prose(tr::unlock_safety_note())),
             );
 
         let footer = h_flex()

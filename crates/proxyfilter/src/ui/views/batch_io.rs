@@ -8,6 +8,7 @@ use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
 use crate::ui::shell::overlay;
 use crate::ui::tokens;
+use crate::ui::widgets::prose::prose;
 use crate::ui::widgets::{control::ControlExt, segmented::segmented};
 use crate::ui::{Confirm, NavTab, ProxyFilterApp};
 use gpui_kit::component::{
@@ -327,14 +328,14 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .text_size(tokens::CAPTION)
             .text_color(theme.success)
             .child(Icon::new(IconName::Check).with_size(px(14.)))
-            .child(tr::summary_rules(s.rules, s.groups, s.tags)),
+            .child(prose(tr::summary_rules(s.rules, s.groups, s.tags))),
         BatchCheck::ProxiesValid(s) => h_flex()
             .items_center()
             .gap_1p5()
             .text_size(tokens::CAPTION)
             .text_color(theme.success)
             .child(Icon::new(IconName::Check).with_size(px(14.)))
-            .child(tr::summary_proxies(s.nodes, s.groups, s.chains)),
+            .child(prose(tr::summary_proxies(s.nodes, s.groups, s.chains))),
         BatchCheck::Invalid(problem) => h_flex()
             .items_center()
             .gap_1p5()

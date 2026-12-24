@@ -1,0 +1,7 @@
+{
+  "chip_active": "Chemin indépendant actif",
+  "chip_pending": "Chemin indépendant en attente",
+  "chip_unsupported": "Chemin indépendant non pris en charge",
+  "setting_title": "Chemin indépendant par carte (sans relais)",
+  "setting_note": "Les règles de carte par app installent aussi une stratégie système pour que les paquets de l’app sortent par cette carte. Linux utilise nftables et le routage par stratégie ; macOS ne peut pas identifier les apps ; Windows garde le relais. Prend effet au démarrage du moteur."
+}

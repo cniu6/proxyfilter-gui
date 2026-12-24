@@ -1,0 +1,7 @@
+{
+  "chip_active": "Rota independente ativa",
+  "chip_pending": "Rota independente pendente",
+  "chip_unsupported": "Rota independente sem suporte",
+  "setting_title": "Rota NIC independente (sem relay)",
+  "setting_note": "As regras de NIC por app também instalam uma política do sistema para que os pacotes do app saiam por essa NIC. O Linux usa nftables e roteamento por políticas; o macOS não consegue identificar apps; o Windows mantém a rota com relay. Vale quando o motor inicia."
+}

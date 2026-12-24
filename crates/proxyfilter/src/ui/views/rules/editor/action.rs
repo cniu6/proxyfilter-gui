@@ -2,6 +2,7 @@
 //! the shared egress nic and the optional TCP/UDP split. The default-action
 //! draft renders only the action part — its model has no protocol, nic or
 //! UDP fields.
+use crate::ui::widgets::prose::prose;
 mod adaptive;
 mod nics;
 mod nodes;
@@ -149,7 +150,7 @@ fn conflict_bar(cx: &Context<ProxyFilterApp>) -> Div {
             div()
                 .text_size(CAPTION)
                 .text_color(cx.theme().warning)
-                .child(tr::split_nic_warning()),
+                .child(prose(tr::split_nic_warning())),
         )
 }
 
@@ -238,7 +239,7 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
                         .min_w_0()
                         .text_size(CAPTION)
                         .text_color(theme.warning)
-                        .child(tr::udp_no_cap_warn()),
+                        .child(prose(tr::udp_no_cap_warn())),
                 ),
         );
     }

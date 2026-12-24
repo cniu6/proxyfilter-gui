@@ -1,5 +1,6 @@
 //! Window chrome: title bar with the page search, the sidebar (or page tabs),
 //! status bar, directional page transitions and the theme change ripple.
+use crate::ui::widgets::prose::prose;
 mod busy;
 mod desk;
 pub(super) mod frame;
@@ -160,7 +161,7 @@ fn notice(message: SharedString, cx: &App) -> Div {
         .text_size(tokens::CAPTION)
         .text_color(theme.danger)
         .child(IconName::CircleAlert)
-        .child(div().flex_1().min_w_0().child(message))
+        .child(div().flex_1().min_w_0().child(prose(message)))
 }
 
 impl Render for ProxyFilterApp {

@@ -1,0 +1,9 @@
+{
+  "edit": "עריכה",
+  "clone": "שכפול",
+  "remove": "הסרה",
+  "confirm_delete": "אישור המחיקה",
+  "confirm_delete_rule": "למחוק את הכלל \"{name}\"?",
+  "edit_rule": "עריכת הכלל {name}",
+  "delete_title": "למחוק את הכלל?"
+}

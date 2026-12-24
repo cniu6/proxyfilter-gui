@@ -301,6 +301,7 @@ fn desktop_remote(
     let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
         application.run(move |cx| {
             gpui_kit::init(cx);
+            ui::appearance::keep_left_to_right(cx);
             ui::appearance::install_surface(cx);
             gpui_kit::component::set_locale(crate::i18n::current().tag());
             let prefs = ui::prefs::UiPrefs {
@@ -578,6 +579,7 @@ fn desktop_unlock(
     let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
         application.run(move |cx| {
             gpui_kit::init(cx);
+            ui::appearance::keep_left_to_right(cx);
             ui::appearance::install_surface(cx);
             if let Ok((lang_prefs, _)) =
                 proxyfilter_core::PersistenceStore::new(&data_dir).load_preferences_with_warning()
@@ -693,6 +695,7 @@ fn desktop(
     let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
         application.run(move |cx| {
             gpui_kit::init(cx);
+            ui::appearance::keep_left_to_right(cx);
             // macOS citizenship: a real application menu so Cmd+Q works and the
             // menu bar shows this app instead of the previous frontmost one.
             // Quit rides the tray drain so preferences save before teardown.

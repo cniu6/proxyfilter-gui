@@ -6,6 +6,7 @@ use crate::i18n::rules as tr;
 use crate::ui::fields::Field;
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::control::{input, ControlExt};
+use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
@@ -352,7 +353,7 @@ fn render_batch_tags(
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(tr::popover_hint()),
+                        .child(prose(tr::popover_hint())),
                 )
                 .child(
                     Button::new("bt-confirm")
@@ -475,7 +476,7 @@ fn render_group_manage(
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(tr::group_rename_hint()),
+                        .child(prose(tr::group_rename_hint())),
                 ),
         )
         .child(input(

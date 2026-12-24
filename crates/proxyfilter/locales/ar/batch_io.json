@@ -1,0 +1,21 @@
+{
+  "copy_export": "نسخ التصدير",
+  "copy_selected": "نسخ المحدد",
+  "paste_import": "استيراد باللصق",
+  "title_rules": "لصق القواعد دفعة واحدة",
+  "title_proxies": "لصق الوكلاء دفعة واحدة",
+  "paste_clipboard": "لصق من الحافظة",
+  "clear": "مسح",
+  "mode_append": "إلحاق",
+  "mode_replace": "استبدال الكل",
+  "paste_hint": "الصق نص TOML أو JSON هنا. تعرض المعاينة الأعداد فقط ولا تُظهر أبدًا العناوين أو بيانات الاعتماد.",
+  "clipboard_empty": "الحافظة فارغة أو لا تحتوي على نص.",
+  "nothing_to_copy": "لا يوجد ما يمكن نسخه.",
+  "apply": "استيراد",
+  "copied_rules": "تم النسخ بتنسيق TOML. عدد القواعد: {count}",
+  "copied_proxies": "تم النسخ بتنسيق TOML. عدد عناصر الوكيل: {count}",
+  "imported_rules": "القواعد المستوردة: {count}",
+  "imported_proxies": "عناصر الوكيل المستوردة: {count}",
+  "summary_rules": "صالح. القواعد: {rules} · المجموعات: {groups} · الوسوم: {tags}",
+  "summary_proxies": "صالح. العُقد: {nodes} · المجموعات: {groups} · السلاسل: {chains}"
+}

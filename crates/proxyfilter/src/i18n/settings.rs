@@ -91,6 +91,16 @@ crate::i18n::catalog! {
     privilege_standard_user;
     traditional_chinese;
     japanese;
+    spanish;
+    german;
+    korean;
+    french;
+    russian;
+    turkish;
+    portuguese_brazil;
+    hebrew;
+    ukrainian;
+    arabic;
     language_pack_custom(tag);
     language_pack_hint;
     diagnostic_crash_present(count);
@@ -139,4 +149,25 @@ crate::i18n::catalog! {
     about_open_url_failed;
     clear_logs_warning;
     confirm_clear_logs;
+}
+
+/// Each language under its own name, so it can be found from any other one.
+pub(crate) fn language_name(locale: super::Locale) -> &'static str {
+    use super::Locale;
+    match locale {
+        Locale::En => english(),
+        Locale::Zh => simplified_chinese(),
+        Locale::ZhTw => traditional_chinese(),
+        Locale::Ja => japanese(),
+        Locale::Es => spanish(),
+        Locale::De => german(),
+        Locale::Ko => korean(),
+        Locale::Fr => french(),
+        Locale::Ru => russian(),
+        Locale::Tr => turkish(),
+        Locale::PtBr => portuguese_brazil(),
+        Locale::He => hebrew(),
+        Locale::Uk => ukrainian(),
+        Locale::Ar => arabic(),
+    }
 }

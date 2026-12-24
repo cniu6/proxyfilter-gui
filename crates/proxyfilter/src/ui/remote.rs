@@ -8,6 +8,7 @@ use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography};
 use crate::i18n::ipc as tr;
 use crate::ipc::{self, Failure, CONTROL_TIMEOUT, QUERY_TIMEOUT};
+use crate::ui::widgets::prose::prose;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -250,7 +251,7 @@ impl Render for RemoteView {
                 div()
                     .text_size(tokens::CAPTION)
                     .text_color(theme.muted_foreground)
-                    .child(tr::banner_body(mode)),
+                    .child(prose(tr::banner_body(mode))),
             );
 
         let overview = v_flex()
@@ -334,7 +335,7 @@ impl Render for RemoteView {
                 div()
                     .text_size(tokens::CAPTION)
                     .text_color(theme.muted_foreground)
-                    .child(tr::no_profiles()),
+                    .child(prose(tr::no_profiles())),
             )
         } else {
             h_flex().w_full().flex_wrap().gap_2().children(
@@ -423,7 +424,7 @@ impl Render for RemoteView {
                 .border_color(color.opacity(0.3))
                 .text_size(tokens::CAPTION)
                 .text_color(color)
-                .child(text)
+                .child(prose(text))
         });
 
         let content = v_flex()
@@ -476,5 +477,5 @@ fn row_text(theme: &gpui_kit::component::theme::Theme, text: String) -> Div {
     div()
         .text_size(tokens::CAPTION)
         .text_color(theme.foreground)
-        .child(text)
+        .child(prose(text))
 }

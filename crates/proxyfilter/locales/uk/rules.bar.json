@@ -1,0 +1,18 @@
+{
+  "start_listening": "Запустити порт",
+  "stop_listening": "Зупинити порт",
+  "stop_warning": "Зупинка порту розірве поточні з'єднання.",
+  "switch_engine": "Змінити рушій",
+  "manage_engines": "Керування рушіями…",
+  "engine_not_implemented": "Цей рушій не реалізовано",
+  "engine_reserved": "Резерв (недоступно)",
+  "manage_profiles": "Профілі та файли…",
+  "config_manager": "Профілі та файли",
+  "save_as_profile": "Зберегти поточні як новий профіль…",
+  "profile_switch_hint": "Змінити профіль або відкрити файли TOML",
+  "profile_save_hint": "Збережіть або відхиліть поточну зміну, перш ніж зберігати профіль",
+  "profile_list_long": "Забагато профілів. Керуйте ними у вікні «Профілі та файли».",
+  "profile_list_long_short": "(список задовгий)",
+  "no_profiles": "Профілів ще немає. Щоб створити профіль, натисніть «Профілі та файли».",
+  "profile_reason": "{name} · {reason}"
+}

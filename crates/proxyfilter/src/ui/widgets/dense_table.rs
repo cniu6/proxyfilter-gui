@@ -11,6 +11,7 @@ use crate::ui::tokens::{
     TABLE_TEXT,
 };
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
 use gpui_kit::component::{
     h_flex, scroll::ScrollableElement, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon,
     IconName, Sizable, StyledExt,
@@ -350,7 +351,7 @@ pub(crate) fn empty(
                 .text_center()
                 .text_size(CAPTION)
                 .text_color(theme.muted_foreground)
-                .child(detail.into()),
+                .child(prose(detail)),
         )
         .children(action.map(|a| div().pt_1().child(a)))
 }

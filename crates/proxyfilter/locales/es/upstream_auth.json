@@ -1,0 +1,20 @@
+{
+  "username": "Usuario",
+  "username_placeholder": "Usuario opcional",
+  "userid": "ID de usuario",
+  "userid_placeholder": "ID de usuario SOCKS4 opcional",
+  "password": "Contraseña",
+  "password_placeholder": "Contraseña opcional",
+  "secret_key": "Contraseña / Clave",
+  "secret_key_placeholder": "Contraseña precompartida obligatoria",
+  "cipher": "Cifrado",
+  "tls_label": "Conectar por TLS",
+  "tls_hint": "Verifica el certificado del proxy con las raíces del sistema y las incluidas, usando el nombre de host.",
+  "tls_skip_verify": "Omitir verificación del certificado",
+  "tls_skip_verify_warning": "No es seguro: un proxy sin verificar puede leer tus credenciales y tu tráfico.",
+  "auth_hint_creds": "Las credenciales se guardan en tu perfil local y nunca se escriben en los registros.",
+  "auth_error": "Revisa las credenciales: no pueden estar vacías, máximo 255 bytes, sin caracteres de control; la contraseña necesita un usuario (sin ':' en HTTP).",
+  "cipher_error": "Shadowsocks requiere un cifrado AEAD compatible y contraseña, sin usuario.",
+  "auth_badge": "Auth",
+  "insecure_tls_badge": "TLS sin verificar"
+}

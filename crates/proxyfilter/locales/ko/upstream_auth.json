@@ -1,0 +1,20 @@
+{
+  "username": "사용자 이름",
+  "username_placeholder": "사용자 이름(선택 사항)",
+  "userid": "사용자 ID",
+  "userid_placeholder": "SOCKS4 사용자 ID(선택 사항)",
+  "password": "비밀번호",
+  "password_placeholder": "비밀번호(선택 사항)",
+  "secret_key": "비밀번호 / 키",
+  "secret_key_placeholder": "사전 공유 비밀번호(필수)",
+  "cipher": "암호화 방식",
+  "tls_label": "TLS로 연결",
+  "tls_hint": "호스트 이름을 사용하여 시스템 및 내장 루트 인증서로 프록시 인증서를 검증합니다.",
+  "tls_skip_verify": "인증서 검증 건너뛰기",
+  "tls_skip_verify_warning": "안전하지 않음: 검증되지 않은 프록시가 자격 증명과 트래픽을 읽을 수 있습니다.",
+  "auth_hint_creds": "자격 증명은 로컬 프로필에 저장되며 로그에 기록되지 않습니다.",
+  "auth_error": "자격 증명을 확인하세요. 비어 있지 않고 255바이트 이하이며 제어 문자가 없어야 하고, 비밀번호에는 사용자 이름이 필요합니다(HTTP는 ':' 사용 불가).",
+  "cipher_error": "Shadowsocks에는 지원되는 AEAD 암호화 방식과 비밀번호가 필요하며 사용자 이름은 쓸 수 없습니다.",
+  "auth_badge": "인증",
+  "insecure_tls_badge": "TLS 미검증"
+}
