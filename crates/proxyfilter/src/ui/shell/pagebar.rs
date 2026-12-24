@@ -335,8 +335,8 @@ fn common_items(
     let weak = app.clone();
     let menu = menu.submenu(tr::nav_place(), window, cx, move |menu, _, _| {
         [
-            (NavPlace::Top, tr::nav_top()),
             (NavPlace::Side, tr::nav_side()),
+            (NavPlace::Top, tr::nav_top()),
         ]
         .into_iter()
         .fold(menu, |menu, (place, label)| {

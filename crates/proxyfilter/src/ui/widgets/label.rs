@@ -129,6 +129,15 @@ impl Element for Label {
     }
 }
 
+/// Room a label takes at 13 to 14 px, before it is laid out: ideographs are
+/// square, Latin glyphs about half that. Rounded up, so a layout planned with
+/// it never cuts a name.
+pub(crate) fn planned_width(text: &str) -> f32 {
+    text.chars()
+        .map(|c| if c as u32 > 0x2e80 { 14.2 } else { 8. })
+        .sum()
+}
+
 /// Ideographs, kana and Hangul fill the em box down to below the baseline.
 fn is_cjk(c: char) -> bool {
     matches!(c as u32,

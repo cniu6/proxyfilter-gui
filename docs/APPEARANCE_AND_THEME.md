@@ -22,7 +22,7 @@
 窗口按 Windows 11 云母应用的层次分两层，深浅两套主题一致：
 
 - **云母底**：标题栏、侧栏和状态栏不再各自铺底色，也不画分隔线，直接坐在窗口底层上。Windows 11 开启云母时这一层是系统云母（透明根表面）；选亚克力时是亮度遮罩；纯色回退（Windows 10 纯色、Linux）是一整块中性色，和 WinUI 的 `SolidBackgroundFillColorBase` 一致：深色 `#202020`，浅色 `#F3F3F3`，写在 [theme_tokens.rs](../crates/proxyfilter/src/ui/theme_tokens.rs) 的 `canvas`、`sidebar` 与 `base_end`。
-- **内容层**：默认的顶部标签布局里，页面直接放在窗口底上。用侧栏时，页面放在 [`palette::content_layer`](../crates/proxyfilter/src/ui/palette.rs) 这一层上，比云母底亮一级，上、左、下三边 1 px 细线，靠侧栏一侧上下圆角 8，对应 WinUI 的 `LayerFillColorDefault`。真云母下用 `glass.*.layer`（深色 `rgba(58,58,58,0.30)`、浅色 `rgba(255,255,255,0.50)`），纯色回退与窗口底同色，只靠边线区分。
+- **内容层**：默认用侧栏，页面放在 [`palette::content_layer`](../crates/proxyfilter/src/ui/palette.rs) 这一层上，比云母底亮一级，上、左、下三边 1 px 细线，靠侧栏一侧上下圆角 8，对应 WinUI 的 `LayerFillColorDefault`。真云母下用 `glass.*.layer`（深色 `rgba(58,58,58,0.30)`、浅色 `rgba(255,255,255,0.50)`），纯色回退与窗口底同色，只靠边线区分。在设置里把导航放到顶部后，页面直接放在窗口底上。
 - **卡片与控件**：卡片（`panel`）再亮一级，深色 `#2a2a2b`、浅色 `#fbfbfb`；分段控件凹槽 `track`、选中块 `checked` 和悬停色同样是中性色。侧栏选中项改为中性浅底加正文颜色，和 Windows 设置的导航一致，蓝色只留给左侧指示条。
 - 对比度测试同时检查云母底两端、内容层、卡片和抬起面上的正文、细节字、强调色和状态色，下限仍是 4.5∶1。深色错误色因此从 `#ff6a5c` 调成 `#ff7062`。
 
@@ -43,7 +43,7 @@
 - **应用条与底栏**（[shell/titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)、[shell/statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：应用条就是标题行，48 高，左侧是品牌图标和名称（macOS 是系统红绿灯），居中是当前页的搜索框，右侧是置顶按钮。底部是 30 高的状态栏，见[桌面设计](UI_DESIGN_SYSTEM.md#窗口布局和两套主题)。
 - **原生 DWM 属性**：通过 `DwmSetWindowAttribute` 在 Build `>= 18985` 同步 `DWMWA_USE_IMMERSIVE_DARK_MODE`，仅在 Build `>= 22000`（Windows 11+）设置 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`。
 - **界面动效与开关**：
-  - 顶部标签下的 `16×3 px` 短横线和侧栏 `3×16 px` 指示条通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`250 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；
+  - 侧栏的 `3×16 px` 指示条和顶部标签下的 `16×3 px` 短横线通过 `on_prepaint` 追踪坐标并使用 Fluent 位移曲线（`250 ms`、`cubic_bezier(0.33, 0, 0.1, 1)`）平滑滑动；
   - 页面切换带方向感应 `EffectTransition` 滑动+淡入（`250 ms`、`cubic_bezier(0.1, 0.9, 0.2, 1)`）；
   - 首次引导弹窗入场 `EffectTransition` 上滑淡入（`210 ms`）；
   - 主题三态（`Auto / Light / Dark`）点击位置触发 `300 ms` `t³` 加速扩散涟漪（[shell.rs](../crates/proxyfilter/src/ui/shell.rs)）；

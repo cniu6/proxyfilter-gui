@@ -67,26 +67,26 @@ impl BackdropChoice {
 /// Where the page navigation sits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NavPlace {
-    /// One row of tabs under the title bar.
-    #[default]
-    Top,
     /// The grouped sidebar with the traffic chart.
+    #[default]
     Side,
+    /// One row of tabs under the title bar.
+    Top,
 }
 
 impl NavPlace {
     fn key(self) -> &'static str {
         match self {
-            Self::Top => "top",
             Self::Side => "side",
+            Self::Top => "top",
         }
     }
 
     fn parse(value: &str) -> Self {
-        if value == "side" {
-            Self::Side
-        } else {
+        if value == "top" {
             Self::Top
+        } else {
+            Self::Side
         }
     }
 }
@@ -301,7 +301,9 @@ impl UiPrefs {
                 "custom_locale" => prefs.custom_locale = inner.trim().to_owned(),
                 "window_geometry" => prefs.window_geometry = WindowGeometry::parse(inner),
                 "system_frame" => prefs.system_frame = parse_flag(inner, false),
-                "nav" => prefs.nav = NavPlace::parse(inner),
+                // Not "nav": builds that started with the tabs on top wrote that
+                // key on every save, whether or not anyone had chosen them.
+                "nav_place" => prefs.nav = NavPlace::parse(inner),
                 "band" => prefs.band = BandMode::parse(inner),
                 "refresh_secs" => prefs.refresh_secs = parse_refresh(inner),
                 "details" => prefs.details = parse_flag(inner, true),
@@ -340,7 +342,7 @@ impl UiPrefs {
             line("custom_locale", &self.custom_locale),
             line("window_geometry", &geometry),
             line("system_frame", flag_key(self.system_frame)),
-            line("nav", self.nav.key()),
+            line("nav_place", self.nav.key()),
             line("band", self.band.key()),
             line("refresh_secs", &self.refresh_secs.to_string()),
             line("details", flag_key(self.details)),
@@ -387,7 +389,7 @@ mod tests {
                 height: 780,
             }),
             system_frame: true,
-            nav: NavPlace::Side,
+            nav: NavPlace::Top,
             band: BandMode::Never,
             refresh_secs: 5,
             details: false,
@@ -436,6 +438,21 @@ mod tests {
         );
         std::fs::write(prefs_path(&dir), "window_geometry = \"a,b,c,d\"\n").unwrap();
         assert_eq!(UiPrefs::load(&dir).window_geometry, None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_sidebar_is_the_default_and_an_old_unchosen_top_is_dropped() {
+        assert_eq!(UiPrefs::default().nav, NavPlace::Side);
+        let dir = dir();
+        for (body, nav) in [
+            ("nav = \"top\"\n", NavPlace::Side),
+            ("nav_place = \"left\"\n", NavPlace::Side),
+            ("nav = \"side\"\nnav_place = \"top\"\n", NavPlace::Top),
+        ] {
+            std::fs::write(prefs_path(&dir), body).unwrap();
+            assert_eq!(UiPrefs::load(&dir).nav, nav, "{body}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

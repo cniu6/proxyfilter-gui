@@ -54,7 +54,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         "network-tools",
         &options,
         app.tool_tab,
-        !app.compact,
+        app.content_w,
         |app, next, _, _| app.show_tool(next),
         cx,
     );
