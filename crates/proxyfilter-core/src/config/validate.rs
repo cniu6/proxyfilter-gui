@@ -81,6 +81,9 @@ impl AppConfig {
         );
         let listener = self.listener()?;
         self.validate_ports(listener)?;
+        if let Some(auth) = &self.mixed_auth {
+            auth.validate()?;
+        }
         ensure!(!self.tun_ipv6 || self.tun_mtu >= 1280, Issue::Ipv6Mtu);
         ensure!(
             valid_text(&self.tun_name)

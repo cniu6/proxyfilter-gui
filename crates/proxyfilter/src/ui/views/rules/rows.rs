@@ -268,12 +268,36 @@ fn action_of(
 ) -> ActionView {
     let describe = |action: &RuleAction| describe_action_with_groups(action, nodes, groups, chains);
     let (kind, label) = describe(&rule.action);
+    // The adapter each protocol leaves by: the action's own, else the rule's.
+    let adapter = |action: &RuleAction, via: Option<&str>| match action {
+        RuleAction::DirectNic(id) => Some(id.clone()),
+        RuleAction::Proxy(_) | RuleAction::AdaptiveGroup { .. } => via.map(str::to_owned),
+        _ => None,
+    };
+    let nic_name = |id: &String| {
+        nics.get(id)
+            .cloned()
+            .unwrap_or_else(|| tr::select_adapter().to_owned())
+    };
+    let tcp_adapter = adapter(&rule.action, rule.via_nic.as_deref());
     let (udp_label, udp_kind) = rule
         .udp_action
         .as_ref()
         .map(|udp| {
             let (kind, label) = describe(udp);
-            (Some(format!("UDP: {label}")), Some(kind))
+            let udp_adapter = adapter(udp, rule.via_nic_for(TransportProtocol::Udp));
+            // Named only when UDP leaves differently from TCP.
+            let egress = match &udp_adapter {
+                _ if matches!(udp, RuleAction::Block) || rule.action == RuleAction::Block => None,
+                Some(id) if udp_adapter != tcp_adapter => Some(nic_name(id)),
+                None if tcp_adapter.is_some() => Some(tr::udp_system_route().to_owned()),
+                _ => None,
+            };
+            let label = match egress {
+                Some(egress) => format!("UDP: {label} · {egress}"),
+                None => format!("UDP: {label}"),
+            };
+            (Some(label), Some(kind))
         })
         .unwrap_or((None, None));
     // Adapter identifiers never reach the label: a known id resolves to the
@@ -282,11 +306,7 @@ fn action_of(
         RuleAction::DirectNic(id) => Some(id.as_str()),
         _ => rule.via_nic.as_deref(),
     };
-    let nic_label = nic_id.map(|id| {
-        nics.get(id)
-            .cloned()
-            .unwrap_or_else(|| tr::select_adapter().to_owned())
-    });
+    let nic_label = nic_id.map(|id| nic_name(&id.to_owned()));
     ActionView {
         kind,
         label,

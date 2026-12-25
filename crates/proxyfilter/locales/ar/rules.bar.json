@@ -1,0 +1,20 @@
+{
+  "start_listening": "بدء الاستماع",
+  "stop_listening": "إيقاف الاستماع",
+  "stop_warning": "سيؤدي إيقاف المستمع إلى قطع الاتصالات الحالية.",
+  "switch_engine": "تبديل المحرّك",
+  "manage_engines": "إدارة المستمعين…",
+  "run_beside": "تشغيل معه",
+  "beside_port": "منفذ Mixed المحلي {address}",
+  "engine_not_implemented": "هذا المحرّك غير منفَّذ",
+  "engine_reserved": "محجوز (غير متاح)",
+  "manage_profiles": "إدارة ملفات التعريف والملفات…",
+  "config_manager": "ملفات التعريف والملفات",
+  "save_as_profile": "حفظ الحالي كملف تعريف جديد…",
+  "profile_switch_hint": "بدّل ملف التعريف أو افتح مدير ملفات TOML",
+  "profile_save_hint": "احفظ التعديل الحالي أو تجاهله قبل حفظ ملف تعريف",
+  "profile_list_long": "ملفات التعريف كثيرة جدًا. افتح \"ملفات التعريف والملفات\" لإدارتها.",
+  "profile_list_long_short": "(القائمة طويلة جدًا)",
+  "no_profiles": "لا توجد ملفات تعريف بعد. انقر \"ملفات التعريف والملفات\" لإنشاء واحد.",
+  "profile_reason": "{name} · {reason}"
+}

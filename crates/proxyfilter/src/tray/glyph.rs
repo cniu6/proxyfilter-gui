@@ -38,14 +38,14 @@ fn blend(dst: [f32; 4], src: [f32; 4], coverage: f32) -> [f32; 4] {
 }
 
 /// Supersampled RGBA8 bitmap, `size` × `size`, row-major. Callers clamp the
-/// size themselves when the platform imposes one. `light_tile` renders the
-/// pale variant for dark menu bars / taskbars so the tray glyph keeps contrast.
+/// size themselves when the platform imposes one. The tile follows the system
+/// theme: `dark` renders the dark tile for a dark taskbar / menu bar.
 #[cfg(test)]
 pub(crate) fn render(size: usize, status: TrayStatus) -> Vec<u8> {
-    render_tone(size, status, false)
+    render_tone(size, status, true)
 }
 
-pub(crate) fn render_tone(size: usize, status: TrayStatus, light_tile: bool) -> Vec<u8> {
+pub(crate) fn render_tone(size: usize, status: TrayStatus, dark: bool) -> Vec<u8> {
     let ss: usize = 3;
     let aa = 1.1 / (size as f32);
     let mut rgba = vec![0u8; size * size * 4];
@@ -69,7 +69,7 @@ pub(crate) fn render_tone(size: usize, status: TrayStatus, light_tile: bool) -> 
                     let sd_tile = rounded_box_sdf(u, v, 0.45, 0.11);
                     let tile_cov = ((aa * 0.5 - sd_tile) / aa).clamp(0.0, 1.0);
                     let grad = v.clamp(0.0, 1.0);
-                    let mut col = if light_tile {
+                    let mut col = if !dark {
                         [
                             (232.0 * (1.0 - grad) + 209.0 * grad) / 255.0,
                             (235.0 * (1.0 - grad) + 213.0 * grad) / 255.0,
@@ -86,7 +86,7 @@ pub(crate) fn render_tone(size: usize, status: TrayStatus, light_tile: bool) -> 
                     };
                     // Crisp inner rim highlight
                     let rim_band = 1.0 - ((sd_tile + 0.025).abs() / (aa * 1.1)).clamp(0.0, 1.0);
-                    if light_tile {
+                    if !dark {
                         col = blend(col, [0.0, 0.0, 0.0, 0.14], rim_band);
                     } else {
                         col = blend(col, [1.0, 1.0, 1.0, 0.24], rim_band);
@@ -115,7 +115,7 @@ pub(crate) fn render_tone(size: usize, status: TrayStatus, light_tile: bool) -> 
 
                     let d_stem = dist_to_segment(u, v, 0.24, 0.50, 0.44, 0.50);
                     let cov_s = ((r_line + aa * 0.5 - d_stem) / aa).clamp(0.0, 1.0);
-                    let stem_rgb = if light_tile {
+                    let stem_rgb = if !dark {
                         [60. / 255., 66. / 255., 80. / 255., 1.0]
                     } else {
                         [241. / 255., 242. / 255., 246. / 255., 1.0]
@@ -139,7 +139,7 @@ pub(crate) fn render_tone(size: usize, status: TrayStatus, light_tile: bool) -> 
                     // Bottom-right live status indicator dot with halo cutout
                     let d_badge = (u - 0.80).hypot(v - 0.80);
                     let halo_cov = ((0.18 + aa * 0.5 - d_badge) / aa).clamp(0.0, 1.0);
-                    let halo_rgb = if light_tile {
+                    let halo_rgb = if !dark {
                         [247. / 255., 248. / 255., 250. / 255., 1.0]
                     } else {
                         [21. / 255., 24. / 255., 30. / 255., 1.0]
@@ -176,8 +176,8 @@ mod tests {
     fn tile_tone_flips_bitmap_at_fixed_status() {
         let size = 24usize;
         for status in [TrayStatus::Running, TrayStatus::Idle, TrayStatus::Degraded] {
-            let dark = super::render_tone(size, status, false);
-            let light = super::render_tone(size, status, true);
+            let dark = super::render_tone(size, status, true);
+            let light = super::render_tone(size, status, false);
             assert_ne!(dark, light, "tone flip must redraw the bitmap");
             // The status dot survives both tones: a pixel inside the badge
             // keeps the status color (bottom-right area).
@@ -189,6 +189,19 @@ mod tests {
             };
             assert_eq!(dot(&dark), dot(&light), "status color is tone-invariant");
         }
+    }
+
+    #[test]
+    fn tile_follows_the_system_theme() {
+        let size = 32usize;
+        // A pixel of bare tile, left of and above the routing lines.
+        let tile = |dark: bool| {
+            let rgba = super::render_tone(size, TrayStatus::Idle, dark);
+            let i = (8 * size + 8) * 4;
+            rgba[i..i + 3].iter().map(|c| u32::from(*c)).sum::<u32>() / 3
+        };
+        assert!(tile(true) < 80, "dark system gets a dark tile");
+        assert!(tile(false) > 180, "light system gets a light tile");
     }
 
     #[test]

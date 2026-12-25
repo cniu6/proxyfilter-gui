@@ -4,7 +4,17 @@
 
 ## 代理入口和系统接管
 
-「代理端口」单独管理客户端主动使用的 HTTP 与 SOCKS5 入口。端口可以单独运行，也可以和接管引擎同时运行。每个端口可指定监听地址、客户端范围、路由和出口网卡。停止引擎会保留独立端口，停止端口也不会启动或停止接管引擎。兼容模式的旧回环监听在端口页操作。详见[代理端口](PROXY_PORTS.md)和[IPv6 接管](IPV6_TUN.md)。
+「代理端口」单独管理客户端主动使用的 HTTP 与 SOCKS5 入口。端口可以单独运行，也可以和接管引擎同时运行。每个端口可指定监听地址、客户端范围、路由和出口网卡。停止引擎会保留独立端口，停止端口也不会启动或停止接管引擎。本机主端口默认 `127.0.0.1:8765`。8765 被别的程序占用时，本次运行依次改用 8766–8770、8761–8764 里第一个空闲的端口，状态栏和端口页显示实际端口，配置不改，下次启动仍先试 8765；自己填过别的端口则不换，启动失败时在诊断里提示。主端口默认随主引擎一起开着，可以在端口页关掉，也可以加密码。旧配置里没改过的 `127.0.0.1:17890` 会迁到 8765，客户端里填了旧端口的要改过来。详见[代理端口](PROXY_PORTS.md)和[IPv6 接管](IPV6_TUN.md)。
+
+## 叠加运行
+
+主引擎一次选一个，能叠加的会随它一起启动，规则页的方案菜单和右下角状态显示组合，例如 `TUN + Mixed`。
+
+| 叠加项 | 能和谁一起运行 | 说明 |
+| --- | --- | --- |
+| 本机 Mixed 端口（默认开） | 任何主引擎 | 只接主动连它的客户端，和接管流量不冲突。叠加时不另开内置 DNS。端口被占用时主引擎照常运行，诊断里提示 |
+| WFP 防火墙规则（默认关） | TUN、WinDivert、指定网卡、Mixed | 只做拦截。叠加时不装默认阻断，只装阻断和防泄漏规则。启动失败时整个启动失败 |
+| TUN、WinDivert、指定网卡、WFP 重定向、nftables、eBPF、pf、Network Extension | 互相不能叠加 | 都在抢同一批连接，同时开会绕圈或漏掉。TUN 本身已能按规则指定出口网卡 |
 
 ## 引擎和平台支持
 
@@ -12,7 +22,7 @@
 
 | 层级 | 模式 | 状态 | 当前能力与系统兼容边界 |
 | --- | --- | --- | --- |
-| L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
+| L1 | `MixedInbound` | 已实装 | 支持 HTTP、HTTP CONNECT、SOCKS5 CONNECT 与 UDP ASSOCIATE、SOCKS4/4a。密码默认关闭，开启后 HTTP 用 Basic、SOCKS5 用用户名密码认证，SOCKS4 一律拒绝（协议本身带不了密码）。历史模式限回环，独立端口还可选具体网卡地址和客户端白名单 |
 | L2 | 可选系统代理 | 需明确确认 | 指向已启动的本机回环入口，目标停止或程序退出时尝试还原 |
 | L4 | `DirectNic` | 已实装（独立路径为实验可选项） | 只含网段的指定网卡规则写入临时系统路由（Windows `CreateIpForwardEntry2`、Linux `ip route add … dev <网卡> proto static metric 1`、macOS `route -n add -net`，下一跳取该网卡自己的默认网关，没有网关时按点对点链路处理），停止、重载或退出时只删除本引擎加上的路由，已有同网段路由不替换也不删除；按应用的指定网卡规则、代理规则、阻断规则和默认动作「阻断」默认交给就绪的 TUN（Windows 也可用 WinDivert）；TUN 不可用时依次改用就绪的 eBPF、nftables（Linux）或 pf（macOS）按程序重定向，出站套接字用 `IP_UNICAST_IF`/`SO_BINDTODEVICE`/`IP_BOUND_IF` 钉在网卡上。另提供默认关闭、仅限本机的 `independent_nic_path` 开关（[`independent_nic`](../crates/proxyfilter-engine/src/independent_nic/mod.rs)）：Linux 使用 cgroup v2 + `nftables`（`inet pf_direct_nic`，优先级 `-145`、跳过 `0x1898` 与本地/广播/组播、`nft` 缺失或 `CONFIG_NFT_SOCKET` 不可用时回退 `iptables`/`ip6tables -m cgroup --path`）配合 `fwmark 0x2e1c0001..`、路由表 `41001..` 与规则优先级 `18001..`（与 TUN/redirect 的 `0x1898`/`1897`/`1898` 完全隔离），按 `cgroup.procs` 轮询挂载并记录精确撤销步骤；macOS 仅在 `com.apple/proxyfilter-nic` 锚点安装按目的地/端口/协议（及策略层 `user`）的 `route-to` + `nat`，按程序/二进制路径规则如实报 `Unsupported`；Windows 无可靠无驱动方案，如实报 `Unsupported` 并保留中转路径。已在假命令单测与 WSL2 6.18.58 隔离双 veth `netns`（IPv4/IPv6，`iptables -m cgroup` 回退路径）核对，真实物理双网卡出口、含 `CONFIG_NFT_SOCKET=y` 的 `nft` 实机与 macOS `pf` 实机仍待验证 |
 | L5 | `Tun` | 已实装 | Layer-3 虚拟网卡 + 内置 `smoltcp 0.14` 双栈 TCP/UDP 协议栈（含 TCP 上行背压、SOCKS5 `UDP ASSOCIATE` fail-closed 转发与 TCP/UDP 进程归属）；Windows 先探测物理默认出口再装分裂路由与 `/32` 代理绕过，并用 `OutboundGuard::WindowsUnicastIf`（`IP_UNICAST_IF`/`IPV6_UNICAST_IF`）把非回环出站钉在物理网卡（直连流量不绕回 Wintun，实机 `wintun.dll` 抓包待验）；Linux 用独立路由表 1898 加 `ip rule` 与 `SO_MARK 0x1898`，被强杀时单独的看守进程立即删掉这两条 `ip rule`（网卡和路由随进程一起由内核回收，看守没能运行时下次启动再清）；macOS 用分裂路由加 `IP_BOUND_IF`，macOS 26（Tahoe）起内核按最长前缀校验绑定连接的可达性，分裂路由会让绑定物理网卡的出站被判 ENETUNREACH，因此引擎为物理网卡补装同前缀的 `-ifscope` 作用域路由（网关指向真实默认网关），停止时与普通路由配对删除（macOS 26.2 实机 curl HTTP/HTTPS 200 与逐应用归属已验证）；Windows 动态加载微软签名 `wintun.dll`（兼容 Win7–11 x64/ARM64/x86、Secure Boot 与 HVCI），Linux `/dev/net/tun`，macOS `utun` |
@@ -28,13 +38,13 @@
 
 ## 客户端怎样接入
 
-- **TCP** 客户端可用无认证 SOCKS5 CONNECT、HTTP/1.0 / HTTP/1.1 `CONNECT host:port`，或明文绝对 URI HTTP 代理请求（`GET`/`POST`/`PUT`/`DELETE`/`HEAD`/`PATCH`/`OPTIONS http://host[:port]/path`）。IPv6 地址带方括号。明文代理自动重写为源形式、剥离 `Proxy-*` 跳段头并强制 `Connection: close`。
+- **TCP** 客户端可用 SOCKS5 CONNECT、SOCKS4/4a、HTTP/1.0 / HTTP/1.1 `CONNECT host:port`，或明文绝对 URI HTTP 代理请求（`GET`/`POST`/`PUT`/`DELETE`/`HEAD`/`PATCH`/`OPTIONS http://host[:port]/path`）。IPv6 地址带方括号。明文代理自动重写为源形式、剥离 `Proxy-*` 跳段头并强制 `Connection: close`。
 - **UDP** 客户端先通过 SOCKS5 TCP 控制连接建立 UDP ASSOCIATE，再向响应中的本机中继端口发送封装报文。仅允许控制连接对端的地址和指定 UDP 源端口。端口为零时锁定首个合法报文的源端口。忽略分片及畸形报文。关闭控制连接、停止或空闲到期后释放资源。
 - 选择**直连**或指定网卡直连时，由本进程连接目标。TCP 上游支持 SOCKS5（无认证或 RFC 1929 用户名/密码）、SOCKS4/4a（可选用户标识，不支持 IPv6 目标）、HTTP CONNECT（可选 Basic 认证）、HTTPS（`rustls` TLS + `webpki-roots` 与系统根证书校验 SNI，`tls_skip_verify` 默认关闭并附风险提示）与 Shadowsocks AEAD（`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`），并支持多协议混合代理链。UDP 上游支持显式启用 UDP 且参数有效的 SOCKS5（含 RFC 1929 认证）与 Shadowsocks AEAD。SOCKS5 返回的中继主机限同一个上游 IP、通配地址或配置的同名主机，跨主机中继会被拒绝。节点缺失、凭据/加密/TLS 配置无效、协议不支持、绑定失败和代理握手失败均不能使选定代理退回直连。凭据仅保存在本地配置（或用户显式导出的 YAML/PPX/原生档案）中，`ProxyNode` 的 `Debug` 输出与错误消息均不打印密码或密钥。
 
 ## 首次启动
 
-新桌面配置默认选中 TUN，保持停止，不开端口。可直接创建独立代理端口，或者在引擎页选择系统接管方式。`auto_start_listener` 只控制主引擎自启，独立入口各有自己的启用状态。旧 `MixedInbound` 配置继续保留原监听地址。历史 `SystemProxyPac` 配置不在当前引擎枚举中，解析时拒绝不兼容的模式。
+新桌面配置默认选中 TUN，保持停止，此时不开端口；启动后同时开本机 Mixed 端口 `127.0.0.1:8765`。可直接创建独立代理端口，或者在引擎页选择系统接管方式。`auto_start_listener` 只控制主引擎自启，独立入口各有自己的启用状态。旧 `MixedInbound` 配置继续保留原监听地址。历史 `SystemProxyPac` 配置不在当前引擎枚举中，解析时拒绝不兼容的模式。
 
 ## 各系统的不注入方案
 
@@ -65,11 +75,12 @@
 | `NEDNSProxyProvider` / DNS 设置 | DNS | 无（解析器层面） | 仅域名解析 | 签名 + NE 权限 | 未采用：只管域名不接管连接，分流粒度不足 |
 | Mixed/SOCKS5 端口 + 系统代理 | 应用层 | 接入方自带 | TCP/UDP（SOCKS5 `UDP ASSOCIATE`） | 无 | 兜底常开：客户端主动接入即可 |
 
-组合逻辑：无需签名时 TUN 全权接管；打包签名后 NE 透明代理提供更准的逐程序归属与逐流放行；pf 在仅 TCP 且可以 root 运行的场景免签名补充；端口模式始终可用。一次只选一种主引擎，端口可叠加。
+组合逻辑：无需签名时 TUN 全权接管；打包签名后 NE 透明代理提供更准的逐程序归属与逐流放行；pf 在仅 TCP 且可以 root 运行的场景免签名补充；端口模式始终可用。一次只选一种主引擎，Mixed 端口和防火墙规则可叠加（见[叠加运行](#叠加运行)）。
 
 ## 引擎页与端口页
 
-- 引擎页和规则页快捷菜单共用[系统支持范围](../crates/proxyfilter/src/ui/views/engines/platform.rs)。Linux 和 macOS 分别提示所需的设备、系统工具或扩展。就绪标签只反映检测到的条件，实际运行以启动结果为准。停止和切换系统级引擎共用二次确认，后台处理启停。一次只能选择一种主引擎。选择 TUN 时可在停止状态调整 IPv6 接管。
+- 引擎页上半部分只放开关，按在系统里的深度从浅到深编号（系统路由、系统过滤、虚拟网卡、内核连接层、内核数据包层）；下面按同样的编号说明每个模式做什么、何时用。
+- 引擎页和规则页快捷菜单共用[系统支持范围](../crates/proxyfilter/src/ui/views/engines/platform.rs)。Linux 和 macOS 分别提示所需的设备、系统工具或扩展。就绪标签只反映检测到的条件，实际运行以启动结果为准。停止和切换系统级引擎共用二次确认，后台处理启停。一次选一种主引擎，能叠加的随它一起运行。选择 TUN 时可在停止状态调整 IPv6 接管。
 - 代理端口页独立管理各 Mixed 入口。系统代理只能指向运行中的回环地址。若端口被停用、删除或改为局域网入口，应用尝试恢复原系统代理。只想按应用设置时，在对应客户端填写本地端口即可。
 - 旧 Mixed 主监听的出口测试仍经本地规则使用 `api.ipify.org:80`，属于明文 HTTP 检测。新工具页可通过 HTTPS 分别查询两种地址族的本机和节点出口。见 [IP 信息](IP_INFO.md)。
 
@@ -86,7 +97,7 @@ TUN 引擎启用内置 DNS 时，进入隧道的 UDP/TCP 53 由内置解析器�
 | 进程 | `editor.exe`、`edit*.exe`、`C:\Apps\?ditor.exe`。统一大小写和路径分隔符。未知进程不能命中要求进程信息的规则 |
 | 域名 | `example.org` 精确匹配。`.example.org` 或 `*.example.org` 包含根域名和完整标签的子域，不匹配 `badexample.org`。`*example*` 为子串 |
 | 地址 | IPv4/IPv6 CIDR、单个 IP、`起点-终点` 范围和 IPv4 尾段通配（如 `192.168.*.*`）需要已知目标 IP，展开上限为每条 512 个前缀、每规则 4096 个。客户端把域名交给代理时，本机不会为了匹配 CIDR 额外解析，此时不能判断远端实际解析出的 IP。域名与地址同时填写时由 `match_any_host` 决定取「任一命中」或旧配置的「两者同时满足」 |
-| 端口与协议 | `443`、`8000-8099`，有效端口 1–65535。已标为 QUIC 的请求也能匹配 UDP。普通 UDP 443 不自动标为 QUIC。协议为「任意」的规则可用 `udp_action` 对 UDP/QUIC 单独指定动作 |
+| 端口与协议 | `443`、`8000-8099`，有效端口 1–65535。已标为 QUIC 的请求也能匹配 UDP。普通 UDP 443 不自动标为 QUIC。协议为「任意」的规则可用 `udp_action` 对 UDP/QUIC 单独指定动作，代理类的 UDP 动作还可用 `udp_egress` 单独指定出口网卡 |
 
 例如，优先级 100 的 `editor.exe` + `.example.org` + TCP 443 阻断规则先于优先级 10 的同应用直连规则。访问 `files.example.org:443` 命中前者。客户端向 Mixed 端口只提交 IP 时，和透明引擎一样从头几个字节里读域名，见下一节。可用[离线预览](TESTING.md)比较两次结果。
 

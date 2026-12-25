@@ -99,5 +99,6 @@
   "group_toggle_all": "このグループの全ルールを有効/無効化",
   "group_split_hint": "分割 {shown}/{total}",
   "group_manage_tooltip": "名前変更または解除",
-  "group_action_tooltip": "クリックしてこのグループの全表示ルールの出口を変更"
+  "group_action_tooltip": "クリックしてこのグループの全表示ルールの出口を変更",
+  "udp_system_route": "システム既定"
 }

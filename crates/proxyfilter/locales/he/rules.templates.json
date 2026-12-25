@@ -1,0 +1,12 @@
+{
+  "template": "תבניות",
+  "template_menu_hint": "יצירת כלל מתבנית נפוצה (פותח טיוטה, לא נשמר אוטומטית)",
+  "need_draft": "שמרו או בטלו תחילה את העריכה הנוכחית",
+  "dns_direct": "DNS ישיר",
+  "dns_direct_hint": "DNS ישיר · פורט 53",
+  "local_lan_direct": "ישיר למקומי ול-LAN",
+  "proxy_core_direct": "ליבת פרוקסי ישירה נגד לולאות",
+  "block_quic": "חסימת QUIC",
+  "block_quic_hint": "חסימת QUIC · UDP 443",
+  "anti_loop_direct": "מניעת לולאות · ליבת פרוקסי ישירה"
+}

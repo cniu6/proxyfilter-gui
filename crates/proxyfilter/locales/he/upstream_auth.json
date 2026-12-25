@@ -1,0 +1,20 @@
+{
+  "username": "שם משתמש",
+  "username_placeholder": "שם משתמש אופציונלי",
+  "userid": "מזהה משתמש",
+  "userid_placeholder": "מזהה משתמש SOCKS4 אופציונלי",
+  "password": "סיסמה",
+  "password_placeholder": "סיסמה אופציונלית",
+  "secret_key": "סיסמה / מפתח",
+  "secret_key_placeholder": "נדרשת סיסמה משותפת מראש",
+  "cipher": "צופן",
+  "tls_label": "חיבור דרך TLS",
+  "tls_hint": "מאמת את אישור הפרוקסי מול אישורי הבסיס של המערכת והמצורפים לפי שם המארח.",
+  "tls_skip_verify": "דילוג על אימות האישור",
+  "tls_skip_verify_warning": "לא בטוח: פרוקסי לא מאומת יכול לקרוא את פרטי הגישה ואת התעבורה.",
+  "auth_hint_creds": "פרטי הגישה נשמרים בפרופיל המקומי ולעולם אינם נכתבים ליומנים.",
+  "auth_error": "בדקו את פרטי הגישה: לא ריקים, עד 255 בתים, ללא תווי בקרה; סיסמה דורשת שם משתמש (ללא ':' ב-HTTP).",
+  "cipher_error": "Shadowsocks דורש צופן AEAD נתמך וסיסמה, ללא שם משתמש.",
+  "auth_badge": "אימות",
+  "insecure_tls_badge": "TLS לא מאומת"
+}

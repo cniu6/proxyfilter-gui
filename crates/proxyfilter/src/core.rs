@@ -4,6 +4,7 @@ pub(crate) mod cli;
 mod commands;
 mod encryption;
 mod exit;
+pub(crate) mod exit_guard;
 #[cfg(feature = "desktop")]
 mod exit_ip;
 mod health;
@@ -22,6 +23,8 @@ mod profiles;
 mod remote;
 #[cfg(all(windows, feature = "desktop"))]
 mod session_end;
+mod stack;
+pub(crate) mod strict_mode;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "desktop")]
@@ -45,7 +48,7 @@ use proxyfilter_engine::{
     current_process_rss_kb, EngineDescriptor, EngineRegistry, EngineStatus, LoopGuard,
     SystemProxyManager, TrafficEngine,
 };
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -82,6 +85,8 @@ struct Lifecycle {
     active_engine: RwLock<Arc<dyn TrafficEngine>>,
     registry: EngineRegistry,
     ports: Arc<ports::Ports>,
+    companions: stack::Companions,
+    strict: strict_mode::StrictGate,
     system_port: RwLock<Option<String>>,
     #[cfg(feature = "desktop")]
     ip_info: Arc<ip_info::IpCache>,
@@ -118,6 +123,8 @@ pub struct UnifiedCore {
     sampler: tokio::task::JoinHandle<()>,
     /// Signalled by a remote shutdown request; `wait_for_exit` observes it.
     exit: tokio::sync::Notify,
+    /// Undoes system changes if this process dies without stopping.
+    exit_guard: Option<exit_guard::ExitGuard>,
     runtime: Option<Runtime>,
 }
 
@@ -192,7 +199,7 @@ impl UnifiedCore {
         opts: BootOptions,
         passphrase: Option<&str>,
     ) -> Result<Arc<Self>> {
-        let lock = lock_directory(&data_dir).context(notices::DATA_LOCK)?;
+        let lock = lock_directory(&data_dir)?;
         let persistence = Arc::new(PersistenceStore::new(&data_dir));
         let settings = LocalSettings::load(&persistence);
         let prefs = settings.value();
@@ -209,7 +216,7 @@ impl UnifiedCore {
         // Unit tests boot desktop cores too; they must never touch the host.
         let host = opts.process && !cfg!(test);
         let system_proxy = Arc::new(if host {
-            SystemProxyManager::with_journal(data_dir.join("leftovers").join("system-proxy.json"))
+            exit_guard::system_proxy(&data_dir)
         } else {
             SystemProxyManager::new()
         });
@@ -305,6 +312,8 @@ impl UnifiedCore {
             active_engine: RwLock::new(engine),
             registry,
             ports,
+            companions: Default::default(),
+            strict: Default::default(),
             system_port: RwLock::new(None),
             #[cfg(feature = "desktop")]
             ip_info: Arc::default(),
@@ -325,6 +334,7 @@ impl UnifiedCore {
             #[cfg(test)]
             before_save: Mutex::new(None),
         });
+        let exit_guard = host.then(|| exit_guard::ExitGuard::spawn(&data_dir));
         let core = Arc::new(Self {
             data_dir,
             config: lifecycle.config.clone(),
@@ -337,6 +347,7 @@ impl UnifiedCore {
             recovery: parking_lot::Mutex::new(recovery),
             settings,
             sampler,
+            exit_guard,
             exit: tokio::sync::Notify::new(),
             runtime: Some(runtime),
         });
@@ -344,6 +355,15 @@ impl UnifiedCore {
         if opts.process {
             health::spawn(&core);
         }
+        // With strict mode on, opening the app is how the network comes back,
+        // so routing starts whatever the auto start setting says.
+        let start_now = if host && core.strict_boot() {
+            core.watch_strict();
+            true
+        } else {
+            start_now
+        };
+        core.lifecycle.sync_strict();
         if start_now {
             // A recoverable bind error is retained as a localized diagnostic by start_engine.
             let _ = core.start_engine();
@@ -407,16 +427,22 @@ fn start_sampler(
     })
 }
 
+/// Two different failures that need two different answers from the user:
+/// another instance holds the directory, or it cannot be written.
 fn lock_directory(dir: &Path) -> Result<File> {
-    fs::create_dir_all(dir)?;
+    fs::create_dir_all(dir).context(notices::DATA_ACCESS)?;
     let file = File::options()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(dir.join(".proxyfilter.lock"))?;
-    file.try_lock()?;
-    Ok(file)
+        .open(dir.join(".proxyfilter.lock"))
+        .context(notices::DATA_ACCESS)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(error @ TryLockError::WouldBlock) => Err(error).context(notices::DATA_LOCK),
+        Err(error @ TryLockError::Error(_)) => Err(error).context(notices::DATA_ACCESS),
+    }
 }
 
 impl Drop for UnifiedCore {

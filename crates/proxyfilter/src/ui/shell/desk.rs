@@ -3,9 +3,10 @@
 //! edges being dragged.
 use super::NavTab;
 use crate::ui::prefs::{self, BandMode, NavPlace};
-use crate::ui::table_prefs::TablePrefs;
+use crate::ui::table_prefs::{DialogSizes, TablePrefs};
 use crate::ui::tokens;
-use crate::ui::widgets::columns::ColumnDrag;
+use crate::ui::widgets::columns::{ColumnDrag, Natural};
+use crate::ui::widgets::resizable::{DialogDrag, Spec};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -33,6 +34,18 @@ pub(in crate::ui) struct Desk {
     /// The details panel's left edge being dragged: pointer x and width then.
     pub(in crate::ui) details_drag: Option<(Pixels, Pixels)>,
     pub(in crate::ui) header_cells: HeaderCells,
+    pub(in crate::ui) dialogs: DialogSizes,
+    pub(in crate::ui) dialog_drag: Option<DialogDrag>,
+    /// Where each sizable dialog was last laid out.
+    pub(in crate::ui) dialog_bounds: Rc<RefCell<HashMap<&'static str, Size<Pixels>>>>,
+    /// The window's content size, as of the frame being drawn.
+    pub(in crate::ui) view: (f32, f32),
+    /// The width each table that measures itself was last laid out at.
+    rooms: Rc<RefCell<HashMap<&'static str, f32>>>,
+    /// How far each table is scrolled sideways.
+    across: RefCell<HashMap<&'static str, ScrollHandle>>,
+    /// The widest each column of a live table has needed at one table width.
+    steady: RefCell<HashMap<&'static str, (u32, Natural)>>,
 }
 
 impl Desk {
@@ -51,7 +64,65 @@ impl Desk {
             column_drag: None,
             details_drag: None,
             header_cells: HeaderCells::default(),
+            dialogs: saved.dialogs.clone(),
+            dialog_drag: None,
+            dialog_bounds: Rc::default(),
+            view: (0., 0.),
+            rooms: Rc::default(),
+            across: RefCell::default(),
+            steady: RefCell::default(),
         }
+    }
+
+    /// The size a dialog is drawn at; see [`Spec::size`].
+    pub(in crate::ui) fn dialog_size(&self, spec: &Spec) -> (f32, Option<f32>) {
+        spec.size(self.dialogs.get(spec.key).copied(), self.view)
+    }
+
+    /// The width `table` was last laid out at, or `guess` before that.
+    pub(in crate::ui) fn room(&self, table: &'static str, guess: f32) -> f32 {
+        self.rooms.borrow().get(table).copied().unwrap_or(guess)
+    }
+
+    /// Put this on the element whose width [`Desk::room`] should answer with.
+    pub(in crate::ui) fn record_room(
+        &self,
+        table: &'static str,
+    ) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+        let rooms = self.rooms.clone();
+        move |bounds, window, _| {
+            let width = f32::from(bounds.size.width);
+            if rooms.borrow_mut().insert(table, width) != Some(width) {
+                window.request_animation_frame();
+            }
+        }
+    }
+
+    /// The sideways scroll position of `table`.
+    pub(in crate::ui) fn across(&self, table: &'static str) -> ScrollHandle {
+        self.across.borrow_mut().entry(table).or_default().clone()
+    }
+
+    /// Columns of a table that changes every second widen with their content
+    /// but do not narrow again, or they would twitch. A new table width starts
+    /// over.
+    pub(in crate::ui) fn steady(
+        &self,
+        table: &'static str,
+        room: f32,
+        mut natural: Natural,
+    ) -> Natural {
+        let mut steady = self.steady.borrow_mut();
+        let kept = steady.entry(table).or_default();
+        if kept.0 != room.to_bits() {
+            *kept = (room.to_bits(), Natural::new());
+        }
+        for (key, width) in natural.iter_mut() {
+            let seen = kept.1.entry(key).or_insert(*width);
+            *seen = seen.max(*width);
+            *width = *seen;
+        }
+        natural
     }
 
     pub(in crate::ui) fn details_width(&self) -> Pixels {
@@ -110,7 +181,7 @@ impl ProxyFilterApp {
         self.save_ui_prefs();
     }
 
-    /// Follow a column or panel edge while the button is down.
+    /// Follow a column, panel or dialog edge while the button is down.
     pub(super) fn drag_edges(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             self.end_edge_drag(cx);
@@ -127,16 +198,55 @@ impl ProxyFilterApp {
             let (low, high) = (*prefs::DETAILS_W.start(), *prefs::DETAILS_W.end());
             self.desk.details_width = Some((wanted.max(0.) as u16).clamp(low, high));
             cx.notify();
+        } else if let Some(drag) = self.desk.dialog_drag {
+            let size = drag.size_at(event.position, self.desk.view);
+            self.desk.dialogs.insert(drag.key.to_owned(), size);
+            cx.notify();
         }
     }
 
     pub(super) fn end_edge_drag(&mut self, cx: &mut Context<Self>) {
         let column = self.desk.column_drag.take().is_some();
         let panel = self.desk.details_drag.take().is_some();
-        if column || panel {
+        let dialog = self.desk.dialog_drag.take().is_some();
+        if column || panel || dialog {
             self.save_ui_prefs();
             cx.notify();
         }
+    }
+
+    /// While an edge is held, follow the pointer wherever it goes, also over
+    /// a dialog's backdrop, and keep the resize cursor.
+    pub(super) fn edge_drag_tracker(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let cursor = if let Some(drag) = self.desk.dialog_drag {
+            drag.cursor()
+        } else if self.desk.column_drag.is_some() {
+            CursorStyle::ResizeColumn
+        } else if self.desk.details_drag.is_some() {
+            CursorStyle::ResizeLeftRight
+        } else {
+            return None;
+        };
+        let app = cx.weak_entity();
+        let watch = canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.set_window_cursor_style(cursor);
+                let moved = app.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        let _ = moved.update(cx, |app, cx| app.drag_edges(event, cx));
+                    }
+                });
+                let released = app.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        let _ = released.update(cx, |app, cx| app.end_edge_drag(cx));
+                    }
+                });
+            },
+        );
+        Some(watch.absolute().size_0())
     }
 }
 

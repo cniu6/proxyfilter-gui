@@ -2,7 +2,9 @@
 //! the shared egress nic and the optional TCP/UDP split. The default-action
 //! draft renders only the action part — its model has no protocol, nic or
 //! UDP fields.
+use crate::ui::widgets::prose::prose;
 mod adaptive;
+mod nic_cards;
 mod nics;
 mod nodes;
 
@@ -25,6 +27,7 @@ use gpui_kit::component::{
     theme::ActiveTheme,
     v_flex, Icon, IconName, Sizable,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
@@ -59,6 +62,7 @@ fn protocol_row(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
                     d.protocol = protocol;
                     if !plan::protocol_keeps_udp(protocol) && d.udp.is_some() {
                         d.udp = None;
+                        d.udp_nic = Default::default();
                         d.touch_action();
                         this.message(tr::proto_cleared_udp());
                     }
@@ -134,25 +138,6 @@ fn action_block(
     }
 }
 
-/// Hand-edited rules can bind TCP and UDP to different adapters, which the
-/// single nic choice cannot express; originals stay until the user edits.
-fn conflict_bar(cx: &Context<ProxyFilterApp>) -> Div {
-    h_flex()
-        .items_center()
-        .gap_1()
-        .p_2()
-        .rounded(px(6.))
-        .border_1()
-        .border_color(cx.theme().warning.opacity(0.6))
-        .child(IconName::CircleAlert)
-        .child(
-            div()
-                .text_size(CAPTION)
-                .text_color(cx.theme().warning)
-                .child(tr::split_nic_warning()),
-        )
-}
-
 fn tcp_lacks_udp_capability(app: &ProxyFilterApp, draft: &RuleDraft) -> bool {
     let cfg = app.core.config.read();
     match draft.action.kind {
@@ -209,6 +194,7 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
                     d.touch_action();
                 } else if !*want_split && d.udp.is_some() {
                     d.udp = None;
+                    d.udp_nic = Default::default();
                     d.touch_action();
                 }
             }
@@ -238,7 +224,7 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
                         .min_w_0()
                         .text_size(CAPTION)
                         .text_color(theme.warning)
-                        .child(tr::udp_no_cap_warn()),
+                        .child(prose(tr::udp_no_cap_warn())),
                 ),
         );
     }
@@ -289,7 +275,10 @@ fn udp_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterAp
                 .child(presets)
                 .child(div().h(px(1.)).w_full().bg(theme.border.opacity(0.7)))
                 .child(hint(tr::udp_action(), cx))
-                .child(action_block(app, draft, Side::Udp, cx)),
+                .child(action_block(app, draft, Side::Udp, cx))
+                .when(udp.kind != ActionPick::Block, |panel| {
+                    panel.child(nics::render_udp(app, draft, cx))
+                }),
         );
     }
 
@@ -301,9 +290,6 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<Proxy
     let mut body = v_flex().gap_3();
     if !draft.is_default {
         body = body.child(protocol_row(draft, cx));
-        if draft.nic_conflict() && !draft.action_touched {
-            body = body.child(conflict_bar(cx));
-        }
     }
     body = body.child(action_block(app, draft, Side::Tcp, cx));
     if !draft.is_default {

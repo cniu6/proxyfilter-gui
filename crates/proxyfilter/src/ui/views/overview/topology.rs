@@ -4,6 +4,7 @@
 //! Ribbons split each node by bytes and take the route's colour, with the
 //! heavy paths drawn stronger. Nodes are ordinary
 //! elements (icons, text, tooltips); only the ribbons are painted.
+use crate::ui::widgets::prose::prose;
 mod graph;
 pub(in crate::ui) mod rates;
 
@@ -98,11 +99,11 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &App) -> Div {
     let summary = div()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(tr::topology_summary(
+        .child(prose(tr::topology_summary(
             g.apps.len(),
             g.routes.len(),
             format_bytes(g.bytes),
-        ))
+        )))
         .into_any_element();
     let [app_w, route_w, sink_w] = widths(f32::from(app.content_w) - CARD_CHROME);
     card(cx).gap_3().child(header(Some(summary))).child(

@@ -147,6 +147,7 @@ async fn direct_resolution_cannot_override_cidr_policies_or_duplicate_hits() {
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
+            udp_egress: None,
             match_any_host: false,
             group: None,
             tags: vec![],
@@ -240,6 +241,7 @@ async fn rule_level_via_nic_failure_never_reaches_the_upstream() {
             via_nic: Some("missing-nic".into()),
             nic_missing_policy: Default::default(),
             udp_action: None,
+            udp_egress: None,
             match_any_host: false,
             group: None,
             tags: vec![],
@@ -288,6 +290,7 @@ async fn attributed_client_can_match_a_process_block_rule() {
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
+            udp_egress: None,
             match_any_host: false,
             group: None,
             tags: vec![],
@@ -497,4 +500,29 @@ async fn proxy_group_routes_tcp_streams_across_load_balanced_nodes() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn a_busy_default_port_falls_back_only_when_it_may() {
+    let holder = local().await;
+    let busy = holder.local_addr().unwrap();
+
+    // A port the user chose has no fallback: the start fails.
+    let chosen = MixedInboundEngine::new();
+    assert!(chosen
+        .start(context(busy, RuleAction::Direct, vec![]))
+        .is_err());
+    assert_eq!(chosen.listen_address(), None);
+
+    let mut ctx = context(busy, RuleAction::Direct, vec![]).as_ref().clone();
+    // The first candidate is busy too, so the second one is taken.
+    // Port 0 stands for "some free one", so no other test can take it first.
+    ctx.stack.fallback_ports = vec![busy.port(), 0];
+    let engine = MixedInboundEngine::new();
+    engine.start(Arc::new(ctx)).unwrap();
+    let bound = engine.listen_address().unwrap();
+    assert_ne!(bound.port(), busy.port());
+    TcpStream::connect(bound).await.unwrap();
+    engine.stop().unwrap();
+    assert_eq!(engine.listen_address(), None);
 }

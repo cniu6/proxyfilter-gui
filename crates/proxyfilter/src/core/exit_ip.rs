@@ -6,10 +6,11 @@
 //! echo is sent; no credentials, cookies or local data. The connection shows
 //! up in the connection log like any other.
 
-use super::{lifecycle::listener, UnifiedCore};
+use super::UnifiedCore;
 use crate::{i18n::engines as tr, problem::Problem};
 use anyhow::{ensure, Result};
 use parking_lot::RwLock;
+use proxyfilter_core::PortAuth;
 use proxyfilter_engine::EngineStatus;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -47,10 +48,16 @@ impl UnifiedCore {
     /// Start one exit address check through the running listener.
     pub(crate) fn check_exit_ip(&self) -> Result<()> {
         ensure!(
-            self.engine_status() == EngineStatus::Running,
+            self.engine_status() == EngineStatus::Running && self.main_listener_running(),
             Problem::new(tr::exit_needs_listener, "PF4010")
         );
-        let local = listener(&self.config.read())?;
+        let (local, login) = {
+            let cfg = self.config.read();
+            (
+                self.lifecycle.main_socket(&cfg)?,
+                login_header(cfg.mixed_auth.as_ref()),
+            )
+        };
         let slot = Arc::clone(&self.lifecycle.exit_ip);
         let mut current = slot.0.write();
         if let Some((_, State::Running(task))) = current.take() {
@@ -59,7 +66,7 @@ impl UnifiedCore {
         let weak = Arc::downgrade(&slot);
         let task = self.runtime().spawn(async move {
             let started = Instant::now();
-            let result = match timeout(TIMEOUT, fetch(local)).await {
+            let result = match timeout(TIMEOUT, fetch(local, login)).await {
                 Ok(Ok(ip)) => ExitCheck::Found {
                     ip,
                     ms: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
@@ -81,7 +88,7 @@ impl UnifiedCore {
 
     /// The last check for the listener address that is saved now.
     pub(crate) fn exit_ip(&self) -> Option<ExitCheck> {
-        let local = listener(&self.config.read()).ok()?;
+        let local = self.lifecycle.main_socket(&self.config.read()).ok()?;
         match &*self.lifecycle.exit_ip.0.read() {
             Some((addr, state)) if *addr == local => Some(match state {
                 State::Running(_) => ExitCheck::Running,
@@ -92,20 +99,37 @@ impl UnifiedCore {
     }
 }
 
-async fn fetch(local: SocketAddr) -> Result<IpAddr, Problem> {
+/// The header that passes the main port's password, when it has one.
+fn login_header(auth: Option<&PortAuth>) -> String {
+    let Some(auth) = auth else {
+        return String::new();
+    };
+    let token = proxyfilter_engine::basic_token(&auth.username, &auth.password);
+    format!("Proxy-Authorization: Basic {token}\r\n")
+}
+
+async fn fetch(local: SocketAddr, login: String) -> Result<IpAddr, Problem> {
     let mut stream = TcpStream::connect(local)
         .await
         .map_err(|_| Problem::new(tr::exit_no_listener, "PF4011"))?;
-    exchange(&mut stream).await
+    connect_and_get(&mut stream, &login).await
 }
 
 /// CONNECT to the echo host, then one plain request inside the tunnel.
-pub(super) async fn exchange<S>(stream: &mut S) -> Result<IpAddr, Problem>
+#[cfg(test)]
+async fn exchange<S>(stream: &mut S) -> Result<IpAddr, Problem>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    connect_and_get(stream, "").await
+}
+
+async fn connect_and_get<S>(stream: &mut S, login: &str) -> Result<IpAddr, Problem>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let refused = || Problem::new(tr::exit_refused, "PF4012");
-    let connect = format!("CONNECT {ECHO_HOST}:80 HTTP/1.1\r\nHost: {ECHO_HOST}:80\r\n\r\n");
+    let connect = format!("CONNECT {ECHO_HOST}:80 HTTP/1.1\r\nHost: {ECHO_HOST}:80\r\n{login}\r\n");
     stream
         .write_all(connect.as_bytes())
         .await

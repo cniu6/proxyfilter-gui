@@ -8,7 +8,6 @@ use crate::i18n::rules::{actions as a_tr, list as tr};
 use crate::ui::components::{card, hint};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::chips::{app_chip_list, chip_list, text_chip_list};
-use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
@@ -211,7 +210,6 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
 /// Hide the detail bar so the list gets its full height back.
 fn close_button(cx: &Context<ProxyFilterApp>) -> Button {
     Button::new("rule-detail-close")
-        .dense()
         .ghost()
         .icon(IconName::Close)
         .accessibility_label(crate::i18n::common::close())

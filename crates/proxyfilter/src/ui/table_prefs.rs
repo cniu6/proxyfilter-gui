@@ -7,6 +7,29 @@
 //! keys they don't know, so going back never resets the file.
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Sizes of dialogs the user dragged, by name; a height of 0 follows content.
+pub type DialogSizes = BTreeMap<String, (u16, u16)>;
+
+/// Smallest and largest a saved dialog side can be.
+const DIALOG_SIDE: std::ops::RangeInclusive<u16> = 100..=8192;
+
+/// Read the value of one `dlg.<name>` line.
+pub(super) fn read_dialog(dialogs: &mut DialogSizes, name: &str, value: &str) {
+    let size = value.split_once(',').and_then(|(width, height)| {
+        let width = width.parse().ok().filter(|w| DIALOG_SIDE.contains(w))?;
+        let height = height.parse().ok();
+        Some((
+            width,
+            height.filter(|h| *h == 0 || DIALOG_SIDE.contains(h))?,
+        ))
+    });
+    if let Some(size) = size {
+        if is_name(name) && dialogs.len() < MAX_ENTRIES {
+            dialogs.insert(name.to_owned(), size);
+        }
+    }
+}
+
 /// Narrowest and widest a column can be dragged.
 pub(crate) const COLUMN_W: std::ops::RangeInclusive<u16> = 44..=900;
 /// A damaged file cannot grow these tables without bound.

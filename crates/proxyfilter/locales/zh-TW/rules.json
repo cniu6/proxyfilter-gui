@@ -99,5 +99,6 @@
   "group_toggle_all": "啟用或停用本組全部規則",
   "group_split_hint": "分段 {shown} / {total}",
   "group_manage_tooltip": "重新命名或解散分組",
-  "group_action_tooltip": "點擊批次修改本組全部可見規則的出口"
+  "group_action_tooltip": "點擊批次修改本組全部可見規則的出口",
+  "udp_system_route": "系統預設"
 }

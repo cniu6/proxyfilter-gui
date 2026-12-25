@@ -4,6 +4,8 @@ use super::connections::ConnTab;
 use super::{conn_bar, conn_rows};
 use crate::i18n::rules::pickers as tr;
 use crate::ui::widgets::control::{search_input, ControlExt};
+use crate::ui::widgets::motion::enter;
+use crate::ui::widgets::segmented::segmented;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -58,10 +60,12 @@ pub(in crate::ui::views::rules) fn panel(
 
 fn body(app: &ProxyFilterApp, has_draft: bool, cx: &Context<ProxyFilterApp>) -> Div {
     let mut panel = v_flex().gap_2().child(header(app, cx));
-    match app.rule_screen.connections.tab {
-        ConnTab::Recent => panel = panel.child(conn_rows::recent_body(app, cx)),
-        ConnTab::System => panel = panel.child(conn_rows::system_body(app, cx)),
-    }
+    let tab = app.rule_screen.connections.tab;
+    let rows = match tab {
+        ConnTab::Recent => div().child(conn_rows::recent_body(app, cx)),
+        ConnTab::System => div().child(conn_rows::system_body(app, cx)),
+    };
+    panel = panel.child(enter("conn-picker-rows", tab as u64, rows));
     if let Some(bar) = conn_bar::condition_bar(app, has_draft, cx) {
         panel = panel.child(bar);
     }
@@ -70,23 +74,16 @@ fn body(app: &ProxyFilterApp, has_draft: bool, cx: &Context<ProxyFilterApp>) -> 
 
 fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
     let conn = &app.rule_screen.connections;
-    let tabs = h_flex()
-        .gap_1()
-        .items_center()
-        .child(tab_button(
-            "conn-tab-recent",
-            tr::local_recent(),
-            ConnTab::Recent,
-            conn.tab == ConnTab::Recent,
-            cx,
-        ))
-        .child(tab_button(
-            "conn-tab-system",
-            tr::system_connections(),
-            ConnTab::System,
-            conn.tab == ConnTab::System,
-            cx,
-        ));
+    let tabs = segmented(
+        "conn-tabs",
+        &[
+            (ConnTab::Recent, tr::local_recent()),
+            (ConnTab::System, tr::system_connections()),
+        ],
+        conn.tab,
+        |this, tab, _, cx| this.open_connections(tab, cx),
+        cx,
+    );
     let search = v_flex().flex_1().min_w(px(160.)).child(search_input(
         &conn.search_field().entity(),
         tr::search_connections(),
@@ -121,18 +118,4 @@ fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .child(tabs)
         .child(search)
         .child(controls)
-}
-
-fn tab_button(
-    id: &'static str,
-    label: &'static str,
-    tab: ConnTab,
-    active: bool,
-    cx: &Context<ProxyFilterApp>,
-) -> Button {
-    let button = Button::new(id).text_label(label);
-    let styled = if active { button.primary() } else { button };
-    styled.on_click(cx.listener(move |this, _, _, cx| {
-        this.open_connections(tab, cx);
-    }))
 }

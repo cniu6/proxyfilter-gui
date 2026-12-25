@@ -1,8 +1,10 @@
 //! Independent proxy ports page. Committed values come only from `AppConfig`;
 //! drafts, selections and confirmations live in the window-local [`State`].
 //! No file, system or network work happens in render.
+mod auth;
 mod confirm;
 mod editor;
+mod main_port;
 pub(in crate::ui) mod model;
 mod rows;
 mod validate;
@@ -22,7 +24,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use proxyfilter_core::{AppConfig, EngineMode, MAX_PROXY_PORTS};
+use proxyfilter_core::{AppConfig, MAX_PROXY_PORTS};
 
 /// Called from the coordinator for `NavTab::Ports`.
 pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -35,6 +37,8 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         .flex_1()
         .min_h_0()
         .gap_2p5()
+        // The port a new install already has comes before the ones added here.
+        .child(main_port::render(app, &cfg, cx))
         .child(toolbar(app, &cfg, cx));
     if cfg.proxy_ports.is_empty() {
         page = page.child(
@@ -50,13 +54,6 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         );
     } else {
         page = page.child(rows::render(app, &cfg, &nics, cx));
-    }
-    if cfg.active_engine == EngineMode::MixedInbound {
-        page = page.child(
-            card(cx)
-                .child(hint(tr::legacy_title(), cx))
-                .child(crate::ui::views::engines::legacy_port(app, cx)),
-        );
     }
     page
 }

@@ -1,0 +1,21 @@
+{
+  "copy_export": "Copiar exportación",
+  "copy_selected": "Copiar selección",
+  "paste_import": "Pegar e importar",
+  "title_rules": "Pegar reglas en lote",
+  "title_proxies": "Pegar proxies en lote",
+  "paste_clipboard": "Pegar",
+  "clear": "Borrar",
+  "mode_append": "Añadir",
+  "mode_replace": "Reemplazar todo",
+  "paste_hint": "Pega aquí texto TOML o JSON. La vista previa solo muestra recuentos, nunca direcciones ni credenciales.",
+  "clipboard_empty": "El portapapeles está vacío o no contiene texto.",
+  "nothing_to_copy": "No hay nada que copiar.",
+  "apply": "Importar",
+  "copied_rules": "Reglas copiadas como TOML: {count}.",
+  "copied_proxies": "Proxies copiados como TOML: {count}.",
+  "imported_rules": "Reglas importadas: {count}.",
+  "imported_proxies": "Proxies importados: {count}.",
+  "summary_rules": "Válido: reglas {rules} · grupos {groups} · etiquetas {tags}",
+  "summary_proxies": "Válido: nodos {nodes} · grupos {groups} · cadenas {chains}"
+}

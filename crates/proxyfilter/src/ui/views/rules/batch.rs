@@ -221,6 +221,12 @@ fn is_proxied(action: &RuleAction) -> bool {
     )
 }
 
+/// Whether either side still dials a proxy through `via_nic`.
+fn uses_via_nic(rule: &proxyfilter_core::RoutingRule) -> bool {
+    is_proxied(&rule.action)
+        || (rule.udp_egress.is_none() && rule.udp_action.as_ref().is_some_and(is_proxied))
+}
+
 /// Apply a primary exit action to every listed non-default rule, clearing
 /// `via_nic` whenever neither TCP nor UDP action remains proxied so the
 /// resulting profile stays valid.
@@ -240,10 +246,8 @@ pub(in crate::ui) fn apply_action(
             rule.action = action.clone();
             updated = true;
         }
-        if rule.via_nic.is_some()
-            && !is_proxied(&rule.action)
-            && !rule.udp_action.as_ref().is_some_and(is_proxied)
-        {
+        rule.prune_udp_egress();
+        if rule.via_nic.is_some() && !uses_via_nic(rule) {
             rule.via_nic = None;
             updated = true;
         }
@@ -278,10 +282,8 @@ pub(in crate::ui) fn apply_udp_action(
             rule.udp_action = udp_action.cloned();
             updated = true;
         }
-        if rule.via_nic.is_some()
-            && !is_proxied(&rule.action)
-            && !rule.udp_action.as_ref().is_some_and(is_proxied)
-        {
+        rule.prune_udp_egress();
+        if rule.via_nic.is_some() && !uses_via_nic(rule) {
             rule.via_nic = None;
             updated = true;
         }
@@ -315,10 +317,8 @@ pub(in crate::ui) fn apply_protocol(
             rule.udp_action = None;
             updated = true;
         }
-        if rule.via_nic.is_some()
-            && !is_proxied(&rule.action)
-            && !rule.udp_action.as_ref().is_some_and(is_proxied)
-        {
+        rule.prune_udp_egress();
+        if rule.via_nic.is_some() && !uses_via_nic(rule) {
             rule.via_nic = None;
             updated = true;
         }

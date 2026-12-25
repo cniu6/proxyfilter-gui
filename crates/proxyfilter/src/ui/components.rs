@@ -2,6 +2,7 @@ use crate::i18n::{self, settings as settings_tr, shell as tr};
 use crate::ui::palette;
 use crate::ui::tokens::{BODY, CAPTION, CARD_RADIUS, ROW_RADIUS, SECTION_TITLE};
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::prose::prose;
 use crate::ui::{
     widgets::{pill::semantic_badge, segmented::segmented_wrap},
     ProxyFilterApp,
@@ -96,6 +97,46 @@ pub fn section_header(
     row
 }
 
+/// The order of the built-in choices in the language menu.
+const LANGUAGES: [Language; 15] = [
+    Language::System,
+    Language::Zh,
+    Language::ZhTw,
+    Language::En,
+    Language::Es,
+    Language::De,
+    Language::Ja,
+    Language::Ko,
+    Language::Fr,
+    Language::Ru,
+    Language::Tr,
+    Language::PtBr,
+    Language::He,
+    Language::Uk,
+    Language::Ar,
+];
+
+fn language_label(choice: Language) -> &'static str {
+    let locale = match choice {
+        Language::System => return settings_tr::follow_system(),
+        Language::En => i18n::Locale::En,
+        Language::Zh => i18n::Locale::Zh,
+        Language::ZhTw => i18n::Locale::ZhTw,
+        Language::Ja => i18n::Locale::Ja,
+        Language::Es => i18n::Locale::Es,
+        Language::De => i18n::Locale::De,
+        Language::Ko => i18n::Locale::Ko,
+        Language::Fr => i18n::Locale::Fr,
+        Language::Ru => i18n::Locale::Ru,
+        Language::Tr => i18n::Locale::Tr,
+        Language::PtBr => i18n::Locale::PtBr,
+        Language::He => i18n::Locale::He,
+        Language::Uk => i18n::Locale::Uk,
+        Language::Ar => i18n::Locale::Ar,
+    };
+    settings_tr::language_name(locale)
+}
+
 /// Shared language selector used by both Welcome onboarding and Settings.
 /// Built-in options stay uniform alongside any external JSON packs in `locales/`.
 pub fn language_picker(
@@ -115,28 +156,18 @@ pub fn language_picker(
             .unwrap_or_else(|| settings_tr::language_pack_custom(tag))
             .into()
     } else {
-        match selected {
-            Language::System => settings_tr::follow_system().into(),
-            Language::Zh => settings_tr::simplified_chinese().into(),
-            Language::ZhTw => settings_tr::traditional_chinese().into(),
-            Language::En => settings_tr::english().into(),
-            Language::Ja => settings_tr::japanese().into(),
-        }
+        language_label(selected).into()
     };
 
     let entity = cx.entity().downgrade();
     control::picker(id)
         .icon(IconName::Globe)
         .text_label(current_label)
-        .picker_menu(move |menu, _, _| {
-            let mut menu = menu;
-            let builtins = [
-                (Language::System, settings_tr::follow_system()),
-                (Language::Zh, settings_tr::simplified_chinese()),
-                (Language::ZhTw, settings_tr::traditional_chinese()),
-                (Language::En, settings_tr::english()),
-                (Language::Ja, settings_tr::japanese()),
-            ];
+        .picker_menu(move |menu, window, _| {
+            // Fifteen names are taller than a small window, so the list scrolls.
+            let room = window.viewport_size().height - px(96.);
+            let mut menu = menu.scrollable(true).max_h(room);
+            let builtins = LANGUAGES.map(|choice| (choice, language_label(choice)));
             for (choice, label) in builtins {
                 let checked = custom_active.is_none() && selected == choice;
                 let handle = entity.clone();
@@ -228,7 +259,7 @@ pub fn setting_icon_row(
                         .child(hint(detail, cx)),
                 ),
         )
-        .child(div().flex_shrink_0().child(control))
+        .child(div().flex_shrink_0().max_w_full().child(control))
 }
 
 /// Unified toggle setting row with title, explanation, and controlled `Switch`.
@@ -266,7 +297,7 @@ where
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(subtitle.into()),
+                        .child(prose(subtitle)),
                 ),
         )
         .child(
@@ -377,5 +408,5 @@ pub fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
+        .child(prose(text))
 }

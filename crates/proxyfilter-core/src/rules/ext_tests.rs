@@ -30,6 +30,7 @@ fn rule(id: &str) -> RoutingRule {
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],
@@ -430,4 +431,69 @@ fn extended_decisions_keep_rule_source_and_validation_keeps_structured_causes() 
     let error = validate_rules(&[bad], &[], &RuleAction::Direct).unwrap_err();
     assert_eq!(error.downcast_ref::<Issue>(), Some(&Issue::NetworkRange));
     assert_eq!(error.downcast_ref::<Position>(), Some(&Position::Rule(1)));
+}
+
+#[test]
+fn udp_egress_gives_udp_its_own_adapter() {
+    use crate::model::UdpEgress;
+    let mut bound = node("u", Some(5));
+    bound.bind_nic_id = Some("node-nic".into());
+    let nodes = vec![node("t", Some(5)), bound];
+    let udp = flow(
+        Some("repo.example.org"),
+        Some("192.0.2.5"),
+        TransportProtocol::Udp,
+    );
+    let mut r = rule("split");
+    r.action = RuleAction::Proxy("t".into());
+    r.udp_action = Some(RuleAction::Proxy("u".into()));
+    r.via_nic = Some("tcp-nic".into());
+
+    let nics = |r: &RoutingRule| {
+        let engine = RuleEngine::new(vec![r.clone()], nodes.clone(), RuleAction::Block);
+        let tcp = engine.preview(&query());
+        let udp = engine.preview(&udp);
+        assert_eq!(tcp.action, RuleAction::Proxy("t".into()));
+        assert_eq!(udp.action, RuleAction::Proxy("u".into()));
+        (tcp.via_nic, udp.via_nic)
+    };
+    let tcp_nic = Some("tcp-nic".to_owned());
+    // Absent: UDP shares the rule's adapter, as before.
+    assert_eq!(nics(&r), (tcp_nic.clone(), tcp_nic.clone()));
+    // System: no rule adapter, so the node's own binding applies.
+    r.udp_egress = Some(UdpEgress::System);
+    assert_eq!(nics(&r), (tcp_nic.clone(), Some("node-nic".to_owned())));
+    r.udp_egress = Some(UdpEgress::Nic("udp-nic".into()));
+    assert_eq!(nics(&r), (tcp_nic, Some("udp-nic".to_owned())));
+    // TCP on the system route while UDP is pinned.
+    r.via_nic = None;
+    assert_eq!(nics(&r), (None, Some("udp-nic".to_owned())));
+
+    validate_rules(std::slice::from_ref(&r), &nodes, &RuleAction::Block).unwrap();
+    let text = toml::to_string(&r).unwrap();
+    assert!(text.contains("udp-nic"), "{text}");
+    let back: RoutingRule = toml::from_str(&text).unwrap();
+    assert_eq!(back.udp_egress, r.udp_egress);
+    r.udp_egress = Some(UdpEgress::System);
+    let back: RoutingRule = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+    assert_eq!(back.udp_egress, Some(UdpEgress::System));
+}
+
+#[test]
+fn udp_egress_needs_a_proxied_udp_action_and_a_valid_adapter() {
+    use crate::model::UdpEgress;
+    let nodes = vec![node("u", Some(5))];
+    let mut r = rule("split");
+    r.action = RuleAction::Direct;
+    r.udp_egress = Some(UdpEgress::System);
+    for udp_action in [None, Some(RuleAction::Direct), Some(RuleAction::Block)] {
+        r.udp_action = udp_action;
+        assert!(validate_rules(std::slice::from_ref(&r), &nodes, &RuleAction::Block).is_err());
+        let mut pruned = r.clone();
+        pruned.prune_udp_egress();
+        assert_eq!(pruned.udp_egress, None);
+    }
+    r.udp_action = Some(RuleAction::Proxy("u".into()));
+    r.udp_egress = Some(UdpEgress::Nic(" bad ".into()));
+    assert!(validate_rules(std::slice::from_ref(&r), &nodes, &RuleAction::Block).is_err());
 }

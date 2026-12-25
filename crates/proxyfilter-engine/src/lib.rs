@@ -20,6 +20,7 @@ pub mod process;
 pub mod redirect;
 pub mod registry;
 pub(crate) mod sniff;
+pub mod strict;
 pub mod system_proxy;
 pub(crate) mod transparent;
 pub mod tun;
@@ -33,8 +34,8 @@ pub mod windivert_engine;
 use anyhow::Result;
 use arc_swap::ArcSwap;
 use proxyfilter_core::{
-    AdvancedProtectionConfig, DnsAndLeakConfig, EngineMode, ImplementationStage, RuleEngine,
-    TelemetryStore,
+    AdvancedProtectionConfig, DnsAndLeakConfig, EngineMode, ImplementationStage, PortAuth,
+    RuleEngine, TelemetryStore,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -64,6 +65,7 @@ pub use system_proxy::{
     SystemProxyManager, SystemProxyRecovery, SystemProxySnapshot, SystemProxyStatus,
     SystemProxyTarget,
 };
+pub use upstream::basic_token;
 
 /// Capabilities of this build for each registered routing engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,6 +100,20 @@ pub struct EngineContext {
     pub tun_ipv6: bool,
     /// Independent Mixed port access, route and meter. Other engines leave it unset.
     pub port: Option<Arc<mixed::PortBinding>>,
+    /// How this engine is stacked with others.
+    pub stack: StackOptions,
+}
+
+/// What differs when an engine is started next to another one.
+#[derive(Debug, Clone, Default)]
+pub struct StackOptions {
+    /// Password of the main Mixed listener; independent ports carry their own.
+    pub mixed_auth: Option<Arc<PortAuth>>,
+    /// Runs beside another engine, which owns DNS and the default action.
+    pub companion: bool,
+    /// Ports the main listener may take instead while another program holds
+    /// the configured one.
+    pub fallback_ports: Vec<u16>,
 }
 
 /// Lifecycle contract for pluggable engines and non-routable placeholders.
@@ -107,6 +123,10 @@ pub trait TrafficEngine: Send + Sync {
     fn stage(&self) -> ImplementationStage;
     fn capabilities(&self) -> EngineCapabilities;
     fn status(&self) -> EngineStatus;
+    /// Where a running engine that opens a listener really bound it.
+    fn listen_address(&self) -> Option<std::net::SocketAddr> {
+        None
+    }
     /// Reserve resources without accepting traffic. `stop()` also releases a reservation.
     /// Engines without resources to reserve can retain the default no-op.
     fn prepare(&self, _ctx: Arc<EngineContext>) -> Result<()> {

@@ -349,6 +349,13 @@ impl Drop for Finder {
             let _ = cookie.reply();
         }
         if self.lowered {
+            // Stepping back kept the focus, and a window manager may ignore a
+            // request to activate the window that already has it.
+            let _ = self.conn.configure_window(
+                self.app,
+                &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+            );
+            let _ = self.conn.flush();
             crate::system::show_hwnd(self.app as isize);
         }
     }

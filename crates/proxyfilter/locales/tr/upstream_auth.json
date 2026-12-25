@@ -1,0 +1,20 @@
+{
+  "username": "Kullanıcı adı",
+  "username_placeholder": "İsteğe bağlı kullanıcı adı",
+  "userid": "Kullanıcı kimliği",
+  "userid_placeholder": "İsteğe bağlı SOCKS4 kullanıcı kimliği",
+  "password": "Parola",
+  "password_placeholder": "İsteğe bağlı parola",
+  "secret_key": "Parola / Anahtar",
+  "secret_key_placeholder": "Zorunlu ön paylaşımlı parola",
+  "cipher": "Şifreleme",
+  "tls_label": "TLS ile bağlan",
+  "tls_hint": "Proxy sertifikasını, ana bilgisayar adını kullanarak sistem ve paketteki kök sertifikalarla doğrular.",
+  "tls_skip_verify": "Sertifika doğrulamasını atla",
+  "tls_skip_verify_warning": "Güvenli değil: doğrulanmamış bir proxy kimlik bilgilerinizi ve trafiğinizi okuyabilir.",
+  "auth_hint_creds": "Kimlik bilgileri yerel profilinizde saklanır ve günlüklere hiçbir zaman yazılmaz.",
+  "auth_error": "Kimlik bilgilerini denetleyin: boş olmamalı, en fazla 255 bayt, denetim karaktersiz; parola için kullanıcı adı gerekir (HTTP'de ':' olmaz).",
+  "cipher_error": "Shadowsocks için desteklenen bir AEAD şifreleme yöntemi ve parola gerekir, kullanıcı adı olmaz.",
+  "auth_badge": "Kimlik",
+  "insecure_tls_badge": "Doğrulanmamış TLS"
+}

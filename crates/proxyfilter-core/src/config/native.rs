@@ -173,6 +173,7 @@ fn decode<'de>(de: impl serde::Deserializer<'de>, source: Option<&str>) -> Resul
         )))
         .context(Issue::IncompatibleProfile));
     }
+    cfg.adopt_default_port();
     cfg.validate()?;
     cfg.schema_version = CURRENT_SCHEMA_VERSION;
     Ok(cfg)

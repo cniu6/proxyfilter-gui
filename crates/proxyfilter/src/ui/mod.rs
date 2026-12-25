@@ -73,6 +73,12 @@ pub(crate) fn animations_enabled() -> bool {
         && !render_env::system_reduce_motion()
 }
 
+/// The setting alone, for the light transitions of switching; see
+/// `widgets::motion`.
+pub(crate) fn animations_switched_on() -> bool {
+    ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+}
+
 pub(crate) fn sync_animations(enabled: bool) {
     ANIMATIONS_ENABLED.store(enabled, Ordering::Relaxed);
 }
@@ -162,6 +168,20 @@ fn mode_label(mode: EngineMode) -> &'static str {
     mode.short_name()
 }
 
+/// The primary engine and what runs beside it, e.g. "TUN + Mixed".
+fn stack_label(cfg: &AppConfig) -> String {
+    std::iter::once(cfg.active_engine)
+        .chain(cfg.companions())
+        .map(mode_label)
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+/// The main Mixed address belongs to the current selection.
+fn serves_main_port(cfg: &AppConfig) -> bool {
+    opens_port(cfg.active_engine) || cfg.companions().contains(&EngineMode::MixedInbound)
+}
+
 /// Distance from the click to the farthest viewport corner.
 fn ripple_radius(origin: Point<Pixels>, size: Size<Pixels>) -> f32 {
     let x = f32::from(origin.x).clamp(0., f32::from(size.width));
@@ -226,6 +246,8 @@ pub struct ProxyFilterApp {
     ip_info: views::ip_info::State,
     wifi: views::wifi::State,
     ports: views::ports::State,
+    /// Strict mode was switched on and waits for the second press.
+    strict_confirm: bool,
     node_batch: views::proxies::BatchState,
     rule_batch: views::rules::BatchState,
     conn_batch: views::connections::BatchState,
@@ -543,6 +565,7 @@ impl ProxyFilterApp {
             wifi: views::wifi::State::new(window, cx),
             ip_info: views::ip_info::State::new(window, cx),
             ports: Default::default(),
+            strict_confirm: false,
             node_batch: Default::default(),
             rule_batch: Default::default(),
             conn_batch: Default::default(),
@@ -712,6 +735,7 @@ impl ProxyFilterApp {
             details_width: self.desk.details_width,
             conn_grouped: self.conn_view.grouped,
             hold_order: self.desk.hold_order,
+            dialogs: self.desk.dialogs.clone(),
             tables: self.desk.tables.clone(),
         }
     }
@@ -1135,6 +1159,23 @@ impl ProxyFilterApp {
     }
 
     // Release the read guard before queuing the runtime's background transaction.
+    /// Turn an engine that runs beside the selected one on or off.
+    pub(in crate::ui) fn set_stacked(
+        &mut self,
+        mode: EngineMode,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_config(
+            crate::i18n::engines::saved(),
+            window,
+            cx,
+            move |cfg| cfg.set_stacked(mode, on),
+            |_, _, _| {},
+        );
+    }
+
     fn change_config(
         &mut self,
         success: &'static str,

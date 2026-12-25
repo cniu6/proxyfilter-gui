@@ -6,6 +6,7 @@ use crate::i18n::rules as tr;
 use crate::ui::fields::Field;
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::control::{input, ControlExt};
+use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
@@ -68,6 +69,11 @@ fn watch(field: &Field, cx: &mut Context<ProxyFilterApp>) -> Subscription {
     )
 }
 
+/// These popovers grow with the window too.
+fn popover_width(app: &ProxyFilterApp, base: f32) -> Pixels {
+    px((app.desk.view.0 * 0.24).clamp(base, base * 1.5).floor())
+}
+
 pub(super) fn batch_group_trigger(
     app: &ProxyFilterApp,
     trigger: Button,
@@ -87,7 +93,7 @@ pub(super) fn batch_group_trigger(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(300.))
+            .w(popover_width(app, 300.))
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let _ = change_entity.update(cx, |this, cx| {
@@ -152,7 +158,7 @@ fn render_batch_group(
             let active = trimmed == g;
             let fill = g.clone();
             let e = entity.clone();
-            let mut btn = Button::new(format!("bg-chip-{g}")).dense();
+            let mut btn = Button::new(format!("bg-chip-{g}"));
             if active {
                 btn = btn.primary();
             }
@@ -234,7 +240,7 @@ pub(super) fn batch_tags_trigger(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(300.))
+            .w(popover_width(app, 300.))
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let _ = change_entity.update(cx, |this, cx| {
@@ -288,8 +294,7 @@ fn render_batch_tags(
                 "bt-mode-add"
             } else {
                 "bt-mode-remove"
-            })
-            .dense();
+            });
             if mode == m {
                 b = b.primary();
             }
@@ -315,7 +320,7 @@ fn render_batch_tags(
             let active = parsed.iter().any(|t| t.eq_ignore_ascii_case(&tag));
             let picked = tag.clone();
             let e = entity.clone();
-            let mut btn = Button::new(format!("bt-chip-{tag}")).dense();
+            let mut btn = Button::new(format!("bt-chip-{tag}"));
             if active {
                 btn = btn.primary();
             }
@@ -352,7 +357,7 @@ fn render_batch_tags(
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(tr::popover_hint()),
+                        .child(prose(tr::popover_hint())),
                 )
                 .child(
                     Button::new("bt-confirm")
@@ -409,7 +414,7 @@ pub(super) fn group_manage_trigger(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(290.))
+            .w(popover_width(app, 290.))
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let open_name = open_name.clone();
@@ -475,7 +480,7 @@ fn render_group_manage(
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(tr::group_rename_hint()),
+                        .child(prose(tr::group_rename_hint())),
                 ),
         )
         .child(input(

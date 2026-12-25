@@ -415,6 +415,7 @@ async fn spawn_mixed(echo_ip: IpAddr) -> (SocketAddr, watch::Sender<bool>) {
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],
@@ -434,6 +435,7 @@ async fn spawn_mixed(echo_ip: IpAddr) -> (SocketAddr, watch::Sender<bool>) {
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1105,6 +1107,7 @@ fn bench_tun_stack_profile(
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],
@@ -1125,6 +1128,7 @@ fn bench_tun_stack_profile(
         tun_mtu: cfg.mtu,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     });
     let mut stack = TunStack::new(&cfg);
 

@@ -16,6 +16,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 cleanup() {
   [[ -n ${server_pid:-} ]] && kill "$server_pid" 2>/dev/null || true
+  [[ -n ${proxy_pid:-} ]] && kill "$proxy_pid" 2>/dev/null || true
+  rm -f "${remote_log:-}"
   ip netns del "$app" 2>/dev/null || true
   ip netns del "$srv" 2>/dev/null || true
 }
@@ -37,9 +39,16 @@ ip -n "$app" route add default via 203.0.113.5 metric 100
 ip -n "$app" route add default via 198.51.100.5 dev veth-b metric 200
 ip netns exec "$srv" sysctl -qw net.ipv4.conf.all.rp_filter=0
 
-ip netns exec "$srv" python3 "$here/exit_server.py" 100.64.0.5 7 7001 7002 7003 7004 7005 7006 &
+# A SOCKS5 proxy off the machine, so the NIC used to reach it can be told apart.
+ip -n "$srv" addr add 100.64.0.6/32 dev lo
+remote_log=$(mktemp)
+
+ip netns exec "$srv" python3 "$here/exit_server.py" 100.64.0.5 7 7001 7002 7003 7004 7005 7006 \
+  7007 7008 7009 7010 7011 7012 &
 server_pid=$!
+ip netns exec "$srv" python3 "$here/exit_server.py" --socks 100.64.0.6 18003 "$remote_log" &
+proxy_pid=$!
 sleep 0.5
 
 # nsenter keeps the host's /sys (and its cgroup v2 mount); `ip netns exec` would not.
-PROXYFILTER_NETNS=1 nsenter --net="/run/netns/$app" "$bin" --ignored --nocapture --test-threads=1 $filter
+PROXYFILTER_NETNS=1 PROXYFILTER_REMOTE_LOG=$remote_log nsenter --net="/run/netns/$app" "$bin" --ignored --nocapture --test-threads=1 $filter

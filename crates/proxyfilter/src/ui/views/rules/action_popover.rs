@@ -8,10 +8,11 @@
 use super::{batch, rows::ActionKind, screen::RulePopover};
 use crate::i18n::{nodes as n_tr, rules as tr, rules::editor as e_tr};
 use crate::ui::fields::Field;
-use crate::ui::rule_draft::udp_node_ok;
+use crate::ui::rule_draft::{udp_fit, udp_node_ok, UdpFit};
 use crate::ui::tokens::{BADGE_TEXT, BODY, CAPTION, CONTROL_DENSE_H, CONTROL_H};
 use crate::ui::widgets::control::{search_input, ControlExt};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
+use crate::ui::widgets::prose::prose;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -433,7 +434,15 @@ pub(super) fn pill_trigger(
                         .flex_shrink_0(),
                 ),
         );
-    wrap_popover(is_open, disabled, slot, target, trigger, cx)
+    wrap_popover(
+        is_open,
+        disabled,
+        slot,
+        target,
+        trigger,
+        panel_width(app),
+        cx,
+    )
 }
 
 pub(super) fn button_trigger(
@@ -448,7 +457,20 @@ pub(super) fn button_trigger(
         &app.rule_screen.popover,
         Some(RulePopover::Action(s)) if s.slot == slot && s.target == target
     );
-    wrap_popover(is_open, disabled, slot, target, trigger, cx)
+    wrap_popover(
+        is_open,
+        disabled,
+        slot,
+        target,
+        trigger,
+        panel_width(app),
+        cx,
+    )
+}
+
+/// The picker grows with the window, so long node names have room.
+fn panel_width(app: &ProxyFilterApp) -> Pixels {
+    px((app.desk.view.0 * 0.3).clamp(340., 560.).floor())
 }
 
 fn wrap_popover(
@@ -457,6 +479,7 @@ fn wrap_popover(
     slot: PopoverSlot,
     target: PopoverTarget,
     trigger: Button,
+    width: Pixels,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
     if disabled {
@@ -487,7 +510,7 @@ fn wrap_popover(
             .overlay_closable(true)
             .open(is_open)
             .p_2p5()
-            .w(px(340.))
+            .w(width)
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
                 let target = change_target.clone();
@@ -541,6 +564,8 @@ struct TargetRow {
     kind: TargetKind,
     udp_capable: bool,
     udp_eligible: bool,
+    /// Why the row cannot be picked for UDP.
+    udp_reason: Option<&'static str>,
     status: String,
 }
 
@@ -613,6 +638,7 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
             kind: TargetKind::Group,
             udp_capable: udp_ok,
             udp_eligible: udp_ok,
+            udp_reason: (!udp_ok).then(e_tr::udp_empty_group),
             status,
         });
     }
@@ -628,6 +654,7 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
             kind: TargetKind::Chain,
             udp_capable: false,
             udp_eligible: false,
+            udp_reason: Some(e_tr::udp_unsupported_chain()),
             status: app
                 .core
                 .probe_status(&c.id)
@@ -646,6 +673,12 @@ fn collect_targets(app: &ProxyFilterApp, is_udp: bool, query: &str) -> Vec<Targe
             kind: TargetKind::Node,
             udp_capable: n.supports_udp,
             udp_eligible: udp_node_ok(n),
+            udp_reason: match udp_fit(n) {
+                UdpFit::Ready => None,
+                UdpFit::Disabled => Some(e_tr::udp_disabled()),
+                UdpFit::Protocol => Some(e_tr::udp_unsupported_protocol()),
+                UdpFit::Credentials => Some(e_tr::udp_bad_credentials()),
+            },
             status: app
                 .core
                 .probe_status(&n.id)
@@ -803,7 +836,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .max_w(px(200.))
+                                    .max_w(panel_width(app) - px(140.))
                                     .truncate()
                                     .text_size(BODY)
                                     .when(picked, |d| d.font_medium())
@@ -820,7 +853,11 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                                     .child(row.meta.clone()),
                             )
                             .child(tag_pill(
-                                if row.udp_capable { "TCP+UDP" } else { "TCP" },
+                                match row.udp_reason {
+                                    Some(reason) if is_udp => reason,
+                                    _ if row.udp_capable => "TCP+UDP",
+                                    _ => "TCP",
+                                },
                                 if row.kind != TargetKind::Node {
                                     TagTone::Accent
                                 } else {
@@ -887,7 +924,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(tr::popover_hint()),
+                        .child(prose(tr::popover_hint())),
                 ),
         )
         .child(search_input(
@@ -909,7 +946,7 @@ fn render_panel(app: &ProxyFilterApp, entity: WeakEntity<ProxyFilterApp>, cx: &A
             div()
                 .text_size(CAPTION)
                 .text_color(theme.warning)
-                .child(tr::popover_via_nic_cleared()),
+                .child(prose(tr::popover_via_nic_cleared())),
         );
     }
     if show_udp_note {

@@ -197,6 +197,15 @@ fn en(f: fn() -> &'static str) -> &'static str {
     i18n::with_locale(Locale::En, f)
 }
 
+/// What to do about it, specific where the cause is known.
+fn advice(code: &str) -> fn() -> &'static str {
+    match code {
+        "PF1001" => tr::startup_advice_running,
+        "PF1024" => tr::startup_advice_access,
+        _ => tr::startup_advice,
+    }
+}
+
 fn bilingual(f: fn() -> &'static str) -> String {
     format!("{} / {}", zh(f), en(f))
 }
@@ -396,13 +405,13 @@ impl Render for StartupErrorView {
                 div()
                     .text_size(tokens::BODY)
                     .text_color(theme.foreground)
-                    .child(zh(tr::startup_advice)),
+                    .child(zh(advice(code))),
             )
             .child(
                 div()
                     .text_size(tokens::BODY)
                     .text_color(theme.muted_foreground)
-                    .child(en(tr::startup_advice)),
+                    .child(en(advice(code))),
             )
             .child(
                 div()

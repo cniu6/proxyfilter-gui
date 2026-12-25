@@ -1,12 +1,13 @@
 //! Tab 窗口定位: the program behind the window that was pointed at, plus the
 //! processes that belong to it. Helpers often carry the actual traffic, so
 //! they are listed and those of the same installation come ticked.
-use super::rows::{self, Cell};
+use super::rows::{self, column, Cell, Layout, Sheet};
 use super::select::Program;
 use super::{running, ProcModalState, Source};
 use crate::i18n::rules as rtr;
 use crate::i18n::rules::programs as tr;
 use crate::system::window_pick::Availability;
+use crate::ui::widgets::columns;
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use crate::ui::{app_icons, tokens, ProxyFilterApp};
@@ -15,6 +16,7 @@ use gpui_kit::*;
 use proxyfilter_engine::{
     family_of, list_process_nodes, AppProcessSnapshot, FamilyMember, FamilyRole,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// All processes running one executable, with their closest relation.
@@ -130,14 +132,17 @@ pub(super) fn visible(modal: &ProcModalState, query: &str) -> Vec<Program> {
         .collect()
 }
 
-const COLS: [Col; 6] = [
-    Col::grow_by(170., 1.),
-    Col::fixed(96.),
-    Col::grow_by(150., 1.3),
-    Col::fixed(136.),
-    Col::fixed(160.),
-    Col::fixed(92.).end(),
-];
+const LAYOUT: Layout = Layout {
+    key: "pick_window",
+    columns: &[
+        column("program", Col::grow_by(170., 1.), 0),
+        column("role", Col::fixed(96.), 4),
+        column("path", Col::grow_by(150., 1.3), 1),
+        column("traffic", Col::fixed(136.), 3),
+        column("ports", Col::fixed(160.), 2),
+        column("pid", Col::fixed(92.).end(), 5),
+    ],
+};
 
 fn role_cell(role: FamilyRole, cx: &App) -> Cell {
     let (text, tone) = match role {
@@ -206,8 +211,10 @@ fn heading(family: &Family, cx: &App) -> Div {
 }
 
 pub(super) fn table(
+    app: &ProxyFilterApp,
     modal: &ProcModalState,
     query: &str,
+    room: f32,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
     let Some(family) = &modal.family else {
@@ -241,13 +248,33 @@ pub(super) fn table(
             rtr::proc_col_ports(),
             "PID",
         ];
+        let mut sheet = Sheet::new(LAYOUT, room, &labels, cx);
+        let listed = filtered(modal, query);
+        columns::content(
+            &mut sheet.natural,
+            cx,
+            "program",
+            listed
+                .iter()
+                .map(|r| Cow::Owned(rows::name_text(&r.program))),
+            rows::NAME_CHROME,
+        );
+        columns::content(
+            &mut sheet.natural,
+            cx,
+            "path",
+            listed
+                .iter()
+                .map(|r| Cow::Borrowed(r.program.path.as_str())),
+            0.,
+        );
         rows::table(
-            &COLS,
-            labels.map(dt::label).into(),
+            app,
+            sheet,
             count,
             &modal.scroll,
             cx,
-            |modal, query, range, cx| {
+            |modal, query, range, shown, cx| {
                 let list = filtered(modal, query);
                 range
                     .filter_map(|ix| Some((ix, *list.get(ix)?)))
@@ -266,7 +293,8 @@ pub(super) fn table(
                             ix,
                             &row.program,
                             row.pids.first().copied(),
-                            &COLS,
+                            LAYOUT,
+                            shown,
                             cells,
                             cx,
                         )

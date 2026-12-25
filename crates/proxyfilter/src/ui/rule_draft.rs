@@ -9,7 +9,7 @@ mod validation;
 
 use super::{NavTab, ProxyFilterApp};
 use crate::i18n::rule_editor as tr;
-pub(super) use action::{default_udp_kind, udp_node_ok, ActionPick};
+pub(super) use action::{default_udp_kind, udp_fit, udp_node_ok, ActionPick, UdpFit, UdpNic};
 pub(super) use draft::{ActionDraft, PlaceChoice, RuleDraft};
 use gpui_kit::*;
 pub(super) use hosts::{preview as host_preview, HostTarget};

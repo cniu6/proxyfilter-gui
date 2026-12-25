@@ -1,0 +1,7 @@
+{
+  "chip_active": "Bağımsız yol etkin",
+  "chip_pending": "Bağımsız yol beklemede",
+  "chip_unsupported": "Bağımsız yol desteklenmiyor",
+  "setting_title": "Bağımsız bağdaştırıcı yolu (aktarmasız)",
+  "setting_note": "Uygulama başına bağdaştırıcı kuralları, uygulamanın kendi paketleri o bağdaştırıcıdan çıksın diye işletim sistemi ilkesi de kurar. Linux nftables ve ilke tabanlı yönlendirme kullanır; macOS uygulamaları eşleştiremez; Windows aktarma yolunu korur. Motor başladığında geçerli olur."
+}

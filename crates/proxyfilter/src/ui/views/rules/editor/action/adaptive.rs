@@ -27,7 +27,7 @@ pub(super) fn adaptive_picker(
         .child(hint(tr::candidate_nodes(), cx))
         .child(node_list(app, draft, side, true, cx))
         .child(current.adaptive.max_latency.render(tr::latency_limit(), cx));
-    if side.is_udp() {
+    if side.carries_udp(draft) {
         // Stored ids may predate the UDP filter; report them honestly.
         let eligible: HashSet<String> = app
             .core
@@ -35,7 +35,7 @@ pub(super) fn adaptive_picker(
             .read()
             .proxies
             .iter()
-            .filter(|node| udp_node_ok(node))
+            .filter(|node| udp_node_ok(node) || draft.udp_enable.contains(&node.id))
             .map(|node| node.id.clone())
             .collect();
         let ineligible = plan::ineligible_udp_candidates(&current.adaptive.candidates, &|id| {

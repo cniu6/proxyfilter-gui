@@ -1,5 +1,6 @@
 //! Machine-local inbound policy. A non-loopback address requires both a specific
 //! interface and an explicit client allowlist. No wildcard bind or implicit LAN.
+use super::PortAuth;
 use crate::{issue::Issue, AppConfig};
 use anyhow::{ensure, Context, Result};
 use ipnet::IpNet;
@@ -31,6 +32,9 @@ pub struct ProxyPort {
     pub proxy_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outbound_nic_id: Option<String>,
+    /// Password clients of this port have to send; none by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<PortAuth>,
 }
 
 impl Default for ProxyPort {
@@ -39,12 +43,13 @@ impl Default for ProxyPort {
             id: String::new(),
             name: String::new(),
             enabled: false,
-            listen_addr: "127.0.0.1:17890".into(),
+            listen_addr: format!("127.0.0.1:{}", super::DEFAULT_PORT),
             listen_nic_id: None,
             allowed_clients: Vec::new(),
             follow_rules: true,
             proxy_id: None,
             outbound_nic_id: None,
+            auth: None,
         }
     }
 }
@@ -134,6 +139,9 @@ impl AppConfig {
                 Issue::PortIdentity
             );
             let (addr, _) = port.binding()?;
+            if let Some(auth) = &port.auth {
+                auth.validate()?;
+            }
             // Old headless profiles kept the Mixed engine on the address an
             // independent port now uses; name that clash, not a generic one.
             let mixed = self.active_engine == crate::EngineMode::MixedInbound && addr == primary;
@@ -174,6 +182,7 @@ impl AppConfig {
         for port in &mut self.proxy_ports {
             port.enabled = false;
         }
+        self.set_stacked(crate::EngineMode::MixedInbound, false);
     }
 }
 

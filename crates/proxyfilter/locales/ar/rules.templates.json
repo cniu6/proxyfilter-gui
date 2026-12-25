@@ -1,0 +1,12 @@
+{
+  "template": "القوالب",
+  "template_menu_hint": "إنشاء قاعدة من قالب شائع (يفتح مسودة ولا يُحفظ تلقائيًا)",
+  "need_draft": "احفظ التعديل الحالي أو تجاهله أولًا",
+  "dns_direct": "DNS مباشر",
+  "dns_direct_hint": "DNS مباشر · المنفذ 53",
+  "local_lan_direct": "مباشر للمحلي وLAN",
+  "proxy_core_direct": "نواة الوكيل مباشرة لمنع الحلقات",
+  "block_quic": "حظر QUIC",
+  "block_quic_hint": "حظر QUIC · UDP 443",
+  "anti_loop_direct": "منع الحلقات · نواة الوكيل مباشرة"
+}

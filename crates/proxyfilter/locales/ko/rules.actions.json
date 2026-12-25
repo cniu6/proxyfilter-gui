@@ -1,0 +1,9 @@
+{
+  "edit": "편집",
+  "clone": "복제",
+  "remove": "제거",
+  "confirm_delete": "삭제 확인",
+  "confirm_delete_rule": "다음 규칙을 삭제할까요? \"{name}\"",
+  "edit_rule": "규칙 편집: {name}",
+  "delete_title": "규칙을 삭제할까요?"
+}

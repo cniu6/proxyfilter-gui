@@ -13,6 +13,7 @@ pub(in crate::ui) use batch::BatchState;
 
 use crate::i18n::nodes as tr;
 use crate::ui::widgets::control::{self, ControlExt};
+use crate::ui::widgets::motion::enter;
 use crate::ui::{
     chain_draft::ChainDraft,
     node_draft::{GroupDraft, NodeDraft},
@@ -130,7 +131,15 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .min_h_0()
         .gap_2p5()
         .child(bar)
-        .child(table::render(app, rows, cx))
+        .child(enter(
+            "proxy-list",
+            app.proxy_filter as u64,
+            v_flex()
+                .w_full()
+                .min_h_0()
+                .when(app.tables_fill(), |list| list.flex_1())
+                .child(table::render(app, rows, cx)),
+        ))
         // Below the list, so the first tick moves no row under the pointer.
         .when(selected > 0, |page| {
             page.child(batch_toolbar(app, selected, cx))

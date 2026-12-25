@@ -26,6 +26,7 @@ pub(in crate::ui) enum Invalid {
     DupAddr,
     MaxPorts,
     NicNoAddress,
+    Auth,
 }
 
 impl Invalid {
@@ -46,6 +47,7 @@ impl Invalid {
             Self::DupAddr => tr::err_dup_addr(),
             Self::MaxPorts => tr::err_max_ports(),
             Self::NicNoAddress => tr::err_nic_no_address(),
+            Self::Auth => crate::i18n::problem::port_auth(),
         }
     }
 }
@@ -150,6 +152,13 @@ pub(in crate::ui) fn validate(
         || port.name.chars().any(char::is_control)
     {
         return Err(Invalid::Name);
+    }
+    if port
+        .auth
+        .as_ref()
+        .is_some_and(|auth| auth.validate().is_err())
+    {
+        return Err(Invalid::Auth);
     }
     let Some((listen_ip, _)) = parse_listen(&port.listen_addr) else {
         return Err(Invalid::Addr);

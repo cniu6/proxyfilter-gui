@@ -1,0 +1,21 @@
+{
+  "copy_export": "Export kopieren",
+  "copy_selected": "Auswahl kopieren",
+  "paste_import": "Import einfügen",
+  "title_rules": "Regeln gesammelt einfügen",
+  "title_proxies": "Proxys gesammelt einfügen",
+  "paste_clipboard": "Zwischenablage einfügen",
+  "clear": "Leeren",
+  "mode_append": "Anhängen",
+  "mode_replace": "Alle ersetzen",
+  "paste_hint": "TOML- oder JSON-Text hier einfügen. Die Vorschau zeigt nur Anzahlen, nie Adressen oder Zugangsdaten.",
+  "clipboard_empty": "Die Zwischenablage ist leer oder enthält keinen Text.",
+  "nothing_to_copy": "Nichts zu kopieren.",
+  "apply": "Importieren",
+  "copied_rules": "Als TOML kopierte Regeln: {count}.",
+  "copied_proxies": "Als TOML kopierte Proxy-Einträge: {count}.",
+  "imported_rules": "Importierte Regeln: {count}.",
+  "imported_proxies": "Importierte Proxy-Einträge: {count}.",
+  "summary_rules": "Gültig: Regeln {rules} · Gruppen {groups} · Tags {tags}",
+  "summary_proxies": "Gültig: Knoten {nodes} · Gruppen {groups} · Ketten {chains}"
+}

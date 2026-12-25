@@ -7,10 +7,10 @@
 //! never needs paging. Callers describe columns once and reuse the same
 //! slice for the header and every row, so headings always line up.
 use crate::ui::tokens::{
-    CAPTION, CARD_RADIUS, TABLE_CELL_PAD, TABLE_FOOTER_H, TABLE_HEADER_H, TABLE_MIN_H, TABLE_ROW_H,
-    TABLE_TEXT,
+    CAPTION, CARD_RADIUS, TABLE_CELL_PAD, TABLE_FOOTER_H, TABLE_MIN_H, TABLE_ROW_H, TABLE_TEXT,
 };
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
 use gpui_kit::component::{
     h_flex, scroll::ScrollableElement, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon,
     IconName, Sizable, StyledExt,
@@ -110,76 +110,6 @@ pub(crate) fn cell(col: Col) -> Div {
     }
 }
 
-/// The header band: the same rail spacer as the rows, then one label per column.
-pub(crate) fn header(cols: &[Col], labels: Vec<AnyElement>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let mut band = h_flex()
-        .flex_shrink_0()
-        .w_full()
-        .min_w_0()
-        .h(TABLE_HEADER_H)
-        .items_center()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_size(CAPTION)
-        .text_color(theme.muted_foreground)
-        .child(rail(false, theme.primary));
-    for (col, label) in cols.iter().zip(labels) {
-        band = band.child(cell(*col).child(label));
-    }
-    band
-}
-
-/// A plain, non-sorting header label.
-pub(crate) fn label(text: impl Into<SharedString>) -> AnyElement {
-    div()
-        .min_w_0()
-        .truncate()
-        .child(text.into())
-        .into_any_element()
-}
-
-/// A header label that sorts on click. Like Argus, only the active column
-/// shows a chevron; idle columns brighten on hover to show they can sort.
-pub(crate) fn sort_label(
-    id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
-    active: bool,
-    desc: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let hover = theme.foreground;
-    let text = text.into();
-    h_flex()
-        .id(id.into())
-        .tab_index(0)
-        .role(Role::Button)
-        .aria_label(text.clone())
-        .focus_visible(|s| s.border_1().border_color(theme.primary))
-        .min_w_0()
-        .items_center()
-        .gap_1()
-        .cursor_pointer()
-        .when(active, |d| d.text_color(theme.foreground).font_medium())
-        .hover(move |s| s.text_color(hover))
-        .on_click(on_click)
-        .child(div().min_w_0().truncate().child(text))
-        .when(active, |d| {
-            d.child(
-                Icon::new(if desc {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronUp
-                })
-                .xsmall()
-                .text_color(theme.foreground),
-            )
-        })
-        .into_any_element()
-}
-
 /// The 2 px accent rail on the leading edge; reserved on every row and the
 /// header so the columns never shift when a row is selected.
 pub(crate) fn rail(active: bool, accent: Hsla) -> Div {
@@ -261,26 +191,88 @@ pub(crate) fn row(id: impl Into<ElementId>, selected: bool, dim: bool, cx: &App)
 
 /// The virtual body: only rows inside the viewport are built. `render`
 /// receives the visible range with the owning view, so rows can use
-/// `cx.listener` exactly like ordinary page elements.
-pub(crate) fn body<V: 'static>(
+/// `cx.listener` exactly like ordinary page elements. [`sideways`] draws its
+/// scrollbar, at the edge of the frame however far the columns are scrolled.
+pub(crate) fn rows<V: 'static>(
     id: impl Into<ElementId>,
     count: usize,
     scroll: &UniformListScrollHandle,
     cx: &Context<V>,
     render: impl Fn(&mut V, Range<usize>, &mut Window, &mut Context<V>) -> Vec<AnyElement> + 'static,
 ) -> Div {
+    div().relative().flex_1().min_h_0().w_full().child(
+        uniform_list(id, count, cx.processor(render))
+            .track_scroll(scroll)
+            .size_full()
+            .py_1(),
+    )
+}
+
+/// The header and the body of a table whose columns may add up to more than
+/// its frame: then both scroll sideways together (a touchpad, or the wheel
+/// with Shift), and a bar along the bottom shows where the view is.
+pub(crate) fn sideways(
+    id: impl Into<ElementId>,
+    // The width everything needs, and the frame's width.
+    (needed, room): (f32, f32),
+    across: &ScrollHandle,
+    down: Option<&UniformListScrollHandle>,
+    header_h: Pixels,
+    header: impl IntoElement,
+    body: impl IntoElement,
+) -> Div {
+    let wide = needed > room;
+    if !wide {
+        across.set_offset(point(px(0.), px(0.)));
+    }
+    let content = v_flex()
+        .h_full()
+        .w_full()
+        .flex_shrink_0()
+        .when(wide, |c| c.w(px(needed)))
+        .child(header)
+        .child(body);
     div()
         .relative()
         .flex_1()
         .min_h_0()
         .w_full()
+        .flex()
+        .flex_col()
         .child(
-            uniform_list(id, count, cx.processor(render))
-                .track_scroll(scroll)
-                .size_full()
-                .py_1(),
+            div()
+                .id(id.into())
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(across)
+                .child(content),
         )
-        .vertical_scrollbar(scroll)
+        .when_some(down, |frame, down| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(header_h)
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .vertical_scrollbar(down),
+            )
+        })
+        .when(wide, |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(12.))
+                    .horizontal_scrollbar(across),
+            )
+        })
 }
 
 /// The summary footer: counts on the left, a quiet hint on the right.
@@ -350,7 +342,7 @@ pub(crate) fn empty(
                 .text_center()
                 .text_size(CAPTION)
                 .text_color(theme.muted_foreground)
-                .child(detail.into()),
+                .child(prose(detail)),
         )
         .children(action.map(|a| div().pt_1().child(a)))
 }

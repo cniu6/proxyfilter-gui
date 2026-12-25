@@ -1,0 +1,20 @@
+{
+  "start_listening": "Listener starten",
+  "stop_listening": "Listener stoppen",
+  "stop_warning": "Das Stoppen des Listeners trennt aktuelle Verbindungen.",
+  "switch_engine": "Engine wechseln",
+  "manage_engines": "Listener verwalten …",
+  "run_beside": "Zusätzlich ausführen",
+  "beside_port": "Lokaler Mixed-Port {address}",
+  "engine_not_implemented": "Diese Engine ist nicht implementiert",
+  "engine_reserved": "Reserviert (nicht verfügbar)",
+  "manage_profiles": "Profile und Dateien verwalten …",
+  "config_manager": "Profile und Dateien",
+  "save_as_profile": "Aktuelle Konfiguration als neues Profil speichern …",
+  "profile_switch_hint": "Profile wechseln oder die TOML-Dateiverwaltung öffnen",
+  "profile_save_hint": "Aktuelle Bearbeitung speichern oder verwerfen, bevor ein Profil gespeichert wird",
+  "profile_list_long": "Zu viele Profile. Unter „Profile und Dateien“ verwalten.",
+  "profile_list_long_short": "(Liste zu lang)",
+  "no_profiles": "Noch keine Profile. Über „Profile und Dateien“ eines erstellen.",
+  "profile_reason": "{name} · {reason}"
+}

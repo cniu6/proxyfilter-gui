@@ -8,6 +8,8 @@ use crate::ui::components::hint;
 use crate::ui::fields::fresh_id;
 use crate::ui::shell::overlay;
 use crate::ui::tokens;
+use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::widgets::{control::ControlExt, segmented::segmented};
 use crate::ui::{Confirm, NavTab, ProxyFilterApp};
 use gpui_kit::component::{
@@ -308,6 +310,15 @@ fn apply_import(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<
     });
 }
 
+const SPEC: Spec = Spec {
+    key: "batch_io",
+    width: 680.,
+    height: Some(480.),
+    share: (0.55, 0.7),
+    most: (1100., 840.),
+    least: (460., 360.),
+};
+
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
     let modal = app.batch_io.as_ref()?;
     let theme = cx.theme().clone();
@@ -327,14 +338,14 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             .text_size(tokens::CAPTION)
             .text_color(theme.success)
             .child(Icon::new(IconName::Check).with_size(px(14.)))
-            .child(tr::summary_rules(s.rules, s.groups, s.tags)),
+            .child(prose(tr::summary_rules(s.rules, s.groups, s.tags))),
         BatchCheck::ProxiesValid(s) => h_flex()
             .items_center()
             .gap_1p5()
             .text_size(tokens::CAPTION)
             .text_color(theme.success)
             .child(Icon::new(IconName::Check).with_size(px(14.)))
-            .child(tr::summary_proxies(s.nodes, s.groups, s.chains)),
+            .child(prose(tr::summary_proxies(s.nodes, s.groups, s.chains))),
         BatchCheck::Invalid(problem) => h_flex()
             .items_center()
             .gap_1p5()
@@ -404,10 +415,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         ));
 
     let card = v_flex()
-        .w(px(680.))
-        .max_w(relative(0.92))
-        .h(px(480.))
-        .max_h(relative(0.86))
+        .id("batch-io-card")
         .rounded(tokens::CARD_RADIUS)
         .bg(theme.popover)
         .border_1()
@@ -424,7 +432,6 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .child(div().text_size(tokens::BODY).font_semibold().child(title))
                 .child(
                     Button::new("batch-io-close")
-                        .dense()
                         .ghost()
                         .icon(IconName::Close)
                         .accessibility_label(common::close())
@@ -438,7 +445,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         .child(
             div()
                 .flex_1()
-                .min_h(px(220.))
+                .min_h(px(120.))
                 .w_full()
                 .rounded(tokens::ROW_RADIUS)
                 .border_1()
@@ -480,6 +487,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 ),
         );
 
+    let card = resizable::dialog(app, SPEC, card, cx);
     Some(
         div()
             .id("batch-io-backdrop")

@@ -1,15 +1,18 @@
 //! Columns the user can size, hide, sort and filter from the table header.
 //!
-//! A table lists its columns once as [`Column`]s. [`fit`] turns that list and
-//! the saved changes into the columns shown at the width at hand, and
-//! [`head`] draws one header cell with everything it can do: a click sorts, the
-//! chevron at its end filters, a right click opens the column menu, and the
-//! right edge drags (a double click gives the column its own width back).
+//! A table lists its columns once as [`Column`]s. [`fit`] turns that list, the
+//! width of what the columns show and the saved changes into the columns shown
+//! at the width at hand, and [`band`] draws the header with everything a cell
+//! of it can do: a click sorts, the chevron at its end filters, a right click
+//! opens the column menu, and the right edge drags. A double click on the edge
+//! fits the column to its content. Columns that add up to more than the table
+//! scroll sideways (`dense_table::sideways`).
 use super::control::menu_item;
 use super::dense_table::{self as dt, Col, Width};
+use super::measure;
 use crate::i18n::desk as tr;
 use crate::ui::table_prefs::{TablePrefs, COLUMN_W};
-use crate::ui::tokens::TABLE_HEADER_H;
+use crate::ui::tokens::{CAPTION, TABLE_CELL_PAD, TABLE_HEADER_H, TABLE_TEXT};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::ElementExt;
@@ -17,6 +20,53 @@ use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMe
 use gpui_kit::component::{button::Button, h_flex, theme::ActiveTheme, Icon, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+/// What each column needs to show its title and content whole.
+pub(crate) type Natural = HashMap<&'static str, f32>;
+
+/// A single very long value does not push every other column off the screen;
+/// dragging or double-clicking the edge still shows all of it.
+const CONTENT_MAX: f32 = 640.;
+/// Room for the sort arrow beside a title.
+const SORT_MARK: f32 = 18.;
+const PADDING: f32 = 2. * 10.;
+
+/// Widen `key` to fit every one of `texts`, plus `chrome` for what stands
+/// beside the text in the cell (icons, badges, buttons).
+pub(crate) fn content<'a>(
+    natural: &mut Natural,
+    cx: &App,
+    key: &'static str,
+    texts: impl IntoIterator<Item = Cow<'a, str>>,
+    chrome: f32,
+) {
+    let width = measure::widest(cx, texts, TABLE_TEXT);
+    if width > 0. {
+        at_least(natural, key, width + chrome + PADDING + 2.);
+    }
+}
+
+/// Widen `key` to at least `width`.
+pub(crate) fn at_least(natural: &mut Natural, key: &'static str, width: f32) {
+    let now = natural.entry(key).or_insert(0.);
+    *now = now.max(width.ceil());
+}
+
+/// Widen each column to fit its title.
+pub(crate) fn titles<'a>(
+    natural: &mut Natural,
+    cx: &App,
+    titles: impl IntoIterator<Item = (&'static str, &'a str)>,
+) {
+    for (key, title) in titles {
+        if !title.is_empty() {
+            let width = measure::text(cx, title, CAPTION) + SORT_MARK;
+            at_least(natural, key, width + f32::from(TABLE_CELL_PAD) * 2. + 2.);
+        }
+    }
+}
 
 /// One column of a table the user can change.
 #[derive(Clone, Copy, Debug)]
@@ -46,65 +96,88 @@ fn least(col: Col) -> f32 {
 /// Set once per table: every page inset, border and rail around its columns.
 pub(crate) const FRAME: f32 = 4.;
 
-/// The columns to draw in `room` logical pixels: hidden ones are left out,
-/// dragged ones keep their width, and the least important ones step aside
-/// until the rest fit.
-pub(crate) fn fit(table: &str, columns: &[Column], prefs: &TablePrefs, room: f32) -> Vec<Shown> {
-    let mut shown: Vec<(u8, Shown)> = columns
+/// The width the drawn columns need side by side.
+pub(crate) fn span(shown: &[Shown]) -> f32 {
+    shown.iter().map(|s| least(s.col)).sum()
+}
+
+/// The columns to draw in `room` logical pixels.
+///
+/// Hidden ones are left out and the least important ones step aside until the
+/// rest fit at their smallest. Spare room then goes to the columns whose
+/// content is cut off, the smallest shortfall first, so the table follows both
+/// the window and what it shows. A dragged column keeps exactly its width, and
+/// if that adds up to more than `room` the table scrolls sideways.
+pub(crate) fn fit(
+    table: &str,
+    columns: &[Column],
+    prefs: &TablePrefs,
+    room: f32,
+    natural: &Natural,
+) -> Vec<Shown> {
+    let dragged = |key: &str| prefs.width(table, key).map(f32::from);
+    let mut shown: Vec<&Column> = columns
         .iter()
         .filter(|c| c.drop == 0 || !prefs.is_hidden(table, c.key))
-        .map(|c| {
-            let mut col = c.col;
-            if let Some(width) = prefs.width(table, c.key) {
-                col.width = Width::Fixed(f32::from(width));
-            }
-            (c.drop, Shown { key: c.key, col })
-        })
         .collect();
-    while shown.iter().map(|(_, s)| least(s.col)).sum::<f32>() > room {
+    // Widening one column scrolls the table; it must not make others leave.
+    let needed = |c: &Column| dragged(c.key).map_or(least(c.col), |w| w.min(least(c.col)));
+    while shown.iter().map(|c| needed(c)).sum::<f32>() > room {
         let Some(ix) = (0..shown.len())
-            .filter(|&ix| shown[ix].0 > 0)
-            .max_by_key(|&ix| shown[ix].0)
+            .filter(|&ix| shown[ix].drop > 0)
+            .max_by_key(|&ix| shown[ix].drop)
         else {
             break;
         };
         shown.remove(ix);
     }
-    // Columns that always stay may still be too wide together after a drag or
-    // a window resize: let the dragged ones give way evenly.
-    let total: f32 = shown.iter().map(|(_, s)| least(s.col)).sum();
-    if total > room && room > 0. {
-        let scale = room / total;
-        for (_, s) in &mut shown {
-            s.col.width = match s.col.width {
-                Width::Fixed(width) => Width::Fixed((width * scale).floor()),
-                Width::Grow { min, weight } => Width::Grow {
-                    min: (min * scale).floor(),
-                    weight,
-                },
-            };
-        }
-    }
-    // With every column dragged, the last text column takes what is left.
-    if !shown
-        .iter()
-        .any(|(_, s)| matches!(s.col.width, Width::Grow { .. }))
-    {
-        let growing = columns
+
+    // Hands the room still free to the `open` columns whose content is cut off.
+    let share = |widths: &mut [f32], open: &dyn Fn(&Column) -> bool| {
+        let mut short: Vec<(usize, f32)> = shown
             .iter()
-            .rfind(|c| {
-                matches!(c.col.width, Width::Grow { .. })
-                    && shown.iter().any(|(_, s)| s.key == c.key)
+            .enumerate()
+            .filter(|(_, c)| open(c))
+            .filter_map(|(ix, c)| {
+                let want = natural.get(c.key)?.min(CONTENT_MAX) - widths[ix];
+                (want > 0.).then_some((ix, want))
             })
-            .map(|c| c.key);
-        if let Some((_, s)) = shown.iter_mut().find(|(_, s)| Some(s.key) == growing) {
-            s.col.width = Width::Grow {
-                min: least(s.col),
-                weight: 1.,
-            };
+            .collect();
+        short.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut spare = (room - widths.iter().sum::<f32>()).max(0.);
+        let mut left = short.len();
+        for (ix, want) in short {
+            let grant = want.min((spare / left as f32).floor());
+            widths[ix] += grant;
+            spare -= grant;
+            left -= 1;
         }
-    }
-    shown.into_iter().map(|(_, s)| s).collect()
+    };
+    // What each column would get untouched. A widened column is only charged
+    // that much, so the others stay as they were and the table scrolls; a
+    // narrowed one hands the difference on.
+    let mut auto: Vec<f32> = shown.iter().map(|c| least(c.col)).collect();
+    share(&mut auto, &|_| true);
+    let mut widths: Vec<f32> = shown
+        .iter()
+        .zip(&auto)
+        .map(|(c, auto)| dragged(c.key).map_or(least(c.col), |w| w.min(*auto)))
+        .collect();
+    share(&mut widths, &|c| dragged(c.key).is_none());
+
+    shown
+        .into_iter()
+        .zip(widths)
+        .map(|(c, width)| {
+            let mut col = c.col;
+            col.width = match (dragged(c.key), col.width) {
+                (Some(width), _) => Width::Fixed(width),
+                (None, Width::Fixed(_)) => Width::Fixed(width),
+                (None, Width::Grow { weight, .. }) => Width::Grow { min: width, weight },
+            };
+            Shown { key: c.key, col }
+        })
+        .collect()
 }
 
 /// A column's right edge under the pointer.
@@ -114,16 +187,13 @@ pub(crate) struct ColumnDrag {
     pub column: &'static str,
     grab: Pixels,
     width: Pixels,
-    /// How much wider the column may get before others lose their minimum.
-    slack: Pixels,
 }
 
 impl ColumnDrag {
     pub(crate) fn width_at(&self, x: Pixels) -> u16 {
-        let widest = f32::from(self.width + self.slack).max(f32::from(self.width));
-        let low = f32::from(*COLUMN_W.start());
+        let (low, high) = (*COLUMN_W.start(), *COLUMN_W.end());
         f32::from(self.width + x - self.grab)
-            .clamp(low, widest.max(low))
+            .clamp(f32::from(low), f32::from(high))
             .round() as u16
     }
 }
@@ -204,6 +274,7 @@ pub(crate) fn band(
     shown: &[Shown],
     heads: Vec<Head>,
     height: Pixels,
+    natural: &Natural,
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
@@ -218,16 +289,34 @@ pub(crate) fn band(
         .text_size(crate::ui::tokens::CAPTION)
         .text_color(theme.muted_foreground)
         .child(dt::rail(false, theme.primary));
+    // Columns that stretch, left of the one at hand: a drag pins them so the
+    // edge stays under the pointer.
+    let mut stretching = Vec::new();
     for (column, head) in shown.iter().zip(heads) {
-        band = band.child(cell(table, *column, head, app, cx));
+        let edge = Edge {
+            fit: natural.get(column.key).map(|w| w.ceil() as u16),
+            pin: stretching.clone(),
+        };
+        band = band.child(cell(table, *column, head, edge, app, cx));
+        if matches!(column.col.width, Width::Grow { .. }) {
+            stretching.push(column.key);
+        }
     }
     band
+}
+
+/// What a column's right edge needs to know.
+struct Edge {
+    /// The width that shows the column's content whole.
+    fit: Option<u16>,
+    pin: Vec<&'static str>,
 }
 
 fn cell(
     table: &Table,
     shown: Shown,
     head: Head,
+    grip: Edge,
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
@@ -307,11 +396,6 @@ fn cell(
 
     let cells = app.desk.header_cells.clone();
     let weak = cx.weak_entity();
-    // A narrow column that always shows holds controls, not text to widen.
-    let sizable = !table
-        .all
-        .iter()
-        .any(|(c, _)| c.key == key && c.drop == 0 && matches!(c.col.width, Width::Fixed(_)));
     let menu_table = table.clone();
     let sort = head.sort.clone();
     let sorted = head.sorted;
@@ -323,9 +407,7 @@ fn cell(
         })
         .child(text)
         .children(filter)
-        .when(sizable, |cell| {
-            cell.child(edge(table, key, app.desk.column_drag.is_some(), cx))
-        })
+        .child(edge(table, key, grip, app.desk.column_drag.is_some(), cx))
         .context_menu(move |menu, _, _| {
             column_menu(menu, &weak, &menu_table, key, sort.clone(), sorted)
         })
@@ -336,6 +418,7 @@ fn cell(
 fn edge(
     table: &Table,
     key: &'static str,
+    grip: Edge,
     dragging: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
@@ -357,7 +440,7 @@ fn edge(
         // While an edge moves, the window must see the pointer over it too.
         .when(!dragging, |edge| edge.occlude())
         .tooltip(|window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tr::resize_tip()).build(window, cx)
+            gpui_kit::component::tooltip::Tooltip::new(tr::fit_tip()).build(window, cx)
         })
         .child(
             div()
@@ -372,38 +455,42 @@ fn edge(
                 cx.stop_propagation();
                 if event.click_count >= 2 {
                     app.desk.column_drag = None;
-                    app.desk.tables.set_width(table_key, key, None);
+                    app.desk.tables.set_width(table_key, key, grip.fit);
                     app.save_ui_prefs();
                 } else {
-                    app.desk.column_drag = grab(app, table_key, key, event.position.x);
+                    app.desk.column_drag = grab(app, table_key, key, &grip.pin, event.position.x);
                 }
                 cx.notify();
             }),
         )
 }
 
-/// Start sizing `key` at pointer `x`. The other columns can shrink to a third
-/// of what they show now, never less than the narrowest column.
+/// Start sizing `key` at pointer `x`, holding the stretching columns before it
+/// at the widths they have now.
 fn grab(
-    app: &ProxyFilterApp,
+    app: &mut ProxyFilterApp,
     table: &'static str,
     column: &'static str,
+    pin: &[&'static str],
     x: Pixels,
 ) -> Option<ColumnDrag> {
-    let cells = app.desk.header_cells.borrow();
-    let own = cells.get(&(table, column))?.size.width;
-    let slack = cells
-        .iter()
-        .filter(|((t, c), _)| *t == table && *c != column)
-        .filter(|((t, c), _)| app.desk.tables.width(t, c).is_none())
-        .map(|(_, bounds)| (f32::from(bounds.size.width) * 0.4).max(0.))
-        .sum::<f32>();
+    let cells = app.desk.header_cells.clone();
+    let cells = cells.borrow();
+    let width_of = |key| cells.get(&(table, key)).map(|bounds| bounds.size.width);
+    let width = width_of(column)?;
+    for &key in pin {
+        if app.desk.tables.width(table, key).is_none() {
+            if let Some(width) = width_of(key) {
+                let width = f32::from(width).round() as u16;
+                app.desk.tables.set_width(table, key, Some(width));
+            }
+        }
+    }
     Some(ColumnDrag {
         table,
         column,
         grab: x,
-        width: own,
-        slack: px(slack),
+        width,
     })
 }
 
@@ -556,10 +643,18 @@ mod tests {
         shown.iter().map(|s| s.key).collect()
     }
 
+    fn plain(prefs: &TablePrefs, room: f32) -> Vec<Shown> {
+        fit("t", &COLUMNS, prefs, room, &Natural::new())
+    }
+
+    fn widths(shown: &[Shown]) -> Vec<f32> {
+        shown.iter().map(|s| least(s.col)).collect()
+    }
+
     #[test]
     fn the_least_important_columns_leave_first() {
         let prefs = TablePrefs::default();
-        let at = |room| keys(&fit("t", &COLUMNS, &prefs, room));
+        let at = |room| keys(&plain(&prefs, room));
         assert_eq!(at(400.), ["name", "pid", "rule", "size"]);
         assert_eq!(at(320.), ["name", "rule", "size"]);
         assert_eq!(at(250.), ["name", "rule"]);
@@ -572,37 +667,54 @@ mod tests {
         prefs.set_hidden("t", "size", true);
         prefs.set_hidden("t", "name", true);
         prefs.set_width("t", "pid", Some(90));
-        let shown = fit("t", &COLUMNS, &prefs, 600.);
+        let shown = plain(&prefs, 600.);
         assert_eq!(keys(&shown), ["name", "pid", "rule"], "name always stays");
         assert_eq!(shown[1].col.width, Width::Fixed(90.));
     }
 
     #[test]
-    fn rows_always_fill_the_table_and_never_overflow_it() {
-        let mut prefs = TablePrefs::default();
-        for key in ["name", "rule"] {
-            prefs.set_width("t", key, Some(300));
-        }
-        let wide = fit("t", &COLUMNS, &prefs, 1200.);
-        assert!(wide
-            .iter()
-            .any(|s| matches!(s.col.width, Width::Grow { min, .. } if min == 300.)));
-        prefs.set_width("t", "name", Some(900));
-        let tight = fit("t", &COLUMNS, &prefs, 500.);
-        assert!(tight.iter().map(|s| least(s.col)).sum::<f32>() <= 500.);
+    fn spare_room_goes_to_the_content_that_is_cut_off() {
+        let prefs = TablePrefs::default();
+        let natural = Natural::from([("name", 150.), ("rule", 400.), ("pid", 70.)]);
+        let at = |room| widths(&fit("t", &COLUMNS, &prefs, room, &natural));
+        // 360 is taken by the smallest widths; 40 more: pid and name first.
+        assert_eq!(at(400.), [135., 70., 115., 80.]);
+        // Room for everything: each column gets what its content needs.
+        assert_eq!(at(800.), [150., 70., 400., 80.]);
     }
 
     #[test]
-    fn an_edge_stops_at_the_narrowest_column_and_at_the_others_limit() {
+    fn a_dragged_column_keeps_its_width_and_the_table_scrolls() {
+        let mut prefs = TablePrefs::default();
+        prefs.set_width("t", "name", Some(900));
+        let shown = plain(&prefs, 500.);
+        assert_eq!(keys(&shown), ["name", "pid", "rule", "size"]);
+        assert_eq!(shown[0].col.width, Width::Fixed(900.));
+        assert!(span(&shown) > 500.);
+    }
+
+    #[test]
+    fn widening_leaves_the_others_and_narrowing_frees_room() {
+        let natural = Natural::from([("name", 150.), ("rule", 400.), ("pid", 70.)]);
+        let at = |name| {
+            let mut prefs = TablePrefs::default();
+            prefs.set_width("t", "name", Some(name));
+            widths(&fit("t", &COLUMNS, &prefs, 400., &natural))
+        };
+        assert_eq!(at(300), [300., 70., 115., 80.]);
+        assert_eq!(at(120), [120., 70., 130., 80.]);
+    }
+
+    #[test]
+    fn an_edge_follows_the_pointer_between_the_limits() {
         let drag = ColumnDrag {
             table: "t",
             column: "name",
             grab: px(100.),
             width: px(200.),
-            slack: px(50.),
         };
         assert_eq!(drag.width_at(px(130.)), 230);
-        assert_eq!(drag.width_at(px(900.)), 250);
+        assert_eq!(drag.width_at(px(5000.)), 900);
         assert_eq!(drag.width_at(px(-900.)), 44);
     }
 }

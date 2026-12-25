@@ -3,7 +3,6 @@ use super::{NavTab, ProxyFilterApp};
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
-use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::segmented;
 use crate::ui::widgets::sparkline::{dual_sparkline, window_60s, WINDOW_SECS};
 use crate::ui::{assets, components::hint, palette, tokens};
@@ -187,7 +186,6 @@ impl ProxyFilterApp {
 
         let button = Button::new(("nav", idx))
             .w_full()
-            .when(self.compact, |button| button.small())
             .map(|button| {
                 if active {
                     button.custom(selected)
@@ -416,7 +414,6 @@ impl ProxyFilterApp {
             .hover(theme.secondary_hover);
 
         let button = Button::new(("nav", idx))
-            .dense()
             .map(|button| {
                 if active {
                     button.custom(selected)

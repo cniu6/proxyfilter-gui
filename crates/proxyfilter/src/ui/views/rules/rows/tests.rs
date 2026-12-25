@@ -19,6 +19,7 @@ fn rule(id: &str, priority: i32, action: RuleAction) -> RoutingRule {
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],
@@ -80,7 +81,7 @@ fn action_labels_never_leak_identifiers() {
     assert_eq!(rows[0].action.label, "指定网卡直连");
     assert_eq!(
         rows[0].action.udp_label.as_deref(),
-        Some("UDP: 代理 · 目标缺失")
+        Some("UDP: 代理 · 目标缺失 · 系统默认")
     );
     for text in [
         rows[0].action.label.as_str(),
@@ -88,6 +89,16 @@ fn action_labels_never_leak_identifiers() {
     ] {
         assert!(!text.contains("secret-nic-id") && !text.contains("gone"));
     }
+
+    // A UDP side on its own adapter names it, masked like any other.
+    let mut split = rule("s", 1, RuleAction::Proxy("node-a".into()));
+    split.udp_action = Some(RuleAction::Proxy("node-a".into()));
+    split.udp_egress = Some(proxyfilter_core::UdpEgress::Nic("udp-secret".into()));
+    let rows = build_rows(&[split], &[0], &nodes, &HashMap::new(), &HashMap::new());
+    assert_eq!(
+        rows[0].action.udp_label.as_deref(),
+        Some("UDP: 代理 · 家宽 · 指定网卡")
+    );
 
     // Empty and overlong via_nic values only flip the flag.
     for nic_id in ["".to_owned(), "x".repeat(4096)] {

@@ -3,6 +3,8 @@ use super::editor;
 use super::Pending;
 use crate::i18n::ports as tr;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::ProxyFilterApp;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -10,7 +12,10 @@ use gpui_kit::component::{
     theme::ActiveTheme,
     v_flex, StyledExt,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+const SPEC: Spec = Spec::small("ports_confirm", 460.);
 
 pub(in crate::ui) fn render_confirmation(
     app: &ProxyFilterApp,
@@ -61,6 +66,55 @@ pub(in crate::ui) fn render_confirmation(
         }
     };
     let theme = cx.theme();
+    let auto_height = app.desk.dialog_size(&SPEC).1.is_none();
+    let card = v_flex()
+        .id("ports-confirm-card")
+        .gap_3()
+        .p_4()
+        .rounded(crate::ui::tokens::CARD_RADIUS)
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(crate::ui::tokens::SECTION_TITLE)
+                .font_semibold()
+                .child(title.clone()),
+        )
+        .child(
+            div()
+                .id("ports-confirm-message")
+                .role(Role::Label)
+                .aria_value(message.clone())
+                .flex_auto()
+                .min_h_0()
+                .when(auto_height, |text| text.max_h(px(200.)))
+                .overflow_y_scroll()
+                .text_size(crate::ui::tokens::BODY)
+                .child(prose(message)),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("ports-confirm-no")
+                        .text_label(tr::confirm_no())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ports.pending = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("ports-confirm-yes")
+                        .danger()
+                        .text_label(tr::confirm_yes())
+                        .on_click(cx.listener(|this, _, window, cx| confirm(this, window, cx))),
+                ),
+        );
+    let card = resizable::dialog(app, SPEC, card, cx);
     Some(
         div()
             .id("ports-confirm-backdrop")
@@ -75,55 +129,7 @@ pub(in crate::ui) fn render_confirmation(
             .items_center()
             .justify_center()
             .bg(hsla(0., 0., 0., 0.52))
-            .child(
-                v_flex()
-                    .gap_3()
-                    .p_4()
-                    .max_w(px(460.))
-                    .rounded(crate::ui::tokens::CARD_RADIUS)
-                    .bg(theme.secondary)
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .text_size(crate::ui::tokens::SECTION_TITLE)
-                            .font_semibold()
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id("ports-confirm-message")
-                            .role(Role::Label)
-                            .aria_value(message.clone())
-                            .max_h(px(200.))
-                            .overflow_y_scroll()
-                            .text_size(crate::ui::tokens::BODY)
-                            .child(message),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                Button::new("ports-confirm-no")
-                                    .text_label(tr::confirm_no())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.ports.pending = None;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("ports-confirm-yes")
-                                    .danger()
-                                    .text_label(tr::confirm_yes())
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| {
-                                            confirm(this, window, cx)
-                                        }),
-                                    ),
-                            ),
-                    ),
-            ),
+            .child(card),
     )
 }
 

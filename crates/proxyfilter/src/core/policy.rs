@@ -106,5 +106,10 @@ fn context(
         tun_mtu: cfg.tun_mtu,
         tun_ipv6: cfg.tun_ipv6,
         port: None,
+        stack: proxyfilter_engine::StackOptions {
+            mixed_auth: cfg.mixed_auth.clone().map(Arc::new),
+            companion: false,
+            fallback_ports: cfg.main_port_fallbacks(),
+        },
     }
 }

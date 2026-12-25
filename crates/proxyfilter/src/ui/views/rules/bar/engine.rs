@@ -2,10 +2,10 @@
 //! disabled), live status tag, listen address and the start/stop control.
 //! Reuse the engine page’s asynchronous actions and confirmation dialog.
 use crate::i18n::rules::bar as tr;
-use crate::ui::mode_label;
 use crate::ui::shell::NavTab;
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::{components::engine_status_tag, views::engines, ProxyFilterApp};
+use crate::ui::{mode_label, stack_label};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex, menu::PopupMenuItem, Disableable, IconName};
 use gpui_kit::*;
@@ -67,13 +67,30 @@ fn mode_groups(descriptors: &[EngineDescriptor]) -> (Vec<EngineMode>, Vec<Engine
 }
 
 fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElement {
-    let active = app.core.config.read().active_engine;
+    let (active, label, stack, address, served) = {
+        let cfg = app.core.config.read();
+        (
+            cfg.active_engine,
+            stack_label(&cfg),
+            cfg.stacked_engines.clone(),
+            app.core.main_address(&cfg),
+            cfg.port_serves_main_listener(),
+        )
+    };
     let (modes, reserved) = mode_groups(&app.descriptors);
+    let stackable: Vec<EngineMode> = EngineMode::STACKABLE
+        .into_iter()
+        // The Mixed port is not a mode of its own in the list, so it is
+        // offered whatever the list holds.
+        .filter(|mode| {
+            active.can_stack(*mode) && (*mode == EngineMode::MixedInbound || modes.contains(mode))
+        })
+        .collect();
     let submit = engines::quick_action(app, cx);
     let entity = cx.entity().downgrade();
     control::picker("quick-engine-button")
         .icon(AssetIcon::Radio)
-        .text_label(mode_label(active))
+        .text_label(label)
         .tooltip(tr::switch_engine())
         .picker_menu(move |menu, _window, _cx| {
             let mut menu = menu;
@@ -93,6 +110,32 @@ fn picker(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> impl IntoElemen
                         .disabled(mode == active)
                         .on_click(move |_, window, cx| select(Some(mode), window, cx)),
                 );
+            }
+            if !stackable.is_empty() {
+                menu = menu
+                    .item(PopupMenuItem::separator())
+                    .item(control::menu_item(tr::run_beside()).disabled(true));
+                for mode in &stackable {
+                    let mode = *mode;
+                    let port = mode == EngineMode::MixedInbound;
+                    let on = stack.contains(&mode) && !(port && served);
+                    let name = if port {
+                        tr::beside_port(address.clone())
+                    } else {
+                        crate::i18n::engines::firewall_name().to_owned()
+                    };
+                    let app = entity.clone();
+                    menu = menu.item(
+                        control::menu_item(name)
+                            .checked(on)
+                            .disabled(port && served)
+                            .on_click(move |_, window, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    this.set_stacked(mode, !on, window, cx);
+                                });
+                            }),
+                    );
+                }
             }
             if !reserved.is_empty() {
                 menu = menu

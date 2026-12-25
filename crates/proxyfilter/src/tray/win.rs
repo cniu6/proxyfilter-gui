@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
     REG_DWORD,
@@ -16,12 +19,14 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
-    GetSystemMetrics, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, TrackPopupMenuEx, TranslateMessage, HICON, MF_SEPARATOR, MF_STRING, MSG,
-    SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
+    AllowSetForegroundWindow, AppendMenuW, ChangeWindowMessageFilterEx, CreateIcon,
+    CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics,
+    GetWindowThreadProcessId, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenuEx, TranslateMessage, HICON,
+    MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
 };
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -37,6 +42,7 @@ const APP_TITLE: &str = "ProxyFilterGUI";
 const TASKBAR_CREATED: &str = "TaskbarCreated";
 const PERSONALIZE_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 const SYSTEM_USES_LIGHT_THEME: &str = "SystemUsesLightTheme";
+const APPS_USE_LIGHT_THEME: &str = "AppsUseLightTheme";
 
 struct Context {
     events: mpsc::Sender<TrayEvent>,
@@ -60,6 +66,10 @@ fn parse_system_uses_light_theme(reg_type: u32, bytes: &[u8]) -> Option<bool> {
 /// Detect whether the Windows taskbar uses a dark theme (`SystemUsesLightTheme == 0`).
 /// Defaults to `true` on older Windows builds without the value (dark taskbar).
 fn system_taskbar_is_dark() -> bool {
+    personalize_is_dark(SYSTEM_USES_LIGHT_THEME, true)
+}
+
+fn personalize_is_dark(value: &str, default: bool) -> bool {
     let mut key: HKEY = std::ptr::null_mut();
     let path = wide(PERSONALIZE_KEY);
     // SAFETY: `path` is NUL-terminated and `key` is a valid out pointer.
@@ -73,9 +83,9 @@ fn system_taskbar_is_dark() -> bool {
         )
     };
     if opened != 0 || key.is_null() {
-        return true;
+        return default;
     }
-    let name = wide(SYSTEM_USES_LIGHT_THEME);
+    let name = wide(value);
     let mut reg_type = 0u32;
     let mut buf = [0u8; 4];
     let mut size = buf.len() as u32;
@@ -94,9 +104,48 @@ fn system_taskbar_is_dark() -> bool {
     // SAFETY: `key` is closed exactly once before returning.
     unsafe { RegCloseKey(key) };
     if status != 0 {
-        return true;
+        return default;
     }
-    parse_system_uses_light_theme(reg_type, &buf[..(size as usize).min(buf.len())]).unwrap_or(true)
+    parse_system_uses_light_theme(reg_type, &buf[..(size as usize).min(buf.len())])
+        .unwrap_or(default)
+}
+
+/// Win32 popup menus stay light unless the process opts in through two
+/// `uxtheme.dll` exports that have ordinals but no names (Windows 10 1903+).
+/// `dark` is forced either way, because the tray sits on the taskbar, whose
+/// theme Windows lets differ from the app theme the default mode would follow.
+fn theme_popup_menus(dark: bool) {
+    const SET_PREFERRED_APP_MODE: usize = 135;
+    const FLUSH_MENU_THEMES: usize = 136;
+    const FORCE_DARK: i32 = 2;
+    const FORCE_LIGHT: i32 = 3;
+    if crate::ui::appearance::os_build().is_none_or(|build| build < 18362) {
+        return;
+    }
+    let library = wide("uxtheme.dll");
+    // SAFETY: loads a system library from System32 only and never frees it.
+    let module = unsafe {
+        LoadLibraryExW(
+            library.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
+    if module.is_null() {
+        return;
+    }
+    // SAFETY: from build 18362 these ordinals are `SetPreferredAppMode(i32) -> i32`
+    // and `FlushMenuThemes()`; both take plain values and keep no pointers.
+    unsafe {
+        let set = GetProcAddress(module, SET_PREFERRED_APP_MODE as *const u8);
+        let flush = GetProcAddress(module, FLUSH_MENU_THEMES as *const u8);
+        if let (Some(set), Some(flush)) = (set, flush) {
+            let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+            set(if dark { FORCE_DARK } else { FORCE_LIGHT });
+            flush();
+        }
+    }
 }
 
 fn is_immersive_color_set(lparam: LPARAM) -> bool {
@@ -183,6 +232,9 @@ fn build_icon(size: usize, status: TrayStatus, dark_bar: bool) -> HICON {
 }
 
 fn show_menu(hwnd: HWND, labels: &TrayLabels) {
+    // Read on every open, so a theme switch needs no restart. Dark when either
+    // the taskbar or apps are dark.
+    theme_popup_menus(system_taskbar_is_dark() || personalize_is_dark(APPS_USE_LIGHT_THEME, false));
     // SAFETY: `hwnd` belongs to the tray thread; cursor position guides popup anchor.
     unsafe {
         let menu = CreatePopupMenu();
@@ -451,6 +503,14 @@ impl TrayHandle {
                         let _ = ready_tx.send(0);
                         return;
                     }
+                    // An elevated instance would otherwise never hear a
+                    // relaunch started without elevation (UIPI drops it).
+                    ChangeWindowMessageFilterEx(
+                        hwnd,
+                        TRAY_WAKE,
+                        MSGFLT_ALLOW,
+                        std::ptr::null_mut(),
+                    );
                     let sm = GetSystemMetrics(SM_CXSMICON).max(16) as usize;
                     let dark_bar = system_taskbar_is_dark();
                     let icon = build_icon(sm, TrayStatus::Idle, dark_bar);
@@ -551,6 +611,13 @@ pub(crate) fn wake_existing(data_dir: &Path) -> bool {
         let hwnd = FindWindowW(class.as_ptr(), title.as_ptr());
         if hwnd.is_null() {
             return false;
+        }
+        // The user just launched this process, so it may take the foreground;
+        // hand that right to the instance that is about to show its window.
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut owner);
+        if owner != 0 {
+            AllowSetForegroundWindow(owner);
         }
         PostMessageW(hwnd, TRAY_WAKE, 0, 0) != 0
     }

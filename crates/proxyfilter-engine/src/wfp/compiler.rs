@@ -106,6 +106,15 @@ pub struct WfpCompileReport {
     pub truncated: bool,
 }
 
+impl WfpCompileReport {
+    /// Next to another engine that engine applies the default action, and it
+    /// can tell domains apart; blocking everything here would cut off what its
+    /// domain rules let through.
+    pub fn drop_default_block(&mut self) {
+        self.specs.retain(|spec| spec.weight != DEFAULT_WEIGHT);
+    }
+}
+
 pub fn ipv4_prefix_mask(prefix: u8) -> u32 {
     if prefix == 0 {
         0
@@ -677,6 +686,7 @@ mod tests {
                 protocol: TransportProtocol::Any,
                 action: RuleAction::Block,
                 udp_action: Some(RuleAction::Direct),
+                udp_egress: None,
                 ..Default::default()
             },
         ];
@@ -816,6 +826,7 @@ mod tests {
             ports: vec!["443".into()],
             action: RuleAction::Direct,
             udp_action: Some(RuleAction::Block),
+            udp_egress: None,
             ..block("mixed")
         };
         let specs = rule_specs(vec![mixed, block("all")]);

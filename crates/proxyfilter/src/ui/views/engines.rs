@@ -1,7 +1,8 @@
 //! The engine page: host compatibility strip, the current mode card (with the
 //! loopback port, exit IP check and opt-in system proxy only for modes that
 //! open a port), the modes this system offers with live readiness badges and
-//! switches, and a guide to which mode to use here.
+//! switches, and below them what each mode does and when to use it.
+use crate::ui::widgets::prose::prose;
 mod commands;
 mod dependencies;
 mod descriptor;
@@ -37,7 +38,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{EngineMode, ImplementationStage, DEFAULT_ENGINE};
-use proxyfilter_engine::{assess_engine, probe_host, EngineStatus, ReadinessLevel};
+use proxyfilter_engine::{
+    assess_engine, probe_host, EngineDescriptor, EngineStatus, ReadinessLevel,
+};
 pub(in crate::ui) use state::Review;
 pub(in crate::ui) use tun_modal::TunModalState;
 
@@ -204,23 +207,10 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     v_flex()
         .gap_2p5()
         .child(host_compat_strip(app, cx))
-        .map(|page| {
-            if mode == EngineMode::MixedInbound {
-                page.child(
-                    card(cx)
-                        .child(hint(crate::i18n::shell::legacy_capture(), cx))
-                        .child(
-                            Button::new("manage-legacy-port")
-                                .text_label(crate::i18n::shell::ports())
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.navigate(crate::ui::NavTab::Ports);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            } else {
-                page.child(listener::render(app, view, &address, auto_start, cx))
-            }
+        // A profile left on the loopback listener has no mode card here: its
+        // port is managed on the Proxy ports page.
+        .when(mode != EngineMode::MixedInbound, |page| {
+            page.child(listener::render(app, view, &address, auto_start, cx))
         })
         .when(mode == EngineMode::Tun, |page| {
             page.child(ipv6_control(app, view, cx))
@@ -229,7 +219,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             page.child(independent::render(app, view, cx))
         })
         .child(layers(app, view, cx))
-        .child(matrix::render(app, cx))
+        .child(matrix::render(app, view, cx))
 }
 
 pub(in crate::ui) fn legacy_port(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
@@ -338,6 +328,8 @@ enum LayerSwitch {
     Exclusive { mode: EngineMode, on: bool },
     /// The fallback mode while it is selected: there is nothing to turn back to.
     Default,
+    /// Runs beside the selected engine instead of replacing it.
+    Stacked { mode: EngineMode, on: bool },
     /// Not implemented yet: off, and cannot be turned on.
     Reserved,
 }
@@ -361,9 +353,17 @@ fn layer_switch(
     stage: ImplementationStage,
     view: View,
     fallback: EngineMode,
+    stack: &[EngineMode],
 ) -> LayerSwitch {
     if !stage.runnable() {
         return LayerSwitch::Reserved;
+    }
+    // The Mixed port has no row here; chosen on its own it replaces the engine.
+    if mode == EngineMode::WfpFirewall && view.mode != mode && view.mode.can_stack(mode) {
+        return LayerSwitch::Stacked {
+            mode,
+            on: stack.contains(&mode),
+        };
     }
     if mode == fallback && view.mode == mode {
         LayerSwitch::Default
@@ -383,26 +383,36 @@ fn switch_action(mode: EngineMode) -> Action {
     }
 }
 
-fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
+/// The modes both lists on this page show, shallowest first. A profile
+/// imported from another system keeps its own mode visible.
+fn listed(app: &ProxyFilterApp, view: View) -> Vec<&EngineDescriptor> {
     let os = platform::HostOs::current();
-    let back = fallback(app);
     let mut ordered: Vec<_> = app
         .descriptors
         .iter()
-        // A profile imported from another system keeps its mode visible.
         .filter(|desc| {
             desc.mode != EngineMode::MixedInbound
                 && (platform::offered(desc.mode, os) || desc.mode == view.mode)
         })
         .collect();
     ordered.sort_by_key(|desc| platform::display_rank(desc.mode));
+    ordered
+}
+
+/// The switches only: what each mode does is explained in the guide below,
+/// under the same numbers.
+fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) -> Div {
+    let back = fallback(app);
     let theme = cx.theme().clone();
-    let rows = ordered.into_iter().enumerate().map(|(i, desc)| {
-        let switch = layer_switch(desc.mode, desc.stage, view, back);
+    let stack = app.core.config.read().stacked_engines.clone();
+    let rows = listed(app, view).into_iter().enumerate().map(|(i, desc)| {
+        let switch = layer_switch(desc.mode, desc.stage, view, back, &stack);
         let readiness = assess_engine(desc.mode, &app.host_env);
         let on = matches!(
             switch,
-            LayerSwitch::Default | LayerSwitch::Exclusive { on: true, .. }
+            LayerSwitch::Default
+                | LayerSwitch::Exclusive { on: true, .. }
+                | LayerSwitch::Stacked { on: true, .. }
         );
         let implemented = desc.stage.runnable();
         let title = descriptor::title(desc.mode);
@@ -414,6 +424,13 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 LayerSwitch::Exclusive { mode, .. } => {
                     s.on_change(toggle(view, switch_action(mode), switch_action(back), cx))
                 }
+                LayerSwitch::Stacked { mode, .. } => s.tooltip(tr::stacked_hint()).on_change(
+                    cx.listener(move |app, on: &bool, window, cx| {
+                        if app.allows(view.frame) {
+                            app.set_stacked(mode, *on, window, cx);
+                        }
+                    }),
+                ),
                 LayerSwitch::Reserved => s.disabled(true).tooltip(tr::reserved_layer()),
             });
         // Only the opt-in port mode advertises its port. "No port" is the
@@ -437,65 +454,62 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                     .flex_shrink_0()
                     .when(on, |rail| rail.bg(theme.primary)),
             )
+            .child(matrix::step(i, desc, cx))
             .child(
-                v_flex()
-                    .gap_0p5()
-                    .min_w_0()
+                h_flex()
                     .flex_1()
+                    .min_w_0()
+                    .gap_1p5()
+                    .items_center()
+                    .flex_wrap()
                     .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .flex_wrap()
-                            .child(
-                                div()
-                                    .text_size(tokens::TABLE_TEXT)
-                                    .font_semibold()
-                                    .text_color(if implemented {
-                                        theme.foreground
-                                    } else {
-                                        theme.muted_foreground
-                                    })
-                                    .child(title),
-                            )
-                            .when(platform::recommended(desc.mode) && implemented, |r| {
-                                r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
+                        div()
+                            .text_size(tokens::TABLE_TEXT)
+                            .font_semibold()
+                            .text_color(if implemented {
+                                theme.foreground
+                            } else {
+                                theme.muted_foreground
                             })
-                            .when_some(port_badge, |r, badge| r.child(badge))
-                            // Runtime status belongs only to the selected mode.
-                            // Readiness below answers a different question.
-                            .when(desc.mode == view.mode, |r| {
-                                let (label, color) = match view.status {
-                                    EngineStatus::Running => (shell::running(), theme.success),
-                                    EngineStatus::Degraded => (shell::degraded(), theme.danger),
-                                    EngineStatus::StubReady => {
-                                        (tr::reserved_layer(), theme.warning)
-                                    }
-                                    EngineStatus::Stopped => {
-                                        (tr::engine_not_running(), theme.muted_foreground)
-                                    }
-                                };
-                                r.child(
-                                    h_flex()
-                                        .id(("engine-runtime", desc.mode as usize))
-                                        .gap_1()
-                                        .role(Role::Status)
-                                        .aria_label(format!("{} · {label}", title))
-                                        .child(
-                                            div()
-                                                .w(px(6.))
-                                                .h(px(6.))
-                                                .flex_shrink_0()
-                                                .rounded_full()
-                                                .bg(color),
-                                        )
-                                        .child(semantic_badge(label, color, cx)),
-                                )
-                            })
-                            .child(readiness_badge(&readiness, cx)),
+                            .child(title),
                     )
-                    .child(hint(descriptor::description(desc), cx))
-                    .child(hint(platform::usage(desc.mode), cx).text_color(theme.foreground)),
+                    .when(platform::recommended(desc.mode) && implemented, |r| {
+                        r.child(semantic_badge(tr::recommended_badge(), theme.success, cx))
+                    })
+                    .when_some(port_badge, |r, badge| r.child(badge))
+                    // Runtime status belongs only to the selected mode.
+                    // Readiness below answers a different question.
+                    .when(desc.mode == view.mode, |r| {
+                        let (label, color) = match view.status {
+                            EngineStatus::Running => (shell::running(), theme.success),
+                            EngineStatus::Degraded => (shell::degraded(), theme.danger),
+                            EngineStatus::StubReady => (tr::reserved_layer(), theme.warning),
+                            EngineStatus::Stopped => {
+                                (tr::engine_not_running(), theme.muted_foreground)
+                            }
+                        };
+                        r.child(
+                            h_flex()
+                                .id(("engine-runtime", desc.mode as usize))
+                                .gap_1()
+                                .role(Role::Status)
+                                .aria_label(format!("{} · {label}", title))
+                                .child(
+                                    div()
+                                        .w(px(6.))
+                                        .h(px(6.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(color),
+                                )
+                                .child(semantic_badge(label, color, cx)),
+                        )
+                    })
+                    .when(
+                        matches!(switch, LayerSwitch::Stacked { on: true, .. }),
+                        |r| r.child(semantic_badge(tr::stacked_badge(), theme.success, cx)),
+                    )
+                    .child(readiness_badge(&readiness, cx)),
             )
             .child(div().flex_shrink_0().child(control))
     });
@@ -533,7 +547,7 @@ fn layers(app: &ProxyFilterApp, view: View, cx: &mut Context<ProxyFilterApp>) ->
                 .font_semibold()
                 .text_color(theme.muted_foreground)
                 .child(div().w(px(3.)).flex_shrink_0())
-                .child(div().flex_1().min_w_0().child(tr::layers_title())),
+                .child(div().flex_1().min_w_0().child(prose(tr::layers_title()))),
         )
         .children(rows)
 }
@@ -614,7 +628,7 @@ mod tests {
     fn tun_is_the_default_and_local_port_switches_exclusively() {
         let tun = EngineMode::Tun;
         let mixed = EngineMode::MixedInbound;
-        let sw = |mode, stage, v| layer_switch(mode, stage, v, tun);
+        let sw = |mode, stage, v| layer_switch(mode, stage, v, tun, &[]);
         // The default mode cannot be switched off: there is nothing to return to.
         assert_eq!(sw(tun, Real, view(tun)), LayerSwitch::Default);
         // The local port is off by default and switches on like any other mode.
@@ -656,9 +670,34 @@ mod tests {
         );
         // Where TUN is not built, the local port is the fallback and stays on.
         assert_eq!(
-            layer_switch(mixed, Real, view(mixed), mixed),
+            layer_switch(mixed, Real, view(mixed), mixed, &[]),
             LayerSwitch::Default
         );
+    }
+
+    #[test]
+    fn a_mode_that_stacks_is_switched_beside_the_selected_one() {
+        let (tun, wfp) = (EngineMode::Tun, EngineMode::WfpFirewall);
+        assert_eq!(
+            layer_switch(wfp, Real, view(tun), tun, &[wfp]),
+            LayerSwitch::Stacked {
+                mode: wfp,
+                on: true
+            }
+        );
+        // Alone, it is a mode of its own.
+        assert_eq!(
+            layer_switch(wfp, Real, view(wfp), tun, &[wfp]),
+            LayerSwitch::Exclusive {
+                mode: wfp,
+                on: true
+            }
+        );
+        // Two capture engines never stack.
+        assert!(matches!(
+            layer_switch(EngineMode::WinDivert, Real, view(tun), tun, &[]),
+            LayerSwitch::Exclusive { .. }
+        ));
     }
 
     #[test]

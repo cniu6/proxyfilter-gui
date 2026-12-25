@@ -2,6 +2,22 @@
 
 [文档索引](INDEX.md) · [需求编号](REQUIREMENTS.md) · [未完成事项与验收计划](ROADMAP_AND_ISSUES.md)
 
+## 补齐 14 种界面语言（2026-12-24）
+
+分支 `claude/more-languages`，基于 `main` 的 `66cbf9f`。语言与从右往左的处理见[本地化与诊断](LOCALIZATION_AND_DIAGNOSTICS.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`（默认特性与 `--no-default-features`） | 通过 |
+| `cargo test --locked --workspace` | 1230 通过，0 失败 |
+| `cargo test --locked --workspace --no-default-features` | 751 通过，0 失败 |
+| Windows 交叉 Clippy（`x86_64-pc-windows-gnu`，全部目标） | 通过，只证明能编译 |
+| `makensis` 编译安装脚本 | 通过 |
+
+**界面实测（Linux，Xvfb，软件渲染）。** 14 种语言在 1200×800 下看过九个页面；英、德、俄、法、西、希伯来语另看了 760×540；语言菜单、首次启动页、规则编辑页抽查。修掉的问题：分段控件和主题选项在窄窗口超出边界、语言菜单在矮窗口被切、几处短标签显示不全、希伯来语和阿拉伯语的长段落换行与括号方向。
+
+**未覆盖。** Windows 与 macOS 上没有实窗看过任何新语言；十种新译文没有经母语使用者校对；弹窗只抽查了一部分；从右往左的布局镜像没有做。
+
 ## 托盘释放内存与窄窗口溢出（2026-12-24）
 
 分支 `claude/idle-memory`，基于 `main` 的 `96764c9`。内存数字见[安装、开机启动与内存](INSTALL_STARTUP_AND_MEMORY.md)。
@@ -165,6 +181,8 @@
 | 端口 7003、程序 `python3`（TCP 和 UDP） | 拦截 |
 | UDP 默认、UDP 7002 | 直连、代理 B |
 | UDP 7001 | 拦截（A 不支持 UDP，不降级直连） |
+
+分流用例另查 TCP 与 UDP 走不同节点和网卡：`udp_action` 指向另一节点、直连一侧绑第二网卡、`udp_egress` 两种取值，以及 UDP 自适应组。它们用两块网卡都能到达的第三个代理 R（`exit_server.py --socks`，记录引擎连接它时的来源地址）区分代理跳走了哪块网卡。加上这 12 项后五种模式各 28 项、共 140 项全部通过。
 
 Mixed、TUN、nftables、eBPF、DirectNic 五种模式 70 项全部通过，总连接数在正常范围，没有回环。另把 `/dev/net/tun` 遮掉后 DirectNic 自动改用 eBPF 重定向，按程序的第二网卡规则同样通过。`redirect_netns` 两项（nftables、eBPF 的按程序拦截、热替换、停止后还原、二次启动）通过。
 
@@ -1010,3 +1028,11 @@ cargo run --locked --release -p proxyfilter-engine --example engine_bench
 `Full desktop (macos-15)` 两次都失败在原有用例 `async_resolve_answers_through_the_lookup_thread`（得到 `None`），两次都与另一个启动子进程的用例同时发生。macOS 上，子进程在 exec 完成前共享父进程的全部套接字和映像，按套接字查所有者会得到两个同等的 PID，过去一律当作无法判断。实际使用中，程序启动子进程的瞬间也可能认不出，按程序的规则会漏。
 
 现在这些 PID 运行的是同一个程序时，返回启动其他进程的那一个；程序不同或读不到路径时仍不猜，只对这几个 PID 重查一次。新增 `a_shared_socket_names_an_owner_only_within_one_program`（三端运行）和 `starting_children_does_not_hide_the_owner`（仅 macOS，边启动子进程边查 150 次）。本机只能做 `aarch64-apple-darwin` 交叉 clippy，macOS 用例由 CI 运行。
+
+## 弹窗改大小与可调列宽（2026-12-24）
+
+分支 `claude/resizable-dialogs-columns`，基于 `main` `66cbf9f`。Ubuntu 24.04 容器，rustc 1.100.1。行为说明见[设计规范](UI_DESIGN_SYSTEM.md)。
+
+- **本机检查**：`cargo fmt --all -- --check`；默认特性与 `--no-default-features` 的 `cargo clippy --locked --workspace --all-targets -- -D warnings` 和 `cargo test --locked --workspace`，全部通过。
+- **真实窗口实测**（Linux X11，Xvfb + openbox，软件渲染，深浅主题，1360×860 与 760×560）：拖列边改宽、双击适应内容、横向滚动、重开保留；弹窗拖角改大小、双击恢复；看过选择程序、配置与档案、批量导入、TUN 设置、加密、删除确认、快捷键、欢迎页。
+- **未覆盖**：Windows 与 macOS 真机（由 CI 编译和测试）；更新可用、更新下载、系统代理确认、提权和代理端口确认这几个弹窗在本机触发不了或没有点到，只经过编译和测试。

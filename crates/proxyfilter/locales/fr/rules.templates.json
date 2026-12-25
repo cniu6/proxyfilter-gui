@@ -1,0 +1,12 @@
+{
+  "template": "Modèles",
+  "template_menu_hint": "Créer une règle depuis un modèle courant (ouvre un brouillon, non enregistré automatiquement)",
+  "need_draft": "Enregistrez ou abandonnez d’abord la modification en cours",
+  "dns_direct": "DNS direct",
+  "dns_direct_hint": "DNS direct · port 53",
+  "local_lan_direct": "Direct pour local et LAN",
+  "proxy_core_direct": "Cœur de proxy en direct (anti-boucle)",
+  "block_quic": "Bloquer QUIC",
+  "block_quic_hint": "Bloquer QUIC · UDP 443",
+  "anti_loop_direct": "Anti-boucle · cœur de proxy en direct"
+}
