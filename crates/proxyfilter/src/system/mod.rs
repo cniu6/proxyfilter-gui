@@ -137,6 +137,21 @@ pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
         .map(|_| ())
 }
 
+/// Outcome of attempting to request OS location access for Wi-Fi scanning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocationAccessOutcome {
+    Granted,
+    Prompted,
+    DeniedOpenSettings,
+    Unsupported,
+}
+
+/// Request OS location access on the current platform without blocking the UI
+/// thread's COM apartment. Call from a background executor.
+pub(crate) fn request_location_access() -> LocationAccessOutcome {
+    imp::request_location_access()
+}
+
 /// Open the OS page that grants location access, which Wi-Fi scans need on
 /// Windows and macOS. Other systems have no such page.
 pub(crate) fn open_location_privacy() -> io::Result<()> {

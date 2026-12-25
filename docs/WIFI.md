@@ -21,9 +21,9 @@
 
 | 系统 | 如何查找和连接 | 限制 |
 | --- | --- | --- |
-| Windows | Native WLAN API 枚举接口、当前可见网络（含未保存）与已保存配置列表（`WlanGetProfileList`），将不在扫描结果中的已保存配置标为不可见项。使用接口 GUID 和配置名发起连接 | 需要 WLAN 服务运行，部分 Windows 版本还需位置权限。服务未启动与权限被拒分别提示：前者提示在 services.msc 启动 WLANSvc，后者在网卡卡片内直接提供打开「设置 → 隐私和安全性 → 位置」的按钮。程序不会主动触发 `WlanScan`，不会修改服务、网络配置或弹出 UAC |
-| Linux | 使用 NetworkManager 的 `nmcli`。按 UUID 查询保存配置的 SSID 和接口约束，与每块网卡可见的 SSID 匹配。只读列表同时展示缓存中未保存的可见网络。连接前再次核对，按 UUID 和接口激活 | 需要 `nmcli`、NetworkManager 和相应权限。保持 `nmcli device wifi list --rescan no`，只读取系统已有扫描缓存，不主动循环扫描。优先使用当前接入点标识，保留 SSID 前后空格。同名热点取最强信号。超时、非法文本或超出输出上限时拒绝使用不完整的结果 |
-| macOS | CoreWLAN 枚举接口与扫描结果，展示可见网络（含未保存）并标出已保存者，使用系统提供的网络对象发起关联 | 受系统位置授权及当前系统是否可复用已保存凭据限制。后台静默请求 CoreLocation 需要应用代理与主线程运行循环，无法在独立工作线程可靠完成，因此不主动弹授权；页面给出前往系统位置隐私设置的提示。不读取钥匙串，不创建或修改系统网络配置 |
+| Windows | Native WLAN API 枚举接口、当前可见网络（含未保存）与已保存配置列表（`WlanGetProfileList`），将不在扫描结果中的已保存配置标为不可见项。使用接口 GUID 和配置名发起连接 | 需要 WLAN 服务运行，部分 Windows 版本还需位置权限。服务未启动与权限被拒分别提示：前者提示在 services.msc 启动 WLANSvc，后者提供「申请位置权限」（在独立 MTA 后台线程调用 WinRT `Geolocator::RequestAccessAsync()`，拒绝或出错含 `0x80070490` 时自动跳转设置）与「打开隐私设置」按钮。Windows 11 24H2 需同时开启全部三个开关：定位服务、允许应用访问位置、让桌面应用访问位置。程序不会主动触发 `WlanScan`，不会修改服务、网络配置或弹出 UAC |
+| Linux | 使用 NetworkManager 的 `nmcli`。按 UUID 查询保存配置的 SSID 和接口约束，与每块网卡可见的 SSID 匹配，并将不在扫描范围内的已保存配置标为不可见项（与 Windows 一致）。只读列表同时展示缓存中未保存的可见网络。连接前再次核对，按 UUID 和接口激活 | 需要 `nmcli`、NetworkManager 和相应权限。捕获有上限的 `stderr` 与退出码，精确区分 NetworkManager 未运行（`ServiceNotActive`）、Polkit 授权不足（`PermissionDenied`）、无线射频关闭（`AdapterDisabled`）与缺少工具（`ToolMissing`）。权限不足时仅显示清晰的 Polkit/NetworkManager 操作提示，不提供无效的系统隐私跳转按钮。保持 `nmcli device wifi list --rescan no`，只读取系统已有扫描缓存，不主动循环扫描 |
+| macOS | CoreWLAN 枚举接口与扫描结果，展示可见网络（含未保存）并标出已保存者，使用系统提供的网络对象发起关联 | 受系统位置授权及当前系统是否可复用已保存凭据限制。`Info.plist` 声明 `NSLocationWhenInUseUsageDescription` 与 `NSLocationUsageDescription`。页面提供「申请位置权限」按钮：检查 `[CLLocationManager authorizationStatus]`，已授权直接刷新，`NotDetermined` 时安全持有 `CLLocationManager` 并在主队列异步调用 `requestWhenInUseAuthorization`，已拒绝或受限时打开系统设置「定位服务」。不读取钥匙串，不创建或修改系统网络配置 |
 
 ## 存储与隐私
 

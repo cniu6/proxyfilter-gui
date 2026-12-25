@@ -132,6 +132,11 @@ fn location_authorized(status: isize) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+pub(super) fn request_location_authorization() -> super::LocationRequestOutcome {
+    ffi::request_location_authorization()
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) struct MacosBackend;
 
 #[cfg(target_os = "macos")]

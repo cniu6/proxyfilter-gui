@@ -220,3 +220,51 @@ pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
     // SAFETY: `IsWindowVisible` / `IsIconic` accept any valid or stale HWND safely.
     unsafe { IsWindowVisible(hwnd as _) == 0 || IsIconic(hwnd as _) != 0 }
 }
+
+/// Request WinRT geolocation access on a dedicated MTA background thread so the
+/// UI thread's COM apartment is never touched. Falls back to opening Windows
+/// location privacy settings on denial, unspecified state, or WinRT error
+/// (including `0x80070490` when system location switches are disabled).
+pub(crate) fn request_location_access() -> super::LocationAccessOutcome {
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
+    use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+
+    const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
+
+    let result = std::thread::Builder::new()
+        .name("wifi-location-request".into())
+        .spawn(|| {
+            struct RoGuard;
+            impl Drop for RoGuard {
+                fn drop(&mut self) {
+                    // SAFETY: constructed only after `RoInitialize` returned `Ok(())` on this thread.
+                    unsafe { RoUninitialize() };
+                }
+            }
+
+            // SAFETY: fresh worker thread with no UI/STA requirement.
+            let _guard = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+                Ok(()) => Some(RoGuard),
+                Err(err) if err.code().0 == RPC_E_CHANGED_MODE => None,
+                Err(_) => return Err(()),
+            };
+
+            let status = Geolocator::RequestAccessAsync()
+                .and_then(|op| op.get())
+                .map_err(|_| ())?;
+            Ok(status == GeolocationAccessStatus::Allowed)
+        });
+
+    let granted = result
+        .ok()
+        .and_then(|handle| handle.join().ok())
+        .and_then(Result::ok)
+        .unwrap_or(false);
+
+    if granted {
+        super::LocationAccessOutcome::Granted
+    } else {
+        let _ = super::open_location_privacy();
+        super::LocationAccessOutcome::DeniedOpenSettings
+    }
+}

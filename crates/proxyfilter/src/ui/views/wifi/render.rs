@@ -8,9 +8,9 @@ use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, horizontal_rule, section_header, setting_switch_row};
 use crate::ui::tokens::{BODY, ROW_RADIUS};
 use crate::ui::widgets::control::{refresh_button, ControlExt};
-use crate::ui::widgets::segmented::segmented;
+use crate::ui::widgets::segmented::segmented_wrap;
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Disableable, IconName, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -37,9 +37,21 @@ pub(in crate::ui) fn reason_text(reason: UnavailableReason) -> &'static str {
 /// 对可自行处理的原因给出明确的操作建议；其余原因不显示，避免误导。
 pub(super) fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
     match reason {
-        UnavailableReason::PermissionDenied => Some(tr::permission_hint()),
+        UnavailableReason::PermissionDenied => {
+            if cfg!(target_os = "linux") {
+                Some(tr::permission_hint_linux())
+            } else {
+                Some(tr::permission_hint())
+            }
+        }
         UnavailableReason::AccessDenied if cfg!(target_os = "macos") => Some(tr::access_hint()),
-        UnavailableReason::ServiceNotActive => Some(tr::service_hint()),
+        UnavailableReason::ServiceNotActive => {
+            if cfg!(target_os = "linux") {
+                Some(tr::service_hint_linux())
+            } else {
+                Some(tr::service_hint())
+            }
+        }
         _ => None,
     }
 }
@@ -64,6 +76,57 @@ pub(super) fn privacy_button(id: impl Into<ElementId>, cx: &Context<ProxyFilterA
             }
             cx.notify();
         }))
+}
+
+/// Compact wrapped action bar for location access: never stretches buttons to
+/// 100% card width as a direct `v_flex()` child.
+pub(super) fn location_actions(id_prefix: impl Into<String>, cx: &Context<ProxyFilterApp>) -> Div {
+    let prefix = id_prefix.into();
+    let request = Button::new(format!("{prefix}-request"))
+        .primary()
+        .icon(IconName::ShieldCheck)
+        .text_label(tr::request_location_access())
+        .on_click(cx.listener(|_, _, _, cx| {
+            let job = cx
+                .background_executor()
+                .spawn(async { crate::system::request_location_access() });
+            cx.spawn(async move |weak, cx| {
+                let outcome = job.await;
+                let _ = weak.update(cx, |app, cx| {
+                    use crate::system::LocationAccessOutcome;
+                    match outcome {
+                        LocationAccessOutcome::Granted => {
+                            app.message(tr::location_access_granted());
+                            if let Some(c) = app.wifi.controller_ref() {
+                                c.refresh();
+                            }
+                        }
+                        LocationAccessOutcome::Prompted => {
+                            app.message(tr::location_access_prompted());
+                            if let Some(c) = app.wifi.controller_ref() {
+                                c.refresh();
+                            }
+                        }
+                        LocationAccessOutcome::DeniedOpenSettings => {
+                            app.message(tr::location_access_denied_settings());
+                        }
+                        LocationAccessOutcome::Unsupported => {
+                            app.message(tr::location_access_unsupported());
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
+        }));
+    h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .pt_1()
+        .child(request)
+        .child(privacy_button(format!("{prefix}-settings"), cx))
 }
 
 /// 最近一次异步操作的稳定文案。只表达系统是否受理，不谎报已连接。
@@ -172,7 +235,7 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                 .child(hint(reason_text(reason), cx))
                 .when_some(action_hint(reason), |card, text| card.child(hint(text, cx)))
                 .when(offers_privacy_settings(reason), |card| {
-                    card.child(privacy_button("wifi-privacy-error", cx))
+                    card.child(location_actions("wifi-privacy-error", cx))
                 }),
         );
     }
@@ -195,7 +258,7 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
                     .child(hint(reason_text(reason), cx))
                     .when_some(action_hint(reason), |card, text| card.child(hint(text, cx)))
                     .when(offers_privacy_settings(reason), |card| {
-                        card.child(privacy_button("wifi-privacy-empty", cx))
+                        card.child(location_actions("wifi-privacy-empty", cx))
                     }),
             ),
         );
@@ -216,6 +279,8 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
         (120, format!("120 {}", tr::seconds())),
     ];
     let row = h_flex()
+        .min_w_0()
+        .w_full()
         .flex_wrap()
         .items_center()
         .justify_between()
@@ -223,6 +288,7 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
         .py_1()
         .child(
             v_flex()
+                .min_w_0()
                 .gap_0p5()
                 .child(div().text_size(BODY).font_medium().child(format!(
                     "{} · {} {}",
@@ -232,7 +298,7 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
                 )))
                 .child(hint(tr::poll_hint(), cx)),
         );
-    let presets = segmented(
+    let presets = segmented_wrap(
         "wifi-poll",
         &choices,
         poll_secs,
@@ -244,14 +310,21 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
         cx,
     );
     let buttons = h_flex()
+        .min_w_0()
+        .max_w_full()
         .items_center()
         .gap_2()
         .flex_wrap()
         .child(presets)
-        .child(div().w(px(104.)).child(crate::ui::widgets::control::input(
-            &app.wifi.interval.entity(),
-            tr::custom_interval(),
-        )))
+        .child(
+            div()
+                .w(px(104.))
+                .flex_shrink_0()
+                .child(crate::ui::widgets::control::input(
+                    &app.wifi.interval.entity(),
+                    tr::custom_interval(),
+                )),
+        )
         .child(
             Button::new("wifi-interval-save")
                 .text_label(tr::apply_interval())
@@ -317,14 +390,18 @@ fn connectivity_row(
     };
     let checking = matches!(status.connectivity, ConnectivityState::Checking);
     let controls = h_flex()
+        .min_w_0()
+        .w_full()
         .flex_wrap()
         .items_center()
         .gap_2()
         .child(hint(tr::check_target(), cx))
-        .child(div().w(px(190.)).child(crate::ui::widgets::control::input(
-            &app.wifi.check_target.entity(),
-            tr::check_target_placeholder(),
-        )))
+        .child(div().flex_1().min_w(px(140.)).max_w(px(260.)).child(
+            crate::ui::widgets::control::input(
+                &app.wifi.check_target.entity(),
+                tr::check_target_placeholder(),
+            ),
+        ))
         .child(
             Button::new("wifi-check-target-save")
                 .text_label(tr::apply_interval())
@@ -367,7 +444,12 @@ fn connectivity_row(
                     .child(label),
             )
         });
-    v_flex().gap_2().child(toggle).child(controls)
+    v_flex()
+        .min_w_0()
+        .w_full()
+        .gap_2()
+        .child(toggle)
+        .child(controls)
 }
 
 #[cfg(test)]

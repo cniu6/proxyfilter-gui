@@ -68,7 +68,7 @@ raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = { version = "0.6", optional = true }
-windows = { version = "0.61", features = ["UI_ViewManagement"] }
+windows = { version = "0.61", features = ["UI_ViewManagement", "Devices_Geolocation", "Foundation", "Win32_System_WinRT"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
