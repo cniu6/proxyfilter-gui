@@ -1,133 +1,96 @@
 //! Adapter and route choices backed by the current configuration snapshot.
 use super::*;
-use crate::ui::widgets::nic_card::{self, speed_label, NicCard};
-use gpui_kit::prelude::FluentBuilder;
-/// Concrete adapter address offered in the picker.
-#[derive(Clone)]
-pub(super) struct AddressChoice {
-    nic_id: String,
-    nic_name: String,
-    ip: String,
-}
-
-/// Gather concrete, non-link-local addresses from the last background snapshot.
-pub(super) fn address_choices(nics: &[NetworkInterfaceInfo], outbound: bool) -> Vec<AddressChoice> {
-    let mut out = Vec::new();
-    for nic in nics.iter().filter(|n| n.is_up) {
-        for raw in nic.ipv4.iter().chain(&nic.ipv6) {
+use crate::ui::widgets::nic_picker::{nic_picker, NicOption, NicPicked, NicPicker, NoAdapter};
+/// Addresses a port can actually use on this adapter: concrete, not loopback,
+/// not link-local, and none while it is offline.
+fn usable_addresses(nic: &NetworkInterfaceInfo) -> Vec<String> {
+    if !nic.is_up {
+        return Vec::new();
+    }
+    nic.ipv4
+        .iter()
+        .chain(&nic.ipv6)
+        .filter_map(|raw| {
             let ip = raw.split('/').next().unwrap_or("").trim();
-            if ip.is_empty() || ip.contains('%') {
-                continue;
-            }
-            if let Ok(parsed) = ip.parse::<std::net::IpAddr>() {
-                if parsed.is_loopback() || validate::forbidden(parsed) {
-                    continue;
-                }
-                out.push(AddressChoice {
-                    nic_id: nic.id.clone(),
-                    nic_name: nic.friendly_name.clone(),
-                    ip: parsed.to_string(),
-                });
-                if outbound {
-                    break;
-                }
-            }
-        }
-    }
-    out
+            ip.parse::<std::net::IpAddr>().ok()
+        })
+        .filter(|ip| !ip.is_loopback() && !validate::forbidden(*ip))
+        .map(|ip| ip.to_string())
+        .collect()
 }
 
-/// "address · speed"; a speed the system did not report is left out.
-fn address_line(ip: &str, nic: Option<&NetworkInterfaceInfo>) -> String {
-    match nic.filter(|n| n.speed_mbps > 0) {
-        Some(nic) => format!("{ip} · {}", speed_label(nic.speed_mbps)),
-        None => ip.to_owned(),
-    }
+/// The loopback adapter is not offered: the first card already stands for it.
+fn is_loopback(nic: &NetworkInterfaceInfo) -> bool {
+    let mut addresses = nic.ipv4.iter().chain(&nic.ipv6).peekable();
+    addresses.peek().is_some()
+        && addresses.all(|raw| {
+            raw.split('/')
+                .next()
+                .and_then(|ip| ip.trim().parse::<std::net::IpAddr>().ok())
+                .is_some_and(|ip| ip.is_loopback())
+        })
 }
 
-/// The adapter a saved port names is gone or offline: keep it visible as the
-/// current choice instead of showing nothing selected.
-fn gone_card(key: &'static str, cx: &App) -> Stateful<Div> {
-    nic_card::card(
-        NicCard {
-            key,
-            index: usize::MAX,
-            title: tr::nic_gone().into(),
-            summary: tr::nic_gone_hint().into(),
-            nic: None,
-            selected: true,
-            enabled: false,
-        },
-        |_, _, _| {},
-        cx,
-    )
-}
-
-/// Where the port listens: loopback first, then every concrete adapter address.
+/// Where the port listens: loopback first, then one card per adapter address.
 pub(super) fn listen_grid(
     draft: &Draft,
     nics: &[NetworkInterfaceInfo],
     loaded: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let choices = address_choices(nics, false);
     let listen_ip = validate::parse_listen(&draft.listen_field().text(cx)).map(|(ip, _)| ip);
-    let selected_nic = draft.listen_nic_id.as_deref();
-    let loopback = nic_card::card(
-        NicCard {
-            key: "ports-listen-loopback",
-            index: 0,
-            title: tr::nic_loopback().into(),
-            summary: "127.0.0.1".into(),
-            nic: None,
-            selected: selected_nic.is_none() && listen_ip.is_some_and(|ip| ip.is_loopback()),
-            enabled: true,
-        },
-        cx.listener(|this, _, window, cx| {
-            if let Some(draft) = &mut this.ports.draft {
-                draft.listen_nic_id = None;
-                draft.set_listen_ip("127.0.0.1", window, cx);
-            }
-            cx.notify();
-        }),
-        cx,
-    );
+    let chosen = draft.listen_nic_id.as_deref();
+    let no_adapter = NoAdapter {
+        title: tr::nic_loopback(),
+        summary: "127.0.0.1",
+        selected: chosen.is_none() && listen_ip.is_some_and(|ip| ip.is_loopback()),
+    };
     let listen_ip = listen_ip.map(|ip| ip.to_string());
-    let gone = loaded && selected_nic.is_some_and(|id| !choices.iter().any(|c| c.nic_id == id));
-    nic_card::grid()
-        .child(loopback)
-        .children(
-            choices
-                .iter()
-                .enumerate()
-                .map(|(index, choice)| {
-                    let nic = nics.iter().find(|n| n.id == choice.nic_id);
-                    let nic_id = choice.nic_id.clone();
-                    let ip = choice.ip.clone();
-                    nic_card::card(
-                        NicCard {
-                            key: "ports-listen-nic",
-                            index,
-                            title: choice.nic_name.clone(),
-                            summary: address_line(&choice.ip, nic),
-                            nic,
-                            selected: selected_nic == Some(choice.nic_id.as_str())
-                                && listen_ip.as_deref() == Some(choice.ip.as_str()),
-                            enabled: true,
-                        },
-                        cx.listener(move |this, _, window, cx| {
-                            if let Some(draft) = &mut this.ports.draft {
-                                draft.listen_nic_id = Some(nic_id.clone());
-                                draft.set_listen_ip(&ip, window, cx);
-                            }
-                            cx.notify();
-                        }),
-                        cx,
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )
-        .when(gone, |grid| grid.child(gone_card("ports-listen-gone", cx)))
+    let mut options = Vec::new();
+    for nic in nics.iter().filter(|nic| !is_loopback(nic)) {
+        let mine = chosen == Some(nic.id.as_str());
+        let addresses = usable_addresses(nic);
+        if addresses.is_empty() {
+            options.push(NicOption {
+                nic,
+                address: None,
+                selected: mine,
+                enabled: false,
+            });
+        }
+        options.extend(addresses.into_iter().map(|address| NicOption {
+            nic,
+            selected: mine && listen_ip.as_deref() == Some(address.as_str()),
+            address: Some(address),
+            enabled: true,
+        }));
+    }
+    nic_picker(
+        NicPicker {
+            key: "ports-listen-nic",
+            no_adapter: Some(no_adapter),
+            options,
+            saved: chosen.filter(|_| loaded),
+        },
+        |this, picked, window, cx| {
+            let Some(draft) = &mut this.ports.draft else {
+                return;
+            };
+            match picked {
+                NicPicked::NoAdapter => {
+                    draft.listen_nic_id = None;
+                    draft.set_listen_ip("127.0.0.1", window, cx);
+                }
+                NicPicked::Adapter { id, address } => {
+                    draft.listen_nic_id = Some(id.clone());
+                    if let Some(address) = address {
+                        draft.set_listen_ip(address, window, cx);
+                    }
+                }
+            }
+        },
+        cx,
+    )
 }
 
 /// Which adapter the port's own traffic leaves by.
@@ -137,60 +100,41 @@ pub(super) fn outbound_grid(
     loaded: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let choices = address_choices(nics, true);
-    let selected_nic = draft.outbound_nic_id.as_deref();
-    let system = nic_card::card(
-        NicCard {
-            key: "ports-outbound-system",
-            index: 0,
-            title: tr::nic_system().into(),
-            summary: tr::nic_system_hint().into(),
-            nic: None,
-            selected: selected_nic.is_none(),
-            enabled: true,
-        },
-        cx.listener(|this, _, _, cx| {
-            if let Some(draft) = &mut this.ports.draft {
-                draft.outbound_nic_id = None;
+    let chosen = draft.outbound_nic_id.as_deref();
+    let options = nics
+        .iter()
+        .filter(|nic| !is_loopback(nic))
+        .map(|nic| {
+            let address = usable_addresses(nic).into_iter().next();
+            NicOption {
+                nic,
+                selected: chosen == Some(nic.id.as_str()),
+                enabled: address.is_some(),
+                address,
             }
-            cx.notify();
-        }),
-        cx,
-    );
-    let gone = loaded && selected_nic.is_some_and(|id| !choices.iter().any(|c| c.nic_id == id));
-    nic_card::grid()
-        .child(system)
-        .children(
-            choices
-                .iter()
-                .enumerate()
-                .map(|(index, choice)| {
-                    let nic = nics.iter().find(|n| n.id == choice.nic_id);
-                    let nic_id = choice.nic_id.clone();
-                    nic_card::card(
-                        NicCard {
-                            key: "ports-outbound-nic",
-                            index,
-                            title: choice.nic_name.clone(),
-                            summary: address_line(&choice.ip, nic),
-                            nic,
-                            selected: selected_nic == Some(choice.nic_id.as_str()),
-                            enabled: true,
-                        },
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(draft) = &mut this.ports.draft {
-                                draft.outbound_nic_id = Some(nic_id.clone());
-                            }
-                            cx.notify();
-                        }),
-                        cx,
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )
-        .when(gone, |grid| {
-            grid.child(gone_card("ports-outbound-gone", cx))
         })
+        .collect();
+    nic_picker(
+        NicPicker {
+            key: "ports-outbound-nic",
+            no_adapter: Some(NoAdapter {
+                title: tr::nic_system(),
+                summary: tr::nic_system_hint(),
+                selected: chosen.is_none(),
+            }),
+            options,
+            saved: chosen.filter(|_| loaded),
+        },
+        |this, picked, _, _| {
+            if let Some(draft) = &mut this.ports.draft {
+                draft.outbound_nic_id = match picked {
+                    NicPicked::NoAdapter => None,
+                    NicPicked::Adapter { id, .. } => Some(id.clone()),
+                };
+            }
+        },
+        cx,
+    )
 }
 
 pub(super) fn route_picker(

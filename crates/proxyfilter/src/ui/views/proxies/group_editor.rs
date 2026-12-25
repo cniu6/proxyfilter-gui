@@ -1,10 +1,10 @@
 //! Editor for a logical `ProxyGroup`: strategy, member order, latency bounds and NIC.
+use super::egress;
 use crate::i18n::{common, nodes as tr};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::widgets::{control::ControlExt, reorder};
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
-    controls::interface_toggle,
     fields::choice,
     node_draft::GroupDraft,
     ProxyFilterApp,
@@ -340,49 +340,17 @@ pub(super) fn render(
             }),
             cx,
         ))
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .child(
-                    choice(
-                        "grp-default-nic",
-                        tr::system_route(),
-                        draft.interface.is_none(),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(g) = &mut this.group {
-                            g.interface = None;
-                        }
-                        cx.notify();
-                    })),
-                )
-                .child(interface_toggle(app, cx))
-                .children(
-                    app.adapters()
-                        .iter()
-                        .filter(|nic| nic.is_up)
-                        .enumerate()
-                        .map(|(i, nic)| {
-                            let id = nic.id.clone();
-                            choice(
-                                ("grp-nic", i),
-                                nic.friendly_name.clone(),
-                                draft.interface.as_ref() == Some(&id),
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if let Some(g) = &mut this.group {
-                                        g.interface = Some(id.clone());
-                                    }
-                                    cx.notify();
-                                },
-                            ))
-                        }),
-                ),
-        )
+        .child(egress::field(
+            app,
+            "grp-nic",
+            draft.interface.as_deref(),
+            |this, choice| {
+                if let Some(g) = &mut this.group {
+                    g.interface = choice;
+                }
+            },
+            cx,
+        ))
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()

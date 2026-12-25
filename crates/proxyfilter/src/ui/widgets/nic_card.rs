@@ -1,6 +1,5 @@
-//! Adapter cards: fixed-width cards that wrap into as many columns as fit, with
-//! the whole adapter record in a floating card on hover. The rule editor and
-//! the proxy-port form share them.
+//! One adapter card and the floating record it shows on hover. Screens do not
+//! use it directly; they use [`super::nic_picker`].
 use crate::i18n::rules::editor as tr;
 use crate::ui::components::hint;
 use crate::ui::tokens::{BODY, CAPTION};
@@ -17,7 +16,7 @@ const CARD_W: Pixels = px(264.);
 const DETAIL_W: Pixels = px(340.);
 const LABEL_W: Pixels = px(80.);
 
-pub(crate) fn speed_label(mbps: u64) -> String {
+pub(super) fn speed_label(mbps: u64) -> String {
     if mbps >= 1000 {
         format!("{:.0} Gbps", mbps as f64 / 1000.)
     } else {
@@ -25,7 +24,7 @@ pub(crate) fn speed_label(mbps: u64) -> String {
     }
 }
 
-pub(crate) fn name_of(nic: &NetworkInterfaceInfo) -> &str {
+pub(super) fn name_of(nic: &NetworkInterfaceInfo) -> &str {
     if nic.friendly_name.is_empty() {
         &nic.name
     } else {
@@ -33,7 +32,7 @@ pub(crate) fn name_of(nic: &NetworkInterfaceInfo) -> &str {
     }
 }
 
-pub(crate) fn state_of(nic: &NetworkInterfaceInfo) -> &'static str {
+pub(super) fn state_of(nic: &NetworkInterfaceInfo) -> &'static str {
     if nic.is_up {
         tr::online()
     } else {
@@ -108,7 +107,7 @@ fn detail(title: &str, rows: &[(&'static str, String)], cx: &App) -> Div {
 
 /// What one card shows. A choice that is not an adapter (system default,
 /// loopback) leaves `nic` empty and gets no floating card.
-pub(crate) struct NicCard<'a> {
+pub(super) struct NicCard<'a> {
     /// Element-id namespace; unique for each grid on screen.
     pub key: &'static str,
     pub index: usize,
@@ -119,12 +118,7 @@ pub(crate) struct NicCard<'a> {
     pub enabled: bool,
 }
 
-/// The row the cards wrap in.
-pub(crate) fn grid() -> Div {
-    h_flex().w_full().flex_wrap().gap_2()
-}
-
-pub(crate) fn card(
+pub(super) fn card(
     spec: NicCard,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,

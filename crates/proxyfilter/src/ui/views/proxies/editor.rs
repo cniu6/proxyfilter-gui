@@ -1,12 +1,11 @@
 //! The selected adapter is retained when the picker is collapsed.
+use super::egress;
 use crate::i18n::{common, nodes as tr, upstream_auth as auth_tr};
 use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::prose::prose;
 use crate::ui::{
     components::{card, hint, section_header, setting_switch_row},
-    controls::interface_toggle,
-    fields::choice,
     node_draft::NodeDraft,
     ProxyFilterApp,
 };
@@ -178,53 +177,17 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                 cx,
             ))
         })
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .child(
-                    choice(
-                        "node-default-interface",
-                        tr::system_route(),
-                        draft.interface.is_none(),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(d) = &mut this.node {
-                            d.interface = None;
-                        }
-                        cx.notify();
-                    })),
-                )
-                .child(interface_toggle(app, cx))
-                .children(
-                    app.adapters()
-                        .iter()
-                        .filter(|nic| nic.is_up)
-                        .enumerate()
-                        .map(|(i, nic)| {
-                            let id = nic.id.clone();
-                            choice(
-                                ("node-nic", i),
-                                nic.friendly_name.clone(),
-                                draft.interface.as_ref() == Some(&id),
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if let Some(d) = &mut this.node {
-                                        d.interface = Some(id.clone());
-                                    }
-                                    cx.notify();
-                                },
-                            ))
-                        }),
-                ),
-        )
-        .when_some(draft.interface.as_ref(), |page, id| {
-            let label = app.interface_label(id, tr::system_route());
-            page.child(hint(label, cx))
-        })
+        .child(egress::field(
+            app,
+            "node-nic",
+            draft.interface.as_deref(),
+            |this, choice| {
+                if let Some(d) = &mut this.node {
+                    d.interface = choice;
+                }
+            },
+            cx,
+        ))
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()
