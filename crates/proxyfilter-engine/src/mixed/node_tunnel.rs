@@ -1,7 +1,7 @@
 //! Open one diagnostic tunnel using the same family-specific binding and
 //! handshakes as the Mixed relay. No listener, global proxy change or fallback.
 use super::Endpoint;
-use crate::nic::{connect_tcp_interface, NicFamilyMismatch, NicMissingOrOffline};
+use crate::nic::{connect_tcp_interface, NicFamilyMismatch, NicMissingOrOffline, MEMBER_TIMEOUT};
 use crate::{chain, upstream::UpstreamStream, LoopGuard};
 use anyhow::{ensure, Result};
 use proxyfilter_core::{NicMissingPolicy, ProxyNode, UpstreamRoute};
@@ -32,7 +32,8 @@ pub async fn node_tunnel(
             Ok(guard.socket_guard(bound).protect(socket, address)?)
         };
         let connected = if let Some(id) = &node.bind_nic_id {
-            match connect_tcp_interface(address, id, NicMissingPolicy::Block, prepare).await {
+            let policy = NicMissingPolicy::Block;
+            match connect_tcp_interface(address, id, policy, MEMBER_TIMEOUT, prepare).await {
                 Ok(connected) => connected,
                 Err(err) if err.is::<NicMissingOrOffline>() => continue,
                 Err(err) if err.is::<NicFamilyMismatch>() => continue,

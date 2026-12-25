@@ -3,7 +3,9 @@
 use super::device::OutboundGuard;
 use super::stack::build_udp_packet;
 use crate::mixed::udp::wire;
-use crate::nic::{bind_udp_interface_or_fallback, connect_tcp_interface, resolve_interface};
+use crate::nic::{
+    bind_udp_interface_or_fallback, connect_tcp_interface, resolve_interface, MEMBER_TIMEOUT,
+};
 use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
@@ -441,7 +443,9 @@ async fn dial_raw(
     };
     let connect = async {
         match nic {
-            Some(id) => connect_tcp_interface(target, id, nic_missing_policy, prepare).await,
+            Some(id) => {
+                connect_tcp_interface(target, id, nic_missing_policy, MEMBER_TIMEOUT, prepare).await
+            }
             None => {
                 let sock = if target.is_ipv4() {
                     TcpSocket::new_v4()?

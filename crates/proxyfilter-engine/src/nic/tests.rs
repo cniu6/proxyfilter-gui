@@ -192,21 +192,32 @@ async fn a_set_connects_by_the_adapter_that_gets_through() {
         .find(|a| a.is_up && a.name != "lo" && !a.ipv4.is_empty())
         .map_or_else(|| "missing-nic".to_owned(), |a| a.id);
     let set = format!("failover/{outside}/lo");
-    let stream = connect_tcp_interface(target, &set, NicMissingPolicy::Block, |_, _| Ok(()))
-        .await
-        .unwrap()
-        .unwrap();
+    let stream = connect_tcp_interface(
+        target,
+        &set,
+        NicMissingPolicy::Block,
+        MEMBER_TIMEOUT,
+        |_, _| Ok(()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(stream.local_addr().unwrap().ip().is_loopback());
     let gone = "failover/missing-a/missing-b";
-    assert!(
-        connect_tcp_interface(target, gone, NicMissingPolicy::Block, |_, _| Ok(()))
-            .await
-            .is_err()
-    );
+    assert!(connect_tcp_interface(
+        target,
+        gone,
+        NicMissingPolicy::Block,
+        MEMBER_TIMEOUT,
+        |_, _| Ok(())
+    )
+    .await
+    .is_err());
     let fallback = connect_tcp_interface(
         target,
         gone,
         NicMissingPolicy::FallbackDirect,
+        MEMBER_TIMEOUT,
         |_, bound| {
             anyhow::ensure!(!bound);
             Ok(())

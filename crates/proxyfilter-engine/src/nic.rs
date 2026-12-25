@@ -36,7 +36,7 @@ mod unix_nic;
 #[cfg(windows)]
 mod windows_nic;
 use sets::attempts;
-pub use sets::connect_tcp_interface;
+pub use sets::{connect_tcp_interface, MEMBER_TIMEOUT};
 #[cfg(unix)]
 use unix_nic as platform;
 #[cfg(windows)]

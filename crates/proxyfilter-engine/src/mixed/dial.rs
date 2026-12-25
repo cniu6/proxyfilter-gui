@@ -2,7 +2,10 @@
 
 use super::{Blocked, Endpoint};
 use crate::{
-    chain, nic::connect_tcp_interface, upstream::UpstreamStream, LoopGuard, OutboundFiveTuple,
+    chain,
+    nic::{connect_tcp_interface, MEMBER_TIMEOUT},
+    upstream::UpstreamStream,
+    LoopGuard, OutboundFiveTuple,
 };
 use anyhow::{bail, Context, Result};
 use proxyfilter_core::{
@@ -131,7 +134,8 @@ impl Dial<'_> {
                 let prepare = |socket: &TcpSocket, bound: bool| {
                     Ok(self.guard.socket_guard(bound).protect(socket, address)?)
                 };
-                match connect_tcp_interface(address, id, self.nic_missing_policy, prepare).await {
+                let policy = self.nic_missing_policy;
+                match connect_tcp_interface(address, id, policy, MEMBER_TIMEOUT, prepare).await {
                     Ok(connected) => connected,
                     Err(err) if err.is::<crate::nic::NicFamilyMismatch>() => {
                         last_error = Some(err);

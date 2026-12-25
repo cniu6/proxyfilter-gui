@@ -13,8 +13,8 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::net::{TcpSocket, TcpStream};
 
-/// How long one adapter gets before the next one is tried.
-const MEMBER_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long one adapter usually gets before the next one is tried.
+pub const MEMBER_TIMEOUT: Duration = Duration::from_secs(4);
 /// How long an adapter that could not get through is tried last.
 const DOWN_FOR: Duration = Duration::from_secs(60);
 
@@ -88,8 +88,8 @@ fn socket_for(target: SocketAddr) -> io::Result<TcpSocket> {
 }
 
 /// Connect to `target` leaving by `id`. With a set, an adapter that cannot get
-/// through hands the connection to the next one. `prepare` runs on each socket
-/// before it connects, told whether an adapter was bound.
+/// through within `each` hands the connection to the next one. `prepare` runs
+/// on each socket before it connects, told whether an adapter was bound.
 ///
 /// The outer error means no socket could be set up; the inner result is the
 /// connect itself.
@@ -97,6 +97,7 @@ pub async fn connect_tcp_interface(
     target: SocketAddr,
     id: &str,
     policy: NicMissingPolicy,
+    each: Duration,
     prepare: impl Fn(&TcpSocket, bool) -> Result<()>,
 ) -> Result<io::Result<TcpStream>> {
     if nic_strategy(id).is_some() {
@@ -111,7 +112,7 @@ pub async fn connect_tcp_interface(
             let connect = socket.connect(target);
             // The last one keeps whatever time the caller allows.
             let result = if index + 1 < members.len() {
-                tokio::time::timeout(MEMBER_TIMEOUT, connect)
+                tokio::time::timeout(each, connect)
                     .await
                     .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
             } else {
