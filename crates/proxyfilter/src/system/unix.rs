@@ -141,6 +141,10 @@ pub(crate) fn trim_working_set() {
     }
 }
 
+pub(crate) fn location_blocker() -> Option<super::LocationAccessOutcome> {
+    None
+}
+
 pub(crate) fn request_location_access() -> super::LocationAccessOutcome {
     #[cfg(target_os = "macos")]
     {

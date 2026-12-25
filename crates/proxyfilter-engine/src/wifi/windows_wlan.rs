@@ -126,18 +126,38 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
             5..=7 => AdapterState::Connecting,
             _ => AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
         };
-        let available = available_networks(&client, &info.InterfaceGuid).unwrap_or_else(|reason| {
-            state = AdapterState::Unavailable(reason);
-            AvailableNetworks {
-                saved: Vec::new(),
-                visible: Vec::new(),
+        let mut scan_restricted = None;
+        let available = match available_networks(&client, &info.InterfaceGuid) {
+            Ok(list) => list,
+            Err(UnavailableReason::PermissionDenied) => {
+                // On Windows 11 24H2, missing location permission blocks nearby
+                // scanning (`WlanGetAvailableNetworkList`) while interface state,
+                // saved profiles (`WlanGetProfileList`) and `WlanConnect` still work.
+                scan_restricted = Some(UnavailableReason::PermissionDenied);
+                AvailableNetworks {
+                    saved: Vec::new(),
+                    visible: Vec::new(),
+                }
             }
-        });
+            Err(reason) => {
+                state = AdapterState::Unavailable(reason);
+                AvailableNetworks {
+                    saved: Vec::new(),
+                    visible: Vec::new(),
+                }
+            }
+        };
         let networks = if !matches!(state, AdapterState::Unavailable(_)) {
             merge_profiles(available.saved, profile_names(&client, &info.InterfaceGuid))
         } else {
             available.saved
         };
+        if scan_restricted == Some(UnavailableReason::PermissionDenied)
+            && matches!(state, AdapterState::Unavailable(_))
+            && networks.is_empty()
+        {
+            state = AdapterState::Unavailable(UnavailableReason::PermissionDenied);
+        }
         let connected_ssid = if state == AdapterState::Connected {
             connected_ssid(&client, &info.InterfaceGuid)
         } else {
@@ -158,6 +178,7 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
             connected_ssid,
             networks,
             visible_networks,
+            scan_restricted,
         }));
     }
     let reason = if adapters.is_empty() {

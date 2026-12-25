@@ -79,5 +79,12 @@
   "net_reachable": "זמין · {ms} ms",
   "net_reachable_fast": "זמין · < 1 ms",
   "net_unreachable": "לא זמין",
-  "net_unreachable_failover": "לא זמין · מחליף"
+  "net_unreachable_failover": "לא זמין · מחליף",
+  "saved_networks_unscanned": "רשתות שמורות (סריקה מוגבלת)",
+  "scan_restricted_title": "סריקת רשתות Wi-Fi סמוכות דורשת הרשאת מיקום",
+  "scan_restricted_hint": "ניתן עדיין להתחבר ולחבר מחדש אוטומטית לרשתות השמורות למעלה. הפעל את מתגי המיקום כדי לסרוק רשתות סמוכות.",
+  "location_blocker_system": "שירותי המיקום של Windows כבויים. הפעל אותם בהגדרות ← פרטיות ואבטחה ← מיקום ורענן.",
+  "location_blocker_app": "האפשרות \"אפשר לאפליקציות לגשת למיקום שלך\" כבויה ב-Windows. הפעל אותה בהגדרות ← פרטיות ואבטחה ← מיקום ורענן.",
+  "location_blocker_desktop": "האפשרות \"אפשר לאפליקציות שולחן עבודה לגשת למיקום שלך\" כבויה ב-Windows. הפעל אותה בהגדרות ← פרטיות ואבטחה ← מיקום ורענן.",
+  "unscanned_connectable": "שמורה (לא נסרקה)"
 }

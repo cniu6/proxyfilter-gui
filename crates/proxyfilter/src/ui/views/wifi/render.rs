@@ -78,6 +78,18 @@ pub(super) fn privacy_button(id: impl Into<ElementId>, cx: &Context<ProxyFilterA
         }))
 }
 
+pub(super) fn location_blocker_text(
+    outcome: crate::system::LocationAccessOutcome,
+) -> Option<&'static str> {
+    use crate::system::LocationAccessOutcome;
+    match outcome {
+        LocationAccessOutcome::SystemLocationOff => Some(tr::location_blocker_system()),
+        LocationAccessOutcome::AppLocationOff => Some(tr::location_blocker_app()),
+        LocationAccessOutcome::DesktopAppLocationOff => Some(tr::location_blocker_desktop()),
+        _ => None,
+    }
+}
+
 /// Compact wrapped action bar for location access: never stretches buttons to
 /// 100% card width as a direct `v_flex()` child.
 pub(super) fn location_actions(id_prefix: impl Into<String>, cx: &Context<ProxyFilterApp>) -> Div {
@@ -106,6 +118,15 @@ pub(super) fn location_actions(id_prefix: impl Into<String>, cx: &Context<ProxyF
                             if let Some(c) = app.wifi.controller_ref() {
                                 c.refresh();
                             }
+                        }
+                        LocationAccessOutcome::SystemLocationOff => {
+                            app.message(tr::location_blocker_system());
+                        }
+                        LocationAccessOutcome::AppLocationOff => {
+                            app.message(tr::location_blocker_app());
+                        }
+                        LocationAccessOutcome::DesktopAppLocationOff => {
+                            app.message(tr::location_blocker_desktop());
                         }
                         LocationAccessOutcome::DeniedOpenSettings => {
                             app.message(tr::location_access_denied_settings());
@@ -274,7 +295,8 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
     body
 }
 
-/// 检查间隔预设（默认 30 秒）。值由控制器夹取并持久化，失败在状态行显示。
+/// 检查间隔预设（默认 30 秒）。采用上下两行布局，与连通性检测行一致，
+/// 避免半屏窄窗下将自定义输入框或应用按钮裁出右侧。
 fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilterApp>) -> Div {
     let choices: [(u16, String); 4] = [
         (15, format!("15 {}", tr::seconds())),
@@ -282,27 +304,6 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
         (60, format!("60 {}", tr::seconds())),
         (120, format!("120 {}", tr::seconds())),
     ];
-    let row = h_flex()
-        .min_w_0()
-        .w_full()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .py_1()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w(px(200.))
-                .gap_0p5()
-                .child(div().text_size(BODY).font_medium().child(format!(
-                    "{} · {} {}",
-                    tr::poll_interval(),
-                    poll_secs,
-                    tr::seconds()
-                )))
-                .child(hint(tr::poll_hint(), cx)),
-        );
     let presets = segmented_wrap(
         "wifi-poll",
         &choices,
@@ -316,7 +317,7 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
     );
     let buttons = h_flex()
         .min_w_0()
-        .max_w_full()
+        .w_full()
         .items_center()
         .gap_2()
         .flex_wrap()
@@ -350,7 +351,25 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
                     app.save_wifi(cx, move |controller| controller.set_poll_secs(seconds));
                 })),
         );
-    row.child(buttons)
+    v_flex()
+        .min_w_0()
+        .w_full()
+        .gap_2()
+        .py_1()
+        .child(
+            v_flex()
+                .min_w_0()
+                .w_full()
+                .gap_0p5()
+                .child(div().text_size(BODY).font_medium().child(format!(
+                    "{} · {} {}",
+                    tr::poll_interval(),
+                    poll_secs,
+                    tr::seconds()
+                )))
+                .child(hint(tr::poll_hint(), cx)),
+        )
+        .child(buttons)
 }
 
 /// 连通性检测开关、目标地址输入框、应用/立即检测按钮与结果徽标。

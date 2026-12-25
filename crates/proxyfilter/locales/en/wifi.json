@@ -79,5 +79,12 @@
   "net_reachable": "Reachable · {ms} ms",
   "net_reachable_fast": "Reachable · < 1 ms",
   "net_unreachable": "Unreachable",
-  "net_unreachable_failover": "Unreachable · switching"
+  "net_unreachable_failover": "Unreachable · switching",
+  "saved_networks_unscanned": "Saved networks (scan restricted)",
+  "scan_restricted_title": "Nearby Wi-Fi scanning requires location permission",
+  "scan_restricted_hint": "Saved networks above remain connectable and eligible for auto-reconnect. Turn on location switches to scan nearby networks.",
+  "location_blocker_system": "Windows Location services is currently Off. Turn it On in Settings → Privacy & security → Location, then refresh.",
+  "location_blocker_app": "Windows \"Allow apps to access your location\" is currently Off. Turn it On in Settings → Privacy & security → Location, then refresh.",
+  "location_blocker_desktop": "Windows \"Let desktop apps access your location\" is currently Off. Turn it On in Settings → Privacy & security → Location, then refresh.",
+  "unscanned_connectable": "Saved (unscanned)"
 }

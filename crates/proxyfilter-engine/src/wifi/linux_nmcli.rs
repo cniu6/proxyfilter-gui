@@ -457,6 +457,7 @@ fn adapter_from_outputs(
         connected_ssid,
         networks,
         visible_networks,
+        scan_restricted: None,
     }
 }
 
@@ -552,14 +553,26 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
                 &scan.stderr,
                 UnavailableReason::AdapterNotReady,
             );
-            adapters.push(AdapterSnapshot {
-                id: device.clone(),
-                label: device,
-                state: AdapterState::Unavailable(reason),
-                connected_ssid: None,
-                networks: Vec::new(),
-                visible_networks: Vec::new(),
-            });
+            let resolver = |uuid: &str| details.get(uuid)?.for_adapter(&device);
+            let mut adapter = adapter_from_outputs(&cols, "", &saved, &resolver);
+            if matches!(
+                reason,
+                UnavailableReason::PermissionDenied | UnavailableReason::AccessDenied
+            ) && !matches!(adapter.state, AdapterState::Unavailable(_))
+            {
+                adapter.scan_restricted = Some(reason);
+                adapters.push(bounded_adapter(adapter));
+            } else {
+                adapters.push(AdapterSnapshot {
+                    id: device.clone(),
+                    label: device,
+                    state: AdapterState::Unavailable(reason),
+                    connected_ssid: None,
+                    networks: Vec::new(),
+                    visible_networks: Vec::new(),
+                    scan_restricted: Some(reason),
+                });
+            }
             continue;
         }
         let wifi_text = scan.text;

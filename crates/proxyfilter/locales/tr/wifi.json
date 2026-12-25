@@ -79,5 +79,12 @@
   "net_reachable": "Erişilebilir · {ms} ms",
   "net_reachable_fast": "Erişilebilir · < 1 ms",
   "net_unreachable": "Erişilemiyor",
-  "net_unreachable_failover": "Erişilemiyor · değiştiriliyor"
+  "net_unreachable_failover": "Erişilemiyor · değiştiriliyor",
+  "saved_networks_unscanned": "Kayıtlı ağlar (tarama kısıtlı)",
+  "scan_restricted_title": "Yakındaki Wi-Fi ağlarını taramak için konum izni gerekir",
+  "scan_restricted_hint": "Yukarıdaki kayıtlı ağlara bağlanabilir ve otomatik yeniden bağlanabilirsiniz. Yakındaki ağları taramak için konum anahtarlarını açın.",
+  "location_blocker_system": "Windows Konum hizmetleri kapalı. Ayarlar → Gizlilik ve güvenlik → Konum bölümünden açıp yenileyin.",
+  "location_blocker_app": "Windows \"Uygulamaların konumunuza erişmesine izin ver\" kapalı. Ayarlar → Gizlilik ve güvenlik → Konum bölümünden açıp yenileyin.",
+  "location_blocker_desktop": "Windows \"Masaüstü uygulamalarının konumunuza erişmesine izin ver\" kapalı. Ayarlar → Gizlilik ve güvenlik → Konum bölümünden açıp yenileyin.",
+  "unscanned_connectable": "Kayıtlı (taranmadı)"
 }

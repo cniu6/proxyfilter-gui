@@ -79,5 +79,12 @@
   "net_reachable": "Acessível · {ms} ms",
   "net_reachable_fast": "Acessível · < 1 ms",
   "net_unreachable": "Inacessível",
-  "net_unreachable_failover": "Inacessível · trocando"
+  "net_unreachable_failover": "Inacessível · trocando",
+  "saved_networks_unscanned": "Redes salvas (verificação restrita)",
+  "scan_restricted_title": "Buscar redes Wi-Fi próximas requer permissão de localização",
+  "scan_restricted_hint": "As redes salvas acima continuam conectáveis e disponíveis para reconexão automática. Ative as opções de localização para buscar redes próximas.",
+  "location_blocker_system": "Os serviços de localização do Windows estão desativados. Ative em Configurações → Privacidade e segurança → Localização e atualize.",
+  "location_blocker_app": "\"Permitir que aplicativos acessem sua localização\" está desativado no Windows. Ative em Configurações → Privacidade e segurança → Localização e atualize.",
+  "location_blocker_desktop": "\"Permitir que aplicativos da área de trabalho acessem sua localização\" está desativado no Windows. Ative em Configurações → Privacidade e segurança → Localização e atualize.",
+  "unscanned_connectable": "Salva (não verificada)"
 }

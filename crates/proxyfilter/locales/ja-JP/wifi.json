@@ -79,5 +79,12 @@
   "net_reachable": "疎通可 · {ms} ms",
   "net_reachable_fast": "疎通可 · < 1 ms",
   "net_unreachable": "到達不可",
-  "net_unreachable_failover": "到達不可 · 切替中"
+  "net_unreachable_failover": "到達不可 · 切替中",
+  "saved_networks_unscanned": "保存済みネットワーク（スキャン制限中）",
+  "scan_restricted_title": "周囲の Wi-Fi スキャンには位置情報の許可が必要です",
+  "scan_restricted_hint": "上の保存済みネットワークは接続および自動再接続が可能です。周囲のアクセスポイントをスキャンするには位置情報スイッチを有効にしてください。",
+  "location_blocker_system": "Windows の「位置情報サービス」がオフです。設定 → プライバシーとセキュリティ → 位置情報 でオンにしてから更新してください。",
+  "location_blocker_app": "Windows の「アプリに位置情報へのアクセスを許可する」がオフです。設定 → プライバシーとセキュリティ → 位置情報 でオンにしてから更新してください。",
+  "location_blocker_desktop": "Windows の「デスクトップ アプリが位置情報にアクセスできるようにする」がオフです。設定 → プライバシーとセキュリティ → 位置情報 でオンにしてから更新してください。",
+  "unscanned_connectable": "未スキャン（接続可）"
 }

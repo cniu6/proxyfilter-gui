@@ -1,7 +1,9 @@
 //! 每个无线适配器一张卡：状态、已保存网络的优先级调整、信号/可见性，以及
 //! 显式的连接/断开操作。所有操作都经控制器在后台执行，不接受密码输入。
 
-use super::render::{action_hint, location_actions, offers_privacy_settings, reason_text};
+use super::render::{
+    action_hint, location_actions, location_blocker_text, offers_privacy_settings, reason_text,
+};
 use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, horizontal_rule};
 use crate::ui::tokens::BODY;
@@ -95,12 +97,17 @@ pub(in crate::ui) fn adapter_card(
                 }),
         );
     }
+    let scan_restricted = adapter.scan_restricted;
     card_body = card_body
         .child(
             div()
                 .text_size(BODY)
                 .font_semibold()
-                .child(tr::saved_networks()),
+                .child(if scan_restricted.is_some() {
+                    tr::saved_networks_unscanned()
+                } else {
+                    tr::saved_networks()
+                }),
         )
         .child(hint(tr::priority_hint(), cx));
     if adapter.networks.is_empty() {
@@ -132,8 +139,9 @@ pub(in crate::ui) fn adapter_card(
     }
     // Visible networks are informational: saved rows are duplicated here only
     // to show signal/saved/connected state; unsaved rows never get a connect
-    // or priority action. This is the read-only OS scan view users expect.
-    card_body
+    // or priority action. When OS scanning is blocked by privacy permissions,
+    // show a targeted notice here without locking saved networks above.
+    card_body = card_body
         .child(horizontal_rule(cx))
         .child(
             div()
@@ -141,8 +149,40 @@ pub(in crate::ui) fn adapter_card(
                 .font_semibold()
                 .child(tr::visible_networks_title()),
         )
-        .child(hint(tr::visible_networks_hint(), cx))
-        .child(visible_table(&adapter.visible_networks, cx))
+        .child(hint(tr::visible_networks_hint(), cx));
+    if let Some(reason) = scan_restricted {
+        let blocker = crate::system::location_blocker().and_then(location_blocker_text);
+        let detail = blocker
+            .or_else(|| action_hint(reason))
+            .unwrap_or_else(tr::scan_restricted_hint);
+        card_body.child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap_1()
+                .p_2()
+                .rounded(crate::ui::tokens::ROW_RADIUS)
+                .bg(crate::ui::palette::status_tint(
+                    theme.warning,
+                    theme.is_dark(),
+                ))
+                .border_1()
+                .border_color(theme.warning.opacity(0.36))
+                .child(
+                    div()
+                        .text_size(BODY)
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(tr::scan_restricted_title()),
+                )
+                .child(hint(detail, cx))
+                .when(offers_privacy_settings(reason), |box_el| {
+                    box_el.child(location_actions(format!("wifi-scan-{}", adapter.id), cx))
+                }),
+        )
+    } else {
+        card_body.child(visible_table(&adapter.visible_networks, cx))
+    }
 }
 
 /// 只读可见网络表：名称、信号、是否保存、是否连接。未保存项没有连接按钮。
@@ -252,8 +292,11 @@ fn network_row(
     } else {
         tr::signal_unknown().to_owned()
     };
+    let unscanned = adapter.scan_restricted.is_some();
     let visibility = if net.visible {
         tr::visible()
+    } else if unscanned {
+        tr::unscanned_connectable()
     } else {
         tr::hidden()
     };
@@ -272,7 +315,7 @@ fn network_row(
             b.tooltip(tr::capability_disabled())
         })
         .disabled(
-            !net.visible
+            (!net.visible && !unscanned)
                 || !status.capabilities.connect_saved
                 || (connected && !status.capabilities.disconnect),
         )

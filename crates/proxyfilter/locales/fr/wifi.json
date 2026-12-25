@@ -79,5 +79,12 @@
   "net_reachable": "Joignable · {ms} ms",
   "net_reachable_fast": "Joignable · < 1 ms",
   "net_unreachable": "Injoignable",
-  "net_unreachable_failover": "Injoignable · bascule"
+  "net_unreachable_failover": "Injoignable · bascule",
+  "saved_networks_unscanned": "Réseaux enregistrés (analyse restreinte)",
+  "scan_restricted_title": "La recherche Wi-Fi à proximité nécessite l’autorisation de localisation",
+  "scan_restricted_hint": "Les réseaux enregistrés ci-dessus restent connectables et éligibles à la reconnexion automatique. Activez la localisation pour analyser.",
+  "location_blocker_system": "Les services de localisation Windows sont désactivés. Activez-les dans Paramètres → Confidentialité et sécurité → Localisation, puis actualisez.",
+  "location_blocker_app": "« Autoriser les applications à accéder à votre localisation » est désactivé dans Windows. Activez-le dans Paramètres → Confidentialité et sécurité → Localisation, puis actualisez.",
+  "location_blocker_desktop": "« Autoriser les applications de bureau à accéder à votre localisation » est désactivé dans Windows. Activez-le dans Paramètres → Confidentialité et sécurité → Localisation, puis actualisez.",
+  "unscanned_connectable": "Enregistré (non analysé)"
 }

@@ -129,6 +129,19 @@ pub fn choose_candidate(
     priorities: &[Candidate],
     excluded: &[String],
 ) -> Option<String> {
+    choose_candidate_with_options(connected_id, networks, priorities, excluded, false)
+}
+
+/// Like [`choose_candidate`], optionally allowing saved networks whose
+/// in-range visibility could not be verified because OS Wi-Fi scanning is
+/// blocked by privacy permissions (`scan_restricted.is_some()`).
+pub fn choose_candidate_with_options(
+    connected_id: Option<&str>,
+    networks: &[SavedNetwork],
+    priorities: &[Candidate],
+    excluded: &[String],
+    allow_unscanned: bool,
+) -> Option<String> {
     if connected_id.is_some() {
         return None;
     }
@@ -140,7 +153,7 @@ pub fn choose_candidate(
     };
     networks
         .iter()
-        .filter(|n| n.visible)
+        .filter(|n| allow_unscanned || n.visible)
         .filter(|n| !excluded.iter().any(|x| x == &n.id))
         .filter_map(|n| rank(&n.id).map(|p| (p, n)))
         .max_by(|(pa, a), (pb, b)| pa.cmp(pb).then_with(|| a.signal.0.cmp(&b.signal.0)))
@@ -232,6 +245,11 @@ mod tests {
         );
         // Connected state always suppresses automatic churn.
         assert!(choose_candidate(Some("SavedVisible"), &nets, &priorities, &[]).is_none());
+        // With scan_restricted fallback, unscanned saved profiles stay eligible.
+        assert_eq!(
+            choose_candidate_with_options(None, &nets, &priorities, &[], true).as_deref(),
+            Some("SavedHidden")
+        );
     }
 
     #[test]

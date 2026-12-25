@@ -79,5 +79,12 @@
   "net_reachable": "Erreichbar · {ms} ms",
   "net_reachable_fast": "Erreichbar · < 1 ms",
   "net_unreachable": "Nicht erreichbar",
-  "net_unreachable_failover": "Nicht erreichbar · Wechsel"
+  "net_unreachable_failover": "Nicht erreichbar · Wechsel",
+  "saved_networks_unscanned": "Gespeicherte Netzwerke (Scan eingeschränkt)",
+  "scan_restricted_title": "Für das Scannen nach WLANs ist die Standortberechtigung erforderlich",
+  "scan_restricted_hint": "Gespeicherte Netzwerke oben bleiben verbindbar und für die automatische Wiederverbindung verfügbar. Aktivieren Sie die Standortschalter zum Scannen.",
+  "location_blocker_system": "Windows-Standortdienste sind ausgeschaltet. Aktivieren Sie sie unter Einstellungen → Datenschutz & Sicherheit → Standort und aktualisieren Sie.",
+  "location_blocker_app": "„Apps den Zugriff auf Ihren Standort erlauben“ ist ausgeschaltet. Aktivieren Sie es unter Einstellungen → Datenschutz & Sicherheit → Standort und aktualisieren Sie.",
+  "location_blocker_desktop": "„Desktop-Apps den Zugriff auf Ihren Standort erlauben“ ist ausgeschaltet. Aktivieren Sie es unter Einstellungen → Datenschutz & Sicherheit → Standort und aktualisieren Sie.",
+  "unscanned_connectable": "Gespeichert (ungescannt)"
 }

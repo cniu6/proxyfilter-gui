@@ -79,5 +79,12 @@
   "net_reachable": "可連通 · {ms} ms",
   "net_reachable_fast": "可連通 · < 1 ms",
   "net_unreachable": "無法連通",
-  "net_unreachable_failover": "無法連通 · 正在切換"
+  "net_unreachable_failover": "無法連通 · 正在切換",
+  "saved_networks_unscanned": "已儲存的網路（掃描受限，可直接連線）",
+  "scan_restricted_title": "掃描周圍 Wi-Fi 需要位置權限",
+  "scan_restricted_hint": "上方已儲存網路仍可直接連線與自動重連；如需掃描周圍熱點與訊號強度，請開啟系統位置開關。",
+  "location_blocker_system": "目前系統「定位服務」為關閉狀態。請在「設定 → 隱私權與安全性 → 位置」中開啟後再重新整理。",
+  "location_blocker_app": "目前系統「允許應用程式存取位置」為關閉狀態。請在「設定 → 隱私權與安全性 → 位置」中開啟該開關（以及「讓桌面應用程式存取位置」）後再重新整理。",
+  "location_blocker_desktop": "目前系統「讓桌面應用程式存取位置」為關閉狀態。請在「設定 → 隱私權與安全性 → 位置」中開啟後再重新整理。",
+  "unscanned_connectable": "未掃描（可連線）"
 }

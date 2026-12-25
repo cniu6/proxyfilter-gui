@@ -79,5 +79,12 @@
   "net_reachable": "连通 · {ms} ms",
   "net_reachable_fast": "连通 · < 1 ms",
   "net_unreachable": "不可达",
-  "net_unreachable_failover": "不可达 · 正在切换"
+  "net_unreachable_failover": "不可达 · 正在切换",
+  "saved_networks_unscanned": "已保存的网络（扫描受限，可直接连接）",
+  "scan_restricted_title": "扫描周围 Wi-Fi 需要位置权限",
+  "scan_restricted_hint": "上方已保存网络仍可直接连接与自动重连；如需扫描周围热点与信号强度，请开启系统位置开关。",
+  "location_blocker_system": "当前系统「定位服务」为关闭状态。请在「设置 → 隐私和安全性 → 位置」中开启后再刷新。",
+  "location_blocker_app": "当前系统「允许应用访问位置」为关闭状态。请在「设置 → 隐私和安全性 → 位置」中开启该开关（以及「让桌面应用程序访问位置」）后再刷新。",
+  "location_blocker_desktop": "当前系统「让桌面应用程序访问位置」为关闭状态。请在「设置 → 隐私和安全性 → 位置」中开启后再刷新。",
+  "unscanned_connectable": "未扫描（可连接）"
 }

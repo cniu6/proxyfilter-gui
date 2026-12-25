@@ -36,10 +36,13 @@ crate::i18n::catalog! {
     connecting;
     adapter_unavailable;
     saved_networks;
+    saved_networks_unscanned;
     no_saved_networks_hint;
     visible_networks_title;
     visible_networks_hint;
     no_visible_networks_hint;
+    scan_restricted_title;
+    scan_restricted_hint;
     saved_yes;
     saved_no;
     connected_yes;
@@ -48,6 +51,9 @@ crate::i18n::catalog! {
     service_hint;
     service_hint_linux;
     access_hint;
+    location_blocker_system;
+    location_blocker_app;
+    location_blocker_desktop;
     request_location_access;
     location_access_granted;
     location_access_prompted;
@@ -62,6 +68,7 @@ crate::i18n::catalog! {
     visibility;
     visible;
     hidden;
+    unscanned_connectable;
     connect;
     disconnect;
     last_action_accepted;

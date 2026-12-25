@@ -45,7 +45,15 @@ impl PageScrolls {
                     .track_scroll(handle)
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()
-                    .child(div().flex_none().min_h_full().p(inset).child(body)),
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex_none()
+                            .min_h_full()
+                            .p(inset)
+                            .child(body),
+                    ),
             )
             .vertical_scrollbar(handle)
     }

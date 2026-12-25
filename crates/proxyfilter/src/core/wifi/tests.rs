@@ -117,6 +117,7 @@ fn adapter(id: &str, connected: Option<&str>, ids: &[&str]) -> AdapterSnapshot {
             })
             .collect(),
         visible_networks: Vec::new(),
+        scan_restricted: None,
     }
 }
 

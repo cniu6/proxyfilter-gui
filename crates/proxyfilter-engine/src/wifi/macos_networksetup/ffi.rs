@@ -436,6 +436,7 @@ pub(super) fn snapshot() -> Result<WifiSnapshot, UnavailableReason> {
             connected_ssid,
             networks,
             visible_networks,
+            scan_restricted: None,
         }));
     }
     if adapters.is_empty() {

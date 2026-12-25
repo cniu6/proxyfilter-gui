@@ -2,7 +2,9 @@
 //! mutation, so the failover behaviour is fully unit-testable.
 
 use super::store::WifiConfig;
-use proxyfilter_engine::wifi::{choose_candidate, AdapterState, Candidate, WifiSnapshot};
+use proxyfilter_engine::wifi::{
+    choose_candidate_with_options, AdapterState, Candidate, WifiSnapshot,
+};
 use std::collections::HashSet;
 
 /// Only explicitly ranked profiles are eligible. A connected, unmanaged SSID
@@ -46,7 +48,13 @@ pub(super) fn plan_reconnects(
             .filter(|(id, _)| id == &adapter.id)
             .map(|(_, net)| net.clone())
             .collect();
-        if let Some(id) = choose_candidate(None, &adapter.networks, &priorities, &exclusions) {
+        if let Some(id) = choose_candidate_with_options(
+            None,
+            &adapter.networks,
+            &priorities,
+            &exclusions,
+            adapter.scan_restricted.is_some(),
+        ) {
             plan.push((adapter.id.clone(), id));
         }
     }
@@ -79,6 +87,7 @@ mod tests {
                 })
                 .collect(),
             visible_networks: Vec::new(),
+            scan_restricted: None,
         }
     }
 
@@ -148,6 +157,29 @@ mod tests {
         assert_eq!(
             plan_reconnects(&snap, &cfg, &HashSet::new(), false),
             [("a".into(), "Home".into()), ("d".into(), "Home".into())]
+        );
+    }
+
+    #[test]
+    fn scan_restricted_adapter_still_plans_saved_profiles() {
+        let mut snap_adapter = adapter("wlan0", None, &["Home", "Backup"]);
+        for net in &mut snap_adapter.networks {
+            net.visible = false;
+        }
+        snap_adapter.scan_restricted =
+            Some(proxyfilter_engine::wifi::UnavailableReason::PermissionDenied);
+        let snap = WifiSnapshot {
+            adapters: vec![snap_adapter],
+            reason: None,
+        };
+        let mut cfg = WifiConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        cfg.set_networks("wlan0", vec!["Home".into(), "Backup".into()]);
+        assert_eq!(
+            plan_reconnects(&snap, &cfg, &HashSet::new(), false),
+            vec![("wlan0".into(), "Home".into())]
         );
     }
 }

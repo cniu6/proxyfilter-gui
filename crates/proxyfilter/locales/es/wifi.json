@@ -79,5 +79,12 @@
   "net_reachable": "Accesible · {ms} ms",
   "net_reachable_fast": "Accesible · < 1 ms",
   "net_unreachable": "Inaccesible",
-  "net_unreachable_failover": "Inaccesible · cambiando"
+  "net_unreachable_failover": "Inaccesible · cambiando",
+  "saved_networks_unscanned": "Redes guardadas (escaneo restringido)",
+  "scan_restricted_title": "Escanear redes Wi-Fi cercanas requiere permiso de ubicación",
+  "scan_restricted_hint": "Las redes guardadas arriba siguen disponibles para conectar y reconectar automáticamente. Active los interruptores de ubicación para escanear.",
+  "location_blocker_system": "Servicios de ubicación de Windows está desactivado. Actívelo en Configuración → Privacidad y seguridad → Ubicación y actualice.",
+  "location_blocker_app": "«Permitir que las aplicaciones accedan a tu ubicación» está desactivado en Windows. Actívelo en Configuración → Privacidad y seguridad → Ubicación y actualice.",
+  "location_blocker_desktop": "«Permitir que las aplicaciones de escritorio accedan a tu ubicación» está desactivado en Windows. Actívelo en Configuración → Privacidad y seguridad → Ubicación y actualice.",
+  "unscanned_connectable": "Guardada (sin escanear)"
 }

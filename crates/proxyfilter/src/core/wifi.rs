@@ -238,11 +238,11 @@ impl Inner {
                     ActionKind::Disconnect => a.state == AdapterState::Disconnected,
                     _ => {
                         a.state == AdapterState::Connected
-                            && a.connected_ssid.as_ref().is_some_and(|ssid| {
+                            && (a.connected_ssid.as_ref().is_some_and(|ssid| {
                                 a.networks
                                     .iter()
                                     .any(|n| n.id == *target && n.ssid == *ssid)
-                            })
+                            }) || (a.scan_restricted.is_some() && a.connected_ssid.is_none()))
                     }
                 });
                 if reached {

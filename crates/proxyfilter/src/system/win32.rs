@@ -14,7 +14,8 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE,
+    REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 #[cfg(feature = "desktop")]
@@ -221,13 +222,76 @@ pub(crate) fn is_window_hidden_or_minimized(window: &gpui_kit::Window) -> bool {
     unsafe { IsWindowVisible(hwnd as _) == 0 || IsIconic(hwnd as _) != 0 }
 }
 
+/// Read the string `"Value"` under a Windows CapabilityAccessManager registry key.
+/// Returns `None` if the key or value is missing or unreadable (never writes anything).
+fn read_consent_value(root: HKEY, subkey: &str) -> Option<String> {
+    let mut key: HKEY = std::ptr::null_mut();
+    let path = wide(subkey);
+    // SAFETY: `path` is NUL-terminated and `key` is a valid out pointer.
+    let status = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let _guard = Key(key);
+    let name = wide("Value");
+    let mut buf = [0u16; 32];
+    let mut size = (buf.len() * 2) as u32;
+    let mut kind = 0u32;
+    // SAFETY: `buf` fits `size` bytes and `name` is NUL-terminated.
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != ERROR_SUCCESS || kind != REG_SZ {
+        return None;
+    }
+    let units = (size as usize / 2).min(buf.len());
+    let len = buf[..units].iter().position(|&c| c == 0).unwrap_or(units);
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// Strictly read-only diagnostic of which Windows 11 24H2 location switch is
+/// currently set to `Deny`, in top-down order.
+pub(crate) fn location_blocker() -> Option<super::LocationAccessOutcome> {
+    const LOCATION_KEY: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location";
+    const NON_PACKAGED_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location\\NonPackaged";
+    if read_consent_value(HKEY_LOCAL_MACHINE, LOCATION_KEY)
+        .is_some_and(|v| v.eq_ignore_ascii_case("Deny"))
+    {
+        return Some(super::LocationAccessOutcome::SystemLocationOff);
+    }
+    if read_consent_value(HKEY_CURRENT_USER, LOCATION_KEY)
+        .is_some_and(|v| v.eq_ignore_ascii_case("Deny"))
+    {
+        return Some(super::LocationAccessOutcome::AppLocationOff);
+    }
+    if read_consent_value(HKEY_CURRENT_USER, NON_PACKAGED_KEY)
+        .is_some_and(|v| v.eq_ignore_ascii_case("Deny"))
+    {
+        return Some(super::LocationAccessOutcome::DesktopAppLocationOff);
+    }
+    None
+}
+
 /// Request WinRT geolocation access on a dedicated MTA background thread so the
-/// UI thread's COM apartment is never touched. Falls back to opening Windows
-/// location privacy settings on denial, unspecified state, or WinRT error
-/// (including `0x80070490` when system location switches are disabled).
+/// UI thread's COM apartment is never touched. First performs a read-only check
+/// of the 3 Windows 11 24H2 switches so the user knows the exact toggle to flip
+/// when Windows suppresses permission dialogs.
 pub(crate) fn request_location_access() -> super::LocationAccessOutcome {
     use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
     use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+
+    if let Some(blocker) = location_blocker() {
+        let _ = super::open_location_privacy();
+        return blocker;
+    }
 
     const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
 

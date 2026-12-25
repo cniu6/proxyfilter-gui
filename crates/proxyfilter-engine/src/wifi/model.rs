@@ -134,6 +134,11 @@ pub struct AdapterSnapshot {
     /// for reconnect; saved/connected flags link back to [`Self::networks`].
     #[serde(default)]
     pub visible_networks: Vec<VisibleNetwork>,
+    /// Set when the adapter state and saved profiles were read successfully,
+    /// but scanning nearby networks was blocked (for example Windows location
+    /// permission is disabled). Saved networks remain connectable.
+    #[serde(default)]
+    pub scan_restricted: Option<UnavailableReason>,
 }
 
 /// Result of one full poll across all adapters.

@@ -143,9 +143,24 @@ pub(crate) enum LocationAccessOutcome {
     Granted,
     #[cfg_attr(windows, allow(dead_code))]
     Prompted,
+    /// Global Windows location services toggle is off (`HKLM\...\location`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    SystemLocationOff,
+    /// Per-user "Let apps access your location" toggle is off (`HKCU\...\location`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    AppLocationOff,
+    /// Per-user "Let desktop apps access your location" toggle is off (`HKCU\...\NonPackaged`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    DesktopAppLocationOff,
     DeniedOpenSettings,
     #[cfg_attr(windows, allow(dead_code))]
     Unsupported,
+}
+
+/// Read-only diagnostic telling which OS location switch is currently blocking
+/// Wi-Fi scanning (never modifies OS settings or triggers prompts).
+pub(crate) fn location_blocker() -> Option<LocationAccessOutcome> {
+    imp::location_blocker()
 }
 
 /// Request OS location access on the current platform without blocking the UI
