@@ -45,43 +45,43 @@ impl ProfileLibrary {
         }
     }
 
-    fn decode_stored(&self, bytes: &[u8]) -> Result<RoutingProfile> {
+    fn decode_stored_with_key(
+        bytes: &[u8],
+        key: Option<&crate::config::SessionKey>,
+    ) -> Result<RoutingProfile> {
         if is_encrypted_bytes(bytes) {
-            self.session_key.with_key(|key| {
-                let key = key.ok_or(CryptoError::Locked)?;
-                let plain = decrypt_bytes(bytes, DocKind::Profile, key)?;
-                decode_profile(&plain)
-            })
+            let key = key.ok_or(CryptoError::Locked)?;
+            let plain = decrypt_bytes(bytes, DocKind::Profile, key)?;
+            decode_profile(&plain)
         } else {
             ensure!(bytes.len() <= MAX_PROFILE_BYTES, "档案文件超过 8 MiB");
             decode_profile(bytes)
         }
     }
 
-    fn encode_for_storage(&self, profile: &RoutingProfile) -> Result<Zeroizing<Vec<u8>>> {
+    fn decode_stored(&self, bytes: &[u8]) -> Result<RoutingProfile> {
+        self.session_key
+            .with_key(|key| Self::decode_stored_with_key(bytes, key))
+    }
+
+    fn encode_with_key(
+        profile: &RoutingProfile,
+        key: Option<&crate::config::SessionKey>,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let text = Zeroizing::new(encode_profile(profile)?);
-        self.session_key.with_key(|key| match key {
+        match key {
             Some(key) => Ok(Zeroizing::new(encrypt_bytes(
                 text.as_bytes(),
                 DocKind::Profile,
                 key,
             )?)),
             None => Ok(Zeroizing::new(text.as_bytes().to_vec())),
-        })
+        }
     }
 
-    fn is_future_stored_version(&self, bytes: &[u8]) -> bool {
-        if is_encrypted_bytes(bytes) {
-            return self.session_key.with_key(|key| {
-                let Some(key) = key else {
-                    return false;
-                };
-                decrypt_bytes(bytes, DocKind::Profile, key)
-                    .ok()
-                    .is_some_and(|plain| is_future_profile_version(&plain))
-            });
-        }
-        is_future_profile_version(bytes)
+    fn encode_for_storage(&self, profile: &RoutingProfile) -> Result<Zeroizing<Vec<u8>>> {
+        self.session_key
+            .with_key(|key| Self::encode_with_key(profile, key))
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -274,31 +274,57 @@ impl ProfileLibrary {
     /// Store a validated snapshot, optionally backing up the previous file.
     /// Caller must hold `ACCESS`.
     fn store(&self, id: &str, profile: &RoutingProfile, backup: bool) -> Result<()> {
-        if let Some(old) = read_file(&self.path(id))? {
-            if is_encrypted_bytes(&old) {
-                if !self.session_key.is_set() {
-                    return Err(CryptoError::Locked.into());
-                }
-                // Refuse to overwrite an encrypted profile that fails authentication
-                // with the active session key (wrong key or tampered file).
-                let decoded = self.decode_stored(&old)?;
-                if self.is_future_stored_version(&old) {
-                    return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
-                }
-                let _ = decoded;
-                if backup {
-                    atomic_write(&self.bak_path(id), &old).context("保存档案备份失败")?;
-                }
-            } else {
-                if self.is_future_stored_version(&old) {
-                    return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
-                }
-                if backup && self.decode_stored(&old).is_ok() {
-                    atomic_write(&self.bak_path(id), &old).context("保存档案备份失败")?;
+        let old = read_file(&self.path(id))?;
+        let existing_bak = if backup {
+            read_file(&self.bak_path(id))?
+        } else {
+            None
+        };
+        // Hold one session-key read lock across validation and encoding so a
+        // concurrent shutdown/clear cannot downgrade an encrypted write to plaintext.
+        let (to_backup, encoded) = self.session_key.with_key(|key| -> Result<_> {
+            let mut to_backup = None;
+            if let Some(ref old) = old {
+                if is_encrypted_bytes(old) {
+                    let key = key.ok_or(CryptoError::Locked)?;
+                    // Refuse to overwrite an encrypted profile that fails authentication
+                    // or comes from a future profile schema version (single decrypt).
+                    let plain = decrypt_bytes(old, DocKind::Profile, key)?;
+                    if is_future_profile_version(&plain) {
+                        return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
+                    }
+                    decode_profile(&plain)?;
+                    if backup {
+                        to_backup = Some(old.as_slice());
+                    }
+                } else {
+                    if is_future_profile_version(old) {
+                        return Err(anyhow!("文件来自更新版本，无法降级或覆盖"));
+                    }
+                    if backup {
+                        // Never overwrite an encrypted backup with plaintext while locked
+                        // or under a mismatched session key.
+                        if let Some(ref bak) = existing_bak {
+                            if is_encrypted_bytes(bak) {
+                                return Err(if key.is_none() {
+                                    CryptoError::Locked.into()
+                                } else {
+                                    CryptoError::AuthFailed.into()
+                                });
+                            }
+                        }
+                        if Self::decode_stored_with_key(old, key).is_ok() {
+                            to_backup = Some(old.as_slice());
+                        }
+                    }
                 }
             }
+            let encoded = Self::encode_with_key(profile, key)?;
+            Ok((to_backup, encoded))
+        })?;
+        if let Some(prev) = to_backup {
+            atomic_write(&self.bak_path(id), prev).context("保存档案备份失败")?;
         }
-        let encoded = self.encode_for_storage(profile)?;
         atomic_write(&self.path(id), &encoded).context("保存档案失败")
     }
 

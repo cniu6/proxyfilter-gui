@@ -331,8 +331,13 @@ impl PersistenceStore {
         if targets.iter().any(|t| is_encrypted_bytes(&t.payload)) {
             return Err(CryptoError::AlreadyEncrypted.into());
         }
-        // Validate existing config files so corrupt plaintext is not sealed over.
-        for cfg_target in targets.iter().filter(|t| t.kind == DocKind::Config) {
+        // Validate the primary config when present (or backup when primary is missing)
+        // so corrupt live plaintext is never sealed over, while a stale corrupt `.bak`
+        // still gets encrypted verbatim without blocking encryption or leaking plaintext.
+        let primary_cfg = targets.iter().find(|t| t.path == self.config_path);
+        let bak_path = backup_path(&self.config_path);
+        let cfg_to_validate = primary_cfg.or_else(|| targets.iter().find(|t| t.path == bak_path));
+        if let Some(cfg_target) = cfg_to_validate {
             let text = std::str::from_utf8(&cfg_target.payload)
                 .map_err(|_| CryptoError::MigrationFailed)?;
             decode_toml(text)?;
