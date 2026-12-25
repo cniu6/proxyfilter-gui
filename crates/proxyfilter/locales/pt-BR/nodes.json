@@ -13,7 +13,7 @@
   "name_placeholder": "Nome do nó",
   "host_placeholder": "Domínio ou IP, sem esquema",
   "supports_udp": "O nó aceita UDP",
-  "udp_hint": "O upstream deve aceitar UDP ASSOCIATE e a política UDP deve permitir.",
+  "udp_hint": "O upstream deve aceitar UDP ASSOCIATE e a política UDP deve permitir. Desativado, as regras que usam este nó enviam só TCP e o UDP é bloqueado, não sai direto.",
   "system_route": "Padrão do sistema",
   "save_node": "Salvar nó",
   "saved": "Nó salvo. Selecione-o em uma regra de roteamento para usá-lo.",

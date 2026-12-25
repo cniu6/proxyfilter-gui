@@ -13,7 +13,7 @@
   "name_placeholder": "Node name",
   "host_placeholder": "Domain or IP, no scheme",
   "supports_udp": "Node supports UDP",
-  "udp_hint": "The upstream must support UDP ASSOCIATE and the UDP policy must allow it.",
+  "udp_hint": "The upstream must support UDP ASSOCIATE and the UDP policy must allow it. When off, rules using this node proxy TCP only and UDP is blocked, not sent direct.",
   "system_route": "System default",
   "save_node": "Save node",
   "saved": "Node saved. Select this node in a routing rule to use it.",

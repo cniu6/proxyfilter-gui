@@ -13,7 +13,7 @@
   "name_placeholder": "שם הצומת",
   "host_placeholder": "דומיין או IP, ללא סכמה",
   "supports_udp": "הצומת תומך ב-UDP",
-  "udp_hint": "שרת ה-upstream חייב לתמוך ב-UDP ASSOCIATE ומדיניות ה-UDP חייבת לאפשר זאת.",
+  "udp_hint": "שרת ה-upstream חייב לתמוך ב-UDP ASSOCIATE ומדיניות ה-UDP חייבת לאפשר זאת. כשהמתג כבוי, כללים שמשתמשים בצומת מעבירים TCP בלבד ו-UDP נחסם ולא נשלח ישירות.",
   "system_route": "ברירת המחדל של המערכת",
   "save_node": "שמירת הצומת",
   "saved": "הצומת נשמר. בחרו בו בכלל ניתוב כדי להשתמש בו.",

@@ -13,7 +13,7 @@
   "name_placeholder": "节点名称",
   "host_placeholder": "域名或 IP，不含协议",
   "supports_udp": "节点支持 UDP",
-  "udp_hint": "还需上游支持 UDP ASSOCIATE，并满足高级防护中的 UDP 策略。",
+  "udp_hint": "还需上游支持 UDP ASSOCIATE，并满足高级防护中的 UDP 策略。关闭时，走这个节点的规则只代理 TCP，UDP 会被阻断，不会直连。",
   "system_route": "系统出口",
   "save_node": "保存节点",
   "saved": "节点已保存。需要代理的流量请在分流规则中指定此节点。",

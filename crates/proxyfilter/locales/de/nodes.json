@@ -13,7 +13,7 @@
   "name_placeholder": "Knotenname",
   "host_placeholder": "Domain oder IP, ohne Schema",
   "supports_udp": "Knoten unterstützt UDP",
-  "udp_hint": "Der Upstream muss UDP ASSOCIATE unterstützen und die UDP-Richtlinie muss es erlauben.",
+  "udp_hint": "Der Upstream muss UDP ASSOCIATE unterstützen und die UDP-Richtlinie muss es erlauben. Ist der Schalter aus, leiten Regeln mit diesem Knoten nur TCP weiter; UDP wird blockiert, nicht direkt gesendet.",
   "system_route": "Systemstandard",
   "save_node": "Speichern",
   "saved": "Knoten gespeichert. Zur Nutzung in einer Routing-Regel auswählen.",

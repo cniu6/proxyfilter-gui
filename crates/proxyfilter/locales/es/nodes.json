@@ -13,7 +13,7 @@
   "name_placeholder": "Nombre del nodo",
   "host_placeholder": "Dominio o IP, sin esquema",
   "supports_udp": "El nodo admite UDP",
-  "udp_hint": "El upstream debe admitir UDP ASSOCIATE y la política UDP debe permitirlo.",
+  "udp_hint": "El upstream debe admitir UDP ASSOCIATE y la política UDP debe permitirlo. Si está desactivado, las reglas que usan este nodo solo envían TCP y el UDP se bloquea, no sale directo.",
   "system_route": "Predeterminado del sistema",
   "save_node": "Guardar nodo",
   "saved": "Nodo guardado. Selecciónalo en una regla de enrutamiento para usarlo.",

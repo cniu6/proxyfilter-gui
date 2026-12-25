@@ -13,7 +13,7 @@
   "name_placeholder": "노드 이름",
   "host_placeholder": "도메인 또는 IP(스킴 제외)",
   "supports_udp": "노드가 UDP 지원",
-  "udp_hint": "업스트림이 UDP ASSOCIATE를 지원하고 UDP 정책에서 허용해야 합니다.",
+  "udp_hint": "업스트림이 UDP ASSOCIATE를 지원하고 UDP 정책에서 허용해야 합니다. 끄면 이 노드를 쓰는 규칙은 TCP만 프록시하고 UDP는 직접 연결되지 않고 차단됩니다.",
   "system_route": "시스템 기본값",
   "save_node": "노드 저장",
   "saved": "노드를 저장했습니다. 라우팅 규칙에서 이 노드를 선택하면 사용됩니다.",

@@ -13,7 +13,7 @@
   "name_placeholder": "Nom du nœud",
   "host_placeholder": "Domaine ou IP, sans schéma",
   "supports_udp": "Le nœud gère UDP",
-  "udp_hint": "Le proxy amont doit gérer UDP ASSOCIATE et la stratégie UDP doit l’autoriser.",
+  "udp_hint": "Le proxy amont doit gérer UDP ASSOCIATE et la stratégie UDP doit l’autoriser. Désactivé, les règles qui utilisent ce nœud ne relaient que TCP ; l’UDP est bloqué, pas envoyé en direct.",
   "system_route": "Par défaut du système",
   "save_node": "Enregistrer",
   "saved": "Nœud enregistré. Sélectionnez-le dans une règle de routage pour l’utiliser.",

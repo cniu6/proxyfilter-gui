@@ -13,7 +13,7 @@
   "name_placeholder": "ノード名",
   "host_placeholder": "ドメインまたは IP（スキームなし）",
   "supports_udp": "ノードが UDP に対応",
-  "udp_hint": "アップストリームが UDP ASSOCIATE に対応し、UDP ポリシーで許可されている必要があります。",
+  "udp_hint": "アップストリームが UDP ASSOCIATE に対応し、UDP ポリシーで許可されている必要があります。オフの場合、このノードを使うルールは TCP のみプロキシし、UDP は直接接続されずブロックされます。",
   "system_route": "システムデフォルト",
   "save_node": "ノードを保存",
   "saved": "ノードを保存しました。使用するにはルーティングルールでこのノードを選択してください。",

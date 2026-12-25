@@ -13,7 +13,7 @@
   "name_placeholder": "Düğüm adı",
   "host_placeholder": "Alan adı veya IP, şemasız",
   "supports_udp": "Düğüm UDP destekliyor",
-  "udp_hint": "Üst sunucu UDP ASSOCIATE desteklemeli ve UDP ilkesi buna izin vermelidir.",
+  "udp_hint": "Üst sunucu UDP ASSOCIATE desteklemeli ve UDP ilkesi buna izin vermelidir. Kapalıyken bu düğümü kullanan kurallar yalnızca TCP’yi gönderir; UDP doğrudan gitmez, engellenir.",
   "system_route": "Sistem varsayılanı",
   "save_node": "Düğümü kaydet",
   "saved": "Düğüm kaydedildi. Kullanmak için bir yönlendirme kuralında seçin.",
