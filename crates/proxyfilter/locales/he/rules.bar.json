@@ -1,0 +1,20 @@
+{
+  "start_listening": "התחלת האזנה",
+  "stop_listening": "עצירת האזנה",
+  "stop_warning": "עצירת המאזין תנתק את החיבורים הנוכחיים.",
+  "switch_engine": "החלפת מנוע",
+  "manage_engines": "ניהול מאזינים…",
+  "run_beside": "הפעלה במקביל",
+  "beside_port": "פורט Mixed מקומי {address}",
+  "engine_not_implemented": "מנוע זה אינו ממומש",
+  "engine_reserved": "שמור (לא זמין)",
+  "manage_profiles": "ניהול פרופילים וקבצים…",
+  "config_manager": "פרופילים וקבצים",
+  "save_as_profile": "שמירת הנוכחי כפרופיל חדש…",
+  "profile_switch_hint": "החלפת פרופיל או פתיחת מנהל קובצי ה-TOML",
+  "profile_save_hint": "שמרו או בטלו את העריכה הנוכחית לפני שמירת פרופיל",
+  "profile_list_long": "יש יותר מדי פרופילים. פתחו את 'פרופילים וקבצים' כדי לנהל אותם.",
+  "profile_list_long_short": "(הרשימה ארוכה מדי)",
+  "no_profiles": "אין עדיין פרופילים. לחצו על 'פרופילים וקבצים' כדי ליצור פרופיל.",
+  "profile_reason": "{name} · {reason}"
+}

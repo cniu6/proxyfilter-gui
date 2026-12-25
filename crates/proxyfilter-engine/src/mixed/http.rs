@@ -1,7 +1,9 @@
 //! Both sides retain their BufReader during relay, including early tunnel bytes.
 
+use super::protocol::same_secret;
 use super::{Command, Endpoint, Request};
 use anyhow::{bail, ensure, Context, Result};
+use proxyfilter_core::PortAuth;
 use std::net::Ipv6Addr;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::TcpStream;
@@ -206,7 +208,38 @@ fn build_origin_request(
     out.into_bytes()
 }
 
-pub(super) async fn request(stream: &mut BufReader<TcpStream>) -> Result<Request> {
+/// The request lacked the port's password or had a wrong one.
+#[derive(Debug)]
+pub(super) struct Unauthorized;
+
+impl std::fmt::Display for Unauthorized {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("wrong or missing proxy password")
+    }
+}
+
+impl std::error::Error for Unauthorized {}
+
+fn authorized(headers: &[String], auth: &PortAuth) -> bool {
+    let expected = crate::upstream::basic_token(&auth.username, &auth.password);
+    headers.iter().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            let mut parts = value.split_ascii_whitespace();
+            name.eq_ignore_ascii_case("proxy-authorization")
+                && parts
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("basic"))
+                && parts
+                    .next()
+                    .is_some_and(|token| same_secret(token.as_bytes(), expected.as_bytes()))
+        })
+    })
+}
+
+pub(super) async fn request(
+    stream: &mut BufReader<TcpStream>,
+    auth: Option<&PortAuth>,
+) -> Result<Request> {
     let (first, headers) = read_head_lines(stream).await?;
     let mut fields = first.split(' ');
     let method = fields.next().context("missing HTTP method")?;
@@ -216,6 +249,10 @@ pub(super) async fn request(stream: &mut BufReader<TcpStream>) -> Result<Request
         matches!(version, "HTTP/1.0" | "HTTP/1.1") && fields.next().is_none(),
         "invalid HTTP request line"
     );
+
+    if auth.is_some_and(|auth| !authorized(&headers, auth)) {
+        return Err(Unauthorized.into());
+    }
 
     if method == "CONNECT" {
         let target = authority(raw_target)?;

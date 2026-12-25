@@ -31,7 +31,7 @@ pub(super) fn acrylic_active() -> bool {
 }
 
 #[cfg(windows)]
-pub(super) fn os_build() -> Option<u32> {
+pub(crate) fn os_build() -> Option<u32> {
     use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -50,7 +50,7 @@ pub(super) fn os_build() -> Option<u32> {
 }
 
 #[cfg(not(windows))]
-pub(super) fn os_build() -> Option<u32> {
+pub(crate) fn os_build() -> Option<u32> {
     None
 }
 
@@ -432,6 +432,13 @@ pub(super) fn win32_hwnd(window: &Window) -> Option<*mut core::ffi::c_void> {
         RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as *mut core::ffi::c_void),
         _ => None,
     }
+}
+
+/// The sidebar stays on the left in every language. The component library would
+/// otherwise mirror its own controls on a Hebrew or Arabic system while the
+/// application's rows stay as written.
+pub(crate) fn keep_left_to_right(cx: &mut App) {
+    gpui_kit::base::LayoutDirection::Ltr.set_global(cx);
 }
 
 /// Register the root surface plugin before opening any window so GPUI's `Root`

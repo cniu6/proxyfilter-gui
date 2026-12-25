@@ -27,12 +27,7 @@ fn language_chip(app: &ProxyFilterApp) -> String {
         }
         return tag.clone();
     }
-    match i18n::current() {
-        i18n::Locale::En => settings_tr::english().to_owned(),
-        i18n::Locale::Zh => settings_tr::simplified_chinese().to_owned(),
-        i18n::Locale::ZhTw => settings_tr::traditional_chinese().to_owned(),
-        i18n::Locale::Ja => settings_tr::japanese().to_owned(),
-    }
+    settings_tr::language_name(i18n::current()).to_owned()
 }
 
 fn memory_text(kib: u64) -> String {
@@ -224,18 +219,23 @@ impl ProxyFilterApp {
     /// Which engine or port is at work; opens the page that controls it.
     fn engine_pill(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
-        // Only the opt-in port modes have an address to show.
+        // The selection with what is stacked on it, and the main port's
+        // address when the selection opens it.
         let (mode, address) = {
             let cfg = self.core.config.read();
             (
-                super::super::mode_label(cfg.active_engine),
-                super::super::opens_port(cfg.active_engine).then(|| cfg.mixed_listen_addr.clone()),
+                SharedString::from(super::super::stack_label(&cfg)),
+                super::super::serves_main_port(&cfg).then(|| self.core.main_address(&cfg)),
             )
         };
         let ports = self.core.running_ports();
         let status = self.core.display_status();
         let ports_only = ports > 0 && self.core.engine_status() == EngineStatus::Stopped;
-        let mode = if ports_only { tr::ports() } else { mode };
+        let mode = if ports_only {
+            SharedString::from(tr::ports())
+        } else {
+            mode
+        };
         let address = address.filter(|_| !ports_only);
         let (dot, state) = match status {
             EngineStatus::Running => (theme.success, tr::running()),
@@ -347,7 +347,7 @@ impl ProxyFilterApp {
                 cx.notify();
             }));
         h_flex()
-            .h(px(24.))
+            .h(px(22.))
             .items_center()
             .rounded_full()
             .border_1()

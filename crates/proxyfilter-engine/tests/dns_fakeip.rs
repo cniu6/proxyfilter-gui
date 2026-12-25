@@ -328,6 +328,7 @@ fn context(addr: SocketAddr, rules: Vec<RoutingRule>) -> Arc<EngineContext> {
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     })
 }
 
@@ -346,6 +347,7 @@ fn block_rule(domain: &str) -> RoutingRule {
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],

@@ -1,4 +1,5 @@
 use super::*;
+use proxyfilter_core::PortAuth;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -29,7 +30,7 @@ async fn split_http_request_includes_bracketed_ipv6_and_preserves_binary_payload
                 tokio::task::yield_now().await;
             }
         };
-        let (_, request) = tokio::join!(send, negotiate(&mut receiver));
+        let (_, request) = tokio::join!(send, negotiate(&mut receiver, None));
         let request = request.unwrap();
         assert_eq!(request.command, Command::HttpConnect);
         assert_eq!(request.target.host, "::1");
@@ -55,7 +56,7 @@ async fn plain_http_proxy_rewrites_to_origin_form_strips_proxy_headers_and_prese
             .await
             .unwrap();
         };
-        let (_, request) = tokio::join!(send, negotiate(&mut receiver));
+        let (_, request) = tokio::join!(send, negotiate(&mut receiver, None));
         let request = request.unwrap();
         assert_eq!(request.command, Command::HttpPlain);
         assert_eq!(request.target.host, "::1");
@@ -82,7 +83,7 @@ async fn plain_http_proxy_defaults_port_80_and_rejects_relative_or_userinfo_uri(
         wire.write_all(b"GET http://example.com HTTP/1.1\r\n\r\n")
             .await
             .unwrap();
-        let req = negotiate(&mut receiver).await.unwrap();
+        let req = negotiate(&mut receiver, None).await.unwrap();
         assert_eq!(req.command, Command::HttpPlain);
         assert_eq!(req.target.host, "example.com");
         assert_eq!(req.target.port, 80);
@@ -97,7 +98,10 @@ async fn plain_http_proxy_defaults_port_80_and_rejects_relative_or_userinfo_uri(
         ] {
             let (mut w, mut r) = pair().await;
             w.write_all(bad.as_bytes()).await.unwrap();
-            assert!(http::request(&mut r).await.is_err(), "should reject {bad}");
+            assert!(
+                http::request(&mut r, None).await.is_err(),
+                "should reject {bad}"
+            );
         }
     })
     .await
@@ -121,7 +125,10 @@ async fn reject_bad_connect_authority_malformed_headers_and_header_flood() {
             wire.write_all(format!("CONNECT {target} HTTP/1.1\r\n\r\n").as_bytes())
                 .await
                 .unwrap();
-            assert!(http::request(&mut receiver).await.is_err(), "{target}");
+            assert!(
+                http::request(&mut receiver, None).await.is_err(),
+                "{target}"
+            );
         }
         for header in [
             "bad line".to_owned(),
@@ -132,7 +139,7 @@ async fn reject_bad_connect_authority_malformed_headers_and_header_flood() {
             wire.write_all(format!("CONNECT a:80 HTTP/1.1\r\n{header}\r\n\r\n").as_bytes())
                 .await
                 .unwrap();
-            assert!(http::request(&mut receiver).await.is_err());
+            assert!(http::request(&mut receiver, None).await.is_err());
         }
     })
     .await
@@ -155,7 +162,7 @@ async fn socks_rejects_no_common_method_invalid_commands_and_bad_domains() {
         ] {
             let (mut wire, mut receiver) = pair().await;
             wire.write_all(&frame).await.unwrap();
-            assert!(negotiate(&mut receiver).await.is_err());
+            assert!(negotiate(&mut receiver, None).await.is_err());
             let mut got = vec![0; reply.len()];
             wire.read_exact(&mut got).await.unwrap();
             assert_eq!(got, reply);
@@ -235,6 +242,115 @@ async fn upstream_http_checks_status_line_and_preserves_buffered_tail() {
                 assert_eq!(stream.read_u8().await.unwrap(), b'!');
             }
         }
+    })
+    .await
+    .unwrap();
+}
+
+fn password() -> PortAuth {
+    PortAuth {
+        username: "me".into(),
+        password: "pa:ss".into(),
+    }
+}
+
+#[tokio::test]
+async fn socks4_and_4a_connect_and_get_a_socks4_answer() {
+    timeout(LIMIT, async {
+        for (frame, host) in [
+            (
+                b"\x04\x01\x01\xbb\x7f\x00\x00\x01me\x00".to_vec(),
+                "127.0.0.1",
+            ),
+            (
+                b"\x04\x01\x01\xbb\x00\x00\x00\x01\x00Example.org\x00".to_vec(),
+                "example.org",
+            ),
+        ] {
+            let (mut wire, mut receiver) = pair().await;
+            wire.write_all(&frame).await.unwrap();
+            let request = negotiate(&mut receiver, None).await.unwrap();
+            assert_eq!(request.command, Command::Socks4Connect);
+            assert_eq!(
+                (request.target.host.as_str(), request.target.port),
+                (host, 443)
+            );
+            request
+                .command
+                .reply(
+                    receiver.get_mut(),
+                    Reply::Connected("127.0.0.1:1".parse().unwrap()),
+                )
+                .await
+                .unwrap();
+            let mut answer = [0; 8];
+            wire.read_exact(&mut answer).await.unwrap();
+            assert_eq!(&answer[..2], &[0, 90]);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_password_port_refuses_socks4_and_requests_without_the_password() {
+    timeout(LIMIT, async {
+        let auth = password();
+        let refused: [(&[u8], &[u8]); 4] = [
+            (b"\x04\x01\x01\xbb\x7f\x00\x00\x01me\x00", b"\x00\x5b"),
+            // Only "no authentication" offered.
+            (b"\x05\x01\x00", b"\x05\xff"),
+            (b"\x05\x01\x02\x01\x02me\x05wrong", b"\x05\x02\x01\x01"),
+            (
+                b"CONNECT example.org:443 HTTP/1.1\r\n\r\n",
+                b"HTTP/1.1 407 ",
+            ),
+        ];
+        for (frame, answer) in refused {
+            let (mut wire, mut receiver) = pair().await;
+            wire.write_all(frame).await.unwrap();
+            assert!(negotiate(&mut receiver, Some(&auth)).await.is_err());
+            let mut got = vec![0; answer.len()];
+            wire.read_exact(&mut got).await.unwrap();
+            assert_eq!(got, answer);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_right_password_is_accepted_and_not_forwarded() {
+    timeout(LIMIT, async {
+        let auth = password();
+        // base64("me:pa:ss")
+        let token = "bWU6cGE6c3M=";
+        let (mut wire, mut receiver) = pair().await;
+        wire.write_all(
+            format!(
+                "GET http://example.org/ HTTP/1.1\r\nProxy-Authorization: basic {token}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        let request = negotiate(&mut receiver, Some(&auth)).await.unwrap();
+        assert!(!String::from_utf8(request.initial_payload)
+            .unwrap()
+            .contains(token));
+
+        let (mut wire, mut receiver) = pair().await;
+        wire.write_all(
+            b"\x05\x02\x00\x02\x01\x02me\x05pa:ss\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50",
+        )
+        .await
+        .unwrap();
+        let request = negotiate(&mut receiver, Some(&auth)).await.unwrap();
+        assert_eq!(request.command, Command::SocksConnect);
+        assert_eq!(request.target.port, 80);
+        let mut answer = [0; 4];
+        wire.read_exact(&mut answer).await.unwrap();
+        assert_eq!(answer, [5, 2, 1, 0]);
     })
     .await
     .unwrap();

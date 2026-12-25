@@ -77,7 +77,6 @@ fn cancel_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
 
 fn close_icon_button(cx: &Context<ProxyFilterApp>) -> Button {
     Button::new("close-rule-editor")
-        .dense()
         .ghost()
         .icon(IconName::Close)
         .accessibility_label(common::close())
@@ -100,7 +99,6 @@ fn top_bar(_app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFilterApp
                 .flex_1()
                 .child(
                     Button::new("pause-rule")
-                        .dense()
                         .ghost()
                         .icon(IconName::ArrowLeft)
                         .accessibility_label(tr::back_list())

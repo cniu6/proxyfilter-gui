@@ -1,0 +1,21 @@
+{
+  "copy_export": "내보내기 복사",
+  "copy_selected": "선택 복사",
+  "paste_import": "붙여넣어 가져오기",
+  "title_rules": "규칙 일괄 붙여넣기",
+  "title_proxies": "프록시 일괄 붙여넣기",
+  "paste_clipboard": "클립보드 붙여넣기",
+  "clear": "지우기",
+  "mode_append": "추가",
+  "mode_replace": "모두 바꾸기",
+  "paste_hint": "TOML 또는 JSON 텍스트를 여기에 붙여넣으세요. 미리 보기에는 개수만 표시되며 주소나 자격 증명은 표시되지 않습니다.",
+  "clipboard_empty": "클립보드가 비어 있거나 텍스트가 없습니다.",
+  "nothing_to_copy": "복사할 항목이 없습니다.",
+  "apply": "가져오기",
+  "copied_rules": "규칙 {count}개를 TOML로 복사했습니다.",
+  "copied_proxies": "프록시 항목 {count}개를 TOML로 복사했습니다.",
+  "imported_rules": "규칙 {count}개를 가져왔습니다.",
+  "imported_proxies": "프록시 항목 {count}개를 가져왔습니다.",
+  "summary_rules": "유효: 규칙 {rules}개 · 그룹 {groups}개 · 태그 {tags}개",
+  "summary_proxies": "유효: 노드 {nodes}개 · 그룹 {groups}개 · 체인 {chains}개"
+}

@@ -1,0 +1,20 @@
+{
+  "start_listening": "Iniciar escuta",
+  "stop_listening": "Parar escuta",
+  "stop_warning": "Parar a escuta encerra as conexões atuais.",
+  "switch_engine": "Trocar motor",
+  "manage_engines": "Gerenciar escutas…",
+  "run_beside": "Executar junto",
+  "beside_port": "Porta Mixed local {address}",
+  "engine_not_implemented": "Este motor não está implementado",
+  "engine_reserved": "Reservado (indisponível)",
+  "manage_profiles": "Gerenciar perfis e arquivos…",
+  "config_manager": "Perfis e arquivos",
+  "save_as_profile": "Salvar atual como novo perfil…",
+  "profile_switch_hint": "Troque de perfil ou abra o gerenciador de arquivos TOML",
+  "profile_save_hint": "Salve ou descarte a edição atual antes de salvar um perfil",
+  "profile_list_long": "Há perfis demais. Abra Perfis e arquivos para gerenciá-los.",
+  "profile_list_long_short": "(lista longa demais)",
+  "no_profiles": "Nenhum perfil ainda. Clique em Perfis e arquivos para criar um.",
+  "profile_reason": "{name} · {reason}"
+}

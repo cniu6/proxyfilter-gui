@@ -6,38 +6,87 @@ use super::{model, tr};
 use crate::ui::components::{card, section_header};
 use crate::ui::tokens::{BODY, CAPTION};
 use crate::ui::views::connections::table::endpoint_cell;
+use crate::ui::widgets::columns::{self, Column, Head, Natural, Shown, Table};
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::dense_table::{self as dt};
 use crate::ui::widgets::hold::pointer_watch;
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName};
 use gpui_kit::*;
+use std::borrow::Cow;
 
-const COLS: [dt::Col; 6] = [
-    dt::Col::grow_by(150., 1.3),
-    dt::Col::grow_by(150., 1.3),
-    dt::Col::grow_by(130., 1.2),
-    dt::Col::fixed(72.).end(),
-    dt::Col::fixed(78.),
-    dt::Col::fixed(100.),
+/// The table's name in the preferences file.
+const KEY: &str = "ports_in_use";
+
+const fn column(key: &'static str, col: dt::Col, drop: u8) -> Column {
+    Column { key, col, drop }
+}
+
+const COLUMNS: [Column; 6] = [
+    column("local", dt::Col::grow_by(150., 1.3), 0),
+    column("remote", dt::Col::grow_by(150., 1.3), 3),
+    column("process", dt::Col::grow_by(130., 1.2), 0),
+    column("pid", dt::Col::fixed(72.).end(), 4),
+    column("protocol", dt::Col::fixed(78.), 5),
+    column("state", dt::Col::fixed(100.), 2),
 ];
 
-fn columns(compact: bool) -> &'static [dt::Col] {
-    const SMALL: [dt::Col; 6] = [
-        dt::Col::grow(98.),
-        dt::Col::grow(98.),
-        dt::Col::grow(92.),
-        dt::Col::fixed(69.).end(),
-        dt::Col::fixed(73.),
-        dt::Col::fixed(96.),
-    ];
-    if compact {
-        &SMALL
-    } else {
-        &COLS
-    }
+/// The same columns with less to spare, for a narrow window.
+const SMALL: [Column; 6] = [
+    column("local", dt::Col::grow(98.), 0),
+    column("remote", dt::Col::grow(98.), 3),
+    column("process", dt::Col::grow(92.), 0),
+    column("pid", dt::Col::fixed(69.).end(), 4),
+    column("protocol", dt::Col::fixed(73.), 5),
+    column("state", dt::Col::fixed(96.), 2),
+];
+
+/// What the columns need to show `rows` whole.
+fn natural(rows: &[model::Row], cx: &App) -> Natural {
+    let mut natural = Natural::new();
+    let titles = COLUMNS
+        .iter()
+        .zip(model::SortColumn::ALL)
+        .map(|(c, sort)| (c.key, sort.label()));
+    columns::titles(&mut natural, cx, titles);
+    columns::content(
+        &mut natural,
+        cx,
+        "local",
+        rows.iter().map(|r| Cow::Borrowed(r.local.as_str())),
+        0.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "remote",
+        rows.iter().map(|r| Cow::Borrowed(r.remote.as_str())),
+        0.,
+    );
+    // The icon before the name.
+    columns::content(
+        &mut natural,
+        cx,
+        "process",
+        rows.iter().map(|r| Cow::Borrowed(r.process_label())),
+        22.,
+    );
+    natural
+}
+
+/// The values of one row, in the order of [`COLUMNS`].
+fn shown_cells(shown: &[Shown], cells: [AnyElement; 6]) -> Vec<(Shown, AnyElement)> {
+    let mut cells: Vec<Option<AnyElement>> = cells.into_iter().map(Some).collect();
+    shown
+        .iter()
+        .filter_map(|column| {
+            let ix = COLUMNS.iter().position(|c| c.key == column.key)?;
+            Some((*column, cells[ix].take()?))
+        })
+        .collect()
 }
 
 pub(in crate::ui) fn section(
@@ -56,13 +105,28 @@ pub(in crate::ui) fn section(
         .as_ref()
         .map_or(0, |t| t.items.len());
     let footer = dt::footer(tr::row_count(rows.len(), total), tr::snapshot_note(), cx);
-    let mut frame = dt::frame(cx)
-        .flex_none()
-        .h(height)
-        .min_h(height)
-        .child(header(app, cx));
+    let columns_here = if app.compact { &SMALL } else { &COLUMNS };
+    let guess = f32::from(app.content_w);
+    let room = app.desk.room(KEY, guess) - columns::FRAME;
+    let natural = natural(&rows, cx);
+    let shown = std::rc::Rc::new(columns::fit(
+        KEY,
+        columns_here,
+        &app.desk.tables,
+        room,
+        &natural,
+    ));
+    let head = header(app, &shown, &natural, cx);
+    let sizes = (
+        columns::span(&shown) + columns::FRAME,
+        room + columns::FRAME,
+    );
+    let across = app.desk.across(KEY);
+    let frame = dt::frame(cx).flex_none().h(height).min_h(height);
+    let mut down = None;
+    let body_el;
     if rows.is_empty() {
-        frame = frame.child(dt::empty(
+        body_el = dt::empty(
             if app.port_lookup.error.is_some() {
                 tr::unavailable()
             } else {
@@ -77,20 +141,32 @@ pub(in crate::ui) fn section(
             },
             None,
             cx,
-        ));
+        )
+        .into_any_element();
     } else if rows.len() <= 4 {
-        frame = frame.child(
-            v_flex()
-                .flex_1()
-                .py_1()
-                .children(rows.iter().map(|row| record(row, rows.clone(), app, cx))),
-        );
+        body_el = v_flex()
+            .flex_1()
+            .py_1()
+            .children(
+                rows.iter()
+                    .map(|row| record(row, rows.clone(), &shown, app, cx)),
+            )
+            .into_any_element();
     } else {
-        frame = frame.child(body(rows.clone(), app, cx).flex_none().h(height
-            - crate::ui::tokens::TABLE_HEADER_H
-            - crate::ui::tokens::TABLE_FOOTER_H
-            - px(2.)));
+        down = Some(app.port_lookup.scroll());
+        body_el = body(rows.clone(), shown.clone(), app, cx).into_any_element();
     }
+    let frame = frame
+        .child(dt::sideways(
+            "ports-across",
+            sizes,
+            &across,
+            down,
+            crate::ui::tokens::TABLE_HEADER_H,
+            head,
+            body_el,
+        ))
+        .on_prepaint(app.desk.record_room(KEY));
     let mut view = v_flex().w_full().min_w_0().flex_shrink_0().gap_2p5();
     // While the pointer is on the table rows keep their places.
     let weak = cx.weak_entity();
@@ -112,38 +188,61 @@ pub(in crate::ui) fn section(
     view
 }
 
-fn header(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
-    let labels = model::SortColumn::ALL
-        .into_iter()
-        .map(|col| {
-            dt::sort_label(
-                ("port-sort", col as usize),
-                col.label(),
-                app.port_lookup.sort == col,
-                app.port_lookup.sort_desc,
-                cx.listener(move |this, _, _, cx| {
-                    this.port_lookup.release_order();
-                    if this.port_lookup.sort == col {
-                        this.port_lookup.sort_desc = !this.port_lookup.sort_desc;
-                    } else {
-                        this.port_lookup.sort = col;
-                        this.port_lookup.sort_desc = false;
-                    }
-                    cx.notify();
-                }),
-                cx,
-            )
+fn header(
+    app: &ProxyFilterApp,
+    shown: &[Shown],
+    natural: &Natural,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let heads = shown
+        .iter()
+        .map(|column| {
+            let ix = COLUMNS.iter().position(|c| c.key == column.key);
+            let col = model::SortColumn::ALL[ix.unwrap_or(0)];
+            let active = app.port_lookup.sort == col;
+            let mut head = Head::new(col.label());
+            head.sorted = active.then_some(app.port_lookup.sort_desc);
+            head.click = Some(std::rc::Rc::new(move |this: &mut ProxyFilterApp| {
+                this.port_lookup.release_order();
+                if this.port_lookup.sort == col {
+                    this.port_lookup.sort_desc = !this.port_lookup.sort_desc;
+                } else {
+                    this.port_lookup.sort = col;
+                    this.port_lookup.sort_desc = false;
+                }
+            }));
+            head.sort = Some(std::rc::Rc::new(move |this: &mut ProxyFilterApp, desc| {
+                this.port_lookup.release_order();
+                this.port_lookup.sort = desc.map_or(model::SortColumn::Local, |_| col);
+                this.port_lookup.sort_desc = desc.unwrap_or(false);
+            }));
+            head
         })
         .collect();
-    dt::header(columns(app.compact), labels, cx)
+    let all = COLUMNS
+        .iter()
+        .zip(model::SortColumn::ALL)
+        .map(|(c, sort)| (*c, sort.label().into()))
+        .collect();
+    let layout = Table::new(KEY, all, &app.desk.tables);
+    columns::band(
+        &layout,
+        shown,
+        heads,
+        crate::ui::tokens::TABLE_HEADER_H,
+        natural,
+        app,
+        cx,
+    )
 }
 
 fn body(
     rows: std::rc::Rc<Vec<model::Row>>,
+    shown: std::rc::Rc<Vec<Shown>>,
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    dt::body(
+    dt::rows(
         "port-rows",
         rows.len(),
         app.port_lookup.scroll(),
@@ -151,7 +250,7 @@ fn body(
         move |this, range, _, cx| {
             range
                 .filter_map(|ix| rows.get(ix))
-                .map(|row| record(row, rows.clone(), this, cx).into_any_element())
+                .map(|row| record(row, rows.clone(), &shown, this, cx).into_any_element())
                 .collect()
         },
     )
@@ -160,6 +259,7 @@ fn body(
 fn record(
     row: &model::Row,
     rows: std::rc::Rc<Vec<model::Row>>,
+    shown: &[Shown],
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
@@ -220,8 +320,8 @@ fn record(
                 cx.notify();
             },
         ));
-    for (col, cell) in columns(app.compact).iter().zip(cells) {
-        line = line.child(dt::cell(*col).child(cell));
+    for (column, cell) in shown_cells(shown, cells) {
+        line = line.child(dt::cell(column.col).child(cell));
     }
     line
 }

@@ -105,6 +105,23 @@ Windows 10 1607 以后，正常开机的电脑只加载由微软签过名的内�
 认证签名的驱动可以在 Windows 10 和 11 的正常电脑上加载，但不能在 Windows Server 上用；
 要支持 Server 需要走 HLK 测试后的 WHQL 签名。
 
+注意：2026 年 4 月起的 [Windows 驱动策略](https://support.microsoft.com/en-us/windows/hardware/drivers/the-windows-driver-policy)
+默认只信任经 WHCP 认证签名的驱动（以及名单内的旧交叉签名驱动），官方说明没有写认证签名以后是否照常可用。
+要长期发给别人用，按 WHCP（HLK 测试）签名更稳妥。
+
+### 现成的开源驱动能不能直接用（2026-12 调查）
+
+没有找到可以直接替换本驱动、已签名、许可又和本项目 MIT 相容的现成驱动：
+
+| 项目 | 情况 |
+|---|---|
+| [Mullvad win-split-tunnel](https://github.com/mullvad/win-split-tunnel) | GPL-3.0；只把指定程序移出 VPN 网卡，不会把连接转给代理 |
+| [Portmaster 内核驱动](https://github.com/safing/portmaster) | GPL-3.0；和它自己的用户态协议绑定 |
+| [OpenFlowGate](https://github.com/potafree/openflowgate) | GPL-3.0；还没有签名好的发布文件，只能在测试签名模式下跑 |
+| [Windows Packet Filter](https://www.ntkernel.com/windows-packet-filter/licensing/) | 驱动已签名，随产品分发需要购买商业授权 |
+
+现在想要按程序透明代理，用 WinDivert 引擎（驱动带微软签名）。
+
 ## 卸载
 
 ProxyFilter 停止引擎时只停止重定向，不删除服务。完全卸载：

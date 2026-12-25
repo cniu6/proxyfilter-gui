@@ -1,0 +1,7 @@
+{
+  "chip_active": "Eigener Pfad aktiv",
+  "chip_pending": "Eigener Pfad ausstehend",
+  "chip_unsupported": "Eigener Pfad nicht unterstützt",
+  "setting_title": "Eigener Adapterpfad (ohne Relay)",
+  "setting_note": "Adapterregeln pro App richten auch eine Systemrichtlinie ein, sodass die Pakete der App direkt über diesen Adapter gehen. Linux nutzt nftables und Policy-Routing; macOS kann keine Apps zuordnen; Windows behält den Relay-Pfad. Wirkt ab dem Start der Engine."
+}

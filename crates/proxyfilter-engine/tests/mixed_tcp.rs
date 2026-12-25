@@ -39,6 +39,7 @@ fn context(addr: SocketAddr, action: RuleAction, proxies: Vec<ProxyNode>) -> Arc
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     })
 }
 

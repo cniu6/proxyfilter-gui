@@ -23,6 +23,26 @@ pub enum Language {
     ZhTw,
     #[serde(rename = "ja-JP", alias = "ja")]
     Ja,
+    #[serde(rename = "es", alias = "es-ES")]
+    Es,
+    #[serde(rename = "de", alias = "de-DE")]
+    De,
+    #[serde(rename = "ko", alias = "ko-KR")]
+    Ko,
+    #[serde(rename = "fr", alias = "fr-FR")]
+    Fr,
+    #[serde(rename = "ru", alias = "ru-RU")]
+    Ru,
+    #[serde(rename = "tr", alias = "tr-TR")]
+    Tr,
+    #[serde(rename = "pt-BR", alias = "pt")]
+    PtBr,
+    #[serde(rename = "he", alias = "he-IL", alias = "iw")]
+    He,
+    #[serde(rename = "uk", alias = "uk-UA")]
+    Uk,
+    #[serde(rename = "ar")]
+    Ar,
 }
 
 /// Device-local UI and diagnostic preferences, independent of the active profile.

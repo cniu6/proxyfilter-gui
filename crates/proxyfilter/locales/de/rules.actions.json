@@ -1,0 +1,9 @@
+{
+  "edit": "Bearbeiten",
+  "clone": "Klonen",
+  "remove": "Entfernen",
+  "confirm_delete": "Löschen bestätigen",
+  "confirm_delete_rule": "Regel „{name}“ löschen?",
+  "edit_rule": "Regel {name} bearbeiten",
+  "delete_title": "Regel löschen?"
+}

@@ -873,6 +873,7 @@ mod tests {
         assert_eq!(plan(vec![app, wide()], true), (vec![], true));
         let split = RoutingRule {
             udp_action: Some(RuleAction::Block),
+            udp_egress: None,
             ..wide()
         };
         assert_eq!(plan(vec![split], true), (vec![], true));

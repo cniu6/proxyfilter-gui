@@ -4,6 +4,8 @@
   "stop_warning": "停止监听将断开当前连接。",
   "switch_engine": "切换核心方案",
   "manage_engines": "管理监听引擎…",
+  "run_beside": "同时开启",
+  "beside_port": "本机 Mixed 端口 {address}",
   "engine_not_implemented": "当前核心尚未实现",
   "engine_reserved": "预留（不可用）",
   "manage_profiles": "管理配置与文件…",

@@ -209,13 +209,14 @@ pub(in crate::ui) fn warn_foreign_adapters(app: &mut ProxyFilterApp) {
 
 /// Places in a profile that name an adapter this operating system cannot have.
 pub(in crate::ui) fn foreign_adapter_refs(cfg: &proxyfilter_core::AppConfig) -> usize {
-    use proxyfilter_core::RuleAction;
+    use proxyfilter_core::{RuleAction, UdpEgress};
     use proxyfilter_engine::is_foreign_adapter_id as foreign;
     let action = |a: &RuleAction| matches!(a, RuleAction::DirectNic(id) if foreign(id));
     let rules = cfg.rules.iter().filter(|r| r.enabled).map(|r| {
         usize::from(action(&r.action))
             + usize::from(r.udp_action.as_ref().is_some_and(action))
             + usize::from(r.via_nic.as_deref().is_some_and(foreign))
+            + usize::from(matches!(&r.udp_egress, Some(UdpEgress::Nic(id)) if foreign(id)))
     });
     let nodes = cfg
         .proxies

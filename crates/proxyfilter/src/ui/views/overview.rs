@@ -1,4 +1,5 @@
 //! Session rates in one band, the rate chart, and cumulative route breakdowns.
+use crate::ui::widgets::prose::prose;
 pub(in crate::ui) mod band;
 pub(in crate::ui) mod topology;
 mod usage;
@@ -136,7 +137,7 @@ fn throughput(
                         .text_size(BODY)
                         .font_medium()
                         .text_color(theme.foreground)
-                        .child(message),
+                        .child(prose(message)),
                 )
                 .child(hint(help, cx))
                 .child(

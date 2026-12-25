@@ -7,7 +7,6 @@
   "port_count": "运行端口 · {n}",
   "ipv6_capture": "接管 IPv6 流量",
   "ipv6_note": "启动 TUN 时同时添加 IPv6 路由。请先停止 TUN 再修改。需要有效的 IPv6 网卡和至少 1280 的 MTU。",
-  "legacy_capture": "旧版配置正在使用本地端口模式。请在「代理端口」管理原监听，或选择下方的分流引擎。",
   "os_pick": "选择运行中的回环端口",
   "os_off": "恢复系统代理",
   "os_change": "将系统代理指向 {address}，应用退出或端口停用时恢复原设置。",

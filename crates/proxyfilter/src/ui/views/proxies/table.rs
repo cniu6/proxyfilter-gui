@@ -11,7 +11,7 @@ use crate::ui::chain_draft::ChainDraft;
 use crate::ui::controls::deletion_icon;
 use crate::ui::node_draft::{GroupDraft, NodeDraft};
 use crate::ui::search::Terms;
-use crate::ui::widgets::columns::{self, Column, Head, Shown, Table};
+use crate::ui::widgets::columns::{self, Column, Head, Natural, Shown, Table};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dashed_group::{self, Edge};
 use crate::ui::widgets::dense_table::{self as dt, Col};
@@ -25,6 +25,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::ProxyGroup;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -61,16 +62,26 @@ const COLUMNS: [(Field, Column); 9] = [
     (Field::Actions, column("actions", Col::fixed(126.).end(), 0)),
 ];
 
-/// The columns there is room for, with the widths the user dragged.
-fn columns(app: &ProxyFilterApp) -> Vec<(Field, Shown)> {
-    let room = f32::from(app.content_w - dashed_group::table_inset() * 2.) - columns::FRAME;
-    columns::fit(KEY, &COLUMNS.map(|(_, c)| c), &app.desk.tables, room)
-        .into_iter()
-        .filter_map(|shown| {
-            let (field, _) = COLUMNS.iter().find(|(_, c)| c.key == shown.key)?;
-            Some((*field, shown))
-        })
-        .collect()
+fn room(app: &ProxyFilterApp) -> f32 {
+    f32::from(app.content_w - dashed_group::table_inset() * 2.) - columns::FRAME
+}
+
+/// The columns there is room for, sized to what `natural` says they show and
+/// to the widths the user dragged.
+fn columns(app: &ProxyFilterApp, natural: &Natural) -> Vec<(Field, Shown)> {
+    columns::fit(
+        KEY,
+        &COLUMNS.map(|(_, c)| c),
+        &app.desk.tables,
+        room(app),
+        natural,
+    )
+    .into_iter()
+    .filter_map(|shown| {
+        let (field, _) = COLUMNS.iter().find(|(_, c)| c.key == shown.key)?;
+        Some((*field, shown))
+    })
+    .collect()
 }
 
 fn title(field: Field) -> &'static str {
@@ -84,6 +95,60 @@ fn title(field: Field) -> &'static str {
         Field::Traffic => tr::col_traffic(),
         Field::Check | Field::Actions => "",
     }
+}
+
+/// What the columns need to show `rows` whole.
+fn natural(rows: &[ProxyRow], cx: &App) -> Natural {
+    let mut natural = Natural::new();
+    let titles = COLUMNS.iter().map(|(field, c)| (c.key, title(*field)));
+    columns::titles(&mut natural, cx, titles);
+    // The indent, icon and the badges that follow the name.
+    columns::content(
+        &mut natural,
+        cx,
+        "name",
+        rows.iter().map(|r| {
+            let mut text = r.name.clone();
+            let after = r.tags.iter().chain(&r.group_badges).take(3);
+            for part in std::iter::once(&r.detail).chain(after) {
+                text.push_str("   ");
+                text.push_str(part);
+            }
+            Cow::Owned(text)
+        }),
+        40.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "kind",
+        rows.iter().map(|r| Cow::Borrowed(r.type_label.as_str())),
+        14.,
+    );
+    columns::content(
+        &mut natural,
+        cx,
+        "target",
+        rows.iter().map(|r| Cow::Borrowed(r.target.as_str())),
+        24.,
+    );
+    for (key, exits) in [("server", false), ("exit", true)] {
+        columns::content(
+            &mut natural,
+            cx,
+            key,
+            rows.iter().map(|r| Cow::Owned(addresses(r, exits))),
+            0.,
+        );
+    }
+    columns::content(
+        &mut natural,
+        cx,
+        "status",
+        rows.iter().map(|r| Cow::Borrowed(r.status.as_str())),
+        14.,
+    );
+    natural
 }
 
 /// Keep what the search box finds. A group stays with the members that match,
@@ -392,7 +457,8 @@ pub(super) fn render(
     rows: Vec<ProxyRow>,
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let cols = columns(app);
+    let natural = natural(&rows, cx);
+    let cols = columns(app, &natural);
     let heads = cols
         .iter()
         .map(|(field, _)| Head {
@@ -403,19 +469,24 @@ pub(super) fn render(
     let shown: Vec<Shown> = cols.iter().map(|(_, shown)| *shown).collect();
     let all = COLUMNS.map(|(field, c)| (c, title(field).into())).into();
     let layout = Table::new(KEY, all, &app.desk.tables);
-    let frame = dt::frame(cx)
-        .min_h(px(132.))
-        .when(!app.tables_fill(), |t| {
-            t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
-        })
-        .child(div().px(dashed_group::table_inset()).child(columns::band(
-            &layout,
-            &shown,
-            heads,
-            tokens::TABLE_HEADER_H,
-            app,
-            cx,
-        )));
+    let frame = dt::frame(cx).min_h(px(132.)).when(!app.tables_fill(), |t| {
+        t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
+    });
+    let header = div().px(dashed_group::table_inset()).child(columns::band(
+        &layout,
+        &shown,
+        heads,
+        tokens::TABLE_HEADER_H,
+        &natural,
+        app,
+        cx,
+    ));
+    let inset = f32::from(dashed_group::table_inset()) * 2.;
+    let sizes = (
+        columns::span(&shown) + columns::FRAME + inset,
+        room(app) + columns::FRAME + inset,
+    );
+    let across = app.desk.across(KEY);
     if rows.is_empty() {
         let (title, detail) = if !app.proxy_terms.is_empty() {
             (
@@ -432,7 +503,15 @@ pub(super) fn render(
         } else {
             (tr::empty_title(), tr::no_groups_or_nodes())
         };
-        return frame.child(dt::empty(title, detail, None, cx));
+        return frame.child(dt::sideways(
+            "proxies-across",
+            sizes,
+            &across,
+            None,
+            tokens::TABLE_HEADER_H,
+            header,
+            dt::empty(title, detail, None, cx),
+        ));
     }
     let (groups, chains, nodes) = rows.iter().fold((0, 0, 0), |(g, c, n), r| match r.kind {
         Kind::Group => (g + 1, c, n),
@@ -446,48 +525,65 @@ pub(super) fn render(
     let total = format_bytes(node_rows().map(|r| r.bytes).sum());
     let entries = std::rc::Rc::new(build_entries(app, &rows));
     let show_group_badges = app.proxy_filter != ProxyKindFilter::All;
-    frame
-        .child(dt::body(
-            "proxy-rows",
-            entries.len(),
-            &app.proxy_scroll,
-            cx,
-            move |this, range, _, cx| {
-                let theme = cx.theme();
-                range
-                    .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
-                    .map(|(ix, entry)| match entry {
-                        TableEntry::SectionHeader { title, icon, count } => {
-                            let accent = theme.muted_foreground;
-                            let hdr = dashed_group::header_row(
-                                SharedString::from(format!("proxy-section-{ix}-{title}")),
-                                *icon,
-                                title.clone(),
-                                *count,
-                                accent,
-                                None,
-                                cx,
-                            );
-                            dashed_group::wrap(Edge::First, accent, hdr).into_any_element()
-                        }
-                        TableEntry::Row {
+    let cols = std::rc::Rc::new(cols);
+    let body = dt::rows(
+        "proxy-rows",
+        entries.len(),
+        &app.proxy_scroll,
+        cx,
+        move |this, range, _, cx| {
+            let theme = cx.theme();
+            range
+                .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
+                .map(|(ix, entry)| match entry {
+                    TableEntry::SectionHeader { title, icon, count } => {
+                        let accent = theme.muted_foreground;
+                        let hdr = dashed_group::header_row(
+                            SharedString::from(format!("proxy-section-{ix}-{title}")),
+                            *icon,
+                            title.clone(),
+                            *count,
+                            accent,
+                            None,
+                            cx,
+                        );
+                        dashed_group::wrap(Edge::First, accent, hdr).into_any_element()
+                    }
+                    TableEntry::Row {
+                        row,
+                        edge,
+                        member_of,
+                        accent_group,
+                    } => {
+                        let accent = if *accent_group {
+                            theme.primary
+                        } else {
+                            theme.muted_foreground
+                        };
+                        let inner = row_el(
+                            this,
                             row,
-                            edge,
-                            member_of,
-                            accent_group,
-                        } => {
-                            let accent = if *accent_group {
-                                theme.primary
-                            } else {
-                                theme.muted_foreground
-                            };
-                            let inner =
-                                row_el(this, row, ix, member_of.as_deref(), show_group_badges, cx);
-                            dashed_group::wrap(*edge, accent, inner).into_any_element()
-                        }
-                    })
-                    .collect()
-            },
+                            ix,
+                            member_of.as_deref(),
+                            &cols,
+                            show_group_badges,
+                            cx,
+                        );
+                        dashed_group::wrap(*edge, accent, inner).into_any_element()
+                    }
+                })
+                .collect()
+        },
+    );
+    frame
+        .child(dt::sideways(
+            "proxies-across",
+            sizes,
+            &across,
+            Some(&app.proxy_scroll),
+            tokens::TABLE_HEADER_H,
+            header,
+            body,
         ))
         .child(dt::footer(
             if chains == 0 {
@@ -505,6 +601,7 @@ fn row_el(
     row: &ProxyRow,
     index: usize,
     member_of: Option<&str>,
+    cols: &[(Field, Shown)],
     show_group_badges: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
@@ -653,7 +750,7 @@ fn row_el(
             }
         }));
     let is_member = member_of.is_some();
-    for (field, shown) in columns(app) {
+    for &(field, shown) in cols {
         line = line.child(dt::cell(shown.col).child(cell(
             app,
             row,
@@ -763,7 +860,7 @@ fn cell(
                 .child(
                     div()
                         .min_w_0()
-                        .max_w(px(220.))
+                        .max_w_full()
                         .truncate()
                         .when(row.kind == Kind::Group, |d| d.font_medium())
                         .child(row.name.clone()),

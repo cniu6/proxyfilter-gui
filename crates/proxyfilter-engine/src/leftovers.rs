@@ -235,11 +235,17 @@ mod tests {
 
     #[test]
     fn a_listening_port_is_seen_and_a_free_one_is_not() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(port_in_use(port, false));
-        drop(listener);
-        assert!(!port_in_use(port, false));
+        // Tests running beside this one can hold a just-closed port a moment
+        // longer (a child between fork and exec) or be given it at once, so
+        // one busy answer after the drop says nothing: try a few fresh ports.
+        let freed = (0..20).any(|_| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert!(port_in_use(port, false));
+            drop(listener);
+            !port_in_use(port, false)
+        });
+        assert!(freed);
     }
 
     #[test]

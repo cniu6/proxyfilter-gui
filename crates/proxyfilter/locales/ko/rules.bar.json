@@ -1,0 +1,20 @@
+{
+  "start_listening": "수신 시작",
+  "stop_listening": "수신 중지",
+  "stop_warning": "리스너를 중지하면 현재 연결이 끊어집니다.",
+  "switch_engine": "엔진 전환",
+  "manage_engines": "리스너 관리…",
+  "run_beside": "함께 실행",
+  "beside_port": "로컬 Mixed 포트 {address}",
+  "engine_not_implemented": "구현되지 않은 엔진입니다",
+  "engine_reserved": "예약됨(사용 불가)",
+  "manage_profiles": "프로필 및 파일 관리…",
+  "config_manager": "프로필 및 파일",
+  "save_as_profile": "현재 구성을 새 프로필로 저장…",
+  "profile_switch_hint": "프로필을 전환하거나 TOML 파일 관리자 열기",
+  "profile_save_hint": "프로필을 저장하기 전에 현재 편집을 저장하거나 버리세요",
+  "profile_list_long": "프로필이 너무 많습니다. 프로필 및 파일 창에서 관리하세요.",
+  "profile_list_long_short": "(목록이 너무 김)",
+  "no_profiles": "아직 프로필이 없습니다. 프로필 및 파일을 클릭하여 만드세요.",
+  "profile_reason": "{name} · {reason}"
+}

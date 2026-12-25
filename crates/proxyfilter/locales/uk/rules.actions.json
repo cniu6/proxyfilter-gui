@@ -1,0 +1,9 @@
+{
+  "edit": "Змінити",
+  "clone": "Копія",
+  "remove": "Прибрати",
+  "confirm_delete": "Видалити?",
+  "confirm_delete_rule": "Видалити правило «{name}»?",
+  "edit_rule": "Змінити правило {name}",
+  "delete_title": "Видалити правило?"
+}

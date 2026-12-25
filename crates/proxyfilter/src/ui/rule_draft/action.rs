@@ -6,7 +6,7 @@ use super::validation::{Cause, Issue, Slot};
 use crate::i18n::rule_editor as tr;
 #[cfg(test)]
 use proxyfilter_core::ProxyProtocol;
-use proxyfilter_core::{ProxyNode, RoutingRule, RuleAction};
+use proxyfilter_core::{ProxyNode, RoutingRule, RuleAction, UdpEgress};
 
 /// The four action kinds the segmented control offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +131,7 @@ impl ActionSpec {
     }
 }
 
-/// The single egress choice shared by the TCP and UDP action selectors.
+/// The rule's egress choice: the TCP side's, which UDP follows unless told otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum NicSel {
     Any,
@@ -160,48 +160,60 @@ fn action_nic_need(action: &RuleAction, via_nic: Option<&str>) -> NicNeed {
     }
 }
 
-/// Two non-block actions conflict when they demand different egresses: two
-/// different adapters, or one explicit adapter against the system default.
-/// A single rule-level nic choice cannot express either layout.
-fn needs_differ(a: &NicNeed, b: &NicNeed) -> bool {
-    use NicNeed::{Default, Ignore, Specific};
-    match (a, b) {
-        (Ignore, _) | (_, Ignore) => false,
-        (Default, Default) => false,
-        (Specific(x), Specific(y)) => x != y,
-        (Default, Specific(_)) | (Specific(_), Default) => true,
-    }
+/// Where the UDP action leaves, relative to the rule's own egress choice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum UdpNic {
+    /// The same choice as TCP.
+    #[default]
+    Follow,
+    /// No rule-level adapter for UDP.
+    System,
+    /// A rule-level adapter of its own; `None` until the user picks one.
+    Adapter(Option<String>),
 }
 
-/// Hand-edited profiles can bind TCP and UDP to different adapters, which the
-/// draft's single nic choice cannot represent. Such rules keep their original
-/// actions until the user edits an action or nic control.
-pub(super) fn nic_conflict(rule: &RoutingRule) -> bool {
-    let Some(udp) = rule.udp_action.as_ref() else {
-        return false;
-    };
-    needs_differ(
-        &action_nic_need(&rule.action, rule.via_nic.as_deref()),
-        &action_nic_need(udp, rule.via_nic.as_deref()),
-    )
-}
-
-/// The nic the draft should show: the first explicit adapter any action
-/// needs. For a conflicted rule this is only a display default — saving an
-/// untouched draft restores the original trio verbatim.
+/// The nic the draft shows for the rule: what TCP asks for. A blocked TCP
+/// side has no say, so the UDP action's adapter is shown instead.
 pub(super) fn draft_nic(rule: &RoutingRule) -> NicSel {
-    for action in [&rule.action].into_iter().chain(rule.udp_action.as_ref()) {
-        if let NicNeed::Specific(id) = action_nic_need(action, rule.via_nic.as_deref()) {
-            return NicSel::Id(id);
+    let need = match action_nic_need(&rule.action, rule.via_nic.as_deref()) {
+        NicNeed::Ignore if rule.udp_egress.is_none() => {
+            rule.udp_action.as_ref().map_or(NicNeed::Ignore, |udp| {
+                action_nic_need(udp, rule.via_nic.as_deref())
+            })
         }
+        need => need,
+    };
+    match need {
+        NicNeed::Specific(id) => NicSel::Id(id),
+        NicNeed::Default | NicNeed::Ignore => NicSel::Any,
     }
-    NicSel::Any
+}
+
+/// The UDP side's adapter choice as the saved rule expresses it.
+pub(super) fn draft_udp_nic(rule: &RoutingRule) -> UdpNic {
+    let Some(udp) = rule.udp_action.as_ref() else {
+        return UdpNic::Follow;
+    };
+    match &rule.udp_egress {
+        Some(UdpEgress::System) => return UdpNic::System,
+        Some(UdpEgress::Nic(id)) => return UdpNic::Adapter(Some(id.clone())),
+        None => {}
+    }
+    match (
+        action_nic_need(udp, rule.via_nic.as_deref()),
+        draft_nic(rule),
+    ) {
+        (NicNeed::Specific(id), NicSel::Id(shared)) if id == shared => UdpNic::Follow,
+        (NicNeed::Specific(id), _) => UdpNic::Adapter(Some(id)),
+        (NicNeed::Default, NicSel::Id(_)) => UdpNic::System,
+        _ => UdpNic::Follow,
+    }
 }
 
 /// UDP candidates must have UDP enabled on a supported UDP relay protocol
 /// with valid credentials and cipher settings.
 pub fn udp_node_ok(node: &ProxyNode) -> bool {
-    node.supports_udp && node.protocol.supports_mixed_udp() && node.auth_issue().is_none()
+    udp_fit(node) == UdpFit::Ready
 }
 
 #[cfg(test)]
@@ -243,22 +255,81 @@ mod udp_tests {
     }
 }
 
-/// Resolve both selectors into the stored triple `(action, udp_action,
-/// via_nic)`. Both actions share one nic, so their `via_nic` contributions
-/// are identical whenever both are proxied.
+/// The stored form of both selectors and their adapter choices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Resolved {
+    pub action: RuleAction,
+    pub udp_action: Option<RuleAction>,
+    pub via_nic: Option<String>,
+    pub udp_egress: Option<UdpEgress>,
+}
+
+/// Resolve both selectors into what the rule stores. A following UDP side
+/// shares `via_nic`; one with its own choice keeps it in `DirectNic` when
+/// direct and in `udp_egress` when proxied.
 pub(super) fn resolve_actions(
     tcp: &ActionSpec,
-    udp: Option<&ActionSpec>,
+    udp: Option<(&ActionSpec, &UdpNic)>,
     nic: &NicSel,
-) -> Result<(RuleAction, Option<RuleAction>, Option<String>), Issue> {
-    let action = tcp.to_action(nic, Slot::Action)?;
-    let udp_action = udp
-        .map(|spec| spec.to_action(nic, Slot::UdpAction))
-        .transpose()?;
-    let via_nic = tcp
-        .via_nic(nic)
-        .or_else(|| udp.and_then(|spec| spec.via_nic(nic)));
-    Ok((action, udp_action, via_nic))
+) -> Result<Resolved, Issue> {
+    let mut resolved = Resolved {
+        action: tcp.to_action(nic, Slot::Action)?,
+        udp_action: None,
+        via_nic: tcp.via_nic(nic),
+        udp_egress: None,
+    };
+    let Some((spec, udp_nic)) = udp else {
+        return Ok(resolved);
+    };
+    // The UDP adapter is decided here alone, never by a loaded `DirectNic`.
+    let spec = ActionSpec {
+        direct_nic: None,
+        ..spec.clone()
+    };
+    let own = match udp_nic {
+        _ if spec.pick == ActionPick::Block => None,
+        UdpNic::Follow => None,
+        UdpNic::System => Some(NicSel::Any),
+        UdpNic::Adapter(Some(id)) => Some(NicSel::Id(id.clone())),
+        UdpNic::Adapter(None) => return Err(Slot::Nic.issue(tr::reason_nic)),
+    };
+    let udp_action = spec.to_action(own.as_ref().unwrap_or(nic), Slot::UdpAction)?;
+    match own {
+        None => resolved.via_nic = resolved.via_nic.or_else(|| spec.via_nic(nic)),
+        Some(own) if matches!(spec.pick, ActionPick::Proxy | ActionPick::Adaptive) => {
+            resolved.udp_egress = Some(match own {
+                NicSel::Any => UdpEgress::System,
+                NicSel::Id(id) => UdpEgress::Nic(id),
+            });
+        }
+        Some(_) => {}
+    }
+    resolved.udp_action = Some(udp_action);
+    Ok(resolved)
+}
+
+/// Whether a node can carry a rule's UDP, and what stands in the way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UdpFit {
+    Ready,
+    /// The protocol can relay UDP but the node has it switched off.
+    Disabled,
+    /// HTTP, HTTPS and SOCKS4a tunnel TCP only.
+    Protocol,
+    /// The credentials or cipher settings cannot be dialed.
+    Credentials,
+}
+
+pub fn udp_fit(node: &ProxyNode) -> UdpFit {
+    if !node.protocol.supports_mixed_udp() {
+        UdpFit::Protocol
+    } else if node.auth_issue().is_some() {
+        UdpFit::Credentials
+    } else if !node.supports_udp {
+        UdpFit::Disabled
+    } else {
+        UdpFit::Ready
+    }
 }
 
 /// The second selector opens on a harmless kind: direct stays direct, every

@@ -1,0 +1,20 @@
+{
+  "start_listening": "Démarrer l’écoute",
+  "stop_listening": "Arrêter l’écoute",
+  "stop_warning": "L’arrêt de l’écouteur coupera les connexions en cours.",
+  "switch_engine": "Changer de moteur",
+  "manage_engines": "Gérer les écouteurs…",
+  "run_beside": "Exécuter en plus",
+  "beside_port": "Port Mixed local {address}",
+  "engine_not_implemented": "Ce moteur n’est pas implémenté",
+  "engine_reserved": "Réservé (indisponible)",
+  "manage_profiles": "Gérer les profils et fichiers…",
+  "config_manager": "Profils et fichiers",
+  "save_as_profile": "Enregistrer comme nouveau profil…",
+  "profile_switch_hint": "Changer de profil ou ouvrir le gestionnaire de fichiers TOML",
+  "profile_save_hint": "Enregistrez ou abandonnez la modification en cours avant d’enregistrer un profil",
+  "profile_list_long": "Trop de profils. Ouvrez « Profils et fichiers » pour les gérer.",
+  "profile_list_long_short": "(liste trop longue)",
+  "no_profiles": "Aucun profil. Cliquez sur « Profils et fichiers » pour en créer un.",
+  "profile_reason": "{name} · {reason}"
+}

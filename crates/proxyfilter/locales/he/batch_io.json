@@ -1,0 +1,21 @@
+{
+  "copy_export": "העתקת הייצוא",
+  "copy_selected": "העתקת הנבחרים",
+  "paste_import": "ייבוא בהדבקה",
+  "title_rules": "הדבקת כללים באצווה",
+  "title_proxies": "הדבקת פרוקסי באצווה",
+  "paste_clipboard": "הדבקה מהלוח",
+  "clear": "ניקוי",
+  "mode_append": "הוספה לקיים",
+  "mode_replace": "החלפת הכול",
+  "paste_hint": "הדביקו כאן טקסט TOML או JSON. התצוגה המקדימה מציגה כמויות בלבד ולעולם לא כתובות או פרטי גישה.",
+  "clipboard_empty": "הלוח ריק או שאין בו טקסט.",
+  "nothing_to_copy": "אין מה להעתיק.",
+  "apply": "ייבוא",
+  "copied_rules": "הועתקו כ-TOML. כללים: {count}",
+  "copied_proxies": "הועתקו כ-TOML. פריטי פרוקסי: {count}",
+  "imported_rules": "כללים שיובאו: {count}",
+  "imported_proxies": "פריטי פרוקסי שיובאו: {count}",
+  "summary_rules": "תקין. כללים: {rules} · קבוצות: {groups} · תגיות: {tags}",
+  "summary_proxies": "תקין. צמתים: {nodes} · קבוצות: {groups} · שרשראות: {chains}"
+}

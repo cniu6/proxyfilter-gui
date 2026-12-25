@@ -9,11 +9,11 @@
 //! the text: the label stays on the track's middle, the same line as the text
 //! of every button beside the control.
 use crate::i18n::shell as tr;
-use crate::ui::tokens::{self, BODY, ROW_RADIUS};
+use crate::ui::tokens::{BODY, ROW_RADIUS};
+use crate::ui::widgets::motion;
 use crate::ui::{palette, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::base::animation::cubic_bezier;
-use gpui_kit::base::motion::{transition_with_status, MotionStatus, Transition};
+use gpui_kit::base::motion::{transition_with_status, MotionStatus};
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::{
     h_flex, theme::ActiveTheme, tooltip::Tooltip, v_flex, Icon, Sizable, StyledExt,
@@ -22,7 +22,6 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 #[derive(Default)]
 struct SegBounds {
@@ -86,7 +85,6 @@ struct SegItem {
 #[derive(IntoElement)]
 struct SlidingSegmented {
     id: SharedString,
-    compact: bool,
     wrap: bool,
     /// Items to a row; the strip stays on one row when they all fit in it.
     per_row: usize,
@@ -108,13 +106,7 @@ impl RenderOnce for SlidingSegmented {
             .and_then(|idx| bounds_ref.borrow().relative_rect(idx));
 
         let animated_rect = if let Some((tx, ty, tw, th)) = target {
-            let animate = crate::ui::animations_enabled() && !cx.reduce_motion();
-            let policy = Transition::new(Duration::from_millis(if animate {
-                tokens::nav_slide_ms()
-            } else {
-                0
-            }))
-            .ease(cubic_bezier(0.33, 0., 0.1, 1.));
+            let policy = motion::policy(cx);
             let mx = transition_with_status(
                 ElementId::Name(format!("seg-x-{}", self.id).into()),
                 tx,
@@ -158,7 +150,7 @@ impl RenderOnce for SlidingSegmented {
         };
 
         let inner_radius = px((f32::from(ROW_RADIUS) - 1.5).max(3.));
-        let item_h = if self.compact { px(24.) } else { px(26.) };
+        let item_h = px(26.);
         let checked_bg = palette::checked(cx);
         let hover_bg = theme.secondary_hover.opacity(0.65);
         let primary = theme.primary;
@@ -281,7 +273,10 @@ impl RenderOnce for SlidingSegmented {
         div()
             .relative()
             .min_w_0()
-            .flex_shrink_0()
+            // A wrapping strip has to be allowed to narrow, or its long names
+            // run past the edge of the window instead of folding.
+            .when(self.wrap, |track| track.max_w_full())
+            .when(!self.wrap, |track| track.flex_shrink_0())
             .rounded(ROW_RADIUS)
             .border_1()
             .border_color(theme.border)
@@ -393,9 +388,8 @@ where
             }
         })
         .collect();
-    h_flex().min_w_0().child(SlidingSegmented {
+    h_flex().min_w_0().max_w_full().child(SlidingSegmented {
         id,
-        compact: false,
         wrap,
         per_row: usize::MAX,
         selected: selected_index,
@@ -465,7 +459,6 @@ where
         .collect();
     h_flex().min_w_0().child(SlidingSegmented {
         id: id.into(),
-        compact: false,
         wrap: false,
         per_row: tabs_per_row(&widths, room),
         selected: selected_index,
@@ -512,7 +505,6 @@ where
         .collect();
     h_flex().min_w_0().child(SlidingSegmented {
         id,
-        compact: true,
         wrap: false,
         per_row: usize::MAX,
         selected: selected_index,

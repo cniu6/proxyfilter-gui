@@ -3,7 +3,8 @@
 //! network namespace; the server reports the source address it saw, and two
 //! fake SOCKS5 proxies log every target they relay. Together that tells apart
 //! "direct", "through A", "through B", "through the chain A then B", "out of
-//! the second NIC" and "blocked".
+//! the second NIC" and "blocked". A third proxy R sits behind both links, so
+//! the NIC used to reach a proxy shows too.
 //!
 //! The fake proxies run as a separate process with no rule exempting them, so
 //! the engines must recognise a local proxy core by themselves; a loop would
@@ -17,7 +18,7 @@ use arc_swap::ArcSwap;
 use proxyfilter_core::{
     AdvancedProtectionConfig, DefaultRulePolicy, DnsAndLeakConfig, EngineMode, NicMissingPolicy,
     ProxyChain, ProxyNode, ProxyProtocol, RoutingRule, RuleAction, RuleEngine, Tables,
-    TelemetryStore, TransportProtocol,
+    TelemetryStore, TransportProtocol, UdpEgress,
 };
 use proxyfilter_engine::{EngineContext, EngineRegistry, EngineStatus, LoopGuard};
 use std::net::SocketAddr;
@@ -32,6 +33,7 @@ const MAIN_NIC: &str = "203.0.113.1";
 const SECOND_NIC: &str = "198.51.100.1";
 const PROXY_A: &str = "127.0.0.1:18001";
 const PROXY_B: &str = "127.0.0.1:18002";
+const PROXY_R: &str = "100.64.0.6:18003";
 const MIXED: &str = "127.0.0.1:17890";
 /// Set in the child process that hosts the fake proxies; holds the log path.
 const PROXY_ENV: &str = "PROXYFILTER_EXIT_PROXIES";
@@ -195,15 +197,27 @@ impl Proxies {
         Self { child, log }
     }
 
+    fn remote_log() -> PathBuf {
+        std::env::var_os("PROXYFILTER_REMOTE_LOG")
+            .expect("set by route-exits.sh")
+            .into()
+    }
+
     fn clear(&self) {
         let _ = std::fs::remove_file(&self.log);
+        std::fs::write(Self::remote_log(), "").unwrap();
     }
 
     fn lines(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.log)
-            .unwrap_or_default()
-            .lines()
-            .map(String::from)
+        [self.log.clone(), Self::remote_log()]
+            .iter()
+            .flat_map(|log| {
+                std::fs::read_to_string(log)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 }
@@ -262,10 +276,19 @@ fn rule(
         via_nic: None,
         nic_missing_policy: NicMissingPolicy::Block,
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],
         hit_count: 0,
+    }
+}
+
+/// A rule whose UDP side differs from its TCP side.
+fn split(port: &str, action: RuleAction, udp: RuleAction) -> RoutingRule {
+    RoutingRule {
+        udp_action: Some(udp),
+        ..rule(&format!("split-{port}"), 50, &[], port, action)
     }
 }
 
@@ -297,8 +320,53 @@ fn context() -> Arc<EngineContext> {
                 "7005",
                 RuleAction::DirectNic("veth-b".into()),
             ),
+            split(
+                "7007",
+                RuleAction::Proxy("A".into()),
+                RuleAction::Proxy("B".into()),
+            ),
+            split(
+                "7008",
+                RuleAction::DirectNic("veth-b".into()),
+                RuleAction::Direct,
+            ),
+            split(
+                "7009",
+                RuleAction::Direct,
+                RuleAction::DirectNic("veth-b".into()),
+            ),
+            RoutingRule {
+                via_nic: Some("veth-b".into()),
+                udp_egress: Some(UdpEgress::System),
+                ..split(
+                    "7010",
+                    RuleAction::Proxy("R".into()),
+                    RuleAction::Proxy("R".into()),
+                )
+            },
+            RoutingRule {
+                udp_egress: Some(UdpEgress::Nic("veth-b".into())),
+                ..split(
+                    "7011",
+                    RuleAction::Proxy("R".into()),
+                    RuleAction::Proxy("R".into()),
+                )
+            },
+            split(
+                "7012",
+                RuleAction::Block,
+                RuleAction::AdaptiveGroup {
+                    candidates: vec!["A".into(), "B".into()],
+                    fallback_direct: false,
+                    max_latency_ms: 100,
+                },
+            ),
         ],
-        proxies: vec![node("A", PROXY_A, false), node("B", PROXY_B, true)],
+        proxies: vec![
+            node("A", PROXY_A, false),
+            node("B", PROXY_B, true),
+            node("R", PROXY_R, true),
+        ],
         groups: vec![],
         chains: vec![ProxyChain {
             id: "C".into(),
@@ -324,6 +392,7 @@ fn context() -> Arc<EngineContext> {
         tun_mtu: 1500,
         tun_ipv6: false,
         port: None,
+        stack: Default::default(),
     })
 }
 
@@ -375,7 +444,14 @@ fn exit(peer: Option<String>, log: &[String], kind: &str, port: u16) -> String {
             .any(|l| l.starts_with(&format!("{name} {kind} ")) && l.ends_with(&target))
     };
     let a_to_b = log.iter().any(|l| l == &format!("A tcp {PROXY_B}"));
+    // R names the address the engine reached it from.
+    let remote = |nic: &str| {
+        log.iter()
+            .any(|l| l == &format!("R {kind} {target} from {nic}"))
+    };
     match () {
+        _ if remote(MAIN_NIC) => "R".into(),
+        _ if remote(SECOND_NIC) => "R@nic-b".into(),
         _ if a_to_b && via("B") => "A>B".into(),
         _ if via("A") => "A".into(),
         _ if via("B") => "B".into(),
@@ -402,7 +478,7 @@ fn check_exits(mode: EngineMode) -> Vec<String> {
     assert_eq!(engine.status(), EngineStatus::Running);
     let socks = mode == EngineMode::MixedInbound;
 
-    let cases: [(&str, &Path, &str, u16, &str); 16] = [
+    let cases: [(&str, &Path, &str, u16, &str); 28] = [
         ("default rule", &allowed, "tcp", 7, "direct"),
         ("port 7001 to A", &allowed, "tcp", 7001, "A"),
         ("port 7002 to B", &allowed, "tcp", 7002, "B"),
@@ -425,6 +501,18 @@ fn check_exits(mode: EngineMode) -> Vec<String> {
         ("UDP 7001, A has no UDP", &allowed, "udp", 7001, "blocked"),
         ("UDP 7003 blocked", &allowed, "udp", 7003, "blocked"),
         ("UDP python3 blocked", &blocked, "udp", 7, "blocked"),
+        ("split: TCP to A", &allowed, "tcp", 7007, "A"),
+        ("split: UDP to B", &allowed, "udp", 7007, "B"),
+        ("split: TCP on NIC b", &allowed, "tcp", 7008, "nic-b"),
+        ("split: UDP system route", &allowed, "udp", 7008, "direct"),
+        ("split: TCP direct", &allowed, "tcp", 7009, "direct"),
+        ("split: UDP on NIC b", &allowed, "udp", 7009, "nic-b"),
+        ("R: TCP over NIC b", &allowed, "tcp", 7010, "R@nic-b"),
+        ("R: UDP system route", &allowed, "udp", 7010, "R"),
+        ("R: TCP system route", &allowed, "tcp", 7011, "R"),
+        ("R: UDP over NIC b", &allowed, "udp", 7011, "R@nic-b"),
+        ("split: TCP blocked", &allowed, "tcp", 7012, "blocked"),
+        ("split: UDP group picks B", &allowed, "udp", 7012, "B"),
     ];
     let mut failed = vec![];
     for (label, app, kind, port, expected) in cases {

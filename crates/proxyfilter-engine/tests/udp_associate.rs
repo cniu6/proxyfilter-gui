@@ -43,6 +43,7 @@ impl Mixed {
             tun_mtu: 1500,
             tun_ipv6: false,
             port: None,
+            stack: Default::default(),
         });
         let (tx, rx) = watch::channel(false);
         let task = tokio::spawn(serve_listener(listener, ctx.clone(), rx));
@@ -223,6 +224,7 @@ async fn udp_rule_reload_and_self_loops_cannot_reuse_an_open_route() {
                 via_nic: None,
                 nic_missing_policy: Default::default(),
                 udp_action: None,
+                udp_egress: None,
                 match_any_host: false,
                 group: None,
                 tags: vec![],
@@ -463,6 +465,7 @@ async fn udp_preview_rejects_resolved_cidrs_without_counting_extra_hits() {
             via_nic: None,
             nic_missing_policy: Default::default(),
             udp_action: None,
+            udp_egress: None,
             match_any_host: false,
             group: None,
             tags: vec![],
@@ -553,6 +556,7 @@ fn extended_rule(id: &str, action: RuleAction, udp_action: Option<RuleAction>) -
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: vec![],

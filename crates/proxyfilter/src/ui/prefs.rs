@@ -1,7 +1,7 @@
 //! Small UI preferences persisted next to `config.toml` as `ui_prefs.toml`.
 //! The file is a flat `key = "value"` list; anything unreadable resets to
 //! defaults rather than blocking startup, and writes are best-effort.
-use super::table_prefs::TablePrefs;
+use super::table_prefs::{read_dialog, DialogSizes, TablePrefs};
 use std::path::{Path, PathBuf};
 
 /// Three-state appearance preference. `System` follows Windows app mode.
@@ -237,6 +237,8 @@ pub struct UiPrefs {
     pub hold_order: bool,
     /// Column widths, hidden columns and sorting the user changed.
     pub tables: TablePrefs,
+    /// Dialogs the user sized.
+    pub dialogs: DialogSizes,
 }
 
 impl Default for UiPrefs {
@@ -261,6 +263,7 @@ impl Default for UiPrefs {
             conn_grouped: false,
             hold_order: true,
             tables: TablePrefs::default(),
+            dialogs: DialogSizes::default(),
         }
     }
 }
@@ -315,7 +318,10 @@ impl UiPrefs {
                 }
                 "conn_grouped" => prefs.conn_grouped = parse_flag(inner, false),
                 "hold_order" => prefs.hold_order = parse_flag(inner, true),
-                _ => prefs.tables.read(key, inner),
+                _ => match key.strip_prefix("dlg.") {
+                    Some(name) => read_dialog(&mut prefs.dialogs, name, inner),
+                    None => prefs.tables.read(key, inner),
+                },
             }
         }
         prefs
@@ -334,6 +340,13 @@ impl UiPrefs {
             .details_width
             .map(|w| w.to_string())
             .unwrap_or_default();
+        let dialogs: String = self
+            .dialogs
+            .iter()
+            .map(|(name, (width, height))| {
+                line(&format!("dlg.{name}"), &format!("{width},{height}"))
+            })
+            .collect();
         let body = [
             line("theme", self.theme.key()),
             line("backdrop", self.backdrop.key()),
@@ -354,6 +367,7 @@ impl UiPrefs {
             line("conn_grouped", flag_key(self.conn_grouped)),
             line("hold_order", flag_key(self.hold_order)),
             self.tables.write(line),
+            dialogs,
         ]
         .concat();
         std::fs::write(prefs_path(data_dir), body)
@@ -408,6 +422,7 @@ mod tests {
                 tables.set_sort("conn", Some(("down", true)));
                 tables
             },
+            dialogs: DialogSizes::from([("picker".into(), (1200, 700)), ("tun".into(), (640, 0))]),
         };
         prefs.save(&dir).unwrap();
         assert_eq!(UiPrefs::load(&dir), prefs);

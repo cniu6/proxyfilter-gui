@@ -61,7 +61,7 @@ fn valid_tag(tag: &str) -> bool {
 }
 
 fn is_builtin_tag(tag: &str) -> bool {
-    matches!(tag, "en" | "zh-CN" | "zh-TW" | "ja-JP")
+    super::Locale::ALL.iter().any(|locale| locale.tag() == tag)
 }
 
 fn read_bounded_json(path: &Path) -> Option<serde_json::Value> {

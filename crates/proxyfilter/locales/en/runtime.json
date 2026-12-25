@@ -1,5 +1,6 @@
 {
-  "data_lock": "Cannot lock the data directory. Check write access and close any other instance.",
+  "data_lock": "Another ProxyFilterGUI instance is already running and using the data directory.",
+  "data_access": "Cannot write to the data directory. Check that your user has write access to it.",
   "config_read": "Cannot read the routing profile. Check the profile and its backup.",
   "config_invalid": "The routing profile is invalid. Review its settings.",
   "config_create": "Cannot save the initial profile. Check write access.",
@@ -18,6 +19,10 @@
   "cleanup": "Cannot release the pending listener. Check the port before retrying.",
   "start": "Cannot start the listener. Check the address and whether the port is in use.",
   "engine_start": "The engine could not start. Check its requirements on the Proxy Engines page, or choose another engine.",
+  "stack_port": "The local Mixed port did not start; check that its port is free. The routing engine keeps running.",
+  "stack_guard": "The firewall rules stacked on this engine did not start, so the engine was stopped.",
+  "strict_needs_admin": "Strict mode is on and the network stays blocked. Restart ProxyFilterGUI as administrator to route traffic or turn strict mode off.",
+  "strict_failed": "Strict mode could not be changed. Traffic may stay blocked; strict-recovery.cmd in the data folder removes it.",
   "stop": "Cannot stop the listener completely. Check its status and retry.",
   "unsupported": "This engine is not implemented and cannot be enabled.",
   "listener_stopped": "The listener stopped unexpectedly.",

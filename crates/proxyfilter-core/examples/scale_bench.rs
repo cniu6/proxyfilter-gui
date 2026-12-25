@@ -86,6 +86,7 @@ fn base_rule(i: usize, priority: i32) -> RoutingRule {
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         hit_count: 0,
         group: None,

@@ -8,6 +8,8 @@ use crate::i18n::{
 use crate::ui::controls::perform_delete;
 use crate::ui::shell::overlay;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -36,9 +38,13 @@ fn dismiss_backdrop(
     }
 }
 
+const CONFIRM: Spec = Spec::small("confirm", 440.);
+const ELEVATE: Spec = Spec::small("elevate", 480.);
+
 pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Stateful<Div>> {
     match &app.confirm {
         Some(Confirm::DiscardRule) => Some(modal_frame(
+            app,
             "confirm-discard-rule-modal",
             Tone::Danger,
             re_tr::discard_title(),
@@ -69,6 +75,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             cx,
         )),
         Some(Confirm::DiscardNode) => Some(modal_frame(
+            app,
             "confirm-discard-node-modal",
             Tone::Danger,
             nodes_tr::discard_node_title(),
@@ -99,6 +106,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             cx,
         )),
         Some(Confirm::DiscardGroup) => Some(modal_frame(
+            app,
             "confirm-discard-group-modal",
             Tone::Danger,
             nodes_tr::discard_group_title(),
@@ -129,6 +137,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             cx,
         )),
         Some(Confirm::DiscardChain) => Some(modal_frame(
+            app,
             "confirm-discard-chain-modal",
             Tone::Danger,
             crate::i18n::chains::discard_title(),
@@ -160,6 +169,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         Some(Confirm::DiscardProfile(next_target)) => {
             let next_target = next_target.clone();
             Some(modal_frame(
+            app,
                 "confirm-discard-profile-modal",
                 Tone::Danger,
                 prof_tr::discard_title(),
@@ -222,6 +232,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .unwrap_or_else(|| id.clone());
             let item = Confirm::DeleteRule(id.clone());
             Some(delete_modal(
+                app,
                 "confirm-delete-rule-modal",
                 r_act_tr::delete_title(),
                 r_act_tr::confirm_delete_rule(name),
@@ -242,6 +253,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .unwrap_or_else(|| id.clone());
             let item = Confirm::DeleteNode(id.clone());
             Some(delete_modal(
+                app,
                 "confirm-delete-node-modal",
                 nodes_tr::delete_node_title(),
                 nodes_tr::confirm_delete_named(name),
@@ -262,6 +274,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .unwrap_or_else(|| id.clone());
             let item = Confirm::DeleteGroup(id.clone());
             Some(delete_modal(
+                app,
                 "confirm-delete-group-modal",
                 nodes_tr::delete_group_title(),
                 nodes_tr::confirm_delete_named(name),
@@ -282,6 +295,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .unwrap_or_else(|| id.clone());
             let item = Confirm::DeleteChain(id.clone());
             Some(delete_modal(
+                app,
                 "confirm-delete-chain-modal",
                 crate::i18n::chains::delete_title(),
                 nodes_tr::confirm_delete_named(name),
@@ -300,6 +314,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 .unwrap_or_else(|| id.clone());
             let item = Confirm::DeleteProfile(id.clone());
             Some(delete_modal(
+                app,
                 "confirm-delete-profile-modal",
                 prof_tr::delete_title(),
                 prof_tr::confirm_delete_named(name),
@@ -309,6 +324,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             ))
         }
         Some(Confirm::ClearLogs) => Some(modal_frame(
+            app,
             "confirm-clear-logs-modal",
             Tone::Danger,
             set_tr::clear_logs(),
@@ -342,6 +358,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             let (title, danger, actions) = super::engines::confirm_modal_actions(review, cx);
             let close_on_backdrop = super::engines::cancel_listener(cx);
             Some(modal_frame(
+                app,
                 "confirm-engine-modal",
                 if danger { Tone::Danger } else { Tone::Warning },
                 title,
@@ -352,6 +369,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             ))
         }
         Some(Confirm::ExportPlaintextFile) => Some(modal_frame(
+            app,
             "confirm-export-plaintext-modal",
             Tone::Warning,
             crate::i18n::encryption::export_warning_title(),
@@ -382,6 +400,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
             cx,
         )),
         Some(Confirm::CopyPlaintextToml) => Some(modal_frame(
+            app,
             "confirm-copy-plaintext-modal",
             Tone::Warning,
             crate::i18n::encryption::copy_warning_title(),
@@ -416,6 +435,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         Some(Confirm::CopyPlaintextBatch(kind)) => {
             let kind = *kind;
             Some(modal_frame(
+                app,
                 "confirm-copy-plaintext-batch-modal",
                 Tone::Warning,
                 crate::i18n::encryption::copy_warning_title(),
@@ -444,12 +464,13 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
-        Some(Confirm::Elevate(modal)) => Some(elevation_modal(modal, cx)),
+        Some(Confirm::Elevate(modal)) => Some(elevation_modal(app, modal, cx)),
         None => None,
     }
 }
 
 fn elevation_modal(
+    app: &ProxyFilterApp,
     modal: &crate::elevation::ElevationModal,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
@@ -514,6 +535,7 @@ fn elevation_modal(
     };
 
     let header = h_flex()
+        .flex_shrink_0()
         .items_center()
         .justify_between()
         .gap_2()
@@ -549,7 +571,6 @@ fn elevation_modal(
         )
         .child(
             Button::new("elevate-modal-close")
-                .dense()
                 .ghost()
                 .icon(IconName::Close)
                 .disabled(busy)
@@ -596,8 +617,6 @@ fn elevation_modal(
 
     let dialog = v_flex()
         .id("confirm-elevate-modal")
-        .w(px(480.))
-        .max_w_full()
         .rounded(tokens::CARD_RADIUS)
         .bg(theme.popover)
         .border_1()
@@ -608,23 +627,36 @@ fn elevation_modal(
         .child(header)
         .child(
             v_flex()
+                .flex_auto()
+                .min_h_0()
                 .p_4()
                 .gap_3()
                 .child(
-                    div()
-                        .text_size(tokens::BODY)
-                        .text_color(theme.muted_foreground)
-                        .child(eng_tr::elevate_modal_desc(modal.target.display_name())),
+                    v_flex()
+                        .id("elevate-body")
+                        .flex_auto()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(tokens::BODY)
+                                .text_color(theme.muted_foreground)
+                                .child(prose(eng_tr::elevate_modal_desc(
+                                    modal.target.display_name(),
+                                ))),
+                        )
+                        .child(steps_box.flex_shrink_0())
+                        .child(
+                            div()
+                                .text_size(tokens::CAPTION)
+                                .text_color(status_color)
+                                .child(status_text),
+                        ),
                 )
-                .child(steps_box)
-                .child(
-                    div()
-                        .text_size(tokens::CAPTION)
-                        .text_color(status_color)
-                        .child(status_text),
-                )
-                .child(actions),
+                .child(actions.flex_shrink_0()),
         );
+    let dialog = resizable::dialog(app, ELEVATE, dialog, cx);
 
     let weak = cx.weak_entity();
     div()
@@ -654,6 +686,7 @@ fn elevation_modal(
 }
 
 fn delete_modal(
+    app: &ProxyFilterApp,
     id: &'static str,
     title: impl Into<SharedString>,
     body: impl Into<SharedString>,
@@ -662,6 +695,7 @@ fn delete_modal(
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
     modal_frame(
+        app,
         id,
         Tone::Danger,
         title,
@@ -692,7 +726,9 @@ fn delete_modal(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn modal_frame(
+    app: &ProxyFilterApp,
     id: &'static str,
     tone: Tone,
     title: impl Into<SharedString>,
@@ -709,6 +745,7 @@ fn modal_frame(
         Tone::Danger => (theme.danger, AssetIcon::ShieldAlert),
     };
     let header = h_flex()
+        .flex_shrink_0()
         .items_center()
         .justify_between()
         .gap_2()
@@ -744,7 +781,6 @@ fn modal_frame(
         )
         .child(
             Button::new("confirm-modal-close")
-                .dense()
                 .ghost()
                 .icon(IconName::Close)
                 .accessibility_label(common::close())
@@ -757,8 +793,6 @@ fn modal_frame(
 
     let dialog = v_flex()
         .id(id)
-        .w(px(440.))
-        .max_w_full()
         .rounded(tokens::CARD_RADIUS)
         .bg(theme.popover)
         .border_1()
@@ -769,16 +803,23 @@ fn modal_frame(
         .child(header)
         .child(
             v_flex()
+                .flex_auto()
+                .min_h_0()
                 .p_4()
                 .gap_4()
                 .child(
                     div()
+                        .id("confirm-modal-text")
+                        .flex_auto()
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .text_size(tokens::BODY)
                         .text_color(theme.muted_foreground)
-                        .child(warning.clone()),
+                        .child(prose(warning.clone())),
                 )
-                .child(actions),
+                .child(actions.flex_shrink_0()),
         );
+    let dialog = resizable::dialog(app, CONFIRM, dialog, cx);
 
     div()
         .id("confirm-modal-backdrop")

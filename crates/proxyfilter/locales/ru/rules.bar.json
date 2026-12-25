@@ -1,0 +1,20 @@
+{
+  "start_listening": "Запустить порт",
+  "stop_listening": "Остановить порт",
+  "stop_warning": "Остановка порта разорвёт текущие соединения.",
+  "switch_engine": "Сменить движок",
+  "manage_engines": "Управление движками…",
+  "run_beside": "Запускать вместе",
+  "beside_port": "Локальный порт Mixed {address}",
+  "engine_not_implemented": "Этот движок не реализован",
+  "engine_reserved": "Резерв (недоступно)",
+  "manage_profiles": "Профили и файлы…",
+  "config_manager": "Профили и файлы",
+  "save_as_profile": "Сохранить текущие как новый профиль…",
+  "profile_switch_hint": "Сменить профиль или открыть файлы TOML",
+  "profile_save_hint": "Сохраните или отмените текущую правку, прежде чем сохранять профиль",
+  "profile_list_long": "Слишком много профилей. Управляйте ими в окне «Профили и файлы».",
+  "profile_list_long_short": "(список слишком длинный)",
+  "no_profiles": "Профилей пока нет. Чтобы создать профиль, нажмите «Профили и файлы».",
+  "profile_reason": "{name} · {reason}"
+}

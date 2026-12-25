@@ -9,6 +9,7 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::PortClients => Problem::new(tr::port_clients, "PF3082"),
         Issue::PortDuplicate => Problem::new(tr::port_duplicate, "PF3083"),
         Issue::PortMixed => Problem::new(tr::port_mixed, "PF3091"),
+        Issue::PortAuth => Problem::new(tr::port_auth, "PF3092"),
         Issue::PortProxy => Problem::new(tr::port_proxy, "PF3084"),
         Issue::Ipv6Mtu => Problem::new(tr::ipv6_mtu, "PF3085"),
         Issue::PortAdapter => Problem::new(tr::port_adapter, "PF3086"),

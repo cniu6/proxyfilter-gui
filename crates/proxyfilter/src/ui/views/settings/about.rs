@@ -5,6 +5,7 @@ use crate::problem::Problem;
 use crate::system::{format_diagnostics, open_folder, open_url, DiagnosticReport};
 use crate::ui::tokens::{BADGE_TEXT, PAGE_TITLE};
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
 use crate::ui::{
     assets,
     components::{card, hint, horizontal_rule, setting_icon_row},
@@ -220,7 +221,7 @@ fn notice_panel(kind: AboutNotice, cx: &App) -> Div {
                     div()
                         .text_size(CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(tr::about_license_body()),
+                        .child(prose(tr::about_license_body())),
                 );
         }
         AboutNotice::ThirdParty => {
@@ -341,7 +342,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                                 div()
                                     .text_size(BODY)
                                     .text_color(fg)
-                                    .child(tr::about_tagline()),
+                                    .child(prose(tr::about_tagline())),
                             )
                             .child(hint(format!("{privilege} · {}", tr::about_copyright()), cx)),
                     ),
@@ -592,7 +593,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
 
     v_flex()
         .w_full()
-        .max_w(px(900.))
+        .max_w(px(1440.))
         .gap_4()
         .child(hero)
         .child(crate::ui::updates::panel(app, cx))

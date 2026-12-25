@@ -44,7 +44,23 @@ fn same_user(stream: &UnixStream) -> bool {
     peer_uid(stream).is_ok_and(|uid| uid == unsafe { libc::geteuid() })
 }
 
+/// A launcher hands the new process a one-shot token that lets a window come
+/// to the front on Wayland; pass it on to the instance that owns the window.
+fn launch_token() -> String {
+    ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_default()
+}
+
+/// Longest wake message read back; real tokens are far shorter.
+const WAKE_LIMIT: u64 = 512;
+
 fn wake_socket(tag: &str) -> std::io::Result<()> {
+    wake_socket_with(tag, &launch_token())
+}
+
+fn wake_socket_with(tag: &str, token: &str) -> std::io::Result<()> {
     let addr = wake_addr(tag)?;
     let mut stream = UnixStream::connect_addr(&addr)?;
     if !same_user(&stream) {
@@ -53,7 +69,19 @@ fn wake_socket(tag: &str) -> std::io::Result<()> {
             "wake endpoint belongs to another user",
         ));
     }
-    stream.write_all(&[1])
+    // One write, so the listener never sees half a token.
+    let mut message = vec![1u8];
+    message.extend_from_slice(token.as_bytes());
+    stream.write_all(&message)
+}
+
+/// The token after the leading wake byte, if the client sent one.
+fn read_token(stream: &mut UnixStream) -> Option<String> {
+    let mut message = Vec::new();
+    // A timeout still leaves what arrived in `message`.
+    let _ = stream.take(WAKE_LIMIT).read_to_end(&mut message);
+    let token = String::from_utf8(message.get(1..)?.to_vec()).ok()?;
+    (!token.is_empty()).then_some(token)
 }
 
 fn spawn_wake_listener(
@@ -75,9 +103,8 @@ fn spawn_wake_listener(
                         // A client that connects but never writes must not starve
                         // later wake requests or block tray shutdown forever.
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
-                        let mut byte = [0u8; 1];
-                        let _ = stream.read(&mut byte);
-                        if events.send(TrayEvent::Show(None)).is_err() {
+                        let token = read_token(&mut stream);
+                        if events.send(TrayEvent::Show(token)).is_err() {
                             break;
                         }
                     }
@@ -490,6 +517,25 @@ mod tests {
         let _ = super::wake_socket(&tag);
         let _ = thread.join();
         assert!(woke, "a silent client starved the wake listener");
+    }
+
+    #[test]
+    fn a_wake_carries_the_launch_token() {
+        use std::time::Duration;
+
+        let tag = format!("test-token-{}", std::process::id());
+        let (events, rx) = std::sync::mpsc::channel();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread = super::spawn_wake_listener(tag.clone(), events, stop.clone()).unwrap();
+        for (sent, expected) in [("launch-1", Some("launch-1".to_owned())), ("", None)] {
+            super::wake_socket_with(&tag, sent).unwrap();
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                crate::tray::TrayEvent::Show(expected)
+            );
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = thread.join();
     }
 
     #[test]

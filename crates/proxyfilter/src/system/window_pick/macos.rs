@@ -287,6 +287,9 @@ impl Drop for Finder {
         }
         if self.lowered {
             crate::system::show_hwnd(self.app);
+            if let Some(window) = self.app_window() {
+                window.makeKeyAndOrderFront(None);
+            }
         }
     }
 }

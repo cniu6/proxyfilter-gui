@@ -1,0 +1,20 @@
+{
+  "start_listening": "Dinlemeyi başlat",
+  "stop_listening": "Dinlemeyi durdur",
+  "stop_warning": "Dinleyiciyi durdurmak geçerli bağlantıları keser.",
+  "switch_engine": "Motoru değiştir",
+  "manage_engines": "Dinleyicileri yönet…",
+  "run_beside": "Birlikte çalıştır",
+  "beside_port": "Yerel Mixed portu {address}",
+  "engine_not_implemented": "Bu motor henüz uygulanmadı",
+  "engine_reserved": "Ayrılmış (kullanılamaz)",
+  "manage_profiles": "Profilleri ve dosyaları yönet…",
+  "config_manager": "Profiller ve dosyalar",
+  "save_as_profile": "Geçerli durumu yeni profil olarak kaydet…",
+  "profile_switch_hint": "Profil değiştirin veya TOML dosya yöneticisini açın",
+  "profile_save_hint": "Profili kaydetmeden önce geçerli düzenlemeyi kaydedin veya atın",
+  "profile_list_long": "Çok fazla profil var. Yönetmek için Profiller ve dosyalar penceresini açın.",
+  "profile_list_long_short": "(liste çok uzun)",
+  "no_profiles": "Henüz profil yok. Oluşturmak için Profiller ve dosyalar'a tıklayın.",
+  "profile_reason": "{name} · {reason}"
+}

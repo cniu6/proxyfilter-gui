@@ -301,6 +301,7 @@ fn rule(origin: &str, index: usize, action: RuleAction) -> RoutingRule {
         via_nic: None,
         nic_missing_policy: Default::default(),
         udp_action: None,
+        udp_egress: None,
         match_any_host: false,
         group: None,
         tags: Vec::new(),

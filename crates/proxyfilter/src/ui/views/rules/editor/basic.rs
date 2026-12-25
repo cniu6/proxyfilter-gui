@@ -4,6 +4,7 @@ use super::{chips::annotate, plan};
 use crate::i18n::rules::editor as tr;
 use crate::ui::tokens::CAPTION;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::prose::prose;
 use crate::ui::{
     components::{hint, section_header, setting_switch_row},
     rule_draft::{PlaceChoice, RuleDraft, Slot},
@@ -56,7 +57,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<Proxy
                 |row, (i, name)| {
                     let active = current == name;
                     let fill = name.clone();
-                    let mut btn = Button::new(("rule-group-chip", i)).dense();
+                    let mut btn = Button::new(("rule-group-chip", i));
                     if active {
                         btn = btn.primary();
                     }
@@ -309,7 +310,7 @@ fn priority_block(app: &ProxyFilterApp, draft: &RuleDraft, cx: &Context<ProxyFil
                         .min_w_0()
                         .text_size(CAPTION)
                         .text_color(cx.theme().warning)
-                        .child(tr::shadow_warning(pos)),
+                        .child(prose(tr::shadow_warning(pos))),
                 ),
         );
     }

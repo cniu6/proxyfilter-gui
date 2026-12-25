@@ -5,6 +5,8 @@ use super::{
 };
 use crate::format::format_bytes;
 use crate::i18n::{common, update as tr};
+use crate::ui::widgets::prose::prose;
+use crate::ui::widgets::resizable::{self, Spec};
 use crate::ui::{components::hint, tokens::BODY, widgets::control::ControlExt};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -14,6 +16,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use std::sync::atomic::Ordering;
+
+const AVAILABLE: Spec = Spec::small("update", 480.);
+const DOWNLOADING: Spec = Spec::small("update_download", 480.);
 
 impl ProxyFilterApp {
     /// GPUI's dialog handles Tab containment, Escape and restoring the opener's focus.
@@ -34,6 +39,7 @@ impl ProxyFilterApp {
         let notes = release.notes.clone();
         let asset = release.asset.clone();
         let blocked = ready && self.install_blocked(cx);
+        let app = cx.weak_entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let mut body = v_flex()
                 .id("update-summary")
@@ -66,7 +72,7 @@ impl ProxyFilterApp {
                 };
                 body = body.aria_description(description).child(details);
                 if ready {
-                    body = body.child(tr::verified()).child(warning);
+                    body = body.child(prose(tr::verified())).child(warning);
                     if blocked {
                         body = body.child(hint(tr::save_drafts(), cx));
                     }
@@ -92,7 +98,9 @@ impl ProxyFilterApp {
                         }),
                 );
             } else {
-                body = body.aria_description(tr::missing()).child(tr::missing());
+                body = body
+                    .aria_description(tr::missing())
+                    .child(prose(tr::missing()));
             }
             if !ready && !notes.is_empty() {
                 body = body.child(
@@ -105,14 +113,13 @@ impl ProxyFilterApp {
                         .child(notes.clone()),
                 );
             }
-            dialog
+            let dialog = dialog
                 .centered()
-                .w(px(480.))
                 .title(tr::available(&version))
                 .on_ok(|_, _, _| false)
                 .overlay_closable(false)
-                .child(body)
-                .footer(footer)
+                .child(body);
+            resizable::message(dialog, AVAILABLE, &app, footer, cx)
         });
     }
 
@@ -154,32 +161,32 @@ impl ProxyFilterApp {
                         .value(percentage(received, total) as f32)
                         .accessibility_label(status),
                 );
-            dialog
+            // The dialog builder is `Fn`: it may re-run on layer rebuilds,
+            // so each button gets its own weak handle.
+            let footer = {
+                let weak = weak.clone();
+                h_flex().justify_end().child(
+                    Button::new("update-download-cancel")
+                        .text_label(common::cancel())
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = weak.update(cx, |app, cx| {
+                                if app.updates.request == request {
+                                    app.cancel_update_download(cx);
+                                }
+                            });
+                        }),
+                )
+            };
+            let dialog = dialog
                 .centered()
-                .w(px(480.))
                 .title(title.clone())
                 .on_ok(|_, _, _| false)
                 .on_cancel(|_, _, _| false)
                 .overlay_closable(false)
                 .close_button(false)
-                .child(update_glow(content, cx))
-                .footer({
-                    // The dialog builder is `Fn`: it may re-run on layer rebuilds,
-                    // so each button gets its own weak handle.
-                    let weak = weak.clone();
-                    h_flex().justify_end().child(
-                        Button::new("update-download-cancel")
-                            .text_label(common::cancel())
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let _ = weak.update(cx, |app, cx| {
-                                    if app.updates.request == request {
-                                        app.cancel_update_download(cx);
-                                    }
-                                });
-                            }),
-                    )
-                })
+                .child(update_glow(content, cx));
+            resizable::message(dialog, DOWNLOADING, &weak, footer, cx)
         });
     }
 }

@@ -1,4 +1,5 @@
 //! Draft editor: fields, adapter/address pickers, validation and commit.
+use super::auth::AuthDraft;
 use super::validate;
 use super::{model, Draft, Pending, RouteChoice};
 use crate::i18n::ports as tr;
@@ -17,7 +18,7 @@ use gpui_kit::*;
 use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort};
 
 mod pickers;
-use pickers::{address_choices, address_picker, route_picker};
+use pickers::{listen_grid, outbound_grid, route_picker};
 pub(in crate::ui) fn render(
     app: &ProxyFilterApp,
     draft: &Draft,
@@ -58,7 +59,6 @@ pub(in crate::ui) fn render(
                         .child(control::refresh_button(
                             "ports-editor-refresh-nics-spin",
                             Button::new("ports-editor-refresh-nics")
-                                .dense()
                                 .icon(AssetIcon::RefreshCw)
                                 .text_label(if app.ports.refreshing {
                                     tr::nic_refreshing()
@@ -110,38 +110,12 @@ pub(in crate::ui) fn render(
     }
 
     // Listen adapter: pick a concrete address, auto-filling the listen field.
-    let listen_choices = address_choices(&nics, false);
+    let loaded = app.ports.nics.is_some();
     form = form.child(
         v_flex()
             .gap_1()
             .child(hint(tr::field_listen_address(), cx))
-            .child(address_picker(
-                "ports-listen-address",
-                &listen_choices,
-                draft.listen_nic_id.as_deref(),
-                validate::parse_listen(&draft.listen_field().text(cx))
-                    .map(|(ip, _)| ip.to_string())
-                    .as_deref(),
-                false,
-                &entity,
-            ))
-            .child(crate::ui::widgets::control::refresh_button(
-                "ports-reset-loopback-spin",
-                Button::new("ports-reset-loopback")
-                    .dense()
-                    .icon(AssetIcon::RefreshCw)
-                    .text_label(tr::reset_loopback()),
-                cx.listener(|this, _, window, cx| {
-                    if let Some(draft) = &mut this.ports.draft {
-                        draft.listen_nic_id = None;
-                        draft.set_listen_ip("127.0.0.1", window, cx);
-                    }
-                    cx.notify();
-                }),
-                AssetIcon::RefreshCw,
-                false,
-                cx,
-            )),
+            .child(listen_grid(draft, &nics, loaded, cx)),
     );
 
     if draft.listen_nic_id.is_some() || !draft.clients_field().text(cx).is_empty() {
@@ -158,20 +132,46 @@ pub(in crate::ui) fn render(
     );
 
     // Outbound adapter: independent from routing rules.
-    let outbound_choices = address_choices(&nics, true);
     form = form.child(
         v_flex()
             .gap_1()
             .child(hint(tr::field_outbound_address(), cx))
-            .child(address_picker(
-                "ports-outbound-address",
-                &outbound_choices,
-                draft.outbound_nic_id.as_deref(),
-                None,
-                true,
-                &entity,
-            )),
+            .child(outbound_grid(draft, &nics, loaded, cx)),
     );
+
+    // Optional password; off by default.
+    form = form.child(
+        h_flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(crate::ui::tokens::BODY)
+                            .child(tr::auth_title()),
+                    )
+                    .child(hint(tr::auth_note(), cx)),
+            )
+            .child(
+                Switch::new("ports-password-switch")
+                    .accessibility_label(tr::auth_title())
+                    .checked(draft.auth.is_some())
+                    .on_change(cx.listener(|this, on: &bool, window, cx| {
+                        if let Some(draft) = &mut this.ports.draft {
+                            draft.auth = on.then(|| AuthDraft::new(None, window, cx));
+                        }
+                        cx.notify();
+                    })),
+            ),
+    );
+    if let Some(auth) = &draft.auth {
+        form = form.child(auth.render(cx));
+    }
 
     form = form.child(
         h_flex()

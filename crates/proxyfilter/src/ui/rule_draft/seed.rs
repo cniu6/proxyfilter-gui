@@ -68,6 +68,7 @@ pub(in crate::ui) fn rule_from_seed(seed: &RuleSeed) -> RoutingRule {
         udp: None,
         nic_any: true,
         nic_id: None,
+        udp_nic: Default::default(),
         nic_missing_policy: proxyfilter_core::NicMissingPolicy::FallbackDirect,
         legacy_and_accepted: false,
     }

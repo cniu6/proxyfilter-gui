@@ -46,6 +46,16 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = crate::core::strict_mode::run_command(&args) {
+        return result;
+    }
+    if let Some(done) = crate::core::exit_guard::run_hidden_command(&args) {
+        // Cleanup runs of this executable print nothing and open no window.
+        if done {
+            return Ok(());
+        }
+        return Err(Problem::new(crate::i18n::cli::unknown_option, "PF4009").into());
+    }
     #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
     if args.iter().any(|arg| {
         arg == "--headless"
@@ -234,10 +244,36 @@ fn run() -> Result<()> {
         None
     };
     #[cfg(feature = "desktop")]
-    let boot = UnifiedCore::boot_desktop_with_passphrase(
-        options.data_dir,
+    let mut boot = UnifiedCore::boot_desktop_with_passphrase(
+        options.data_dir.clone(),
         desktop_passphrase.as_deref().map(String::as_str),
     );
+    // Someone else holds the directory. A background instance is attached to;
+    // a desktop one is asked to show its window. It may still be starting (no
+    // window to wake yet) or closing (lock not released yet), so keep trying.
+    #[cfg(feature = "desktop")]
+    {
+        let deadline = std::time::Instant::now() + HANDOVER_WAIT;
+        while boot
+            .as_ref()
+            .is_err_and(|error| Problem::from_error(error).code() == "PF1001")
+        {
+            if let Ok(report) = ipc::status(&boot_data_dir, ipc::QUERY_TIMEOUT) {
+                return desktop_remote(boot_data_dir, report);
+            }
+            if crate::tray::wake_existing(&boot_data_dir) {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            boot = UnifiedCore::boot_desktop_with_passphrase(
+                options.data_dir.clone(),
+                desktop_passphrase.as_deref().map(String::as_str),
+            );
+        }
+    }
     #[cfg(feature = "desktop")]
     drop(desktop_passphrase);
     #[cfg(feature = "desktop")]
@@ -251,13 +287,6 @@ fn run() -> Result<()> {
             core.shutdown()?;
         }
         Err(error) => {
-            if Problem::from_error(&error).code() == "PF1001" {
-                // Another instance owns the directory. If it answers on its
-                // control channel, attach to it instead of failing.
-                if let Ok(report) = ipc::status(&boot_data_dir, ipc::QUERY_TIMEOUT) {
-                    return desktop_remote(boot_data_dir, report);
-                }
-            }
             let detail = error
                 .chain()
                 .find_map(|e| e.downcast_ref::<proxyfilter_core::issue::ConfigDiagnostic>())
@@ -274,6 +303,68 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// How long a launch waits on an instance that holds the data directory but
+/// has no window to raise yet.
+#[cfg(feature = "desktop")]
+const HANDOVER_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// The unlock and remote windows run without the shell that owns the tray.
+/// This gives them the same relaunch wake, so a second launch raises them
+/// instead of opening another. Take the handle out before the main window
+/// spawns its own.
+#[cfg(feature = "desktop")]
+type WindowWake = std::rc::Rc<std::cell::RefCell<Option<tray::TrayHandle>>>;
+
+#[cfg(feature = "desktop")]
+fn single_window_wake(
+    data_dir: &std::path::Path,
+    window: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::App,
+) -> WindowWake {
+    let (events, received) = std::sync::mpsc::channel();
+    let labels = tray::TrayLabels {
+        tip: "ProxyFilterGUI",
+        open: i18n::shell::tray_open(),
+        hide: i18n::shell::tray_hide(),
+        exit: i18n::shell::tray_exit(),
+    };
+    let wake = WindowWake::new(std::cell::RefCell::new(tray::TrayHandle::spawn(
+        labels,
+        tray::instance_tag(data_dir),
+        events,
+    )));
+    cx.spawn(async move |cx| loop {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(200))
+            .await;
+        match received.try_recv() {
+            Ok(tray::TrayEvent::Show(token)) => {
+                let _ = window.update(cx, |_, window, _| {
+                    if let Some(hwnd) = system::hwnd_of(window) {
+                        system::show_hwnd(hwnd);
+                    }
+                    system::activate_window(window, token.as_deref());
+                });
+            }
+            Ok(tray::TrayEvent::Hide) => {
+                let _ = window.update(cx, |_, window, _| window.minimize_window());
+            }
+            Ok(tray::TrayEvent::Exit) => cx.update(|cx| cx.quit()),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+        }
+    })
+    .detach();
+    // Removes the tray icon when the window is closed instead.
+    let quitting = WindowWake::clone(&wake);
+    cx.on_app_quit(move |_| {
+        quitting.borrow_mut().take();
+        std::future::ready(())
+    })
+    .detach();
+    wake
 }
 
 /// Remote control mode: the data directory belongs to a background instance
@@ -301,6 +392,7 @@ fn desktop_remote(
     let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
         application.run(move |cx| {
             gpui_kit::init(cx);
+            ui::appearance::keep_left_to_right(cx);
             ui::appearance::install_surface(cx);
             gpui_kit::component::set_locale(crate::i18n::current().tag());
             let prefs = ui::prefs::UiPrefs {
@@ -325,6 +417,7 @@ fn desktop_remote(
                 window.set_window_title(crate::i18n::ipc::window_title());
                 #[cfg(target_os = "linux")]
                 ui::claim_x11_frame(window, prefs.system_frame);
+                single_window_wake(&data_dir, window.window_handle(), cx);
                 cx.new(|cx| ui::remote::RemoteView::new(data_dir, report, cx))
             };
             ui::window_open::open_then(options, cx, build, move |opened, cx| {
@@ -578,6 +671,7 @@ fn desktop_unlock(
     let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
         application.run(move |cx| {
             gpui_kit::init(cx);
+            ui::appearance::keep_left_to_right(cx);
             ui::appearance::install_surface(cx);
             if let Ok((lang_prefs, _)) =
                 proxyfilter_core::PersistenceStore::new(&data_dir).load_preferences_with_warning()
@@ -615,6 +709,7 @@ fn desktop_unlock(
                 #[cfg(target_os = "linux")]
                 ui::claim_x11_frame(window, view_prefs.system_frame);
                 let main_prefs = view_prefs.clone();
+                let wake = single_window_wake(&view_dir, window.window_handle(), cx);
                 cx.new(|cx| {
                     ui::unlock::UnlockView::new(
                         view_dir,
@@ -625,6 +720,7 @@ fn desktop_unlock(
                             let unlock_window = win.window_handle();
                             let slot = Rc::clone(&slot);
                             let unlock_failure = Rc::clone(&unlock_failure);
+                            wake.borrow_mut().take();
                             open_main_window(
                                 std::sync::Arc::clone(&core),
                                 main_prefs.clone(),
@@ -693,6 +789,7 @@ fn desktop(
     let run_result = ui::d3d_guard::run_with_graphics_guard(|| {
         application.run(move |cx| {
             gpui_kit::init(cx);
+            ui::appearance::keep_left_to_right(cx);
             // macOS citizenship: a real application menu so Cmd+Q works and the
             // menu bar shows this app instead of the previous frontmost one.
             // Quit rides the tray drain so preferences save before teardown.

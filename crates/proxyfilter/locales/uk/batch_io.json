@@ -1,0 +1,21 @@
+{
+  "copy_export": "Копіювати все",
+  "copy_selected": "Копіювати вибране",
+  "paste_import": "Вставити",
+  "title_rules": "Вставлення правил",
+  "title_proxies": "Вставлення проксі",
+  "paste_clipboard": "З буфера обміну",
+  "clear": "Очистити",
+  "mode_append": "Додати",
+  "mode_replace": "Замінити все",
+  "paste_hint": "Вставте сюди текст TOML або JSON. У зведенні показано лише кількість, без адрес і облікових даних.",
+  "clipboard_empty": "Буфер обміну порожній або не містить тексту.",
+  "nothing_to_copy": "Немає що копіювати.",
+  "apply": "Імпорт",
+  "copied_rules": "Скопійовано в TOML, правил: {count}.",
+  "copied_proxies": "Скопійовано в TOML, проксі: {count}.",
+  "imported_rules": "Імпортовано правил: {count}.",
+  "imported_proxies": "Імпортовано проксі: {count}.",
+  "summary_rules": "Правильно. Правил: {rules} · груп: {groups} · міток: {tags}",
+  "summary_proxies": "Правильно. Вузлів: {nodes} · груп: {groups} · ланцюжків: {chains}"
+}

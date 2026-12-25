@@ -54,6 +54,7 @@ crate::i18n::catalog! {
     reset_width;
     reset_cols;
     resize_tip;
+    fit_tip;
     peak(v);
     proxied(v);
     filter_by(name);

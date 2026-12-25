@@ -52,6 +52,7 @@
   "reset_width": "Reset column width",
   "reset_cols": "Reset all columns",
   "resize_tip": "Drag to resize, double-click to reset",
+  "fit_tip": "Drag to set the width, double-click to fit",
   "peak": "Peak {v}",
   "proxied": "Proxied {v}%",
   "filter_by": "Filter: {name}",

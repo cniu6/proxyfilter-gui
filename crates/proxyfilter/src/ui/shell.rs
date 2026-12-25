@@ -1,5 +1,6 @@
 //! Window chrome: title bar with the page search, the sidebar (or page tabs),
 //! status bar, directional page transitions and the theme change ripple.
+use crate::ui::widgets::prose::prose;
 mod busy;
 mod desk;
 pub(super) mod frame;
@@ -20,7 +21,6 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
-use super::widgets::control::ControlExt;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -135,7 +135,6 @@ impl ProxyFilterApp {
                                     row.child(
                                         Button::new("dismiss-recovery-notice")
                                             .ghost()
-                                            .dense()
                                             .icon(IconName::Close)
                                             .tooltip(crate::i18n::common::close())
                                             .accessibility_label(crate::i18n::common::close())
@@ -160,12 +159,16 @@ fn notice(message: SharedString, cx: &App) -> Div {
         .text_size(tokens::CAPTION)
         .text_color(theme.danger)
         .child(IconName::CircleAlert)
-        .child(div().flex_1().min_w_0().child(message))
+        .child(div().flex_1().min_w_0().child(prose(message)))
 }
 
 impl Render for ProxyFilterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_width = window.viewport_size().width;
+        self.desk.view = (
+            f32::from(viewport_width),
+            f32::from(window.viewport_size().height),
+        );
         self.compact = viewport_width < tokens::COMPACT_BELOW;
         self.short = window.viewport_size().height < tokens::SHORT_BELOW;
         self.cramped = window.viewport_size().height < tokens::CRAMPED_BELOW;
@@ -282,11 +285,6 @@ impl Render for ProxyFilterApp {
                     window.blur(cx);
                 }
             })
-            .on_mouse_move(cx.listener(|this, event, _, cx| this.drag_edges(event, cx)))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_edge_drag(cx)),
-            )
             .child(self.titlebar(window, cx))
             .when(on_top, |root| root.child(self.navbar(window, cx)))
             .child(
@@ -358,6 +356,9 @@ impl Render for ProxyFilterApp {
         }
         if let Some(ripple) = self.ripple.as_ref() {
             root = root.child(ripple::ripple_view(ripple));
+        }
+        if let Some(tracker) = self.edge_drag_tracker(cx) {
+            root = root.child(tracker);
         }
         root.children(frame::square_frame(window, cx))
             .into_any_element()

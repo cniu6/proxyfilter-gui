@@ -1,0 +1,21 @@
+{
+  "copy_export": "Dışa aktarımı kopyala",
+  "copy_selected": "Seçilenleri kopyala",
+  "paste_import": "Yapıştırıp içe aktar",
+  "title_rules": "Kuralları toplu yapıştır",
+  "title_proxies": "Proxy'leri toplu yapıştır",
+  "paste_clipboard": "Panodan yapıştır",
+  "clear": "Temizle",
+  "mode_append": "Ekle",
+  "mode_replace": "Tümünü değiştir",
+  "paste_hint": "TOML veya JSON metnini buraya yapıştırın. Önizleme yalnızca sayıları gösterir; adresler ve kimlik bilgileri hiçbir zaman gösterilmez.",
+  "clipboard_empty": "Pano boş veya metin içermiyor.",
+  "nothing_to_copy": "Kopyalanacak bir şey yok.",
+  "apply": "İçe aktar",
+  "copied_rules": "{count} kural TOML olarak kopyalandı.",
+  "copied_proxies": "{count} proxy öğesi TOML olarak kopyalandı.",
+  "imported_rules": "{count} kural içe aktarıldı.",
+  "imported_proxies": "{count} proxy öğesi içe aktarıldı.",
+  "summary_rules": "Geçerli: {rules} kural · {groups} grup · {tags} etiket",
+  "summary_proxies": "Geçerli: {nodes} düğüm · {groups} grup · {chains} zincir"
+}

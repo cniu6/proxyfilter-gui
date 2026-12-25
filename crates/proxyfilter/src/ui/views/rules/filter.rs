@@ -520,7 +520,13 @@ fn search_matches_rule_resolved(
         hay.push_str(" udp");
         push_action_search_terms(&mut hay, udp, nodes, groups, chains, nics);
     }
-    if let Some(nic_id) = &rule.via_nic {
+    for nic_id in [
+        rule.via_nic.as_deref(),
+        rule.via_nic_for(TransportProtocol::Udp),
+    ]
+    .into_iter()
+    .flatten()
+    {
         if let Some(name) = nics.get(nic_id) {
             hay.push(' ');
             hay.push_str(name);

@@ -2,7 +2,9 @@
 use super::select::{folder_of, Program};
 use super::{window, ProcModalState, Source};
 use crate::i18n::rules::programs as tr;
+use crate::ui::tokens::TABLE_HEADER_H;
 use crate::ui::views::connections::table::{count_pill, tick_box};
+use crate::ui::widgets::columns::{self, Column, Head, Natural, Shown};
 use crate::ui::widgets::control::menu_item;
 use crate::ui::widgets::dense_table::{self as dt, Col};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
@@ -12,34 +14,112 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 pub(super) type Cell = AnyElement;
 
 type RenderRows =
-    fn(&ProcModalState, &str, Range<usize>, &Context<ProxyFilterApp>) -> Vec<AnyElement>;
+    fn(&ProcModalState, &str, Range<usize>, &[Shown], &Context<ProxyFilterApp>) -> Vec<AnyElement>;
 
 type MenuAction = fn(&mut ProxyFilterApp, &Program, u32, &mut Window, &mut Context<ProxyFilterApp>);
 
+/// One tab's table: its name in the preferences file and its columns.
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub key: &'static str,
+    pub columns: &'static [Column],
+}
+
+pub(super) const fn column(key: &'static str, col: Col, drop: u8) -> Column {
+    Column { key, col, drop }
+}
+
+/// Everything the header and the columns of one tab need.
+pub(super) struct Sheet {
+    pub layout: Layout,
+    /// The width the table has inside the dialog.
+    pub room: f32,
+    /// One per column of the layout, in the same order.
+    pub heads: Vec<Head>,
+    /// What the columns need to show their content whole.
+    pub natural: Natural,
+}
+
+impl Sheet {
+    pub(super) fn new(layout: Layout, room: f32, titles: &[&'static str], cx: &App) -> Self {
+        let mut natural = Natural::new();
+        let keys = layout.columns.iter().map(|c| c.key);
+        columns::titles(&mut natural, cx, keys.zip(titles.iter().copied()));
+        Self {
+            layout,
+            room,
+            heads: titles.iter().map(|title| Head::new(*title)).collect(),
+            natural,
+        }
+    }
+}
+
 pub(super) fn table(
-    cols: &'static [Col],
-    labels: Vec<AnyElement>,
+    app: &ProxyFilterApp,
+    sheet: Sheet,
     count: usize,
     scroll: &UniformListScrollHandle,
     cx: &Context<ProxyFilterApp>,
     render: RenderRows,
 ) -> AnyElement {
+    let Sheet {
+        layout,
+        room,
+        heads,
+        natural,
+    } = sheet;
+    let shown = Rc::new(columns::fit(
+        layout.key,
+        layout.columns,
+        &app.desk.tables,
+        room,
+        &natural,
+    ));
+    let all = layout
+        .columns
+        .iter()
+        .zip(&heads)
+        .map(|(c, head)| (*c, head.title.clone()))
+        .collect();
+    let menu = columns::Table::new(layout.key, all, &app.desk.tables);
+    let mut heads: Vec<Option<Head>> = heads.into_iter().map(Some).collect();
+    let heads = shown
+        .iter()
+        .filter_map(|column| {
+            let ix = layout.columns.iter().position(|c| c.key == column.key)?;
+            heads[ix].take()
+        })
+        .collect();
+    let header = columns::band(&menu, &shown, heads, TABLE_HEADER_H, &natural, app, cx);
+    let sizes = (
+        columns::span(&shown) + columns::FRAME,
+        room + columns::FRAME,
+    );
+    let body = dt::rows(
+        "program-rows",
+        count,
+        scroll,
+        cx,
+        move |this: &mut ProxyFilterApp, range, _, cx| {
+            this.proc_modal.as_ref().map_or_else(Vec::new, |modal| {
+                render(modal, &modal.query(cx), range, &shown, cx)
+            })
+        },
+    );
     dt::frame(cx)
-        .child(dt::header(cols, labels, cx))
-        .child(dt::body(
-            "program-rows",
-            count,
-            scroll,
-            cx,
-            move |this: &mut ProxyFilterApp, range, _, cx| {
-                this.proc_modal
-                    .as_ref()
-                    .map_or_else(Vec::new, |modal| render(modal, &modal.query(cx), range, cx))
-            },
+        .child(dt::sideways(
+            SharedString::from(layout.key),
+            sizes,
+            &app.desk.across(layout.key),
+            Some(scroll),
+            TABLE_HEADER_H,
+            header,
+            body,
         ))
         .into_any_element()
 }
@@ -57,6 +137,17 @@ pub(super) fn nothing(modal: &ProcModalState, none_at_all: bool, cx: &App) -> An
         .child(dt::empty(title, detail, None, cx))
         .into_any_element()
 }
+
+/// What the program's name cell says, to size its column.
+pub(super) fn name_text(program: &Program) -> String {
+    match app_names::friendly(&program.path) {
+        Some(friendly) => format!("{friendly}  {}", program.name),
+        None => program.name.clone(),
+    }
+}
+
+/// The tick box, the icon and the process count beside a program's name.
+pub(super) const NAME_CHROME: f32 = 62.;
 
 /// The program as people know it, the file a rule will match in grey beside
 /// it, and how many processes of it run.
@@ -118,12 +209,14 @@ pub(super) fn pid_text(pids: &[u32]) -> String {
 }
 
 /// One tickable row. `pid` lets the menu look up its related processes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn row(
     modal: &ProcModalState,
     index: usize,
     program: &Program,
     pid: Option<u32>,
-    cols: &'static [Col],
+    layout: Layout,
+    shown: &[Shown],
     cells: Vec<Cell>,
     cx: &Context<ProxyFilterApp>,
 ) -> AnyElement {
@@ -153,7 +246,14 @@ pub(super) fn row(
                     cx.notify();
                 }))
         });
-    for (ix, (col, cell)) in cols.iter().zip(cells).enumerate() {
+    let mut cells: Vec<Option<Cell>> = cells.into_iter().map(Some).collect();
+    for column in shown {
+        let Some(ix) = layout.columns.iter().position(|c| c.key == column.key) else {
+            continue;
+        };
+        let Some(cell) = cells.get_mut(ix).and_then(Option::take) else {
+            continue;
+        };
         let cell = if ix == 0 {
             h_flex()
                 .min_w_0()
@@ -165,7 +265,7 @@ pub(super) fn row(
         } else {
             cell
         };
-        line = line.child(dt::cell(*col).child(cell));
+        line = line.child(dt::cell(column.col).child(cell));
     }
     let weak = cx.weak_entity();
     let program = program.clone();
