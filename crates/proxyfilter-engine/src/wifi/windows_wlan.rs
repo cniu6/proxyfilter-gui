@@ -130,6 +130,11 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
                 visible: Vec::new(),
             }
         });
+        let networks = if !matches!(state, AdapterState::Unavailable(_)) {
+            merge_profiles(available.saved, profile_names(&client, &info.InterfaceGuid))
+        } else {
+            available.saved
+        };
         let connected_ssid = if state == AdapterState::Connected {
             connected_ssid(&client, &info.InterfaceGuid)
         } else {
@@ -148,7 +153,7 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
             label,
             state,
             connected_ssid,
-            networks: available.saved,
+            networks,
             visible_networks,
         }));
     }
@@ -232,6 +237,51 @@ fn available_networks(
     })
 }
 
+/// Saved profile names on an interface via `WlanGetProfileList`. Returns an
+/// empty list on any error (such as `ERROR_ACCESS_DENIED`).
+fn profile_names(client: &Client, guid: &GUID) -> Vec<String> {
+    let mut list: *mut WiFi::WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
+    let code = unsafe { WiFi::WlanGetProfileList(client.0, guid, std::ptr::null(), &mut list) };
+    if code != ERROR_SUCCESS || list.is_null() {
+        return Vec::new();
+    }
+    let _guard = WlanMem(list as *const core::ffi::c_void);
+    let count = unsafe { (*list).dwNumberOfItems } as usize;
+    // SAFETY: WlanGetProfileList owns a contiguous variable-sized array.
+    let items = unsafe {
+        entries(
+            std::ptr::addr_of!((*list).ProfileInfo).cast::<WiFi::WLAN_PROFILE_INFO>(),
+            count.min(super::MAX_NETWORKS_PER_ADAPTER),
+        )
+    };
+    items
+        .iter()
+        .map(|info| utf16(&info.strProfileName))
+        .filter(|name| valid_profile_name(name))
+        .collect()
+}
+
+/// Append saved profiles from `WlanGetProfileList` that were not already
+/// returned as visible in `available.saved`, preserving deduplication and the
+/// per-adapter bound.
+fn merge_profiles(mut saved: Vec<SavedNetwork>, profiles: Vec<String>) -> Vec<SavedNetwork> {
+    let mut seen: std::collections::HashSet<String> = saved.iter().map(|n| n.id.clone()).collect();
+    for name in profiles {
+        if saved.len() >= super::MAX_NETWORKS_PER_ADAPTER {
+            break;
+        }
+        if valid_profile_name(&name) && seen.insert(name.clone()) {
+            saved.push(SavedNetwork {
+                id: name.clone(),
+                ssid: name,
+                signal: SignalQuality::new(0),
+                visible: false,
+            });
+        }
+    }
+    saved
+}
+
 /// Query the SSID of the currently associated network via WlanQueryInterface.
 fn connected_ssid(client: &Client, guid: &GUID) -> Option<String> {
     let mut data: *mut core::ffi::c_void = std::ptr::null_mut();
@@ -278,11 +328,18 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         Ok(c) => c,
         Err(r) => return ActionOutcome::Failed(r),
     };
-    let networks = match available_networks(&client, &guid) {
-        Ok(list) => list.saved,
+    let exists = match available_networks(&client, &guid) {
+        Ok(list) => list.saved.iter().any(|n| n.id == network_id),
+        Err(UnavailableReason::PermissionDenied) => {
+            let names = profile_names(&client, &guid);
+            if names.is_empty() {
+                return ActionOutcome::Failed(UnavailableReason::PermissionDenied);
+            }
+            names.iter().any(|p| p == network_id)
+        }
         Err(reason) => return ActionOutcome::Failed(reason),
     };
-    if !networks.iter().any(|n| n.id == network_id) {
+    if !exists {
         return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
     }
     let wide: Vec<u16> = network_id
@@ -391,6 +448,40 @@ mod tests {
         assert_eq!(map_code(0x8007_0002), UnavailableReason::NoAdapter);
         assert_eq!(map_code(0x8007_000B), UnavailableReason::AdapterDisabled);
         assert_eq!(map_code(0x8007_000A), UnavailableReason::Timeout);
+    }
+
+    #[test]
+    fn merge_profiles_deduplicates_marks_hidden_and_bounds() {
+        use super::{merge_profiles, SavedNetwork, SignalQuality};
+        let visible = vec![SavedNetwork {
+            id: "Home".into(),
+            ssid: "Home".into(),
+            signal: SignalQuality::new(72),
+            visible: true,
+        }];
+        let mut profiles = vec![
+            "Home".into(),
+            "Office".into(),
+            "".into(),
+            "Office".into(),
+            "Cafe".into(),
+        ];
+        let merged = merge_profiles(visible, profiles.clone());
+        assert_eq!(merged.len(), 3);
+        assert!(merged[0].visible);
+        assert_eq!(merged[0].signal.0, 72);
+        assert_eq!(merged[1].id, "Office");
+        assert!(!merged[1].visible);
+        assert_eq!(merged[1].signal.0, 0);
+        assert_eq!(merged[2].id, "Cafe");
+
+        for i in 0..(crate::wifi::MAX_NETWORKS_PER_ADAPTER + 10) {
+            profiles.push(format!("Net-{i}"));
+        }
+        assert_eq!(
+            merge_profiles(Vec::new(), profiles).len(),
+            crate::wifi::MAX_NETWORKS_PER_ADAPTER
+        );
     }
 
     #[test]

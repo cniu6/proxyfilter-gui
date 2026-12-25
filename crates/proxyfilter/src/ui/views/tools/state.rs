@@ -81,36 +81,41 @@ pub(in crate::ui) struct State {
 impl State {
     pub(in crate::ui) fn new(window: &mut Window, cx: &mut Context<ProxyFilterApp>) -> Self {
         let mut subs = Vec::new();
-        let mut field = |placeholder, on_event: fn(&mut ProxyFilterApp, bool, &mut Context<_>)| {
-            let field = Field::new("", placeholder, window, cx);
-            subs.push(cx.subscribe(&field.entity(), move |app, _, event, cx| {
-                match event {
-                    InputEvent::Change => on_event(app, false, cx),
-                    InputEvent::PressEnter { .. } => on_event(app, true, cx),
-                    _ => return,
-                }
-                cx.notify();
-            }));
-            field
-        };
+        let mut field =
+            |value, placeholder, on_event: fn(&mut ProxyFilterApp, bool, &mut Context<_>)| {
+                let field = Field::new(value, placeholder, window, cx);
+                subs.push(cx.subscribe(&field.entity(), move |app, _, event, cx| {
+                    match event {
+                        InputEvent::Change => on_event(app, false, cx),
+                        InputEvent::PressEnter { .. } => on_event(app, true, cx),
+                        _ => return,
+                    }
+                    cx.notify();
+                }));
+                field
+            };
         Self {
-            dns: field(tr::dns_placeholder, |app, enter, cx| {
+            dns: field("", tr::dns_placeholder, |app, enter, cx| {
                 if enter {
                     app.run_dns_check(cx);
                 } else {
                     app.quick_tools.resolved.set(CheckState::Idle);
                 }
             }),
-            port: field(tr::port_placeholder, |app, enter, cx| {
-                if enter {
-                    app.run_port_check(cx);
-                } else {
-                    app.quick_tools.reached.set(CheckState::Idle);
-                }
-            }),
-            code: field(tr::code_placeholder, |_, _, _| {}),
-            time: field(tr::time_placeholder, |_, _, _| {}),
-            speed: field(tr::speed_placeholder, |_, _, _| {}),
+            port: field(
+                crate::core::net_check::DEFAULT_CHECK_TARGET,
+                tr::port_placeholder,
+                |app, enter, cx| {
+                    if enter {
+                        app.run_port_check(cx);
+                    } else {
+                        app.quick_tools.reached.set(CheckState::Idle);
+                    }
+                },
+            ),
+            code: field("", tr::code_placeholder, |_, _, _| {}),
+            time: field("", tr::time_placeholder, |_, _, _| {}),
+            speed: field("", tr::speed_placeholder, |_, _, _| {}),
             resolved: Check::default(),
             reached: Check::default(),
             decode: false,

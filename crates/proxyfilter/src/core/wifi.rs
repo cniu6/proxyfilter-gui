@@ -18,17 +18,44 @@ use planner::plan_reconnects;
 use proxyfilter_engine::wifi::SavedNetwork;
 pub use store::{SaveError, WifiConfig};
 
+use crate::core::net_check::{parse_host_port, probe_tcp_blocking};
 use parking_lot::Mutex;
 pub use proxyfilter_engine::wifi::ActionOutcome;
 use proxyfilter_engine::wifi::{
     disconnect, reconnect, snapshot, AdapterState, BackendCapabilities, UnavailableReason,
     WifiBackend, WifiSnapshot,
 };
+use proxyfilter_engine::LoopGuard;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// Direct TCP reachability probe injected into [`WifiController`] so tests
+/// never touch the network.
+pub trait ConnectivityProbe: Send + Sync {
+    fn probe(&self, target: &str) -> Result<u32, ()>;
+}
+
+struct NetCheckProbe {
+    guard: Arc<LoopGuard>,
+}
+
+impl ConnectivityProbe for NetCheckProbe {
+    fn probe(&self, target: &str) -> Result<u32, ()> {
+        probe_tcp_blocking(target, &self.guard)
+    }
+}
+
+/// Latest direct TCP connectivity probe state shown to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectivityState {
+    Idle,
+    Checking,
+    Reachable(u32),
+    Unreachable(u8),
+}
 
 /// Runtime status reported to the view. Errors are stable reason codes, never
 /// raw OS strings, command output, profile names or paths.
@@ -36,6 +63,9 @@ use std::time::{Duration, Instant};
 pub struct WifiStatus {
     pub enabled: bool,
     pub poll_secs: u16,
+    pub check_connectivity: bool,
+    pub check_target: String,
+    pub connectivity: ConnectivityState,
     pub pending: bool,
     pub last_outcome: Option<ActionOutcome>,
     pub last_error: Option<UnavailableReason>,
@@ -76,9 +106,13 @@ struct Inner {
     last_poll: Mutex<Option<Instant>>,
     first_entry_pending: AtomicBool,
     poll_in_flight: AtomicBool,
+    probe_in_flight: AtomicBool,
+    connectivity: Mutex<ConnectivityState>,
+    consecutive_failures: AtomicU8,
     action_threads: AtomicU64,
     generation: AtomicU64,
     backend: Arc<dyn WifiBackend>,
+    probe: Arc<dyn ConnectivityProbe>,
 }
 
 impl Inner {
@@ -121,8 +155,9 @@ impl Inner {
 
     /// Track one requested action. A request is pending until a later snapshot
     /// confirms the target state; it never becomes "connected" on submission.
+    /// Only automatic reconnects require `enabled`; manual actions always run.
     fn begin_action(&self, adapter: String, target: String, kind: ActionKind, gen: u64) -> bool {
-        if self.invalidated(gen) || !self.is_enabled() {
+        if self.invalidated(gen) || (kind == ActionKind::AutoReconnect && !self.is_enabled()) {
             return false;
         }
         let mut actions = self.actions.lock();
@@ -243,10 +278,21 @@ pub struct WifiController {
 
 impl WifiController {
     /// Load persisted choices (disabled by default) and the real backend.
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(data_dir: &Path, loop_guard: Arc<LoopGuard>) -> Self {
+        Self::with_backend_and_probe(
+            data_dir,
+            proxyfilter_engine::wifi::backend(),
+            Arc::new(NetCheckProbe { guard: loop_guard }),
+        )
+    }
+
+    fn with_backend_and_probe(
+        data_dir: &Path,
+        backend: Arc<dyn WifiBackend>,
+        probe: Arc<dyn ConnectivityProbe>,
+    ) -> Self {
         let store = store::WifiStore::new(data_dir);
         let config = store.load();
-        let backend = proxyfilter_engine::wifi::backend();
         Self {
             inner: Arc::new(Inner {
                 store,
@@ -260,9 +306,13 @@ impl WifiController {
                 last_poll: Mutex::new(None),
                 first_entry_pending: AtomicBool::new(true),
                 poll_in_flight: AtomicBool::new(false),
+                probe_in_flight: AtomicBool::new(false),
+                connectivity: Mutex::new(ConnectivityState::Idle),
+                consecutive_failures: AtomicU8::new(0),
                 action_threads: AtomicU64::new(0),
                 generation: AtomicU64::new(0),
                 backend,
+                probe,
             }),
         }
     }
@@ -274,6 +324,9 @@ impl WifiController {
         WifiStatus {
             enabled: cfg.enabled,
             poll_secs: cfg.poll_secs,
+            check_connectivity: cfg.check_connectivity,
+            check_target: cfg.check_target.clone(),
+            connectivity: *self.inner.connectivity.lock(),
             pending: self.inner.poll_in_flight.load(Ordering::Acquire)
                 || !self.inner.actions.lock().pending.is_empty(),
             last_outcome: extra.last_outcome,
@@ -309,8 +362,76 @@ impl WifiController {
         self.persist(&cfg)?;
         self.invalidate();
         self.inner.paused.lock().clear();
+        self.inner.consecutive_failures.store(0, Ordering::Release);
         *self.inner.last_poll.lock() = None;
         Ok(())
+    }
+
+    /// Enable or disable the direct TCP connectivity probe used for failover.
+    pub fn set_check_connectivity(&self, enabled: bool) -> Result<(), SaveError> {
+        let _write = self.inner.config_write.lock();
+        let mut cfg = self.inner.config.lock().clone();
+        cfg.check_connectivity = enabled;
+        self.persist(&cfg)?;
+        if !enabled {
+            self.inner.consecutive_failures.store(0, Ordering::Release);
+            *self.inner.connectivity.lock() = ConnectivityState::Idle;
+        }
+        Ok(())
+    }
+
+    /// Update the `host:port` (or `[ipv6]:port`) target for connectivity probing.
+    pub fn set_check_target(&self, target: String) -> Result<(), SaveError> {
+        let trimmed = target.trim();
+        if parse_host_port(trimmed).is_none() {
+            return Err(SaveError::Encode);
+        }
+        let _write = self.inner.config_write.lock();
+        let mut cfg = self.inner.config.lock().clone();
+        cfg.check_target = trimmed.to_owned();
+        cfg.normalize();
+        self.persist(&cfg)?;
+        self.inner.consecutive_failures.store(0, Ordering::Release);
+        *self.inner.connectivity.lock() = ConnectivityState::Idle;
+        Ok(())
+    }
+
+    /// Run an on-demand direct TCP reachability check and update `connectivity`
+    /// without triggering auto-reconnect (safe even when disabled).
+    pub fn test_connectivity(&self) {
+        if self
+            .inner
+            .probe_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let target = self.inner.config.lock().check_target.clone();
+        *self.inner.connectivity.lock() = ConnectivityState::Checking;
+        let worker = Arc::clone(&self.inner);
+        if std::thread::Builder::new()
+            .name("wifi-probe".into())
+            .spawn(move || {
+                struct ProbeGuard(Arc<Inner>);
+                impl Drop for ProbeGuard {
+                    fn drop(&mut self) {
+                        self.0.probe_in_flight.store(false, Ordering::Release);
+                    }
+                }
+                let _guard = ProbeGuard(Arc::clone(&worker));
+                let result = worker.probe.probe(&target);
+                let mut state = worker.connectivity.lock();
+                *state = match result {
+                    Ok(ms) => ConnectivityState::Reachable(ms),
+                    Err(()) => ConnectivityState::Unreachable(1),
+                };
+            })
+            .is_err()
+        {
+            self.inner.probe_in_flight.store(false, Ordering::Release);
+            *self.inner.connectivity.lock() = ConnectivityState::Unreachable(1);
+        }
     }
 
     /// Adjust the poll period within [MIN_POLL_SECS, MAX_POLL_SECS].
@@ -334,16 +455,21 @@ impl WifiController {
     }
 
     /// Called each second from any page or tray state. When enabled, poll on
-    /// the configured interval; otherwise do nothing here. All OS work is on
-    /// background threads and this returns immediately.
+    /// the configured interval; while disabled, only poll quickly (<= 3 s) if a
+    /// manual Connect/Disconnect action is awaiting snapshot confirmation.
     pub fn tick(&self) {
-        if !self.inner.is_enabled() {
+        let has_pending = !self.inner.actions.lock().pending.is_empty();
+        let poll_secs = if self.inner.is_enabled() {
+            let mut secs = self.inner.config.lock().poll_secs;
+            if has_pending || self.inner.consecutive_failures.load(Ordering::Acquire) > 0 {
+                secs = secs.min(5);
+            }
+            secs
+        } else if has_pending {
+            3
+        } else {
             return;
-        }
-        let mut poll_secs = self.inner.config.lock().poll_secs;
-        if !self.inner.actions.lock().pending.is_empty() {
-            poll_secs = poll_secs.min(5);
-        }
+        };
         let now = Instant::now();
         let due = self
             .inner
@@ -400,8 +526,30 @@ impl WifiController {
                     done: false,
                 };
                 let result = snapshot(worker.backend.as_ref());
+                let probe_result = match &result {
+                    Ok(snap) => {
+                        let cfg = worker.config.lock().clone();
+                        let any_connected = snap
+                            .adapters
+                            .iter()
+                            .any(|a| a.state == AdapterState::Connected);
+                        let no_pending = worker.actions.lock().pending.is_empty();
+                        if !worker.invalidated(gen)
+                            && cfg.enabled
+                            && cfg.check_connectivity
+                            && any_connected
+                            && no_pending
+                        {
+                            *worker.connectivity.lock() = ConnectivityState::Checking;
+                            Some(worker.probe.probe(&cfg.check_target))
+                        } else {
+                            None
+                        }
+                    }
+                    Err(_) => None,
+                };
                 guard.done = true;
-                worker.finish_poll(gen, result);
+                worker.finish_poll(gen, result, probe_result);
             })
             .is_err()
         {
@@ -416,135 +564,22 @@ impl WifiController {
         self.inner.invalidate();
     }
 
-    /// Manual reconnect to a saved network id previously seen in a snapshot.
-    pub fn connect(&self, adapter_id: String, network_id: String) {
-        let inner = Arc::clone(&self.inner);
-        let gen = inner.gen();
-        if !inner.begin_action(
-            adapter_id.clone(),
-            network_id.clone(),
-            ActionKind::Connect,
-            gen,
-        ) {
-            return;
-        }
-        let worker = Arc::clone(&inner);
-        let finish_adapter = adapter_id.clone();
-        if std::thread::Builder::new()
-            .name("wifi-action".into())
-            .spawn(move || {
-                struct ActionGuard {
-                    inner: Arc<Inner>,
-                    adapter: String,
-                    gen: u64,
-                    done: bool,
-                }
-                impl Drop for ActionGuard {
-                    fn drop(&mut self) {
-                        if !self.done {
-                            self.inner.finish_action(
-                                &self.adapter,
-                                self.gen,
-                                ActionOutcome::Failed(UnavailableReason::Timeout),
-                            );
-                        }
-                    }
-                }
-                let mut guard = ActionGuard {
-                    inner: Arc::clone(&worker),
-                    adapter: adapter_id.clone(),
-                    gen,
-                    done: false,
-                };
-                let outcome = if worker.invalidated(gen) || !worker.is_enabled() {
-                    ActionOutcome::NoOp
-                } else {
-                    worker.paused.lock().remove(&adapter_id);
-                    reconnect(worker.backend.as_ref(), &adapter_id, &network_id)
-                };
-                guard.done = true;
-                worker.finish_action(&adapter_id, gen, outcome);
-            })
-            .is_err()
-        {
-            inner.finish_action(
-                &finish_adapter,
-                gen,
-                ActionOutcome::Failed(UnavailableReason::Timeout),
-            );
-        }
-    }
-
-    /// Manual disconnect of one adapter (does not forget saved profiles).
-    pub fn disconnect(&self, adapter_id: String) {
-        let inner = Arc::clone(&self.inner);
-        let gen = inner.gen();
-        if !inner.begin_action(
-            adapter_id.clone(),
-            String::new(),
-            ActionKind::Disconnect,
-            gen,
-        ) {
-            return;
-        }
-        let worker = Arc::clone(&inner);
-        let finish_adapter = adapter_id.clone();
-        if std::thread::Builder::new()
-            .name("wifi-action".into())
-            .spawn(move || {
-                struct ActionGuard {
-                    inner: Arc<Inner>,
-                    adapter: String,
-                    gen: u64,
-                    done: bool,
-                }
-                impl Drop for ActionGuard {
-                    fn drop(&mut self) {
-                        if !self.done {
-                            self.inner.finish_action(
-                                &self.adapter,
-                                self.gen,
-                                ActionOutcome::Failed(UnavailableReason::Timeout),
-                            );
-                        }
-                    }
-                }
-                let mut guard = ActionGuard {
-                    inner: Arc::clone(&worker),
-                    adapter: adapter_id.clone(),
-                    gen,
-                    done: false,
-                };
-                let outcome = if worker.invalidated(gen) || !worker.is_enabled() {
-                    ActionOutcome::NoOp
-                } else {
-                    let outcome = disconnect(worker.backend.as_ref(), &adapter_id);
-                    if matches!(outcome, ActionOutcome::Accepted) && !worker.invalidated(gen) {
-                        worker.paused.lock().insert(adapter_id.clone());
-                    }
-                    outcome
-                };
-                guard.done = true;
-                worker.finish_action(&adapter_id, gen, outcome);
-            })
-            .is_err()
-        {
-            inner.finish_action(
-                &finish_adapter,
-                gen,
-                ActionOutcome::Failed(UnavailableReason::Timeout),
-            );
-        }
-    }
-
-    fn spawn_auto(inner: Arc<Inner>, adapter: String, id: String, gen: u64) {
-        if !inner.begin_action(adapter.clone(), id.clone(), ActionKind::AutoReconnect, gen) {
+    fn spawn_action(
+        inner: Arc<Inner>,
+        adapter: String,
+        target: String,
+        kind: ActionKind,
+        gen: u64,
+        thread_name: &'static str,
+        run: impl FnOnce(&Inner, &str, &str, u64) -> ActionOutcome + Send + 'static,
+    ) {
+        if !inner.begin_action(adapter.clone(), target.clone(), kind, gen) {
             return;
         }
         let worker = Arc::clone(&inner);
         let finish_adapter = adapter.clone();
         if std::thread::Builder::new()
-            .name("wifi-reconnect".into())
+            .name(thread_name.into())
             .spawn(move || {
                 struct ActionGuard {
                     inner: Arc<Inner>,
@@ -569,19 +604,10 @@ impl WifiController {
                     gen,
                     done: false,
                 };
-                let eligible = !worker.invalidated(gen)
-                    && worker.is_enabled()
-                    && !worker.paused.lock().contains(&adapter)
-                    && worker
-                        .config
-                        .lock()
-                        .candidates(&adapter)
-                        .iter()
-                        .any(|n| n.network_id == id);
-                let outcome = if eligible {
-                    reconnect(worker.backend.as_ref(), &adapter, &id)
-                } else {
+                let outcome = if worker.invalidated(gen) {
                     ActionOutcome::NoOp
+                } else {
+                    run(&worker, &adapter, &target, gen)
                 };
                 guard.done = true;
                 worker.finish_action(&adapter, gen, outcome);
@@ -595,6 +621,73 @@ impl WifiController {
             );
         }
     }
+
+    /// Manual reconnect to a saved network id previously seen in a snapshot.
+    /// Decoupled from `enabled` so users can connect manually at any time.
+    pub fn connect(&self, adapter_id: String, network_id: String) {
+        let gen = self.inner.gen();
+        Self::spawn_action(
+            Arc::clone(&self.inner),
+            adapter_id,
+            network_id,
+            ActionKind::Connect,
+            gen,
+            "wifi-action",
+            |worker, adapter, target, _gen| {
+                worker.consecutive_failures.store(0, Ordering::Release);
+                worker.paused.lock().remove(adapter);
+                reconnect(worker.backend.as_ref(), adapter, target)
+            },
+        );
+    }
+
+    /// Manual disconnect of one adapter (does not forget saved profiles).
+    /// Decoupled from `enabled` so users can disconnect manually at any time.
+    pub fn disconnect(&self, adapter_id: String) {
+        let gen = self.inner.gen();
+        Self::spawn_action(
+            Arc::clone(&self.inner),
+            adapter_id,
+            String::new(),
+            ActionKind::Disconnect,
+            gen,
+            "wifi-action",
+            |worker, adapter, _target, gen| {
+                worker.consecutive_failures.store(0, Ordering::Release);
+                let outcome = disconnect(worker.backend.as_ref(), adapter);
+                if matches!(outcome, ActionOutcome::Accepted) && !worker.invalidated(gen) {
+                    worker.paused.lock().insert(adapter.to_owned());
+                }
+                outcome
+            },
+        );
+    }
+
+    fn spawn_auto(inner: Arc<Inner>, adapter: String, id: String, gen: u64) {
+        Self::spawn_action(
+            inner,
+            adapter,
+            id,
+            ActionKind::AutoReconnect,
+            gen,
+            "wifi-reconnect",
+            |worker, adapter, target, _gen| {
+                let eligible = worker.is_enabled()
+                    && !worker.paused.lock().contains(adapter)
+                    && worker
+                        .config
+                        .lock()
+                        .candidates(adapter)
+                        .iter()
+                        .any(|n| n.network_id == target);
+                if eligible {
+                    reconnect(worker.backend.as_ref(), adapter, target)
+                } else {
+                    ActionOutcome::NoOp
+                }
+            },
+        );
+    }
 }
 
 impl Inner {
@@ -602,6 +695,7 @@ impl Inner {
         self: Arc<Self>,
         generation: u64,
         result: Result<WifiSnapshot, UnavailableReason>,
+        probe_result: Option<Result<u32, ()>>,
     ) {
         struct PollSlot<'a>(&'a AtomicBool);
         impl Drop for PollSlot<'_> {
@@ -623,12 +717,79 @@ impl Inner {
                         .iter()
                         .any(|a| a.id == *id && a.networks.contains(network))
                 });
-                let plan = plan_reconnects(&snap, &cfg, &self.retry_gate());
+                let mut force_failover = false;
+                match probe_result {
+                    Some(Ok(ms)) => {
+                        *self.connectivity.lock() = ConnectivityState::Reachable(ms);
+                        self.consecutive_failures.store(0, Ordering::Release);
+                    }
+                    Some(Err(())) => {
+                        let count = self
+                            .consecutive_failures
+                            .fetch_add(1, Ordering::AcqRel)
+                            .saturating_add(1);
+                        *self.connectivity.lock() = ConnectivityState::Unreachable(count);
+                        force_failover = count >= 2;
+                    }
+                    None => {
+                        if !snap
+                            .adapters
+                            .iter()
+                            .any(|a| a.state == AdapterState::Connected)
+                        {
+                            self.consecutive_failures.store(0, Ordering::Release);
+                        }
+                    }
+                }
+                let plan = if force_failover {
+                    let base_gate = self.retry_gate();
+                    let mut failover_gate = base_gate.clone();
+                    let paused = self.paused.lock().clone();
+                    let mut connected_candidates = Vec::new();
+                    for adapter in &snap.adapters {
+                        if adapter.state != AdapterState::Connected || paused.contains(&adapter.id)
+                        {
+                            continue;
+                        }
+                        let Some(ssid) = adapter.connected_ssid.as_deref() else {
+                            continue;
+                        };
+                        let cands = cfg.candidates(&adapter.id);
+                        if let Some(cand) = cands.iter().find(|c| {
+                            adapter
+                                .networks
+                                .iter()
+                                .any(|n| n.ssid == ssid && n.id == c.network_id)
+                        }) {
+                            failover_gate.insert((adapter.id.clone(), cand.network_id.clone()));
+                            connected_candidates
+                                .push((adapter.id.clone(), cand.network_id.clone()));
+                        }
+                    }
+                    let mut plan = plan_reconnects(&snap, &cfg, &failover_gate, true);
+                    for (adapter_id, net_id) in &connected_candidates {
+                        let has_alt = plan.iter().any(|(a, _)| a == adapter_id);
+                        if !has_alt && !base_gate.contains(&(adapter_id.clone(), net_id.clone())) {
+                            plan.push((adapter_id.clone(), net_id.clone()));
+                        }
+                        if plan.iter().any(|(a, _)| a == adapter_id) {
+                            self.note_failure(adapter_id, net_id);
+                        }
+                    }
+                    plan
+                } else {
+                    plan_reconnects(&snap, &cfg, &self.retry_gate(), false)
+                };
                 *self.snapshot.lock() = snap;
+                let mut dispatched = false;
                 for (adapter, id) in plan {
                     if !self.paused.lock().contains(&adapter) {
+                        dispatched = true;
                         WifiController::spawn_auto(self.clone(), adapter, id, generation);
                     }
+                }
+                if force_failover && dispatched {
+                    self.consecutive_failures.store(0, Ordering::Release);
                 }
             }
             Err(reason) => {
