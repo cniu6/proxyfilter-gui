@@ -17,8 +17,19 @@ use tokio_rustls::TlsAcceptor;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
-fn test_key(id: u8) -> String {
-    format!("test-ss-key-{id:02x}")
+fn random_test_key() -> String {
+    let bytes = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new())
+        .expect("system random")
+        .expose();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn distinct_test_key(other: &str) -> String {
+    let mut key = random_test_key();
+    if key == other {
+        key.push('0');
+    }
+    key
 }
 
 fn node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
@@ -162,8 +173,8 @@ fn tls_pair(dns_name: &str) -> (CertificateDer<'static>, Arc<ServerConfig>) {
 #[tokio::test]
 async fn socks5_rfc1929_auth_accepts_valid_rejects_wrong_and_skips_when_no_auth_chosen() {
     timeout(LIMIT, async {
-        let ok_pw = test_key(1);
-        let wrong = format!("wrong-marker-{:02x}", 99u8);
+        let ok_pw = random_test_key();
+        let wrong = distinct_test_key(&ok_pw);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server_pw = ok_pw.clone();
@@ -285,8 +296,8 @@ async fn socks4a_sends_domain_after_userid_and_rejects_ipv6() {
 #[tokio::test]
 async fn http_basic_auth_sends_header_preserves_banner_and_redacts_407() {
     timeout(LIMIT, async {
-        let ok_pw = test_key(2);
-        let wrong = format!("wrong-marker-{:02x}", 99u8);
+        let ok_pw = random_test_key();
+        let wrong = distinct_test_key(&ok_pw);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let expected = format!(
@@ -434,8 +445,8 @@ async fn https_proxy_verifies_root_sni_and_honors_explicit_skip_verify() {
 #[tokio::test]
 async fn shadowsocks_aead_tcp_roundtrips_multi_chunk_and_rejects_wrong_password() {
     timeout(LIMIT, async {
-        let key = test_key(3);
-        let wrong = format!("wrong-marker-{:02x}", 99u8);
+        let key = random_test_key();
+        let wrong = distinct_test_key(&key);
         for cipher in ShadowsocksCipher::ALL {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -492,7 +503,7 @@ async fn shadowsocks_aead_tcp_roundtrips_multi_chunk_and_rejects_wrong_password(
 #[tokio::test]
 async fn shadowsocks_aead_udp_roundtrips_and_drops_tampered_packets() {
     timeout(LIMIT, async {
-        let udp_key = test_key(4);
+        let udp_key = random_test_key();
         let server_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let server_addr = server_sock.local_addr().unwrap();
         let mut srv_node = node(server_addr, ProxyProtocol::Shadowsocks);
@@ -536,9 +547,9 @@ async fn mixed_protocol_chain_https_socks5_shadowsocks_reaches_echo_target() {
         let echo = echo_server().await;
         let (ca, server_cfg) = tls_pair("chain-entry.test");
         tls::trust_for_tests(ca);
-        let hop1_pw = test_key(5);
-        let hop2_pw = test_key(6);
-        let hop3_key = test_key(7);
+        let hop1_pw = random_test_key();
+        let hop2_pw = random_test_key();
+        let hop3_key = random_test_key();
 
         // Hop 3: Shadowsocks AEAD exit
         let ss_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -681,8 +692,8 @@ async fn shadowsocks_stream_handles_one_byte_fragments_and_large_coalesced_paylo
         let payload: Vec<u8> = (0..(256 * 1024))
             .map(|i| ((i * 31 + 17) & 0xff) as u8)
             .collect();
-        let frag_key = test_key(8);
-        let tamper_key = test_key(9);
+        let frag_key = random_test_key();
+        let tamper_key = random_test_key();
         for cipher in [
             ShadowsocksCipher::Aes128Gcm,
             ShadowsocksCipher::Chacha20IetfPoly1305,
