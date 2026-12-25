@@ -27,7 +27,7 @@
   "dns_summary": "ProxyFilter 向哪些 DNS 查詢。節點預設跟隨這裡，另行設定者除外。",
   "app_lookups": "用這裡的 DNS 取代系統 DNS",
   "app_lookups_detail": "節點伺服器位址與依網域的直連在這裡解析。走代理的網站仍交由代理解析。",
-  "doh": "DNS over HTTPS（DoH）",
+  "doh": "加密 DNS（DoH）",
   "doh_detail": "先查詢 DoH 位址，失敗再用上面的伺服器。",
   "doh_urls": "DoH 位址（以逗號分隔）",
   "doh_urls_placeholder": "例如 https://1.1.1.1/dns-query",
