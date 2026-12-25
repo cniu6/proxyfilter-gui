@@ -58,34 +58,30 @@ crate::i18n::catalog! {
     close_to_tray_summary;
     close_to_tray_unsupported;
     crash_log_note;
-    #[cfg(windows)]
     service_section;
-    #[cfg(windows)]
     service_title;
-    #[cfg(windows)]
     service_summary;
-    #[cfg(windows)]
     service_not_installed;
-    #[cfg(windows)]
     service_stopped;
-    #[cfg(windows)]
     service_running;
-    #[cfg(windows)]
     service_pending;
-    #[cfg(windows)]
     service_unknown;
     service_install;
+    service_enable_and_start;
     service_uninstall;
     service_start;
     service_stop;
-    #[cfg(windows)]
     service_refresh;
-    #[cfg(windows)]
     service_admin_required;
-    #[cfg(windows)]
     service_failed;
-    #[cfg(windows)]
     service_unsafe_path;
+    service_unsupported;
+    service_tier_windows;
+    service_tier_linux;
+    service_tier_macos;
+    service_manual_hint;
+    service_copy_command;
+    service_command_copied;
     privilege_admin;
     privilege_standard;
     privilege_standard_user;

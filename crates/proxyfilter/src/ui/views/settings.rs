@@ -8,7 +8,6 @@ mod encryption;
 mod logs;
 pub(in crate::ui) mod migrate;
 mod rail;
-#[cfg(windows)]
 mod service;
 
 pub(in crate::ui) use about::AboutNotice;
@@ -16,7 +15,6 @@ pub(in crate::ui) use encryption::{
     close_modal as close_encryption_modal, render_modal as render_encryption_modal, EncryptionModal,
 };
 pub(in crate::ui) use rail::Screen;
-#[cfg(windows)]
 pub(crate) use service::ServiceOp;
 
 use crate::i18n::{self, desk, settings as tr, shell as shell_tr};
@@ -326,7 +324,8 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
     ));
 
     let mut start = vec![
-        Row::new(tr::autostart(), tr::autostart_summary(), startup_row),
+        Row::new(tr::autostart(), tr::autostart_summary(), startup_row)
+            .with_keywords("autostart startup sign-in login tray 开机 自启 登录"),
         Row::new(tr::close_to_tray(), tr::close_to_tray_summary(), tray_row),
     ];
     // Hide background memory trimming only on targets without a heap trim API.
@@ -337,12 +336,17 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         Section::new(AssetIcon::Keyboard, desk::set_keys(), window_rows(app, cx)),
         Section::new(AssetIcon::Power, desk::set_start(), start),
     ];
-    // The SCM background service exists only on Windows.
-    #[cfg(windows)]
     all.push(Section::new(
         AssetIcon::Server,
         tr::service_section(),
-        vec![Row::new(tr::service_section(), "", service::row(app, cx))],
+        vec![Row::new(
+            tr::service_title(),
+            tr::service_summary(),
+            service::row(app, cx),
+        )
+        .with_keywords(
+            "boot service autostart pre-login daemon LocalSystem SCM systemd LaunchDaemon 开机 自启 服务 登录前",
+        )],
     ));
     all.push(Section::new(
         AssetIcon::KeyRound,
@@ -365,11 +369,10 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
     all.push(Section::new(
         AssetIcon::SquareTerminal,
         tr::cli_section(),
-        vec![Row::new(
-            tr::cli_title(),
-            tr::cli_summary(),
-            cli::row(app, cx),
-        )],
+        vec![
+            Row::new(tr::cli_title(), tr::cli_summary(), cli::row(app, cx))
+                .with_keywords("CLI Agent JSON command line terminal 命令行 代理"),
+        ],
     ));
     all.push(Section::new(
         AssetIcon::Shield,
