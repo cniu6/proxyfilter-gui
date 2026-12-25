@@ -2,8 +2,7 @@
 
 use super::{Blocked, Endpoint};
 use crate::{
-    chain, nic::bind_tcp_interface_or_fallback, upstream::UpstreamStream, LoopGuard,
-    OutboundFiveTuple,
+    chain, nic::connect_tcp_interface, upstream::UpstreamStream, LoopGuard, OutboundFiveTuple,
 };
 use anyhow::{bail, Context, Result};
 use proxyfilter_core::{
@@ -128,16 +127,12 @@ impl Dial<'_> {
             {
                 return Err(Blocked("not a unicast hop").into());
             }
-            let socket = if address.is_ipv4() {
-                TcpSocket::new_v4()?
-            } else {
-                TcpSocket::new_v6()?
-            };
-            let bound = if let Some(id) = nic {
-                match bind_tcp_interface_or_fallback(&socket, address, id, self.nic_missing_policy)
-                    .await
-                {
-                    Ok(bound) => bound,
+            let connected = if let Some(id) = nic {
+                let prepare = |socket: &TcpSocket, bound: bool| {
+                    Ok(self.guard.socket_guard(bound).protect(socket, address)?)
+                };
+                match connect_tcp_interface(address, id, self.nic_missing_policy, prepare).await {
+                    Ok(connected) => connected,
                     Err(err) if err.is::<crate::nic::NicFamilyMismatch>() => {
                         last_error = Some(err);
                         continue;
@@ -145,10 +140,15 @@ impl Dial<'_> {
                     Err(err) => return Err(err),
                 }
             } else {
-                false
+                let socket = if address.is_ipv4() {
+                    TcpSocket::new_v4()?
+                } else {
+                    TcpSocket::new_v6()?
+                };
+                self.guard.socket_guard(false).protect(&socket, address)?;
+                socket.connect(address).await
             };
-            self.guard.socket_guard(bound).protect(&socket, address)?;
-            match socket.connect(address).await {
+            match connected {
                 Ok(stream) => {
                     let _ = stream.set_nodelay(true);
                     self.guard.register_outbound_socket(OutboundFiveTuple {

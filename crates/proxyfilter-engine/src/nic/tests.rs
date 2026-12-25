@@ -179,3 +179,38 @@ async fn a_set_uses_the_member_that_exists() {
             .unwrap();
     assert!(!bound);
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_set_connects_by_the_adapter_that_gets_through() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = listener.local_addr().unwrap();
+    // An outside adapter cannot reach loopback, so the connection has to move on.
+    let outside = try_list_system_interfaces()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.is_up && a.name != "lo" && !a.ipv4.is_empty())
+        .map_or_else(|| "missing-nic".to_owned(), |a| a.id);
+    let set = format!("failover/{outside}/lo");
+    let stream = connect_tcp_interface(target, &set, NicMissingPolicy::Block, |_, _| Ok(()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stream.local_addr().unwrap().ip().is_loopback());
+    let gone = "failover/missing-a/missing-b";
+    assert!(
+        connect_tcp_interface(target, gone, NicMissingPolicy::Block, |_, _| Ok(()))
+            .await
+            .is_err()
+    );
+    let fallback = connect_tcp_interface(
+        target,
+        gone,
+        NicMissingPolicy::FallbackDirect,
+        |_, bound| {
+            anyhow::ensure!(!bound);
+            Ok(())
+        },
+    );
+    assert!(fallback.await.unwrap().is_ok());
+}

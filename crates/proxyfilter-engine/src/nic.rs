@@ -1,10 +1,7 @@
 //! Source and outbound-interface selection for sockets owned by this process.
 use anyhow::Result;
-use proxyfilter_core::{
-    nic_members, nic_strategy, NetworkInterfaceInfo, NicMissingPolicy, NicStrategy,
-};
+use proxyfilter_core::{nic_members, nic_strategy, NetworkInterfaceInfo, NicMissingPolicy};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::net::{TcpSocket, UdpSocket};
 
 /// The selected adapter is missing or disconnected (eligible for `FallbackDirect`).
@@ -33,27 +30,17 @@ impl std::fmt::Display for NicFamilyMismatch {
 
 impl std::error::Error for NicFamilyMismatch {}
 
+mod sets;
 #[cfg(unix)]
 mod unix_nic;
 #[cfg(windows)]
 mod windows_nic;
+use sets::attempts;
+pub use sets::connect_tcp_interface;
 #[cfg(unix)]
 use unix_nic as platform;
 #[cfg(windows)]
 use windows_nic as platform;
-
-/// Advances once per new flow of a balanced set.
-static BALANCE_TURN: AtomicUsize = AtomicUsize::new(0);
-
-/// The members of `id` in the order one new flow should try them.
-fn attempts(id: &str) -> Vec<&str> {
-    let mut members = nic_members(id);
-    if nic_strategy(id) == Some(NicStrategy::Balance) && !members.is_empty() {
-        let turn = BALANCE_TURN.fetch_add(1, Ordering::Relaxed) % members.len();
-        members.rotate_left(turn);
-    }
-    members
-}
 
 /// The first member that can carry `target`. A family mismatch wins over a
 /// missing adapter so callers go on to the next resolved address.

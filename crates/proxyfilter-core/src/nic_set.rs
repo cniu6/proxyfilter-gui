@@ -1,5 +1,6 @@
 //! Several egress adapters chosen for one binding, stored in the same string
-//! field as a single adapter id: `failover/{id}/{id}` or `balance/{id}/{id}`.
+//! field as a single adapter id: `failover/{id}/{id}`, `balance/{id}/{id}` or
+//! `random/{id}/{id}`.
 //! Adapter ids (Windows GUIDs, unix interface names) never contain `/`. An
 //! older build reads such a value as a missing adapter and applies the rule's
 //! own missing-adapter policy.
@@ -16,15 +17,18 @@ pub enum NicStrategy {
     Failover,
     /// Each new connection takes the next one that is up.
     Balance,
+    /// Each new connection takes any one that is up.
+    Random,
 }
 
 impl NicStrategy {
-    const ALL: [Self; 2] = [Self::Failover, Self::Balance];
+    const ALL: [Self; 3] = [Self::Failover, Self::Balance, Self::Random];
 
     fn prefix(self) -> &'static str {
         match self {
             Self::Failover => "failover/",
             Self::Balance => "balance/",
+            Self::Random => "random/",
         }
     }
 }
@@ -80,6 +84,9 @@ mod tests {
         assert_eq!(nic_members(&set), ["eth1", "eth0"]);
         let set = join_nics(NicStrategy::Balance, &["a", "b"]).unwrap();
         assert_eq!(nic_strategy(&set), Some(NicStrategy::Balance));
+        let set = join_nics(NicStrategy::Random, &["a", "b"]).unwrap();
+        assert_eq!(set, "random/a/b");
+        assert_eq!(nic_strategy(&set), Some(NicStrategy::Random));
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Open one diagnostic tunnel using the same family-specific binding and
 //! handshakes as the Mixed relay. No listener, global proxy change or fallback.
 use super::Endpoint;
-use crate::{bind_tcp_interface, chain, upstream::UpstreamStream, LoopGuard};
+use crate::nic::{connect_tcp_interface, NicFamilyMismatch, NicMissingOrOffline};
+use crate::{chain, upstream::UpstreamStream, LoopGuard};
 use anyhow::{ensure, Result};
-use proxyfilter_core::{ProxyNode, UpstreamRoute};
+use proxyfilter_core::{NicMissingPolicy, ProxyNode, UpstreamRoute};
 use std::net::SocketAddr;
 use tokio::net::TcpSocket;
 
@@ -27,20 +28,26 @@ pub async fn node_tunnel(
         {
             continue;
         }
-        let socket = if address.is_ipv4() {
-            TcpSocket::new_v4()?
-        } else {
-            TcpSocket::new_v6()?
+        let prepare = |socket: &TcpSocket, bound: bool| {
+            Ok(guard.socket_guard(bound).protect(socket, address)?)
         };
-        if let Some(id) = &node.bind_nic_id {
-            if bind_tcp_interface(&socket, address, id).await.is_err() {
-                continue;
+        let connected = if let Some(id) = &node.bind_nic_id {
+            match connect_tcp_interface(address, id, NicMissingPolicy::Block, prepare).await {
+                Ok(connected) => connected,
+                Err(err) if err.is::<NicMissingOrOffline>() => continue,
+                Err(err) if err.is::<NicFamilyMismatch>() => continue,
+                Err(err) => return Err(err),
             }
-        }
-        guard
-            .socket_guard(node.bind_nic_id.is_some())
-            .protect(&socket, address)?;
-        let Ok(stream) = socket.connect(address).await else {
+        } else {
+            let socket = if address.is_ipv4() {
+                TcpSocket::new_v4()?
+            } else {
+                TcpSocket::new_v6()?
+            };
+            prepare(&socket, false)?;
+            socket.connect(address).await
+        };
+        let Ok(stream) = connected else {
             continue;
         };
         let stream = chain::tunnel(
