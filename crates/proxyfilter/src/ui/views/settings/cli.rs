@@ -14,6 +14,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
+    scroll::ScrollableElement,
     theme::ActiveTheme,
     v_flex, Icon, Sizable, StyledExt,
 };
@@ -39,6 +40,7 @@ pub(super) fn row(_app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Di
 
     let header = h_flex()
         .w_full()
+        .min_w_0()
         .flex_wrap()
         .items_start()
         .justify_between()
@@ -92,13 +94,17 @@ pub(super) fn row(_app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Di
         .child(
             h_flex()
                 .w_full()
+                .min_w_0()
                 .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(
                     div()
+                        .id("settings-cli-cmd-preview")
                         .flex_1()
-                        .min_w(px(200.))
+                        .min_w(px(160.))
+                        .max_w_full()
+                        .overflow_x_scroll()
                         .px_2p5()
                         .py_1p5()
                         .rounded(SUBCARD_RADIUS)
@@ -128,6 +134,7 @@ pub(super) fn row(_app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Di
         .child(
             h_flex()
                 .w_full()
+                .min_w_0()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
@@ -155,20 +162,26 @@ pub(super) fn row(_app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Di
         )
         .child(
             div()
-                .id("settings-cli-prompt-preview")
                 .w_full()
                 .min_w_0()
-                .max_h(px(180.))
-                .overflow_y_scroll()
-                .px_2p5()
-                .py_2()
+                .overflow_hidden()
                 .rounded(SUBCARD_RADIUS)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.muted.opacity(0.45))
-                .text_size(CAPTION)
-                .text_color(theme.foreground)
-                .child(prompt_text),
+                .child(
+                    v_flex()
+                        .id("settings-cli-prompt-preview")
+                        .w_full()
+                        .min_w_0()
+                        .max_h(px(180.))
+                        .overflow_y_scrollbar()
+                        .px_2p5()
+                        .py_2()
+                        .text_size(CAPTION)
+                        .text_color(theme.foreground)
+                        .child(prose(prompt_text)),
+                ),
         );
 
     let safety = div()

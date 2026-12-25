@@ -188,6 +188,8 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
         .as_ref()
         .map(|route| tr::route_label(route_name(route)));
     let actions = h_flex()
+        .min_w_0()
+        .max_w_full()
         .items_center()
         .flex_wrap()
         .gap_2()
@@ -240,10 +242,13 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
                 )
             },
         );
+    let show_status = !status.is_empty() || route_text.is_some();
     let body = card(cx)
         .gap_2()
         .child(
             h_flex()
+                .w_full()
+                .min_w_0()
                 .items_center()
                 .flex_wrap()
                 .justify_between()
@@ -251,24 +256,29 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
                 .child(div().font_semibold().text_size(BODY).child(tr::title()))
                 .child(actions),
         )
-        .child(
-            h_flex()
-                .items_center()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    div()
-                        .id("update-status")
-                        .role(Role::Status)
-                        .aria_label(status.clone())
-                        .text_size(BODY)
-                        .when(matches!(state.phase, Phase::Failed(_)), |el| {
-                            el.text_color(cx.theme().danger)
-                        })
-                        .child(status.clone()),
-                )
-                .when_some(route_text, |row, label| row.child(hint(label, cx))),
-        )
+        .when(show_status, |body| {
+            body.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("update-status")
+                            .role(Role::Status)
+                            .aria_label(status.clone())
+                            .min_w_0()
+                            .text_size(BODY)
+                            .when(matches!(state.phase, Phase::Failed(_)), |el| {
+                                el.text_color(cx.theme().danger)
+                            })
+                            .child(crate::ui::widgets::prose::prose(status.clone())),
+                    )
+                    .when_some(route_text, |row, label| row.child(hint(label, cx))),
+            )
+        })
         .when_some(received, |body, count| {
             body.child(
                 Progress::new("release-progress")
@@ -283,6 +293,8 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
             let is_auto = normalized.is_empty() || normalized.eq_ignore_ascii_case("auto");
             let is_direct = normalized.eq_ignore_ascii_case("direct");
             let mut chips = h_flex()
+                .w_full()
+                .min_w_0()
                 .items_center()
                 .flex_wrap()
                 .gap_1()

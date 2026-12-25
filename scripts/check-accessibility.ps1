@@ -91,7 +91,7 @@ try {
     }
     $null = Wait-Control '^Download .+' Text
     $null = Wait-Control '^Memory [0-9]+(?:\.[0-9]+)? [KMG]iB$' Text
-    $null = Wait-Control '^0 active$' Text
+    $null = Wait-Control '^Active 0$' Text
     if ($CheckPorts) {
         $null = Wait-Control '^Running$' StatusBar
         Invoke-Control (Wait-Control '^Proxy ports$' Button)
@@ -105,7 +105,7 @@ try {
         if (-not $listener.Current.IsKeyboardFocusable -or $listener.Current.Name -notmatch "PID $($app.Id)\b") {
             throw 'The loopback listener must be focusable and attributed to the test process'
         }
-        foreach ($tool in 'Wi-Fi','IP info','IP calculator') {
+        foreach ($tool in 'Wi-Fi','IP info','DNS lookup','Port check') {
             $item = Wait-Control "^$tool, not selected$" RadioButton
             if (-not $item.Current.IsKeyboardFocusable) { throw "Unreachable tool $tool" }
         }
@@ -116,11 +116,11 @@ try {
         $null = Wait-Control '^Stopped$' StatusBar
     }
     Invoke-Control (Wait-Control '^Settings$' Button)
-    $about = Wait-Control '^About, not selected$' RadioButton
+    $about = Wait-Control '^About$' Hyperlink
     if (-not $about.Current.IsKeyboardFocusable) { throw 'Unreachable About tab' }
     if ($CheckAbout) {
         Invoke-Control (Wait-Control '^Open About page' Button)
-        $null = Wait-Control '^About, selected$' RadioButton
+        $null = Wait-Control '^About$' Hyperlink
         $null = Wait-Control '^GitHub proxy$' Button
         $null = Wait-Control '^Check for updates$' Button
         $null = Wait-Control 'GitHub|stable release|PF54|is available' StatusBar

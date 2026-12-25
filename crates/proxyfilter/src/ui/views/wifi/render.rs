@@ -221,6 +221,8 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
     if let Some(reason) = status.last_error.filter(|r| Some(*r) != snapshot.reason) {
         body = body.child(
             v_flex()
+                .w_full()
+                .min_w_0()
                 .gap_1()
                 .p_2()
                 .rounded(ROW_RADIUS)
@@ -248,6 +250,8 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
         body = body.child(
             card(cx).child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_1()
                     .child(
                         div()
@@ -288,7 +292,8 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
         .py_1()
         .child(
             v_flex()
-                .min_w_0()
+                .flex_1()
+                .min_w(px(200.))
                 .gap_0p5()
                 .child(div().text_size(BODY).font_medium().child(format!(
                     "{} · {} {}",
@@ -434,14 +439,20 @@ fn connectivity_row(
         .when_some(badge, |row, (label, color)| {
             row.child(
                 div()
+                    .role(Role::Status)
+                    .aria_label(label.clone())
+                    .min_w_0()
+                    .max_w_full()
                     .px_2()
                     .py_0p5()
                     .rounded(ROW_RADIUS)
+                    .border_1()
+                    .border_color(color.opacity(0.42))
                     .bg(crate::ui::palette::status_tint(color, theme.is_dark()))
                     .text_size(BODY)
                     .font_medium()
-                    .text_color(color)
-                    .child(label),
+                    .text_color(theme.foreground)
+                    .child(crate::ui::widgets::prose::prose(label)),
             )
         });
     v_flex()

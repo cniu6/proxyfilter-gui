@@ -5,7 +5,7 @@ use crate::ui::components::{card, hint, section_header};
 use crate::ui::palette;
 use crate::ui::tokens::{BADGE_TEXT, CAPTION, SUBCARD_RADIUS};
 use crate::ui::widgets::control::{search_input, ControlExt};
-use crate::ui::widgets::segmented::segmented;
+use crate::ui::widgets::segmented::segmented_wrap;
 use crate::ui::ProxyFilterApp;
 use chrono::Local;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -84,6 +84,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     .child(tr::live_logs_ram_only());
 
     let right_controls = h_flex()
+        .flex_wrap()
         .items_center()
         .gap_2()
         .child(ram_tag)
@@ -107,7 +108,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
                     &app.mem_log_search.entity(),
                     tr::live_logs_search_placeholder(),
                 )))
-                .child(segmented(
+                .child(segmented_wrap(
                     "live-log-cat",
                     &[
                         (None, tr::live_logs_filter_all()),

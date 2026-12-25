@@ -12,6 +12,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     progress::Progress,
+    scroll::ScrollableElement,
     v_flex, Disableable, WindowExt,
 };
 use gpui_kit::*;
@@ -51,6 +52,7 @@ impl ProxyFilterApp {
                 .role(Role::Group)
                 .aria_label(tr::available(&version))
                 .w_full()
+                .min_w_0()
                 .gap_2()
                 .text_size(BODY);
             let mut footer = h_flex()
@@ -112,13 +114,15 @@ impl ProxyFilterApp {
             }
             if !ready && !notes.is_empty() {
                 body = body.child(
-                    div()
+                    v_flex()
                         .id("update-notes")
                         .role(Role::Label)
                         .aria_value(notes.clone())
+                        .w_full()
+                        .min_w_0()
                         .max_h(px(155.))
-                        .overflow_y_scroll()
-                        .child(notes.clone()),
+                        .overflow_y_scrollbar()
+                        .child(prose(notes.clone())),
                 );
             }
             let dialog = dialog
@@ -165,6 +169,7 @@ impl ProxyFilterApp {
                 .aria_label(title.clone())
                 .aria_description(status.clone())
                 .w_full()
+                .min_w_0()
                 .gap_3()
                 .text_size(BODY)
                 .child(status.clone())

@@ -204,7 +204,8 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
             .overflow_hidden()
             .items_center()
             .gap_2p5()
-            .max_w(px(540.))
+            .max_w_full()
+            .min_w_0()
             .pl_3()
             .pr_2()
             .py_2()
@@ -290,13 +291,20 @@ pub(super) fn layer(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Optio
     Some(
         div()
             .absolute()
-            .top(px(46.))
+            .top(tokens::TITLEBAR_HEIGHT + px(4.))
             .left_0()
             .right_0()
             .px_4()
             .flex()
             .justify_center()
-            .child(v_flex().items_center().gap_2().children(pills)),
+            .child(
+                v_flex()
+                    .max_w(px(540.))
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .children(pills),
+            ),
     )
 }
 
