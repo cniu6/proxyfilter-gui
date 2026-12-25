@@ -6,6 +6,13 @@ use gpui_kit::*;
 
 /// 行首的 2x3 六点握把（`⋮⋮`），鼠标变成抓手；整行都可以拖。
 pub fn grip(cx: &App) -> Div {
+    dots(cx).cursor_grab()
+}
+
+/// The room [`grip`] takes in a row, with the gap to what follows it.
+pub const GRIP_SPAN: Pixels = px(15.);
+
+fn dots(cx: &App) -> Div {
     let dot_color = cx.theme().muted_foreground.opacity(0.75);
     let col = || {
         v_flex()
@@ -21,9 +28,55 @@ pub fn grip(cx: &App) -> Div {
         .px(px(2.))
         .py(px(2.))
         .flex_shrink_0()
-        .cursor_grab()
         .child(col())
         .child(col())
+}
+
+/// 提示文字里代表握把的记号。
+const GRIP_IN_TEXT: &str = "⋮⋮";
+
+/// 一行提示：文字里的 `⋮⋮` 换成和行首一样的握把图标，和文字居中对齐。
+/// 字体里没有两列点的字符，直接写字符会画成两条分开的虚线。
+/// 宽度不够时，记号后面的文字先被截断。
+pub fn drag_hint(text: &str, cx: &App) -> AnyElement {
+    let Some((before, after)) = text.split_once(GRIP_IN_TEXT) else {
+        return div()
+            .min_w_0()
+            .truncate()
+            .child(SharedString::from(text.to_owned()))
+            .into_any_element();
+    };
+    let rtl = crate::i18n::current().is_rtl();
+    let part = |text: &str| {
+        let text = text.trim_matches(['\u{202b}', '\u{202c}', ' ']);
+        SharedString::from(if rtl {
+            format!("\u{202b}{text}\u{202c}")
+        } else {
+            text.to_owned()
+        })
+    };
+    // 从右往左的语言，记号前面的话在右边。
+    let (left, right) = if rtl {
+        (after, before)
+    } else {
+        (before, after)
+    };
+    h_flex()
+        .min_w_0()
+        .items_center()
+        .gap_1()
+        .child(div().flex_shrink_0().whitespace_nowrap().child(part(left)))
+        .child(dots(cx))
+        .child(div().min_w_0().truncate().child(part(right)))
+        .into_any_element()
+}
+
+/// [`drag_hint`] 作为列表下面的一行说明。
+pub fn reorder_hint(text: &str, cx: &App) -> Div {
+    div()
+        .text_size(crate::ui::tokens::CAPTION)
+        .text_color(cx.theme().muted_foreground)
+        .child(drag_hint(text, cx))
 }
 
 /// 落点提示：往上拖时目标行顶部出现 2px 主色线，往下拖时在底部，

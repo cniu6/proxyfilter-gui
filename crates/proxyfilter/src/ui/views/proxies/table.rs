@@ -590,7 +590,7 @@ pub(super) fn render(
             header,
             body,
         ))
-        .child(dt::footer(
+        .child(dashed_group::align_footer(dt::footer(
             if chains == 0 {
                 tr::table_summary(groups, nodes, online, total)
             } else {
@@ -598,7 +598,7 @@ pub(super) fn render(
             },
             tr::table_hint(),
             cx,
-        ))
+        )))
 }
 
 fn row_el(

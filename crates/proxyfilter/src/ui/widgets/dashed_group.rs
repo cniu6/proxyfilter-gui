@@ -4,7 +4,7 @@
 //! stays exact, while `pt`/`pb` on outer edges creates a crisp gap between
 //! neighboring dashed boxes.
 
-use crate::ui::tokens::{BADGE_TEXT, BODY, ROW_RADIUS, TABLE_ROW_H};
+use crate::ui::tokens::{BADGE_TEXT, BODY, ROW_RADIUS, TABLE_CELL_PAD, TABLE_ROW_H};
 use crate::ui::widgets::pill::{tag_pill, TagTone};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, Icon, Sizable, StyledExt};
@@ -30,6 +30,14 @@ pub enum Edge {
 /// or not a row sits inside a dashed group outline.
 pub fn table_inset() -> Pixels {
     px(6.)
+}
+
+/// Start and end a table's footer on the same lines as the rows inside these
+/// boxes, which sit further in than the footer's own padding.
+pub fn align_footer(footer: Div) -> Div {
+    footer
+        .pl(TABLE_CELL_PAD + px(2.) + table_inset())
+        .pr(TABLE_CELL_PAD + table_inset())
 }
 
 /// Wrap a table row element in its dashed group slice while keeping outer height
