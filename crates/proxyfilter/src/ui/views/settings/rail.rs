@@ -11,8 +11,8 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::motion::{transition_with_status, MotionStatus};
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::{
-    h_flex, input::InputEvent, scroll::ScrollableElement, theme::ActiveTheme, v_flex, Icon,
-    Sizable, StyledExt,
+    h_flex, input::InputEvent, scroll::ScrollableElement, theme::ActiveTheme, tooltip::Tooltip,
+    v_flex, Icon, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -27,6 +27,9 @@ const BAR_HEIGHT: Pixels = px(16.);
 const GLIDE: Duration = Duration::from_millis(280);
 const GLIDE_STEP: Duration = Duration::from_millis(16);
 const NARROW_WIDTH: Pixels = px(164.);
+const ICON_WIDTH: Pixels = px(44.);
+/// Below this content width the rail is icons only.
+const ICONS_BELOW: Pixels = px(600.);
 /// The cards widen with the window; past this a row's text and its control are
 /// too far apart to read as one.
 const COLUMN: Pixels = px(1440.);
@@ -318,7 +321,7 @@ fn frame(
     let mut entries: Vec<AnyElement> = Vec::new();
     for (icon, title) in titles {
         let place = listed.iter().position(|t| *t == title);
-        let row = entry(icon, title, general && at == Some(title), cx)
+        let row = entry(app, icon, title, general && at == Some(title), cx)
             // Nothing in this section matches the search.
             .when(general && place.is_none(), |e| e.opacity(0.45))
             .on_click(cx.listener(move |app, _, window, cx| {
@@ -339,7 +342,7 @@ fn frame(
         (AssetIcon::FileText, tr::tab_live_logs(), SettingsTab::Logs),
         (AssetIcon::Info, tr::tab_about(), SettingsTab::About),
     ] {
-        let row = entry(icon, title, app.settings_tab == tab, cx).on_click(cx.listener(
+        let row = entry(app, icon, title, app.settings_tab == tab, cx).on_click(cx.listener(
             move |app, _, _, cx| {
                 app.settings_tab = tab;
                 app.settings_page.stop();
@@ -349,23 +352,33 @@ fn frame(
         ));
         entries.push(measured(title, row));
     }
+    let small = icons_only(app, cx);
+    let width = if small {
+        ICON_WIDTH
+    } else if app.compact {
+        NARROW_WIDTH
+    } else {
+        WIDTH
+    };
     let rail = v_flex()
         .flex_shrink_0()
-        .w(if app.compact { NARROW_WIDTH } else { WIDTH })
+        .w(width)
         .h_full()
         .min_h_0()
         .gap_2()
-        .child(
-            div()
-                .px_1()
-                .text_size(PAGE_TITLE)
-                .font_semibold()
-                .child(crate::i18n::shell::settings()),
-        )
-        .child(search_input(
-            &app.settings_page.search.entity(),
-            desk::set_search(),
-        ))
+        .when(!small, |rail| {
+            rail.child(
+                div()
+                    .px_1()
+                    .text_size(PAGE_TITLE)
+                    .font_semibold()
+                    .child(crate::i18n::shell::settings()),
+            )
+            .child(search_input(
+                &app.settings_page.search.entity(),
+                desk::set_search(),
+            ))
+        })
         .child(
             v_flex()
                 .id("settings-rail")
@@ -401,12 +414,20 @@ fn frame(
         ))
 }
 
+/// A narrow page keeps only the section icons; the names move to tooltips.
+/// A search in progress keeps the full list, so it can still be cleared.
+fn icons_only(app: &ProxyFilterApp, cx: &App) -> bool {
+    app.content_w < ICONS_BELOW && app.settings_page.search.text(cx).is_empty()
+}
+
 fn entry(
+    app: &ProxyFilterApp,
     icon: AssetIcon,
     title: &'static str,
     active: bool,
     cx: &Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
+    let small = icons_only(app, cx);
     let theme = cx.theme();
     let (hover, primary) = (theme.secondary_hover, theme.primary);
     h_flex()
@@ -422,6 +443,9 @@ fn entry(
         .py_1()
         .px_3()
         .gap_2p5()
+        .when(small, |e| {
+            e.tooltip(move |window, cx| Tooltip::new(title).build(window, cx))
+        })
         .items_center()
         .rounded(ROW_RADIUS)
         .cursor_pointer()
@@ -439,7 +463,7 @@ fn entry(
         } else {
             theme.muted_foreground
         }))
-        .child(div().min_w_0().child(title))
+        .when(!small, |e| e.child(div().min_w_0().child(title)))
 }
 
 /// Scroll to a section. From the log or about page, open the settings first;

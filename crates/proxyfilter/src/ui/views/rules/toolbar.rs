@@ -131,6 +131,7 @@ pub(super) fn render(app: &ProxyFilterApp, all: &[RuleRow], cx: &Context<ProxyFi
         .child(template::menu(app, cx))
         .child(processes::open_button(
             super::proc_modal::ProcModalTarget::QuickCreate,
+            app.small_toolbar(),
             cx,
         ))
         .child(add)

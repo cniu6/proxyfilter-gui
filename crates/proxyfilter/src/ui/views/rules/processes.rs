@@ -7,10 +7,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::*;
 
-pub(super) fn open_button(target: ProcModalTarget, cx: &Context<ProxyFilterApp>) -> Button {
+pub(super) fn open_button(
+    target: ProcModalTarget,
+    small: bool,
+    cx: &Context<ProxyFilterApp>,
+) -> Button {
     Button::new("choose-programs")
         .icon(IconName::AppWindow)
-        .text_label(tr::open_picker())
+        .label_or_icon(small, tr::open_picker())
         .on_click(cx.listener(move |this, _, window, cx| {
             this.open_proc_modal(target, window, cx);
         }))

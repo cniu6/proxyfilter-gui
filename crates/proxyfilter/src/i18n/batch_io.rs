@@ -20,4 +20,18 @@ crate::i18n::catalog! {
     imported_proxies(count);
     summary_rules(rules, groups, tags);
     summary_proxies(nodes, groups, chains);
+    import_button;
+    export_button;
+    all_section;
+    all_title;
+    all_summary;
+    all_export;
+    all_import;
+    all_confirm_title;
+    all_confirm_body(nodes, groups, chains, rules, profiles);
+    all_confirm_listen(listen, ports);
+    all_confirm_autostart;
+    all_confirm_adapters(count);
+    all_confirm_apply;
+    all_imported;
 }

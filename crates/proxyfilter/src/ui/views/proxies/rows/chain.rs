@@ -48,6 +48,7 @@ pub(super) fn row(chain: &ProxyChain, ctx: &Context<'_>) -> ProxyRow {
         id: chain.id.clone(),
         name: chain.name.clone(),
         detail: String::new(),
+        members: None,
         group_badges: Vec::new(),
         tags: Vec::new(),
         has_auth: false,

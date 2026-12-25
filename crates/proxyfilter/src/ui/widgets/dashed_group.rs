@@ -44,7 +44,7 @@ pub fn wrap(edge: Edge, accent: Hsla, inner: impl IntoElement) -> Div {
     if edge == Edge::None {
         return outer.child(div().w_full().h_full().overflow_hidden().child(inner));
     }
-    let border = accent.opacity(0.52);
+    let border = accent.opacity(0.7);
     let box_el = div()
         .w_full()
         .h_full()
@@ -69,6 +69,19 @@ pub fn wrap(edge: Edge, accent: Hsla, inner: impl IntoElement) -> Div {
     outer.child(box_el)
 }
 
+/// Background of a row that heads a box.
+pub fn header_tint(accent: Hsla, cx: &App) -> Hsla {
+    accent.opacity(if cx.theme().is_dark() { 0.10 } else { 0.06 })
+}
+
+/// The number of entries in a box, beside its title.
+pub fn count_pill(count: usize, cx: &App) -> Div {
+    tag_pill(count.to_string(), TagTone::Neutral, cx)
+        .h(px(17.))
+        .flex_shrink_0()
+        .text_size(BADGE_TEXT)
+}
+
 /// Compact group header bar that shares `TABLE_ROW_H` with data rows.
 pub fn header_row(
     id: impl Into<ElementId>,
@@ -88,7 +101,7 @@ pub fn header_row(
         .gap_2()
         .items_center()
         .justify_between()
-        .bg(accent.opacity(if theme.is_dark() { 0.10 } else { 0.06 }))
+        .bg(header_tint(accent, cx))
         .child(
             h_flex()
                 .min_w_0()
@@ -110,11 +123,7 @@ pub fn header_row(
                         .text_color(theme.foreground)
                         .child(title.into()),
                 )
-                .child(
-                    tag_pill(count.to_string(), TagTone::Neutral, cx)
-                        .h(px(17.))
-                        .text_size(BADGE_TEXT),
-                ),
+                .child(count_pill(count, cx)),
         )
         .when_some(trailing, |row, el| row.child(el))
 }

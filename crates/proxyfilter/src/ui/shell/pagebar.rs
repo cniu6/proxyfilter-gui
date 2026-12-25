@@ -295,6 +295,12 @@ fn batch_text(menu: PopupMenu, app: &WeakEntity<ProxyFilterApp>, kind: BatchIoKi
             })),
     )
     .item(
+        PopupMenuItem::new(crate::i18n::profiles::save_file())
+            .on_click(run(app, move |app, window, cx| {
+                batch_io::request_save(app, kind, window, cx)
+            })),
+    )
+    .item(
         PopupMenuItem::new(crate::i18n::batch_io::paste_import())
             .on_click(run(app, move |app, window, cx| {
                 batch_io::open(app, kind, window, cx)
