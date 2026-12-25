@@ -5,7 +5,7 @@
   "switch_engine": "切換核心方案",
   "manage_engines": "管理監聽引擎…",
   "run_beside": "同時開啟",
-  "beside_port": "本機 Mixed 連接埠 {address}",
+  "beside_port": "本機連接埠 {address}",
   "engine_not_implemented": "當前核心尚未實作",
   "engine_reserved": "預留（不可用）",
   "manage_profiles": "管理設定檔與文本…",

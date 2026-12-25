@@ -1,5 +1,5 @@
 use super::*;
-use proxyfilter_core::PortAuth;
+use proxyfilter_core::{PortAuth, PortProtocol};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -30,7 +30,7 @@ async fn split_http_request_includes_bracketed_ipv6_and_preserves_binary_payload
                 tokio::task::yield_now().await;
             }
         };
-        let (_, request) = tokio::join!(send, negotiate(&mut receiver, None));
+        let (_, request) = tokio::join!(send, negotiate(&mut receiver, None, PortProtocol::Mixed));
         let request = request.unwrap();
         assert_eq!(request.command, Command::HttpConnect);
         assert_eq!(request.target.host, "::1");
@@ -56,7 +56,7 @@ async fn plain_http_proxy_rewrites_to_origin_form_strips_proxy_headers_and_prese
             .await
             .unwrap();
         };
-        let (_, request) = tokio::join!(send, negotiate(&mut receiver, None));
+        let (_, request) = tokio::join!(send, negotiate(&mut receiver, None, PortProtocol::Mixed));
         let request = request.unwrap();
         assert_eq!(request.command, Command::HttpPlain);
         assert_eq!(request.target.host, "::1");
@@ -83,7 +83,9 @@ async fn plain_http_proxy_defaults_port_80_and_rejects_relative_or_userinfo_uri(
         wire.write_all(b"GET http://example.com HTTP/1.1\r\n\r\n")
             .await
             .unwrap();
-        let req = negotiate(&mut receiver, None).await.unwrap();
+        let req = negotiate(&mut receiver, None, PortProtocol::Mixed)
+            .await
+            .unwrap();
         assert_eq!(req.command, Command::HttpPlain);
         assert_eq!(req.target.host, "example.com");
         assert_eq!(req.target.port, 80);
@@ -162,7 +164,9 @@ async fn socks_rejects_no_common_method_invalid_commands_and_bad_domains() {
         ] {
             let (mut wire, mut receiver) = pair().await;
             wire.write_all(&frame).await.unwrap();
-            assert!(negotiate(&mut receiver, None).await.is_err());
+            assert!(negotiate(&mut receiver, None, PortProtocol::Mixed)
+                .await
+                .is_err());
             let mut got = vec![0; reply.len()];
             wire.read_exact(&mut got).await.unwrap();
             assert_eq!(got, reply);
@@ -269,7 +273,9 @@ async fn socks4_and_4a_connect_and_get_a_socks4_answer() {
         ] {
             let (mut wire, mut receiver) = pair().await;
             wire.write_all(&frame).await.unwrap();
-            let request = negotiate(&mut receiver, None).await.unwrap();
+            let request = negotiate(&mut receiver, None, PortProtocol::Mixed)
+                .await
+                .unwrap();
             assert_eq!(request.command, Command::Socks4Connect);
             assert_eq!(
                 (request.target.host.as_str(), request.target.port),
@@ -309,7 +315,9 @@ async fn a_password_port_refuses_socks4_and_requests_without_the_password() {
         for (frame, answer) in refused {
             let (mut wire, mut receiver) = pair().await;
             wire.write_all(frame).await.unwrap();
-            assert!(negotiate(&mut receiver, Some(&auth)).await.is_err());
+            assert!(negotiate(&mut receiver, Some(&auth), PortProtocol::Mixed)
+                .await
+                .is_err());
             let mut got = vec![0; answer.len()];
             wire.read_exact(&mut got).await.unwrap();
             assert_eq!(got, answer);
@@ -334,7 +342,9 @@ async fn the_right_password_is_accepted_and_not_forwarded() {
         )
         .await
         .unwrap();
-        let request = negotiate(&mut receiver, Some(&auth)).await.unwrap();
+        let request = negotiate(&mut receiver, Some(&auth), PortProtocol::Mixed)
+            .await
+            .unwrap();
         assert!(!String::from_utf8(request.initial_payload)
             .unwrap()
             .contains(token));
@@ -345,12 +355,49 @@ async fn the_right_password_is_accepted_and_not_forwarded() {
         )
         .await
         .unwrap();
-        let request = negotiate(&mut receiver, Some(&auth)).await.unwrap();
+        let request = negotiate(&mut receiver, Some(&auth), PortProtocol::Mixed)
+            .await
+            .unwrap();
         assert_eq!(request.command, Command::SocksConnect);
         assert_eq!(request.target.port, 80);
         let mut answer = [0; 4];
         wire.read_exact(&mut answer).await.unwrap();
         assert_eq!(answer, [5, 2, 1, 0]);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_port_limited_to_one_family_refuses_the_other_in_its_own_protocol() {
+    timeout(LIMIT, async {
+        let cases: [(PortProtocol, &[u8], &[u8]); 3] = [
+            (PortProtocol::Http, b"\x05\x01\x00", b"\x05\xff"),
+            (
+                PortProtocol::Http,
+                b"\x04\x01\x00\x50\x7f\x00\x00\x01\x00",
+                b"\x00\x5b\x00\x00\x00\x00\x00\x00",
+            ),
+            (
+                PortProtocol::Socks,
+                b"CONNECT a.test:443 HTTP/1.1\r\n\r\n",
+                b"HTTP/1.1 400 Bad Request",
+            ),
+        ];
+        for (accepts, hello, answer) in cases {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (server, _) = listener.accept().await.unwrap();
+            client.write_all(hello).await.unwrap();
+            let mut server = BufReader::new(server);
+            assert!(negotiate(&mut server, None, accepts).await.is_err());
+            drop(server);
+            let mut got = vec![0; answer.len()];
+            client.read_exact(&mut got).await.unwrap();
+            assert_eq!(got, answer, "{accepts:?}");
+        }
     })
     .await
     .unwrap();

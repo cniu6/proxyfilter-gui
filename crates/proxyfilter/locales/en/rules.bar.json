@@ -5,7 +5,7 @@
   "switch_engine": "Switch engine",
   "manage_engines": "Manage listeners…",
   "run_beside": "Run alongside",
-  "beside_port": "Local Mixed port {address}",
+  "beside_port": "Local port {address}",
   "engine_not_implemented": "This engine is not implemented",
   "engine_reserved": "Reserved (unavailable)",
   "manage_profiles": "Manage profiles & files…",

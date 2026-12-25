@@ -28,6 +28,7 @@ fn port(addr: &str) -> ProxyPort {
         proxy_id: None,
         outbound_nic_id: None,
         auth: None,
+        protocol: Default::default(),
     }
 }
 

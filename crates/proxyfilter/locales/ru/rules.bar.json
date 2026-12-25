@@ -5,7 +5,7 @@
   "switch_engine": "Сменить движок",
   "manage_engines": "Управление движками…",
   "run_beside": "Запускать вместе",
-  "beside_port": "Локальный порт Mixed {address}",
+  "beside_port": "Локальный порт {address}",
   "engine_not_implemented": "Этот движок не реализован",
   "engine_reserved": "Резерв (недоступно)",
   "manage_profiles": "Профили и файлы…",

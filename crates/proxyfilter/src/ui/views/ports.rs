@@ -1,11 +1,14 @@
 //! Independent proxy ports page. Committed values come only from `AppConfig`;
 //! drafts, selections and confirmations live in the window-local [`State`].
 //! No file, system or network work happens in render.
+mod account;
 mod auth;
 mod confirm;
 mod editor;
+mod kind;
 mod main_port;
 pub(in crate::ui) mod model;
+mod reuse;
 mod rows;
 mod validate;
 
@@ -20,7 +23,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, Disableable, Icon, Sizable, StyledExt,
+    v_flex, Disableable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -37,24 +40,17 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         .flex_1()
         .min_h_0()
         .gap_2p5()
-        // The port a new install already has comes before the ones added here.
-        .child(main_port::render(app, &cfg, cx))
         .child(toolbar(app, &cfg, cx));
+    // The port a new install already has comes first in the same list.
+    let mut list = card(cx).child(main_port::row(app, &cfg, cx));
     if cfg.proxy_ports.is_empty() {
-        page = page.child(
-            card(cx).child(
-                v_flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .py_8()
-                    .child(Icon::new(AssetIcon::EthernetPort).with_size(px(28.)))
-                    .child(hint(tr::no_ports(), cx)),
-            ),
-        );
+        list = list.child(hint(tr::no_ports(), cx));
     } else {
-        page = page.child(rows::render(app, &cfg, &nics, cx));
+        list = list
+            .child(rows::render(app, &cfg, &nics, cx))
+            .child(hint(tr::drag_reorder(), cx));
     }
+    page = page.child(list);
     page
 }
 
@@ -196,5 +192,5 @@ pub(in crate::ui) fn render_confirmation(
     app: &ProxyFilterApp,
     cx: &Context<ProxyFilterApp>,
 ) -> Option<Stateful<Div>> {
-    confirm::render_confirmation(app, cx)
+    confirm::render_confirmation(app, cx).or_else(|| account::render(app, cx))
 }

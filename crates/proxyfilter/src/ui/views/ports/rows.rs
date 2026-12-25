@@ -2,7 +2,7 @@
 use super::Pending;
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::ports as tr;
-use crate::ui::components::{card, hint};
+
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -10,13 +10,13 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     theme::ActiveTheme,
-    v_flex, Disableable, Selectable, StyledExt,
+    v_flex, Disableable, Icon, Selectable, Sizable, StyledExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{AppConfig, NetworkInterfaceInfo, ProxyPort, MAX_PROXY_PORTS};
 
-const ROW_H: f32 = 46.;
+pub(super) const ROW_H: f32 = 46.;
 
 mod order;
 use crate::ui::widgets::reorder;
@@ -82,7 +82,48 @@ pub(in crate::ui) fn render(
         row = attach_drag(row, port, index, app.core.config_revision(), cx);
         rows = rows.child(row);
     }
-    card(cx).child(rows).child(hint(tr::drag_reorder(), cx))
+    rows
+}
+
+/// The account a port asks for, shown in its row.
+pub(super) fn account_tag(user: &str, cx: &App) -> Div {
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .gap_1()
+        .items_center()
+        .min_w_0()
+        .text_size(crate::ui::tokens::CAPTION)
+        .text_color(muted)
+        .child(
+            Icon::new(AssetIcon::Lock)
+                .with_size(px(12.))
+                .text_color(muted),
+        )
+        .child(tr::account_user(user))
+}
+
+/// Opens the account dialog of a port; `target` is `None` for the main one.
+pub(super) fn lock_button(
+    id: impl Into<ElementId>,
+    target: Option<String>,
+    locked: bool,
+    name: &str,
+    cx: &Context<ProxyFilterApp>,
+) -> Button {
+    Button::new(id)
+        .dense()
+        .ghost()
+        .icon(if locked {
+            AssetIcon::Lock
+        } else {
+            AssetIcon::LockOpen
+        })
+        .selected(locked)
+        .accessibility_label(format!("{} · {name}", tr::account_button()))
+        .tooltip(tr::account_button())
+        .on_click(cx.listener(move |app, _, window, cx| {
+            super::account::open_account(app, target.clone(), window, cx)
+        }))
 }
 
 fn body(
@@ -123,6 +164,9 @@ fn body(
                 .text_color(theme.muted_foreground)
                 .child(route),
         );
+    if let Some(auth) = &port.auth {
+        detail = detail.child(account_tag(&auth.username, cx));
+    }
     if let Some(err) = error {
         detail = detail.child(
             div()

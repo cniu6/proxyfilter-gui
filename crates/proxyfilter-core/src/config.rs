@@ -6,6 +6,7 @@ mod crypto;
 #[cfg(test)]
 mod crypto_tests;
 mod encryption;
+mod listeners;
 mod native;
 mod ports;
 mod stack;
@@ -14,6 +15,7 @@ pub use crypto::{
     Argon2Params, CryptoError, DocKind, SessionKey, SessionKeyHandle, ENVELOPE_MAGIC,
     MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES,
 };
+pub use listeners::PortProtocol;
 pub use ports::{ProxyPort, MAX_PROXY_PORTS};
 pub use stack::{PortAuth, DEFAULT_PORT, PORT_RANGE};
 mod storage;
@@ -62,6 +64,9 @@ pub struct AppConfig {
     /// Password of the main Mixed port. None leaves it open to this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixed_auth: Option<PortAuth>,
+    /// Client protocols the main port accepts.
+    #[serde(skip_serializing_if = "PortProtocol::is_mixed")]
+    pub mixed_protocol: PortProtocol,
     /// Engines that run next to `active_engine`; see [`AppConfig::companions`].
     pub stacked_engines: Vec<EngineMode>,
     /// Independent, machine-local HTTP/SOCKS listeners, opt-in per entry.
@@ -109,6 +114,7 @@ impl Default for AppConfig {
             auto_start_listener: false,
             mixed_listen_addr: format!("127.0.0.1:{DEFAULT_PORT}"),
             mixed_auth: None,
+            mixed_protocol: PortProtocol::Mixed,
             stacked_engines: stack::default_stack(),
             tun_name: "ProxyFilter-TUN".to_string(),
             tun_mtu: 1500,

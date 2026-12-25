@@ -70,6 +70,7 @@ crate::i18n::catalog! {
     exit_refused;
     exit_timeout;
     exit_bad_reply;
+    needs_http;
     reserved_layer;
     layers_title;
     stacked_badge;

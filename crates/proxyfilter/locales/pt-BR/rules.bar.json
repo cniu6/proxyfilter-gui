@@ -5,7 +5,7 @@
   "switch_engine": "Trocar motor",
   "manage_engines": "Gerenciar escutas…",
   "run_beside": "Executar junto",
-  "beside_port": "Porta Mixed local {address}",
+  "beside_port": "Porta local {address}",
   "engine_not_implemented": "Este motor não está implementado",
   "engine_reserved": "Reservado (indisponível)",
   "manage_profiles": "Gerenciar perfis e arquivos…",

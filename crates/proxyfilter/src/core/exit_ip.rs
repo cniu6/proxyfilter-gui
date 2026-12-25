@@ -53,6 +53,10 @@ impl UnifiedCore {
         );
         let (local, login) = {
             let cfg = self.config.read();
+            ensure!(
+                cfg.mixed_protocol.accepts_http(),
+                Problem::new(tr::needs_http, "PF4015")
+            );
             (
                 self.lifecycle.main_socket(&cfg)?,
                 login_header(cfg.mixed_auth.as_ref()),
