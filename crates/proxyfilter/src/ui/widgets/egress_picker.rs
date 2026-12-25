@@ -1,10 +1,10 @@
 //! Egress adapter choice on top of the adapter cards: one adapter, or several
-//! tried in order or taken in turn.
+//! that back each other up or add up their speed.
 use super::nic_picker::{nic_picker, NicOption, NicPicked, NicPicker, NoAdapter};
 use super::segmented::segmented;
 use crate::i18n::ports as tr;
-use crate::ui::{components::hint, ProxyFilterApp};
-use gpui_kit::component::{h_flex, v_flex};
+use crate::ui::{components::hint, tokens::BODY, ProxyFilterApp};
+use gpui_kit::component::{h_flex, switch::Switch, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::{join_nics, nic_members, nic_strategy, NicStrategy, MAX_NIC_SET};
@@ -26,7 +26,8 @@ pub(crate) struct EgressPicker<'a> {
 /// Add or remove one adapter, keeping the strategy and the order chosen.
 fn toggle(value: Option<&str>, id: &str) -> Option<String> {
     let mut members = value.map(nic_members).unwrap_or_default();
-    let strategy = value.and_then(nic_strategy).unwrap_or_default();
+    // Two or more adapters start out sharing the load.
+    let strategy = value.and_then(nic_strategy).unwrap_or(NicStrategy::Balance);
     match members.iter().position(|m| *m == id) {
         Some(at) => {
             members.remove(at);
@@ -57,7 +58,7 @@ pub(crate) fn nic_set_name(
     names.iter().any(Option::is_some).then(|| {
         let arrow = match strategy {
             NicStrategy::Failover => " → ",
-            NicStrategy::Balance => " ⇄ ",
+            NicStrategy::Balance | NicStrategy::Random => " ⇄ ",
         };
         names
             .into_iter()
@@ -122,26 +123,64 @@ pub(crate) fn egress_picker(
         .when(many, |column| {
             let ids: Vec<String> = members.iter().map(|m| (*m).to_owned()).collect();
             let strategy = value.and_then(nic_strategy).unwrap_or_default();
-            let change = on_change.clone();
-            column
-                .child(h_flex().child(segmented(
-                    format!("{key}-strategy"),
-                    &[
-                        (NicStrategy::Failover, tr::nic_failover()),
-                        (NicStrategy::Balance, tr::nic_balance()),
-                    ],
-                    strategy,
-                    move |this, pick, _, _| change(this, join_nics(pick, &ids)),
-                    cx,
-                )))
-                .child(hint(
-                    match strategy {
-                        NicStrategy::Failover => tr::nic_failover_hint(),
-                        NicStrategy::Balance => tr::nic_balance_hint(),
-                    },
-                    cx,
-                ))
+            column.child(sharing(key, strategy, ids, on_change.clone(), cx))
         })
+}
+
+/// How several adapters work together: add up their speed (balanced or at
+/// random), or keep the later ones as backups.
+fn sharing(
+    key: &'static str,
+    strategy: NicStrategy,
+    ids: Vec<String>,
+    change: Rc<impl Fn(&mut ProxyFilterApp, Option<String>) + 'static>,
+    cx: &Context<ProxyFilterApp>,
+) -> Div {
+    let stacked = strategy != NicStrategy::Failover;
+    let switched = change.clone();
+    let members = ids.clone();
+    let toggle = Switch::new(SharedString::from(format!("{key}-stack")))
+        .accessibility_label(tr::nic_stack())
+        .checked(stacked)
+        .on_change(cx.listener(move |this, on: &bool, _, cx| {
+            let next = if *on {
+                NicStrategy::Balance
+            } else {
+                NicStrategy::Failover
+            };
+            switched(this, join_nics(next, &members));
+            cx.notify();
+        }));
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_3()
+                .flex_wrap()
+                .child(div().text_size(BODY).child(tr::nic_stack()))
+                .child(toggle)
+                .when(stacked, |row| {
+                    row.child(segmented(
+                        format!("{key}-strategy"),
+                        &[
+                            (NicStrategy::Balance, tr::nic_balance()),
+                            (NicStrategy::Random, tr::nic_random()),
+                        ],
+                        strategy,
+                        move |this, pick, _, _| change(this, join_nics(pick, &ids)),
+                        cx,
+                    ))
+                }),
+        )
+        .child(hint(
+            match strategy {
+                NicStrategy::Failover => tr::nic_failover_hint(),
+                NicStrategy::Balance => tr::nic_balance_hint(),
+                NicStrategy::Random => tr::nic_random_hint(),
+            },
+            cx,
+        ))
 }
 
 #[cfg(test)]
@@ -153,7 +192,11 @@ mod tests {
         let one = toggle(None, "a");
         assert_eq!(one.as_deref(), Some("a"));
         let two = toggle(one.as_deref(), "b");
-        assert_eq!(two.as_deref(), Some("failover/a/b"));
+        assert_eq!(two.as_deref(), Some("balance/a/b"));
+        assert_eq!(
+            toggle(Some("failover/a/b"), "c").as_deref(),
+            Some("failover/a/b/c")
+        );
         assert_eq!(toggle(two.as_deref(), "a").as_deref(), Some("b"));
         assert_eq!(toggle(Some("a"), "a"), None);
     }

@@ -89,10 +89,12 @@ crate::i18n::catalog! {
     nic_gone;
     nic_gone_hint;
     nic_multi_hint;
-    nic_failover;
+    nic_stack;
     nic_balance;
+    nic_random;
     nic_failover_hint;
     nic_balance_hint;
+    nic_random_hint;
     listening_at(addresses);
     nic_refreshing;
     nic_unavailable;
