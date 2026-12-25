@@ -275,7 +275,18 @@ impl ProxyFilterApp {
                 pill.child(div().text_color(muted).child(tr::port_count(ports)))
             })
             .when_some(address.filter(|_| !self.compact), |pill, address| {
-                pill.child(div().text_color(muted).child(address))
+                pill.child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .text_color(muted)
+                        .child(
+                            Icon::new(AssetIcon::EthernetPort)
+                                .with_size(px(12.))
+                                .text_color(muted),
+                        )
+                        .child(address),
+                )
             })
     }
 

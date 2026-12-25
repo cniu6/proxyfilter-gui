@@ -19,7 +19,7 @@
   "cleanup": "No se puede liberar la escucha pendiente. Revisa el puerto antes de reintentar.",
   "start": "No se puede iniciar la escucha. Revisa la dirección y si el puerto está en uso.",
   "engine_start": "No se pudo iniciar el motor. Revisa sus requisitos en la página Motores o elige otro motor.",
-  "stack_port": "El puerto Mixed local no se inició; comprueba que esté libre. El motor de enrutado sigue funcionando.",
+  "stack_port": "El puerto local no se inició; comprueba que esté libre. El motor de enrutado sigue funcionando.",
   "stack_guard": "Las reglas de firewall superpuestas a este motor no se iniciaron, por lo que el motor se detuvo.",
   "strict_needs_admin": "El modo estricto está activado y la red sigue bloqueada. Reinicia ProxyFilterGUI como administrador para enrutar el tráfico o desactivar el modo estricto.",
   "strict_failed": "No se pudo cambiar el modo estricto. El tráfico puede seguir bloqueado; strict-recovery.cmd en la carpeta de datos lo desbloquea.",

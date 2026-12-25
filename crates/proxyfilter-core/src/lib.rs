@@ -16,9 +16,9 @@ pub mod tun_tuning;
 pub use chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 pub use config::{
     is_encrypted_bytes, AppConfig, Argon2Params, CryptoError, DocKind, Language, PersistenceStore,
-    PortAuth, Preferences, ProxyPort, SessionKey, SessionKeyHandle, CURRENT_SCHEMA_VERSION,
-    DEFAULT_ENGINE, DEFAULT_PORT, ENVELOPE_MAGIC, MAX_ENCRYPTED_BYTES, MAX_PASSPHRASE_BYTES,
-    MAX_PROXY_PORTS, PORT_RANGE,
+    PortAuth, PortProtocol, Preferences, ProxyPort, SessionKey, SessionKeyHandle,
+    CURRENT_SCHEMA_VERSION, DEFAULT_ENGINE, DEFAULT_PORT, ENVELOPE_MAGIC, MAX_ENCRYPTED_BYTES,
+    MAX_PASSPHRASE_BYTES, MAX_PROXY_PORTS, PORT_RANGE,
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, parse_resolver_addr, same_program, AutoBypassReason,

@@ -19,7 +19,7 @@
   "cleanup": "Bekleyen dinleyici serbest bırakılamıyor. Yeniden denemeden önce portu denetleyin.",
   "start": "Dinleyici başlatılamıyor. Adresi ve portun kullanımda olup olmadığını denetleyin.",
   "engine_start": "Motor başlatılamadı. Proxy motorları sayfasında gereksinimlerini denetleyin veya başka bir motor seçin.",
-  "stack_port": "Yerel Mixed portu başlamadı; portun boş olduğunu denetleyin. Yönlendirme motoru çalışmaya devam ediyor.",
+  "stack_port": "Yerel port başlamadı; portun boş olduğunu denetleyin. Yönlendirme motoru çalışmaya devam ediyor.",
   "stack_guard": "Bu motora eklenen güvenlik duvarı kuralları başlamadı, bu yüzden motor durduruldu.",
   "strict_needs_admin": "Katı mod açık ve ağ engelli kalıyor. Trafiği yönlendirmek veya katı modu kapatmak için ProxyFilterGUI’yi yönetici olarak yeniden başlatın.",
   "strict_failed": "Katı mod değiştirilemedi. Trafik engelli kalabilir; veri klasöründeki strict-recovery.cmd engeli kaldırır.",
