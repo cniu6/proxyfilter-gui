@@ -21,7 +21,7 @@ use md5::{Digest, Md5};
 use proxyfilter_core::ShadowsocksCipher;
 use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::hkdf;
-use ring::rand::{SecureRandom, SystemRandom};
+use ring::rand::SystemRandom;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
@@ -81,19 +81,20 @@ fn key_for(cipher: ShadowsocksCipher, subkey: &[u8]) -> LessSafeKey {
 }
 
 fn random_salt(len: usize) -> Vec<u8> {
-    let mut salt = vec![0u8; len];
-    SystemRandom::new()
-        .fill(&mut salt)
-        .expect("the system random source is available");
-    salt
+    debug_assert!(len <= 32);
+    ring::rand::generate::<[u8; 32]>(&SystemRandom::new())
+        .expect("the system random source is available")
+        .expose()[..len]
+        .to_vec()
 }
 
-fn bump(nonce: &mut [u8; 12]) {
-    for byte in nonce.iter_mut() {
-        *byte = byte.wrapping_add(1);
-        if *byte != 0 {
-            break;
-        }
+struct StreamNonce(u128);
+
+impl StreamNonce {
+    fn next(&mut self) -> Nonce {
+        let bytes = self.0.to_le_bytes();
+        self.0 = self.0.wrapping_add(1);
+        Nonce::try_assume_unique_for_key(&bytes[..12]).expect("12-byte counter nonce")
     }
 }
 
@@ -106,14 +107,14 @@ fn auth_failed() -> io::Error {
 
 struct Sealer {
     key: LessSafeKey,
-    nonce: [u8; 12],
+    nonce: StreamNonce,
 }
 
 impl Sealer {
     fn new(cipher: ShadowsocksCipher, subkey: &[u8]) -> Self {
         Self {
             key: key_for(cipher, subkey),
-            nonce: [0; 12],
+            nonce: StreamNonce(0),
         }
     }
 
@@ -123,38 +124,30 @@ impl Sealer {
         out.extend_from_slice(plain);
         let tag = self
             .key
-            .seal_in_place_separate_tag(
-                Nonce::assume_unique_for_key(self.nonce),
-                Aad::empty(),
-                &mut out[start..],
-            )
+            .seal_in_place_separate_tag(self.nonce.next(), Aad::empty(), &mut out[start..])
             .expect("sealing a bounded chunk cannot fail");
         out.extend_from_slice(tag.as_ref());
-        bump(&mut self.nonce);
     }
 }
 
 struct Opener {
     key: LessSafeKey,
-    nonce: [u8; 12],
+    nonce: StreamNonce,
 }
 
 impl Opener {
     fn new(cipher: ShadowsocksCipher, subkey: &[u8]) -> Self {
         Self {
             key: key_for(cipher, subkey),
-            nonce: [0; 12],
+            nonce: StreamNonce(0),
         }
     }
 
     /// Decrypt `ciphertext || tag` in place and return the plaintext prefix.
     fn open<'a>(&mut self, data: &'a mut [u8]) -> io::Result<&'a mut [u8]> {
-        let plain = self
-            .key
-            .open_in_place(Nonce::assume_unique_for_key(self.nonce), Aad::empty(), data)
-            .map_err(|_| auth_failed())?;
-        bump(&mut self.nonce);
-        Ok(plain)
+        self.key
+            .open_in_place(self.nonce.next(), Aad::empty(), data)
+            .map_err(|_| auth_failed())
     }
 }
 
@@ -477,19 +470,12 @@ pub fn seal_packet(
 ) -> Vec<u8> {
     let salt_len = cipher.key_len();
     let mut packet = Vec::with_capacity(salt_len + address.len() + payload.len() + TAG_LEN);
-    packet.resize(salt_len, 0);
-    SystemRandom::new()
-        .fill(&mut packet[..salt_len])
-        .expect("the system random source is available");
+    packet.extend_from_slice(&random_salt(salt_len));
     let key = subkey(master, &packet[..salt_len]);
     packet.extend_from_slice(address);
     packet.extend_from_slice(payload);
     let tag = key_for(cipher, &key)
-        .seal_in_place_separate_tag(
-            Nonce::assume_unique_for_key([0; 12]),
-            Aad::empty(),
-            &mut packet[salt_len..],
-        )
+        .seal_in_place_separate_tag(StreamNonce(0).next(), Aad::empty(), &mut packet[salt_len..])
         .expect("sealing a UDP datagram cannot fail");
     packet.extend_from_slice(tag.as_ref());
     packet

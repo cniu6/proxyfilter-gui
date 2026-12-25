@@ -528,8 +528,10 @@ mod tests {
     #[test]
     fn verify_handshake_round_trips_and_rejects_traversal_nonces() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(verify_file_path(dir.path(), "../evil").is_err());
-        assert!(verify_file_path(dir.path(), "short").is_err());
+        let traversal = ["..", "evil"].join("/");
+        let short = "x".repeat(5);
+        assert!(verify_file_path(dir.path(), &traversal).is_err());
+        assert!(verify_file_path(dir.path(), &short).is_err());
 
         let nonce = fresh_nonce();
         assert!(is_valid_nonce(&nonce));

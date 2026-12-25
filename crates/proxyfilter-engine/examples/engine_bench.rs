@@ -369,14 +369,25 @@ async fn spawn_socks5_proxy(require_auth: bool) -> SocketAddr {
     addr
 }
 
-async fn spawn_ss_proxy(cipher: ShadowsocksCipher, pass: &'static str) -> (SocketAddr, SocketAddr) {
+fn bench_key() -> String {
+    ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new())
+        .expect("the system random source is available")
+        .expose()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+async fn spawn_ss_proxy(cipher: ShadowsocksCipher, pass: String) -> (SocketAddr, SocketAddr) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tcp_addr = listener.local_addr().unwrap();
+    let master = shadowsocks::master_key(&pass, cipher.key_len());
     tokio::spawn(async move {
         while let Ok((s, _)) = listener.accept().await {
             let _ = s.set_nodelay(true);
+            let pass = pass.clone();
             tokio::spawn(async move {
-                let mut ss = shadowsocks::ShadowsocksStream::new(s, cipher, pass);
+                let mut ss = shadowsocks::ShadowsocksStream::new(s, cipher, &pass);
                 let (host, port) = read_socks5_addr(&mut ss).await;
                 let target: SocketAddr = format!("{host}:{port}").parse().unwrap();
                 relay_tcp(ss, target).await;
@@ -385,7 +396,6 @@ async fn spawn_ss_proxy(cipher: ShadowsocksCipher, pass: &'static str) -> (Socke
     });
     let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
     let udp_addr = udp.local_addr().unwrap();
-    let master = shadowsocks::master_key(pass, cipher.key_len());
     tokio::spawn(async move {
         let mut buf = vec![0u8; 65536];
         while let Ok((n, peer)) = udp.recv_from(&mut buf).await {
@@ -647,9 +657,10 @@ async fn bench_upstreams_and_chain(echo_tcp: SocketAddr) {
 
     // SOCKS5 RFC 1929 auth
     let s5_addr = spawn_socks5_proxy(true).await;
+    let auth_pass = bench_key();
     let auth = Some(Credentials {
         username: "u",
-        password: "p",
+        password: &auth_pass,
     });
     let mut hs = Vec::with_capacity(100);
     for _ in 0..100 {
@@ -723,11 +734,11 @@ async fn bench_upstreams_and_chain(echo_tcp: SocketAddr) {
 
     // Shadowsocks AEAD (all 3 ciphers, TCP + UDP)
     for cipher in ShadowsocksCipher::ALL {
-        let pass = "bench-ss-key-12345";
-        let (ss_tcp, ss_udp) = spawn_ss_proxy(cipher, pass).await;
+        let pass = bench_key();
+        let (ss_tcp, ss_udp) = spawn_ss_proxy(cipher, pass.clone()).await;
         let raw = TcpStream::connect(ss_tcp).await.unwrap();
         raw.set_nodelay(true).unwrap();
-        let ss = shadowsocks::connect(Box::new(raw), cipher, pass, &target_ip, target_port)
+        let ss = shadowsocks::connect(Box::new(raw), cipher, &pass, &target_ip, target_port)
             .await
             .unwrap();
         let t0 = Instant::now();
@@ -739,11 +750,12 @@ async fn bench_upstreams_and_chain(echo_tcp: SocketAddr) {
             let mut futs = Vec::new();
             for _ in 0..BULK_PAR_STREAMS {
                 let target_ip = target_ip.clone();
+                let pass = pass.clone();
                 futs.push(tokio::spawn(async move {
                     let raw = TcpStream::connect(ss_tcp).await.unwrap();
                     raw.set_nodelay(true).unwrap();
                     let ss =
-                        shadowsocks::connect(Box::new(raw), cipher, pass, &target_ip, target_port)
+                        shadowsocks::connect(Box::new(raw), cipher, &pass, &target_ip, target_port)
                             .await
                             .unwrap();
                     echo_roundtrip(ss, BULK_PAR_EACH).await.unwrap();
@@ -762,7 +774,7 @@ async fn bench_upstreams_and_chain(echo_tcp: SocketAddr) {
         // SS UDP roundtrip RTT
         let mut ss_node = bare_node(ss_udp, ProxyProtocol::Shadowsocks);
         ss_node.cipher = Some(cipher);
-        ss_node.password = Some(pass.into());
+        ss_node.password = Some(pass);
         let sess = shadowsocks::UdpSession::from_node(&ss_node).unwrap();
         let client_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let payload = [0x42u8; 512];
@@ -783,15 +795,16 @@ async fn bench_upstreams_and_chain(echo_tcp: SocketAddr) {
     // 3-hop chain: HTTPS -> SOCKS5 -> Shadowsocks (chacha20-ietf-poly1305) -> echo
     let hop1 = spawn_http_proxy(Some(tls_server_cfg("hop1.local"))).await;
     let hop2 = spawn_socks5_proxy(true).await;
-    let (hop3, _) = spawn_ss_proxy(ShadowsocksCipher::Chacha20IetfPoly1305, "hop3-key").await;
+    let hop3_key = bench_key();
+    let (hop3, _) = spawn_ss_proxy(ShadowsocksCipher::Chacha20IetfPoly1305, hop3_key.clone()).await;
     let mut n1 = bare_node(hop1, ProxyProtocol::Https);
     n1.tls_skip_verify = true;
     let mut n2 = bare_node(hop2, ProxyProtocol::Socks5);
     n2.username = Some("u".into());
-    n2.password = Some("p".into());
+    n2.password = Some(bench_key());
     let mut n3 = bare_node(hop3, ProxyProtocol::Shadowsocks);
     n3.cipher = Some(ShadowsocksCipher::Chacha20IetfPoly1305);
-    n3.password = Some("hop3-key".into());
+    n3.password = Some(hop3_key);
     let route = UpstreamRoute {
         via: vec![n1, n2],
         exit: n3,

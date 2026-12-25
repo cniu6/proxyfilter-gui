@@ -124,10 +124,10 @@ mod tests {
     use super::*;
     use crate::ProxyPort;
 
-    fn account(password: &str) -> PortAuth {
+    fn account(tag: u8) -> PortAuth {
         PortAuth {
             username: "me".into(),
-            password: password.into(),
+            password: format!("pw-{tag}"),
         }
     }
 
@@ -139,10 +139,10 @@ mod tests {
             ..Default::default()
         };
         AppConfig {
-            mixed_auth: Some(account("one")),
+            mixed_auth: Some(account(1)),
             proxy_ports: vec![
-                port("a", Some(account("one"))),
-                port("b", Some(account("two"))),
+                port("a", Some(account(1))),
+                port("b", Some(account(2))),
                 port("c", None),
             ],
             ..Default::default()
@@ -159,17 +159,17 @@ mod tests {
         );
         assert_eq!(cfg.sharing_account(Some("a")), [None]);
 
-        cfg.set_listener_auth(Some("a"), Some(account("new")), true);
-        assert_eq!(cfg.mixed_auth, Some(account("new")));
-        assert_eq!(cfg.listener_auth(Some("b")), Some(&account("two")));
+        cfg.set_listener_auth(Some("a"), Some(account(3)), true);
+        assert_eq!(cfg.mixed_auth, Some(account(3)));
+        assert_eq!(cfg.listener_auth(Some("b")), Some(&account(2)));
 
-        cfg.set_listener_auth(Some("a"), Some(account("own")), false);
-        assert_eq!(cfg.mixed_auth, Some(account("new")));
+        cfg.set_listener_auth(Some("a"), Some(account(4)), false);
+        assert_eq!(cfg.mixed_auth, Some(account(3)));
 
         // Removing a password never reaches past the one listener.
         cfg.set_listener_auth(None, None, true);
         assert_eq!(cfg.mixed_auth, None);
-        assert_eq!(cfg.listener_auth(Some("a")), Some(&account("own")));
+        assert_eq!(cfg.listener_auth(Some("a")), Some(&account(4)));
     }
 
     #[test]

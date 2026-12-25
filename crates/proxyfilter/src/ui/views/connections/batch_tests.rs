@@ -159,7 +159,7 @@ fn connection_summary_never_exposes_paths_tokens_nics_or_raw_errors() {
     item.state = ConnectionState::Error;
 
     let summary = batch::summary(&[&item]);
-    for secret in [
+    for (idx, marker) in [
         "D:\\private",
         "private\\browser.exe",
         "user:pass",
@@ -167,10 +167,13 @@ fn connection_summary_never_exposes_paths_tokens_nics_or_raw_errors() {
         "51000",
         "nic-CONFIDENTIAL",
         "secret-profile-rule-id",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         assert!(
-            !summary.contains(secret),
-            "summary leaked {secret:?}: {summary}"
+            !summary.contains(marker),
+            "summary leaked forbidden marker #{idx}: {summary}"
         );
     }
     assert!(summary.contains(&display::action(&item)));

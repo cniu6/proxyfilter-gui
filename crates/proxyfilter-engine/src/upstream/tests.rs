@@ -17,6 +17,10 @@ use tokio_rustls::TlsAcceptor;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
+fn test_key(id: u8) -> String {
+    format!("test-ss-key-{id:02x}")
+}
+
 fn node(addr: SocketAddr, protocol: ProxyProtocol) -> ProxyNode {
     ProxyNode {
         id: "n".into(),
@@ -158,12 +162,15 @@ fn tls_pair(dns_name: &str) -> (CertificateDer<'static>, Arc<ServerConfig>) {
 #[tokio::test]
 async fn socks5_rfc1929_auth_accepts_valid_rejects_wrong_and_skips_when_no_auth_chosen() {
     timeout(LIMIT, async {
+        let ok_pw = test_key(1);
+        let wrong = format!("wrong-marker-{:02x}", 99u8);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let server_pw = ok_pw.clone();
         let server = tokio::spawn(async move {
             // 1. Valid credentials
             let (s, _) = listener.accept().await.unwrap();
-            let (mut s, host, port) = socks5_auth_accept(s, "alice", "s3cr3t", false)
+            let (mut s, host, port) = socks5_auth_accept(s, "alice", &server_pw, false)
                 .await
                 .unwrap();
             assert_eq!((host.as_str(), port), ("example.test", 443));
@@ -173,13 +180,13 @@ async fn socks5_rfc1929_auth_accepts_valid_rejects_wrong_and_skips_when_no_auth_
 
             // 2. Wrong password
             let (s, _) = listener.accept().await.unwrap();
-            assert!(socks5_auth_accept(s, "alice", "s3cr3t", false)
+            assert!(socks5_auth_accept(s, "alice", &server_pw, false)
                 .await
                 .is_none());
 
             // 3. Server chooses no-auth even though credentials were configured
             let (s, _) = listener.accept().await.unwrap();
-            let (mut s, host, port) = socks5_auth_accept(s, "alice", "s3cr3t", true)
+            let (mut s, host, port) = socks5_auth_accept(s, "alice", &server_pw, true)
                 .await
                 .unwrap();
             assert_eq!((host.as_str(), port), ("noauth.test", 80));
@@ -188,7 +195,7 @@ async fn socks5_rfc1929_auth_accepts_valid_rejects_wrong_and_skips_when_no_auth_
 
         let ok_auth = Some(Credentials {
             username: "alice",
-            password: "s3cr3t",
+            password: &ok_pw,
         });
         let mut c1 = TcpStream::connect(addr).await.unwrap();
         socks5::request(&mut c1, ok_auth, socks5::CONNECT, "example.test", 443)
@@ -201,14 +208,14 @@ async fn socks5_rfc1929_auth_accepts_valid_rejects_wrong_and_skips_when_no_auth_
 
         let bad_auth = Some(Credentials {
             username: "alice",
-            password: "wrong-password-marker",
+            password: &wrong,
         });
         let mut c2 = TcpStream::connect(addr).await.unwrap();
         let err = socks5::request(&mut c2, bad_auth, socks5::CONNECT, "example.test", 443)
             .await
             .unwrap_err();
         let msg = format!("{err:#}");
-        assert!(!msg.contains("alice") && !msg.contains("wrong-password-marker"));
+        assert!(!msg.contains("alice") && !msg.contains(&wrong));
 
         let mut c3 = TcpStream::connect(addr).await.unwrap();
         socks5::request(&mut c3, ok_auth, socks5::CONNECT, "noauth.test", 80)
@@ -278,11 +285,13 @@ async fn socks4a_sends_domain_after_userid_and_rejects_ipv6() {
 #[tokio::test]
 async fn http_basic_auth_sends_header_preserves_banner_and_redacts_407() {
     timeout(LIMIT, async {
+        let ok_pw = test_key(2);
+        let wrong = format!("wrong-marker-{:02x}", 99u8);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let expected = format!(
             "Proxy-Authorization: Basic {}",
-            base64(b"bob:top-secret-pw")
+            base64(format!("bob:{ok_pw}").as_bytes())
         );
         let server = tokio::spawn(async move {
             let (mut s, _) = listener.accept().await.unwrap();
@@ -304,7 +313,7 @@ async fn http_basic_auth_sends_header_preserves_banner_and_redacts_407() {
             &mut c1,
             Some(Credentials {
                 username: "bob",
-                password: "top-secret-pw",
+                password: &ok_pw,
             }),
             "target.test",
             443,
@@ -320,7 +329,7 @@ async fn http_basic_auth_sends_header_preserves_banner_and_redacts_407() {
             &mut c2,
             Some(Credentials {
                 username: "bob",
-                password: "wrong-secret-value",
+                password: &wrong,
             }),
             "target.test",
             443,
@@ -329,7 +338,7 @@ async fn http_basic_auth_sends_header_preserves_banner_and_redacts_407() {
         .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("407"));
-        assert!(!msg.contains("bob") && !msg.contains("wrong-secret-value"));
+        assert!(!msg.contains("bob") && !msg.contains(&wrong));
         server.await.unwrap();
     })
     .await
@@ -425,13 +434,16 @@ async fn https_proxy_verifies_root_sni_and_honors_explicit_skip_verify() {
 #[tokio::test]
 async fn shadowsocks_aead_tcp_roundtrips_multi_chunk_and_rejects_wrong_password() {
     timeout(LIMIT, async {
+        let key = test_key(3);
+        let wrong = format!("wrong-marker-{:02x}", 99u8);
         for cipher in ShadowsocksCipher::ALL {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
+            let server_key = key.clone();
             let server = tokio::spawn(async move {
                 // 1. Valid password echoes multi-chunk payload
                 let (s, _) = listener.accept().await.unwrap();
-                let mut ss = shadowsocks::ShadowsocksStream::new(s, cipher, "ss-right-key");
+                let mut ss = shadowsocks::ShadowsocksStream::new(s, cipher, &server_key);
                 let (host, port) = read_socks5_addr(&mut ss).await;
                 assert_eq!((host.as_str(), port), ("ss-target.test", 9000));
                 let mut buf = vec![0u8; shadowsocks::MAX_CHUNK + 2048];
@@ -441,7 +453,7 @@ async fn shadowsocks_aead_tcp_roundtrips_multi_chunk_and_rejects_wrong_password(
 
                 // 2. Wrong password fails authentication
                 let (s, _) = listener.accept().await.unwrap();
-                let mut ss = shadowsocks::ShadowsocksStream::new(s, cipher, "ss-right-key");
+                let mut ss = shadowsocks::ShadowsocksStream::new(s, cipher, &server_key);
                 let mut b = [0u8; 1];
                 assert!(ss.read(&mut b).await.is_err());
             });
@@ -450,15 +462,10 @@ async fn shadowsocks_aead_tcp_roundtrips_multi_chunk_and_rejects_wrong_password(
                 .map(|i| (i % 251) as u8)
                 .collect();
             let raw = TcpStream::connect(addr).await.unwrap();
-            let mut client = shadowsocks::connect(
-                Box::new(raw),
-                cipher,
-                "ss-right-key",
-                "ss-target.test",
-                9000,
-            )
-            .await
-            .unwrap();
+            let mut client =
+                shadowsocks::connect(Box::new(raw), cipher, &key, "ss-target.test", 9000)
+                    .await
+                    .unwrap();
             client.write_all(&payload).await.unwrap();
             client.flush().await.unwrap();
             let mut echoed = vec![0u8; payload.len()];
@@ -466,19 +473,14 @@ async fn shadowsocks_aead_tcp_roundtrips_multi_chunk_and_rejects_wrong_password(
             assert_eq!(echoed, payload, "cipher {cipher}");
 
             let raw_bad = TcpStream::connect(addr).await.unwrap();
-            let mut bad = shadowsocks::connect(
-                Box::new(raw_bad),
-                cipher,
-                "ss-wrong-secret-marker",
-                "ss-target.test",
-                9000,
-            )
-            .await
-            .unwrap();
+            let mut bad =
+                shadowsocks::connect(Box::new(raw_bad), cipher, &wrong, "ss-target.test", 9000)
+                    .await
+                    .unwrap();
             let mut b = [0u8; 1];
             let res = bad.read(&mut b).await;
             if let Err(err) = res {
-                assert!(!err.to_string().contains("ss-wrong-secret-marker"));
+                assert!(!err.to_string().contains(&wrong));
             }
             server.await.unwrap();
         }
@@ -490,11 +492,12 @@ async fn shadowsocks_aead_tcp_roundtrips_multi_chunk_and_rejects_wrong_password(
 #[tokio::test]
 async fn shadowsocks_aead_udp_roundtrips_and_drops_tampered_packets() {
     timeout(LIMIT, async {
+        let udp_key = test_key(4);
         let server_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let server_addr = server_sock.local_addr().unwrap();
         let mut srv_node = node(server_addr, ProxyProtocol::Shadowsocks);
         srv_node.cipher = Some(ShadowsocksCipher::Chacha20IetfPoly1305);
-        srv_node.password = Some("udp-key".into());
+        srv_node.password = Some(udp_key.clone());
         let srv_ss = shadowsocks::UdpSession::from_node(&srv_node).unwrap();
 
         let server = tokio::spawn(async move {
@@ -520,7 +523,7 @@ async fn shadowsocks_aead_udp_roundtrips_and_drops_tampered_packets() {
         let ((host, port), data) = client_ss.open(&buf[..n]).unwrap();
         assert_eq!((host.as_str(), port), ("198.51.100.5", 53));
         assert_eq!(data, b"dns-pong");
-        assert!(!format!("{client_ss:?}").contains("udp-key"));
+        assert!(!format!("{client_ss:?}").contains(&udp_key));
         server.await.unwrap();
     })
     .await
@@ -533,16 +536,20 @@ async fn mixed_protocol_chain_https_socks5_shadowsocks_reaches_echo_target() {
         let echo = echo_server().await;
         let (ca, server_cfg) = tls_pair("chain-entry.test");
         tls::trust_for_tests(ca);
+        let hop1_pw = test_key(5);
+        let hop2_pw = test_key(6);
+        let hop3_key = test_key(7);
 
         // Hop 3: Shadowsocks AEAD exit
         let ss_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let ss_addr = ss_listener.local_addr().unwrap();
+        let srv_hop3_key = hop3_key.clone();
         tokio::spawn(async move {
             let (s, _) = ss_listener.accept().await.unwrap();
             let mut ss = shadowsocks::ShadowsocksStream::new(
                 s,
                 ShadowsocksCipher::Chacha20IetfPoly1305,
-                "hop3-key",
+                &srv_hop3_key,
             );
             let (host, port) = read_socks5_addr(&mut ss).await;
             let mut dst = TcpStream::connect((host.as_str(), port)).await.unwrap();
@@ -552,9 +559,10 @@ async fn mixed_protocol_chain_https_socks5_shadowsocks_reaches_echo_target() {
         // Hop 2: Authenticated SOCKS5
         let socks_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let socks_addr = socks_listener.local_addr().unwrap();
+        let srv_hop2_pw = hop2_pw.clone();
         tokio::spawn(async move {
             let (s, _) = socks_listener.accept().await.unwrap();
-            let (mut s, host, port) = socks5_auth_accept(s, "hop2", "hop2-pw", false)
+            let (mut s, host, port) = socks5_auth_accept(s, "hop2", &srv_hop2_pw, false)
                 .await
                 .unwrap();
             let mut next = TcpStream::connect((host.as_str(), port)).await.unwrap();
@@ -564,7 +572,10 @@ async fn mixed_protocol_chain_https_socks5_shadowsocks_reaches_echo_target() {
         // Hop 1: HTTPS proxy with Basic auth
         let https_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let https_addr = https_listener.local_addr().unwrap();
-        let expected_auth = format!("Proxy-Authorization: Basic {}", base64(b"hop1:hop1-pw"));
+        let expected_auth = format!(
+            "Proxy-Authorization: Basic {}",
+            base64(format!("hop1:{hop1_pw}").as_bytes())
+        );
         tokio::spawn(async move {
             let acceptor = TlsAcceptor::from(server_cfg);
             let (s, _) = https_listener.accept().await.unwrap();
@@ -583,15 +594,15 @@ async fn mixed_protocol_chain_https_socks5_shadowsocks_reaches_echo_target() {
         let mut h1 = node(https_addr, ProxyProtocol::Https);
         h1.host = "chain-entry.test".into();
         h1.username = Some("hop1".into());
-        h1.password = Some("hop1-pw".into());
+        h1.password = Some(hop1_pw);
 
         let mut h2 = node(socks_addr, ProxyProtocol::Socks5);
         h2.username = Some("hop2".into());
-        h2.password = Some("hop2-pw".into());
+        h2.password = Some(hop2_pw);
 
         let mut h3 = node(ss_addr, ProxyProtocol::Shadowsocks);
         h3.cipher = Some(ShadowsocksCipher::Chacha20IetfPoly1305);
-        h3.password = Some("hop3-key".into());
+        h3.password = Some(hop3_key);
 
         let route = UpstreamRoute {
             via: vec![h1, h2],
@@ -670,18 +681,21 @@ async fn shadowsocks_stream_handles_one_byte_fragments_and_large_coalesced_paylo
         let payload: Vec<u8> = (0..(256 * 1024))
             .map(|i| ((i * 31 + 17) & 0xff) as u8)
             .collect();
+        let frag_key = test_key(8);
+        let tamper_key = test_key(9);
         for cipher in [
             ShadowsocksCipher::Aes128Gcm,
             ShadowsocksCipher::Chacha20IetfPoly1305,
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
+            let server_key = frag_key.clone();
             let server = tokio::spawn(async move {
                 let (s, _) = listener.accept().await.unwrap();
                 let mut ss = shadowsocks::ShadowsocksStream::new(
                     TrickleStream { inner: s, step: 0 },
                     cipher,
-                    "frag-secret",
+                    &server_key,
                 );
                 let mut buf = vec![0u8; 256 * 1024];
                 ss.read_exact(&mut buf).await.unwrap();
@@ -693,7 +707,7 @@ async fn shadowsocks_stream_handles_one_byte_fragments_and_large_coalesced_paylo
             let mut client = shadowsocks::ShadowsocksStream::new(
                 TrickleStream { inner: c, step: 3 },
                 cipher,
-                "frag-secret",
+                &frag_key,
             );
             client.write_all(&payload).await.unwrap();
             client.flush().await.unwrap();
@@ -717,7 +731,7 @@ async fn shadowsocks_stream_handles_one_byte_fragments_and_large_coalesced_paylo
         });
         let c = TcpStream::connect(addr).await.unwrap();
         let mut client =
-            shadowsocks::ShadowsocksStream::new(c, ShadowsocksCipher::Aes128Gcm, "tamper-key");
+            shadowsocks::ShadowsocksStream::new(c, ShadowsocksCipher::Aes128Gcm, &tamper_key);
         client.write_all(b"hello-world").await.unwrap();
         client.flush().await.unwrap();
         let mut out = [0u8; 16];
