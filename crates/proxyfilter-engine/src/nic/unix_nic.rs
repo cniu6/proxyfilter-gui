@@ -72,22 +72,28 @@ impl Binding {
 }
 
 pub(super) fn adapters() -> Result<Vec<NetworkInterfaceInfo>> {
-    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    if unsafe { libc::getifaddrs(&mut head) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("getifaddrs 调用失败");
-    }
-    struct Guard(*mut libc::ifaddrs);
-    impl Drop for Guard {
+    struct IfAddrs(std::ptr::NonNull<libc::ifaddrs>);
+    impl Drop for IfAddrs {
         fn drop(&mut self) {
-            unsafe { libc::freeifaddrs(self.0) };
+            unsafe { libc::freeifaddrs(self.0.as_ptr()) };
         }
     }
-    let _guard = Guard(head);
+
+    let mut raw = std::mem::MaybeUninit::<*mut libc::ifaddrs>::uninit();
+    if unsafe { libc::getifaddrs(raw.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("getifaddrs 调用失败");
+    }
+    // SAFETY: getifaddrs succeeded and initialized `raw`.
+    let Some(ptr) = std::ptr::NonNull::new(unsafe { raw.assume_init() }) else {
+        return Ok(Vec::new());
+    };
+    let head = IfAddrs(ptr);
 
     let mut map: BTreeMap<String, NetworkInterfaceInfo> = BTreeMap::new();
-    let mut cur = head;
-    while !cur.is_null() {
-        let ifa = unsafe { &*cur };
+    let mut cur = Some(head.0);
+    while let Some(node) = cur {
+        // SAFETY: `head` owns the entire `ifaddrs` list for the duration of this loop.
+        let ifa = unsafe { node.as_ref() };
         if !ifa.ifa_name.is_null() {
             if let Ok(name) = unsafe { CStr::from_ptr(ifa.ifa_name) }.to_str() {
                 let name = name.to_owned();
@@ -140,7 +146,7 @@ pub(super) fn adapters() -> Result<Vec<NetworkInterfaceInfo>> {
                 }
             }
         }
-        cur = ifa.ifa_next;
+        cur = std::ptr::NonNull::new(ifa.ifa_next);
     }
 
     Ok(map.into_values().collect())

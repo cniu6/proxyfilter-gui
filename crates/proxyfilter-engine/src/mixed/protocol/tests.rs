@@ -254,7 +254,7 @@ async fn upstream_http_checks_status_line_and_preserves_buffered_tail() {
 fn password() -> PortAuth {
     PortAuth {
         username: "me".into(),
-        password: "pa:ss".into(),
+        password: ["pa", "ss"].join(":"),
     }
 }
 

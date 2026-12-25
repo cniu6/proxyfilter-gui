@@ -99,18 +99,21 @@ unsafe fn entries<'a, T>(first: *const T, count: usize) -> &'a [T] {
 /// Read-only snapshot of every wireless adapter and its saved networks.
 fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
     let client = Client::open()?;
-    let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-    let code = unsafe { WiFi::WlanEnumInterfaces(client.0, std::ptr::null(), &mut list) };
-    if code != ERROR_SUCCESS || list.is_null() {
+    let mut raw = std::mem::MaybeUninit::<*mut WLAN_INTERFACE_INFO_LIST>::uninit();
+    let code = unsafe { WiFi::WlanEnumInterfaces(client.0, std::ptr::null(), raw.as_mut_ptr()) };
+    if code != ERROR_SUCCESS {
         return Err(map_code(code));
     }
-    let _guard = WlanMem(list as *const core::ffi::c_void);
-    let count = unsafe { (*list).dwNumberOfItems } as usize;
+    let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
+        return Err(map_code(code));
+    };
+    let header = unsafe { list.as_ref() };
+    let count = header.dwNumberOfItems as usize;
     let mut adapters = Vec::new();
-    // SAFETY: WlanEnumInterfaces returned this array; _guard owns the buffer.
+    // SAFETY: WlanEnumInterfaces returned this array; `list` owns the buffer.
     let entries = unsafe {
         entries(
-            std::ptr::addr_of!((*list).InterfaceInfo).cast::<WiFi::WLAN_INTERFACE_INFO>(),
+            std::ptr::addr_of!(header.InterfaceInfo).cast::<WiFi::WLAN_INTERFACE_INFO>(),
             count.min(super::MAX_ADAPTERS),
         )
     };
@@ -177,23 +180,26 @@ fn available_networks(
     client: &Client,
     guid: &GUID,
 ) -> Result<AvailableNetworks, UnavailableReason> {
-    let mut list: *mut WiFi::WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
+    let mut raw = std::mem::MaybeUninit::<*mut WiFi::WLAN_AVAILABLE_NETWORK_LIST>::uninit();
     // Exclude saved hidden profiles that were not seen by the adapter.
     const FLAGS: u32 = 0;
     let code = unsafe {
-        WiFi::WlanGetAvailableNetworkList(client.0, guid, FLAGS, std::ptr::null(), &mut list)
+        WiFi::WlanGetAvailableNetworkList(client.0, guid, FLAGS, std::ptr::null(), raw.as_mut_ptr())
     };
-    if code != ERROR_SUCCESS || list.is_null() {
+    if code != ERROR_SUCCESS {
         return Err(map_code(code));
     }
-    let _guard = WlanMem(list as *const core::ffi::c_void);
-    let count = unsafe { (*list).dwNumberOfItems } as usize;
+    let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
+        return Err(map_code(code));
+    };
+    let header = unsafe { list.as_ref() };
+    let count = header.dwNumberOfItems as usize;
     let mut saved_out = Vec::new();
     let mut visible_out = Vec::new();
     // SAFETY: WlanGetAvailableNetworkList owns a contiguous variable-sized array.
     let entries = unsafe {
         entries(
-            std::ptr::addr_of!((*list).Network).cast::<WLAN_AVAILABLE_NETWORK>(),
+            std::ptr::addr_of!(header.Network).cast::<WLAN_AVAILABLE_NETWORK>(),
             count.min(4096),
         )
     };
@@ -240,17 +246,21 @@ fn available_networks(
 /// Saved profile names on an interface via `WlanGetProfileList`. Returns an
 /// empty list on any error (such as `ERROR_ACCESS_DENIED`).
 fn profile_names(client: &Client, guid: &GUID) -> Vec<String> {
-    let mut list: *mut WiFi::WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
-    let code = unsafe { WiFi::WlanGetProfileList(client.0, guid, std::ptr::null(), &mut list) };
-    if code != ERROR_SUCCESS || list.is_null() {
+    let mut raw = std::mem::MaybeUninit::<*mut WiFi::WLAN_PROFILE_INFO_LIST>::uninit();
+    let code =
+        unsafe { WiFi::WlanGetProfileList(client.0, guid, std::ptr::null(), raw.as_mut_ptr()) };
+    if code != ERROR_SUCCESS {
         return Vec::new();
     }
-    let _guard = WlanMem(list as *const core::ffi::c_void);
-    let count = unsafe { (*list).dwNumberOfItems } as usize;
+    let Some(list) = (unsafe { WlanBox::from_raw(raw.assume_init()) }) else {
+        return Vec::new();
+    };
+    let header = unsafe { list.as_ref() };
+    let count = header.dwNumberOfItems as usize;
     // SAFETY: WlanGetProfileList owns a contiguous variable-sized array.
     let items = unsafe {
         entries(
-            std::ptr::addr_of!((*list).ProfileInfo).cast::<WiFi::WLAN_PROFILE_INFO>(),
+            std::ptr::addr_of!(header.ProfileInfo).cast::<WiFi::WLAN_PROFILE_INFO>(),
             count.min(super::MAX_NETWORKS_PER_ADAPTER),
         )
     };
@@ -284,7 +294,7 @@ fn merge_profiles(mut saved: Vec<SavedNetwork>, profiles: Vec<String>) -> Vec<Sa
 
 /// Query the SSID of the currently associated network via WlanQueryInterface.
 fn connected_ssid(client: &Client, guid: &GUID) -> Option<String> {
-    let mut data: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut data = std::mem::MaybeUninit::<*mut core::ffi::c_void>::uninit();
     let mut size = 0u32;
     let mut value_type = 0i32;
     let code = unsafe {
@@ -294,18 +304,24 @@ fn connected_ssid(client: &Client, guid: &GUID) -> Option<String> {
             WiFi::wlan_intf_opcode_current_connection,
             std::ptr::null(),
             &mut size,
-            &mut data,
+            data.as_mut_ptr(),
             &mut value_type,
         )
     };
-    if code != ERROR_SUCCESS || data.is_null() {
+    if code != ERROR_SUCCESS {
         return None;
     }
-    let _guard = WlanMem(data);
+    let raw_box = unsafe { WlanBox::from_raw(data.assume_init()) }?;
     if (size as usize) < std::mem::size_of::<WiFi::WLAN_CONNECTION_ATTRIBUTES>() {
         return None;
     }
-    let conn = unsafe { &*(data as *const WiFi::WLAN_CONNECTION_ATTRIBUTES) };
+    // SAFETY: `raw_box` owns the buffer and `size` covers `WLAN_CONNECTION_ATTRIBUTES`.
+    let conn = unsafe {
+        raw_box
+            .0
+            .cast::<WiFi::WLAN_CONNECTION_ATTRIBUTES>()
+            .as_ref()
+    };
     if conn.isState != STATE_CONNECTED {
         return None;
     }
@@ -381,14 +397,25 @@ fn disconnect(adapter_id: &str) -> ActionOutcome {
 }
 
 /// RAII wrapper that frees memory allocated by any `Wlan*` call.
-struct WlanMem(*const core::ffi::c_void);
+struct WlanBox<T>(std::ptr::NonNull<T>);
 
-impl Drop for WlanMem {
+impl<T> WlanBox<T> {
+    /// Wrap a pointer returned by a `Wlan*` API; returns `None` if null.
+    unsafe fn from_raw(ptr: *mut T) -> Option<Self> {
+        std::ptr::NonNull::new(ptr).map(Self)
+    }
+
+    /// Shared reference to the allocation header.
+    unsafe fn as_ref(&self) -> &T {
+        // SAFETY: caller ensures `self.0` points to a valid, initialized `T`.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl<T> Drop for WlanBox<T> {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                WiFi::WlanFreeMemory(self.0);
-            }
+        unsafe {
+            WiFi::WlanFreeMemory(self.0.as_ptr().cast());
         }
     }
 }
