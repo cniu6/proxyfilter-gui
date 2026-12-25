@@ -836,6 +836,9 @@ impl ProxyFilterApp {
                     self.conn_view.hovered = false;
                     self.sync_conn_hold();
                 }
+                NavTab::Tools => {
+                    self.port_lookup.clear_hover();
+                }
                 _ => {}
             }
             self.gate.navigate();

@@ -154,7 +154,7 @@ impl ProxyFilterApp {
         self.desk.hold_order = on;
         if !on {
             self.conn_view.release_order();
-            self.port_lookup.release_order();
+            self.port_lookup.clear_hover();
             self.conn_view.hovered = false;
             self.sync_conn_hold();
             self.rules_hovered = false;

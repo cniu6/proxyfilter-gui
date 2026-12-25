@@ -125,7 +125,11 @@ impl ProxyFilterApp {
         let fg = theme.foreground;
         let holding = match self.active_tab {
             NavTab::Connections => self.conn_hover_frozen() || self.conn_view.order_held(),
-            NavTab::Tools => self.tool_tab == ToolTab::Sockets && self.port_lookup.order_held(),
+            NavTab::Tools => {
+                self.tool_tab == ToolTab::Sockets
+                    && (self.port_lookup.order_held()
+                        || self.port_lookup.auto_frozen(self.desk.hold_order))
+            }
             NavTab::Rules => self.rules_listed() && self.desk.hold_order && self.rules_hovered,
             NavTab::Proxies => {
                 self.node.is_none()

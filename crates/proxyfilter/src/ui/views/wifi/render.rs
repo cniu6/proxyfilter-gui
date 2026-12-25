@@ -302,7 +302,7 @@ fn connectivity_row(
             let text = if ms < 1 {
                 tr::net_reachable_fast().to_owned()
             } else {
-                tr::net_reachable(&ms.to_string())
+                tr::net_reachable(ms.to_string())
             };
             Some((text, theme.success))
         }
@@ -360,7 +360,7 @@ fn connectivity_row(
                     .px_2()
                     .py_0p5()
                     .rounded(ROW_RADIUS)
-                    .bg(color.opacity(0.14))
+                    .bg(crate::ui::palette::status_tint(color, theme.is_dark()))
                     .text_size(BODY)
                     .font_medium()
                     .text_color(color)

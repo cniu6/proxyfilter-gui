@@ -52,22 +52,29 @@ fn udp_443_is_not_inferred_to_be_quic() {
 
 #[test]
 fn logs_are_bounded_and_process_normalization_leaves_the_rule_intact() {
-    let mut item = row(1);
-    for name in ["mixed-client", "", "<未知进程>"] {
-        item.process_name = name.into();
-        let logs = display::logs(&[&item; LOG_LINE_LIMIT + 1], &Default::default());
-        assert_eq!(logs.len(), LOG_LINE_LIMIT);
-        let line = &logs[0];
-        assert!(line.starts_with("[00:01:05] 未识别进程 · UDP [::1]:443"));
-        assert!(line.contains("[<未知进程>]"));
-        assert!(!line.contains("private/"));
-        assert_eq!(display::process(&item), "未识别进程");
-    }
-    item.pid = 42;
-    item.process_name = "mixed-client".into();
-    assert_eq!(display::process(&item), "mixed-client · PID 42");
-    item.rule_name = "规则\r\n追加行".into();
-    assert!(!display::logs(&[&item], &Default::default())[0].contains(['\n', '\r']));
+    crate::i18n::with_locale(crate::i18n::Locale::Zh, || {
+        let mut item = row(1);
+        let expected_time = chrono::DateTime::from_timestamp_millis(item.timestamp_ms as i64)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%H:%M:%S");
+        let expected_prefix = format!("[{expected_time}] 未识别进程 · UDP [::1]:443");
+        for name in ["mixed-client", "", "<未知进程>"] {
+            item.process_name = name.into();
+            let logs = display::logs(&[&item; LOG_LINE_LIMIT + 1], &Default::default());
+            assert_eq!(logs.len(), LOG_LINE_LIMIT);
+            let line = &logs[0];
+            assert!(line.starts_with(&expected_prefix));
+            assert!(line.contains("[<未知进程>]"));
+            assert!(!line.contains("private/"));
+            assert_eq!(display::process(&item), "未识别进程");
+        }
+        item.pid = 42;
+        item.process_name = "mixed-client".into();
+        assert_eq!(display::process(&item), "mixed-client · PID 42");
+        item.rule_name = "规则\r\n追加行".into();
+        assert!(!display::logs(&[&item], &Default::default())[0].contains(['\n', '\r']));
+    });
 }
 
 #[test]

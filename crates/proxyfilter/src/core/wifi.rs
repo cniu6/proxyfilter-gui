@@ -134,9 +134,17 @@ impl Inner {
         gen != self.gen()
     }
 
+    fn clear_checking(&self) {
+        let mut state = self.connectivity.lock();
+        if !self.probe_in_flight.load(Ordering::Acquire) && *state == ConnectivityState::Checking {
+            *state = ConnectivityState::Idle;
+        }
+    }
+
     fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.actions.lock().pending.clear();
+        self.clear_checking();
     }
 
     fn note_outcome(&self, outcome: ActionOutcome) {
@@ -705,6 +713,9 @@ impl Inner {
         }
         let _slot = PollSlot(&self.poll_in_flight);
         if self.invalidated(generation) {
+            if probe_result.is_some() {
+                self.clear_checking();
+            }
             return;
         }
         match result {

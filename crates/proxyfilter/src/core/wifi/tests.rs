@@ -470,3 +470,30 @@ fn sole_visible_saved_candidate_reconnects_once_and_respects_cooldown() {
     std::thread::sleep(Duration::from_millis(30));
     assert_eq!(backend.connects.lock().len(), 1);
 }
+
+#[test]
+fn invalidate_and_stale_poll_clear_stuck_checking_state() {
+    let snap = snapshot_with(vec![adapter("en0", Some("Home"), &["Home"])]);
+    let (c, _backend, _probe, _dir) = controller_with_fakes(snap.clone(), Ok(10));
+    c.set_enabled(true).unwrap();
+
+    // Case 1: invalidate() / set_enabled(false) while wifi-poll is inside probe.
+    let gen = c.inner.gen();
+    *c.inner.connectivity.lock() = ConnectivityState::Checking;
+    c.set_enabled(false).unwrap();
+    assert_eq!(c.status().connectivity, ConnectivityState::Idle);
+
+    // Case 2: wifi-poll raced past invalidation, set Checking, then finished stale.
+    *c.inner.connectivity.lock() = ConnectivityState::Checking;
+    Arc::clone(&c.inner).finish_poll(gen, Ok(snap), Some(Ok(10)));
+    assert_eq!(c.status().connectivity, ConnectivityState::Idle);
+
+    // Case 3: an active manual probe must not be clobbered by invalidate().
+    c.inner.probe_in_flight.store(true, Ordering::Release);
+    *c.inner.connectivity.lock() = ConnectivityState::Checking;
+    c.invalidate();
+    assert_eq!(c.status().connectivity, ConnectivityState::Checking);
+    c.inner.probe_in_flight.store(false, Ordering::Release);
+    c.invalidate();
+    assert_eq!(c.status().connectivity, ConnectivityState::Idle);
+}
