@@ -58,6 +58,14 @@ impl Fault {
     }
 }
 
+/// The route that actually served an update check or download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UpdateRoute {
+    Direct,
+    Proxy,
+    Mirror(String),
+}
+
 pub(crate) enum Check {
     Unpublished,
     Current(String),
@@ -93,7 +101,10 @@ impl Download {
 
 impl UnifiedCore {
     /// No routing snapshot, node credentials or profile identifiers are sent to GitHub.
-    pub(crate) fn check_release(&self, proxy: String) -> JoinHandle<Result<Check, Fault>> {
+    pub(crate) fn check_release(
+        &self,
+        proxy: String,
+    ) -> JoinHandle<Result<(Check, UpdateRoute), Fault>> {
         self.runtime().spawn(async move {
             let target = tokio::task::spawn_blocking(install::target)
                 .await
@@ -107,10 +118,11 @@ impl UnifiedCore {
         &self,
         proxy: String,
         asset: Asset,
+        preferred: Option<UpdateRoute>,
         count: Arc<AtomicU64>,
-    ) -> JoinHandle<Result<Download, Fault>> {
+    ) -> JoinHandle<Result<(Download, UpdateRoute), Fault>> {
         self.runtime()
-            .spawn(async move { transport::download(&proxy, asset, &count).await })
+            .spawn(async move { transport::download(&proxy, asset, preferred, &count).await })
     }
 
     /// A separate, explicitly confirmed action, never called by the downloader.

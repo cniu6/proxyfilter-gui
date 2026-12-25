@@ -25,6 +25,10 @@ crate::i18n::catalog! {
     proxy;
     proxy_placeholder;
     proxy_hint;
+    route_auto;
+    route_direct;
+    route_proxy;
+    route_label(route);
     invalid_proxy;
     network;
     limit;

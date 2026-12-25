@@ -4,7 +4,7 @@ mod view;
 pub(super) use view::panel;
 
 use super::{NavTab, ProxyFilterApp, SettingsTab};
-use crate::core::update::{Check, Download, Fault, Kind, Release};
+use crate::core::update::{Check, Download, Fault, Kind, Release, UpdateRoute};
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 use std::{
@@ -32,6 +32,7 @@ enum Phase {
 pub(super) struct Updates {
     phase: Phase,
     release: Option<Release>,
+    route: Option<UpdateRoute>,
     proxy_visible: bool,
     request: u64,
     cancel: Option<AbortHandle>,
@@ -84,6 +85,7 @@ impl ProxyFilterApp {
     fn record_update_failed(&mut self, fault: Fault) {
         self.core.journal().record(fault.code());
         self.updates.phase = Phase::Failed(fault);
+        self.updates.route = None;
         if matches!(fault, Fault::Network | Fault::Proxy) {
             self.updates.proxy_visible = true;
         }
@@ -110,6 +112,7 @@ impl ProxyFilterApp {
         self.updates.request = self.updates.request.wrapping_add(1);
         self.updates.phase = Phase::Checking;
         self.updates.release = None;
+        self.updates.route = None;
         let window_handle = window.window_handle();
         let task = self.core.check_release(self.update_proxy_url(cx));
         cx.spawn(async move |weak, cx| {
@@ -120,9 +123,16 @@ impl ProxyFilterApp {
                     return;
                 }
                 match result {
-                    Ok(Check::Unpublished) => app.updates.phase = Phase::Unpublished,
-                    Ok(Check::Current(version)) => app.updates.phase = Phase::Current(version),
-                    Ok(Check::Available(release)) => {
+                    Ok((Check::Unpublished, route)) => {
+                        app.updates.route = Some(route);
+                        app.updates.phase = Phase::Unpublished;
+                    }
+                    Ok((Check::Current(version), route)) => {
+                        app.updates.route = Some(route);
+                        app.updates.phase = Phase::Current(version);
+                    }
+                    Ok((Check::Available(release), route)) => {
+                        app.updates.route = Some(route);
                         app.updates.release = Some(release);
                         app.updates.phase = Phase::Available;
                         open_review = true;
@@ -155,9 +165,10 @@ impl ProxyFilterApp {
             return;
         };
         let count = Arc::new(AtomicU64::new(0));
-        let task = self
-            .core
-            .download_release(self.update_proxy_url(cx), asset, count.clone());
+        let preferred = self.updates.route.clone();
+        let task =
+            self.core
+                .download_release(self.update_proxy_url(cx), asset, preferred, count.clone());
         self.updates.phase = Phase::Downloading(count);
         self.updates.cancel = Some(task.abort_handle());
         self.show_downloading(window, cx);
@@ -191,7 +202,8 @@ impl ProxyFilterApp {
                 }
                 app.updates.cancel = None;
                 match result {
-                    Ok(download) => {
+                    Ok((download, route)) => {
+                        app.updates.route = Some(route);
                         app.updates.phase = Phase::Ready(download);
                         close_dialog = true;
                         open_review = true;

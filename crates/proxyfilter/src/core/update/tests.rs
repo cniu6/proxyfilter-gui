@@ -419,3 +419,286 @@ fn digest_hex_matches_the_published_sha256_form() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
+
+#[test]
+fn mirror_url_rewriting_handles_standard_mirrors_and_gitclone() {
+    let api_url = format!("{}/latest", transport::API_URL_FOR_TEST);
+    let asset_url = "https://github.com/cniu6/proxyfilter-gui/releases/download/v1.10.0/app.exe";
+
+    let gh_proxy = match transport::parse_route("https://gh-proxy.com/").unwrap() {
+        transport::UpdateRouteSpec::Mirrors(list) => list.into_iter().next().unwrap(),
+        other => panic!("expected mirror, got {other:?}"),
+    };
+    assert_eq!(gh_proxy.prefix, "https://gh-proxy.com");
+    assert_eq!(gh_proxy.host, "gh-proxy.com");
+    assert!(!gh_proxy.gitclone);
+    assert_eq!(
+        transport::rewrite_mirror_url(&gh_proxy, asset_url).as_deref(),
+        Some("https://gh-proxy.com/https://github.com/cniu6/proxyfilter-gui/releases/download/v1.10.0/app.exe")
+    );
+    assert_eq!(
+        transport::rewrite_mirror_url(&gh_proxy, &api_url),
+        Some(format!("https://gh-proxy.com/{api_url}"))
+    );
+
+    let gitclone = match transport::parse_route("https://gitclone.com/").unwrap() {
+        transport::UpdateRouteSpec::Mirrors(list) => list.into_iter().next().unwrap(),
+        other => panic!("expected mirror, got {other:?}"),
+    };
+    assert!(gitclone.gitclone);
+    assert_eq!(
+        transport::rewrite_mirror_url(&gitclone, asset_url).as_deref(),
+        Some("https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v1.10.0/app.exe")
+    );
+    // gitclone never rewrites api.github.com metadata endpoints.
+    assert!(transport::rewrite_mirror_url(&gitclone, &api_url).is_none());
+
+    // Explicit /github.com suffix must not be doubled.
+    let gitclone_prefixed =
+        match transport::parse_route("https://gitclone.com/github.com/").unwrap() {
+            transport::UpdateRouteSpec::Mirrors(list) => list.into_iter().next().unwrap(),
+            other => panic!("expected mirror, got {other:?}"),
+        };
+    assert_eq!(
+        transport::rewrite_mirror_url(&gitclone_prefixed, asset_url).as_deref(),
+        Some("https://gitclone.com/github.com/cniu6/proxyfilter-gui/releases/download/v1.10.0/app.exe")
+    );
+}
+
+#[test]
+fn route_parsing_distinguishes_auto_direct_proxy_and_mirror_lists() {
+    for input in ["", "   ", "auto", "Auto", "AUTO"] {
+        assert_eq!(
+            transport::parse_route(input).unwrap(),
+            transport::UpdateRouteSpec::Auto
+        );
+    }
+    for input in ["direct", "DIRECT", "  Direct "] {
+        assert_eq!(
+            transport::parse_route(input).unwrap(),
+            transport::UpdateRouteSpec::Direct
+        );
+    }
+    for input in [
+        "http://127.0.0.1:7890",
+        "https://127.0.0.1:7890/",
+        "https://proxy.example.org:8443/",
+        "https://localhost:7890/",
+    ] {
+        assert!(matches!(
+            transport::parse_route(input),
+            Ok(transport::UpdateRouteSpec::ForwardProxy(_))
+        ));
+    }
+
+    let multi =
+        "https://gh-proxy.com/, https://gitclone.com/\nhttps://ghproxy.net/ https://gh-proxy.com";
+    let transport::UpdateRouteSpec::Mirrors(mirrors) = transport::parse_route(multi).unwrap()
+    else {
+        panic!("expected custom mirror list");
+    };
+    let hosts: Vec<_> = mirrors.iter().map(|m| m.host.as_str()).collect();
+    assert_eq!(hosts, vec!["gh-proxy.com", "gitclone.com", "ghproxy.net"]);
+    // client() stays forward-proxy/direct only.
+    assert!(matches!(
+        transport::client("https://gh-proxy.com/"),
+        Err(Fault::Proxy)
+    ));
+}
+
+#[test]
+fn unsafe_mirrors_are_rejected_without_weakening_forward_proxy_loopback() {
+    for bad in [
+        "http://gh-proxy.com/, https://ghproxy.net/",
+        "https://user:pass@gh-proxy.com/",
+        "https://user@gh-proxy.com/",
+        "https://localhost/",
+        "https://sub.localhost/",
+        "https://127.0.0.1/",
+        "https://127.0.0.1/prefix",
+        "https://127.0.0.1:7890/, https://ghproxy.net/",
+        "https://10.0.0.1/",
+        "https://172.16.0.1/",
+        "https://192.168.1.1/",
+        "https://169.254.1.1/",
+        "https://100.64.0.1/",
+        "https://[::1]/",
+        "https://[fe80::1]/",
+        "https://[fc00::1]/",
+        "https://[::ffff:127.0.0.1]/",
+        "https://router.local/",
+        "https://service.internal/",
+        "https://intranet/",
+        "https://gh-proxy.com/?token=1",
+        "https://gh-proxy.com/#frag",
+        "https://gh-proxy.com/../evil",
+    ] {
+        assert!(
+            matches!(transport::parse_route(bad), Err(Fault::Proxy)),
+            "expected rejection for {bad}"
+        );
+    }
+    let too_many = (0..17)
+        .map(|i| format!("https://m{i}.example.org/"))
+        .collect::<Vec<_>>()
+        .join(",");
+    assert!(matches!(
+        transport::parse_route(&too_many),
+        Err(Fault::Proxy)
+    ));
+}
+
+#[test]
+fn candidates_respect_mode_gitclone_filter_and_session_winning_route() {
+    let api_url = format!("{}/latest", transport::API_URL_FOR_TEST);
+    let asset_url = "https://github.com/cniu6/proxyfilter-gui/releases/download/v1.10.0/app.exe";
+
+    let auto_api = transport::candidates_for(&transport::UpdateRouteSpec::Auto, &api_url, None);
+    let auto_api_routes: Vec<_> = auto_api.iter().map(transport::Candidate::route).collect();
+    assert_eq!(auto_api_routes.first(), Some(&UpdateRoute::Direct));
+    assert!(!auto_api_routes.contains(&UpdateRoute::Mirror("gitclone.com".into())));
+    assert!(auto_api_routes.contains(&UpdateRoute::Mirror("gh-proxy.com".into())));
+    assert!(auto_api_routes.contains(&UpdateRoute::Mirror("gh-proxy.org".into())));
+    assert!(auto_api_routes.contains(&UpdateRoute::Mirror("ghproxy.net".into())));
+    assert!(auto_api_routes.contains(&UpdateRoute::Mirror("ghfast.top".into())));
+
+    let auto_asset = transport::candidates_for(
+        &transport::UpdateRouteSpec::Auto,
+        asset_url,
+        Some(&UpdateRoute::Mirror("ghproxy.net".into())),
+    );
+    let auto_asset_routes: Vec<_> = auto_asset.iter().map(transport::Candidate::route).collect();
+    assert_eq!(
+        auto_asset_routes.first(),
+        Some(&UpdateRoute::Mirror("ghproxy.net".into()))
+    );
+    assert_eq!(auto_asset_routes.get(1), Some(&UpdateRoute::Direct));
+    assert!(auto_asset_routes.contains(&UpdateRoute::Mirror("gitclone.com".into())));
+
+    let direct_only =
+        transport::candidates_for(&transport::UpdateRouteSpec::Direct, asset_url, None);
+    assert_eq!(direct_only, vec![transport::Candidate::Direct]);
+
+    let custom = transport::parse_route("https://gh-proxy.com/, https://ghproxy.net/").unwrap();
+    let custom_candidates = transport::candidates_for(
+        &custom,
+        asset_url,
+        Some(&UpdateRoute::Mirror("ghfast.top".into())),
+    );
+    let custom_routes: Vec<_> = custom_candidates
+        .iter()
+        .map(transport::Candidate::route)
+        .collect();
+    // Never silently fall back to Direct or unspecified third-party mirrors.
+    assert_eq!(
+        custom_routes,
+        vec![
+            UpdateRoute::Mirror("gh-proxy.com".into()),
+            UpdateRoute::Mirror("ghproxy.net".into()),
+        ]
+    );
+}
+
+#[test]
+fn mirror_redirects_stay_on_active_mirror_or_official_github_https() {
+    for allowed in [
+        "https://gh-proxy.com/next",
+        "https://github.com/cniu6/proxyfilter-gui/releases/download/v1.0.0/app.exe",
+        "https://release-assets.githubusercontent.com/file",
+        "https://objects.githubusercontent.com/file",
+    ] {
+        assert!(
+            transport::allowed_mirror_redirect(&Url::parse(allowed).unwrap(), "gh-proxy.com"),
+            "expected allowed: {allowed}"
+        );
+    }
+    for blocked in [
+        "http://gh-proxy.com/next",
+        "https://gh-proxy.com:8443/next",
+        "https://user@gh-proxy.com/next",
+        "https://gh-proxy.org/next",
+        "https://evil.example.org/file",
+        "https://github.com.evil.test/file",
+        "https://evil-githubusercontent.com/file",
+        "https://localhost/file",
+    ] {
+        assert!(
+            !transport::allowed_mirror_redirect(&Url::parse(blocked).unwrap(), "gh-proxy.com"),
+            "expected blocked: {blocked}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn auto_fallback_tries_next_mirror_and_records_winning_route() {
+    let spec = transport::parse_route("https://gh-proxy.com/, https://ghproxy.net/").unwrap();
+    let candidates = transport::candidates_for(
+        &spec,
+        "https://github.com/cniu6/proxyfilter-gui/releases/download/v1.10.0/app.exe",
+        None,
+    );
+    let mut seen = Vec::new();
+    let (value, route) = transport::try_candidates(candidates, false, |candidate, _| {
+        let route = candidate.route();
+        seen.push(route.clone());
+        async move {
+            match route {
+                UpdateRoute::Mirror(ref host) if host == "gh-proxy.com" => Err(Fault::Network),
+                UpdateRoute::Mirror(ref host) if host == "ghproxy.net" => Ok("ok"),
+                _ => Err(Fault::Metadata),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(value, "ok");
+    assert_eq!(route, UpdateRoute::Mirror("ghproxy.net".into()));
+    assert_eq!(
+        seen,
+        vec![
+            UpdateRoute::Mirror("gh-proxy.com".into()),
+            UpdateRoute::Mirror("ghproxy.net".into()),
+        ]
+    );
+
+    // Local storage faults abort immediately instead of retrying other mirrors.
+    let mut attempts = 0;
+    let err = transport::try_candidates(
+        transport::candidates_for(&spec, "https://github.com/a/b", None),
+        true,
+        |_, _| {
+            attempts += 1;
+            async { Err::<(), _>(Fault::Storage) }
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, Fault::Storage);
+    assert_eq!(attempts, 1);
+
+    // A tampered mirror response (InvalidAsset) falls back to the next mirror.
+    let mut fallback_attempts = 0;
+    let (res, winner) = transport::try_candidates(
+        transport::candidates_for(&spec, "https://github.com/a/b", None),
+        true,
+        |candidate, _| {
+            fallback_attempts += 1;
+            let host = match candidate.route() {
+                UpdateRoute::Mirror(h) => h,
+                _ => String::new(),
+            };
+            async move {
+                if host == "gh-proxy.com" {
+                    Err(Fault::InvalidAsset)
+                } else {
+                    Ok("verified")
+                }
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res, "verified");
+    assert_eq!(winner, UpdateRoute::Mirror("ghproxy.net".into()));
+    assert_eq!(fallback_attempts, 2);
+}

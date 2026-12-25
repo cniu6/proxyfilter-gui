@@ -1,6 +1,6 @@
 //! Review the release first and ask separately before replacing or opening anything.
 use super::{
-    view::{percentage, update_glow},
+    view::{percentage, route_name, update_glow},
     Kind, Phase, ProxyFilterApp,
 };
 use crate::format::format_bytes;
@@ -39,6 +39,11 @@ impl ProxyFilterApp {
         let notes = release.notes.clone();
         let asset = release.asset.clone();
         let blocked = ready && self.install_blocked(cx);
+        let route_text = self
+            .updates
+            .route
+            .as_ref()
+            .map(|r| tr::route_label(route_name(r)));
         let app = cx.weak_entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let mut body = v_flex()
@@ -102,6 +107,9 @@ impl ProxyFilterApp {
                     .aria_description(tr::missing())
                     .child(prose(tr::missing()));
             }
+            if let Some(route) = &route_text {
+                body = body.child(hint(route.clone(), cx));
+            }
             if !ready && !notes.is_empty() {
                 body = body.child(
                     div()
@@ -137,6 +145,11 @@ impl ProxyFilterApp {
             .map_or_else(String::new, |r| r.version.clone());
         let total = self.updates.size();
         let title = tr::downloading(&version);
+        let route_text = self
+            .updates
+            .route
+            .as_ref()
+            .map(|r| tr::route_label(route_name(r)));
         let weak = cx.weak_entity();
         let request = self.updates.request;
         window.open_dialog(cx, move |dialog, _, cx| {
@@ -146,7 +159,7 @@ impl ProxyFilterApp {
                 format_bytes(received),
                 format_bytes(total),
             );
-            let content = v_flex()
+            let mut content = v_flex()
                 .id("update-downloading")
                 .role(Role::Group)
                 .aria_label(title.clone())
@@ -161,6 +174,9 @@ impl ProxyFilterApp {
                         .value(percentage(received, total) as f32)
                         .accessibility_label(status),
                 );
+            if let Some(route) = &route_text {
+                content = content.child(hint(route.clone(), cx));
+            }
             // The dialog builder is `Fn`: it may re-run on layer rebuilds,
             // so each button gets its own weak handle.
             let footer = {

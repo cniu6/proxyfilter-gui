@@ -1,9 +1,10 @@
-use super::{Fault, Phase, ProxyFilterApp, Updates};
+use super::{Fault, Phase, ProxyFilterApp, UpdateRoute, Updates};
 use crate::format::format_bytes;
 use crate::i18n::{common, update as tr};
 use crate::ui::{
     animations_enabled,
     components::{card, hint},
+    fields::choice,
     palette,
     tokens::{BODY, CARD_RADIUS},
     widgets::control::ControlExt,
@@ -123,6 +124,14 @@ pub(in crate::ui) fn update_glow(content: impl IntoElement, cx: &mut App) -> Any
     }
 }
 
+pub(super) fn route_name(route: &UpdateRoute) -> String {
+    match route {
+        UpdateRoute::Direct => tr::route_direct().into(),
+        UpdateRoute::Proxy => tr::route_proxy().into(),
+        UpdateRoute::Mirror(host) => host.clone(),
+    }
+}
+
 pub(super) fn percentage(bytes: u64, total: u64) -> u64 {
     (bytes.min(total) * 100)
         .checked_div(total)
@@ -174,6 +183,10 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
         _ => None,
     };
     let status = state.status(received.unwrap_or(0));
+    let route_text = state
+        .route
+        .as_ref()
+        .map(|route| tr::route_label(route_name(route)));
     let actions = h_flex()
         .items_center()
         .flex_wrap()
@@ -239,15 +252,22 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
                 .child(actions),
         )
         .child(
-            div()
-                .id("update-status")
-                .role(Role::Status)
-                .aria_label(status.clone())
-                .text_size(BODY)
-                .when(matches!(state.phase, Phase::Failed(_)), |el| {
-                    el.text_color(cx.theme().danger)
-                })
-                .child(status.clone()),
+            h_flex()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    div()
+                        .id("update-status")
+                        .role(Role::Status)
+                        .aria_label(status.clone())
+                        .text_size(BODY)
+                        .when(matches!(state.phase, Phase::Failed(_)), |el| {
+                            el.text_color(cx.theme().danger)
+                        })
+                        .child(status.clone()),
+                )
+                .when_some(route_text, |row, label| row.child(hint(label, cx))),
         )
         .when_some(received, |body, count| {
             body.child(
@@ -258,7 +278,60 @@ pub(in crate::ui) fn panel(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp
             )
         })
         .when(state.proxy_visible && state.can_check(), |body| {
+            let current = app.update_proxy.text(cx);
+            let normalized = current.trim().trim_end_matches('/');
+            let is_auto = normalized.is_empty() || normalized.eq_ignore_ascii_case("auto");
+            let is_direct = normalized.eq_ignore_ascii_case("direct");
+            let mut chips = h_flex()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
+                .child(
+                    choice("update-route-auto", tr::route_auto(), is_auto, cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.update_proxy.set_text("", window, cx);
+                            this.updates.route = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    choice("update-route-direct", tr::route_direct(), is_direct, cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.update_proxy.set_text("direct", window, cx);
+                            this.updates.route = None;
+                            cx.notify();
+                        }),
+                    ),
+                );
+            for (id, label, url) in [
+                (
+                    "update-route-gh-proxy-com",
+                    "gh-proxy.com",
+                    "https://gh-proxy.com/",
+                ),
+                (
+                    "update-route-ghproxy-net",
+                    "ghproxy.net",
+                    "https://ghproxy.net/",
+                ),
+                (
+                    "update-route-gitclone-com",
+                    "gitclone.com",
+                    "https://gitclone.com/",
+                ),
+            ] {
+                let active = normalized.eq_ignore_ascii_case(url.trim_end_matches('/'));
+                chips = chips.child(choice(id, label, active, cx).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.update_proxy.set_text(url, window, cx);
+                        this.updates.route = None;
+                        cx.notify();
+                    },
+                )));
+            }
             body.child(app.update_proxy.render(tr::proxy(), cx))
+                .child(chips)
                 .child(hint(tr::proxy_hint(), cx))
         });
     if matches!(state.phase, Phase::Downloading(_)) {
@@ -292,5 +365,22 @@ mod tests {
         assert_eq!(percentage(26, 52), 50);
         assert_eq!(percentage(999, 1000), 99);
         assert_eq!(percentage(1001, 1000), 100);
+    }
+
+    #[test]
+    fn route_label_uses_active_language_and_mirror_host() {
+        use super::{route_name, tr, UpdateRoute};
+        let zh_direct = i18n::with_locale(Locale::Zh, || {
+            tr::route_label(route_name(&UpdateRoute::Direct))
+        });
+        assert!(zh_direct.contains("直连"));
+        let en_direct = i18n::with_locale(Locale::En, || {
+            tr::route_label(route_name(&UpdateRoute::Direct))
+        });
+        assert!(en_direct.contains("Direct"));
+        let mirror = i18n::with_locale(Locale::Zh, || {
+            tr::route_label(route_name(&UpdateRoute::Mirror("gh-proxy.com".into())))
+        });
+        assert!(mirror.contains("gh-proxy.com"));
     }
 }
