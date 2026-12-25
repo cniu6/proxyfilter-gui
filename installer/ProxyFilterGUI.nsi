@@ -50,7 +50,7 @@ BrandingText "${APP_NAME} ${VERSION}"
 VIProductVersion "${NUMERIC_VERSION}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) ProxyFilterGUI Contributors"
-VIAddVersionKey "FileDescription" "${APP_NAME} setup (${ARCH})"
+VIAddVersionKey "FileDescription" "${APP_NAME} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 

@@ -282,7 +282,7 @@ mod imp {
                 (&failure as *const SERVICE_FAILURE_ACTIONSW).cast(),
             );
         }
-        let mut desc_buf = wide("ProxyFilter background traffic routing service");
+        let mut desc_buf = wide("ProxyFilterGUI Service");
         let desc = SERVICE_DESCRIPTIONW {
             lpDescription: desc_buf.as_mut_ptr(),
         };

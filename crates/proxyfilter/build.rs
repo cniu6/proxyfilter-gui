@@ -72,7 +72,7 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "ProxyFilterGUI Contributors\0"
-            VALUE "FileDescription", "ProxyFilterGUI Desktop Proxy & Rule Engine\0"
+            VALUE "FileDescription", "ProxyFilterGUI\0"
             VALUE "FileVersion", "{version}\0"
             VALUE "InternalName", "proxyfilter\0"
             VALUE "OriginalFilename", "proxyfilter.exe\0"

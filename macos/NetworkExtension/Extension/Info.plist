@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>ProxyFilter Network Extension</string>
+	<string>ProxyFilterGUI Extension</string>
 	<key>CFBundleExecutable</key>
 	<string>__EXT_ID__</string>
 	<key>CFBundleIdentifier</key>

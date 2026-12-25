@@ -253,7 +253,7 @@ fn desktop_entry(exe: &Path, data_dir: &Path) -> String {
         out
     };
     format!(
-        "[Desktop Entry]\nType=Application\nName=ProxyFilterGUI proxy recovery\nExec={} {RECOVER} {}\nNoDisplay=true\n",
+        "[Desktop Entry]\nType=Application\nName=ProxyFilterGUI Recovery\nExec={} {RECOVER} {}\nNoDisplay=true\n",
         quote(exe),
         quote(data_dir)
     )
