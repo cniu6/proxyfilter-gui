@@ -1,6 +1,6 @@
 {
   "add_node": "Adicionar nó",
-  "upstream_hint": "Aceita SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) e Shadowsocks AEAD. A sondagem TCP só verifica a porta.",
+  "upstream_hint": "Aceita SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) e Shadowsocks AEAD. O teste de latência passa pelo nó.",
   "no_nodes": "Nenhum nó ainda. Adicione um upstream e selecione-o em uma regra para um app ou destino.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -13,7 +13,7 @@
   "name_placeholder": "Nome do nó",
   "host_placeholder": "Domínio ou IP, sem esquema",
   "supports_udp": "O nó aceita UDP",
-  "udp_hint": "O upstream deve aceitar UDP ASSOCIATE e a política UDP deve permitir.",
+  "udp_hint": "O upstream deve aceitar UDP ASSOCIATE e a política UDP deve permitir. Desativado, as regras que usam este nó enviam só TCP e o UDP é bloqueado, não sai direto.",
   "system_route": "Padrão do sistema",
   "save_node": "Salvar nó",
   "saved": "Nó salvo. Selecione-o em uma regra de roteamento para usá-lo.",
@@ -37,7 +37,7 @@
   "unavailable": "Indisponível",
   "add_group": "Adicionar grupo",
   "probe_all": "Sondar tudo",
-  "probe_all_started": "Sondagens de acessibilidade na fila; nós: {count}.",
+  "probe_all_started": "Testando {count} nós",
   "filter_all": "Todos",
   "filter_groups": "Grupos de proxy",
   "filter_nodes": "Nós avulsos",
@@ -131,5 +131,11 @@
   "tags_label": "Tags (opcional, separadas por ; ou ,)",
   "tags_placeholder": "ex.: residencial; baixa-latência",
   "tags_error": "Até 16 tags, cada uma com no máximo 32 caracteres e sem caracteres de controle.",
-  "ungrouped_nodes": "Nós sem grupo"
+  "ungrouped_nodes": "Nós sem grupo",
+  "latency_url": "Endereço de teste",
+  "latency_url_hint": "Cada nó e cadeia é medido pedindo este endereço através dele. Deixe vazio para só verificar a porta do nó.",
+  "latency_url_save": "Salvar e testar",
+  "latency_url_default": "Restaurar padrão",
+  "latency_url_saved": "Endereço de teste salvo",
+  "tcp_only_node": "Nós HTTP, HTTPS e SOCKS4a levam apenas TCP; não suportam UDP."
 }

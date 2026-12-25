@@ -118,11 +118,17 @@ TUN、nftables、eBPF、pf、Network Extension、WFP 重定向和 WinDivert 只�
 
 对于直连域名，[TCP](../crates/proxyfilter-engine/src/mixed/dial.rs) 和 [UDP](../crates/proxyfilter-engine/src/mixed/udp/outbound/connect.rs) 先用系统解析目标，再用同一规则快照复核本地候选地址。复核保留进程与域名条件，考虑 IPv4 映射 IPv6 地址，且不重复增加命中数。只有复核后动作相同（包括相同接口 ID）的地址才能用于原定直连。没有合适地址时不转发。
 
-`AdaptiveGroup` 按[候选策略](../crates/proxyfilter-core/src/rules/policy.rs)选择有成功探测记录、协议与引擎相兼容（TCP 支持五种上游协议且认证/加密/TLS 参数有效，UDP/QUIC 支持启用 UDP 且参数有效的 SOCKS5 或 Shadowsocks）、耗时不超过阈值且耗时最低的节点。[手动探测](../crates/proxyfilter/src/core/probes.rs)只检查到节点的 TCP 连接，结果在会话内保留、没有自动过期机制，不能证明代理握手或 UDP 可用。
+`AdaptiveGroup` 按[候选策略](../crates/proxyfilter-core/src/rules/policy.rs)选择有成功探测记录、协议与引擎相兼容（TCP 支持五种上游协议且认证/加密/TLS 参数有效，UDP/QUIC 支持启用 UDP 且参数有效的 SOCKS5 或 Shadowsocks）、耗时不超过阈值且耗时最低的节点。[节点测速](#节点测速)的结果在会话内保留、没有自动过期机制，不能证明 UDP 可用。
 
 若没有合格节点，仅在明确开启 `fallback_direct`、筛选后至少有一个候选记录了耗时且没有未知候选时允许直连。否则阻断。同一节点解析到多个地址时，前一地址 TCP 拒绝、下一地址在连接前被本地策略拒绝，整次结果记为未知。单纯 TCP 拒绝仍计为有耗时的失败。两者对允许直连回退的区别见[回归测试](../crates/proxyfilter/src/core/tests/probes.rs)。选择代理后实际握手失败仍返回失败。
 
-规则另有五项扩展：`via_nic` 为代理跳指定出口网卡，优先于节点自身的 `bind_nic_id`，绑定失败即拒绝连接；`match_any_host` 让域名与地址条件取「或」，缺省（旧配置）为「与」且通常不会命中；`priority: i32` 支持在规则编辑器中显式输入整数权重或选用预设，保存与编辑通过 `sort_preserving_priorities` / `set_rule_priority` 保留自定义数值并按降序（同权重按存储顺序）评估，同时通过 `shadowed_by` 检测是否被更高优先级的启用规则完全遮蔽（拖动和工具栏置顶/置底仍按位置归一化）；逻辑代理组 [`ProxyGroup`](../crates/proxyfilter-core/src/model.rs)（支持手动 `Manual`、带防抖容差 `tolerance_ms` 的自动测速 `AutoFastest`、故障转移 `Failover` 与负载均衡 `LoadBalance`）与单节点共用 `RuleAction::Proxy(id)`，按组策略解析为具体可兼容节点；自动测速、故障转移与负载均衡组的成员在有流量入口运行时每 30 秒自动做一次 TCP 复查，经某成员的连接在收到任何回复前失败时，10 秒内会立即重测该成员，失败的成员随即被跳过、恢复后自动回到原顺位；启用的规则或默认规则直接（或经手动组）使用的节点与链按同样节奏复查，节点页不会把正在转发流量的节点一直显示为「尚未探测」（[健康复查](../crates/proxyfilter/src/core/health.rs)）；`notes` / `tags` 及配置级 `extensions` 供注释标签和向后/向前可扩展字段使用。编辑、校验、档案弹窗与验收边界见[规则页与配置档案](RULES_PAGE.md)。
+规则另有五项扩展：`via_nic` 为代理跳指定出口网卡，优先于节点自身的 `bind_nic_id`，绑定失败即拒绝连接；`match_any_host` 让域名与地址条件取「或」，缺省（旧配置）为「与」且通常不会命中；`priority: i32` 支持在规则编辑器中显式输入整数权重或选用预设，保存与编辑通过 `sort_preserving_priorities` / `set_rule_priority` 保留自定义数值并按降序（同权重按存储顺序）评估，同时通过 `shadowed_by` 检测是否被更高优先级的启用规则完全遮蔽（拖动和工具栏置顶/置底仍按位置归一化）；逻辑代理组 [`ProxyGroup`](../crates/proxyfilter-core/src/model.rs)（支持手动 `Manual`、带防抖容差 `tolerance_ms` 的自动测速 `AutoFastest`、故障转移 `Failover` 与负载均衡 `LoadBalance`）与单节点共用 `RuleAction::Proxy(id)`，按组策略解析为具体可兼容节点；自动测速、故障转移与负载均衡组的成员在有流量入口运行时每 30 秒自动复测一次（见[节点测速](#节点测速)），经某成员的连接在收到任何回复前失败时，10 秒内会立即重测该成员，失败的成员随即被跳过、恢复后自动回到原顺位；启用的规则或默认规则直接（或经手动组）使用的节点与链按同样节奏复查，节点页不会把正在转发流量的节点一直显示为「尚未探测」（[健康复查](../crates/proxyfilter/src/core/health.rs)）；`notes` / `tags` 及配置级 `extensions` 供注释标签和向后/向前可扩展字段使用。编辑、校验、档案弹窗与验收边界见[规则页与配置档案](RULES_PAGE.md)。
+
+### 节点测速
+
+节点和代理链都用同一个测速地址，代理节点页的「测速地址」可改，缺省 `https://www.bing.com`（国内外都能访问）。测速会带节点自己的账号密码完成代理握手，在隧道里向该地址发两次 `HEAD`，只计第二次的往返时间，所以不同协议的数字可以直接比较；任何 HTTP 状态码都算访问成功。域名由代理解析，不在本机查询。自动代理组和规则用到的节点在运行时每 30 秒按同样方式复测，因此会定期经这些节点访问测速地址。
+
+节点端口连不上时记为「已测、不可用」。端口能连上但握手或访问测速地址失败时，节点记为不可用且不记耗时，代理组不会因此改走直连，避免地址填错或站点打不开时流量直连出去。地址留空时只检查节点端口的 TCP 连接，不发握手。写法支持 `http://`、`https://` 和不带协议的域名（按 HTTPS），不接受带账号密码的地址。
 
 ## 三端的进程与接口
 

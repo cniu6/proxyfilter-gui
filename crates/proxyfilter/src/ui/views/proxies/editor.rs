@@ -162,6 +162,9 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                 )
             })
         })
+        .when(!draft.protocol.supports_mixed_udp(), |view| {
+            view.child(hint(tr::tcp_only_node(), cx))
+        })
         .when(draft.protocol.supports_mixed_udp(), |view| {
             view.child(setting_switch_row(
                 "udp-node",

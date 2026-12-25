@@ -25,6 +25,7 @@ pub(super) fn describe(issue: Issue) -> Problem {
         Issue::LoopbackOnly => Problem::new(tr::loopback_only, "PF3012"),
         Issue::IncompatibleProfile => Problem::new(tr::incompatible_profile, "PF3013"),
         Issue::InvalidTun => Problem::new(tr::invalid_tun, "PF3014"),
+        Issue::InvalidLatencyUrl => Problem::new(tr::invalid_latency_url, "PF3017"),
         Issue::LoopThreshold => Problem::new(tr::loop_threshold, "PF3015"),
         Issue::DatagramTimeout => Problem::new(tr::datagram_timeout, "PF3016"),
         Issue::FlowLimit => Problem::new(tr::flow_limit, "PF3090"),

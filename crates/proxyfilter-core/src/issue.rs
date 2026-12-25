@@ -68,6 +68,8 @@ pub enum Issue {
     IncompatibleProfile,
     #[error("请检查 TUN 名称和 MTU，MTU 不能小于 576")]
     InvalidTun,
+    #[error("测速地址需为 http:// 或 https:// 网址，且不能包含账号密码")]
+    InvalidLatencyUrl,
     #[error("循环检测窗口需要在 1 至 86400 秒内且阈值大于零")]
     LoopThreshold,
     #[error("UDP 会话超时需要在 1 至 86400 秒内")]

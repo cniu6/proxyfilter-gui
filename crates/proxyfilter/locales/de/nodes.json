@@ -1,6 +1,6 @@
 {
   "add_node": "Neuer Knoten",
-  "upstream_hint": "Unterstützt SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) und Shadowsocks AEAD. Der TCP-Test prüft nur den Port.",
+  "upstream_hint": "Unterstützt SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) und Shadowsocks AEAD. Der Latenztest läuft über den Knoten.",
   "no_nodes": "Noch keine Knoten. Einen Upstream hinzufügen und dann in einer Regel für eine App oder ein Ziel auswählen.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -13,7 +13,7 @@
   "name_placeholder": "Knotenname",
   "host_placeholder": "Domain oder IP, ohne Schema",
   "supports_udp": "Knoten unterstützt UDP",
-  "udp_hint": "Der Upstream muss UDP ASSOCIATE unterstützen und die UDP-Richtlinie muss es erlauben.",
+  "udp_hint": "Der Upstream muss UDP ASSOCIATE unterstützen und die UDP-Richtlinie muss es erlauben. Ist der Schalter aus, leiten Regeln mit diesem Knoten nur TCP weiter; UDP wird blockiert, nicht direkt gesendet.",
   "system_route": "Systemstandard",
   "save_node": "Speichern",
   "saved": "Knoten gespeichert. Zur Nutzung in einer Routing-Regel auswählen.",
@@ -37,7 +37,7 @@
   "unavailable": "Nicht verfügbar",
   "add_group": "Neue Gruppe",
   "probe_all": "Alle testen",
-  "probe_all_started": "Erreichbarkeitstests eingereiht, Knoten: {count}.",
+  "probe_all_started": "Latenztest für {count} Knoten gestartet",
   "filter_all": "Alle",
   "filter_groups": "Proxy-Gruppen",
   "filter_nodes": "Einzelne Knoten",
@@ -131,5 +131,11 @@
   "tags_label": "Tags (optional, durch ; oder , getrennt)",
   "tags_placeholder": "z. B. privat; niedrige Latenz",
   "tags_error": "Bis zu 16 Tags mit je höchstens 32 Zeichen, ohne Steuerzeichen.",
-  "ungrouped_nodes": "Ohne Gruppe"
+  "ungrouped_nodes": "Ohne Gruppe",
+  "latency_url": "Testadresse",
+  "latency_url_hint": "Alle Knoten und Ketten werden mit einer Anfrage an diese Adresse gemessen. Leer lassen, um nur den Knotenport zu prüfen.",
+  "latency_url_save": "Speichern und testen",
+  "latency_url_default": "Standard wiederherstellen",
+  "latency_url_saved": "Testadresse gespeichert",
+  "tcp_only_node": "HTTP-, HTTPS- und SOCKS4a-Knoten übertragen nur TCP, kein UDP."
 }

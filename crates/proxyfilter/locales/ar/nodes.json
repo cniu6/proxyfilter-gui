@@ -1,6 +1,6 @@
 {
   "add_node": "إضافة عقدة",
-  "upstream_hint": "يدعم SOCKS5 وSOCKS4a وHTTP CONNECT وHTTPS (TLS) وShadowsocks AEAD. فحص TCP يتحقق من المنفذ فقط.",
+  "upstream_hint": "يدعم SOCKS5 وSOCKS4a وHTTP CONNECT وHTTPS (TLS) وShadowsocks AEAD. يقيس الاختبار التأخير عبر العقدة.",
   "no_nodes": "لا توجد عُقد بعد. أضف خادم منبع، ثم اختره في قاعدة لتطبيق أو وجهة.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -13,7 +13,7 @@
   "name_placeholder": "اسم العقدة",
   "host_placeholder": "نطاق أو IP، دون بادئة البروتوكول",
   "supports_udp": "العقدة تدعم UDP",
-  "udp_hint": "يجب أن يدعم خادم المنبع UDP ASSOCIATE وأن تسمح به سياسة UDP.",
+  "udp_hint": "يجب أن يدعم خادم المنبع UDP ASSOCIATE وأن تسمح به سياسة UDP. عند إيقافه، القواعد التي تستخدم هذه العقدة توكّل TCP فقط ويُحظر UDP ولا يُرسل مباشرة.",
   "system_route": "افتراضي النظام",
   "save_node": "حفظ العقدة",
   "saved": "تم حفظ العقدة. اخترها في قاعدة توجيه لاستخدامها.",
@@ -37,7 +37,7 @@
   "unavailable": "غير متاح",
   "add_group": "إضافة مجموعة",
   "probe_all": "فحص الكل",
-  "probe_all_started": "أُضيفت فحوص إمكانية الوصول إلى قائمة الانتظار. العُقد: {count}",
+  "probe_all_started": "بدأ اختبار {count} من العقد",
   "filter_all": "الكل",
   "filter_groups": "مجموعات الوكلاء",
   "filter_nodes": "عُقد مفردة",
@@ -131,5 +131,11 @@
   "tags_label": "الوسوم (اختياري، مفصولة بـ ; أو ,)",
   "tags_placeholder": "مثال: سكني; استجابة سريعة",
   "tags_error": "حتى 16 وسمًا، كل منها 32 حرفًا كحد أقصى دون أحرف تحكم.",
-  "ungrouped_nodes": "عُقد دون مجموعة"
+  "ungrouped_nodes": "عُقد دون مجموعة",
+  "latency_url": "عنوان الاختبار",
+  "latency_url_hint": "تُقاس كل العقد والسلاسل بالوصول إلى هذا العنوان عبرها. اتركه فارغاً لفحص منفذ العقدة فقط.",
+  "latency_url_save": "حفظ واختبار",
+  "latency_url_default": "استعادة الافتراضي",
+  "latency_url_saved": "تم حفظ عنوان الاختبار",
+  "tcp_only_node": "عقد HTTP وHTTPS وSOCKS4a تنقل TCP فقط ولا تدعم UDP."
 }

@@ -38,6 +38,12 @@ fn probe(core: &UnifiedCore) -> String {
     text
 }
 
+/// These cases check plain TCP reachability, so no test address is requested.
+/// `tests/latency.rs` covers the timed request.
+fn tcp_only(cfg: &mut proxyfilter_core::AppConfig) {
+    cfg.latency_test_url = Some(String::new());
+}
+
 fn query() -> FlowQuery<'static> {
     FlowQuery {
         process_name: "local-test",
@@ -137,6 +143,7 @@ fn completed_probes_can_be_refreshed_and_cache_the_connected_server_ip() {
     let endpoint = reserve();
     let addr = endpoint.local_addr().unwrap();
     let mut cfg = core.config.read().clone();
+    tcp_only(&mut cfg);
     cfg.proxies.push(proxy(addr));
     core.apply_config(cfg).unwrap();
     assert_eq!(core.probe_all_nodes(&[]).unwrap(), 1);
@@ -151,6 +158,7 @@ fn completed_probes_can_be_refreshed_and_cache_the_connected_server_ip() {
 fn batch_probe_queues_every_unique_node_past_the_eight_slot_limit() {
     let (_dir, core, _) = fixture();
     let mut cfg = core.config.read().clone();
+    tcp_only(&mut cfg);
     let mut held = Vec::new();
     for i in 0..12 {
         let listener = reserve();
@@ -264,6 +272,7 @@ fn batch_probe_reaches_both_ipv4_and_ipv6_loopback() {
         return; // IPv6 loopback is unavailable on this host.
     };
     let mut cfg = core.config.read().clone();
+    tcp_only(&mut cfg);
     cfg.proxies.push(node_named(v4.local_addr().unwrap(), "v4"));
     cfg.proxies.push(node_named(v6.local_addr().unwrap(), "v6"));
     core.apply_config(cfg).unwrap();
@@ -279,6 +288,7 @@ fn on_demand_probe_updates_runtime_only_and_invalidates_changed_targets() {
     let (_dir, core, _) = fixture();
     let node = reserve();
     let (initial, mut cfg) = core.config_snapshot();
+    tcp_only(&mut cfg);
     assert_eq!(initial, 1);
     cfg.proxies.push(proxy(node.local_addr().unwrap()));
     cfg.default_action = adaptive();

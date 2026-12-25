@@ -1,6 +1,6 @@
 {
   "add_node": "添加節點",
-  "upstream_hint": "支援 SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）與 Shadowsocks AEAD。TCP 探測只檢查節點連接埠。",
+  "upstream_hint": "支援 SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）與 Shadowsocks AEAD。測速會經節點存取測速位址。",
   "no_nodes": "尚未設定節點。先添加上游，再為應用或目標選擇分流規則。",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -13,7 +13,7 @@
   "name_placeholder": "節點名稱",
   "host_placeholder": "域名或 IP，不含協議",
   "supports_udp": "節點支援 UDP",
-  "udp_hint": "還需上游支援 UDP ASSOCIATE，並滿足高級防護中的 UDP 策略。",
+  "udp_hint": "還需上游支援 UDP ASSOCIATE，並滿足高級防護中的 UDP 策略。關閉時，走這個節點的規則只代理 TCP，UDP 會被阻斷，不會直連。",
   "system_route": "系統出口",
   "save_node": "保存節點",
   "saved": "節點已保存。需要代理的流量請在分流規則中指定此節點。",
@@ -37,7 +37,7 @@
   "unavailable": "不可用",
   "add_group": "新增代理組",
   "probe_all": "全部測速",
-  "probe_all_started": "已發起 {count} 個節點的 TCP 可達性探測",
+  "probe_all_started": "已開始測速 {count} 個節點",
   "filter_all": "全部",
   "filter_groups": "代理組",
   "filter_nodes": "單節點",
@@ -131,5 +131,11 @@
   "tags_label": "標籤（選填，; 或 , 分隔）",
   "tags_placeholder": "例如：專線; 低延遲",
   "tags_error": "最多 16 個標籤，每個不超過 32 個字元，且不含控制字元。",
-  "ungrouped_nodes": "未分組節點"
+  "ungrouped_nodes": "未分組節點",
+  "latency_url": "測速位址",
+  "latency_url_hint": "所有節點和代理鏈都經自己存取這個位址測延遲。留空則只檢查節點連接埠。",
+  "latency_url_save": "儲存並測速",
+  "latency_url_default": "還原預設",
+  "latency_url_saved": "測速位址已儲存",
+  "tcp_only_node": "HTTP、HTTPS、SOCKS4a 節點只能走 TCP，不支援 UDP。"
 }

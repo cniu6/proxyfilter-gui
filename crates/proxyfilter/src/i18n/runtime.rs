@@ -48,6 +48,11 @@ crate::i18n::catalog! {
     probe_busy;
     probe_full;
     reachable(ms);
+    delay(ms);
+    node_incomplete;
+    proxy_refused;
+    site_failed;
+    delay_timeout;
     resolve;
     self_loop;
     socket;

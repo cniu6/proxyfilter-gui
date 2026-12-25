@@ -6,9 +6,8 @@ use super::*;
 use proxyfilter_core::{
     ProxyGroup, ProxyGroupStrategy, ProxyNode, ShadowsocksCipher, UpstreamRoute,
 };
-use proxyfilter_engine::chain::{bare_host, check_route, reach_exit};
+use proxyfilter_engine::chain::{bare_host, reach_exit};
 use proxyfilter_engine::nic::NicFamilyMismatch;
-use proxyfilter_engine::upstream::UpstreamStream;
 
 /// Structural fingerprint of a chain hop (direct node or recursive proxy group)
 /// excluding runtime probe observations (`healthy` / `latency_ms`).
@@ -127,6 +126,7 @@ pub(super) async fn measure_chain(
     route: Option<UpstreamRoute>,
     local: SocketAddr,
     guard: &LoopGuard,
+    url: Option<&LatencyTarget>,
 ) -> (bool, Option<u32>, Observation) {
     let unusable = || Observation::Failed(Problem::new(tr::chain_unusable, "PF1210"));
     let Some(route) = route.filter(|r| check_route(r).is_ok()) else {
@@ -223,19 +223,22 @@ pub(super) async fn measure_chain(
         let stream = UpstreamStream::new(stream).map_err(|_| Problem::new(tr::socket, "PF1206"))?;
         reach_exit(stream, &route)
             .await
-            .map(|_| ())
             .map_err(|_| Problem::new(tr::chain_hop_failed, "PF1211"))
     })
     .await;
-    let elapsed = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
-    match result {
-        Ok(Ok(())) => (true, Some(elapsed), Observation::ChainReachable(elapsed)),
-        Ok(Err(reason)) => (false, None, Observation::Failed(reason)),
-        Err(_) => (
-            false,
-            None,
-            Observation::Failed(Problem::new(tr::timeout, "PF1212")),
-        ),
+    let elapsed = millis(start);
+    let failed = |reason| (false, None, Observation::Failed(reason));
+    let stream = match result {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(reason)) => return failed(reason),
+        Err(_) => return failed(Problem::new(tr::timeout, "PF1212")),
+    };
+    let Some(url) = url else {
+        return (true, Some(elapsed), Observation::ChainReachable(elapsed));
+    };
+    match through(stream, &route.exit, url).await {
+        Ok(ms) => (true, Some(ms), Observation::ChainDelay(ms)),
+        Err(reason) => failed(reason),
     }
 }
 

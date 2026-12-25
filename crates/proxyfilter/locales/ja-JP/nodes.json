@@ -1,6 +1,6 @@
 {
   "add_node": "ノードを追加",
-  "upstream_hint": "SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）、Shadowsocks AEAD に対応しています。TCP プローブはポートの疎通のみを確認します。",
+  "upstream_hint": "SOCKS5、SOCKS4a、HTTP CONNECT、HTTPS（TLS）、Shadowsocks AEAD に対応しています。遅延テストはノードを経由して行います。",
   "no_nodes": "ノードがまだありません。アップストリームを追加し、アプリや接続先のルールで選択してください。",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -13,7 +13,7 @@
   "name_placeholder": "ノード名",
   "host_placeholder": "ドメインまたは IP（スキームなし）",
   "supports_udp": "ノードが UDP に対応",
-  "udp_hint": "アップストリームが UDP ASSOCIATE に対応し、UDP ポリシーで許可されている必要があります。",
+  "udp_hint": "アップストリームが UDP ASSOCIATE に対応し、UDP ポリシーで許可されている必要があります。オフの場合、このノードを使うルールは TCP のみプロキシし、UDP は直接接続されずブロックされます。",
   "system_route": "システムデフォルト",
   "save_node": "ノードを保存",
   "saved": "ノードを保存しました。使用するにはルーティングルールでこのノードを選択してください。",
@@ -37,7 +37,7 @@
   "unavailable": "利用不可",
   "add_group": "グループ追加",
   "probe_all": "一括計測",
-  "probe_all_started": "{count} 件のノードで TCP 到達性計測を開始しました。",
+  "probe_all_started": "{count} 件のノードをテストしています",
   "filter_all": "すべて",
   "filter_groups": "プロキシグループ",
   "filter_nodes": "単一ノード",
@@ -131,5 +131,11 @@
   "tags_label": "タグ（任意、; または , 区切り）",
   "tags_placeholder": "例: 専用線; 低遅延",
   "tags_error": "タグは最大 16 個、各 32 文字以内（制御文字不可）にしてください。",
-  "ungrouped_nodes": "未グループ化ノード"
+  "ungrouped_nodes": "未グループ化ノード",
+  "latency_url": "テスト先",
+  "latency_url_hint": "すべてのノードとチェーンを、経由してこのアドレスにリクエストして測ります。空にするとノードのポートだけを確認します。",
+  "latency_url_save": "保存してテスト",
+  "latency_url_default": "既定に戻す",
+  "latency_url_saved": "テスト先を保存しました",
+  "tcp_only_node": "HTTP・HTTPS・SOCKS4a のノードは TCP のみで、UDP には対応しません。"
 }

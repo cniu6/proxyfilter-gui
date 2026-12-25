@@ -1,6 +1,6 @@
 {
   "add_node": "Nouveau nœud",
-  "upstream_hint": "Prend en charge SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) et Shadowsocks AEAD. Le test TCP ne vérifie que le port.",
+  "upstream_hint": "Prend en charge SOCKS5, SOCKS4a, HTTP CONNECT, HTTPS (TLS) et Shadowsocks AEAD. Le test de latence passe par le nœud.",
   "no_nodes": "Aucun nœud. Ajoutez un proxy amont, puis choisissez-le dans une règle pour une app ou une destination.",
   "type_ss": "SS",
   "type_ss_udp": "SS + UDP",
@@ -13,7 +13,7 @@
   "name_placeholder": "Nom du nœud",
   "host_placeholder": "Domaine ou IP, sans schéma",
   "supports_udp": "Le nœud gère UDP",
-  "udp_hint": "Le proxy amont doit gérer UDP ASSOCIATE et la stratégie UDP doit l’autoriser.",
+  "udp_hint": "Le proxy amont doit gérer UDP ASSOCIATE et la stratégie UDP doit l’autoriser. Désactivé, les règles qui utilisent ce nœud ne relaient que TCP ; l’UDP est bloqué, pas envoyé en direct.",
   "system_route": "Par défaut du système",
   "save_node": "Enregistrer",
   "saved": "Nœud enregistré. Sélectionnez-le dans une règle de routage pour l’utiliser.",
@@ -37,7 +37,7 @@
   "unavailable": "Indisponible",
   "add_group": "Nouveau groupe",
   "probe_all": "Tout tester",
-  "probe_all_started": "Tests d’accessibilité en file, nœuds : {count}.",
+  "probe_all_started": "Test de {count} nœuds lancé",
   "filter_all": "Tous",
   "filter_groups": "Groupes",
   "filter_nodes": "Nœuds seuls",
@@ -131,5 +131,11 @@
   "tags_label": "Tags (facultatif, séparés par ; ou ,)",
   "tags_placeholder": "p. ex. résidentiel; faible latence",
   "tags_error": "Jusqu’à 16 tags de 32 caractères maximum chacun, sans caractères de contrôle.",
-  "ungrouped_nodes": "Nœuds sans groupe"
+  "ungrouped_nodes": "Nœuds sans groupe",
+  "latency_url": "Adresse de test",
+  "latency_url_hint": "Chaque nœud et chaîne est mesuré en demandant cette adresse à travers lui. Laissez vide pour ne vérifier que le port du nœud.",
+  "latency_url_save": "Enregistrer et tester",
+  "latency_url_default": "Rétablir par défaut",
+  "latency_url_saved": "Adresse de test enregistrée",
+  "tcp_only_node": "Les nœuds HTTP, HTTPS et SOCKS4a ne transportent que TCP, pas UDP."
 }

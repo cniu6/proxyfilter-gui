@@ -34,6 +34,7 @@
   "loopback_only": "僅允許回環地址，連接埠範圍為 1 至 65535",
   "incompatible_profile": "設定版本不相容，無法應用或覆蓋",
   "invalid_tun": "請檢查 TUN 名稱和 MTU，MTU 不能小於 576",
+  "invalid_latency_url": "測速位址需為 HTTP 或 HTTPS 網址，且不能包含帳號密碼",
   "loop_threshold": "循環檢測視窗需要在 1 至 86400 秒內且閾值大於零",
   "datagram_timeout": "UDP 會話超時需要在 1 至 86400 秒內",
   "flow_limit": "並發連線上限需要在 256 至 65536 之間",
