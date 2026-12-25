@@ -21,6 +21,7 @@ crate::i18n::catalog! {
     port_hint;
     both_protocols;
     auto_refresh;
+    auto_frozen;
     frozen;
     freeze_on;
     freeze_off;
@@ -63,7 +64,6 @@ crate::i18n::catalog! {
     cidr_subtitle;
     cidr_input;
     cidr_placeholder;
-    calculate;
     cidr_address;
     cidr_prefix;
     cidr_family;

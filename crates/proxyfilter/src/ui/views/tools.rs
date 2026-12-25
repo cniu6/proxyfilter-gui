@@ -10,6 +10,7 @@ use crate::ui::widgets::motion::enter;
 use crate::ui::{widgets::segmented::segmented_tabs, NavTab, ProxyFilterApp, ToolTab};
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 pub(in crate::ui) use state::State;
@@ -72,17 +73,31 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         ToolTab::Time => quick::time(app, cx),
         ToolTab::Speed => quick::speed(app, cx),
     };
+    let fill = app.tool_tab == ToolTab::Sockets && app.tables_fill();
     let body = enter(
         "tools-body",
         app.tool_tab as u64,
-        div().w_full().min_w_0().child(body),
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .when(fill, |v| v.flex_1().min_h_0())
+            .child(body),
     );
-    v_flex().w_full().min_w_0().gap_3().child(tabs).child(body)
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .when(fill, |v| v.flex_1().min_h_0())
+        .gap_3()
+        .child(tabs)
+        .child(body)
 }
 
 impl ProxyFilterApp {
     /// Switch inside the tools page; every tool starts at its own top.
     pub(in crate::ui) fn show_tool(&mut self, tool: ToolTab) {
+        if tool != ToolTab::Sockets {
+            self.port_lookup.clear_hover();
+        }
         self.tool_tab = tool;
         self.page_scrolls.reset(NavTab::Tools);
     }

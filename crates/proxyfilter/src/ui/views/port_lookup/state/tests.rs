@@ -1,5 +1,5 @@
 //! Exercise the actual scheduler and input parsing without creating a window.
-use super::{due, port_range, Family, StateFilter};
+use super::{accepts_snapshot, due, is_auto_frozen, port_range, Family, StateFilter};
 use proxyfilter_engine::connections::{PortRange, StateQuery};
 use std::time::{Duration, Instant};
 
@@ -77,6 +77,59 @@ fn first_snapshot_and_periodic_refresh_respect_freeze_and_in_flight_reads() {
             auto
         );
     }
+}
+
+#[test]
+fn hover_auto_freeze_blocks_periodic_and_in_flight_reads_but_allows_first_load() {
+    let now = Instant::now();
+    // Without a snapshot yet, hovering must not block the initial read.
+    assert!(!is_auto_frozen(true, true, false));
+    assert!(due(
+        false,
+        is_auto_frozen(true, true, false),
+        false,
+        None,
+        now
+    ));
+    assert!(accepts_snapshot(
+        Some(1),
+        1,
+        is_auto_frozen(true, true, false)
+    ));
+
+    // Once a snapshot exists, hovering with hold_order enabled pauses refreshes
+    // and discards in-flight results for the active request.
+    assert!(is_auto_frozen(true, true, true));
+    assert!(!due(
+        true,
+        is_auto_frozen(true, true, true),
+        false,
+        Some(now),
+        now + Duration::from_secs(2)
+    ));
+    assert!(!accepts_snapshot(
+        Some(2),
+        2,
+        is_auto_frozen(true, true, true)
+    ));
+
+    // Disabling hold_order or moving the pointer off resumes normal updates.
+    assert!(!is_auto_frozen(false, true, true));
+    assert!(!is_auto_frozen(true, false, true));
+    assert!(due(
+        true,
+        is_auto_frozen(false, true, true),
+        false,
+        Some(now),
+        now + Duration::from_secs(2)
+    ));
+    assert!(accepts_snapshot(
+        Some(3),
+        3,
+        is_auto_frozen(true, false, true)
+    ));
+    // Manual stale request mismatch is still rejected.
+    assert!(!accepts_snapshot(Some(4), 3, false));
 }
 
 #[test]

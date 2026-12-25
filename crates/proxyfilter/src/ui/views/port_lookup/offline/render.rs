@@ -2,14 +2,17 @@
 //! the stored input entities on each render, so typing and language changes
 //! take effect without any network access or background task.
 use super::super::tr;
-use crate::ui::components::{card, hint, section_header};
+use crate::i18n::tools as tools_tr;
+use crate::ui::components::{card, hint, horizontal_rule, section_header};
 use crate::ui::tokens::{BODY, CAPTION};
-use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::dense_table::icon_action;
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::button::Button;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+const RESULT_MAX_W: Pixels = px(720.);
 
 /// Subnet calculator for one IPv4 or IPv6 range.
 pub(in crate::ui) fn subnet(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
@@ -36,10 +39,15 @@ pub(in crate::ui) fn subnet(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) 
             (tr::cidr_hosts(), info.host_count.clone()),
         ]
         .into_iter()
-        .fold(v_flex().gap_1(), |col, (key, value)| {
+        .enumerate()
+        .fold(v_flex().gap_1(), |col, (ix, (key, value))| {
+            let copy = value.clone();
             col.child(
                 h_flex()
+                    .w_full()
+                    .max_w(RESULT_MAX_W)
                     .min_w_0()
+                    .items_center()
                     .gap_2()
                     .child(
                         div()
@@ -48,7 +56,23 @@ pub(in crate::ui) fn subnet(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) 
                             .text_size(CAPTION)
                             .child(hint(key, cx)),
                     )
-                    .child(div().text_size(BODY).child(value)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(BODY)
+                            .child(value),
+                    )
+                    .child(
+                        icon_action(("cidr-copy", ix), AssetIcon::Copy, tools_tr::copy()).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                                this.message(tools_tr::copied());
+                                cx.notify();
+                            }),
+                        ),
+                    ),
             )
         }),
         Err(error) => v_flex()
@@ -82,13 +106,9 @@ pub(in crate::ui) fn subnet(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) 
                     tr::cidr_membership_placeholder(),
                     px(180.),
                     cx,
-                ))
-                .child(
-                    Button::new("cidr-calc")
-                        .text_label(tr::calculate())
-                        .on_click(cx.listener(|_, _, _, cx| cx.notify())),
-                ),
+                )),
         )
+        .child(horizontal_rule(cx))
         .when(!input.is_empty(), |card| card.child(fields))
         .when(result.is_ok() && !membership.is_empty(), |view| {
             view.child(hint(inside, cx))
@@ -110,33 +130,44 @@ pub(in crate::ui) fn endpoint(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>
             None,
             cx,
         ))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .items_end()
-                .gap_2()
-                .child(input_field(
-                    tr::endpoint_input(),
-                    &app.port_lookup.offline_tools.endpoint_input,
-                    tr::endpoint_placeholder(),
-                    px(260.),
-                    cx,
-                ))
-                .child(
-                    Button::new("endpoint-convert")
-                        .text_label(tr::calculate())
-                        .on_click(cx.listener(|_, _, _, cx| cx.notify())),
-                ),
-        )
+        .child(h_flex().flex_wrap().items_end().gap_2().child(input_field(
+            tr::endpoint_input(),
+            &app.port_lookup.offline_tools.endpoint_input,
+            tr::endpoint_placeholder(),
+            px(260.),
+            cx,
+        )))
+        .child(horizontal_rule(cx))
         .when_some(error.filter(|_| !input.is_empty()), |view, err| {
             view.child(hint(tr::calc_error(err.code()), cx))
         })
         .when(error.is_none(), |view| {
+            let copy = normalized.clone();
             view.child(
                 h_flex()
+                    .w_full()
+                    .max_w(RESULT_MAX_W)
+                    .min_w_0()
+                    .items_center()
                     .gap_2()
                     .child(hint(tr::endpoint_result(), cx))
-                    .child(div().text_size(BODY).child(normalized.clone())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(BODY)
+                            .child(normalized.clone()),
+                    )
+                    .child(
+                        icon_action("endpoint-copy", AssetIcon::Copy, tools_tr::copy()).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                                this.message(tools_tr::copied());
+                                cx.notify();
+                            }),
+                        ),
+                    ),
             )
         })
         .when(error.is_none(), |view| {

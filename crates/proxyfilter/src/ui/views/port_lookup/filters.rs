@@ -11,8 +11,39 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_core::TransportProtocol;
 
-pub(in crate::ui) fn form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
+pub(super) fn actions(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> (Button, Button) {
     let lookup = &app.port_lookup;
+    let advanced = lookup.show_advanced;
+    let refined = is_refined(lookup);
+    let toggle = Button::new("lookup-expand")
+        .text_label(if advanced {
+            tr::collapse()
+        } else if refined {
+            tr::active_filters()
+        } else {
+            tr::advanced()
+        })
+        .selected(advanced)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.port_lookup.show_advanced = !this.port_lookup.show_advanced;
+            cx.notify();
+        }));
+    let clear = Button::new("port-clear-filters")
+        .text_label(tr::clear_filters())
+        .disabled(!refined && lookup.search.text(cx).is_empty())
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.port_lookup.clear_filters_from_listener(window, cx);
+            cx.notify();
+        }));
+    (toggle, clear)
+}
+
+pub(super) fn advanced(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Option<Div> {
+    let lookup = &app.port_lookup;
+    let error = lookup.filter_error();
+    if !lookup.show_advanced && error.is_none() {
+        return None;
+    }
     let protocol_chips = h_flex()
         .flex_wrap()
         .gap_1p5()
@@ -76,76 +107,54 @@ pub(in crate::ui) fn form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) ->
                     }),
                 ))
             });
-    let advanced = lookup.show_advanced;
-    let refined = lookup.direction != state::Direction::Both
+    Some(
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .when(lookup.show_advanced, |panel| {
+                panel
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .items_end()
+                            .gap_2()
+                            .child(group(tr::query_protocol(), protocol_chips, cx))
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(hint(tr::query_direction(), cx))
+                                    .child(segmented_wrap(
+                                        "port-direction",
+                                        &directions,
+                                        lookup.direction,
+                                        |this, value, _, _| this.port_lookup.direction = value,
+                                        cx,
+                                    )),
+                            )
+                            .child(v_flex().gap_1().child(hint(tr::query_family(), cx)).child(
+                                segmented_wrap(
+                                    "port-family",
+                                    &families,
+                                    lookup.family,
+                                    |this, value, _, _| this.port_lookup.family = value,
+                                    cx,
+                                ),
+                            ))
+                            .child(group(tr::query_states(), state_chips, cx)),
+                    )
+                    .child(hint(tr::state_note(), cx))
+            })
+            .when_some(error, |view, why| view.child(hint(why, cx))),
+    )
+}
+
+fn is_refined(lookup: &state::State) -> bool {
+    lookup.direction != state::Direction::Both
         || lookup.family != state::Family::Both
         || lookup.state_filter.any()
         || !lookup.tcp
-        || !lookup.udp;
-    let mut panel = v_flex().w_full().min_w_0().gap_2().child(
-        h_flex()
-            .items_center()
-            .gap_2()
-            .flex_wrap()
-            .child(
-                Button::new("lookup-expand")
-                    .text_label(if advanced {
-                        tr::collapse()
-                    } else if refined {
-                        tr::active_filters()
-                    } else {
-                        tr::advanced()
-                    })
-                    .selected(advanced)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.port_lookup.show_advanced = !this.port_lookup.show_advanced;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("port-clear-filters")
-                    .text_label(tr::clear_filters())
-                    .disabled(!refined && lookup.search.text(cx).is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.port_lookup.clear_filters_from_listener(window, cx);
-                        cx.notify();
-                    })),
-            ),
-    );
-    if advanced {
-        panel = panel
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_end()
-                    .gap_2()
-                    .child(group(tr::query_protocol(), protocol_chips, cx))
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(hint(tr::query_direction(), cx))
-                            .child(segmented_wrap(
-                                "port-direction",
-                                &directions,
-                                lookup.direction,
-                                |this, value, _, _| this.port_lookup.direction = value,
-                                cx,
-                            )),
-                    )
-                    .child(v_flex().gap_1().child(hint(tr::query_family(), cx)).child(
-                        segmented_wrap(
-                            "port-family",
-                            &families,
-                            lookup.family,
-                            |this, value, _, _| this.port_lookup.family = value,
-                            cx,
-                        ),
-                    ))
-                    .child(group(tr::query_states(), state_chips, cx)),
-            )
-            .child(hint(tr::state_note(), cx));
-    }
-    panel.when_some(lookup.filter_error(), |view, why| view.child(hint(why, cx)))
+        || !lookup.udp
 }
 
 pub(super) fn selection(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {

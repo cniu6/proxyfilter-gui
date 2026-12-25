@@ -53,6 +53,14 @@ pub(super) fn port_range(start: &str, end: &str) -> Result<PortRange, &'static s
     })
 }
 
+fn is_auto_frozen(hold_order: bool, hovered: bool, has_snapshot: bool) -> bool {
+    hold_order && hovered && has_snapshot
+}
+
+fn accepts_snapshot(worker: Option<u64>, request: u64, effective_frozen: bool) -> bool {
+    worker == Some(request) && !effective_frozen
+}
+
 fn due(auto: bool, frozen: bool, busy: bool, last: Option<Instant>, now: Instant) -> bool {
     !busy
         && !frozen
@@ -166,11 +174,19 @@ impl State {
         self.offline_tools.endpoint_input.refresh(window, cx);
     }
 
+    pub(in crate::ui) fn auto_frozen(&self, hold_order: bool) -> bool {
+        is_auto_frozen(hold_order, self.hovered, self.snapshot.is_some())
+    }
+
+    pub(in crate::ui) fn effective_frozen(&self, hold_order: bool) -> bool {
+        self.frozen || self.auto_frozen(hold_order)
+    }
+
     /// Populate the page once even when periodic refresh is off.
-    pub(in crate::ui) fn tick_due(&self) -> bool {
+    pub(in crate::ui) fn tick_due(&self, hold_order: bool) -> bool {
         due(
             self.auto_refresh,
-            self.frozen,
+            self.effective_frozen(hold_order),
             self.worker.is_some(),
             self.last_refresh,
             Instant::now(),
@@ -200,17 +216,20 @@ impl State {
     }
 
     /// Apply one kernel result only when it is still the newest request.
-    /// Freezing preserves the last snapshot for reading and selection.
+    /// Freezing (manual or hover auto-freeze) preserves the last snapshot for
+    /// reading and selection.
     pub(in crate::ui) fn finish(
         &mut self,
         request: u64,
         result: Result<ConnectionTable, ReadError>,
+        hold_order: bool,
     ) {
         if self.worker != Some(request) {
             return;
         }
+        let accept = accepts_snapshot(self.worker, request, self.effective_frozen(hold_order));
         self.worker = None;
-        if self.frozen {
+        if !accept {
             return;
         }
         self.last_refresh = Some(Instant::now());
@@ -300,6 +319,12 @@ impl State {
         if self.hold.release() {
             self.results.get_mut().take();
         }
+    }
+
+    /// Clear transient hover state when leaving the table's tab.
+    pub(in crate::ui) fn clear_hover(&mut self) {
+        self.hovered = false;
+        self.release_order();
     }
 
     pub(super) fn filter_error(&self) -> Option<&'static str> {

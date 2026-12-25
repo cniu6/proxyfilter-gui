@@ -1,7 +1,6 @@
-//! Bounded dense table and detail card. The body has a fixed height because
-//! the tools page owns a vertical scroll container; `flex_1` alone collapses
-//! the virtual list there. Rows use a structured socket key, never the visible
-//! array position.
+//! Dense socket table and detail panel. Fills the viewport when
+//! `tables_fill()` is true, or falls back to a fixed height on compact/short
+//! windows. Rows use a structured socket key, never the visible array position.
 use super::{model, tr};
 use crate::ui::components::{card, section_header};
 use crate::ui::tokens::{BODY, CAPTION};
@@ -11,15 +10,20 @@ use crate::ui::widgets::control::ControlExt;
 use crate::ui::widgets::dense_table::{self as dt};
 use crate::ui::widgets::hold::pointer_watch;
 use crate::ui::widgets::pill::semantic_badge;
+use crate::ui::widgets::side_panel;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, IconName};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::borrow::Cow;
 
 /// The table's name in the preferences file.
 const KEY: &str = "ports_in_use";
+
+/// From this page width the detail card sits beside the table.
+const BESIDE_FROM: Pixels = px(900.);
 
 const fn column(key: &'static str, col: dt::Col, drop: u8) -> Column {
     Column { key, col, drop }
@@ -91,7 +95,6 @@ fn shown_cells(shown: &[Shown], cells: [AnyElement; 6]) -> Vec<(Shown, AnyElemen
 
 pub(in crate::ui) fn section(
     rows: std::rc::Rc<Vec<model::Row>>,
-    height: Pixels,
     app: &ProxyFilterApp,
     cx: &mut Context<ProxyFilterApp>,
 ) -> Div {
@@ -99,6 +102,12 @@ pub(in crate::ui) fn section(
     let detail = selected
         .as_ref()
         .and_then(|id| rows.iter().find(|row| row.id == *id));
+    let beside = app.tables_fill() && app.content_w >= BESIDE_FROM;
+    let panel = if beside && detail.is_some() {
+        app.desk.details_width() + side_panel::GAP
+    } else {
+        px(0.)
+    };
     let total = app
         .port_lookup
         .snapshot
@@ -106,8 +115,7 @@ pub(in crate::ui) fn section(
         .map_or(0, |t| t.items.len());
     let footer = dt::footer(tr::row_count(rows.len(), total), tr::snapshot_note(), cx);
     let columns_here = if app.compact { &SMALL } else { &COLUMNS };
-    let guess = f32::from(app.content_w);
-    let room = app.desk.room(KEY, guess) - columns::FRAME;
+    let room = (f32::from((app.content_w - panel).max(px(0.))) - columns::FRAME).max(0.);
     let natural = natural(&rows, cx);
     let shown = std::rc::Rc::new(columns::fit(
         KEY,
@@ -122,7 +130,9 @@ pub(in crate::ui) fn section(
         room + columns::FRAME,
     );
     let across = app.desk.across(KEY);
-    let frame = dt::frame(cx).flex_none().h(height).min_h(height);
+    let frame = dt::frame(cx).min_h(px(160.)).when(!app.tables_fill(), |t| {
+        t.flex_none().h(crate::ui::tokens::SCROLLED_TABLE_H)
+    });
     let mut down = None;
     let body_el;
     if rows.is_empty() {
@@ -146,6 +156,7 @@ pub(in crate::ui) fn section(
     } else if rows.len() <= 4 {
         body_el = v_flex()
             .flex_1()
+            .min_h_0()
             .py_1()
             .children(
                 rows.iter()
@@ -167,7 +178,6 @@ pub(in crate::ui) fn section(
             body_el,
         ))
         .on_prepaint(app.desk.record_room(KEY));
-    let mut view = v_flex().w_full().min_w_0().flex_shrink_0().gap_2p5();
     // While the pointer is on the table rows keep their places.
     let weak = cx.weak_entity();
     let watch = pointer_watch(app.port_lookup.hovered(), move |inside, cx| {
@@ -181,7 +191,32 @@ pub(in crate::ui) fn section(
             cx.notify();
         });
     });
-    view = view.child(frame.child(footer).child(watch));
+    let table_box = frame.child(footer).child(watch);
+    if beside {
+        if let Some(row) = detail {
+            let details = div()
+                .id("port-details")
+                .size_full()
+                .overflow_y_scroll()
+                .child(detail_card(row, app, cx).min_h_full());
+            return h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .gap(side_panel::GAP)
+                .child(table_box)
+                .child(side_panel::beside(app, details, cx));
+        }
+    }
+    let mut view = v_flex()
+        .w_full()
+        .min_w_0()
+        .when(app.tables_fill(), |v| v.flex_1().min_h_0())
+        .when(!app.tables_fill(), |v| v.flex_shrink_0())
+        .gap_2p5()
+        .child(table_box);
     if let Some(row) = detail {
         view = view.child(detail_card(row, app, cx));
     }
