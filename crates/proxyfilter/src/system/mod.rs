@@ -141,8 +141,10 @@ pub(crate) fn open_folder(path: &Path) -> io::Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocationAccessOutcome {
     Granted,
+    #[cfg_attr(windows, allow(dead_code))]
     Prompted,
     DeniedOpenSettings,
+    #[cfg_attr(windows, allow(dead_code))]
     Unsupported,
 }
 

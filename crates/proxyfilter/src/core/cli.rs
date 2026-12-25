@@ -102,9 +102,7 @@ pub(crate) fn is_subcommand_invocation(args: &[OsString]) -> bool {
 fn find_subcommand(args: &[OsString]) -> Option<(usize, String)> {
     let mut i = 0;
     while i < args.len() {
-        let Some(token) = args[i].to_str() else {
-            return None;
-        };
+        let token = args[i].to_str()?;
         match token {
             "--data-dir" | "--elevated-verify" | "--auto-activate" | "--run-for" => {
                 i += 2;
@@ -382,7 +380,7 @@ mod tests {
     fn parse(args: &[&str]) -> Result<Option<Options>> {
         Ok(match Options::parse(args.iter().map(OsString::from))? {
             Invocation::Run(opts) => Some(opts),
-            Invocation::Help | Invocation::Version => None,
+            Invocation::Help | Invocation::Version | Invocation::Command(_) => None,
         })
     }
 

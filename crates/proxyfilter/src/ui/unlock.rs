@@ -54,11 +54,9 @@ impl UnlockView {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.submit(window, cx),
-                InputEvent::Change => {
-                    if !this.busy && this.error.is_some() {
-                        this.error = None;
-                        cx.notify();
-                    }
+                InputEvent::Change if !this.busy && this.error.is_some() => {
+                    this.error = None;
+                    cx.notify();
                 }
                 _ => {}
             },

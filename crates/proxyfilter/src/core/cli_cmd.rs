@@ -14,7 +14,7 @@ use proxyfilter_core::ipc::{codes, Reply, Request, MAX_CONNECTION_RECORDS, MAX_L
 use proxyfilter_core::{
     decode_bundle, encode_bundle, BundleProfile, CompiledRuleSnapshot, ConfigBundle,
     DefaultRulePolicy, EngineMode, FlowQuery, PersistenceStore, PortProtocol, ProfileLibrary,
-    ProxyNode, ProxyPort, ProxyProtocol, RoutingRule, RuleAction, ShadowsocksCipher,
+    ProxyNode, ProxyPort, ProxyProtocol, RoutingRule, RuleAction, ShadowsocksCipher, Tables,
     TransportProtocol, MAX_BUNDLE_BYTES, MAX_CREDENTIAL_BYTES, MAX_PROFILES,
     MAX_PROFILE_NAME_CHARS,
 };
@@ -1295,8 +1295,8 @@ fn cmd_rules(data_dir: &Path, action: RulesAction) -> Result<Value> {
                 "reload_error": reload_error,
             }))
         }
-        RulesAction::Enable(q) => set_rule_enabled(data_dir, &store, &mut cfg, &q, true)?,
-        RulesAction::Disable(q) => set_rule_enabled(data_dir, &store, &mut cfg, &q, false)?,
+        RulesAction::Enable(q) => set_rule_enabled(data_dir, &store, &mut cfg, &q, true),
+        RulesAction::Disable(q) => set_rule_enabled(data_dir, &store, &mut cfg, &q, false),
         RulesAction::Remove(q) => {
             let idx = resolve_index(
                 &q,
@@ -1320,10 +1320,12 @@ fn cmd_rules(data_dir: &Path, action: RulesAction) -> Result<Value> {
             };
             let snapshot = CompiledRuleSnapshot::compile_with_chains(
                 1,
-                cfg.rules,
-                cfg.proxies,
-                cfg.proxy_groups,
-                cfg.proxy_chains,
+                Tables {
+                    rules: cfg.rules,
+                    proxies: cfg.proxies,
+                    groups: cfg.proxy_groups,
+                    chains: cfg.proxy_chains,
+                },
                 cfg.default_action,
                 policy,
             );
@@ -1422,7 +1424,7 @@ fn cmd_proxies(data_dir: &Path, action: ProxiesAction) -> Result<Value> {
                 host: args.host,
                 port: args.port,
                 username: args.username,
-                password: password.as_deref().map(str::to_owned),
+                password: password.as_deref().cloned(),
                 cipher: args.cipher,
                 tls_skip_verify: args.tls_skip_verify,
                 supports_udp,
@@ -1526,8 +1528,8 @@ fn cmd_ports(data_dir: &Path, action: PortsAction) -> Result<Value> {
                 "reload_error": reload_error,
             }))
         }
-        PortsAction::Enable(q) => set_port_enabled(data_dir, &store, &mut cfg, &q, true)?,
-        PortsAction::Disable(q) => set_port_enabled(data_dir, &store, &mut cfg, &q, false)?,
+        PortsAction::Enable(q) => set_port_enabled(data_dir, &store, &mut cfg, &q, true),
+        PortsAction::Disable(q) => set_port_enabled(data_dir, &store, &mut cfg, &q, false),
         PortsAction::Remove(q) => {
             let idx = resolve_index(
                 &q,
@@ -2140,11 +2142,13 @@ mod tests {
 
     #[test]
     fn redact_config_never_exposes_passwords_or_auth() {
-        let mut cfg = proxyfilter_core::AppConfig::default();
-        cfg.mixed_auth = Some(proxyfilter_core::PortAuth {
-            username: "admin".into(),
-            password: ["super", "-secret-pw"].concat(),
-        });
+        let mut cfg = proxyfilter_core::AppConfig {
+            mixed_auth: Some(proxyfilter_core::PortAuth {
+                username: "admin".into(),
+                password: ["super", "-secret-pw"].concat(),
+            }),
+            ..Default::default()
+        };
         cfg.proxies.push(ProxyNode {
             id: "p1".into(),
             name: "node1".into(),

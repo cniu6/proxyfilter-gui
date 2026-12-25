@@ -189,9 +189,14 @@ fn is_disallowed_mirror_host(url: &Url) -> bool {
 }
 
 fn parse_common_url(raw: &str) -> Result<Url, Fault> {
+    let lower = raw.to_ascii_lowercase();
     if raw.len() > MAX_SINGLE_URL
         || raw.contains(['@', '\\'])
         || raw.chars().any(char::is_whitespace)
+        || lower.contains("..")
+        || lower.contains("%2e%2e")
+        || lower.contains(".%2e")
+        || lower.contains("%2e.")
     {
         return Err(Fault::Proxy);
     }
@@ -401,6 +406,7 @@ fn build_candidate_client(
 
 /// Validates and builds a direct or explicit forward-proxy client.
 /// Mirror lists are rejected here; use `latest`/`download` for mirror routing.
+#[cfg(test)]
 pub(super) fn client(proxy: &str) -> Result<Client, Fault> {
     let timeouts = AttemptTimeouts {
         connect: Duration::from_secs(8),

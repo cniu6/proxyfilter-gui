@@ -152,7 +152,7 @@ fn is_immersive_color_set(lparam: LPARAM) -> bool {
     if lparam == 0 {
         return true;
     }
-    if (lparam as usize) % std::mem::align_of::<u16>() != 0 {
+    if !(lparam as usize).is_multiple_of(std::mem::align_of::<u16>()) {
         return false;
     }
     let ptr = lparam as *const u16;

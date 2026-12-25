@@ -14,7 +14,6 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
-    scroll::ScrollableElement,
     theme::ActiveTheme,
     v_flex, Icon, Sizable, StyledExt,
 };

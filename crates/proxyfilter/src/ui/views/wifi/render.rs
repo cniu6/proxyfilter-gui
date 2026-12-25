@@ -84,7 +84,7 @@ pub(super) fn location_actions(id_prefix: impl Into<String>, cx: &Context<ProxyF
     let prefix = id_prefix.into();
     let request = Button::new(format!("{prefix}-request"))
         .primary()
-        .icon(IconName::ShieldCheck)
+        .icon(gpui_kit::assets::IconName::ShieldCheck)
         .text_label(tr::request_location_access())
         .on_click(cx.listener(|_, _, _, cx| {
             let job = cx

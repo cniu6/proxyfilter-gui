@@ -310,17 +310,34 @@ fn end_to_end_encrypted_operations_bundle_reload_rotate_and_disable() {
     assert_eq!(core.config.read().proxies[0].host, imported_host);
     assert_all_managed_files_encrypted_without_leaks(dir.path(), &secrets);
 
-    // Tampered config.toml causes reload_config to fail with PF1041 without mutating live config.
+    // Tampered config.toml with an intact encrypted backup rejects reload with PF1003
+    // (backup fallback warning refused) without mutating live config; tampering the
+    // backup as well surfaces PF1041 directly.
     let cfg_path = dir.path().join("config.toml");
+    let bak_path = dir.path().join("config.toml.bak");
     let good_enc = fs::read(&cfg_path).unwrap();
+    let good_bak = bak_path.exists().then(|| fs::read(&bak_path).unwrap());
     let mut tampered = good_enc.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 0x55;
     fs::write(&cfg_path, &tampered).unwrap();
+    if let Some(ref bak) = good_bak {
+        let reload_err = core.reload_config().unwrap_err();
+        assert_eq!(Problem::from_error(&reload_err).code(), "PF1003");
+        assert_eq!(core.config.read().proxies[0].host, imported_host);
+
+        let mut tampered_bak = bak.clone();
+        let bak_last = tampered_bak.len() - 1;
+        tampered_bak[bak_last] ^= 0x55;
+        fs::write(&bak_path, &tampered_bak).unwrap();
+    }
     let reload_err = core.reload_config().unwrap_err();
     assert_eq!(Problem::from_error(&reload_err).code(), "PF1041");
     assert_eq!(core.config.read().proxies[0].host, imported_host);
     fs::write(&cfg_path, &good_enc).unwrap();
+    if let Some(ref bak) = good_bak {
+        fs::write(&bak_path, bak).unwrap();
+    }
 
     // Disable encryption and verify every config.toml & profiles/*.toml is valid plaintext TOML.
     core.disable_encryption("enc-pass-v2").unwrap();

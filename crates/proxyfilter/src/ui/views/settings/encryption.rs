@@ -73,7 +73,7 @@ impl EncryptionModal {
                 .masked(true)
         });
         let on_event = |this: &mut ProxyFilterApp,
-                        _: Entity<InputState>,
+                        _: &Entity<InputState>,
                         event: &InputEvent,
                         window: &mut Window,
                         cx: &mut Context<ProxyFilterApp>| match event {
