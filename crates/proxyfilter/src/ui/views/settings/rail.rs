@@ -463,7 +463,13 @@ fn entry(
         } else {
             theme.muted_foreground
         }))
-        .when(!small, |e| e.child(div().min_w_0().child(title)))
+        .when(!small, |e| {
+            e.child(
+                div()
+                    .min_w_0()
+                    .child(crate::ui::widgets::prose::prose(title)),
+            )
+        })
 }
 
 /// Scroll to a section. From the log or about page, open the settings first;
