@@ -403,6 +403,11 @@ macro_rules! embed_locale_sections {
             ),
             #[cfg(any(feature = "desktop", test))]
             (
+                "startup_scripts",
+                include_str!(concat!("../../locales/", $dir, "/startup_scripts.json")),
+            ),
+            #[cfg(any(feature = "desktop", test))]
+            (
                 "update",
                 include_str!(concat!("../../locales/", $dir, "/update.json")),
             ),
@@ -650,6 +655,8 @@ pub(crate) mod rules;
 pub(crate) mod settings;
 #[cfg(feature = "desktop")]
 pub(crate) mod shell;
+#[cfg(feature = "desktop")]
+pub(crate) mod startup_scripts;
 #[cfg(feature = "desktop")]
 pub(crate) mod tools;
 #[cfg(feature = "desktop")]

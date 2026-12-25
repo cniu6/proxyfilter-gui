@@ -42,6 +42,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "hits",
     "wifi",
     "tools",
+    "scripts",
     "config",
     "encryption",
     "prompt",
@@ -91,6 +92,7 @@ pub(crate) enum CliAction {
     Hits,
     Wifi(WifiAction),
     Tools(ToolsAction),
+    Scripts(ScriptsAction),
     Config(ConfigAction),
     EncryptionStatus,
     Prompt { lang: Option<String> },
@@ -217,6 +219,27 @@ pub(crate) enum ConfigAction {
     Validate,
     Export(PathBuf),
     Import(PathBuf),
+}
+
+pub(crate) enum ScriptsAction {
+    Status,
+    List,
+    Enable(Option<String>),
+    Disable(Option<String>),
+    Add(ScriptAddArgs),
+    Remove(String),
+    Run(String),
+}
+
+pub(crate) struct ScriptAddArgs {
+    name: String,
+    shell: crate::core::startup_scripts::ScriptShell,
+    content: Option<String>,
+    file: Option<PathBuf>,
+    working_dir: Option<String>,
+    delay_secs: u16,
+    timeout_secs: u16,
+    enabled: bool,
 }
 
 const UNKNOWN: Problem = Problem::new(tr::unknown_option, "PF1105");
@@ -514,6 +537,7 @@ pub(crate) fn parse_command(
             CliAction::Wifi(sub_act)
         }
         "tools" => CliAction::Tools(parse_tools(&mut iter, &mut data_dir)?),
+        "scripts" => CliAction::Scripts(parse_scripts(&mut iter, &mut data_dir)?),
         "config" => {
             let op = next_value_skip_dir(&mut iter, &mut data_dir)?;
             let sub_act = match op.as_str() {
@@ -908,6 +932,107 @@ fn parse_tools(
     }
 }
 
+fn parse_scripts(
+    iter: &mut std::vec::IntoIter<OsString>,
+    data_dir: &mut Option<PathBuf>,
+) -> Result<ScriptsAction> {
+    use crate::core::startup_scripts::{
+        ScriptShell, DEFAULT_TIMEOUT_SECS, MAX_DELAY_SECS, MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS,
+    };
+    let op = next_value_skip_dir(iter, data_dir)?;
+    match op.as_str() {
+        "status" => {
+            expect_end(iter, data_dir)?;
+            Ok(ScriptsAction::Status)
+        }
+        "list" => {
+            expect_end(iter, data_dir)?;
+            Ok(ScriptsAction::List)
+        }
+        "enable" | "disable" => {
+            let mut id = None;
+            while let Some(arg) = iter.next() {
+                let s = arg.to_str().ok_or(UNKNOWN)?;
+                if take_global_data_dir(s, iter, data_dir)? {
+                    continue;
+                }
+                if id.is_some() {
+                    bail!(UNKNOWN);
+                }
+                id = Some(s.to_owned());
+            }
+            if op == "enable" {
+                Ok(ScriptsAction::Enable(id))
+            } else {
+                Ok(ScriptsAction::Disable(id))
+            }
+        }
+        "remove" => {
+            let id = next_value_skip_dir(iter, data_dir)?;
+            expect_end(iter, data_dir)?;
+            Ok(ScriptsAction::Remove(id))
+        }
+        "run" => {
+            let id = next_value_skip_dir(iter, data_dir)?;
+            expect_end(iter, data_dir)?;
+            Ok(ScriptsAction::Run(id))
+        }
+        "add" => {
+            let mut name = None;
+            let mut shell = ScriptShell::Auto;
+            let mut content = None;
+            let mut file = None;
+            let mut working_dir = None;
+            let mut delay_secs = 0u16;
+            let mut timeout_secs = DEFAULT_TIMEOUT_SECS;
+            let mut enabled = true;
+            while let Some(arg) = iter.next() {
+                let s = arg.to_str().ok_or(UNKNOWN)?;
+                if take_global_data_dir(s, iter, data_dir)? {
+                    continue;
+                }
+                match s {
+                    "--name" => name = Some(next_str(iter)?),
+                    "--shell" => {
+                        shell = ScriptShell::parse(&next_str(iter)?).ok_or(UNKNOWN)?;
+                    }
+                    "--content" => content = Some(next_str(iter)?),
+                    "--file" => file = Some(PathBuf::from(next_os(iter)?)),
+                    "--working-dir" => working_dir = Some(next_str(iter)?),
+                    "--delay" => {
+                        let d = next_str(iter)?
+                            .parse::<u16>()
+                            .map_err(|_| anyhow!(UNKNOWN))?;
+                        ensure!(d <= MAX_DELAY_SECS, UNKNOWN);
+                        delay_secs = d;
+                    }
+                    "--timeout" => {
+                        let t = next_str(iter)?
+                            .parse::<u16>()
+                            .map_err(|_| anyhow!(UNKNOWN))?;
+                        ensure!((MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&t), UNKNOWN);
+                        timeout_secs = t;
+                    }
+                    "--disabled" => enabled = false,
+                    _ => bail!(UNKNOWN),
+                }
+            }
+            ensure!(content.is_some() != file.is_some(), UNKNOWN);
+            Ok(ScriptsAction::Add(ScriptAddArgs {
+                name: name.ok_or(UNKNOWN)?,
+                shell,
+                content,
+                file,
+                working_dir,
+                delay_secs,
+                timeout_secs,
+                enabled,
+            }))
+        }
+        _ => bail!(UNKNOWN),
+    }
+}
+
 /// Live executable path for CLI examples and the Settings Agent prompt.
 pub(crate) fn current_exe_display() -> String {
     std::env::current_exe()
@@ -950,6 +1075,7 @@ pub(crate) fn execute(cmd: CliCommand) -> Result<()> {
         CliAction::Hits => cmd_hits(&cmd.data_dir)?,
         CliAction::Wifi(a) => cmd_wifi(a)?,
         CliAction::Tools(a) => cmd_tools(a)?,
+        CliAction::Scripts(a) => cmd_scripts(&cmd.data_dir, a)?,
         CliAction::Config(a) => cmd_config(&cmd.data_dir, a)?,
         CliAction::EncryptionStatus => cmd_encryption_status(&cmd.data_dir)?,
         CliAction::Prompt { lang } => {
@@ -2094,6 +2220,173 @@ fn cmd_config(data_dir: &Path, action: ConfigAction) -> Result<Value> {
     }
 }
 
+fn cmd_scripts(data_dir: &Path, action: ScriptsAction) -> Result<Value> {
+    use crate::core::startup_scripts::{
+        self, clamp_script, config_path, last_results, load_config, new_script_id,
+        run_script_blocking, save_config, validate_script, StartupScript, MAX_SCRIPTS,
+        MAX_SCRIPT_CONTENT_BYTES,
+    };
+    let autostart_enabled = {
+        #[cfg(feature = "desktop")]
+        {
+            crate::system::autostart_enabled()
+        }
+        #[cfg(not(feature = "desktop"))]
+        {
+            false
+        }
+    };
+    match action {
+        ScriptsAction::Status => {
+            let cfg = load_config(data_dir)?;
+            Ok(json!({
+                "ok": true,
+                "enabled": cfg.enabled,
+                "count": cfg.items.len(),
+                "enabled_count": cfg.items.iter().filter(|s| s.enabled).count(),
+                "boot_service_enabled": crate::service::is_boot_service_enabled(),
+                "autostart_enabled": autostart_enabled,
+                "config_path": config_path(data_dir).to_string_lossy(),
+                "last_results": last_results(),
+            }))
+        }
+        ScriptsAction::List => {
+            let cfg = load_config(data_dir)?;
+            let items: Vec<Value> = cfg
+                .items
+                .iter()
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "name": s.name,
+                        "enabled": s.enabled,
+                        "shell": s.shell,
+                        "working_dir": s.working_dir,
+                        "delay_secs": s.delay_secs,
+                        "timeout_secs": s.timeout_secs,
+                        "content_bytes": s.content.len(),
+                        "content": s.content,
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "ok": true,
+                "enabled": cfg.enabled,
+                "items": items,
+            }))
+        }
+        ScriptsAction::Enable(target) => {
+            let mut cfg = load_config(data_dir)?;
+            if let Some(query) = target {
+                let idx = resolve_index(
+                    &query,
+                    cfg.items.iter().map(|s| (s.id.as_str(), s.name.as_str())),
+                )?;
+                cfg.items[idx].enabled = true;
+                let id = cfg.items[idx].id.clone();
+                let name = cfg.items[idx].name.clone();
+                save_config(data_dir, &cfg)?;
+                Ok(json!({ "ok": true, "id": id, "name": name, "enabled": true }))
+            } else {
+                cfg.enabled = true;
+                save_config(data_dir, &cfg)?;
+                Ok(json!({ "ok": true, "enabled": true }))
+            }
+        }
+        ScriptsAction::Disable(target) => {
+            let mut cfg = load_config(data_dir)?;
+            if let Some(query) = target {
+                let idx = resolve_index(
+                    &query,
+                    cfg.items.iter().map(|s| (s.id.as_str(), s.name.as_str())),
+                )?;
+                cfg.items[idx].enabled = false;
+                let id = cfg.items[idx].id.clone();
+                let name = cfg.items[idx].name.clone();
+                save_config(data_dir, &cfg)?;
+                Ok(json!({ "ok": true, "id": id, "name": name, "enabled": false }))
+            } else {
+                cfg.enabled = false;
+                save_config(data_dir, &cfg)?;
+                Ok(json!({ "ok": true, "enabled": false }))
+            }
+        }
+        ScriptsAction::Add(args) => {
+            let mut cfg = load_config(data_dir)?;
+            ensure!(
+                cfg.items.len() < MAX_SCRIPTS,
+                "too many startup scripts (max {MAX_SCRIPTS})"
+            );
+            let content = if let Some(body) = args.content {
+                body
+            } else if let Some(path) = args.file {
+                read_bounded_utf8(&path, MAX_SCRIPT_CONTENT_BYTES)?
+            } else {
+                bail!(UNKNOWN);
+            };
+            let mut script = StartupScript {
+                id: new_script_id(&cfg.items),
+                name: args.name,
+                enabled: args.enabled,
+                shell: args.shell,
+                content,
+                working_dir: args.working_dir,
+                delay_secs: args.delay_secs,
+                timeout_secs: args.timeout_secs,
+            };
+            clamp_script(&mut script);
+            validate_script(&script)?;
+            let id = script.id.clone();
+            let name = script.name.clone();
+            cfg.items.push(script);
+            save_config(data_dir, &cfg)?;
+            Ok(json!({
+                "ok": true,
+                "id": id,
+                "name": name,
+                "count": cfg.items.len(),
+            }))
+        }
+        ScriptsAction::Remove(query) => {
+            let mut cfg = load_config(data_dir)?;
+            let idx = resolve_index(
+                &query,
+                cfg.items.iter().map(|s| (s.id.as_str(), s.name.as_str())),
+            )?;
+            let removed = cfg.items.remove(idx);
+            save_config(data_dir, &cfg)?;
+            Ok(json!({
+                "ok": true,
+                "id": removed.id,
+                "name": removed.name,
+                "count": cfg.items.len(),
+            }))
+        }
+        ScriptsAction::Run(query) => {
+            let cfg = load_config(data_dir)?;
+            let idx = resolve_index(
+                &query,
+                cfg.items.iter().map(|s| (s.id.as_str(), s.name.as_str())),
+            )?;
+            let script = &cfg.items[idx];
+            let res = run_script_blocking(script);
+            startup_scripts::record_result(res.clone());
+            Ok(json!({
+                "ok": true,
+                "script_id": res.script_id,
+                "name": script.name,
+                "exit_code": res.exit_code,
+                "timed_out": res.timed_out,
+                "duration_ms": res.duration_ms,
+                "stdout": res.stdout,
+                "stderr": res.stderr,
+                "error": res.error,
+                "ran_at_epoch_ms": res.ran_at_epoch_ms,
+            }))
+        }
+    }
+}
+
 fn cmd_encryption_status(data_dir: &Path) -> Result<Value> {
     let encrypted = PersistenceStore::new(data_dir)
         .is_encrypted()
@@ -2171,5 +2464,56 @@ mod tests {
         assert!(!text.contains(&["node", "-pass-999"].concat()));
         assert!(text.contains("\"has_auth\":true"));
         assert!(text.contains("\"has_mixed_auth\":true"));
+    }
+
+    #[test]
+    fn scripts_subcommand_parses_all_actions() {
+        use crate::core::cli::{Invocation, Options};
+        let cases: &[&[&str]] = &[
+            &["scripts", "status"],
+            &["scripts", "list"],
+            &["scripts", "enable"],
+            &["scripts", "enable", "s1"],
+            &["scripts", "disable"],
+            &["scripts", "disable", "s1"],
+            &[
+                "scripts",
+                "add",
+                "--name",
+                "init",
+                "--shell",
+                "sh",
+                "--content",
+                "echo ok",
+                "--delay",
+                "5",
+                "--timeout",
+                "15",
+            ],
+            &["scripts", "remove", "s1"],
+            &["scripts", "run", "s1"],
+        ];
+        for args in cases {
+            let parsed = Options::parse(args.iter().map(OsString::from)).unwrap();
+            assert!(
+                matches!(parsed, Invocation::Command(_)),
+                "expected command for {args:?}"
+            );
+        }
+        assert!(Options::parse(
+            [
+                "scripts",
+                "add",
+                "--name",
+                "bad",
+                "--content",
+                "a",
+                "--file",
+                "b"
+            ]
+            .into_iter()
+            .map(OsString::from),
+        )
+        .is_err());
     }
 }

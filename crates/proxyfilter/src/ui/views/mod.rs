@@ -12,5 +12,6 @@ pub mod protection;
 pub mod proxies;
 pub mod rules;
 pub mod settings;
+pub mod startup_scripts;
 pub mod tools;
 pub mod wifi;

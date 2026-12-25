@@ -97,14 +97,9 @@ enum ToolTab {
     Sockets,
     Wifi,
     Ip,
-    Subnet,
-    Endpoint,
     Dns,
     PortCheck,
-    Encoding,
-    Random,
-    Time,
-    Speed,
+    StartupScripts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,6 +246,7 @@ pub struct ProxyFilterApp {
     proto_filter: ProtoFilter,
     tool_tab: ToolTab,
     quick_tools: views::tools::State,
+    startup_scripts: views::startup_scripts::State,
     port_lookup: views::port_lookup::State,
     ip_info: views::ip_info::State,
     wifi: views::wifi::State,
@@ -579,6 +575,7 @@ impl ProxyFilterApp {
             proto_filter: ProtoFilter::All,
             tool_tab: ToolTab::Sockets,
             quick_tools: views::tools::State::new(window, cx),
+            startup_scripts: views::startup_scripts::State::new(&core.data_dir),
             port_lookup: views::port_lookup::State::new(window, cx),
             wifi: views::wifi::State::new(window, cx),
             ip_info: views::ip_info::State::new(window, cx),
@@ -938,6 +935,7 @@ impl ProxyFilterApp {
         self.ip_info.refresh(window, cx);
         self.port_lookup.refresh(window, cx);
         self.quick_tools.refresh(window, cx);
+        self.startup_scripts.refresh(window, cx);
         self.update_proxy.refresh(window, cx);
         self.profile_name.refresh(window, cx);
         self.mem_log_search.refresh(window, cx);
