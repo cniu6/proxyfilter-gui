@@ -68,7 +68,7 @@
 | 直连 `Direct` | 由本程序直接连接目标 | — |
 | 阻断 `Block` | 拒绝连接 | — |
 | 指定网卡直连 `DirectNic(id)` | 直连但绑定指定接口 | 接口 ID 须有效；可从网卡出口页的「新建直连规则」入口带入（`rule_draft/build.rs:100-105`） |
-| 代理节点 / 代理组 `Proxy(id)` | 经指定无认证单节点或逻辑代理组（`Manual` / `AutoFastest` / `Failover` / `LoadBalance`） | 引用的单节点或代理组必须存在（组间无循环引用）；单节点/最终解析节点须符合协议要求：UDP 只接受启用 UDP 的 SOCKS5 或 Shadowsocks（[引擎与分流](ENGINES_AND_ROUTING.md)） |
+| 代理节点 / 代理组 `Proxy(id)` | 经指定无认证单节点或逻辑代理组（`Manual` / `AutoFastest` / `Failover` / `LoadBalance` / `Random`） | 引用的单节点或代理组必须存在（组间无循环引用）；单节点/最终解析节点须符合协议要求：UDP 只接受启用 UDP 的 SOCKS5 或 Shadowsocks（[引擎与分流](ENGINES_AND_ROUTING.md)） |
 | 自适应优选 `AdaptiveGroup` | 从候选节点中按延迟自动选择 | 候选非空、无重复、引用存在、`max_latency_ms > 0`（`policy.rs:14-26`） |
 
 ### 出口网卡 `via_nic`、分协议动作 `udp_action` 与 `udp_egress`

@@ -50,6 +50,7 @@
   "strat_auto": "Más rápido",
   "strat_failover": "Conmutación",
   "strat_lb": "Balanceo de carga",
+  "strat_random": "Aleatorio",
   "members": "Miembros y orden de prioridad",
   "selected_members_empty": "Selecciona abajo uno o más nodos o subgrupos para añadirlos a este grupo.",
   "available_members": "Nodos y grupos disponibles",

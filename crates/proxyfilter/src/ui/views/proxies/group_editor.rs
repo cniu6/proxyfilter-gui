@@ -28,6 +28,7 @@ pub(super) fn strategy_label(strategy: ProxyGroupStrategy) -> &'static str {
         ProxyGroupStrategy::AutoFastest => tr::strat_auto(),
         ProxyGroupStrategy::Failover => tr::strat_failover(),
         ProxyGroupStrategy::LoadBalance => tr::strat_lb(),
+        ProxyGroupStrategy::Random => tr::strat_random(),
     }
 }
 
@@ -41,6 +42,7 @@ pub(super) fn render(
         ProxyGroupStrategy::AutoFastest,
         ProxyGroupStrategy::Failover,
         ProxyGroupStrategy::LoadBalance,
+        ProxyGroupStrategy::Random,
     ];
     let editing_id = draft.original.as_ref().map(|g| g.id.clone());
     let (nodes, groups, chains) = {

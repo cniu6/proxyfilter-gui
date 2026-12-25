@@ -50,6 +50,7 @@
   "strat_auto": "המהיר ביותר אוטומטית",
   "strat_failover": "מעבר בעת כשל",
   "strat_lb": "איזון עומסים",
+  "strat_random": "אקראי",
   "members": "חברים וסדר עדיפות",
   "selected_members_empty": "בחרו למטה צומת או תת-קבוצה, אחד או יותר, להוספה לקבוצה זו.",
   "available_members": "צמתים וקבוצות זמינים",
