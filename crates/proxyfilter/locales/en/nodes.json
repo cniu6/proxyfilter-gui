@@ -137,5 +137,10 @@
   "latency_url_save": "Save and test",
   "latency_url_default": "Restore default",
   "latency_url_saved": "Test address saved",
-  "tcp_only_node": "HTTP, HTTPS and SOCKS4a nodes carry TCP only; they do not support UDP."
+  "tcp_only_node": "HTTP, HTTPS and SOCKS4a nodes carry TCP only; they do not support UDP.",
+  "advanced": "Advanced",
+  "node_dns": "DNS for this node (comma separated, empty follows global)",
+  "node_dns_placeholder": "e.g. https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "Site names are asked through this node, with no fallback. The node's server address uses these too, then the global DNS if they cannot be reached from here. For HTTP nodes use https:// addresses.",
+  "node_dns_error": "Each entry must be an IP, IP:port or https:// address, at most 4."
 }

@@ -261,6 +261,7 @@ fn node(id: &str, addr: &str) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        dns: Vec::new(),
         tags: vec![],
         latency_ms: Some(1),
         healthy: true,

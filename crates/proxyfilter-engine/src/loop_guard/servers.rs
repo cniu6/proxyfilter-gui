@@ -88,6 +88,7 @@ mod tests {
             tls_skip_verify: false,
             supports_udp: true,
             bind_nic_id: None,
+            dns: Vec::new(),
             tags: vec![],
             healthy: false,
             latency_ms: None,

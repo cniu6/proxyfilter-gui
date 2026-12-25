@@ -36,6 +36,7 @@ impl LiveRules {
         };
         let rules = RuleEngine::new_with_chains(tables(cfg), cfg.default_action.clone(), policy);
         proxyfilter_engine::independent_nic::set_enabled(cfg.independent_nic_path);
+        proxyfilter_engine::dns::set_global(&cfg.dns_and_leak.server);
         Self(Arc::new(ArcSwap::from_pointee(context(
             cfg, rules, telemetry, guard,
         ))))

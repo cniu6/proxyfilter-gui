@@ -1,15 +1,15 @@
 //! DNS answering logic: FakeIP allocation, forwarding and real resolution.
 
+use super::node::Cache;
 use super::pool::{FakePool, PoolStats};
+use super::transport;
 use super::wire::{self, Query};
 use crate::tun::device::OutboundGuard;
-use anyhow::{bail, ensure, Context, Result};
-use proxyfilter_core::{DnsServerConfig, DnsServerMode};
+use anyhow::{ensure, Context, Result};
+use proxyfilter_core::{DnsServerConfig, DnsServerMode, DnsUpstream};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpSocket, UdpSocket};
 
 /// TTL placed on FakeIP answers. Short so clients re-ask and refresh the mapping.
 const FAKE_TTL: u32 = 30;
@@ -53,14 +53,19 @@ pub enum FakeLookup {
 pub struct DnsService {
     mode: DnsServerMode,
     pool: FakePool,
-    resolvers: Vec<SocketAddr>,
-    guard: OutboundGuard,
+    resolvers: Vec<DnsUpstream>,
+    /// Plain servers that may look up a DoH server written as a name.
+    bootstrap: Vec<SocketAddr>,
+    cache: Cache,
+    /// None follows whichever capture engine is running.
+    guard: Option<OutboundGuard>,
     timeout: Duration,
     counters: Counters,
 }
 
-/// Names that must keep resolving for real even in FakeIP mode.
-fn fakeable(name: &str) -> bool {
+/// Names that must keep resolving for real even in FakeIP mode, and that a
+/// proxy or the local network is left to answer.
+pub(super) fn public_name(name: &str) -> bool {
     let Some((_, last)) = name.rsplit_once('.') else {
         return false;
     };
@@ -83,23 +88,37 @@ impl DnsService {
             cfg.max_mappings as usize,
             Duration::from_secs(u64::from(cfg.mapping_ttl_secs)),
         )?;
-        let resolvers: Vec<SocketAddr> = cfg
-            .resolvers()
+        let resolvers: Vec<DnsUpstream> = cfg
+            .servers()
             .into_iter()
-            .filter(|r| !pool.contains(r.ip()))
+            .filter(|r| r.ip().is_none_or(|ip| !pool.contains(ip)))
             .collect();
         ensure!(
-            !resolvers.is_empty() || !cfg.enabled,
+            !resolvers.is_empty() || !cfg.in_use(),
             "内置 DNS 没有可用的上游"
         );
+        let bootstrap = cfg
+            .resolvers()
+            .into_iter()
+            .filter(|r| !pool.contains(r.ip()) && !(cfg.doh && cfg.doh_only))
+            .collect();
         Ok(Self {
             mode: cfg.mode,
             pool,
             resolvers,
-            guard,
+            bootstrap,
+            cache: Cache::default(),
+            guard: Some(guard),
             timeout: UPSTREAM_TIMEOUT,
             counters: Counters::default(),
         })
+    }
+
+    /// Protect sockets with the guard of whatever capture engine is running
+    /// when the query is sent.
+    pub(super) fn following_guard(mut self) -> Self {
+        self.guard = None;
+        self
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -185,7 +204,7 @@ impl DnsService {
             255 if fake_mode => {
                 LocalDecision::Answered(Some(self.answer(&query, wire::RCODE_REFUSED, &[])))
             }
-            wire::TYPE_A | wire::TYPE_AAAA if fake_mode && fakeable(&query.name) => {
+            wire::TYPE_A | wire::TYPE_AAAA if fake_mode && public_name(&query.name) => {
                 let v6 = query.qtype == wire::TYPE_AAAA;
                 if v6 && !self.pool.has_v6() {
                     return LocalDecision::Answered(Some(self.nodata(&query)));
@@ -220,7 +239,7 @@ impl DnsService {
     }
 
     pub(super) async fn forward(&self, packet: &[u8], query: &Query) -> Vec<u8> {
-        for &resolver in &self.resolvers {
+        for resolver in &self.resolvers {
             if let Ok(resp) = self.exchange(resolver, packet).await {
                 self.counters.forwarded.fetch_add(1, Ordering::Relaxed);
                 return resp;
@@ -238,6 +257,9 @@ impl DnsService {
         if let Ok(ip) = name.parse::<IpAddr>() {
             return Ok(vec![ip]);
         }
+        if let Some(ips) = self.cache.get("", name) {
+            return Ok(ips);
+        }
         let (a, aaaa) = tokio::join!(
             self.lookup_family(name, wire::TYPE_A),
             self.lookup_family(name, wire::TYPE_AAAA)
@@ -249,13 +271,14 @@ impl DnsService {
             }
         }
         ensure!(!out.is_empty(), "内置 DNS 无法解析目标域名");
+        self.cache.put("", name, &out);
         Ok(out)
     }
 
     async fn lookup_family(&self, name: &str, qtype: u16) -> Result<Vec<IpAddr>> {
         let packet = wire::build_query(next_id(), name, qtype).context("域名无法编码")?;
         let mut last = None;
-        for &resolver in &self.resolvers {
+        for resolver in &self.resolvers {
             match self.exchange(resolver, &packet).await {
                 Ok(resp) => match wire::parse_response_addrs(&resp) {
                     Ok(parsed) if parsed.rcode == wire::RCODE_OK => return Ok(parsed.addrs),
@@ -272,72 +295,16 @@ impl DnsService {
         Err(last.unwrap_or_else(|| anyhow::anyhow!("没有可用的上游 DNS")))
     }
 
-    async fn exchange(&self, resolver: SocketAddr, packet: &[u8]) -> Result<Vec<u8>> {
-        let id = wire::response_id(packet).context("查询过短")?;
-        let work = async {
-            let resp = self.udp_exchange(resolver, packet, id).await?;
-            if wire::is_truncated(&resp) {
-                return self.tcp_exchange(resolver, packet, id).await;
-            }
-            Ok::<_, anyhow::Error>(resp)
-        };
+    async fn exchange(&self, resolver: &DnsUpstream, packet: &[u8]) -> Result<Vec<u8>> {
+        let guard = self.guard.unwrap_or_else(super::outbound_guard);
+        let work = transport::direct(resolver, packet, guard, &self.bootstrap);
         tokio::time::timeout(self.timeout, work)
             .await
             .context("上游 DNS 超时")?
     }
-
-    async fn udp_exchange(&self, resolver: SocketAddr, packet: &[u8], id: u16) -> Result<Vec<u8>> {
-        let bind: SocketAddr = if resolver.is_ipv4() {
-            ([0, 0, 0, 0], 0).into()
-        } else {
-            ([0u16; 8], 0).into()
-        };
-        let socket = UdpSocket::bind(bind).await?;
-        self.guard.protect(&socket, resolver)?;
-        socket.connect(resolver).await?;
-        socket.send(packet).await?;
-        let mut buf = vec![0u8; 4096];
-        loop {
-            let n = socket.recv(&mut buf).await?;
-            let resp = &buf[..n];
-            if wire::response_id(resp) == Some(id)
-                && wire::is_response(resp)
-                && wire::matches_question(resp, packet)
-            {
-                return Ok(resp.to_vec());
-            }
-        }
-    }
-
-    async fn tcp_exchange(&self, resolver: SocketAddr, packet: &[u8], id: u16) -> Result<Vec<u8>> {
-        let socket = if resolver.is_ipv4() {
-            TcpSocket::new_v4()?
-        } else {
-            TcpSocket::new_v6()?
-        };
-        self.guard.protect(&socket, resolver)?;
-        let mut stream = socket.connect(resolver).await?;
-        let len = u16::try_from(packet.len()).context("查询过长")?;
-        let mut framed = len.to_be_bytes().to_vec();
-        framed.extend_from_slice(packet);
-        stream.write_all(&framed).await?;
-        let mut len_buf = [0u8; 2];
-        stream.read_exact(&mut len_buf).await?;
-        let resp_len = usize::from(u16::from_be_bytes(len_buf));
-        ensure!(resp_len > 0, "上游 TCP 响应为空");
-        let mut resp = vec![0u8; resp_len];
-        stream.read_exact(&mut resp).await?;
-        if wire::response_id(&resp) != Some(id)
-            || !wire::is_response(&resp)
-            || !wire::matches_question(&resp, packet)
-        {
-            bail!("上游 TCP 响应不匹配");
-        }
-        Ok(resp)
-    }
 }
 
-fn next_id() -> u16 {
+pub(super) fn next_id() -> u16 {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0u8; 2];
     if SystemRandom::new().fill(&mut bytes).is_ok() {
@@ -434,11 +401,11 @@ mod tests {
 
     #[tokio::test]
     async fn local_and_numeric_names_are_not_faked() {
-        assert!(!fakeable("printer"));
-        assert!(!fakeable("nas.local"));
-        assert!(!fakeable("1.2.3.4"));
-        assert!(!fakeable("5.0.18.198.in-addr.arpa"));
-        assert!(fakeable("example.org"));
+        assert!(!public_name("printer"));
+        assert!(!public_name("nas.local"));
+        assert!(!public_name("1.2.3.4"));
+        assert!(!public_name("5.0.18.198.in-addr.arpa"));
+        assert!(public_name("example.org"));
     }
 
     #[tokio::test]

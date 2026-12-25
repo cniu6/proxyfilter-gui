@@ -137,5 +137,10 @@
   "latency_url_save": "שמירה ובדיקה",
   "latency_url_default": "שחזור ברירת מחדל",
   "latency_url_saved": "כתובת הבדיקה נשמרה",
-  "tcp_only_node": "צמתי HTTP, ‏HTTPS ו-SOCKS4a מעבירים TCP בלבד ואינם תומכים ב-UDP."
+  "tcp_only_node": "צמתי HTTP, ‏HTTPS ו-SOCKS4a מעבירים TCP בלבד ואינם תומכים ב-UDP.",
+  "advanced": "מתקדם",
+  "node_dns": "DNS לצומת זה (מופרדים בפסיקים, ריק משתמש בכללי)",
+  "node_dns_placeholder": "לדוגמה https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "שמות אתרים נשאלים דרך הצומת הזה, בלי חלופה. כתובת השרת שלו משתמשת בהם תחילה, ואם אי אפשר להגיע אליהם מכאן — ב-DNS הכללי. בצמתי HTTP השתמשו בכתובות https://.",
+  "node_dns_error": "כל רשומה היא IP, IP:פורט או כתובת https://, עד 4."
 }

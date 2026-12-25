@@ -112,6 +112,7 @@ async fn missing_invalid_auth_and_unbound_routes_cannot_silently_connect() {
             },
             ProxyNode {
                 bind_nic_id: Some("missing-nic".into()),
+                dns: Vec::new(),
                 ..proxy_node
             },
         ] {

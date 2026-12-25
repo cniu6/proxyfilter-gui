@@ -137,5 +137,10 @@
   "latency_url_save": "保存してテスト",
   "latency_url_default": "既定に戻す",
   "latency_url_saved": "テスト先を保存しました",
-  "tcp_only_node": "HTTP・HTTPS・SOCKS4a のノードは TCP のみで、UDP には対応しません。"
+  "tcp_only_node": "HTTP・HTTPS・SOCKS4a のノードは TCP のみで、UDP には対応しません。",
+  "advanced": "詳細設定",
+  "node_dns": "このノードの DNS（カンマ区切り、空欄はグローバルに従う）",
+  "node_dns_placeholder": "例 https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "サイト名はこのノード経由で問い合わせ、失敗しても切り替えません。ノードのサーバーアドレスにも使い、ここから直接届かない場合はグローバル DNS を使います。HTTP ノードでは https:// アドレスを使ってください。",
+  "node_dns_error": "各項目は IP、IP:ポート、または https:// アドレスで、最大 4 件です。"
 }

@@ -137,5 +137,10 @@
   "latency_url_save": "保存并测速",
   "latency_url_default": "恢复默认",
   "latency_url_saved": "测速地址已保存",
-  "tcp_only_node": "HTTP、HTTPS、SOCKS4a 节点只能走 TCP，不支持 UDP。"
+  "tcp_only_node": "HTTP、HTTPS、SOCKS4a 节点只能走 TCP，不支持 UDP。",
+  "advanced": "高级",
+  "node_dns": "本节点的 DNS（逗号分隔，留空跟随全局）",
+  "node_dns_placeholder": "例如 https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "网站域名经过本节点用这里的 DNS 查询，失败不退回。节点服务器地址也先用它们，本机直接连不上时改用全局 DNS。HTTP 节点请用 https:// 地址。",
+  "node_dns_error": "每项须是 IP、IP:端口或 https:// 地址，最多 4 项。"
 }

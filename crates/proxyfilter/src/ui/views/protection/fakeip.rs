@@ -28,7 +28,7 @@ pub(super) fn parse_listen_port(text: &str) -> Option<u16> {
     text.trim().parse::<u16>().ok()
 }
 
-fn label(text: &'static str, cx: &App) -> Div {
+pub(super) fn label(text: &'static str, cx: &App) -> Div {
     div()
         .text_size(tokens::BODY)
         .font_medium()
@@ -43,18 +43,14 @@ pub(super) fn render(
 ) -> Div {
     let sep = || horizontal_rule(cx);
     let dirty = {
-        let (pool, upstreams, port) = (
+        let (pool, port) = (
             app.fakeip_inputs.pool.text(cx),
-            app.fakeip_inputs.upstreams.text(cx),
             app.fakeip_inputs.port.text(cx),
         );
-        pool.trim() != server.fake_ip_pool_v4
-            || parse_upstreams(&upstreams) != server.upstreams
-            || port.trim() != server.listen_port.to_string()
+        pool.trim() != server.fake_ip_pool_v4 || port.trim() != server.listen_port.to_string()
     };
-    let (reset_pool, reset_up, reset_port) = (
+    let (reset_pool, reset_port) = (
         server.fake_ip_pool_v4.clone(),
-        server.upstreams.join(", "),
         server.listen_port.to_string(),
     );
     card(cx)
@@ -89,11 +85,6 @@ pub(super) fn render(
                     &app.fakeip_inputs.pool.entity(),
                     tr::pool_placeholder(),
                 ))
-                .child(label(tr::upstreams(), cx))
-                .child(control::input(
-                    &app.fakeip_inputs.upstreams.entity(),
-                    tr::upstreams_placeholder(),
-                ))
                 .child(label(tr::listen_port(), cx))
                 .child(control::input(
                     &app.fakeip_inputs.port.entity(),
@@ -110,7 +101,6 @@ pub(super) fn render(
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         let inputs = &app.fakeip_inputs;
                                         inputs.pool.set_text(reset_pool.clone(), window, cx);
-                                        inputs.upstreams.set_text(reset_up.clone(), window, cx);
                                         inputs.port.set_text(reset_port.clone(), window, cx);
                                         cx.notify();
                                     })),
@@ -122,8 +112,6 @@ pub(super) fn render(
                                 .disabled(!dirty)
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     let pool = app.fakeip_inputs.pool.text(cx).trim().to_owned();
-                                    let upstreams =
-                                        parse_upstreams(&app.fakeip_inputs.upstreams.text(cx));
                                     let port_text = app.fakeip_inputs.port.text(cx);
                                     let Some(port) = parse_listen_port(&port_text) else {
                                         app.error(tr::invalid_port());
@@ -137,7 +125,6 @@ pub(super) fn render(
                                         move |cfg| {
                                             let server = &mut cfg.dns_and_leak.server;
                                             server.fake_ip_pool_v4 = pool.clone();
-                                            server.upstreams = upstreams.clone();
                                             server.listen_port = port;
                                         },
                                         |_, _, _| {},

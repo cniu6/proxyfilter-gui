@@ -137,5 +137,10 @@
   "latency_url_save": "Speichern und testen",
   "latency_url_default": "Standard wiederherstellen",
   "latency_url_saved": "Testadresse gespeichert",
-  "tcp_only_node": "HTTP-, HTTPS- und SOCKS4a-Knoten übertragen nur TCP, kein UDP."
+  "tcp_only_node": "HTTP-, HTTPS- und SOCKS4a-Knoten übertragen nur TCP, kein UDP.",
+  "advanced": "Erweitert",
+  "node_dns": "DNS für diesen Knoten (durch Komma getrennt, leer folgt global)",
+  "node_dns_placeholder": "z. B. https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "Seitennamen werden über diesen Knoten abgefragt, ohne Ausweichen. Auch seine Serveradresse nutzt diese Server zuerst, danach das globale DNS, falls sie von hier nicht erreichbar sind. Für HTTP-Knoten https://-Adressen verwenden.",
+  "node_dns_error": "Jeder Eintrag muss eine IP, IP:Port oder https://-Adresse sein, höchstens 4."
 }

@@ -16,6 +16,9 @@ pub(super) struct NodeDraft {
     pub port: Field,
     pub username: Field,
     pub password: Field,
+    pub dns: Field,
+    /// The advanced section is open.
+    pub advanced: bool,
     pub protocol: ProxyProtocol,
     pub cipher: ShadowsocksCipher,
     pub tls_skip_verify: bool,
@@ -74,6 +77,13 @@ impl NodeDraft {
                 window,
                 cx,
             ),
+            dns: Field::new(
+                node.map(|n| n.dns.join(", ")).unwrap_or_default(),
+                tr::node_dns_placeholder,
+                window,
+                cx,
+            ),
+            advanced: node.is_some_and(|n| !n.dns.is_empty()),
             protocol,
             cipher: node
                 .and_then(|n| n.cipher)
@@ -128,6 +138,7 @@ impl NodeDraft {
             &self.port,
             &self.username,
             &self.password,
+            &self.dns,
         ] {
             field.refresh(window, cx);
         }
@@ -154,6 +165,7 @@ impl NodeDraft {
                     || eff_skip != node.tls_skip_verify
                     || (self.protocol.supports_mixed_udp() && self.udp) != node.supports_udp
                     || self.interface != node.bind_nic_id
+                    || split_dns(&self.dns.text(cx)) != node.dns
             }
             None => {
                 !self.name.text(cx).is_empty()
@@ -166,6 +178,7 @@ impl NodeDraft {
                     || self.protocol != ProxyProtocol::Socks5
                     || self.udp
                     || self.interface.is_some()
+                    || !self.dns.text(cx).is_empty()
             }
         }
     }
@@ -188,6 +201,7 @@ impl NodeDraft {
             tls_skip_verify: false,
             supports_udp: false,
             bind_nic_id: None,
+            dns: Vec::new(),
             tags: vec![],
             latency_ms: None,
             healthy: false,
@@ -210,6 +224,11 @@ impl NodeDraft {
         node.tls_skip_verify = self.protocol.uses_tls() && self.tls_skip_verify;
         node.supports_udp = self.protocol.supports_mixed_udp() && self.udp;
         node.bind_nic_id.clone_from(&self.interface);
+        node.dns = split_dns(&self.dns.text(cx));
+        anyhow::ensure!(
+            valid_dns(&node.dns),
+            Problem::new(tr::node_dns_error, "PF5009")
+        );
         match node.auth_issue() {
             None => Ok(node),
             Some(Issue::Credentials) => Err(Problem::new(auth_tr::auth_error, "PF5004").into()),
@@ -220,6 +239,20 @@ impl NodeDraft {
             Some(_) => Err(Problem::new(auth_tr::auth_error, "PF5004").into()),
         }
     }
+}
+
+fn split_dns(text: &str) -> Vec<String> {
+    text.split([',', ';', ' ', '\n', '\t'])
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn valid_dns(servers: &[String]) -> bool {
+    servers.len() <= proxyfilter_core::MAX_NODE_DNS
+        && servers
+            .iter()
+            .all(|s| proxyfilter_core::parse_dns_upstream(s).is_some_and(|s| s.is_usable()))
 }
 
 // Keep profile and routing validation in core. Just identify common draft

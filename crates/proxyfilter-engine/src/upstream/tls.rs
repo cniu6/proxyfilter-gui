@@ -135,6 +135,20 @@ fn unverified_config() -> Arc<ClientConfig> {
     )
 }
 
+/// TLS to a DNS-over-HTTPS server, always verified, offering HTTP/2 first.
+/// The flag says whether HTTP/2 was chosen.
+pub(crate) async fn connect_https(io: Box<dyn Io>, host: &str) -> Result<(Box<dyn Io>, bool)> {
+    let name = ServerName::try_from(host.to_owned()).context("invalid TLS server name")?;
+    let mut config = ClientConfig::clone(&verified_config());
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let tls = TlsConnector::from(Arc::new(config))
+        .connect(name, io)
+        .await
+        .context("TLS handshake with the DNS server failed")?;
+    let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2");
+    Ok((Box::new(tls), h2))
+}
+
 /// Run a TLS handshake with the proxy at `host` over `io`. `host` is the
 /// node's bare host name or IP literal.
 pub async fn connect(io: Box<dyn Io>, host: &str, skip_verify: bool) -> Result<Box<dyn Io>> {

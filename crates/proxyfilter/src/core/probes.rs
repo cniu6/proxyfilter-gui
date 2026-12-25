@@ -13,6 +13,7 @@ use proxyfilter_core::{
     AppConfig, LatencyTarget, ProxyNode, ProxyProtocol, ShadowsocksCipher, UpstreamRoute,
 };
 use proxyfilter_engine::chain::{check_route, tunnel};
+use proxyfilter_engine::dns::resolve_node;
 use proxyfilter_engine::upstream::UpstreamStream;
 use proxyfilter_engine::{latency::request_delay, nic::bind_tcp_interface, LoopGuard};
 use std::collections::{HashMap, HashSet};
@@ -48,6 +49,7 @@ struct Endpoint {
     password: Option<String>,
     cipher: Option<ShadowsocksCipher>,
     tls_skip_verify: bool,
+    dns: Vec<String>,
 }
 
 /// What a scheduled probe measures. A chain's observation is keyed by its hop
@@ -202,6 +204,7 @@ fn node_target(id: &str, cfg: &AppConfig) -> Result<Target> {
         password: node.password.clone(),
         cipher: node.cipher,
         tls_skip_verify: node.tls_skip_verify,
+        dns: node.dns.clone(),
     };
     Ok(Target::Node {
         endpoint,
@@ -318,16 +321,19 @@ async fn probe_task(
         } => match url {
             Some(url) => measure_delay(node, endpoint.local, &ctx.guard, url).await,
             None => {
-                measure(
-                    (
-                        proxyfilter_core::bare_ip_host(&endpoint.host),
-                        endpoint.port,
-                    ),
-                    endpoint.bind_nic_id.as_deref(),
-                    endpoint.local,
-                    &ctx.guard,
-                )
-                .await
+                let host = proxyfilter_core::bare_ip_host(&endpoint.host);
+                match node_addresses(node, host, endpoint.port).await {
+                    Ok(targets) => {
+                        measure(
+                            &targets[..],
+                            endpoint.bind_nic_id.as_deref(),
+                            endpoint.local,
+                            &ctx.guard,
+                        )
+                        .await
+                    }
+                    Err(problem) => (false, None, Observation::Failed(problem)),
+                }
             }
         },
         Target::Chain {
@@ -627,6 +633,18 @@ pub(super) async fn measure(
     (ok, attempted.then_some(elapsed), message)
 }
 
+/// The node's server addresses, from its own DNS when it has one.
+async fn node_addresses(
+    node: &ProxyNode,
+    host: &str,
+    port: u16,
+) -> Result<Vec<SocketAddr>, Problem> {
+    match timeout(TIMEOUT, resolve_node(node, host, port)).await {
+        Ok(Ok(targets)) => Ok(targets),
+        _ => Err(Problem::new(tr::resolve, "PF1204")),
+    }
+}
+
 /// Time the test address through one node.
 async fn measure_delay(
     node: &ProxyNode,
@@ -640,8 +658,12 @@ async fn measure_delay(
     }
     let start = Instant::now();
     let host = proxyfilter_core::bare_ip_host(&node.host);
+    let targets = match node_addresses(node, host, node.port).await {
+        Ok(targets) => targets,
+        Err(problem) => return (false, None, Observation::Failed(problem)),
+    };
     let (attempted, connected) =
-        connect((host, node.port), node.bind_nic_id.as_deref(), local, guard).await;
+        connect(&targets[..], node.bind_nic_id.as_deref(), local, guard).await;
     let (stream, ip) = match connected {
         Ok(connected) => connected,
         Err(reason) => {

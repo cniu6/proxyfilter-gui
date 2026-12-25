@@ -51,6 +51,7 @@ fn node(id: &str, latency_ms: Option<u32>) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        dns: Vec::new(),
         tags: vec![],
         latency_ms,
         healthy: latency_ms.is_some(),

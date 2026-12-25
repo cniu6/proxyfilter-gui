@@ -140,6 +140,11 @@ crate::i18n::catalog! {
     latency_url_default;
     latency_url_saved;
     tcp_only_node;
+    advanced;
+    node_dns;
+    node_dns_placeholder;
+    node_dns_hint;
+    node_dns_error;
 }
 
 /// A probe's round trip. Loopback and LAN nodes answer within a millisecond;

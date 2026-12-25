@@ -318,6 +318,7 @@ impl Lifecycle {
         let mut committed = self.config.0.write();
         self.probes.retain(&unchanged);
         proxyfilter_engine::independent_nic::set_enabled(cfg.independent_nic_path);
+        proxyfilter_engine::dns::set_global(&cfg.dns_and_leak.server);
         self.rule_engine.0.store(candidate);
         *self.active_engine.write() = next;
         *committed = cfg;

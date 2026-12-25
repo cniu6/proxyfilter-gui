@@ -137,5 +137,10 @@
   "latency_url_save": "저장 후 테스트",
   "latency_url_default": "기본값 복원",
   "latency_url_saved": "테스트 주소를 저장했습니다",
-  "tcp_only_node": "HTTP, HTTPS, SOCKS4a 노드는 TCP만 전달하며 UDP를 지원하지 않습니다."
+  "tcp_only_node": "HTTP, HTTPS, SOCKS4a 노드는 TCP만 전달하며 UDP를 지원하지 않습니다.",
+  "advanced": "고급",
+  "node_dns": "이 노드의 DNS (쉼표로 구분, 비우면 전역 설정)",
+  "node_dns_placeholder": "예: https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "사이트 이름은 이 노드를 거쳐 조회하며 다른 DNS로 바꾸지 않습니다. 노드 서버 주소에도 먼저 사용하고, 여기에서 직접 연결할 수 없으면 전역 DNS를 씁니다. HTTP 노드에는 https:// 주소를 사용하세요.",
+  "node_dns_error": "각 항목은 IP, IP:포트 또는 https:// 주소이며 최대 4개입니다."
 }

@@ -137,5 +137,10 @@
   "latency_url_save": "儲存並測速",
   "latency_url_default": "還原預設",
   "latency_url_saved": "測速位址已儲存",
-  "tcp_only_node": "HTTP、HTTPS、SOCKS4a 節點只能走 TCP，不支援 UDP。"
+  "tcp_only_node": "HTTP、HTTPS、SOCKS4a 節點只能走 TCP，不支援 UDP。",
+  "advanced": "進階",
+  "node_dns": "本節點的 DNS（以逗號分隔，留空跟隨全域）",
+  "node_dns_placeholder": "例如 https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "網站網域經由本節點用這裡的 DNS 查詢，失敗不退回。節點伺服器位址也先用它們，本機無法直接連上時改用全域 DNS。HTTP 節點請用 https:// 位址。",
+  "node_dns_error": "每項須為 IP、IP:連接埠或 https:// 位址，最多 4 項。"
 }

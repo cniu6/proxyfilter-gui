@@ -1,4 +1,4 @@
-//! Text inputs of the built-in DNS card, kept apart from the main app struct.
+//! Text inputs of the DNS cards, kept apart from the main app struct.
 use super::fields::Field;
 use gpui_kit::*;
 use proxyfilter_core::DnsServerConfig;
@@ -7,6 +7,7 @@ pub(super) struct FakeIpInputs {
     pub(super) pool: Field,
     pub(super) upstreams: Field,
     pub(super) port: Field,
+    pub(super) doh: Field,
 }
 
 impl FakeIpInputs {
@@ -30,6 +31,12 @@ impl FakeIpInputs {
                 window,
                 cx,
             ),
+            doh: Field::new(
+                cfg.doh_urls.join(", "),
+                crate::i18n::fakeip::doh_urls_placeholder,
+                window,
+                cx,
+            ),
         }
     }
 
@@ -37,5 +44,6 @@ impl FakeIpInputs {
         self.pool.refresh(window, cx);
         self.upstreams.refresh(window, cx);
         self.port.refresh(window, cx);
+        self.doh.refresh(window, cx);
     }
 }

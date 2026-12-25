@@ -7,6 +7,7 @@ mod confirm;
 mod editor;
 pub(in crate::ui) mod group_editor;
 mod latency;
+mod node_dns;
 mod rows;
 mod table;
 
