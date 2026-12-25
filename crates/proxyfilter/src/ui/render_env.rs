@@ -70,7 +70,7 @@ pub(crate) fn parse_bool_env(raw: &str) -> Option<bool> {
 
 /// Known pure-CPU / basic virtual display adapter names reported on Windows VPS
 /// and headless VM images (case-insensitive substring match).
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux", test)), allow(dead_code))]
 pub(crate) fn is_software_adapter_name(name: &str) -> bool {
     const PATTERNS: &[&[&str]] = &[
         &["microsoft", "basic", "display"],
@@ -92,6 +92,67 @@ pub(crate) fn is_software_mesa_driver(name: &str) -> bool {
         lower.as_str(),
         "llvmpipe" | "softpipe" | "swrast" | "lavapipe" | "kms_swrast"
     )
+}
+
+/// Known software adapter names reported via WSLg's `MESA_D3D12_DEFAULT_ADAPTER_NAME`.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn is_d3d12_software_adapter(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    is_software_adapter_name(&lower) || lower.contains("warp") || lower.contains("swiftshader")
+}
+
+/// Evaluate Linux/WSLg software-rendering heuristics without spawning external probes.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn is_linux_software_renderer(
+    libgl_sw: bool,
+    mesa_override: Option<&str>,
+    gallium_driver: Option<&str>,
+    d3d12_adapter: Option<&str>,
+    is_wsl: bool,
+    has_dri_render: bool,
+) -> bool {
+    let is_d3d12 = |val: &str| val.trim().eq_ignore_ascii_case("d3d12");
+    libgl_sw
+        || !has_dri_render
+        || mesa_override.is_some_and(is_software_mesa_driver)
+        || gallium_driver.is_some_and(is_software_mesa_driver)
+        || d3d12_adapter.is_some_and(is_d3d12_software_adapter)
+        || (is_wsl && (mesa_override.is_some_and(is_d3d12) || gallium_driver.is_some_and(is_d3d12)))
+}
+
+/// Bounded X11 compositor query so a hung or unreachable `DISPLAY` cannot stall startup.
+#[cfg(target_os = "linux")]
+fn probe_x11_no_compositor() -> bool {
+    use x11rb::protocol::xproto::ConnectionExt;
+
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let spawned = std::thread::Builder::new()
+        .name("proxyfilter-x11-probe".into())
+        .spawn(move || {
+            let no_cm = std::panic::catch_unwind(|| {
+                x11rb::connect(None)
+                    .ok()
+                    .and_then(|(conn, screen)| {
+                        let name = format!("_NET_WM_CM_S{screen}");
+                        let atom = conn
+                            .intern_atom(false, name.as_bytes())
+                            .ok()?
+                            .reply()
+                            .ok()?
+                            .atom;
+                        let owner = conn.get_selection_owner(atom).ok()?.reply().ok()?.owner;
+                        Some(owner == 0)
+                    })
+                    .unwrap_or(true)
+            })
+            .unwrap_or(true);
+            let _ = tx.send(no_cm);
+        });
+    if spawned.is_err() {
+        return true;
+    }
+    rx.recv_timeout(std::time::Duration::from_millis(250))
+        .unwrap_or(true)
 }
 
 /// Whether Linux has any usable GUI display socket variable set.
@@ -177,48 +238,39 @@ fn probe() -> RenderEnv {
 
 #[cfg(target_os = "linux")]
 fn probe() -> RenderEnv {
-    use x11rb::protocol::xproto::ConnectionExt;
-
     let remote_session =
         std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_CLIENT").is_some();
 
-    let env_sw = std::env::var("LIBGL_ALWAYS_SOFTWARE")
+    let libgl_sw = std::env::var("LIBGL_ALWAYS_SOFTWARE")
         .ok()
         .as_deref()
         .and_then(parse_bool_env)
-        .unwrap_or(false)
-        || std::env::var("MESA_LOADER_DRIVER_OVERRIDE")
-            .ok()
-            .is_some_and(|v| is_software_mesa_driver(&v))
-        || std::env::var("GALLIUM_DRIVER")
-            .ok()
-            .is_some_and(|v| is_software_mesa_driver(&v));
+        .unwrap_or(false);
+    let mesa_override = std::env::var("MESA_LOADER_DRIVER_OVERRIDE").ok();
+    let gallium_driver = std::env::var("GALLIUM_DRIVER").ok();
+    let d3d12_adapter = std::env::var("MESA_D3D12_DEFAULT_ADAPTER_NAME").ok();
+    let is_wsl =
+        std::env::var_os("WSL_DISTRO_NAME").is_some() || std::env::var_os("WSL_INTEROP").is_some();
     let has_dri_render = std::fs::read_dir("/dev/dri").ok().is_some_and(|entries| {
         entries
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with("renderD"))
     });
-    let software_renderer = env_sw || !has_dri_render;
+    let software_renderer = is_linux_software_renderer(
+        libgl_sw,
+        mesa_override.as_deref(),
+        gallium_driver.as_deref(),
+        d3d12_adapter.as_deref(),
+        is_wsl,
+        has_dri_render,
+    );
 
     let forced_x11 = std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("x11"))
         || std::env::var("WINIT_UNIX_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("x11"));
-    let on_x11 = std::env::var_os("DISPLAY").is_some()
-        && (forced_x11 || std::env::var_os("WAYLAND_DISPLAY").is_none());
-    let no_compositor = if on_x11 {
-        x11rb::connect(None)
-            .ok()
-            .and_then(|(conn, screen)| {
-                let name = format!("_NET_WM_CM_S{screen}");
-                let atom = conn
-                    .intern_atom(false, name.as_bytes())
-                    .ok()?
-                    .reply()
-                    .ok()?
-                    .atom;
-                let owner = conn.get_selection_owner(atom).ok()?.reply().ok()?.owner;
-                Some(owner == 0)
-            })
-            .unwrap_or(false)
+    let on_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+        && (forced_x11 || std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty()));
+    let no_compositor = if !remote_session && on_x11 {
+        probe_x11_no_compositor()
     } else {
         false
     };
@@ -331,6 +383,46 @@ mod tests {
         assert!(is_software_mesa_driver("softpipe"));
         assert!(!is_software_mesa_driver("radeonsi"));
         assert!(!is_software_mesa_driver("iris"));
+    }
+
+    #[test]
+    fn linux_software_renderer_handles_wslg_d3d12_and_missing_dri() {
+        assert!(!is_linux_software_renderer(
+            false, None, None, None, false, true
+        ));
+        assert!(is_linux_software_renderer(
+            false, None, None, None, false, false
+        ));
+        assert!(is_linux_software_renderer(
+            true, None, None, None, false, true
+        ));
+        assert!(is_linux_software_renderer(
+            false,
+            Some("llvmpipe"),
+            None,
+            None,
+            false,
+            true
+        ));
+        assert!(is_linux_software_renderer(
+            false,
+            None,
+            Some("d3d12"),
+            None,
+            true,
+            true
+        ));
+        assert!(is_linux_software_renderer(
+            false,
+            None,
+            None,
+            Some("Microsoft Basic Render Driver"),
+            false,
+            true
+        ));
+        assert!(is_d3d12_software_adapter("WARP"));
+        assert!(is_d3d12_software_adapter("SwiftShader Device"));
+        assert!(!is_d3d12_software_adapter("NVIDIA GeForce RTX 4070"));
     }
 
     #[test]

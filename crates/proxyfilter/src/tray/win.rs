@@ -152,6 +152,9 @@ fn is_immersive_color_set(lparam: LPARAM) -> bool {
     if lparam == 0 {
         return true;
     }
+    if (lparam as usize) % std::mem::align_of::<u16>() != 0 {
+        return false;
+    }
     let ptr = lparam as *const u16;
     let mut len = 0usize;
     while len < 64 {
@@ -167,11 +170,13 @@ fn is_immersive_color_set(lparam: LPARAM) -> bool {
 }
 
 fn sync_context_icon(ctx: &mut Context, status: TrayStatus, dark_bar: bool) -> bool {
-    if ctx.status == status && ctx.dark_bar == dark_bar {
+    let sm = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as usize;
+    if ctx.status == status && ctx.dark_bar == dark_bar && ctx.size == sm {
         return false;
     }
     ctx.status = status;
     ctx.dark_bar = dark_bar;
+    ctx.size = sm;
     let old = ctx.icon;
     let new_icon = build_icon(ctx.size, status, dark_bar);
     if !new_icon.is_null() {

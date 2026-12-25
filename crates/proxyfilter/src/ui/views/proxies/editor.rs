@@ -59,9 +59,10 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
         .child(draft.tags.render(tr::tags_label(), cx))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_3()
-                .child(draft.host.render(common::hostname(), cx))
-                .child(draft.port.render(common::port(), cx)),
+                .child(draft.host.render(common::hostname(), cx).min_w(px(160.)))
+                .child(draft.port.render(common::port(), cx).min_w(px(100.))),
         )
         .when(draft.protocol == ProxyProtocol::Shadowsocks, |view| {
             let handle = entity.clone();
@@ -105,12 +106,13 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
                 };
                 view.child(
                     h_flex()
+                        .flex_wrap()
                         .gap_3()
                         .when(draft.protocol.supports_username(), |row| {
-                            row.child(draft.username.render(user_label, cx))
+                            row.child(draft.username.render(user_label, cx).min_w(px(140.)))
                         })
                         .when(draft.protocol.supports_password(), |row| {
-                            row.child(draft.password.render_secret(pass_label, cx))
+                            row.child(draft.password.render_secret(pass_label, cx).min_w(px(140.)))
                         }),
                 )
                 .child(hint(auth_tr::auth_hint_creds(), cx))
@@ -195,6 +197,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()
+                .flex_wrap()
                 .items_center()
                 .justify_end()
                 .gap_2()

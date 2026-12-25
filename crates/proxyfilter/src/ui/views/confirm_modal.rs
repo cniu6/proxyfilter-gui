@@ -733,6 +733,7 @@ fn elevation_modal(
         .child(step_row(eng_tr::elevate_step_apply(), s3));
 
     let actions = h_flex()
+        .flex_wrap()
         .justify_end()
         .gap_2()
         .child(
@@ -895,11 +896,14 @@ fn modal_frame(
         .border_color(theme.border)
         .child(
             h_flex()
+                .flex_1()
+                .min_w_0()
                 .items_center()
                 .gap_2()
                 .child(
                     div()
                         .size_7()
+                        .flex_shrink_0()
                         .rounded_full()
                         .bg(palette::status_tint(icon_color, theme.is_dark()))
                         .flex()
@@ -913,6 +917,9 @@ fn modal_frame(
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_size(tokens::BODY)
                         .font_semibold()
                         .text_color(theme.foreground)
@@ -957,7 +964,7 @@ fn modal_frame(
                         .text_color(theme.muted_foreground)
                         .child(prose(warning.clone())),
                 )
-                .child(actions.flex_shrink_0()),
+                .child(actions.flex_wrap().flex_shrink_0()),
         );
     let dialog = resizable::dialog(app, CONFIRM, dialog, cx);
 

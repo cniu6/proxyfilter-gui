@@ -127,7 +127,7 @@ pub(super) fn render(
                                 .text_color(cx.theme().muted_foreground)
                                 .child(format!("#{}", idx + 1)),
                         )
-                        .child(div().text_size(BODY).truncate().child(label)),
+                        .child(div().min_w_0().text_size(BODY).truncate().child(label)),
                 )
                 .child(reorder::shield(
                     h_flex()
@@ -285,9 +285,10 @@ pub(super) fn render(
         ))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_3()
-                .child(draft.name.render(tr::group_name(), cx))
-                .child(draft.notes.render(tr::group_notes(), cx)),
+                .child(draft.name.render(tr::group_name(), cx).min_w(px(160.)))
+                .child(draft.notes.render(tr::group_notes(), cx).min_w(px(160.))),
         )
         .child(
             v_flex().gap_1().child(hint(tr::strategy(), cx)).child(
@@ -325,9 +326,20 @@ pub(super) fn render(
         )
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_3()
-                .child(draft.max_latency.render(tr::max_latency(), cx))
-                .child(draft.tolerance.render(tr::tolerance_ms(), cx)),
+                .child(
+                    draft
+                        .max_latency
+                        .render(tr::max_latency(), cx)
+                        .min_w(px(140.)),
+                )
+                .child(
+                    draft
+                        .tolerance
+                        .render(tr::tolerance_ms(), cx)
+                        .min_w(px(140.)),
+                ),
         )
         .child(setting_switch_row(
             "grp-fallback-direct",

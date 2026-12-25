@@ -55,13 +55,15 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div 
         ))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
-                .child(test.process.render(tr::process_path(), cx))
-                .child(test.target.render(tr::target(), cx))
-                .child(test.port.render(tr::target_port(), cx)),
+                .child(test.process.render(tr::process_path(), cx).min_w(px(160.)))
+                .child(test.target.render(tr::target(), cx).min_w(px(160.)))
+                .child(test.port.render(tr::target_port(), cx).min_w(px(96.))),
         )
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .items_center()
                 .child(crate::ui::widgets::segmented::segmented(

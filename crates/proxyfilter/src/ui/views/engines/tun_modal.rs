@@ -365,18 +365,21 @@ fn field_row(label: &'static str, note: Option<&'static str>, input: Div, cx: &A
         .gap_1()
         .child(
             h_flex()
+                .flex_wrap()
                 .items_center()
-                .gap_3()
+                .gap_x_3()
+                .gap_y_1p5()
                 .child(
                     div()
-                        .w(px(210.))
+                        .w(px(196.))
+                        .max_w_full()
                         .flex_shrink_0()
                         .text_size(tokens::BODY)
                         .font_medium()
                         .text_color(theme.foreground)
                         .child(label),
                 )
-                .child(div().flex_1().min_w(px(120.)).child(input)),
+                .child(div().flex_1().min_w(px(140.)).child(input)),
         )
         .when_some(note, |col, text| col.child(hint(text, cx)))
 }
@@ -680,11 +683,14 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                         .border_color(theme.border)
                         .child(
                             h_flex()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
                                 .gap_2()
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .flex_1()
                                         .text_size(tokens::CAPTION)
                                         .font_semibold()
                                         .text_color(theme.foreground)
@@ -728,6 +734,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
         });
 
     let footer = h_flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap_2()

@@ -55,6 +55,7 @@ pub(in crate::ui) fn render(
                 )
                 .child(
                     h_flex()
+                        .flex_wrap()
                         .justify_between()
                         .gap_2()
                         .child(control::refresh_button(

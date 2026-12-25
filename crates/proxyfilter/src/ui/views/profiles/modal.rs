@@ -116,6 +116,7 @@ impl ProfileModalState {
             }
         });
         let check = check_toml(&raw);
+        let focus = editor.read(cx).focus_handle(cx);
         app.profile_modal = Some(Self {
             target: initial_target,
             editor,
@@ -126,6 +127,7 @@ impl ProfileModalState {
             card_width: Rc::new(Cell::new(px(236.))),
             _sub: sub,
         });
+        focus.focus(window, cx);
         ops::refresh(app, cx);
     }
 
@@ -462,8 +464,9 @@ fn render_left_pane(
         .child(hint(live_summary, cx))
         .when_some(follows, |card, text| card.child(hint(text, cx)));
 
+    let left_w = if app.compact { px(228.) } else { px(320.) };
     v_flex()
-        .w(px(320.))
+        .w(left_w)
         .h_full()
         .flex_shrink_0()
         .border_r_1()
@@ -844,6 +847,8 @@ fn render_right_pane(
                 .gap_2()
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_size(tokens::BODY)
                         .font_semibold()
                         .child(target_title),
@@ -1018,6 +1023,7 @@ fn render_right_pane(
         .child(hint(tr::ext_convert_hint(), cx).min_w_0().max_w_full())
         .child(
             h_flex()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(
