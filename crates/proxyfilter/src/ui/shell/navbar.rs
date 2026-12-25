@@ -157,7 +157,7 @@ impl ProxyFilterApp {
                 label.to_owned()
             })
             .tab_index(0)
-            .focus_visible(|s| s.border_1().border_color(theme.primary))
+            .focus_visible(|s| s.border_1().border_color(theme.ring))
             .h(px(32.))
             .flex_shrink_0()
             .flex()

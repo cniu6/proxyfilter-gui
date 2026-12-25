@@ -203,7 +203,7 @@ impl ProxyFilterApp {
             } else {
                 Toggled::False
             })
-            .focus_visible(|s| s.border_1().border_color(theme.primary))
+            .focus_visible(|s| s.border_1().border_color(theme.ring))
             .aria_label(pin_tip)
             .w(tokens::CAPTION_WIDTH)
             .h_full()

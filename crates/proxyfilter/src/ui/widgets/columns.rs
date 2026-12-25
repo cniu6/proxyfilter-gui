@@ -376,7 +376,7 @@ fn cell(
                 .tab_index(0)
                 .role(Role::Button)
                 .aria_label(head.title.clone())
-                .focus_visible(|s| s.border_1().border_color(theme.primary))
+                .focus_visible(|s| s.border_1().border_color(theme.ring))
                 .hover(move |s| s.text_color(hover))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     click(app);

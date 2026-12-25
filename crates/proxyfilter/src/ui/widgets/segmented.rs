@@ -154,6 +154,7 @@ impl RenderOnce for SlidingSegmented {
         let checked_bg = palette::checked(cx);
         let hover_bg = theme.secondary_hover.opacity(0.65);
         let primary = theme.primary;
+        let ring = theme.ring;
         let stroke = theme.border;
         let dark = theme.is_dark();
         let fg = theme.foreground;
@@ -202,7 +203,7 @@ impl RenderOnce for SlidingSegmented {
                 .rounded(inner_radius)
                 .cursor_pointer()
                 .tab_index(0)
-                .focus_visible(|s| s.border_2().border_color(primary))
+                .focus_visible(|s| s.border_1().border_color(ring))
                 .role(Role::RadioButton)
                 .aria_toggled(if active {
                     Toggled::True

@@ -123,9 +123,10 @@ pub(crate) fn rail(active: bool, accent: Hsla) -> Div {
 
 fn tint_alpha(selected: bool, hovered: bool) -> f32 {
     if selected {
-        0.12
+        // Keep the wash subtle; the 2 px left accent rail carries selection clearly.
+        0.08
     } else if hovered {
-        0.045
+        0.04
     } else {
         0.
     }

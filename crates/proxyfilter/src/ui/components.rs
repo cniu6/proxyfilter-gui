@@ -58,7 +58,7 @@ pub(crate) fn selection_strip(cx: &App) -> Div {
         .py_1p5()
         .rounded(CARD_RADIUS)
         .border_1()
-        .border_color(theme.primary.opacity(0.45))
+        .border_color(theme.primary.opacity(0.30))
         .bg(palette::status_tint(theme.primary, theme.is_dark()))
 }
 

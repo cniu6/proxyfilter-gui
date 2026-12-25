@@ -268,15 +268,9 @@ impl RenderOnce for ManagedInput {
             .w_full()
             .min_w_0()
             .rounded(theme.radius)
-            .when(strength > 0., |frame| {
-                frame.shadow(vec![BoxShadow {
-                    color: ring.opacity(0.42 * strength),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(1.),
-                    spread_radius: px(2.),
-                    inset: false,
-                }])
-            })
+            // Omit outer BoxShadow: gpui-kit's dark-mode Input fill is translucent,
+            // so a spread shadow renders behind the interior and floods it with ring color.
+            // Focus is indicated solely by the blended border on `Input` above.
             .track_focus(&scope)
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .capture_any_mouse_down(move |_, _, cx| pointer.read(cx).set(true))

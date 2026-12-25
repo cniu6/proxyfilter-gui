@@ -154,7 +154,7 @@ pub(super) fn card_top_sheen(cx: &App) -> Hsla {
 
 /// Soft translucent tint chip matching Argus heat/status cells.
 pub(super) fn status_tint(color: Hsla, dark: bool) -> Hsla {
-    color.opacity(if dark { 0.16 } else { 0.11 })
+    color.opacity(if dark { 0.11 } else { 0.08 })
 }
 
 /// Recessed segmented control track behind [`checked`] options.
@@ -296,11 +296,11 @@ pub(super) fn apply(cx: &mut App) {
         c.link = accent_fill;
         c.link_hover = accent_fill;
         c.link_active = accent_fill;
-        c.ring = accent_fill;
+        c.ring = accent_fill.opacity(if dark { 0.52 } else { 0.62 });
         c.caret = accent_fill;
         c.popover = color(p.popover);
         c.popover_foreground = c.foreground;
-        c.selection = checked_fill;
+        c.selection = accent_fill.opacity(if dark { 0.22 } else { 0.18 });
         c.progress_bar = accent_fill;
         c.chart_1 = accent_fill;
         c.chart_2 = color(p.teal);
