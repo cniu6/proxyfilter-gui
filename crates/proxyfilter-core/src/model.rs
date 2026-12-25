@@ -271,6 +271,11 @@ pub struct ProxyNode {
     pub tls_skip_verify: bool,
     pub supports_udp: bool,
     pub bind_nic_id: Option<String>,
+    /// Resolvers of this node's own (`ip[:port]` or `https://…`), used for its
+    /// server address and, through the node, for the names it is asked to
+    /// reach. Empty follows the global DNS and lets the proxy resolve names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dns: Vec<String>,
     /// Optional organizational labels/tags (independent from `ProxyGroup` routing membership).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,

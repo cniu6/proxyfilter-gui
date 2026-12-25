@@ -1,0 +1,174 @@
+//! The capture engines' relay with a node that has DNS of its own.
+
+use super::*;
+use crate::dns::wire as dns_wire;
+use crate::LoopGuard;
+use arc_swap::ArcSwap;
+use proxyfilter_core::{
+    AdvancedProtectionConfig, DnsAndLeakConfig, EngineMode, FlowQuery, RuleEngine, TelemetryStore,
+};
+use std::sync::Mutex;
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+/// SOCKS5 proxy that is also the resolver at 10.53.53.53, and records what it
+/// is asked to reach.
+async fn proxy() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let log = Arc::clone(&log);
+            tokio::spawn(async move {
+                let mut head = [0u8; 3];
+                s.read_exact(&mut head).await.ok()?;
+                s.write_all(&[5, 0]).await.ok()?;
+                let mut request = [0u8; 4];
+                s.read_exact(&mut request).await.ok()?;
+                assert_eq!(request[3], 1, "asked for a name");
+                let mut ip = [0u8; 4];
+                s.read_exact(&mut ip).await.ok()?;
+                let port = s.read_u16().await.ok()?;
+                let host = Ipv4Addr::from(ip).to_string();
+                if request[1] == 3 {
+                    let relay = UdpSocket::bind("127.0.0.1:0").await.ok()?;
+                    let mut reply = vec![5, 0, 0, 1, 127, 0, 0, 1];
+                    reply.extend_from_slice(&relay.local_addr().ok()?.port().to_be_bytes());
+                    s.write_all(&reply).await.ok()?;
+                    let mut buf = [0u8; 2048];
+                    loop {
+                        let (n, peer) = relay.recv_from(&mut buf).await.ok()?;
+                        let entry = format!("udp {:?}", &buf[3..10]);
+                        log.lock().unwrap().push(entry);
+                        relay.send_to(&buf[..n], peer).await.ok()?;
+                    }
+                }
+                log.lock().unwrap().push(format!("{host}:{port}"));
+                s.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await.ok()?;
+                if host == "10.53.53.53" {
+                    let len = s.read_u16().await.ok()?;
+                    let mut packet = vec![0u8; usize::from(len)];
+                    s.read_exact(&mut packet).await.ok()?;
+                    let query = dns_wire::parse_query(&packet).ok()?;
+                    let ips: &[IpAddr] = if query.qtype == dns_wire::TYPE_A {
+                        &[IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7))]
+                    } else {
+                        &[]
+                    };
+                    let reply = dns_wire::build_response(&query, dns_wire::RCODE_OK, ips, 60);
+                    s.write_all(&(reply.len() as u16).to_be_bytes())
+                        .await
+                        .ok()?;
+                    s.write_all(&reply).await.ok()?;
+                }
+                Some(())
+            });
+        }
+    });
+    (addr, seen)
+}
+
+fn target(proxy: SocketAddr, id: &str, dst: SocketAddr, udp: bool) -> UpstreamTarget {
+    let node = ProxyNode {
+        id: id.into(),
+        name: id.into(),
+        protocol: ProxyProtocol::Socks5,
+        host: proxy.ip().to_string(),
+        port: proxy.port(),
+        username: None,
+        password: None,
+        cipher: None,
+        tls_skip_verify: false,
+        supports_udp: udp,
+        bind_nic_id: None,
+        dns: vec!["10.53.53.53".into()],
+        tags: vec![],
+        latency_ms: None,
+        healthy: false,
+    };
+    let action = RuleAction::Proxy(id.into());
+    let ctx = Arc::new(crate::EngineContext {
+        rules: Arc::new(RuleEngine::new(vec![], vec![node.clone()], action.clone())),
+        telemetry: Arc::new(TelemetryStore::new()),
+        loop_guard: Arc::new(LoopGuard::new()),
+        dns_cfg: Arc::new(ArcSwap::from_pointee(DnsAndLeakConfig::default())),
+        protection: Arc::new(ArcSwap::from_pointee(AdvancedProtectionConfig::default())),
+        mixed_listen_addr: "127.0.0.1:1".into(),
+        tun_name: String::new(),
+        tun_mtu: 1500,
+        tun_ipv6: false,
+        port: None,
+        stack: Default::default(),
+    });
+    let protocol = TransportProtocol::Tcp;
+    let outcome = ctx.rules.snapshot().evaluate(&FlowQuery {
+        process_name: "",
+        process_path: "",
+        dst_domain: Some("site.example"),
+        dst_ip: Some(dst.ip()),
+        dst_port: dst.port(),
+        protocol,
+    });
+    let record = crate::tun::stack::build_record_for(
+        EngineMode::Tun,
+        "test",
+        0,
+        "",
+        "",
+        protocol,
+        "10.0.0.2:40000".parse().unwrap(),
+        dst,
+        &outcome,
+        None,
+    );
+    let flow = ctx.telemetry.begin_flow(record, 0, &action, true);
+    UpstreamTarget {
+        ctx,
+        dst,
+        domain: Some("site.example".into()),
+        named: true,
+        process_name: String::new(),
+        process_path: String::new(),
+        action,
+        node: Some(UpstreamRoute::direct(node)),
+        nic: None,
+        nic_missing_policy: Default::default(),
+        guard: OutboundGuard::None,
+        flow,
+    }
+}
+
+#[tokio::test]
+async fn tcp_and_udp_reach_the_address_the_nodes_dns_gave() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (addr, seen) = proxy().await;
+        let dst: SocketAddr = "198.51.100.1:5000".parse().unwrap();
+        let req = target(addr, "tun-tcp", dst, false);
+        connect_tcp(&req, dst).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["10.53.53.53:53", "192.0.2.7:5000"]);
+        seen.lock().unwrap().clear();
+
+        let req = target(addr, "tun-udp", dst, true);
+        let (to_up, rx) = mpsc::channel(4);
+        let (reply, mut replies) = mpsc::channel(4);
+        let src: SocketAddr = "10.0.0.2:40000".parse().unwrap();
+        tokio::spawn(run_udp(
+            req,
+            src,
+            Duration::from_secs(5),
+            rx,
+            UdpReply::Payload(reply),
+        ));
+        to_up.send(b"ping".to_vec()).await.unwrap();
+        assert_eq!(replies.recv().await.unwrap(), b"ping");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], "10.53.53.53:53");
+        // IPv4 address type, 192.0.2.7, port 5000.
+        assert_eq!(seen.last().unwrap(), "udp [1, 192, 0, 2, 7, 19, 136]");
+    })
+    .await
+    .unwrap();
+}

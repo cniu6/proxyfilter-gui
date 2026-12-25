@@ -138,5 +138,10 @@
   "latency_url_save": "حفظ واختبار",
   "latency_url_default": "استعادة الافتراضي",
   "latency_url_saved": "تم حفظ عنوان الاختبار",
-  "tcp_only_node": "عقد HTTP وHTTPS وSOCKS4a تنقل TCP فقط ولا تدعم UDP."
+  "tcp_only_node": "عقد HTTP وHTTPS وSOCKS4a تنقل TCP فقط ولا تدعم UDP.",
+  "advanced": "متقدم",
+  "node_dns": "DNS لهذه العقدة (مفصولة بفواصل، والفارغ يتبع العام)",
+  "node_dns_placeholder": "مثال: https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "يُسأل عن أسماء المواقع عبر هذه العقدة دون بديل. ويستخدم عنوان خادمها هذه الخوادم أولاً، ثم DNS العام إن تعذر الوصول إليها من هنا. استخدم عناوين https:// لعُقد HTTP.",
+  "node_dns_error": "يجب أن يكون كل إدخال IP أو IP:المنفذ أو عنوان https://، بحد أقصى 4."
 }

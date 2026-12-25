@@ -138,5 +138,10 @@
   "latency_url_save": "Kaydet ve test et",
   "latency_url_default": "Varsayılana dön",
   "latency_url_saved": "Test adresi kaydedildi",
-  "tcp_only_node": "HTTP, HTTPS ve SOCKS4a düğümleri yalnızca TCP taşır; UDP desteklemez."
+  "tcp_only_node": "HTTP, HTTPS ve SOCKS4a düğümleri yalnızca TCP taşır; UDP desteklemez.",
+  "advanced": "Gelişmiş",
+  "node_dns": "Bu düğümün DNS'i (virgülle ayrılmış, boşsa genel ayar)",
+  "node_dns_placeholder": "örn. https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "Site adları bu düğüm üzerinden sorulur, başka DNS'e geçilmez. Düğümün sunucu adresi de önce bunları, buradan ulaşılamazsa genel DNS'i kullanır. HTTP düğümlerinde https:// adresleri kullanın.",
+  "node_dns_error": "Her giriş IP, IP:port veya https:// adresi olmalı, en fazla 4."
 }

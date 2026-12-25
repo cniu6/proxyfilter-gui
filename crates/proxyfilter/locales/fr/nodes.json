@@ -138,5 +138,10 @@
   "latency_url_save": "Enregistrer et tester",
   "latency_url_default": "Rétablir par défaut",
   "latency_url_saved": "Adresse de test enregistrée",
-  "tcp_only_node": "Les nœuds HTTP, HTTPS et SOCKS4a ne transportent que TCP, pas UDP."
+  "tcp_only_node": "Les nœuds HTTP, HTTPS et SOCKS4a ne transportent que TCP, pas UDP.",
+  "advanced": "Avancé",
+  "node_dns": "DNS de ce nœud (séparés par des virgules, vide suit le global)",
+  "node_dns_placeholder": "ex. https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "Les noms de sites sont interrogés à travers ce nœud, sans repli. Son adresse de serveur les utilise aussi d'abord, puis le DNS global s'ils sont injoignables d'ici. Pour les nœuds HTTP, utilisez des adresses https://.",
+  "node_dns_error": "Chaque entrée doit être une IP, IP:port ou adresse https://, 4 au maximum."
 }

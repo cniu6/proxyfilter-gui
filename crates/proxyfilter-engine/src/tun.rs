@@ -27,7 +27,7 @@ use arc_swap::ArcSwap;
 use device::{TunConfig, TunDevice};
 use parking_lot::Mutex;
 use proxyfilter_core::{EngineMode, ImplementationStage, MemLogCategory, MemLogLevel};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -155,8 +155,8 @@ impl TunEngine {
                 if !ips.contains(&ip) {
                     ips.push(ip);
                 }
-            } else if let Ok(addrs) = (host, node.port).to_socket_addrs() {
-                for addr in addrs.take(4) {
+            } else if let Some(addrs) = lookup_node(&node, host) {
+                for addr in addrs.into_iter().take(4) {
                     let ip = addr.ip();
                     if !ips.contains(&ip) {
                         ips.push(ip);
@@ -184,6 +184,26 @@ impl TunEngine {
             bail!("当前操作系统不支持 TUN 虚拟网卡")
         }
     }
+}
+
+/// A node's server address with the DNS the profile chose, so starting the
+/// tunnel does not ask the system resolver behind its back.
+fn lookup_node(node: &proxyfilter_core::ProxyNode, host: &str) -> Option<Vec<SocketAddr>> {
+    // The caller may already be inside a runtime, which cannot block on one.
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .ok()?
+                    .block_on(crate::dns::resolve_node(node, host, node.port))
+                    .ok()
+            })
+            .join()
+            .ok()
+            .flatten()
+    })
 }
 
 impl Drop for TunEngine {
@@ -261,6 +281,8 @@ impl TrafficEngine for TunEngine {
             .name("tun-smoltcp-worker".into())
             .spawn(move || {
                 let _capture = capture;
+                // The global DNS sends its queries past the tunnel too.
+                let _outbound = crate::dns::OutboundScope::enter(cfg_worker.outbound_guard);
                 // This thread spends its life in the blocking smoltcp loop and
                 // never drives the runtime, so upstream tasks need their own
                 // workers; a current-thread runtime would never poll them.

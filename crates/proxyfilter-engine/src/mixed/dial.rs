@@ -10,7 +10,8 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use proxyfilter_core::{
     is_multicast_or_link_local, AdvancedProtectionConfig, CompiledRuleSnapshot, DnsAndLeakConfig,
-    FlowQuery, Ipv6LeakPolicy, NicMissingPolicy, RuleAction, TransportProtocol, UpstreamRoute,
+    FlowQuery, Ipv6LeakPolicy, NicMissingPolicy, ProxyNode, RuleAction, TransportProtocol,
+    UpstreamRoute,
 };
 use std::net::{IpAddr, SocketAddr};
 use tokio::net::TcpSocket;
@@ -44,8 +45,8 @@ impl Dial<'_> {
         }
         match self.action {
             RuleAction::Block => Err(Blocked("blocked by rule").into()),
-            RuleAction::Direct => self.dial(target, None, false).await,
-            RuleAction::DirectNic(id) => self.dial(target, Some(id), false).await,
+            RuleAction::Direct => self.dial(target, None, None).await,
+            RuleAction::DirectNic(id) => self.dial(target, Some(id), None).await,
             RuleAction::AdaptiveGroup { .. } => bail!("unresolved adaptive group"),
             RuleAction::Proxy(_) => {
                 let route = route.context("missing proxy node")?;
@@ -58,12 +59,23 @@ impl Dial<'_> {
                 let entry = route.entry();
                 let hop = Endpoint::new(chain::bare_host(&entry.host), entry.port)?;
                 self.check_proxy(&hop.host, hop.port)?;
-                let stream = self
-                    .dial(&hop, self.via_nic.or(entry.bind_nic_id.as_deref()), true)
-                    .await?;
+                let nic = self.via_nic.or(entry.bind_nic_id.as_deref());
+                // The exit's own DNS, if it has one, is asked through the route.
+                let hop_ref = &hop;
+                let resolved = crate::dns::resolve_through(
+                    &route.exit,
+                    &target.host,
+                    |host, port| async move {
+                        let stream = self.dial(hop_ref, nic, Some(entry)).await?;
+                        chain::connect_route(stream, route, &host, port).await
+                    },
+                )
+                .await?;
+                let host = resolved.map_or_else(|| target.host.clone(), |ip| ip.to_string());
+                let stream = self.dial(&hop, nic, Some(entry)).await?;
                 // Every hop speaks its own protocol (TLS, SOCKS, HTTP, Shadowsocks)
                 // and reads one byte at a time, so no exit byte is ever buffered.
-                let stream = chain::connect_route(stream, route, &target.host, target.port).await?;
+                let stream = chain::connect_route(stream, route, &host, target.port).await?;
                 // Only the entry hop is dialed from this machine; record it (never the exit).
                 self.guard.record_server(entry, stream.peer_addr().ip());
                 Ok(stream)
@@ -81,8 +93,18 @@ impl Dial<'_> {
         ))
     }
 
-    async fn dial(&self, hop: &Endpoint, nic: Option<&str>, proxy: bool) -> Result<UpstreamStream> {
-        let resolved = crate::dns::resolve_direct(&hop.host, hop.port).await?;
+    /// `node` is set when `hop` is a proxy server.
+    async fn dial(
+        &self,
+        hop: &Endpoint,
+        nic: Option<&str>,
+        node: Option<&ProxyNode>,
+    ) -> Result<UpstreamStream> {
+        let proxy = node.is_some();
+        let resolved = match node {
+            Some(node) => crate::dns::resolve_node(node, &hop.host, hop.port).await?,
+            None => crate::dns::resolve_direct(&hop.host, hop.port).await?,
+        };
         let mut last_error: Option<anyhow::Error> = None;
         let mut policy_denied = false;
         for address in resolved.into_iter().take(16) {

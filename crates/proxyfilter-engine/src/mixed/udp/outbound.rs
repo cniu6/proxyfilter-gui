@@ -36,6 +36,27 @@ impl Flow {
         target: &Target,
         route: Route,
     ) -> Result<Self> {
+        let mut route = route;
+        // A node with DNS of its own is asked for the address, not the name.
+        if let Some(node) = route.node.as_ref() {
+            let asked = route.named.as_ref().unwrap_or(target);
+            let port = asked.port;
+            let resolved = connect::through_node(
+                session,
+                policy,
+                asked,
+                node,
+                route.outcome.via_nic.as_deref(),
+                route.outcome.nic_missing_policy,
+            )
+            .await?;
+            if let Some(ip) = resolved {
+                route.named = Some(Target {
+                    host: ip.to_string(),
+                    port,
+                });
+            }
+        }
         let guard = session
             .published
             .ctx
@@ -105,7 +126,10 @@ impl Flow {
                 // upstream instead of leaking the synthetic address from `raw`.
                 // The same goes for a name that was read from the datagrams.
                 let target = self.upstream();
-                if target.ip().is_none() && raw.get(3).is_some_and(|&atyp| atyp != 3) {
+                // A node's own DNS answered for the client's name.
+                if self.named.is_some()
+                    || (target.ip().is_none() && raw.get(3).is_some_and(|&atyp| atyp != 3))
+                {
                     let Some(mut hdr) = wire::target_header(target) else {
                         anyhow::bail!("invalid SOCKS5 UDP domain target");
                     };

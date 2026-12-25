@@ -1,3 +1,4 @@
+use crate::dns_upstream::{parse_dns_upstream, DnsUpstream, MAX_DOH_URLS};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -95,6 +96,31 @@ pub struct DnsServerConfig {
     pub max_mappings: u32,
     /// Idle lifetime of a mapping in seconds.
     pub mapping_ttl_secs: u32,
+    /// Global DNS: the engines' own lookups (node addresses, direct
+    /// connections by name) use these servers instead of the system's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub app_lookups: bool,
+    /// Ask over HTTPS, using `doh_urls`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub doh: bool,
+    /// `https://` resolver addresses.
+    #[serde(skip_serializing_if = "is_default_doh_urls")]
+    pub doh_urls: Vec<String>,
+    /// Forced DoH: never fall back to plain DNS.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub doh_only: bool,
+}
+
+/// DoH servers offered until the user writes their own. Numeric, so reaching
+/// them needs no other lookup.
+pub const DOH_URLS_DEFAULT: [&str; 2] = ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"];
+
+fn default_doh_urls() -> Vec<String> {
+    DOH_URLS_DEFAULT.iter().map(|u| (*u).to_owned()).collect()
+}
+
+fn is_default_doh_urls(urls: &[String]) -> bool {
+    urls == DOH_URLS_DEFAULT
 }
 
 pub const FAKE_IP_V4_DEFAULT: &str = "198.18.0.0/15";
@@ -113,6 +139,10 @@ impl Default for DnsServerConfig {
             listen_port: 0,
             max_mappings: 65_536,
             mapping_ttl_secs: 3_600,
+            app_lookups: false,
+            doh: false,
+            doh_urls: default_doh_urls(),
+            doh_only: false,
         }
     }
 }
@@ -182,6 +212,30 @@ impl DnsServerConfig {
         Ok(net)
     }
 
+    /// Servers in the order they are asked: DoH first when it is on, then
+    /// plain DNS unless DoH is forced.
+    pub fn servers(&self) -> Vec<DnsUpstream> {
+        let doh = self
+            .doh
+            .then_some(&self.doh_urls)
+            .into_iter()
+            .flatten()
+            .filter_map(|u| parse_dns_upstream(u))
+            .filter(|u| matches!(u, DnsUpstream::Https(_)));
+        let plain = (!(self.doh && self.doh_only))
+            .then(|| self.resolvers())
+            .into_iter()
+            .flatten()
+            .map(DnsUpstream::Plain);
+        doh.chain(plain).collect()
+    }
+
+    /// Whether anything asks these servers.
+    pub fn in_use(&self) -> bool {
+        self.enabled || self.app_lookups
+    }
+
+    /// The configured plain resolvers.
     pub fn resolvers(&self) -> Vec<std::net::SocketAddr> {
         self.upstreams
             .iter()
@@ -222,10 +276,30 @@ impl DnsServerConfig {
             };
             anyhow::ensure!(!in_pool, "上游 DNS 不能位于 FakeIP 地址池");
         }
+        if self.doh {
+            anyhow::ensure!(self.doh_urls.len() <= MAX_DOH_URLS, "DoH 地址数量过多");
+            anyhow::ensure!(!self.doh_urls.is_empty(), "启用 DoH 需要至少一个 DoH 地址");
+            for url in &self.doh_urls {
+                let server = parse_dns_upstream(url)
+                    .filter(|u| matches!(u, DnsUpstream::Https(_)) && u.is_usable())
+                    .ok_or_else(|| anyhow::anyhow!("DoH 地址无效"))?;
+                // A forced DoH server named by host would first need plain DNS.
+                anyhow::ensure!(
+                    !self.doh_only || server.ip().is_some(),
+                    "强制 DoH 时地址须写成 IP，例如 https://1.1.1.1/dns-query"
+                );
+                let in_pool = match server.ip().map(|ip| ip.to_canonical()) {
+                    Some(IpAddr::V4(v4)) => pool_v4.contains(&v4),
+                    Some(IpAddr::V6(v6)) => pool_v6.contains(&v6),
+                    None => false,
+                };
+                anyhow::ensure!(!in_pool, "上游 DNS 不能位于 FakeIP 地址池");
+            }
+        }
         // Direct flows and Normal mode both need a resolver to ask.
         anyhow::ensure!(
-            !self.enabled || !self.resolvers().is_empty(),
-            "启用内置 DNS 需要至少一个上游 DNS"
+            !self.in_use() || !self.servers().is_empty(),
+            "启用 DNS 需要至少一个上游 DNS"
         );
         Ok(())
     }
@@ -468,6 +542,59 @@ mod tests {
         let round: DnsAndLeakConfig =
             serde_json::from_str(&serde_json::to_string(&partial).unwrap()).unwrap();
         assert_eq!(round.server, partial.server);
+    }
+
+    #[test]
+    fn doh_is_off_by_default_and_forced_doh_drops_plain_dns() {
+        let cfg = server();
+        assert!(!cfg.doh && !cfg.doh_only && !cfg.app_lookups);
+        assert!(cfg
+            .servers()
+            .iter()
+            .all(|s| matches!(s, DnsUpstream::Plain(_))));
+        // Untouched settings are not written, so older builds still load them.
+        let text = serde_json::to_string(&DnsServerConfig::default()).unwrap();
+        for key in ["app_lookups", "doh", "doh_urls", "doh_only"] {
+            assert!(!text.contains(&format!("\"{key}\"")), "{key}");
+        }
+        let doh = DnsServerConfig {
+            doh: true,
+            ..server()
+        };
+        doh.validate().unwrap();
+        assert!(matches!(doh.servers()[0], DnsUpstream::Https(_)));
+        assert_eq!(doh.servers().len(), 4);
+        let forced = DnsServerConfig {
+            doh_only: true,
+            upstreams: vec![],
+            ..doh.clone()
+        };
+        forced.validate().unwrap();
+        assert_eq!(forced.servers().len(), 2);
+        for urls in [
+            vec![],
+            vec!["1.1.1.1".to_owned()],
+            vec!["https://dns.example/dns-query".to_owned()],
+            vec!["https://198.18.0.9/dns-query".to_owned()],
+        ] {
+            let bad = DnsServerConfig {
+                doh_urls: urls.clone(),
+                ..forced.clone()
+            };
+            assert!(bad.validate().is_err(), "{urls:?}");
+        }
+        // A named server is fine while plain DNS may still find it.
+        let named = DnsServerConfig {
+            doh_urls: vec!["https://dns.example/dns-query".into()],
+            ..doh
+        };
+        named.validate().unwrap();
+        let app = DnsServerConfig {
+            app_lookups: true,
+            upstreams: vec![],
+            ..DnsServerConfig::default()
+        };
+        assert!(app.validate().is_err());
     }
 
     #[test]

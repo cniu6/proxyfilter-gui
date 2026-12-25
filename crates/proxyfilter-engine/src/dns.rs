@@ -2,10 +2,14 @@
 //! at it (the TUN engine's captured port-53 traffic, or the optional loopback
 //! listener). It never edits the host's DNS settings.
 
+mod node;
 mod pool;
 mod server;
 mod service;
+mod transport;
 pub mod wire;
+
+pub use node::{resolve_node, resolve_through};
 
 pub use pool::{FakePool, PoolStats};
 pub(crate) use server::{serve_bridge, serve_datagrams};
@@ -14,6 +18,7 @@ pub use service::{DnsService, DnsStats, FakeLookup};
 use crate::tun::device::OutboundGuard;
 use anyhow::{Context, Result};
 use arc_swap::ArcSwapOption;
+use parking_lot::RwLock;
 use proxyfilter_core::DnsServerConfig;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -22,6 +27,45 @@ use std::time::Duration;
 /// Engines read the running resolver here so the packet paths do not need a
 /// new field on every `EngineContext` literal.
 static CURRENT: ArcSwapOption<DnsService> = ArcSwapOption::const_empty();
+
+/// The global DNS for the engines' own lookups, when the user turned it on.
+static GLOBAL: ArcSwapOption<DnsService> = ArcSwapOption::const_empty();
+/// Keeps resolver sockets out of the running capture engine's own capture.
+static OUTBOUND: RwLock<OutboundGuard> = RwLock::new(OutboundGuard::None);
+
+pub(crate) fn outbound_guard() -> OutboundGuard {
+    *OUTBOUND.read()
+}
+
+/// Set for as long as a capture engine runs.
+pub(crate) struct OutboundScope;
+
+impl OutboundScope {
+    pub(crate) fn enter(guard: OutboundGuard) -> Self {
+        *OUTBOUND.write() = guard;
+        Self
+    }
+}
+
+impl Drop for OutboundScope {
+    fn drop(&mut self) {
+        *OUTBOUND.write() = OutboundGuard::None;
+    }
+}
+
+/// Apply the global DNS to the engines' own lookups. Takes effect at once;
+/// off returns them to the system resolver. An unusable setting also leaves
+/// the system resolver, which a validated profile cannot reach.
+pub fn set_global(cfg: &DnsServerConfig) {
+    let service = cfg.app_lookups.then(|| {
+        let mut cfg = cfg.clone();
+        cfg.enabled = false;
+        cfg.mode = proxyfilter_core::DnsServerMode::Normal;
+        DnsService::new(&cfg, false, OutboundGuard::None)
+            .map(|service| Arc::new(service.following_guard()))
+    });
+    GLOBAL.store(service.and_then(Result::ok));
+}
 
 /// The running resolver, if the active engine started one.
 pub fn current() -> Option<Arc<DnsService>> {
@@ -35,12 +79,15 @@ pub fn restore(service: Option<&DnsService>, ip: IpAddr) -> FakeLookup {
 }
 
 /// Addresses for a direct connection to `host`. A literal IP is returned as is;
-/// a name goes to the built-in resolver when it runs, otherwise to the system.
-pub(crate) async fn resolve_direct(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+/// a name goes to the built-in resolver when it runs, then the global DNS when
+/// it is on, otherwise to the system.
+pub async fn resolve_direct(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
-    if let Some(service) = current() {
+    // Local names are the system's (hosts file, mDNS, the router).
+    let global = || GLOBAL.load_full().filter(|_| service::public_name(host));
+    if let Some(service) = current().or_else(global) {
         if let Ok(ips) = service.resolve_real(host).await {
             return Ok(ips
                 .into_iter()

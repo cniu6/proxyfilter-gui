@@ -1,6 +1,7 @@
 pub mod chain;
 pub mod config;
 pub mod dns;
+mod dns_upstream;
 pub mod exchange;
 pub mod ipc;
 pub mod issue;
@@ -26,6 +27,7 @@ pub use dns::{
     DnsAndLeakConfig, DnsServerConfig, DnsServerMode, Ipv6LeakPolicy, QuicFallbackPolicy,
     BUILTIN_PROXY_CORES,
 };
+pub use dns_upstream::{parse_dns_upstream, DnsUpstream, DohUrl, MAX_DOH_URLS, MAX_NODE_DNS};
 pub use exchange::{
     apply_proxies_batch, apply_rules_batch, export_config_string, export_profile_string,
     export_proxies_batch, export_rules_batch, import_config_from_str, import_profile_from_str,

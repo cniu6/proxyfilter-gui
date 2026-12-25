@@ -138,5 +138,10 @@
   "latency_url_save": "Guardar y probar",
   "latency_url_default": "Restaurar valor",
   "latency_url_saved": "Dirección de prueba guardada",
-  "tcp_only_node": "Los nodos HTTP, HTTPS y SOCKS4a solo llevan TCP; no admiten UDP."
+  "tcp_only_node": "Los nodos HTTP, HTTPS y SOCKS4a solo llevan TCP; no admiten UDP.",
+  "advanced": "Avanzado",
+  "node_dns": "DNS de este nodo (separados por comas, vacío sigue el global)",
+  "node_dns_placeholder": "p. ej. https://1.1.1.1/dns-query, 8.8.8.8",
+  "node_dns_hint": "Los nombres de sitios se consultan a través de este nodo, sin alternativa. La dirección de su servidor también los usa primero y, si no son accesibles desde aquí, el DNS global. En nodos HTTP use direcciones https://.",
+  "node_dns_error": "Cada entrada debe ser una IP, IP:puerto o dirección https://, 4 como máximo."
 }

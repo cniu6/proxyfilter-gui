@@ -191,6 +191,7 @@ pub(super) fn render(app: &ProxyFilterApp, draft: &NodeDraft, cx: &Context<Proxy
             },
             cx,
         ))
+        .child(super::node_dns::render(draft, cx))
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()

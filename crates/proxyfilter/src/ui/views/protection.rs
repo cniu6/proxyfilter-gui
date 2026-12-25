@@ -1,6 +1,7 @@
 //! Mixed settings have a smaller scope than OS-wide traffic control.
 mod controls;
 mod fakeip;
+mod global_dns;
 mod strict;
 
 use self::controls::{choices, dropdown, toggle};
@@ -25,11 +26,12 @@ use proxyfilter_core::{
 pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl IntoElement {
     // Build from one profile without cloning potentially large imported lists. No
     // listener borrows this guard; release it before querying the running core.
-    let (left, right, builtin_dns) = {
+    let (left, right, global_dns, builtin_dns) = {
         let cfg = app.core.config.read();
         (
             detection(app, &cfg.advanced_protection, &cfg.dns_and_leak, cx),
             routing(&cfg.advanced_protection, &cfg.dns_and_leak, cx),
+            global_dns::render(app, &cfg.dns_and_leak.server, cx),
             fakeip::render(app, &cfg.dns_and_leak.server, cx),
         )
     };
@@ -47,6 +49,7 @@ pub fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> impl In
         .child(strict::render(app, cx))
         .child(diagnostics(app, cx))
         .child(settings)
+        .child(global_dns)
         .child(builtin_dns)
 }
 

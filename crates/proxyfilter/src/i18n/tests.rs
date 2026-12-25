@@ -42,6 +42,10 @@ fn known(word: &str) -> bool {
             | "WinTun"
             | "Callout"
             | "DoH"
+            // The parts of a DoH address, shown as an example to type.
+            | "https"
+            | "dns"
+            | "query"
             | "DoT"
             | "IPv"
             | "ICMPv"

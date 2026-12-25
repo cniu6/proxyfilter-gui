@@ -8,6 +8,7 @@ use proxyfilter_core::{
     UpstreamRoute,
 };
 use proxyfilter_engine::chain::{bare_host, reach_exit};
+use proxyfilter_engine::dns::resolve_node;
 use proxyfilter_engine::nic::{connect_tcp_interface, NicFamilyMismatch};
 
 /// Structural fingerprint of a chain hop (direct node or recursive proxy group)
@@ -145,9 +146,10 @@ pub(super) async fn measure_chain(
             }
         }
         let entry = route.entry();
-        let targets: Vec<SocketAddr> = lookup_host((bare_host(&entry.host), entry.port))
+        let targets: Vec<SocketAddr> = resolve_node(entry, bare_host(&entry.host), entry.port)
             .await
             .map_err(|_| Problem::new(tr::resolve, "PF1204"))?
+            .into_iter()
             .take(8)
             .collect();
         if targets.is_empty() {
@@ -249,6 +251,7 @@ mod tests {
             cipher: None,
             tls_skip_verify: false,
             bind_nic_id: None,
+            dns: Vec::new(),
             tags: vec![],
             latency_ms: Some(12),
             healthy: true,

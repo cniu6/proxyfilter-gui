@@ -1,0 +1,231 @@
+//! One question to one resolver, over plain DNS or DNS-over-HTTPS, on a
+//! socket of our own or on a stream something else opened (a proxy tunnel).
+
+use super::wire;
+use crate::tun::device::OutboundGuard;
+use crate::upstream::{tls, Io};
+use anyhow::{bail, ensure, Context, Result};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Bytes;
+use hyper::header::{ACCEPT, CONTENT_TYPE, HOST};
+use hyper::{Request, Version};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use proxyfilter_core::{DnsUpstream, DohUrl};
+use std::net::{IpAddr, SocketAddr};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpSocket, TcpStream, UdpSocket};
+
+const DNS_MESSAGE: &str = "application/dns-message";
+const MAX_MESSAGE: usize = u16::MAX as usize;
+
+/// Ask `server` from this machine. `guard` keeps the socket out of our own
+/// capture. A DoH server written as a name is looked up with `bootstrap`
+/// first, or the system resolver when there is none. The caller bounds the
+/// time.
+pub(crate) async fn direct(
+    server: &DnsUpstream,
+    packet: &[u8],
+    guard: OutboundGuard,
+    bootstrap: &[SocketAddr],
+) -> Result<Vec<u8>> {
+    let response = match server {
+        DnsUpstream::Plain(addr) => {
+            let response = udp(*addr, packet, guard).await?;
+            if wire::is_truncated(&response) {
+                framed(&mut connect(*addr, guard).await?, packet).await?
+            } else {
+                response
+            }
+        }
+        DnsUpstream::Https(url) => {
+            let mut last = None;
+            let mut stream = None;
+            for ip in addresses(url, guard, bootstrap).await?.into_iter().take(4) {
+                match connect(SocketAddr::new(ip, url.port), guard).await {
+                    Ok(connected) => {
+                        stream = Some(connected);
+                        break;
+                    }
+                    Err(err) => last = Some(err),
+                }
+            }
+            let Some(stream) = stream else {
+                return Err(last.unwrap_or_else(|| anyhow::anyhow!("无法解析 DoH 服务器地址")));
+            };
+            https(Box::new(stream), url, packet).await?
+        }
+    };
+    checked(response, packet)
+}
+
+/// Ask a DoH server at an address found for its name.
+pub(crate) async fn direct_at(
+    url: &DohUrl,
+    ip: IpAddr,
+    packet: &[u8],
+    guard: OutboundGuard,
+) -> Result<Vec<u8>> {
+    let stream = connect(SocketAddr::new(ip, url.port), guard).await?;
+    checked(https(Box::new(stream), url, packet).await?, packet)
+}
+
+/// Ask `server` over a stream already connected to it (TCP DNS, or TLS and
+/// HTTP for DoH).
+pub(crate) async fn over_stream(
+    mut io: Box<dyn Io>,
+    server: &DnsUpstream,
+    packet: &[u8],
+) -> Result<Vec<u8>> {
+    let response = match server {
+        DnsUpstream::Plain(_) => framed(&mut io, packet).await?,
+        DnsUpstream::Https(url) => https(io, url, packet).await?,
+    };
+    checked(response, packet)
+}
+
+fn checked(response: Vec<u8>, packet: &[u8]) -> Result<Vec<u8>> {
+    ensure!(
+        wire::response_id(&response) == wire::response_id(packet)
+            && wire::is_response(&response)
+            && wire::matches_question(&response, packet),
+        "上游响应不匹配"
+    );
+    Ok(response)
+}
+
+async fn addresses(
+    url: &DohUrl,
+    guard: OutboundGuard,
+    bootstrap: &[SocketAddr],
+) -> Result<Vec<IpAddr>> {
+    if let Some(ip) = url.ip() {
+        return Ok(vec![ip]);
+    }
+    if bootstrap.is_empty() {
+        let found = tokio::net::lookup_host((url.host.as_str(), url.port)).await?;
+        return Ok(found.map(|a| a.ip()).collect());
+    }
+    let query = wire::build_query(0, &url.host, wire::TYPE_A).context("域名无法编码")?;
+    for &resolver in bootstrap {
+        let Ok(response) = udp(resolver, &query, guard).await else {
+            continue;
+        };
+        if let Ok(parsed) = wire::parse_response_addrs(&response) {
+            if !parsed.addrs.is_empty() {
+                return Ok(parsed.addrs);
+            }
+        }
+    }
+    bail!("无法解析 DoH 服务器地址")
+}
+
+async fn udp(resolver: SocketAddr, packet: &[u8], guard: OutboundGuard) -> Result<Vec<u8>> {
+    let bind: SocketAddr = if resolver.is_ipv4() {
+        ([0, 0, 0, 0], 0).into()
+    } else {
+        ([0u16; 8], 0).into()
+    };
+    let socket = UdpSocket::bind(bind).await?;
+    guard.protect(&socket, resolver)?;
+    socket.connect(resolver).await?;
+    socket.send(packet).await?;
+    let id = wire::response_id(packet);
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let n = socket.recv(&mut buf).await?;
+        let response = &buf[..n];
+        if wire::response_id(response) == id
+            && wire::is_response(response)
+            && wire::matches_question(response, packet)
+        {
+            return Ok(response.to_vec());
+        }
+    }
+}
+
+async fn connect(server: SocketAddr, guard: OutboundGuard) -> Result<TcpStream> {
+    let socket = if server.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    guard.protect(&socket, server)?;
+    let stream = socket.connect(server).await?;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
+
+/// RFC 1035 TCP framing: a two-byte length before each message.
+async fn framed<S>(stream: &mut S, packet: &[u8]) -> Result<Vec<u8>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + ?Sized,
+{
+    let len = u16::try_from(packet.len()).context("查询过长")?;
+    let mut message = len.to_be_bytes().to_vec();
+    message.extend_from_slice(packet);
+    stream.write_all(&message).await?;
+    stream.flush().await?;
+    let mut len_buf = [0u8; 2];
+    stream.read_exact(&mut len_buf).await?;
+    let len = usize::from(u16::from_be_bytes(len_buf));
+    ensure!(len > 0, "上游 TCP 响应为空");
+    let mut response = vec![0u8; len];
+    stream.read_exact(&mut response).await?;
+    Ok(response)
+}
+
+/// RFC 8484 POST over a fresh TLS connection to `url`.
+async fn https(io: Box<dyn Io>, url: &DohUrl, packet: &[u8]) -> Result<Vec<u8>> {
+    let (io, h2) = tls::connect_https(io, &url.host).await?;
+    let io = TokioIo::new(io);
+    let body = Full::new(Bytes::copy_from_slice(packet));
+    let request = Request::post(if h2 {
+        format!("https://{}{}", url.authority(), url.path)
+    } else {
+        url.path.clone()
+    })
+    .header(CONTENT_TYPE, DNS_MESSAGE)
+    .header(ACCEPT, DNS_MESSAGE);
+    // The connection is driven here, beside the request, so nothing outlives
+    // the query or depends on another runtime.
+    if h2 {
+        let request = request.version(Version::HTTP_2).body(body)?;
+        let (mut sender, connection) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await?;
+        exchange(sender.send_request(request), connection).await
+    } else {
+        let request = request.header(HOST, url.authority()).body(body)?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(io).await?;
+        exchange(sender.send_request(request), connection).await
+    }
+}
+
+async fn exchange<E>(
+    response: impl std::future::Future<Output = hyper::Result<hyper::Response<hyper::body::Incoming>>>,
+    connection: impl std::future::Future<Output = std::result::Result<(), E>>,
+) -> Result<Vec<u8>> {
+    let read = async {
+        let response = response.await?;
+        ensure!(
+            response.status() == 200,
+            "DoH 服务器返回 {}",
+            response.status()
+        );
+        let body = Limited::new(response.into_body(), MAX_MESSAGE)
+            .collect()
+            .await
+            .map_err(|_| anyhow::anyhow!("DoH 响应读取失败"))?;
+        Ok(body.to_bytes().to_vec())
+    };
+    tokio::pin!(read, connection);
+    tokio::select! {
+        biased;
+        result = &mut read => result,
+        // A server may close right after answering; what arrived still counts.
+        _ = &mut connection => read.await,
+    }
+}
+
+#[cfg(test)]
+#[path = "transport_tests.rs"]
+mod tests;

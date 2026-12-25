@@ -3,9 +3,10 @@
 use super::{Policy, Session, Target};
 use crate::mixed::{Blocked, Endpoint};
 use crate::nic::{
-    bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback, resolve_interface,
+    bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback, connect_tcp_interface,
+    resolve_interface, MEMBER_TIMEOUT,
 };
-use crate::upstream::{shadowsocks, socks5, Credentials};
+use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -33,7 +34,7 @@ pub(super) async fn open(
             .and_then(|h| h.strip_suffix(']'))
             .unwrap_or(&node.host);
         let hop = Endpoint::new(host, node.port)?;
-        let upstream = resolve(session, policy, &hop.host, hop.port, |ip| {
+        let upstream = resolve(session, policy, &hop.host, hop.port, Some(node), |ip| {
             !policy.blocks_ipv6(target, ip)
         })
         .await?;
@@ -50,7 +51,7 @@ pub(super) async fn open(
             _ => bail!("UDP requires a usable selected route"),
         };
     }
-    let direct = resolve(session, policy, &target.host, target.port, |ip| {
+    let direct = resolve(session, policy, &target.host, target.port, None, |ip| {
         policy.permits_resolved(session, target, ip, action)
     })
     .await?;
@@ -83,15 +84,16 @@ async fn resolve(
     policy: &Policy,
     host: &str,
     port: u16,
+    node: Option<&ProxyNode>,
     permits: impl Fn(IpAddr) -> bool,
 ) -> Result<SocketAddr> {
     ensure!(port != 0, "invalid UDP destination port");
     let mut rejected = None;
-    for addr in crate::dns::resolve_direct(host, port)
-        .await?
-        .into_iter()
-        .take(16)
-    {
+    let addrs = match node {
+        Some(node) => crate::dns::resolve_node(node, host, port).await?,
+        None => crate::dns::resolve_direct(host, port).await?,
+    };
+    for addr in addrs.into_iter().take(16) {
         let ip = addr.ip().to_canonical();
         if let Some(reason) = session.loop_check(&ip.to_string(), port) {
             rejected = Some(Blocked(reason));
@@ -102,6 +104,55 @@ async fn resolve(
         }
     }
     Err(rejected.context("no address for UDP hop")?.into())
+}
+
+/// The address a node's own DNS gives for `target`, asked through the node
+/// over TCP. None when the node leaves names to itself.
+pub(super) async fn through_node(
+    session: &Session,
+    policy: &Policy,
+    target: &Target,
+    node: &ProxyNode,
+    via_nic: Option<&str>,
+    nic_missing_policy: NicMissingPolicy,
+) -> Result<Option<IpAddr>> {
+    let host = node
+        .host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(&node.host);
+    let hop = Endpoint::new(host, node.port)?;
+    let hop = &hop;
+    crate::dns::resolve_through(node, &target.host, |host, port| async move {
+        let upstream = resolve(session, policy, &hop.host, hop.port, Some(node), |ip| {
+            !policy.blocks_ipv6(target, ip)
+        })
+        .await?;
+        check_proxy_target(session, target, upstream)?;
+        let guard = &session.published.ctx.loop_guard;
+        let connected = match via_nic.or(node.bind_nic_id.as_deref()) {
+            // A set of adapters fails over here as it does for the flow.
+            Some(id) => {
+                let prepare = |socket: &TcpSocket, bound: bool| {
+                    Ok(guard.socket_guard(bound).protect(socket, upstream)?)
+                };
+                connect_tcp_interface(upstream, id, nic_missing_policy, MEMBER_TIMEOUT, prepare)
+                    .await??
+            }
+            None => {
+                let tcp = if upstream.is_ipv4() {
+                    TcpSocket::new_v4()?
+                } else {
+                    TcpSocket::new_v6()?
+                };
+                guard.socket_guard(false).protect(&tcp, upstream)?;
+                tcp.connect(upstream).await?
+            }
+        };
+        let stream = UpstreamStream::new(connected)?;
+        crate::chain::tunnel(stream, node, &host, port).await
+    })
+    .await
 }
 
 fn check_proxy_target(session: &Session, target: &Target, upstream: SocketAddr) -> Result<()> {

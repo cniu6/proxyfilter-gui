@@ -17,6 +17,7 @@ fn node(id: &str, host: &str, port: u16, nic: Option<&str>) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: nic.map(str::to_owned),
+        dns: Vec::new(),
         tags: vec![],
         latency_ms: None,
         healthy: false,

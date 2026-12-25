@@ -23,6 +23,7 @@ fn sample_node(id: &str, name: &str) -> ProxyNode {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        dns: Vec::new(),
         tags: vec!["lan".into(), "fast".into()],
         latency_ms: Some(42),
         healthy: true,

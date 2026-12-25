@@ -131,6 +131,14 @@ impl AppConfig {
                 Issue::ProxyInterface.at(Position::Node(i + 1))
             );
             ensure!(
+                node.dns.len() <= crate::MAX_NODE_DNS
+                    && node
+                        .dns
+                        .iter()
+                        .all(|d| crate::parse_dns_upstream(d).is_some_and(|s| s.is_usable())),
+                Issue::InvalidFields.at(Position::Node(i + 1))
+            );
+            ensure!(
                 crate::model::valid_tags(&node.tags),
                 Issue::InvalidFields.at(Position::Node(i + 1))
             );

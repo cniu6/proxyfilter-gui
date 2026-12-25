@@ -20,6 +20,11 @@ smoltcp.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"
 rustls-native-certs = "0.8"
+# DNS-over-HTTPS; some public resolvers only answer HTTP/2. The desktop crate
+# already locks these versions.
+hyper = { version = "1", features = ["client", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 ring = "0.17"
 md-5 = "0.10"
 proxyfilter-core = { path = "../proxyfilter-core" }
@@ -64,5 +69,6 @@ windows-sys = { version = "0.61.2", features = [
 libc = "0.2"
 
 [dev-dependencies]
+hyper = { version = "1", features = ["server", "http1", "http2"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 tempfile = "3"

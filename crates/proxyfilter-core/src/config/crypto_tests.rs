@@ -30,6 +30,7 @@ fn sample_config(host: &str) -> AppConfig {
         tls_skip_verify: false,
         supports_udp: true,
         bind_nic_id: None,
+        dns: Vec::new(),
         tags: vec![],
         latency_ms: None,
         healthy: false,

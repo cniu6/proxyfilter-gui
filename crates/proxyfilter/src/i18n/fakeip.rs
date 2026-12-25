@@ -25,4 +25,18 @@ crate::i18n::catalog! {
     stat_mappings(used, capacity);
     stat_closed(count);
     stat_errors(count);
+    dns_title;
+    dns_summary;
+    app_lookups;
+    app_lookups_detail;
+    doh;
+    doh_detail;
+    doh_urls;
+    doh_urls_placeholder;
+    doh_only;
+    doh_only_detail;
+    invalid_server;
+    invalid_doh;
+    doh_needs_ip;
+    dns_hint;
 }

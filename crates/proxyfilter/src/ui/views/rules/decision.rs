@@ -173,6 +173,7 @@ mod tests {
             tls_skip_verify: false,
             supports_udp: true,
             bind_nic_id: Some("private-adapter".into()),
+            dns: Vec::new(),
             tags: vec![],
             latency_ms: None,
             healthy: false,

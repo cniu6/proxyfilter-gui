@@ -388,12 +388,18 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
                     )?;
                 }
             }
+            // The exit's own DNS, if it has one, is asked through the route.
+            let resolved = crate::dns::resolve_through(&route.exit, &target_host, |host, port| {
+                tunnel_to(req, route, host, port)
+            })
+            .await?;
+            let asked_host = resolved.map_or_else(|| target_host.clone(), |ip| ip.to_string());
             // Every hop (TLS, SOCKS, HTTP, Shadowsocks) uses the byte-by-byte bounded
             // handshake (with HOP_TIMEOUT), so server-first payload bytes are never lost.
             let stream = crate::chain::connect_route(
                 UpstreamStream::new(stream)?,
                 route,
-                &target_host,
+                &asked_host,
                 dst.port(),
             )
             .await?;
@@ -406,9 +412,32 @@ pub(crate) async fn connect_tcp(req: &UpstreamTarget, dst: SocketAddr) -> Result
     }
 }
 
+/// A tunnel to `host:port` through `route`, on a connection of its own.
+async fn tunnel_to(
+    req: &UpstreamTarget,
+    route: &UpstreamRoute,
+    host: String,
+    port: u16,
+) -> Result<UpstreamStream> {
+    let entry = route.entry();
+    let nic = req.nic.as_deref().or(entry.bind_nic_id.as_deref());
+    let mut last_err = None;
+    for hop in resolve_proxy_hops(entry).await? {
+        ensure_no_upstream_loop_host(&req.ctx, &host, port, hop)?;
+        match dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await {
+            Ok(stream) => {
+                let stream = UpstreamStream::new(stream)?;
+                return crate::chain::connect_route(stream, route, &host, port).await;
+            }
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("无法解析代理节点地址")))
+}
+
 async fn resolve_proxy_hops(proxy: &ProxyNode) -> Result<Vec<SocketAddr>> {
     let mut hops: Vec<SocketAddr> =
-        crate::dns::resolve_direct(strip_brackets(&proxy.host), proxy.port)
+        crate::dns::resolve_node(proxy, strip_brackets(&proxy.host), proxy.port)
             .await?
             .into_iter()
             .map(canonical)
@@ -705,6 +734,21 @@ pub(crate) async fn run_udp(
             }
         }
     });
+    let mut target = target;
+    if let (Some(asked), Some(route)) = (target.as_mut(), req.node.as_ref()) {
+        let resolved = crate::dns::resolve_through(&route.exit, &asked.host, |host, port| {
+            tunnel_to(&req, route, host, port)
+        })
+        .await;
+        match resolved {
+            Ok(Some(ip)) => asked.host = ip.to_string(),
+            Ok(None) => {}
+            Err(_) => {
+                req.flow.fail_with(proxyfilter_core::FailureReason::Resolve);
+                return;
+            }
+        }
+    }
     let hdr = match (&peer, &target) {
         (UdpPeer::Socks5(_), Some(target)) => match wire::target_header(target) {
             Some(h) => Some(h),
@@ -839,6 +883,7 @@ mod tests {
             cipher: None,
             tls_skip_verify: false,
             bind_nic_id: None,
+            dns: Vec::new(),
             latency_ms: None,
             healthy: true,
             tags: vec![],
@@ -880,3 +925,7 @@ mod guard_tests {
         assert!(ensure_ipv6_guard(&ctx, v6, hop4).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "upstream_dns_tests.rs"]
+mod dns_tests;
