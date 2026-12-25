@@ -16,6 +16,7 @@ use crate::ui::widgets::{
     control::ControlExt,
     dashed_group::{self, Edge},
     dense_table::{self as dt, Col},
+    hold::pointer_watch,
     pill::POSITION_W,
     reorder,
 };
@@ -159,8 +160,14 @@ fn natural(rows: &[RuleRow], cx: &App) -> Natural {
 /// at its actual evaluation position, after status/protocol/search filtering.
 pub(in crate::ui::views::rules) fn visible(app: &ProxyFilterApp, cx: &App) -> Vec<RuleRow> {
     let cfg = app.core.config.read();
-    let hits = app.core.rule_engine.hit_snapshot();
-    let default_hits = app.core.rule_engine.default_hit_count();
+    let live_hits;
+    let (hits, default_hits) = match app.rules_frozen_hits.as_ref() {
+        Some((hits, default_hits)) => (hits, *default_hits),
+        None => {
+            live_hits = app.core.rule_engine.hit_snapshot();
+            (&live_hits, app.core.rule_engine.default_hit_count())
+        }
+    };
     let search = app.rule_screen.search.text(cx);
     let nics = app
         .interfaces
@@ -177,7 +184,7 @@ pub(in crate::ui::views::rules) fn visible(app: &ProxyFilterApp, cx: &App) -> Ve
         },
         app.rule_screen.proto,
         &search,
-        &hits,
+        hits,
         default_hits,
         &nics,
     )
@@ -382,15 +389,24 @@ pub(in crate::ui::views::rules) fn render(
     } else {
         tr::enabled_of_total(enabled, total)
     };
-    frame.child(dashed_group::align_footer(dt::footer(
-        footer_left,
-        if reorder_ok && total > 1 {
-            crate::i18n::rules::drag_order_hint()
-        } else {
-            tr::order_hint()
-        },
-        cx,
-    )))
+    let weak = cx.weak_entity();
+    let watch = pointer_watch(app.rules_hovered, move |inside, cx| {
+        let _ = weak.update(cx, |this, cx| {
+            this.hover_rules(inside);
+            cx.notify();
+        });
+    });
+    frame
+        .child(dashed_group::align_footer(dt::footer(
+            footer_left,
+            if reorder_ok && total > 1 {
+                crate::i18n::rules::drag_order_hint()
+            } else {
+                tr::order_hint()
+            },
+            cx,
+        )))
+        .child(watch)
 }
 
 fn group_header_el(

@@ -2,8 +2,10 @@
 //! 命令经按钮回调提交到控制器，由后台线程执行；失败如实显示，不冒充成功。
 
 use super::{rows, SaveNotice};
+use crate::core::net_check::parse_host_port;
+use crate::core::wifi::{ConnectivityState, WifiStatus};
 use crate::i18n::wifi as tr;
-use crate::ui::components::{card, hint, section_header, setting_switch_row};
+use crate::ui::components::{card, hint, horizontal_rule, section_header, setting_switch_row};
 use crate::ui::tokens::{BODY, ROW_RADIUS};
 use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::widgets::segmented::segmented;
@@ -33,7 +35,7 @@ pub(in crate::ui) fn reason_text(reason: UnavailableReason) -> &'static str {
 }
 
 /// 对可自行处理的原因给出明确的操作建议；其余原因不显示，避免误导。
-fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
+pub(super) fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
     match reason {
         UnavailableReason::PermissionDenied => Some(tr::permission_hint()),
         UnavailableReason::AccessDenied if cfg!(target_os = "macos") => Some(tr::access_hint()),
@@ -44,7 +46,7 @@ fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
 
 /// 只在系统确有对应设置页的原因上提供一键跳转：Windows 的位置隐私设置，
 /// 以及 macOS 的定位服务。其余平台和原因不显示，避免指向不存在的页面。
-fn offers_privacy_settings(reason: UnavailableReason) -> bool {
+pub(super) fn offers_privacy_settings(reason: UnavailableReason) -> bool {
     match reason {
         UnavailableReason::PermissionDenied => cfg!(windows),
         UnavailableReason::AccessDenied => cfg!(target_os = "macos"),
@@ -52,7 +54,7 @@ fn offers_privacy_settings(reason: UnavailableReason) -> bool {
     }
 }
 
-fn privacy_button(id: &'static str, cx: &Context<ProxyFilterApp>) -> Button {
+pub(super) fn privacy_button(id: impl Into<ElementId>, cx: &Context<ProxyFilterApp>) -> Button {
     Button::new(id)
         .icon(IconName::Settings)
         .text_label(tr::open_privacy_settings())
@@ -84,14 +86,8 @@ fn notice_text(notice: SaveNotice) -> &'static str {
 /// 构造整页。控制器尚未在后台加载完成时显示等待态，不查询、不写盘。
 pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme().clone();
-    // Same shape as the other tool tabs: one card with the title, its
-    // action and the notes on what the page does and never does.
     let header = |action: Option<AnyElement>, cx: &mut Context<ProxyFilterApp>| {
-        card(cx)
-            .gap_2()
-            .child(section_header(tr::title(), tr::subtitle(), action, cx))
-            .child(hint(tr::opt_in_warning(), cx))
-            .child(hint(tr::privacy_note(), cx))
+        card(cx).child(section_header(tr::title(), tr::subtitle(), action, cx))
     };
 
     let Some(controller) = app.wifi.controller_ref() else {
@@ -142,7 +138,9 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
 
     let mut settings_card = card(cx)
         .child(toggle)
-        .child(interval_row(app, status.poll_secs, cx));
+        .child(interval_row(app, status.poll_secs, cx))
+        .child(horizontal_rule(cx))
+        .child(connectivity_row(app, &status, cx));
     if app.wifi.saving {
         settings_card = settings_card.child(hint(tr::saving(), cx));
     }
@@ -275,6 +273,101 @@ fn interval_row(app: &ProxyFilterApp, poll_secs: u16, cx: &mut Context<ProxyFilt
                 })),
         );
     row.child(buttons)
+}
+
+/// 连通性检测开关、目标地址输入框、应用/立即检测按钮与结果徽标。
+fn connectivity_row(
+    app: &ProxyFilterApp,
+    status: &WifiStatus,
+    cx: &mut Context<ProxyFilterApp>,
+) -> Div {
+    let theme = cx.theme().clone();
+    let toggle = setting_switch_row(
+        "wifi-check-connectivity",
+        tr::check_connectivity(),
+        tr::check_connectivity_hint(),
+        status.check_connectivity,
+        cx.listener(|app, next: &bool, _, cx| {
+            let value = *next;
+            app.save_wifi(cx, move |controller| {
+                controller.set_check_connectivity(value)
+            });
+        }),
+        cx,
+    );
+    let badge = match status.connectivity {
+        ConnectivityState::Idle => None,
+        ConnectivityState::Checking => Some((tr::checking().to_owned(), theme.muted_foreground)),
+        ConnectivityState::Reachable(ms) => {
+            let text = if ms < 1 {
+                tr::net_reachable_fast().to_owned()
+            } else {
+                tr::net_reachable(&ms.to_string())
+            };
+            Some((text, theme.success))
+        }
+        ConnectivityState::Unreachable(n) => {
+            let text = if n >= 2 {
+                tr::net_unreachable_failover().to_owned()
+            } else {
+                tr::net_unreachable().to_owned()
+            };
+            Some((text, theme.danger))
+        }
+    };
+    let checking = matches!(status.connectivity, ConnectivityState::Checking);
+    let controls = h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(hint(tr::check_target(), cx))
+        .child(div().w(px(190.)).child(crate::ui::widgets::control::input(
+            &app.wifi.check_target.entity(),
+            tr::check_target_placeholder(),
+        )))
+        .child(
+            Button::new("wifi-check-target-save")
+                .text_label(tr::apply_interval())
+                .disabled(app.wifi.saving)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    let raw = app.wifi.check_target.text(cx);
+                    if parse_host_port(&raw).is_none() {
+                        app.message(tr::check_target_invalid());
+                        cx.notify();
+                        return;
+                    }
+                    app.save_wifi(cx, move |controller| controller.set_check_target(raw));
+                })),
+        )
+        .child(
+            Button::new("wifi-check-now")
+                .text_label(if checking {
+                    tr::checking()
+                } else {
+                    tr::check_now()
+                })
+                .disabled(checking)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(c) = app.wifi.controller_ref() {
+                        c.test_connectivity();
+                    }
+                    cx.notify();
+                })),
+        )
+        .when_some(badge, |row, (label, color)| {
+            row.child(
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(ROW_RADIUS)
+                    .bg(color.opacity(0.14))
+                    .text_size(BODY)
+                    .font_medium()
+                    .text_color(color)
+                    .child(label),
+            )
+        });
+    v_flex().gap_2().child(toggle).child(controls)
 }
 
 #[cfg(test)]

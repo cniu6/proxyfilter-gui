@@ -124,8 +124,16 @@ impl ProxyFilterApp {
         let hover_bg = theme.secondary_hover;
         let fg = theme.foreground;
         let holding = match self.active_tab {
-            NavTab::Connections => self.conn_view.order_held(),
+            NavTab::Connections => self.conn_hover_frozen() || self.conn_view.order_held(),
             NavTab::Tools => self.tool_tab == ToolTab::Sockets && self.port_lookup.order_held(),
+            NavTab::Rules => self.rules_listed() && self.desk.hold_order && self.rules_hovered,
+            NavTab::Proxies => {
+                self.node.is_none()
+                    && self.group.is_none()
+                    && self.chain.is_none()
+                    && self.desk.hold_order
+                    && self.proxies_hovered
+            }
             _ => false,
         };
         let right = h_flex()
@@ -146,8 +154,8 @@ impl ProxyFilterApp {
                         .py_0p5()
                         .rounded_full()
                         .border_1()
-                        .border_color(theme.primary.opacity(0.5))
-                        .bg(theme.primary.opacity(0.1))
+                        .border_color(theme.primary.opacity(0.32))
+                        .bg(theme.primary.opacity(0.08))
                         .text_color(theme.foreground)
                         .child(
                             Icon::new(AssetIcon::MousePointer2)

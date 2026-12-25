@@ -56,6 +56,7 @@ fn known(word: &str) -> bool {
             | "ns"
             | "min"
             | "localhost"
+            | "baidu"
             | "example"
             | "org"
             | "com"

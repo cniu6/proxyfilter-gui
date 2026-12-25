@@ -16,6 +16,61 @@ use tokio::time::timeout;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Addresses tried or listed for one name.
 const MAX_ADDRESSES: usize = 16;
+/// Default direct TCP reachability target (no payload, bare connect).
+pub(crate) const DEFAULT_CHECK_TARGET: &str = "baidu.com:80";
+
+/// Parse `host:port` or `[ipv6]:port`, rejecting port 0, control characters,
+/// any whitespace, empty hosts, and inputs longer than 256 bytes.
+pub(crate) fn parse_host_port(raw: &str) -> Option<(String, u16)> {
+    if raw.is_empty() || raw.len() > 256 {
+        return None;
+    }
+    if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let parse_port = |s: &str| -> Option<u16> {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u16>().ok())?
+            .filter(|&p| p > 0)
+    };
+    if let Some(inner) = raw.strip_prefix('[') {
+        let (host, tail) = inner.split_once(']')?;
+        let ip = host.parse::<std::net::Ipv6Addr>().ok()?;
+        let port = parse_port(tail.strip_prefix(':')?)?;
+        return Some((ip.to_string(), port));
+    }
+    let (host, port_str) = raw.rsplit_once(':')?;
+    if host.is_empty() || host.contains(':') {
+        return None;
+    }
+    let valid_host = host.trim_end_matches('.').split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    });
+    if !valid_host {
+        return None;
+    }
+    let port = parse_port(port_str)?;
+    Some((host.to_owned(), port))
+}
+
+/// Blocking direct TCP reachability check reusing [`reach`] with a 5 s timeout
+/// and [`LoopGuard`]. Intended for background worker threads such as Wi-Fi
+/// connectivity checks; sends no payload and returns elapsed milliseconds.
+pub(crate) fn probe_tcp_blocking(target: &str, guard: &LoopGuard) -> Result<u32, ()> {
+    let (host, port) = parse_host_port(target).ok_or(())?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .map_err(|_| ())?;
+    rt.block_on(reach(&host, port, guard))
+        .map(|r| r.ms)
+        .map_err(|_| ())
+}
 
 /// Addresses the system resolver returned, in its order and without repeats.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,10 +184,45 @@ async fn reach(host: &str, port: u16, guard: &LoopGuard) -> Result<Reached, Prob
 
 #[cfg(test)]
 mod tests {
-    use super::{reach, resolve};
+    use super::{parse_host_port, probe_tcp_blocking, reach, resolve};
     use proxyfilter_engine::LoopGuard;
     use std::net::{IpAddr, Ipv4Addr};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn parse_host_port_accepts_valid_and_rejects_bad_inputs() {
+        assert_eq!(
+            parse_host_port("baidu.com:80"),
+            Some(("baidu.com".into(), 80))
+        );
+        assert_eq!(
+            parse_host_port("127.0.0.1:443"),
+            Some(("127.0.0.1".into(), 443))
+        );
+        assert_eq!(parse_host_port("[::1]:8080"), Some(("::1".into(), 8080)));
+        assert_eq!(parse_host_port("baidu.com:0"), None);
+        assert_eq!(parse_host_port("baidu.com"), None);
+        assert_eq!(parse_host_port(" baidu.com:80"), None);
+        assert_eq!(parse_host_port("baidu.com:80 "), None);
+        assert_eq!(parse_host_port("baidu.com\n:80"), None);
+        assert_eq!(parse_host_port("::1:80"), None);
+        assert_eq!(parse_host_port("[not-ip]:80"), None);
+        assert_eq!(
+            parse_host_port(&format!("{}.com:80", "a".repeat(253))),
+            None
+        );
+    }
+
+    #[test]
+    fn blocking_probe_reaches_open_local_port_and_rejects_closed() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let guard = LoopGuard::new();
+        assert!(probe_tcp_blocking(&format!("127.0.0.1:{port}"), &guard).is_ok());
+        drop(listener);
+        assert!(probe_tcp_blocking(&format!("127.0.0.1:{port}"), &guard).is_err());
+        assert!(probe_tcp_blocking("bad input", &guard).is_err());
+    }
 
     #[tokio::test]
     async fn an_open_local_port_is_reached_and_a_closed_one_is_refused() {

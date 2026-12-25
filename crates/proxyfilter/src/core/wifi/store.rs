@@ -3,6 +3,7 @@
 //! never enter the routing config or an imported profile. A failed write is a
 //! real error -- callers never report "saved" unless this returned Ok.
 
+use crate::core::net_check::{parse_host_port, DEFAULT_CHECK_TARGET};
 use proxyfilter_engine::wifi::{Candidate, DEFAULT_POLL_SECS, MAX_POLL_SECS, MIN_POLL_SECS};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -21,6 +22,10 @@ pub struct WifiConfig {
     pub enabled: bool,
     #[serde(default = "default_poll")]
     pub poll_secs: u16,
+    #[serde(default = "default_check_connectivity")]
+    pub check_connectivity: bool,
+    #[serde(default = "default_check_target")]
+    pub check_target: String,
     /// Per adapter key (opaque adapter id) -> ordered saved-network ids. Index
     /// order is priority: earlier entries are preferred.
     #[serde(default)]
@@ -38,11 +43,21 @@ fn default_poll() -> u16 {
     DEFAULT_POLL_SECS
 }
 
+fn default_check_connectivity() -> bool {
+    true
+}
+
+fn default_check_target() -> String {
+    DEFAULT_CHECK_TARGET.to_owned()
+}
+
 impl Default for WifiConfig {
     fn default() -> Self {
         Self {
             enabled: false,
             poll_secs: DEFAULT_POLL_SECS,
+            check_connectivity: default_check_connectivity(),
+            check_target: default_check_target(),
             adapters: Vec::new(),
         }
     }
@@ -54,6 +69,12 @@ impl WifiConfig {
     /// entries cannot create ambiguous priorities.
     pub fn normalize(&mut self) {
         self.poll_secs = self.poll_secs.clamp(MIN_POLL_SECS, MAX_POLL_SECS);
+        let trimmed = self.check_target.trim();
+        if trimmed.is_empty() || parse_host_port(trimmed).is_none() {
+            self.check_target = default_check_target();
+        } else if trimmed.len() != self.check_target.len() {
+            self.check_target = trimmed.to_owned();
+        }
         for a in &mut self.adapters {
             let mut seen = std::collections::HashSet::new();
             a.networks.retain(|n| {
@@ -276,6 +297,8 @@ mod tests {
         let cfg = WifiConfig {
             enabled: true,
             poll_secs: 45,
+            check_connectivity: false,
+            check_target: "127.0.0.1:8080".into(),
             adapters: vec![AdapterPreference {
                 id: "wlan0".into(),
                 networks: vec!["Home".into()],
@@ -283,6 +306,40 @@ mod tests {
         };
         store.save(&cfg).unwrap();
         assert_eq!(store.load(), cfg);
+    }
+
+    #[test]
+    fn legacy_toml_without_connectivity_fields_loads_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        fs::write(
+            &path,
+            "enabled = true\npoll_secs = 20\n\n[[adapters]]\nid = \"wlan0\"\nnetworks = [\"Home\"]\n",
+        )
+        .unwrap();
+        let store = WifiStore::new(dir.path());
+        let loaded = store.load();
+        assert!(loaded.enabled);
+        assert_eq!(loaded.poll_secs, 20);
+        assert!(loaded.check_connectivity);
+        assert_eq!(loaded.check_target, DEFAULT_CHECK_TARGET);
+        assert_eq!(loaded.adapters[0].networks, vec!["Home"]);
+    }
+
+    #[test]
+    fn normalize_trims_and_resets_invalid_check_target() {
+        let mut cfg = WifiConfig {
+            check_target: "  example.com:443  ".into(),
+            ..Default::default()
+        };
+        cfg.normalize();
+        assert_eq!(cfg.check_target, "example.com:443");
+        cfg.check_target = "not valid".into();
+        cfg.normalize();
+        assert_eq!(cfg.check_target, DEFAULT_CHECK_TARGET);
+        cfg.check_target = "   ".into();
+        cfg.normalize();
+        assert_eq!(cfg.check_target, DEFAULT_CHECK_TARGET);
     }
 
     #[test]

@@ -9,6 +9,7 @@
 mod render;
 mod rows;
 
+use crate::core::net_check::DEFAULT_CHECK_TARGET;
 use crate::core::wifi::{SaveError, WifiController};
 use crate::i18n::wifi as tr;
 use crate::ui::fields::Field;
@@ -30,6 +31,8 @@ pub(in crate::ui) struct State {
     loading: bool,
     notice: Option<SaveNotice>,
     interval: Field,
+    check_target: Field,
+    target_synced: bool,
     saving: bool,
 }
 
@@ -40,6 +43,13 @@ impl State {
             loading: false,
             notice: None,
             interval: Field::new("", tr::custom_interval, window, cx),
+            check_target: Field::new(
+                DEFAULT_CHECK_TARGET,
+                tr::check_target_placeholder,
+                window,
+                cx,
+            ),
+            target_synced: false,
             saving: false,
         }
     }
@@ -56,6 +66,7 @@ impl State {
 
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
         self.interval.refresh(window, cx);
+        self.check_target.refresh(window, cx);
     }
 }
 
@@ -114,9 +125,10 @@ impl ProxyFilterApp {
             }
             self.wifi.loading = true;
             let data_dir: PathBuf = self.core.data_dir.clone();
+            let loop_guard = self.core.loop_guard.clone();
             let load = cx
                 .background_executor()
-                .spawn(async move { WifiController::new(&data_dir) });
+                .spawn(async move { WifiController::new(&data_dir, loop_guard) });
             cx.spawn(async move |this, cx| {
                 let controller = load.await;
                 let _ = this.update(cx, |app, cx| {
@@ -125,6 +137,7 @@ impl ProxyFilterApp {
                     }
                     app.wifi.controller = Some(controller);
                     app.wifi.loading = false;
+                    app.wifi.target_synced = false;
                     // Loaded state may enable auto-reconnect: start scheduling
                     // immediately without waiting for the next tick.
                     app.wifi.controller.as_ref().expect("just set").tick();
@@ -133,6 +146,27 @@ impl ProxyFilterApp {
             })
             .detach();
             return;
+        }
+        if !self.wifi.target_synced {
+            if let Some(win) = cx.windows().first().copied() {
+                let target = self
+                    .wifi
+                    .controller
+                    .as_ref()
+                    .expect("checked above")
+                    .config()
+                    .check_target;
+                let field = self.wifi.check_target.entity();
+                self.wifi.target_synced = true;
+                cx.spawn(async move |_, cx| {
+                    let _ = win.update(cx, |_, window, cx| {
+                        field.update(cx, |state, cx| {
+                            state.set_value(target, window, cx);
+                        });
+                    });
+                })
+                .detach();
+            }
         }
         self.wifi.controller.as_ref().expect("checked above").tick();
     }

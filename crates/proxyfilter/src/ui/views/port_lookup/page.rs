@@ -1,8 +1,10 @@
-//! Port occupancy page: composes the toolbar, filter form, bounded table and
-//! detail panel. All copy comes from the catalog and every control is wired.
+//! Port occupancy page: composes the toolbar, inline filter actions, filling
+//! table and detail panel. All copy comes from the catalog and every control is
+//! wired.
 use super::{filters, table, tr};
 use crate::ui::app_icons;
 use crate::ui::components::{card, hint, section_header};
+use crate::ui::palette;
 use crate::ui::widgets::control::{refresh_button, ControlExt};
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::ProxyFilterApp;
@@ -13,23 +15,23 @@ use gpui_kit::component::{h_flex, v_flex, Disableable, IconName};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-/// Fixed height for the virtual table inside the parent's vertical scroll page.
-const TABLE_H: Pixels = px(360.);
-
-/// Read-only socket lookup with a fixed table height, so the parent page can
-/// scroll the form without collapsing the virtual list to zero rows.
+/// Read-only socket lookup. Expands to fill the viewport when `tables_fill()`
+/// is true, or falls back to a fixed table height on compact/short windows.
 pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let rows = app.port_lookup.visible_rows(cx);
     v_flex()
         .w_full()
         .min_w_0()
+        .when(app.tables_fill(), |v| v.flex_1().min_h_0())
         .gap_2p5()
         .child(toolbar(app, rows.is_empty(), cx))
-        .child(table::section(rows, TABLE_H, app, cx))
+        .child(table::section(rows, app, cx))
 }
 
 fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> Div {
     let lookup = &app.port_lookup;
+    let theme = cx.theme();
+    let auto_frozen = lookup.auto_frozen(app.desk.hold_order);
     let refresh = refresh_button(
         "port-refresh-spin",
         Button::new("port-refresh")
@@ -57,6 +59,12 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
             tr::freeze_on()
         })
         .when(lookup.frozen, |b| b.primary())
+        .when(!lookup.frozen && auto_frozen, |b| {
+            b.border_color(theme.ring)
+                .bg(palette::status_tint(theme.primary, theme.is_dark()))
+                .text_color(theme.primary)
+                .tooltip(tr::auto_frozen())
+        })
         .on_click(cx.listener(|this, _, _, cx| {
             this.port_lookup.frozen = !this.port_lookup.frozen;
             cx.notify();
@@ -75,7 +83,7 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
         lookup.loading() && lookup.auto_refresh,
         cx,
     );
-    let theme = cx.theme();
+    let (filter_toggle, filter_clear) = filters::actions(app, cx);
     let mut status = h_flex()
         .flex_wrap()
         .items_center()
@@ -83,6 +91,8 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
         .child(refresh)
         .child(freeze)
         .child(auto)
+        .child(filter_toggle)
+        .child(filter_clear)
         .child(filters::selection(app, cx))
         .child(
             Button::new("port-copy-selected")
@@ -120,8 +130,8 @@ fn toolbar(app: &ProxyFilterApp, empty: bool, cx: &Context<ProxyFilterApp>) -> D
         .flex_shrink_0()
         .gap_2()
         .child(section_header(tr::title(), tr::subtitle(), None, cx))
-        .child(filters::form(app, cx))
         .child(status)
+        .when_some(filters::advanced(app, cx), |panel, adv| panel.child(adv))
         .child(hint(tr::port_hint(), cx))
         .when(lookup.auto_refresh, |panel| {
             panel.child(hint(tr::refresh_hint(2), cx))
@@ -133,7 +143,7 @@ impl ProxyFilterApp {
     /// Called every second while the socket page is visible. The state owns
     /// throttling, freeze and generation checks, so off-page ticks do nothing.
     pub(in crate::ui) fn tick_port_lookup(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.port_lookup.tick_due() {
+        if self.port_lookup.tick_due(self.desk.hold_order) {
             ProxyFilterApp::request_port_lookup_refresh(self, cx);
         }
     }
@@ -151,10 +161,11 @@ impl ProxyFilterApp {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |app, cx| {
+                let hold_order = app.desk.hold_order;
                 let accepted = result.is_ok()
-                    && !app.port_lookup.frozen
+                    && !app.port_lookup.effective_frozen(hold_order)
                     && app.port_lookup.worker == Some(request);
-                app.port_lookup.finish(request, result);
+                app.port_lookup.finish(request, result, hold_order);
                 if accepted {
                     app.load_port_icons(cx);
                 }

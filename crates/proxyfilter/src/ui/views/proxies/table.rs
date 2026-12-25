@@ -15,6 +15,7 @@ use crate::ui::widgets::columns::{self, Column, Head, Natural, Shown, Table};
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::dashed_group::{self, Edge};
 use crate::ui::widgets::dense_table::{self as dt, Col};
+use crate::ui::widgets::hold::pointer_watch;
 use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::widgets::reorder;
 use crate::ui::{palette, tokens, Confirm, ProxyFilterApp, ProxyKindFilter};
@@ -203,13 +204,17 @@ pub(super) fn visible(app: &ProxyFilterApp) -> Vec<ProxyRow> {
         (info.v4, info.v6, info.running, info.failed)
     };
     let server_ips = |id: &str| app.core.node_server_ips(id);
+    let bytes = app
+        .proxies_frozen_bytes
+        .as_ref()
+        .unwrap_or(&app.snapshot.per_proxy_bytes);
     let rows = rows::build_all(
         &cfg.proxies,
         &cfg.proxy_groups,
         &cfg.proxy_chains,
         app.proxy_filter,
         &nics,
-        &app.snapshot.per_proxy_bytes,
+        bytes,
         rows::Lookups {
             probe: |id: &str| app.core.probe_status(id),
             ips,
@@ -487,6 +492,13 @@ pub(super) fn render(
         room(app) + columns::FRAME + inset,
     );
     let across = app.desk.across(KEY);
+    let weak = cx.weak_entity();
+    let watch = pointer_watch(app.proxies_hovered, move |inside, cx| {
+        let _ = weak.update(cx, |this, cx| {
+            this.hover_proxies(inside);
+            cx.notify();
+        });
+    });
     if rows.is_empty() {
         let (title, detail) = if !app.proxy_terms.is_empty() {
             (
@@ -503,15 +515,17 @@ pub(super) fn render(
         } else {
             (tr::empty_title(), tr::no_groups_or_nodes())
         };
-        return frame.child(dt::sideways(
-            "proxies-across",
-            sizes,
-            &across,
-            None,
-            tokens::TABLE_HEADER_H,
-            header,
-            dt::empty(title, detail, None, cx),
-        ));
+        return frame
+            .child(dt::sideways(
+                "proxies-across",
+                sizes,
+                &across,
+                None,
+                tokens::TABLE_HEADER_H,
+                header,
+                dt::empty(title, detail, None, cx),
+            ))
+            .child(watch);
     }
     let (groups, chains, nodes) = rows.iter().fold((0, 0, 0), |(g, c, n), r| match r.kind {
         Kind::Group => (g + 1, c, n),
@@ -599,6 +613,7 @@ pub(super) fn render(
             tr::table_hint(),
             cx,
         )))
+        .child(watch)
 }
 
 fn row_el(

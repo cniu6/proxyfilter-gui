@@ -5,10 +5,20 @@ crate::i18n::catalog! {
     namespace = "wifi";
     title;
     subtitle;
-    opt_in_warning;
     enable;
     enabled_note;
     disabled_note;
+    check_connectivity;
+    check_connectivity_hint;
+    check_target;
+    check_target_placeholder;
+    check_target_invalid;
+    check_now;
+    checking;
+    net_reachable(ms);
+    net_reachable_fast;
+    net_unreachable;
+    net_unreachable_failover;
     refresh;
     refreshing;
     poll_interval;
@@ -65,7 +75,6 @@ crate::i18n::catalog! {
     reason_profile_missing;
     reason_connect_failed;
     reason_invalid_output;
-    privacy_note;
     capability_disabled;
     waiting_first_poll;
 }

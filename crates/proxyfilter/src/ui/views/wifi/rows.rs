@@ -1,7 +1,7 @@
 //! 每个无线适配器一张卡：状态、已保存网络的优先级调整、信号/可见性，以及
 //! 显式的连接/断开操作。所有操作都经控制器在后台执行，不接受密码输入。
 
-use super::render::reason_text;
+use super::render::{action_hint, offers_privacy_settings, privacy_button, reason_text};
 use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, horizontal_rule};
 use crate::ui::tokens::BODY;
@@ -42,11 +42,7 @@ pub(in crate::ui) fn adapter_card(
         .when(!status.capabilities.disconnect, |b| {
             b.tooltip(tr::capability_disabled())
         })
-        .disabled(
-            !status.enabled
-                || !status.capabilities.disconnect
-                || adapter.state != AdapterState::Connected,
-        )
+        .disabled(!status.capabilities.disconnect || adapter.state != AdapterState::Connected)
         .on_click(cx.listener(move |app, _, _, cx| {
             if let Some(c) = app.wifi.controller_ref() {
                 c.disconnect(disconnect_id.clone());
@@ -75,6 +71,25 @@ pub(in crate::ui) fn adapter_card(
         .child(disconnect);
 
     let mut card_body = card(cx).child(head).child(horizontal_rule(cx));
+    if let AdapterState::Unavailable(reason) = adapter.state {
+        return card_body.child(
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(BODY)
+                        .font_semibold()
+                        .text_color(theme.danger)
+                        .child(reason_text(reason)),
+                )
+                .when_some(action_hint(reason), |box_el, text| {
+                    box_el.child(hint(text, cx))
+                })
+                .when(offers_privacy_settings(reason), |box_el| {
+                    box_el.child(privacy_button(format!("wifi-privacy-{}", adapter.id), cx))
+                }),
+        );
+    }
     card_body = card_body
         .child(
             div()
@@ -243,8 +258,7 @@ fn network_row(
             b.tooltip(tr::capability_disabled())
         })
         .disabled(
-            !status.enabled
-                || !net.visible
+            !net.visible
                 || !status.capabilities.connect_saved
                 || (connected && !status.capabilities.disconnect),
         )

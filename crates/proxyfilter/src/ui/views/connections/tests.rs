@@ -352,3 +352,64 @@ fn a_search_takes_alternatives_and_numbers_mean_pid_or_port() {
     assert_eq!(ids("ONE | chat"), [1, 2]);
     assert_eq!(ids("two"), [2]);
 }
+
+#[test]
+fn hover_freeze_freezes_snapshot_and_speeds_until_exit() {
+    use std::time::{Duration, Instant};
+
+    let mut view = super::View::new(&crate::ui::prefs::UiPrefs::default());
+    let t0 = Instant::now();
+    let mut r1 = row(1);
+    r1.state = ConnectionState::Active;
+    r1.down_bytes = 0;
+    r1.up_bytes = 0;
+    view.speeds.sample(t0, &[r1.clone()]);
+
+    r1.down_bytes = 1000;
+    r1.up_bytes = 500;
+    view.speeds
+        .sample(t0 + Duration::from_secs(1), &[r1.clone()]);
+    let initial_speed = view.speed(1);
+    assert_eq!(initial_speed.down, 1000);
+    assert_eq!(initial_speed.up, 500);
+
+    let mut snapshot = 10u64;
+    let mut frozen = None;
+
+    // Entering hover with hold_order enabled freezes both snapshot and speeds.
+    view.hovered = true;
+    assert!(view.hover_frozen(true));
+    view.sync_hold(true, true, &mut frozen, &snapshot);
+    assert_eq!(frozen, Some(10));
+
+    // Subsequent live updates do not alter frozen snapshot or speed.
+    snapshot = 20;
+    r1.down_bytes = 5000;
+    r1.up_bytes = 2500;
+    view.speeds
+        .sample(t0 + Duration::from_secs(2), &[r1.clone()]);
+    view.sync_hold(true, true, &mut frozen, &snapshot);
+    assert_eq!(frozen, Some(10));
+    assert_eq!(view.speed(1), initial_speed);
+
+    // Leaving hover releases both snapshot and speeds back to live values.
+    view.hovered = false;
+    assert!(!view.hover_frozen(true));
+    view.sync_hold(true, true, &mut frozen, &snapshot);
+    assert_eq!(frozen, None);
+    assert_eq!(view.frozen_speeds, None);
+    assert_eq!(view.speed(1).down, 4000);
+    assert_eq!(view.speed(1).up, 2000);
+
+    // Log view and disabled hold_order do not hover-freeze.
+    view.hovered = true;
+    view.log = true;
+    assert!(!view.hover_frozen(true));
+    view.sync_hold(true, true, &mut frozen, &snapshot);
+    assert_eq!(frozen, None);
+
+    view.log = false;
+    assert!(!view.hover_frozen(false));
+    view.sync_hold(false, true, &mut frozen, &snapshot);
+    assert_eq!(frozen, None);
+}
