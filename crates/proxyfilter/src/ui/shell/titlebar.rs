@@ -25,7 +25,8 @@ impl ProxyFilterApp {
         // and under a window manager frame the title is already up there.
         let chrome = Chrome::for_window(window);
         let brand = h_flex()
-            .flex_shrink_0()
+            .min_w_0()
+            .overflow_hidden()
             .h_full()
             .pl(if chrome == Chrome::Overlay {
                 tokens::TRAFFIC_LIGHT_INSET
@@ -46,6 +47,8 @@ impl ProxyFilterApp {
                 .when(!self.nav_icon_only, |row| {
                     row.child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(tokens::BODY)
                             .font_semibold()
                             .text_color(theme.foreground)

@@ -126,7 +126,13 @@ pub(super) fn render(
                             .text_color(cx.theme().muted_foreground)
                             .child(format!("#{}", idx + 1)),
                     )
-                    .child(div().text_size(BODY).truncate().child(hop_label.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(BODY)
+                            .truncate()
+                            .child(hop_label.clone()),
+                    )
                     .when_some(role, |c, role| {
                         c.child(
                             div()
@@ -217,9 +223,10 @@ pub(super) fn render(
         ))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_3()
-                .child(draft.name.render(tr::name(), cx))
-                .child(draft.notes.render(tr::notes(), cx)),
+                .child(draft.name.render(tr::name(), cx).min_w(px(160.)))
+                .child(draft.notes.render(tr::notes(), cx).min_w(px(160.))),
         )
         .child(
             v_flex()
@@ -240,6 +247,7 @@ pub(super) fn render(
         .child(div().border_t_1().border_color(cx.theme().border))
         .child(
             h_flex()
+                .flex_wrap()
                 .items_center()
                 .justify_end()
                 .gap_2()

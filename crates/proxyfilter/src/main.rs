@@ -33,9 +33,19 @@ pub(crate) fn wide(text: &str) -> Vec<u16> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
+    if cli::is_console_invocation(&args) {
+        // GUI releases normally have no console. Piped and detached invocations can
+        // legitimately lack one, so this is not a prerequisite to running CLI commands.
+        let _ = proxyfilter_engine::platform::attach_parent_console();
+    }
+    match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if let Some(json_err) = error.downcast_ref::<crate::core::cli_cmd::JsonExit>() {
+                return ExitCode::from(json_err.0);
+            }
             // The default Result termination handler would print the entire cause chain.
             let problem = Problem::from_error(&error);
             eprintln!("{problem} · {}", problem.code());
@@ -44,8 +54,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     if let Some(result) = crate::core::strict_mode::run_command(&args) {
         return result;
     }
@@ -56,35 +65,34 @@ fn run() -> Result<()> {
         }
         return Err(Problem::new(crate::i18n::cli::unknown_option, "PF4009").into());
     }
-    #[cfg(all(windows, feature = "desktop", not(debug_assertions)))]
-    if args.iter().any(|arg| {
-        arg == "--headless"
-            || arg == "--ipc-status"
-            || arg == "--help"
-            || arg == "-h"
-            || arg == "--version"
-            || arg == "-V"
-    }) {
-        // GUI releases normally have no console. Piped and detached invocations can
-        // legitimately lack one, so this is not a prerequisite to starting headless.
-        let _ = proxyfilter_engine::platform::attach_parent_console();
-    }
     // Read only an explicitly named data directory before parsing, so help and
     // malformed arguments never open or lock the user's real profile.
     i18n::activate(cli::explicit_language(&args).unwrap_or(proxyfilter_core::Language::System));
     // Each relayed connection holds two sockets; the default soft limit
     // (256 for macOS GUI apps, often 1024 on Linux) runs out first.
     let _ = proxyfilter_engine::limits::raise_open_file_limit();
-    let options = match cli::Options::parse(args)? {
-        cli::Invocation::Version => {
+    let is_subcommand = cli::is_subcommand_invocation(&args);
+    let options = match cli::Options::parse(args) {
+        Ok(cli::Invocation::Version) => {
             println!("ProxyFilterGUI {VERSION}");
             return Ok(());
         }
-        cli::Invocation::Help => {
+        Ok(cli::Invocation::Help) => {
             println!("{}", i18n::cli::help());
             return Ok(());
         }
-        cli::Invocation::Run(options) => options,
+        Ok(cli::Invocation::Command(mut cmd)) => {
+            if !cmd.data_dir_given {
+                cmd.data_dir = cli::existing_data_dir();
+            }
+            if let Err(error) = crate::core::cli_cmd::execute(cmd) {
+                return Err(crate::core::cli_cmd::json_exit(&error));
+            }
+            return Ok(());
+        }
+        Ok(cli::Invocation::Run(options)) => options,
+        Err(error) if is_subcommand => return Err(crate::core::cli_cmd::json_exit(&error)),
+        Err(error) => return Err(error),
     };
     let mut options = options;
     if options.ipc_status {
@@ -134,6 +142,11 @@ fn run() -> Result<()> {
         #[cfg(feature = "desktop")]
         {
             if locked {
+                if let Ok(report) =
+                    ipc::status(&options.data_dir, std::time::Duration::from_millis(500))
+                {
+                    return desktop_remote(options.data_dir, report);
+                }
                 return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
             }
             let data_dir = options.data_dir.clone();
@@ -152,6 +165,11 @@ fn run() -> Result<()> {
                     if Problem::from_error(&error).code() == "PF1040"
                         && crate::core::passphrase::env_passphrase_file().is_none() =>
                 {
+                    if let Ok(report) =
+                        ipc::status(&data_dir, std::time::Duration::from_millis(500))
+                    {
+                        return desktop_remote(data_dir, report);
+                    }
                     return desktop_unlock(data_dir, options.minimized, options.auto_activate);
                 }
                 Err(error) => {
@@ -218,6 +236,9 @@ fn run() -> Result<()> {
         .unwrap_or(false)
         && crate::core::passphrase::env_passphrase_file().is_none()
     {
+        if let Ok(report) = ipc::status(&options.data_dir, std::time::Duration::from_millis(500)) {
+            return desktop_remote(options.data_dir, report);
+        }
         return desktop_unlock(options.data_dir, options.minimized, options.auto_activate);
     }
     #[cfg(feature = "desktop")]
@@ -393,6 +414,19 @@ fn desktop_remote(
         application.run(move |cx| {
             gpui_kit::init(cx);
             ui::appearance::keep_left_to_right(cx);
+            #[cfg(target_os = "macos")]
+            {
+                gpui_kit::actions!(desktop_unlock_menu, [QuitApplication]);
+                cx.bind_keys([gpui_kit::KeyBinding::new("cmd-q", QuitApplication, None)]);
+                cx.on_action(|_: &QuitApplication, cx| {
+                    if !crate::tray::request_exit() {
+                        cx.quit();
+                    }
+                });
+                cx.set_menus([gpui_kit::Menu::new("ProxyFilterGUI").items([
+                    gpui_kit::MenuItem::action(crate::i18n::shell::tray_exit(), QuitApplication),
+                ])]);
+            }
             ui::appearance::install_surface(cx);
             gpui_kit::component::set_locale(crate::i18n::current().tag());
             let prefs = ui::prefs::UiPrefs {
@@ -675,6 +709,19 @@ fn desktop_unlock(
         application.run(move |cx| {
             gpui_kit::init(cx);
             ui::appearance::keep_left_to_right(cx);
+            #[cfg(target_os = "macos")]
+            {
+                gpui_kit::actions!(desktop_unlock_menu, [QuitApplication]);
+                cx.bind_keys([gpui_kit::KeyBinding::new("cmd-q", QuitApplication, None)]);
+                cx.on_action(|_: &QuitApplication, cx| {
+                    if !crate::tray::request_exit() {
+                        cx.quit();
+                    }
+                });
+                cx.set_menus([gpui_kit::Menu::new("ProxyFilterGUI").items([
+                    gpui_kit::MenuItem::action(crate::i18n::shell::tray_exit(), QuitApplication),
+                ])]);
+            }
             ui::appearance::install_surface(cx);
             if let Ok((lang_prefs, _)) =
                 proxyfilter_core::PersistenceStore::new(&data_dir).load_preferences_with_warning()
@@ -708,6 +755,7 @@ fn desktop_unlock(
                 ui::appearance::apply_backdrop(window, view_prefs.backdrop, cx);
                 ui::appearance::frame(window, dark);
                 ui::appearance::apply_window_icon(window);
+                ui::appearance::apply_scale(view_prefs.ui_scale, window, cx);
                 window.set_window_title(title);
                 #[cfg(target_os = "linux")]
                 ui::claim_x11_frame(window, view_prefs.system_frame);
@@ -736,8 +784,9 @@ fn desktop_unlock(
                                         let _ = unlock_window
                                             .update(cx, |_, window, _| window.remove_window());
                                     } else {
-                                        // Drop `core` immediately so the data-dir lock is
-                                        // released and surface the window-creation failure.
+                                        // Release the data-dir lock and background threads
+                                        // immediately and surface the window-creation failure.
+                                        let _ = core.shutdown();
                                         *unlock_failure.borrow_mut() = Some(anyhow::Error::new(
                                             Problem::new(crate::i18n::cli::window_error, "PF1107"),
                                         ));

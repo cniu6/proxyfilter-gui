@@ -54,11 +54,13 @@ pub(super) fn render(
     let title = h_flex()
         .flex_1()
         .min_w_0()
+        .flex_wrap()
         .items_center()
         .gap_2()
         .child(
             div()
-                .flex_shrink_0()
+                .min_w_0()
+                .truncate()
                 .text_size(tokens::SECTION_TITLE)
                 .font_semibold()
                 .text_color(theme.foreground)
@@ -111,6 +113,7 @@ pub(super) fn render(
         );
 
     let footer = h_flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap_3()
@@ -230,6 +233,7 @@ fn exit_line(app: &ProxyFilterApp, running: bool, cx: &App) -> Div {
             )
             .child(
                 div()
+                    .min_w_0()
                     .text_size(tokens::BODY)
                     .text_color(theme.danger)
                     .truncate()

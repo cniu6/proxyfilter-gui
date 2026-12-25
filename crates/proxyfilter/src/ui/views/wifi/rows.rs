@@ -1,7 +1,7 @@
 //! 每个无线适配器一张卡：状态、已保存网络的优先级调整、信号/可见性，以及
 //! 显式的连接/断开操作。所有操作都经控制器在后台执行，不接受密码输入。
 
-use super::render::{action_hint, offers_privacy_settings, privacy_button, reason_text};
+use super::render::{action_hint, location_actions, offers_privacy_settings, reason_text};
 use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, horizontal_rule};
 use crate::ui::tokens::BODY;
@@ -51,11 +51,14 @@ pub(in crate::ui) fn adapter_card(
         }));
 
     let head = h_flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap_2()
         .child(
             v_flex()
+                .min_w_0()
+                .flex_1()
                 .gap_0p5()
                 .child(
                     div()
@@ -86,7 +89,7 @@ pub(in crate::ui) fn adapter_card(
                     box_el.child(hint(text, cx))
                 })
                 .when(offers_privacy_settings(reason), |box_el| {
-                    box_el.child(privacy_button(format!("wifi-privacy-{}", adapter.id), cx))
+                    box_el.child(location_actions(format!("wifi-privacy-{}", adapter.id), cx))
                 }),
         );
     }

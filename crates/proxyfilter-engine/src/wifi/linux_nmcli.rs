@@ -289,6 +289,42 @@ fn parse_settings(text: &str) -> Option<ProfileSettings> {
     })
 }
 
+/// Classify a non-zero `nmcli` exit status and bounded stderr text into a
+/// stable reason code. Never returns raw stderr text.
+fn classify_nmcli_error(
+    exit_code: Option<i32>,
+    stderr: &str,
+    default: UnavailableReason,
+) -> UnavailableReason {
+    let lower = stderr.to_ascii_lowercase();
+    if exit_code == Some(8)
+        || lower.contains("networkmanager is not running")
+        || lower.contains("could not create nmclient")
+        || lower.contains("nm is not running")
+    {
+        return UnavailableReason::ServiceNotActive;
+    }
+    if lower.contains("not authorized")
+        || lower.contains("insufficient privileges")
+        || lower.contains("permission denied")
+        || lower.contains("polkit")
+        || lower.contains("not allowed")
+    {
+        return UnavailableReason::PermissionDenied;
+    }
+    if lower.contains("wi-fi is disabled")
+        || lower.contains("wifi is disabled")
+        || lower.contains("radio is disabled")
+        || lower.contains("rfkill")
+    {
+        return UnavailableReason::AdapterDisabled;
+    }
+    if exit_code == Some(127) {
+        return UnavailableReason::ToolMissing;
+    }
+    default
+}
+
 fn settings(
     uuid: &str,
     deadline: std::time::Instant,
@@ -307,15 +343,27 @@ fn settings(
         deadline,
     )?;
     if !result.success {
-        return Ok(None);
+        let classified = classify_nmcli_error(
+            result.exit_code,
+            &result.stderr,
+            UnavailableReason::ProfileMissing,
+        );
+        return match classified {
+            UnavailableReason::ServiceNotActive
+            | UnavailableReason::PermissionDenied
+            | UnavailableReason::ToolMissing => Err(classified),
+            _ => Ok(None),
+        };
     }
     parse_settings(&result.text)
         .map(Some)
         .ok_or(UnavailableReason::InvalidOutput)
 }
 
-/// Build one adapter from the bounded command outputs. Every network is the
-/// intersection of a saved Wi-Fi profile and a visible SSID on this interface.
+/// Build one adapter from the bounded command outputs. Saved Wi-Fi profiles
+/// matching a visible SSID are emitted first with `visible: true`; remaining
+/// out-of-range saved profiles for this adapter are appended with
+/// `visible: false` (matching Windows), bounded by `MAX_NETWORKS_PER_ADAPTER`.
 /// Only UUIDs from a fresh saved-profile query are resolved.
 fn adapter_from_outputs(
     cols: &[String],
@@ -332,6 +380,7 @@ fn adapter_from_outputs(
     };
     let visible = visible_networks(wifi);
     let mut networks = Vec::new();
+    let mut out_of_range = Vec::new();
     for profile in saved {
         let Some(ssid) = profile_ssid(&profile.uuid) else {
             continue;
@@ -341,16 +390,28 @@ fn adapter_from_outputs(
             .filter(|n| n.ssid == ssid)
             .max_by_key(|n| n.signal)
         {
-            networks.push(SavedNetwork {
+            if networks.len() < MAX_NETWORKS_PER_ADAPTER {
+                networks.push(SavedNetwork {
+                    id: profile.uuid.clone(),
+                    ssid,
+                    signal: SignalQuality::new(network.signal),
+                    visible: true,
+                });
+            }
+        } else if out_of_range.len() < MAX_NETWORKS_PER_ADAPTER {
+            out_of_range.push(SavedNetwork {
                 id: profile.uuid.clone(),
                 ssid,
-                signal: SignalQuality::new(network.signal),
-                visible: true,
+                signal: SignalQuality::new(0),
+                visible: false,
             });
         }
+    }
+    for net in out_of_range {
         if networks.len() >= MAX_NETWORKS_PER_ADAPTER {
             break;
         }
+        networks.push(net);
     }
     // Profile names can be duplicated. Prefer the actual active access point
     // and fall back to a profile only if its display name is unambiguous.
@@ -414,6 +475,13 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         ]),
         deadline,
     )?;
+    if !devices.success {
+        return Err(classify_nmcli_error(
+            devices.exit_code,
+            &devices.stderr,
+            UnavailableReason::InvalidOutput,
+        ));
+    }
     let profiles = run_until(
         NMCLI,
         &args(&[
@@ -425,8 +493,12 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         ]),
         deadline,
     )?;
-    if !profiles.success || !devices.success {
-        return Err(UnavailableReason::InvalidOutput);
+    if !profiles.success {
+        return Err(classify_nmcli_error(
+            profiles.exit_code,
+            &profiles.stderr,
+            UnavailableReason::InvalidOutput,
+        ));
     }
     let saved = saved_wifi_profiles(&profiles.text);
     let mut details = std::collections::HashMap::new();
@@ -475,10 +547,15 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
         );
         let scan = scan?;
         if !scan.success {
+            let reason = classify_nmcli_error(
+                scan.exit_code,
+                &scan.stderr,
+                UnavailableReason::AdapterNotReady,
+            );
             adapters.push(AdapterSnapshot {
                 id: device.clone(),
                 label: device,
-                state: AdapterState::Unavailable(UnavailableReason::AdapterNotReady),
+                state: AdapterState::Unavailable(reason),
                 connected_ssid: None,
                 networks: Vec::new(),
                 visible_networks: Vec::new(),
@@ -582,7 +659,11 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         Err(reason) => return ActionOutcome::Failed(reason),
     };
     if !result.success {
-        return ActionOutcome::Failed(UnavailableReason::InvalidOutput);
+        return ActionOutcome::Failed(classify_nmcli_error(
+            result.exit_code,
+            &result.stderr,
+            UnavailableReason::InvalidOutput,
+        ));
     }
     let visible = visible_networks(&result.text);
     // A profile with this exact UUID must still exist and be a Wi-Fi profile.
@@ -602,7 +683,11 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         Err(reason) => return ActionOutcome::Failed(reason),
     };
     if !profile_result.success {
-        return ActionOutcome::Failed(UnavailableReason::ProfileMissing);
+        return ActionOutcome::Failed(classify_nmcli_error(
+            profile_result.exit_code,
+            &profile_result.stderr,
+            UnavailableReason::ProfileMissing,
+        ));
     }
     let Some(target) = saved_wifi_profiles(&profile_result.text)
         .into_iter()
@@ -627,7 +712,11 @@ fn connect_saved(adapter_id: &str, network_id: &str) -> ActionOutcome {
         deadline,
     ) {
         Ok(result) if result.success => ActionOutcome::Accepted,
-        Ok(_) => ActionOutcome::Failed(UnavailableReason::ConnectFailed),
+        Ok(result) => ActionOutcome::Failed(classify_nmcli_error(
+            result.exit_code,
+            &result.stderr,
+            UnavailableReason::ConnectFailed,
+        )),
         Err(reason) => ActionOutcome::Failed(reason),
     }
 }
@@ -638,7 +727,11 @@ fn disconnect(adapter_id: &str) -> ActionOutcome {
     }
     match run(NMCLI, &args(&["device", "disconnect", adapter_id])) {
         Ok(result) if result.success => ActionOutcome::Accepted,
-        Ok(_) => ActionOutcome::Failed(UnavailableReason::ConnectFailed),
+        Ok(result) => ActionOutcome::Failed(classify_nmcli_error(
+            result.exit_code,
+            &result.stderr,
+            UnavailableReason::ConnectFailed,
+        )),
         Err(reason) => ActionOutcome::Failed(reason),
     }
 }
@@ -744,13 +837,20 @@ mod tests {
         assert_eq!(snap.adapters.len(), 1);
         assert_eq!(snap.adapters[0].state, AdapterState::Connected);
         assert_eq!(snap.adapters[0].id, "wlan0");
-        // Stranger is visible but has no saved profile and is excluded.
-        assert_eq!(snap.adapters[0].networks.len(), 1);
+        // Stranger is visible but has no saved profile and is excluded from
+        // saved networks. Out-of-range saved profile "Office" is included as
+        // visible: false (matching Windows).
+        assert_eq!(snap.adapters[0].networks.len(), 2);
         let net = &snap.adapters[0].networks[0];
         assert_eq!(net.id, UUID_A);
         assert_eq!(net.ssid, "Home:5G");
         assert_eq!(net.signal, SignalQuality::new(90));
         assert!(net.visible);
+        let office = &snap.adapters[0].networks[1];
+        assert_eq!(office.id, UUID_B);
+        assert_eq!(office.ssid, "Office");
+        assert_eq!(office.signal, SignalQuality::new(0));
+        assert!(!office.visible);
         // Visible list includes the unsaved "Stranger" scan row as read-only.
         assert_eq!(snap.adapters[0].visible_networks.len(), 2);
         let home = snap.adapters[0]
@@ -828,5 +928,81 @@ mod tests {
             super::connect_saved("wlan0", "--delete"),
             ActionOutcome::Failed(UnavailableReason::ProfileMissing)
         );
+    }
+
+    #[test]
+    fn classifies_nmcli_stderr_and_exit_codes() {
+        use super::classify_nmcli_error;
+        assert_eq!(
+            classify_nmcli_error(
+                Some(8),
+                "Error: NetworkManager is not running.",
+                UnavailableReason::InvalidOutput,
+            ),
+            UnavailableReason::ServiceNotActive
+        );
+        assert_eq!(
+            classify_nmcli_error(
+                Some(1),
+                "Error: Could not create NMClient object: Failed to connect",
+                UnavailableReason::InvalidOutput,
+            ),
+            UnavailableReason::ServiceNotActive
+        );
+        assert_eq!(
+            classify_nmcli_error(
+                Some(4),
+                "Error: Insufficient privileges.",
+                UnavailableReason::ConnectFailed,
+            ),
+            UnavailableReason::PermissionDenied
+        );
+        assert_eq!(
+            classify_nmcli_error(
+                Some(1),
+                "Error: Not authorized to control networking (polkit).",
+                UnavailableReason::InvalidOutput,
+            ),
+            UnavailableReason::PermissionDenied
+        );
+        assert_eq!(
+            classify_nmcli_error(
+                Some(10),
+                "Error: Wi-Fi is disabled.",
+                UnavailableReason::AdapterNotReady,
+            ),
+            UnavailableReason::AdapterDisabled
+        );
+        assert_eq!(
+            classify_nmcli_error(
+                Some(127),
+                "nmcli: not found",
+                UnavailableReason::InvalidOutput
+            ),
+            UnavailableReason::ToolMissing
+        );
+        assert_eq!(
+            classify_nmcli_error(
+                Some(10),
+                "Error: unknown connection",
+                UnavailableReason::ProfileMissing
+            ),
+            UnavailableReason::ProfileMissing
+        );
+    }
+
+    #[test]
+    fn merges_visible_profiles_before_out_of_range_profiles() {
+        let devices = "wlan0:wifi:disconnected:--\n";
+        let profiles = format!("{UUID_A}:802-11-wireless:Away\n{UUID_B}:802-11-wireless:Here\n");
+        let snap = snapshot_from_outputs(devices, &profiles, &["*:75:Here\n"]).unwrap();
+        let nets = &snap.adapters[0].networks;
+        assert_eq!(nets.len(), 2);
+        assert_eq!(nets[0].ssid, "Here");
+        assert!(nets[0].visible);
+        assert_eq!(nets[0].signal, SignalQuality::new(75));
+        assert_eq!(nets[1].ssid, "Away");
+        assert!(!nets[1].visible);
+        assert_eq!(nets[1].signal, SignalQuality::new(0));
     }
 }

@@ -38,6 +38,28 @@ pub use model::{
 use backend::UnsupportedBackend;
 use std::sync::Arc;
 
+/// Outcome of requesting OS location authorization for Wi-Fi scanning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocationRequestOutcome {
+    Granted,
+    Prompted,
+    DeniedOpenSettings,
+    Unsupported,
+}
+
+/// Request Core Location authorization on macOS. Other platforms return
+/// [`LocationRequestOutcome::Unsupported`].
+pub fn request_location_authorization() -> LocationRequestOutcome {
+    #[cfg(target_os = "macos")]
+    {
+        macos_networksetup::request_location_authorization()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        LocationRequestOutcome::Unsupported
+    }
+}
+
 /// Construct the real backend for this platform. The returned object is safe to
 /// share and call from background threads only. On unsupported targets a no-op
 /// backend reports [`UnavailableReason::UnsupportedPlatform`].

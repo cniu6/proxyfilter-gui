@@ -17,6 +17,7 @@ pub(crate) fn graphics_error_body() -> String {
 crate::i18n::catalog! {
     namespace = "cli";
     help_text(guide, version);
+    agent_prompt(exe, guide, env);
     duplicate_dir;
     missing_dir;
     duplicate_duration;

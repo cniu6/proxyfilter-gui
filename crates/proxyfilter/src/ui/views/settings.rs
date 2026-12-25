@@ -3,6 +3,7 @@
 //! scrolling and a click on it scrolls there; logs and the about page are
 //! entries of the same rail.
 mod about;
+mod cli;
 mod encryption;
 mod logs;
 pub(in crate::ui) mod migrate;
@@ -359,6 +360,15 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             crate::i18n::batch_io::all_title(),
             crate::i18n::batch_io::all_summary(),
             migrate::row(app, cx),
+        )],
+    ));
+    all.push(Section::new(
+        AssetIcon::SquareTerminal,
+        tr::cli_section(),
+        vec![Row::new(
+            tr::cli_title(),
+            tr::cli_summary(),
+            cli::row(app, cx),
         )],
     ));
     all.push(Section::new(

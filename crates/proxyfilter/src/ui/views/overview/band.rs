@@ -234,7 +234,7 @@ fn cell(
                                 .text_size(size)
                                 .font_light()
                                 .line_height(relative(1.2))
-                                .when(worded, |figure| figure.truncate())
+                                .when(worded, |figure| figure.min_w_0().truncate())
                                 .when(!worded, |figure| figure.flex_shrink_0().whitespace_nowrap())
                                 .child(figure.to_owned()),
                         )

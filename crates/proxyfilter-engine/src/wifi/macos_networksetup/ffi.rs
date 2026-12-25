@@ -223,6 +223,69 @@ pub(super) fn location_authorization_status() -> isize {
     unsafe { status(cls, sel(c"authorizationStatus")) as isize }
 }
 
+/// Request Core Location authorization for Wi-Fi scanning.
+/// - Authorized (3/4): returns `Granted`.
+/// - NotDetermined (0): retains a `CLLocationManager` instance safely and
+///   dispatches `requestWhenInUseAuthorization` asynchronously on the main
+///   queue, returning `Prompted`.
+/// - Denied/Restricted (or other non-authorized values): returns
+///   `DeniedOpenSettings`.
+pub fn request_location_authorization() -> crate::wifi::LocationRequestOutcome {
+    use crate::wifi::LocationRequestOutcome;
+    match location_authorization_status() {
+        3 | 4 => LocationRequestOutcome::Granted,
+        0 => {
+            extern "C" {
+                static _dispatch_main_q: u8;
+                fn dispatch_async_f(
+                    queue: *const c_void,
+                    context: *mut c_void,
+                    work: extern "C" fn(*mut c_void),
+                );
+            }
+            extern "C" fn request_on_main(_: *mut c_void) {
+                static MANAGER: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+                let _pool = Pool::new();
+                let mut guard = match MANAGER.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                if *guard == 0 {
+                    let Some(cls) = class(c"CLLocationManager") else {
+                        return;
+                    };
+                    // alloc/init returns a +1 owned instance that stays retained
+                    // in `MANAGER` while the system permission prompt is active.
+                    let allocated = unsafe { send_id(cls, sel(c"alloc")) };
+                    if allocated.is_null() {
+                        return;
+                    }
+                    let manager = unsafe { send_id(allocated, sel(c"init")) };
+                    if manager.is_null() {
+                        return;
+                    }
+                    *guard = manager as usize;
+                }
+                let manager = *guard as Id;
+                unsafe {
+                    send_void(manager, sel(c"requestWhenInUseAuthorization"));
+                }
+            }
+            // SAFETY: `_dispatch_main_q` is the global main serial queue and
+            // `request_on_main` ignores its null context pointer.
+            unsafe {
+                dispatch_async_f(
+                    std::ptr::addr_of!(_dispatch_main_q).cast(),
+                    ptr::null_mut(),
+                    request_on_main,
+                );
+            }
+            LocationRequestOutcome::Prompted
+        }
+        _ => LocationRequestOutcome::DeniedOpenSettings,
+    }
+}
+
 fn wifi_client() -> Result<Id, UnavailableReason> {
     let cls = class(c"CWWiFiClient").ok_or(UnavailableReason::ToolMissing)?;
     let client = unsafe { objc_msgSend(cls, sel(c"sharedWiFiClient")) };

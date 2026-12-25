@@ -132,5 +132,16 @@
   "welcome_engine": "Nada funciona hasta que pulses Iniciar en la página Motores. El modo predeterminado es TUN, que cubre todas las apps; con él se inicia un puerto local en 127.0.0.1:8765. Después añade reglas de enrutado.",
   "close_to_tray_unsupported": "Este escritorio no tiene bandeja del sistema, así que al cerrar la ventana se sale de la app.",
   "clear_logs_warning": "Se eliminarán los archivos locales de diagnóstico y de fallos de la carpeta de datos. Las reglas y los perfiles no se tocan.",
-  "confirm_clear_logs": "Borrar registros"
+  "confirm_clear_logs": "Borrar registros",
+  "cli_section": "Modo CLI / Agent",
+  "cli_title": "Interfaz local de línea de comandos",
+  "cli_always_on": "Siempre disponible",
+  "cli_summary": "No requiere interruptor ni servidor MCP. Ejecuta el binario desde una terminal o Agent para obtener JSON compacto.",
+  "cli_command_label": "Comando rápido de estado",
+  "cli_copy_command": "Copiar comando",
+  "cli_command_copied": "Comando copiado",
+  "cli_prompt_label": "Vista previa del prompt para Agent",
+  "cli_copy_prompt": "Copiar prompt para Agent",
+  "cli_prompt_copied": "Prompt para Agent copiado",
+  "cli_safety_note": "Protecciones integradas: oculta credenciales automáticamente, lee contraseñas cifradas solo desde PROXYFILTER_PASSPHRASE_FILE y recomienda un --data-dir temporal."
 }

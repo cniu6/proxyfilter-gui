@@ -44,8 +44,15 @@ crate::i18n::catalog! {
     saved_no;
     connected_yes;
     permission_hint;
+    permission_hint_linux;
     service_hint;
+    service_hint_linux;
     access_hint;
+    request_location_access;
+    location_access_granted;
+    location_access_prompted;
+    location_access_denied_settings;
+    location_access_unsupported;
     open_privacy_settings;
     privacy_settings_failed;
     priority;

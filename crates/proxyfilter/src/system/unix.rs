@@ -141,6 +141,26 @@ pub(crate) fn trim_working_set() {
     }
 }
 
+pub(crate) fn request_location_access() -> super::LocationAccessOutcome {
+    #[cfg(target_os = "macos")]
+    {
+        use proxyfilter_engine::wifi::LocationRequestOutcome;
+        match proxyfilter_engine::wifi::request_location_authorization() {
+            LocationRequestOutcome::Granted => super::LocationAccessOutcome::Granted,
+            LocationRequestOutcome::Prompted => super::LocationAccessOutcome::Prompted,
+            LocationRequestOutcome::DeniedOpenSettings => {
+                let _ = super::open_location_privacy();
+                super::LocationAccessOutcome::DeniedOpenSettings
+            }
+            LocationRequestOutcome::Unsupported => super::LocationAccessOutcome::Unsupported,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        super::LocationAccessOutcome::Unsupported
+    }
+}
+
 #[cfg(all(
     feature = "desktop",
     not(any(target_os = "macos", target_os = "linux"))

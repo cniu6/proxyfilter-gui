@@ -30,12 +30,13 @@ pub(in crate::ui) fn name_form(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp
             .gap_1()
             .child(
                 h_flex()
-                    .items_center()
+                    .flex_wrap()
+                    .items_end()
                     .gap_2()
                     .child(
                         v_flex()
                             .flex_1()
-                            .min_w(px(200.))
+                            .min_w(px(140.))
                             .child(app.profile_name.render(tr::name_form_label(), cx)),
                     )
                     .child(

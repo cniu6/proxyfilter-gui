@@ -75,9 +75,17 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                                     .items_center()
                                     .gap_1p5()
                                     .child(tag_pill(tr::default(), TagTone::Neutral, cx))
-                                    .child(div().text_size(BODY).font_semibold().truncate().child(
-                                        tr::rule_position(row_pos, tr::default_rule_title()),
-                                    )),
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_size(BODY)
+                                            .font_semibold()
+                                            .truncate()
+                                            .child(tr::rule_position(
+                                                row_pos,
+                                                tr::default_rule_title(),
+                                            )),
+                                    ),
                             )
                             .child(hint(
                                 format!(
@@ -160,6 +168,7 @@ pub(super) fn render(app: &ProxyFilterApp, rows: &[RuleRow], cx: &Context<ProxyF
                             .flex_wrap()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_size(BODY)
                                     .font_semibold()
                                     .truncate()

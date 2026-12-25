@@ -52,12 +52,18 @@ impl UnlockView {
         let sub = cx.subscribe_in(
             &passphrase,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit(window, cx);
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.submit(window, cx),
+                InputEvent::Change => {
+                    if !this.busy && this.error.is_some() {
+                        this.error = None;
+                        cx.notify();
+                    }
                 }
+                _ => {}
             },
         );
+        passphrase.update(cx, |state, cx| state.focus(window, cx));
         Self {
             data_dir,
             prefs,
@@ -87,11 +93,15 @@ impl UnlockView {
         let pw = Zeroizing::new(self.passphrase.read(cx).value().to_string());
         if pw.is_empty() {
             self.error = Some((Problem::new(tr::empty_error, "PF1045"), None));
+            self.passphrase
+                .update(cx, |state, cx| state.focus(window, cx));
             cx.notify();
             return;
         }
         if pw.len() > proxyfilter_core::MAX_PASSPHRASE_BYTES {
             self.error = Some((Problem::new(tr::too_long_error, "PF1045"), None));
+            self.passphrase
+                .update(cx, |state, cx| state.focus(window, cx));
             cx.notify();
             return;
         }
@@ -117,11 +127,14 @@ impl UnlockView {
                     }
                     Err(err) => {
                         this.busy = false;
-                        let problem = Problem::from_error(&err);
-                        this.error = Some((problem, None));
+                        // Clear and re-focus before storing the new error so a synchronous
+                        // InputEvent::Change emitted by set_value("") cannot wipe it.
                         this.passphrase.update(cx, |state, cx| {
                             state.set_value("", window, cx);
+                            state.focus(window, cx);
                         });
+                        let problem = Problem::from_error(&err);
+                        this.error = Some((problem, None));
                         cx.notify();
                     }
                 }
@@ -457,6 +470,11 @@ impl Render for UnlockView {
             .text_size(tokens::BODY)
             .bg(palette::window_base(cx))
             .text_color(theme.foreground)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _| {
+                if event.keystroke.key == "escape" && !this.busy {
+                    window.remove_window();
+                }
+            }))
             .children(self.titlebar(window, cx))
             .child(
                 div()

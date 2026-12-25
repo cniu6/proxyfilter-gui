@@ -58,6 +58,9 @@ impl ProxyFilterApp {
             .role(Role::TabList)
             .aria_label(tr::navigation())
             .relative()
+            .flex_1()
+            .min_w_0()
+            .overflow_x_scroll()
             .h_full()
             .items_center()
             .on_prepaint(move |area, _, _| {

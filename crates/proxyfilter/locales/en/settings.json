@@ -132,5 +132,16 @@
   "welcome_engine": "Nothing runs until you press Start on the Engines page. The default mode is TUN, which covers every app; a local port on 127.0.0.1:8765 starts with it. Then add routing rules.",
   "close_to_tray_unsupported": "This desktop has no system tray, so closing the window quits the app.",
   "clear_logs_warning": "This deletes local diagnostic and crash log files in the data directory. Routing rules and profiles are untouched.",
-  "confirm_clear_logs": "Clear logs"
+  "confirm_clear_logs": "Clear logs",
+  "cli_section": "CLI / Agent Mode",
+  "cli_title": "Local Command-Line Interface",
+  "cli_always_on": "Always available",
+  "cli_summary": "No toggle or MCP server required. Call the executable directly from a terminal or Agent for compact JSON output.",
+  "cli_command_label": "Quick status command",
+  "cli_copy_command": "Copy command",
+  "cli_command_copied": "Command copied",
+  "cli_prompt_label": "Agent prompt preview",
+  "cli_copy_prompt": "Copy Agent prompt",
+  "cli_prompt_copied": "Agent prompt copied",
+  "cli_safety_note": "Built-in guardrails: subcommands redact secrets automatically, read encrypted passphrases only from PROXYFILTER_PASSPHRASE_FILE, and recommend a temporary --data-dir for tests."
 }

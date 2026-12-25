@@ -543,3 +543,132 @@ fn argon2_params_enforce_combined_cost_ceiling() {
     .is_err());
     assert!(Argon2Params::DEFAULT.validate().is_ok());
 }
+
+#[test]
+fn enable_encryption_on_fresh_dir_synthesizes_encrypted_default_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    assert!(!store.is_encrypted().unwrap());
+    assert!(!dir.path().join("config.toml").exists());
+
+    store
+        .enable_encryption_with_params("fresh-vault-pw", fast_params())
+        .unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    assert!(cfg_path.exists());
+    assert!(is_encrypted_bytes(&fs::read(&cfg_path).unwrap()));
+    assert!(!dir.path().join(".encryption-migration.pending").exists());
+
+    let fresh = PersistenceStore::new(dir.path());
+    assert!(fresh.is_encrypted().unwrap());
+    fresh.unlock("fresh-vault-pw").unwrap();
+    let cfg = fresh.load_or_default().unwrap();
+    assert_eq!(
+        toml::to_string(&cfg).unwrap(),
+        toml::to_string(&AppConfig::default()).unwrap()
+    );
+
+    fresh.disable_encryption("fresh-vault-pw").unwrap();
+    let plain = fs::read_to_string(&cfg_path).unwrap();
+    assert!(toml::from_str::<toml::Table>(&plain).is_ok());
+}
+
+#[test]
+fn enable_encryption_allows_corrupt_backup_when_primary_is_valid_and_rejects_corrupt_primary() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    store.save_config(&sample_config("198.51.100.7")).unwrap();
+    let bak_path = dir.path().join("config.toml.bak");
+    let corrupt_bak = b"partial = {{{ leaked-secret-token";
+    fs::write(&bak_path, corrupt_bak).unwrap();
+
+    // Healthy primary + corrupt `.bak` must succeed and seal `.bak` verbatim.
+    store
+        .enable_encryption_with_params("bak-corrupt-pw", fast_params())
+        .unwrap();
+    let enc_bak = fs::read(&bak_path).unwrap();
+    assert!(is_encrypted_bytes(&enc_bak));
+    assert!(!enc_bak
+        .windows(b"leaked-secret-token".len())
+        .any(|w| w == b"leaked-secret-token"));
+
+    // Disable restores exact original bytes of the corrupt backup.
+    store.disable_encryption("bak-corrupt-pw").unwrap();
+    assert_eq!(fs::read(&bak_path).unwrap(), corrupt_bak);
+
+    // Re-enable, then save a new config: valid encrypted primary rotates cleanly over corrupt `.bak`.
+    store
+        .enable_encryption_with_params("bak-corrupt-pw", fast_params())
+        .unwrap();
+    store.save_config(&sample_config("198.51.100.8")).unwrap();
+    let fresh = PersistenceStore::new(dir.path());
+    fresh.unlock("bak-corrupt-pw").unwrap();
+    assert_eq!(
+        fresh.load_or_default().unwrap().proxies[0].host,
+        "198.51.100.8"
+    );
+
+    // Corrupt primary plaintext must still be refused without creating a pending marker.
+    let bad_dir = tempfile::tempdir().unwrap();
+    let bad_store = PersistenceStore::new(bad_dir.path());
+    fs::write(bad_dir.path().join("config.toml"), "broken = {{{").unwrap();
+    assert!(bad_store
+        .enable_encryption_with_params("pw", fast_params())
+        .is_err());
+    assert!(!bad_dir
+        .path()
+        .join(".encryption-migration.pending")
+        .exists());
+}
+
+#[test]
+fn profile_library_protects_encrypted_backup_and_keeps_mutations_encrypted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PersistenceStore::new(dir.path());
+    let lib = ProfileLibrary::with_session_key(dir.path(), store.session_key());
+    store.save_config(&sample_config("198.51.100.1")).unwrap();
+    store
+        .enable_encryption_with_params("prof-vault", fast_params())
+        .unwrap();
+
+    // Create, rename, TOML edit, and delete while encrypted.
+    let pid = lib
+        .create(
+            "Alpha",
+            &sample_config("198.51.100.42").routing_profile("Alpha"),
+        )
+        .unwrap();
+    let p_path = dir.path().join("profiles").join(format!("{pid}.toml"));
+    let p_bak = dir.path().join("profiles").join(format!("{pid}.toml.bak"));
+    assert!(is_encrypted_bytes(&fs::read(&p_path).unwrap()));
+
+    lib.rename(&pid, "Beta").unwrap();
+    assert!(is_encrypted_bytes(&fs::read(&p_path).unwrap()));
+    assert!(is_encrypted_bytes(&fs::read(&p_bak).unwrap()));
+
+    let raw = lib.read_raw_toml(&pid).unwrap();
+    let edited = raw.replace("198.51.100.42", "203.0.113.77");
+    lib.save_raw_toml(&pid, &edited).unwrap();
+    let enc_bytes = fs::read(&p_path).unwrap();
+    assert!(is_encrypted_bytes(&enc_bytes));
+    assert!(is_encrypted_bytes(&fs::read(&p_bak).unwrap()));
+    assert!(!enc_bytes
+        .windows(b"203.0.113.77".len())
+        .any(|w| w == b"203.0.113.77"));
+
+    // Plant plaintext primary next to encrypted `.bak`; locked store must refuse overwrite.
+    let enc_bak_snapshot = fs::read(&p_bak).unwrap();
+    fs::write(&p_path, &edited).unwrap();
+    let locked_lib = ProfileLibrary::new(dir.path());
+    let err = locked_lib.save_raw_toml(&pid, &raw).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<CryptoError>(),
+        Some(&CryptoError::Locked)
+    );
+    assert_eq!(fs::read(&p_bak).unwrap(), enc_bak_snapshot);
+
+    // Delete removes both encrypted profile and encrypted `.bak`.
+    lib.delete(&pid).unwrap();
+    assert!(!p_path.exists());
+    assert!(!p_bak.exists());
+}

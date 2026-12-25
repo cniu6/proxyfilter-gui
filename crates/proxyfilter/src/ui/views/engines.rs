@@ -314,7 +314,16 @@ fn ipv6_control(app: &ProxyFilterApp, view: View, cx: &Context<ProxyFilterApp>) 
                         .icon(AssetIcon::SlidersHorizontal)
                         .text_label(modal_tr::open_btn())
                         .on_click(cx.listener(|app, _, window, cx| {
-                            app.tun_modal = Some(TunModalState::from_app(app, window, cx));
+                            let modal = TunModalState::from_app(app, window, cx);
+                            if app.core.engine_status() == EngineStatus::Stopped {
+                                modal
+                                    .tun_name
+                                    .entity()
+                                    .read(cx)
+                                    .focus_handle(cx)
+                                    .focus(window, cx);
+                            }
+                            app.tun_modal = Some(modal);
                             cx.notify();
                         })),
                 ),

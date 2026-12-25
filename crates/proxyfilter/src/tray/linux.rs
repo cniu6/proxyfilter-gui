@@ -329,7 +329,8 @@ impl TrayHandle {
         let dark_bar = Arc::new(AtomicBool::new(initial_dark));
         let appearance_checking = Arc::new(AtomicBool::new(false));
         let watcher_available = Arc::new(AtomicBool::new(true));
-        let host_available = Arc::new(AtomicBool::new(status_notifier_host_present()));
+        let host_available = Arc::new(AtomicBool::new(false));
+        let host_checking = Arc::new(AtomicBool::new(false));
         let tray = LinuxTray {
             events,
             labels: Arc::clone(&labels),
@@ -372,7 +373,7 @@ impl TrayHandle {
             appearance_checking,
             watcher_available,
             host_available,
-            host_checking: Arc::new(AtomicBool::new(false)),
+            host_checking,
             host_checked_at: Mutex::new(Instant::now()),
             service,
             _portal: portal,
@@ -380,31 +381,46 @@ impl TrayHandle {
             wake_tag: tag,
             wake_thread,
         };
+        handle.refresh_host_async();
         handle.refresh_appearance_async();
         Some(handle)
+    }
+
+    fn refresh_host_async(&self) {
+        if self.host_checking.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let host_available = Arc::clone(&self.host_available);
+        let host_checking = Arc::clone(&self.host_checking);
+        let spawn = std::thread::Builder::new()
+            .name("proxyfilter-sni-probe".into())
+            .spawn(move || {
+                let present = status_notifier_host_present();
+                host_available.store(present, Ordering::Relaxed);
+                host_checking.store(false, Ordering::Release);
+            });
+        if spawn.is_err() {
+            self.host_checking.store(false, Ordering::Release);
+        }
     }
 
     pub(crate) fn visual(&self) -> bool {
         // Never block the GPUI render thread with a synchronous D-Bus RPC:
         // refresh the cached host availability asynchronously off-thread.
-        if let Ok(mut checked_at) = self.host_checked_at.lock() {
-            if checked_at.elapsed() >= Duration::from_millis(500)
-                && !self.host_checking.swap(true, Ordering::AcqRel)
-            {
-                *checked_at = Instant::now();
-                let host_available = Arc::clone(&self.host_available);
-                let host_checking = Arc::clone(&self.host_checking);
-                let spawn = std::thread::Builder::new()
-                    .name("proxyfilter-sni-probe".into())
-                    .spawn(move || {
-                        let present = status_notifier_host_present();
-                        host_available.store(present, Ordering::Relaxed);
-                        host_checking.store(false, Ordering::Release);
-                    });
-                if spawn.is_err() {
-                    self.host_checking.store(false, Ordering::Release);
+        let due = self
+            .host_checked_at
+            .lock()
+            .map(|mut checked_at| {
+                if checked_at.elapsed() >= Duration::from_millis(500) {
+                    *checked_at = Instant::now();
+                    true
+                } else {
+                    false
                 }
-            }
+            })
+            .unwrap_or(false);
+        if due {
+            self.refresh_host_async();
         }
         self.watcher_available.load(Ordering::Relaxed)
             && self.host_available.load(Ordering::Relaxed)

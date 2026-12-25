@@ -132,5 +132,16 @@
   "welcome_engine": "Motorlar sayfasında Başlat’a basmadan hiçbir şey çalışmaz. Varsayılan mod TUN’dur ve tüm uygulamaları kapsar; onunla birlikte 127.0.0.1:8765 üzerinde yerel bir port başlar. Ardından yönlendirme kuralları ekleyin.",
   "close_to_tray_unsupported": "Bu masaüstünde sistem tepsisi yok, bu yüzden pencereyi kapatmak uygulamadan çıkar.",
   "clear_logs_warning": "Bu işlem, veri dizinindeki yerel tanılama ve çökme günlüğü dosyalarını siler. Yönlendirme kurallarına ve profillere dokunulmaz.",
-  "confirm_clear_logs": "Günlükleri temizle"
+  "confirm_clear_logs": "Günlükleri temizle",
+  "cli_section": "CLI / Agent Modu",
+  "cli_title": "Yerel komut satırı arayüzü",
+  "cli_always_on": "Her zaman kullanılabilir",
+  "cli_summary": "Etkinleştirme anahtarı veya MCP sunucusu gerekmez. Sıkışık JSON çıktısı için yürütülebilir dosyayı terminal veya Agent üzerinden çağırın.",
+  "cli_command_label": "Hızlı durum komutu",
+  "cli_copy_command": "Komutu kopyala",
+  "cli_command_copied": "Komut kopyalandı",
+  "cli_prompt_label": "Agent istemi önizlemesi",
+  "cli_copy_prompt": "Agent istemini kopyala",
+  "cli_prompt_copied": "Agent istemi kopyalandı",
+  "cli_safety_note": "Yerleşik koruma: gizli bilgiler otomatik maskelenir, şifreli dizinlerde yalnızca PROXYFILTER_PASSPHRASE_FILE okunur; testler için geçici --data-dir önerilir."
 }

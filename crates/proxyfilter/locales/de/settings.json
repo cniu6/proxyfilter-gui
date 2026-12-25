@@ -132,5 +132,16 @@
   "welcome_engine": "Nichts läuft, bis du auf der Seite „Engines“ auf Start drückst. Standard ist TUN: Es erfasst alle Apps, und ein lokaler Port auf 127.0.0.1:8765 startet mit. Füge danach Routing-Regeln hinzu.",
   "close_to_tray_unsupported": "Dieser Desktop hat kein System-Tray, daher beendet das Schließen des Fensters die App.",
   "clear_logs_warning": "Löscht lokale Diagnose- und Absturz-Logs im Datenverzeichnis. Routing-Regeln und Profile bleiben unberührt.",
-  "confirm_clear_logs": "Logs löschen"
+  "confirm_clear_logs": "Logs löschen",
+  "cli_section": "CLI / Agent-Modus",
+  "cli_title": "Lokale Befehlszeilenschnittstelle",
+  "cli_always_on": "Immer verfügbar",
+  "cli_summary": "Kein Schalter oder MCP-Server nötig. Starte die Datei direkt im Terminal oder Agent für kompakte JSON-Ausgabe.",
+  "cli_command_label": "Schnellstatus-Befehl",
+  "cli_copy_command": "Befehl kopieren",
+  "cli_command_copied": "Befehl kopiert",
+  "cli_prompt_label": "Agent-Prompt-Vorschau",
+  "cli_copy_prompt": "Agent-Prompt kopieren",
+  "cli_prompt_copied": "Agent-Prompt kopiert",
+  "cli_safety_note": "Integrierter Schutz: Zugangsdaten werden automatisch geschwärzt, Passphrasen nur über PROXYFILTER_PASSPHRASE_FILE gelesen; nutze für Tests ein temporäres --data-dir."
 }

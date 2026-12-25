@@ -54,6 +54,9 @@ impl EncryptionModal {
         window: &mut Window,
         cx: &mut Context<ProxyFilterApp>,
     ) {
+        if app.encryption_modal.as_ref().is_some_and(|m| m.busy) {
+            return;
+        }
         let current = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(tr::current_passphrase_placeholder())
@@ -69,31 +72,32 @@ impl EncryptionModal {
                 .placeholder(tr::confirm_passphrase_placeholder())
                 .masked(true)
         });
-        let subs = vec![
-            cx.subscribe_in(
-                &current,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        submit(this, window, cx);
+        let on_event = |this: &mut ProxyFilterApp,
+                        _: Entity<InputState>,
+                        event: &InputEvent,
+                        window: &mut Window,
+                        cx: &mut Context<ProxyFilterApp>| match event {
+            InputEvent::PressEnter { .. } => submit(this, window, cx),
+            InputEvent::Change => {
+                if let Some(modal) = this.encryption_modal.as_mut() {
+                    if modal.error.is_some() {
+                        modal.clear_error();
+                        cx.notify();
                     }
-                },
-            ),
-            cx.subscribe_in(&next, window, |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    submit(this, window, cx);
                 }
-            }),
-            cx.subscribe_in(
-                &confirm,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        submit(this, window, cx);
-                    }
-                },
-            ),
+            }
+            _ => {}
+        };
+        let subs = vec![
+            cx.subscribe_in(&current, window, on_event),
+            cx.subscribe_in(&next, window, on_event),
+            cx.subscribe_in(&confirm, window, on_event),
         ];
+        let first_input = match op {
+            EncryptionOp::Enable => next.clone(),
+            EncryptionOp::Change | EncryptionOp::Disable => current.clone(),
+        };
+        let current_id = current.entity_id();
         app.confirm = None;
         app.encryption_modal = Some(Self {
             op,
@@ -104,6 +108,22 @@ impl EncryptionModal {
             revealed: false,
             busy: false,
             error: None,
+        });
+        first_input.update(cx, |input, cx| input.focus(window, cx));
+        // `shell.rs` focuses `overlay_focus` on the first render when `overlay_open`
+        // transitions to true; restore focus to the first field on the next frame.
+        let weak_app = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let same_modal = weak_app
+                .read_with(cx, |app, _| {
+                    app.encryption_modal
+                        .as_ref()
+                        .is_some_and(|m| m.current.entity_id() == current_id && !m.busy)
+                })
+                .unwrap_or(false);
+            if same_modal {
+                first_input.update(cx, |input, cx| input.focus(window, cx));
+            }
         });
         cx.notify();
     }
@@ -204,11 +224,15 @@ fn submit(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyF
     if matches!(op, EncryptionOp::Change | EncryptionOp::Disable) {
         if cur_pw.is_empty() {
             modal.error = Some(tr::empty_error().to_owned());
+            let target = modal.current.clone();
+            target.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
         }
         if cur_pw.len() > MAX_PASSPHRASE_BYTES {
             modal.error = Some(tr::too_long_error().to_owned());
+            let target = modal.current.clone();
+            target.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
         }
@@ -216,16 +240,22 @@ fn submit(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyF
     if matches!(op, EncryptionOp::Enable | EncryptionOp::Change) {
         if new_pw.is_empty() {
             modal.error = Some(tr::empty_error().to_owned());
+            let target = modal.next.clone();
+            target.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
         }
         if new_pw.len() > MAX_PASSPHRASE_BYTES {
             modal.error = Some(tr::too_long_error().to_owned());
+            let target = modal.next.clone();
+            target.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
         }
         if new_pw.as_str() != confirm_pw.as_str() {
             modal.error = Some(tr::mismatch_error().to_owned());
+            let target = modal.confirm.clone();
+            target.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
         }
@@ -267,9 +297,18 @@ fn submit(app: &mut ProxyFilterApp, window: &mut Window, cx: &mut Context<ProxyF
             }
             Err(err) => {
                 let problem = Problem::from_error(&err);
-                if let Some(modal) = this.encryption_modal.as_mut() {
+                let focus_target = this.encryption_modal.as_mut().map(|modal| {
                     modal.busy = false;
                     modal.error = Some(format!("{problem} · {}", problem.code()));
+                    match modal.op {
+                        EncryptionOp::Enable => modal.next.clone(),
+                        EncryptionOp::Change | EncryptionOp::Disable => modal.current.clone(),
+                    }
+                });
+                if let Some(target) = focus_target {
+                    let _ = cx.update_window(weak_window, |_, window, cx| {
+                        target.update(cx, |input, cx| input.focus(window, cx));
+                    });
                 }
                 cx.notify();
             }
