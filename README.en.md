@@ -30,7 +30,8 @@
 
 **ProxyFilterGUI 0.01** combines a native desktop window and an asynchronous routing engine. Run `proxyfilter --version` to check your copy. The source version does not imply a published release.
 
-- The desktop starts with no listener enabled. A fresh headless profile selects TUN. Use the [loopback example](agent-readme.md) for local tests.
+- A new profile selects TUN and stays stopped, so the first desktop launch opens no port. A fresh headless profile starts TUN. Use the [loopback example](agent-readme.md) for local tests.
+- Starting an engine also opens the local Mixed port `127.0.0.1:8765`. If 8765 is taken, that run uses a free port from 8761–8770 and the app shows it. An unchanged old default of `127.0.0.1:17890` moves to 8765, so update clients that point at the old port.
 - Unmatched requests use the default rule. Choose Block to prevent direct connections for unmatched traffic.
 - Live traffic records stay in a 10 MiB memory buffer. The local diagnostic file stores only a timestamp, version, build type and event code.
 
@@ -95,7 +96,7 @@ independent listeners and system proxy
 
 #### Engines
 
-dependency checks and available modes
+dependency checks and install, available modes
 
 <img src="docs/screenshots/engines-light.png" alt="Engines (light)" width="100%" />
 
@@ -121,7 +122,7 @@ one tool per tab
 
 ### macOS &amp; Linux previews
 
-Each platform's window buttons and tray menu, retaken on 2026-12-24 with the current interface.
+Each platform's window buttons and tray menu, captured on 2026-12-24.
 
 <table>
   <tr>
@@ -158,15 +159,22 @@ More Linux X11 windows: [port selection](docs/screenshots/platforms/linux-ports-
   - **Windows 11/10**: Fluent backdrop (`Auto` / `Mica` / `Mica Alt` / `Acrylic` / solid), system accent sync, UAC elevation with re-verification, background service (`ProxyFilterService`).
   - **macOS**: native traffic-light drag titlebar, auto-activation, light/dark tray icon, loopback process attribution.
   - **Linux**: StatusNotifier tray, single-instance socket wake-up, XDG data dirs, X11 HiDPI scaling.
-- **Tri-state theme & fluid motion**: `Auto` (follows system) / `Light` / `Dark`, circular ripple switch, sliding nav indicator and page transitions (can be disabled).
-- **Four languages + external JSON packs**: Simplified Chinese / Traditional Chinese / English / Japanese, first launch follows the system language, external JSON packs are hot-loaded with English fallback; startup failures show a bilingual diagnostic window with the exact failing field.
+  - **All three**: the tray icon follows the system light or dark theme, and launching again with the same data folder brings up the running window.
+- **Tri-state theme & fluid motion**: `Auto` (follows system) / `Light` / `Dark`, circular ripple switch, sliding nav indicator, and page, settings-section and tab transitions (can be disabled).
+- **14 languages + external JSON packs**: Simplified Chinese / Traditional Chinese / English / Spanish / German / Japanese / Korean / French / Russian / Turkish / Portuguese (Brazil) / Hebrew / Ukrainian / Arabic. The app follows the system language by default. Translations other than Chinese, English and Japanese are machine-generated and not yet proofread by native speakers. Hebrew and Arabic get right-to-left text, but the layout is not mirrored. External JSON packs are hot-loaded with English fallback; startup failures show a bilingual diagnostic window with the exact failing field.
 - **Dense tables & rule engine**: virtual lists, native `.exe` icons, whole-row drag priority, one-shot process snapshots, profile manager with **TOML / JSON / Clash YAML / Proxifier PPX** import & export.
+- **Adjustable layout**: drag table columns (double-click to fit) and drag dialog edges to resize; sizes are remembered.
+- **Separate UDP path**: one rule can send UDP with a different action than TCP, with its own node and outbound NIC. NICs are picked from a card grid with details on hover.
+- **Stacked engines**: one main engine at a time, with the local Mixed port (on by default) and, on Windows, WFP firewall rules running alongside it.
+- **Cleanup after a crash**: temporary routes, firewall entries and the system proxy are removed as soon as the app dies; after a reboot or power loss, at the next sign-in or launch. See [details](docs/ADVANCED_PROTECTION.md#异常退出后的清理) (Chinese).
+- **Strict mode (Windows, off by default)**: blocks outbound connections that bypass routing from boot on, and lifts the block while the app runs as administrator. Use TUN to avoid leaks. Turn it off in Advanced protection or with `proxyfilter --strict-off` from an administrator terminal. See [details](docs/ADVANCED_PROTECTION.md#严格模式windows) (Chinese).
+- **Install missing dependencies (Linux)**: when `iproute2`, `nftables` or the `tun` module is missing, the Engines page shows the command and installs it after the system authorization prompt.
 
 ---
 
 ## Engine Matrix
 
-All transparent modes are **injection-free** (no DLL injection, no Winsock LSP):
+All transparent modes are **injection-free** (no DLL injection, no Winsock LSP). Main engines do not run together; the Mixed port and WFP firewall rules can stack on top:
 
 | Engine | Platform | Requirements | Notes |
 | :--- | :--- | :--- | :--- |
@@ -179,7 +187,7 @@ All transparent modes are **injection-free** (no DLL injection, no Winsock LSP):
 | **pf redirect** | macOS | root | Dedicated pf anchor + `DIOCNATLOOK` |
 | **Windows WFP firewall** | Windows | admin (no extra driver) | Per-app / CIDR / port block and leak guard, auto-cleanup on exit |
 | **Pinned NIC egress** | Win / Linux / macOS | admin / root | Zero-port NIC pinning, fallback-to-direct or block when the NIC disappears |
-| **Mixed local port + system proxy** | all | **no admin** | Loopback `HTTP` / `CONNECT` / `SOCKS5 TCP+UDP`, one-click system proxy restored on stop |
+| **Mixed local port + system proxy** | all | **no admin** | Loopback `HTTP` / `CONNECT` / `SOCKS5 TCP+UDP` / `SOCKS4(a)`, optional password, one-click system proxy restored on stop |
 
 ---
 
