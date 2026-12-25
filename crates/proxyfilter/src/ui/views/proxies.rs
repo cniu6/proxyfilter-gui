@@ -78,7 +78,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(
             Button::new("latency-url")
                 .icon(AssetIcon::Globe)
-                .text_label(tr::latency_url())
+                .label_or_icon(small, tr::latency_url())
                 .tooltip(tr::latency_url_hint())
                 .on_click(cx.listener(|this, _, window, cx| {
                     latency::toggle(this, window, cx);
