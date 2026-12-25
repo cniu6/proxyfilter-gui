@@ -73,6 +73,9 @@ impl ProxyFilterApp {
             && self.profile_modal.is_none()
             && self.batch_io.is_none()
             && self.proc_modal.is_none()
+            && self.encryption_modal.is_none()
+            && self.tun_modal.is_none()
+            && !self.desk.shortcuts_open
     }
 
     /// The first visible visit checks once. No startup, timer or headless network probes.

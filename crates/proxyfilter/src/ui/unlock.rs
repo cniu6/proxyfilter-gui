@@ -12,6 +12,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, InputState},
+    scroll::ScrollableElement,
     theme::ActiveTheme,
     v_flex, Disableable, GlobalState, Icon, IconName, Sizable, StyledExt,
 };
@@ -383,9 +384,11 @@ impl Render for UnlockView {
             .border_1()
             .border_color(theme.border)
             .child(
-                Icon::new(AssetIcon::Shield)
-                    .with_size(px(15.))
-                    .text_color(theme.muted_foreground),
+                div().flex_shrink_0().pt_0p5().child(
+                    Icon::new(AssetIcon::Shield)
+                        .with_size(px(15.))
+                        .text_color(theme.muted_foreground),
+                ),
             )
             .child(
                 div()
@@ -398,6 +401,7 @@ impl Render for UnlockView {
 
         let footer = h_flex()
             .w_full()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_2()
@@ -416,6 +420,7 @@ impl Render for UnlockView {
             )
             .child(
                 h_flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(
@@ -443,6 +448,7 @@ impl Render for UnlockView {
 
         let card = v_flex()
             .w_full()
+            .min_w_0()
             .max_w(px(520.))
             .rounded(tokens::CARD_RADIUS)
             .bg(theme.secondary)
@@ -475,15 +481,23 @@ impl Render for UnlockView {
             }))
             .children(self.titlebar(window, cx))
             .child(
-                div()
+                v_flex()
+                    .id("unlock-scroll")
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p_6()
-                    .child(card),
+                    .overflow_y_scrollbar()
+                    .child(
+                        div()
+                            .w_full()
+                            .min_h_full()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_6()
+                            .child(card),
+                    ),
             )
     }
 }

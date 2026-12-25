@@ -1,15 +1,12 @@
 //! Desktop lifecycle: Windows tray icon integration, minimize-to-tray memory
 //! reclaim, live appearance/backdrop switches, always-on-top pin and SCM actions.
-#[cfg(windows)]
 use super::views::settings::ServiceOp;
 use super::{appearance, prefs, prefs::BackdropChoice, Confirm, NavTab, ProxyFilterApp, ToolTab};
 use crate::elevation::{self, ElevationModal, ElevationTarget};
 #[cfg(windows)]
 use crate::elevation::{ElevationPhase, UacLaunchOutcome};
 use crate::i18n::{engines as eng_tr, settings as settings_tr, shell as shell_tr};
-#[cfg(windows)]
 use crate::problem::Problem;
-#[cfg(windows)]
 use crate::service::ServiceError;
 use crate::tray::{TrayEvent, TrayHandle, TrayLabels, TrayStatus};
 use gpui_kit::*;
@@ -17,8 +14,7 @@ use proxyfilter_engine::{probe_host, EngineStatus};
 use std::time::Duration;
 
 /// Keep a manual service refresh visible long enough to show the spin even
-/// when the SCM query returns immediately.
-#[cfg(windows)]
+/// when the service manager query returns immediately.
 const SERVICE_REFRESH_MIN_MS: Duration = Duration::from_millis(450);
 
 impl ProxyFilterApp {
@@ -428,7 +424,14 @@ impl ProxyFilterApp {
     /// visible busy state for at least [`SERVICE_REFRESH_MIN_MS`]. The synchronous
     /// [`Self::refresh_service_state`] stays for startup, where a spinner would
     /// never be seen. Repeated clicks while busy are ignored.
-    #[cfg(windows)]
+    pub(in crate::ui) fn enable_boot_service(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.service_action(ServiceOp::InstallAndStart, window, cx);
+    }
+
     pub(in crate::ui) fn refresh_service_state_async(
         &mut self,
         _window: &mut Window,
@@ -460,7 +463,6 @@ impl ProxyFilterApp {
         cx.notify();
     }
 
-    #[cfg(windows)]
     pub(in crate::ui) fn service_action(
         &mut self,
         op: ServiceOp,
@@ -471,20 +473,33 @@ impl ProxyFilterApp {
             return;
         }
         if !self.elevated {
-            let tag = match op {
-                ServiceOp::Install => crate::elevation::ServiceActionTag::Install,
-                ServiceOp::Start => crate::elevation::ServiceActionTag::Start,
-                ServiceOp::Stop => crate::elevation::ServiceActionTag::Stop,
-                ServiceOp::Uninstall => crate::elevation::ServiceActionTag::Uninstall,
-            };
-            self.open_elevation_modal(crate::elevation::ElevationTarget::Service(tag), cx);
-            return;
+            #[cfg(windows)]
+            {
+                let tag = match op {
+                    ServiceOp::Install => crate::elevation::ServiceActionTag::Install,
+                    ServiceOp::InstallAndStart => {
+                        crate::elevation::ServiceActionTag::EnableAndStart
+                    }
+                    ServiceOp::Start => crate::elevation::ServiceActionTag::Start,
+                    ServiceOp::Stop => crate::elevation::ServiceActionTag::Stop,
+                    ServiceOp::Uninstall => crate::elevation::ServiceActionTag::Uninstall,
+                };
+                self.open_elevation_modal(crate::elevation::ElevationTarget::Service(tag), cx);
+                return;
+            }
+            #[cfg(not(windows))]
+            {
+                self.problem(&Problem::new(settings_tr::service_admin_required, "PF5303").into());
+                cx.notify();
+                return;
+            }
         }
         self.service_pending = true;
         let data_dir = self.core.data_dir.clone();
         let task = cx.background_executor().spawn(async move {
             let result = match op {
                 ServiceOp::Install => crate::service::install(&data_dir),
+                ServiceOp::InstallAndStart => crate::service::install_and_start(&data_dir),
                 ServiceOp::Start => crate::service::start(),
                 ServiceOp::Stop => crate::service::stop(),
                 ServiceOp::Uninstall => crate::service::uninstall(),
@@ -514,6 +529,11 @@ impl ProxyFilterApp {
                     Err(ServiceError::UnsafePath) => {
                         app.problem(
                             &Problem::new(settings_tr::service_unsafe_path, "PF5307").into(),
+                        );
+                    }
+                    Err(ServiceError::Unsupported) => {
+                        app.problem(
+                            &Problem::new(settings_tr::service_unsupported, "PF5308").into(),
                         );
                     }
                     Err(ServiceError::Io(err)) => {
@@ -794,18 +814,14 @@ impl ProxyFilterApp {
             }
             ElevationTarget::Service(tag) => {
                 self.active_tab = NavTab::Settings;
-                #[cfg(windows)]
-                {
-                    let op = match tag {
-                        elevation::ServiceActionTag::Install => ServiceOp::Install,
-                        elevation::ServiceActionTag::Start => ServiceOp::Start,
-                        elevation::ServiceActionTag::Stop => ServiceOp::Stop,
-                        elevation::ServiceActionTag::Uninstall => ServiceOp::Uninstall,
-                    };
-                    self.service_action(op, window, cx);
-                }
-                #[cfg(not(windows))]
-                let _ = tag;
+                let op = match tag {
+                    elevation::ServiceActionTag::Install => ServiceOp::Install,
+                    elevation::ServiceActionTag::EnableAndStart => ServiceOp::InstallAndStart,
+                    elevation::ServiceActionTag::Start => ServiceOp::Start,
+                    elevation::ServiceActionTag::Stop => ServiceOp::Stop,
+                    elevation::ServiceActionTag::Uninstall => ServiceOp::Uninstall,
+                };
+                self.service_action(op, window, cx);
             }
             ElevationTarget::Engine(mode) => {
                 self.active_tab = NavTab::Engines;

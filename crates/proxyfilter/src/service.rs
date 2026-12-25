@@ -1,12 +1,14 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
-//! Windows Service Control Manager integration for headless background execution.
-//! All write actions strictly require OS administrator permissions and never try to
-//! elevate or bypass access controls; standard users can still inspect service state.
-#[cfg(windows)]
+//! Cross-platform system-level pre-login boot service management:
+//! - Windows: SCM `LocalSystem` (`SERVICE_WIN32_OWN_PROCESS` + `SERVICE_AUTO_START`, 1s/5s/15s restart)
+//! - Linux: systemd unit (`/etc/systemd/system/proxyfilter.service`)
+//! - macOS: LaunchDaemon (`/Library/LaunchDaemons/com.proxyfiltergui.daemon.plist`)
+//!
+//! All write actions strictly require OS administrator / root permissions and never
+//! bypass access controls or tamper with Winlogon hijack keys. Standard users can
+//! still inspect service state and copy an administrator install command.
 use std::io;
-#[cfg(windows)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
@@ -14,31 +16,46 @@ pub(crate) const SERVICE_NAME: &str = "ProxyFilterService";
 #[cfg(windows)]
 const SERVICE_DISPLAY: &str = "ProxyFilterService";
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) const SYSTEMD_UNIT_NAME: &str = "proxyfilter.service";
+#[cfg(any(target_os = "linux", test))]
+pub(crate) const SYSTEMD_UNIT_PATH: &str = "/etc/systemd/system/proxyfilter.service";
+#[cfg(target_os = "linux")]
+const SYSTEMD_WANTS_LINK: &str = "/etc/systemd/system/multi-user.target.wants/proxyfilter.service";
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const LAUNCHD_LABEL: &str = "com.proxyfiltergui.daemon";
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const LAUNCHD_PLIST_PATH: &str =
+    "/Library/LaunchDaemons/com.proxyfiltergui.daemon.plist";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ServiceState {
     NotInstalled,
-    #[cfg(windows)]
     Stopped,
-    #[cfg(windows)]
     Running,
-    #[cfg(windows)]
     Pending,
-    #[cfg(windows)]
     Unknown,
 }
 
-#[cfg(windows)]
 #[derive(Debug)]
 pub(crate) enum ServiceError {
     AccessDenied,
     EncryptedProfile,
     UnsafePath,
+    Unsupported,
     Io(io::Error),
+}
+
+fn is_encrypted_profile(data_dir: &Path) -> bool {
+    proxyfilter_core::PersistenceStore::new(data_dir)
+        .is_encrypted()
+        .unwrap_or(false)
 }
 
 /// Quote one argument for Windows `CommandLineToArgvW` / `CreateProcessW`,
 /// escaping embedded quotes and doubling trailing backslashes before the closing `"`.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub(crate) fn quote_windows_arg(arg: &str) -> String {
     let mut out = String::with_capacity(arg.len() + 2);
     out.push('"');
@@ -69,7 +86,7 @@ pub(crate) fn quote_windows_arg(arg: &str) -> String {
     out
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub(crate) fn service_command(exe: &Path, data_dir: &Path) -> String {
     format!(
         "{} --service --data-dir {}",
@@ -78,9 +95,284 @@ pub(crate) fn service_command(exe: &Path, data_dir: &Path) -> String {
     )
 }
 
+/// Quote one argument for a systemd `ExecStart=` directive, escaping backslashes,
+/// quotes, environment variable sigils (`$`) and unit specifiers (`%`).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn quote_systemd_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    for c in arg.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '$' => out.push_str("$$"),
+            '%' => out.push_str("%%"),
+            '\r' | '\n' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Generate a systemd unit file for pre-login boot execution.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn systemd_unit_text(exe: &Path, data_dir: &Path) -> String {
+    format!(
+        "[Unit]\n\
+Description=ProxyFilterGUI Background Service\n\
+After=network-online.target\n\
+Wants=network-online.target\n\
+\n\
+[Service]\n\
+Type=simple\n\
+ExecStart={} --service --data-dir {}\n\
+Restart=on-failure\n\
+RestartSec=3\n\
+\n\
+[Install]\n\
+WantedBy=multi-user.target\n",
+        quote_systemd_arg(&exe.to_string_lossy()),
+        quote_systemd_arg(&data_dir.to_string_lossy()),
+    )
+}
+
+/// Escape text for safe inclusion inside an XML element.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Generate a macOS LaunchDaemon plist for pre-login boot execution.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+    <key>Label</key>\n\
+    <string>{label}</string>\n\
+    <key>ProgramArguments</key>\n\
+    <array>\n\
+        <string>{exe}</string>\n\
+        <string>--service</string>\n\
+        <string>--data-dir</string>\n\
+        <string>{data_dir}</string>\n\
+    </array>\n\
+    <key>RunAtLoad</key>\n\
+    <true/>\n\
+    <key>KeepAlive</key>\n\
+    <true/>\n\
+</dict>\n\
+</plist>\n",
+        label = xml_escape(LAUNCHD_LABEL),
+        exe = xml_escape(&exe.to_string_lossy()),
+        data_dir = xml_escape(&data_dir.to_string_lossy()),
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn shell_single_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        if c == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_manual_install_command(exe: &Path, data_dir: &Path) -> String {
+    let unit = systemd_unit_text(exe, data_dir);
+    format!(
+        "printf '%s' {} | sudo tee {} >/dev/null && sudo systemctl daemon-reload && sudo systemctl enable --now {}",
+        shell_single_quote(&unit),
+        SYSTEMD_UNIT_PATH,
+        SYSTEMD_UNIT_NAME,
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_manual_install_command(exe: &Path, data_dir: &Path) -> String {
+    let plist = launch_daemon_plist(exe, data_dir);
+    format!(
+        "printf '%s' {} | sudo tee {} >/dev/null && sudo chown root:wheel {} && sudo chmod 644 {} && sudo launchctl bootstrap system {}",
+        shell_single_quote(&plist),
+        LAUNCHD_PLIST_PATH,
+        LAUNCHD_PLIST_PATH,
+        LAUNCHD_PLIST_PATH,
+        LAUNCHD_PLIST_PATH,
+    )
+}
+
+#[cfg(unix)]
+mod unix_common {
+    use super::ServiceError;
+    use crate::core::UnifiedCore;
+    use std::io::{self, Read, Write};
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, ExitStatus, Stdio};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use zeroize::Zeroizing;
+
+    pub(super) fn require_root() -> Result<(), ServiceError> {
+        // SAFETY: `geteuid` has no preconditions and never fails.
+        if unsafe { libc::geteuid() } != 0 {
+            Err(ServiceError::AccessDenied)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn ensure_not_symlink(path: &Path) -> Result<(), ServiceError> {
+        let meta = std::fs::symlink_metadata(path).map_err(ServiceError::Io)?;
+        if meta.file_type().is_symlink() {
+            return Err(ServiceError::UnsafePath);
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_atomic_0644(path: &Path, content: &str) -> Result<(), ServiceError> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let parent = path
+            .parent()
+            .ok_or_else(|| ServiceError::Io(io::Error::from(io::ErrorKind::InvalidInput)))?;
+        let pid = std::process::id();
+        let tmp = parent.join(format!(
+            ".{}.{}.tmp",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("proxyfilter"),
+            pid
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        let write_res = (|| -> io::Result<()> {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o644)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&tmp)?;
+            file.write_all(content.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(ServiceError::Io(err));
+        }
+        if let Err(err) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(ServiceError::Io(err));
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_bounded(
+        mut cmd: Command,
+        timeout: Duration,
+        capture_stdout: bool,
+    ) -> io::Result<(ExitStatus, String)> {
+        cmd.stdin(Stdio::null());
+        cmd.stderr(Stdio::null());
+        if capture_stdout {
+            cmd.stdout(Stdio::piped());
+        } else {
+            cmd.stdout(Stdio::null());
+        }
+        let mut child = cmd.spawn()?;
+        let stdout_handle = if capture_stdout {
+            child.stdout.take().map(|mut pipe| {
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = pipe.read_to_end(&mut buf);
+                    String::from_utf8_lossy(&buf).into_owned()
+                })
+            })
+        } else {
+            None
+        };
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            match child.try_wait()? {
+                Some(status) => break status,
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(handle) = stdout_handle {
+                        let _ = handle.join();
+                    }
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "service command timed out",
+                    ));
+                }
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        let stdout = stdout_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        Ok((status, stdout))
+    }
+
+    pub(super) fn run_dispatcher(
+        data_dir: PathBuf,
+        passphrase: Option<Zeroizing<String>>,
+    ) -> anyhow::Result<()> {
+        let mut pw = passphrase;
+        if pw.is_none() && super::is_encrypted_profile(&data_dir) {
+            pw = Some(crate::core::passphrase::resolve_cli_passphrase(true)?);
+        }
+        let boot = UnifiedCore::boot_process_with_passphrase(
+            data_dir.clone(),
+            pw.as_deref().map(String::as_str),
+        );
+        drop(pw);
+        let core = boot?;
+        let weak = Arc::downgrade(&core);
+        let server = crate::ipc::serve(
+            &core,
+            proxyfilter_core::ipc::RunMode::Service,
+            Arc::new(move || {
+                if let Some(core) = weak.upgrade() {
+                    core.request_exit();
+                }
+            }),
+        );
+        crate::core::startup_scripts::spawn_boot_scripts(data_dir, true);
+        let wait_result = core.wait_for_exit(None);
+        drop(server);
+        let shutdown_result = core.shutdown();
+        wait_result?;
+        shutdown_result
+    }
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::{service_command, ServiceError, ServiceState, SERVICE_DISPLAY, SERVICE_NAME};
+    use super::{
+        is_encrypted_profile, service_command, ServiceError, ServiceState, SERVICE_DISPLAY,
+        SERVICE_NAME,
+    };
     use crate::core::UnifiedCore;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -91,16 +383,18 @@ mod imp {
         ERROR_SERVICE_DOES_NOT_EXIST, NO_ERROR,
     };
     use windows_sys::Win32::System::Services::{
-        ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
-        OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, RegisterServiceCtrlHandlerExW,
-        SetServiceStatus, StartServiceCtrlDispatcherW, StartServiceW, SC_ACTION, SC_ACTION_RESTART,
-        SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO,
-        SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG,
-        SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_SHUTDOWN,
-        SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
-        SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING,
-        SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOP,
-        SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+        ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
+        CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceConfigW,
+        QueryServiceStatusEx, RegisterServiceCtrlHandlerExW, SetServiceStatus,
+        StartServiceCtrlDispatcherW, StartServiceW, QUERY_SERVICE_CONFIGW, SC_ACTION,
+        SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE,
+        SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_AUTO_START,
+        SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
+        SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL,
+        SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+        SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_HANDLE,
+        SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING,
+        SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
     };
     use zeroize::Zeroizing;
 
@@ -188,6 +482,32 @@ mod imp {
         }
     }
 
+    pub(crate) fn is_boot_service_enabled() -> bool {
+        let Ok(scm) = open_manager(SC_MANAGER_CONNECT) else {
+            return false;
+        };
+        let Ok(Some(svc)) = open_service(&scm, SERVICE_QUERY_CONFIG) else {
+            return false;
+        };
+        let mut needed = 0u32;
+        // SAFETY: probing required buffer size with null output and 0 length.
+        unsafe { QueryServiceConfigW(svc.0, std::ptr::null_mut(), 0, &mut needed) };
+        if needed == 0 || needed as usize > 64 * 1024 {
+            return false;
+        }
+        let words = (needed as usize).div_ceil(std::mem::size_of::<u64>());
+        let mut buf = vec![0u64; words];
+        let cfg_ptr = buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+        // SAFETY: `buf` is 8-byte aligned and at least `needed` bytes long.
+        let ok = unsafe { QueryServiceConfigW(svc.0, cfg_ptr, needed, &mut needed) };
+        if ok == 0 {
+            return false;
+        }
+        // SAFETY: `QueryServiceConfigW` initialized the struct at `cfg_ptr`.
+        let cfg = unsafe { &*cfg_ptr };
+        cfg.dwStartType == SERVICE_AUTO_START
+    }
+
     /// Refuse a program or data path that is a symbolic link or junction, so
     /// the SYSTEM service cannot be pointed somewhere else by swapping a link.
     /// Ordinary per-user folders are accepted: the service is installed from
@@ -204,10 +524,7 @@ mod imp {
 
     pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
         // Encrypted profiles require PROXYFILTER_PASSPHRASE_FILE and cannot start unattended via SCM.
-        if proxyfilter_core::PersistenceStore::new(data_dir)
-            .is_encrypted()
-            .unwrap_or(false)
-        {
+        if is_encrypted_profile(data_dir) {
             return Err(ServiceError::EncryptedProfile);
         }
         let exe = std::env::current_exe().map_err(ServiceError::Io)?;
@@ -220,11 +537,31 @@ mod imp {
         let command = wide(&service_command(&exe, data_dir));
         let name = wide(SERVICE_NAME);
         let display = wide(SERVICE_DISPLAY);
-        // If already registered, leave configuration intact and succeed cleanly.
-        if let Some(_existing) = open_service(&scm, SERVICE_QUERY_STATUS)? {
+        // If already registered, update its executable path, data_dir, start type, and recovery policy.
+        if let Some(existing) = open_service(&scm, SERVICE_QUERY_STATUS | SERVICE_CHANGE_CONFIG)? {
+            // SAFETY: strings are NUL-terminated UTF-16 buffers; null fields mean unchanged.
+            let ok = unsafe {
+                ChangeServiceConfigW(
+                    existing.0,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    command.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    display.as_ptr(),
+                )
+            };
+            if ok == 0 {
+                return Err(last_error());
+            }
+            configure_recovery(&existing);
             return Ok(());
         }
-        // SAFETY: strings are NUL-terminated UTF-16 buffers.
+        // SAFETY: strings are NUL-terminated UTF-16 buffers; null account uses LocalSystem (Session 0).
         let svc = unsafe {
             CreateServiceW(
                 scm.0,
@@ -248,6 +585,11 @@ mod imp {
         let guard = Handle(svc);
         configure_recovery(&guard);
         Ok(())
+    }
+
+    pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
+        install(data_dir)?;
+        start()
     }
 
     /// Configures Windows SCM automatic service restart on unexpected termination
@@ -342,6 +684,10 @@ mod imp {
         Ok(())
     }
 
+    pub(crate) fn manual_install_command(_data_dir: &Path) -> Option<String> {
+        None
+    }
+
     struct DispatchContext {
         data_dir: PathBuf,
         passphrase: Mutex<Option<Zeroizing<String>>>,
@@ -420,11 +766,7 @@ mod imp {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if passphrase.is_none()
-            && proxyfilter_core::PersistenceStore::new(&ctx.data_dir)
-                .is_encrypted()
-                .unwrap_or(false)
-        {
+        if passphrase.is_none() && is_encrypted_profile(&ctx.data_dir) {
             match crate::core::passphrase::resolve_cli_passphrase(true) {
                 Ok(pw) => passphrase = Some(pw),
                 Err(_) => {
@@ -444,6 +786,7 @@ mod imp {
             return;
         };
         set_state(handle, SERVICE_RUNNING, 0);
+        crate::core::startup_scripts::spawn_boot_scripts(ctx.data_dir.clone(), true);
 
         // A remote shutdown ends the service the same way a stop control does.
         let server = crate::ipc::serve(
@@ -472,7 +815,7 @@ mod imp {
 
     pub(crate) fn run_dispatcher(
         data_dir: PathBuf,
-        passphrase: Option<zeroize::Zeroizing<String>>,
+        passphrase: Option<Zeroizing<String>>,
     ) -> anyhow::Result<()> {
         let _ = DISPATCH.set(DispatchContext {
             data_dir,
@@ -499,19 +842,327 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod imp {
-    use super::ServiceState;
+    use super::unix_common::{
+        ensure_not_symlink, require_root, run_bounded, run_dispatcher as unix_run_dispatcher,
+        write_atomic_0644,
+    };
+    use super::{
+        is_encrypted_profile, linux_manual_install_command, systemd_unit_text, ServiceError,
+        ServiceState, SYSTEMD_UNIT_NAME, SYSTEMD_UNIT_PATH, SYSTEMD_WANTS_LINK,
+    };
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+
+    const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+    const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
+
+    fn has_systemd() -> bool {
+        Path::new("/run/systemd/system").exists()
+    }
+
+    fn systemctl(
+        args: &[&str],
+        timeout: Duration,
+        capture: bool,
+    ) -> io::Result<(std::process::ExitStatus, String)> {
+        let mut cmd = Command::new("systemctl");
+        cmd.args(args);
+        run_bounded(cmd, timeout, capture)
+    }
+
+    pub(crate) fn is_boot_service_enabled() -> bool {
+        Path::new(SYSTEMD_UNIT_PATH).is_file() && Path::new(SYSTEMD_WANTS_LINK).exists()
+    }
+
+    pub(crate) fn query_status() -> ServiceState {
+        if !has_systemd() {
+            return ServiceState::NotInstalled;
+        }
+        if !Path::new(SYSTEMD_UNIT_PATH).is_file() {
+            return ServiceState::NotInstalled;
+        }
+        let Ok((_status, stdout)) =
+            systemctl(&["is-active", SYSTEMD_UNIT_NAME], QUERY_TIMEOUT, true)
+        else {
+            return ServiceState::Unknown;
+        };
+        match stdout.trim() {
+            "active" => ServiceState::Running,
+            "inactive" | "failed" => ServiceState::Stopped,
+            "activating" | "deactivating" | "reloading" => ServiceState::Pending,
+            _ => ServiceState::Unknown,
+        }
+    }
+
+    pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
+        if is_encrypted_profile(data_dir) {
+            return Err(ServiceError::EncryptedProfile);
+        }
+        require_root()?;
+        if !has_systemd() {
+            return Err(ServiceError::Unsupported);
+        }
+        let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+        ensure_not_symlink(&exe)?;
+        ensure_not_symlink(data_dir)?;
+        let unit = systemd_unit_text(&exe, data_dir);
+        write_atomic_0644(Path::new(SYSTEMD_UNIT_PATH), &unit)?;
+        let (reload_status, _) =
+            systemctl(&["daemon-reload"], ACTION_TIMEOUT, false).map_err(ServiceError::Io)?;
+        if !reload_status.success() {
+            return Err(ServiceError::Io(io::Error::other(
+                "systemctl daemon-reload failed",
+            )));
+        }
+        let (enable_status, _) = systemctl(&["enable", SYSTEMD_UNIT_NAME], ACTION_TIMEOUT, false)
+            .map_err(ServiceError::Io)?;
+        if !enable_status.success() {
+            return Err(ServiceError::Io(io::Error::other(
+                "systemctl enable failed",
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
+        install(data_dir)?;
+        start()
+    }
+
+    pub(crate) fn start() -> Result<(), ServiceError> {
+        require_root()?;
+        if !has_systemd() {
+            return Err(ServiceError::Unsupported);
+        }
+        let (status, _) = systemctl(&["start", SYSTEMD_UNIT_NAME], ACTION_TIMEOUT, false)
+            .map_err(ServiceError::Io)?;
+        if !status.success() {
+            return Err(ServiceError::Io(io::Error::other("systemctl start failed")));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop() -> Result<(), ServiceError> {
+        require_root()?;
+        if !has_systemd() {
+            return Err(ServiceError::Unsupported);
+        }
+        let (status, _) = systemctl(&["stop", SYSTEMD_UNIT_NAME], ACTION_TIMEOUT, false)
+            .map_err(ServiceError::Io)?;
+        if !status.success() {
+            return Err(ServiceError::Io(io::Error::other("systemctl stop failed")));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn uninstall() -> Result<(), ServiceError> {
+        require_root()?;
+        if has_systemd() {
+            let _ = systemctl(
+                &["disable", "--now", SYSTEMD_UNIT_NAME],
+                ACTION_TIMEOUT,
+                false,
+            );
+        }
+        match std::fs::remove_file(SYSTEMD_UNIT_PATH) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(ServiceError::Io(err)),
+        }
+        if has_systemd() {
+            let _ = systemctl(&["daemon-reload"], ACTION_TIMEOUT, false);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
+        let exe = std::env::current_exe().ok()?;
+        Some(linux_manual_install_command(&exe, data_dir))
+    }
+
+    pub(crate) fn run_dispatcher(
+        data_dir: PathBuf,
+        passphrase: Option<Zeroizing<String>>,
+    ) -> anyhow::Result<()> {
+        unix_run_dispatcher(data_dir, passphrase)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::unix_common::{
+        ensure_not_symlink, require_root, run_bounded, run_dispatcher as unix_run_dispatcher,
+        write_atomic_0644,
+    };
+    use super::{
+        is_encrypted_profile, launch_daemon_plist, macos_manual_install_command, ServiceError,
+        ServiceState, LAUNCHD_LABEL, LAUNCHD_PLIST_PATH,
+    };
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+
+    const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+    const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
+
+    fn launchctl(
+        args: &[&str],
+        timeout: Duration,
+        capture: bool,
+    ) -> io::Result<(std::process::ExitStatus, String)> {
+        let mut cmd = Command::new("launchctl");
+        cmd.args(args);
+        run_bounded(cmd, timeout, capture)
+    }
+
+    fn service_target() -> String {
+        format!("system/{LAUNCHD_LABEL}")
+    }
+
+    pub(crate) fn is_boot_service_enabled() -> bool {
+        Path::new(LAUNCHD_PLIST_PATH).is_file()
+    }
+
+    pub(crate) fn query_status() -> ServiceState {
+        if !Path::new(LAUNCHD_PLIST_PATH).is_file() {
+            return ServiceState::NotInstalled;
+        }
+        let target = service_target();
+        let Ok((status, stdout)) = launchctl(&["print", &target], QUERY_TIMEOUT, true) else {
+            return ServiceState::Unknown;
+        };
+        if !status.success() {
+            return ServiceState::Stopped;
+        }
+        if stdout.contains("state = running") || stdout.contains("\tpid = ") {
+            ServiceState::Running
+        } else if stdout.contains("state = waiting")
+            || stdout.contains("state = spawn scheduled")
+            || stdout.contains("state = starting")
+        {
+            ServiceState::Pending
+        } else {
+            ServiceState::Stopped
+        }
+    }
+
+    pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
+        if is_encrypted_profile(data_dir) {
+            return Err(ServiceError::EncryptedProfile);
+        }
+        require_root()?;
+        let exe = std::env::current_exe().map_err(ServiceError::Io)?;
+        ensure_not_symlink(&exe)?;
+        ensure_not_symlink(data_dir)?;
+        let plist = launch_daemon_plist(&exe, data_dir);
+        write_atomic_0644(Path::new(LAUNCHD_PLIST_PATH), &plist)?;
+        Ok(())
+    }
+
+    pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
+        install(data_dir)?;
+        let target = service_target();
+        let _ = launchctl(&["bootout", &target], ACTION_TIMEOUT, false);
+        start()
+    }
+
+    pub(crate) fn start() -> Result<(), ServiceError> {
+        require_root()?;
+        let (status, _) = launchctl(
+            &["bootstrap", "system", LAUNCHD_PLIST_PATH],
+            ACTION_TIMEOUT,
+            false,
+        )
+        .map_err(ServiceError::Io)?;
+        if !status.success() {
+            let target = service_target();
+            let (kick_status, _) = launchctl(&["kickstart", &target], ACTION_TIMEOUT, false)
+                .map_err(ServiceError::Io)?;
+            if !kick_status.success() {
+                return Err(ServiceError::Io(io::Error::other(
+                    "launchctl bootstrap failed",
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop() -> Result<(), ServiceError> {
+        require_root()?;
+        let target = service_target();
+        let (status, _) =
+            launchctl(&["bootout", &target], ACTION_TIMEOUT, false).map_err(ServiceError::Io)?;
+        if !status.success() && query_status() == ServiceState::Running {
+            return Err(ServiceError::Io(io::Error::other(
+                "launchctl bootout failed",
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn uninstall() -> Result<(), ServiceError> {
+        require_root()?;
+        let target = service_target();
+        let _ = launchctl(&["bootout", &target], ACTION_TIMEOUT, false);
+        match std::fs::remove_file(LAUNCHD_PLIST_PATH) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(ServiceError::Io(err)),
+        }
+    }
+
+    pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
+        let exe = std::env::current_exe().ok()?;
+        Some(macos_manual_install_command(&exe, data_dir))
+    }
+
+    pub(crate) fn run_dispatcher(
+        data_dir: PathBuf,
+        passphrase: Option<Zeroizing<String>>,
+    ) -> anyhow::Result<()> {
+        unix_run_dispatcher(data_dir, passphrase)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+mod imp {
+    use super::{ServiceError, ServiceState};
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use zeroize::Zeroizing;
 
     pub(crate) fn query_status() -> ServiceState {
         ServiceState::NotInstalled
     }
-    pub(crate) fn run_dispatcher(
-        _: PathBuf,
-        _: Option<zeroize::Zeroizing<String>>,
-    ) -> anyhow::Result<()> {
+    pub(crate) fn is_boot_service_enabled() -> bool {
+        false
+    }
+    pub(crate) fn install(_: &Path) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub(crate) fn install_and_start(_: &Path) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub(crate) fn start() -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub(crate) fn stop() -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub(crate) fn uninstall() -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub(crate) fn manual_install_command(_: &Path) -> Option<String> {
+        None
+    }
+    pub(crate) fn run_dispatcher(_: PathBuf, _: Option<Zeroizing<String>>) -> anyhow::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported).into())
     }
 }
@@ -519,21 +1170,26 @@ mod imp {
 pub(crate) fn query_status() -> ServiceState {
     imp::query_status()
 }
-#[cfg(windows)]
+pub(crate) fn is_boot_service_enabled() -> bool {
+    imp::is_boot_service_enabled()
+}
 pub(crate) fn install(data_dir: &Path) -> Result<(), ServiceError> {
     imp::install(data_dir)
 }
-#[cfg(windows)]
+pub(crate) fn install_and_start(data_dir: &Path) -> Result<(), ServiceError> {
+    imp::install_and_start(data_dir)
+}
 pub(crate) fn start() -> Result<(), ServiceError> {
     imp::start()
 }
-#[cfg(windows)]
 pub(crate) fn stop() -> Result<(), ServiceError> {
     imp::stop()
 }
-#[cfg(windows)]
 pub(crate) fn uninstall() -> Result<(), ServiceError> {
     imp::uninstall()
+}
+pub(crate) fn manual_install_command(data_dir: &Path) -> Option<String> {
+    imp::manual_install_command(data_dir)
 }
 pub(crate) fn run_dispatcher(
     data_dir: PathBuf,
@@ -542,12 +1198,11 @@ pub(crate) fn run_dispatcher(
     imp::run_dispatcher(data_dir, passphrase)
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    #[cfg(windows)]
     #[test]
     fn service_command_binds_service_flag_and_data_dir() {
         let exe = PathBuf::from(r"C:\Program Files\ProxyFilterGUI\proxyfilter.exe");
@@ -556,5 +1211,52 @@ mod tests {
             service_command(&exe, &dir),
             r#""C:\Program Files\ProxyFilterGUI\proxyfilter.exe" --service --data-dir "C:\Data\Proxy Filter""#
         );
+    }
+
+    #[test]
+    fn systemd_unit_quotes_and_escapes_exec_start() {
+        let exe = PathBuf::from("/opt/Proxy Filter/proxyfilter");
+        let dir = PathBuf::from(r#"/var/lib/pf "1" $HOME %u\data"#);
+        let unit = systemd_unit_text(&exe, &dir);
+        assert!(unit.contains("After=network-online.target\n"));
+        assert!(unit.contains("Wants=network-online.target\n"));
+        assert!(unit.contains("Type=simple\n"));
+        assert!(unit.contains("Restart=on-failure\n"));
+        assert!(unit.contains("RestartSec=3\n"));
+        assert!(unit.contains("WantedBy=multi-user.target\n"));
+        assert!(unit.contains(
+            r#"ExecStart="/opt/Proxy Filter/proxyfilter" --service --data-dir "/var/lib/pf \"1\" $$HOME %%u\\data""#
+        ));
+    }
+
+    #[test]
+    fn launch_daemon_plist_escapes_xml_and_sets_boot_keys() {
+        let exe = PathBuf::from("/Applications/Proxy & Filter/proxyfilter");
+        let dir = PathBuf::from("/Library/Application Support/PF <1> \"a\" 'b'");
+        let plist = launch_daemon_plist(&exe, &dir);
+        assert!(plist.contains("<key>Label</key>\n    <string>com.proxyfiltergui.daemon</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>\n    <true/>"));
+        assert!(plist.contains("<key>KeepAlive</key>\n    <true/>"));
+        assert!(plist.contains("<string>/Applications/Proxy &amp; Filter/proxyfilter</string>"));
+        assert!(plist.contains("<string>--service</string>"));
+        assert!(plist.contains("<string>--data-dir</string>"));
+        assert!(plist.contains(
+            "<string>/Library/Application Support/PF &lt;1&gt; &quot;a&quot; &apos;b&apos;</string>"
+        ));
+    }
+
+    #[test]
+    fn manual_commands_quote_single_quotes_safely() {
+        let exe = PathBuf::from("/opt/it's/proxyfilter");
+        let dir = PathBuf::from("/var/lib/pf");
+        let linux = linux_manual_install_command(&exe, &dir);
+        assert!(linux.contains("sudo tee /etc/systemd/system/proxyfilter.service"));
+        assert!(linux.contains("systemctl enable --now proxyfilter.service"));
+        assert!(linux.contains("it'\\''s"));
+
+        let macos = macos_manual_install_command(&exe, &dir);
+        assert!(macos.contains("sudo tee /Library/LaunchDaemons/com.proxyfiltergui.daemon.plist"));
+        assert!(macos.contains("sudo launchctl bootstrap system"));
+        assert!(macos.contains("it'\\''s"));
     }
 }

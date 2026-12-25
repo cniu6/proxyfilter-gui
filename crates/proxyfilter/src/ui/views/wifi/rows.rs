@@ -51,13 +51,15 @@ pub(in crate::ui) fn adapter_card(
         }));
 
     let head = h_flex()
+        .w_full()
+        .min_w_0()
         .flex_wrap()
         .items_center()
         .justify_between()
         .gap_2()
         .child(
             v_flex()
-                .min_w_0()
+                .min_w(px(180.))
                 .flex_1()
                 .gap_0p5()
                 .child(
@@ -173,19 +175,28 @@ fn visible_table(networks: &[VisibleNetwork], cx: &mut Context<ProxyFilterApp>) 
         .join(" · ");
         rows = rows.child(
             h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .py_0p5()
-                .child(div().text_size(BODY).min_w_0().child(net.ssid.clone()))
-                .child(hint(
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(120.))
+                        .text_size(BODY)
+                        .child(net.ssid.clone()),
+                )
+                .child(div().flex_shrink_0().max_w_full().child(hint(
                     if flags.is_empty() {
                         format!("{} {}", tr::signal(), signal)
                     } else {
                         format!("{} {} · {}", tr::signal(), signal, flags)
                     },
                     cx,
-                )),
+                ))),
         );
     }
     div().child(rows)
@@ -285,11 +296,16 @@ fn network_row(
     // 只有已加入自动连接的网络有先后：这些行显示握把，可拖动，
     // 也可在获得焦点后按 Ctrl + ↑/↓ 移动一格。未加入的行留出同宽空位以对齐。
     let grip = reorder::grip(cx).when(!active, |g| g.opacity(0.));
+    let focus_ring = cx.theme().ring;
     h_flex()
         .id(format!("wifi-row-{adapter_key}-{target}"))
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
         .when_some(position.filter(|_| active), |row, at| {
             let from = at;
             row.tab_index(0)
+                .focus_visible(move |s| s.border_1().border_color(focus_ring))
                 .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
                     let to = match reorder::step_from(event, cx) {
                         Some(Step::Up) if at > 0 => at - 1,
@@ -332,7 +348,7 @@ fn network_row(
         .child(
             v_flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(160.))
                 .gap_0p5()
                 .child(
                     div()
@@ -353,8 +369,16 @@ fn network_row(
                     cx,
                 )),
         )
-        .child(enable)
-        .child(connect)
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .flex_wrap()
+                .max_w_full()
+                .items_center()
+                .gap_2()
+                .child(enable)
+                .child(connect),
+        )
 }
 
 #[derive(Clone)]

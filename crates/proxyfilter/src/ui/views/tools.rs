@@ -5,7 +5,7 @@ mod convert;
 mod quick;
 mod state;
 
-use crate::i18n::{shell as names, tools as tr};
+use crate::i18n::{shell as names, startup_scripts as scripts_tr, tools as tr};
 use crate::ui::widgets::motion::enter;
 use crate::ui::{widgets::segmented::segmented_tabs, NavTab, ProxyFilterApp, ToolTab};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -15,20 +15,14 @@ use gpui_kit::*;
 
 pub(in crate::ui) use state::State;
 
-/// Every tool in tab order: the ones that look at this machine and its
-/// networks first, then plain conversions.
-const TABS: [ToolTab; 11] = [
+/// Every tool in tab order: diagnostics first, then startup scripts.
+const TABS: [ToolTab; 6] = [
     ToolTab::Sockets,
     ToolTab::Wifi,
     ToolTab::Ip,
     ToolTab::Dns,
     ToolTab::PortCheck,
-    ToolTab::Subnet,
-    ToolTab::Endpoint,
-    ToolTab::Encoding,
-    ToolTab::Random,
-    ToolTab::Time,
-    ToolTab::Speed,
+    ToolTab::StartupScripts,
 ];
 
 fn tab(tool: ToolTab) -> (AssetIcon, &'static str) {
@@ -36,14 +30,9 @@ fn tab(tool: ToolTab) -> (AssetIcon, &'static str) {
         ToolTab::Sockets => (AssetIcon::EthernetPort, names::sockets()),
         ToolTab::Wifi => (AssetIcon::Wifi, names::wifi_tools()),
         ToolTab::Ip => (AssetIcon::Globe, names::ip_tools()),
-        ToolTab::Subnet => (AssetIcon::Calculator, tr::tab_subnet()),
-        ToolTab::Endpoint => (AssetIcon::ArrowUpDown, tr::tab_endpoint()),
         ToolTab::Dns => (AssetIcon::Search, tr::dns_title()),
         ToolTab::PortCheck => (AssetIcon::PlugZap, tr::port_title()),
-        ToolTab::Encoding => (AssetIcon::Binary, tr::tab_code()),
-        ToolTab::Random => (AssetIcon::KeyRound, tr::tab_random()),
-        ToolTab::Time => (AssetIcon::Clock, tr::tab_time()),
-        ToolTab::Speed => (AssetIcon::Gauge, tr::tab_speed()),
+        ToolTab::StartupScripts => (AssetIcon::SquareTerminal, scripts_tr::tab_title()),
     }
 }
 
@@ -64,14 +53,9 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
         ToolTab::Sockets => super::port_lookup::render(app, cx),
         ToolTab::Wifi => super::wifi::render(app, cx),
         ToolTab::Ip => super::ip_info::render(app, cx),
-        ToolTab::Subnet => super::port_lookup::subnet(app, cx),
-        ToolTab::Endpoint => super::port_lookup::endpoint(app, cx),
         ToolTab::Dns => quick::dns(app, cx),
         ToolTab::PortCheck => quick::port(app, cx),
-        ToolTab::Encoding => quick::code(app, cx),
-        ToolTab::Random => quick::random(app, cx),
-        ToolTab::Time => quick::time(app, cx),
-        ToolTab::Speed => quick::speed(app, cx),
+        ToolTab::StartupScripts => super::startup_scripts::render(app, cx),
     };
     let fill = app.tool_tab == ToolTab::Sockets && app.tables_fill();
     let body = enter(

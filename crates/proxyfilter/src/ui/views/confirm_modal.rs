@@ -15,6 +15,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
+    scroll::ScrollableElement,
     theme::ActiveTheme,
     v_flex, Disableable, Icon, IconName, Sizable, StyledExt,
 };
@@ -685,11 +686,14 @@ fn elevation_modal(
         .border_color(theme.border)
         .child(
             h_flex()
+                .flex_1()
+                .min_w_0()
                 .items_center()
                 .gap_2()
                 .child(
                     div()
                         .size_7()
+                        .flex_shrink_0()
                         .rounded_full()
                         .bg(palette::status_tint(theme.warning, dark))
                         .flex()
@@ -703,6 +707,9 @@ fn elevation_modal(
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_size(tokens::BODY)
                         .font_semibold()
                         .text_color(theme.foreground)
@@ -777,7 +784,7 @@ fn elevation_modal(
                         .id("elevate-body")
                         .flex_auto()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .gap_3()
                         .child(
                             div()
@@ -955,11 +962,11 @@ fn modal_frame(
                 .p_4()
                 .gap_4()
                 .child(
-                    div()
+                    v_flex()
                         .id("confirm-modal-text")
                         .flex_auto()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .text_size(tokens::BODY)
                         .text_color(theme.muted_foreground)
                         .child(prose(warning.clone())),

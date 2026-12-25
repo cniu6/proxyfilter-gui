@@ -55,6 +55,11 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 | `tools` | `tools ports [--filter Q] [--limit N]` | 抓取当前进程与监听/连接端口快照（默认最多 100，最大 500）。 |
 | | `tools dns <HOST>` | 使用系统解析器查询域名（最多返回 16 个地址及耗时）。 |
 | | `tools ping [HOST:PORT]` | 执行裸 TCP 连通性测试（默认目标 `baidu.com:80`）。 |
+| `scripts` | `scripts status` | 查询自启动脚本总开关、数量、开机服务/桌面自启状态及最近执行结果。 |
+| | `scripts list` | 列出所有已保存的自启动脚本（存于 `<data_dir>/startup_scripts.toml`）。 |
+| | `scripts enable [ID_OR_NAME]` / `disable [ID_OR_NAME]` | 无参数时切换总开关；带参数时启停单条脚本。 |
+| | `scripts add --name N (--content TEXT \| --file PATH) [选项]` | 添加脚本；可选 `--shell <auto\|powershell\|cmd\|sh\|bash>`, `--working-dir`, `--delay <0..300>`, `--timeout <1..600>`, `--disabled`。 |
+| | `scripts remove <ID_OR_NAME>` / `run <ID_OR_NAME>` | 删除或立即测试运行指定脚本并返回退出码、耗时及截断后的标准输出/标准错误。 |
 | `config` | `config show` | 输出脱敏后的完整配置 JSON。 |
 | | `config validate` | 读取并校验配置合法性。 |
 | | `config export <PATH>` | 导出完整迁移包（**警告：迁移包内含明文代理凭据**，仅在用户明确要求时使用）。 |
@@ -92,6 +97,11 @@ Agent 提交代码时只使用仓库配置中的 `user.name` 和 `user.email`。
 `proxyfilter prompt --lang en`：
 ```json
 {"ok":true,"lang":"en","prompt":"You are operating ProxyFilterGUI through its built-in local CLI.\n..."}
+```
+
+`proxyfilter scripts status`：
+```json
+{"ok":true,"enabled":true,"count":0,"enabled_count":0,"boot_service_enabled":false,"autostart_enabled":false,"config_path":"/path/to/startup_scripts.toml","last_results":[]}
 ```
 
 ## 旧版命令行参数（全部保留）

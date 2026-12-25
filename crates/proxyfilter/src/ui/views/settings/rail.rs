@@ -47,6 +47,12 @@ impl Row {
             card,
         }
     }
+
+    pub(super) fn with_keywords(mut self, keywords: &str) -> Self {
+        self.words.push(' ');
+        self.words.push_str(keywords);
+        self
+    }
 }
 
 pub(super) struct Section {
@@ -598,5 +604,35 @@ mod tests {
         assert_eq!(brief("DARK"), [("Look", 1)]);
         assert_eq!(brief("look | tray"), [("Look", 2), ("Startup", 1)]);
         assert!(brief("nothing").is_empty());
+    }
+
+    #[test]
+    fn search_keywords_match_boot_service_autostart_cli_and_agent() {
+        let all = || {
+            vec![
+                Section::new(
+                    AssetIcon::Server,
+                    "System boot service",
+                    vec![Row::new("Pre-login daemon", "", div())
+                        .with_keywords("boot service autostart systemd LaunchDaemon LocalSystem")],
+                ),
+                Section::new(
+                    AssetIcon::SquareTerminal,
+                    "Command line",
+                    vec![Row::new("Local interface", "", div()).with_keywords("CLI Agent")],
+                ),
+            ]
+        };
+        let brief = |text: &str| -> Vec<&str> {
+            found(all(), &Terms::new(text))
+                .iter()
+                .map(|s| s.title)
+                .collect()
+        };
+        assert_eq!(brief("boot service"), ["System boot service"]);
+        assert_eq!(brief("autostart"), ["System boot service"]);
+        assert_eq!(brief("systemd"), ["System boot service"]);
+        assert_eq!(brief("CLI"), ["Command line"]);
+        assert_eq!(brief("Agent"), ["Command line"]);
     }
 }

@@ -246,6 +246,7 @@ fn notice_panel(kind: AboutNotice, cx: &App) -> Div {
                     .border_1()
                     .border_color(theme.border)
                     .min_w(px(190.))
+                    .max_w_full()
                     .flex_1()
                     .child(
                         div()
@@ -298,7 +299,7 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             .child(
                 h_flex()
                     .flex_1()
-                    .min_w(px(280.))
+                    .min_w(px(240.))
                     .items_center()
                     .gap_4()
                     .child(
@@ -349,6 +350,8 @@ pub(super) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
             )
             .child(
                 h_flex()
+                    .flex_wrap()
+                    .max_w_full()
                     .flex_shrink_0()
                     .items_center()
                     .gap_2()

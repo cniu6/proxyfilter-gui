@@ -210,7 +210,8 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
         crate::system::prepare_x11_scale_factor();
     }
     if options.headless {
-        let passphrase = if proxyfilter_core::PersistenceStore::new(&options.data_dir)
+        let data_dir = options.data_dir.clone();
+        let passphrase = if proxyfilter_core::PersistenceStore::new(&data_dir)
             .is_encrypted()
             .unwrap_or(false)
         {
@@ -219,12 +220,15 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
             None
         };
         let boot = UnifiedCore::boot_process_with_passphrase(
-            options.data_dir,
+            data_dir.clone(),
             passphrase.as_deref().map(String::as_str),
         );
         drop(passphrase);
         let core = boot?;
         let server = ipc::serve_headless(&core);
+        if options.run_for.is_none() {
+            crate::core::startup_scripts::spawn_boot_scripts(data_dir, false);
+        }
         let result = core.wait_for_exit(options.run_for);
         drop(server);
         core.shutdown()?;
@@ -659,6 +663,7 @@ fn open_main_window(
     })
     .detach();
     let options = main_window_options(&prefs, cx);
+    let boot_scripts_dir = minimized.then(|| core.data_dir.clone());
     let title = "ProxyFilterGUI";
     let build = move |window: &mut Window, cx: &mut App| {
         let dark = ui::appearance::apply(prefs.theme, Some(window), cx);
@@ -681,6 +686,9 @@ fn open_main_window(
     ui::window_open::open_then(options, cx, build, move |opened, cx| {
         let opened = opened.map(|entity| {
             cx.default_global::<ui::MainWindowState>().entity = Some(entity);
+            if let Some(data_dir) = boot_scripts_dir {
+                crate::core::startup_scripts::spawn_boot_scripts(data_dir, false);
+            }
         });
         then(opened, cx);
     });

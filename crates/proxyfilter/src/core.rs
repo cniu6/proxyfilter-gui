@@ -27,6 +27,7 @@ mod remote;
 #[cfg(all(windows, feature = "desktop"))]
 mod session_end;
 mod stack;
+pub(crate) mod startup_scripts;
 pub(crate) mod strict_mode;
 #[cfg(test)]
 mod tests;
