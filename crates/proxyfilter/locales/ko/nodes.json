@@ -50,6 +50,7 @@
   "strat_auto": "최고 속도 자동",
   "strat_failover": "장애 조치",
   "strat_lb": "부하 분산",
+  "strat_random": "무작위",
   "members": "구성원 및 우선순위",
   "selected_members_empty": "아래에서 이 그룹에 추가할 노드 또는 하위 그룹을 하나 이상 선택하세요.",
   "available_members": "사용 가능한 노드 및 그룹",

@@ -4,9 +4,11 @@ use super::{Confirm, ProxyFilterApp};
 use crate::i18n::{common, nodes as tr};
 use crate::problem::Problem;
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::egress_picker::nic_set_name;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{button::Button, h_flex};
 use gpui_kit::*;
+use proxyfilter_core::nic_members;
 
 /// Row stride of a dialog picker list (30 px row plus 2 px breathing room each side).
 pub(super) const PICK_ROW_H: Pixels = px(34.);
@@ -192,10 +194,13 @@ impl ProxyFilterApp {
         let Some(list) = &self.interfaces else {
             return tr::bound_hidden(clear_label);
         };
-        match list.iter().find(|nic| nic.id == id && nic.is_up) {
-            Some(nic) => tr::bound_visible(&nic.friendly_name, clear_label),
-            None => tr::bound_missing(clear_label),
+        let up = |id: &str| list.iter().find(|nic| nic.id == id && nic.is_up);
+        // A set is bound while any of its adapters is up.
+        if !nic_members(id).into_iter().any(|id| up(id).is_some()) {
+            return tr::bound_missing(clear_label);
         }
+        let name = nic_set_name(id, |id| up(id).map(|nic| nic.friendly_name.clone()));
+        tr::bound_visible(name.unwrap_or_default(), clear_label)
     }
 }
 

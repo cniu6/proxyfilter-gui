@@ -2,7 +2,9 @@
 //! SOCKS5 datagram, including when the target is a remote DNS name.
 use super::{Policy, Session, Target};
 use crate::mixed::{Blocked, Endpoint};
-use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+use crate::nic::{
+    bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback, resolve_interface,
+};
 use crate::upstream::{shadowsocks, socks5, Credentials};
 use anyhow::{bail, ensure, Context, Result};
 use proxyfilter_core::{NicMissingPolicy, ProxyNode, ProxyProtocol, RuleAction};
@@ -147,7 +149,12 @@ async fn via_socks(
     nic_missing_policy: NicMissingPolicy,
 ) -> Result<(UdpSocket, TcpStream)> {
     // A rule-level egress override wins over the node's own binding.
-    let nic = via_nic.or(node.bind_nic_id.as_deref());
+    let nic = match via_nic.or(node.bind_nic_id.as_deref()) {
+        // The control connection and the relay socket must leave the same way.
+        Some(id) => Some(resolve_interface(upstream, id).await),
+        None => None,
+    };
+    let nic = nic.as_deref();
     let tcp = if upstream.is_ipv4() {
         TcpSocket::new_v4()?
     } else {

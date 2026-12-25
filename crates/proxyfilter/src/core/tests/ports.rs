@@ -292,3 +292,34 @@ fn edited_reused_port_revalidates_missing_nic_binding() {
     let binding = proxyfilter_engine::mixed::PortBinding::staged(&bound, Arc::default()).unwrap();
     assert!(binding.validate_interface().is_err());
 }
+
+#[test]
+fn one_port_listens_on_every_address_it_names() {
+    let a = reserve();
+    let sink = reserve();
+    let first = a.local_addr().unwrap();
+    let target = sink.local_addr().unwrap();
+    drop(a);
+    let mut multi = port("multi", first);
+    multi.more_listen = vec![proxyfilter_core::PortListen {
+        addr: "127.0.0.2".parse().unwrap(),
+        nic_id: None,
+    }];
+    let second = SocketAddr::new("127.0.0.2".parse().unwrap(), first.port());
+    // Some hosts (macOS) only have 127.0.0.1.
+    if std::net::TcpListener::bind(second).is_err() {
+        return;
+    }
+    let (_dir, core) = isolated(vec![multi]);
+    assert!(core.port_stats("multi").running);
+    for address in [first, second] {
+        assert!(request(address, target).1.contains("200"));
+        sink.accept().unwrap();
+    }
+    let mut changed = core.config_snapshot().1;
+    changed.proxy_ports[0].more_listen.clear();
+    core.apply_config(changed).unwrap();
+    assert!(core.port_stats("multi").running);
+    assert!(request(first, target).1.contains("200"));
+    assert!(TcpStream::connect_timeout(&second, Duration::from_secs(1)).is_err());
+}

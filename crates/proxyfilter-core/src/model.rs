@@ -352,6 +352,8 @@ pub enum ProxyGroupStrategy {
     Failover,
     /// Rotates across healthy compatible members per flow.
     LoadBalance,
+    /// Any healthy compatible member, picked anew for each flow.
+    Random,
 }
 
 const fn default_group_latency_ms() -> u32 {

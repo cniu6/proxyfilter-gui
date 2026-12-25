@@ -347,10 +347,11 @@ impl Lifecycle {
                     old.proxy_ports
                         .iter()
                         .find(|p| &p.id == id)
-                        .map(|p| p.listen_addr.as_str())
+                        .and_then(|p| p.loopback_addr())
+                        .map(|a| a.to_string())
                 })
-                .or_else(|| (old_mode == EngineMode::MixedInbound).then_some(old_addr.as_str()));
-            if next.as_deref() != prior || next.is_none() {
+                .or_else(|| (old_mode == EngineMode::MixedInbound).then(|| old_addr.clone()));
+            if next.as_deref() != prior.as_deref() || next.is_none() {
                 let ok =
                     next.is_some_and(|addr| self.system_proxy.apply(proxy_target(addr)).is_ok());
                 if !ok {

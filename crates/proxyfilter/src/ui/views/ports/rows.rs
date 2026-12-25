@@ -1,7 +1,8 @@
 //! Compact list rows: selection, status, route summary and drag reordering.
-use super::Pending;
+use super::{listens, Pending};
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::ports as tr;
+use crate::ui::widgets::egress_picker::nic_set_name;
 
 use crate::ui::widgets::control::ControlExt;
 use crate::ui::ProxyFilterApp;
@@ -153,7 +154,10 @@ fn body(
             div()
                 .text_size(crate::ui::tokens::CAPTION)
                 .text_color(theme.muted_foreground)
-                .child(port.listen_addr.clone()),
+                .child(match port.more_listen.len() {
+                    0 => port.listen_addr.clone(),
+                    more => format!("{} +{more}", port.listen_addr),
+                }),
         )
         .child(
             div()
@@ -187,7 +191,7 @@ fn body(
                     .aria_value(format!(
                         "{} · {} · {} · {} · {} · {}",
                         port.name,
-                        port.listen_addr,
+                        listens::addresses(port).join(", "),
                         status,
                         tr::traffic_up(format_bps(stats.up_bps), format_bytes(stats.up_bytes)),
                         tr::traffic_down(
@@ -255,13 +259,21 @@ fn body(
 fn route_label(port: &ProxyPort, nics: &[NetworkInterfaceInfo], cfg: &AppConfig) -> String {
     let mut parts = Vec::new();
     let adapter = |id: &str| {
-        nics.iter()
-            .find(|n| n.id == id)
-            .map(|n| n.friendly_name.clone())
-            .unwrap_or_else(|| tr::nic_unavailable().into())
+        nic_set_name(id, |id| {
+            let nic = nics.iter().find(|n| n.id == id);
+            nic.map(|n| n.friendly_name.clone())
+        })
+        .unwrap_or_else(|| tr::nic_unavailable().into())
     };
-    if let Some(id) = port.listen_nic_id.as_deref() {
-        parts.push(tr::listening_on(adapter(id)));
+    let mut listening: Vec<String> = port
+        .listen_nic_id
+        .iter()
+        .chain(port.more_listen.iter().filter_map(|m| m.nic_id.as_ref()))
+        .map(|id| adapter(id))
+        .collect();
+    listening.dedup();
+    if !listening.is_empty() {
+        parts.push(tr::listening_on(listening.join(", ")));
     }
     if port.follow_rules {
         parts.push(tr::route_follow().to_owned());

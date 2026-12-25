@@ -4,10 +4,11 @@
 
 use super::*;
 use proxyfilter_core::{
-    ProxyGroup, ProxyGroupStrategy, ProxyNode, ShadowsocksCipher, UpstreamRoute,
+    nic_members, NicMissingPolicy, ProxyGroup, ProxyGroupStrategy, ProxyNode, ShadowsocksCipher,
+    UpstreamRoute,
 };
 use proxyfilter_engine::chain::{bare_host, reach_exit};
-use proxyfilter_engine::nic::NicFamilyMismatch;
+use proxyfilter_engine::nic::{connect_tcp_interface, NicFamilyMismatch};
 
 /// Structural fingerprint of a chain hop (direct node or recursive proxy group)
 /// excluding runtime probe observations (`healthy` / `latency_ms`).
@@ -168,53 +169,41 @@ pub(super) async fn measure_chain(
                 last_err = Problem::new(tr::timeout, "PF1212");
                 break;
             }
-            let socket = match if target.is_ipv4() {
-                TcpSocket::new_v4()
-            } else {
-                TcpSocket::new_v6()
-            } {
-                Ok(sock) => sock,
-                Err(_) => {
-                    last_err = Problem::new(tr::socket, "PF1206");
-                    continue;
-                }
-            };
-            if let Some(id) = entry.bind_nic_id.as_deref() {
-                if let Err(err) = bind_tcp_interface(&socket, target, id).await {
-                    if err.downcast_ref::<NicFamilyMismatch>().is_some() {
-                        last_err = Problem::new(tr::bind, "PF1207");
-                        continue;
-                    }
-                    return Err(Problem::new(tr::bind, "PF1207"));
-                }
-            }
-            // Same protection as a node probe: never let a running engine capture it.
-            guard
-                .socket_guard(entry.bind_nic_id.is_some())
-                .protect(&socket, target)
-                .map_err(|_| Problem::new(tr::bind, "PF1207"))?;
-            let remaining = connect_deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                last_err = Problem::new(tr::timeout, "PF1212");
-                break;
-            }
             // Bound each dial so a blackholed first address leaves budget for later ones.
             let left = (total_targets - idx) as u32;
             let per_target = (remaining / left)
                 .max(Duration::from_millis(250))
                 .min(TIMEOUT)
                 .min(remaining);
-            match timeout(per_target, socket.connect(target)).await {
-                Ok(Ok(stream)) => {
+            // Same protection as a node probe: never let a running engine capture it.
+            let prepare = |socket: &TcpSocket, bound: bool| {
+                Ok(guard.socket_guard(bound).protect(socket, target)?)
+            };
+            let dial = async {
+                let Some(id) = entry.bind_nic_id.as_deref() else {
+                    let socket = if target.is_ipv4() {
+                        TcpSocket::new_v4()?
+                    } else {
+                        TcpSocket::new_v6()?
+                    };
+                    prepare(&socket, false)?;
+                    return Ok(socket.connect(target).await);
+                };
+                let each = per_target / nic_members(id).len().max(1) as u32;
+                connect_tcp_interface(target, id, NicMissingPolicy::Block, each, prepare).await
+            };
+            let outcome: Result<anyhow::Result<_>, _> = timeout(per_target, dial).await;
+            match outcome {
+                Ok(Ok(Ok(stream))) => {
                     connected = Some(stream);
                     break;
                 }
-                Ok(Err(_)) => {
-                    last_err = Problem::new(tr::refused, "PF1208");
+                Ok(Ok(Err(_))) => last_err = Problem::new(tr::refused, "PF1208"),
+                Ok(Err(err)) if err.is::<NicFamilyMismatch>() => {
+                    last_err = Problem::new(tr::bind, "PF1207");
                 }
-                Err(_) => {
-                    last_err = Problem::new(tr::timeout, "PF1212");
-                }
+                Ok(Err(_)) => return Err(Problem::new(tr::bind, "PF1207")),
+                Err(_) => last_err = Problem::new(tr::timeout, "PF1212"),
             }
         }
         let Some(stream) = connected else {

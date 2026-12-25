@@ -50,6 +50,7 @@
   "strat_auto": "En hızlı (otomatik)",
   "strat_failover": "Yedeğe geçiş",
   "strat_lb": "Yük dengeleme",
+  "strat_random": "Rastgele",
   "members": "Üyeler ve öncelik sırası",
   "selected_members_empty": "Bu gruba eklemek için aşağıdan bir veya daha fazla düğüm ya da alt grup seçin.",
   "available_members": "Kullanılabilir düğümler ve gruplar",

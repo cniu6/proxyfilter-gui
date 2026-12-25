@@ -68,7 +68,7 @@
 | 直连 `Direct` | 由本程序直接连接目标 | — |
 | 阻断 `Block` | 拒绝连接 | — |
 | 指定网卡直连 `DirectNic(id)` | 直连但绑定指定接口 | 接口 ID 须有效；可从网卡出口页的「新建直连规则」入口带入（`rule_draft/build.rs:100-105`） |
-| 代理节点 / 代理组 `Proxy(id)` | 经指定无认证单节点或逻辑代理组（`Manual` / `AutoFastest` / `Failover` / `LoadBalance`） | 引用的单节点或代理组必须存在（组间无循环引用）；单节点/最终解析节点须符合协议要求：UDP 只接受启用 UDP 的 SOCKS5 或 Shadowsocks（[引擎与分流](ENGINES_AND_ROUTING.md)） |
+| 代理节点 / 代理组 `Proxy(id)` | 经指定无认证单节点或逻辑代理组（`Manual` / `AutoFastest` / `Failover` / `LoadBalance` / `Random`） | 引用的单节点或代理组必须存在（组间无循环引用）；单节点/最终解析节点须符合协议要求：UDP 只接受启用 UDP 的 SOCKS5 或 Shadowsocks（[引擎与分流](ENGINES_AND_ROUTING.md)） |
 | 自适应优选 `AdaptiveGroup` | 从候选节点中按延迟自动选择 | 候选非空、无重复、引用存在、`max_latency_ms > 0`（`policy.rs:14-26`） |
 
 ### 出口网卡 `via_nic`、分协议动作 `udp_action` 与 `udp_egress`
@@ -76,6 +76,7 @@
 - `via_nic`：规则级出口网卡，作用于代理跳——自适应组解析出的代理节点同样经过它。仅当动作或 UDP 分设动作为代理/自适应时合法，否则报「出口网卡仅适用于代理或自适应动作；直连请使用指定网卡直连」（`policy.rs:38-45`）。引擎拨号时 `via_nic` 优先于节点自身的 `bind_nic_id`（`mixed/dial.rs:65`）；绑定失败直接拒绝连接，不回退（`dial.rs:139-140`）。
 - `udp_action`：TCP/UDP 分别处理，仅当规则协议为「任意」（同时匹配 TCP 与 UDP）时合法，否则报「TCP/UDP 分别处理仅适用于同时匹配 TCP 与 UDP 的规则」（`policy.rs:46-50`）。TCP 流量用 `action`，UDP/QUIC 流量用 `udp_action`；未设置时两种协议共用 `action`。
 - `udp_egress`：`udp_action` 为代理/自适应时，UDP 自己的出口网卡。缺省沿用 `via_nic`（与旧配置一致）；`"system"` 表示 UDP 不用规则网卡（节点或代理组自带绑定仍生效）；`{ nic = "接口 ID" }` 指定另一块网卡。直连的 UDP 动作不用本字段，网卡写在 `DirectNic(id)` 里。旧版本会因未知字段拒绝带它的配置。
+- 各处出口网卡都可多选，叠加网速（负载均衡、随机）或按优先级备用（[多张出口网卡](PROXY_PORTS.md#多张出口网卡)）。
 - 编辑器里 TCP 的网卡选择在动作下方，UDP 分设面板里另有「同 TCP / 系统默认 / 指定网卡」；「网卡不可用时」整条规则共用一项。
 - UDP 节点列表逐行写明不可选原因：协议不支持（HTTP、HTTPS、SOCKS4a）、代理链、认证不完整、组内无可用 UDP 节点。未开启 UDP 的 SOCKS5、Shadowsocks 节点可以选，保存规则时开启该节点的 UDP，其他使用该节点的规则随之也经它转发 UDP。「仅 UDP」规则的动作列表同样如此。
 
