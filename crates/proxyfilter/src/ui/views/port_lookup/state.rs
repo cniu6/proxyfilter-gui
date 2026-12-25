@@ -25,13 +25,6 @@ struct Results {
     error: Option<&'static str>,
 }
 
-/// Drafts for the independent offline calculators.
-pub(in crate::ui) struct OfflineTools {
-    pub(in crate::ui) cidr_input: Field,
-    pub(in crate::ui) member_input: Field,
-    pub(in crate::ui) endpoint_input: Field,
-}
-
 pub(super) fn port_range(start: &str, end: &str) -> Result<PortRange, &'static str> {
     if start.is_empty() && end.is_empty() {
         return Ok(PortRange::default());
@@ -112,24 +105,17 @@ pub struct State {
     pub(super) icons: HashMap<String, Option<Arc<RenderImage>>>,
     pub(super) icon_task: Option<Task<()>>,
     pub(in crate::ui) search: Field,
-    pub(in crate::ui) offline_tools: OfflineTools,
     _subs: Vec<Subscription>,
 }
 
 impl State {
     pub(in crate::ui) fn new(window: &mut Window, cx: &mut Context<ProxyFilterApp>) -> Self {
-        let mut subs = Vec::new();
-        let mut make_field = |placeholder| {
-            let field = Field::new("", placeholder, window, cx);
-            subs.push(
-                cx.subscribe(&field.entity(), |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify();
-                    }
-                }),
-            );
-            field
-        };
+        let search = Field::new("", tr::search_placeholder, window, cx);
+        let sub = cx.subscribe(&search.entity(), |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         Self {
             snapshot: None,
             error: None,
@@ -154,13 +140,8 @@ impl State {
             hovered: false,
             icons: HashMap::new(),
             icon_task: None,
-            search: make_field(tr::search_placeholder),
-            offline_tools: OfflineTools {
-                cidr_input: make_field(tr::cidr_placeholder),
-                member_input: make_field(tr::cidr_membership_placeholder),
-                endpoint_input: make_field(tr::endpoint_placeholder),
-            },
-            _subs: subs,
+            search,
+            _subs: vec![sub],
         }
     }
 
@@ -169,9 +150,6 @@ impl State {
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
         self.results.borrow_mut().take();
         self.search.refresh(window, cx);
-        self.offline_tools.cidr_input.refresh(window, cx);
-        self.offline_tools.member_input.refresh(window, cx);
-        self.offline_tools.endpoint_input.refresh(window, cx);
     }
 
     pub(in crate::ui) fn auto_frozen(&self, hold_order: bool) -> bool {

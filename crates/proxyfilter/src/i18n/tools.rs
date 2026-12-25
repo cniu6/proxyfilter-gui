@@ -1,12 +1,6 @@
 //! Texts for the tools page: the quick tools, one to a tab.
 crate::i18n::catalog! {
     namespace = "tools";
-    tab_subnet;
-    tab_endpoint;
-    tab_code;
-    tab_random;
-    tab_time;
-    tab_speed;
     copy;
     copied;
     waiting;
@@ -28,34 +22,4 @@ crate::i18n::catalog! {
     port_open;
     bad_host;
     bad_port;
-    code_title;
-    code_hint;
-    code_placeholder;
-    encode;
-    decode;
-    not_base64;
-    not_url;
-    time_title;
-    time_hint;
-    time_placeholder;
-    bad_time;
-    local_time;
-    seconds;
-    milliseconds;
-    speed_title;
-    speed_hint;
-    speed_placeholder;
-    bad_speed;
-    bits;
-    bytes;
-    system_unit;
-    download_time;
-    hours(hours, minutes);
-    minutes(minutes, seconds);
-    only_seconds(seconds);
-    random_title;
-    random_hint;
-    random_run;
-    password;
-    random_failed;
 }

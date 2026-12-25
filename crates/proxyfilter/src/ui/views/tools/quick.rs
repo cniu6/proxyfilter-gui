@@ -1,13 +1,12 @@
 //! The small tools: one input and its answers, each filling a tab of its own.
-use super::state::{Check, CheckState, LENGTHS};
-use super::{convert, tr};
+use super::state::{Check, CheckState};
+use super::tr;
 use crate::ui::components::{card, horizontal_rule, section_header};
 use crate::ui::fields::Field;
 use crate::ui::tokens::{BODY, CAPTION, CONTROL_DENSE_H};
 use crate::ui::widgets::{
     control::{self, ControlExt},
     dense_table::icon_action,
-    segmented::segmented_wrap,
 };
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -246,174 +245,6 @@ pub(super) fn port(app: &ProxyFilterApp, cx: &Cx) -> Div {
             .child(line("quick-port-result", tr::result(), result, cx))
             .child(line("quick-port-address", tr::address(), address, cx))
             .child(line("quick-port-time", tr::took(), took, cx)),
-        cx,
-    )
-}
-
-pub(super) fn code(app: &ProxyFilterApp, cx: &Cx) -> Div {
-    let tools = &app.quick_tools;
-    let input = tools.code.raw_text(cx);
-    let decoded = |text: Option<String>, problem: &'static str| {
-        text.map_or(Value::Bad(problem.into()), Value::Text)
-    };
-    let (base64, url) = if input.is_empty() {
-        (Value::None, Value::None)
-    } else if tools.decode {
-        let input = input.trim();
-        (
-            decoded(convert::base64_decode(input), tr::not_base64()),
-            decoded(convert::url_decode(input), tr::not_url()),
-        )
-    } else {
-        (
-            Value::Text(convert::base64_encode(&input)),
-            Value::Text(convert::url_encode(&input)),
-        )
-    };
-    tool(
-        tr::code_title(),
-        tr::code_hint(),
-        entry(
-            &tools.code,
-            tr::code_title(),
-            segmented_wrap(
-                "quick-code-mode",
-                &[(false, tr::encode()), (true, tr::decode())],
-                tools.decode,
-                |app, decode, _, _| app.quick_tools.decode = decode,
-                cx,
-            ),
-        ),
-        answers()
-            .child(line("quick-code-base64", "Base64", base64, cx))
-            .child(line("quick-code-url", "URL", url, cx)),
-        cx,
-    )
-}
-
-pub(super) fn time(app: &ProxyFilterApp, cx: &Cx) -> Div {
-    let input = app.quick_tools.time.text(cx);
-    let at = if input.is_empty() {
-        Some(chrono::Utc::now())
-    } else {
-        convert::instant(&input)
-    };
-    let [local, utc, seconds, millis] = match at {
-        Some(at) => [
-            Value::Text(convert::local_text(at)),
-            Value::Text(convert::utc_text(at)),
-            Value::Text(at.timestamp().to_string()),
-            Value::Text(at.timestamp_millis().to_string()),
-        ],
-        None => [
-            Value::Bad(tr::bad_time().into()),
-            Value::None,
-            Value::None,
-            Value::None,
-        ],
-    };
-    tool(
-        tr::time_title(),
-        tr::time_hint(),
-        control::input(&app.quick_tools.time.entity(), tr::time_title()),
-        answers()
-            .child(line("quick-time-local", tr::local_time(), local, cx))
-            .child(line("quick-time-utc", "UTC", utc, cx))
-            .child(line("quick-time-seconds", tr::seconds(), seconds, cx))
-            .child(line("quick-time-millis", tr::milliseconds(), millis, cx)),
-        cx,
-    )
-}
-
-fn duration(seconds: u64) -> String {
-    match seconds {
-        0..=59 => tr::only_seconds(seconds),
-        60..=3599 => tr::minutes(seconds / 60, seconds % 60),
-        _ => tr::hours(seconds / 3600, seconds % 3600 / 60),
-    }
-}
-
-pub(super) fn speed(app: &ProxyFilterApp, cx: &Cx) -> Div {
-    let tools = &app.quick_tools;
-    let input = tools.speed.text(cx);
-    let [bits, bytes, system, download] = match convert::Speed::parse(&input, tools.megabytes) {
-        Some(speed) => [
-            Value::Text(format!("{} Mbps", speed.megabits())),
-            Value::Text(format!("{} MB/s", speed.megabytes())),
-            Value::Text(format!("{} MiB/s", speed.mebibytes())),
-            Value::Note(duration(speed.seconds_for(1.)).into()),
-        ],
-        None if input.is_empty() => [Value::None, Value::None, Value::None, Value::None],
-        None => [
-            Value::Bad(tr::bad_speed().into()),
-            Value::None,
-            Value::None,
-            Value::None,
-        ],
-    };
-    tool(
-        tr::speed_title(),
-        tr::speed_hint(),
-        entry(
-            &tools.speed,
-            tr::speed_title(),
-            segmented_wrap(
-                "quick-speed-unit",
-                &[(false, "Mbps"), (true, "MB/s")],
-                tools.megabytes,
-                |app, megabytes, _, _| app.quick_tools.megabytes = megabytes,
-                cx,
-            ),
-        ),
-        answers()
-            .child(line("quick-speed-bits", tr::bits(), bits, cx))
-            .child(line("quick-speed-bytes", tr::bytes(), bytes, cx))
-            .child(line("quick-speed-system", tr::system_unit(), system, cx))
-            .child(line(
-                "quick-speed-download",
-                tr::download_time(),
-                download,
-                cx,
-            )),
-        cx,
-    )
-}
-
-pub(super) fn random(app: &ProxyFilterApp, cx: &Cx) -> Div {
-    let tools = &app.quick_tools;
-    let (password, uuid) = match &tools.random {
-        Some(made) => (
-            Value::Text(made.password.clone()),
-            Value::Text(made.uuid.clone()),
-        ),
-        None => (Value::None, Value::None),
-    };
-    tool(
-        tr::random_title(),
-        tr::random_hint(),
-        h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(segmented_wrap(
-                "quick-random-length",
-                &LENGTHS,
-                tools.length,
-                |app, length, _, _| app.quick_tools.length = length,
-                cx,
-            ))
-            .child(
-                Button::new("quick-random-run")
-                    .icon(AssetIcon::RefreshCw)
-                    .text_label(tr::random_run())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.generate_random();
-                        cx.notify();
-                    })),
-            ),
-        answers()
-            .child(line("quick-random-password", tr::password(), password, cx))
-            .child(line("quick-random-uuid", "UUID", uuid, cx)),
         cx,
     )
 }

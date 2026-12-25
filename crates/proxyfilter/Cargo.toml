@@ -11,7 +11,6 @@ desktop = [
     "dep:gpui-kit", "dep:image", "dep:ksni", "dep:raw-window-handle", "dep:x11rb", "dep:zbus", "dep:wayland-client", "dep:wayland-protocols",
     "dep:reqwest", "dep:semver", "dep:sha2", "dep:tempfile", "tokio/fs",
     "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tokio-rustls", "dep:webpki-roots", "dep:toml",
-    "dep:base64", "dep:getrandom", "dep:percent-encoding",
 ]
 
 [dependencies]
@@ -23,10 +22,6 @@ hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
 webpki-roots = { version = "1", optional = true }
-# Small tools page only; all three are already in the lockfile through other crates.
-base64 = { version = "0.22", optional = true }
-getrandom = { workspace = true, optional = true }
-percent-encoding = { version = "2.3", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui-kit = { workspace = true, optional = true }
 # Only used to wrap the pre-switch window capture as a GPU image for the theme reveal.

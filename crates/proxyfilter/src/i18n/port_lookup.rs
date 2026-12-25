@@ -1,4 +1,4 @@
-//! Port/socket lookup and offline network-tool catalogs. Technical tokens
+//! Port/socket lookup catalog. Technical tokens
 //! (TCP, UDP, IPv4, IPv6, CIDR, PID, endpoints) are identifiers, not copy.
 crate::i18n::catalog! {
     namespace = "port_lookup";
@@ -60,47 +60,6 @@ crate::i18n::catalog! {
     unknown_owners(count);
     snapshot_note;
     readonly_note;
-    cidr_title;
-    cidr_subtitle;
-    cidr_input;
-    cidr_placeholder;
-    cidr_address;
-    cidr_prefix;
-    cidr_family;
-    cidr_mask;
-    cidr_wildcard;
-    cidr_first;
-    cidr_last;
-    cidr_count;
-    cidr_hosts;
-    cidr_membership;
-    cidr_membership_placeholder;
-    cidr_inside;
-    cidr_outside;
-    endpoint_title;
-    endpoint_subtitle;
-    endpoint_input;
-    endpoint_placeholder;
-    endpoint_result;
-    endpoint_converted;
-    endpoint_unchanged;
-    err_empty;
     err_malformed;
     err_reversed_range;
-    err_host_bits;
-    err_not_address;
-    err_not_endpoint;
-    offline_note;
-}
-
-/// Stable calculation error codes rendered by the current language.
-pub(crate) fn calc_error(code: u8) -> &'static str {
-    match code {
-        0 => err_empty(),
-        1 => err_malformed(),
-        2 => err_host_bits(),
-        3 => err_not_address(),
-        4 => err_not_endpoint(),
-        _ => err_malformed(),
-    }
 }

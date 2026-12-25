@@ -1,14 +1,11 @@
 //! Drafts and results of the quick tools. Everything lives in this window
-//! only: inputs, answers and generated passwords are never saved or logged.
+//! only: inputs and answers are never saved or logged.
 use super::{convert, tr};
 use crate::core::net_check::{Reached, Resolved};
 use crate::problem::Problem;
 use crate::ui::{fields::Field, ProxyFilterApp};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
-
-/// Password lengths on offer.
-pub(super) const LENGTHS: [(usize, &str); 4] = [(12, "12"), (16, "16"), (24, "24"), (32, "32")];
 
 /// One on-demand check. An answer that arrives after the input changed is
 /// dropped, so a result always belongs to the text shown above it.
@@ -56,25 +53,11 @@ impl<T> Check<T> {
     }
 }
 
-/// A generated password and UUID, replaced together.
-pub(super) struct Random {
-    pub password: String,
-    pub uuid: String,
-}
-
 pub(in crate::ui) struct State {
     pub(super) dns: Field,
     pub(super) port: Field,
-    pub(super) code: Field,
-    pub(super) time: Field,
-    pub(super) speed: Field,
     pub(super) resolved: Check<Resolved>,
     pub(super) reached: Check<Reached>,
-    pub(super) decode: bool,
-    /// The speed input is in MB/s instead of Mbps.
-    pub(super) megabytes: bool,
-    pub(super) length: usize,
-    pub(super) random: Option<Random>,
     _subs: Vec<Subscription>,
 }
 
@@ -113,21 +96,14 @@ impl State {
                     }
                 },
             ),
-            code: field("", tr::code_placeholder, |_, _, _| {}),
-            time: field("", tr::time_placeholder, |_, _, _| {}),
-            speed: field("", tr::speed_placeholder, |_, _, _| {}),
             resolved: Check::default(),
             reached: Check::default(),
-            decode: false,
-            megabytes: false,
-            length: 16,
-            random: None,
             _subs: subs,
         }
     }
 
     pub(in crate::ui) fn refresh(&self, window: &mut Window, cx: &mut App) {
-        for field in [&self.dns, &self.port, &self.code, &self.time, &self.speed] {
+        for field in [&self.dns, &self.port] {
             field.refresh(window, cx);
         }
     }
@@ -189,21 +165,6 @@ impl ProxyFilterApp {
             });
         })
         .detach();
-    }
-
-    pub(super) fn generate_random(&mut self) {
-        let fill = |bytes: &mut [u8]| getrandom::getrandom(bytes).is_ok();
-        let mut seed = [0_u8; 16];
-        let made = convert::password(self.quick_tools.length, fill)
-            .filter(|_| fill(&mut seed))
-            .map(|password| Random {
-                password,
-                uuid: convert::uuid(seed),
-            });
-        if made.is_none() {
-            self.message(tr::random_failed());
-        }
-        self.quick_tools.random = made;
     }
 
     pub(super) fn copy_tool_text(&mut self, text: String, cx: &mut Context<Self>) {
