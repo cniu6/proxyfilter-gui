@@ -439,6 +439,7 @@ fn connectivity_row(
         .when_some(badge, |row, (label, color)| {
             row.child(
                 div()
+                    .id("wifi-check-status")
                     .role(Role::Status)
                     .aria_label(label.clone())
                     .min_w_0()

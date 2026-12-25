@@ -43,6 +43,7 @@ pub(crate) enum ServiceError {
     AccessDenied,
     EncryptedProfile,
     UnsafePath,
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     Unsupported,
     Io(io::Error),
 }
@@ -158,25 +159,27 @@ pub(crate) fn xml_escape(text: &str) -> String {
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn launch_daemon_plist(exe: &Path, data_dir: &Path) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-<plist version=\"1.0\">\n\
-<dict>\n\
-    <key>Label</key>\n\
-    <string>{label}</string>\n\
-    <key>ProgramArguments</key>\n\
-    <array>\n\
-        <string>{exe}</string>\n\
-        <string>--service</string>\n\
-        <string>--data-dir</string>\n\
-        <string>{data_dir}</string>\n\
-    </array>\n\
-    <key>RunAtLoad</key>\n\
-    <true/>\n\
-    <key>KeepAlive</key>\n\
-    <true/>\n\
-</dict>\n\
-</plist>\n",
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+            "<plist version=\"1.0\">\n",
+            "<dict>\n",
+            "    <key>Label</key>\n",
+            "    <string>{label}</string>\n",
+            "    <key>ProgramArguments</key>\n",
+            "    <array>\n",
+            "        <string>{exe}</string>\n",
+            "        <string>--service</string>\n",
+            "        <string>--data-dir</string>\n",
+            "        <string>{data_dir}</string>\n",
+            "    </array>\n",
+            "    <key>RunAtLoad</key>\n",
+            "    <true/>\n",
+            "    <key>KeepAlive</key>\n",
+            "    <true/>\n",
+            "</dict>\n",
+            "</plist>\n",
+        ),
         label = xml_escape(LAUNCHD_LABEL),
         exe = xml_escape(&exe.to_string_lossy()),
         data_dir = xml_escape(&data_dir.to_string_lossy()),
@@ -1257,6 +1260,9 @@ mod tests {
         let macos = macos_manual_install_command(&exe, &dir);
         assert!(macos.contains("sudo tee /Library/LaunchDaemons/com.proxyfiltergui.daemon.plist"));
         assert!(macos.contains("sudo launchctl bootstrap system"));
-        assert!(macos.contains("it'\\''s"));
+        // Plist XML-escapes apostrophes before POSIX single-quoting wraps the payload.
+        assert!(macos.contains("it&apos;s"));
+        assert!(!macos.contains("it's"));
+        assert_eq!(shell_single_quote("it's"), "'it'\\''s'");
     }
 }

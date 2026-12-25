@@ -547,6 +547,7 @@ impl ProxyFilterApp {
         let (conn_sort, conn_sort_desc) = views::connections::ConnSort::saved(&ui_prefs.tables);
         let profile_order = views::profiles::model::load_order(&core.data_dir);
         let host_env = probe_host(Some(&core.data_dir));
+        let startup_scripts = views::startup_scripts::State::new(&core.data_dir);
         let mut app = Self {
             snapshot: core.telemetry.snapshot(CONNECTIONS_READ),
             descriptors: core.engine_descriptors(),
@@ -575,7 +576,7 @@ impl ProxyFilterApp {
             proto_filter: ProtoFilter::All,
             tool_tab: ToolTab::Sockets,
             quick_tools: views::tools::State::new(window, cx),
-            startup_scripts: views::startup_scripts::State::new(&core.data_dir),
+            startup_scripts,
             port_lookup: views::port_lookup::State::new(window, cx),
             wifi: views::wifi::State::new(window, cx),
             ip_info: views::ip_info::State::new(window, cx),

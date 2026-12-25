@@ -93,6 +93,7 @@ fn known(word: &str) -> bool {
             | "PID"
             | "UDP"
             | "TCP"
+            | "CMD"
             | "exports"
             | "proxy"
             | "Shift"
@@ -153,6 +154,13 @@ fn known(word: &str) -> bool {
             | "tools"
             | "validate"
             | "wifi"
+            | "LaunchDaemon"
+            | "LocalSystem"
+            | "PowerShell"
+            | "bash"
+            | "launchd"
+            | "sh"
+            | "systemd"
     )
 }
 

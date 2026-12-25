@@ -40,6 +40,7 @@ static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(crate) enum ScriptShell {
     #[default]
     Auto,
+    #[serde(rename = "powershell")]
     PowerShell,
     Cmd,
     Sh,
@@ -47,6 +48,7 @@ pub(crate) enum ScriptShell {
 }
 
 impl ScriptShell {
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) const ALL: [Self; 5] = [
         Self::Auto,
         Self::PowerShell,

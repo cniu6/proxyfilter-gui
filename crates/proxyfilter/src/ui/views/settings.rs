@@ -324,8 +324,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
     ));
 
     let mut start = vec![
-        Row::new(tr::autostart(), tr::autostart_summary(), startup_row)
-            .with_keywords("autostart startup sign-in login tray 开机 自启 登录"),
+        Row::new(tr::autostart(), tr::autostart_summary(), startup_row).with_keywords("autostart"),
         Row::new(tr::close_to_tray(), tr::close_to_tray_summary(), tray_row),
     ];
     // Hide background memory trimming only on targets without a heap trim API.
@@ -344,9 +343,11 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             tr::service_summary(),
             service::row(app, cx),
         )
-        .with_keywords(
-            "boot service autostart pre-login daemon LocalSystem SCM systemd LaunchDaemon 开机 自启 服务 登录前",
-        )],
+        .with_keywords("autostart")
+        .with_keywords("SCM")
+        .with_keywords(tr::service_tier_windows())
+        .with_keywords(tr::service_tier_linux())
+        .with_keywords(tr::service_tier_macos())],
     ));
     all.push(Section::new(
         AssetIcon::KeyRound,
@@ -371,7 +372,7 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
         tr::cli_section(),
         vec![
             Row::new(tr::cli_title(), tr::cli_summary(), cli::row(app, cx))
-                .with_keywords("CLI Agent JSON command line terminal 命令行 代理"),
+                .with_keywords(tr::cli_section()),
         ],
     ));
     all.push(Section::new(

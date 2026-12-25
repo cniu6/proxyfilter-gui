@@ -64,6 +64,7 @@ crate::i18n::catalog! {
     err_content_too_large;
     toggle_script_label(name);
     status_disabled;
+    #[allow(dead_code)]
     status_enabled;
     output_title;
     close_output;
