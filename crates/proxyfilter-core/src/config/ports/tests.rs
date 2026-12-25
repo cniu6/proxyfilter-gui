@@ -163,3 +163,74 @@ fn secondary_port_rejects_bracketed_loopback_proxy_self_loop() {
         assert!(cfg.validate_ports(primary).is_ok(), "{host}");
     }
 }
+
+fn multi(first: &str, more: &[(&str, &str)], clients: &[&str]) -> ProxyPort {
+    ProxyPort {
+        more_listen: more
+            .iter()
+            .map(|(addr, nic)| PortListen {
+                addr: addr.parse().unwrap(),
+                nic_id: (!nic.is_empty()).then(|| nic.to_string()),
+            })
+            .collect(),
+        allowed_clients: clients.iter().map(|c| c.to_string()).collect(),
+        ..port(first)
+    }
+}
+
+#[test]
+fn several_addresses_split_into_single_listeners() {
+    let ports = multi(
+        "127.0.0.1:8080",
+        &[("192.0.2.10", "eth0"), ("2001:db8::10", "eth1")],
+        &["192.0.2.20", "2001:db8::/64"],
+    );
+    let views = ports.endpoints().unwrap();
+    let addresses: Vec<_> = views.iter().map(|v| v.listen_addr.as_str()).collect();
+    assert_eq!(
+        addresses,
+        ["127.0.0.1:8080", "192.0.2.10:8080", "[2001:db8::10]:8080"]
+    );
+    assert!(views[0].allowed_clients.is_empty() && views[0].listen_nic_id.is_none());
+    assert_eq!(views[1].allowed_clients, ["192.0.2.20"]);
+    assert_eq!(views[2].allowed_clients, ["2001:db8::/64"]);
+    assert_eq!(ports.addresses().len(), 3);
+    assert_eq!(ports.loopback_addr(), "127.0.0.1:8080".parse().ok());
+}
+
+#[test]
+fn every_extra_address_needs_an_adapter_and_every_client_an_address() {
+    // No adapter, an unserved client family, a repeated address, no client.
+    for bad in [
+        multi("127.0.0.1:80", &[("192.0.2.10", "")], &["192.0.2.20"]),
+        multi(
+            "127.0.0.1:80",
+            &[("192.0.2.10", "eth0")],
+            &["192.0.2.20", "2001:db8::2"],
+        ),
+        multi("127.0.0.1:80", &[("127.0.0.1", "")], &[]),
+        multi("127.0.0.1:80", &[("192.0.2.10", "eth0")], &[]),
+    ] {
+        assert!(bad.endpoints().is_err());
+    }
+}
+
+#[test]
+fn a_second_port_cannot_take_an_extra_address() {
+    let mut cfg = AppConfig::default();
+    let first = ProxyPort {
+        more_listen: vec![PortListen {
+            addr: "::1".parse().unwrap(),
+            nic_id: None,
+        }],
+        ..port("127.0.0.1:9001")
+    };
+    let second = ProxyPort {
+        id: "p2".into(),
+        ..port("[::1]:9001")
+    };
+    cfg.proxy_ports = vec![first.clone()];
+    cfg.validate().unwrap();
+    cfg.proxy_ports = vec![first, second];
+    assert!(cfg.validate().is_err());
+}

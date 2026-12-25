@@ -1,7 +1,10 @@
 //! Source and outbound-interface selection for sockets owned by this process.
 use anyhow::Result;
-use proxyfilter_core::{NetworkInterfaceInfo, NicMissingPolicy};
+use proxyfilter_core::{
+    nic_members, nic_strategy, NetworkInterfaceInfo, NicMissingPolicy, NicStrategy,
+};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::net::{TcpSocket, UdpSocket};
 
 /// The selected adapter is missing or disconnected (eligible for `FallbackDirect`).
@@ -34,6 +37,56 @@ impl std::error::Error for NicFamilyMismatch {}
 mod unix_nic;
 #[cfg(windows)]
 mod windows_nic;
+#[cfg(unix)]
+use unix_nic as platform;
+#[cfg(windows)]
+use windows_nic as platform;
+
+/// Advances once per new flow of a balanced set.
+static BALANCE_TURN: AtomicUsize = AtomicUsize::new(0);
+
+/// The members of `id` in the order one new flow should try them.
+fn attempts(id: &str) -> Vec<&str> {
+    let mut members = nic_members(id);
+    if nic_strategy(id) == Some(NicStrategy::Balance) && !members.is_empty() {
+        let turn = BALANCE_TURN.fetch_add(1, Ordering::Relaxed) % members.len();
+        members.rotate_left(turn);
+    }
+    members
+}
+
+/// The first member that can carry `target`. A family mismatch wins over a
+/// missing adapter so callers go on to the next resolved address.
+#[cfg(any(windows, unix))]
+async fn select(target: SocketAddr, id: &str) -> Result<platform::Binding> {
+    let (mut mismatch, mut last) = (None, None);
+    for member in attempts(id) {
+        match platform::select(target, member).await {
+            Ok(binding) => return Ok(binding),
+            Err(err) if err.is::<NicFamilyMismatch>() => mismatch = Some(err),
+            Err(err) => last = Some(err),
+        }
+    }
+    Err(mismatch
+        .or(last)
+        .unwrap_or_else(|| NicMissingOrOffline("未选择出站网卡").into()))
+}
+
+/// The one adapter a flow with several sockets (a proxy control connection and
+/// its UDP relay socket) should use, so both leave the same way. A single id,
+/// or a set with no usable member, comes back unchanged.
+pub async fn resolve_interface(target: SocketAddr, id: &str) -> String {
+    #[cfg(any(windows, unix))]
+    if nic_strategy(id).is_some() {
+        for member in attempts(id) {
+            if platform::select(target, member).await.is_ok() {
+                return member.to_owned();
+            }
+        }
+    }
+    let _ = target;
+    id.to_owned()
+}
 
 /// List actual adapters, returning an empty list rather than sample data when unavailable.
 pub fn list_system_interfaces() -> Vec<NetworkInterfaceInfo> {
@@ -69,16 +122,9 @@ fn unavailable() -> anyhow::Error {
 /// Bind a new TCP socket to a current interface ID before connecting. Discard the
 /// socket on any error. This does not alter the system routing table or other sockets.
 pub async fn bind_tcp_interface(socket: &TcpSocket, target: SocketAddr, id: &str) -> Result<()> {
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     {
-        let binding = windows_nic::select(target, id).await?;
-        socket.bind(binding.source)?;
-        binding.pin(socket)?;
-        Ok(())
-    }
-    #[cfg(unix)]
-    {
-        let binding = unix_nic::select(target, id).await?;
+        let binding = select(target, id).await?;
         socket.bind(binding.source)?;
         binding.pin(socket)?;
         Ok(())
@@ -93,16 +139,9 @@ pub async fn bind_tcp_interface(socket: &TcpSocket, target: SocketAddr, id: &str
 /// Create a UDP socket bound to the selected interface for this target. The
 /// caller connects it to the checked peer. No wildcard or default-route retry.
 pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocket> {
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     {
-        let binding = windows_nic::select(target, id).await?;
-        let socket = UdpSocket::bind(binding.source).await?;
-        binding.pin(&socket)?;
-        Ok(socket)
-    }
-    #[cfg(unix)]
-    {
-        let binding = unix_nic::select(target, id).await?;
+        let binding = select(target, id).await?;
         let socket = UdpSocket::bind(binding.source).await?;
         binding.pin(&socket)?;
         Ok(socket)
@@ -121,6 +160,10 @@ pub async fn bind_udp_interface(target: SocketAddr, id: &str) -> Result<UdpSocke
 /// is a GUID, so nothing is foreign there and missing adapters keep the
 /// rule's own policy.
 pub fn is_foreign_adapter_id(id: &str) -> bool {
+    nic_members(id).into_iter().all(is_foreign_member)
+}
+
+fn is_foreign_member(id: &str) -> bool {
     let guid = {
         let inner = id
             .trim()

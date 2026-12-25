@@ -3,7 +3,9 @@
 use super::device::OutboundGuard;
 use super::stack::build_udp_packet;
 use crate::mixed::udp::wire;
-use crate::nic::{bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback};
+use crate::nic::{
+    bind_tcp_interface_or_fallback, bind_udp_interface_or_fallback, resolve_interface,
+};
 use crate::upstream::{shadowsocks, socks5, Credentials, UpstreamStream};
 use crate::{EngineContext, OutboundFiveTuple};
 use anyhow::{bail, ensure, Context, Result};
@@ -559,6 +561,12 @@ async fn open_udp(req: &UpstreamTarget, dst: SocketAddr) -> Result<(UdpSocket, U
                 req.ctx.loop_guard.record_server(proxy, hop.ip());
                 (sock, UdpPeer::Shadowsocks(ss), hop)
             } else {
+                // The control connection and the relay socket must leave the same way.
+                let member = match nic {
+                    Some(id) => Some(resolve_interface(hop, id).await),
+                    None => None,
+                };
+                let nic = member.as_deref();
                 let mut ctl =
                     dial_raw(&req.ctx, hop, nic, req.nic_missing_policy, req.guard).await?;
                 let sock = bind_udp(

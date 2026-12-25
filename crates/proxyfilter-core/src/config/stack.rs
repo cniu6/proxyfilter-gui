@@ -5,7 +5,6 @@ use super::AppConfig;
 use crate::{issue::Issue, EngineMode};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
 use std::ops::RangeInclusive;
 
 /// Port of the local Mixed listener on a new install.
@@ -94,7 +93,7 @@ impl AppConfig {
         let ports: Vec<u16> = self
             .proxy_ports
             .iter()
-            .filter_map(|p| p.listen_addr.parse::<SocketAddr>().ok())
+            .flat_map(|p| p.addresses())
             .map(|addr| addr.port())
             .chain(self.proxies.iter().map(|node| node.port))
             .collect();
@@ -111,7 +110,7 @@ impl AppConfig {
         };
         self.proxy_ports
             .iter()
-            .any(|p| p.enabled && p.listen_addr.parse::<SocketAddr>() == Ok(main))
+            .any(|p| p.enabled && p.addresses().contains(&main))
     }
 
     /// Turn a stacked mode on or off.
@@ -131,7 +130,7 @@ impl AppConfig {
         let taken = self
             .proxy_ports
             .iter()
-            .filter_map(|p| p.listen_addr.parse::<SocketAddr>().ok())
+            .flat_map(|p| p.addresses())
             .any(|addr| addr.port() == DEFAULT_PORT)
             || self.proxies.iter().any(|node| node.port == DEFAULT_PORT);
         if !taken {

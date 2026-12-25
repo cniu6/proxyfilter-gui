@@ -1,7 +1,8 @@
 //! Egress adapter cards of the rule editor, one grid for TCP and one for the
 //! UDP split.
 use super::nodes::Side;
-use crate::ui::widgets::nic_picker::{nic_picker, NicOption, NicPicked, NicPicker};
+use crate::ui::widgets::egress_picker::{egress_picker, EgressPicker};
+use crate::ui::widgets::nic_picker::NicOption;
 use crate::ui::{
     rule_draft::{RuleDraft, UdpNic},
     ProxyFilterApp,
@@ -26,23 +27,24 @@ pub(super) fn grid(
             _ => None,
         },
     };
-    nic_picker(
-        NicPicker {
+    egress_picker(
+        EgressPicker {
             key,
+            value: chosen,
             no_adapter: None,
-            options: NicOption::all(app.adapters(), chosen),
-            saved: chosen.filter(|_| app.interfaces.is_some()),
+            options: NicOption::all(app.adapters()),
+            loaded: app.interfaces.is_some(),
         },
-        move |this, picked, _, _| {
-            let (Some(draft), NicPicked::Adapter { id, .. }) = (this.rule.as_mut(), picked) else {
+        move |this, value| {
+            let Some(draft) = this.rule.as_mut() else {
                 return;
             };
             match side {
                 Side::Tcp => {
                     draft.nic_any = false;
-                    draft.nic_id = Some(id.clone());
+                    draft.nic_id = value;
                 }
-                Side::Udp => draft.udp_nic = UdpNic::Adapter(Some(id.clone())),
+                Side::Udp => draft.udp_nic = UdpNic::Adapter(value),
             }
             draft.touch_action();
         },

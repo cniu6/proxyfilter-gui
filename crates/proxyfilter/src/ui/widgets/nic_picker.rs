@@ -25,17 +25,20 @@ pub(crate) struct NicOption<'a> {
     pub address: Option<String>,
     pub selected: bool,
     pub enabled: bool,
+    /// Place in a set of several adapters, shown before the name.
+    pub order: Option<usize>,
 }
 
 impl<'a> NicOption<'a> {
-    /// Every adapter, offline ones greyed; `chosen` is the saved adapter id.
-    pub(crate) fn all(nics: &'a [NetworkInterfaceInfo], chosen: Option<&str>) -> Vec<Self> {
+    /// Every adapter, offline ones greyed, none chosen yet.
+    pub(crate) fn all(nics: &'a [NetworkInterfaceInfo]) -> Vec<Self> {
         nics.iter()
             .map(|nic| Self {
                 nic,
                 address: None,
-                selected: chosen == Some(nic.id.as_str()),
+                selected: false,
                 enabled: nic.is_up,
+                order: None,
             })
             .collect()
     }
@@ -44,7 +47,12 @@ impl<'a> NicOption<'a> {
 /// What was pressed.
 pub(crate) enum NicPicked {
     NoAdapter,
-    Adapter { id: String, address: Option<String> },
+    Adapter {
+        id: String,
+        address: Option<String>,
+    },
+    /// The card standing for saved adapters that are no longer listed.
+    Gone,
 }
 
 pub(crate) struct NicPicker<'a> {
@@ -52,9 +60,8 @@ pub(crate) struct NicPicker<'a> {
     pub key: &'static str,
     pub no_adapter: Option<NoAdapter>,
     pub options: Vec<NicOption<'a>>,
-    /// The saved adapter when the list has been read. One that is no longer in
-    /// it stays visible as the current choice.
-    pub saved: Option<&'a str>,
+    /// Part of the saved choice has no card any more; show it as one.
+    pub gone: bool,
 }
 
 /// State, address and speed. Unknown values (no address, speed 0) are left out.
@@ -94,9 +101,6 @@ pub(crate) fn nic_picker(
 ) -> Div {
     let handler: Rc<Handler> = Rc::new(on_pick);
     let key = spec.key;
-    let gone = spec
-        .saved
-        .is_some_and(|id| !spec.options.iter().any(|o| o.nic.id == id));
     let mut grid = h_flex().w_full().flex_wrap().gap_2();
     if let Some(first) = spec.no_adapter {
         grid = grid.child(nic_card::card(
@@ -123,7 +127,10 @@ pub(crate) fn nic_picker(
                 key,
                 // 0 belongs to the card without an adapter.
                 index: index + 1,
-                title: name_of(option.nic).to_owned(),
+                title: match option.order {
+                    Some(n) => format!("{n}. {}", name_of(option.nic)),
+                    None => name_of(option.nic).to_owned(),
+                },
                 summary: summary(option.nic, option.address.as_deref()),
                 nic: Some(option.nic),
                 selected: option.selected,
@@ -133,7 +140,7 @@ pub(crate) fn nic_picker(
             cx,
         ));
     }
-    grid.when(gone, |grid| {
+    grid.when(spec.gone, |grid| {
         grid.child(nic_card::card(
             NicCard {
                 key,
@@ -142,9 +149,9 @@ pub(crate) fn nic_picker(
                 summary: tr::nic_gone_hint().into(),
                 nic: None,
                 selected: true,
-                enabled: false,
+                enabled: true,
             },
-            |_, _, _| {},
+            press(&handler, NicPicked::Gone, cx),
             cx,
         ))
     })
@@ -180,7 +187,6 @@ mod tests {
     #[test]
     fn offline_adapters_are_listed_but_cannot_be_picked() {
         let nics = [nic()];
-        let options = NicOption::all(&nics, Some("id"));
-        assert!(options[0].selected && !options[0].enabled);
+        assert!(!NicOption::all(&nics)[0].enabled);
     }
 }

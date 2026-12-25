@@ -7,6 +7,7 @@ pub mod issue;
 pub mod latency;
 pub mod mem_log;
 pub mod model;
+pub mod nic_set;
 pub mod profiles;
 pub mod protection;
 pub mod rules;
@@ -16,9 +17,9 @@ pub mod tun_tuning;
 pub use chain::{ProxyChain, UpstreamRoute, MAX_CHAIN_HOPS, MIN_CHAIN_HOPS};
 pub use config::{
     is_encrypted_bytes, AppConfig, Argon2Params, CryptoError, DocKind, Language, PersistenceStore,
-    PortAuth, PortProtocol, Preferences, ProxyPort, SessionKey, SessionKeyHandle,
+    PortAuth, PortListen, PortProtocol, Preferences, ProxyPort, SessionKey, SessionKeyHandle,
     CURRENT_SCHEMA_VERSION, DEFAULT_ENGINE, DEFAULT_PORT, ENVELOPE_MAGIC, MAX_ENCRYPTED_BYTES,
-    MAX_PASSPHRASE_BYTES, MAX_PROXY_PORTS, PORT_RANGE,
+    MAX_PASSPHRASE_BYTES, MAX_PORT_LISTENS, MAX_PROXY_PORTS, PORT_RANGE,
 };
 pub use dns::{
     is_fake_ip, is_multicast_or_link_local, parse_resolver_addr, same_program, AutoBypassReason,
@@ -38,6 +39,7 @@ pub use mem_log::{
     MAX_MEM_LOG_BYTES,
 };
 pub use model::*;
+pub use nic_set::{join_nics, nic_members, nic_strategy, NicStrategy, MAX_NIC_SET};
 pub use profiles::{
     decode_profile_toml, encode_profile_toml, ProfileInfo, ProfileLibrary, ProfileSummary,
     RoutingProfile, CURRENT_PROFILE_VERSION, MAX_PROFILES, MAX_PROFILE_NAME_CHARS,

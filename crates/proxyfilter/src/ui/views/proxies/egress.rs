@@ -1,6 +1,7 @@
-//! The egress adapter of a node or a group: the system route or one adapter.
+//! The egress adapter of a node or a group: the system route or adapters.
 use crate::i18n::{nodes as tr, ports as ports_tr, rules::editor as rules_tr};
-use crate::ui::widgets::nic_picker::{nic_picker, NicOption, NicPicked, NicPicker, NoAdapter};
+use crate::ui::widgets::egress_picker::{egress_picker, EgressPicker};
+use crate::ui::widgets::nic_picker::NicOption;
 use crate::ui::{components::hint, controls::interface_toggle, ProxyFilterApp};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -14,26 +15,15 @@ pub(super) fn field(
     set: fn(&mut ProxyFilterApp, Option<String>),
     cx: &Context<ProxyFilterApp>,
 ) -> Div {
-    let picker = nic_picker(
-        NicPicker {
+    let picker = egress_picker(
+        EgressPicker {
             key,
-            no_adapter: Some(NoAdapter {
-                title: tr::system_route(),
-                summary: ports_tr::nic_system_hint(),
-                selected: chosen.is_none(),
-            }),
-            options: NicOption::all(app.adapters(), chosen),
-            saved: chosen.filter(|_| app.interfaces.is_some()),
+            value: chosen,
+            no_adapter: Some((tr::system_route(), ports_tr::nic_system_hint())),
+            options: NicOption::all(app.adapters()),
+            loaded: app.interfaces.is_some(),
         },
-        move |this, picked, _, _| {
-            set(
-                this,
-                match picked {
-                    NicPicked::NoAdapter => None,
-                    NicPicked::Adapter { id, .. } => Some(id.clone()),
-                },
-            );
-        },
+        set,
         cx,
     );
     v_flex()

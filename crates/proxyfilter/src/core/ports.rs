@@ -22,19 +22,29 @@ pub(crate) struct PortStats {
 struct Entry {
     config: ProxyPort,
     meter: Arc<PortMeter>,
-    worker: Option<Worker>,
+    /// One listener per address of the port.
+    workers: Vec<Worker>,
 }
 
 struct Worker {
+    /// The single-address view this listener was started with.
+    view: ProxyPort,
+    address: SocketAddr,
     engine: Arc<dyn TrafficEngine>,
     context: Arc<EngineContext>,
 }
 
-impl Entry {
+impl Worker {
     fn running(&self) -> bool {
-        self.worker
-            .as_ref()
-            .is_some_and(|worker| worker.engine.status() == EngineStatus::Running)
+        self.engine.status() == EngineStatus::Running
+    }
+}
+
+impl Entry {
+    /// Every address of the port is being listened on.
+    fn running(&self) -> bool {
+        self.workers.len() == 1 + self.config.more_listen.len()
+            && self.workers.iter().all(Worker::running)
     }
 }
 
@@ -67,7 +77,7 @@ impl Ports {
             .0
             .swap(Arc::default())
             .values()
-            .filter_map(|e| e.worker.as_ref())
+            .flat_map(|e| &e.workers)
         {
             if let Err(error) = worker.engine.stop() {
                 result = Err(error.context(notices::STOP));
@@ -82,12 +92,7 @@ impl Ports {
         if !entry.running() {
             return None;
         }
-        entry
-            .config
-            .listen_addr
-            .parse::<SocketAddr>()
-            .ok()
-            .filter(|addr| addr.ip().is_loopback())
+        entry.config.loopback_addr()
     }
 }
 
@@ -142,59 +147,87 @@ pub(super) struct Plan {
 }
 
 impl Lifecycle {
+    /// `keep_dead` leaves an address whose listener failed earlier as it is.
     fn port_entry(
         &self,
         config: &ProxyPort,
         base: &EngineContext,
         old: Option<&Entry>,
+        keep_dead: bool,
     ) -> Result<Entry> {
         let meter = old.map(|e| Arc::clone(&e.meter)).unwrap_or_default();
-        let worker = if config.enabled {
-            let binding = Arc::new(PortBinding::staged(config, meter.clone())?);
-            let (addr, _) = config.binding()?;
-            let context = Arc::new(EngineContext {
-                mixed_listen_addr: addr.to_string(),
-                port: Some(binding),
-                ..base.clone()
-            });
-            let engine = if let Some(existing) = old
-                .filter(|e| e.running() && e.config.listen_addr.parse::<SocketAddr>() == Ok(addr))
-            {
-                ensure!(
-                    existing.config.allowed_clients == config.allowed_clients
-                        && existing.config.listen_nic_id == config.listen_nic_id,
-                    Issue::PortStopFirst
-                );
-                if existing.config != *config {
-                    context
-                        .port
-                        .as_ref()
-                        .context(notices::RESERVE)?
-                        .validate_interface()
-                        .map_err(|e| notices::classify(e, notices::RESERVE))?;
-                }
-                Arc::clone(&existing.worker.as_ref().context(notices::RESERVE)?.engine)
-            } else {
-                let engine = self
-                    .registry
-                    .try_create(EngineMode::MixedInbound)
-                    .context(notices::ENGINE_UNKNOWN)?;
-                engine
-                    .prepare(context.clone())
-                    .map_err(|e| notices::classify(e, notices::RESERVE))?;
-                // The worker waits behind the admission gate until every candidate is ready.
-                engine.start(context.clone()).context(notices::START)?;
-                ensure!(engine.status() == EngineStatus::Running, notices::START);
-                engine
-            };
-            Some(Worker { engine, context })
+        let views = if config.enabled {
+            config.endpoints()?
         } else {
-            None
+            Vec::new()
         };
+        let mut workers = Vec::with_capacity(views.len());
+        for view in views {
+            let (address, _) = view.binding()?;
+            let existing = old.and_then(|e| {
+                e.workers
+                    .iter()
+                    .find(|w| w.address == address && w.running())
+            });
+            if keep_dead && existing.is_none() {
+                continue;
+            }
+            workers.push(self.port_worker(view, address, base, &meter, existing)?);
+        }
         Ok(Entry {
             config: config.clone(),
             meter,
-            worker,
+            workers,
+        })
+    }
+
+    fn port_worker(
+        &self,
+        view: ProxyPort,
+        address: SocketAddr,
+        base: &EngineContext,
+        meter: &Arc<PortMeter>,
+        existing: Option<&Worker>,
+    ) -> Result<Worker> {
+        let binding = Arc::new(PortBinding::staged(&view, meter.clone())?);
+        let context = Arc::new(EngineContext {
+            mixed_listen_addr: address.to_string(),
+            port: Some(binding),
+            ..base.clone()
+        });
+        let engine = if let Some(existing) = existing {
+            ensure!(
+                existing.view.allowed_clients == view.allowed_clients
+                    && existing.view.listen_nic_id == view.listen_nic_id,
+                Issue::PortStopFirst
+            );
+            if existing.view != view {
+                context
+                    .port
+                    .as_ref()
+                    .context(notices::RESERVE)?
+                    .validate_interface()
+                    .map_err(|e| notices::classify(e, notices::RESERVE))?;
+            }
+            Arc::clone(&existing.engine)
+        } else {
+            let engine = self
+                .registry
+                .try_create(EngineMode::MixedInbound)
+                .context(notices::ENGINE_UNKNOWN)?;
+            engine
+                .prepare(context.clone())
+                .map_err(|e| notices::classify(e, notices::RESERVE))?;
+            // The worker waits behind the admission gate until every candidate is ready.
+            engine.start(context.clone()).context(notices::START)?;
+            ensure!(engine.status() == EngineStatus::Running, notices::START);
+            engine
+        };
+        Ok(Worker {
+            view,
+            address,
+            engine,
+            context,
         })
     }
 
@@ -204,15 +237,8 @@ impl Lifecycle {
         for port in &cfg.proxy_ports {
             let old = previous.get(&port.id);
             // A failed startup must not block edits to healthy ports or the rest of the app.
-            let entry = if old.is_some_and(|e| !e.running() && e.config == *port) {
-                Entry {
-                    config: port.clone(),
-                    meter: old.unwrap().meter.clone(),
-                    worker: None,
-                }
-            } else {
-                self.port_entry(port, ctx, old)?
-            };
+            let keep_dead = old.is_some_and(|e| !e.running() && e.config == *port);
+            let entry = self.port_entry(port, ctx, old, keep_dead)?;
             next.insert(port.id.clone(), entry);
         }
         Ok(Plan { previous, next })
@@ -224,13 +250,13 @@ impl Lifecycle {
         let configs = self.config.read().proxy_ports.clone();
         for config in configs {
             let entry = self
-                .port_entry(&config, &ctx, None)
+                .port_entry(&config, &ctx, None, false)
                 .unwrap_or_else(|error| {
                     notices::record(&self.journal, &error);
                     Entry {
                         config: config.clone(),
                         meter: Arc::default(),
-                        worker: None,
+                        workers: Vec::new(),
                     }
                 });
             table.insert(config.id, entry);
@@ -244,50 +270,55 @@ impl Lifecycle {
 }
 
 impl Plan {
-    fn reused(&self, id: &str) -> Option<(&Worker, &Worker)> {
-        let old = self.previous.get(id)?.worker.as_ref()?;
-        let next = self.next.get(id)?.worker.as_ref()?;
-        Arc::ptr_eq(&old.engine, &next.engine).then_some((old, next))
+    /// Listeners that carry over, as their (old, new) pairs.
+    fn reused(&self) -> impl Iterator<Item = (&Worker, &Worker)> {
+        self.next.iter().flat_map(|(id, next)| {
+            let old = self.previous.get(id);
+            next.workers.iter().filter_map(move |worker| {
+                let old = old?
+                    .workers
+                    .iter()
+                    .find(|o| Arc::ptr_eq(&o.engine, &worker.engine))?;
+                Some((old, worker))
+            })
+        })
     }
 
     /// All changes to an existing listener use the same immutable snapshot as the engine.
     pub(super) fn replace(&self) -> Result<()> {
-        for id in self.next.keys() {
-            if let Some((_, next)) = self.reused(id) {
-                next.context
-                    .port
-                    .as_ref()
-                    .context(notices::ACTIVATE)?
-                    .activate();
-                next.engine
-                    .replace_context(next.context.clone())
-                    .context(notices::ACTIVATE)?;
-            }
+        for (_, next) in self.reused() {
+            next.context
+                .port
+                .as_ref()
+                .context(notices::ACTIVATE)?
+                .activate();
+            next.engine
+                .replace_context(next.context.clone())
+                .context(notices::ACTIVATE)?;
         }
         Ok(())
     }
 
     pub(super) fn rollback(&self) -> Result<()> {
         let mut result = Ok(());
-        for id in self.previous.keys() {
-            if let Some((old, _)) = self.reused(id) {
-                if let Err(error) = old.engine.replace_context(old.context.clone()) {
-                    result = Err(error.context(notices::RESTART));
-                }
+        for (old, _) in self.reused() {
+            if let Err(error) = old.engine.replace_context(old.context.clone()) {
+                result = Err(error.context(notices::RESTART));
             }
         }
         result
     }
 
     pub(super) fn publish(self, lifecycle: &Lifecycle) {
-        for (id, old) in self.previous.iter() {
-            if let Some(worker) = old.worker.as_ref().filter(|_| self.reused(id).is_none()) {
-                if worker.engine.stop().is_err() {
-                    lifecycle.journal.record(notices::STOP.code());
-                }
+        for old in self.previous.values().flat_map(|e| &e.workers) {
+            let kept = self
+                .reused()
+                .any(|(o, _)| Arc::ptr_eq(&o.engine, &old.engine));
+            if !kept && old.engine.stop().is_err() {
+                lifecycle.journal.record(notices::STOP.code());
             }
         }
-        for worker in self.next.values().filter_map(|entry| entry.worker.as_ref()) {
+        for worker in self.next.values().flat_map(|entry| &entry.workers) {
             if let Some(port) = &worker.context.port {
                 port.activate();
             }

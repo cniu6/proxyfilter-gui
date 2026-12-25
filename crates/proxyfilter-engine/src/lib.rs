@@ -47,7 +47,7 @@ pub use connections::{
 pub use loop_guard::{LoopGuard, OutboundFiveTuple};
 pub use nic::{
     bind_tcp_interface, bind_udp_interface, is_foreign_adapter_id, list_system_interfaces,
-    try_list_system_interfaces,
+    resolve_interface, try_list_system_interfaces,
 };
 pub use os_compat::{
     assess_engine, can_run_as_root, driver_arch_dir, install_script, locate_runtime_binary,

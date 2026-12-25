@@ -13,6 +13,19 @@ use std::{
 /// Bound the number of independent listener workers in one process.
 pub const MAX_PROXY_PORTS: usize = 32;
 
+/// The most addresses one port listens on.
+pub const MAX_PORT_LISTENS: usize = 8;
+
+/// A further address a port listens on, with the port number of the first one.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortListen {
+    pub addr: IpAddr,
+    /// Required for a non-loopback address, like the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nic_id: Option<String>,
+}
+
 /// One Mixed listener. The listening interface and outbound socket policy are independent.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +37,9 @@ pub struct ProxyPort {
     pub listen_addr: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen_nic_id: Option<String>,
+    /// Other adapters' addresses the same port also listens on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_listen: Vec<PortListen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_clients: Vec<String>,
     /// When false, a missing proxy_id is an explicit direct route.
@@ -48,6 +64,7 @@ impl Default for ProxyPort {
             enabled: false,
             listen_addr: format!("127.0.0.1:{}", super::DEFAULT_PORT),
             listen_nic_id: None,
+            more_listen: Vec::new(),
             allowed_clients: Vec::new(),
             follow_rules: true,
             proxy_id: None,
@@ -107,10 +124,7 @@ impl ProxyPort {
         );
         let mut clients = Vec::new();
         for raw in &self.allowed_clients {
-            let net = raw
-                .parse::<IpNet>()
-                .or_else(|_| raw.parse::<IpAddr>().map(IpNet::from))
-                .context(Issue::PortClients)?;
+            let net = client_net(raw)?;
             let ip = net.addr();
             ensure!(
                 unicast(ip)
@@ -123,6 +137,84 @@ impl ProxyPort {
             clients.push(net);
         }
         Ok((addr, clients))
+    }
+}
+
+fn client_net(raw: &str) -> Result<IpNet> {
+    raw.parse::<IpNet>()
+        .or_else(|_| raw.parse::<IpAddr>().map(IpNet::from))
+        .context(Issue::PortClients)
+}
+
+impl ProxyPort {
+    /// Every address this port listens on, the first one first. Entries that
+    /// do not parse are left out; [`Self::endpoints`] rejects them.
+    pub fn addresses(&self) -> Vec<SocketAddr> {
+        let Ok(first) = self.listen_addr.parse::<SocketAddr>() else {
+            return Vec::new();
+        };
+        std::iter::once(first)
+            .chain(
+                self.more_listen
+                    .iter()
+                    .map(|more| SocketAddr::new(more.addr, first.port())),
+            )
+            .collect()
+    }
+
+    /// The address programs on this computer can use.
+    pub fn loopback_addr(&self) -> Option<SocketAddr> {
+        self.addresses().into_iter().find(|a| a.ip().is_loopback())
+    }
+
+    /// One single-address port per address listened on, each validated. A
+    /// loopback address takes no client list; the others each take the clients
+    /// of their own address family.
+    pub fn endpoints(&self) -> Result<Vec<ProxyPort>> {
+        if self.more_listen.is_empty() {
+            self.binding()?;
+            return Ok(vec![self.clone()]);
+        }
+        ensure!(self.more_listen.len() < MAX_PORT_LISTENS, Issue::PortBind);
+        let first: SocketAddr = self.listen_addr.parse().context(Issue::PortBind)?;
+        let listens = std::iter::once((first, self.listen_nic_id.clone())).chain(
+            self.more_listen
+                .iter()
+                .map(|m| (SocketAddr::new(m.addr, first.port()), m.nic_id.clone())),
+        );
+        let clients = self
+            .allowed_clients
+            .iter()
+            .map(|raw| Ok((raw, client_net(raw)?.addr().is_ipv4())))
+            .collect::<Result<Vec<_>>>()?;
+        let mut used = vec![false; clients.len()];
+        let mut seen = HashSet::new();
+        let mut views = Vec::new();
+        for (addr, nic_id) in listens {
+            ensure!(seen.insert(addr), Issue::PortDuplicate);
+            let mut view = self.clone();
+            view.more_listen = Vec::new();
+            view.listen_addr = if view.listen_addr.parse() == Ok(addr) {
+                view.listen_addr
+            } else {
+                addr.to_string()
+            };
+            view.listen_nic_id = nic_id;
+            view.allowed_clients = Vec::new();
+            if !addr.ip().is_loopback() {
+                for (used, (raw, is_v4)) in used.iter_mut().zip(&clients) {
+                    if *is_v4 == addr.is_ipv4() {
+                        view.allowed_clients.push((*raw).clone());
+                        *used = true;
+                    }
+                }
+            }
+            view.binding()?;
+            views.push(view);
+        }
+        // A client no address can serve is a mistake, not something to drop.
+        ensure!(used.into_iter().all(|u| u), Issue::PortClients);
+        Ok(views)
     }
 }
 
@@ -142,15 +234,30 @@ impl AppConfig {
                 valid_id(&port.id) && valid_id(&port.name) && ids.insert(&port.id),
                 Issue::PortIdentity
             );
-            let (addr, _) = port.binding()?;
             if let Some(auth) = &port.auth {
                 auth.validate()?;
             }
-            // Old headless profiles kept the Mixed engine on the address an
-            // independent port now uses; name that clash, not a generic one.
-            let mixed = self.active_engine == crate::EngineMode::MixedInbound && addr == primary;
-            ensure!(!mixed, Issue::PortMixed);
-            ensure!(addrs.insert(addr), Issue::PortDuplicate);
+            for view in port.endpoints()? {
+                let (addr, _) = view.binding()?;
+                // Old headless profiles kept the Mixed engine on the address an
+                // independent port now uses; name that clash, not a generic one.
+                let mixed =
+                    self.active_engine == crate::EngineMode::MixedInbound && addr == primary;
+                ensure!(!mixed, Issue::PortMixed);
+                ensure!(addrs.insert(addr), Issue::PortDuplicate);
+                for node in self.proxies.iter().filter(|n| n.port == addr.port()) {
+                    let host = crate::model::bare_ip_host(&node.host);
+                    let local = host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+                        && addr.ip().is_loopback();
+                    ensure!(
+                        !local
+                            && !host
+                                .parse::<IpAddr>()
+                                .is_ok_and(|ip| ip.to_canonical() == addr.ip()),
+                        Issue::ProxyLoop
+                    );
+                }
+            }
             ensure!(
                 port.outbound_nic_id.as_deref().is_none_or(valid_id),
                 Issue::InterfaceId
@@ -162,18 +269,6 @@ impl AppConfig {
                             || self.proxy_groups.iter().any(|group| group.id == *id)
                             || self.proxy_chains.iter().any(|chain| chain.id == *id)),
                     Issue::PortProxy
-                );
-            }
-            for node in self.proxies.iter().filter(|n| n.port == addr.port()) {
-                let host = crate::model::bare_ip_host(&node.host);
-                let local = host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
-                    && addr.ip().is_loopback();
-                ensure!(
-                    !local
-                        && !host
-                            .parse::<IpAddr>()
-                            .is_ok_and(|ip| ip.to_canonical() == addr.ip()),
-                    Issue::ProxyLoop
                 );
             }
         }

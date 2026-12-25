@@ -2,12 +2,13 @@
 //! Committed values always come from `AppConfig` under the config lock.
 use super::account::PortDialog;
 use super::auth::AuthDraft;
+use super::listens::{self, Listen};
 use super::validate::{self, Invalid};
 use crate::i18n::ports as tr;
 use crate::ui::fields::Field;
 use gpui_kit::*;
 use proxyfilter_core::{
-    AppConfig, NetworkInterfaceInfo, PortProtocol, ProxyPort, DEFAULT_PORT, PORT_RANGE,
+    AppConfig, NetworkInterfaceInfo, PortListen, PortProtocol, ProxyPort, DEFAULT_PORT, PORT_RANGE,
 };
 use std::collections::BTreeSet;
 
@@ -118,7 +119,7 @@ pub(super) fn suggest_address(cfg: &AppConfig, initial: &str) -> String {
             || cfg
                 .proxy_ports
                 .iter()
-                .any(|port| port.listen_addr.parse() == Ok(addr))
+                .any(|port| port.addresses().contains(&addr))
     };
     if !in_use(addr) {
         return addr.to_string();
@@ -145,6 +146,7 @@ pub(in crate::ui) struct Draft {
     listen: Field,
     clients: Field,
     pub listen_nic_id: Option<String>,
+    pub more_listen: Vec<PortListen>,
     pub route: RouteChoice,
     pub outbound_nic_id: Option<String>,
     pub enabled: bool,
@@ -177,6 +179,7 @@ impl Draft {
                 cx,
             ),
             listen_nic_id: base.listen_nic_id.clone(),
+            more_listen: base.more_listen.clone(),
             route,
             outbound_nic_id: base.outbound_nic_id.clone(),
             enabled: base.enabled,
@@ -201,18 +204,39 @@ impl Draft {
         &self.clients
     }
 
-    /// Replace the listen address with a chosen NIC's concrete unicast IP and
-    /// preserve the existing port number; loopback resets to `127.0.0.1`.
-    pub(in crate::ui) fn set_listen_ip(&mut self, ip: &str, window: &mut Window, cx: &mut App) {
+    /// Every address the draft listens on, the typed one first.
+    pub(super) fn listens(&self, cx: &App) -> Vec<Listen> {
+        let text = self.listen.text(cx);
+        listens::of(&text, self.listen_nic_id.as_deref(), &self.more_listen)
+    }
+
+    /// Store the chosen addresses: the first fills the text field and keeps the
+    /// port number, the rest follow it.
+    pub(super) fn set_listens(&mut self, chosen: Vec<Listen>, window: &mut Window, cx: &mut App) {
         let current_port = validate::parse_listen(&self.listen.text(cx))
             .map(|(_, p)| p)
             .unwrap_or(DEFAULT_PORT);
-        if let Some(text) = validate::endpoint(ip, current_port) {
-            self.listen.set_text(text, window, cx);
-            if self.listen_nic_id.is_none() {
-                self.clients.set_text("", window, cx);
-            }
+        let mut chosen = chosen.into_iter();
+        let Some((ip, nic_id)) = chosen.next() else {
+            return;
+        };
+        self.listen.set_text(
+            std::net::SocketAddr::new(ip, current_port).to_string(),
+            window,
+            cx,
+        );
+        self.listen_nic_id = nic_id;
+        self.more_listen = chosen
+            .map(|(addr, nic_id)| PortListen { addr, nic_id })
+            .collect();
+        if !self.reaches_network() {
+            self.clients.set_text("", window, cx);
         }
+    }
+
+    /// Whether any chosen address belongs to an adapter.
+    pub(super) fn reaches_network(&self) -> bool {
+        self.listen_nic_id.is_some() || self.more_listen.iter().any(|m| m.nic_id.is_some())
     }
 
     /// Read inputs into a candidate; stable id is never taken from user text.
@@ -231,6 +255,7 @@ impl Draft {
             enabled: self.enabled,
             listen_addr: self.listen.text(cx),
             listen_nic_id: self.listen_nic_id.clone(),
+            more_listen: self.more_listen.clone(),
             allowed_clients: clients,
             follow_rules: true,
             proxy_id: None,
@@ -346,7 +371,7 @@ pub(in crate::ui) fn spawn_nic_refresh(
 
 /// True when the address reaches beyond loopback.
 pub(in crate::ui) fn needs_nonloopback_confirmation(port: &ProxyPort) -> bool {
-    validate::parse_listen(&port.listen_addr).is_some_and(|(ip, _)| !ip.is_loopback())
+    port.addresses().iter().any(|a| !a.ip().is_loopback())
 }
 
 #[cfg(test)]

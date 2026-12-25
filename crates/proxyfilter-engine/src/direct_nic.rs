@@ -104,9 +104,13 @@ fn usable_adapter<'a>(
     adapters: &'a [NetworkInterfaceInfo],
     nic_id: &str,
 ) -> Option<&'a NetworkInterfaceInfo> {
-    adapters.iter().find(|nic| {
-        nic.is_up && (nic.id.eq_ignore_ascii_case(nic_id) || nic.name.eq_ignore_ascii_case(nic_id))
-    })
+    proxyfilter_core::nic_members(nic_id)
+        .into_iter()
+        .find_map(|id| {
+            adapters.iter().find(|nic| {
+                nic.is_up && (nic.id.eq_ignore_ascii_case(id) || nic.name.eq_ignore_ascii_case(id))
+            })
+        })
 }
 
 /// Whether a rule asks for more than its addresses, which a route cannot tell apart.
@@ -116,6 +120,8 @@ fn needs_capture(rule: &RoutingRule) -> bool {
         || !rule.ports.is_empty()
         || rule.cidrs.is_empty()
         || rule.protocol != proxyfilter_core::TransportProtocol::Any
+        // Several adapters are chosen per connection; a route names only one.
+        || matches!(&rule.action, RuleAction::DirectNic(id) if proxyfilter_core::nic_strategy(id).is_some())
         || rule.udp_action.as_ref().is_some_and(|a| *a != rule.action)
 }
 

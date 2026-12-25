@@ -158,3 +158,24 @@ async fn windows_adapter_ids_fall_back_off_windows_even_when_fail_closed() {
         assert!(fell_back.unwrap() && udp.unwrap());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_set_uses_the_member_that_exists() {
+    let target = "127.0.0.1:9".parse().unwrap();
+    for set in ["failover/missing-nic/lo", "balance/missing-nic/lo"] {
+        assert_eq!(resolve_interface(target, set).await, "lo");
+        let udp = bind_udp_interface(target, set).await.unwrap();
+        assert!(udp.local_addr().unwrap().ip().is_loopback());
+        let tcp = TcpSocket::new_v4().unwrap();
+        bind_tcp_interface(&tcp, target, set).await.unwrap();
+    }
+    // With no member present the value is kept and the rule's policy applies.
+    let gone = "failover/missing-a/missing-b";
+    assert_eq!(resolve_interface(target, gone).await, gone);
+    let (_udp, bound) =
+        bind_udp_interface_or_fallback(target, gone, NicMissingPolicy::FallbackDirect)
+            .await
+            .unwrap();
+    assert!(!bound);
+}

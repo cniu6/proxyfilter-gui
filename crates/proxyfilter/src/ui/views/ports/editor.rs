@@ -1,5 +1,6 @@
 //! Draft editor: fields, adapter/address pickers, validation and commit.
 use super::auth::AuthDraft;
+use super::listens;
 use super::validate;
 use super::{model, Draft, Pending, RouteChoice};
 use crate::i18n::ports as tr;
@@ -118,7 +119,7 @@ pub(in crate::ui) fn render(
             .child(listen_grid(draft, &nics, loaded, cx)),
     );
 
-    if draft.listen_nic_id.is_some() || !draft.clients_field().text(cx).is_empty() {
+    if draft.reaches_network() || !draft.clients_field().text(cx).is_empty() {
         form = form
             .child(draft.clients_field().render(tr::field_clients(), cx))
             .child(hint(tr::source_warning(), cx));
@@ -255,7 +256,7 @@ pub(in crate::ui) fn render(
     if draft.outbound_nic_id.is_some() {
         form = form.child(hint(tr::outbound_overrides(), cx));
     }
-    if draft.listen_nic_id.is_some() {
+    if draft.reaches_network() {
         form = form.child(hint(tr::source_change_requires_stop(), cx));
     }
 
@@ -291,8 +292,7 @@ pub(in crate::ui) fn save(
         .filter(|old| {
             this.core.port_stats(&old.id).running
                 && !old.allowed_clients.is_empty()
-                && (old.allowed_clients != value.allowed_clients
-                    || old.listen_nic_id != value.listen_nic_id)
+                && listens::sources_changed(old, &value)
         })
         .map(|old| old.allowed_clients.join(", "));
     if old_sources.is_some() || (value.enabled && model::needs_nonloopback_confirmation(&value)) {
