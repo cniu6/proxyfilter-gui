@@ -464,6 +464,98 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                 cx,
             ))
         }
+        Some(Confirm::SavePlaintextBatch(kind)) => {
+            let kind = *kind;
+            Some(modal_frame(
+                app,
+                "confirm-save-plaintext-batch-modal",
+                Tone::Warning,
+                crate::i18n::encryption::export_warning_title(),
+                crate::i18n::encryption::export_warning_body(),
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("confirm-save-plaintext-batch-cancel")
+                            .text_label(crate::i18n::encryption::cancel())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("confirm-save-plaintext-batch-yes")
+                            .primary()
+                            .text_label(crate::i18n::encryption::export_warning_confirm())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.confirm = None;
+                                super::batch_io::save_now(this, kind, window, cx);
+                            })),
+                    ),
+                dismiss_backdrop(cx),
+                cx,
+            ))
+        }
+        Some(Confirm::ExportBundle) => Some(modal_frame(
+            app,
+            "confirm-export-bundle-modal",
+            Tone::Warning,
+            crate::i18n::encryption::export_warning_title(),
+            crate::i18n::encryption::export_warning_body(),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-export-bundle-cancel")
+                        .text_label(crate::i18n::encryption::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-export-bundle-yes")
+                        .primary()
+                        .text_label(crate::i18n::encryption::export_warning_confirm())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm = None;
+                            super::settings::migrate::export(this, window, cx);
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
+        Some(Confirm::ImportBundle) => Some(modal_frame(
+            app,
+            "confirm-import-bundle-modal",
+            Tone::Danger,
+            crate::i18n::batch_io::all_confirm_title(),
+            super::settings::migrate::review(app),
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("confirm-import-bundle-cancel")
+                        .text_label(crate::i18n::encryption::cancel())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            this.pending_bundle = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("confirm-import-bundle-yes")
+                        .danger()
+                        .text_label(crate::i18n::batch_io::all_confirm_apply())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm = None;
+                            super::settings::migrate::apply(this, window, cx);
+                            cx.notify();
+                        })),
+                ),
+            dismiss_backdrop(cx),
+            cx,
+        )),
         Some(Confirm::InstallDependencies(request)) => {
             let (command, run) = (request.command(), request.script_to_run());
             let mut actions = h_flex().justify_end().gap_2().flex_wrap().child(

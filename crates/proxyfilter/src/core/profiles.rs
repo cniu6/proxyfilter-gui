@@ -255,6 +255,27 @@ fn parse_canonical_or_config_toml(
 }
 
 impl Lifecycle {
+    /// Before something replaces the live routing wholesale, keep what would
+    /// otherwise be lost: the active profile's file, or a dated backup.
+    #[cfg(any(feature = "desktop", test))]
+    pub(super) fn replace_routing_backup(&self, next: &AppConfig) -> Result<()> {
+        let cur = self.config.read().clone();
+        if let Some(active) = cur.active_profile.as_deref() {
+            if next.active_profile.as_deref() != Some(active) {
+                self.profiles
+                    .sync(active, &cur.routing_profile(active))
+                    .context(notices::PROFILE_BACKUP)?;
+            }
+        } else if !cur.proxies.is_empty()
+            || !cur.proxy_groups.is_empty()
+            || !cur.rules.is_empty()
+            || cur.default_action != RuleAction::Direct
+        {
+            create_backup(&self.profiles, &cur)?;
+        }
+        Ok(())
+    }
+
     /// Switch the routing subset to a saved snapshot inside one commit.
     ///
     /// The target is loaded and validated before anything is staged; the

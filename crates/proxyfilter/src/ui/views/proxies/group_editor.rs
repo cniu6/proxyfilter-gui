@@ -317,7 +317,7 @@ pub(super) fn render(
                 .border_color(cx.theme().border)
                 .child(hint(tr::members(), cx).font_medium())
                 .when(draft.members.len() > 1, |c| {
-                    c.child(hint(common::drag_reorder(), cx))
+                    c.child(reorder::reorder_hint(common::drag_reorder(), cx))
                 })
                 .child(selected_list)
                 .child(hint(tr::available_members(), cx))

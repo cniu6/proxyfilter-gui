@@ -226,6 +226,9 @@ pub(crate) struct Head {
     pub filtered: bool,
     /// A control right after the title, such as a refresh button.
     pub tool: Option<AnyElement>,
+    /// Centre the title over a mark in the cells: how far in it starts, and
+    /// how wide it is.
+    pub over: Option<(Pixels, Pixels)>,
 }
 
 impl Head {
@@ -240,6 +243,7 @@ impl Head {
             filter: Vec::new(),
             filtered: false,
             tool: None,
+            over: None,
         }
     }
 }
@@ -332,7 +336,15 @@ fn cell(
         .items_center()
         .gap_1()
         .when(active, |d| d.text_color(theme.foreground).font_medium())
-        .child(div().min_w_0().truncate().child(head.title.clone()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when_some(head.over, |d, (lead, width)| {
+                    d.ml(lead).w(width).text_center()
+                })
+                .child(head.title.clone()),
+        )
         .when_some(head.sorted, |d, desc| {
             let icon = if head.held {
                 AssetIcon::Pause

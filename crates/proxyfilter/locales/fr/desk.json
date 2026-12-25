@@ -66,7 +66,6 @@
   "fold": "Replier",
   "unfold_all": "Tout déplier",
   "fold_all": "Tout replier",
-  "details": "Volet de détails",
   "show_details": "Voir les détails",
   "tick_group": "Cocher toutes ses connexions",
   "export_csv": "Exporter cette liste en CSV…",
@@ -96,6 +95,6 @@
   "set_refresh": "Actualisation",
   "set_refresh_hint": "Fréquence de mise à jour de la fenêtre. Sans effet sur le routage. Aussi dans la barre d’état.",
   "seconds_n": "{n} s",
-  "set_details": "Volet de détails des connexions",
-  "set_details_hint": "Affiche à droite les détails de la connexion sélectionnée. Glissez son bord gauche ; double-clic pour rétablir."
+  "set_details": "Volet de détails",
+  "set_details_hint": "Affiche les détails de la règle ou de la connexion sélectionnée. Glissez son bord gauche ; double-clic pour rétablir."
 }

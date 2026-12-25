@@ -47,6 +47,8 @@ pub(super) struct ProxyRow {
     pub name: String,
     /// Secondary text after the name: member count and latency bounds for a group.
     pub detail: String,
+    /// Member count of a group; `None` for chains and nodes.
+    pub members: Option<usize>,
     /// Names of proxy groups that include this node (shown in flat node lists).
     pub group_badges: Vec<String>,
     /// User-defined organizational tags attached to a node.
@@ -274,6 +276,7 @@ fn group_row(group: &ProxyGroup, ctx: &Context<'_>) -> ProxyRow {
         id: group.id.clone(),
         name: group.name.clone(),
         detail,
+        members: Some(group.members.len()),
         group_badges: Vec::new(),
         tags: Vec::new(),
         has_auth: false,
@@ -353,6 +356,7 @@ fn node_row(node: &ProxyNode, ctx: &Context<'_>) -> ProxyRow {
         id: node.id.clone(),
         name: node.name.clone(),
         detail: String::new(),
+        members: None,
         group_badges: used_by,
         tags: node.tags.clone(),
         has_auth,

@@ -28,6 +28,8 @@ use proxyfilter_core::{
 };
 use std::collections::HashSet;
 
+pub(in crate::ui) mod files;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum BatchIoKind {
     Rules,
@@ -117,6 +119,53 @@ pub(in crate::ui) fn copy_now(
     kind: BatchIoKind,
     cx: &mut Context<ProxyFilterApp>,
 ) {
+    if let Some((text, count)) = payload(app, kind, cx) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        app.success(match kind {
+            BatchIoKind::Rules => tr::copied_rules(count),
+            BatchIoKind::Proxies => tr::copied_proxies(count),
+        });
+    }
+    cx.notify();
+}
+
+/// The same entries written to a file the user picks.
+pub(in crate::ui) fn request_save(
+    app: &mut ProxyFilterApp,
+    kind: BatchIoKind,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    if app.core.is_encrypted() {
+        app.confirm = Some(Confirm::SavePlaintextBatch(kind));
+        cx.notify();
+        return;
+    }
+    save_now(app, kind, window, cx);
+}
+
+pub(in crate::ui) fn save_now(
+    app: &mut ProxyFilterApp,
+    kind: BatchIoKind,
+    window: &mut Window,
+    cx: &mut Context<ProxyFilterApp>,
+) {
+    if let Some((text, _)) = payload(app, kind, cx) {
+        let name = match kind {
+            BatchIoKind::Rules => "proxyfilter-rules.toml",
+            BatchIoKind::Proxies => "proxyfilter-proxies.toml",
+        };
+        files::save(app, text, name, window, cx);
+    }
+    cx.notify();
+}
+
+/// The text and how many entries it holds; `None` once the reason is shown.
+fn payload(
+    app: &mut ProxyFilterApp,
+    kind: BatchIoKind,
+    cx: &mut Context<ProxyFilterApp>,
+) -> Option<(String, usize)> {
     match kind {
         BatchIoKind::Rules => {
             let stale = app.rule_batch.revision_mismatch(app.core.config_revision());
@@ -151,16 +200,15 @@ pub(in crate::ui) fn copy_now(
             };
             if rules.is_empty() {
                 app.error(tr::nothing_to_copy());
-                cx.notify();
-                return;
+                return None;
             }
             let count = rules.len();
             match export_rules_batch(&rules) {
-                Ok(text) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    app.success(tr::copied_rules(count));
+                Ok(text) => Some((text, count)),
+                Err(err) => {
+                    app.problem(&err);
+                    None
                 }
-                Err(err) => app.problem(&err),
             }
         }
         BatchIoKind::Proxies => {
@@ -177,19 +225,17 @@ pub(in crate::ui) fn copy_now(
             let total = nodes.len() + groups.len() + chains.len();
             if total == 0 {
                 app.error(tr::nothing_to_copy());
-                cx.notify();
-                return;
+                return None;
             }
             match export_proxies_batch(&nodes, &groups, &chains) {
-                Ok(text) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    app.success(tr::copied_proxies(total));
+                Ok(text) => Some((text, total)),
+                Err(err) => {
+                    app.problem(&err);
+                    None
                 }
-                Err(err) => app.problem(&err),
             }
         }
     }
-    cx.notify();
 }
 
 /// Include transitive members/hops of selected groups and chains so pasted
@@ -384,6 +430,14 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Opti
                                 m.status = validate_text(m.kind, &raw);
                             }
                             cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("batch-io-file")
+                        .icon(IconName::FolderOpen)
+                        .text_label(crate::i18n::profiles::open_file())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            files::open_into_editor(this, window, cx);
                         })),
                 )
                 .child(

@@ -120,29 +120,6 @@ impl ProxyFilterApp {
             items.push(divider(cx).into_any_element());
             width += 9. + GAP;
         }
-        let detailed = match self.active_tab {
-            NavTab::Connections => true,
-            NavTab::Rules => self.rules_listed(),
-            _ => false,
-        };
-        if self.busy().is_none() && detailed {
-            items.push(
-                tool(
-                    "details-toggle",
-                    AssetIcon::PanelRight,
-                    tr::details(),
-                    self.desk.details,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let shown = !this.desk.details;
-                    this.set_details(shown);
-                    cx.notify();
-                }))
-                .into_any_element(),
-            );
-            width += SIDE + GAP;
-        }
         if matches!(self.active_tab, NavTab::Overview | NavTab::Connections) {
             let paused = self.desk.paused;
             let (icon, tip) = if paused {
@@ -292,6 +269,12 @@ fn batch_text(menu: PopupMenu, app: &WeakEntity<ProxyFilterApp>, kind: BatchIoKi
         PopupMenuItem::new(crate::i18n::batch_io::copy_export())
             .on_click(run(app, move |app, _, cx| {
                 batch_io::request_copy(app, kind, cx)
+            })),
+    )
+    .item(
+        PopupMenuItem::new(crate::i18n::profiles::save_file())
+            .on_click(run(app, move |app, window, cx| {
+                batch_io::request_save(app, kind, window, cx)
             })),
     )
     .item(

@@ -16,6 +16,8 @@ use crate::ui::widgets::{
     control::ControlExt,
     dashed_group::{self, Edge},
     dense_table::{self as dt, Col},
+    pill::POSITION_W,
+    reorder,
 };
 use crate::ui::{tokens::TABLE_HEADER_H, ProxyFilterApp};
 use gpui_kit::assets::IconName as AssetIcon;
@@ -283,9 +285,33 @@ pub(in crate::ui::views::rules) fn render(
             cfg.rules.iter().filter(|r| r.enabled).count() + usize::from(cfg.default_rule_enabled),
         )
     };
+    let search = app.rule_screen.search.text(cx);
+    let extra = filter::ExtraFilters {
+        target: app.rule_screen.target_filter.as_deref(),
+        tag: app.rule_screen.tag_filter.as_deref(),
+    };
+    let filtered = filter::has_active_filter(
+        app.rule_filter,
+        app.rule_group_filter.as_deref(),
+        extra,
+        app.rule_screen.proto,
+        &search,
+    );
+    let reorder_ok = !filtered && app.rule.is_none();
     let heads = cols
         .iter()
-        .map(|(field, _)| Head::new(header(*field)))
+        .map(|(field, _)| Head {
+            // "#" stands over the number, not over the grip before it.
+            over: (*field == Field::Position).then(|| {
+                let lead = if reorder_ok {
+                    reorder::GRIP_SPAN
+                } else {
+                    px(0.)
+                };
+                (lead, POSITION_W)
+            }),
+            ..Head::new(header(*field))
+        })
         .collect();
     let widths = widths_of(&cols);
     let all = COLUMNS.map(|(field, c)| (c, header(field).into())).into();
@@ -347,19 +373,6 @@ pub(in crate::ui::views::rules) fn render(
             rows,
         ))
     };
-    let search = app.rule_screen.search.text(cx);
-    let extra = filter::ExtraFilters {
-        target: app.rule_screen.target_filter.as_deref(),
-        tag: app.rule_screen.tag_filter.as_deref(),
-    };
-    let filtered = filter::has_active_filter(
-        app.rule_filter,
-        app.rule_group_filter.as_deref(),
-        extra,
-        app.rule_screen.proto,
-        &search,
-    );
-    let reorder_ok = !filtered && app.rule.is_none();
     let footer_left = if filtered {
         format!(
             "{} · {}",
@@ -369,7 +382,7 @@ pub(in crate::ui::views::rules) fn render(
     } else {
         tr::enabled_of_total(enabled, total)
     };
-    frame.child(dt::footer(
+    frame.child(dashed_group::align_footer(dt::footer(
         footer_left,
         if reorder_ok && total > 1 {
             crate::i18n::rules::drag_order_hint()
@@ -377,7 +390,7 @@ pub(in crate::ui::views::rules) fn render(
             tr::order_hint()
         },
         cx,
-    ))
+    )))
 }
 
 fn group_header_el(
