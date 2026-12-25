@@ -66,7 +66,6 @@
   "fold": "Recolher",
   "unfold_all": "Expandir tudo",
   "fold_all": "Recolher tudo",
-  "details": "Painel de detalhes",
   "show_details": "Ver detalhes",
   "tick_group": "Marcar todas as conexões dele",
   "export_csv": "Exportar lista como CSV…",
@@ -96,6 +95,6 @@
   "set_refresh": "Atualização de dados",
   "set_refresh_hint": "Com que frequência a janela é atualizada. Não afeta o roteamento. Também fica na barra de status.",
   "seconds_n": "{n} s",
-  "set_details": "Painel de detalhes da conexão",
-  "set_details_hint": "Mostra os detalhes à direita ao selecionar uma conexão. Arraste a borda esquerda; clique duplo redefine."
+  "set_details": "Painel de detalhes",
+  "set_details_hint": "Mostra os detalhes ao selecionar uma regra ou conexão. Arraste a borda esquerda; clique duplo redefine."
 }

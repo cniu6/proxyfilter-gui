@@ -11,7 +11,7 @@
 [窗口外壳](../crates/proxyfilter/src/ui/shell.rs)只构建当前页。左边是固定的[侧栏](../crates/proxyfilter/src/ui/shell/sidebar.rs)，按监控、分流、系统分组，带流量小图；其余照 Argus，从上到下四层，逐项对照见 [Argus 界面对照表](ARGUS_UI_REVIEW.md)：
 
 1. **标题栏**（48 高，[titlebar.rs](../crates/proxyfilter/src/ui/shell/titlebar.rs)）：左边图标和名称，正中是当前页的搜索框，右边置顶和窗口按钮。没有可搜内容的页不显示搜索框。新页面要能搜，在 `page_search` 里登记自己的输入框，不要在页内另放一个。
-2. **页面栏**（40 高，在侧栏右边、页面顶上，[navbar.rs](../crates/proxyfilter/src/ui/shell/navbar.rs)、[pagebar.rs](../crates/proxyfilter/src/ui/shell/pagebar.rs)）：左边是当前页名称，右边是当前页的工具，顺序固定为视图切换、本页开关、分隔线、详情面板、暂停、窗口定位、「更多」。不常用的操作进「更多」。
+2. **页面栏**（40 高，在侧栏右边、页面顶上，[navbar.rs](../crates/proxyfilter/src/ui/shell/navbar.rs)、[pagebar.rs](../crates/proxyfilter/src/ui/shell/pagebar.rs)）：左边是当前页名称，右边是当前页的工具，顺序固定为视图切换、本页开关、分隔线、暂停、窗口定位、「更多」。不常用的操作进「更多」。
 3. **正文**：页面从工具行或内容直接开始，不再放页面大标题。
 4. **状态栏**（30 高，[statusbar.rs](../crates/proxyfilter/src/ui/shell/statusbar.rs)）：版本、引擎、指标、语言和刷新胶囊。窄窗先省略地址和次要指标。
 
