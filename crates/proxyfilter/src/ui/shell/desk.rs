@@ -155,6 +155,12 @@ impl ProxyFilterApp {
         if !on {
             self.conn_view.release_order();
             self.port_lookup.release_order();
+            self.conn_view.hovered = false;
+            self.sync_conn_hold();
+            self.rules_hovered = false;
+            self.rules_frozen_hits = None;
+            self.proxies_hovered = false;
+            self.proxies_frozen_bytes = None;
         }
         self.save_ui_prefs();
     }

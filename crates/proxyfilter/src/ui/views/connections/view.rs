@@ -41,7 +41,7 @@ pub(in crate::ui) struct View {
     pub(in crate::ui) menu_open: bool,
     /// Focus of the row menu, to tell when it closed.
     pub(super) menu: Rc<RefCell<Option<FocusHandle>>>,
-    pub(super) hovered: bool,
+    pub(in crate::ui) hovered: bool,
     /// Ids and programs in the order on screen, kept while the pointer is on
     /// the table.
     rows: Hold<u64>,
@@ -77,6 +77,26 @@ impl View {
 
     pub(in crate::ui) fn order_held(&self) -> bool {
         self.rows.held()
+    }
+
+    pub(in crate::ui) fn hover_frozen(&self, hold_order: bool) -> bool {
+        hold_order && self.hovered && !self.log
+    }
+
+    pub(in crate::ui) fn sync_hold<T: Clone>(
+        &mut self,
+        hold_order: bool,
+        batch_empty: bool,
+        frozen: &mut Option<T>,
+        snapshot: &T,
+    ) {
+        if batch_empty && !self.menu_open && !self.hover_frozen(hold_order) {
+            *frozen = None;
+            self.frozen_speeds = None;
+        } else if frozen.is_none() {
+            *frozen = Some(snapshot.clone());
+            self.frozen_speeds = Some(self.speeds.current().clone());
+        }
     }
 
     /// Sorting or filtering anew starts from a fresh order.
@@ -121,6 +141,7 @@ impl ProxyFilterApp {
         }
         self.conn_view.release_order();
         self.conn_view.hovered = false;
+        self.sync_conn_hold();
         self.conn_scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
@@ -133,6 +154,7 @@ impl ProxyFilterApp {
         } else if !self.conn_view.menu_open {
             self.conn_view.release_order();
         }
+        self.sync_conn_hold();
     }
 
     fn capture_order(&mut self, cx: &App) {
@@ -162,6 +184,9 @@ impl ProxyFilterApp {
                 self.sync_conn_hold();
             }
         }
+        if self.active_tab != crate::ui::NavTab::Connections {
+            self.conn_view.hovered = false;
+        }
         if self.active_tab != crate::ui::NavTab::Connections
             || !self.desk.hold_order
             || (!self.conn_view.hovered && !self.conn_view.menu_open)
@@ -170,5 +195,6 @@ impl ProxyFilterApp {
         } else if self.conn_view.hovered {
             self.capture_order(cx);
         }
+        self.sync_conn_hold();
     }
 }

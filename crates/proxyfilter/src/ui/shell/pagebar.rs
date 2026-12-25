@@ -122,13 +122,14 @@ impl ProxyFilterApp {
         }
         if matches!(self.active_tab, NavTab::Overview | NavTab::Connections) {
             let paused = self.desk.paused;
+            let held = self.active_tab == NavTab::Connections && self.conn_hover_frozen();
             let (icon, tip) = if paused {
                 (AssetIcon::Play, tr::resume())
             } else {
                 (AssetIcon::Pause, tr::pause())
             };
             items.push(
-                tool("refresh-pause", icon, tip, paused, cx)
+                tool("refresh-pause", icon, tip, paused || held, cx)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_refresh();
                         cx.notify();

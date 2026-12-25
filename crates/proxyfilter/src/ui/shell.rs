@@ -22,7 +22,7 @@ pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
 use super::widgets::motion;
-use super::{palette, tokens, typography, views, ProxyFilterApp};
+use super::{palette, tokens, typography, views, ProxyFilterApp, ToolTab};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::FocusTrapElement;
@@ -87,6 +87,7 @@ impl ProxyFilterApp {
         }
         match self.active_tab {
             NavTab::Connections => true,
+            NavTab::Tools => self.tool_tab == ToolTab::Sockets,
             // Its rail and its column scroll by themselves.
             NavTab::Settings => true,
             NavTab::Rules => self.rules_fill_viewport(),

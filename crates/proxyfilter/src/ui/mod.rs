@@ -57,6 +57,7 @@ use proxyfilter_engine::{probe_host, EngineDescriptor, HostEnvironment};
 use rule_draft::RuleDraft;
 use shell::NavTab;
 use std::{
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -273,6 +274,10 @@ pub struct ProxyFilterApp {
     /// neither move nor vanish.
     conn_frozen: Option<TelemetrySnapshot>,
     conn_view: views::connections::View,
+    pub(in crate::ui) rules_hovered: bool,
+    pub(in crate::ui) rules_frozen_hits: Option<(HashMap<String, u64>, u64)>,
+    pub(in crate::ui) proxies_hovered: bool,
+    pub(in crate::ui) proxies_frozen_bytes: Option<HashMap<String, u64>>,
     conn_search: Field,
     _conn_search_sub: Subscription,
     proxy_search: Field,
@@ -591,6 +596,10 @@ impl ProxyFilterApp {
             seen_proxy_names: Default::default(),
             conn_frozen: None,
             conn_view: views::connections::View::new(&ui_prefs),
+            rules_hovered: false,
+            rules_frozen_hits: None,
+            proxies_hovered: false,
+            proxies_frozen_bytes: None,
             conn_search,
             _conn_search_sub,
             proxy_search,
@@ -812,10 +821,19 @@ impl ProxyFilterApp {
         if self.active_tab != next {
             match self.active_tab {
                 NavTab::Ports => self.ports.leave(),
-                NavTab::Proxies => self.node_batch.clear(),
-                NavTab::Rules => self.rule_batch.clear(),
+                NavTab::Proxies => {
+                    self.node_batch.clear();
+                    self.proxies_hovered = false;
+                    self.proxies_frozen_bytes = None;
+                }
+                NavTab::Rules => {
+                    self.rule_batch.clear();
+                    self.rules_hovered = false;
+                    self.rules_frozen_hits = None;
+                }
                 NavTab::Connections => {
                     self.conn_batch.clear();
+                    self.conn_view.hovered = false;
                     self.sync_conn_hold();
                 }
                 _ => {}
@@ -1361,16 +1379,45 @@ impl ProxyFilterApp {
             .sample(std::time::Instant::now(), &self.snapshot.recent_connections);
     }
 
-    /// Ticked rows and an open row menu freeze the list, so rows do not move
-    /// or vanish under the pointer; without either it is live again.
-    pub(in crate::ui) fn sync_conn_hold(&mut self) {
-        if self.conn_batch.is_empty() && !self.conn_view.menu_open {
-            self.conn_frozen = None;
-            self.conn_view.frozen_speeds = None;
-        } else if self.conn_frozen.is_none() {
-            self.conn_frozen = Some(self.snapshot.clone());
-            self.conn_view.frozen_speeds = Some(self.conn_view.speeds.current().clone());
+    pub(in crate::ui) fn conn_hover_frozen(&self) -> bool {
+        self.conn_view.hover_frozen(self.desk.hold_order)
+    }
+
+    pub(in crate::ui) fn hover_rules(&mut self, inside: bool) {
+        self.rules_hovered = inside;
+        if inside && self.desk.hold_order {
+            if self.rules_frozen_hits.is_none() {
+                self.rules_frozen_hits = Some((
+                    self.core.rule_engine.hit_snapshot(),
+                    self.core.rule_engine.default_hit_count(),
+                ));
+            }
+        } else if !inside {
+            self.rules_frozen_hits = None;
         }
+    }
+
+    pub(in crate::ui) fn hover_proxies(&mut self, inside: bool) {
+        self.proxies_hovered = inside;
+        if inside && self.desk.hold_order {
+            if self.proxies_frozen_bytes.is_none() {
+                self.proxies_frozen_bytes = Some(self.snapshot.per_proxy_bytes.clone());
+            }
+        } else if !inside {
+            self.proxies_frozen_bytes = None;
+        }
+    }
+
+    /// Ticked rows, an open row menu, or pointer hover (when enabled) freeze
+    /// the list so rows do not move or vanish under the pointer; without any
+    /// of them it is live again.
+    pub(in crate::ui) fn sync_conn_hold(&mut self) {
+        self.conn_view.sync_hold(
+            self.desk.hold_order,
+            self.conn_batch.is_empty(),
+            &mut self.conn_frozen,
+            &self.snapshot,
+        );
     }
 
     /// A header click sorts by that column in its natural direction, a second
