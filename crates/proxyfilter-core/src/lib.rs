@@ -32,11 +32,11 @@ pub use exchange::{
     summarize_rules_batch, BatchImportMode, ExportFormat, ImportNote, ProfileImport, ProxiesBatch,
     ProxiesBatchSummary, RulesBatch, RulesBatchSummary,
 };
-pub use latency::{LatencyTarget, DEFAULT_LATENCY_TEST_URL};
 pub use exchange::{
     decode_bundle, encode_bundle, summarize_bundle, BundleProfile, BundleSummary, ConfigBundle,
     MAX_BUNDLE_BYTES,
 };
+pub use latency::{LatencyTarget, DEFAULT_LATENCY_TEST_URL};
 pub use mem_log::{
     MemLogCategory, MemLogLevel, MemoryLogEntry, MemoryLogRing, MemoryLogSnapshot,
     MAX_MEM_LOG_BYTES,
