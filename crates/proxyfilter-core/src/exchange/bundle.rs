@@ -232,6 +232,28 @@ mod tests {
     }
 
     #[test]
+    fn global_and_node_dns_move_with_the_bundle() {
+        let mut bundle = sample();
+        let server = &mut bundle.config.dns_and_leak.server;
+        server.app_lookups = true;
+        server.doh = true;
+        server.doh_only = true;
+        server.doh_urls = vec!["https://9.9.9.9/dns-query".to_owned()];
+        let node: crate::ProxyNode = toml::from_str(
+            "id = \"a\"\nname = \"a\"\nprotocol = \"Socks5\"\nhost = \"10.0.0.1\"\n\
+             port = 1080\nsupports_udp = false\ndns = [\"8.8.8.8\"]\n",
+        )
+        .unwrap();
+        bundle.config.proxies.push(node);
+        let back = decode_bundle(&encode_bundle(&bundle).unwrap()).unwrap();
+        assert_eq!(
+            back.config.dns_and_leak.server,
+            bundle.config.dns_and_leak.server
+        );
+        assert_eq!(back.config.proxies[0].dns, ["8.8.8.8"]);
+    }
+
+    #[test]
     fn other_files_and_newer_bundles_are_refused() {
         assert!(decode_bundle("").is_err());
         assert!(decode_bundle("rules = []\n").is_err());
