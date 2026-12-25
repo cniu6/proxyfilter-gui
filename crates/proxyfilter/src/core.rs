@@ -1,5 +1,7 @@
 //! Single-process ownership of the listener, configuration and usage journal.
 
+#[cfg(any(feature = "desktop", test))]
+mod bundle;
 pub(crate) mod cli;
 mod commands;
 mod encryption;

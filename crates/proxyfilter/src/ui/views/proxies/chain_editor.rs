@@ -230,7 +230,9 @@ pub(super) fn render(
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(hint(tr::hops(), cx).font_medium())
-                .when(total > 1, |c| c.child(hint(common::drag_reorder(), cx)))
+                .when(total > 1, |c| {
+                    c.child(reorder::reorder_hint(common::drag_reorder(), cx))
+                })
                 .child(hop_list)
                 .child(hint(tr::available(), cx))
                 .child(available),

@@ -102,6 +102,9 @@ pub(crate) fn refresh_button(
 pub(crate) trait ControlExt: Sized {
     /// The visible label, drawn at body size. Also the accessible name.
     fn text_label(self, label: impl Into<SharedString>) -> Self;
+    /// The small form of a button with an icon: when `small`, the label moves
+    /// into the tooltip and stays the accessible name.
+    fn label_or_icon(self, small: bool, label: impl Into<SharedString>) -> Self;
     /// 24 px: only for controls inside a 30 px table or list row.
     fn dense(self) -> Self;
     /// Open a menu that is never narrower than this trigger.
@@ -116,6 +119,15 @@ impl ControlExt for Button {
         let label: SharedString = label.into();
         self.accessibility_label(label.clone())
             .child(super::label::label(label).text_size(BODY))
+    }
+
+    fn label_or_icon(self, small: bool, label: impl Into<SharedString>) -> Self {
+        let label: SharedString = label.into();
+        if small {
+            self.accessibility_label(label.clone()).tooltip(label)
+        } else {
+            self.text_label(label)
+        }
     }
 
     fn dense(self) -> Self {

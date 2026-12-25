@@ -5,6 +5,7 @@
 mod about;
 mod encryption;
 mod logs;
+pub(in crate::ui) mod migrate;
 mod rail;
 #[cfg(windows)]
 mod service;
@@ -349,6 +350,15 @@ fn sections(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Vec<Secti
             crate::i18n::encryption::section_title(),
             "",
             encryption::row(app, cx),
+        )],
+    ));
+    all.push(Section::new(
+        AssetIcon::FolderOpen,
+        crate::i18n::batch_io::all_section(),
+        vec![Row::new(
+            crate::i18n::batch_io::all_title(),
+            crate::i18n::batch_io::all_summary(),
+            migrate::row(app, cx),
         )],
     ));
     all.push(Section::new(

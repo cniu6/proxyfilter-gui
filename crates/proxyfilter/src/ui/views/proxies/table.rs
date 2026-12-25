@@ -569,6 +569,11 @@ pub(super) fn render(
                             show_group_badges,
                             cx,
                         );
+                        let heads_box = *accent_group && row.kind == Kind::Group;
+                        let inner = div()
+                            .size_full()
+                            .when(heads_box, |d| d.bg(dashed_group::header_tint(accent, cx)))
+                            .child(inner);
                         dashed_group::wrap(*edge, accent, inner).into_any_element()
                     }
                 })
@@ -585,7 +590,7 @@ pub(super) fn render(
             header,
             body,
         ))
-        .child(dt::footer(
+        .child(dashed_group::align_footer(dt::footer(
             if chains == 0 {
                 tr::table_summary(groups, nodes, online, total)
             } else {
@@ -593,7 +598,7 @@ pub(super) fn render(
             },
             tr::table_hint(),
             cx,
-        ))
+        )))
 }
 
 fn row_el(
@@ -878,9 +883,16 @@ fn cell(
                         .items_center()
                         .gap_x_1p5()
                         .child(div().w_0().h(px(19.)))
-                        .when(!row.detail.is_empty(), |c| {
-                            c.child(dt::muted(row.detail.clone(), cx).min_w_0().truncate())
+                        // Under its own box the group shows the same count
+                        // pill as the other headings; the latency bounds stay
+                        // in the tooltip.
+                        .when_some(row.members.filter(|_| !show_group_badges), |c, count| {
+                            c.child(dashed_group::count_pill(count, cx))
                         })
+                        .when(
+                            !row.detail.is_empty() && (show_group_badges || row.members.is_none()),
+                            |c| c.child(dt::muted(row.detail.clone(), cx).min_w_0().truncate()),
+                        )
                         .children(
                             shown_groups
                                 .iter()

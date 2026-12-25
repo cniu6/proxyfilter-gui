@@ -34,7 +34,11 @@ pub(super) fn render(draft: &RuleDraft, cx: &Context<ProxyFilterApp>) -> Div {
             body = body.child(chips::parse_error(&message, cx));
         }
     }
-    body = body.child(h_flex().child(processes::open_button(ProcModalTarget::DraftApps, cx)));
+    body = body.child(h_flex().child(processes::open_button(
+        ProcModalTarget::DraftApps,
+        false,
+        cx,
+    )));
     v_flex()
         .gap_2()
         .child(section_header(title, subtitle, None, cx))

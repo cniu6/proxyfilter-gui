@@ -66,7 +66,6 @@
   "fold": "Daralt",
   "unfold_all": "Tümünü genişlet",
   "fold_all": "Tümünü daralt",
-  "details": "Ayrıntı paneli",
   "show_details": "Ayrıntıları göster",
   "tick_group": "Tüm bağlantılarını işaretle",
   "export_csv": "Listeyi CSV olarak dışa aktar…",
@@ -96,6 +95,6 @@
   "set_refresh": "Veri yenileme",
   "set_refresh_hint": "Pencerenin güncellenme sıklığı. Yönlendirme etkilenmez. Durum çubuğunda da bulunur.",
   "seconds_n": "{n} sn",
-  "set_details": "Bağlantı ayrıntı paneli",
-  "set_details_hint": "Bir bağlantı seçildiğinde ayrıntıları sağda gösterir. Sol kenarını sürükleyin; çift tıklama sıfırlar."
+  "set_details": "Ayrıntı paneli",
+  "set_details_hint": "Bir kural veya bağlantı seçildiğinde ayrıntıları gösterir. Sol kenarını sürükleyin; çift tıklama sıfırlar."
 }

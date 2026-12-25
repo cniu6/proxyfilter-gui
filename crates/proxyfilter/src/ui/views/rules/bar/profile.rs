@@ -17,7 +17,7 @@ pub(super) fn group(app: &ProxyFilterApp, cx: &Context<ProxyFilterApp>) -> Div {
         .child(
             Button::new("open-config-modal")
                 .icon(AssetIcon::SlidersHorizontal)
-                .text_label(tr::config_manager())
+                .label_or_icon(app.small_toolbar(), tr::config_manager())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_profile_modal(window, cx);
                     cx.notify();

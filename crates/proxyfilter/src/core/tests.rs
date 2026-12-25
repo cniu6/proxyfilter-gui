@@ -1,3 +1,4 @@
+mod bundle;
 mod command_races;
 mod commands;
 mod encryption;

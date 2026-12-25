@@ -104,6 +104,7 @@ gpui_kit::assets::icon_assets!(
         SquareTerminal,
         Sun,
         Trash,
+        Upload,
         Wifi,
         WindowClose,
         WindowMaximize,

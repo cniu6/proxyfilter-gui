@@ -68,7 +68,6 @@ crate::i18n::catalog! {
     fold;
     unfold_all;
     fold_all;
-    details;
     show_details;
     tick_group;
     export_csv;

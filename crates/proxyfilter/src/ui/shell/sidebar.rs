@@ -3,6 +3,7 @@ use super::{NavTab, ProxyFilterApp};
 use crate::format::{format_bps, format_bytes};
 use crate::i18n::shell as tr;
 use crate::ui::prefs::ThemeChoice;
+use crate::ui::widgets::motion;
 use crate::ui::widgets::segmented;
 use crate::ui::widgets::sparkline::{dual_sparkline, window_60s, WINDOW_SECS};
 use crate::ui::{assets, components::hint, palette, tokens};
@@ -43,6 +44,18 @@ impl ProxyFilterApp {
         } else {
             tokens::SIDEBAR_WIDTH
         };
+        // Resizing across a breakpoint glides between the rail and the list.
+        let motion = transition_with_status(
+            "sidebar-width",
+            f32::from(width),
+            motion::policy(cx),
+            window,
+            cx,
+        );
+        if matches!(motion.status, MotionStatus::Delayed | MotionStatus::Running) {
+            window.request_animation_frame();
+        }
+        let width = px(motion.value);
         let nav_bounds = self.nav_bounds.clone();
         let selected_idx = self.active_tab as usize;
 

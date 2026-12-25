@@ -30,7 +30,7 @@ mod snapshot;
 pub(crate) mod startup_error;
 mod table_prefs;
 mod theme_tokens;
-mod tokens;
+pub(crate) mod tokens;
 mod typography;
 pub(crate) mod unlock;
 mod updates;
@@ -149,6 +149,9 @@ enum Confirm {
     ExportPlaintextFile,
     CopyPlaintextToml,
     CopyPlaintextBatch(views::batch_io::BatchIoKind),
+    SavePlaintextBatch(views::batch_io::BatchIoKind),
+    ExportBundle,
+    ImportBundle,
     Engine(views::engines::Review),
     Elevate(crate::elevation::ElevationModal),
     InstallDependencies(views::engines::InstallRequest),
@@ -284,6 +287,9 @@ pub struct ProxyFilterApp {
     profile_form: Option<views::profiles::ProfileForm>,
     profile_modal: Option<views::profiles::ProfileModalState>,
     batch_io: Option<views::batch_io::BatchIoModal>,
+    /// A whole-setup file waiting for the user's confirmation.
+    pending_bundle: Option<Box<proxyfilter_core::ConfigBundle>>,
+    bundle_pending: bool,
     profile_order: Vec<String>,
     proc_modal: Option<views::rules::proc_modal::ProcModalState>,
     /// Numbers picker dialogs and window drags, so late results are dropped.
@@ -598,6 +604,8 @@ impl ProxyFilterApp {
             profile_form: None,
             profile_modal: None,
             batch_io: None,
+            pending_bundle: None,
+            bundle_pending: false,
             tun_modal: None,
             profile_order,
             proc_modal: None,
@@ -784,6 +792,11 @@ impl ProxyFilterApp {
 
     fn frame(&self) -> Frame {
         self.gate.frame(self.core.config_revision())
+    }
+
+    /// Whether toolbars should drop the text of buttons that have an icon.
+    fn small_toolbar(&self) -> bool {
+        self.content_w < tokens::ICON_BUTTONS_BELOW
     }
 
     /// Check before reading a core lock or performing an external side effect.

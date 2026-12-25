@@ -5,7 +5,7 @@ use gpui_kit::{App, Task};
 use std::path::PathBuf;
 
 /// Outcome of an OS file picker request.
-pub(super) enum DialogOutcome {
+pub(in crate::ui) enum DialogOutcome {
     Selected(PathBuf),
     Cancelled,
     Unavailable,
@@ -14,7 +14,7 @@ pub(super) enum DialogOutcome {
 impl DialogOutcome {
     /// Cancellation never writes a file. A missing native picker must not
     /// silently replace an earlier export at a guessed destination.
-    pub(super) fn into_path(self) -> anyhow::Result<Option<PathBuf>> {
+    pub(in crate::ui) fn into_path(self) -> anyhow::Result<Option<PathBuf>> {
         match self {
             Self::Selected(path) => Ok(Some(path)),
             Self::Cancelled => Ok(None),
@@ -30,7 +30,7 @@ impl DialogOutcome {
 /// The native window handle the Windows dialogs are owned by (0 elsewhere).
 /// An owned dialog stays above the app window and disables it while open, so
 /// the profile editor cannot be changed underneath a pending import or export.
-pub(super) fn owner_of(window: &gpui_kit::Window) -> isize {
+pub(in crate::ui) fn owner_of(window: &gpui_kit::Window) -> isize {
     #[cfg(windows)]
     {
         crate::ui::appearance::win32_hwnd(window).map_or(0, |hwnd| hwnd as isize)
@@ -59,7 +59,7 @@ fn classify_common_dialog(
 }
 
 /// Prompt the user to choose a profile file to import.
-pub(super) fn prompt_open_file(
+pub(in crate::ui) fn prompt_open_file(
     prompt: &'static str,
     owner: isize,
     cx: &App,
@@ -98,7 +98,7 @@ pub(super) fn prompt_open_file(
 }
 
 /// Prompt the user for a destination path when exporting canonical TOML.
-pub(super) fn prompt_save_toml_file(
+pub(in crate::ui) fn prompt_save_toml_file(
     initial_dir: PathBuf,
     default_name: String,
     owner: isize,
