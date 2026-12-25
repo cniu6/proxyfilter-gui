@@ -132,5 +132,16 @@
   "welcome_engine": "在引擎頁按下啟動之前，什麼都不會執行。預設模式是 TUN，能接管所有應用，同時開本機連接埠 127.0.0.1:8765。之後再新增分流規則。",
   "close_to_tray_unsupported": "目前系統沒有系統匣區域，關閉視窗會直接結束應用程式。",
   "clear_logs_warning": "將清空資料目錄中的本機診斷日誌與當機日誌，不會影響分流規則和設定檔案。",
-  "confirm_clear_logs": "確認清空"
+  "confirm_clear_logs": "確認清空",
+  "cli_section": "CLI / Agent 模式",
+  "cli_title": "本機命令列介面",
+  "cli_always_on": "始終可用",
+  "cli_summary": "無需啟用開關或啟動 MCP 服務；在終端機或 Agent 中直接呼叫執行檔即可輸出緊湊 JSON。",
+  "cli_command_label": "快速狀態命令",
+  "cli_copy_command": "複製命令",
+  "cli_command_copied": "已複製命令",
+  "cli_prompt_label": "Agent 提示詞預覽",
+  "cli_copy_prompt": "複製 Agent 提示詞",
+  "cli_prompt_copied": "已複製 Agent 提示詞",
+  "cli_safety_note": "內建安全邊界：所有子命令均自動脫敏憑證；加密目錄僅透過 PROXYFILTER_PASSPHRASE_FILE 讀取口令；測試請使用暫存 --data-dir。"
 }

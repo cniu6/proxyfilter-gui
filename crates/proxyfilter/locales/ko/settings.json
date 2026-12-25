@@ -132,5 +132,16 @@
   "welcome_engine": "엔진 페이지에서 시작을 누르기 전에는 아무것도 실행되지 않습니다. 기본 모드는 모든 앱을 다루는 TUN이며, 127.0.0.1:8765의 로컬 포트가 함께 시작됩니다. 그다음 라우팅 규칙을 추가하세요.",
   "close_to_tray_unsupported": "이 데스크톱에는 시스템 트레이가 없으므로 창을 닫으면 앱이 종료됩니다.",
   "clear_logs_warning": "데이터 디렉터리의 로컬 진단 및 충돌 로그 파일을 삭제합니다. 라우팅 규칙과 프로필은 그대로 유지됩니다.",
-  "confirm_clear_logs": "로그 지우기"
+  "confirm_clear_logs": "로그 지우기",
+  "cli_section": "CLI / Agent 모드",
+  "cli_title": "로컬 명령줄 인터페이스",
+  "cli_always_on": "항상 사용 가능",
+  "cli_summary": "활성화 스위치나 MCP 서버가 필요 없습니다. 터미널이나 Agent에서 실행 파일을 직접 호출해 압축 JSON을 받을 수 있습니다.",
+  "cli_command_label": "빠른 상태 명령",
+  "cli_copy_command": "명령 복사",
+  "cli_command_copied": "명령 복사됨",
+  "cli_prompt_label": "Agent 프롬프트 미리보기",
+  "cli_copy_prompt": "Agent 프롬프트 복사",
+  "cli_prompt_copied": "Agent 프롬프트 복사됨",
+  "cli_safety_note": "내장 안전장치: 자격 증명을 자동으로 가리며, 암호화된 디렉터리는 PROXYFILTER_PASSPHRASE_FILE만 읽습니다. 테스트는 임시 --data-dir를 사용하세요."
 }

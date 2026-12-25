@@ -132,5 +132,16 @@
   "welcome_engine": "在引擎页按下启动之前，什么都不会运行。默认模式是 TUN，能接管所有应用，同时开本机端口 127.0.0.1:8765。之后再添加分流规则。",
   "close_to_tray_unsupported": "当前系统没有托盘区域，关闭窗口将直接退出应用。",
   "clear_logs_warning": "将清空数据目录中的本地诊断日志与崩溃日志，不会影响分流规则和配置档案。",
-  "confirm_clear_logs": "确认清空"
+  "confirm_clear_logs": "确认清空",
+  "cli_section": "CLI / Agent 模式",
+  "cli_title": "本地命令行接口",
+  "cli_always_on": "始终可用",
+  "cli_summary": "无需启用开关或启动 MCP 服务；在终端或 Agent 中直接调用可执行文件即可输出紧凑 JSON。",
+  "cli_command_label": "快速状态命令",
+  "cli_copy_command": "复制命令",
+  "cli_command_copied": "已复制命令",
+  "cli_prompt_label": "Agent 提示词预览",
+  "cli_copy_prompt": "复制 Agent 提示词",
+  "cli_prompt_copied": "已复制 Agent 提示词",
+  "cli_safety_note": "内置安全边界：所有子命令均自动脱敏凭据；加密目录仅通过 PROXYFILTER_PASSPHRASE_FILE 读取口令；测试请使用临时 --data-dir。"
 }

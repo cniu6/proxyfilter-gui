@@ -3,6 +3,7 @@
 #[cfg(any(feature = "desktop", test))]
 mod bundle;
 pub(crate) mod cli;
+pub(crate) mod cli_cmd;
 mod commands;
 mod encryption;
 mod exit;

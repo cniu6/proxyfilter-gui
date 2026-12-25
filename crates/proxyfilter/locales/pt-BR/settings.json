@@ -132,5 +132,16 @@
   "welcome_engine": "Nada roda até você apertar Iniciar na página Mecanismos. O modo padrão é o TUN, que cobre todos os apps; uma porta local em 127.0.0.1:8765 inicia junto. Depois adicione regras de roteamento.",
   "close_to_tray_unsupported": "Este ambiente não tem bandeja do sistema, então fechar a janela encerra o app.",
   "clear_logs_warning": "Isto exclui os arquivos locais de log de diagnóstico e de falhas da pasta de dados. As regras de roteamento e os perfis não são alterados.",
-  "confirm_clear_logs": "Limpar logs"
+  "confirm_clear_logs": "Limpar logs",
+  "cli_section": "Modo CLI / Agent",
+  "cli_title": "Interface local de linha de comando",
+  "cli_always_on": "Sempre disponível",
+  "cli_summary": "Não exige botão de ativação nem servidor MCP. Execute o binário no terminal ou Agent para obter JSON compacto.",
+  "cli_command_label": "Comando rápido de status",
+  "cli_copy_command": "Copiar comando",
+  "cli_command_copied": "Comando copiado",
+  "cli_prompt_label": "Prévia do prompt para Agent",
+  "cli_copy_prompt": "Copiar prompt para Agent",
+  "cli_prompt_copied": "Prompt para Agent copiado",
+  "cli_safety_note": "Proteções integradas: oculta credenciais automaticamente, lê senhas apenas de PROXYFILTER_PASSPHRASE_FILE e recomenda um --data-dir temporário para testes."
 }

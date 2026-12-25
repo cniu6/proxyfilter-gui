@@ -62,12 +62,99 @@ pub(crate) enum Invocation {
     Help,
     Version,
     Run(Options),
+    Command(crate::core::cli_cmd::CliCommand),
+}
+
+/// True when `args` asks for console output (legacy CLI flags or any subcommand),
+/// so Windows GUI release builds attach to the parent console.
+#[cfg_attr(
+    not(all(windows, feature = "desktop", not(debug_assertions))),
+    allow(dead_code)
+)]
+pub(crate) fn is_console_invocation(args: &[OsString]) -> bool {
+    if args.iter().any(|arg| {
+        matches!(
+            arg.to_str(),
+            Some(
+                "--headless"
+                    | "--ipc-status"
+                    | "--strict-status"
+                    | "--strict-off"
+                    | "--help"
+                    | "-h"
+                    | "--version"
+                    | "-V"
+            )
+        )
+    }) {
+        return true;
+    }
+    find_subcommand(args).is_some()
+}
+
+/// True when `args` targets one of the built-in CLI subcommands (skipping value-taking global flags).
+pub(crate) fn is_subcommand_invocation(args: &[OsString]) -> bool {
+    find_subcommand(args).is_some()
+}
+
+/// Locate the first positional token (skipping value-taking global flags) if it
+/// names a built-in CLI subcommand.
+fn find_subcommand(args: &[OsString]) -> Option<(usize, String)> {
+    let mut i = 0;
+    while i < args.len() {
+        let Some(token) = args[i].to_str() else {
+            return None;
+        };
+        match token {
+            "--data-dir" | "--elevated-verify" | "--auto-activate" | "--run-for" => {
+                i += 2;
+                continue;
+            }
+            "--headless" | "--minimized" | "--service" | "--ipc-status" => {
+                i += 1;
+                continue;
+            }
+            "-h" | "--help" | "-V" | "--version" => return None,
+            other if other.starts_with('-') => return None,
+            other => {
+                return crate::core::cli_cmd::SUBCOMMANDS
+                    .contains(&other)
+                    .then(|| (i, other.to_owned()));
+            }
+        }
+    }
+    None
 }
 
 impl Options {
     /// Never substitute the user's real profile on malformed input.
     pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation> {
-        let mut args = args.into_iter();
+        let raw: Vec<OsString> = args.into_iter().collect();
+        if let Some((sub_idx, sub_name)) = find_subcommand(&raw) {
+            let mut data_dir = None;
+            let mut before = raw[..sub_idx].iter().cloned();
+            while let Some(flag) = before.next() {
+                match flag.to_str() {
+                    Some("--data-dir") => {
+                        ensure!(
+                            data_dir.is_none(),
+                            Problem::new(tr::duplicate_dir, "PF1101")
+                        );
+                        let path = before.next().context(NEED_DIR)?;
+                        ensure!(
+                            !path.is_empty() && !path.to_string_lossy().starts_with('-'),
+                            NEED_DIR
+                        );
+                        data_dir = Some(PathBuf::from(path));
+                    }
+                    _ => bail!(Problem::new(tr::unknown_option, "PF1105")),
+                }
+            }
+            let rest = raw[sub_idx + 1..].to_vec();
+            let cmd = crate::core::cli_cmd::parse_command(&sub_name, rest, data_dir)?;
+            return Ok(Invocation::Command(cmd));
+        }
+        let mut args = raw.into_iter();
         let mut data_dir = None;
         let mut headless = !cfg!(feature = "desktop");
         let mut minimized = false;
@@ -198,6 +285,20 @@ fn home_dir() -> PathBuf {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Read-only data directory lookup for CLI subcommands: honors an unmigrated
+/// legacy folder on Linux/macOS without moving anything on disk.
+pub(crate) fn existing_data_dir() -> PathBuf {
+    let target = default_data_dir();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let legacy = home_dir().join("ProxyFilterGUI");
+        if !target.exists() && legacy.is_dir() && legacy != target {
+            return legacy;
+        }
+    }
+    target
 }
 
 /// The default data directory, after moving data that older builds kept in
@@ -413,6 +514,40 @@ mod tests {
         }
         #[cfg(feature = "desktop")]
         assert!(parse(&["--run-for", "1"]).is_err());
+    }
+
+    #[test]
+    fn subcommand_parses_global_data_dir_before_or_after() {
+        let before = Options::parse(
+            ["--data-dir", "tmp-a", "status"]
+                .into_iter()
+                .map(OsString::from),
+        )
+        .unwrap();
+        let Invocation::Command(cmd_a) = before else {
+            panic!("expected command");
+        };
+        assert!(cmd_a.data_dir_given);
+        assert_eq!(cmd_a.data_dir, PathBuf::from("tmp-a"));
+
+        let after = Options::parse(
+            ["status", "--data-dir", "tmp-b"]
+                .into_iter()
+                .map(OsString::from),
+        )
+        .unwrap();
+        let Invocation::Command(cmd_b) = after else {
+            panic!("expected command");
+        };
+        assert!(cmd_b.data_dir_given);
+        assert_eq!(cmd_b.data_dir, PathBuf::from("tmp-b"));
+
+        let dup = Options::parse(
+            ["--data-dir", "a", "status", "--data-dir", "b"]
+                .into_iter()
+                .map(OsString::from),
+        );
+        assert!(dup.is_err());
     }
 }
 

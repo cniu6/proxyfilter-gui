@@ -132,5 +132,16 @@
   "welcome_engine": "エンジンページで開始を押すまで、何も動きません。既定のモードは TUN で、すべてのアプリが対象になり、ローカルポート 127.0.0.1:8765 も開きます。そのあとでルーティングルールを追加してください。",
   "close_to_tray_unsupported": "このデスクトップ環境にはトレイがありません。ウィンドウを閉じるとアプリは終了します。",
   "clear_logs_warning": "データフォルダー内の診断ログとクラッシュログを削除します。ルールやプロファイルは影響を受けません。",
-  "confirm_clear_logs": "ログを消去"
+  "confirm_clear_logs": "ログを消去",
+  "cli_section": "CLI / Agent モード",
+  "cli_title": "ローカルコマンドラインインターフェイス",
+  "cli_always_on": "常時利用可能",
+  "cli_summary": "有効化スイッチや MCP サーバーは不要です。ターミナルや Agent から実行ファイルを直接呼ぶとコンパクトな JSON を返します。",
+  "cli_command_label": "クイック確認コマンド",
+  "cli_copy_command": "コマンドをコピー",
+  "cli_command_copied": "コマンドをコピーしました",
+  "cli_prompt_label": "Agent プロンプトプレビュー",
+  "cli_copy_prompt": "Agent プロンプトをコピー",
+  "cli_prompt_copied": "Agent プロンプトをコピーしました",
+  "cli_safety_note": "安全設計: 認証情報は自動で伏せ字化され、暗号化ディレクトリは PROXYFILTER_PASSPHRASE_FILE のみ参照します。テストには一時 --data-dir を使用してください。"
 }

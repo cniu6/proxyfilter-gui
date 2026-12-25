@@ -149,6 +149,17 @@ crate::i18n::catalog! {
     about_open_url_failed;
     clear_logs_warning;
     confirm_clear_logs;
+    cli_section;
+    cli_title;
+    cli_always_on;
+    cli_summary;
+    cli_command_label;
+    cli_copy_command;
+    cli_command_copied;
+    cli_prompt_label;
+    cli_copy_prompt;
+    cli_prompt_copied;
+    cli_safety_note;
 }
 
 /// Each language under its own name, so it can be found from any other one.
