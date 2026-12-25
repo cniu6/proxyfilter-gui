@@ -66,7 +66,6 @@
   "fold": "收合",
   "unfold_all": "全部展開",
   "fold_all": "全部收合",
-  "details": "詳情面板",
   "show_details": "查看詳情",
   "tick_group": "勾選此程式的全部連線",
   "export_csv": "匯出目前清單為 CSV…",
@@ -96,6 +95,6 @@
   "set_refresh": "資料重新整理",
   "set_refresh_hint": "介面多久更新一次，不影響分流。狀態列也能改。",
   "seconds_n": "{n} 秒",
-  "set_details": "連線詳情面板",
-  "set_details_hint": "選取一條連線時，在右側顯示詳情。左邊緣可拖曳，按兩下恢復寬度。"
+  "set_details": "詳情面板",
+  "set_details_hint": "選取一條規則或連線時顯示詳情。右側面板可拖曳左邊緣改寬，按兩下恢復。"
 }

@@ -17,6 +17,7 @@ pub(in crate::ui) use self::model::{Draft, RouteChoice, State};
 use crate::i18n::ports as tr;
 use crate::ui::components::{card, hint};
 use crate::ui::widgets::control::{refresh_button, ControlExt};
+use crate::ui::widgets::reorder::reorder_hint;
 use crate::ui::ProxyFilterApp;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{
@@ -48,7 +49,7 @@ pub(in crate::ui) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterAp
     } else {
         list = list
             .child(rows::render(app, &cfg, &nics, cx))
-            .child(hint(tr::drag_reorder(), cx));
+            .child(reorder_hint(tr::drag_reorder(), cx));
     }
     page = page.child(list);
     page

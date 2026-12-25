@@ -1,5 +1,5 @@
 //! Saved routing snapshots ("profiles") managed in a modal directly from Rules.
-mod file_dialog;
+pub(in crate::ui) mod file_dialog;
 mod import_report;
 pub(in crate::ui) mod modal;
 pub(in crate::ui) mod model;

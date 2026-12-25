@@ -303,9 +303,8 @@ pub(crate) fn footer(
             div()
                 .id("table-footer-hint")
                 .min_w_0()
-                .truncate()
                 .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
-                .child(right),
+                .child(crate::ui::widgets::reorder::drag_hint(&right, cx)),
         )
 }
 

@@ -1,5 +1,6 @@
 //! Full native profiles and deliberately limited, explicit routing conversions.
 mod batch;
+mod bundle;
 mod clash;
 mod identity;
 mod ppx;
@@ -10,6 +11,10 @@ pub use batch::{
     apply_proxies_batch, apply_rules_batch, export_proxies_batch, export_rules_batch,
     parse_proxies_batch, parse_rules_batch, summarize_proxies_batch, summarize_rules_batch,
     BatchImportMode, ProxiesBatch, ProxiesBatchSummary, RulesBatch, RulesBatchSummary,
+};
+pub use bundle::{
+    decode_bundle, encode_bundle, summarize_bundle, BundleProfile, BundleSummary, ConfigBundle,
+    MAX_BUNDLE_BYTES,
 };
 
 use crate::config::{decode_json, decode_toml, AppConfig, MAX_PROFILE_BYTES};

@@ -90,11 +90,14 @@ pub fn action_pill(kind: ActionKind, text: impl Into<SharedString>, cx: &App) ->
         .child(div().min_w_0().truncate().child(text.into()))
 }
 
+/// Width of the number badge in front of an ordered row.
+pub const POSITION_W: Pixels = px(20.);
+
 /// 20px round position badge; digits shrink once the number needs three.
 pub fn position_badge(position: usize, cx: &App) -> Div {
     let text = position.to_string();
     let badge = div()
-        .w(px(20.))
+        .w(POSITION_W)
         .h(px(20.))
         .rounded(px(4.))
         .bg(cx.theme().muted.opacity(0.7))

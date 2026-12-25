@@ -93,12 +93,16 @@ impl ProxyFilterApp {
                 snap.active_connections.to_string(),
                 cx,
             ))
-            .child(metric(
-                "statusbar-memory",
-                desk::sb_memory(),
-                memory_text(snap.daemon_rss_kb),
-                cx,
-            ))
+            // The narrowest windows have no room for a second figure; a cut
+            // one reads worse than none.
+            .when(self.content_w >= px(560.), |row| {
+                row.child(metric(
+                    "statusbar-memory",
+                    desk::sb_memory(),
+                    memory_text(snap.daemon_rss_kb),
+                    cx,
+                ))
+            })
             .when(!self.compact && snap.avg_rule_eval_ns > 0, |row| {
                 row.child(metric(
                     "statusbar-eval",

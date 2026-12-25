@@ -273,10 +273,13 @@ impl UiPrefs {
     /// individual bad values all degrade to defaults; the file is never
     /// treated as policy and never blocks the app from starting.
     pub fn load(data_dir: &Path) -> Self {
+        std::fs::read_to_string(prefs_path(data_dir))
+            .map_or_else(|_| Self::default(), |raw| Self::parse(&raw))
+    }
+
+    /// The file's text as settings, with the same leniency as [`Self::load`].
+    pub fn parse(raw: &str) -> Self {
         let mut prefs = Self::default();
-        let Ok(raw) = std::fs::read_to_string(prefs_path(data_dir)) else {
-            return prefs;
-        };
         let mut seen = std::collections::HashSet::new();
         for line in raw.lines() {
             let line = line.trim();
@@ -330,6 +333,11 @@ impl UiPrefs {
     /// Persist preferences. Failure is reported by the caller as a status
     /// message; it must never panic or roll back unrelated state.
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
+        std::fs::write(prefs_path(data_dir), self.encode())
+    }
+
+    /// The preferences file's text.
+    pub fn encode(&self) -> String {
         let line = |key: &str, value: &str| format!("{key} = \"{value}\"\n");
         let scale = self.ui_scale.to_string();
         let geometry = self
@@ -347,7 +355,7 @@ impl UiPrefs {
                 line(&format!("dlg.{name}"), &format!("{width},{height}"))
             })
             .collect();
-        let body = [
+        [
             line("theme", self.theme.key()),
             line("backdrop", self.backdrop.key()),
             line("animations", flag_key(self.animations)),
@@ -369,8 +377,7 @@ impl UiPrefs {
             self.tables.write(line),
             dialogs,
         ]
-        .concat();
-        std::fs::write(prefs_path(data_dir), body)
+        .concat()
     }
 }
 

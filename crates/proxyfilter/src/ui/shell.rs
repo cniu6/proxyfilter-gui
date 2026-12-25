@@ -21,10 +21,10 @@ pub(super) use scroll::PageScrolls;
 pub(super) use sidebar::NavBounds;
 pub(super) use toast::{ToastItem, ToastKind};
 
+use super::widgets::motion;
 use super::{palette, tokens, typography, views, ProxyFilterApp};
 use crate::i18n::shell as tr;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::base::animation::{cubic_bezier, EffectTransition};
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -35,7 +35,6 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum NavTab {
@@ -232,33 +231,33 @@ impl Render for ProxyFilterApp {
                     .wrap(self.active_tab, inset, body)
                     .into_any_element()
             };
-            // GPUI's timed opacity transition can remain at its first frame on
-            // plain X11 (no compositor/frame callback), leaving a navigated
-            // page invisible. Linux keeps instant navigation; other platforms
-            // retain the enter animation.
-            let animate = self.animations
-                && !cfg!(target_os = "linux")
-                && !cx.reduce_motion()
-                && self.page_epoch > 0;
-            let animated_page: AnyElement = if animate {
-                EffectTransition::new(Duration::from_millis(tokens::page_enter_ms()))
-                    .ease(cubic_bezier(0.1, 0.9, 0.2, 1.))
-                    .slide_y(px(self.page_direction * 14.), px(0.))
-                    .fade(0.0, 1.0)
-                    .apply(
-                        div().relative().size_full().flex().flex_col().child(page),
-                        ("page-enter", self.page_epoch),
-                    )
-                    .into_any_element()
+            // A new page slides in from the side of the list it came from, and
+            // an editor that replaces its page settles the same way. A value
+            // transition, because GPUI's timed effect can stay on its first
+            // frame on plain X11.
+            let showing = format!(
+                "page-{}-{}{}{}{}",
+                self.page_epoch,
+                u8::from(self.rule.is_some()),
+                u8::from(self.node.is_some()),
+                u8::from(self.group.is_some()),
+                u8::from(self.chain.is_some()),
+            );
+            let shown = motion::shown(showing, tokens::page_enter_ms(), window, cx);
+            let from = if self.page_epoch > 0 {
+                self.page_direction * 14.
             } else {
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(page)
-                    .into_any_element()
+                0.
             };
+            let animated_page = div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when(shown < 1., |page| {
+                    page.top(px((1. - shown) * from)).opacity(shown)
+                })
+                .child(page);
             pane.child(self.page_header(inset, cx)).child(
                 div()
                     .relative()
@@ -345,6 +344,8 @@ impl Render for ProxyFilterApp {
             ("shortcuts-trap", shortcuts),
         ] {
             let Some(modal) = modal else { continue };
+            let shown = motion::shown(id, tokens::nav_slide_ms(), window, cx);
+            let modal = motion::rise_in_backdrop(modal, shown);
             root = if covered && id != "confirm-trap" {
                 root.child(modal)
             } else {

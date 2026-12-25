@@ -66,7 +66,6 @@
   "fold": "收起",
   "unfold_all": "全部展开",
   "fold_all": "全部收起",
-  "details": "详情面板",
   "show_details": "查看详情",
   "tick_group": "勾选这个程序的全部连接",
   "export_csv": "导出当前列表为 CSV…",
@@ -96,6 +95,6 @@
   "set_refresh": "数据刷新",
   "set_refresh_hint": "界面多久更新一次，不影响分流。状态栏也能改。",
   "seconds_n": "{n} 秒",
-  "set_details": "连接详情面板",
-  "set_details_hint": "选中一条连接时，在右侧显示详情。左边缘可拖动，双击恢复宽度。"
+  "set_details": "详情面板",
+  "set_details_hint": "选中一条规则或连接时显示详情。右侧面板可拖动左边缘改宽，双击恢复。"
 }

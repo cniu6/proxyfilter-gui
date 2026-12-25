@@ -13,6 +13,7 @@ mod table;
 pub(in crate::ui) use batch::BatchState;
 
 use crate::i18n::nodes as tr;
+use crate::ui::views::batch_io;
 use crate::ui::widgets::control::{self, ControlExt};
 use crate::ui::widgets::motion::enter;
 use crate::ui::{
@@ -46,15 +47,25 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
     let stale = app.node_batch.revision_mismatch(app.core.config_revision());
     let selected = if stale { 0 } else { app.node_batch.len() };
     let has_nodes = !app.core.config.read().proxies.is_empty();
+    let small = app.small_toolbar();
     let header_actions = h_flex()
         .items_center()
         .gap_2()
         .flex_wrap()
         .child(
+            Button::new("import-proxies")
+                .icon(AssetIcon::Download)
+                .label_or_icon(small, crate::i18n::batch_io::import_button())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    batch_io::open(this, batch_io::BatchIoKind::Proxies, window, cx);
+                })),
+        )
+        .child(export_picker(small, cx))
+        .child(
             Button::new("probe-all-nodes")
                 .icon(AssetIcon::Activity)
-                .text_label(tr::probe_all())
                 .tooltip(tr::upstream_hint())
+                .label_or_icon(small, tr::probe_all())
                 .disabled(!has_nodes)
                 .on_click(cx.listener(|this, _, _, cx| {
                     match this.core.probe_all_nodes(&[]) {
@@ -67,7 +78,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(
             Button::new("latency-url")
                 .icon(AssetIcon::Globe)
-                .text_label(tr::latency_url())
+                .label_or_icon(small, tr::latency_url())
                 .tooltip(tr::latency_url_hint())
                 .on_click(cx.listener(|this, _, window, cx| {
                     latency::toggle(this, window, cx);
@@ -77,7 +88,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(
             Button::new("new-proxy-group")
                 .icon(AssetIcon::Layers)
-                .text_label(tr::add_group())
+                .label_or_icon(small, tr::add_group())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.interfaces = None;
                     this.group = Some(GroupDraft::new(None, window, cx));
@@ -88,7 +99,7 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         .child(
             Button::new("new-proxy-chain")
                 .icon(AssetIcon::Link)
-                .text_label(crate::i18n::chains::add_chain())
+                .label_or_icon(small, crate::i18n::chains::add_chain())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.interfaces = None;
                     this.chain = Some(ChainDraft::new(None, window, cx));
@@ -157,6 +168,46 @@ pub(crate) fn render(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> 
         // Below the list, so the first tick moves no row under the pointer.
         .when(selected > 0, |page| {
             page.child(batch_toolbar(app, selected, cx))
+        })
+}
+
+/// Export the ticked rows, or everything, to the clipboard or a file.
+fn export_picker(small: bool, cx: &mut Context<ProxyFilterApp>) -> impl IntoElement {
+    let entity = cx.entity().downgrade();
+    let trigger = if small {
+        // The caret does not fit beside a lone icon.
+        Button::new("export-proxies")
+    } else {
+        control::picker("export-proxies")
+    };
+    trigger
+        .icon(AssetIcon::Upload)
+        .label_or_icon(small, crate::i18n::batch_io::export_button())
+        .picker_menu(move |menu, _, _| {
+            let (copy, save) = (entity.clone(), entity.clone());
+            menu.item(
+                control::menu_item(crate::i18n::batch_io::copy_export()).on_click(
+                    move |_, _, cx| {
+                        let _ = copy.update(cx, |this, cx| {
+                            batch_io::request_copy(this, batch_io::BatchIoKind::Proxies, cx);
+                        });
+                    },
+                ),
+            )
+            .item(
+                control::menu_item(crate::i18n::profiles::save_file()).on_click(
+                    move |_, window, cx| {
+                        let _ = save.update(cx, |this, cx| {
+                            batch_io::request_save(
+                                this,
+                                batch_io::BatchIoKind::Proxies,
+                                window,
+                                cx,
+                            );
+                        });
+                    },
+                ),
+            )
         })
 }
 

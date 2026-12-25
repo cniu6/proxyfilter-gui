@@ -20,8 +20,12 @@ pub(crate) fn switching(cx: &App) -> bool {
 
 /// The shared timing of a switch: the sidebar marker's curve and length.
 pub(crate) fn policy(cx: &App) -> Transition {
+    over(tokens::nav_slide_ms(), cx)
+}
+
+fn over(millis: u64, cx: &App) -> Transition {
     Transition::new(Duration::from_millis(if switching(cx) {
-        tokens::nav_slide_ms()
+        millis
     } else {
         0
     }))
@@ -42,6 +46,44 @@ pub(crate) struct Enter {
 
 pub(crate) fn enter(id: &'static str, key: u64, content: Div) -> Enter {
     Enter { id, key, content }
+}
+
+/// How far `id` has arrived since it first showed up, from 0 to 1: dialogs,
+/// pages and editors fade in with it. An id not drawn for a frame starts over.
+pub(crate) fn shown(
+    id: impl Into<SharedString>,
+    millis: u64,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let id: SharedString = id.into();
+    // The first frame holds the start; the next one sets the target.
+    let mounted = window.use_keyed_state(id.clone(), cx, |_, _| false);
+    let target = if *mounted.read(cx) { 1. } else { 0. };
+    if target == 0. {
+        if !switching(cx) {
+            return 1.;
+        }
+        mounted.update(cx, |mounted, cx| {
+            *mounted = true;
+            cx.notify();
+        });
+        window.request_animation_frame();
+    }
+    let motion = transition_with_status(id, target, over(millis, cx), window, cx);
+    if matches!(motion.status, MotionStatus::Delayed | MotionStatus::Running) {
+        window.request_animation_frame();
+    }
+    motion.value.clamp(0., 1.)
+}
+
+/// A dimmed backdrop arriving: the layer stays put and only the card centred
+/// in it moves.
+pub(crate) fn rise_in_backdrop<E: Styled>(backdrop: E, shown: f32) -> E {
+    if shown >= 1. {
+        return backdrop;
+    }
+    backdrop.pt(px((1. - shown) * RISE * 2.)).opacity(shown)
 }
 
 /// How much of the new content shows while the counter runs up to `target`.

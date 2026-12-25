@@ -66,7 +66,6 @@
   "fold": "Zuklappen",
   "unfold_all": "Alle aufklappen",
   "fold_all": "Alle zuklappen",
-  "details": "Detailbereich",
   "show_details": "Details anzeigen",
   "tick_group": "Alle Verbindungen der Gruppe anhaken",
   "export_csv": "Diese Liste als CSV exportieren …",
@@ -96,6 +95,6 @@
   "set_refresh": "Datenaktualisierung",
   "set_refresh_hint": "Wie oft das Fenster aktualisiert wird. Das Routing ist nicht betroffen. Auch in der Statusleiste.",
   "seconds_n": "{n} s",
-  "set_details": "Detailbereich für Verbindungen",
-  "set_details_hint": "Zeigt rechts Details zur ausgewählten Verbindung. Linken Rand ziehen; Doppelklick setzt zurück."
+  "set_details": "Detailbereich",
+  "set_details_hint": "Zeigt Details zur ausgewählten Regel oder Verbindung. Linken Rand ziehen; Doppelklick setzt zurück."
 }

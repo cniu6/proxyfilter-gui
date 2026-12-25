@@ -537,7 +537,10 @@ pub(crate) fn main_window_options(
         app_id: cfg!(target_os = "linux").then(|| "proxyfiltergui".to_owned()),
         icon: window_icon,
         window_bounds: Some(WindowBounds::Windowed(window_bounds)),
-        window_min_size: Some(size(px(760.), px(540.))),
+        window_min_size: Some(size(
+            px(ui::tokens::MIN_WINDOW.0),
+            px(ui::tokens::MIN_WINDOW.1),
+        )),
         window_background: ui::appearance::window_background(prefs.backdrop),
         // The app draws its own title bar and buttons (`ui::shell::frame`).
         // Linux can hand the frame to the window manager from Settings.
