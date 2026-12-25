@@ -147,22 +147,47 @@ fn snapshot_inner() -> Result<WifiSnapshot, UnavailableReason> {
                 }
             }
         };
-        let networks = if !matches!(state, AdapterState::Unavailable(_)) {
-            merge_profiles(available.saved, profile_names(&client, &info.InterfaceGuid))
+        let profiles = if !matches!(state, AdapterState::Unavailable(_)) {
+            profile_names(&client, &info.InterfaceGuid)
+        } else {
+            Vec::new()
+        };
+        let connected_ssid = if state == AdapterState::Connected {
+            connected_ssid(&client, &info.InterfaceGuid)
+                .or_else(|| nlm_connected_profile(&info.InterfaceGuid, &profiles))
+        } else {
+            None
+        };
+        let mut networks = if !matches!(state, AdapterState::Unavailable(_)) {
+            merge_profiles(available.saved, profiles)
         } else {
             available.saved
         };
+        if state == AdapterState::Connected {
+            if let Some(ssid) = connected_ssid.as_deref() {
+                let fallback_signal = connected_rssi(&client, &info.InterfaceGuid);
+                for net in &mut networks {
+                    if net.ssid == ssid
+                        || net.id == ssid
+                        || net.ssid.eq_ignore_ascii_case(ssid)
+                        || net.id.eq_ignore_ascii_case(ssid)
+                    {
+                        net.visible = true;
+                        if net.signal.0 == 0 {
+                            if let Some(q) = fallback_signal {
+                                net.signal = q;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if scan_restricted == Some(UnavailableReason::PermissionDenied)
             && matches!(state, AdapterState::Unavailable(_))
             && networks.is_empty()
         {
             state = AdapterState::Unavailable(UnavailableReason::PermissionDenied);
         }
-        let connected_ssid = if state == AdapterState::Connected {
-            connected_ssid(&client, &info.InterfaceGuid)
-        } else {
-            None
-        };
         // Mark the currently associated visible row; no extra OS query.
         let mut rows = available.visible;
         if let Some(ssid) = connected_ssid.as_deref() {
@@ -349,6 +374,131 @@ fn connected_ssid(client: &Client, guid: &GUID) -> Option<String> {
     let ssid = &conn.wlanAssociationAttributes.dot11Ssid;
     let len = ssid.uSSIDLength as usize;
     Some(String::from_utf8_lossy(&ssid.ucSSID[..len.min(32)]).into_owned())
+}
+
+/// Best-effort RSSI query for a currently connected interface (`i32` dBm).
+fn connected_rssi(client: &Client, guid: &GUID) -> Option<SignalQuality> {
+    let mut data = std::mem::MaybeUninit::<*mut core::ffi::c_void>::uninit();
+    let mut size = 0u32;
+    let mut value_type = 0i32;
+    let code = unsafe {
+        WiFi::WlanQueryInterface(
+            client.0,
+            guid,
+            WiFi::wlan_intf_opcode_rssi,
+            std::ptr::null(),
+            &mut size,
+            data.as_mut_ptr(),
+            &mut value_type,
+        )
+    };
+    if code != ERROR_SUCCESS {
+        return None;
+    }
+    let raw_box = unsafe { WlanBox::from_raw(data.assume_init()) }?;
+    if (size as usize) < std::mem::size_of::<i32>() {
+        return None;
+    }
+    let rssi = unsafe { *raw_box.0.cast::<i32>().as_ptr() };
+    let q = SignalQuality::from_rssi(rssi as isize);
+    (q.0 > 0).then_some(q)
+}
+
+/// Match a Windows Network List Manager network display name (which may append
+/// `" 2"`, `" 3"`, etc. for duplicate network profiles) back to a saved WLAN
+/// profile name on the same adapter.
+fn match_nlm_profile_name(nlm_name: &str, profiles: &[String]) -> Option<String> {
+    let trimmed = nlm_name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(exact) = profiles.iter().find(|p| p.as_str() == trimmed) {
+        return Some(exact.clone());
+    }
+    if let Some(ci) = profiles.iter().find(|p| p.eq_ignore_ascii_case(trimmed)) {
+        return Some(ci.clone());
+    }
+    // NLM numbers recreated network profiles as "<ProfileName> 2", "<ProfileName> 3", ...
+    if let Some((stem, suffix)) = trimmed.rsplit_once(' ') {
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            if let Some(matched) = profiles
+                .iter()
+                .find(|p| p.as_str() == stem || p.eq_ignore_ascii_case(stem))
+            {
+                return Some(matched.clone());
+            }
+        }
+    }
+    valid_profile_name(trimmed).then(|| trimmed.to_owned())
+}
+
+/// Query the active network name for `guid` via `INetworkListManager`.
+/// Unlike `WlanQueryInterface(current_connection)`, NLM does NOT require
+/// Windows 11 24H2 location privacy permission, so the currently connected
+/// Wi-Fi profile is always identified accurately.
+fn nlm_connected_profile(guid: &GUID, profiles: &[String]) -> Option<String> {
+    use windows::Win32::Networking::NetworkListManager::{
+        INetworkConnection, INetworkListManager, NetworkListManager,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
+
+    struct ComGuard;
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let _com = if hr.is_ok() {
+        Some(ComGuard)
+    } else if hr.0 == RPC_E_CHANGED_MODE {
+        None
+    } else {
+        return None;
+    };
+
+    let target = windows::core::GUID::from_values(guid.data1, guid.data2, guid.data3, guid.data4);
+    let nlm: INetworkListManager =
+        unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }.ok()?;
+    let enum_conns = unsafe { nlm.GetNetworkConnections() }.ok()?;
+    loop {
+        let mut batch: [Option<INetworkConnection>; 1] = [None];
+        let mut fetched = 0u32;
+        if unsafe { enum_conns.Next(&mut batch, Some(std::ptr::from_mut(&mut fetched))) }.is_err()
+            || fetched == 0
+        {
+            break;
+        }
+        let Some(conn) = batch[0].take() else {
+            continue;
+        };
+        let Ok(adapter_id) = (unsafe { conn.GetAdapterId() }) else {
+            continue;
+        };
+        if adapter_id != target {
+            continue;
+        }
+        let connected = unsafe { conn.IsConnected() }
+            .map(|b| b.as_bool())
+            .unwrap_or(true);
+        if !connected {
+            continue;
+        }
+        if let Ok(network) = unsafe { conn.GetNetwork() } {
+            if let Ok(name) = unsafe { network.GetName() } {
+                let raw = name.to_string();
+                if let Some(matched) = match_nlm_profile_name(&raw, profiles) {
+                    return Some(matched);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Reconnect to a saved profile. `network_id` is validated on read: only the
@@ -563,5 +713,34 @@ mod tests {
         assert_eq!(slice[1].dwFlags & WLAN_HAS_PROFILE, 0);
         assert_eq!(slice[0].wlanSignalQuality, 80);
         assert_eq!(slice[1].wlanSignalQuality, 45);
+    }
+
+    #[test]
+    fn nlm_profile_matcher_handles_exact_case_and_numbered_suffixes() {
+        let profiles = vec![
+            "Redmi Note 9".to_owned(),
+            "zerohh_ac".to_owned(),
+            "OPPO FindX8 * | (略有磨损)".to_owned(),
+        ];
+        assert_eq!(
+            super::match_nlm_profile_name("zerohh_ac", &profiles).as_deref(),
+            Some("zerohh_ac")
+        );
+        assert_eq!(
+            super::match_nlm_profile_name("ZEROHH_AC", &profiles).as_deref(),
+            Some("zerohh_ac")
+        );
+        assert_eq!(
+            super::match_nlm_profile_name("zerohh_ac 2", &profiles).as_deref(),
+            Some("zerohh_ac")
+        );
+        assert_eq!(
+            super::match_nlm_profile_name("Redmi Note 9", &profiles).as_deref(),
+            Some("Redmi Note 9")
+        );
+        assert_eq!(
+            super::match_nlm_profile_name("OPPO FindX8 * | (略有磨损) 3", &profiles).as_deref(),
+            Some("OPPO FindX8 * | (略有磨损)")
+        );
     }
 }

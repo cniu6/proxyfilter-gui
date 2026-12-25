@@ -30,10 +30,13 @@ pub(super) fn plan_reconnects(
                     continue;
                 };
                 let Some(rank) = priorities.iter().position(|c| {
-                    adapter
-                        .networks
-                        .iter()
-                        .any(|n| n.ssid == ssid && n.id == c.network_id)
+                    adapter.networks.iter().any(|n| {
+                        n.id == c.network_id
+                            && (n.ssid == ssid
+                                || n.id == ssid
+                                || n.ssid.eq_ignore_ascii_case(ssid)
+                                || n.id.eq_ignore_ascii_case(ssid))
+                    })
                 }) else {
                     continue;
                 };

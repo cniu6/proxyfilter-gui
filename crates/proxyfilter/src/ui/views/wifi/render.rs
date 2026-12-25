@@ -41,7 +41,9 @@ pub(super) fn action_hint(reason: UnavailableReason) -> Option<&'static str> {
             if cfg!(target_os = "linux") {
                 Some(tr::permission_hint_linux())
             } else {
-                Some(tr::permission_hint())
+                crate::system::location_blocker()
+                    .and_then(location_blocker_text)
+                    .or_else(|| Some(tr::permission_hint()))
             }
         }
         UnavailableReason::AccessDenied if cfg!(target_os = "macos") => Some(tr::access_hint()),
@@ -170,15 +172,12 @@ fn notice_text(notice: SaveNotice) -> &'static str {
 /// 构造整页。控制器尚未在后台加载完成时显示等待态，不查询、不写盘。
 pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>) -> Div {
     let theme = cx.theme().clone();
-    let header = |action: Option<AnyElement>, cx: &mut Context<ProxyFilterApp>| {
-        card(cx).child(section_header(tr::title(), tr::subtitle(), action, cx))
-    };
-
     let Some(controller) = app.wifi.controller_ref() else {
-        return v_flex()
-            .gap_3()
-            .child(header(None, cx))
-            .child(card(cx).child(hint(tr::waiting_first_poll(), cx)));
+        return v_flex().gap_2p5().child(
+            card(cx)
+                .child(section_header(tr::title(), tr::subtitle(), None, cx))
+                .child(hint(tr::waiting_first_poll(), cx)),
+        );
     };
 
     let snapshot = controller.snapshot();
@@ -221,23 +220,31 @@ pub(in crate::ui) fn page(app: &ProxyFilterApp, cx: &mut Context<ProxyFilterApp>
     );
 
     let mut settings_card = card(cx)
+        .gap_2()
+        .child(section_header(
+            tr::title(),
+            tr::subtitle(),
+            Some(refresh),
+            cx,
+        ))
+        .child(horizontal_rule(cx))
         .child(toggle)
         .child(interval_row(app, status.poll_secs, cx))
         .child(horizontal_rule(cx))
         .child(connectivity_row(app, &status, cx));
+    let mut feedback = Vec::new();
     if app.wifi.saving {
-        settings_card = settings_card.child(hint(tr::saving(), cx));
-    }
-    if let Some(notice) = app.wifi.notice() {
-        settings_card = settings_card.child(hint(notice_text(notice), cx));
+        feedback.push(tr::saving());
+    } else if let Some(notice) = app.wifi.notice() {
+        feedback.push(notice_text(notice));
     }
     if let Some(outcome) = status.last_outcome {
-        settings_card = settings_card.child(hint(outcome_text(outcome), cx));
+        feedback.push(outcome_text(outcome));
     }
-    let mut body = v_flex()
-        .gap_3()
-        .child(header(Some(refresh), cx))
-        .child(settings_card);
+    if !feedback.is_empty() {
+        settings_card = settings_card.child(hint(feedback.join(" · "), cx));
+    }
+    let mut body = v_flex().gap_2p5().child(settings_card);
 
     if let Some(reason) = status.last_error.filter(|r| Some(*r) != snapshot.reason) {
         body = body.child(

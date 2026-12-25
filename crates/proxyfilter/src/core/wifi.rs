@@ -67,6 +67,9 @@ pub struct WifiStatus {
     pub check_target: String,
     pub connectivity: ConnectivityState,
     pub pending: bool,
+    /// Per-adapter in-flight action target: `Some(net_id)` when connecting to a
+    /// saved profile, `None` when disconnecting that adapter.
+    pub pending_targets: HashMap<String, Option<String>>,
     pub last_outcome: Option<ActionOutcome>,
     pub last_error: Option<UnavailableReason>,
     pub capabilities: BackendCapabilities,
@@ -211,9 +214,10 @@ impl Inner {
             }
             ActionOutcome::Accepted => {
                 // The OS accepted the request but association is not proven yet.
-                // Record the submission outcome for the status line while the
-                // request stays pending until a matching snapshot (or timeout).
+                // Clear `last_poll` so the next 1 s tick queries a fresh snapshot
+                // right away instead of making the user wait for a 30 s interval.
                 drop(actions);
+                *self.last_poll.lock() = None;
                 self.note_outcome(ActionOutcome::Accepted);
             }
         }
@@ -239,9 +243,13 @@ impl Inner {
                     _ => {
                         a.state == AdapterState::Connected
                             && (a.connected_ssid.as_ref().is_some_and(|ssid| {
-                                a.networks
-                                    .iter()
-                                    .any(|n| n.id == *target && n.ssid == *ssid)
+                                a.networks.iter().any(|n| {
+                                    n.id == *target
+                                        && (n.ssid == *ssid
+                                            || n.id == *ssid
+                                            || n.ssid.eq_ignore_ascii_case(ssid)
+                                            || n.id.eq_ignore_ascii_case(ssid))
+                                })
                             }) || (a.scan_restricted.is_some() && a.connected_ssid.is_none()))
                     }
                 });
@@ -329,6 +337,17 @@ impl WifiController {
     pub fn status(&self) -> WifiStatus {
         let cfg = self.inner.config.lock();
         let extra = self.inner.status.lock();
+        let pending_map = &self.inner.actions.lock().pending;
+        let pending_targets: HashMap<String, Option<String>> = pending_map
+            .iter()
+            .map(|(adapter, (target, kind, _, _))| {
+                let net = match kind {
+                    ActionKind::Disconnect => None,
+                    _ => Some(target.clone()),
+                };
+                (adapter.clone(), net)
+            })
+            .collect();
         WifiStatus {
             enabled: cfg.enabled,
             poll_secs: cfg.poll_secs,
@@ -336,7 +355,8 @@ impl WifiController {
             check_target: cfg.check_target.clone(),
             connectivity: *self.inner.connectivity.lock(),
             pending: self.inner.poll_in_flight.load(Ordering::Acquire)
-                || !self.inner.actions.lock().pending.is_empty(),
+                || !pending_targets.is_empty(),
+            pending_targets,
             last_outcome: extra.last_outcome,
             last_error: extra.last_error,
             capabilities: self.inner.backend.capabilities(),
@@ -467,14 +487,14 @@ impl WifiController {
     /// manual Connect/Disconnect action is awaiting snapshot confirmation.
     pub fn tick(&self) {
         let has_pending = !self.inner.actions.lock().pending.is_empty();
-        let poll_secs = if self.inner.is_enabled() {
+        let poll_secs = if has_pending {
+            1
+        } else if self.inner.is_enabled() {
             let mut secs = self.inner.config.lock().poll_secs;
-            if has_pending || self.inner.consecutive_failures.load(Ordering::Acquire) > 0 {
+            if self.inner.consecutive_failures.load(Ordering::Acquire) > 0 {
                 secs = secs.min(5);
             }
             secs
-        } else if has_pending {
-            3
         } else {
             return;
         };
@@ -767,10 +787,13 @@ impl Inner {
                         };
                         let cands = cfg.candidates(&adapter.id);
                         if let Some(cand) = cands.iter().find(|c| {
-                            adapter
-                                .networks
-                                .iter()
-                                .any(|n| n.ssid == ssid && n.id == c.network_id)
+                            adapter.networks.iter().any(|n| {
+                                n.id == c.network_id
+                                    && (n.ssid == ssid
+                                        || n.id == ssid
+                                        || n.ssid.eq_ignore_ascii_case(ssid)
+                                        || n.id.eq_ignore_ascii_case(ssid))
+                            })
                         }) {
                             failover_gate.insert((adapter.id.clone(), cand.network_id.clone()));
                             connected_candidates

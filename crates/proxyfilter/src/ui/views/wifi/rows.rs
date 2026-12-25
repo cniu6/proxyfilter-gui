@@ -1,22 +1,44 @@
-//! 每个无线适配器一张卡：状态、已保存网络的优先级调整、信号/可见性，以及
-//! 显式的连接/断开操作。所有操作都经控制器在后台执行，不接受密码输入。
+//! 每个无线适配器一张紧凑卡片：实时连接状态、单行高密度已保存网络表（自动重连开关、
+//! 优先级序号与一键上下调整/拖拽、已连接高亮徽标、信号与连接/断开按钮）。
 
-use super::render::{
-    action_hint, location_actions, location_blocker_text, offers_privacy_settings, reason_text,
-};
+use super::render::{action_hint, location_actions, offers_privacy_settings, reason_text};
+use crate::core::wifi::{WifiController, WifiStatus};
 use crate::i18n::wifi as tr;
 use crate::ui::components::{card, hint, horizontal_rule};
-use crate::ui::tokens::BODY;
+use crate::ui::palette;
+use crate::ui::tokens::{BODY, CAPTION, ROW_RADIUS};
 use crate::ui::widgets::control::ControlExt;
+use crate::ui::widgets::pill::semantic_badge;
 use crate::ui::widgets::reorder::{self, Step};
 use crate::ui::ProxyFilterApp;
-use gpui_kit::component::{button::Button, Selectable};
-use gpui_kit::component::{h_flex, theme::ActiveTheme, v_flex, Disableable, StyledExt};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    switch::Switch,
+    theme::ActiveTheme,
+    v_flex, Disableable, IconName, StyledExt,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use proxyfilter_engine::wifi::{AdapterSnapshot, AdapterState, SavedNetwork, VisibleNetwork};
 
-use crate::core::wifi::{WifiController, WifiStatus};
+const COL_AUTO_W: f32 = 52.;
+const COL_PRIO_W: f32 = 96.;
+const COL_SIGNAL_W: f32 = 56.;
+const COL_ACTION_W: f32 = 76.;
+
+fn is_net_connected(adapter: &AdapterSnapshot, net: &SavedNetwork) -> bool {
+    if adapter.state != AdapterState::Connected {
+        return false;
+    }
+    let Some(ssid) = adapter.connected_ssid.as_deref() else {
+        return false;
+    };
+    net.ssid == ssid
+        || net.id == ssid
+        || net.ssid.eq_ignore_ascii_case(ssid)
+        || net.id.eq_ignore_ascii_case(ssid)
+}
 
 /// 渲染一个适配器卡片。
 pub(in crate::ui) fn adapter_card(
@@ -26,25 +48,48 @@ pub(in crate::ui) fn adapter_card(
     cx: &mut Context<ProxyFilterApp>,
 ) -> Div {
     let theme = cx.theme().clone();
-    let state_label = match adapter.state {
-        AdapterState::Connected => adapter
-            .connected_ssid
-            .as_deref()
-            .map(tr::connected_to)
-            .unwrap_or_else(|| tr::connected().to_owned()),
-        AdapterState::Disconnected => tr::disconnected().to_owned(),
-        AdapterState::Connecting => tr::connecting().to_owned(),
-        AdapterState::Unavailable(r) => {
-            format!("{} · {}", tr::adapter_unavailable(), reason_text(r))
+    let pending_action = status.pending_targets.get(&adapter.id);
+    let disconnecting = matches!(pending_action, Some(None));
+    let connecting_any = matches!(pending_action, Some(Some(_)));
+
+    let (badge_text, badge_color) = if disconnecting {
+        (tr::disconnecting().to_owned(), theme.warning)
+    } else if connecting_any {
+        (tr::connecting().to_owned(), theme.info)
+    } else {
+        match adapter.state {
+            AdapterState::Connected => (
+                adapter
+                    .connected_ssid
+                    .as_deref()
+                    .map(tr::connected_to)
+                    .unwrap_or_else(|| tr::connected().to_owned()),
+                theme.success,
+            ),
+            AdapterState::Disconnected => (tr::disconnected().to_owned(), theme.muted_foreground),
+            AdapterState::Connecting => (tr::connecting().to_owned(), theme.info),
+            AdapterState::Unavailable(r) => (
+                format!("{} · {}", tr::adapter_unavailable(), reason_text(r)),
+                theme.danger,
+            ),
         }
     };
+
     let disconnect_id = adapter.id.clone();
+    let can_disconnect = status.capabilities.disconnect
+        && adapter.state == AdapterState::Connected
+        && !disconnecting;
     let disconnect = Button::new(format!("wifi-disconnect-{}", adapter.id))
-        .text_label(tr::disconnect())
+        .dense()
+        .text_label(if disconnecting {
+            tr::disconnecting()
+        } else {
+            tr::disconnect()
+        })
         .when(!status.capabilities.disconnect, |b| {
             b.tooltip(tr::capability_disabled())
         })
-        .disabled(!status.capabilities.disconnect || adapter.state != AdapterState::Connected)
+        .disabled(!can_disconnect)
         .on_click(cx.listener(move |app, _, _, cx| {
             if let Some(c) = app.wifi.controller_ref() {
                 c.disconnect(disconnect_id.clone());
@@ -60,10 +105,12 @@ pub(in crate::ui) fn adapter_card(
         .justify_between()
         .gap_2()
         .child(
-            v_flex()
+            h_flex()
                 .min_w(px(180.))
                 .flex_1()
-                .gap_0p5()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
                 .child(
                     div()
                         .text_size(BODY)
@@ -71,15 +118,13 @@ pub(in crate::ui) fn adapter_card(
                         .text_color(theme.foreground)
                         .child(adapter.label.clone()),
                 )
-                .child(hint(format!("{}: {}", tr::state(), state_label), cx)),
+                .child(semantic_badge(badge_text, badge_color, cx)),
         )
-        // The adapter-level disconnect sits beside the adapter name, not as a
-        // full-width bar under it.
         .child(disconnect);
 
-    let mut card_body = card(cx).child(head).child(horizontal_rule(cx));
+    let mut card_body = card(cx).gap_2().child(head);
     if let AdapterState::Unavailable(reason) = adapter.state {
-        return card_body.child(
+        return card_body.child(horizontal_rule(cx)).child(
             v_flex()
                 .gap_1()
                 .child(
@@ -97,228 +142,308 @@ pub(in crate::ui) fn adapter_card(
                 }),
         );
     }
-    let scan_restricted = adapter.scan_restricted;
-    card_body = card_body
-        .child(
-            div()
-                .text_size(BODY)
-                .font_semibold()
-                .child(if scan_restricted.is_some() {
-                    tr::saved_networks_unscanned()
-                } else {
-                    tr::saved_networks()
-                }),
-        )
-        .child(hint(tr::priority_hint(), cx));
+
+    card_body = card_body.child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(BODY)
+                    .font_semibold()
+                    .text_color(theme.foreground)
+                    .child(format!(
+                        "{} ({})",
+                        tr::saved_networks(),
+                        adapter.networks.len()
+                    )),
+            )
+            .child(hint(tr::priority_hint(), cx)),
+    );
+
     if adapter.networks.is_empty() {
         card_body = card_body.child(hint(tr::no_saved_networks_hint(), cx));
     } else {
         let saved_ids: Vec<&str> = adapter.networks.iter().map(|n| n.id.as_str()).collect();
         let priority_order = visible_priority_order(&order(controller, &adapter.id), &saved_ids);
         let mut networks: Vec<_> = adapter.networks.iter().collect();
+        // Prioritized networks come first in exact rank order; among the rest,
+        // put the currently connected network at the top so it is always in view.
         networks.sort_by_key(|net| {
-            priority_order
+            let rank = priority_order
                 .iter()
                 .position(|id| id == &net.id)
-                .unwrap_or(usize::MAX)
+                .unwrap_or(usize::MAX);
+            let not_connected = !is_net_connected(adapter, net);
+            (rank, not_connected)
         });
+
+        let table_header = h_flex()
+            .w_full()
+            .min_w_0()
+            .h(px(28.))
+            .px_2p5()
+            .gap_2()
+            .items_center()
+            .bg(palette::track(cx))
+            .border_b_1()
+            .border_color(theme.border)
+            .text_size(CAPTION)
+            .text_color(theme.muted_foreground)
+            .child(
+                div()
+                    .w(px(COL_AUTO_W))
+                    .flex_shrink_0()
+                    .child(tr::col_auto()),
+            )
+            .child(
+                div()
+                    .w(px(COL_PRIO_W))
+                    .flex_shrink_0()
+                    .child(tr::priority()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(100.))
+                    .truncate()
+                    .child(tr::col_name()),
+            )
+            .child(
+                div()
+                    .w(px(COL_SIGNAL_W))
+                    .flex_shrink_0()
+                    .child(tr::signal()),
+            )
+            .child(
+                div()
+                    .w(px(COL_ACTION_W))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .child(tr::col_action()),
+            );
+
+        let mut list = v_flex()
+            .w_full()
+            .min_w_0()
+            .rounded(ROW_RADIUS)
+            .border_1()
+            .border_color(theme.border)
+            .overflow_hidden()
+            .child(table_header);
+
+        let count = networks.len();
         for (index, net) in networks.into_iter().enumerate() {
             let pos = priority_order.iter().position(|id| id == &net.id);
-            card_body = card_body.child(network_row(
+            list = list.child(network_row(
                 adapter,
                 net,
                 pos,
                 priority_order.len(),
+                index + 1 < count,
                 status,
                 cx,
             ));
-            if index + 1 < adapter.networks.len() {
-                card_body = card_body.child(horizontal_rule(cx));
-            }
         }
+        card_body = card_body.child(list);
     }
-    // Visible networks are informational: saved rows are duplicated here only
-    // to show signal/saved/connected state; unsaved rows never get a connect
-    // or priority action. When OS scanning is blocked by privacy permissions,
-    // show a targeted notice here without locking saved networks above.
-    card_body = card_body
-        .child(horizontal_rule(cx))
-        .child(
-            div()
-                .text_size(BODY)
-                .font_semibold()
-                .child(tr::visible_networks_title()),
-        )
-        .child(hint(tr::visible_networks_hint(), cx));
-    if let Some(reason) = scan_restricted {
-        let blocker = crate::system::location_blocker().and_then(location_blocker_text);
-        let detail = blocker
-            .or_else(|| action_hint(reason))
-            .unwrap_or_else(tr::scan_restricted_hint);
-        card_body.child(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap_1()
-                .p_2()
-                .rounded(crate::ui::tokens::ROW_RADIUS)
-                .bg(crate::ui::palette::status_tint(
-                    theme.warning,
-                    theme.is_dark(),
-                ))
-                .border_1()
-                .border_color(theme.warning.opacity(0.36))
-                .child(
-                    div()
-                        .text_size(BODY)
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .child(tr::scan_restricted_title()),
-                )
-                .child(hint(detail, cx))
-                .when(offers_privacy_settings(reason), |box_el| {
-                    box_el.child(location_actions(format!("wifi-scan-{}", adapter.id), cx))
-                }),
-        )
-    } else {
-        card_body.child(visible_table(&adapter.visible_networks, cx))
+
+    // Only render the unsaved scan section when nearby unsaved networks were
+    // actually returned by an OS scan — never nag or clutter the view otherwise.
+    let unsaved_visible: Vec<&VisibleNetwork> = adapter
+        .visible_networks
+        .iter()
+        .filter(|n| !n.saved)
+        .collect();
+    if !unsaved_visible.is_empty() {
+        card_body = card_body
+            .child(horizontal_rule(cx))
+            .child(
+                div()
+                    .text_size(BODY)
+                    .font_semibold()
+                    .child(tr::visible_networks_title()),
+            )
+            .child(visible_table(&unsaved_visible, cx));
     }
+    card_body
 }
 
-/// 只读可见网络表：名称、信号、是否保存、是否连接。未保存项没有连接按钮。
-fn visible_table(networks: &[VisibleNetwork], cx: &mut Context<ProxyFilterApp>) -> Div {
-    if networks.is_empty() {
-        return div().child(hint(tr::no_visible_networks_hint(), cx));
-    }
+/// 只读周围未保存网络紧凑表。
+fn visible_table(networks: &[&VisibleNetwork], cx: &mut Context<ProxyFilterApp>) -> Div {
     let mut rows = v_flex().gap_0p5();
     for net in networks {
         let signal = if net.signal.0 > 0 {
             format!("{}%", net.signal.0)
         } else {
-            tr::signal_unknown().to_owned()
+            "—".to_owned()
         };
-        let flags = [
-            if net.saved {
-                tr::saved_yes()
-            } else {
-                tr::saved_no()
-            },
-            if net.connected {
-                tr::connected_yes()
-            } else {
-                ""
-            },
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
         rows = rows.child(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .flex_wrap()
+                .h(px(28.))
+                .px_2()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .py_0p5()
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(120.))
+                        .min_w(px(100.))
+                        .truncate()
                         .text_size(BODY)
                         .child(net.ssid.clone()),
                 )
-                .child(div().flex_shrink_0().max_w_full().child(hint(
-                    if flags.is_empty() {
-                        format!("{} {}", tr::signal(), signal)
-                    } else {
-                        format!("{} {} · {}", tr::signal(), signal, flags)
-                    },
-                    cx,
-                ))),
+                .child(div().flex_shrink_0().child(hint(signal, cx))),
         );
     }
     div().child(rows)
 }
 
-/// 单行已保存网络：优先级、信号、可见性、连接操作。
+/// 单行紧凑已保存网络：自动重连开关、优先级与上下调整、名称与状态胶囊、信号、连接/断开。
 fn network_row(
     adapter: &AdapterSnapshot,
     net: &SavedNetwork,
     position: Option<usize>,
     total: usize,
+    has_border_bottom: bool,
     status: &WifiStatus,
     cx: &mut Context<ProxyFilterApp>,
 ) -> Stateful<Div> {
-    let priority = position
-        .map(|n| (n + 1).to_string())
-        .unwrap_or_else(|| "—".to_owned());
+    let theme = cx.theme().clone();
     let active = position.is_some();
+    let connected = is_net_connected(adapter, net);
+    let pending = status.pending_targets.get(&adapter.id);
+    let connecting_this = matches!(pending, Some(Some(target)) if target == &net.id);
+    let disconnecting_this = connected && matches!(pending, Some(None));
+    let adapter_busy = pending.is_some();
+
     let key = adapter.id.clone();
     let id = net.id.clone();
-    let enable = Button::new(format!("wifi-priority-{}-{}", key, id))
-        .dense()
-        .selected(active)
-        .text_label(if active {
+    let switch_label = format!(
+        "{} · {}",
+        if active {
             tr::remove_auto()
         } else {
             tr::add_auto()
-        })
-        .accessibility_label(format!(
-            "{} · {}",
-            if active {
-                tr::remove_auto()
-            } else {
-                tr::add_auto()
-            },
-            net.ssid
-        ))
-        .on_click(cx.listener(move |app, _, _, cx| {
+        },
+        net.ssid
+    );
+    let auto_switch = Switch::new(format!("wifi-auto-{}-{}", adapter.id, net.id))
+        .accessibility_label(switch_label)
+        .checked(active)
+        .on_change(cx.listener(move |app, next: &bool, _, cx| {
+            let want = *next;
             let key = key.clone();
             let id = id.clone();
             app.save_wifi(cx, move |c| {
                 let mut list = order(c, &key);
-                if active {
+                if want {
+                    if !list.contains(&id) {
+                        list.push(id);
+                    }
+                } else {
                     list.retain(|s| s != &id);
-                } else if !list.contains(&id) {
-                    list.push(id);
                 }
                 c.set_networks(&key, list)
             });
         }));
-    let signal = if net.signal.0 > 0 {
+
+    let saved_all: Vec<String> = adapter.networks.iter().map(|n| n.id.clone()).collect();
+    let prio_cell = if let Some(at) = position {
+        let up_adapter = adapter.id.clone();
+        let up_net = net.id.clone();
+        let up_saved = saved_all.clone();
+        let down_adapter = adapter.id.clone();
+        let down_net = net.id.clone();
+        let down_saved = saved_all.clone();
+        h_flex()
+            .w(px(COL_PRIO_W))
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .child(reorder::grip(cx))
+            .child(
+                div()
+                    .min_w(px(22.))
+                    .text_size(CAPTION)
+                    .font_semibold()
+                    .text_color(theme.primary)
+                    .child(format!("#{}", at + 1)),
+            )
+            .child(
+                Button::new(format!("wifi-up-{}-{}", adapter.id, net.id))
+                    .dense()
+                    .ghost()
+                    .icon(IconName::ChevronUp)
+                    .tooltip(tr::move_up())
+                    .accessibility_label(format!("{} · {}", tr::move_up(), net.ssid))
+                    .disabled(at == 0)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if at > 0 {
+                            reorder(app, &up_adapter, &up_net, at - 1, &up_saved, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new(format!("wifi-down-{}-{}", adapter.id, net.id))
+                    .dense()
+                    .ghost()
+                    .icon(IconName::ChevronDown)
+                    .tooltip(tr::move_down())
+                    .accessibility_label(format!("{} · {}", tr::move_down(), net.ssid))
+                    .disabled(at + 1 >= total)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if at + 1 < total {
+                            reorder(app, &down_adapter, &down_net, at + 1, &down_saved, cx);
+                        }
+                    })),
+            )
+    } else {
+        h_flex()
+            .w(px(COL_PRIO_W))
+            .flex_shrink_0()
+            .items_center()
+            .pl_4()
+            .text_size(CAPTION)
+            .text_color(theme.muted_foreground)
+            .child("—")
+    };
+
+    let signal_text = if net.signal.0 > 0 {
         format!("{}%", net.signal.0)
     } else {
-        tr::signal_unknown().to_owned()
+        "—".to_owned()
     };
-    let unscanned = adapter.scan_restricted.is_some();
-    let visibility = if net.visible {
-        tr::visible()
-    } else if unscanned {
-        tr::unscanned_connectable()
-    } else {
-        tr::hidden()
-    };
-    let connected = adapter.state == AdapterState::Connected
-        && adapter.connected_ssid.as_deref() == Some(net.ssid.as_str());
 
     let action_id = adapter.id.clone();
     let action_net = net.id.clone();
-    let connect = Button::new(format!("wifi-connect-{}-{}", adapter.id, net.id))
-        .text_label(if connected {
-            tr::disconnect()
+    let button_label = if disconnecting_this {
+        tr::disconnecting()
+    } else if connected {
+        tr::disconnect()
+    } else if connecting_this {
+        tr::connecting()
+    } else {
+        tr::connect()
+    };
+    let button_disabled = adapter_busy
+        || if connected {
+            !status.capabilities.disconnect
         } else {
-            tr::connect()
-        })
-        .when(!status.capabilities.connect_saved, |b| {
-            b.tooltip(tr::capability_disabled())
-        })
-        .disabled(
-            (!net.visible && !unscanned)
-                || !status.capabilities.connect_saved
-                || (connected && !status.capabilities.disconnect),
-        )
+            !status.capabilities.connect_saved
+        };
+    let action_btn = Button::new(format!("wifi-connect-{}-{}", adapter.id, net.id))
+        .dense()
+        .when(connected && !disconnecting_this, |b| b.danger())
+        .text_label(button_label)
+        .disabled(button_disabled)
         .on_click(cx.listener(move |app, _, _, cx| {
             if let Some(c) = app.wifi.controller_ref() {
                 if connected {
@@ -330,21 +455,53 @@ fn network_row(
             cx.notify();
         }));
 
+    let mut name_cell = h_flex()
+        .flex_1()
+        .min_w(px(100.))
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(BODY)
+                .when(connected, |d| d.font_semibold())
+                .text_color(theme.foreground)
+                .child(net.ssid.clone()),
+        );
+    if disconnecting_this {
+        name_cell = name_cell.child(semantic_badge(tr::disconnecting(), theme.warning, cx));
+    } else if connected {
+        name_cell = name_cell.child(semantic_badge(tr::connected(), theme.success, cx));
+    } else if connecting_this {
+        name_cell = name_cell.child(semantic_badge(tr::connecting(), theme.info, cx));
+    }
+
     let adapter_key = adapter.id.clone();
     let target = net.id.clone();
     let key_adapter = adapter.id.clone();
     let key_net = net.id.clone();
-    let saved_for_keys: Vec<String> = adapter.networks.iter().map(|n| n.id.clone()).collect();
-    let saved_for_drop = saved_for_keys.clone();
-    // 只有已加入自动连接的网络有先后：这些行显示握把，可拖动，
-    // 也可在获得焦点后按 Ctrl + ↑/↓ 移动一格。未加入的行留出同宽空位以对齐。
-    let grip = reorder::grip(cx).when(!active, |g| g.opacity(0.));
-    let focus_ring = cx.theme().ring;
+    let saved_for_keys = saved_all.clone();
+    let saved_for_drop = saved_all;
+    let focus_ring = theme.ring;
+    let hover_bg = theme.secondary_hover;
+
     h_flex()
         .id(format!("wifi-row-{adapter_key}-{target}"))
         .w_full()
         .min_w_0()
-        .flex_wrap()
+        .min_h(px(34.))
+        .px_2p5()
+        .py_1()
+        .gap_2()
+        .items_center()
+        .when(connected, |row| {
+            row.bg(palette::status_tint(theme.success, theme.is_dark()))
+        })
+        .when(!connected, |row| row.hover(move |s| s.bg(hover_bg)))
+        .when(has_border_bottom, |row| {
+            row.border_b_1().border_color(theme.border)
+        })
         .when_some(position.filter(|_| active), |row, at| {
             let from = at;
             row.tab_index(0)
@@ -383,44 +540,35 @@ fn network_row(
                     }
                 }))
         })
-        .items_center()
-        .gap_2()
-        .py_1()
-        .rounded(crate::ui::tokens::ROW_RADIUS)
-        .child(grip)
         .child(
-            v_flex()
-                .flex_1()
-                .min_w(px(160.))
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(BODY)
-                        .text_color(cx.theme().foreground)
-                        .child(net.ssid.clone()),
-                )
-                .child(hint(
-                    format!(
-                        "{} {} · {} {} · {} {}",
-                        tr::priority(),
-                        priority,
-                        tr::signal(),
-                        signal,
-                        tr::visibility(),
-                        visibility,
-                    ),
-                    cx,
-                )),
+            div()
+                .w(px(COL_AUTO_W))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(auto_switch),
+        )
+        .child(prio_cell)
+        .child(name_cell)
+        .child(
+            div()
+                .w(px(COL_SIGNAL_W))
+                .flex_shrink_0()
+                .text_size(CAPTION)
+                .text_color(if net.signal.0 > 0 {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .child(signal_text),
         )
         .child(
-            h_flex()
+            div()
+                .w(px(COL_ACTION_W))
                 .flex_shrink_0()
-                .flex_wrap()
-                .max_w_full()
-                .items_center()
-                .gap_2()
-                .child(enable)
-                .child(connect),
+                .flex()
+                .justify_end()
+                .child(action_btn),
         )
 }
 
@@ -478,9 +626,6 @@ fn reorder_visible_ids(
     };
     let moved = visible.remove(from);
     visible.insert(to.min(visible.len()), moved);
-    // Write the reordered visible items back into their own slots so profiles
-    // not in the render-time snapshot (concurrently added or temporarily unseen)
-    // are never silently dropped.
     let mut iter = visible.into_iter();
     stored
         .iter()
@@ -531,17 +676,14 @@ mod tests {
         let stored = vec!["A".to_owned(), "B_forgotten".to_owned(), "C".to_owned()];
         let saved = ["A", "C"];
         assert_eq!(visible_priority_order(&stored, &saved), vec!["A", "C"]);
-        // Ctrl+Down on `A` (`to = 1` in visible order) moves `A` past `C` while keeping `B_forgotten`.
         assert_eq!(
             reorder_visible_ids(&stored, &saved, "A", 1),
             vec!["C", "B_forgotten", "A"]
         );
-        // Ctrl+Up on `C` (`to = 0` in visible order) moves `C` before `A` while keeping `B_forgotten`.
         assert_eq!(
             reorder_visible_ids(&stored, &saved, "C", 0),
             vec!["C", "B_forgotten", "A"]
         );
-        // Missing target is a no-op and never truncates stored profiles.
         assert_eq!(reorder_visible_ids(&stored, &saved, "UNKNOWN", 0), stored);
     }
 }
